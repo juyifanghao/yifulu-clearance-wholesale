@@ -21,7 +21,7 @@ public final class CheckoutCases {
         require(listings.stream().map(Listing::merchantId).distinct().count()==1,"ONE_MERCHANT_PER_ORDER");
         require(listings.stream().map(Listing::scene).distinct().count()==1,"ONE_SCENE_PER_ORDER");
         String merchantId=listings.get(0).merchantId(),scene=listings.get(0).scene();var merchant=tx.get(Merchant.class,merchantId);require(merchant.state().equals("ACTIVE"),"MERCHANT_NOT_ACTIVE");Checks.text(merchant.payeeRef(),"PAYEE_REF",120);
-        var versions=new TreeMap<String,Long>();versions.put("merchant:"+merchantId,merchant.version());var lines=new ArrayList<OrderLine>();
+        var versions=new TreeMap<String,Long>();versions.put("merchant:"+merchantId,merchant.version());var lines=new ArrayList<OrderLine>();var pricing=new ArrayList<LinePricing>();
         var feeByProduct=new TreeMap<String,Long>();Instant expiry=s.now().plus(s.settings.quoteTtl());
         if(scene.equals("CLEARANCE")){
             require(selected.size()==1,"ONE_CLEARANCE_LOT_PER_ORDER");var pick=selected.get(0);var listing=listings.get(0);var lot=tx.get(ClearanceLot.class,listing.targetId());merchant.sell(lot.category());s.requireCategory(tx,lot.category(),"CLEARANCE");require(s.now().isBefore(lot.expiresAt()),"LISTING_EXPIRED");require(lot.deliveryMethods().contains(c.delivery().method()),"DELIVERY_NOT_SUPPORTED");require(listing.contentVersion()==lot.version(),"CONTENT_VERSION_CONFLICT");
@@ -29,20 +29,26 @@ public final class CheckoutCases {
             if(!quotation.isBlank()){var q=tx.get(Quotation.class,quotation);q.validate(a.userId(),lot.id(),lot.version(),lot.saleMode(),pick.quantity(),s.now());price=q.goodsTotalCents();basis="NEGOTIATED_GOODS_TOTAL";versions.put("quotation:"+q.id(),q.version());if(q.expiresAt().isBefore(expiry))expiry=q.expiresAt();}
             if(lot.expiresAt().isBefore(expiry))expiry=lot.expiresAt();
             lines.add(new OrderLine(lot.id(),listing.id(),lot.id(),lot.version(),lot.title(),pick.quantity(),price,basis,s.codec.encode(lot),quotation));
+            String explain=!quotation.isBlank()?"清仓议价单 "+quotation+" 锁定商品总价 "+price+" 分（原挂牌价 "+lot.unitOrLotPriceCents()+" 分）":lot.saleMode().equals("TAKE_ALL")?"清仓整批一口价（固定1批，包含全部资产明细，不按资产件数相乘）":"清仓按件计价：单价 "+lot.unitOrLotPriceCents()+" 分 × "+pick.quantity()+" 件";
+            pricing.add(new LinePricing(lot.id(),listing.id(),"CLEARANCE",basis,pick.quantity(),1,1,1,lot.unitOrLotPriceCents(),price,"",false,explain));
             versions.put("clearance:"+lot.id(),lot.version());versions.put("listing:"+listing.id(),listing.version());feeByProduct.put(lot.id(),lot.deliveryFeeCents());
         }else{
             var offers=new ArrayList<WholesaleOffer>();var quantities=new TreeMap<String,Integer>();var groupOffers=new TreeMap<String,List<WholesaleOffer>>();
             for(int i=0;i<selected.size();i++){var pick=selected.get(i);require(pick.quotationId()==null||pick.quotationId().isBlank(),"WHOLESALE_QUOTATION_NOT_SUPPORTED");var l=listings.get(i);var o=tx.get(WholesaleOffer.class,l.targetId());merchant.sell(o.category());s.requireCategory(tx,o.category(),"WHOLESALE");require(l.contentVersion()==o.version(),"CONTENT_VERSION_CONFLICT");require(o.deliveryMethods().contains(c.delivery().method()),"DELIVERY_NOT_SUPPORTED");offers.add(o);quantities.put(o.id(),pick.quantity());if(!o.mixedGroupId().isBlank())groupOffers.computeIfAbsent(o.mixedGroupId(),x->new ArrayList<>()).add(o);versions.put("listing:"+l.id(),l.version());versions.put("wholesale:"+o.id(),o.version());}
             var policies=new HashMap<String,MixedBatchPolicy>();
             for(var group:groupOffers.entrySet()){var policy=tx.get(MixedBatchPolicy.class,group.getKey());policy.validate(group.getValue(),quantities);policies.put(policy.id(),policy);versions.put("mixed:"+policy.id(),policy.version());}
-            for(var offer:offers){int qty=quantities.get(offer.id());boolean waive=!offer.mixedGroupId().isBlank()&&policies.get(offer.mixedGroupId()).waiveSkuMinimum();long unit=offer.unitPrice(qty,waive);long total=new Money(unit).multiply(qty).cents();
-                lines.add(new OrderLine(offer.id(),offer.id(),offer.id(),offer.version(),offer.title(),qty,total,"SKU_TIER_UNIT_"+unit,s.codec.encode(offer),""));feeByProduct.merge(offer.spuId(),offer.deliveryFeeCents(),Math::max);}
+            for(var offer:offers){int qty=quantities.get(offer.id());boolean waive=!offer.mixedGroupId().isBlank()&&policies.get(offer.mixedGroupId()).waiveSkuMinimum();var tier=offer.matchedTier(qty);long unit=offer.unitPrice(qty,waive);long total=new Money(unit).multiply(qty).cents();
+                lines.add(new OrderLine(offer.id(),offer.id(),offer.id(),offer.version(),offer.title(),qty,total,"SKU_TIER_UNIT_"+unit,s.codec.encode(offer),""));
+                String ruleCode=offer.mixedGroupId().isBlank()?"TIER_STANDARD":(waive?"TIER_MIXED_WAIVED":"TIER_MIXED_GROUP");
+                String explain="命中阶梯 >="+tier.threshold()+offer.unit()+" 单价 "+unit+" 分"+(offer.mixedGroupId().isBlank()?"（单SKU起批 "+offer.minOrderQty()+offer.unit()+"，步进 "+offer.purchaseStep()+offer.unit()+"）":(waive?"（混批组 "+offer.mixedGroupId()+" 达标并豁免单SKU起批 "+offer.minOrderQty()+offer.unit()+"，按步进 "+offer.purchaseStep()+offer.unit()+" 校验）":"（混批组 "+offer.mixedGroupId()+" 达标，单SKU仍须满足起批 "+offer.minOrderQty()+offer.unit()+" 与步进 "+offer.purchaseStep()+offer.unit()+"）"));
+                pricing.add(new LinePricing(offer.id(),offer.id(),"WHOLESALE",ruleCode,qty,offer.minOrderQty(),offer.purchaseStep(),tier.threshold(),unit,total,offer.mixedGroupId(),waive,explain));
+                feeByProduct.merge(offer.spuId(),offer.deliveryFeeCents(),Math::max);}
         }
         for(var line:lines)require(tx.get(InventoryItem.class,line.stockId()).available()>=line.quantity(),"OUT_OF_STOCK");
         long goods=lines.stream().mapToLong(OrderLine::goodsCents).reduce(0,Math::addExact);
         // 工程基线：同 SPU 多规格取一次最高固定运费，不同 SPU 相加；自提运费为零。无隐含包邮/促销。
         long freight=c.delivery().method().equals("PICKUP")?0:feeByProduct.values().stream().mapToLong(Long::longValue).reduce(0,Math::addExact);
-        var quote=new CheckoutQuote(s.id("checkout"),0,a.userId(),merchantId,scene,lines,c.delivery(),goods,freight,Math.addExact(goods,freight),versions,merchant.payeeRef(),expiry);tx.save(quote,-1);s.emit(tx,a,"CheckoutPriceQuoted",quote);return quote;
+        var quote=new CheckoutQuote(s.id("checkout"),0,a.userId(),merchantId,scene,lines,pricing,c.delivery(),goods,freight,Math.addExact(goods,freight),versions,merchant.payeeRef(),expiry);tx.save(quote,-1);s.emit(tx,a,"CheckoutPriceQuoted",quote);return quote;
     });}
     public TradeOrder place(Actor a,String key,Commands.PlaceOrder c){return s.write(a,"PlaceTradeOrder",key,c,TradeOrder.class,tx->s.owner(a,tx.get(CheckoutQuote.class,c.checkoutQuoteId())),tx->{
         var quote=tx.get(CheckoutQuote.class,c.checkoutQuoteId());require(s.now().isBefore(quote.expiresAt()),"CHECKOUT_QUOTE_EXPIRED");

@@ -88,7 +88,7 @@ public final class ApiRouter {
         if(r.method().equals("GET")&&r.path().equals("/api/health"))return ok(Map.of("status","UP","liveMode",s.settings.liveMode(),"testPayments",s.settings.testPaymentEnabled(),"bankTransfer",s.settings.bankTransferEnabled(),"wechatPayments",wechat!=null),requestId);
         if(r.method().equals("GET")&&r.path().equals("/api/categories"))return ok(queries.categories(r.query().get("scene")),requestId);
         if(r.method().equals("GET")&&r.path().startsWith("/api/shops/"))return ok(queries.shop(r.path().substring("/api/shops/".length())),requestId);
-        if(r.method().equals("GET")&&r.path().equals("/api/catalog"))return ok(queries.catalog(r.query().get("scene"),r.query().get("q"),r.query().get("merchantId"),r.query().get("cursor")),requestId);
+        if(r.method().equals("GET")&&r.path().equals("/api/catalog"))return ok(queries.catalog(r.query().get("scene"),r.query().get("category"),r.query().get("saleMode"),r.query().get("spuId"),r.query().get("q"),r.query().get("merchantId"),r.query().get("cursor")),requestId);
         if(r.method().equals("GET")&&r.path().startsWith("/api/catalog/"))return ok(queries.detail(r.path().substring("/api/catalog/".length())),requestId);
         if(r.method().equals("GET")&&r.path().startsWith("/api/media/")){String[] parts=r.path().substring(11).split("/");if(parts.length!=2)throw new BusinessException("NOT_FOUND");var e=operations.publicProductEvidence(parts[0],parts[1]);return new Response(200,e.mediaType(),operations.readBlob(e),Map.of("Cache-Control","no-store","X-Content-Type-Options","nosniff"));}
         Actor actor=identity.authenticate(token(r));

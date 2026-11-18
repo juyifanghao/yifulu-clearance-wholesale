@@ -19,7 +19,14 @@ public final class Commands {
                                   long priceCents,boolean negotiable,Disclosure disclosure,Set<String> deliveryMethods,long deliveryFeeCents,Instant expiresAt){}
     public record WholesaleCreate(String merchantId,String spuId,String skuCode,String title,String category,String unit,
                                   int minOrderQty,int purchaseStep,List<WholesaleOffer.Tier> tiers,String mixedGroupId,
-                                  Set<String> deliveryMethods,long deliveryFeeCents,String description,List<String> images,int stock){}
+                                  Set<String> deliveryMethods,long deliveryFeeCents,String description,List<String> images,int stock,
+                                  Map<String,String> specs){
+        public WholesaleCreate(String merchantId,String spuId,String skuCode,String title,String category,String unit,
+                               int minOrderQty,int purchaseStep,List<WholesaleOffer.Tier> tiers,String mixedGroupId,
+                               Set<String> deliveryMethods,long deliveryFeeCents,String description,List<String> images,int stock){
+            this(merchantId,spuId,skuCode,title,category,unit,minOrderQty,purchaseStep,tiers,mixedGroupId,deliveryMethods,deliveryFeeCents,description,images,stock,Map.of());
+        }
+    }
     public record MixedCreate(String merchantId,String thresholdType,long minimum,boolean waiveSkuMinimum,String quantityUnit){}
     public record ListingReview(String listingId,long expectedContentVersion,boolean approve,String reason){}
     public record ListingSuspend(String listingId,String reason){}
@@ -64,5 +71,10 @@ public final class Commands {
     public record ClearanceRevise(String lotId,long expectedVersion,String title,long priceCents,boolean negotiable,
         com.yifulu.market.domain.catalog.Disclosure disclosure,Set<String> deliveryMethods,long deliveryFeeCents,Instant expiresAt){}
     public record WholesaleRevise(String offerId,long expectedVersion,String title,String description,List<String> images,
-        Set<String> deliveryMethods,long deliveryFeeCents){}
+        Set<String> deliveryMethods,long deliveryFeeCents,Map<String,String> specs){
+        public WholesaleRevise(String offerId,long expectedVersion,String title,String description,List<String> images,
+                               Set<String> deliveryMethods,long deliveryFeeCents){
+            this(offerId,expectedVersion,title,description,images,deliveryMethods,deliveryFeeCents,null);
+        }
+    }
 }

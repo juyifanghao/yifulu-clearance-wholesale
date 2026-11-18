@@ -46,6 +46,25 @@ public final class MySqlVerification {
                 eq(db.readOnly(tx->tx.get(InventoryItem.class,lockId).available()),3);
             }catch(Exception e){throw new RuntimeException(e);}finally{exec.shutdownNow();}
         });
+        check("M011_mysql_catalog_projection_sync_rollback_and_over_100_pagination",()->{
+            try(var f=new Fixture(db)){
+                for(int i=0;i<102;i++)f.lot("PIECE",2);
+                var img=f.proof(SELLER,"PRODUCT");
+                String spu="spu_mysql_"+prefix;
+                var w1=f.cat.wholesale(SELLER,f.key(),new Commands.WholesaleCreate(f.merchant.id(),spu,"SKU_"+prefix+"_1","高强缠绕膜MySQL验证","PACKAGING","卷",2,2,List.of(new com.yifulu.market.domain.wholesale.WholesaleOffer.Tier(1,1900)),"",Set.of("SHIP"),0,"说明",List.of(img.id()),30,Map.of("规格","50cm")));
+                var w2=f.cat.wholesale(SELLER,f.key(),new Commands.WholesaleCreate(f.merchant.id(),spu,"SKU_"+prefix+"_2","高强缠绕膜MySQL验证","PACKAGING","卷",2,2,List.of(new com.yifulu.market.domain.wholesale.WholesaleOffer.Tier(1,2300)),"",Set.of("SHIP"),0,"说明",List.of(img.id()),25,Map.of("规格","60cm")));
+                f.cat.reviewListing(REVIEWER,f.key(),new Commands.ListingReview(w1.id(),w1.version(),true,"MySQL投影通过1"));
+                f.cat.reviewListing(REVIEWER,f.key(),new Commands.ListingReview(w2.id(),w2.version(),true,"MySQL投影通过2"));
+                var page1=f.query.catalog("WHOLESALE","PACKAGING",null,spu,null,f.merchant.id(),null);
+                eq(page1.items().size(),2);
+                var detail=f.query.detail(w1.id());
+                eq(((List<?>)detail.get("siblingSkus")).size(),2);
+                f.cat.suspendMerchant(REVIEWER,f.key(),new Commands.MerchantSuspend(f.merchant.id(),"MySQL投影冻结联动"));
+                eq(f.query.catalog("WHOLESALE","PACKAGING",null,spu,null,f.merchant.id(),null).items().size(),0);
+                f.cat.restoreMerchant(REVIEWER,f.key(),new Commands.MerchantRestore(f.merchant.id(),"MySQL投影解封联动"));
+                eq(f.query.catalog("WHOLESALE","PACKAGING",null,spu,null,f.merchant.id(),null).items().size(),2);
+            }
+        });
         System.out.println("RESULT passed="+passed+" failed="+failed+" storage=MySQL");if(failed>0)throw new AssertionError(failures.toString());
     }
 }

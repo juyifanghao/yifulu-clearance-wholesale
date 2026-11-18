@@ -36,14 +36,37 @@ public final class QueryCases {
         var sf=tx.find(Storefront.class,m.id());
         return Map.of("merchantId",m.id(),"shopName",sf.map(Storefront::shopName).orElse(m.legalName()),"logoRef",sf.map(Storefront::logoRef).orElse(""),"intro",sf.map(Storefront::intro).orElse(""),"servicePhone",sf.map(Storefront::servicePhone).orElse(""),"pickupAddress",sf.map(Storefront::pickupAddress).orElse(""),"categories",m.categories());
     });}
-    public Page catalog(String scene,String search,String merchant,String cursor){return s.uow.readOnly(tx->{var page=tx.query(Listing.class,new Repository.Query(null,blank(merchant),"PUBLISHED",blank(cursor),100));var rows=new ArrayList<Object>();for(var l:page){if(scene!=null&&!scene.isBlank()&&!l.scene().equals(scene))continue;var m=tx.get(Merchant.class,l.merchantId());if(!m.state().equals("ACTIVE"))continue;var view=publicView(tx,l);if(view==null)continue;if(search!=null&&!search.isBlank()&&!view.get("title").toString().toLowerCase(Locale.ROOT).contains(search.toLowerCase(Locale.ROOT)))continue;rows.add(view);}return new Page(rows,page.size()==100?page.get(page.size()-1).id():null);});}
-    public Map<String,Object> detail(String id){return s.uow.readOnly(tx->{var listing=tx.get(Listing.class,id);listing.purchasable();require(tx.get(Merchant.class,listing.merchantId()).state().equals("ACTIVE"),"NOT_FOUND");var result=publicView(tx,listing);require(result!=null,"NOT_FOUND");return result;});}
+    public Page catalog(String scene,String search,String merchant,String cursor){return catalog(scene,null,null,null,search,merchant,cursor);}
+    public Page catalog(String scene,String category,String saleMode,String spuId,String search,String merchant,String cursor){return s.uow.readOnly(tx->{
+        var ids=tx.searchCatalogIds(new Repository.CatalogQuery(blank(scene),blank(category),blank(merchant),blank(spuId),blank(saleMode),blank(search),s.now(),blank(cursor),100));
+        var rows=new ArrayList<Object>(ids.size());
+        for(String id:ids){var view=publicView(tx,tx.get(Listing.class,id));if(view!=null)rows.add(view);}
+        return new Page(rows,ids.size()==100?ids.get(ids.size()-1):null);
+    });}
+    public Map<String,Object> detail(String id){return s.uow.readOnly(tx->{
+        var listing=tx.get(Listing.class,id);listing.purchasable();require(tx.get(Merchant.class,listing.merchantId()).state().equals("ACTIVE"),"NOT_FOUND");
+        var result=publicView(tx,listing);require(result!=null,"NOT_FOUND");
+        if(listing.scene().equals("WHOLESALE")){
+            String spuId=(String)result.get("spuId");
+            var siblingIds=tx.searchCatalogIds(new Repository.CatalogQuery("WHOLESALE",null,listing.merchantId(),spuId,null,null,s.now(),null,100));
+            var siblings=new ArrayList<Map<String,Object>>();
+            for(String sid:siblingIds){
+                var sl=tx.get(Listing.class,sid);var so=tx.get(WholesaleOffer.class,sl.targetId());var ss=tx.get(InventoryItem.class,sl.targetId());
+                var row=new LinkedHashMap<String,Object>();
+                row.put("listingId",sl.id());row.put("offerId",so.id());row.put("skuCode",so.skuCode());row.put("title",so.title());row.put("specs",so.specs());row.put("unit",so.unit());row.put("minOrderQty",so.minOrderQty());row.put("purchaseStep",so.purchaseStep());row.put("tiers",so.tiers());row.put("priceCents",so.tiers().get(0).unitPriceCents());row.put("mixedGroupId",so.mixedGroupId());row.put("available",ss.available());row.put("availability",ss.available()>0?"AVAILABLE":ss.reserved()>0?"RESERVED":"SOLD_OUT");
+                siblings.add(row);
+            }
+            siblings.sort(Comparator.comparing((Map<String,Object> r)->(String)r.get("skuCode")).thenComparing(r->(String)r.get("listingId")));
+            result.put("siblingSkus",siblings);
+        }
+        return result;
+    });}
     private Map<String,Object> publicView(Repository tx,Listing l){
         var stock=tx.get(InventoryItem.class,l.targetId());var out=new LinkedHashMap<String,Object>();out.put("id",l.id());out.put("scene",l.scene());out.put("merchantId",l.merchantId());
         String displayName=tx.find(Storefront.class,l.merchantId()).map(Storefront::shopName).orElseGet(()->tx.get(Merchant.class,l.merchantId()).legalName());
         out.put("merchantName",displayName);out.put("listingVersion",l.version());out.put("available",stock.available());out.put("availability",stock.available()>0?"AVAILABLE":stock.reserved()>0?"RESERVED":"SOLD_OUT");
         if(l.scene().equals("CLEARANCE")){var lot=tx.get(ClearanceLot.class,l.targetId());if(!s.now().isBefore(lot.expiresAt()))return null;out.put("title",lot.title());out.put("category",lot.category());out.put("saleMode",lot.saleMode());out.put("priceCents",lot.unitOrLotPriceCents());out.put("negotiable",lot.negotiable());out.put("disclosure",lot.disclosure());out.put("assets",lot.assets().stream().map(x->Map.of("name",x.name(),"quantity",x.quantity(),"unit",x.unit())).toList());out.put("deliveryMethods",lot.deliveryMethods());out.put("deliveryFeeCents",lot.deliveryFeeCents());out.put("contentVersion",lot.version());out.put("expiresAt",lot.expiresAt());}
-        else{var o=tx.get(WholesaleOffer.class,l.targetId());out.put("title",o.title());out.put("category",o.category());out.put("spuId",o.spuId());out.put("skuCode",o.skuCode());out.put("unit",o.unit());out.put("minOrderQty",o.minOrderQty());out.put("purchaseStep",o.purchaseStep());out.put("tiers",o.tiers());out.put("priceCents",o.tiers().get(0).unitPriceCents());out.put("mixedGroupId",o.mixedGroupId());if(!o.mixedGroupId().isBlank())out.put("mixedPolicy",tx.get(MixedBatchPolicy.class,o.mixedGroupId()));out.put("description",o.description());out.put("images",o.images());out.put("deliveryMethods",o.deliveryMethods());out.put("deliveryFeeCents",o.deliveryFeeCents());out.put("contentVersion",o.version());}return out;
+        else{var o=tx.get(WholesaleOffer.class,l.targetId());out.put("title",o.title());out.put("category",o.category());out.put("spuId",o.spuId());out.put("skuCode",o.skuCode());out.put("specs",o.specs());out.put("unit",o.unit());out.put("minOrderQty",o.minOrderQty());out.put("purchaseStep",o.purchaseStep());out.put("tiers",o.tiers());out.put("priceCents",o.tiers().get(0).unitPriceCents());out.put("mixedGroupId",o.mixedGroupId());if(!o.mixedGroupId().isBlank())out.put("mixedPolicy",tx.get(MixedBatchPolicy.class,o.mixedGroupId()));out.put("description",o.description());out.put("images",o.images());out.put("deliveryMethods",o.deliveryMethods());out.put("deliveryFeeCents",o.deliveryFeeCents());out.put("contentVersion",o.version());}return out;
     }
     public Cart cart(Actor a){return s.uow.readOnly(tx->{s.user(tx,a);return tx.find(Cart.class,a.userId()).orElse(new Cart(a.userId(),-1,a.userId(),List.of()));});}
     public Aggregate resource(Actor a,String kind,String id){return s.uow.readOnly(tx->{s.user(tx,a);Class<? extends Aggregate> type=resourceType(kind);Aggregate target=tx.get(type,id);authorize(tx,a,target,kind);return target;});}

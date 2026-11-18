@@ -82,7 +82,7 @@ def main():
         if spring else "待执行"
     )
     mysql_status = (
-        f"{mysql['passed']} 通过，{mysql['failed']} 失败（M001～M010）"
+        f"{mysql['passed']} 通过，{mysql['failed']} 失败（M001～M{mysql['passed']:03}）"
         if mysql else "待执行"
     )
 

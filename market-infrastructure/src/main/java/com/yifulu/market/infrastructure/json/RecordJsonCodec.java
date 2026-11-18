@@ -23,6 +23,7 @@ public final class RecordJsonCodec implements Codec {
     @Override public <T>T decode(String json,Class<T> type){return convert(parse(json),type);}
     @Override public <T>T convert(Object value,Class<T> type){return type.cast(convertType(value,type));}
     private Object convertType(Object value,Type type){
+        if(value==null){if(type instanceof Class<?> pc&&pc.isPrimitive())throw new BusinessException("JSON_REQUIRED_PRIMITIVE");return null;}
         if(type instanceof ParameterizedType p){
             Class<?> raw=(Class<?>)p.getRawType();Type[] args=p.getActualTypeArguments();
             if(raw==Map.class){if(!(value instanceof Map<?,?> m))throw new BusinessException("JSON_EXPECTED_MAP");var out=new LinkedHashMap<>();m.forEach((k,v)->out.put(convertType(k,args[0]),convertType(v,args[1])));return out;}
@@ -30,7 +31,6 @@ public final class RecordJsonCodec implements Codec {
             throw new BusinessException("UNSUPPORTED_GENERIC_TYPE");
         }
         Class<?> c=(Class<?>)type;
-        if(value==null){if(c.isPrimitive())throw new BusinessException("JSON_REQUIRED_PRIMITIVE");return null;}
         if(c==Object.class)return value;
         if(c==String.class){if(!(value instanceof String))throw new BusinessException("JSON_EXPECTED_STRING");return value;}
         if(c==boolean.class||c==Boolean.class){if(!(value instanceof Boolean))throw new BusinessException("JSON_EXPECTED_BOOLEAN");return value;}
