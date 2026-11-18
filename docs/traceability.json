@@ -109,6 +109,14 @@
     "requirements": "全部FR对应验证范围；AC-26/28",
     "code": "RuntimeWiring / JdbcUnitOfWork / compose.yaml / db/migration / tools / verification",
     "verification": "T080～082/H026～029已本地执行；M001～009真实MySQL脚本已编译未运行；Spring/Maven真实构建、MySQL多实例、真机、资金流未通过。",
-    "ui_limitations": "上线门槛G1～G8见评审报告。不得把110个Java用例及34HTTP用例换算成“全功能生产验收通过”。"
+    "ui_limitations": "上线门槛G1～G8见评审报告。不得把本地Java用例及34项HTTP用例换算成“全功能生产验收通过”。"
+  },
+  {
+    "sdd": "014",
+    "title": "动态RBAC与数据作用域",
+    "requirements": "FR-004,FR-018; AC-05/24/25",
+    "code": "PermissionCatalog / RoleDefinition / RoleBinding / AuthorizationCases / CaseSupport / QueryCases",
+    "verification": "T092～098已本地执行（覆盖动态授权、最小权限、跨商家拒绝、平台场景隔离、角色停用/撤权立即生效、自审回避与 /api/me 聚合）。",
+    "ui_limitations": "前端菜单按 /api/me 权限辅助显隐，最终授权在服务端复核；独立关系型RBAC表与细粒度数据范围表待后续演进。"
   }
 ]

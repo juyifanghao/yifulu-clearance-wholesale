@@ -19,7 +19,14 @@ import static com.yifulu.market.types.BusinessException.require;
 public final class QueryCases {
     public record Page(List<?> items,String nextCursor){public Page{items=List.copyOf(items);}}
     private final CaseSupport s;public QueryCases(CaseSupport s){this.s=s;}
-    public Map<String,Object> me(Actor a){return s.uow.transact(tx->{var user=s.user(tx,a);var merchants=new ArrayList<Map<String,Object>>();String cursor=null;do{var page=tx.query(Merchant.class,new Repository.Query(null,null,null,cursor,100));for(var m:page)if(m.ownerId().equals(a.userId())||m.members().containsKey(a.userId()))merchants.add(Map.of("id",m.id(),"name",m.legalName(),"state",m.state(),"owner",m.ownerId().equals(a.userId()),"roles",m.members().getOrDefault(a.userId(),Set.of()),"permissions",m.permissions(a.userId())));cursor=page.size()==100?page.get(page.size()-1).id():null;}while(cursor!=null);return Map.of("id",user.id(),"login",user.login(),"platformRoles",user.platformRoles(),"permissions",user.permissions(),"merchants",merchants);});}
+    public Map<String,Object> me(Actor a){return s.uow.transact(tx->{
+        var user=s.user(tx,a);var merchants=new ArrayList<Map<String,Object>>();String cursor=null;
+        do{var page=tx.query(Merchant.class,new Repository.Query(null,null,null,cursor,100));
+            for(var m:page){boolean owner=m.ownerId().equals(a.userId());var roles=s.merchantRoles(tx,a,m.id());if(owner||!roles.isEmpty())merchants.add(Map.of("id",m.id(),"name",m.legalName(),"state",m.state(),"owner",owner,"roles",roles,"permissions",s.merchantPermissions(tx,a,m.id())));}
+            cursor=page.size()==100?page.get(page.size()-1).id():null;
+        }while(cursor!=null);
+        return Map.of("id",user.id(),"login",user.login(),"platformRoles",s.platformRoles(tx,a),"permissions",s.platformPermissions(tx,a),"merchants",merchants);
+    });}
     public Page catalog(String scene,String search,String merchant,String cursor){return s.uow.transact(tx->{var page=tx.query(Listing.class,new Repository.Query(null,blank(merchant),"PUBLISHED",blank(cursor),100));var rows=new ArrayList<Object>();for(var l:page){if(scene!=null&&!scene.isBlank()&&!l.scene().equals(scene))continue;var m=tx.get(Merchant.class,l.merchantId());if(!m.state().equals("ACTIVE"))continue;var view=publicView(tx,l);if(view==null)continue;if(search!=null&&!search.isBlank()&&!view.get("title").toString().toLowerCase(Locale.ROOT).contains(search.toLowerCase(Locale.ROOT)))continue;rows.add(view);}return new Page(rows,page.size()==100?page.get(page.size()-1).id():null);});}
     public Map<String,Object> detail(String id){return s.uow.transact(tx->{var listing=tx.get(Listing.class,id);listing.purchasable();require(tx.get(Merchant.class,listing.merchantId()).state().equals("ACTIVE"),"NOT_FOUND");var result=publicView(tx,listing);require(result!=null,"NOT_FOUND");return result;});}
     private Map<String,Object> publicView(Repository tx,Listing l){
@@ -33,27 +40,79 @@ public final class QueryCases {
         s.user(tx,a);Class<? extends Aggregate>type=resourceType(view);String owner=null,merchant=null;
         if(view.equals("inbox")){owner=a.userId();}
         else if(view.equals("vouchers")&&"merchant".equals(scope)){throw new BusinessException("FORBIDDEN");}
-        else if(view.equals("merchants")){s.role(tx,a,"REVIEWER");}
-        else if(view.equals("roles")||view.equals("roleBindings")){if("platform".equals(scope))s.role(tx,a,"ADMIN");else{merchant=Checks.text(merchantId,"MERCHANT",80);s.merchant(tx,a,merchant,"merchant.staff.manage");}}
+        else if(view.equals("merchants")){s.platform(tx,a,"platform.merchant.review");}
+        else if(view.equals("roles")||view.equals("roleBindings")){
+            if("platform".equals(scope)){merchant="";s.platform(tx,a,"platform.role.manage");}
+            else if("merchant".equals(scope)){merchant=Checks.text(merchantId,"MERCHANT",80);s.merchant(tx,a,merchant,"merchant.staff.manage");}
+            else throw new BusinessException("FORBIDDEN");
+        }
         else if(view.equals("audit")||view.equals("outbox")){s.role(tx,a,"ADMIN");}
-        else if(view.equals("reconciliation")){s.role(tx,a,"FINANCE");}
+        else if(view.equals("reconciliation")){s.platform(tx,a,"platform.reconciliation.read");}
         else if("platform".equals(scope)){platformRead(tx,a,view);}
-        else if("merchant".equals(scope)){merchant=Checks.text(merchantId,"MERCHANT",80);s.merchant(tx,a,merchant,permission(view));}
+        else if("merchant".equals(scope)){merchant=Checks.text(merchantId,"MERCHANT",80);s.merchantAny(tx,a,merchant,merchantReadPermissions(view));}
         else{require(!Set.of("listings","inventory","offers","lots","mixed").contains(view),"FORBIDDEN");owner=a.userId();}
-        var rows=tx.query(type,new Repository.Query(owner,merchant,blank(state),blank(cursor),100));return new Page(rows,rows.size()==100?rows.get(rows.size()-1).id():null);
+        var rows=tx.query(type,new Repository.Query(owner,merchant,blank(state),blank(cursor),100));
+        List<?> filtered=rows;
+        if(view.equals("listings")&&"platform".equals(scope)&&!s.hasPlatformPermission(tx,a,"platform.catalog.manage")){
+            boolean canClearance=s.hasPlatformPermission(tx,a,"platform.clearance.review"),canWholesale=s.hasPlatformPermission(tx,a,"platform.wholesale.review");
+            filtered=rows.stream().filter(x->{var l=(Listing)x;return l.scene().equals("CLEARANCE")?canClearance:canWholesale;}).toList();
+        }
+        return new Page(filtered,rows.size()==100?rows.get(rows.size()-1).id():null);
     });}
     private void authorize(Repository tx,Actor a,Aggregate target,String kind){
         if(target.ownerId().equals(a.userId()))return;
         var user=s.user(tx,a);if(user.has("ADMIN"))return;
-        if(Set.of("listings","offers","lots","mixed","merchants").contains(kind)&&user.has("REVIEWER"))return;
-        if(Set.of("roles","roleBindings").contains(kind)&&(user.has("ADMIN")||(!target.merchantId().isBlank()&&s.hasMerchantPermission(tx,a,target.merchantId(),"merchant.staff.manage"))))return;
-        if(Set.of("orders","payments","vouchers","refunds","reconciliation").contains(kind)&&user.has("FINANCE"))return;
-        if(Set.of("orders","shipments","aftersales").contains(kind)&&user.has("SUPPORT"))return;
-        if(!target.merchantId().isBlank()&&!Set.of("vouchers","reconciliation","inbox","audit","outbox").contains(kind)&&s.hasMerchantPermission(tx,a,target.merchantId(),permission(kind)))return;
+        if(Set.of("roles","roleBindings").contains(kind)){
+            if(target.merchantId().isBlank()?s.hasPlatformPermission(tx,a,"platform.role.manage"):s.hasMerchantPermission(tx,a,target.merchantId(),"merchant.staff.manage"))return;
+            throw new BusinessException("NOT_FOUND");
+        }
+        if(kind.equals("merchants")&&s.hasPlatformPermission(tx,a,"platform.merchant.review"))return;
+        if(kind.equals("lots")&&s.hasPlatformAny(tx,a,Set.of("platform.clearance.review","platform.catalog.manage")))return;
+        if(Set.of("offers","mixed").contains(kind)&&s.hasPlatformAny(tx,a,Set.of("platform.wholesale.review","platform.catalog.manage")))return;
+        if(kind.equals("listings")){
+            String scenePerm=((Listing)target).scene().equals("CLEARANCE")?"platform.clearance.review":"platform.wholesale.review";
+            if(s.hasPlatformAny(tx,a,Set.of(scenePerm,"platform.catalog.manage")))return;
+        }
+        if(Set.of("payments","vouchers","refunds").contains(kind)&&s.hasPlatformAny(tx,a,Set.of("platform.payment.verify","platform.reconciliation.read")))return;
+        if(kind.equals("reconciliation")&&s.hasPlatformPermission(tx,a,"platform.reconciliation.read"))return;
+        if(kind.equals("orders")&&s.hasPlatformAny(tx,a,Set.of("platform.order.read","platform.aftersales.decide","platform.payment.verify")))return;
+        if(kind.equals("shipments")&&s.hasPlatformPermission(tx,a,"platform.order.read"))return;
+        if(kind.equals("aftersales")&&s.hasPlatformPermission(tx,a,"platform.aftersales.decide"))return;
+        if(!target.merchantId().isBlank()&&!Set.of("vouchers","reconciliation","inbox","audit","outbox").contains(kind)){
+            if(kind.equals("merchants")&&!s.merchantPermissions(tx,a,target.merchantId()).isEmpty())return;
+            if(kind.equals("listings")){
+                var perms=((Listing)target).scene().equals("CLEARANCE")?Set.of("merchant.clearance.create","merchant.clearance.edit","merchant.inventory.read"):Set.of("merchant.wholesale.create","merchant.wholesale.edit","merchant.inventory.read");
+                if(s.hasMerchantAny(tx,a,target.merchantId(),perms))return;
+            }else if(!kind.equals("merchants")&&s.hasMerchantAny(tx,a,target.merchantId(),merchantReadPermissions(kind)))return;
+        }
         throw new BusinessException("NOT_FOUND");
     }
-    private void platformRead(Repository tx,Actor a,String view){if(Set.of("listings","offers","lots","mixed","merchants").contains(view))s.role(tx,a,"REVIEWER");else if(Set.of("payments","vouchers","refunds","reconciliation").contains(view))s.role(tx,a,"FINANCE");else s.role(tx,a,"SUPPORT");}
-    private String permission(String kind){return switch(kind){case "listings","offers","lots","mixed","inventory","quotes","appointments"->"CATALOG";case "roles","roleBindings"->"merchant.staff.manage";case "aftersales","payments","refunds"->"AFTERSALES";default->"FULFILLMENT";};}
+    private void platformRead(Repository tx,Actor a,String view){
+        switch(view){
+            case "merchants"->s.platform(tx,a,"platform.merchant.review");
+            case "lots"->s.platformAny(tx,a,Set.of("platform.clearance.review","platform.catalog.manage"));
+            case "offers","mixed"->s.platformAny(tx,a,Set.of("platform.wholesale.review","platform.catalog.manage"));
+            case "listings"->s.platformAny(tx,a,Set.of("platform.clearance.review","platform.wholesale.review","platform.catalog.manage"));
+            case "payments","vouchers","refunds"->s.platformAny(tx,a,Set.of("platform.payment.verify","platform.reconciliation.read"));
+            case "reconciliation"->s.platform(tx,a,"platform.reconciliation.read");
+            case "aftersales"->s.platform(tx,a,"platform.aftersales.decide");
+            case "orders","shipments"->s.platformAny(tx,a,Set.of("platform.order.read","platform.aftersales.decide"));
+            default->throw new BusinessException("FORBIDDEN");
+        }
+    }
+    private Set<String> merchantReadPermissions(String kind){
+        return switch(kind){
+            case "lots"->Set.of("merchant.clearance.create","merchant.clearance.edit","merchant.inventory.read");
+            case "offers","mixed"->Set.of("merchant.wholesale.create","merchant.wholesale.edit","merchant.inventory.read");
+            case "listings"->Set.of("merchant.clearance.create","merchant.clearance.edit","merchant.wholesale.create","merchant.wholesale.edit","merchant.inventory.read");
+            case "inventory"->Set.of("merchant.inventory.read","merchant.inventory.adjust");
+            case "quotes","appointments"->Set.of("merchant.quote.read","merchant.quote.reply");
+            case "roles","roleBindings"->Set.of("merchant.staff.manage");
+            case "aftersales","payments","refunds"->Set.of("merchant.aftersales.read","merchant.aftersales.review","merchant.refund.request");
+            case "orders","shipments"->Set.of("merchant.order.read","merchant.order.ship","merchant.pickup.verify");
+            default->throw new BusinessException("FORBIDDEN");
+        };
+    }
     private Class<? extends Aggregate>resourceType(String kind){return switch(kind){case "orders"->TradeOrder.class;case "merchants"->Merchant.class;case "roles"->RoleDefinition.class;case "roleBindings"->RoleBinding.class;case "listings"->Listing.class;case "lots"->ClearanceLot.class;case "offers"->WholesaleOffer.class;case "mixed"->MixedBatchPolicy.class;case "inventory"->InventoryItem.class;case "quotes"->Quotation.class;case "appointments"->Appointment.class;case "payments"->PaymentOrder.class;case "vouchers"->PaymentVoucher.class;case "refunds"->RefundOrder.class;case "shipments"->Shipment.class;case "aftersales"->AfterSalesCase.class;case "reconciliation"->Reconciliation.class;case "inbox"->InboxEntry.class;case "audit"->AuditEntry.class;case "outbox"->OutboxEvent.class;default->throw new BusinessException("NOT_FOUND");};}
     private static String blank(String value){return value==null||value.isBlank()?null:value;}
 }

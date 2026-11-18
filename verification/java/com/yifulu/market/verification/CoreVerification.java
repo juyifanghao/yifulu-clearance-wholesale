@@ -152,6 +152,75 @@ public final class CoreVerification {
         test("T089_clearance_reserved_batch_cannot_revise",f->{var lot=f.lot("TAKE_ALL",2);f.order(lot.id(),1);f.cat.suspendListing(SELLER,f.key(),new Commands.ListingSuspend(lot.id(),"修改"));reject("RESERVED_LOT_CANNOT_CHANGE",()->f.cat.reviseClearance(SELLER,f.key(),new Commands.ClearanceRevise(lot.id(),0,"修改",900,true,lot.disclosure(),lot.deliveryMethods(),0,lot.expiresAt())));});
         test("T090_order_snapshot_photo_survives_unpublish",f->{var lot=f.lot("PIECE",3);var order=f.order(lot.id(),1);String image=lot.disclosure().images().get(0);f.cat.suspendListing(SELLER,f.key(),new Commands.ListingSuspend(lot.id(),"下架商品但保留合同证据"));eq(f.ops.orderProductEvidence(BUYER,order.id(),image).id(),image);reject("NOT_FOUND",()->f.ops.orderProductEvidence(OTHER,order.id(),image));});
         test("T091_order_media_rejects_unrelated_private_proof",f->{var lot=f.lot("PIECE",3);var order=f.order(lot.id(),1);String proof=f.proof(SELLER,"QUALIFICATION").id();reject("NOT_FOUND",()->f.ops.orderProductEvidence(BUYER,order.id(),proof));});
+        test("T094_dynamic_merchant_least_privilege_and_cross_merchant_isolation",f->{
+            var x=f.offer(1,1,5);var order=f.order(x.id(),1);f.paid(order);
+            var role=f.authorization.create(SELLER,f.key(),new Commands.RoleCreate("MERCHANT",f.merchant.id(),"ONLY_STOCK_ADJUST","仅库存调整",Set.of("merchant.inventory.adjust")));
+            f.authorization.bind(SELLER,f.key(),new Commands.RoleBindingChange(OTHER.userId(),role.id(),"MERCHANT",f.merchant.id(),true));
+            var inv=f.query.resource(OTHER,"inventory",x.id());eq(inv.id(),x.id());
+            f.cat.stock(OTHER,f.key(),new Commands.StockAdjust(x.id(),inv.version(),2,"授权库存调整"));
+            reject("FORBIDDEN",()->f.cat.reprice(OTHER,f.key(),new Commands.Reprice(x.id(),x.version(),1,1,List.of(new WholesaleOffer.Tier(1,1200)))));
+            reject("FORBIDDEN",()->f.fulfill.ship(OTHER,f.key(),new Commands.Ship(order.id(),Map.of(order.lines().get(0).lineId(),1),"物流","单号",null,null)));
+            reject("FORBIDDEN",()->f.query.list(OTHER,"orders","merchant",f.merchant.id(),null,null));
+            reject("NOT_FOUND",()->f.query.resource(OTHER,"orders",order.id()));
+            var bProof=f.proof(BUYER,"QUALIFICATION");var m2=f.cat.apply(BUYER,f.key(),new Commands.MerchantApply("第二家独立商家",bProof.id(),Set.of("GENERAL")));
+            m2=f.cat.reviewMerchant(REVIEWER,f.key(),new Commands.MerchantReview(m2.id(),true,"审核通过","payee-2"));
+            var bImg=f.proof(BUYER,"PRODUCT");var y=f.cat.wholesale(BUYER,f.key(),new Commands.WholesaleCreate(m2.id(),"spu-b","sku-b","他店商品","GENERAL","件",1,1,List.of(new WholesaleOffer.Tier(1,800)),"",Set.of("SHIP"),0,"说明",List.of(bImg.id()),5));
+            String m2Id=m2.id();
+            reject("FORBIDDEN",()->f.cat.stock(OTHER,f.key(),new Commands.StockAdjust(y.id(),0,1,"跨店越权调库存")));
+            reject("FORBIDDEN",()->f.query.list(OTHER,"inventory","merchant",m2Id,null,null));
+            reject("NOT_FOUND",()->f.query.resource(OTHER,"inventory",y.id()));
+        });
+        test("T095_dynamic_platform_role_scene_isolation_and_role_disable",f->{
+            var role=f.authorization.create(ADMIN,f.key(),new Commands.RoleCreate("PLATFORM","","CLEARANCE_REVIEW_ONLY","清仓专项审核",Set.of("platform.clearance.review")));
+            f.authorization.bind(ADMIN,f.key(),new Commands.RoleBindingChange(OTHER.userId(),role.id(),"PLATFORM","",true));
+            var img=f.proof(SELLER,"PRODUCT");var disc=new Disclosure("USED_EQUIPMENT","如实披露划痕",2021,"测试城市",List.of(img.id()),"交付条款","售后条款","v2.1");
+            var lot1=f.cat.clearance(SELLER,f.key(),new Commands.ClearanceCreate(f.merchant.id(),"待审清仓1","EQUIPMENT","PIECE",List.of(new ClearanceLot.AssetLine(f.key(),"货架",2,"件")),5000,false,disc,Set.of("SHIP"),0,f.time.instant().plusSeconds(86400)));
+            var off1=f.cat.wholesale(SELLER,f.key(),new Commands.WholesaleCreate(f.merchant.id(),"spu-p","sku-p","待审批发1","GENERAL","件",1,1,List.of(new WholesaleOffer.Tier(1,500)),"",Set.of("SHIP"),0,"说明",List.of(img.id()),10));
+            eq(f.cat.reviewListing(OTHER,f.key(),new Commands.ListingReview(lot1.id(),lot1.version(),true,"动态清仓审核通过")).state(),"PUBLISHED");
+            reject("FORBIDDEN",()->f.cat.reviewListing(OTHER,f.key(),new Commands.ListingReview(off1.id(),off1.version(),true,"越权审核批发")));
+            reject("FORBIDDEN",()->f.cat.suspendListing(OTHER,f.key(),new Commands.ListingSuspend(lot1.id(),"无下架管理权")));
+            f.authorization.update(ADMIN,f.key(),new Commands.RoleUpdate(role.id(),"清仓专项审核(停用)",Set.of("platform.clearance.review"),false));
+            var lot2=f.cat.clearance(SELLER,f.key(),new Commands.ClearanceCreate(f.merchant.id(),"待审清仓2","EQUIPMENT","PIECE",List.of(new ClearanceLot.AssetLine(f.key(),"推车",2,"件")),5000,false,disc,Set.of("SHIP"),0,f.time.instant().plusSeconds(86400)));
+            reject("FORBIDDEN",()->f.cat.reviewListing(OTHER,f.key(),new Commands.ListingReview(lot2.id(),lot2.version(),true,"停用角色后审核")));
+        });
+        test("T096_reviewer_cannot_approve_merchant_where_dynamic_member",f->{
+            var mRole=f.authorization.create(SELLER,f.key(),new Commands.RoleCreate("MERCHANT",f.merchant.id(),"MERCHANT_ORDER_VIEWER","订单查看",Set.of("merchant.order.read")));
+            f.authorization.bind(SELLER,f.key(),new Commands.RoleBindingChange(REVIEWER.userId(),mRole.id(),"MERCHANT",f.merchant.id(),true));
+            var img=f.proof(SELLER,"PRODUCT");var off=f.cat.wholesale(SELLER,f.key(),new Commands.WholesaleCreate(f.merchant.id(),"spu-s","sku-s","自审测试商品","GENERAL","件",1,1,List.of(new WholesaleOffer.Tier(1,500)),"",Set.of("SHIP"),0,"说明",List.of(img.id()),5));
+            reject("SELF_APPROVAL_FORBIDDEN",()->f.cat.reviewListing(REVIEWER,f.key(),new Commands.ListingReview(off.id(),off.version(),true,"禁止审核所属商家商品")));
+            reject("SELF_APPROVAL_FORBIDDEN",()->f.cat.suspendMerchant(REVIEWER,f.key(),new Commands.MerchantSuspend(f.merchant.id(),"禁止处置所属商家")));
+            var bProof=f.proof(BUYER,"QUALIFICATION");var m2=f.cat.apply(BUYER,f.key(),new Commands.MerchantApply("关联审核员申请商家",bProof.id(),Set.of("GENERAL")));
+            var m2Role=f.authorization.create(BUYER,f.key(),new Commands.RoleCreate("MERCHANT",m2.id(),"APPLICANT_STAFF","准入前成员",Set.of("merchant.order.read")));
+            f.authorization.bind(BUYER,f.key(),new Commands.RoleBindingChange(REVIEWER.userId(),m2Role.id(),"MERCHANT",m2.id(),true));
+            reject("SELF_APPROVAL_FORBIDDEN",()->f.cat.reviewMerchant(REVIEWER,f.key(),new Commands.MerchantReview(m2.id(),true,"禁止审核所属商家准入","payee-x")));
+        });
+        test("T097_me_endpoint_reflects_dynamic_roles_and_revocation",f->{
+            var o=f.order(f.offer(1,1,5).id(),1);f.paid(o);
+            var mRole=f.authorization.create(SELLER,f.key(),new Commands.RoleCreate("MERCHANT",f.merchant.id(),"MERCHANT_SHIPPER","发货专员",Set.of("merchant.order.ship")));
+            var pRole=f.authorization.create(ADMIN,f.key(),new Commands.RoleCreate("PLATFORM","","PLATFORM_ORDER_AUDITOR","平台订单巡检",Set.of("platform.order.read")));
+            f.authorization.bind(SELLER,f.key(),new Commands.RoleBindingChange(OTHER.userId(),mRole.id(),"MERCHANT",f.merchant.id(),true));
+            f.authorization.bind(ADMIN,f.key(),new Commands.RoleBindingChange(OTHER.userId(),pRole.id(),"PLATFORM","",true));
+            var me=f.query.me(OTHER);
+            eq(me.get("platformRoles"),Set.of("PLATFORM_ORDER_AUDITOR"));
+            eq(me.get("permissions"),Set.of("platform.order.read"));
+            @SuppressWarnings("unchecked") var merchants=(List<Map<String,Object>>)me.get("merchants");
+            eq(merchants.size(),1);eq(merchants.get(0).get("id"),f.merchant.id());eq(merchants.get(0).get("permissions"),Set.of("merchant.order.ship"));
+            f.fulfill.ship(OTHER,f.key(),new Commands.Ship(o.id(),Map.of(o.lines().get(0).lineId(),1),"顺丰","SF001",null,null));
+            eq(f.query.list(OTHER,"orders","platform",null,null,null).items().size(),1);
+            f.authorization.bind(SELLER,f.key(),new Commands.RoleBindingChange(OTHER.userId(),mRole.id(),"MERCHANT",f.merchant.id(),false));
+            f.authorization.bind(ADMIN,f.key(),new Commands.RoleBindingChange(OTHER.userId(),pRole.id(),"PLATFORM","",false));
+            var revoked=f.query.me(OTHER);
+            eq(revoked.get("platformRoles"),Set.of());eq(revoked.get("permissions"),Set.of());eq(((List<?>)revoked.get("merchants")).size(),0);
+        });
+        test("T098_role_catalog_validation_and_scope_query_isolation",f->{
+            reject("UNKNOWN_PERMISSION_CODE",()->f.authorization.create(SELLER,f.key(),new Commands.RoleCreate("MERCHANT",f.merchant.id(),"BAD_CODE","未知权限",Set.of("merchant.super.hack"))));
+            reject("ROLE_PERMISSION_SCOPE_MISMATCH",()->f.authorization.create(SELLER,f.key(),new Commands.RoleCreate("MERCHANT",f.merchant.id(),"CROSS_SCOPE","跨域权限",Set.of("platform.order.read"))));
+            var mRole=f.authorization.create(SELLER,f.key(),new Commands.RoleCreate("MERCHANT",f.merchant.id(),"MERCHANT_QUOTE_STAFF","报价员",Set.of("merchant.quote.read","merchant.quote.reply")));
+            var pRole=f.authorization.create(ADMIN,f.key(),new Commands.RoleCreate("PLATFORM","","PLATFORM_FINANCE_RECON","对账员",Set.of("platform.reconciliation.read")));
+            var platformRoles=f.query.list(ADMIN,"roles","platform",null,null,null).items();
+            yes(platformRoles.stream().anyMatch(r->((RoleDefinition)r).id().equals(pRole.id())));
+            yes(platformRoles.stream().noneMatch(r->((RoleDefinition)r).id().equals(mRole.id())));
+        });
         System.out.println("RESULT passed="+passed+" failed="+failed);if(failed>0)throw new AssertionError(String.join("\n",failures));
     }
 }

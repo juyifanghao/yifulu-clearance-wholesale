@@ -16,18 +16,57 @@ public final class CaseSupport {
     public Instant now(){return clock.instant();}
     public UserAccount user(Repository tx,Actor actor){var user=tx.get(UserAccount.class,actor.userId());require(user.enabled(),"ACCOUNT_DISABLED");return user;}
     public void role(Repository tx,Actor actor,String role){require(user(tx,actor).has(role),"FORBIDDEN");}
+    public void platform(Repository tx,Actor actor,String permission){require(hasPlatformPermission(tx,actor,permission),"FORBIDDEN");}
+    public void platformAny(Repository tx,Actor actor,Set<String> permissions){require(hasPlatformAny(tx,actor,permissions),"FORBIDDEN");}
+    public boolean hasPlatformPermission(Repository tx,Actor actor,String permission){return platformPermissions(tx,actor).contains(permission);}
+    public boolean hasPlatformAny(Repository tx,Actor actor,Set<String> permissions){var granted=platformPermissions(tx,actor);return permissions.stream().anyMatch(granted::contains);}
+    public Set<String> platformPermissions(Repository tx,Actor actor){
+        var u=user(tx,actor);if(u.has("ADMIN"))return PermissionCatalog.ALL;
+        var out=new TreeSet<>(u.permissions());out.addAll(dynamicPermissions(tx,actor.userId(),"PLATFORM",""));return Collections.unmodifiableSet(out);
+    }
+    public Set<String> platformRoles(Repository tx,Actor actor){
+        var u=user(tx,actor);var out=new TreeSet<>(u.platformRoles());out.addAll(dynamicRoleCodes(tx,actor.userId(),"PLATFORM",""));return Collections.unmodifiableSet(out);
+    }
     public Merchant merchant(Repository tx,Actor actor,String id,String permission){var merchant=tx.get(Merchant.class,id);require(hasMerchantPermission(tx,actor,id,permission),"FORBIDDEN");return merchant;}
-    public boolean hasMerchantPermission(Repository tx,Actor actor,String id,String permission){user(tx,actor);var merchant=tx.get(Merchant.class,id);return merchant.permitted(actor.userId(),permission)||dynamicMerchantPermission(tx,actor,id,permission);}
+    public Merchant merchantAny(Repository tx,Actor actor,String id,Set<String> permissions){var merchant=tx.get(Merchant.class,id);require(hasMerchantAny(tx,actor,id,permissions),"FORBIDDEN");return merchant;}
+    public boolean hasMerchantPermission(Repository tx,Actor actor,String id,String permission){return merchantPermissions(tx,actor,id).contains(permission);}
+    public boolean hasMerchantAny(Repository tx,Actor actor,String id,Set<String> permissions){var granted=merchantPermissions(tx,actor,id);return permissions.stream().anyMatch(granted::contains);}
+    public Set<String> merchantPermissions(Repository tx,Actor actor,String id){
+        user(tx,actor);var merchant=tx.get(Merchant.class,id);
+        var out=new TreeSet<>(merchant.permissions(actor.userId()));out.addAll(dynamicPermissions(tx,actor.userId(),"MERCHANT",id));return Collections.unmodifiableSet(out);
+    }
+    public Set<String> merchantRoles(Repository tx,Actor actor,String id){
+        user(tx,actor);var merchant=tx.get(Merchant.class,id);
+        var out=new TreeSet<>(merchant.members().getOrDefault(actor.userId(),Set.of()));out.addAll(dynamicRoleCodes(tx,actor.userId(),"MERCHANT",id));return Collections.unmodifiableSet(out);
+    }
     public boolean isMerchantMember(Repository tx,Actor actor,String id){
         user(tx,actor);var merchant=tx.get(Merchant.class,id);if(merchant.ownerId().equals(actor.userId())||merchant.members().containsKey(actor.userId()))return true;
-        return tx.query(RoleBinding.class,new Repository.Query(actor.userId(),id,"ACTIVE",null,100)).stream().findAny().isPresent();
+        return !activeBindings(tx,actor.userId(),"MERCHANT",id).isEmpty();
     }
-    private boolean dynamicMerchantPermission(Repository tx,Actor actor,String merchantId,String permission){
-        for(var binding:tx.query(RoleBinding.class,new Repository.Query(actor.userId(),merchantId,"ACTIVE",null,100))){
+    private List<RoleBinding> activeBindings(Repository tx,String userId,String scopeType,String scopeId){
+        String target=scopeType.equals("MERCHANT")?scopeId:"";var out=new ArrayList<RoleBinding>();String cursor=null;
+        do{var page=tx.query(RoleBinding.class,new Repository.Query(userId,target,"ACTIVE",cursor,100));
+            for(var b:page)if(b.scopeType().equals(scopeType)&&b.scopeId().equals(target))out.add(b);
+            cursor=page.size()==100?page.get(page.size()-1).id():null;
+        }while(cursor!=null);
+        return out;
+    }
+    private Set<String> dynamicPermissions(Repository tx,String userId,String scopeType,String scopeId){
+        var out=new TreeSet<String>();String prefix=scopeType.equals("PLATFORM")?"platform.":"merchant.";
+        for(var binding:activeBindings(tx,userId,scopeType,scopeId)){
             var role=tx.find(RoleDefinition.class,binding.roleId());
-            if(role.isPresent()&&role.get().enabled()&&role.get().scopeType().equals("MERCHANT")&&role.get().permissions().contains(permission))return true;
+            if(role.isPresent()&&role.get().enabled()&&role.get().scopeType().equals(scopeType)&&role.get().scopeId().equals(binding.scopeId()))
+                for(String p:role.get().permissions())if(PermissionCatalog.ALL.contains(p)&&p.startsWith(prefix))out.add(p);
         }
-        return false;
+        return out;
+    }
+    private Set<String> dynamicRoleCodes(Repository tx,String userId,String scopeType,String scopeId){
+        var out=new TreeSet<String>();
+        for(var binding:activeBindings(tx,userId,scopeType,scopeId)){
+            var role=tx.find(RoleDefinition.class,binding.roleId());
+            if(role.isPresent()&&role.get().enabled()&&role.get().scopeType().equals(scopeType)&&role.get().scopeId().equals(binding.scopeId()))out.add(role.get().code());
+        }
+        return out;
     }
     public void owner(Actor actor,Aggregate value){require(value.ownerId().equals(actor.userId()),"NOT_FOUND");}
     public <T extends Aggregate>T write(Actor actor,String command,String key,Object payload,Class<T>type,Consumer<Repository>guard,Function<Repository,T>action){

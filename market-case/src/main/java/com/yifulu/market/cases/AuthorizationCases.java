@@ -18,9 +18,14 @@ public final class AuthorizationCases {
                 tx -> {
                     validatePermissions(command.scopeType(), command.permissions());
                     String scopeId = command.scopeType().equals("MERCHANT") ? Checks.text(command.scopeId(), "ROLE_SCOPE_ID", 80) : "";
-                    for (var role : tx.query(RoleDefinition.class, new Repository.Query(null, scopeId.isBlank() ? null : scopeId, null, null, 500))) {
-                        require(!role.code().equals(command.code()) || !role.scopeType().equals(command.scopeType()), "ROLE_CODE_CONFLICT");
-                    }
+                    String cursor = null;
+                    do {
+                        var page = tx.query(RoleDefinition.class, new Repository.Query(null, scopeId, null, cursor, 100));
+                        for (var role : page) {
+                            require(!role.code().equals(command.code()) || !role.scopeType().equals(command.scopeType()), "ROLE_CODE_CONFLICT");
+                        }
+                        cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
+                    } while (cursor != null);
                     var role = new RoleDefinition(s.id("role"), 0, command.scopeType(), scopeId, command.code(), command.name(), command.permissions(), true);
                     tx.save(role, -1); s.emit(tx, actor, "RoleCreated", role); return role;
                 });
@@ -46,7 +51,13 @@ public final class AuthorizationCases {
                     String scopeId = command.scopeType().equals("MERCHANT") ? Checks.text(command.scopeId(), "ROLE_SCOPE_ID", 80) : "";
                     require(role.scopeId().equals(scopeId), "ROLE_SCOPE_MISMATCH");
                     require(role.enabled() || !command.enabled(), "ROLE_DISABLED");
-                    var existing = tx.query(RoleBinding.class, new Repository.Query(command.userId(), scopeId.isBlank() ? null : scopeId, null, null, 100)).stream().filter(x -> x.roleId().equals(role.id())).findFirst();
+                    Optional<RoleBinding> existing = Optional.empty();
+                    String cursor = null;
+                    do {
+                        var page = tx.query(RoleBinding.class, new Repository.Query(command.userId(), scopeId, null, cursor, 100));
+                        existing = page.stream().filter(x -> x.roleId().equals(role.id())).findFirst();
+                        cursor = existing.isEmpty() && page.size() == 100 ? page.get(page.size() - 1).id() : null;
+                    } while (cursor != null);
                     RoleBinding next;
                     if (existing.isPresent()) { var old = existing.get(); next = old.enable(command.enabled()); tx.save(next, old.version()); }
                     else { next = new RoleBinding(s.id("binding"), 0, command.userId(), command.scopeType(), scopeId, role.id(), command.enabled()); tx.save(next, -1); }

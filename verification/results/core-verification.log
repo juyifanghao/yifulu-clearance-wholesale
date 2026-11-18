@@ -1,3 +1,4 @@
+Picked up JAVA_TOOL_OPTIONS: -Dfile.encoding=UTF-8 -Dsun.stdout.encoding=UTF-8 -Dsun.stderr.encoding=UTF-8
 PASS T001 Money_nonnegative_and_overflow
 PASS T002 JSON_duplicate_keys_rejected
 PASS T003 JSON_integer_not_truncated
@@ -68,20 +69,7 @@ PASS T067 active_refund_blocks_new_shipment
 PASS T068 merchant_suspension_does_not_block_existing_fulfillment
 PASS T069 private_order_other_buyer_rejected
 PASS T070 merchant_member_permission_revocation_immediate
-FAIL T092_dynamic_role_binding_scope_and_revoke: com.yifulu.market.types.BusinessException: FORBIDDEN
-com.yifulu.market.types.BusinessException: FORBIDDEN
-	at com.yifulu.market.types.BusinessException.require(BusinessException.java:7)
-	at com.yifulu.market.cases.CaseSupport.merchant(CaseSupport.java:19)
-	at com.yifulu.market.cases.CatalogCases.lambda$stock$24(CatalogCases.java:43)
-	at com.yifulu.market.cases.CaseSupport.lambda$write$0(CaseSupport.java:36)
-	at com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork.transact(MemoryUnitOfWork.java:11)
-	at com.yifulu.market.cases.CaseSupport.write(CaseSupport.java:35)
-	at com.yifulu.market.cases.CatalogCases.stock(CatalogCases.java:43)
-	at com.yifulu.market.verification.CoreVerification.lambda$main$124(CoreVerification.java:132)
-	at com.yifulu.market.verification.CoreVerification.lambda$test$0(CoreVerification.java:60)
-	at com.yifulu.market.verification.CoreVerification.check(CoreVerification.java:59)
-	at com.yifulu.market.verification.CoreVerification.test(CoreVerification.java:60)
-	at com.yifulu.market.verification.CoreVerification.main(CoreVerification.java:132)
+PASS T092_dynamic_role_binding_scope_and_revoke
 PASS T093_role_permissions_are_scope_checked
 PASS T071 outbox_duplicate_dispatch_deduplicated
 PASS T072 outbox_failed_delivery_retries_without_inbox
@@ -104,6 +92,9 @@ PASS T088_clearance_revise_requires_suspend_and_new_review
 PASS T089_clearance_reserved_batch_cannot_revise
 PASS T090_order_snapshot_photo_survives_unpublish
 PASS T091_order_media_rejects_unrelated_private_proof
-RESULT passed=92 failed=1
-Exception in thread "main" java.lang.AssertionError: T092_dynamic_role_binding_scope_and_revoke: com.yifulu.market.types.BusinessException: FORBIDDEN
-	at com.yifulu.market.verification.CoreVerification.main(CoreVerification.java:155)
+PASS T094_dynamic_merchant_least_privilege_and_cross_merchant_isolation
+PASS T095_dynamic_platform_role_scene_isolation_and_role_disable
+PASS T096_reviewer_cannot_approve_merchant_where_dynamic_member
+PASS T097_me_endpoint_reflects_dynamic_roles_and_revocation
+PASS T098_role_catalog_validation_and_scope_query_isolation
+RESULT passed=98 failed=0
