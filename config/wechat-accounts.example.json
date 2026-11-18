@@ -1,0 +1,21 @@
+[
+  {
+    "key": "merchant-example",
+    "merchantId": "REPLACE_INTERNAL_MERCHANT_ID",
+    "payeeRef": "REPLACE_APPROVED_PAYEE_REF",
+    "mode": "DIRECT",
+    "appId": "REPLACE_NEW_MINIPROGRAM_APPID",
+    "spAppId": "",
+    "mchId": "1900000001",
+    "subMchId": "",
+    "merchantSerial": "REPLACE_API_CERT_SERIAL",
+    "privateKeyFile": "/run/secrets/merchant-api-private.pem",
+    "apiV3KeyEnv": "WX_MERCHANT_API_V3_KEY",
+    "trustedPublicKeyFiles": {
+      "PUB_KEY_ID_REPLACE": "/run/secrets/wechat-public.pem"
+    },
+    "paymentNotifyUrl": "https://REPLACE_HOST/api/wechat/notify/merchant-example",
+    "refundNotifyUrl": "https://REPLACE_HOST/api/wechat/notify/merchant-example",
+    "approvalReference": "REPLACE_BUSINESS_APPROVAL_RECORD"
+  }
+]

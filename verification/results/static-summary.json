@@ -1,0 +1,271 @@
+{
+  "checks": [
+    {
+      "name": "JSON FILE_MANIFEST.json",
+      "result": "PASS"
+    },
+    {
+      "name": "JSON clients\\admin-web\\package-lock.json",
+      "result": "PASS"
+    },
+    {
+      "name": "JSON clients\\admin-web\\package.json",
+      "result": "PASS"
+    },
+    {
+      "name": "JSON clients\\admin-web\\tsconfig.json",
+      "result": "PASS"
+    },
+    {
+      "name": "JSON clients\\mini-program\\app.json",
+      "result": "PASS"
+    },
+    {
+      "name": "JSON clients\\mini-program\\project.config.json",
+      "result": "PASS"
+    },
+    {
+      "name": "JSON clients\\mini-program\\sitemap.json",
+      "result": "PASS"
+    },
+    {
+      "name": "JSON clients\\mini-program\\pages\\aftersales\\index.json",
+      "result": "PASS"
+    },
+    {
+      "name": "JSON clients\\mini-program\\pages\\cart\\index.json",
+      "result": "PASS"
+    },
+    {
+      "name": "JSON clients\\mini-program\\pages\\checkout\\index.json",
+      "result": "PASS"
+    },
+    {
+      "name": "JSON clients\\mini-program\\pages\\clearance\\index.json",
+      "result": "PASS"
+    },
+    {
+      "name": "JSON clients\\mini-program\\pages\\detail\\index.json",
+      "result": "PASS"
+    },
+    {
+      "name": "JSON clients\\mini-program\\pages\\home\\index.json",
+      "result": "PASS"
+    },
+    {
+      "name": "JSON clients\\mini-program\\pages\\login\\index.json",
+      "result": "PASS"
+    },
+    {
+      "name": "JSON clients\\mini-program\\pages\\order\\index.json",
+      "result": "PASS"
+    },
+    {
+      "name": "JSON clients\\mini-program\\pages\\orders\\index.json",
+      "result": "PASS"
+    },
+    {
+      "name": "JSON clients\\mini-program\\pages\\quotes\\index.json",
+      "result": "PASS"
+    },
+    {
+      "name": "JSON clients\\mini-program\\pages\\wholesale\\index.json",
+      "result": "PASS"
+    },
+    {
+      "name": "JSON config\\wechat-accounts.example.json",
+      "result": "PASS"
+    },
+    {
+      "name": "JSON docs\\traceability.json",
+      "result": "PASS"
+    },
+    {
+      "name": "JSON docs\\api\\command-registry.json",
+      "result": "PASS"
+    },
+    {
+      "name": "JSON docs\\api\\openapi.json",
+      "result": "PASS"
+    },
+    {
+      "name": "XML pom.xml",
+      "result": "PASS"
+    },
+    {
+      "name": "XML market-api\\pom.xml",
+      "result": "PASS"
+    },
+    {
+      "name": "XML market-app\\pom.xml",
+      "result": "PASS"
+    },
+    {
+      "name": "XML market-case\\pom.xml",
+      "result": "PASS"
+    },
+    {
+      "name": "XML market-domain\\pom.xml",
+      "result": "PASS"
+    },
+    {
+      "name": "XML market-infrastructure\\pom.xml",
+      "result": "PASS"
+    },
+    {
+      "name": "XML market-trigger\\pom.xml",
+      "result": "PASS"
+    },
+    {
+      "name": "XML market-types\\pom.xml",
+      "result": "PASS"
+    },
+    {
+      "name": "JS clients\\mini-program\\app.js",
+      "result": "PASS"
+    },
+    {
+      "name": "JS clients\\mini-program\\config.js",
+      "result": "PASS"
+    },
+    {
+      "name": "JS clients\\mini-program\\integration\\yifulu-entry-example.js",
+      "result": "PASS"
+    },
+    {
+      "name": "JS clients\\mini-program\\pages\\aftersales\\index.js",
+      "result": "PASS"
+    },
+    {
+      "name": "JS clients\\mini-program\\pages\\cart\\index.js",
+      "result": "PASS"
+    },
+    {
+      "name": "JS clients\\mini-program\\pages\\checkout\\index.js",
+      "result": "PASS"
+    },
+    {
+      "name": "JS clients\\mini-program\\pages\\clearance\\index.js",
+      "result": "PASS"
+    },
+    {
+      "name": "JS clients\\mini-program\\pages\\detail\\index.js",
+      "result": "PASS"
+    },
+    {
+      "name": "JS clients\\mini-program\\pages\\home\\index.js",
+      "result": "PASS"
+    },
+    {
+      "name": "JS clients\\mini-program\\pages\\login\\index.js",
+      "result": "PASS"
+    },
+    {
+      "name": "JS clients\\mini-program\\pages\\order\\index.js",
+      "result": "PASS"
+    },
+    {
+      "name": "JS clients\\mini-program\\pages\\orders\\index.js",
+      "result": "PASS"
+    },
+    {
+      "name": "JS clients\\mini-program\\pages\\quotes\\index.js",
+      "result": "PASS"
+    },
+    {
+      "name": "JS clients\\mini-program\\pages\\wholesale\\index.js",
+      "result": "PASS"
+    },
+    {
+      "name": "JS clients\\mini-program\\utils\\api.js",
+      "result": "PASS"
+    },
+    {
+      "name": "JS clients\\mini-program\\utils\\ui.js",
+      "result": "PASS"
+    },
+    {
+      "name": "JS market-app\\src\\main\\resources\\static\\assets\\contracts.js",
+      "result": "PASS"
+    },
+    {
+      "name": "JS market-app\\src\\main\\resources\\static\\assets\\ui.js",
+      "result": "PASS"
+    },
+    {
+      "name": "JS market-app\\src\\main\\resources\\static\\console\\assets\\index-BnEK1oGZ.js",
+      "result": "PASS"
+    },
+    {
+      "name": "JS verification\\js\\client-verification.cjs",
+      "result": "PASS"
+    },
+    {
+      "name": "Python tools\\check_delivery.py",
+      "result": "PASS"
+    },
+    {
+      "name": "Python tools\\http_acceptance.py",
+      "result": "PASS"
+    },
+    {
+      "name": "Python tools\\run_local.py",
+      "result": "PASS"
+    },
+    {
+      "name": "Python tools\\verify.py",
+      "result": "PASS"
+    },
+    {
+      "name": "WXML XML-shape clients\\mini-program\\pages\\aftersales\\index.wxml",
+      "result": "PASS"
+    },
+    {
+      "name": "WXML XML-shape clients\\mini-program\\pages\\cart\\index.wxml",
+      "result": "PASS"
+    },
+    {
+      "name": "WXML XML-shape clients\\mini-program\\pages\\checkout\\index.wxml",
+      "result": "PASS"
+    },
+    {
+      "name": "WXML XML-shape clients\\mini-program\\pages\\clearance\\index.wxml",
+      "result": "PASS"
+    },
+    {
+      "name": "WXML XML-shape clients\\mini-program\\pages\\detail\\index.wxml",
+      "result": "PASS"
+    },
+    {
+      "name": "WXML XML-shape clients\\mini-program\\pages\\home\\index.wxml",
+      "result": "PASS"
+    },
+    {
+      "name": "WXML XML-shape clients\\mini-program\\pages\\login\\index.wxml",
+      "result": "PASS"
+    },
+    {
+      "name": "WXML XML-shape clients\\mini-program\\pages\\order\\index.wxml",
+      "result": "PASS"
+    },
+    {
+      "name": "WXML XML-shape clients\\mini-program\\pages\\orders\\index.wxml",
+      "result": "PASS"
+    },
+    {
+      "name": "WXML XML-shape clients\\mini-program\\pages\\quotes\\index.wxml",
+      "result": "PASS"
+    },
+    {
+      "name": "WXML XML-shape clients\\mini-program\\pages\\wholesale\\index.wxml",
+      "result": "PASS"
+    },
+    {
+      "name": "48 commands / 69 paths / 15 SDD",
+      "result": "PASS"
+    }
+  ],
+  "passed": 66,
+  "failed": 0,
+  "limits": "JSON/XML/Node syntax and static links only. NOT actual WXML compiler or Maven/Spring/MySQL."
+}

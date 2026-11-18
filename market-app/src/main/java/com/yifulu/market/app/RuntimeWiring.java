@@ -1,0 +1,32 @@
+package com.yifulu.market.app;
+import com.yifulu.market.cases.*;
+import com.yifulu.market.domain.shared.*;
+import com.yifulu.market.infrastructure.json.*;
+import com.yifulu.market.infrastructure.persistence.*;
+import com.yifulu.market.infrastructure.security.*;
+import com.yifulu.market.infrastructure.storage.*;
+import com.yifulu.market.infrastructure.integration.*;
+import com.yifulu.market.trigger.*;
+import java.nio.file.*;
+import java.time.*;
+import java.util.*;
+public final class RuntimeWiring implements AutoCloseable {
+    public final CaseSupport support;public final IdentityCases identity;public final ApiRouter router;public final ReliabilityJobs jobs;public final WechatPaymentCases wechat;private final UnitOfWork uow;
+    public RuntimeWiring(Map<String,String> env){
+        boolean live=Boolean.parseBoolean(env.getOrDefault("LIVE_MODE","false"));String backend=env.getOrDefault("STORE_BACKEND","file");
+        if(live&&!backend.equals("mysql"))throw new IllegalArgumentException("Production requires MySQL, not local snapshot storage");
+        String secret=env.get("PICKUP_SECRET");if(secret==null||secret.length()<32)throw new IllegalArgumentException("Set PICKUP_SECRET (32+ random characters)");
+        var codec=new RecordJsonCodec();var security=new SecurityAdapter(secret);Path dataDir=Path.of(env.getOrDefault("DATA_DIR","./runtime-data"));
+        if(backend.equals("mysql")){uow=new JdbcUnitOfWork(required(env,"JDBC_URL"),required(env,"DB_USER"),required(env,"DB_PASSWORD"),codec);}else if(backend.equals("file")){uow=new FileUnitOfWork(dataDir.resolve("local-database.json"),codec);}else throw new IllegalArgumentException("Unknown STORE_BACKEND");
+        var categories=new HashSet<>(Arrays.asList(env.getOrDefault("ALLOWED_CATEGORIES","GENERAL,EQUIPMENT,PACKAGING").split(",")));
+        var settings=new Settings(live,categories,Boolean.parseBoolean(env.getOrDefault("BANK_TRANSFER_ENABLED","false")),Boolean.parseBoolean(env.getOrDefault("TEST_PAYMENTS_ENABLED",live?"false":"true")),env.get("FUNDS_APPROVAL_REF"),env.get("CATEGORY_APPROVAL_REF"),Duration.ofMinutes(Long.parseLong(env.getOrDefault("RESERVATION_MINUTES","30"))),Duration.ofMinutes(5),Duration.ofDays(7));
+        support=new CaseSupport(uow,codec,security,Clock.systemUTC(),settings);
+        identity=new IdentityCases(support,new WechatIdentityAdapter(env.get("WECHAT_APP_ID"),env.get("WECHAT_APP_SECRET"),codec));
+        if(env.containsKey("BOOTSTRAP_ADMIN_LOGIN"))identity.bootstrap(required(env,"BOOTSTRAP_ADMIN_LOGIN"),required(env,"BOOTSTRAP_ADMIN_PASSWORD"));
+        var gateway=WechatV3Gateway.fromEnvironment(env,codec,Clock.systemUTC());var authorization=new AuthorizationCases(support);var catalog=new CatalogCases(support);var checkout=new CheckoutCases(support);var payments=new PaymentCases(support,gateway);var fulfillment=new FulfillmentCases(support);var afterSales=new AfterSalesCases(support);var operations=new OperationsCases(support,new LocalBlobStore(dataDir.resolve("private-evidence")));var queries=new QueryCases(support);jobs=new ReliabilityJobs(support,payments);
+        wechat=Boolean.parseBoolean(env.getOrDefault("WECHAT_PAY_ENABLED","false"))?new WechatPaymentCases(support,payments,afterSales,gateway):null;
+        router=new ApiRouter(support,identity,authorization,catalog,checkout,payments,fulfillment,afterSales,operations,queries,jobs);if(wechat!=null)router.enableWechat(wechat);
+    }
+    private static String required(Map<String,String>env,String key){String v=env.get(key);if(v==null||v.isBlank())throw new IllegalArgumentException("Missing "+key);return v;}
+    public void close(){uow.close();}
+}

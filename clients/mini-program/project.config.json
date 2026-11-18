@@ -1,0 +1,10 @@
+{
+  "appid": "touristappid",
+  "projectname": "yifulu-independent-market",
+  "compileType": "miniprogram",
+  "miniprogramRoot": "./",
+  "setting": {
+    "es6": true,
+    "minified": true
+  }
+}

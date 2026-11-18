@@ -1,0 +1,21 @@
+package com.yifulu.market.domain.catalog;
+import com.yifulu.market.domain.shared.*;
+import com.yifulu.market.types.*;
+import java.time.Instant;
+import static com.yifulu.market.types.BusinessException.require;
+/** 审核状态与库存可售状态分离。审核绑定内容版本，禁止 TOCTOU 放行旧版。 */
+public record Listing(String id,long version,String merchantId,String scene,String targetId,long contentVersion,
+                      String state,String reviewReason,Instant publishedAt) implements Aggregate {
+    public Listing{
+        require(java.util.Set.of("CLEARANCE","WHOLESALE").contains(scene),"INVALID_SCENE");
+        require(java.util.Set.of("PENDING_REVIEW","REJECTED","PUBLISHED","SUSPENDED").contains(state),"INVALID_LISTING_STATE");
+    }
+    public Listing review(boolean approved,String reason,long expectedContent,Instant now){
+        require(state.equals("PENDING_REVIEW"),"INVALID_LISTING_STATE");require(contentVersion==expectedContent,"CONTENT_VERSION_CONFLICT");
+        Checks.text(reason,"REVIEW_REASON",500);
+        return new Listing(id,version+1,merchantId,scene,targetId,contentVersion,approved?"PUBLISHED":"REJECTED",reason,approved?now:null);
+    }
+    public Listing suspend(String reason){require(state.equals("PUBLISHED"),"INVALID_LISTING_STATE");Checks.text(reason,"REASON",500);return new Listing(id,version+1,merchantId,scene,targetId,contentVersion,"SUSPENDED",reason,publishedAt);}
+    public Listing resubmit(long contentVersion){require(state.equals("REJECTED")||state.equals("SUSPENDED"),"INVALID_LISTING_STATE");return new Listing(id,version+1,merchantId,scene,targetId,contentVersion,"PENDING_REVIEW","",null);}
+    public void purchasable(){require(state.equals("PUBLISHED"),"LISTING_NOT_PUBLISHED");}
+}

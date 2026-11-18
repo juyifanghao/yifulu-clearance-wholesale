@@ -1,0 +1,18 @@
+flowchart TD
+  C1["用户提交商家申请 merchant.apply"]:::cmd --> R1["材料归属 / 类目白名单 / 不授予平台角色"]:::rule
+  R1 --> M["Merchant：APPLIED"]:::aggregate --> E1["MerchantApplicationSubmitted"]:::event
+  E1 --> C2["独立审核员 merchant.review"]:::cmd --> R2["禁止自审 / 收款引用须明确"]:::rule
+  R2 --> M2["Merchant：ACTIVE 或 REJECTED"]:::aggregate --> E2["MerchantApproved / MerchantRejected"]:::event
+  E2 --> C3["商家发布 clearance.create 或 wholesale.create"]:::cmd
+  C3 --> R3["图像用途 PRODUCT / 成色和权属 / 量价校验"]:::rule
+  R3 --> O["ClearanceLot 或 WholesaleOffer；Listing：PENDING_REVIEW"]:::aggregate
+  O --> C4["审核员 listing.review"]:::cmd --> R4["审核的内容版本必须仍相同"]:::rule
+  R4 --> E3["ListingPublished"]:::event --> V["公开目录 + 库存可售投影"]:::read
+  C5["listing.suspend → revise → resubmit"]:::cmd --> R5["先下架 / 改价或披露触发重新审核 / 历史快照不变"]:::rule --> O
+  C6["平台冻结商家"]:::cmd --> E4["MerchantSuspended"]:::event --> R6["禁止新成交；已有订单仍履约及售后"]:::rule
+  classDef cmd fill:#DBEAFE,stroke:#2563EB,color:#1E3A8A
+  classDef event fill:#FEF3C7,stroke:#D97706,color:#78350F
+  classDef rule fill:#FEE2E2,stroke:#DC2626,color:#7F1D1D
+  classDef aggregate fill:#EED8C9,stroke:#92400E,color:#78350F
+  classDef read fill:#DCFCE7,stroke:#16A34A,color:#14532D
+  classDef external fill:#FCE7F3,stroke:#DB2777,color:#831843

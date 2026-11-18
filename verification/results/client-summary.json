@@ -1,0 +1,92 @@
+{
+  "passed": 17,
+  "failed": 0,
+  "environment": "Node VM with actual client JS and Mock wx/API. NOT WeChat Developer Tools, NOT browser UI acceptance.",
+  "checks": [
+    {
+      "id": "C001",
+      "name": "小程序所有注册页面都有四件套",
+      "result": "PASS"
+    },
+    {
+      "id": "C002",
+      "name": "微信登录默认而非开发密码开关",
+      "result": "PASS"
+    },
+    {
+      "id": "C003",
+      "name": "业务请求携带本小程序Bearer而非来源身份头",
+      "result": "PASS"
+    },
+    {
+      "id": "C004",
+      "name": "未登录不能发业务写命令",
+      "result": "PASS"
+    },
+    {
+      "id": "C005",
+      "name": "网络未知重试保持同一幂等键",
+      "result": "PASS"
+    },
+    {
+      "id": "C006",
+      "name": "已成功动作再次新提交使用新key",
+      "result": "PASS"
+    },
+    {
+      "id": "C007",
+      "name": "不同账号不共享待确认指令key",
+      "result": "PASS"
+    },
+    {
+      "id": "C008",
+      "name": "401删除失效会话",
+      "result": "PASS"
+    },
+    {
+      "id": "C009",
+      "name": "报价页面使用真实goodsTotalCents字段",
+      "result": "PASS"
+    },
+    {
+      "id": "C010",
+      "name": "订单页银行渠道和证据用途匹配后端BANK/PAYMENT",
+      "result": "PASS"
+    },
+    {
+      "id": "C011",
+      "name": "支付前端成功仍查服务端，不自行置已付",
+      "result": "PASS"
+    },
+    {
+      "id": "C012",
+      "name": "付款网络失败保留错误而非被刷新清空",
+      "result": "PASS"
+    },
+    {
+      "id": "C013",
+      "name": "结算只提交服务器quoteId不传价格",
+      "result": "PASS"
+    },
+    {
+      "id": "C014",
+      "name": "重复收货发累计值不是无条件增量",
+      "result": "PASS"
+    },
+    {
+      "id": "C015",
+      "name": "客户端静态命令均存在真实路由表",
+      "result": "PASS"
+    },
+    {
+      "id": "C016",
+      "name": "商家和平台页面不使用innerHTML渲染不可信数据",
+      "result": "PASS"
+    },
+    {
+      "id": "C017",
+      "name": "页面中的售后等链接必须指向真实页面",
+      "result": "PASS"
+    }
+  ]
+}

@@ -1,0 +1,109 @@
+PASS T001 Money_nonnegative_and_overflow
+PASS T002 JSON_duplicate_keys_rejected
+PASS T003 JSON_integer_not_truncated
+PASS T004 JSON_unknown_price_rejected
+PASS T005 ordinary_buyer_can_purchase
+PASS T006 pending_merchant_cannot_publish
+PASS T007 another_users_qualification_rejected
+PASS T008 merchant_cannot_review
+PASS T009 category_whitelist
+PASS T010 physical_asset_unique
+PASS T011 heterogeneous_piece_invalid
+PASS T012 take_all_is_one_lot_total
+PASS T013 take_all_second_buyer_rejected
+PASS T014 concurrent_twenty_take_all_one_winner
+PASS T015 stale_listing_content_review_rejected
+PASS T016 expired_clearance_not_purchasable
+PASS T017 quotation_bound_to_buyer
+PASS T018 expired_quotation_rejected
+PASS T019 quotation_quantity_must_match
+PASS T020 accepted_quote_does_not_lock_stock
+PASS T021 quotation_consumed_once
+PASS T022 viewing_appointment_no_inventory_effect
+PASS T023 published_suspension_invalidates_checkout
+PASS T024 repricing_invalidates_checkout
+PASS T025 cart_version_conflict
+PASS T026 sku_minimum_step
+PASS T027 separate_step_one_tier_49_50
+PASS T028 mixed_explicit_waiver
+PASS T029 mixed_units_not_added
+PASS T030 mixed_amount_excludes_freight
+PASS T031 cross_scene_rejected
+PASS T032 duplicate_selection_rejected
+PASS T033 checkout_snapshot_is_server_price
+PASS T034 idempotent_order_same_key_same_result
+PASS T035 idempotency_different_content_conflict
+PASS T036 preview_cannot_create_multiple_orders
+PASS T037 transaction_rolls_back_all_stock_lines
+PASS T038 cannot_remove_reserved_inventory
+PASS T039 explicit_persisted_version_can_jump
+PASS T040 stale_expected_version_rejected
+PASS T041 voucher_upload_not_paid
+PASS T042 non_finance_cannot_confirm_bank
+PASS T043 wrong_payment_amount_no_effect
+PASS T044 duplicate_payment_fact_one_capture
+PASS T045 provider_reference_cannot_pay_two_orders
+PASS T046 timeout_without_payment_releases
+PASS T047 unknown_bank_payment_must_not_release
+PASS T048 finance_checked_bank_close_releases
+PASS T049 late_payment_never_steals_new_reservation
+PASS T050 late_payment_full_reversal
+PASS T051 other_user_cannot_ship
+PASS T052 overship_rejected
+PASS T053 repeated_cumulative_receipt_no_double_count
+PASS T054 receipt_cannot_go_backwards
+PASS T055 receipt_wrong_line_rejected
+PASS T056 pickup_code_wrong_rejected
+PASS T057 pickup_one_time_different_request_keys
+PASS T058 expired_pickup_code
+PASS T059 refund_held_quantity_blocks_second_application
+PASS T060 withdrawn_refund_releases_budget
+PASS T061 disputed_case_requires_platform_support
+PASS T062 approval_is_not_refund_receipt
+PASS T063 refund_duplicate_external_receipt_once
+PASS T064 refund_does_not_restock
+PASS T065 return_requires_actual_receipt
+PASS T066 return_refund_requires_inspection
+PASS T067 active_refund_blocks_new_shipment
+PASS T068 merchant_suspension_does_not_block_existing_fulfillment
+PASS T069 private_order_other_buyer_rejected
+PASS T070 merchant_member_permission_revocation_immediate
+FAIL T092_dynamic_role_binding_scope_and_revoke: com.yifulu.market.types.BusinessException: FORBIDDEN
+com.yifulu.market.types.BusinessException: FORBIDDEN
+	at com.yifulu.market.types.BusinessException.require(BusinessException.java:7)
+	at com.yifulu.market.cases.CaseSupport.merchant(CaseSupport.java:19)
+	at com.yifulu.market.cases.CatalogCases.lambda$stock$24(CatalogCases.java:43)
+	at com.yifulu.market.cases.CaseSupport.lambda$write$0(CaseSupport.java:36)
+	at com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork.transact(MemoryUnitOfWork.java:11)
+	at com.yifulu.market.cases.CaseSupport.write(CaseSupport.java:35)
+	at com.yifulu.market.cases.CatalogCases.stock(CatalogCases.java:43)
+	at com.yifulu.market.verification.CoreVerification.lambda$main$124(CoreVerification.java:132)
+	at com.yifulu.market.verification.CoreVerification.lambda$test$0(CoreVerification.java:60)
+	at com.yifulu.market.verification.CoreVerification.check(CoreVerification.java:59)
+	at com.yifulu.market.verification.CoreVerification.test(CoreVerification.java:60)
+	at com.yifulu.market.verification.CoreVerification.main(CoreVerification.java:132)
+PASS T093_role_permissions_are_scope_checked
+PASS T071 outbox_duplicate_dispatch_deduplicated
+PASS T072 outbox_failed_delivery_retries_without_inbox
+PASS T073 evidence_other_user_denied
+PASS T074 evidence_mime_magic_mismatch
+PASS T075 reconciliation_matches_channel_facts
+PASS T076 unimplemented_wechat_pay_fails_closed
+PASS T077 production_rejects_test_payment_configuration
+PASS T078 refund_cents_last_unit_remainder
+PASS T079 checkout_expiration_requires_repreview
+PASS T080 file_restart_keeps_order_cart_and_idempotency
+PASS T081 corrupt_file_never_silently_reset
+PASS T082 single_process_file_lock
+PASS T083 plaintext_credentials_not_in_user_query
+PASS T084 clearance_cannot_replenish_sold_physical_lot
+PASS T085_product_proof_cannot_be_private_license
+PASS T086_full_goods_refund_closes_fulfillment_without_freight
+PASS T087_appeal_window_starts_at_rejection
+PASS T088_clearance_revise_requires_suspend_and_new_review
+PASS T089_clearance_reserved_batch_cannot_revise
+PASS T090_order_snapshot_photo_survives_unpublish
+PASS T091_order_media_rejects_unrelated_private_proof
+RESULT passed=92 failed=1
+Exception in thread "main" java.lang.AssertionError: T092_dynamic_role_binding_scope_and_revoke: com.yifulu.market.types.BusinessException: FORBIDDEN
+	at com.yifulu.market.verification.CoreVerification.main(CoreVerification.java:155)

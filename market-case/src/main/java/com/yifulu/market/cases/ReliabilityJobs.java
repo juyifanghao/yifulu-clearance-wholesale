@@ -1,0 +1,39 @@
+package com.yifulu.market.cases;
+import com.yifulu.market.domain.shared.*;
+import com.yifulu.market.domain.trade.*;
+import com.yifulu.market.domain.payment.*;
+import com.yifulu.market.domain.aftersales.*;
+import com.yifulu.market.domain.merchant.*;
+import com.yifulu.market.domain.operations.Records.*;
+import java.util.*;
+import java.util.function.Consumer;
+/** 可信调度器入口，不接受客户端操作者伪造。持久化本地通知，不冒充已集成 MQ。 */
+public final class ReliabilityJobs {
+    private final CaseSupport s;private final PaymentCases payments;private final Consumer<OutboxEvent> beforeDelivery;
+    private static final Actor SYSTEM=new Actor("system-scheduler");
+    public ReliabilityJobs(CaseSupport s,PaymentCases payments){this(s,payments,e->{});}
+    public ReliabilityJobs(CaseSupport s,PaymentCases payments,Consumer<OutboxEvent> beforeDelivery){this.s=s;this.payments=payments;this.beforeDelivery=beforeDelivery;}
+    private String dispatchCursor=null;
+    public synchronized int dispatch(){
+        var page=s.uow.transact(tx->tx.query(OutboxEvent.class,new Repository.Query(null,null,"NEW",dispatchCursor,100)));dispatchCursor=page.size()==100?page.get(page.size()-1).id():null;var ids=page.stream().filter(e->!e.nextAttemptAt().isAfter(s.now())).map(OutboxEvent::id).toList();int delivered=0;
+        for(String id:ids){try{s.uow.transact(tx->{var e=tx.get(OutboxEvent.class,id);if(!e.state().equals("NEW")||e.nextAttemptAt().isAfter(s.now()))return null;
+            beforeDelivery.accept(e);var recipients=new TreeSet<String>();String buyer=e.payload().getOrDefault("ownerId","");if(!buyer.isBlank())recipients.add(buyer);if(!e.merchantId().isBlank())tx.find(Merchant.class,e.merchantId()).ifPresent(m->recipients.add(m.ownerId()));
+            for(String user:recipients){String inboxId=s.security.hash(e.id()+":"+user);if(tx.find(InboxEntry.class,inboxId).isEmpty())tx.save(new InboxEntry(inboxId,0,user,e.merchantId(),e.eventType(),e.aggregateId(),e.occurredAt()),-1);}
+            tx.save(e.sent(),e.version());return null;
+        });delivered++;}catch(RuntimeException error){s.uow.transact(tx->{var e=tx.get(OutboxEvent.class,id);if(e.state().equals("NEW"))tx.save(e.failed(s.now()),e.version());return null;});}}
+        return delivered;
+    }
+    public int expire(){int changed=0;String cursor=null;
+        do{final String after=cursor;var ids=s.uow.transact(tx->tx.query(TradeOrder.class,new Repository.Query(null,null,"PENDING_PAYMENT",after,100)).stream().map(TradeOrder::id).toList());
+            for(String id:ids){boolean did=s.uow.transact(tx->{var order=tx.get(TradeOrder.class,id);if(!order.state().equals("PENDING_PAYMENT")||s.now().isBefore(order.expiresAt()))return false;var p=tx.find(PaymentOrder.class,"pay_"+order.id());
+                if(p.isEmpty()||p.get().state().equals("CLOSED")){payments.cancelAndRelease(tx,SYSTEM,order);return true;}
+                if(p.get().channel().equals("TEST")&&!s.settings.liveMode()&&p.get().state().equals("PENDING")){tx.save(p.get().close(),p.get().version());payments.cancelAndRelease(tx,SYSTEM,order);return true;}
+                if(p.get().state().equals("PENDING")){var closing=order.closing();tx.save(closing,order.version());s.emit(tx,SYSTEM,"OrderCloseRequested",closing);return true;}return false;
+            });if(did)changed++;}
+            cursor=ids.size()==100?ids.get(ids.size()-1):null;
+        }while(cursor!=null);
+        // 只对已驳回、申诉期届满的申请释放额度；商家未受理的申请不能自动判买家失败。
+        String afterId=null;do{final String after=afterId;var ids=s.uow.transact(tx->tx.query(AfterSalesCase.class,new Repository.Query(null,null,"REJECTED",after,100)).stream().map(AfterSalesCase::id).toList());for(String id:ids)s.uow.transact(tx->{var a=tx.get(AfterSalesCase.class,id);if(a.state().equals("REJECTED")&&!s.now().isBefore(a.reviewDeadline())){var order=tx.get(TradeOrder.class,a.orderId());tx.save(order.budget(order.refundBudget().release(a.allocation())),order.version());var closed=a.withdraw();tx.save(closed,a.version());s.emit(tx,SYSTEM,"AfterSalesClosed",closed);}return null;});afterId=ids.size()==100?ids.get(ids.size()-1):null;}while(afterId!=null);
+        return changed;
+    }
+}

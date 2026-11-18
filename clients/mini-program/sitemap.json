@@ -1,0 +1,17 @@
+{
+  "desc": "公开商品页；订单和个人资料不参与搜索",
+  "rules": [
+    {
+      "action": "allow",
+      "page": "pages/clearance/index"
+    },
+    {
+      "action": "allow",
+      "page": "pages/wholesale/index"
+    },
+    {
+      "action": "disallow",
+      "page": "*"
+    }
+  ]
+}

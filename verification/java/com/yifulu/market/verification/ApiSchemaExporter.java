@@ -1,0 +1,45 @@
+package com.yifulu.market.verification;
+import com.yifulu.market.trigger.ApiRouter;
+import com.yifulu.market.infrastructure.json.RecordJsonCodec;
+import java.lang.reflect.*;
+import java.nio.file.*;
+import java.time.Instant;
+import java.util.*;
+/** 从真正注册的命令与 record 导出契约；无网络调用。不是 Spring 启动验证。 */
+public final class ApiSchemaExporter {
+    static final Map<String,Object> definitions=new TreeMap<>();
+    static Object schema(Type type){
+        if(type instanceof ParameterizedType p){Type[] a=p.getActualTypeArguments();if(p.getRawType()==Map.class)return Map.of("type","object","additionalProperties",schema(a[1]));return Map.of("type","array","items",schema(a[0]),"uniqueItems",p.getRawType()==Set.class);}
+        Class<?> c=(Class<?>)type;if(c==String.class)return Map.of("type","string");if(c==boolean.class||c==Boolean.class)return Map.of("type","boolean");if(c==int.class||c==Integer.class)return Map.of("type","integer","format","int32");if(c==long.class||c==Long.class)return Map.of("type","integer","format","int64");if(c==Instant.class)return Map.of("type","string","format","date-time");
+        if(!c.isRecord())return Map.of("type","object");String name=c.getEnclosingClass()==null?c.getSimpleName():c.getEnclosingClass().getSimpleName()+c.getSimpleName();if(!definitions.containsKey(name)){
+            var props=new LinkedHashMap<String,Object>();var required=new ArrayList<String>();definitions.put(name,Map.of());for(var component:c.getRecordComponents()){
+                Object v=schema(component.getGenericType());boolean optional=Set.of("manufactureYear","quotationId").contains(component.getName());if(optional){var nullable=new LinkedHashMap<String,Object>();nullable.putAll((Map<String,Object>)v);nullable.put("nullable",true);v=nullable;}else required.add(component.getName());
+                props.put(component.getName(),v);
+            }definitions.put(name,Map.of("type","object","additionalProperties",false,"properties",props,"required",required));}
+        return Map.of("$ref","#/components/schemas/"+name);
+    }
+    static Map<String,Object> response(){return Map.of("200",Map.of("description","成功，data按用例返回领域/读模型；passwordHash/openId等敏感键已裁剪","content",Map.of("application/json",Map.of("schema",Map.of("type","object","required",List.of("requestId","data"),"properties",Map.of("requestId",Map.of("type","string"),"data",Map.of()))))),"default",Map.of("description","错误：401/403/404/409/422/429/503/500；查看code和requestId"));}
+    static Map<String,Object> operation(Object input,boolean idem){var op=new LinkedHashMap<String,Object>();op.put("responses",response());if(input!=null)op.put("requestBody",Map.of("required",true,"content",Map.of("application/json",Map.of("schema",input))));if(idem)op.put("parameters",List.of(Map.of("name","Idempotency-Key","in","header","required",true,"schema",Map.of("type","string","minLength",1,"maxLength",100))));return op;}
+    public static void main(String[]args)throws Exception{
+        Path out=Path.of(args.length==0?"docs/api/openapi.json":args[0]);var paths=new TreeMap<String,Object>();var commands=new TreeMap<String,Object>();
+        try(var f=new CoreVerification.Fixture()){
+            var router=new ApiRouter(f.s,f.identity,f.authorization,f.cat,f.checkout,f.pay,f.fulfill,f.after,f.ops,f.query,f.jobs);
+            router.commandTypes().forEach((name,type)->{var op=operation(schema(type),true);op.put("operationId",name.replace('.','_'));op.put("summary",name);op.put("tags",List.of(name.substring(0,name.indexOf('.'))));paths.put("/api/commands/"+name,Map.of("post",op));commands.put(name,Map.of("javaType",type.getName(),"schema",schema(type)));});
+            for(String action:List.of("register","login","wechat")){var op=operation(schema(action.equals("wechat")?ApiRouter.WechatCode.class:ApiRouter.Credentials.class),false);op.put("security",List.of());paths.put("/api/auth/"+action,Map.of("post",op));}
+            paths.put("/api/auth/logout",Map.of("post",operation(null,false)));
+            for(String path:List.of("/api/health","/api/me","/api/cart","/api/catalog","/api/query")){
+                var op=operation(null,false);if(path.equals("/api/health")||path.equals("/api/catalog"))op.put("security",List.of());
+                if(path.equals("/api/catalog")||path.equals("/api/query")){var params=new ArrayList<Object>();for(String q:path.endsWith("catalog")?List.of("scene","q","merchantId","cursor"):List.of("view","scope","merchantId","cursor","state"))params.add(Map.of("name",q,"in","query","required",false,"schema",Map.of("type","string")));op.put("parameters",params);}paths.put(path,Map.of("get",op));
+            }
+            for(String path:List.of("/api/catalog/{listingId}","/api/resources/{view}/{id}","/api/evidence/{id}","/api/pickup-code/{shipmentId}","/api/media/{listingId}/{evidenceId}","/api/order-media/{orderId}/{evidenceId}")){
+                var op=operation(null,false);var params=new ArrayList<Object>();for(var part:path.split("/"))if(part.startsWith("{"))params.add(Map.of("name",part.substring(1,part.length()-1),"in","path","required",true,"schema",Map.of("type","string")));op.put("parameters",params);
+                if(path.startsWith("/api/media/")||path.startsWith("/api/catalog/"))op.put("security",List.of());if(path.startsWith("/api/evidence/")||path.startsWith("/api/media/")||path.startsWith("/api/order-media/"))op.put("responses",Map.of("200",Map.of("description","授权图片二进制，JPEG/PNG，非JSON envelope","content",Map.of("image/jpeg",Map.of("schema",Map.of("type","string","format","binary")),"image/png",Map.of("schema",Map.of("type","string","format","binary"))))));paths.put(path,Map.of("get",op));
+            }
+            for(String action:List.of("prepay","query","close","refund"))paths.put("/api/wechat/"+action,Map.of("post",operation(schema(action.equals("refund")?ApiRouter.RefundReference.class:ApiRouter.PaymentReference.class),false)));
+            paths.put("/api/admin/run-jobs",Map.of("post",operation(null,false)));
+            var notification=operation(Map.of("type","object","description","微信V3原始JSON，必须原样验证HTTP头签名后解密resource。"),false);notification.put("security",List.of());var headers=new ArrayList<Object>();headers.add(Map.of("name","accountKey","in","path","required",true,"schema",Map.of("type","string")));for(String h:List.of("Wechatpay-Serial","Wechatpay-Signature","Wechatpay-Timestamp","Wechatpay-Nonce"))headers.add(Map.of("name",h,"in","header","required",true,"schema",Map.of("type","string")));notification.put("parameters",headers);notification.put("responses",Map.of("204",Map.of("description","验证及处理成功，无body"),"default",Map.of("description","不可信或处理失败；微信可按协议重试")));paths.put("/api/wechat/notify/{accountKey}",Map.of("post",notification));
+        }
+        var doc=Map.of("openapi","3.0.3","info",Map.of("title","易富路独立清仓/批发候选API","version","2.0.0-candidate","description","生成自已注册命令和record；业务资格、状态机详见SDD。金额整数分，quantity销售单位。此文件不表示外部通道验收通过。"),"servers",List.of(Map.of("url","http://127.0.0.1:8080","description","仅本地验收；部署换HTTPS")),"security",List.of(Map.of("bearerAuth",List.of())),"paths",paths,"components",Map.of("schemas",definitions,"securitySchemes",Map.of("bearerAuth",Map.of("type","http","scheme","bearer"))));
+        Files.createDirectories(out.toAbsolutePath().getParent());var json=new RecordJsonCodec();Files.writeString(out,json.encode(doc));Files.writeString(out.resolveSibling("command-registry.json"),json.encode(commands));System.out.println("OpenAPI generated: "+commands.size()+" commands, "+paths.size()+" paths, "+definitions.size()+" schemas");
+    }
+}

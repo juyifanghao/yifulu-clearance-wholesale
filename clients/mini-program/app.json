@@ -1,0 +1,23 @@
+{
+  "pages": [
+    "pages/home/index",
+    "pages/clearance/index",
+    "pages/wholesale/index",
+    "pages/detail/index",
+    "pages/login/index",
+    "pages/cart/index",
+    "pages/checkout/index",
+    "pages/orders/index",
+    "pages/order/index",
+    "pages/aftersales/index",
+    "pages/quotes/index"
+  ],
+  "window": {
+    "navigationBarTitleText": "易富路交易市场",
+    "navigationBarBackgroundColor": "#FFFFFF",
+    "navigationBarTextStyle": "black",
+    "backgroundColor": "#F3F5F7"
+  },
+  "style": "v2",
+  "sitemapLocation": "sitemap.json"
+}

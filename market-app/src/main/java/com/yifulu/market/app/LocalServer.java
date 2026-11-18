@@ -1,0 +1,32 @@
+package com.yifulu.market.app;
+import com.sun.net.httpserver.*;
+import com.yifulu.market.api.Transport.*;
+import java.net.*;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.util.*;
+import java.util.concurrent.*;
+/** JDK 独立验收宿主，使用与 Spring 相同的业务/路由。不是 Spring Boot 运行证明。 */
+public final class LocalServer {
+    public static void main(String[]args)throws Exception{
+        var env=System.getenv();var runtime=new RuntimeWiring(env);int port=Integer.parseInt(env.getOrDefault("PORT","8080"));String host=env.getOrDefault("BIND_HOST","127.0.0.1");
+        var server=HttpServer.create(new InetSocketAddress(host,port),64);server.setExecutor(new ThreadPoolExecutor(4,16,60,TimeUnit.SECONDS,new ArrayBlockingQueue<>(200),new ThreadPoolExecutor.CallerRunsPolicy()));
+        Path web=Path.of(env.getOrDefault("WEB_DIR","market-app/src/main/resources/static")).toAbsolutePath().normalize();
+        server.createContext("/",exchange->{try{
+            String path=exchange.getRequestURI().getPath();if(path.startsWith("/api/")){
+                byte[] bytes=exchange.getRequestBody().readNBytes(4_000_001);if(bytes.length>4_000_000){exchange.sendResponseHeaders(413,-1);return;}
+                var headers=new TreeMap<String,String>();exchange.getRequestHeaders().forEach((k,v)->headers.put(k.toLowerCase(Locale.ROOT),v.get(0)));
+                var response=runtime.router.handle(new Request(exchange.getRequestMethod(),path,query(exchange.getRequestURI().getRawQuery()),headers,new String(bytes,StandardCharsets.UTF_8),exchange.getRemoteAddress().getAddress().getHostAddress()));
+                exchange.getResponseHeaders().set("Content-Type",response.contentType());response.headers().forEach((k,v)->exchange.getResponseHeaders().set(k,v));exchange.sendResponseHeaders(response.status(),response.status()==204?-1:response.body().length);if(response.status()!=204)exchange.getResponseBody().write(response.body());
+            }else{
+                if(!exchange.getRequestMethod().equals("GET")){exchange.sendResponseHeaders(405,-1);return;}
+                String route=path.equals("/")?"index.html":path.substring(1);Path file=web.resolve(route).normalize();if(Files.isDirectory(file))file=file.resolve("index.html");if(!file.startsWith(web)||Files.isSymbolicLink(file)||!Files.isRegularFile(file)){exchange.sendResponseHeaders(404,-1);return;}
+                String ext=route.substring(route.lastIndexOf('.')+1);String type=switch(ext){case "html"->"text/html; charset=utf-8";case "js"->"text/javascript; charset=utf-8";case "css"->"text/css; charset=utf-8";default->null;};if(type==null){exchange.sendResponseHeaders(404,-1);return;}
+                byte[] body=Files.readAllBytes(file);exchange.getResponseHeaders().set("Content-Type",type);exchange.getResponseHeaders().set("Content-Security-Policy","default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'");exchange.getResponseHeaders().set("X-Content-Type-Options","nosniff");exchange.sendResponseHeaders(200,body.length);exchange.getResponseBody().write(body);
+            }
+        }catch(Exception error){try{exchange.sendResponseHeaders(500,-1);}catch(Exception ignored){}System.err.println("HTTP host error: "+error.getClass().getSimpleName());}finally{exchange.close();}});
+        var scheduler=Executors.newSingleThreadScheduledExecutor(r->{var t=new Thread(r,"reliability-jobs");t.setDaemon(true);return t;});scheduler.scheduleWithFixedDelay(()->{try{runtime.jobs.expire();runtime.jobs.dispatch();if(runtime.wechat!=null){var result=runtime.wechat.sweep();if(result.get("failures")>0)System.err.println("WeChat reconciliation requires attention: "+result);}}catch(Exception e){System.err.println("Reliability job failed: "+e.getClass().getSimpleName());}},10,30,TimeUnit.SECONDS);
+        Runtime.getRuntime().addShutdownHook(new Thread(()->{server.stop(1);scheduler.shutdownNow();runtime.close();}));server.start();System.out.println("Local acceptance host listening on "+host+":"+port+"; liveMode="+runtime.support.settings.liveMode());
+    }
+    public static Map<String,String> query(String raw){var map=new LinkedHashMap<String,String>();if(raw==null)return map;for(String pair:raw.split("&")){String[]p=pair.split("=",2);String k=URLDecoder.decode(p[0],StandardCharsets.UTF_8);if(map.containsKey(k))throw new IllegalArgumentException("Duplicate query parameter");map.put(k,p.length==2?URLDecoder.decode(p[1],StandardCharsets.UTF_8):"");}return map;}
+}

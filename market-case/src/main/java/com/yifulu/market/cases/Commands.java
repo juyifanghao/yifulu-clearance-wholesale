@@ -1,0 +1,64 @@
+package com.yifulu.market.cases;
+import com.yifulu.market.domain.catalog.*;
+import com.yifulu.market.domain.wholesale.*;
+import com.yifulu.market.domain.trade.*;
+import java.time.Instant;
+import java.util.*;
+/** 用例命令。actorId/tenantId 不由请求体携带。金额全部为分，数量为整数销售单位。 */
+public final class Commands {
+    private Commands(){}
+    public record MerchantApply(String legalName,String qualificationRef,Set<String> categories){}
+    public record MerchantReview(String merchantId,boolean approve,String reason,String payeeRef){}
+    public record MerchantSuspend(String merchantId,String reason){}
+    public record MemberChange(String merchantId,String userId,Set<String> roles){}
+    public record MerchantResubmit(String merchantId,String qualificationRef,Set<String> categories){}
+    public record ClearanceCreate(String merchantId,String title,String category,String saleMode,List<ClearanceLot.AssetLine> assets,
+                                  long priceCents,boolean negotiable,Disclosure disclosure,Set<String> deliveryMethods,long deliveryFeeCents,Instant expiresAt){}
+    public record WholesaleCreate(String merchantId,String spuId,String skuCode,String title,String category,String unit,
+                                  int minOrderQty,int purchaseStep,List<WholesaleOffer.Tier> tiers,String mixedGroupId,
+                                  Set<String> deliveryMethods,long deliveryFeeCents,String description,List<String> images,int stock){}
+    public record MixedCreate(String merchantId,String thresholdType,long minimum,boolean waiveSkuMinimum,String quantityUnit){}
+    public record ListingReview(String listingId,long expectedContentVersion,boolean approve,String reason){}
+    public record ListingSuspend(String listingId,String reason){}
+    public record ListingResubmit(String listingId){}
+    public record Reprice(String offerId,long expectedVersion,int minOrderQty,int purchaseStep,List<WholesaleOffer.Tier> tiers){}
+    public record StockAdjust(String stockId,long expectedVersion,int delta,String reason){}
+    public record CartChange(String offerId,int quantity,long expectedVersion){}
+    public record QuoteRequest(String lotId,int quantity,String message){}
+    public record QuoteIssue(String quotationId,long goodsCents,Instant expiresAt){}
+    public record QuoteId(String quotationId){}
+    public record AppointmentCreate(String lotId,Instant requestedAt,String message){}
+    public record AppointmentReply(String appointmentId,String reply,boolean accept){}
+    public record Selection(String listingId,int quantity,String quotationId){}
+    public record Preview(List<Selection> selections,Delivery delivery){}
+    public record PlaceOrder(String checkoutQuoteId){}
+    public record OrderId(String orderId){}
+    public record PaymentCreate(String orderId,String channel){}
+    public record VoucherSubmit(String paymentId,List<String> evidenceIds,String payerNote){}
+    public record BankVerify(String voucherId,boolean approve,String bankReference,long amountCents,String payeeRef,Instant receivedAt){}
+    public record TestPayment(String paymentId,long amountCents,String payeeRef,String providerTradeNo){}
+    public record CloseUnpaid(String orderId,String paymentId,String bankCheckReference){}
+    public record Ship(String orderId,Map<String,Integer> quantities,String carrier,String trackingNo,String pickupLocation,Instant pickupExpiresAt){}
+    public record Receive(String shipmentId,Map<String,Integer> cumulative){}
+    public record Pickup(String shipmentId,String code){}
+    public record AfterSalesOpen(String orderId,String type,Map<String,Integer> quantities,boolean includeFreight,String reason,List<String> evidenceIds){}
+    public record AfterSalesReview(String afterSalesId,boolean approve,String reason){}
+    public record AfterSalesDispute(String afterSalesId,String reason){}
+    public record AfterSalesId(String afterSalesId){}
+    public record ReturnGoods(String afterSalesId,String carrier,String trackingNo){}
+    public record ReturnInspect(String afterSalesId,String note){}
+    public record LatePaymentRefund(String orderId,String reason){}
+    public record RefundConfirm(String refundId,String externalReference,long amountCents){}
+    public record EvidenceUpload(String mediaType,String base64,String purpose){}
+    public record StatementRow(String providerTradeNo,long paidCents,long refundedCents){}
+    public record Reconcile(String merchantId,String sourceReference,List<StatementRow> rows){}
+    public record RoleChange(String userId,Set<String> roles){}
+    public record RoleCreate(String scopeType,String scopeId,String code,String name,Set<String> permissions){}
+    public record RoleUpdate(String roleId,String name,Set<String> permissions,boolean enabled){}
+    public record RoleBindingChange(String userId,String roleId,String scopeType,String scopeId,boolean enabled){}
+    /** 批次组成和销售模式不可在修订命令中变更。 */
+    public record ClearanceRevise(String lotId,long expectedVersion,String title,long priceCents,boolean negotiable,
+        com.yifulu.market.domain.catalog.Disclosure disclosure,Set<String> deliveryMethods,long deliveryFeeCents,Instant expiresAt){}
+    public record WholesaleRevise(String offerId,long expectedVersion,String title,String description,List<String> images,
+        Set<String> deliveryMethods,long deliveryFeeCents){}
+}

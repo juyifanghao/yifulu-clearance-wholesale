@@ -1,0 +1,20 @@
+flowchart TD
+  V["清仓详情：发布与库存状态分开"]:::read --> C1["直接选择或 quotation.request"]:::cmd
+  C1 --> Q["Quotation：买家+lot版本+模式+数量+总价+期限"]:::aggregate
+  Q --> C2["商家报价 / 买家接受"]:::cmd --> R1["接受不锁货；报价最多消费一次"]:::rule
+  R1 --> E1["ClearanceQuoteAccepted"]:::event --> C3["checkout.preview"]:::cmd
+  V --> C3
+  C3 --> R2["PIECE：单一同质资产数量；TAKE_ALL：1个销售单位=固定整批清单"]:::rule
+  R2 --> CQ["CheckoutQuote：价格/披露/运费/版本/收款引用快照"]:::aggregate
+  CQ --> E2["CheckoutPriceQuoted"]:::event --> C4["order.place + Idempotency-Key"]:::cmd
+  C4 --> R3["复核版本/买家/商家/期限/报价；同事务锁库存"]:::rule
+  R3 --> IV["InventoryItem + StockReservation"]:::aggregate
+  IV --> O["TradeOrder：PENDING_PAYMENT"]:::aggregate
+  O --> E3["TradeOrderCreated + Outbox（提交后可见）"]:::event --> OV["待付款订单"]:::read
+  R3 --> ERR["409/422：变价/无库存/报价不符；事务整体回滚"]:::read
+  classDef cmd fill:#DBEAFE,stroke:#2563EB,color:#1E3A8A
+  classDef event fill:#FEF3C7,stroke:#D97706,color:#78350F
+  classDef rule fill:#FEE2E2,stroke:#DC2626,color:#7F1D1D
+  classDef aggregate fill:#EED8C9,stroke:#92400E,color:#78350F
+  classDef read fill:#DCFCE7,stroke:#16A34A,color:#14532D
+  classDef external fill:#FCE7F3,stroke:#DB2777,color:#831843

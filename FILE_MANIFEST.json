@@ -1,0 +1,1136 @@
+{
+  "release": "2.1.0-candidate",
+  "basis": "Independent clearance + wholesale marketplace; live admin console integration; engineering candidate only",
+  "counts": {
+    "production_java": 71,
+    "domain_java": 35,
+    "sdd": 15,
+    "commands": 48,
+    "openapi_paths": 69,
+    "mini_pages": 11,
+    "admin_web_source_files": 15,
+    "static_console_files": 3
+  },
+  "files": [
+    {
+      "path": ".dockerignore",
+      "bytes": 74,
+      "sha256": "da8ff1f884b4a2e4034996c486c903f434f50e3dcd1597fd4c5dd4bdf05d3f54"
+    },
+    {
+      "path": ".env.example",
+      "bytes": 701,
+      "sha256": "2bc3b3fd1fe122e65e9590e55ce0245656d8247065a19b495c7d99bc087b4630"
+    },
+    {
+      "path": ".gitignore",
+      "bytes": 174,
+      "sha256": "130d987526e974b67d17544875653a0d3e7804161e1a9c55ff41eb105e9423a2"
+    },
+    {
+      "path": "Dockerfile",
+      "bytes": 369,
+      "sha256": "808b3dd46573f6866c45f18a6dc149de3c2f81bd6fe26b1e90e01641d99f91ec"
+    },
+    {
+      "path": "README.md",
+      "bytes": 9806,
+      "sha256": "e9ea09d997be81d753cdc37fbcafeb7a37ee019195a90d231a252835d6947290"
+    },
+    {
+      "path": "clients/admin-web/.env.example",
+      "bytes": 167,
+      "sha256": "1296db05c580e104d35daca43007e469999b06233ce5963fb2a955f54d814a7b"
+    },
+    {
+      "path": "clients/admin-web/README.md",
+      "bytes": 1879,
+      "sha256": "0752dfe1e9b388df0dc2d205a2b74420e1104bd201b02e2cd57ea4a0ee17575f"
+    },
+    {
+      "path": "clients/admin-web/index.html",
+      "bytes": 374,
+      "sha256": "729f83b3242e34bbc14e55e63f930a116f3251796f4ad98df56f6c087d97b26c"
+    },
+    {
+      "path": "clients/admin-web/package-lock.json",
+      "bytes": 42688,
+      "sha256": "7b30d659d7a4313ddf8a8c716e3f0035b40ea99a91694fead9bd18dad46d136f"
+    },
+    {
+      "path": "clients/admin-web/package.json",
+      "bytes": 460,
+      "sha256": "271decbc10ea3223af688a4a9a3267d10acaa1e9b4e25812c80a8d81cdd2219e"
+    },
+    {
+      "path": "clients/admin-web/src/App.tsx",
+      "bytes": 85136,
+      "sha256": "500949868a81a9dde7d2c05efa66e34986e09841725dbc59e1a51cbd59d138fc"
+    },
+    {
+      "path": "clients/admin-web/src/main.tsx",
+      "bytes": 231,
+      "sha256": "2dae0f9e6e34f4d3798f3dfdfc4afb700732eda06ef4369e51a6d83700694c64"
+    },
+    {
+      "path": "clients/admin-web/src/mock.ts",
+      "bytes": 5372,
+      "sha256": "c132dd7869acd272f17e886ff02de143e875a86e0b75c9b43a1a389b8dc20852"
+    },
+    {
+      "path": "clients/admin-web/src/services/api.ts",
+      "bytes": 11413,
+      "sha256": "648cd14166bb4a1b75fe2cf58f0bd147a69b08e6b54f159259c284e7e84ec720"
+    },
+    {
+      "path": "clients/admin-web/src/styles.css",
+      "bytes": 53939,
+      "sha256": "ded0f97531507cd358e522621f75617e8d48b41565ba1821fe97be73ea0ef31d"
+    },
+    {
+      "path": "clients/admin-web/src/types.ts",
+      "bytes": 2468,
+      "sha256": "74ac51f23a990153313610b18971e796e00eeca541e7f75e41a6b0403e5859d9"
+    },
+    {
+      "path": "clients/admin-web/src/vite-env.d.ts",
+      "bytes": 38,
+      "sha256": "65996936fbb042915f7b74a200fcdde7e410f32a669b1ab9597cfaa4b0faddb5"
+    },
+    {
+      "path": "clients/admin-web/tsconfig.json",
+      "bytes": 527,
+      "sha256": "83efc1798334967d5a907f26b8cba31fa213f16b5ac0ed5c02fd38e7cf0ceb66"
+    },
+    {
+      "path": "clients/admin-web/tsconfig.tsbuildinfo",
+      "bytes": 1230,
+      "sha256": "e172297b7d3baa6e5c5240347b4780d7eb3fe240f2d847ae913364fd596d575a"
+    },
+    {
+      "path": "clients/admin-web/vite.config.ts",
+      "bytes": 331,
+      "sha256": "c8c5b896c96aa65651595f03c56239503792e3a507cfa8cb667bc947639778dd"
+    },
+    {
+      "path": "clients/mini-program/README.md",
+      "bytes": 1189,
+      "sha256": "0aa185858be9ddca963124c9de2a06d8e8d7aea55c98a7d8b2d70b51cab5f6df"
+    },
+    {
+      "path": "clients/mini-program/app.js",
+      "bytes": 88,
+      "sha256": "a2de036942c9cf56792efb35ba8fd0268dac21466ff3ca51810c3d6757553812"
+    },
+    {
+      "path": "clients/mini-program/app.json",
+      "bytes": 559,
+      "sha256": "7954723ac592163ebd01d278dc2e422cba46767e1abbc79ee88302ae7200f2a8"
+    },
+    {
+      "path": "clients/mini-program/app.wxss",
+      "bytes": 1322,
+      "sha256": "07218f7fa19e019dbf7c620a2402dfb7d6de49f91e46f69da72633628c76e157"
+    },
+    {
+      "path": "clients/mini-program/config.js",
+      "bytes": 154,
+      "sha256": "8a2cb197e0a230700f3924114f2b45fc4594ce168112b5ecf22b38a3909a9e15"
+    },
+    {
+      "path": "clients/mini-program/integration/yifulu-entry-example.js",
+      "bytes": 502,
+      "sha256": "cd645d18fe3b084cca6825cc721d6f5a6c542d04a76d734fbe71ce21417e6a27"
+    },
+    {
+      "path": "clients/mini-program/pages/aftersales/index.js",
+      "bytes": 2213,
+      "sha256": "728632f32dcfe6b18cc13e254b0c6543fbb25736807d7e5022baa6d13f9259d2"
+    },
+    {
+      "path": "clients/mini-program/pages/aftersales/index.json",
+      "bytes": 50,
+      "sha256": "a359b846112081985f2fe8c18e8d12961ad4fc7cd82e94e2eb71a7cd2c12f3a6"
+    },
+    {
+      "path": "clients/mini-program/pages/aftersales/index.wxml",
+      "bytes": 1809,
+      "sha256": "d0796b059db9d50e1b14f6d993000059a3e6b3533bf76f98411bf84c437e36ca"
+    },
+    {
+      "path": "clients/mini-program/pages/aftersales/index.wxss",
+      "bytes": 65,
+      "sha256": "ef4339c8a155b86972c18db084717f84ab6160c35724bb1bb9576b0d1aa4f484"
+    },
+    {
+      "path": "clients/mini-program/pages/cart/index.js",
+      "bytes": 1438,
+      "sha256": "ef2f9bac0889d3250e9be6baab656da1dc3cb2cf686eabe6efd6746cd85e3753"
+    },
+    {
+      "path": "clients/mini-program/pages/cart/index.json",
+      "bytes": 44,
+      "sha256": "d2341f1e4f4ffb5c73b45cf3ea51cc2403090e9376ba138bfef6ff7ce1fa270f"
+    },
+    {
+      "path": "clients/mini-program/pages/cart/index.wxml",
+      "bytes": 935,
+      "sha256": "3dc37d1ed2ded2e7bcf26319f7d606f947e0be80631d716fc40a390871b13830"
+    },
+    {
+      "path": "clients/mini-program/pages/cart/index.wxss",
+      "bytes": 65,
+      "sha256": "ef4339c8a155b86972c18db084717f84ab6160c35724bb1bb9576b0d1aa4f484"
+    },
+    {
+      "path": "clients/mini-program/pages/checkout/index.js",
+      "bytes": 1193,
+      "sha256": "65bfa458eadd68b43111767bef390c009e53f52c5b4bcda26d80c6ff08a42a04"
+    },
+    {
+      "path": "clients/mini-program/pages/checkout/index.json",
+      "bytes": 47,
+      "sha256": "f2e9b387be7f1ee7b748dbc1c6193100374aa686029b682bec1d8a1a729f331f"
+    },
+    {
+      "path": "clients/mini-program/pages/checkout/index.wxml",
+      "bytes": 1377,
+      "sha256": "318fbd06af10ef3a5a00182be0777beeceda9d1fcc517aef9bd6f739083cdfc8"
+    },
+    {
+      "path": "clients/mini-program/pages/checkout/index.wxss",
+      "bytes": 65,
+      "sha256": "ef4339c8a155b86972c18db084717f84ab6160c35724bb1bb9576b0d1aa4f484"
+    },
+    {
+      "path": "clients/mini-program/pages/clearance/index.js",
+      "bytes": 644,
+      "sha256": "ec616b45d74ff6b80732c9224b48eb8199aaea8a691293012d70c5366031efe4"
+    },
+    {
+      "path": "clients/mini-program/pages/clearance/index.json",
+      "bytes": 47,
+      "sha256": "8d98c5ed0baf209114a393f535d41328771440e453b9a13b1c6763ca39bee34e"
+    },
+    {
+      "path": "clients/mini-program/pages/clearance/index.wxml",
+      "bytes": 1167,
+      "sha256": "398d824988dd3e08d8adb36bc761ba859b7a3737fe3bee8f23058d23dd39b201"
+    },
+    {
+      "path": "clients/mini-program/pages/clearance/index.wxss",
+      "bytes": 65,
+      "sha256": "ef4339c8a155b86972c18db084717f84ab6160c35724bb1bb9576b0d1aa4f484"
+    },
+    {
+      "path": "clients/mini-program/pages/detail/index.js",
+      "bytes": 1797,
+      "sha256": "5fc63c147406448d244e3f445d7159ac3a9cec62f2cee618e1ec29952e0d0d9a"
+    },
+    {
+      "path": "clients/mini-program/pages/detail/index.json",
+      "bytes": 47,
+      "sha256": "0b829eb39b0a991f1eba5212419ff54f3637b8e0fae487c844b556eb4ed86709"
+    },
+    {
+      "path": "clients/mini-program/pages/detail/index.wxml",
+      "bytes": 2848,
+      "sha256": "9666acf3b4f725aadde3a74345c17bc7968ee767ab6bd30898a9e1b747fc5066"
+    },
+    {
+      "path": "clients/mini-program/pages/detail/index.wxss",
+      "bytes": 65,
+      "sha256": "ef4339c8a155b86972c18db084717f84ab6160c35724bb1bb9576b0d1aa4f484"
+    },
+    {
+      "path": "clients/mini-program/pages/home/index.js",
+      "bytes": 17,
+      "sha256": "a4ca174b1f7875e29c0412fb067d2254ba62005d768892fb6d719bf60ee761b8"
+    },
+    {
+      "path": "clients/mini-program/pages/home/index.json",
+      "bytes": 56,
+      "sha256": "1cc4aa161b2a83e1f725cd711aa9191bfbd6d3c23c084b74d3d0f04712b3b2ee"
+    },
+    {
+      "path": "clients/mini-program/pages/home/index.wxml",
+      "bytes": 958,
+      "sha256": "40526934b301d34a2fa07d355e204bc3f206c94a37b5e18bf943b304b51f1911"
+    },
+    {
+      "path": "clients/mini-program/pages/home/index.wxss",
+      "bytes": 65,
+      "sha256": "ef4339c8a155b86972c18db084717f84ab6160c35724bb1bb9576b0d1aa4f484"
+    },
+    {
+      "path": "clients/mini-program/pages/login/index.js",
+      "bytes": 1110,
+      "sha256": "2d7d4162581a5493367d772dbd3f62a24ba0ddf831c93c3f7b39d3a1b0e9f4e7"
+    },
+    {
+      "path": "clients/mini-program/pages/login/index.json",
+      "bytes": 50,
+      "sha256": "fe2b4ababdc0b0a5cb61d12f935c6d385abc50777207f9efd788b13dd91070ff"
+    },
+    {
+      "path": "clients/mini-program/pages/login/index.wxml",
+      "bytes": 1159,
+      "sha256": "533903026d3aca76f85ae5ee2ecaca5437ea10fc028d1cabc5ed019a564d3d95"
+    },
+    {
+      "path": "clients/mini-program/pages/login/index.wxss",
+      "bytes": 65,
+      "sha256": "ef4339c8a155b86972c18db084717f84ab6160c35724bb1bb9576b0d1aa4f484"
+    },
+    {
+      "path": "clients/mini-program/pages/order/index.js",
+      "bytes": 4185,
+      "sha256": "7254c2aca2f8519b12a72c5349071d16882bc8b2137cd306fa107ff5abd639db"
+    },
+    {
+      "path": "clients/mini-program/pages/order/index.json",
+      "bytes": 50,
+      "sha256": "d2001b594d1e00e887ecaa4f1941164e8e41eb4e8854819b9f6e906c0e41eb3b"
+    },
+    {
+      "path": "clients/mini-program/pages/order/index.wxml",
+      "bytes": 3099,
+      "sha256": "1e6dfee9153292683c46c647c7fa2d98fc28e392b814fb9d5af808c8cb59696f"
+    },
+    {
+      "path": "clients/mini-program/pages/order/index.wxss",
+      "bytes": 65,
+      "sha256": "ef4339c8a155b86972c18db084717f84ab6160c35724bb1bb9576b0d1aa4f484"
+    },
+    {
+      "path": "clients/mini-program/pages/orders/index.js",
+      "bytes": 580,
+      "sha256": "279c6cf37b2550e6c06b449b3a9cf7a3c730435b0d4874a5564d757a28f8199f"
+    },
+    {
+      "path": "clients/mini-program/pages/orders/index.json",
+      "bytes": 47,
+      "sha256": "516da4e765ffb1e38fa82491dfd6cf8ace12c314c13b14f44223ddec5dda73f1"
+    },
+    {
+      "path": "clients/mini-program/pages/orders/index.wxml",
+      "bytes": 702,
+      "sha256": "0a00166e4c638a034c875ea3f617f2639829ae0d73bd345e4822a013cee529a7"
+    },
+    {
+      "path": "clients/mini-program/pages/orders/index.wxss",
+      "bytes": 65,
+      "sha256": "ef4339c8a155b86972c18db084717f84ab6160c35724bb1bb9576b0d1aa4f484"
+    },
+    {
+      "path": "clients/mini-program/pages/quotes/index.js",
+      "bytes": 734,
+      "sha256": "6939c072580a6f3034777321ba77a3d7ed60c3e7239d832f05f7194871460cbb"
+    },
+    {
+      "path": "clients/mini-program/pages/quotes/index.json",
+      "bytes": 47,
+      "sha256": "1e0ada8363e122b6084fa51ad18b0873f1d9e741c5165766e1226130fca55448"
+    },
+    {
+      "path": "clients/mini-program/pages/quotes/index.wxml",
+      "bytes": 865,
+      "sha256": "d380ff2afbedecd7167a6043b4c61aec7b9195b1aa681bec33a8d1fc280ea2ef"
+    },
+    {
+      "path": "clients/mini-program/pages/quotes/index.wxss",
+      "bytes": 65,
+      "sha256": "ef4339c8a155b86972c18db084717f84ab6160c35724bb1bb9576b0d1aa4f484"
+    },
+    {
+      "path": "clients/mini-program/pages/wholesale/index.js",
+      "bytes": 644,
+      "sha256": "d55a3685bdd3bdea9c22f0b7519ca30509b76a0acff7962def8dcdebf6415460"
+    },
+    {
+      "path": "clients/mini-program/pages/wholesale/index.json",
+      "bytes": 47,
+      "sha256": "ed203660c6df40b815f78955304e1f9f44c9e9267e458308f266c3a8b3928c28"
+    },
+    {
+      "path": "clients/mini-program/pages/wholesale/index.wxml",
+      "bytes": 1167,
+      "sha256": "398d824988dd3e08d8adb36bc761ba859b7a3737fe3bee8f23058d23dd39b201"
+    },
+    {
+      "path": "clients/mini-program/pages/wholesale/index.wxss",
+      "bytes": 65,
+      "sha256": "ef4339c8a155b86972c18db084717f84ab6160c35724bb1bb9576b0d1aa4f484"
+    },
+    {
+      "path": "clients/mini-program/project.config.json",
+      "bytes": 193,
+      "sha256": "3b88b6b2ed4b8696ddeeb40c04d1a0a131a1d4392d94cd2d385a90f0ae6d51a6"
+    },
+    {
+      "path": "clients/mini-program/sitemap.json",
+      "bytes": 299,
+      "sha256": "44b85de76fe1eea6184eeac319034a8f8133966da84e9620a7a2b620e330d80e"
+    },
+    {
+      "path": "clients/mini-program/utils/api.js",
+      "bytes": 3892,
+      "sha256": "73ebf375c9c25bf209abaa8a87283cf3ee66f93e0730e99cd87363bc80e71d4d"
+    },
+    {
+      "path": "clients/mini-program/utils/ui.js",
+      "bytes": 1050,
+      "sha256": "1954fdf91e12dba2ceb25a362c807aa15764d97e4cdc66b3ee8a40e2e247669c"
+    },
+    {
+      "path": "compose.yaml",
+      "bytes": 1417,
+      "sha256": "4a5da506068193851b91459d747e8a8883f2e84dc6a7e343ddbab415794e6124"
+    },
+    {
+      "path": "config/wechat-accounts.example.json",
+      "bytes": 754,
+      "sha256": "7e62a1fbaf7175c5eef1d2f52cceaf010ab5538ae442fb68ba1ddefd02f45d7b"
+    },
+    {
+      "path": "db/migration/V1__market_aggregate_store.sql",
+      "bytes": 1839,
+      "sha256": "ba55a96b4b3d80aa8e49886967fb2b06d4c1b70a4609f88c284f63dcc34dd4d5"
+    },
+    {
+      "path": "docs/00-交付与验证报告.md",
+      "bytes": 6380,
+      "sha256": "8f9f30c03e27e02ec53ef36d7082fc069a05acacfc5e6b7db20bf35b2a78bd5f"
+    },
+    {
+      "path": "docs/01-产品PRD-v1.1-工程评审修订版.md",
+      "bytes": 18295,
+      "sha256": "8bde51459dae1c1c111bf3554219bc46edcb0ed5ec6c55d756e0e93b859cc0fa"
+    },
+    {
+      "path": "docs/02-四色建模与DDD确认-v1.1.md",
+      "bytes": 16149,
+      "sha256": "382dda980b83c3c49d99471e285977397a46e410eb232075fa3a7e6abe751d92"
+    },
+    {
+      "path": "docs/04-需求实现验收追踪矩阵.md",
+      "bytes": 4770,
+      "sha256": "0e7a182912e18d1c34edbff24fa6002efbf44ea159a97fae49bd9a8934fee080"
+    },
+    {
+      "path": "docs/api/README.md",
+      "bytes": 2383,
+      "sha256": "254757f82858c7f6e693a776ef7c10a98eff8a09eefb1c5a9d18ad6682645c70"
+    },
+    {
+      "path": "docs/api/command-registry.json",
+      "bytes": 6794,
+      "sha256": "99dcde034c0cc79d17d25a1eee99480549b5fbf0de500a7434902148e20dd87c"
+    },
+    {
+      "path": "docs/api/openapi.json",
+      "bytes": 62310,
+      "sha256": "4274450ab32c50360f93c585cbeea574c4d627924bfd8e65b42a68291aa3133c"
+    },
+    {
+      "path": "docs/baseline/01-易富路双板块产品PRD-v1.0.md",
+      "bytes": 38299,
+      "sha256": "cf8b9bd449cd6988f3bd57f98a8288e0d551c2e41bb6970a3367b7f36ce7fcf3"
+    },
+    {
+      "path": "docs/baseline/02-易富路双板块四色建模与DDD领域模型-v1.0.md",
+      "bytes": 43085,
+      "sha256": "d8c0a208f9627a60968253e7a78c7c7dbc0583b603563830f53e382ceb6e61c4"
+    },
+    {
+      "path": "docs/baseline/03-业务决策台账与评审签收清单.md",
+      "bytes": 7139,
+      "sha256": "8dae59b2b590d0e12f0c5439999b83d40ad23bf9026ce7a88330bb4ebd8e26cc"
+    },
+    {
+      "path": "docs/diagrams/01-准入发布审核.mmd",
+      "bytes": 1508,
+      "sha256": "fedc6f5dd3fab32ef6cf29fb407aa6bc5e97d5c8458d0f924e756c133e06b9ad"
+    },
+    {
+      "path": "docs/diagrams/02-清仓整批按件议价.mmd",
+      "bytes": 1427,
+      "sha256": "2f5967d463f9ab9ac9f6b509911af7b1244bc3585f698bb2774f0e2edb8d169a"
+    },
+    {
+      "path": "docs/diagrams/03-批发进货车计价下单.mmd",
+      "bytes": 1317,
+      "sha256": "d66ddcbc792576be577c85e60dc28337d18ba97c8f1f1f2ccebc9f437441d5a7"
+    },
+    {
+      "path": "docs/diagrams/04-支付履约售后异常.mmd",
+      "bytes": 2125,
+      "sha256": "092390c72db68a5112714619429a5b61864c248af65b139edfc6e186fccc3b85"
+    },
+    {
+      "path": "docs/review/01-PRD与四色模型评审闭环.md",
+      "bytes": 5131,
+      "sha256": "86d5001f8bcd1c34e6dc5bc0304dc1677df48008440f1eb17226c0270955ea62"
+    },
+    {
+      "path": "docs/review/02-实现后回归复审.md",
+      "bytes": 2581,
+      "sha256": "42bf78a5ccf28c1d6d9ecae789dc4979d545e6068e7ec6575c03e26c02529f17"
+    },
+    {
+      "path": "docs/sdd/README.md",
+      "bytes": 1657,
+      "sha256": "2fa610bb70b74827053bfc5aa8efdc0965a8814ad5a0d671cc01a8eea2abe989"
+    },
+    {
+      "path": "docs/sdd/SDD-000-系统边界与独立三端.md",
+      "bytes": 3846,
+      "sha256": "8dde7dfaed7a00d947a641c1f1b7539f7bd576c99dba52da5e9cfac71c880bc7"
+    },
+    {
+      "path": "docs/sdd/SDD-001-用户商家权限与准入.md",
+      "bytes": 3953,
+      "sha256": "e421f7d69b18151eb95aab9834bb0a1be4c7682ad60fc18c6dbd1ce59d150221"
+    },
+    {
+      "path": "docs/sdd/SDD-002-清仓批次披露与发布审核.md",
+      "bytes": 4020,
+      "sha256": "4e4b0ae3eefe743623acd9206cbaf837a86d7dbda03589a1002c6ad2301c6906"
+    },
+    {
+      "path": "docs/sdd/SDD-003-整批按件成交与清仓议价.md",
+      "bytes": 3918,
+      "sha256": "3d9b0c9c764e11f420bb2623e19453a9b97f5f907294f5990d0065dafc15fb99"
+    },
+    {
+      "path": "docs/sdd/SDD-004-批发SKU与价规.md",
+      "bytes": 3810,
+      "sha256": "33ab55398dfb0c9daf7f611fcf430a4504102a5c09513f73c8714e0fb2798d52"
+    },
+    {
+      "path": "docs/sdd/SDD-005-进货车混批与结算预览.md",
+      "bytes": 3939,
+      "sha256": "8641fa56e1a05e6f9ac3827b5cf0459ab244ed1815dec1d8966577011fc910e7"
+    },
+    {
+      "path": "docs/sdd/SDD-006-交易订单库存与幂等.md",
+      "bytes": 3981,
+      "sha256": "69ffcc73da1f430f0f6985332755d944784990150d0114436aa204cb55d82d19"
+    },
+    {
+      "path": "docs/sdd/SDD-007-支付凭证退款与微信候选接入.md",
+      "bytes": 4235,
+      "sha256": "4dcf143c74dba89de6224b754e588442e20ca2cd2b3e3237985620af58f1f32a"
+    },
+    {
+      "path": "docs/sdd/SDD-008-发货自提与累计收货.md",
+      "bytes": 3924,
+      "sha256": "49e34dbc59dcc9ead00aa8a2ddb8b835dcc8842de116a068ee62fc02177d2a15"
+    },
+    {
+      "path": "docs/sdd/SDD-009-售后申诉与退款额度.md",
+      "bytes": 4005,
+      "sha256": "7b24eba1ca5ad76d4d980ead31ea2d369c4526fb12c342f85c98774717f6c614"
+    },
+    {
+      "path": "docs/sdd/SDD-010-平台治理证据消息与对账.md",
+      "bytes": 4032,
+      "sha256": "8262052405e3748d89ee42f824eaf42ca6a278d76bb6bd97ff2127bb8bdeab09"
+    },
+    {
+      "path": "docs/sdd/SDD-011-独立微信买家小程序.md",
+      "bytes": 4099,
+      "sha256": "e6d2f11b826958d0289fe3505c0895367c3076370b56a15c6eea2c31aa7c1149"
+    },
+    {
+      "path": "docs/sdd/SDD-012-商家平台Web操作台.md",
+      "bytes": 4014,
+      "sha256": "d4d8a6d3348753de183a46a961150dd45de1ea34aeb1248f749201d1a2cbc041"
+    },
+    {
+      "path": "docs/sdd/SDD-013-部署验证回滚及上线门槛.md",
+      "bytes": 4165,
+      "sha256": "d1c13e4f2a8f8802f826e705463ab0fcb3210b242a8a3f28ed31da03f0af9369"
+    },
+    {
+      "path": "docs/sdd/SDD-014-动态RBAC与数据作用域-实施版.md",
+      "bytes": 3489,
+      "sha256": "3902119ee5bcc791e5ce88ee97a1792bad4442c2b40e8d5638bdc78125e5038b"
+    },
+    {
+      "path": "docs/traceability.json",
+      "bytes": 7064,
+      "sha256": "099f965f0ec5357145b1f2e40d8f7587452aa529691dfa893a849d174abe86f2"
+    },
+    {
+      "path": "docs/实施变更记录-v2.1.md",
+      "bytes": 1880,
+      "sha256": "5018f937d9b1c6726cbc33f375e5c118d56e5bbf82d0be4f3532991268e0a553"
+    },
+    {
+      "path": "docs/实施验收报告-v2.1.md",
+      "bytes": 2698,
+      "sha256": "3cb1bc10a65d51818f8bcd57376ab7205c7651016935326dcdd7d8922e1acd8c"
+    },
+    {
+      "path": "docs/微信接入与资金边界.md",
+      "bytes": 4676,
+      "sha256": "9b168e70afdf6e7437d00f2b1f4449c75fb84850726222e22aeaf321f455570f"
+    },
+    {
+      "path": "docs/旧版资产处置与技术取舍.md",
+      "bytes": 2031,
+      "sha256": "7e64564f942431b867279fe2e5346fe50b7356a4985091478124027930f49170"
+    },
+    {
+      "path": "docs/验收手册.md",
+      "bytes": 6381,
+      "sha256": "a322b985218df22073a5d3dff368ad7187d781a4925032d1b94d8e6966950ded"
+    },
+    {
+      "path": "market-api/pom.xml",
+      "bytes": 560,
+      "sha256": "9a3a6c0a26f5c3cb0e2e9bafe3c2e6a889d65b3ba05ae7cb9a2198ae73a68162"
+    },
+    {
+      "path": "market-api/src/main/java/com/yifulu/market/api/Transport.java",
+      "bytes": 349,
+      "sha256": "32a7b693548a5905bbc6436ec1f03a1a64e40eeb34d0a954c29570f788ef9c59"
+    },
+    {
+      "path": "market-app/pom.xml",
+      "bytes": 2098,
+      "sha256": "057c4c8b4f72790d4e45faab6832484a9c742169b2af7bed71196ef82c3bd935"
+    },
+    {
+      "path": "market-app/src/main/java/com/yifulu/market/app/LocalServer.java",
+      "bytes": 4577,
+      "sha256": "87f0f8337cb60b4b421df7a644a41c529b4da119928fd9dfe9e04bca61e55d6c"
+    },
+    {
+      "path": "market-app/src/main/java/com/yifulu/market/app/RuntimeWiring.java",
+      "bytes": 3652,
+      "sha256": "651801681d3fa831e682c99c3068badcf4a72723f2e2b7f83b8b6ad1222f4c5a"
+    },
+    {
+      "path": "market-app/src/main/java/com/yifulu/market/app/spring/BrowserSecurityFilter.java",
+      "bytes": 1045,
+      "sha256": "4880fc70fb7a8459a10a6e6f0e9547843de1b8bddd345c31a29d2aad92658b50"
+    },
+    {
+      "path": "market-app/src/main/java/com/yifulu/market/app/spring/MarketApplication.java",
+      "bytes": 306,
+      "sha256": "55ae6cde36ba72300e6567cdf98ef2b5d0c8d935289dfc0d677ff0c085ab4668"
+    },
+    {
+      "path": "market-app/src/main/java/com/yifulu/market/app/spring/MarketConfiguration.java",
+      "bytes": 877,
+      "sha256": "a0889d88d841d0ab0b745f897d6d23e6fb18eb4481e28bca70146a12e9be9d5d"
+    },
+    {
+      "path": "market-app/src/main/java/com/yifulu/market/app/spring/MarketController.java",
+      "bytes": 1386,
+      "sha256": "57f279a602fb9646bad507ff0aa7af3c56dba5b60cad44ccc158723cab1cd54a"
+    },
+    {
+      "path": "market-app/src/main/resources/application.yml",
+      "bytes": 299,
+      "sha256": "2026af6c03cd639645b51b5d3e930dc024c57506b81306c084010e980c79f870"
+    },
+    {
+      "path": "market-app/src/main/resources/static/assets/contracts.js",
+      "bytes": 35371,
+      "sha256": "236b128f5957bd064bc2958d9f4fbcf68d051a209fffccdc2e3aaf2d5e33d600"
+    },
+    {
+      "path": "market-app/src/main/resources/static/assets/ui.css",
+      "bytes": 2932,
+      "sha256": "f6876ecb6ee86fa81e608c26857119c37e653a9fc14e05e359b2284a4f572b4f"
+    },
+    {
+      "path": "market-app/src/main/resources/static/assets/ui.js",
+      "bytes": 17193,
+      "sha256": "718c8c26436420fa045112162ea558099aeb61a7bef5a8cff08b7382af08199e"
+    },
+    {
+      "path": "market-app/src/main/resources/static/console/assets/index-BnEK1oGZ.js",
+      "bytes": 318254,
+      "sha256": "d652ab4dd57232f5ac0a8d3d86c59cca3c0973a9d968ee9cdb17265c62c26064"
+    },
+    {
+      "path": "market-app/src/main/resources/static/console/assets/index-Bsdi-GyG.css",
+      "bytes": 46464,
+      "sha256": "ac5c48d034eedca702f1769525cce6040f5729b5bd4dfc97082258719bdd9e71"
+    },
+    {
+      "path": "market-app/src/main/resources/static/console/index.html",
+      "bytes": 474,
+      "sha256": "5cee542c44ec04c43a7f183fe02022c091f3fae873ef3e206f955b8136be6713"
+    },
+    {
+      "path": "market-app/src/main/resources/static/index.html",
+      "bytes": 4482,
+      "sha256": "f55d1cbb224ee1721d748624e403078c28c2e01196c67243a5676be7745dec61"
+    },
+    {
+      "path": "market-app/src/main/resources/static/merchant.html",
+      "bytes": 4474,
+      "sha256": "9eb251e6b391029402ed277f2c80e05c8e647de9d939d7e287ec1bc00db26a23"
+    },
+    {
+      "path": "market-app/src/main/resources/static/platform.html",
+      "bytes": 4486,
+      "sha256": "d442a120fbe955098c4d91e47e84171d80c2feaaaef5de246a17b93505dc3e74"
+    },
+    {
+      "path": "market-app/src/test/java/com/yifulu/market/MySqlIT.java",
+      "bytes": 227,
+      "sha256": "61d8a3d62c720889acac3fea4b491d3f367f83ad06762395347e8eb692ec0f67"
+    },
+    {
+      "path": "market-app/src/test/java/com/yifulu/market/OfflineVerificationTest.java",
+      "bytes": 380,
+      "sha256": "7200e24a6a29a823480f70bcf859cd83b83ce745722ad12f575e579242839065"
+    },
+    {
+      "path": "market-case/pom.xml",
+      "bytes": 562,
+      "sha256": "8379e2d048848aa8760d94309e0955d87cc8d7b55b03d1cdfd15346089952d50"
+    },
+    {
+      "path": "market-case/src/main/java/com/yifulu/market/cases/AfterSalesCases.java",
+      "bytes": 8879,
+      "sha256": "eaaa073f4b27e9ff765005978503745a4dcce06e29b2ac521887b8929f661871"
+    },
+    {
+      "path": "market-case/src/main/java/com/yifulu/market/cases/AuthorizationCases.java",
+      "bytes": 4788,
+      "sha256": "4b20e05d9a6900a12f27a405c3e8c234fd56797d3e1e80c6773ccda71031350a"
+    },
+    {
+      "path": "market-case/src/main/java/com/yifulu/market/cases/CaseSupport.java",
+      "bytes": 4596,
+      "sha256": "2f51a997e5380dadfee544b2643b2623eee773503cd6261e012c1d0e5f9fbcbe"
+    },
+    {
+      "path": "market-case/src/main/java/com/yifulu/market/cases/CatalogCases.java",
+      "bytes": 15430,
+      "sha256": "39f2648490953563ebe04adea80ae0ba715136d0f289eb7a50e061376218b718"
+    },
+    {
+      "path": "market-case/src/main/java/com/yifulu/market/cases/CheckoutCases.java",
+      "bytes": 8568,
+      "sha256": "63d9e0f9ab2e1ddbabe2fc37ad31a5c891fe4ce338021df3f4005fa14171724c"
+    },
+    {
+      "path": "market-case/src/main/java/com/yifulu/market/cases/Commands.java",
+      "bytes": 5439,
+      "sha256": "952383cd3cececae80d48d61ab75c374777c4f1fc07ab94e3587481cd69b178d"
+    },
+    {
+      "path": "market-case/src/main/java/com/yifulu/market/cases/FulfillmentCases.java",
+      "bytes": 3091,
+      "sha256": "dcce9efbb3c21a8d012d5cc0414478cace7fecffabac74bab1911ebe7313b7c8"
+    },
+    {
+      "path": "market-case/src/main/java/com/yifulu/market/cases/IdentityCases.java",
+      "bytes": 4305,
+      "sha256": "6c7891f8fca065f0e056948f3bb499b2e85e7405c461ad41d5905a0bf47ed37d"
+    },
+    {
+      "path": "market-case/src/main/java/com/yifulu/market/cases/OperationsCases.java",
+      "bytes": 6383,
+      "sha256": "7d9320cf5a421625e70960407ddc518f567d841826ab781b49b34ba3ef418bf8"
+    },
+    {
+      "path": "market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java",
+      "bytes": 7941,
+      "sha256": "9466cf8314cac26f437de4bd445d351c95a02dd061f1c61c04508e0328ad7327"
+    },
+    {
+      "path": "market-case/src/main/java/com/yifulu/market/cases/QueryCases.java",
+      "bytes": 8965,
+      "sha256": "054bd216ca156c3821382b541be2d8527b299ff36951d679c9f869a5930f42e9"
+    },
+    {
+      "path": "market-case/src/main/java/com/yifulu/market/cases/ReliabilityJobs.java",
+      "bytes": 4287,
+      "sha256": "47dc7cc93d21df3c006f3fcc75de68b277927df75d8378cd4b5b51d4c5874554"
+    },
+    {
+      "path": "market-case/src/main/java/com/yifulu/market/cases/Settings.java",
+      "bytes": 1218,
+      "sha256": "aa32977adcb2eea36c2d90271df5d17cda3c0bce580db6bc1969baaf68a39189"
+    },
+    {
+      "path": "market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java",
+      "bytes": 9097,
+      "sha256": "6002b3f00eb95ff8ad4df2e51bd0c38a5d7748eb5c8b47d17c348b6639dc7753"
+    },
+    {
+      "path": "market-domain/pom.xml",
+      "bytes": 563,
+      "sha256": "389f6568c0d38a459d09164135cd66928a361ef14bf2ac73ce5e772ef1b29822"
+    },
+    {
+      "path": "market-domain/src/main/java/com/yifulu/market/domain/aftersales/AfterSalesCase.java",
+      "bytes": 2952,
+      "sha256": "fafef438ed64dfa2dbc117a08163775984c907ebda198b06ded3b1174574470e"
+    },
+    {
+      "path": "market-domain/src/main/java/com/yifulu/market/domain/cart/Cart.java",
+      "bytes": 1089,
+      "sha256": "258bca3f55832fee002bd58cc0c105807c561ea9e4b7510f3ad4ceb83b1f02b8"
+    },
+    {
+      "path": "market-domain/src/main/java/com/yifulu/market/domain/catalog/ClearanceLot.java",
+      "bytes": 2333,
+      "sha256": "aaa78f8d5768b79d7a1f414541a0753d7e62b18bc9a0a8c314cbf92846a45006"
+    },
+    {
+      "path": "market-domain/src/main/java/com/yifulu/market/domain/catalog/Disclosure.java",
+      "bytes": 1166,
+      "sha256": "15d204652bc5feac63a78df539ec601905e9d7f9f51a828fd04d520aa30105e4"
+    },
+    {
+      "path": "market-domain/src/main/java/com/yifulu/market/domain/catalog/Listing.java",
+      "bytes": 1770,
+      "sha256": "8c509e36cba4f68a8604cea541ecf7f9e1695c53f3d1826ddff43386eedd3916"
+    },
+    {
+      "path": "market-domain/src/main/java/com/yifulu/market/domain/fulfillment/Shipment.java",
+      "bytes": 2448,
+      "sha256": "149be0d615ea006c642fc730339079ac2e5dec731d8e22fb6fdfb421b0b11d33"
+    },
+    {
+      "path": "market-domain/src/main/java/com/yifulu/market/domain/identity/PermissionCatalog.java",
+      "bytes": 3328,
+      "sha256": "8757ce56e8cf2b99f0968305097290bf29859ce1508a510fd1438c6245ed4017"
+    },
+    {
+      "path": "market-domain/src/main/java/com/yifulu/market/domain/identity/RoleBinding.java",
+      "bytes": 1211,
+      "sha256": "bdcb7948567a2ef3530925c71700b83e9783b99d96f42830d1c8cb157b7bce32"
+    },
+    {
+      "path": "market-domain/src/main/java/com/yifulu/market/domain/identity/RoleDefinition.java",
+      "bytes": 1519,
+      "sha256": "b730d7536745343853f3a97da56f9703565ae50ac50ce477d3e28cedd459cca9"
+    },
+    {
+      "path": "market-domain/src/main/java/com/yifulu/market/domain/identity/Session.java",
+      "bytes": 406,
+      "sha256": "8ce19562d2090911b095094f74ea5b04996cc02de4cc89026a5ee23884a700b2"
+    },
+    {
+      "path": "market-domain/src/main/java/com/yifulu/market/domain/identity/UserAccount.java",
+      "bytes": 1166,
+      "sha256": "f1f0b321e5bfd9a92e095ea972070df210462aafcd5c608269735842140862a1"
+    },
+    {
+      "path": "market-domain/src/main/java/com/yifulu/market/domain/inventory/InventoryItem.java",
+      "bytes": 1622,
+      "sha256": "933dc031119097c66a2163b1fa1d5e21e2c2d689e2dc7dd41814b45d7489319d"
+    },
+    {
+      "path": "market-domain/src/main/java/com/yifulu/market/domain/inventory/StockReservation.java",
+      "bytes": 1079,
+      "sha256": "8cdf50ced45ea635472fb72ec3786554026c4323af1e40f26ad63d97e2b92bd0"
+    },
+    {
+      "path": "market-domain/src/main/java/com/yifulu/market/domain/merchant/Merchant.java",
+      "bytes": 2978,
+      "sha256": "510b9cc4abb859010f4c376f564988cb44d199030bb3041e0b87107801ada6a0"
+    },
+    {
+      "path": "market-domain/src/main/java/com/yifulu/market/domain/operations/Records.java",
+      "bytes": 2270,
+      "sha256": "adec2d491582719de68a98d599a305f342183777299dc6a015e92a1d063b8dc3"
+    },
+    {
+      "path": "market-domain/src/main/java/com/yifulu/market/domain/payment/PaymentOrder.java",
+      "bytes": 1761,
+      "sha256": "10a522b479bc19ef3723a6ddd6b898d3b6d32293bbc0d55d1bf44a0e17b39eaa"
+    },
+    {
+      "path": "market-domain/src/main/java/com/yifulu/market/domain/payment/PaymentVoucher.java",
+      "bytes": 1183,
+      "sha256": "c6ef499592703b866958567047e21e93648b5d6fc0319e8a408f7a456273be10"
+    },
+    {
+      "path": "market-domain/src/main/java/com/yifulu/market/domain/payment/RefundOrder.java",
+      "bytes": 1178,
+      "sha256": "f05de3d271cd17c11885fc4f048dadd2579379b78d479c1e0f3f7c985ceb4a09"
+    },
+    {
+      "path": "market-domain/src/main/java/com/yifulu/market/domain/payment/WechatPayPort.java",
+      "bytes": 1592,
+      "sha256": "744c15ddeec868d1a58dc7b521cbe231b2e232934788c44a7d85a1ff0a371d70"
+    },
+    {
+      "path": "market-domain/src/main/java/com/yifulu/market/domain/quotation/Quotation.java",
+      "bytes": 2302,
+      "sha256": "22c2ca7c9cac81250fac6285a84357d3d319eee493f399be4d2b50d7b5d1de10"
+    },
+    {
+      "path": "market-domain/src/main/java/com/yifulu/market/domain/shared/Actor.java",
+      "bytes": 275,
+      "sha256": "fcdecd0ff6b2ef2e81b0a5ad53e34d8924fa754f3abebc0f6645c25d0226c813"
+    },
+    {
+      "path": "market-domain/src/main/java/com/yifulu/market/domain/shared/Aggregate.java",
+      "bytes": 343,
+      "sha256": "d9ddd3a185ebc2693ec48368cdba6cffd9a991a440031437300d5e84f6c188f6"
+    },
+    {
+      "path": "market-domain/src/main/java/com/yifulu/market/domain/shared/BlobPort.java",
+      "bytes": 131,
+      "sha256": "130a9f0d765bd3a86a29e5ec4f9d708c1891d97f662c0cf54589feaeaee8a86d"
+    },
+    {
+      "path": "market-domain/src/main/java/com/yifulu/market/domain/shared/Money.java",
+      "bytes": 428,
+      "sha256": "8bf7c847250b7cf408e14bf02c8a46485f6b13c7c47edb4a1ab992f1c5514c19"
+    },
+    {
+      "path": "market-domain/src/main/java/com/yifulu/market/domain/shared/Repository.java",
+      "bytes": 1189,
+      "sha256": "43d60970995e66f97df64d79295b4c13e29fd53b48115b3ce986a7d5b4ee3ba8"
+    },
+    {
+      "path": "market-domain/src/main/java/com/yifulu/market/domain/shared/SecurityPort.java",
+      "bytes": 369,
+      "sha256": "cadfcc098bcb47a64683a3adf729c65f0187f03f8a6b293b460a6984748ae2b3"
+    },
+    {
+      "path": "market-domain/src/main/java/com/yifulu/market/domain/shared/UnitOfWork.java",
+      "bytes": 331,
+      "sha256": "8c40e72019b817b4f7f8066ab7dea32a66dce9dccd562699aa4e48e66eba2003"
+    },
+    {
+      "path": "market-domain/src/main/java/com/yifulu/market/domain/shared/WechatIdentityPort.java",
+      "bytes": 212,
+      "sha256": "60d89ba7319bd115ee532ec1ec00be2ec28192f389da435651e5984ad155b6f6"
+    },
+    {
+      "path": "market-domain/src/main/java/com/yifulu/market/domain/trade/CheckoutQuote.java",
+      "bytes": 689,
+      "sha256": "d9a972b749cb4a79441f34769f89cf8662fdb6fa395b17d1faf3cf8b2929f806"
+    },
+    {
+      "path": "market-domain/src/main/java/com/yifulu/market/domain/trade/Delivery.java",
+      "bytes": 563,
+      "sha256": "dd2c81a5929fae80f55e3cb5c3198136b4ca994238b44f1e53117faf8dd0022f"
+    },
+    {
+      "path": "market-domain/src/main/java/com/yifulu/market/domain/trade/OrderLine.java",
+      "bytes": 700,
+      "sha256": "7a875b7d3a3e2b773d0aebcab9e3e9e01dc8ff14fc43ab5d3a4ccc69eddc822b"
+    },
+    {
+      "path": "market-domain/src/main/java/com/yifulu/market/domain/trade/RefundBudget.java",
+      "bytes": 3933,
+      "sha256": "70dfdf1cc8df23dd6205a4e90729766df78c7c943b2c177e761092a0414bd847"
+    },
+    {
+      "path": "market-domain/src/main/java/com/yifulu/market/domain/trade/TradeOrder.java",
+      "bytes": 5174,
+      "sha256": "32578227bdfac032e0dd9188ef18e33eab35f4cf473bf6e8b2385c3348b852f2"
+    },
+    {
+      "path": "market-domain/src/main/java/com/yifulu/market/domain/wholesale/MixedBatchPolicy.java",
+      "bytes": 1546,
+      "sha256": "f822602529a6dac5011764778862dc58acd9c6392e7626cad5c91c797a9395bd"
+    },
+    {
+      "path": "market-domain/src/main/java/com/yifulu/market/domain/wholesale/WholesaleOffer.java",
+      "bytes": 2918,
+      "sha256": "7820a7ea20bab66f33d2e4781d3381c508c3bd75788f6663273a39e72d3b2eb5"
+    },
+    {
+      "path": "market-infrastructure/pom.xml",
+      "bytes": 572,
+      "sha256": "f18492cd8d72c5eec3f9c064c5d5c8faf6d2fe0d0bed5a44b7952dbadfea06c0"
+    },
+    {
+      "path": "market-infrastructure/src/main/java/com/yifulu/market/infrastructure/integration/WechatIdentityAdapter.java",
+      "bytes": 1997,
+      "sha256": "dc817d84cdc301ced88a645fe8f2fab52cd25bda1e8cd894ad8feb9b175b6be0"
+    },
+    {
+      "path": "market-infrastructure/src/main/java/com/yifulu/market/infrastructure/integration/WechatV3Crypto.java",
+      "bytes": 3231,
+      "sha256": "6067985f60306faa303716c01963ec10374460503eddc9df2b3201e6533c0952"
+    },
+    {
+      "path": "market-infrastructure/src/main/java/com/yifulu/market/infrastructure/integration/WechatV3Gateway.java",
+      "bytes": 13612,
+      "sha256": "fb6871050c9914c1c228c7a83a1459c18be7e21034ce1633f9a8a54aa1929046"
+    },
+    {
+      "path": "market-infrastructure/src/main/java/com/yifulu/market/infrastructure/json/RecordJsonCodec.java",
+      "bytes": 7984,
+      "sha256": "fe10841db6939870c6205d071d4759d145d027c82c30388ba8a617e8034b2ec1"
+    },
+    {
+      "path": "market-infrastructure/src/main/java/com/yifulu/market/infrastructure/persistence/AggregateTypes.java",
+      "bytes": 1669,
+      "sha256": "3fa2bdad2c58145eb5e41b6ee82212ec636cf617bf8bb0020290cf0a62ccb143"
+    },
+    {
+      "path": "market-infrastructure/src/main/java/com/yifulu/market/infrastructure/persistence/FileUnitOfWork.java",
+      "bytes": 3216,
+      "sha256": "d587adf72c230cee6e4aa5ca6081627a54fa43d6059d62856ce6124f65d499fa"
+    },
+    {
+      "path": "market-infrastructure/src/main/java/com/yifulu/market/infrastructure/persistence/JdbcUnitOfWork.java",
+      "bytes": 4858,
+      "sha256": "b29998fdb2ad1216bcd9179ec6b4dd6fc12b742d911e551eed6a22b2f5d49343"
+    },
+    {
+      "path": "market-infrastructure/src/main/java/com/yifulu/market/infrastructure/persistence/MemoryUnitOfWork.java",
+      "bytes": 2429,
+      "sha256": "b9c95cda107b2c390d009199722dfd91d73bd42ec788ca3df18ca162933a9e14"
+    },
+    {
+      "path": "market-infrastructure/src/main/java/com/yifulu/market/infrastructure/security/Crypto.java",
+      "bytes": 2512,
+      "sha256": "49be57acbd7afdbe0473de25fecfee4ffb8d42b3efdedc49f211eb71dfd041f1"
+    },
+    {
+      "path": "market-infrastructure/src/main/java/com/yifulu/market/infrastructure/security/SecurityAdapter.java",
+      "bytes": 847,
+      "sha256": "18a6507c39a194234637cda757690a2d58f29e1e7bfa09de4a8e958e8070eae3"
+    },
+    {
+      "path": "market-infrastructure/src/main/java/com/yifulu/market/infrastructure/storage/LocalBlobStore.java",
+      "bytes": 1137,
+      "sha256": "0dd0c5dd9e47e92b59cf9c456895a79254e2d20cf0a37bd4e4ba816312eef7f4"
+    },
+    {
+      "path": "market-trigger/pom.xml",
+      "bytes": 689,
+      "sha256": "18184fe1560a8da1bfe7b0ab6827c4ba13152e4559c7caba09ed7e93a8d3cac3"
+    },
+    {
+      "path": "market-trigger/src/main/java/com/yifulu/market/trigger/ApiRouter.java",
+      "bytes": 15854,
+      "sha256": "4ed6239a5e9bce3bc45eb73c2c196204f0ad97b4dbae689bcef00f82743423e8"
+    },
+    {
+      "path": "market-types/pom.xml",
+      "bytes": 434,
+      "sha256": "8fe431a2906ab2384a64f08806d1e61714c2f5f4a60a9e577e7bfb616bbde363"
+    },
+    {
+      "path": "market-types/src/main/java/com/yifulu/market/types/BusinessException.java",
+      "bytes": 458,
+      "sha256": "da0b971f24c513631dce81b4ae98c1dbbac16dc5de59ff5162002ad89833c3a8"
+    },
+    {
+      "path": "market-types/src/main/java/com/yifulu/market/types/Checks.java",
+      "bytes": 780,
+      "sha256": "ab0a2291a59461fbf3490ef3edc7130947738089ef686ba43f1fda5962a518d8"
+    },
+    {
+      "path": "market-types/src/main/java/com/yifulu/market/types/Codec.java",
+      "bytes": 323,
+      "sha256": "0f4b28bc17d4a3dceafcf8f594cc0aafa9c8d7175c859ce914cb4f0e5ab66920"
+    },
+    {
+      "path": "pom.xml",
+      "bytes": 1277,
+      "sha256": "04ee1eed8b1bb11980876412226bcab5c6c2bcf9f3c7281850c62dd3d7429d04"
+    },
+    {
+      "path": "tools/check_delivery.py",
+      "bytes": 2064,
+      "sha256": "f778e2c47da6a5a1f26aa73256caa5d945e6889280bd7da44d2fc2f74434b30f"
+    },
+    {
+      "path": "tools/http_acceptance.py",
+      "bytes": 14127,
+      "sha256": "cf0b76fdad4687a5cbad9fda4cf9765e1511bdfe13c4be4c9bea977734e3b018"
+    },
+    {
+      "path": "tools/run_local.py",
+      "bytes": 696,
+      "sha256": "8f5cbb14f84d9dd96e96a10ad60f31b7bc0d665d453aebb561acbdc6bb1e04d6"
+    },
+    {
+      "path": "tools/verify.py",
+      "bytes": 2309,
+      "sha256": "b50b3c30ab0f1dca185c48219a78ee20e7a023608e46f437caad810fa99c7eee"
+    },
+    {
+      "path": "verification/java/com/yifulu/market/verification/ApiSchemaExporter.java",
+      "bytes": 7912,
+      "sha256": "f54b561c2c9b30ea429155cf8a9063f26aac4df37a5c5a7b1291babd525916c7"
+    },
+    {
+      "path": "verification/java/com/yifulu/market/verification/CoreVerification.java",
+      "bytes": 41806,
+      "sha256": "32ec86d9a220d3dc9aa5643384a80455cb4a8344c7a0144a0273d1d18df4c49e"
+    },
+    {
+      "path": "verification/java/com/yifulu/market/verification/MySqlVerification.java",
+      "bytes": 4764,
+      "sha256": "f4043fedd1f027fdd2abf7bf955a56e2ee8225dde336c114d6fa8ebd95469ca3"
+    },
+    {
+      "path": "verification/java/com/yifulu/market/verification/WechatVerification.java",
+      "bytes": 13684,
+      "sha256": "b48337a47a68759ae780b779970ab0d5923ad6c0c9dd31031fd9fb32b95bd5c1"
+    },
+    {
+      "path": "verification/js/client-verification.cjs",
+      "bytes": 9078,
+      "sha256": "a18c6d2a63f7fd7d900379dcbeb0813eff6b3a7d9084724b1b7f0475ca499d78"
+    },
+    {
+      "path": "verification/results/client-summary.json",
+      "bytes": 2200,
+      "sha256": "29dd510c3c3d673ae97a8c37b56ff0a928b8f7de5c11d107cfabae65c7ba2258"
+    },
+    {
+      "path": "verification/results/client-verification.log",
+      "bytes": 982,
+      "sha256": "aeca7997712c0e1a35e97914d8dd85d2de7676ee92dd4038902216da43adaf2a"
+    },
+    {
+      "path": "verification/results/core-summary.json",
+      "bytes": 584,
+      "sha256": "810bd5ce4fd5e7b6581b72c602217410bbc5e1cd9908c3a6aef4c64184f71650"
+    },
+    {
+      "path": "verification/results/core-verification.log",
+      "bytes": 3982,
+      "sha256": "bd58dfb6a692636c8fee00f4adc4653f54e898652959f049222d0f9938c5cded"
+    },
+    {
+      "path": "verification/results/http-host.log",
+      "bytes": 134,
+      "sha256": "58c2e796469114d4987e3f5eae7b17aba9ade08aa520e885d29e5b2820d3c429"
+    },
+    {
+      "path": "verification/results/http-summary.json",
+      "bytes": 4257,
+      "sha256": "93b92a89bff38b5dc898475916e8556a1cbab4246fac077969025cc7b9aa1b34"
+    },
+    {
+      "path": "verification/results/javac.log",
+      "bytes": 195,
+      "sha256": "70c0a8d415f835b21057de105f5d66dda74959734e2e3204c20d12da5c045ec7"
+    },
+    {
+      "path": "verification/results/static-summary.json",
+      "bytes": 6545,
+      "sha256": "5e7787d81b780a2979f6e91fa31fe1bbd29dac03fc83bdf1c57b0d53548be3ef"
+    },
+    {
+      "path": "verification/results/wechat-verification.log",
+      "bytes": 766,
+      "sha256": "5c60802095100c2beeef0da1b9ca5167098f212028ddc50beb6a0b6509d3ffcf"
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+flowchart TD
+  V["批发SKU详情 / 起批步进 / 各SKU阶梯"]:::read --> C1["cart.change（带车版本）"]:::cmd
+  C1 --> CA["Cart：只存意图，不锁库存"]:::aggregate --> E1["CartUpdated"]:::event
+  E1 --> C2["checkout.preview：单商家单场景"]:::cmd
+  C2 --> R1["不豁免：(q-min)%step=0；豁免：q%step=0；均q>0"]:::rule
+  R1 --> R2["SKU独立阶梯；同组数量单位一致；金额混批不含运费"]:::rule
+  R2 --> Q["CheckoutQuote：5分钟版本绑定快照"]:::aggregate
+  Q --> C3["order.place"]:::cmd --> R3["重验全部政策版本与可售库存；拒绝静默改价"]:::rule
+  R3 --> I["InventoryItem + StockReservation"]:::aggregate --> O["TradeOrder：1商家×1场景，多SKU"]:::aggregate
+  O --> E2["TradeOrderCreated"]:::event --> V2["订单金额与披露快照"]:::read
+  R1 --> ERR["解释起批/步进/凑单错误"]:::read
+  R3 --> ERR2["版本变化或库存不足：原子失败，重新预览"]:::read
+  classDef cmd fill:#DBEAFE,stroke:#2563EB,color:#1E3A8A
+  classDef event fill:#FEF3C7,stroke:#D97706,color:#78350F
+  classDef rule fill:#FEE2E2,stroke:#DC2626,color:#7F1D1D
+  classDef aggregate fill:#EED8C9,stroke:#92400E,color:#78350F
+  classDef read fill:#DCFCE7,stroke:#16A34A,color:#14532D
+  classDef external fill:#FCE7F3,stroke:#DB2777,color:#831843

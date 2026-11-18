@@ -1,0 +1,67 @@
+# SDD-014｜动态 RBAC 与数据作用域（实施版）
+
+## 1. 目标
+
+在平台工作台和商家工作台共用代码的前提下，建立服务端可复核的权限目录、角色组合和数据作用域。前端菜单只负责减少误操作，不能承担授权责任。
+
+本轮先落地受控权限目录与现有平台角色/商家成员权限的统一映射，并增加 `RoleDefinition`、`RoleBinding` 两类持久化聚合；权限码本身仍由代码目录约束，后续再补独立的 `RolePermission` 和 `DataScope` 表以支持更大规模的管理查询。
+
+## 2. 不变量
+
+- 权限码必须来自 `PermissionCatalog`，不能由前端或数据库管理员创建可执行的新权限。
+- `ADMIN` 可以管理平台角色，但不能通过商家成员关系获得平台审核身份。
+- 商家负责人只能管理自己的商家成员；成员只能访问当前商家资源。
+- 平台审核员不能审核自己作为成员的商家。
+- 用户被禁用或撤权后，下一次请求重新读取权威权限，不依赖旧菜单缓存。
+- 查询作用域和写入作用域都由服务端检查；返回 404 隐藏无权资源，写入无权操作返回 403。
+
+## 3. 权限目录
+
+权限目录位于 `market-domain/.../identity/PermissionCatalog.java`，分为：
+
+- 平台：商家审核、清仓审核、批发审核、订单监管、资金核验、售后仲裁、角色管理。
+- 商家：清仓发布、批发发布、库存调整、询价报价、订单发货、自提核销、售后处理、员工管理。
+
+现有 `REVIEWER`、`FINANCE`、`SUPPORT`、`CATALOG`、`FULFILLMENT`、`AFTERSALES` 角色继续兼容；它们只映射到受控权限集合。
+
+## 4. 数据模型演进
+
+当前聚合和下一步数据库表：
+
+```text
+auth_role(id, scope_type, scope_id, code, name, enabled, version)
+auth_permission(code, resource, operation, risk_level)
+auth_role_permission(role_id, permission_code)
+auth_user_role(user_id, role_id, scope_type, scope_id, version)
+auth_data_scope(role_id, scope_type, scope_id, owner_mode)
+auth_revision(scope_type, scope_id, revision)
+```
+
+当前可用命令：`role.create`、`role.update`、`role.binding`。平台角色只能由 `ADMIN` 管理，商家角色只能由商家负责人或被授予 `merchant.staff.manage` 的成员管理。
+
+权限码由代码注册，数据库只保存启用状态、角色组合和作用域。菜单表只引用受控 `routeKey`，不能通过数据库注入前端脚本或后端命令。
+
+## 5. 请求鉴权顺序
+
+```text
+校验会话
+→ 读取用户状态
+→ 解析工作空间和商家作用域
+→ 检查权限码
+→ 检查资源 merchantId / ownerId / 状态
+→ 执行领域 Case
+→ 审计和 Outbox 同事务提交
+```
+
+## 6. 缓存与立即生效
+
+缓存键必须包含 `userId + workspace + scopeId + revision`。角色或成员发生变更时递增 `auth_revision`，旧缓存立即失效。高风险操作（审核、资金核验、退款仲裁、角色授权）不允许只使用前端缓存判断。
+
+## 7. 验收
+
+- 商家 A 成员读取商家 B 订单返回 404。
+- 商家成员访问平台审核接口返回 403。
+- 平台审核员审核自己所属商家返回 `SELF_APPROVAL_FORBIDDEN`。
+- 撤销成员权限后，旧页面按钮可能仍存在，但提交接口立即拒绝。
+- 角色权限集合包含未知权限码时，角色保存失败。
+- 平台角色、商家角色和普通买家三种身份在同一账号上可以并存，但作用域不能串联。

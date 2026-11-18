@@ -1,0 +1,21 @@
+package com.yifulu.market.domain.operations;
+import com.yifulu.market.domain.shared.*;
+import java.time.Instant;
+import java.util.*;
+/** 内部可靠性记录；不把凭证、地址、令牌原文放入事件或审计。 */
+public final class Records {
+    private Records(){}
+    public record CommandReceipt(String id,long version,String ownerId,String command,String fingerprint,String resultType,String resultJson,Instant createdAt) implements Aggregate{}
+    public record AuditEntry(String id,long version,String ownerId,String merchantId,String command,String targetType,String targetId,String requestKey,Instant occurredAt) implements Aggregate{}
+    public record OutboxEvent(String id,long version,String merchantId,String eventType,String aggregateType,String aggregateId,long aggregateVersion,String actorId,Instant occurredAt,Map<String,String> payload,String state,int attempts,Instant nextAttemptAt) implements Aggregate{
+        public OutboxEvent{payload=Map.copyOf(payload);}
+        public OutboxEvent sent(){return new OutboxEvent(id,version+1,merchantId,eventType,aggregateType,aggregateId,aggregateVersion,actorId,occurredAt,payload,"SENT",attempts,nextAttemptAt);}
+        public OutboxEvent failed(Instant now){return new OutboxEvent(id,version+1,merchantId,eventType,aggregateType,aggregateId,aggregateVersion,actorId,occurredAt,payload,attempts+1>=8?"DEAD":"NEW",attempts+1,now.plusSeconds(Math.min(3600,1L<<Math.min(attempts+1,12))));}
+    }
+    public record InboxEntry(String id,long version,String ownerId,String merchantId,String eventType,String targetId,Instant occurredAt) implements Aggregate{}
+    public record Evidence(String id,long version,String ownerId,String mediaType,String sha256,long sizeBytes,String storageKey,String purpose,Instant createdAt) implements Aggregate{}
+    public record Appointment(String id,long version,String ownerId,String merchantId,String lotId,Instant requestedAt,String message,String state,String reply) implements Aggregate{}
+    public record Reconciliation(String id,long version,String ownerId,String merchantId,Instant createdAt,String sourceReference,List<String> mismatches,int comparedRows) implements Aggregate{
+        public Reconciliation{mismatches=List.copyOf(mismatches);}
+    }
+}

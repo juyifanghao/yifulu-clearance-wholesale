@@ -1,0 +1,52 @@
+package com.yifulu.market.cases;
+import com.yifulu.market.domain.shared.*;
+import com.yifulu.market.domain.merchant.*;
+import com.yifulu.market.domain.trade.*;
+import com.yifulu.market.domain.payment.*;
+import com.yifulu.market.domain.aftersales.*;
+import com.yifulu.market.types.*;
+import java.util.*;
+import static com.yifulu.market.types.BusinessException.require;
+public final class AfterSalesCases {
+    private final CaseSupport s;public AfterSalesCases(CaseSupport s){this.s=s;}
+    public AfterSalesCase open(Actor a,String key,Commands.AfterSalesOpen c){return s.write(a,"OpenAfterSalesCase",key,c,AfterSalesCase.class,tx->s.owner(a,tx.get(TradeOrder.class,c.orderId())),tx->{
+        var order=tx.get(TradeOrder.class,c.orderId());require(order.paymentState().equals("PAID"),"ORDER_NOT_PAID");s.evidence(tx,a,c.evidenceIds());for(String id:c.evidenceIds())require(tx.get(com.yifulu.market.domain.operations.Records.Evidence.class,id).purpose().equals("AFTERSALES"),"WRONG_EVIDENCE_PURPOSE");
+        if(c.includeFreight())require(order.shipped().isEmpty()&&c.quantities().entrySet().stream().mapToInt(Map.Entry::getValue).sum()==order.lines().stream().mapToInt(OrderLine::quantity).sum(),"FREIGHT_REFUND_REQUIRES_FULL_UNSHIPPED_ORDER");
+        if(c.type().equals("RETURN_REFUND"))c.quantities().forEach((id,qty)->require(qty<=order.received().getOrDefault(id,0),"RETURN_QUANTITY_EXCEEDS_RECEIPT"));
+        var reserved=order.refundBudget().reserve(order.lines(),c.quantities(),c.includeFreight(),order.freightCents());var next=order.budget(reserved.budget());tx.save(next,order.version());
+        var after=new AfterSalesCase(s.id("as"),0,a.userId(),order.merchantId(),order.id(),c.type(),reserved.allocation(),c.reason(),c.evidenceIds(),"APPLIED","",null,null,s.now(),s.now().plus(s.settings.afterSalesReviewTtl()));tx.save(after,-1);s.emit(tx,a,"AfterSalesOpened",after);return after;
+    });}
+    public AfterSalesCase review(Actor a,String key,Commands.AfterSalesReview c){return s.write(a,"ReviewAfterSales",key,c,AfterSalesCase.class,tx->{var after=tx.get(AfterSalesCase.class,c.afterSalesId());if(after.state().equals("DISPUTED")){s.role(tx,a,"SUPPORT");require(!after.ownerId().equals(a.userId())&&!s.isMerchantMember(tx,a,after.merchantId()),"SELF_ARBITRATION_FORBIDDEN");}else s.merchant(tx,a,after.merchantId(),"AFTERSALES");},tx->{var old=tx.get(AfterSalesCase.class,c.afterSalesId());var next=old.review(c.approve(),c.reason(),s.now().plus(s.settings.afterSalesReviewTtl()));tx.save(next,old.version());s.emit(tx,a,c.approve()?"AfterSalesApproved":"AfterSalesRejected",next);return next;});}
+    public AfterSalesCase dispute(Actor a,String key,Commands.AfterSalesDispute c){return s.write(a,"DisputeAfterSales",key,c,AfterSalesCase.class,tx->s.owner(a,tx.get(AfterSalesCase.class,c.afterSalesId())),tx->{var old=tx.get(AfterSalesCase.class,c.afterSalesId());require(s.now().isBefore(old.reviewDeadline()),"DISPUTE_WINDOW_EXPIRED");var next=old.dispute(c.reason());tx.save(next,old.version());s.emit(tx,a,"TradeDisputeOpened",next);return next;});}
+    public AfterSalesCase withdraw(Actor a,String key,Commands.AfterSalesId c){return s.write(a,"WithdrawAfterSales",key,c,AfterSalesCase.class,tx->s.owner(a,tx.get(AfterSalesCase.class,c.afterSalesId())),tx->{var old=tx.get(AfterSalesCase.class,c.afterSalesId());var next=old.withdraw();var order=tx.get(TradeOrder.class,old.orderId());tx.save(order.budget(order.refundBudget().release(old.allocation())),order.version());tx.save(next,old.version());s.emit(tx,a,"AfterSalesClosed",next);return next;});}
+    public AfterSalesCase returnGoods(Actor a,String key,Commands.ReturnGoods c){return s.write(a,"SubmitReturnShipment",key,c,AfterSalesCase.class,tx->s.owner(a,tx.get(AfterSalesCase.class,c.afterSalesId())),tx->{var old=tx.get(AfterSalesCase.class,c.afterSalesId());var next=old.returnGoods(c.carrier(),c.trackingNo());tx.save(next,old.version());s.emit(tx,a,"ReturnGoodsShipped",next);return next;});}
+    public AfterSalesCase inspect(Actor a,String key,Commands.ReturnInspect c){return s.write(a,"InspectReturnedGoods",key,c,AfterSalesCase.class,tx->s.merchant(tx,a,tx.get(AfterSalesCase.class,c.afterSalesId()).merchantId(),"AFTERSALES"),tx->{var old=tx.get(AfterSalesCase.class,c.afterSalesId());var next=old.inspectReturn(c.note());tx.save(next,old.version());s.emit(tx,a,"ReturnedGoodsInspected",next);return next;});}
+    public RefundOrder requestRefund(Actor a,String key,Commands.AfterSalesId c){return s.write(a,"RequestRefund",key,c,RefundOrder.class,tx->{var after=tx.get(AfterSalesCase.class,c.afterSalesId());if(!s.user(tx,a).has("FINANCE"))s.merchant(tx,a,after.merchantId(),"AFTERSALES");},tx->{
+        var after=tx.get(AfterSalesCase.class,c.afterSalesId());String refundId="refund_"+after.id();var previous=tx.find(RefundOrder.class,refundId);if(previous.isPresent())return previous.get();
+        var order=tx.get(TradeOrder.class,after.orderId());var payment=tx.get(PaymentOrder.class,"pay_"+order.id());require(payment.state().equals("SUCCEEDED"),"PAYMENT_NOT_CONFIRMED");var pending=after.refundRequested();
+        var refund=new RefundOrder(refundId,0,after.ownerId(),after.merchantId(),after.orderId(),payment.id(),after.id(),after.allocation().total(),"REQUESTED",null,null);tx.save(refund,-1);tx.save(pending,after.version());s.emit(tx,a,"RefundRequested",refund);return refund;
+    });}
+    public RefundOrder resolveLatePayment(Actor a,String key,Commands.LatePaymentRefund c){return s.write(a,"ReverseLatePayment",key,c,RefundOrder.class,tx->s.role(tx,a,"FINANCE"),tx->{
+        Checks.text(c.reason(),"REASON",1000);var order=tx.get(TradeOrder.class,c.orderId());require(order.state().equals("PAYMENT_EXCEPTION"),"ORDER_NOT_PAYMENT_EXCEPTION");require(!order.ownerId().equals(a.userId()),"MAKER_CHECKER_REQUIRED");
+        String id="late_"+order.id();var previous=tx.find(RefundOrder.class,id);if(previous.isPresent())return previous.get();var payment=tx.get(PaymentOrder.class,"pay_"+order.id());require(payment.state().equals("SUCCEEDED"),"PAYMENT_NOT_CONFIRMED");var qty=new TreeMap<String,Integer>();order.lines().forEach(l->qty.put(l.lineId(),l.quantity()));var allocation=order.refundBudget().reserve(order.lines(),qty,order.freightCents()>0,order.freightCents());tx.save(order.budget(allocation.budget()),order.version());
+        var refund=new RefundOrder(id,0,order.ownerId(),order.merchantId(),order.id(),payment.id(),null,order.totalCents(),"REQUESTED",null,null);tx.save(refund,-1);s.emit(tx,a,"LatePaymentRefundRequested",refund);return refund;
+    });}
+    public RefundOrder confirmRefund(Actor a,String key,Commands.RefundConfirm c){return s.write(a,"ConfirmRefundFact",key,c,RefundOrder.class,tx->s.role(tx,a,"FINANCE"),tx->{
+        var refund=tx.get(RefundOrder.class,c.refundId());require(!refund.ownerId().equals(a.userId()),"MAKER_CHECKER_REQUIRED");
+        var payment=tx.get(PaymentOrder.class,refund.paymentId());require(payment.channel().equals("BANK")||(!s.settings.liveMode()&&payment.channel().equals("TEST")),"REFUND_CHANNEL_ADAPTER_REQUIRED");
+        return applyRefundFact(tx,a,refund,c.amountCents(),c.externalReference());
+    });}
+    RefundOrder applyRefundFact(Repository tx,Actor a,RefundOrder refund,long amount,String external){
+        var payment=tx.get(PaymentOrder.class,refund.paymentId());
+        require(amount==refund.amountCents(),"REFUND_FACT_MISMATCH");tx.claim("refundProvider",s.security.hash(payment.channel()+":"+payment.payeeRef()+":"+external),refund.id());
+        if(refund.state().equals("SUCCEEDED")){require(external.equals(refund.providerRefundNo()),"REFUND_REFERENCE_MISMATCH");return refund;}
+        var next=refund.confirm(external,amount,s.now());var order=tx.get(TradeOrder.class,refund.orderId());
+        tx.save(payment.refund(next.amountCents()),payment.version());
+        if(refund.afterSalesId()!=null){var after=tx.get(AfterSalesCase.class,refund.afterSalesId());tx.save(order.budget(order.refundBudget().confirm(after.allocation())),order.version());tx.save(after.refunded(),after.version());}
+        else{var budget=order.refundBudget();var allocation=new RefundBudget.Allocation(budget.heldQty(),budget.heldCents(),budget.freightHeld());tx.save(order.exceptionRefunded(budget.confirm(allocation)),order.version());var hold=tx.get(com.yifulu.market.domain.inventory.StockReservation.class,order.id());if(hold.state().equals("RESERVED")){for(var e:new TreeMap<>(hold.quantities()).entrySet()){var stock=tx.get(com.yifulu.market.domain.inventory.InventoryItem.class,e.getKey());tx.save(stock.release(e.getValue()),stock.version());}tx.save(hold.release(),hold.version());}}
+        tx.save(next,refund.version());
+        // 退款不自动恢复库存，返仓/重新销售必须有独立验货与上架流程。
+        s.emit(tx,a,"RefundConfirmed",next);return next;
+    }
+
+}

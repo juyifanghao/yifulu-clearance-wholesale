@@ -1,0 +1,13 @@
+target/
+.build/
+runtime-data/
+.env
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+.DS_Store
+node_modules/
+miniprogram/project.private.config.json
+verification/results/http-state-private.json

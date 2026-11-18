@@ -1,0 +1,15 @@
+package com.yifulu.market.domain.identity;
+import com.yifulu.market.domain.shared.Aggregate;
+import com.yifulu.market.types.*;
+import java.util.*;
+public record UserAccount(String id,long version,String login,String passwordHash,String openId,
+                          Set<String> platformRoles,boolean enabled) implements Aggregate {
+    public UserAccount{Checks.text(id,"ID",80);Checks.text(login,"LOGIN",100);platformRoles=Set.copyOf(platformRoles);}
+    @Override public String ownerId(){return id;}
+    @Override public String state(){return enabled?"ACTIVE":"DISABLED";}
+    public boolean has(String role){return enabled&&(platformRoles.contains(role)||platformRoles.contains("ADMIN"));}
+    public Set<String> permissions(){return enabled?PermissionCatalog.platform(platformRoles):Set.of();}
+    public boolean can(String permission){return enabled&&(has("ADMIN")||permissions().contains(permission));}
+    public UserAccount changeRoles(Set<String> roles){return new UserAccount(id,version+1,login,passwordHash,openId,roles,enabled);}
+    public UserAccount disable(){return new UserAccount(id,version+1,login,passwordHash,openId,platformRoles,false);}
+}

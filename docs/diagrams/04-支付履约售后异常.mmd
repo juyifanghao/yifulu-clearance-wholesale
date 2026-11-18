@@ -1,0 +1,31 @@
+flowchart TD
+  C1["payment.create"]:::cmd --> P["PaymentOrder：每单一个活动渠道"]:::aggregate
+  P --> X["获权微信API或银行核验；TEST仅非生产"]:::external
+  X --> C2["已验证收款事实"]:::cmd --> R1["验签/解密/商户/AppID/付款人/金额/交易号唯一"]:::rule
+  R1 --> RP["是否仍有本订单有效预占"]:::rule
+  RP --> E1["PaymentConfirmed → order.paymentState=PAID"]:::event
+  RP --> E2["PaymentExceptionDetected：不复活订单，不抢别人库存"]:::event
+  E2 --> RF["持久化全额原路退款意图"]:::aggregate
+  C3["取消或超时"]:::cmd --> CL["CLOSING；查单/关单/银行未到账核验"]:::aggregate
+  CL --> X
+  CL --> R2["仅确定未付且已关闭时释放预占"]:::rule --> E3["OrderCancelled / StockReleased"]:::event
+  E1 --> C4["shipment.create / shipment.pickup"]:::cmd
+  C4 --> R3["本商家履约权限 / 退款占用不发货 / 数量上限 / 一次性提货码"]:::rule
+  R3 --> S["Shipment"]:::aggregate --> C5["shipment.receive：累计数量"]:::cmd
+  C5 --> R4["只把累计变化的增量写到订单"]:::rule --> E4["GoodsReceived"]:::event
+  E1 --> C6["aftersales.open"]:::cmd
+  E4 --> C6
+  C6 --> A["AfterSalesCase + 订单RefundBudget预留"]:::aggregate
+  A --> C7["审核 / 申诉 / 必要时退货验收"]:::cmd --> R5["并发不得超退；驳回申诉期限从驳回开始"]:::rule
+  R5 --> C8["refund.request"]:::cmd --> RF
+  RF --> X2["真实退款请求与查询；未知结果复用原退款单号"]:::external
+  X2 --> C9["可信退款回执"]:::cmd --> E5["RefundConfirmed；释放额度占用并累计已退"]:::event
+  E5 --> R6["不自动回可售库存；退回需另行验收盘点"]:::rule
+  E1 --> V["订单、支付、退款、对账视图"]:::read
+  E5 --> V
+  classDef cmd fill:#DBEAFE,stroke:#2563EB,color:#1E3A8A
+  classDef event fill:#FEF3C7,stroke:#D97706,color:#78350F
+  classDef rule fill:#FEE2E2,stroke:#DC2626,color:#7F1D1D
+  classDef aggregate fill:#EED8C9,stroke:#92400E,color:#78350F
+  classDef read fill:#DCFCE7,stroke:#16A34A,color:#14532D
+  classDef external fill:#FCE7F3,stroke:#DB2777,color:#831843
