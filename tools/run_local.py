@@ -8,4 +8,4 @@ if not (r/'.build/com/yifulu/market/app/LocalServer.class').exists():
 required=['PICKUP_SECRET','BOOTSTRAP_ADMIN_LOGIN','BOOTSTRAP_ADMIN_PASSWORD']
 missing=[x for x in required if not os.environ.get(x)]
 if missing: raise SystemExit('Set environment variables first: '+', '.join(missing)+'; see README')
-subprocess.run(['java','-cp',str(r/'.build'),'com.yifulu.market.app.LocalServer'],check=True,cwd=r)
+subprocess.run(['java','-Dfile.encoding=UTF-8','-Dsun.stdout.encoding=UTF-8','-Dsun.stderr.encoding=UTF-8','-cp',str(r/'.build'),'com.yifulu.market.app.LocalServer'],check=True,cwd=r)

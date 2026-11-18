@@ -5,16 +5,18 @@
 """
 from pathlib import Path
 import argparse,base64,json,os,secrets,socket,subprocess,sys,tempfile,time,urllib.request,urllib.error,uuid,shutil
+if hasattr(sys.stdout,'reconfigure'):sys.stdout.reconfigure(encoding='utf-8',errors='replace')
+if hasattr(sys.stderr,'reconfigure'):sys.stderr.reconfigure(encoding='utf-8',errors='replace')
 ROOT=Path(__file__).resolve().parents[1];RESULTS=ROOT/'verification/results';RESULTS.mkdir(exist_ok=True)
 PNG='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jF1kAAAAASUVORK5CYII='
 class TestServer:
  def __init__(self):
-  self.path=Path(tempfile.mkdtemp(prefix='yifulu-http-'));self.log=(self.path/'server.log').open('w');s=socket.socket();s.bind(('127.0.0.1',0));self.port=s.getsockname()[1];s.close();self.base=f'http://127.0.0.1:{self.port}';self.password=secrets.token_urlsafe(24)
+  self.path=Path(tempfile.mkdtemp(prefix='yifulu-http-'));self.log=(self.path/'server.log').open('w',encoding='utf-8');s=socket.socket();s.bind(('127.0.0.1',0));self.port=s.getsockname()[1];s.close();self.base=f'http://127.0.0.1:{self.port}';self.password=secrets.token_urlsafe(24)
   self.env={**os.environ,'PORT':str(self.port),'BIND_HOST':'127.0.0.1','STORE_BACKEND':'file','DATA_DIR':str(self.path/'data'),'PICKUP_SECRET':secrets.token_hex(32),'BOOTSTRAP_ADMIN_LOGIN':'test_admin','BOOTSTRAP_ADMIN_PASSWORD':self.password,'LIVE_MODE':'false','TEST_PAYMENTS_ENABLED':'true','BANK_TRANSFER_ENABLED':'true','WECHAT_PAY_ENABLED':'false','WECHAT_APP_ID':'','WECHAT_APP_SECRET':''};self.process=None
  def start(self):
-  self.process=subprocess.Popen(['java','-cp',str(ROOT/'.build'),'com.yifulu.market.app.LocalServer'],cwd=ROOT,env=self.env,stdout=self.log,stderr=subprocess.STDOUT)
+  self.process=subprocess.Popen(['java','-Dfile.encoding=UTF-8','-Dsun.stdout.encoding=UTF-8','-Dsun.stderr.encoding=UTF-8','-cp',str(ROOT/'.build'),'com.yifulu.market.app.LocalServer'],cwd=ROOT,env=self.env,stdout=self.log,stderr=subprocess.STDOUT)
   for _ in range(150):
-   if self.process.poll() is not None:raise RuntimeError('Server failed to start; '+(self.path/'server.log').read_text()[-2000:])
+   if self.process.poll() is not None:raise RuntimeError('Server failed to start; '+(self.path/'server.log').read_text(encoding='utf-8',errors='replace')[-2000:])
    try:urllib.request.urlopen(self.base+'/api/health',timeout=1);return
    except Exception:time.sleep(.1)
   raise RuntimeError('Server health did not become ready')
@@ -36,7 +38,7 @@ def run():
   if token:h['Authorization']='Bearer '+token
   if key:h['Idempotency-Key']=key
   raw=None
-  if data is not None:h['Content-Type']='application/json';raw=json.dumps(data,ensure_ascii=False).encode()
+  if data is not None:h['Content-Type']='application/json';raw=json.dumps(data,ensure_ascii=False).encode('utf-8')
   req=urllib.request.Request(server.base+path,data=raw,headers=h,method=method)
   try:
    with urllib.request.urlopen(req,timeout=12)as response:status=response.status;body=response.read()
@@ -114,5 +116,5 @@ def run():
   summary={'passed':len(checks),'failed':1,'error':str(e),'checks':checks,'process_restart_executed':process_restart};print('FAIL',str(e));raise
  finally:
   (RESULTS/'http-summary.json').write_text(json.dumps(summary,ensure_ascii=False,indent=2),encoding='utf-8')
-  server.stop();server.log.flush();(RESULTS/'http-host.log').write_text((server.path/'server.log').read_text(),encoding='utf-8');server.close()
+  server.stop();server.log.flush();(RESULTS/'http-host.log').write_text((server.path/'server.log').read_text(encoding='utf-8',errors='replace'),encoding='utf-8');server.close()
 if __name__=='__main__':run()

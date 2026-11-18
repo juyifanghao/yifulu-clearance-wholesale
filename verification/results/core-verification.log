@@ -1,4 +1,3 @@
-Picked up JAVA_TOOL_OPTIONS: -Dfile.encoding=UTF-8 -Dsun.stdout.encoding=UTF-8 -Dsun.stderr.encoding=UTF-8
 PASS T001 Money_nonnegative_and_overflow
 PASS T002 JSON_duplicate_keys_rejected
 PASS T003 JSON_integer_not_truncated

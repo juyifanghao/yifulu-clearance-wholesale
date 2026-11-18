@@ -2,6 +2,8 @@
 """真实 JDK 行为验证；不下载依赖，不创建 Spring/JUnit 伪桩。"""
 from pathlib import Path
 import subprocess,sys,json,time
+if hasattr(sys.stdout,'reconfigure'):sys.stdout.reconfigure(encoding='utf-8',errors='replace')
+if hasattr(sys.stderr,'reconfigure'):sys.stderr.reconfigure(encoding='utf-8',errors='replace')
 ROOT=Path(__file__).resolve().parents[1]
 BUILD=ROOT/'.build'; BUILD.mkdir(exist_ok=True)
 LOG=ROOT/'verification/results';LOG.mkdir(parents=True,exist_ok=True)
@@ -9,15 +11,15 @@ sources=sorted(str(p) for p in ROOT.glob('market-*/src/main/java/**/*.java') if 
 tests=sorted(str(p) for p in (ROOT/'verification/java').rglob('*.java'))
 arg=BUILD/'sources.txt';arg.write_text('\n'.join('"'+p.replace('\\','/')+'"' for p in sources+tests),encoding='utf-8')
 start=time.time()
-cmd=['javac','--release','17','-encoding','UTF-8','-d',str(BUILD),'@'+str(arg)]
-r=subprocess.run(cmd,cwd=ROOT,text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
+cmd=['javac','-J-Dfile.encoding=UTF-8','-J-Dsun.stdout.encoding=UTF-8','-J-Dsun.stderr.encoding=UTF-8','--release','17','-encoding','UTF-8','-d',str(BUILD),'@'+str(arg)]
+r=subprocess.run(cmd,cwd=ROOT,text=True,encoding='utf-8',errors='replace',stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
 (LOG/'javac.log').write_text(r.stdout,encoding='utf-8')
 print(f'JDK source compile: {len(sources)} production + {len(tests)} verification files; exit={r.returncode}')
 if r.returncode: print(r.stdout);sys.exit(r.returncode)
 
 combined=[];exit_code=0;suites={}
 for suite,name in [('CoreVerification','core'),('WechatVerification','wechat')]:
-    r=subprocess.run(['java','-ea','-cp',str(BUILD),'com.yifulu.market.verification.'+suite],cwd=ROOT,text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
+    r=subprocess.run(['java','-Dfile.encoding=UTF-8','-Dsun.stdout.encoding=UTF-8','-Dsun.stderr.encoding=UTF-8','-ea','-cp',str(BUILD),'com.yifulu.market.verification.'+suite],cwd=ROOT,text=True,encoding='utf-8',errors='replace',stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
     (LOG/(name+'-verification.log')).write_text(r.stdout,encoding='utf-8');print(r.stdout)
     suites[name]={'passed':sum(x.startswith('PASS ') for x in r.stdout.splitlines()),'failed':sum(x.startswith('FAIL ') for x in r.stdout.splitlines()),'exit_code':r.returncode}
     combined.extend(r.stdout.splitlines());exit_code=exit_code or r.returncode

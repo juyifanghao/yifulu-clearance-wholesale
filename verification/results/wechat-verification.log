@@ -1,4 +1,3 @@
-Picked up JAVA_TOOL_OPTIONS: -Dfile.encoding=UTF-8 -Dsun.stdout.encoding=UTF-8 -Dsun.stderr.encoding=UTF-8
 PASS W001_RSA_valid_raw_body
 PASS W002_RSA_tamper_rejected
 PASS W003_untrusted_serial_rejected
