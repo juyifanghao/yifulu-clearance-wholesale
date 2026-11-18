@@ -11,9 +11,9 @@
     "sdd": "001",
     "title": "用户商家权限与准入",
     "requirements": "FR-002,FR-004,FR-018; AC-04/05/24/25",
-    "code": "IdentityCases / CatalogCases / Merchant / SecurityAdapter",
-    "verification": "T005～009、T068～070、T083；H002～006、H030～031。微信身份真实账号待验。",
-    "ui_limitations": "商家/管理端显示审核结果和原因；完整资质到期提醒、账户注销审核与用户地址簿尚未完成。"
+    "code": "IdentityCases / AccessContext / MerchantScope / CatalogCases / Merchant / Storefront / Category / ReviewRecord / SecurityAdapter",
+    "verification": "T005～009、T068～070、T083、T100～105；H002～006、H030～031。微信身份真实账号待验。",
+    "ui_limitations": "后端已补齐受控类目字典、店铺展示档案、商家解封与不可变审核快照；资质到期自动提醒、账户注销审核与用户地址簿待后续补齐。"
   },
   {
     "sdd": "002",

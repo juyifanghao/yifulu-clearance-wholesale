@@ -18,4 +18,8 @@ public final class Records {
     public record Reconciliation(String id,long version,String ownerId,String merchantId,Instant createdAt,String sourceReference,List<String> mismatches,int comparedRows) implements Aggregate{
         public Reconciliation{mismatches=List.copyOf(mismatches);}
     }
+    /** 不可变审核快照记录：后续主体资料或商品修订不会覆盖已发生审核时的目标快照与理由。 */
+    public record ReviewRecord(String id,long version,String ownerId,String merchantId,String targetType,String targetId,long targetVersion,String decision,String reason,String snapshotJson,Instant reviewedAt) implements Aggregate{
+        @Override public String state(){return decision;}
+    }
 }

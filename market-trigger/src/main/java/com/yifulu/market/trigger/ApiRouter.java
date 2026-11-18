@@ -23,7 +23,10 @@ public final class ApiRouter {
         add("merchant.review",Commands.MerchantReview.class,(a,k,c)->catalog.reviewMerchant(a,k,(Commands.MerchantReview)c));
         add("merchant.resubmit",Commands.MerchantResubmit.class,(a,k,c)->catalog.resubmitMerchant(a,k,(Commands.MerchantResubmit)c));
         add("merchant.suspend",Commands.MerchantSuspend.class,(a,k,c)->catalog.suspendMerchant(a,k,(Commands.MerchantSuspend)c));
+        add("merchant.restore",Commands.MerchantRestore.class,(a,k,c)->catalog.restoreMerchant(a,k,(Commands.MerchantRestore)c));
+        add("merchant.storefront",Commands.StorefrontSave.class,(a,k,c)->catalog.saveStorefront(a,k,(Commands.StorefrontSave)c));
         add("merchant.member",Commands.MemberChange.class,(a,k,c)->catalog.member(a,k,(Commands.MemberChange)c));
+        add("category.save",Commands.CategorySave.class,(a,k,c)->catalog.saveCategory(a,k,(Commands.CategorySave)c));
         add("clearance.create",Commands.ClearanceCreate.class,(a,k,c)->catalog.clearance(a,k,(Commands.ClearanceCreate)c));
         add("clearance.revise",Commands.ClearanceRevise.class,(a,k,c)->catalog.reviseClearance(a,k,(Commands.ClearanceRevise)c));
         add("wholesale.revise",Commands.WholesaleRevise.class,(a,k,c)->catalog.reviseWholesale(a,k,(Commands.WholesaleRevise)c));
@@ -83,6 +86,8 @@ public final class ApiRouter {
             else throw new BusinessException("NOT_FOUND");return ok(result,requestId);
         }
         if(r.method().equals("GET")&&r.path().equals("/api/health"))return ok(Map.of("status","UP","liveMode",s.settings.liveMode(),"testPayments",s.settings.testPaymentEnabled(),"bankTransfer",s.settings.bankTransferEnabled(),"wechatPayments",wechat!=null),requestId);
+        if(r.method().equals("GET")&&r.path().equals("/api/categories"))return ok(queries.categories(r.query().get("scene")),requestId);
+        if(r.method().equals("GET")&&r.path().startsWith("/api/shops/"))return ok(queries.shop(r.path().substring("/api/shops/".length())),requestId);
         if(r.method().equals("GET")&&r.path().equals("/api/catalog"))return ok(queries.catalog(r.query().get("scene"),r.query().get("q"),r.query().get("merchantId"),r.query().get("cursor")),requestId);
         if(r.method().equals("GET")&&r.path().startsWith("/api/catalog/"))return ok(queries.detail(r.path().substring("/api/catalog/".length())),requestId);
         if(r.method().equals("GET")&&r.path().startsWith("/api/media/")){String[] parts=r.path().substring(11).split("/");if(parts.length!=2)throw new BusinessException("NOT_FOUND");var e=operations.publicProductEvidence(parts[0],parts[1]);return new Response(200,e.mediaType(),operations.readBlob(e),Map.of("Cache-Control","no-store","X-Content-Type-Options","nosniff"));}

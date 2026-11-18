@@ -2,6 +2,7 @@ package com.yifulu.market.cases;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.domain.identity.*;
 import com.yifulu.market.domain.merchant.*;
+import com.yifulu.market.domain.catalog.Category;
 import com.yifulu.market.domain.operations.Records.*;
 import com.yifulu.market.types.*;
 import java.time.*;
@@ -104,6 +105,16 @@ public final class CaseSupport {
     public void emit(Repository tx,Actor actor,String eventType,Aggregate aggregate){
         tx.save(new OutboxEvent(id("evt"),0,aggregate.merchantId(),eventType,aggregate.getClass().getSimpleName(),aggregate.id(),aggregate.version(),actor.userId(),now(),Map.of("ownerId",aggregate.ownerId()),"NEW",0,now()),-1);
     }
+    public void recordReview(Repository tx,Actor reviewer,String merchantId,String targetType,String targetId,long targetVersion,String decision,String reason,Object snapshot){
+        tx.save(new ReviewRecord(id("rev"),0,reviewer.userId(),merchantId,targetType,targetId,targetVersion,decision,reason,codec.encode(snapshot),now()),-1);
+    }
+    public boolean categoryAllowed(Repository tx,String code,String scene){
+        if(code==null||code.isBlank())return false;
+        var persisted=tx.find(Category.class,code);
+        if(persisted.isPresent())return scene==null?persisted.get().enabled():persisted.get().supportsScene(scene);
+        return settings.categories().contains(code);
+    }
+    public void requireCategory(Repository tx,String code,String scene){require(categoryAllowed(tx,code,scene),"CATEGORY_NOT_ALLOWED");}
     public void evidence(Repository tx,Actor actor,List<String> ids){require(ids!=null&&!ids.isEmpty()&&ids.size()<=8,"EVIDENCE_REQUIRED");for(String id:ids)owner(actor,tx.get(Evidence.class,id));}
     public static Repository.Query owned(String id){return new Repository.Query(id,null,null,null,100);}
     public static Repository.Query byMerchant(String id){return new Repository.Query(null,id,null,null,100);}

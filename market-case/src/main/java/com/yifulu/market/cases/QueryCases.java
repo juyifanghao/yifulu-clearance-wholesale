@@ -25,10 +25,23 @@ public final class QueryCases {
         var workspaces=ctx.availableWorkspaces().stream().map(Enum::name).sorted().toList();
         return Map.of("id",ctx.userId(),"login",ctx.login(),"workspaces",workspaces,"platformRoles",ctx.platformRoles(),"permissions",ctx.platformPermissions(),"platformRevision",ctx.platformRevision(),"merchants",merchants);
     });}
+    public List<Category> categories(String scene){return s.uow.readOnly(tx->{
+        var map=new LinkedHashMap<String,Category>();var defaults=new ArrayList<>(s.settings.categories());Collections.sort(defaults);
+        for(int i=0;i<defaults.size();i++)map.put(defaults.get(i),Category.builtin(defaults.get(i),i));
+        String cursor=null;do{var page=tx.query(Category.class,new Repository.Query(null,null,null,cursor,100));for(var c:page)map.put(c.code(),c);cursor=page.size()==100?page.get(page.size()-1).id():null;}while(cursor!=null);
+        return map.values().stream().filter(c->scene==null||scene.isBlank()?c.enabled():c.supportsScene(scene)).sorted(Comparator.comparingInt(Category::sortOrder).thenComparing(Category::code)).toList();
+    });}
+    public Map<String,Object> shop(String merchantId){return s.uow.readOnly(tx->{
+        var m=tx.get(Merchant.class,merchantId);require(m.state().equals("ACTIVE"),"NOT_FOUND");
+        var sf=tx.find(Storefront.class,m.id());
+        return Map.of("merchantId",m.id(),"shopName",sf.map(Storefront::shopName).orElse(m.legalName()),"logoRef",sf.map(Storefront::logoRef).orElse(""),"intro",sf.map(Storefront::intro).orElse(""),"servicePhone",sf.map(Storefront::servicePhone).orElse(""),"pickupAddress",sf.map(Storefront::pickupAddress).orElse(""),"categories",m.categories());
+    });}
     public Page catalog(String scene,String search,String merchant,String cursor){return s.uow.readOnly(tx->{var page=tx.query(Listing.class,new Repository.Query(null,blank(merchant),"PUBLISHED",blank(cursor),100));var rows=new ArrayList<Object>();for(var l:page){if(scene!=null&&!scene.isBlank()&&!l.scene().equals(scene))continue;var m=tx.get(Merchant.class,l.merchantId());if(!m.state().equals("ACTIVE"))continue;var view=publicView(tx,l);if(view==null)continue;if(search!=null&&!search.isBlank()&&!view.get("title").toString().toLowerCase(Locale.ROOT).contains(search.toLowerCase(Locale.ROOT)))continue;rows.add(view);}return new Page(rows,page.size()==100?page.get(page.size()-1).id():null);});}
     public Map<String,Object> detail(String id){return s.uow.readOnly(tx->{var listing=tx.get(Listing.class,id);listing.purchasable();require(tx.get(Merchant.class,listing.merchantId()).state().equals("ACTIVE"),"NOT_FOUND");var result=publicView(tx,listing);require(result!=null,"NOT_FOUND");return result;});}
     private Map<String,Object> publicView(Repository tx,Listing l){
-        var stock=tx.get(InventoryItem.class,l.targetId());var out=new LinkedHashMap<String,Object>();out.put("id",l.id());out.put("scene",l.scene());out.put("merchantId",l.merchantId());out.put("merchantName",tx.get(Merchant.class,l.merchantId()).legalName());out.put("listingVersion",l.version());out.put("available",stock.available());out.put("availability",stock.available()>0?"AVAILABLE":stock.reserved()>0?"RESERVED":"SOLD_OUT");
+        var stock=tx.get(InventoryItem.class,l.targetId());var out=new LinkedHashMap<String,Object>();out.put("id",l.id());out.put("scene",l.scene());out.put("merchantId",l.merchantId());
+        String displayName=tx.find(Storefront.class,l.merchantId()).map(Storefront::shopName).orElseGet(()->tx.get(Merchant.class,l.merchantId()).legalName());
+        out.put("merchantName",displayName);out.put("listingVersion",l.version());out.put("available",stock.available());out.put("availability",stock.available()>0?"AVAILABLE":stock.reserved()>0?"RESERVED":"SOLD_OUT");
         if(l.scene().equals("CLEARANCE")){var lot=tx.get(ClearanceLot.class,l.targetId());if(!s.now().isBefore(lot.expiresAt()))return null;out.put("title",lot.title());out.put("category",lot.category());out.put("saleMode",lot.saleMode());out.put("priceCents",lot.unitOrLotPriceCents());out.put("negotiable",lot.negotiable());out.put("disclosure",lot.disclosure());out.put("assets",lot.assets().stream().map(x->Map.of("name",x.name(),"quantity",x.quantity(),"unit",x.unit())).toList());out.put("deliveryMethods",lot.deliveryMethods());out.put("deliveryFeeCents",lot.deliveryFeeCents());out.put("contentVersion",lot.version());out.put("expiresAt",lot.expiresAt());}
         else{var o=tx.get(WholesaleOffer.class,l.targetId());out.put("title",o.title());out.put("category",o.category());out.put("spuId",o.spuId());out.put("skuCode",o.skuCode());out.put("unit",o.unit());out.put("minOrderQty",o.minOrderQty());out.put("purchaseStep",o.purchaseStep());out.put("tiers",o.tiers());out.put("priceCents",o.tiers().get(0).unitPriceCents());out.put("mixedGroupId",o.mixedGroupId());if(!o.mixedGroupId().isBlank())out.put("mixedPolicy",tx.get(MixedBatchPolicy.class,o.mixedGroupId()));out.put("description",o.description());out.put("images",o.images());out.put("deliveryMethods",o.deliveryMethods());out.put("deliveryFeeCents",o.deliveryFeeCents());out.put("contentVersion",o.version());}return out;
     }
@@ -45,11 +58,12 @@ public final class QueryCases {
             else throw new BusinessException("FORBIDDEN");
         }
         else if(view.equals("audit")){s.platform(tx,a,"platform.audit.read");}
+        else if(view.equals("categories")){s.platform(tx,a,"platform.catalog.manage");}
         else if(view.equals("outbox")){s.role(tx,a,"ADMIN");}
         else if(view.equals("reconciliation")){s.platform(tx,a,"platform.reconciliation.read");}
         else if("platform".equals(scope)){platformRead(tx,a,view);}
         else if("merchant".equals(scope)){merchant=Checks.text(merchantId,"MERCHANT",80);s.merchantAny(tx,a,merchant,merchantReadPermissions(view));}
-        else{require(!Set.of("listings","inventory","offers","lots","mixed").contains(view),"FORBIDDEN");owner=a.userId();}
+        else{require(!Set.of("listings","inventory","offers","lots","mixed","reviews","storefronts","categories").contains(view),"FORBIDDEN");owner=a.userId();}
         var rows=tx.query(type,new Repository.Query(owner,merchant,blank(state),blank(cursor),100));
         List<?> filtered=rows;
         if(view.equals("listings")&&"platform".equals(scope)&&!s.hasPlatformPermission(tx,a,"platform.catalog.manage")){
@@ -66,6 +80,9 @@ public final class QueryCases {
             throw new BusinessException("NOT_FOUND");
         }
         if(kind.equals("audit")&&s.hasPlatformPermission(tx,a,"platform.audit.read"))return;
+        if(kind.equals("categories")&&s.hasPlatformPermission(tx,a,"platform.catalog.manage"))return;
+        if(kind.equals("reviews")&&s.hasPlatformAny(tx,a,Set.of("platform.merchant.review","platform.clearance.review","platform.wholesale.review","platform.audit.read")))return;
+        if(kind.equals("storefronts")&&s.hasPlatformPermission(tx,a,"platform.merchant.review"))return;
         if(kind.equals("merchants")&&s.hasPlatformPermission(tx,a,"platform.merchant.review"))return;
         if(kind.equals("lots")&&s.hasPlatformAny(tx,a,Set.of("platform.clearance.review","platform.catalog.manage")))return;
         if(Set.of("offers","mixed").contains(kind)&&s.hasPlatformAny(tx,a,Set.of("platform.wholesale.review","platform.catalog.manage")))return;
@@ -89,7 +106,8 @@ public final class QueryCases {
     }
     private void platformRead(Repository tx,Actor a,String view){
         switch(view){
-            case "merchants"->s.platform(tx,a,"platform.merchant.review");
+            case "merchants","storefronts"->s.platform(tx,a,"platform.merchant.review");
+            case "reviews"->s.platformAny(tx,a,Set.of("platform.merchant.review","platform.clearance.review","platform.wholesale.review","platform.audit.read"));
             case "lots"->s.platformAny(tx,a,Set.of("platform.clearance.review","platform.catalog.manage"));
             case "offers","mixed"->s.platformAny(tx,a,Set.of("platform.wholesale.review","platform.catalog.manage"));
             case "listings"->s.platformAny(tx,a,Set.of("platform.clearance.review","platform.wholesale.review","platform.catalog.manage"));
@@ -108,11 +126,13 @@ public final class QueryCases {
             case "inventory"->Set.of("merchant.inventory.read","merchant.inventory.adjust");
             case "quotes","appointments"->Set.of("merchant.quote.read","merchant.quote.reply");
             case "roles","roleBindings"->Set.of("merchant.staff.manage");
+            case "storefronts"->Set.of("merchant.shop.edit","merchant.staff.manage");
+            case "reviews"->Set.of("merchant.clearance.create","merchant.clearance.edit","merchant.wholesale.create","merchant.wholesale.edit","merchant.shop.edit","merchant.staff.manage");
             case "aftersales","payments","refunds"->Set.of("merchant.aftersales.read","merchant.aftersales.review","merchant.refund.request");
             case "orders","shipments"->Set.of("merchant.order.read","merchant.order.ship","merchant.pickup.verify");
             default->throw new BusinessException("FORBIDDEN");
         };
     }
-    private Class<? extends Aggregate>resourceType(String kind){return switch(kind){case "orders"->TradeOrder.class;case "merchants"->Merchant.class;case "roles"->RoleDefinition.class;case "roleBindings"->RoleBinding.class;case "listings"->Listing.class;case "lots"->ClearanceLot.class;case "offers"->WholesaleOffer.class;case "mixed"->MixedBatchPolicy.class;case "inventory"->InventoryItem.class;case "quotes"->Quotation.class;case "appointments"->Appointment.class;case "payments"->PaymentOrder.class;case "vouchers"->PaymentVoucher.class;case "refunds"->RefundOrder.class;case "shipments"->Shipment.class;case "aftersales"->AfterSalesCase.class;case "reconciliation"->Reconciliation.class;case "inbox"->InboxEntry.class;case "audit"->AuditEntry.class;case "outbox"->OutboxEvent.class;default->throw new BusinessException("NOT_FOUND");};}
+    private Class<? extends Aggregate>resourceType(String kind){return switch(kind){case "orders"->TradeOrder.class;case "merchants"->Merchant.class;case "storefronts"->Storefront.class;case "categories"->Category.class;case "reviews"->ReviewRecord.class;case "roles"->RoleDefinition.class;case "roleBindings"->RoleBinding.class;case "listings"->Listing.class;case "lots"->ClearanceLot.class;case "offers"->WholesaleOffer.class;case "mixed"->MixedBatchPolicy.class;case "inventory"->InventoryItem.class;case "quotes"->Quotation.class;case "appointments"->Appointment.class;case "payments"->PaymentOrder.class;case "vouchers"->PaymentVoucher.class;case "refunds"->RefundOrder.class;case "shipments"->Shipment.class;case "aftersales"->AfterSalesCase.class;case "reconciliation"->Reconciliation.class;case "inbox"->InboxEntry.class;case "audit"->AuditEntry.class;case "outbox"->OutboxEvent.class;default->throw new BusinessException("NOT_FOUND");};}
     private static String blank(String value){return value==null||value.isBlank()?null:value;}
 }

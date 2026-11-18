@@ -28,6 +28,8 @@ public record Merchant(String id,long version,String ownerId,String legalName,St
     }
     public Merchant suspend(String note){require(state.equals("ACTIVE"),"INVALID_MERCHANT_STATE");Checks.text(note,"REASON",500);
         return new Merchant(id,version+1,ownerId,legalName,qualificationRef,categories,members,"SUSPENDED",note,payeeRef,selfOperated);}
+    public Merchant restore(String note){require(state.equals("SUSPENDED"),"INVALID_MERCHANT_STATE");Checks.text(note,"REASON",500);
+        return new Merchant(id,version+1,ownerId,legalName,qualificationRef,categories,members,"ACTIVE",note,payeeRef,selfOperated);}
     public Merchant member(String userId,Set<String> roles){
         require(Set.of("CATALOG","FULFILLMENT","AFTERSALES").containsAll(roles),"INVALID_MERCHANT_ROLE");
         var map=new TreeMap<>(members);if(roles.isEmpty())map.remove(userId);else map.put(userId,roles);

@@ -18,7 +18,7 @@ public final class PermissionCatalog {
             "merchant.wholesale.edit", "merchant.inventory.read", "merchant.inventory.adjust",
             "merchant.quote.read", "merchant.quote.reply", "merchant.order.read",
             "merchant.order.ship", "merchant.pickup.verify", "merchant.aftersales.read",
-            "merchant.aftersales.review", "merchant.refund.request", "merchant.staff.manage"
+            "merchant.aftersales.review", "merchant.refund.request", "merchant.staff.manage", "merchant.shop.edit"
     );
 
     private static final Map<String, Set<String>> PLATFORM = Map.of(
@@ -27,7 +27,7 @@ public final class PermissionCatalog {
             "SUPPORT", Set.of("platform.order.read", "platform.aftersales.decide")
     );
     private static final Map<String, Set<String>> MERCHANT = Map.of(
-            "CATALOG", Set.of("merchant.clearance.create", "merchant.clearance.edit", "merchant.wholesale.create", "merchant.wholesale.edit", "merchant.inventory.read", "merchant.inventory.adjust", "merchant.quote.read", "merchant.quote.reply"),
+            "CATALOG", Set.of("merchant.clearance.create", "merchant.clearance.edit", "merchant.wholesale.create", "merchant.wholesale.edit", "merchant.inventory.read", "merchant.inventory.adjust", "merchant.quote.read", "merchant.quote.reply", "merchant.shop.edit"),
             "FULFILLMENT", Set.of("merchant.inventory.read", "merchant.order.read", "merchant.order.ship", "merchant.pickup.verify"),
             "AFTERSALES", Set.of("merchant.order.read", "merchant.aftersales.read", "merchant.aftersales.review", "merchant.refund.request")
     );

@@ -10,6 +10,9 @@ public final class Commands {
     public record MerchantApply(String legalName,String qualificationRef,Set<String> categories){}
     public record MerchantReview(String merchantId,boolean approve,String reason,String payeeRef){}
     public record MerchantSuspend(String merchantId,String reason){}
+    public record MerchantRestore(String merchantId,String reason){}
+    public record StorefrontSave(String merchantId,String shopName,String logoRef,String intro,String servicePhone,String pickupAddress){}
+    public record CategorySave(String code,String name,String parentCode,Set<String> scenes,int sortOrder,boolean enabled){}
     public record MemberChange(String merchantId,String userId,Set<String> roles){}
     public record MerchantResubmit(String merchantId,String qualificationRef,Set<String> categories){}
     public record ClearanceCreate(String merchantId,String title,String category,String saleMode,List<ClearanceLot.AssetLine> assets,
