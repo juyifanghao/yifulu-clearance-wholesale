@@ -33,7 +33,7 @@ public final class ReliabilityJobs {
             cursor=ids.size()==100?ids.get(ids.size()-1):null;
         }while(cursor!=null);
         // 只对已驳回、申诉期届满的申请释放额度；商家未受理的申请不能自动判买家失败。
-        String afterId=null;do{final String after=afterId;var ids=s.uow.transact(tx->tx.query(AfterSalesCase.class,new Repository.Query(null,null,"REJECTED",after,100)).stream().map(AfterSalesCase::id).toList());for(String id:ids)s.uow.transact(tx->{var a=tx.get(AfterSalesCase.class,id);if(a.state().equals("REJECTED")&&!s.now().isBefore(a.reviewDeadline())){var order=tx.get(TradeOrder.class,a.orderId());tx.save(order.budget(order.refundBudget().release(a.allocation())),order.version());var closed=a.withdraw();tx.save(closed,a.version());s.emit(tx,SYSTEM,"AfterSalesClosed",closed);}return null;});afterId=ids.size()==100?ids.get(ids.size()-1):null;}while(afterId!=null);
+        String afterId=null;do{final String after=afterId;var ids=s.uow.transact(tx->tx.query(AfterSalesCase.class,new Repository.Query(null,null,"REJECTED",after,100)).stream().map(AfterSalesCase::id).toList());for(String id:ids)s.uow.transact(tx->{var a=tx.get(AfterSalesCase.class,id);if(a.state().equals("REJECTED")&&!s.now().isBefore(a.reviewDeadline())){var order=tx.get(TradeOrder.class,a.orderId());tx.save(order.budget(order.refundBudget().release(a.allocation())),order.version());var entry=new AfterSalesCase.TimelineEntry(s.now(),SYSTEM.userId(),"SYSTEM","APPEAL_TIMEOUT_CLOSED","CLOSED","申诉期届满自动关闭并释放退款预算");var closed=a.withdraw(entry);tx.save(closed,a.version());s.emit(tx,SYSTEM,"AfterSalesClosed",closed);}return null;});afterId=ids.size()==100?ids.get(ids.size()-1):null;}while(afterId!=null);
         return changed;
     }
 }

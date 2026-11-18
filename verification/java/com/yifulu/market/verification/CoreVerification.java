@@ -432,6 +432,48 @@ public final class CoreVerification {
             eq(mp.get(0).get("shortfall"),10L);
             eq(c4.version(),3L);
         });
+        test("T111_bank_voucher_merchant_isolation_and_maker_checker_enforcement",f->{
+            var o=f.order(f.offer(1,1,5).id(),2);
+            var p=f.pay.create(BUYER,f.key(),new Commands.PaymentCreate(o.id(),"BANK"));
+            var ev=f.proof(BUYER,"PAYMENT");
+            var v=f.pay.voucher(BUYER,f.key(),new Commands.VoucherSubmit(p.id(),List.of(ev.id()),"对公水单流水号9988"));
+            reject("FORBIDDEN",()->f.query.list(SELLER,"vouchers","merchant",f.merchant.id(),null,null));
+            reject("NOT_FOUND",()->f.query.resource(SELLER,"vouchers",v.id()));
+            reject("NOT_FOUND",()->f.ops.authorizedEvidence(SELLER,ev.id()));
+            f.cat.member(SELLER,f.key(),new Commands.MemberChange(f.merchant.id(),FINANCE.userId(),Set.of("FULFILLMENT")));
+            reject("MAKER_CHECKER_REQUIRED",()->f.pay.verifyBank(FINANCE,f.key(),new Commands.BankVerify(v.id(),true,"BANK-TXN-1",p.amountCents(),p.payeeRef(),f.time.instant())));
+            f.cat.member(SELLER,f.key(),new Commands.MemberChange(f.merchant.id(),FINANCE.userId(),Set.of()));
+            f.pay.verifyBank(FINANCE,f.key(),new Commands.BankVerify(v.id(),true,"BANK-TXN-1",p.amountCents(),p.payeeRef(),f.time.instant()));
+            eq(f.get(TradeOrder.class,o.id()).paymentState(),"PAID");
+        });
+        test("T112_aftersales_return_dispute_preserves_full_immutable_timeline",f->{
+            var x=f.offer(1,1,10);var o=f.order(x.id(),4);f.paid(o);
+            String lineId=o.lines().get(0).lineId();
+            var s1=f.fulfill.ship(SELLER,f.key(),new Commands.Ship(o.id(),Map.of(lineId,2),"顺丰","SF001",null,null));
+            var s2=f.fulfill.ship(SELLER,f.key(),new Commands.Ship(o.id(),Map.of(lineId,2),"顺丰","SF002",null,null));
+            f.fulfill.receive(BUYER,f.key(),new Commands.Receive(s1.id(),Map.of(lineId,2)));
+            f.fulfill.receive(BUYER,f.key(),new Commands.Receive(s2.id(),Map.of(lineId,2)));
+            var ev=f.proof(BUYER,"AFTERSALES");
+            var as=f.after.open(BUYER,f.key(),new Commands.AfterSalesOpen(o.id(),"RETURN_REFUND",Map.of(lineId,2),false,"两件破损退货",List.of(ev.id())));
+            as=f.after.review(SELLER,f.key(),new Commands.AfterSalesReview(as.id(),false,"外箱完好拒退"));
+            as=f.after.dispute(BUYER,f.key(),new Commands.AfterSalesDispute(as.id(),"提供开箱照片申请平台介入"));
+            f.cat.member(SELLER,f.key(),new Commands.MemberChange(f.merchant.id(),SUPPORT.userId(),Set.of("AFTERSALES")));
+            String asId=as.id();
+            reject("SELF_ARBITRATION_FORBIDDEN",()->f.after.review(SUPPORT,f.key(),new Commands.AfterSalesReview(asId,true,"关联成员不能自仲裁")));
+            f.cat.member(SELLER,f.key(),new Commands.MemberChange(f.merchant.id(),SUPPORT.userId(),Set.of()));
+            as=f.after.review(SUPPORT,f.key(),new Commands.AfterSalesReview(as.id(),true,"核验开箱证据支持退货退款"));
+            eq(as.state(),"RETURN_REQUIRED");
+            as=f.after.returnGoods(BUYER,f.key(),new Commands.ReturnGoods(as.id(),"京东物流","JD-RET-88"));
+            as=f.after.inspect(SELLER,f.key(),new Commands.ReturnInspect(as.id(),"退货入库清点2件无误"));
+            var rf=f.after.requestRefund(SELLER,f.key(),new Commands.AfterSalesId(as.id()));
+            f.after.confirmRefund(FINANCE,f.key(),new Commands.RefundConfirm(rf.id(),"RF-EXT-88",rf.amountCents()));
+            var done=f.get(AfterSalesCase.class,as.id());
+            eq(done.state(),"REFUNDED");
+            eq(done.timeline().size(),8);
+            eq(done.timeline().stream().map(AfterSalesCase.TimelineEntry::action).toList(),List.of("OPENED","MERCHANT_REJECTED","BUYER_DISPUTED","PLATFORM_ARBITRATED_APPROVE","RETURN_SHIPPED","RETURN_INSPECTED","REFUND_REQUESTED","REFUND_CONFIRMED"));
+            yes(done.timeline().stream().anyMatch(t->t.note().equals("外箱完好拒退")));
+            yes(done.timeline().stream().anyMatch(t->t.note().equals("核验开箱证据支持退货退款")));
+        });
         System.out.println("RESULT passed="+passed+" failed="+failed);if(failed>0)throw new AssertionError(String.join("\n",failures));
     }
 }

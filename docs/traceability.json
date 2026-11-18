@@ -60,15 +60,15 @@
     "title": "支付凭证退款与微信候选接入",
     "requirements": "FR-014,FR-015; AC-19～21/28",
     "code": "PaymentCases / WechatPaymentCases / AfterSalesCases.applyRefundFact / WechatV3Gateway / WechatV3Crypto",
-    "verification": "T041～050/061～064/076～078；W001～019是真实密码运算+合成服务响应，非实付；H015/016/018/019/022～024。",
-    "ui_limitations": "微信DIRECT/PARTNER候选适配已写；收付通、自动平台抽佣、证书自动轮换、真实商户验收不在通过记录。持钥文件配置，不提交密钥。"
+    "verification": "T041～050/061～064/076～078/111；W001～019是真实密码运算+合成服务响应，非实付；H015/016/018/019/022～024。",
+    "ui_limitations": "微信DIRECT/PARTNER候选适配已写；银行水单对商家严格隔离，财务确认须满足Maker-Checker；收付通、证书自动轮换、真实商户验收不在通过记录。"
   },
   {
     "sdd": "008",
     "title": "发货自提与累计收货",
     "requirements": "FR-016; AC-22/27",
     "code": "FulfillmentCases / Shipment / TradeOrder",
-    "verification": "T051～058/067/068；H017。真实运输/扫码真机测试需用户验收；物流单号手工记录不冒充承运商签收。",
+    "verification": "T051～058/067/068/112；H017。真实运输/扫码真机测试需用户验收；物流单号手工记录不冒充承运商签收。",
     "ui_limitations": "订单页显示每个发货批次、待收量；自提码只买家可见，商家输码核销。运费搬运责任来自合同快照。"
   },
   {
@@ -76,8 +76,8 @@
     "title": "售后申诉与退款额度",
     "requirements": "FR-017,FR-018; AC-23/27",
     "code": "AfterSalesCases / AfterSalesCase / RefundBudget / ReliabilityJobs",
-    "verification": "T059～068/078/086/087；H018/019/028；W019。真实退货验收、售后期限和条款须经营/法务批准。",
-    "ui_limitations": "买家可查看拒绝原因并在窗口内申诉；商家展示证据、退回单号；最终“退款成功”依服务端资金事实。"
+    "verification": "T059～068/078/086/087/112；H018/019/028；W019（含不可变时间线TimelineEntry与仲裁回避）。真实退货验收、售后期限和条款须经营/法务批准。",
+    "ui_limitations": "买家、商家与平台仲裁员可查看完整历史动作时间线、证据与退回单号；最终“退款成功”依服务端资金事实。"
   },
   {
     "sdd": "010",

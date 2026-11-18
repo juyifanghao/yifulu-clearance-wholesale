@@ -3,12 +3,12 @@
   "production_sources_compiled": 74,
   "verification_sources_compiled": 4,
   "excluded": "market-app/app/spring (real Maven dependencies not available locally)",
-  "passed": 129,
+  "passed": 131,
   "failed": 0,
   "exit_code": 0,
   "suites": {
     "core": {
-      "passed": 110,
+      "passed": 112,
       "failed": 0,
       "exit_code": 0
     },

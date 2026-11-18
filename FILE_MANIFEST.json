@@ -410,7 +410,7 @@
     {
       "path": "docs/00-交付与验证报告.md",
       "bytes": 5887,
-      "sha256": "84a239ca8f446997cf46f95c8f08fd7740da9d25402be0f837d28a571d5a6e98"
+      "sha256": "f057376d78e054646496294776faf10d4c1875ecbcfcc8aad1d41c0bc91747ec"
     },
     {
       "path": "docs/01-产品PRD-v1.1-工程评审修订版.md",
@@ -424,8 +424,8 @@
     },
     {
       "path": "docs/04-需求实现验收追踪矩阵.md",
-      "bytes": 5978,
-      "sha256": "e6c20e2ed06bf9cad2655f439bfe079bfb3a5bf83eccf929142aef87f85144f9"
+      "bytes": 6188,
+      "sha256": "e48199ffea9c55a98555a558e19aab8b298c89f4fdeb083bbc6d784c590aaeb6"
     },
     {
       "path": "docs/api/README.md",
@@ -569,8 +569,8 @@
     },
     {
       "path": "docs/traceability.json",
-      "bytes": 8334,
-      "sha256": "a81555fc0a74a5d0cd84babb7c0703848304652ceb922ae544122d40ddef111c"
+      "bytes": 8423,
+      "sha256": "670f4a5c6bd1071473ac3aaa665eb981d54c2703fb47e9fa534064ef4f8dc49e"
     },
     {
       "path": "docs/基线审计报告-当前版.md",
@@ -585,7 +585,7 @@
     {
       "path": "docs/实施验收报告-v2.1.md",
       "bytes": 2806,
-      "sha256": "9d2b4aa7202e7ae04bf736d8548307b4bdc0b3f45fcf00d5f9eb4771cc227549"
+      "sha256": "f8944807af99f71bf85c4012c16ee504ef538fb138dfbc4a42791986706418ef"
     },
     {
       "path": "docs/微信接入与资金边界.md",
@@ -714,8 +714,8 @@
     },
     {
       "path": "market-case/src/main/java/com/yifulu/market/cases/AfterSalesCases.java",
-      "bytes": 9226,
-      "sha256": "e1086510ab9b0273ffa82350ab786f9bcc6be35bfc23ec5ea590803d77fc88d8"
+      "bytes": 10855,
+      "sha256": "b4532503ff6a28b8305f8fd030fa50a6afaf49def03d8840b2f3bf16f82fb87e"
     },
     {
       "path": "market-case/src/main/java/com/yifulu/market/cases/AuthorizationCases.java",
@@ -769,8 +769,8 @@
     },
     {
       "path": "market-case/src/main/java/com/yifulu/market/cases/ReliabilityJobs.java",
-      "bytes": 4287,
-      "sha256": "47dc7cc93d21df3c006f3fcc75de68b277927df75d8378cd4b5b51d4c5874554"
+      "bytes": 4453,
+      "sha256": "fac03e44eacb268f9b24b0068722a1e1ed40942d11b7617fcfb72328c8ea4ba2"
     },
     {
       "path": "market-case/src/main/java/com/yifulu/market/cases/Settings.java",
@@ -779,8 +779,8 @@
     },
     {
       "path": "market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java",
-      "bytes": 9144,
-      "sha256": "1fec49a746aaa7dd89d6eb5596a449496c4e091bde10d0113c9764e7f2b0e4a4"
+      "bytes": 9260,
+      "sha256": "327f64faa82c2365efe1ba10dac97def57b18625fa6c1c23a810d42145f36a78"
     },
     {
       "path": "market-domain/pom.xml",
@@ -789,8 +789,8 @@
     },
     {
       "path": "market-domain/src/main/java/com/yifulu/market/domain/aftersales/AfterSalesCase.java",
-      "bytes": 2952,
-      "sha256": "fafef438ed64dfa2dbc117a08163775984c907ebda198b06ded3b1174574470e"
+      "bytes": 5317,
+      "sha256": "e9b48dc26ceb3d4e9874ec9f77143e6b69d74b36ccfa37773232d875eb83f384"
     },
     {
       "path": "market-domain/src/main/java/com/yifulu/market/domain/cart/Cart.java",
@@ -1129,8 +1129,8 @@
     },
     {
       "path": "verification/java/com/yifulu/market/verification/CoreVerification.java",
-      "bytes": 72527,
-      "sha256": "a2b1c35c4cc926a71100eef74d1094eaf17802ee1298f51d6653bb77ad5632ea"
+      "bytes": 76562,
+      "sha256": "d825faaf1c73e914d7ab2f2466061d041118f05a777355b64a312c2cc65ae380"
     },
     {
       "path": "verification/java/com/yifulu/market/verification/MySqlVerification.java",
@@ -1160,17 +1160,17 @@
     {
       "path": "verification/results/core-summary.json",
       "bytes": 607,
-      "sha256": "d8011c15dc7e80c0d2bbd15e57f32d13e9615ec47e87ba05aa3745659dfe8b79"
+      "sha256": "15db75807a33ab1687d1a547eef70ecc526812c7b137cb6a446c01ce9f6db590"
     },
     {
       "path": "verification/results/core-verification.log",
-      "bytes": 5331,
-      "sha256": "0cd65437dd637441f0d6815d97d039e1d4b6af29e7056c60d08c69b000110e0a"
+      "bytes": 5475,
+      "sha256": "1d724d957d50d50454a1cf08e18fee3eed219d8105521e08b271b23f0b6d1503"
     },
     {
       "path": "verification/results/http-host.log",
       "bytes": 136,
-      "sha256": "2145ea2a57a03ababa7ca3270c6392c7273113da30bbe61cbb41965abc941f95"
+      "sha256": "5ae5a26b9944f6d37b9e6f328f83562a1b63a6f3ece228096fb21656a954cd9d"
     },
     {
       "path": "verification/results/http-summary.json",

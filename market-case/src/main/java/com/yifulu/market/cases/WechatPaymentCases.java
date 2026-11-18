@@ -32,7 +32,7 @@ public final class WechatPaymentCases {
         require(fact.tradeState().equals("CLOSED"),"PAYMENT_RESULT_UNKNOWN");var closedFact=fact;
         return s.uow.transact(tx->{var current=tx.get(PaymentOrder.class,p.id());validate(tx,current,closedFact);var currentOrder=tx.get(TradeOrder.class,p.orderId());if(currentOrder.state().equals("CANCELLED"))return currentOrder;require(current.state().equals("PENDING"),"PAYMENT_STATE_CONFLICT");tx.save(current.close(),current.version());var next=payments.cancelAndRelease(tx,SYSTEM,currentOrder);audit(tx,"WechatOrderClosed",next);return next;});
     }
-    public RefundOrder executeRefund(Actor a,String refundId){var refund=s.uow.transact(tx->{s.platform(tx,a,"platform.payment.verify");return tx.get(RefundOrder.class,refundId);});return sendRefund(refund);}
+    public RefundOrder executeRefund(Actor a,String refundId){var refund=s.uow.transact(tx->{s.platform(tx,a,"platform.payment.verify");var r=tx.get(RefundOrder.class,refundId);require(!r.ownerId().equals(a.userId())&&!s.isMerchantMember(tx,a,r.merchantId()),"MAKER_CHECKER_REQUIRED");return r;});return sendRefund(refund);}
     private RefundOrder sendRefund(RefundOrder r){var request=s.uow.transact(tx->{var current=tx.get(RefundOrder.class,r.id());var p=tx.get(PaymentOrder.class,r.paymentId());require(p.channel().equals("WECHAT")&&p.state().equals("SUCCEEDED"),"NOT_WECHAT_PAYMENT");tx.claim("wxRefund",out(r.id()),r.id());return new WechatPayPort.RefundRequest(p.merchantId(),p.payeeRef(),out(p.id()),out(r.id()),p.amountCents(),current.amountCents(),p.providerTradeNo());});
         if(r.state().equals("SUCCEEDED"))return r;
         // 同一 out_refund_no 的重复请求为同一退款意图；超时后仍不更换单号。
