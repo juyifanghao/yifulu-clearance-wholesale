@@ -43,9 +43,9 @@
     "sdd": "005",
     "title": "进货车混批与结算预览",
     "requirements": "FR-010,FR-011,FR-012; AC-13～16",
-    "code": "CatalogCases.cart / CheckoutCases / MixedBatchPolicy / Cart",
-    "verification": "T025/028～033/080；H020/021/027。窗口恢复使用后端车，不依赖小程序本地存储作为权威。",
-    "ui_limitations": "车按商家选择结算；失效行反馈；网络重试复用相同幂等键；地址暂按每单输入，不声称已实现用户地址簿。"
+    "code": "CatalogCases.cart / QueryCases.cartView / CheckoutCases / MixedBatchPolicy / LinePricing / Cart",
+    "verification": "T025/028～033/080/108/110；H020/021/027。窗口恢复使用后端车，不依赖小程序本地存储作为权威。",
+    "ui_limitations": "进货车支持勾选态、按商家分组结算与混批门槛实时差额展示；清仓直购不进车；地址暂按每单输入，不声称已实现用户地址簿。"
   },
   {
     "sdd": "006",

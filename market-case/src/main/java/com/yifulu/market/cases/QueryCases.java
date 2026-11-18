@@ -69,6 +69,97 @@ public final class QueryCases {
         else{var o=tx.get(WholesaleOffer.class,l.targetId());out.put("title",o.title());out.put("category",o.category());out.put("spuId",o.spuId());out.put("skuCode",o.skuCode());out.put("specs",o.specs());out.put("unit",o.unit());out.put("minOrderQty",o.minOrderQty());out.put("purchaseStep",o.purchaseStep());out.put("tiers",o.tiers());out.put("priceCents",o.tiers().get(0).unitPriceCents());out.put("mixedGroupId",o.mixedGroupId());if(!o.mixedGroupId().isBlank())out.put("mixedPolicy",tx.get(MixedBatchPolicy.class,o.mixedGroupId()));out.put("description",o.description());out.put("images",o.images());out.put("deliveryMethods",o.deliveryMethods());out.put("deliveryFeeCents",o.deliveryFeeCents());out.put("contentVersion",o.version());}return out;
     }
     public Cart cart(Actor a){return s.uow.readOnly(tx->{s.user(tx,a);return tx.find(Cart.class,a.userId()).orElse(new Cart(a.userId(),-1,a.userId(),List.of()));});}
+    public Map<String,Object> cartView(Actor a){return s.uow.readOnly(tx->{
+        s.user(tx,a);
+        var cart=tx.find(Cart.class,a.userId()).orElse(new Cart(a.userId(),-1,a.userId(),List.of()));
+        var byMerchant=new LinkedHashMap<String,List<Cart.Item>>();
+        for(var item:cart.items())byMerchant.computeIfAbsent(item.merchantId(),k->new ArrayList<>()).add(item);
+        var groups=new ArrayList<Map<String,Object>>();
+        for(var entry:byMerchant.entrySet()){
+            String mid=entry.getKey();
+            var mOpt=tx.find(Merchant.class,mid);
+            boolean mActive=mOpt.isPresent()&&mOpt.get().state().equals("ACTIVE");
+            String mName=tx.find(Storefront.class,mid).map(Storefront::shopName).orElseGet(()->mOpt.map(Merchant::legalName).orElse(mid));
+            var selectedGroupOffers=new LinkedHashMap<String,List<WholesaleOffer>>();
+            var selectedQty=new HashMap<String,Integer>();
+            for(var item:entry.getValue()){
+                if(!Boolean.TRUE.equals(item.selected()))continue;
+                var oOpt=tx.find(WholesaleOffer.class,item.offerId());
+                var lOpt=tx.find(Listing.class,item.offerId());
+                if(mActive&&oOpt.isPresent()&&lOpt.isPresent()&&lOpt.get().state().equals("PUBLISHED")){
+                    selectedQty.put(oOpt.get().id(),item.quantity());
+                    if(!oOpt.get().mixedGroupId().isBlank())selectedGroupOffers.computeIfAbsent(oOpt.get().mixedGroupId(),k->new ArrayList<>()).add(oOpt.get());
+                }
+            }
+            var mixedProgress=new ArrayList<Map<String,Object>>();
+            var satisfiedPolicies=new HashMap<String,MixedBatchPolicy>();
+            for(var g:selectedGroupOffers.entrySet()){
+                var polOpt=tx.find(MixedBatchPolicy.class,g.getKey());
+                if(polOpt.isEmpty()||!polOpt.get().enabled())continue;
+                var pol=polOpt.get();
+                long current=0;boolean unitConflict=false;
+                for(var off:g.getValue()){
+                    int q=selectedQty.getOrDefault(off.id(),0);
+                    if(pol.thresholdType().equals("QUANTITY")){
+                        if(!pol.quantityUnit().equals(off.unit()))unitConflict=true;
+                        else current=Math.addExact(current,q);
+                    }else current=Math.addExact(current,Math.multiplyExact(off.tierPrice(q),q));
+                }
+                boolean satisfied=!unitConflict&&current>=pol.minimum();
+                if(satisfied)satisfiedPolicies.put(pol.id(),pol);
+                var pm=new LinkedHashMap<String,Object>();
+                pm.put("mixedGroupId",pol.id());pm.put("thresholdType",pol.thresholdType());pm.put("minimum",pol.minimum());pm.put("current",current);
+                pm.put("shortfall",satisfied?0L:Math.max(0L,pol.minimum()-current));pm.put("satisfied",satisfied);
+                pm.put("waiveSkuMinimum",pol.waiveSkuMinimum());pm.put("quantityUnit",pol.quantityUnit());pm.put("unitConflict",unitConflict);
+                mixedProgress.add(pm);
+            }
+            var lines=new ArrayList<Map<String,Object>>();
+            int selectedCount=0;long selectedGoodsCents=0;boolean allSelectedValid=true;
+            for(var item:entry.getValue()){
+                var oOpt=tx.find(WholesaleOffer.class,item.offerId());
+                var lOpt=tx.find(Listing.class,item.offerId());
+                var invOpt=tx.find(InventoryItem.class,item.offerId());
+                var row=new LinkedHashMap<String,Object>();
+                row.put("offerId",item.offerId());row.put("merchantId",mid);row.put("quantity",item.quantity());row.put("seenVersion",item.seenVersion());row.put("selected",item.selected());
+                if(oOpt.isEmpty()||lOpt.isEmpty()||invOpt.isEmpty()){
+                    row.put("title","已失效商品");row.put("purchasable",false);row.put("statusCode","UNPUBLISHED");
+                    if(Boolean.TRUE.equals(item.selected()))allSelectedValid=false;
+                    lines.add(row);continue;
+                }
+                var off=oOpt.get();var l=lOpt.get();var inv=invOpt.get();
+                boolean pub=mActive&&l.state().equals("PUBLISHED")&&mOpt.get().categories().contains(off.category());
+                long unitCents=off.tierPrice(item.quantity());long subtotal=Math.multiplyExact(unitCents,item.quantity());
+                boolean waive=!off.mixedGroupId().isBlank()&&satisfiedPolicies.containsKey(off.mixedGroupId())&&satisfiedPolicies.get(off.mixedGroupId()).waiveSkuMinimum();
+                String status="OK";
+                if(!mActive)status="MERCHANT_INACTIVE";
+                else if(!pub)status="UNPUBLISHED";
+                else if(inv.available()<item.quantity())status="OUT_OF_STOCK";
+                else if(!off.mixedGroupId().isBlank()&&Boolean.TRUE.equals(item.selected())&&!satisfiedPolicies.containsKey(off.mixedGroupId()))status="MIXED_THRESHOLD_NOT_MET";
+                else if(!waive&&item.quantity()<off.minOrderQty())status="BELOW_MINIMUM";
+                else if((waive?item.quantity()%off.purchaseStep():(item.quantity()-off.minOrderQty())%off.purchaseStep())!=0)status="INVALID_PURCHASE_STEP";
+                row.put("title",off.title());row.put("skuCode",off.skuCode());row.put("spuId",off.spuId());row.put("specs",off.specs());row.put("unit",off.unit());
+                row.put("minOrderQty",off.minOrderQty());row.put("purchaseStep",off.purchaseStep());row.put("matchedTierThreshold",off.matchedTier(item.quantity()).threshold());
+                row.put("unitPriceCents",unitCents);row.put("lineSubtotalCents",subtotal);row.put("available",inv.available());
+                row.put("mixedGroupId",off.mixedGroupId());row.put("purchasable",pub&&inv.available()>=item.quantity());
+                row.put("versionChanged",off.version()!=item.seenVersion());row.put("statusCode",status);
+                if(Boolean.TRUE.equals(item.selected())){
+                    selectedCount++;selectedGoodsCents=Math.addExact(selectedGoodsCents,subtotal);
+                    if(!status.equals("OK"))allSelectedValid=false;
+                }
+                lines.add(row);
+            }
+            var gOut=new LinkedHashMap<String,Object>();
+            gOut.put("merchantId",mid);gOut.put("merchantName",mName);gOut.put("merchantActive",mActive);
+            gOut.put("lines",lines);gOut.put("mixedProgress",mixedProgress);
+            gOut.put("selectedCount",selectedCount);gOut.put("selectedGoodsCents",selectedGoodsCents);
+            gOut.put("canCheckout",selectedCount>0&&allSelectedValid);
+            groups.add(gOut);
+        }
+        var out=new LinkedHashMap<String,Object>();
+        out.put("id",cart.id());out.put("version",cart.version());out.put("ownerId",cart.ownerId());
+        out.put("items",cart.items());out.put("merchantGroups",groups);
+        return out;
+    });}
     public Aggregate resource(Actor a,String kind,String id){return s.uow.readOnly(tx->{s.user(tx,a);Class<? extends Aggregate> type=resourceType(kind);Aggregate target=tx.get(type,id);authorize(tx,a,target,kind);return target;});}
     public Page list(Actor a,String view,String scope,String merchantId,String cursor,String state){return s.uow.readOnly(tx->{
         s.user(tx,a);Class<? extends Aggregate>type=resourceType(view);String owner=null,merchant=null;

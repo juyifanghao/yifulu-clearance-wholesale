@@ -410,7 +410,7 @@
     {
       "path": "docs/00-交付与验证报告.md",
       "bytes": 5887,
-      "sha256": "db595a247c0899ae383d4002ef8795b63a3caea0f9dd81dc18f081037bea0e6c"
+      "sha256": "84a239ca8f446997cf46f95c8f08fd7740da9d25402be0f837d28a571d5a6e98"
     },
     {
       "path": "docs/01-产品PRD-v1.1-工程评审修订版.md",
@@ -424,8 +424,8 @@
     },
     {
       "path": "docs/04-需求实现验收追踪矩阵.md",
-      "bytes": 5817,
-      "sha256": "2ee6c75aacc2df2abd5589966824423ee1ea9a304e704bc4696ef26da9679abc"
+      "bytes": 5978,
+      "sha256": "e6c20e2ed06bf9cad2655f439bfe079bfb3a5bf83eccf929142aef87f85144f9"
     },
     {
       "path": "docs/api/README.md",
@@ -439,8 +439,8 @@
     },
     {
       "path": "docs/api/openapi.json",
-      "bytes": 68775,
-      "sha256": "0999d7e1055a4970b70374bf871d2f4c61836f855c4ad72595513ffb7586f212"
+      "bytes": 68821,
+      "sha256": "8c144f3857dbaf5da6ed369efc71ed6d29dd8a166bd24fad9758195f50081d70"
     },
     {
       "path": "docs/baseline/01-易富路双板块产品PRD-v1.0.md",
@@ -569,8 +569,8 @@
     },
     {
       "path": "docs/traceability.json",
-      "bytes": 8263,
-      "sha256": "3b2262d5739876ad45f7025c59d76f97bc4dacaa8f85cdea6f930059fe260b16"
+      "bytes": 8334,
+      "sha256": "a81555fc0a74a5d0cd84babb7c0703848304652ceb922ae544122d40ddef111c"
     },
     {
       "path": "docs/基线审计报告-当前版.md",
@@ -585,7 +585,7 @@
     {
       "path": "docs/实施验收报告-v2.1.md",
       "bytes": 2806,
-      "sha256": "25c11e7aaddc20a93cb9c03d404663cdb22fc4903bea76ec73e33354dc035ca8"
+      "sha256": "9d2b4aa7202e7ae04bf736d8548307b4bdc0b3f45fcf00d5f9eb4771cc227549"
     },
     {
       "path": "docs/微信接入与资金边界.md",
@@ -729,8 +729,8 @@
     },
     {
       "path": "market-case/src/main/java/com/yifulu/market/cases/CatalogCases.java",
-      "bytes": 19665,
-      "sha256": "c992078dbf14214994821d80d1845ab3439edd30acd5cbf573b126100a4e31d5"
+      "bytes": 19928,
+      "sha256": "5b2f55fedf594fbf37064e4d8fae029bc92c87976b90110bd3bf518bf8bc8105"
     },
     {
       "path": "market-case/src/main/java/com/yifulu/market/cases/CheckoutCases.java",
@@ -739,8 +739,8 @@
     },
     {
       "path": "market-case/src/main/java/com/yifulu/market/cases/Commands.java",
-      "bytes": 6821,
-      "sha256": "929ccaf4b8575ea3f2b5c685447aa8ed1109763c6abc352cf9f695e30f32f678"
+      "bytes": 6965,
+      "sha256": "5a9eb03939fd6b9ecb900c40e9ccdfc5f766c0bd0bf18d0cf8d51cb9b900cefa"
     },
     {
       "path": "market-case/src/main/java/com/yifulu/market/cases/FulfillmentCases.java",
@@ -764,8 +764,8 @@
     },
     {
       "path": "market-case/src/main/java/com/yifulu/market/cases/QueryCases.java",
-      "bytes": 16856,
-      "sha256": "a7636c0c351d0535665d728b2dfff8732207869e97cabe6426f4a4d9d97ad886"
+      "bytes": 23754,
+      "sha256": "c88108f62f491ee87729ce2eb096f4d6356d8f1e4b6f53aaa2b28db38839dc73"
     },
     {
       "path": "market-case/src/main/java/com/yifulu/market/cases/ReliabilityJobs.java",
@@ -794,8 +794,8 @@
     },
     {
       "path": "market-domain/src/main/java/com/yifulu/market/domain/cart/Cart.java",
-      "bytes": 1089,
-      "sha256": "258bca3f55832fee002bd58cc0c105807c561ea9e4b7510f3ad4ceb83b1f02b8"
+      "bytes": 2130,
+      "sha256": "60fedf7e18a439087bd5caa4abebf69c8a03e429c0c9e36d9848db86cd00bc67"
     },
     {
       "path": "market-domain/src/main/java/com/yifulu/market/domain/catalog/Category.java",
@@ -1064,8 +1064,8 @@
     },
     {
       "path": "market-trigger/src/main/java/com/yifulu/market/trigger/ApiRouter.java",
-      "bytes": 16742,
-      "sha256": "58bd635e10d2a2df9ddde1b19bb7412f2f4f76b3664b06323e2797789ace79a1"
+      "bytes": 16746,
+      "sha256": "d48c2ff29c755b96ab6d155377f0b3996c7b957b731a0aaeb15b007fa6cda77d"
     },
     {
       "path": "market-types/pom.xml",
@@ -1124,13 +1124,13 @@
     },
     {
       "path": "verification/java/com/yifulu/market/verification/ApiSchemaExporter.java",
-      "bytes": 8181,
-      "sha256": "ffaa744e9d668f2acf1dd2a36ec9b7c1664d247a7d1060681dbdd782e31efb0f"
+      "bytes": 8192,
+      "sha256": "fd9b85e131e4d4c12dbbc74503686be5780d4087d6a63d304572631bfefd9827"
     },
     {
       "path": "verification/java/com/yifulu/market/verification/CoreVerification.java",
-      "bytes": 70010,
-      "sha256": "88c8f9e60bf1439ed8663969a7a7718dfa421c77593ddf58da882dd1b7b862f1"
+      "bytes": 72527,
+      "sha256": "a2b1c35c4cc926a71100eef74d1094eaf17802ee1298f51d6653bb77ad5632ea"
     },
     {
       "path": "verification/java/com/yifulu/market/verification/MySqlVerification.java",
@@ -1160,17 +1160,17 @@
     {
       "path": "verification/results/core-summary.json",
       "bytes": 607,
-      "sha256": "a53ba271cc7d96c8f0b5eb518fd39fdb213a30e354babe240ac60d3c889ac279"
+      "sha256": "d8011c15dc7e80c0d2bbd15e57f32d13e9615ec47e87ba05aa3745659dfe8b79"
     },
     {
       "path": "verification/results/core-verification.log",
-      "bytes": 5252,
-      "sha256": "4bf85a2e67d94ff735daca2a942e7590d3d2981b3334c56964194d20cc38484b"
+      "bytes": 5331,
+      "sha256": "0cd65437dd637441f0d6815d97d039e1d4b6af29e7056c60d08c69b000110e0a"
     },
     {
       "path": "verification/results/http-host.log",
       "bytes": 136,
-      "sha256": "abdf7a26f5adb770509016afcb71e4f91468a5f052876ec347a5aeda0867a830"
+      "sha256": "2145ea2a57a03ababa7ca3270c6392c7273113da30bbe61cbb41965abc941f95"
     },
     {
       "path": "verification/results/http-summary.json",

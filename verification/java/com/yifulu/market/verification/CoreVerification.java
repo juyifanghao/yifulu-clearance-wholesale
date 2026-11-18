@@ -402,6 +402,36 @@ public final class CoreVerification {
             eq(clearancePage2.items().size(),5);
             eq(clearancePage2.nextCursor(),null);
         });
+        test("T110_cart_selection_merchant_grouping_mixed_progress_and_clearance_guard",f->{
+            var lot=f.lot("PIECE",3);
+            reject("CLEARANCE_DIRECT_BUY_ONLY",()->f.cat.cart(BUYER,f.key(),new Commands.CartChange(lot.id(),1,-1)));
+            var mix=f.cat.mixed(SELLER,f.key(),new Commands.MixedCreate(f.merchant.id(),"QUANTITY",20,true,"件"));
+            var o1=f.offer(15,5,100,mix.id(),"件");
+            var o2=f.offer(15,5,100,mix.id(),"件");
+            var bProof=f.proof(OTHER,"QUALIFICATION");
+            var m2=f.cat.apply(OTHER,f.key(),new Commands.MerchantApply("二号批发商",bProof.id(),Set.of("GENERAL")));
+            m2=f.cat.reviewMerchant(REVIEWER,f.key(),new Commands.MerchantReview(m2.id(),true,"通过","payee-m2"));
+            var oOther=f.cat.wholesale(OTHER,f.key(),new Commands.WholesaleCreate(m2.id(),"spu-2","sku-2","二店耗材","GENERAL","件",2,1,List.of(new WholesaleOffer.Tier(1,600)),"",Set.of("SHIP"),0,"说明",List.of(f.proof(OTHER,"PRODUCT").id()),50));
+            f.cat.reviewListing(REVIEWER,f.key(),new Commands.ListingReview(oOther.id(),oOther.version(),true,"通过"));
+            var c1=f.cat.cart(BUYER,f.key(),new Commands.CartChange(o1.id(),10,-1,true));
+            var c2=f.cat.cart(BUYER,f.key(),new Commands.CartChange(o2.id(),10,c1.version(),true));
+            var c3=f.cat.cart(BUYER,f.key(),new Commands.CartChange(oOther.id(),2,c2.version(),true));
+            var view=f.query.cartView(BUYER);
+            @SuppressWarnings("unchecked") var groups=(List<Map<String,Object>>)view.get("merchantGroups");
+            eq(groups.size(),2);
+            var g1=groups.stream().filter(g->g.get("merchantId").equals(f.merchant.id())).findFirst().orElseThrow();
+            eq(g1.get("canCheckout"),true);
+            eq(g1.get("selectedGoodsCents"),20000L);
+            var c4=f.cat.cart(BUYER,f.key(),new Commands.CartChange(o2.id(),10,c3.version(),false));
+            var view2=f.query.cartView(BUYER);
+            @SuppressWarnings("unchecked") var groups2=(List<Map<String,Object>>)view2.get("merchantGroups");
+            var g1After=groups2.stream().filter(g->g.get("merchantId").equals(f.merchant.id())).findFirst().orElseThrow();
+            eq(g1After.get("canCheckout"),false);
+            @SuppressWarnings("unchecked") var mp=(List<Map<String,Object>>)g1After.get("mixedProgress");
+            eq(mp.get(0).get("satisfied"),false);
+            eq(mp.get(0).get("shortfall"),10L);
+            eq(c4.version(),3L);
+        });
         System.out.println("RESULT passed="+passed+" failed="+failed);if(failed>0)throw new AssertionError(String.join("\n",failures));
     }
 }

@@ -33,7 +33,9 @@ public final class Commands {
     public record ListingResubmit(String listingId){}
     public record Reprice(String offerId,long expectedVersion,int minOrderQty,int purchaseStep,List<WholesaleOffer.Tier> tiers){}
     public record StockAdjust(String stockId,long expectedVersion,int delta,String reason){}
-    public record CartChange(String offerId,int quantity,long expectedVersion){}
+    public record CartChange(String offerId,int quantity,long expectedVersion,Boolean selected){
+        public CartChange(String offerId,int quantity,long expectedVersion){this(offerId,quantity,expectedVersion,null);}
+    }
     public record QuoteRequest(String lotId,int quantity,String message){}
     public record QuoteIssue(String quotationId,long goodsCents,Instant expiresAt){}
     public record QuoteId(String quotationId){}
