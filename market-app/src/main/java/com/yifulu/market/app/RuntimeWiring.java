@@ -10,14 +10,16 @@ import com.yifulu.market.trigger.*;
 import java.nio.file.*;
 import java.time.*;
 import java.util.*;
+import javax.sql.DataSource;
 public final class RuntimeWiring implements AutoCloseable {
     public final CaseSupport support;public final IdentityCases identity;public final ApiRouter router;public final ReliabilityJobs jobs;public final WechatPaymentCases wechat;private final UnitOfWork uow;
-    public RuntimeWiring(Map<String,String> env){
+    public RuntimeWiring(Map<String,String> env){this(env,null);}
+    public RuntimeWiring(Map<String,String> env,DataSource mysqlPool){
         boolean live=Boolean.parseBoolean(env.getOrDefault("LIVE_MODE","false"));String backend=env.getOrDefault("STORE_BACKEND","file");
         if(live&&!backend.equals("mysql"))throw new IllegalArgumentException("Production requires MySQL, not local snapshot storage");
         String secret=env.get("PICKUP_SECRET");if(secret==null||secret.length()<32)throw new IllegalArgumentException("Set PICKUP_SECRET (32+ random characters)");
         var codec=new RecordJsonCodec();var security=new SecurityAdapter(secret);Path dataDir=Path.of(env.getOrDefault("DATA_DIR","./runtime-data"));
-        if(backend.equals("mysql")){uow=new JdbcUnitOfWork(required(env,"JDBC_URL"),required(env,"DB_USER"),required(env,"DB_PASSWORD"),codec);}else if(backend.equals("file")){uow=new FileUnitOfWork(dataDir.resolve("local-database.json"),codec);}else throw new IllegalArgumentException("Unknown STORE_BACKEND");
+        if(backend.equals("mysql")){uow=mysqlPool!=null?new JdbcUnitOfWork(mysqlPool,codec):new JdbcUnitOfWork(required(env,"JDBC_URL"),required(env,"DB_USER"),required(env,"DB_PASSWORD"),codec);}else if(backend.equals("file")){uow=new FileUnitOfWork(dataDir.resolve("local-database.json"),codec);}else throw new IllegalArgumentException("Unknown STORE_BACKEND");
         var categories=new HashSet<>(Arrays.asList(env.getOrDefault("ALLOWED_CATEGORIES","GENERAL,EQUIPMENT,PACKAGING").split(",")));
         var settings=new Settings(live,categories,Boolean.parseBoolean(env.getOrDefault("BANK_TRANSFER_ENABLED","false")),Boolean.parseBoolean(env.getOrDefault("TEST_PAYMENTS_ENABLED",live?"false":"true")),env.get("FUNDS_APPROVAL_REF"),env.get("CATEGORY_APPROVAL_REF"),Duration.ofMinutes(Long.parseLong(env.getOrDefault("RESERVATION_MINUTES","30"))),Duration.ofMinutes(5),Duration.ofDays(7));
         support=new CaseSupport(uow,codec,security,Clock.systemUTC(),settings);

@@ -107,9 +107,9 @@
     "sdd": "013",
     "title": "部署验证回滚及上线门槛",
     "requirements": "全部FR对应验证范围；AC-26/28",
-    "code": "RuntimeWiring / JdbcUnitOfWork / compose.yaml / db/migration / tools / verification",
-    "verification": "T080～082/H026～029已本地执行；M001～009真实MySQL脚本已编译未运行；Spring/Maven真实构建、MySQL多实例、真机、资金流未通过。",
-    "ui_limitations": "上线门槛G1～G8见评审报告。不得把本地Java用例及34项HTTP用例换算成“全功能生产验收通过”。"
+    "code": "RuntimeWiring / JdbcUnitOfWork / MarketConfiguration / compose.yaml / db/migration / tools / verification",
+    "verification": "T080～082/T099、H026～029、真实Maven/Spring Boot构建启动与真实MySQL 8 M001～010（含HikariCP与MVCC读写锁分离）均已执行通过；多实例压测、真机、真实资金流待验。",
+    "ui_limitations": "上线门槛G1～G8见评审报告。不得把单库集成与本地回归通过换算成“全功能生产验收通过”。"
   },
   {
     "sdd": "014",

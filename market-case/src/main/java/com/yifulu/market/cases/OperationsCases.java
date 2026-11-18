@@ -20,18 +20,18 @@ public final class OperationsCases {
         String checksum=s.security.hashBytes(bytes);
         return s.write(a,"UploadEvidence",key,Map.of("hash",checksum,"purpose",c.purpose(),"mediaType",c.mediaType()),Evidence.class,tx->{},tx->{String id=s.id("file");String storage=blobs.store(id,bytes);var evidence=new Evidence(id,0,a.userId(),c.mediaType(),checksum,bytes.length,storage,c.purpose(),s.now());tx.save(evidence,-1);return evidence;});
     }
-    public Evidence authorizedEvidence(Actor a,String id){return s.uow.transact(tx->{s.user(tx,a);var e=tx.get(Evidence.class,id);
+    public Evidence authorizedEvidence(Actor a,String id){return s.uow.readOnly(tx->{s.user(tx,a);var e=tx.get(Evidence.class,id);
         boolean allowed=e.ownerId().equals(a.userId())||(e.purpose().equals("QUALIFICATION")&&s.hasPlatformPermission(tx,a,"platform.merchant.review"))||(e.purpose().equals("PAYMENT")&&s.hasPlatformPermission(tx,a,"platform.payment.verify"))||(e.purpose().equals("AFTERSALES")&&s.hasPlatformPermission(tx,a,"platform.aftersales.decide"));
         if(!allowed&&e.purpose().equals("AFTERSALES")){String cursor=null;while(true){var page=tx.query(com.yifulu.market.domain.aftersales.AfterSalesCase.class,new Repository.Query(e.ownerId(),null,null,cursor,100));for(var after:page){if(after.evidenceIds().contains(id)&&s.hasMerchantAny(tx,a,after.merchantId(),Set.of("merchant.aftersales.read","merchant.aftersales.review")))allowed=true;}if(allowed||page.size()<100)break;cursor=page.get(page.size()-1).id();}}
         require(allowed,"NOT_FOUND");return e;
     });}
-    public Evidence publicProductEvidence(String listingId,String evidenceId){return s.uow.transact(tx->{
+    public Evidence publicProductEvidence(String listingId,String evidenceId){return s.uow.readOnly(tx->{
         var l=tx.get(com.yifulu.market.domain.catalog.Listing.class,listingId);l.purchasable();require(tx.get(Merchant.class,l.merchantId()).state().equals("ACTIVE"),"NOT_FOUND");
         List<String> ids;if(l.scene().equals("CLEARANCE")){var lot=tx.get(com.yifulu.market.domain.catalog.ClearanceLot.class,l.targetId());require(s.now().isBefore(lot.expiresAt()),"NOT_FOUND");ids=lot.disclosure().images();}else ids=tx.get(com.yifulu.market.domain.wholesale.WholesaleOffer.class,l.targetId()).images();
         require(ids.contains(evidenceId),"NOT_FOUND");var e=tx.get(Evidence.class,evidenceId);require(e.purpose().equals("PRODUCT"),"NOT_FOUND");return e;
     });}
     /** 历史成交图按订单快照授权；商品下架/换图后，合同证据不能随当前目录消失。 */
-    public Evidence orderProductEvidence(Actor a,String orderId,String evidenceId){return s.uow.transact(tx->{
+    public Evidence orderProductEvidence(Actor a,String orderId,String evidenceId){return s.uow.readOnly(tx->{
         s.user(tx,a);var order=tx.get(TradeOrder.class,orderId);tx.get(Merchant.class,order.merchantId());
         require(order.ownerId().equals(a.userId())||s.hasMerchantAny(tx,a,order.merchantId(),Set.of("merchant.order.read","merchant.order.ship","merchant.pickup.verify","merchant.aftersales.read","merchant.aftersales.review"))||s.hasPlatformAny(tx,a,Set.of("platform.order.read","platform.aftersales.decide")),"NOT_FOUND");
         boolean linked=false;for(var line:order.lines()){

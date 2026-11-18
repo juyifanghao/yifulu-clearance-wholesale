@@ -25,6 +25,27 @@ public final class MySqlVerification {
         check("M007_real_purchase_and_duplicate_key",()->{try(var f=new Fixture(db)){var offer=f.offer(1,1,10);var quote=f.preview(BUYER,offer.id(),2);String key=f.key();var order=f.checkout.place(BUYER,key,new Commands.PlaceOrder(quote.id()));eq(f.checkout.place(BUYER,key,new Commands.PlaceOrder(quote.id())).id(),order.id());eq(f.get(StockReservation.class,order.id()).state(),"RESERVED");f.paid(order);eq(f.get(TradeOrder.class,order.id()).paymentState(),"PAID");}});
         check("M008_new_connection_reloads_exact_version",()->{var fresh=new JdbcUnitOfWork(url,user,password,codec);eq(fresh.transact(tx->tx.get(InventoryItem.class,prefix)).version(),2L);eq(fresh.transact(tx->tx.get(InventoryItem.class,prefix)).reserved(),2);});
         check("M009_database_outbox_inbox",()->{try(var f=new Fixture(db)){f.lot("TAKE_ALL",2);for(int i=0;i<20;i++)f.jobs.dispatch();long before=f.count(InboxEntry.class);f.jobs.dispatch();eq(f.count(InboxEntry.class),before);}});
+        check("M010_read_only_snapshot_does_not_block_on_active_write_lock",()->{
+            String lockId=prefix+"_mvcc";
+            db.transact(tx->{tx.save(new InventoryItem(lockId,0,"merchant-it",5,0,0,true),-1);return null;});
+            var locked=new CountDownLatch(1);var release=new CountDownLatch(1);var exec=Executors.newSingleThreadExecutor();
+            try{
+                Future<?> writer=exec.submit(()->db.transact(tx->{
+                    var s=tx.get(InventoryItem.class,lockId);
+                    locked.countDown();
+                    try{if(!release.await(5,TimeUnit.SECONDS))throw new IllegalStateException("Release timed out");}catch(InterruptedException e){Thread.currentThread().interrupt();throw new RuntimeException(e);}
+                    tx.save(s.reserve(2),s.version());return null;
+                }));
+                yes(locked.await(5,TimeUnit.SECONDS));
+                long startNs=System.nanoTime();
+                int snapAvail=db.readOnly(tx->tx.get(InventoryItem.class,lockId).available());
+                long elapsedMs=TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-startNs);
+                eq(snapAvail,5);yes(elapsedMs<2000);
+                try{db.readOnly(tx->{tx.save(new InventoryItem(lockId+"_ro",0,"merchant-it",1,0,0,true),-1);return null;});throw new AssertionError("Expected readOnly save failure");}catch(UnsupportedOperationException expected){}
+                release.countDown();writer.get(5,TimeUnit.SECONDS);
+                eq(db.readOnly(tx->tx.get(InventoryItem.class,lockId).available()),3);
+            }catch(Exception e){throw new RuntimeException(e);}finally{exec.shutdownNow();}
+        });
         System.out.println("RESULT passed="+passed+" failed="+failed+" storage=MySQL");if(failed>0)throw new AssertionError(failures.toString());
     }
 }

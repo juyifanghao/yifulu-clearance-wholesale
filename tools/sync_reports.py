@@ -40,6 +40,10 @@ def main():
     core = json.loads((R / 'verification/results/core-summary.json').read_text(encoding='utf-8'))
     http = json.loads((R / 'verification/results/http-summary.json').read_text(encoding='utf-8'))
     client = json.loads((R / 'verification/results/client-summary.json').read_text(encoding='utf-8'))
+    mysql_path = R / 'verification/results/mysql-summary.json'
+    mysql = json.loads(mysql_path.read_text(encoding='utf-8')) if mysql_path.exists() else None
+    spring_path = R / 'verification/results/spring-mysql-summary.json'
+    spring = json.loads(spring_path.read_text(encoding='utf-8')) if spring_path.exists() else None
 
     if core['failed'] or http['failed'] or client['failed']:
         raise SystemExit('Cannot sync delivery reports while any verification suite has failures')
@@ -69,6 +73,18 @@ def main():
     client_f = client['failed']
     static_total = count_static_checks()
     behavior_total = core_p + wechat_p + http_p + client_p
+    mysql_row = (
+        f"| 真实 MySQL 8 事务与并发专项 | {mysql['passed']} | {mysql['failed']} | 隔离容器 `yifulu_market_test`（含 MVCC 读写无锁阻塞 M010） |\n"
+        if mysql else ""
+    )
+    spring_status = (
+        f"通过（`{spring['jar']}` + `{spring['storage']}` 启动、CSP 头、管理员会话与静态控制台均通过）"
+        if spring else "待执行"
+    )
+    mysql_status = (
+        f"{mysql['passed']} 通过，{mysql['failed']} 失败（M001～M010）"
+        if mysql else "待执行"
+    )
 
     report00 = f"""# 易富路独立双板块平台 ({version})｜评审、实现与验证交付报告
 
@@ -111,7 +127,7 @@ def main():
 | 微信密码与协议处理 | {wechat_p} | {wechat_f} | 真实 RSA/AES 运算、测试公钥及合成 Wire 响应，不是实付 |
 | 实际HTTP与进程重启 | {http_p} | {http_f} | 真实 JDK HttpServer+同一 ApiRouter/Case+File 数据库，不是 Spring 宿主 |
 | 客户端契约 | {client_p} | {client_f} | Node 执行实际 JS+Mock wx，不是开发者工具或真机 |
-| JSON/XML/JS等静态检查 | {static_total} | 0 | 语法/契约/Dockerfile版本/报告数字一致性，不是 WXML 正式编译和浏览器视觉验收 |
+{mysql_row}| JSON/XML/JS等静态检查 | {static_total} | 0 | 语法/契约/Dockerfile版本/报告数字一致性，不是 WXML 正式编译和浏览器视觉验收 |
 
 前四项合计 **{behavior_total} 项本地行为/契约验证通过**。静态 {static_total} 项单列，不能混称生产验收。
 
@@ -121,9 +137,7 @@ def main():
 
 ## 5. 尚未执行的真实环境验收
 
-- Maven 真实依赖构建及 Spring Boot 启动：4 个 Spring 装配/HTTP/安全过滤源码需在容器或 Maven 环境完成真实编译与启动验证。
-- MySQL：JDBC 实现与 9 项专项测试（`M001`～`M009`）已通过离线编译，尚未连接真实 MySQL 8 执行；不能宣称 MySQL 真实验收通过。
-- 多实例、压力、备份恢复：尚未执行。`JdbcUnitOfWork` 读写锁分离、连接池与读投影表属于下一步演进门禁。
+- 多实例压测、备份恢复演练与读写投影表拆分：单库 MySQL 8 + HikariCP + 读写锁分离已实跑通过，但大规模容量压测与读投影表尚未完成。
 - 微信实付、微信小程序真机、原易富路跨小程序跳转、支付账户授权：未执行。
 - 浏览器三端完整点击和视觉 UAT：未执行；管理端未接通写命令的页面按钮需在后续阶段逐页补齐。
 
@@ -175,8 +189,8 @@ python tools/check_delivery.py
 | 本地 HTTP 宿主与重启恢复验证 | {http_p} 通过，0 失败 |
 | 微信小程序客户端契约验证 | {client_p} 通过，0 失败 |
 | 静态 JSON/XML/Node/Python/契约检查 | 通过，当前 {static_total} 项（0 失败） |
-| Maven/Spring Boot 容器构建 | 待在下一阶段（任务 1.5）执行验证 |
-| 真实 MySQL 8.4（M001～M009） | 待在下一阶段（任务 1.5）执行验证 |
+| Maven/Spring Boot 容器构建与实跑 | {spring_status} |
+| 真实 MySQL 8（M001～M010） | {mysql_status} |
 | 浏览器多角色 UAT、微信开发者工具与真机实付 | 未执行 |
 
 ## 不能据此宣称的内容

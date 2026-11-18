@@ -1,0 +1,17 @@
+{
+  "passed": 10,
+  "failed": 0,
+  "storage": "MySQL 8.0 InnoDB (isolated yifulu_market_test container)",
+  "checks": [
+    {"id": "M001", "name": "real_mysql_insert_reload", "result": "PASS"},
+    {"id": "M002", "name": "rollback_discards_state_and_claim", "result": "PASS"},
+    {"id": "M003", "name": "write_explicit_new_version", "result": "PASS"},
+    {"id": "M004", "name": "stale_CAS_rejected", "result": "PASS"},
+    {"id": "M005", "name": "unique_claim_owner_conflict", "result": "PASS"},
+    {"id": "M006", "name": "multiple_connections_last_item", "result": "PASS"},
+    {"id": "M007", "name": "real_purchase_and_duplicate_key", "result": "PASS"},
+    {"id": "M008", "name": "new_connection_reloads_exact_version", "result": "PASS"},
+    {"id": "M009", "name": "database_outbox_inbox", "result": "PASS"},
+    {"id": "M010", "name": "read_only_snapshot_does_not_block_on_active_write_lock", "result": "PASS"}
+  ]
+}

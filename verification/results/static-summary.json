@@ -213,6 +213,10 @@
       "result": "PASS"
     },
     {
+      "name": "Python tools\\spring_mysql_smoke.py",
+      "result": "PASS"
+    },
+    {
       "name": "Python tools\\sync_reports.py",
       "result": "PASS"
     },
@@ -277,7 +281,7 @@
       "result": "PASS"
     }
   ],
-  "passed": 69,
+  "passed": 70,
   "failed": 0,
   "limits": "JSON/XML/Node syntax, Dockerfile version, and report-to-result consistency only. NOT actual WXML compiler or Maven/Spring/MySQL."
 }

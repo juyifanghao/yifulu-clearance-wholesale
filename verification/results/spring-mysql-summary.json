@@ -1,0 +1,10 @@
+{
+  "spring_boot_started": true,
+  "hikari_pool_started": true,
+  "health_up": true,
+  "browser_security_filter_active": true,
+  "mysql_admin_session_verified": true,
+  "console_static_served": true,
+  "jar": "market-app-2.1.0-candidate.jar",
+  "storage": "MySQL 8 + HikariCP"
+}

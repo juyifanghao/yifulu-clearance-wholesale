@@ -59,6 +59,7 @@ public final class CoreVerification {
     static void check(String name,Runnable run){try{run.run();passed++;System.out.println("PASS "+name);}catch(Throwable e){failed++;failures.add(name+": "+e);System.out.println("FAIL "+name+": "+e);e.printStackTrace(System.out);}}
     static void test(String name,Consumer<Fixture>test){check(name,()->{try(var f=new Fixture()){test.accept(f);}});}
     public static void main(String[]args)throws Exception{
+        passed=0;failed=0;failures.clear();
         check("T001 Money_nonnegative_and_overflow",()->{reject("INVALID_AMOUNT",()->new Money(-1));eq(new Money(105).multiply(3).cents(),315L);});
         check("T002 JSON_duplicate_keys_rejected",()->reject("DUPLICATE_JSON_FIELD",()->new RecordJsonCodec().parse("{\"a\":1,\"a\":2}")));
         check("T003 JSON_integer_not_truncated",()->reject("JSON_INTEGER_REQUIRED",()->new RecordJsonCodec().decode("{\"listingId\":\"a\",\"quantity\":1.5,\"quotationId\":null}",Commands.Selection.class)));
@@ -220,6 +221,12 @@ public final class CoreVerification {
             var platformRoles=f.query.list(ADMIN,"roles","platform",null,null,null).items();
             yes(platformRoles.stream().anyMatch(r->((RoleDefinition)r).id().equals(pRole.id())));
             yes(platformRoles.stream().noneMatch(r->((RoleDefinition)r).id().equals(mRole.id())));
+        });
+        test("T099_read_only_uow_forbids_mutation",f->{
+            var x=f.offer(1,1,5);
+            eq(f.db.readOnly(tx->tx.get(InventoryItem.class,x.id()).available()),5);
+            try{f.db.readOnly(tx->{tx.save(new InventoryItem("bad",0,f.merchant.id(),1,0,0,true),-1);return null;});throw new AssertionError("Expected read-only mutation failure");}catch(UnsupportedOperationException expected){}
+            try{f.db.readOnly(tx->{tx.claim("ns","k","owner");return null;});throw new AssertionError("Expected read-only claim failure");}catch(UnsupportedOperationException expected){}
         });
         System.out.println("RESULT passed="+passed+" failed="+failed);if(failed>0)throw new AssertionError(String.join("\n",failures));
     }
