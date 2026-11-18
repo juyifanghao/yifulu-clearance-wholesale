@@ -43,6 +43,26 @@ public final class CaseSupport {
         user(tx,actor);var merchant=tx.get(Merchant.class,id);if(merchant.ownerId().equals(actor.userId())||merchant.members().containsKey(actor.userId()))return true;
         return !activeBindings(tx,actor.userId(),"MERCHANT",id).isEmpty();
     }
+    public long permissionRevision(Repository tx,String scopeType,String scopeId){
+        return tx.find(PermissionRevision.class,PermissionRevision.keyOf(scopeType,scopeId)).map(PermissionRevision::revision).orElse(0L);
+    }
+    public PermissionRevision bumpPermissionRevision(Repository tx,String scopeType,String scopeId){
+        String key=PermissionRevision.keyOf(scopeType,scopeId);
+        var old=tx.find(PermissionRevision.class,key);
+        var next=old.isPresent()?old.get().next(now()):new PermissionRevision(key,0,scopeType,scopeType.equals("MERCHANT")?scopeId:"",1,now());
+        tx.save(next,old.map(PermissionRevision::version).orElse(-1L));
+        return next;
+    }
+    public AccessContext accessContext(Repository tx,Actor actor){
+        var u=user(tx,actor);
+        var scopes=new LinkedHashMap<String,MerchantScope>();String cursor=null;
+        do{var page=tx.query(Merchant.class,new Repository.Query(null,null,null,cursor,100));
+            for(var m:page){boolean isOwner=m.ownerId().equals(actor.userId());var roles=merchantRoles(tx,actor,m.id());
+                if(isOwner||!roles.isEmpty())scopes.put(m.id(),new MerchantScope(m.id(),m.legalName(),m.state(),isOwner,roles,merchantPermissions(tx,actor,m.id()),permissionRevision(tx,"MERCHANT",m.id())));}
+            cursor=page.size()==100?page.get(page.size()-1).id():null;
+        }while(cursor!=null);
+        return new AccessContext(u.id(),u.login(),u.has("ADMIN"),platformRoles(tx,actor),platformPermissions(tx,actor),permissionRevision(tx,"PLATFORM",""),scopes);
+    }
     private List<RoleBinding> activeBindings(Repository tx,String userId,String scopeType,String scopeId){
         String target=scopeType.equals("MERCHANT")?scopeId:"";var out=new ArrayList<RoleBinding>();String cursor=null;
         do{var page=tx.query(RoleBinding.class,new Repository.Query(userId,target,"ACTIVE",cursor,100));

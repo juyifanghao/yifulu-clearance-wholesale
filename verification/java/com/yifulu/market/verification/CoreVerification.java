@@ -228,6 +228,54 @@ public final class CoreVerification {
             try{f.db.readOnly(tx->{tx.save(new InventoryItem("bad",0,f.merchant.id(),1,0,0,true),-1);return null;});throw new AssertionError("Expected read-only mutation failure");}catch(UnsupportedOperationException expected){}
             try{f.db.readOnly(tx->{tx.claim("ns","k","owner");return null;});throw new AssertionError("Expected read-only claim failure");}catch(UnsupportedOperationException expected){}
         });
+        test("T100_disabled_user_session_returns_403_and_unauthenticated_401",f->{
+            var router=new com.yifulu.market.trigger.ApiRouter(f.s,f.identity,f.authorization,f.cat,f.checkout,f.pay,f.fulfill,f.after,f.ops,f.query,f.jobs);
+            var unauth=router.handle(new com.yifulu.market.api.Transport.Request("GET","/api/me",Map.of(),Map.of("x-user-id",ADMIN.userId(),"x-role","ADMIN","x-workspace","PLATFORM"),"","127.0.0.1"));
+            eq(unauth.status(),401);
+            var reg=f.identity.register("temp_buyer_1","Password123456!");
+            var okResp=router.handle(new com.yifulu.market.api.Transport.Request("GET","/api/me",Map.of(),Map.of("authorization","Bearer "+reg.token()),"","127.0.0.1"));
+            eq(okResp.status(),200);
+            f.identity.changeStatus(ADMIN,f.key(),new Commands.UserStatusChange(reg.userId(),false,"风险冻结账号"));
+            var disabledResp=router.handle(new com.yifulu.market.api.Transport.Request("GET","/api/me",Map.of(),Map.of("authorization","Bearer "+reg.token()),"","127.0.0.1"));
+            eq(disabledResp.status(),403);
+            reject("SELF_DISABLE_FORBIDDEN",()->f.identity.changeStatus(ADMIN,f.key(),new Commands.UserStatusChange(ADMIN.userId(),false,"不能禁用自身")));
+            f.identity.changeStatus(ADMIN,f.key(),new Commands.UserStatusChange(reg.userId(),true,"人工复核解封"));
+            eq(router.handle(new com.yifulu.market.api.Transport.Request("GET","/api/me",Map.of(),Map.of("authorization","Bearer "+reg.token()),"","127.0.0.1")).status(),200);
+        });
+        test("T101_access_context_multi_merchant_and_spoofed_headers_ignored",f->{
+            var router=new com.yifulu.market.trigger.ApiRouter(f.s,f.identity,f.authorization,f.cat,f.checkout,f.pay,f.fulfill,f.after,f.ops,f.query,f.jobs);
+            var u=f.identity.register("dual_identity","Password123456!");
+            Actor dual=new Actor(u.userId());
+            var x=f.offer(1,1,5);
+            var buyerOrder=f.checkout.place(dual,f.key(),new Commands.PlaceOrder(f.preview(dual,x.id(),1).id()));
+            eq(buyerOrder.ownerId(),dual.userId());
+            var spoofWrite=router.handle(new com.yifulu.market.api.Transport.Request("POST","/api/commands/inventory.adjust",Map.of(),Map.of("authorization","Bearer "+u.token(),"idempotency-key",f.key(),"x-merchant-id",f.merchant.id(),"x-workspace","MERCHANT","x-role","OWNER"),f.json.encode(new Commands.StockAdjust(x.id(),1,1,"伪造头调库存")),"127.0.0.1"));
+            eq(spoofWrite.status(),403);
+            var bProof=f.proof(BUYER,"QUALIFICATION");var m2=f.cat.apply(BUYER,f.key(),new Commands.MerchantApply("第二家商行",bProof.id(),Set.of("GENERAL")));
+            m2=f.cat.reviewMerchant(REVIEWER,f.key(),new Commands.MerchantReview(m2.id(),true,"通过","payee-m2"));
+            f.cat.member(SELLER,f.key(),new Commands.MemberChange(f.merchant.id(),dual.userId(),Set.of("CATALOG")));
+            f.cat.member(BUYER,f.key(),new Commands.MemberChange(m2.id(),dual.userId(),Set.of("FULFILLMENT")));
+            var ctx=f.db.readOnly(tx->f.s.accessContext(tx,dual));
+            eq(ctx.availableWorkspaces(),Set.of(WorkspaceType.BUYER,WorkspaceType.MERCHANT));
+            yes(ctx.hasMerchantPermission(f.merchant.id(),"merchant.inventory.adjust"));
+            yes(!ctx.hasMerchantPermission(m2.id(),"merchant.inventory.adjust"));
+            yes(ctx.hasMerchantPermission(m2.id(),"merchant.order.ship"));
+        });
+        test("T102_audit_read_permission_and_monotonic_permission_revision",f->{
+            long r0=f.db.readOnly(tx->f.s.permissionRevision(tx,"PLATFORM",""));
+            var auditRole=f.authorization.create(ADMIN,f.key(),new Commands.RoleCreate("PLATFORM","","PLATFORM_AUDITOR","合规审计员",Set.of("platform.audit.read")));
+            long r1=f.db.readOnly(tx->f.s.permissionRevision(tx,"PLATFORM",""));
+            f.authorization.bind(ADMIN,f.key(),new Commands.RoleBindingChange(OTHER.userId(),auditRole.id(),"PLATFORM","",true));
+            long r2=f.db.readOnly(tx->f.s.permissionRevision(tx,"PLATFORM",""));
+            yes(r1>r0&&r2>r1);
+            yes(!f.query.list(OTHER,"audit","platform",null,null,null).items().isEmpty());
+            reject("FORBIDDEN",()->f.query.list(OTHER,"outbox","platform",null,null,null));
+            reject("FORBIDDEN",()->f.authorization.create(OTHER,f.key(),new Commands.RoleCreate("PLATFORM","","ESC_ROLE","越权建角色",Set.of("platform.order.read"))));
+            long mr0=f.db.readOnly(tx->f.s.permissionRevision(tx,"MERCHANT",f.merchant.id()));
+            f.cat.member(SELLER,f.key(),new Commands.MemberChange(f.merchant.id(),BUYER.userId(),Set.of("AFTERSALES")));
+            long mr1=f.db.readOnly(tx->f.s.permissionRevision(tx,"MERCHANT",f.merchant.id()));
+            yes(mr1>mr0);
+        });
         System.out.println("RESULT passed="+passed+" failed="+failed);if(failed>0)throw new AssertionError(String.join("\n",failures));
     }
 }

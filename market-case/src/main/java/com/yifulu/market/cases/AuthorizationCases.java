@@ -27,7 +27,7 @@ public final class AuthorizationCases {
                         cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
                     } while (cursor != null);
                     var role = new RoleDefinition(s.id("role"), 0, command.scopeType(), scopeId, command.code(), command.name(), command.permissions(), true);
-                    tx.save(role, -1); s.emit(tx, actor, "RoleCreated", role); return role;
+                    tx.save(role, -1); s.bumpPermissionRevision(tx, command.scopeType(), scopeId); s.emit(tx, actor, "RoleCreated", role); return role;
                 });
     }
 
@@ -38,7 +38,7 @@ public final class AuthorizationCases {
                     var old = tx.get(RoleDefinition.class, command.roleId());
                     validatePermissions(old.scopeType(), command.permissions());
                     var next = old.update(command.name(), command.permissions(), command.enabled());
-                    tx.save(next, old.version()); s.emit(tx, actor, "RoleUpdated", next); return next;
+                    tx.save(next, old.version()); s.bumpPermissionRevision(tx, old.scopeType(), old.scopeId()); s.emit(tx, actor, "RoleUpdated", next); return next;
                 });
     }
 
@@ -61,7 +61,7 @@ public final class AuthorizationCases {
                     RoleBinding next;
                     if (existing.isPresent()) { var old = existing.get(); next = old.enable(command.enabled()); tx.save(next, old.version()); }
                     else { next = new RoleBinding(s.id("binding"), 0, command.userId(), command.scopeType(), scopeId, role.id(), command.enabled()); tx.save(next, -1); }
-                    s.emit(tx, actor, command.enabled() ? "RoleBound" : "RoleUnbound", next); return next;
+                    s.bumpPermissionRevision(tx, command.scopeType(), scopeId); s.emit(tx, actor, command.enabled() ? "RoleBound" : "RoleUnbound", next); return next;
                 });
     }
 

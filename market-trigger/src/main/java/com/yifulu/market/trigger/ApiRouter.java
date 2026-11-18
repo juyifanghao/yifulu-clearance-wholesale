@@ -64,6 +64,7 @@ public final class ApiRouter {
         add("evidence.upload",Commands.EvidenceUpload.class,(a,k,c)->operations.upload(a,k,(Commands.EvidenceUpload)c));
         add("finance.reconcile",Commands.Reconcile.class,(a,k,c)->operations.reconcile(a,k,(Commands.Reconcile)c));
         add("platform.roles",Commands.RoleChange.class,(a,k,c)->identity.grant(a,k,(Commands.RoleChange)c));
+        add("platform.userStatus",Commands.UserStatusChange.class,(a,k,c)->identity.changeStatus(a,k,(Commands.UserStatusChange)c));
         add("role.create",Commands.RoleCreate.class,(a,k,c)->authorization.create(a,k,(Commands.RoleCreate)c));
         add("role.update",Commands.RoleUpdate.class,(a,k,c)->authorization.update(a,k,(Commands.RoleUpdate)c));
         add("role.binding",Commands.RoleBindingChange.class,(a,k,c)->authorization.bind(a,k,(Commands.RoleBindingChange)c));
@@ -109,5 +110,5 @@ public final class ApiRouter {
     private Object sanitize(Object value){if(value instanceof Map<?,?>map){var result=new LinkedHashMap<String,Object>();map.forEach((k,v)->{if(!Set.of("passwordHash","openId","pickupHash","storageKey","resultJson").contains(k))result.put((String)k,sanitize(v));});return result;}if(value instanceof List<?>list)return list.stream().map(this::sanitize).toList();return value;}
     private Response error(int status,String code,String id){return json(status,Map.of("requestId",id,"code",code,"message",code));}
     private Response json(int status,Object value){return new Response(status,"application/json; charset=utf-8",s.codec.encode(value).getBytes(StandardCharsets.UTF_8),Map.of("Cache-Control","no-store","X-Content-Type-Options","nosniff"));}
-    private int status(String code){if(code.equals("RATE_LIMITED"))return 429;if(Set.of("UNAUTHORIZED","INVALID_CREDENTIALS","ACCOUNT_DISABLED").contains(code))return 401;if(code.equals("NOT_FOUND"))return 404;if(code.contains("FORBIDDEN")||code.equals("MAKER_CHECKER_REQUIRED"))return 403;if(code.contains("CONFLICT")||code.contains("REPREVIEW")||code.equals("OUT_OF_STOCK")||code.equals("IDEMPOTENCY_CONFLICT"))return 409;if(code.endsWith("NOT_CONFIGURED")||code.endsWith("NOT_ENABLED")||code.equals("PAYMENT_CHANNEL_NOT_ENABLED"))return 503;return 422;}
+    private int status(String code){if(code.equals("RATE_LIMITED"))return 429;if(Set.of("UNAUTHORIZED","INVALID_CREDENTIALS").contains(code))return 401;if(code.equals("NOT_FOUND"))return 404;if(code.contains("FORBIDDEN")||code.equals("MAKER_CHECKER_REQUIRED")||code.equals("ACCOUNT_DISABLED"))return 403;if(code.contains("CONFLICT")||code.contains("REPREVIEW")||code.equals("OUT_OF_STOCK")||code.equals("IDEMPOTENCY_CONFLICT"))return 409;if(code.endsWith("NOT_CONFIGURED")||code.endsWith("NOT_ENABLED")||code.equals("PAYMENT_CHANNEL_NOT_ENABLED"))return 503;return 422;}
 }

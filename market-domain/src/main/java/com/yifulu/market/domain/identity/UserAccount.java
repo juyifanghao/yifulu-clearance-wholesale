@@ -11,5 +11,6 @@ public record UserAccount(String id,long version,String login,String passwordHas
     public Set<String> permissions(){return enabled?PermissionCatalog.platform(platformRoles):Set.of();}
     public boolean can(String permission){return enabled&&(has("ADMIN")||permissions().contains(permission));}
     public UserAccount changeRoles(Set<String> roles){return new UserAccount(id,version+1,login,passwordHash,openId,roles,enabled);}
-    public UserAccount disable(){return new UserAccount(id,version+1,login,passwordHash,openId,platformRoles,false);}
+    public UserAccount setEnabled(boolean nextEnabled){return new UserAccount(id,version+1,login,passwordHash,openId,platformRoles,nextEnabled);}
+    public UserAccount disable(){return setEnabled(false);}
 }

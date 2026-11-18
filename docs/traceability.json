@@ -115,8 +115,8 @@
     "sdd": "014",
     "title": "动态RBAC与数据作用域",
     "requirements": "FR-004,FR-018; AC-05/24/25",
-    "code": "PermissionCatalog / RoleDefinition / RoleBinding / AuthorizationCases / CaseSupport / QueryCases",
-    "verification": "T092～098已本地执行（覆盖动态授权、最小权限、跨商家拒绝、平台场景隔离、角色停用/撤权立即生效、自审回避与 /api/me 聚合）。",
-    "ui_limitations": "前端菜单按 /api/me 权限辅助显隐，最终授权在服务端复核；独立关系型RBAC表与细粒度数据范围表待后续演进。"
+    "code": "PermissionCatalog / AccessContext / WorkspaceType / MerchantScope / PermissionRevision / RoleDefinition / RoleBinding / AuthorizationCases / CaseSupport / QueryCases",
+    "verification": "T092～102已本地执行（覆盖动态授权、最小权限、跨商家拒绝、平台场景隔离、角色停用/撤权立即生效、自审回避、禁用账号403、伪造请求头拦截、platform.audit.read与PermissionRevision递增）。",
+    "ui_limitations": "前端菜单按 /api/me 权限辅助显隐，最终授权在服务端复核；独立关系型RBAC表待按需演进。"
   }
 ]

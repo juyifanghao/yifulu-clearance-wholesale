@@ -20,12 +20,10 @@ public final class QueryCases {
     public record Page(List<?> items,String nextCursor){public Page{items=List.copyOf(items);}}
     private final CaseSupport s;public QueryCases(CaseSupport s){this.s=s;}
     public Map<String,Object> me(Actor a){return s.uow.readOnly(tx->{
-        var user=s.user(tx,a);var merchants=new ArrayList<Map<String,Object>>();String cursor=null;
-        do{var page=tx.query(Merchant.class,new Repository.Query(null,null,null,cursor,100));
-            for(var m:page){boolean owner=m.ownerId().equals(a.userId());var roles=s.merchantRoles(tx,a,m.id());if(owner||!roles.isEmpty())merchants.add(Map.of("id",m.id(),"name",m.legalName(),"state",m.state(),"owner",owner,"roles",roles,"permissions",s.merchantPermissions(tx,a,m.id())));}
-            cursor=page.size()==100?page.get(page.size()-1).id():null;
-        }while(cursor!=null);
-        return Map.of("id",user.id(),"login",user.login(),"platformRoles",s.platformRoles(tx,a),"permissions",s.platformPermissions(tx,a),"merchants",merchants);
+        var ctx=s.accessContext(tx,a);var merchants=new ArrayList<Map<String,Object>>();
+        ctx.merchants().values().forEach(m->merchants.add(Map.of("id",m.merchantId(),"name",m.merchantName(),"state",m.merchantState(),"owner",m.owner(),"roles",m.roles(),"permissions",m.permissions(),"revision",m.revision())));
+        var workspaces=ctx.availableWorkspaces().stream().map(Enum::name).sorted().toList();
+        return Map.of("id",ctx.userId(),"login",ctx.login(),"workspaces",workspaces,"platformRoles",ctx.platformRoles(),"permissions",ctx.platformPermissions(),"platformRevision",ctx.platformRevision(),"merchants",merchants);
     });}
     public Page catalog(String scene,String search,String merchant,String cursor){return s.uow.readOnly(tx->{var page=tx.query(Listing.class,new Repository.Query(null,blank(merchant),"PUBLISHED",blank(cursor),100));var rows=new ArrayList<Object>();for(var l:page){if(scene!=null&&!scene.isBlank()&&!l.scene().equals(scene))continue;var m=tx.get(Merchant.class,l.merchantId());if(!m.state().equals("ACTIVE"))continue;var view=publicView(tx,l);if(view==null)continue;if(search!=null&&!search.isBlank()&&!view.get("title").toString().toLowerCase(Locale.ROOT).contains(search.toLowerCase(Locale.ROOT)))continue;rows.add(view);}return new Page(rows,page.size()==100?page.get(page.size()-1).id():null);});}
     public Map<String,Object> detail(String id){return s.uow.readOnly(tx->{var listing=tx.get(Listing.class,id);listing.purchasable();require(tx.get(Merchant.class,listing.merchantId()).state().equals("ACTIVE"),"NOT_FOUND");var result=publicView(tx,listing);require(result!=null,"NOT_FOUND");return result;});}
@@ -46,7 +44,8 @@ public final class QueryCases {
             else if("merchant".equals(scope)){merchant=Checks.text(merchantId,"MERCHANT",80);s.merchant(tx,a,merchant,"merchant.staff.manage");}
             else throw new BusinessException("FORBIDDEN");
         }
-        else if(view.equals("audit")||view.equals("outbox")){s.role(tx,a,"ADMIN");}
+        else if(view.equals("audit")){s.platform(tx,a,"platform.audit.read");}
+        else if(view.equals("outbox")){s.role(tx,a,"ADMIN");}
         else if(view.equals("reconciliation")){s.platform(tx,a,"platform.reconciliation.read");}
         else if("platform".equals(scope)){platformRead(tx,a,view);}
         else if("merchant".equals(scope)){merchant=Checks.text(merchantId,"MERCHANT",80);s.merchantAny(tx,a,merchant,merchantReadPermissions(view));}
@@ -66,6 +65,7 @@ public final class QueryCases {
             if(target.merchantId().isBlank()?s.hasPlatformPermission(tx,a,"platform.role.manage"):s.hasMerchantPermission(tx,a,target.merchantId(),"merchant.staff.manage"))return;
             throw new BusinessException("NOT_FOUND");
         }
+        if(kind.equals("audit")&&s.hasPlatformPermission(tx,a,"platform.audit.read"))return;
         if(kind.equals("merchants")&&s.hasPlatformPermission(tx,a,"platform.merchant.review"))return;
         if(kind.equals("lots")&&s.hasPlatformAny(tx,a,Set.of("platform.clearance.review","platform.catalog.manage")))return;
         if(Set.of("offers","mixed").contains(kind)&&s.hasPlatformAny(tx,a,Set.of("platform.wholesale.review","platform.catalog.manage")))return;

@@ -13,7 +13,7 @@ public final class PermissionCatalog {
     public static final Set<String> ALL = Set.of(
             "platform.merchant.review", "platform.clearance.review", "platform.wholesale.review",
             "platform.catalog.manage", "platform.order.read", "platform.aftersales.decide",
-            "platform.payment.verify", "platform.reconciliation.read", "platform.role.manage",
+            "platform.payment.verify", "platform.reconciliation.read", "platform.role.manage", "platform.audit.read",
             "merchant.clearance.create", "merchant.clearance.edit", "merchant.wholesale.create",
             "merchant.wholesale.edit", "merchant.inventory.read", "merchant.inventory.adjust",
             "merchant.quote.read", "merchant.quote.reply", "merchant.order.read",

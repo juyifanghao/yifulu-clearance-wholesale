@@ -74,12 +74,14 @@ def check_contracts_and_sdd():
     api = json.loads((R / 'docs/api/openapi.json').read_text(encoding='utf-8'))
     reg = json.loads((R / 'docs/api/command-registry.json').read_text(encoding='utf-8'))
     sdds = sorted((R / 'docs/sdd').glob('SDD-[0-9][0-9][0-9]-*.md'))
-    assert len(reg) == 48, f'Expected 48 commands, got {len(reg)}'
-    assert len(api['paths']) == 69, f'Expected 69 paths, got {len(api["paths"])}'
+    cmd_paths = [p for p in api['paths'] if p.startswith('/api/commands/')]
+    non_cmd_paths = [p for p in api['paths'] if not p.startswith('/api/commands/')]
+    assert len(reg) >= 48 and len(cmd_paths) == len(reg), f'Command registry mismatch: reg={len(reg)}, cmd_paths={len(cmd_paths)}'
+    assert len(non_cmd_paths) >= 21, f'Expected >=21 non-command paths, got {len(non_cmd_paths)}'
     for cmd in reg:
         assert '/api/commands/' + cmd in api['paths'], f'Missing command path {cmd}'
     assert 'get' in api['paths']['/api/order-media/{orderId}/{evidenceId}']
-    assert len(sdds) == 15, f'Expected 15 SDDs, got {len(sdds)}'
+    assert len(sdds) >= 15, f'Expected >=15 SDDs, got {len(sdds)}'
     for sid in range(len(sdds)):
         assert len(list((R / 'docs/sdd').glob(f'SDD-{sid:03}-*.md'))) == 1
 
@@ -155,7 +157,7 @@ def check_summaries_and_reports():
         assert token in report21, f'docs/实施验收报告-v2.1.md out of sync, missing: {token}'
 
 
-check('48 commands / 69 paths / 15 SDD', check_contracts_and_sdd)
+check('OpenAPI commands / paths / SDD registry sync', check_contracts_and_sdd)
 check('Dockerfile jar matches POM version', check_dockerfile_version)
 check('Reports and manifest match live verification results', check_summaries_and_reports)
 
