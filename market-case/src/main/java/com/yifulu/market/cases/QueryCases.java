@@ -160,7 +160,87 @@ public final class QueryCases {
         out.put("items",cart.items());out.put("merchantGroups",groups);
         return out;
     });}
-    public Aggregate resource(Actor a,String kind,String id){return s.uow.readOnly(tx->{s.user(tx,a);Class<? extends Aggregate> type=resourceType(kind);Aggregate target=tx.get(type,id);authorize(tx,a,target,kind);return target;});}
+    private <T extends Aggregate> List<T> scanAll(Repository tx,Class<T> type,String merchantId,String state){
+        var all=new ArrayList<T>();String cursor=null;
+        do{var page=tx.query(type,new Repository.Query(null,merchantId,state,cursor,200));all.addAll(page);cursor=page.size()==200?page.get(page.size()-1).id():null;}while(cursor!=null);
+        return all;
+    }
+    public Map<String,Object> dashboard(Actor a,String scope,String merchantId,String window){return s.uow.readOnly(tx->{
+        s.user(tx,a);
+        String sc=scope==null||scope.isBlank()?"platform":scope;
+        require(Set.of("platform","merchant").contains(sc),"INVALID_DASHBOARD_SCOPE");
+        String win=window==null||window.isBlank()?"7d":window;
+        java.time.Instant now=s.now();
+        java.time.Instant windowStart=switch(win){
+            case "24h"->now.minusSeconds(86400);
+            case "7d"->now.minusSeconds(7L*86400);
+            case "30d"->now.minusSeconds(30L*86400);
+            case "all"->java.time.Instant.EPOCH;
+            default->throw new BusinessException("INVALID_DASHBOARD_WINDOW");
+        };
+        String mFilter=null;
+        if(sc.equals("platform")){require(!s.platformPermissions(tx,a).isEmpty(),"FORBIDDEN");}
+        else{mFilter=Checks.text(merchantId,"MERCHANT",80);require(!s.merchantPermissions(tx,a,mFilter).isEmpty(),"FORBIDDEN");}
+        var orders=scanAll(tx,TradeOrder.class,mFilter,null);
+        var paidPayments=scanAll(tx,PaymentOrder.class,mFilter,"SUCCEEDED");
+        var refunds=scanAll(tx,RefundOrder.class,mFilter,null);
+        var listings=scanAll(tx,Listing.class,mFilter,null);
+        var afterSales=scanAll(tx,AfterSalesCase.class,mFilter,null);
+        long ordersCreated=orders.stream().filter(o->!o.createdAt().isBefore(windowStart)).count();
+        long paidOrders=paidPayments.stream().filter(p->p.paidAt()!=null&&!p.paidAt().isBefore(windowStart)).count();
+        long paidGmvCents=paidPayments.stream().filter(p->p.paidAt()!=null&&!p.paidAt().isBefore(windowStart)).mapToLong(PaymentOrder::amountCents).reduce(0,Math::addExact);
+        long refundedCents=refunds.stream().filter(r->r.state().equals("SUCCEEDED")&&r.confirmedAt()!=null&&!r.confirmedAt().isBefore(windowStart)).mapToLong(RefundOrder::amountCents).reduce(0,Math::addExact);
+        var out=new LinkedHashMap<String,Object>();
+        out.put("scope",sc);out.put("merchantId",mFilter==null?"":mFilter);out.put("window",win);
+        out.put("windowStart",windowStart);out.put("generatedAt",now);
+        out.put("ordersCreated",ordersCreated);out.put("paidOrders",paidOrders);
+        out.put("paidGmvCents",paidGmvCents);out.put("refundedCents",refundedCents);
+        out.put("metricDefinitions",Map.of(
+            "ordersCreated","统计窗口内创建的交易订单笔数",
+            "paidOrders","统计窗口内已验证到账事实(PaymentOrder=SUCCEEDED)的支付单笔数",
+            "paidGmvCents","统计窗口内已验证到账事实的实收总额(分)，不含未付意向单或仅上传水单",
+            "refundedCents","统计窗口内已确认外部回执(RefundOrder=SUCCEEDED)的退款总额(分)"
+        ));
+        if(sc.equals("platform")){
+            var merchants=scanAll(tx,Merchant.class,null,null);
+            var vouchers=scanAll(tx,PaymentVoucher.class,null,"SUBMITTED");
+            var recons=scanAll(tx,Reconciliation.class,null,null);
+            out.put("pendingMerchantReviews",merchants.stream().filter(m->m.state().equals("APPLIED")).count());
+            out.put("activeMerchants",merchants.stream().filter(m->m.state().equals("ACTIVE")).count());
+            out.put("suspendedMerchants",merchants.stream().filter(m->m.state().equals("SUSPENDED")).count());
+            out.put("pendingListingReviews",listings.stream().filter(l->l.state().equals("PENDING_REVIEW")).count());
+            out.put("pendingClearanceReviews",listings.stream().filter(l->l.state().equals("PENDING_REVIEW")&&l.scene().equals("CLEARANCE")).count());
+            out.put("pendingWholesaleReviews",listings.stream().filter(l->l.state().equals("PENDING_REVIEW")&&l.scene().equals("WHOLESALE")).count());
+            out.put("publishedClearanceListings",listings.stream().filter(l->l.state().equals("PUBLISHED")&&l.scene().equals("CLEARANCE")).count());
+            out.put("publishedWholesaleListings",listings.stream().filter(l->l.state().equals("PUBLISHED")&&l.scene().equals("WHOLESALE")).count());
+            out.put("suspendedListings",listings.stream().filter(l->l.state().equals("SUSPENDED")).count());
+            out.put("pendingBankVouchers",vouchers.size());
+            out.put("closingOrders",orders.stream().filter(o->o.state().equals("CLOSING")).count());
+            out.put("paymentExceptions",orders.stream().filter(o->o.state().equals("PAYMENT_EXCEPTION")).count());
+            out.put("disputedAfterSales",afterSales.stream().filter(x->x.state().equals("DISPUTED")).count());
+            out.put("pendingRefunds",refunds.stream().filter(r->r.state().equals("REQUESTED")||r.state().equals("UNKNOWN")).count());
+            out.put("reconciliationMismatches",recons.stream().filter(r->!r.mismatches().isEmpty()).count());
+        }else{
+            var invs=scanAll(tx,InventoryItem.class,mFilter,null);
+            var quotes=scanAll(tx,Quotation.class,mFilter,"REQUESTED");
+            var appts=scanAll(tx,Appointment.class,mFilter,"REQUESTED");
+            out.put("publishedListings",listings.stream().filter(l->l.state().equals("PUBLISHED")).count());
+            out.put("pendingListings",listings.stream().filter(l->l.state().equals("PENDING_REVIEW")).count());
+            out.put("lowStockItems",invs.stream().filter(i->i.available()<=5).count());
+            out.put("pendingShipments",orders.stream().filter(o->o.state().equals("ACTIVE")&&!o.fulfillmentState().equals("RECEIVED")&&o.refundBudget().held()==0).count());
+            out.put("pendingQuotes",quotes.size());
+            out.put("pendingAppointments",appts.size());
+            out.put("pendingAfterSales",afterSales.stream().filter(x->x.state().equals("APPLIED")||x.state().equals("RETURN_IN_TRANSIT")).count());
+        }
+        return out;
+    });}
+    private static String maskPhone(String p){if(p==null||p.length()<7)return "***";return p.substring(0,3)+"****"+p.substring(p.length()-4);}
+    private TradeOrder maskOrder(TradeOrder o){var d=o.delivery();return new TradeOrder(o.id(),o.version(),o.ownerId(),o.merchantId(),o.scene(),o.lines(),o.goodsCents(),o.freightCents(),o.totalCents(),new Delivery(d.method(),d.receiver(),maskPhone(d.phone()),d.address()),o.payeeRef(),o.state(),o.paymentState(),o.shipped(),o.received(),o.refundBudget(),o.createdAt(),o.expiresAt());}
+    public Aggregate resource(Actor a,String kind,String id){return s.uow.readOnly(tx->{
+        s.user(tx,a);Class<? extends Aggregate> type=resourceType(kind);Aggregate target=tx.get(type,id);authorize(tx,a,target,kind);
+        if(target instanceof TradeOrder o&&!o.ownerId().equals(a.userId())&&!s.hasMerchantAny(tx,a,o.merchantId(),Set.of("merchant.order.read","merchant.order.ship","merchant.pickup.verify")))return maskOrder(o);
+        return target;
+    });}
     public Page list(Actor a,String view,String scope,String merchantId,String cursor,String state){return s.uow.readOnly(tx->{
         s.user(tx,a);Class<? extends Aggregate>type=resourceType(view);String owner=null,merchant=null;
         if(view.equals("inbox")){owner=a.userId();}
@@ -184,6 +264,7 @@ public final class QueryCases {
             boolean canClearance=s.hasPlatformPermission(tx,a,"platform.clearance.review"),canWholesale=s.hasPlatformPermission(tx,a,"platform.wholesale.review");
             filtered=rows.stream().filter(x->{var l=(Listing)x;return l.scene().equals("CLEARANCE")?canClearance:canWholesale;}).toList();
         }
+        if(view.equals("orders")&&"platform".equals(scope))filtered=filtered.stream().map(x->maskOrder((TradeOrder)x)).toList();
         return new Page(filtered,rows.size()==100?rows.get(rows.size()-1).id():null);
     });}
     private void authorize(Repository tx,Actor a,Aggregate target,String kind){

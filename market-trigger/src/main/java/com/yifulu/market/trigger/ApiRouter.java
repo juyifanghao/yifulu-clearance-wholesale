@@ -99,6 +99,7 @@ public final class ApiRouter {
             case "/api/wechat/refund"->result=wechat.executeRefund(actor,s.codec.decode(r.body(),RefundReference.class).refundId());
             default->throw new BusinessException("NOT_FOUND");}return ok(result,requestId);}
         if(r.method().equals("GET")&&r.path().equals("/api/me"))return ok(queries.me(actor),requestId);
+        if(r.method().equals("GET")&&r.path().equals("/api/dashboard"))return ok(queries.dashboard(actor,r.query().get("scope"),r.query().get("merchantId"),r.query().get("window")),requestId);
         if(r.method().equals("GET")&&r.path().equals("/api/cart"))return ok(queries.cartView(actor),requestId);
         if(r.method().equals("GET")&&r.path().equals("/api/query"))return ok(queries.list(actor,r.query().getOrDefault("view","orders"),r.query().getOrDefault("scope","buyer"),r.query().get("merchantId"),r.query().get("cursor"),r.query().get("state")),requestId);
         if(r.method().equals("GET")&&r.path().startsWith("/api/resources/")){String[] parts=r.path().substring(15).split("/");if(parts.length!=2)throw new BusinessException("NOT_FOUND");return ok(queries.resource(actor,parts[0],parts[1]),requestId);}

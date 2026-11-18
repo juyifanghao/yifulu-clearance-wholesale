@@ -474,6 +474,31 @@ public final class CoreVerification {
             yes(done.timeline().stream().anyMatch(t->t.note().equals("外箱完好拒退")));
             yes(done.timeline().stream().anyMatch(t->t.note().equals("核验开箱证据支持退货退款")));
         });
+        test("T113_dashboard_time_window_kpis_scope_isolation_and_phone_masking",f->{
+            var x=f.offer(1,1,4);
+            var oldOrder=f.order(x.id(),1);var oldPay=f.paid(oldOrder);
+            f.time.add(10L*86400);
+            var recentOrder=f.order(x.id(),1);var recentPay=f.paid(recentOrder);
+            var unpaidOrder=f.order(x.id(),1);
+            eq(unpaidOrder.paymentState(),"UNPAID");
+            reject("FORBIDDEN",()->f.query.dashboard(BUYER,"platform",null,"7d"));
+            reject("FORBIDDEN",()->f.query.dashboard(SELLER,"platform",null,"7d"));
+            reject("FORBIDDEN",()->f.query.dashboard(OTHER,"merchant",f.merchant.id(),"7d"));
+            var d7=f.query.dashboard(SELLER,"merchant",f.merchant.id(),"7d");
+            eq(d7.get("ordersCreated"),2L);
+            eq(d7.get("paidOrders"),1L);
+            eq(d7.get("paidGmvCents"),recentPay.amountCents());
+            eq(d7.get("lowStockItems"),1L);
+            var d30=f.query.dashboard(REVIEWER,"platform",null,"30d");
+            eq(d30.get("paidOrders"),2L);
+            eq(d30.get("paidGmvCents"),oldPay.amountCents()+recentPay.amountCents());
+            yes(((Map<?,?>)d30.get("metricDefinitions")).containsKey("paidGmvCents"));
+            eq(((TradeOrder)f.query.resource(BUYER,"orders",recentOrder.id())).delivery().phone(),"13800000000");
+            eq(((TradeOrder)f.query.resource(SELLER,"orders",recentOrder.id())).delivery().phone(),"13800000000");
+            eq(((TradeOrder)f.query.resource(SUPPORT,"orders",recentOrder.id())).delivery().phone(),"138****0000");
+            var pOrders=f.query.list(SUPPORT,"orders","platform",null,null,null).items();
+            yes(pOrders.stream().allMatch(o->((TradeOrder)o).delivery().phone().equals("138****0000")));
+        });
         System.out.println("RESULT passed="+passed+" failed="+failed);if(failed>0)throw new AssertionError(String.join("\n",failures));
     }
 }

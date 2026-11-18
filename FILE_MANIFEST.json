@@ -6,7 +6,7 @@
     "domain_java": 42,
     "sdd": 15,
     "commands": 52,
-    "openapi_paths": 75,
+    "openapi_paths": 76,
     "mini_pages": 11,
     "admin_web_source_files": 15,
     "static_console_files": 3
@@ -410,7 +410,7 @@
     {
       "path": "docs/00-交付与验证报告.md",
       "bytes": 5887,
-      "sha256": "f057376d78e054646496294776faf10d4c1875ecbcfcc8aad1d41c0bc91747ec"
+      "sha256": "e5dc16729fbc9e2ac5c4386c8a035ca080f1db950524a1227432cbb60dfc87f9"
     },
     {
       "path": "docs/01-产品PRD-v1.1-工程评审修订版.md",
@@ -424,8 +424,8 @@
     },
     {
       "path": "docs/04-需求实现验收追踪矩阵.md",
-      "bytes": 6188,
-      "sha256": "e48199ffea9c55a98555a558e19aab8b298c89f4fdeb083bbc6d784c590aaeb6"
+      "bytes": 6326,
+      "sha256": "1209c1ff0ca9d7f0780f3e33add15a551a21d88d49c9c9646d2382c36fb1e935"
     },
     {
       "path": "docs/api/README.md",
@@ -439,8 +439,8 @@
     },
     {
       "path": "docs/api/openapi.json",
-      "bytes": 68821,
-      "sha256": "8c144f3857dbaf5da6ed369efc71ed6d29dd8a166bd24fad9758195f50081d70"
+      "bytes": 69458,
+      "sha256": "2c7eabbcf8b881aafcf817d55fa658a8dcd859d2d282b10b4dad4e4395b1bf65"
     },
     {
       "path": "docs/baseline/01-易富路双板块产品PRD-v1.0.md",
@@ -569,8 +569,8 @@
     },
     {
       "path": "docs/traceability.json",
-      "bytes": 8423,
-      "sha256": "670f4a5c6bd1071473ac3aaa665eb981d54c2703fb47e9fa534064ef4f8dc49e"
+      "bytes": 8573,
+      "sha256": "2f2be29c80d4305c7b51ff3dd2c8396153b7e0a7dd36c4f27395d3020a8a5436"
     },
     {
       "path": "docs/基线审计报告-当前版.md",
@@ -585,7 +585,7 @@
     {
       "path": "docs/实施验收报告-v2.1.md",
       "bytes": 2806,
-      "sha256": "f8944807af99f71bf85c4012c16ee504ef538fb138dfbc4a42791986706418ef"
+      "sha256": "e5983fa8461b99ff3607638907ca29fcda600cfadf830ef2b4aaa7fd7849f027"
     },
     {
       "path": "docs/微信接入与资金边界.md",
@@ -764,8 +764,8 @@
     },
     {
       "path": "market-case/src/main/java/com/yifulu/market/cases/QueryCases.java",
-      "bytes": 23754,
-      "sha256": "c88108f62f491ee87729ce2eb096f4d6356d8f1e4b6f53aaa2b28db38839dc73"
+      "bytes": 30853,
+      "sha256": "b39509d943caa98e5f600dcede439e0a6b6cb348c811b2555926f60090d8bf44"
     },
     {
       "path": "market-case/src/main/java/com/yifulu/market/cases/ReliabilityJobs.java",
@@ -1064,8 +1064,8 @@
     },
     {
       "path": "market-trigger/src/main/java/com/yifulu/market/trigger/ApiRouter.java",
-      "bytes": 16746,
-      "sha256": "d48c2ff29c755b96ab6d155377f0b3996c7b957b731a0aaeb15b007fa6cda77d"
+      "bytes": 16939,
+      "sha256": "13203adb91922726fad6116ff4a2dada51deab55c544654c23d4c5d334dc345f"
     },
     {
       "path": "market-types/pom.xml",
@@ -1124,13 +1124,13 @@
     },
     {
       "path": "verification/java/com/yifulu/market/verification/ApiSchemaExporter.java",
-      "bytes": 8192,
-      "sha256": "fd9b85e131e4d4c12dbbc74503686be5780d4087d6a63d304572631bfefd9827"
+      "bytes": 8306,
+      "sha256": "7826356fd791f651dcfefff85af2c2c5a0d616cbdcf15aade97f98db700b082c"
     },
     {
       "path": "verification/java/com/yifulu/market/verification/CoreVerification.java",
-      "bytes": 76562,
-      "sha256": "d825faaf1c73e914d7ab2f2466061d041118f05a777355b64a312c2cc65ae380"
+      "bytes": 78340,
+      "sha256": "95f425c9ba090273fddd12a9b9b44f590068dab51be2559f835cf52f1fda36ea"
     },
     {
       "path": "verification/java/com/yifulu/market/verification/MySqlVerification.java",
@@ -1160,17 +1160,17 @@
     {
       "path": "verification/results/core-summary.json",
       "bytes": 607,
-      "sha256": "15db75807a33ab1687d1a547eef70ecc526812c7b137cb6a446c01ce9f6db590"
+      "sha256": "ace6caf75051618f34df12ab57d34de5d6b09d275d0b2184c33588460f4a36e3"
     },
     {
       "path": "verification/results/core-verification.log",
-      "bytes": 5475,
-      "sha256": "1d724d957d50d50454a1cf08e18fee3eed219d8105521e08b271b23f0b6d1503"
+      "bytes": 5547,
+      "sha256": "5abb9faf91cdd43639d85e71b06d75e379974356bc6ccf43040a49bbbfde8f93"
     },
     {
       "path": "verification/results/http-host.log",
       "bytes": 136,
-      "sha256": "5ae5a26b9944f6d37b9e6f328f83562a1b63a6f3ece228096fb21656a954cd9d"
+      "sha256": "55316e67ee003def52820b583fcf4d4a90fa9c1536e00e51ace88da54c7d2fd7"
     },
     {
       "path": "verification/results/http-summary.json",

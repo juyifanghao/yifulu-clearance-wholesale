@@ -83,9 +83,9 @@
     "sdd": "010",
     "title": "平台治理证据消息与对账",
     "requirements": "FR-018,FR-019; AC-24～28",
-    "code": "OperationsCases / ReliabilityJobs / QueryCases / LocalBlobStore",
-    "verification": "T071～075/085；H009/010/025。对象存储病毒扫描、分布式限流、告警渠道/备份实际演练未执行。",
-    "ui_limitations": "平台端显示审核原因、账款差异及消息故障；人工重投/重新对账必须保留操作者理由，不伪造资金补记。"
+    "code": "OperationsCases / ReliabilityJobs / QueryCases.dashboard / LocalBlobStore",
+    "verification": "T071～075/085/113；H009/010/025（含时间窗口化dashboard指标、作用域隔离与平台视角手机号脱敏）。对象存储病毒扫描、分布式限流、告警渠道/备份实际演练未执行。",
+    "ui_limitations": "平台端显示审核原因、账款差异、消息故障及带明确统计口径/时间窗的经营指标；人工重投/重新对账必须保留操作者理由，不伪造资金补记。"
   },
   {
     "sdd": "011",
