@@ -59,7 +59,8 @@ public final class AuthorizationCases {
 
     public RoleBinding bind(Actor actor, String key, Commands.RoleBindingChange command) {
         return s.write(actor, "ChangeRoleBinding", key, command, RoleBinding.class,
-                tx -> { authorizeScope(tx, actor, command.scopeType(), command.scopeId()); tx.get(UserAccount.class, command.userId()); },
+                tx -> { if(command.scopeType().equals("BUYER_ORG")) s.buyerOrganization(tx,actor,Checks.text(command.scopeId(),"ROLE_SCOPE_ID",80),"buyer.member.manage");
+                        else authorizeScope(tx, actor, command.scopeType(), command.scopeId()); tx.get(UserAccount.class, command.userId()); },
                 tx -> {
                     var role = tx.get(RoleDefinition.class, command.roleId());
                     require(role.scopeType().equals(command.scopeType()), "ROLE_SCOPE_MISMATCH");
