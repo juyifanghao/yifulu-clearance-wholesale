@@ -23,7 +23,16 @@ public final class QueryCases {
         var ctx=s.accessContext(tx,a);var merchants=new ArrayList<Map<String,Object>>();
         ctx.merchants().values().forEach(m->merchants.add(Map.of("id",m.merchantId(),"name",m.merchantName(),"state",m.merchantState(),"owner",m.owner(),"roles",m.roles(),"permissions",m.permissions(),"revision",m.revision())));
         var workspaces=ctx.availableWorkspaces().stream().map(Enum::name).sorted().toList();
-        return Map.of("id",ctx.userId(),"login",ctx.login(),"workspaces",workspaces,"platformRoles",ctx.platformRoles(),"permissions",ctx.platformPermissions(),"platformRevision",ctx.platformRevision(),"merchants",merchants);
+        var buyerOrgs=new ArrayList<Map<String,Object>>();
+        for(var org:s.accessibleBuyerOrganizations(tx,a)){
+            buyerOrgs.add(Map.of("id",org.id(),"name",org.legalName(),"subjectType",org.subjectType(),
+                "verificationStatus",org.verificationStatus(),"owner",org.ownerId().equals(a.userId()),
+                "roles",s.buyerOrgRoles(tx,a,org.id()),"permissions",s.buyerOrgPermissions(tx,a,org.id()),
+                "revision",s.permissionRevision(tx,"BUYER_ORG",org.id())));
+        }
+        return Map.of("id",ctx.userId(),"login",ctx.login(),"workspaces",workspaces,"platformRoles",ctx.platformRoles(),
+            "permissions",ctx.platformPermissions(),"platformRevision",ctx.platformRevision(),"merchants",merchants,
+            "buyerOrganizations",buyerOrgs);
     });}
     public List<Category> categories(String scene){return s.uow.readOnly(tx->{
         var map=new LinkedHashMap<String,Category>();var defaults=new ArrayList<>(s.settings.categories());Collections.sort(defaults);
@@ -237,7 +246,11 @@ public final class QueryCases {
     private static String maskPhone(String p){if(p==null||p.length()<7)return "***";return p.substring(0,3)+"****"+p.substring(p.length()-4);}
     private TradeOrder maskOrder(TradeOrder o){var d=o.delivery();return new TradeOrder(o.id(),o.version(),o.ownerId(),o.merchantId(),o.scene(),o.lines(),o.goodsCents(),o.freightCents(),o.totalCents(),new Delivery(d.method(),d.receiver(),maskPhone(d.phone()),d.address()),o.payeeRef(),o.state(),o.paymentState(),o.shipped(),o.received(),o.refundBudget(),o.createdAt(),o.expiresAt());}
     public Aggregate resource(Actor a,String kind,String id){return s.uow.readOnly(tx->{
-        s.user(tx,a);Class<? extends Aggregate> type=resourceType(kind);Aggregate target=tx.get(type,id);authorize(tx,a,target,kind);
+        s.user(tx,a);Class<? extends Aggregate> type=resourceType(kind);Aggregate target=tx.get(type,id);
+        if(kind.equals("buyerOrganizations")){
+            var org=(BuyerOrganization)target;
+            require(org.enabled()&&(org.ownerId().equals(a.userId())||!s.buyerOrgPermissions(tx,a,org.id()).isEmpty()),"NOT_FOUND");
+        }else authorize(tx,a,target,kind);
         if(target instanceof TradeOrder o&&!o.ownerId().equals(a.userId())&&!s.hasMerchantAny(tx,a,o.merchantId(),Set.of("merchant.order.read","merchant.order.ship","merchant.pickup.verify")))return maskOrder(o);
         return target;
     });}
@@ -247,6 +260,18 @@ public final class QueryCases {
         else if(view.equals("vouchers")&&"merchant".equals(scope)){throw new BusinessException("FORBIDDEN");}
         else if(view.equals("merchants")){s.platform(tx,a,"platform.merchant.review");}
         else if(view.equals("roles")||view.equals("roleBindings")){
+            if("buyerOrg".equals(scope)){
+                String orgId=Checks.text(merchantId,"BUYER_ORG_ID",80);
+                s.buyerOrganization(tx,a,orgId,"buyer.role.manage");
+                // 只在授权组织内返回角色/绑定；原 Repository.Query 不具有 buyerOrgId 索引。
+                var scan=tx.query(type,new Repository.Query(null,null,null,blank(cursor),100));
+                var filtered=scan.stream().filter(row->{
+                    if(row instanceof RoleDefinition role)return role.scopeType().equals("BUYER_ORG")&&role.scopeId().equals(orgId);
+                    var binding=(RoleBinding)row;
+                    return binding.scopeType().equals("BUYER_ORG")&&binding.scopeId().equals(orgId);
+                }).toList();
+                return new Page(filtered,scan.size()==100?scan.get(scan.size()-1).id():null);
+            }
             if("platform".equals(scope)){merchant="";s.platform(tx,a,"platform.role.manage");}
             else if("merchant".equals(scope)){merchant=Checks.text(merchantId,"MERCHANT",80);s.merchant(tx,a,merchant,"merchant.staff.manage");}
             else throw new BusinessException("FORBIDDEN");
@@ -271,6 +296,14 @@ public final class QueryCases {
         if(target.ownerId().equals(a.userId()))return;
         var user=s.user(tx,a);if(user.has("ADMIN"))return;
         if(Set.of("roles","roleBindings").contains(kind)){
+            if(target instanceof RoleDefinition role&&role.scopeType().equals("BUYER_ORG")){
+                if(s.buyerOrgPermissions(tx,a,role.scopeId()).contains("buyer.role.manage"))return;
+                throw new BusinessException("NOT_FOUND");
+            }
+            if(target instanceof RoleBinding binding&&binding.scopeType().equals("BUYER_ORG")){
+                if(s.buyerOrgPermissions(tx,a,binding.scopeId()).contains("buyer.role.manage"))return;
+                throw new BusinessException("NOT_FOUND");
+            }
             if(target.merchantId().isBlank()?s.hasPlatformPermission(tx,a,"platform.role.manage"):s.hasMerchantPermission(tx,a,target.merchantId(),"merchant.staff.manage"))return;
             throw new BusinessException("NOT_FOUND");
         }
@@ -328,6 +361,6 @@ public final class QueryCases {
             default->throw new BusinessException("FORBIDDEN");
         };
     }
-    private Class<? extends Aggregate>resourceType(String kind){return switch(kind){case "orders"->TradeOrder.class;case "merchants"->Merchant.class;case "storefronts"->Storefront.class;case "categories"->Category.class;case "reviews"->ReviewRecord.class;case "roles"->RoleDefinition.class;case "roleBindings"->RoleBinding.class;case "listings"->Listing.class;case "lots"->ClearanceLot.class;case "offers"->WholesaleOffer.class;case "mixed"->MixedBatchPolicy.class;case "inventory"->InventoryItem.class;case "quotes"->Quotation.class;case "appointments"->Appointment.class;case "payments"->PaymentOrder.class;case "vouchers"->PaymentVoucher.class;case "refunds"->RefundOrder.class;case "shipments"->Shipment.class;case "aftersales"->AfterSalesCase.class;case "reconciliation"->Reconciliation.class;case "inbox"->InboxEntry.class;case "audit"->AuditEntry.class;case "outbox"->OutboxEvent.class;default->throw new BusinessException("NOT_FOUND");};}
+    private Class<? extends Aggregate>resourceType(String kind){return switch(kind){case "orders"->TradeOrder.class;case "buyerOrganizations"->BuyerOrganization.class;case "merchants"->Merchant.class;case "storefronts"->Storefront.class;case "categories"->Category.class;case "reviews"->ReviewRecord.class;case "roles"->RoleDefinition.class;case "roleBindings"->RoleBinding.class;case "listings"->Listing.class;case "lots"->ClearanceLot.class;case "offers"->WholesaleOffer.class;case "mixed"->MixedBatchPolicy.class;case "inventory"->InventoryItem.class;case "quotes"->Quotation.class;case "appointments"->Appointment.class;case "payments"->PaymentOrder.class;case "vouchers"->PaymentVoucher.class;case "refunds"->RefundOrder.class;case "shipments"->Shipment.class;case "aftersales"->AfterSalesCase.class;case "reconciliation"->Reconciliation.class;case "inbox"->InboxEntry.class;case "audit"->AuditEntry.class;case "outbox"->OutboxEvent.class;default->throw new BusinessException("NOT_FOUND");};}
     private static String blank(String value){return value==null||value.isBlank()?null:value;}
 }
