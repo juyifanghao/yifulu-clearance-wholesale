@@ -77,6 +77,10 @@
       "result": "PASS"
     },
     {
+      "name": "JSON docs\\api\\openapi-p0-vnext-proposal.json",
+      "result": "PASS"
+    },
+    {
       "name": "JSON docs\\api\\openapi.json",
       "result": "PASS"
     },
@@ -289,7 +293,7 @@
       "result": "PASS"
     }
   ],
-  "passed": 72,
+  "passed": 73,
   "failed": 0,
   "limits": "JSON/XML/Node syntax, Dockerfile version, and report-to-result consistency only. NOT actual WXML compiler or Maven/Spring/MySQL."
 }

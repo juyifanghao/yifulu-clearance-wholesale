@@ -4,7 +4,7 @@
   "counts": {
     "production_java": 102,
     "domain_java": 43,
-    "sdd": 15,
+    "sdd": 17,
     "commands": 52,
     "openapi_paths": 76,
     "mini_pages": 11,
@@ -450,12 +450,12 @@
     {
       "path": "docs/00-交付与验证报告.md",
       "bytes": 5891,
-      "sha256": "a5d9eb76a48898267118c69c7e7ce947b075a50644133646e3550742cc7c52ec"
+      "sha256": "1163bdb9ce1405f52410a4fe9b41ffc46c037963343b1bbf3b0910bb28a300bc"
     },
     {
       "path": "docs/01-产品PRD-v1.1-工程评审修订版.md",
-      "bytes": 18295,
-      "sha256": "8bde51459dae1c1c111bf3554219bc46edcb0ed5ec6c55d756e0e93b859cc0fa"
+      "bytes": 18749,
+      "sha256": "afee458db3bd612af002009c74f4820f678b23cb8902c7b195682b9ea776fd7f"
     },
     {
       "path": "docs/02-四色建模与DDD确认-v1.1.md",
@@ -474,13 +474,18 @@
     },
     {
       "path": "docs/api/README.md",
-      "bytes": 2383,
-      "sha256": "254757f82858c7f6e693a776ef7c10a98eff8a09eefb1c5a9d18ad6682645c70"
+      "bytes": 2827,
+      "sha256": "4fe1005ae9de21e701633ae4fe9f704de2500232aca5ec389023e6140daa9055"
     },
     {
       "path": "docs/api/command-registry.json",
       "bytes": 7382,
       "sha256": "10b0cc9c1b3917b120b9f507487f7536000299aedb839693b7ed7ad6eb5dfe4c"
+    },
+    {
+      "path": "docs/api/openapi-p0-vnext-proposal.json",
+      "bytes": 80059,
+      "sha256": "37ef669ffedece48592f43603bd432934e968db38ead57647f11a51859dd8a99"
     },
     {
       "path": "docs/api/openapi.json",
@@ -499,8 +504,28 @@
     },
     {
       "path": "docs/baseline/03-业务决策台账与评审签收清单.md",
-      "bytes": 7139,
-      "sha256": "8dae59b2b590d0e12f0c5439999b83d40ad23bf9026ce7a88330bb4ebd8e26cc"
+      "bytes": 7546,
+      "sha256": "a796103877033b77fa96634c62b9167840e3f31a756d45b303e3845c93482d8c"
+    },
+    {
+      "path": "docs/baseline/04-v2.1-to-b2b-p0-delta-migration.md",
+      "bytes": 25754,
+      "sha256": "2e931990262fbaebab7267847dc4e59a80ff709e4e4251b1678028c5992fa6c6"
+    },
+    {
+      "path": "docs/baseline/05-b2b-p0-implementation-migration-plan.md",
+      "bytes": 20893,
+      "sha256": "2812aa902c92a877ddfc57d2707df55210eb9f36637bc6f0b05b9ec6cbc9bf4d"
+    },
+    {
+      "path": "docs/baseline/06-b2b-p0-prd-vnext-dev-baseline.md",
+      "bytes": 15193,
+      "sha256": "a143e513f98fd06c86d0d627acd216474e9c248016b41c6559fb93018b6ed983"
+    },
+    {
+      "path": "docs/baseline/07-pr00-requirements-interfaces-domain-acceptance-matrix.md",
+      "bytes": 8350,
+      "sha256": "03277c849ce73c3174a0f50f52d4c85b27d2e92d99e0e36605cf39c08cd6a657"
     },
     {
       "path": "docs/diagrams/01-准入发布审核.mmd",
@@ -534,8 +559,8 @@
     },
     {
       "path": "docs/sdd/README.md",
-      "bytes": 1657,
-      "sha256": "2fa610bb70b74827053bfc5aa8efdc0965a8814ad5a0d671cc01a8eea2abe989"
+      "bytes": 2208,
+      "sha256": "1659061432a74d54fa37bb25fd667de2751fe45421607ec84eac64933a820054"
     },
     {
       "path": "docs/sdd/SDD-000-系统边界与独立三端.md",
@@ -613,6 +638,16 @@
       "sha256": "b59c9bbfef9d37244a2e3f1daa049b2463bf8948db7c34fbd3d9ecbbfac464be"
     },
     {
+      "path": "docs/sdd/SDD-015-综合B2B领域边界与数据迁移-vNext.md",
+      "bytes": 10221,
+      "sha256": "8c00e270841d5939d667e79797d00fb3feeed29879579cf1d67120868acf4ac3"
+    },
+    {
+      "path": "docs/sdd/SDD-016-P0付款验收结算与费用契约-vNext.md",
+      "bytes": 9264,
+      "sha256": "d65b15e2d2fdf3d49be8a7af40ea8ddc68e9b00872b4b1a625ae31ac97f2d3d5"
+    },
+    {
       "path": "docs/traceability.json",
       "bytes": 8573,
       "sha256": "2f2be29c80d4305c7b51ff3dd2c8396153b7e0a7dd36c4f27395d3020a8a5436"
@@ -630,7 +665,7 @@
     {
       "path": "docs/实施验收报告-v2.1.md",
       "bytes": 2835,
-      "sha256": "9e7dc80b2ea2f33c9a73ec843ffd7843cad4dc3d37f62fa5b6cbeb6cb3286497"
+      "sha256": "6121275f9271d824ab0f3c1a9a9540ffd5cdd470227a2a2118970f25ee99153d"
     },
     {
       "path": "docs/微信接入与资金边界.md",
@@ -1379,8 +1414,8 @@
     },
     {
       "path": "verification/results/static-summary.json",
-      "bytes": 7547,
-      "sha256": "ac29f0280051f5e2fa06c5b4ce6cf23de7575d9c136c1081286e24152dfb8964"
+      "bytes": 7651,
+      "sha256": "a98b1cfbd5c3a1d54a03d694c903cff7cf38d0a8f38f35fc38293bbc207d71dc"
     },
     {
       "path": "verification/results/wechat-verification.log",
