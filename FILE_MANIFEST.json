@@ -1404,8 +1404,8 @@
     },
     {
       "path": "tools/check_delivery.py",
-      "bytes": 8850,
-      "sha256": "d4d250ad223aa09711fad5556d0f278efea808590abf4f853d727abfcc973c6c"
+      "bytes": 9797,
+      "sha256": "fe468e95e072582ca89e2030b7da04c8a1b30d1f936f9d51412389072b9b87a9"
     },
     {
       "path": "tools/generate_client_contracts.py",
@@ -1464,8 +1464,8 @@
     },
     {
       "path": "tools/sync_reports.py",
-      "bytes": 15104,
-      "sha256": "4ec180fa631654c3e945edb79efe2e94845c6592883a4e10bd9b2e11c596a2eb"
+      "bytes": 14943,
+      "sha256": "30999f7d7dc36804d9157dec3dd579f8d09fa1dadef1c257176af0aec1e737c7"
     },
     {
       "path": "tools/verify.py",
@@ -1556,11 +1556,6 @@
       "path": "verification/results/spring-mysql-summary.json",
       "bytes": 289,
       "sha256": "1c83dce7ef18861a5f837e27c7c66a932dba5b705a37f803136c7d81f5b89bb3"
-    },
-    {
-      "path": "verification/results/static-summary.json",
-      "bytes": 7766,
-      "sha256": "d35a9d4d36b2b93de36c91ecf1790ed405bae699bfdd7b52743fd61014cbe43e"
     },
     {
       "path": "verification/results/wechat-verification.log",

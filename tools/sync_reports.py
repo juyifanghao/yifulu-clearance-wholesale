@@ -227,19 +227,13 @@ python tools/check_delivery.py
         },
         'files': [],
     }
-    (R / 'FILE_MANIFEST.json').write_text(
-        json.dumps(manifest_base, ensure_ascii=False, indent=2) + '\n',
-        encoding='utf-8',
-    )
-
-    subprocess.run([sys.executable, str(R / 'tools/check_delivery.py')], check=True, cwd=R)
-
     tracked = []
     for p in sorted(R.rglob('*'), key=lambda x: x.relative_to(R).as_posix()):
         rel = p.relative_to(R)
         if (not p.is_file()
                 or any(x in EXCLUDED_DIRS for x in rel.parts)
                 or rel.as_posix() == 'FILE_MANIFEST.json'
+                or rel.as_posix() == 'verification/results/static-summary.json'
                 or p.name.endswith('.tsbuildinfo')):
             continue
         data = p.read_bytes()
