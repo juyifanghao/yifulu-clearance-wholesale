@@ -158,3 +158,11 @@ input:focus, select:focus, textarea:focus { outline: 3px solid rgba(47, 109, 246
 .live-loading { min-height: 100vh; display: grid; place-items: center; align-content: center; gap: 14px; color: #66778c; background: #f4f7fb; font-size: 13px; }
 .loading-spinner { width: 28px; height: 28px; border: 3px solid #dbe5f5; border-top-color: #2f6df6; border-radius: 50%; animation: live-spin .8s linear infinite; }
 @keyframes live-spin { to { transform: rotate(360deg); } }
+.empty-inline {
+  display: grid;
+  min-height: 120px;
+  place-items: center;
+  color: var(--muted);
+  font-size: 13px;
+  text-align: center;
+}

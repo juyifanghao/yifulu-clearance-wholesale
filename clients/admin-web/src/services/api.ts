@@ -1,5 +1,6 @@
 import type {
   AfterSalesItem,
+  DashboardSummary,
   LiveSession,
   LiveUser,
   Merchant,
@@ -105,12 +106,17 @@ const mapProduct = (
   merchantName: string,
   index: number,
 ): Product => {
-  const scene = text(listing.scene, "CLEARANCE");
+  const scene = text(listing.scene, "CLEARANCE").toUpperCase();
   const mode: ProductMode = scene === "WHOLESALE" ? "wholesale" : "clearance";
-  const tiers = Array.isArray(detail?.tiers) ? detail.tiers : [];
+  const rawTiers = Array.isArray(detail?.tiers) ? detail.tiers : [];
+  const tiers = rawTiers.map((tier: any) => ({
+    threshold: Number(tier.threshold ?? 1),
+    unitPrice: centsToYuan(tier.unitPriceCents),
+  }));
   const priceCents =
     mode === "wholesale"
-      ? tiers[0]?.unitPriceCents
+      ? (rawTiers[rawTiers.length - 1]?.unitPriceCents ??
+        rawTiers[0]?.unitPriceCents)
       : detail?.unitOrLotPriceCents;
   const onHand = Number(inventory?.onHand ?? 0);
   const reserved = Number(inventory?.reserved ?? 0);
@@ -118,10 +124,18 @@ const mapProduct = (
     mode === "clearance"
       ? (text(detail?.saleMode, "PIECE") as "PIECE" | "TAKE_ALL")
       : undefined;
+  const specs = detail?.specs && typeof detail.specs === "object"
+    ? Object.entries(detail.specs)
+        .map(([key, value]) => `${key}：${text(value)}`)
+        .join(" · ")
+    : "";
   return {
     id: text(listing.targetId, listing.id),
     listingId: text(listing.id),
-    contentVersion: Number(listing.contentVersion ?? detail?.version ?? 0),
+    offerId: mode === "wholesale" ? text(detail?.id, listing.targetId) : undefined,
+    offerVersion: mode === "wholesale" ? Number(detail?.version ?? 0) : undefined,
+    listingVersion: Number(listing.version ?? 0),
+    contentVersion: Number(detail?.version ?? listing.contentVersion ?? 0),
     inventoryVersion: Number(inventory?.version ?? 0),
     title: text(detail?.title, "待补充商品标题"),
     mode,
@@ -148,57 +162,119 @@ const mapProduct = (
     purchaseStep:
       mode === "wholesale" ? Number(detail?.purchaseStep ?? 0) : undefined,
     skuCount: mode === "wholesale" ? 1 : undefined,
+    skuCode: mode === "wholesale" ? text(detail?.skuCode, "") : undefined,
+    specs: mode === "wholesale" ? specs : undefined,
+    unit: mode === "wholesale" ? text(detail?.unit, "件") : undefined,
+    tiers: mode === "wholesale" ? tiers : undefined,
+    quoteStatus:
+      text(listing.state) === "SUSPENDED" ||
+      text(listing.state) === "REJECTED"
+        ? "ABNORMAL"
+        : text(listing.state) === "PENDING_REVIEW"
+          ? "PENDING"
+          : "NORMAL",
+    stockSource: "SELF",
     reason: text(listing.reviewReason, "") || undefined,
   };
 };
 
 const mapOrder = (raw: any, merchantNames: Map<string, string>): Order => {
   const state = text(raw.state);
-  const status =
-    state === "COMPLETED"
-      ? "已完成"
-      : state === "PENDING_PAYMENT" || state === "CLOSING"
-        ? "待付款"
-        : state === "ACTIVE"
-          ? "待发货"
-          : "配送中";
   const lines = Array.isArray(raw.lines) ? raw.lines : [];
+  const shipped = raw.shipped && typeof raw.shipped === "object" ? raw.shipped : {};
+  const received =
+    raw.received && typeof raw.received === "object" ? raw.received : {};
+  const orderLines = lines.map((line: any) => ({
+    id: text(line.lineId, line.id),
+    listingId: text(line.listingId),
+    stockId: text(line.stockId),
+    title: text(line.title, "订单商品"),
+    quantity: Number(line.quantity ?? 0),
+    shipped: Number(shipped[text(line.lineId)] ?? 0),
+    received: Number(received[text(line.lineId)] ?? 0),
+    amount: centsToYuan(line.goodsCents),
+  }));
+  const totalQuantity = orderLines.reduce(
+    (sum: number, line: { quantity: number }) => sum + line.quantity,
+    0,
+  );
+  const shippedQuantity = orderLines.reduce(
+    (sum: number, line: { shipped: number }) => sum + line.shipped,
+    0,
+  );
+  const paymentState = text(raw.paymentState);
+  const status =
+    state === "COMPLETED" || state === "CLOSED"
+      ? "已完成"
+      : paymentState !== "PAID"
+        ? "待付款"
+        : state === "CANCELLED"
+          ? "已完成"
+          : shippedQuantity === 0
+            ? "待发货"
+            : shippedQuantity >= totalQuantity
+              ? "已发货"
+              : "部分发货";
   return {
     id: text(raw.id),
     buyer: text(raw.ownerId, "买家").slice(0, 12),
     merchant:
       merchantNames.get(text(raw.merchantId)) ?? text(raw.merchantId, "商家"),
+    merchantId: text(raw.merchantId),
     mode: text(raw.scene) === "WHOLESALE" ? "wholesale" : "clearance",
     item:
-      lines
-        .map(
-          (line: any) =>
-            `${text(line.title, "商品")} × ${Number(line.quantity ?? 0)}`,
+      orderLines
+        .map((line: { title: string; quantity: number }) =>
+          `${line.title} × ${line.quantity}`,
         )
         .join("、") || "订单商品",
     amount: centsToYuan(raw.totalCents),
     status,
     createdAt: text(raw.createdAt, "—").replace("T", " ").slice(0, 16),
     delivery: text(raw.delivery?.method) === "PICKUP" ? "自提" : "物流",
+    state,
+    paymentState,
+    version: Number(raw.version ?? 0),
+    lines: orderLines,
+    deliveryInfo: {
+      receiver: text(raw.delivery?.receiver, "—"),
+      phone: text(raw.delivery?.phone, "—"),
+      address: text(raw.delivery?.address, "—"),
+    },
+    warehouse: text(raw.warehouse, "默认仓"),
+    expiresAt: text(raw.expiresAt, ""),
   };
 };
 
-const mapQuote = (raw: any): Quote => ({
-  id: text(raw.id),
-  buyer: text(raw.ownerId, "买家").slice(0, 12),
-  product: text(raw.lotId, "清仓批次"),
-  quantity: Number(raw.quantity ?? 0),
-  target: centsToYuan(raw.goodsTotalCents),
-  status:
-    raw.state === "REQUESTED"
-      ? "待回复"
-      : raw.state === "ISSUED"
-        ? "已报价"
-        : raw.state === "ACCEPTED" || raw.state === "CONSUMED"
-          ? "已接受"
-          : "已过期",
-  expires: text(raw.expiresAt, "—").replace("T", " ").slice(0, 16),
-});
+const mapQuote = (raw: any, lot?: any): Quote => {
+  const quantity = Number(raw.quantity ?? 0);
+  return {
+    id: text(raw.id),
+    buyer: text(raw.ownerId, "买家").slice(0, 12),
+    product: text(lot?.title, text(raw.lotId, "清仓批次")),
+    quantity,
+    target:
+      quantity > 0 ? centsToYuan(raw.goodsTotalCents) / quantity : 0,
+    status:
+      raw.state === "REQUESTED"
+        ? "待回复"
+        : raw.state === "ISSUED"
+          ? "已报价"
+          : raw.state === "ACCEPTED" || raw.state === "CONSUMED"
+            ? "已接受"
+            : "已过期",
+    expires: text(raw.expiresAt, "—").replace("T", " ").slice(0, 16),
+    lotId: text(raw.lotId),
+    merchantId: text(raw.merchantId),
+    version: Number(raw.version ?? 0),
+    saleMode: text(raw.saleMode),
+    message: text(raw.message),
+    unit: "件",
+    region: text(lot?.disclosure?.publicLocation, "待补充"),
+    createdAt: "—",
+    expectedDelivery: "请在报价前与采购方确认",
+  };
+};
 
 const mapAfterSales = (raw: any, order?: any): AfterSalesItem => {
   const state = text(raw.state);
@@ -281,6 +357,15 @@ export const api = {
     if (state) params.set("state", state);
     return request<Page<T>>(`/api/query?${params.toString()}`);
   },
+  async loadDashboard(
+    scope: "platform" | "merchant",
+    merchantId?: string,
+    window = "7d",
+  ): Promise<DashboardSummary> {
+    const params = new URLSearchParams({ scope, window });
+    if (merchantId) params.set("merchantId", merchantId);
+    return request<DashboardSummary>(`/api/dashboard?${params.toString()}`);
+  },
   async resource<T = any>(kind: string, id: string): Promise<T> {
     return request<T>(`/api/resources/${kind}/${encodeURIComponent(id)}`);
   },
@@ -331,7 +416,14 @@ export const api = {
     merchantId?: string,
   ): Promise<Quote[]> {
     const page = await this.query<any>("quotes", scope, merchantId);
-    return page.items.map(mapQuote);
+    return Promise.all(
+      page.items.map(async (row) => {
+        const lot = await this.resource<any>("lots", text(row.lotId)).catch(
+          () => undefined,
+        );
+        return mapQuote(row, lot);
+      }),
+    );
   },
   async loadAfterSales(
     scope: "platform" | "merchant",
@@ -384,6 +476,138 @@ export const api = {
       });
     else throw new Error("当前页面只允许审核通过或下架");
     return { ...product, status };
+  },
+  async repriceWholesale(
+    product: Product,
+    payload: {
+      minOrderQty: number;
+      purchaseStep: number;
+      tiers: Array<{ threshold: number; unitPrice: number }>;
+    },
+  ): Promise<Product> {
+    if (!liveMode) {
+      return {
+        ...product,
+        minOrderQty: payload.minOrderQty,
+        purchaseStep: payload.purchaseStep,
+        tiers: payload.tiers,
+        price: payload.tiers[payload.tiers.length - 1]?.unitPrice ?? product.price,
+        status: "PENDING_REVIEW",
+        updatedAt: "刚刚",
+      };
+    }
+    const offerId = product.offerId ?? product.id;
+    const tiers = payload.tiers.map((tier) => ({
+      threshold: tier.threshold,
+      unitPriceCents: Math.round(tier.unitPrice * 100),
+    }));
+    const result = await command<"wholesale.reprice", any>("wholesale.reprice", {
+      offerId,
+      expectedVersion: product.offerVersion ?? product.contentVersion ?? 0,
+      minOrderQty: payload.minOrderQty,
+      purchaseStep: payload.purchaseStep,
+      tiers,
+    });
+    return {
+      ...product,
+      offerVersion: Number(result?.version ?? (product.offerVersion ?? 0) + 1),
+      contentVersion: Number(result?.version ?? (product.contentVersion ?? 0) + 1),
+      minOrderQty: payload.minOrderQty,
+      purchaseStep: payload.purchaseStep,
+      tiers: payload.tiers,
+      price: payload.tiers[payload.tiers.length - 1]?.unitPrice ?? product.price,
+      status: "PENDING_REVIEW",
+      updatedAt: "刚刚",
+      reason: "价规变更重新审核",
+    };
+  },
+  async issueQuote(
+    quote: Quote,
+    payload: { unitPrice: number; expiresAt: string },
+  ): Promise<Quote> {
+    if (!liveMode) {
+      return {
+        ...quote,
+        target: payload.unitPrice,
+        expires: payload.expiresAt.replace("T", " ").slice(0, 16),
+        status: "已报价",
+        version: (quote.version ?? 0) + 1,
+      };
+    }
+    if (!quote.lotId) throw new Error("询价单缺少清仓批次标识");
+    await command("quotation.issue", {
+      quotationId: quote.id,
+      goodsCents: Math.round(payload.unitPrice * quote.quantity * 100),
+      expiresAt: payload.expiresAt,
+    });
+    return {
+      ...quote,
+      target: payload.unitPrice,
+      expires: payload.expiresAt.replace("T", " ").slice(0, 16),
+      status: "已报价",
+      version: (quote.version ?? 0) + 1,
+    };
+  },
+  async shipOrder(
+    order: Order,
+    payload: {
+      quantities: Record<string, number>;
+      carrier: string;
+      trackingNo: string;
+      pickupLocation: string;
+      pickupExpiresAt: string;
+    },
+  ): Promise<Order> {
+    if (!liveMode) {
+      const lines = (order.lines ?? []).map((line) => ({
+        ...line,
+        shipped: Math.min(
+          line.quantity,
+          line.shipped + (payload.quantities[line.id] ?? 0),
+        ),
+      }));
+      const total = lines.reduce((sum, line) => sum + line.quantity, 0);
+      const shipped = lines.reduce((sum, line) => sum + line.shipped, 0);
+      return {
+        ...order,
+        lines,
+        status:
+          shipped >= total
+            ? "已发货"
+            : shipped > 0
+              ? "部分发货"
+              : order.status,
+        version: (order.version ?? 0) + 1,
+      };
+    }
+    await command("shipment.create", {
+      orderId: order.id,
+      quantities: payload.quantities,
+      carrier: payload.carrier,
+      trackingNo: payload.trackingNo,
+      pickupLocation: payload.pickupLocation,
+      pickupExpiresAt: payload.pickupExpiresAt,
+    });
+    const lines = (order.lines ?? []).map((line) => ({
+      ...line,
+      shipped: Math.min(
+        line.quantity,
+        line.shipped + (payload.quantities[line.id] ?? 0),
+      ),
+    }));
+    const total = lines.reduce((sum, line) => sum + line.quantity, 0);
+    const shipped = lines.reduce((sum, line) => sum + line.shipped, 0);
+    return {
+      ...order,
+      lines,
+      status:
+        shipped >= total
+          ? "已发货"
+          : shipped > 0
+            ? "部分发货"
+            : order.status,
+      version: (order.version ?? 0) + 1,
+    };
   },
   async runCommand<N extends CommandName, T = unknown>(
     name: N,

@@ -8,6 +8,7 @@ import {
 import { api } from "./services/api";
 import type {
   AfterSalesItem,
+  DashboardSummary,
   LiveUser,
   Merchant,
   Order,
@@ -19,7 +20,12 @@ import type {
   Workspace,
 } from "./types";
 import { Shell, Toasts } from "./components/ui";
-import { MerchantDashboard, PlatformDashboard } from "./pages/Dashboards";
+import { PlatformDashboard } from "./pages/Dashboards";
+import { SupplierShell } from "./components/SupplierShell";
+import { MerchantDashboardPage } from "./pages/merchant/MerchantDashboardPage";
+import { OffersPage } from "./pages/merchant/OffersPage";
+import { InquiriesPage } from "./pages/merchant/InquiriesPage";
+import { ShippingPage } from "./pages/merchant/ShippingPage";
 import { ProductPage } from "./pages/Products";
 import {
   AfterSalesPage,
@@ -32,6 +38,21 @@ import {
 } from "./pages/Management";
 import { BuyerApp, LiveLogin } from "./pages/Buyer";
 
+const workspacesForUser = (user: LiveUser): Workspace[] => [
+  "buyer",
+  ...(user.platformRoles?.length || user.permissions?.length
+    ? (["platform"] as Workspace[])
+    : []),
+  ...(user.merchants?.length ? (["merchant"] as Workspace[]) : []),
+];
+
+const defaultWorkspaceForUser = (user: LiveUser): Workspace =>
+  user.platformRoles?.length || user.permissions?.length
+    ? "platform"
+    : user.merchants.length
+      ? "merchant"
+      : "buyer";
+
 export default function App() {
   const [workspace, setWorkspace] = useState<Workspace>(() =>
     window.location.hash === "#buyer"
@@ -41,12 +62,22 @@ export default function App() {
         : "platform",
   );
   const [section, setSection] = useState<Section>("dashboard");
-  const [products, setProducts] = useState<Product[]>(initialProducts);
+  const [products, setProducts] = useState<Product[]>(() =>
+    api.isLive() ? [] : initialProducts,
+  );
   const [toastMessages, setToastMessages] = useState<ToastMessage[]>([]);
-  const [merchantList, setMerchantList] = useState<Merchant[]>(merchantSeed);
-  const [orderList, setOrderList] = useState<Order[]>(orderSeed);
-  const [quoteList, setQuoteList] = useState<Quote[]>(quoteSeed);
+  const [merchantList, setMerchantList] = useState<Merchant[]>(() =>
+    api.isLive() ? [] : merchantSeed,
+  );
+  const [orderList, setOrderList] = useState<Order[]>(() =>
+    api.isLive() ? [] : orderSeed,
+  );
+  const [quoteList, setQuoteList] = useState<Quote[]>(() =>
+    api.isLive() ? [] : quoteSeed,
+  );
   const [afterSalesList, setAfterSalesList] = useState<AfterSalesItem[]>([]);
+  const [dashboardSummary, setDashboardSummary] =
+    useState<DashboardSummary | null>(null);
   const [liveUser, setLiveUser] = useState<LiveUser | null>(null);
   const [liveLoading, setLiveLoading] = useState(
     api.isLive() && workspace !== "buyer",
@@ -73,7 +104,12 @@ export default function App() {
     }
     api
       .me()
-      .then(setLiveUser)
+      .then((user) => {
+        setLiveUser(user);
+        if (!workspacesForUser(user).includes(workspace)) {
+          setWorkspace(defaultWorkspaceForUser(user));
+        }
+      })
       .catch(() => setLiveUser(null))
       .finally(() => setLiveLoading(false));
   }, [workspace]);
@@ -90,6 +126,11 @@ export default function App() {
     let cancelled = false;
     const merchantId =
       workspace === "merchant" ? liveUser.merchants[0]?.id : undefined;
+    if (workspace === "merchant" && !merchantId) {
+      setLiveLoading(false);
+      setWorkspace(defaultWorkspaceForUser(liveUser));
+      return;
+    }
     const load = async () => {
       setLiveLoading(true);
       try {
@@ -110,7 +151,8 @@ export default function App() {
                     logo: item.name.slice(0, 1),
                   }) as Merchant,
               );
-        const [products, orders, quotes, afterSales] = await Promise.all([
+        const [products, orders, quotes, afterSales, dashboard] =
+          await Promise.all([
           api.loadProducts(
             workspace === "platform" ? "platform" : "merchant",
             merchantId,
@@ -121,11 +163,14 @@ export default function App() {
             merchantId,
             merchants,
           ),
-          api.loadQuotes(
+          workspace === "merchant"
+            ? api.loadQuotes("merchant", merchantId)
+            : Promise.resolve([]),
+          api.loadAfterSales(
             workspace === "platform" ? "platform" : "merchant",
             merchantId,
           ),
-          api.loadAfterSales(
+          api.loadDashboard(
             workspace === "platform" ? "platform" : "merchant",
             merchantId,
           ),
@@ -136,6 +181,7 @@ export default function App() {
           setOrderList(orders);
           setQuoteList(quotes);
           setAfterSalesList(afterSales);
+          setDashboardSummary(dashboard);
         }
       } catch (cause) {
         if (!cancelled)
@@ -152,9 +198,19 @@ export default function App() {
       cancelled = true;
     };
   }, [workspace, liveUser]);
+  const availableWorkspaces: Workspace[] = api.isLive()
+    ? liveUser
+      ? workspacesForUser(liveUser)
+      : ["buyer"]
+    : ["platform", "merchant", "buyer"];
   const changeWorkspace = (next: Workspace) => {
+    if (!availableWorkspaces.includes(next)) {
+      notify("当前账号没有该工作空间权限", "warning");
+      return;
+    }
     setWorkspace(next);
     setSection("dashboard");
+    setDashboardSummary(null);
   };
   const saveProduct = (product: Product) => {
     setProducts((items) => [product, ...items]);
@@ -182,6 +238,16 @@ export default function App() {
       );
     }
   };
+  const updateQuote = (quote: Quote) => {
+    setQuoteList((items) =>
+      items.map((item) => (item.id === quote.id ? quote : item)),
+    );
+  };
+  const updateOrder = (order: Order) => {
+    setOrderList((items) =>
+      items.map((item) => (item.id === order.id ? order : item)),
+    );
+  };
   const content = useMemo(() => {
     if (workspace === "buyer")
       return (
@@ -192,6 +258,15 @@ export default function App() {
         />
       );
     const isPlatform = workspace === "platform";
+    const merchantId = liveUser?.merchants[0]?.id ?? "m-001";
+    const merchantName =
+      liveUser?.merchants[0]?.name ?? "江西华盛五金有限公司";
+    const merchantProducts = products.filter(
+      (product) => product.merchantId === merchantId,
+    );
+    const permissions = isPlatform
+      ? liveUser?.permissions
+      : liveUser?.merchants[0]?.permissions;
     const onNavigate = (next: Section) => setSection(next);
     let page: ReactNode;
     if (section === "dashboard")
@@ -200,15 +275,16 @@ export default function App() {
           products={products}
           orders={orderList}
           merchants={merchantList}
+          afterSales={afterSalesList}
           onNavigate={onNavigate}
         />
       ) : (
-        <MerchantDashboard
+        <MerchantDashboardPage
           products={products}
           orders={orderList}
           quotes={quoteList}
-          merchantId={liveUser?.merchants[0]?.id}
-          merchantName={liveUser?.merchants[0]?.name}
+          afterSales={afterSalesList}
+          summary={dashboardSummary}
           onNavigate={onNavigate}
         />
       );
@@ -234,26 +310,31 @@ export default function App() {
         />
       );
     else if (section === "wholesale")
-      page = (
+      page = isPlatform ? (
         <ProductPage
           mode="wholesale"
-          products={
-            isPlatform
-              ? products
-              : products.filter(
-                  (p) =>
-                    p.merchantId === (liveUser?.merchants[0]?.id ?? "m-001"),
-                )
-          }
-          merchantId={liveUser?.merchants[0]?.id}
-          isPlatform={isPlatform}
+          products={products}
+          isPlatform
           onSave={saveProduct}
           onStatus={updateStatus}
           onNavigate={onNavigate}
         />
+      ) : (
+        <OffersPage
+          products={merchantProducts}
+          permissions={permissions}
+          onProductsChange={(next) =>
+            setProducts((items) => [
+              ...items.filter((item) => item.merchantId !== merchantId),
+              ...next,
+            ])
+          }
+          onStatus={updateStatus}
+          onNotify={notify}
+        />
       );
     else if (section === "products")
-      page = (
+      page = isPlatform ? (
         <ProductPage
           mode="all"
           products={products}
@@ -262,26 +343,49 @@ export default function App() {
           onStatus={updateStatus}
           onNavigate={onNavigate}
         />
+      ) : (
+        <OffersPage
+          products={merchantProducts}
+          permissions={permissions}
+          onProductsChange={(next) =>
+            setProducts((items) => [
+              ...items.filter((item) => item.merchantId !== merchantId),
+              ...next,
+            ])
+          }
+          onStatus={updateStatus}
+          onNotify={notify}
+        />
       );
     else if (section === "orders")
-      page = (
+      page = isPlatform ? (
         <OrdersPage
-          orders={
-            isPlatform
-              ? orderList
-              : orderList.filter(
-                  (order) =>
-                    order.merchant ===
-                    (liveUser?.merchants[0]?.name ?? "华东商用设备仓"),
-                )
-          }
+          orders={orderList}
           merchantName={liveUser?.merchants[0]?.name}
-          isPlatform={isPlatform}
+          isPlatform
+          onNotify={notify}
+        />
+      ) : (
+        <ShippingPage
+          orders={orderList}
+          products={products}
+          permissions={permissions}
+          onOrderChange={updateOrder}
           onNotify={notify}
         />
       );
     else if (section === "quotes")
-      page = <QuotesPage quotes={quoteList} onNotify={notify} />;
+      page = isPlatform ? (
+        <QuotesPage quotes={quoteList} onNotify={notify} />
+      ) : (
+        <InquiriesPage
+          quotes={quoteList}
+          products={products}
+          permissions={permissions}
+          onQuoteChange={updateQuote}
+          onNotify={notify}
+        />
+      );
     else if (section === "inventory")
       page = (
         <InventoryPage
@@ -309,20 +413,32 @@ export default function App() {
         />
       );
     else page = <SettingsPage onNotify={notify} />;
-    const permissions = isPlatform
-      ? liveUser?.permissions
-      : liveUser?.merchants[0]?.permissions;
-    return (
+    if (isPlatform) {
+      return (
       <Shell
         workspace={workspace}
         section={section}
         permissions={permissions}
-        merchantName={liveUser?.merchants[0]?.name}
+        merchantName={merchantName}
+        availableWorkspaces={availableWorkspaces}
         onWorkspaceChange={changeWorkspace}
         onSectionChange={setSection}
       >
         {page}
       </Shell>
+      );
+    }
+    return (
+      <SupplierShell
+        section={section}
+        permissions={permissions}
+        merchantName={merchantName}
+        availableWorkspaces={availableWorkspaces}
+        onWorkspaceChange={changeWorkspace}
+        onSectionChange={setSection}
+      >
+        {page}
+      </SupplierShell>
     );
   }, [
     workspace,
@@ -332,6 +448,7 @@ export default function App() {
     orderList,
     quoteList,
     afterSalesList,
+    dashboardSummary,
     liveUser,
   ]);
   if (api.isLive() && workspace !== "buyer" && !liveUser)
@@ -340,13 +457,7 @@ export default function App() {
         <LiveLogin
           onLoggedIn={(user) => {
             setLiveUser(user);
-            setWorkspace(
-              user.platformRoles?.length
-                ? "platform"
-                : user.merchants.length
-                  ? "merchant"
-                  : "buyer",
-            );
+            setWorkspace(defaultWorkspaceForUser(user));
             setLiveLoading(false);
           }}
         />

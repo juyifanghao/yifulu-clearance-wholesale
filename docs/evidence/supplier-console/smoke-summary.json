@@ -1,0 +1,47 @@
+{
+  "url": "http://127.0.0.1:4173/#merchant",
+  "viewport": {
+    "width": 1667,
+    "height": 1000
+  },
+  "checks": [
+    {
+      "name": "S01 dashboard renders live summary cards and panels",
+      "status": "passed"
+    },
+    {
+      "name": "S02 filters and table render product pricing",
+      "status": "passed"
+    },
+    {
+      "name": "S02 rejects increasing tier prices",
+      "status": "passed"
+    },
+    {
+      "name": "S02 saves tier pricing and returns item to review",
+      "status": "passed"
+    },
+    {
+      "name": "S03 opens a real quote drawer and validates the expiry",
+      "status": "passed"
+    },
+    {
+      "name": "S03 submits a quote and moves it to quoted",
+      "status": "passed"
+    },
+    {
+      "name": "S04 renders order detail and remaining quantity",
+      "status": "passed"
+    },
+    {
+      "name": "S05 blocks shipment without a tracking number",
+      "status": "passed"
+    },
+    {
+      "name": "S05 submits a real shipment form in mock mode",
+      "status": "passed"
+    }
+  ],
+  "consoleErrors": [],
+  "generatedAt": "2026-11-21T07:18:15.963Z"
+}
