@@ -49,8 +49,8 @@
     },
     {
       "path": ".github/workflows/quality-gate.yml",
-      "bytes": 1393,
-      "sha256": "7043a7d4bbfd332c475cf72022ff35fc134ccd11fbd3b8e94e02c3824e469c63"
+      "bytes": 2955,
+      "sha256": "fbaa92de6532e1926607d486208b38f887c7576a506c2c5108a047cf9a85f759"
     },
     {
       "path": ".gitignore",
