@@ -124,8 +124,8 @@
     },
     {
       "path": "clients/admin-web/src/generated/contracts.ts",
-      "bytes": 11745,
-      "sha256": "524b9522b93b793b8a02aafa74642976a30c2aa40b9dbbfcb577e03f5bf34d94"
+      "bytes": 11230,
+      "sha256": "c0544d45ee7349b52b49770ca8f55dd4e23a9610f643d65c84ce056198441afe"
     },
     {
       "path": "clients/admin-web/src/main.tsx",
@@ -244,8 +244,8 @@
     },
     {
       "path": "clients/mini-program/generated/commands.js",
-      "bytes": 1338,
-      "sha256": "6533294609bf7735527dafe73646d92b7a6ee2c743dd7bbededd8be2d5481c4f"
+      "bytes": 1280,
+      "sha256": "80576ec6737c8b5252ef10b3d7db049deaef1de02a02f1e2ce1ca119e8f11099"
     },
     {
       "path": "clients/mini-program/integration/yifulu-entry-example.js",
@@ -1409,8 +1409,8 @@
     },
     {
       "path": "tools/generate_client_contracts.py",
-      "bytes": 6007,
-      "sha256": "39fa85e2a30cc6b28b955228ac7d27ced5c9baab2d1e14aadd1a7a4d9c8ff7b1"
+      "bytes": 6021,
+      "sha256": "46a7f7c1b459b9eebe497585cb89c9a91541e6083dcd9a4a2af219fc00b8424e"
     },
     {
       "path": "tools/http_acceptance.py",
@@ -1424,8 +1424,8 @@
     },
     {
       "path": "tools/legacy-operator/contracts.js",
-      "bytes": 39324,
-      "sha256": "04c9899355291d4f6da0630b49c0cc4a5dbbe8f3ed55b423003b715850776842"
+      "bytes": 37558,
+      "sha256": "10bf952a2ab6f0b69d61cd0ce39ca1499221ae6c8255e1d9ae1906a870369751"
     },
     {
       "path": "tools/legacy-operator/index.html",
@@ -1514,8 +1514,8 @@
     },
     {
       "path": "verification/results/core-summary.json",
-      "bytes": 606,
-      "sha256": "440d9bcc8578c9cf1a02fc8bc5010bce0126fbda62897c4360ce13666aa14ab3"
+      "bytes": 607,
+      "sha256": "3995a1643f116753b701e8a4ee9d4b2e83eac5a2ffd0222f03a7632ff0dbac03"
     },
     {
       "path": "verification/results/core-verification.log",
