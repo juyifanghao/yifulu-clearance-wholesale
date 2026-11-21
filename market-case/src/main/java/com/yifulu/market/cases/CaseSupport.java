@@ -22,7 +22,7 @@ public final class CaseSupport {
     public boolean hasPlatformPermission(Repository tx,Actor actor,String permission){return platformPermissions(tx,actor).contains(permission);}
     public boolean hasPlatformAny(Repository tx,Actor actor,Set<String> permissions){var granted=platformPermissions(tx,actor);return permissions.stream().anyMatch(granted::contains);}
     public Set<String> platformPermissions(Repository tx,Actor actor){
-        var u=user(tx,actor);if(u.has("ADMIN"))return PermissionCatalog.ALL;
+        var u=user(tx,actor);if(u.has("ADMIN"))return PermissionCatalog.platform(Set.of("ADMIN"));
         var out=new TreeSet<>(u.permissions());out.addAll(dynamicPermissions(tx,actor.userId(),"PLATFORM",""));return Collections.unmodifiableSet(out);
     }
     public Set<String> platformRoles(Repository tx,Actor actor){
