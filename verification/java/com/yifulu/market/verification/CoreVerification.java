@@ -106,6 +106,19 @@ public final class CoreVerification {
             reject("NOT_FOUND",()->f.s.uow.readOnly(tx->{f.s.buyer(tx,OTHER,BuyerRef.personal(BUYER.userId()),"buyer.order.create");return null;}));
             reject("NOT_FOUND",()->f.s.uow.readOnly(tx->{f.s.buyer(tx,OTHER,BuyerRef.organization(one.id()),"buyer.order.create");return null;}));
         });
+        test("T205_buyer_role_queries_isolate_platform_and_companies",f->{
+            var a=f.authorization.createBuyerOrganization(BUYER,f.key(),new Commands.BuyerOrganizationCreate("采购企业查询甲","ENTERPRISE"));
+            var b=f.authorization.createBuyerOrganization(SELLER,f.key(),new Commands.BuyerOrganizationCreate("采购企业查询乙","ENTERPRISE"));
+            var ra=f.authorization.create(BUYER,f.key(),new Commands.RoleCreate("BUYER_ORG",a.id(),"AUDITOR","采购企业甲审计",Set.of("buyer.order.read")));
+            var rb=f.authorization.create(SELLER,f.key(),new Commands.RoleCreate("BUYER_ORG",b.id(),"AUDITOR","采购企业乙审计",Set.of("buyer.order.read")));
+            f.authorization.bind(BUYER,f.key(),new Commands.RoleBindingChange(OTHER.userId(),ra.id(),"BUYER_ORG",a.id(),true));
+            var roles=f.query.list(BUYER,"roles","buyerOrg",a.id(),null,null);
+            yes(roles.items().stream().anyMatch(x->((RoleDefinition)x).id().equals(ra.id())));
+            yes(roles.items().stream().noneMatch(x->((RoleDefinition)x).id().equals(rb.id())));
+            reject("NOT_FOUND",()->f.query.resource(ADMIN,"roles",ra.id()));
+            reject("NOT_FOUND",()->f.query.resource(OTHER,"roles",rb.id()));
+            reject("NOT_FOUND",()->f.query.list(OTHER,"roleBindings","buyerOrg",a.id(),null,null));
+        });
         test("T005 ordinary_buyer_can_purchase",f->{var o=f.offer(1,1,10);var order=f.order(o.id(),1);eq(order.ownerId(),BUYER.userId());eq(order.state(),"PENDING_PAYMENT");});
         test("T006 pending_merchant_cannot_publish",f->{var e=f.proof(OTHER,"QUALIFICATION");var m=f.cat.apply(OTHER,f.key(),new Commands.MerchantApply("未审核商家",e.id(),Set.of("GENERAL")));reject("MERCHANT_NOT_ACTIVE",()->f.cat.wholesale(OTHER,f.key(),new Commands.WholesaleCreate(m.id(),"spu","sku","商品","GENERAL","件",1,1,List.of(new WholesaleOffer.Tier(1,1)),"",Set.of("SHIP"),0,"说明",List.of(e.id()),1)));});
         test("T007 another_users_qualification_rejected",f->{var e=f.proof(BUYER,"QUALIFICATION");reject("NOT_FOUND",()->f.cat.apply(OTHER,f.key(),new Commands.MerchantApply("商家",e.id(),Set.of("GENERAL"))));});
