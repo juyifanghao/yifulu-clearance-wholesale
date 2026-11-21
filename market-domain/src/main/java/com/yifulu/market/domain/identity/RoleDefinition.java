@@ -10,8 +10,8 @@ public record RoleDefinition(String id, long version, String scopeType, String s
                              String code, String name, Set<String> permissions, boolean enabled) implements Aggregate {
     public RoleDefinition {
         Checks.text(id, "ROLE_ID", 80);
-        require(Set.of("PLATFORM", "MERCHANT").contains(scopeType), "INVALID_ROLE_SCOPE");
-        if (scopeType.equals("MERCHANT")) Checks.text(scopeId, "ROLE_SCOPE_ID", 80);
+        require(Set.of("PLATFORM", "MERCHANT", "BUYER_ORG").contains(scopeType), "INVALID_ROLE_SCOPE");
+        if (!scopeType.equals("PLATFORM")) Checks.text(scopeId, "ROLE_SCOPE_ID", 80);
         else scopeId = "";
         Checks.text(code, "ROLE_CODE", 80);
         Checks.text(name, "ROLE_NAME", 120);
