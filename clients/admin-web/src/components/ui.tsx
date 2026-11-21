@@ -165,6 +165,67 @@ const iconPaths: Record<string, ReactNode> = {
       <path d="M9.8 9a2.4 2.4 0 0 1 4.7.8c0 1.6-2.5 2-2.5 3.5M12 16.5h.01" />
     </>
   ),
+  list: (
+    <>
+      <path d="M8 6h12M8 12h12M8 18h12" />
+      <path d="M4 6h.01M4 12h.01M4 18h.01" strokeWidth="2.6" />
+    </>
+  ),
+  inquiry: (
+    <>
+      <path d="M4 5h16v11H8l-4 4Z" />
+      <path d="M8 9h8M8 12h5" />
+    </>
+  ),
+  package: (
+    <>
+      <path d="m12 3 8 4.5v9L12 21l-8-4.5v-9Z" />
+      <path d="m4 7.5 8 4.5 8-4.5M12 12v9M8 5.2l8 4.5" />
+    </>
+  ),
+  warehouse: (
+    <>
+      <path d="m3 9 9-5 9 5v12H3Z" />
+      <path d="M7 21v-8h10v8M7 17h10" />
+    </>
+  ),
+  settings: (
+    <>
+      <circle cx="12" cy="12" r="3" />
+      <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-2.8 2.8-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.6v.2h-4V21a1.7 1.7 0 0 0-1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1L4.2 17l.1-.1a1.7 1.7 0 0 0 .3-1.9A1.7 1.7 0 0 0 3 14H2.8v-4H3a1.7 1.7 0 0 0 1.6-1 1.7 1.7 0 0 0-.3-1.9L4.2 7 7 4.2l.1.1A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.6v-.2h4V3a1.7 1.7 0 0 0 1 1.6 1.7 1.7 0 0 0 1.9-.3l.1-.1L19.8 7l-.1.1a1.7 1.7 0 0 0-.3 1.9 1.7 1.7 0 0 0 1.6 1h.2v4H21a1.7 1.7 0 0 0-1.6 1Z" />
+    </>
+  ),
+  alert: (
+    <>
+      <path d="M12 3 2.8 20h18.4Z" />
+      <path d="M12 9v5M12 17.5h.01" />
+    </>
+  ),
+  coins: (
+    <>
+      <ellipse cx="9" cy="6" rx="6" ry="3" />
+      <path d="M3 6v4c0 1.7 2.7 3 6 3s6-1.3 6-3V6M3 10v4c0 1.7 2.7 3 6 3" />
+      <path d="M13 12c.8 1.2 2.7 2 4.5 2 2.5 0 4.5-1.1 4.5-2.5v-4C22 6.1 20 5 17.5 5" />
+    </>
+  ),
+  refresh: (
+    <>
+      <path d="M20 7v5h-5M4 17v-5h5" />
+      <path d="M6.1 8A7 7 0 0 1 19 11M5 13a7 7 0 0 0 12.9 3" />
+    </>
+  ),
+  print: (
+    <>
+      <path d="M7 9V3h10v6M7 17H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2" />
+      <path d="M7 14h10v7H7Z" />
+    </>
+  ),
+  external: (
+    <>
+      <path d="M14 4h6v6M20 4l-9 9" />
+      <path d="M19 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5" />
+    </>
+  ),
 };
 
 export function Icon({
@@ -314,6 +375,7 @@ export function Shell({
   section,
   permissions,
   merchantName = "华东商用设备仓",
+  availableWorkspaces = ["platform", "merchant", "buyer"],
   onWorkspaceChange,
   onSectionChange,
   children,
@@ -322,6 +384,7 @@ export function Shell({
   section: Section;
   permissions?: string[];
   merchantName?: string;
+  availableWorkspaces?: Workspace[];
   onWorkspaceChange: (workspace: Workspace) => void;
   onSectionChange: (section: Section) => void;
   children: ReactNode;
@@ -359,9 +422,15 @@ export function Shell({
             onChange={(e) => onWorkspaceChange(e.target.value as Workspace)}
             aria-label="切换工作台"
           >
-            <option value="platform">平台管理端</option>
-            <option value="merchant">商家工作台</option>
-            <option value="buyer">买家小程序预览</option>
+            {availableWorkspaces.includes("platform") && (
+              <option value="platform">平台管理端</option>
+            )}
+            {availableWorkspaces.includes("merchant") && (
+              <option value="merchant">商家工作台</option>
+            )}
+            {availableWorkspaces.includes("buyer") && (
+              <option value="buyer">买家小程序预览</option>
+            )}
           </select>
           <Icon name="down" size={14} />
         </div>

@@ -1,0 +1,566 @@
+import { useMemo, useState } from "react";
+import { MerchantProductVisual } from "../../components/MerchantProductVisual";
+import { EmptyState, Icon } from "../../components/ui";
+import type {
+  AfterSalesItem,
+  DashboardSummary,
+  Order,
+  Product,
+  Quote,
+  Section,
+} from "../../types";
+import { price } from "./shared";
+
+type TrendRange = 7 | 30;
+
+const sameDay = (left: Date, right: Date) =>
+  left.getFullYear() === right.getFullYear() &&
+  left.getMonth() === right.getMonth() &&
+  left.getDate() === right.getDate();
+
+const parseOrderDate = (value: string) => {
+  const normalized = value.replace(" ", "T");
+  const parsed = new Date(normalized);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+};
+
+const dailySeries = (orders: Order[], days: number) => {
+  const today = new Date();
+  const points = Array.from({ length: days }, (_, index) => {
+    const date = new Date(today);
+    date.setHours(0, 0, 0, 0);
+    date.setDate(today.getDate() - (days - index - 1));
+    return {
+      date,
+      label: `${String(date.getMonth() + 1).padStart(2, "0")}-${String(
+        date.getDate(),
+      ).padStart(2, "0")}`,
+      value: 0,
+    };
+  });
+  orders.forEach((order) => {
+    const created = parseOrderDate(order.createdAt);
+    if (!created) return;
+    const point = points.find((item) => sameDay(item.date, created));
+    if (point) point.value += order.amount;
+  });
+  return points;
+};
+
+const chartPath = (points: Array<{ value: number }>, width = 620, height = 190) => {
+  if (points.length === 0)
+    return { line: "", area: "", coordinates: [] as Array<{ x: number; y: number }> };
+  const max = Math.max(...points.map((point) => point.value), 1);
+  const minY = 20;
+  const plotHeight = height - 42;
+  const step = points.length > 1 ? width / (points.length - 1) : width;
+  const coordinates = points.map((point, index) => ({
+    x: index * step,
+    y: minY + plotHeight - (point.value / max) * plotHeight,
+  }));
+  const line = coordinates
+    .map((point, index) => `${index === 0 ? "M" : "L"}${point.x} ${point.y}`)
+    .join(" ");
+  return {
+    line,
+    area: `${line} L${width} ${height - 18} L0 ${height - 18} Z`,
+    coordinates,
+  };
+};
+
+export function MerchantDashboardPage({
+  products,
+  orders,
+  quotes,
+  afterSales,
+  summary,
+  loading = false,
+  onNavigate,
+}: {
+  products: Product[];
+  orders: Order[];
+  quotes: Quote[];
+  afterSales: AfterSalesItem[];
+  summary?: DashboardSummary | null;
+  loading?: boolean;
+  onNavigate: (section: Section) => void;
+}) {
+  const [range, setRange] = useState<TrendRange>(7);
+  const pendingQuotes = quotes.filter((quote) => quote.status === "待回复");
+  const pendingShipments = orders.filter(
+    (order) => order.status === "待发货" || order.status === "部分发货",
+  );
+  const pendingAfterSales = afterSales.filter(
+    (item) => item.status === "待处理" || item.status === "处理中",
+  );
+  const today = new Date();
+  const todaySales = orders
+    .filter((order) => {
+      const date = parseOrderDate(order.createdAt);
+      return date ? sameDay(date, today) : false;
+    })
+    .reduce((sum, order) => sum + order.amount, 0);
+  const windowSales = summary
+    ? summary.paidGmvCents / 100
+    : orders.reduce((sum, order) => sum + order.amount, 0);
+  const series = useMemo(() => dailySeries(orders, range), [orders, range]);
+  const chart = chartPath(series);
+  const lowStockProducts = products
+    .filter((product) => product.stock <= 1000)
+    .sort((left, right) => left.stock - right.stock)
+    .slice(0, 5);
+  const completed = orders.filter((order) => order.status === "已完成").length;
+  const active = orders.filter((order) =>
+    ["待发货", "部分发货", "已发货", "配送中", "待收货"].includes(
+      order.status,
+    ),
+  ).length;
+  const pending = orders.filter(
+    (order) => order.status === "待付款" || order.status === "发货异常",
+  ).length;
+  const other = Math.max(0, orders.length - completed - active - pending);
+  const distributionTotal = orders.length;
+  const segments = [
+    {
+      label: "已完成",
+      value: completed,
+      color: "#31b779",
+      count: completed,
+    },
+    {
+      label: "进行中（售后以外）",
+      value: active,
+      color: "#3f83f8",
+      count: active,
+    },
+    {
+      label: "待处理（付款/异常）",
+      value: pending,
+      color: "#f4bc32",
+      count: pending,
+    },
+    { label: "其他", value: other, color: "#d9dee7", count: other },
+  ];
+  const gradientStops = (() => {
+    let cursor = 0;
+    return segments
+      .filter((segment) => segment.value > 0)
+      .map((segment) => {
+        const from = cursor;
+        cursor += (segment.value / Math.max(distributionTotal, 1)) * 100;
+        return `${segment.color} ${from}% ${cursor}%`;
+      })
+      .join(", ");
+  })();
+  const currentDate = `${today.getFullYear()}年${today.getMonth() + 1}月${today.getDate()}日`;
+
+  return (
+    <div className="supplier-dashboard-page">
+      <div className="supplier-dashboard-heading">
+        <div>
+          <h1>工作台总览</h1>
+          <p>
+            你好，张经理
+            <i />
+            数据更新：今天{" "}
+            {new Date().toLocaleTimeString("zh-CN", {
+              hour: "2-digit",
+              minute: "2-digit",
+            })}
+            <button
+              className="dashboard-refresh"
+              onClick={() => window.location.reload()}
+              aria-label="刷新工作台"
+            >
+              <Icon name="refresh" size={15} />
+            </button>
+          </p>
+        </div>
+        <span className="dashboard-date">{currentDate}</span>
+      </div>
+      {loading ? (
+        <DashboardSkeleton />
+      ) : (
+        <>
+          <section className="dashboard-action-stats">
+            <ActionStat
+              title="待报价"
+              value={pendingQuotes.length}
+              suffix="单"
+              tone="orange"
+              icon="inquiry"
+              action="去报价"
+              onClick={() => onNavigate("quotes")}
+            />
+            <ActionStat
+              title="待发货"
+              value={pendingShipments.length}
+              suffix="单"
+              tone="blue"
+              icon="truck"
+              action="去发货"
+              onClick={() => onNavigate("orders")}
+            />
+            <ActionStat
+              title="待处理售后"
+              value={pendingAfterSales.length}
+              suffix="单"
+              tone="purple"
+              icon="shield"
+              action="去处理"
+              onClick={() => onNavigate("aftersales")}
+            />
+            <div className="dashboard-sales-card">
+              <div>
+                <span className="dashboard-stat-icon is-green">
+                  <Icon name="coins" size={25} />
+                </span>
+                <span>
+                  <small>今日销售额</small>
+                  <b>{price(todaySales)}</b>
+                </span>
+              </div>
+              <em>
+                <Icon name="chart" size={13} />
+                {range === 7 ? "近 7 天" : "近 30 天"} {price(windowSales)}
+              </em>
+            </div>
+          </section>
+          <div className="dashboard-main-grid">
+            <section className="supplier-dashboard-panel sales-trend-panel">
+              <div className="dashboard-panel-head">
+                <h2>销售额趋势</h2>
+                <div className="dashboard-range-toggle">
+                  <button
+                    className={range === 7 ? "is-active" : ""}
+                    onClick={() => setRange(7)}
+                  >
+                    近7天
+                  </button>
+                  <button
+                    className={range === 30 ? "is-active" : ""}
+                    onClick={() => setRange(30)}
+                  >
+                    近30天
+                  </button>
+                </div>
+              </div>
+              <div className="dashboard-chart-wrap">
+                <div className="chart-y-labels">
+                  <span>{Math.ceil(Math.max(...series.map((p) => p.value), 1) / 4).toLocaleString()}</span>
+                  <span>{Math.ceil(Math.max(...series.map((p) => p.value), 1) / 8).toLocaleString()}</span>
+                  <span>0</span>
+                </div>
+                <div className="dashboard-line-chart">
+                  <svg
+                    viewBox="0 0 620 210"
+                    preserveAspectRatio="none"
+                    role="img"
+                    aria-label={`近${range}天销售额趋势`}
+                  >
+                    <defs>
+                      <linearGradient
+                        id="supplierRevenueFill"
+                        x1="0"
+                        y1="0"
+                        x2="0"
+                        y2="1"
+                      >
+                        <stop offset="0" stopColor="#f26a18" stopOpacity=".2" />
+                        <stop offset="1" stopColor="#f26a18" stopOpacity="0" />
+                      </linearGradient>
+                    </defs>
+                    {[28, 83, 138, 193].map((y) => (
+                      <line
+                        key={y}
+                        x1="0"
+                        x2="620"
+                        y1={y}
+                        y2={y}
+                        stroke="#edf0f5"
+                        strokeWidth="1"
+                      />
+                    ))}
+                    <path d={chart.area} fill="url(#supplierRevenueFill)" />
+                    <path
+                      d={chart.line}
+                      fill="none"
+                      stroke="#f26a18"
+                      strokeWidth="2.5"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                    {chart.coordinates?.slice(-1).map((point) => (
+                      <g key={`${point.x}-${point.y}`}>
+                        <circle
+                          cx={point.x}
+                          cy={point.y}
+                          r="5"
+                          fill="#fff"
+                          stroke="#f26a18"
+                          strokeWidth="2.5"
+                        />
+                        <rect
+                          x={Math.min(point.x - 54, 532)}
+                          y={Math.max(point.y - 36, 4)}
+                          width="108"
+                          height="25"
+                          rx="5"
+                          fill="#f26a18"
+                        />
+                        <text
+                          x={Math.min(point.x + 0, 586)}
+                          y={Math.max(point.y - 19, 21)}
+                          textAnchor="middle"
+                          fill="#fff"
+                          fontSize="11"
+                          fontWeight="700"
+                        >
+                          {price(series[series.length - 1]?.value ?? 0)}
+                        </text>
+                      </g>
+                    ))}
+                  </svg>
+                  <div className="chart-x-labels">
+                    {series
+                      .filter(
+                        (_, index) =>
+                          range === 7 ||
+                          index % 5 === 0 ||
+                          index === series.length - 1,
+                      )
+                      .map((point) => (
+                        <span key={point.label}>{point.label}</span>
+                      ))}
+                  </div>
+                </div>
+              </div>
+              <p className="dashboard-chart-note">
+                按当前账号可见订单聚合，不含未付款意向与仅上传水单的支付。
+              </p>
+            </section>
+            <section className="supplier-dashboard-panel distribution-panel">
+              <div className="dashboard-panel-head">
+                <h2>订单状态分布</h2>
+              </div>
+              <div className="order-distribution">
+                <div
+                  className="order-donut"
+                  style={{
+                    background: distributionTotal
+                      ? `conic-gradient(${gradientStops})`
+                      : "#edf0f5",
+                  }}
+                >
+                  <div>
+                    <span>近{range}天订单</span>
+                    <b>{distributionTotal}</b>
+                    <small>单</small>
+                  </div>
+                </div>
+                <div className="distribution-legend">
+                  {segments.map((segment) => (
+                    <div key={segment.label}>
+                      <i style={{ background: segment.color }} />
+                      <span>{segment.label}</span>
+                      <b>{segment.count} 单</b>
+                      <em>
+                        {distributionTotal
+                          ? `${((segment.count / distributionTotal) * 100).toFixed(
+                              1,
+                            )}%`
+                          : "0%"}
+                      </em>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </section>
+          </div>
+          <div className="dashboard-bottom-grid">
+            <section className="supplier-dashboard-panel recent-orders-panel">
+              <div className="dashboard-panel-head">
+                <h2>最近订单</h2>
+                <button onClick={() => onNavigate("orders")}>
+                  更多 <Icon name="chevron" size={13} />
+                </button>
+              </div>
+              <div className="dashboard-mini-table">
+                <div className="dashboard-mini-head">
+                  <span>订单编号</span>
+                  <span>商品信息</span>
+                  <span>金额</span>
+                  <span>状态</span>
+                  <span>操作</span>
+                </div>
+                {orders.slice(0, 5).map((order) => {
+                  const product = products.find(
+                    (item) =>
+                      item.id === order.lines?.[0]?.stockId ||
+                      item.listingId === order.lines?.[0]?.listingId,
+                  );
+                  return (
+                    <div className="dashboard-mini-row" key={order.id}>
+                      <span>{order.id}</span>
+                      <span>
+                        {product && <MerchantProductVisual product={product} />}
+                        <span>
+                          <b>{order.item}</b>
+                          <small>{order.buyer}</small>
+                        </span>
+                      </span>
+                      <b>{price(order.amount)}</b>
+                      <span>
+                        <i
+                          className={`supplier-status-pill ${
+                            order.status === "部分发货"
+                              ? "tone-blue"
+                              : order.status === "待发货"
+                                ? "tone-orange"
+                                : "tone-green"
+                          }`}
+                        >
+                          {order.status}
+                        </i>
+                      </span>
+                      <button onClick={() => onNavigate("orders")}>
+                        {order.status === "待发货" ? "去发货" : "查看"}
+                      </button>
+                    </div>
+                  );
+                })}
+                {orders.length === 0 && (
+                  <EmptyState title="暂无订单" desc="订单生成后会展示在这里" />
+                )}
+              </div>
+            </section>
+            <section className="supplier-dashboard-panel dashboard-quotes-panel">
+              <div className="dashboard-panel-head">
+                <h2>
+                  待处理询价 <em>({pendingQuotes.length})</em>
+                </h2>
+                <button onClick={() => onNavigate("quotes")}>
+                  更多 <Icon name="chevron" size={13} />
+                </button>
+              </div>
+              <div className="dashboard-quote-list">
+                {pendingQuotes.slice(0, 4).map((quote) => (
+                  <button
+                    key={quote.id}
+                    onClick={() => onNavigate("quotes")}
+                  >
+                    <span>
+                      <b>{quote.product}</b>
+                      <small>{quote.buyer}</small>
+                    </span>
+                    <span>
+                      <small>截止</small>
+                      <b>{quote.expires}</b>
+                    </span>
+                    <em>去报价</em>
+                  </button>
+                ))}
+                {pendingQuotes.length === 0 && (
+                  <EmptyState
+                    title="暂无待处理询价"
+                    desc="新的客户询价会显示在这里"
+                  />
+                )}
+              </div>
+            </section>
+            <section className="supplier-dashboard-panel stock-alert-panel">
+              <div className="dashboard-panel-head">
+                <h2>库存预警 ({lowStockProducts.length})</h2>
+                <button onClick={() => onNavigate("inventory")}>
+                  更多 <Icon name="chevron" size={13} />
+                </button>
+              </div>
+              <div className="dashboard-stock-list">
+                {lowStockProducts.map((product) => (
+                  <button
+                    key={product.id}
+                    onClick={() => onNavigate("inventory")}
+                  >
+                    <MerchantProductVisual product={product} />
+                    <span>
+                      <b>{product.title}</b>
+                      <small>
+                        当前库存{" "}
+                        <em>{product.stock.toLocaleString()}</em>{" "}
+                        {product.unit ?? "件"}
+                      </small>
+                    </span>
+                    <strong>补货</strong>
+                  </button>
+                ))}
+                {lowStockProducts.length === 0 && (
+                  <EmptyState
+                    title="库存充足"
+                    desc="当前没有低于预警线的商品"
+                  />
+                )}
+              </div>
+            </section>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function ActionStat({
+  title,
+  value,
+  suffix,
+  tone,
+  icon,
+  action,
+  onClick,
+}: {
+  title: string;
+  value: number;
+  suffix: string;
+  tone: "orange" | "blue" | "purple";
+  icon: string;
+  action: string;
+  onClick: () => void;
+}) {
+  return (
+    <div className="dashboard-action-card">
+      <span className={`dashboard-stat-icon is-${tone}`}>
+        <Icon name={icon} size={25} />
+      </span>
+      <div>
+        <small>{title}</small>
+        <b>
+          {value}
+          <em>{suffix}</em>
+        </b>
+      </div>
+      <button className="is-primary" onClick={onClick}>
+        {action} <Icon name="chevron" size={13} />
+      </button>
+    </div>
+  );
+}
+
+function DashboardSkeleton() {
+  return (
+    <div className="dashboard-skeleton" aria-label="工作台数据加载中">
+      <div className="dashboard-skeleton-stats">
+        {Array.from({ length: 4 }, (_, index) => (
+          <span key={index} />
+        ))}
+      </div>
+      <div className="dashboard-skeleton-main">
+        <span />
+        <span />
+      </div>
+      <div className="dashboard-skeleton-bottom">
+        <span />
+        <span />
+        <span />
+      </div>
+    </div>
+  );
+}

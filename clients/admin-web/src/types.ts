@@ -19,10 +19,20 @@ export type ProductStatus =
   | "REJECTED"
   | "SUSPENDED";
 
+export interface PriceTier {
+  threshold: number;
+  unitPrice: number;
+}
+
 export interface Product {
   id: string;
   /** Listing aggregate id used by moderation commands. */
   listingId?: string;
+  /** Wholesale offer id used by reprice commands. */
+  offerId?: string;
+  /** Wholesale offer version used by optimistic concurrency. */
+  offerVersion?: number;
+  listingVersion?: number;
   /** Product aggregate version used for optimistic review/revision checks. */
   contentVersion?: number;
   /** Inventory aggregate version used by stock adjustment. */
@@ -45,6 +55,12 @@ export interface Product {
   minOrderQty?: number;
   purchaseStep?: number;
   skuCount?: number;
+  skuCode?: string;
+  specs?: string;
+  unit?: string;
+  tiers?: PriceTier[];
+  quoteStatus?: "NORMAL" | "PENDING" | "ABNORMAL";
+  stockSource?: "SELF" | "DROPSHIP";
   reason?: string;
 }
 
@@ -85,12 +101,44 @@ export interface Order {
   id: string;
   buyer: string;
   merchant: string;
+  merchantId?: string;
   mode: ProductMode;
   item: string;
   amount: number;
-  status: "待付款" | "待发货" | "配送中" | "待收货" | "已完成" | "售后中";
+  status:
+    | "待付款"
+    | "待发货"
+    | "部分发货"
+    | "已发货"
+    | "配送中"
+    | "待收货"
+    | "已完成"
+    | "售后中"
+    | "发货异常";
   createdAt: string;
   delivery: "物流" | "自提";
+  state?: string;
+  paymentState?: string;
+  version?: number;
+  lines?: OrderLineItem[];
+  deliveryInfo?: {
+    receiver: string;
+    phone: string;
+    address: string;
+  };
+  warehouse?: string;
+  expiresAt?: string;
+}
+
+export interface OrderLineItem {
+  id: string;
+  listingId: string;
+  stockId: string;
+  title: string;
+  quantity: number;
+  shipped: number;
+  received: number;
+  amount: number;
 }
 
 export interface Quote {
@@ -101,6 +149,15 @@ export interface Quote {
   target: number;
   status: "待回复" | "已报价" | "已接受" | "已过期";
   expires: string;
+  lotId?: string;
+  merchantId?: string;
+  version?: number;
+  saleMode?: string;
+  message?: string;
+  unit?: string;
+  region?: string;
+  createdAt?: string;
+  expectedDelivery?: string;
 }
 
 export interface AfterSalesItem {
@@ -117,4 +174,31 @@ export interface ToastMessage {
   id: number;
   text: string;
   tone: "success" | "info" | "warning";
+}
+
+export interface DashboardSummary {
+  scope: "platform" | "merchant";
+  merchantId: string;
+  window: string;
+  ordersCreated: number;
+  paidOrders: number;
+  paidGmvCents: number;
+  refundedCents: number;
+  publishedListings?: number;
+  pendingListings?: number;
+  lowStockItems?: number;
+  pendingShipments?: number;
+  pendingQuotes?: number;
+  pendingAppointments?: number;
+  pendingAfterSales?: number;
+  pendingMerchantReviews?: number;
+  activeMerchants?: number;
+  suspendedMerchants?: number;
+  pendingListingReviews?: number;
+  pendingClearanceReviews?: number;
+  pendingWholesaleReviews?: number;
+  publishedClearanceListings?: number;
+  publishedWholesaleListings?: number;
+  suspendedListings?: number;
+  disputedAfterSales?: number;
 }

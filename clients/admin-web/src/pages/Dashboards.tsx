@@ -1,4 +1,12 @@
-import type { Merchant, Order, Product, Quote, Section } from "../types";
+import { api } from "../services/api";
+import type {
+  AfterSalesItem,
+  Merchant,
+  Order,
+  Product,
+  Quote,
+  Section,
+} from "../types";
 import {
   Avatar,
   EmptyState,
@@ -16,11 +24,13 @@ export function PlatformDashboard({
   products,
   orders,
   merchants,
+  afterSales,
   onNavigate,
 }: {
   products: Product[];
   orders: Order[];
   merchants: Merchant[];
+  afterSales: AfterSalesItem[];
   onNavigate: (section: Section) => void;
 }) {
   const pendingMerchants = merchants.filter(
@@ -31,12 +41,29 @@ export function PlatformDashboard({
   );
   const paidOrders = orders.filter((item) => item.status !== "待付款");
   const paidAmount = paidOrders.reduce((sum, item) => sum + item.amount, 0);
+  const clearanceCount = products.filter(
+    (item) => item.mode === "clearance",
+  ).length;
+  const wholesaleCount = products.filter(
+    (item) => item.mode === "wholesale",
+  ).length;
+  const suspendedCount = products.filter(
+    (item) => item.status === "SUSPENDED",
+  ).length;
+  const disputedAfterSales = afterSales.filter(
+    (item) => item.status === "平台介入",
+  ).length;
+  const payableOrders = orders.filter((item) => item.status === "待付款").length;
   return (
     <div className="dashboard-page">
       <PageTitle
         eyebrow="PLATFORM OVERVIEW"
         title="经营概览"
-        desc="今天是 2026 年 11 月 16 日，平台有 4 项待处理事项。"
+        desc={
+          api.isLive()
+            ? "实时经营数据来自当前账号可见范围。"
+            : "当前为可重复演示数据，用于验证页面与交互。"
+        }
         action={
           <button
             className="btn btn-primary"
@@ -90,16 +117,22 @@ export function PlatformDashboard({
           <div className="chart-summary">
             <div>
               <span>成交金额</span>
-              <strong>¥342,860</strong>
-              <em>↑ 15.2%</em>
+              <strong>{money(paidAmount)}</strong>
+              <em>{paidOrders.length} 笔已支付</em>
             </div>
             <div>
               <span>成交订单</span>
-              <strong>486</strong>
-              <em>↑ 8.6%</em>
+              <strong>{paidOrders.length}</strong>
+              <em>当前查询结果</em>
             </div>
           </div>
-          <TrendChart />
+          {api.isLive() ? (
+            <div className="empty-inline">
+              当前接口尚未提供时间序列，先展示实时汇总值。
+            </div>
+          ) : (
+            <TrendChart />
+          )}
         </Panel>
         <Panel
           title="待处理事项"
@@ -141,9 +174,9 @@ export function PlatformDashboard({
               </span>
               <span>
                 <b>售后纠纷处理</b>
-                <small>3 个订单需要平台介入</small>
+                <small>{disputedAfterSales} 个售后单需要平台介入</small>
               </span>
-              <strong>3</strong>
+              <strong>{disputedAfterSales}</strong>
               <Icon name="chevron" size={15} />
             </button>
             <button onClick={() => onNavigate("orders")}>
@@ -151,10 +184,10 @@ export function PlatformDashboard({
                 <Icon name="truck" size={17} />
               </span>
               <span>
-                <b>交易异常</b>
-                <small>2 笔订单支付状态待确认</small>
+                <b>待付款订单</b>
+                <small>{payableOrders} 笔订单等待买家付款</small>
               </span>
-              <strong>2</strong>
+              <strong>{payableOrders}</strong>
               <Icon name="chevron" size={15} />
             </button>
           </div>
@@ -191,14 +224,14 @@ export function PlatformDashboard({
               <div>
                 <i style={{ width: "72%" }} />
               </div>
-              <b>86 个</b>
+              <b>{clearanceCount} 个</b>
             </div>
             <div className="bar-row">
               <span>批发市场</span>
               <div>
                 <i className="bar-purple" style={{ width: "88%" }} />
               </div>
-              <b>142 个</b>
+              <b>{wholesaleCount} 个</b>
             </div>
             <div className="bar-row">
               <span>待审核</span>
@@ -212,7 +245,7 @@ export function PlatformDashboard({
               <div>
                 <i className="bar-red" style={{ width: "12%" }} />
               </div>
-              <b>12 个</b>
+              <b>{suspendedCount} 个</b>
             </div>
           </div>
         </Panel>
@@ -225,6 +258,7 @@ export function MerchantDashboard({
   products,
   orders,
   quotes,
+  afterSales,
   merchantId = "m-001",
   merchantName = "华东商用设备仓",
   onNavigate,
@@ -232,6 +266,7 @@ export function MerchantDashboard({
   products: Product[];
   orders: Order[];
   quotes: Quote[];
+  afterSales: AfterSalesItem[];
   merchantId?: string;
   merchantName?: string;
   onNavigate: (section: Section) => void;
@@ -249,6 +284,9 @@ export function MerchantDashboard({
     (item) => item.status === "待发货",
   ).length;
   const lowStock = merchantProducts.filter((item) => item.stock < 10).length;
+  const pendingAfterSales = afterSales.filter(
+    (item) => item.status === "待处理" || item.status === "处理中",
+  ).length;
   return (
     <div className="dashboard-page">
       <PageTitle
@@ -308,16 +346,22 @@ export function MerchantDashboard({
           <div className="chart-summary">
             <div>
               <span>销售额</span>
-              <strong>¥172,630</strong>
-              <em>↑ 12.4%</em>
+              <strong>{money(paidAmount)}</strong>
+              <em>{paidOrders.length} 笔已支付</em>
             </div>
             <div>
               <span>订单数</span>
-              <strong>238</strong>
-              <em>↑ 9.1%</em>
+              <strong>{merchantOrders.length}</strong>
+              <em>当前查询结果</em>
             </div>
           </div>
-          <TrendChart color="#2f6df6" />
+          {api.isLive() ? (
+            <div className="empty-inline">
+              当前接口尚未提供时间序列，先展示实时汇总值。
+            </div>
+          ) : (
+            <TrendChart color="#2f6df6" />
+          )}
         </Panel>
         <Panel
           title="待办事项"
@@ -337,9 +381,9 @@ export function MerchantDashboard({
               </span>
               <span>
                 <b>待发货订单</b>
-                <small>有 12 笔订单等待发货</small>
+                <small>有 {pendingShipments} 笔订单等待发货</small>
               </span>
-              <strong>12</strong>
+              <strong>{pendingShipments}</strong>
               <Icon name="chevron" size={15} />
             </button>
             <button onClick={() => onNavigate("quotes")}>
@@ -359,9 +403,9 @@ export function MerchantDashboard({
               </span>
               <span>
                 <b>售后待处理</b>
-                <small>2 个订单需要处理</small>
+                <small>{pendingAfterSales} 个售后申请需要处理</small>
               </span>
-              <strong>2</strong>
+              <strong>{pendingAfterSales}</strong>
               <Icon name="chevron" size={15} />
             </button>
             <button onClick={() => onNavigate("inventory")}>
@@ -370,9 +414,9 @@ export function MerchantDashboard({
               </span>
               <span>
                 <b>库存预警</b>
-                <small>8 个 SKU 库存低于安全线</small>
+                <small>{lowStock} 个 SKU 库存低于安全线</small>
               </span>
-              <strong>8</strong>
+              <strong>{lowStock}</strong>
               <Icon name="chevron" size={15} />
             </button>
           </div>
@@ -408,6 +452,12 @@ export function MerchantDashboard({
                 <strong>{compactMoney(product.sold * product.price)}</strong>
               </div>
             ))}
+            {merchantProducts.length === 0 && (
+              <EmptyState
+                title="暂无商品数据"
+                desc="发布商品或刷新工作台后再查看表现"
+              />
+            )}
           </div>
         </Panel>
         <Panel title="快捷操作">
@@ -464,6 +514,9 @@ export function OrderMiniTable({ orders }: { orders: Order[] }) {
           <StatusBadge status={order.status} />
         </div>
       ))}
+      {orders.length === 0 && (
+        <div className="empty-inline">当前没有订单数据</div>
+      )}
     </div>
   );
 }
