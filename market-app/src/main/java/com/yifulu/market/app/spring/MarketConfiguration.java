@@ -16,7 +16,7 @@ public class MarketConfiguration {
             cfg.setJdbcUrl(required(env,"JDBC_URL"));
             cfg.setUsername(required(env,"DB_USER"));
             cfg.setPassword(required(env,"DB_PASSWORD"));
-            cfg.setPoolName("yifulu-market-hikari");
+            cfg.setPoolName("yifulu-clearance-wholesale-hikari");
             cfg.setMaximumPoolSize(Integer.parseInt(env.getOrDefault("DB_POOL_MAX","20")));
             cfg.setMinimumIdle(Integer.parseInt(env.getOrDefault("DB_POOL_MIN_IDLE","4")));
             cfg.setConnectionTimeout(Long.parseLong(env.getOrDefault("DB_CONN_TIMEOUT_MS","5000")));

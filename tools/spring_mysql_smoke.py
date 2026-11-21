@@ -83,7 +83,7 @@ def main():
 
             summary = {
                 'spring_boot_started': True,
-                'hikari_pool_started': 'yifulu-market-hikari' in logs,
+                'hikari_pool_started': 'yifulu-clearance-wholesale-hikari' in logs,
                 'health_up': health.get('data', {}).get('status') == 'UP',
                 'browser_security_filter_active': 'default-src' in csp,
                 'mysql_admin_session_verified': 'ADMIN' in me.get('platformRoles', []),

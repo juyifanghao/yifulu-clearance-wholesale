@@ -5,7 +5,7 @@ server:
     include-stacktrace: never
 spring:
   application:
-    name: yifulu-independent-market
+    name: yifulu-clearance-wholesale
   jackson:
     deserialization:
       fail-on-unknown-properties: true
