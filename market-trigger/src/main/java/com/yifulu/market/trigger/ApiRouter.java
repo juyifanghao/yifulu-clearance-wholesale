@@ -68,6 +68,7 @@ public final class ApiRouter {
         add("finance.reconcile",Commands.Reconcile.class,(a,k,c)->operations.reconcile(a,k,(Commands.Reconcile)c));
         add("platform.roles",Commands.RoleChange.class,(a,k,c)->identity.grant(a,k,(Commands.RoleChange)c));
         add("platform.userStatus",Commands.UserStatusChange.class,(a,k,c)->identity.changeStatus(a,k,(Commands.UserStatusChange)c));
+        add("buyer.organization.create",Commands.BuyerOrganizationCreate.class,(a,k,c)->authorization.createBuyerOrganization(a,k,(Commands.BuyerOrganizationCreate)c));
         add("role.create",Commands.RoleCreate.class,(a,k,c)->authorization.create(a,k,(Commands.RoleCreate)c));
         add("role.update",Commands.RoleUpdate.class,(a,k,c)->authorization.update(a,k,(Commands.RoleUpdate)c));
         add("role.binding",Commands.RoleBindingChange.class,(a,k,c)->authorization.bind(a,k,(Commands.RoleBindingChange)c));
