@@ -2,8 +2,6 @@ name: PR Java 17 core verification
 on:
   pull_request:
     branches: [main]
-  push:
-    branches: [feat/pr01-buyer-organization-rbac]
 
 permissions:
   contents: read
