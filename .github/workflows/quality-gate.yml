@@ -55,6 +55,9 @@ jobs:
         with:
           python-version: "3.11"
 
+      - name: Build deployable live console
+        run: python tools/build_console.py
+
       - name: Verify core behavior and generated contracts
         run: python tools/verify.py
 
@@ -76,7 +79,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y default-mysql-client
-          for migration in db/migration/V*.sql; do
+          mapfile -t migrations < <(find db/migration -maxdepth 1 -type f -name 'V*.sql' -print | sort -V)
+          for migration in "${migrations[@]}"; do
             echo "Applying $migration"
             mysql -h 127.0.0.1 -uroot --default-character-set=utf8mb4 yifulu_market_test < "$migration"
           done
@@ -97,9 +101,3 @@ jobs:
 
       - name: Check generated delivery artifacts are current
         run: python tools/check_delivery.py
-
-      - name: Build admin web
-        working-directory: clients/admin-web
-        run: |
-          npm ci
-          npm run build
