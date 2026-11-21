@@ -262,7 +262,7 @@ public final class QueryCases {
         else if(view.equals("roles")||view.equals("roleBindings")){
             if("buyerOrg".equals(scope)){
                 String orgId=Checks.text(merchantId,"BUYER_ORG_ID",80);
-                s.buyerOrganization(tx,a,orgId,"buyer.role.manage");
+                s.buyerOrganization(tx,a,orgId,view.equals("roles")?"buyer.role.manage":"buyer.member.manage");
                 // 只在授权组织内返回角色/绑定；原 Repository.Query 不具有 buyerOrgId 索引。
                 var scan=tx.query(type,new Repository.Query(null,null,null,blank(cursor),100));
                 var filtered=scan.stream().filter(row->{
@@ -299,7 +299,17 @@ public final class QueryCases {
     });}
     private void authorize(Repository tx,Actor a,Aggregate target,String kind){
         if(target.ownerId().equals(a.userId()))return;
-        var user=s.user(tx,a);if(user.has("ADMIN"))return;
+        var user=s.user(tx,a);
+        // 平台全局管理员不能隐式获得采购企业角色管理权限，避免跨组织授权数据泄露。
+        if(kind.equals("roles")&&target instanceof RoleDefinition role&&role.scopeType().equals("BUYER_ORG")){
+            require(s.buyerOrgPermissions(tx,a,role.scopeId()).contains("buyer.role.manage"),"NOT_FOUND");
+            return;
+        }
+        if(kind.equals("roleBindings")&&target instanceof RoleBinding binding&&binding.scopeType().equals("BUYER_ORG")){
+            require(s.buyerOrgPermissions(tx,a,binding.scopeId()).contains("buyer.member.manage"),"NOT_FOUND");
+            return;
+        }
+        if(user.has("ADMIN"))return;
         if(Set.of("roles","roleBindings").contains(kind)){
             if(target instanceof RoleDefinition role&&role.scopeType().equals("BUYER_ORG")){
                 if(s.buyerOrgPermissions(tx,a,role.scopeId()).contains("buyer.role.manage"))return;
