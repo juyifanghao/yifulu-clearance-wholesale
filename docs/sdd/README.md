@@ -1,3 +1,5 @@
+> **综合 B2B P0 vNext 增量设计：** [正式 PRD](../baseline/06-b2b-p0-prd-vnext-dev-baseline.md)、[SDD-015 领域边界与数据迁移](SDD-015-综合B2B领域边界与数据迁移-vNext.md)、[SDD-016 付款验收结算](SDD-016-P0付款验收结算与费用契约-vNext.md)、[PR-00 验收矩阵](../baseline/07-pr00-requirements-interfaces-domain-acceptance-matrix.md)。原 SDD-000～014 代表已有 v2.1 工程契约和安全不变量，冲突的可逆默认值以**已确认 vNext 规则**为准。新 SDD 为**待实现设计稿**。
+
 # SDD 目录与执行顺序
 
 先000边界、001准入，002/003清仓与004/005批发并行建模，再006交易，007资金、008履约、009售后、010运营，011/012客户端，013验证发布。
