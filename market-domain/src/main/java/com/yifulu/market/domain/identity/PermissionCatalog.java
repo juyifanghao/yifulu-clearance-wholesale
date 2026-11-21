@@ -42,7 +42,7 @@ public final class PermissionCatalog {
     }
 
     public static Set<String> platform(Set<String> roles) {
-        if (roles.contains("ADMIN")) return ALL;
+        if (roles.contains("ADMIN")) return ALL.stream().filter(x -> x.startsWith("platform.")).collect(java.util.stream.Collectors.toUnmodifiableSet());
         var permissions = new TreeSet<String>();
         roles.forEach(role -> permissions.addAll(PLATFORM.getOrDefault(role, Set.of())));
         return Collections.unmodifiableSet(permissions);
