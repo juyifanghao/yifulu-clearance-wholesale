@@ -4,6 +4,15 @@
 - Existing source/call chain inspected:
 - User-visible outcome:
 
+## Git and review hygiene
+
+- Branch created from latest `origin/main`:
+- This PR contains one reviewable slice:
+- Commit types/scopes used:
+- Formatting/refactor changes separated:
+- Generated files produced by the documented generator:
+- `docs/engineering/git-workflow.md` followed:
+
 ## Slice contract
 
 | Boundary | This PR |

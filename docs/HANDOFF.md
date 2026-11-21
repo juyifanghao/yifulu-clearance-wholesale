@@ -158,3 +158,8 @@ MySQL 和多实例验证需要单独提供 `*_test` 数据库。Mock 微信只�
 5. 历史快照是否需要兼容？
 6. 前端是否有第二个入口也要同步？
 
+## 9. Git 与交付
+
+分支、提交信息、生成物、PR 切片、必需验证和合并条件统一遵循
+[Git 工作流](engineering/git-workflow.md)。`main` 只接受通过 Quality Gate 的 Squash Merge。
+
