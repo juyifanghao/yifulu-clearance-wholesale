@@ -44,6 +44,49 @@ public final class CaseSupport {
         user(tx,actor);var merchant=tx.get(Merchant.class,id);if(merchant.ownerId().equals(actor.userId())||merchant.members().containsKey(actor.userId()))return true;
         return !activeBindings(tx,actor.userId(),"MERCHANT",id).isEmpty();
     }
+    /** 每次基于权威事务视图校验采购主体，不信任前端传来的 orgId。 */
+    public void buyer(Repository tx,Actor actor,BuyerRef ref,String permission){
+        user(tx,actor);
+        if(ref.type().equals("PERSONAL")){require(ref.id().equals(actor.userId()),"NOT_FOUND");return;}
+        buyerOrganization(tx,actor,ref.id(),permission);
+    }
+    public BuyerOrganization buyerOrganization(Repository tx,Actor actor,String orgId,String permission){
+        user(tx,actor);
+        var org=tx.get(BuyerOrganization.class,orgId);
+        require(org.enabled(),"BUYER_ORG_DISABLED");
+        require(org.ownerId().equals(actor.userId())||buyerOrgPermissions(tx,actor,orgId).contains(permission),"NOT_FOUND");
+        return org;
+    }
+    public Set<String> buyerOrgPermissions(Repository tx,Actor actor,String orgId){
+        user(tx,actor);
+        var org=tx.get(BuyerOrganization.class,orgId);
+        if(!org.enabled())return Set.of();
+        if(org.ownerId().equals(actor.userId()))return PermissionCatalog.buyerOwner();
+        return dynamicPermissions(tx,actor.userId(),"BUYER_ORG",orgId);
+    }
+    public Set<String> buyerOrgRoles(Repository tx,Actor actor,String orgId){
+        user(tx,actor);
+        var org=tx.get(BuyerOrganization.class,orgId);
+        if(!org.enabled())return Set.of();
+        var roles=new TreeSet<>(dynamicRoleCodes(tx,actor.userId(),"BUYER_ORG",orgId));
+        if(org.ownerId().equals(actor.userId()))roles.add("OWNER");
+        return Collections.unmodifiableSet(roles);
+    }
+    public List<BuyerOrganization> accessibleBuyerOrganizations(Repository tx,Actor actor){
+        user(tx,actor);var ids=new TreeSet<String>();String cursor=null;
+        do{var page=tx.query(BuyerOrganization.class,new Repository.Query(actor.userId(),null,null,cursor,100));
+            page.forEach(org->ids.add(org.id()));cursor=page.size()==100?page.get(page.size()-1).id():null;
+        }while(cursor!=null);
+        cursor=null;
+        do{var page=tx.query(RoleBinding.class,new Repository.Query(actor.userId(),null,"ACTIVE",cursor,100));
+            for(var binding:page)if(binding.scopeType().equals("BUYER_ORG"))ids.add(binding.scopeId());
+            cursor=page.size()==100?page.get(page.size()-1).id():null;
+        }while(cursor!=null);
+        var orgs=new ArrayList<BuyerOrganization>();
+        for(var id:ids){var org=tx.find(BuyerOrganization.class,id);if(org.isPresent()&&org.get().enabled()&&
+            (org.get().ownerId().equals(actor.userId())||!buyerOrgPermissions(tx,actor,id).isEmpty()))orgs.add(org.get());}
+        return List.copyOf(orgs);
+    }
     public long permissionRevision(Repository tx,String scopeType,String scopeId){
         return tx.find(PermissionRevision.class,PermissionRevision.keyOf(scopeType,scopeId)).map(PermissionRevision::revision).orElse(0L);
     }
@@ -65,15 +108,15 @@ public final class CaseSupport {
         return new AccessContext(u.id(),u.login(),u.has("ADMIN"),platformRoles(tx,actor),platformPermissions(tx,actor),permissionRevision(tx,"PLATFORM",""),scopes);
     }
     private List<RoleBinding> activeBindings(Repository tx,String userId,String scopeType,String scopeId){
-        String target=scopeType.equals("MERCHANT")?scopeId:"";var out=new ArrayList<RoleBinding>();String cursor=null;
-        do{var page=tx.query(RoleBinding.class,new Repository.Query(userId,target,"ACTIVE",cursor,100));
+        String target=scopeType.equals("PLATFORM")?"":scopeId;var out=new ArrayList<RoleBinding>();String cursor=null;
+        do{var page=tx.query(RoleBinding.class,new Repository.Query(userId,scopeType.equals("MERCHANT")?target:null,"ACTIVE",cursor,100));
             for(var b:page)if(b.scopeType().equals(scopeType)&&b.scopeId().equals(target))out.add(b);
             cursor=page.size()==100?page.get(page.size()-1).id():null;
         }while(cursor!=null);
         return out;
     }
     private Set<String> dynamicPermissions(Repository tx,String userId,String scopeType,String scopeId){
-        var out=new TreeSet<String>();String prefix=scopeType.equals("PLATFORM")?"platform.":"merchant.";
+        var out=new TreeSet<String>();String prefix=switch(scopeType){case "PLATFORM"->"platform.";case "MERCHANT"->"merchant.";case "BUYER_ORG"->"buyer.";default->throw new IllegalArgumentException("INVALID_ROLE_SCOPE");};
         for(var binding:activeBindings(tx,userId,scopeType,scopeId)){
             var role=tx.find(RoleDefinition.class,binding.roleId());
             if(role.isPresent()&&role.get().enabled()&&role.get().scopeType().equals(scopeType)&&role.get().scopeId().equals(binding.scopeId()))
