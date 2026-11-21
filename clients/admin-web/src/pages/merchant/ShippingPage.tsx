@@ -125,8 +125,7 @@ export function ShippingPage({
   const [editorKey, setEditorKey] = useState(0);
   const canShip =
     !permissions ||
-    permissions.includes("merchant.order.ship") ||
-    permissions.includes("merchant.order.read");
+    permissions.includes("merchant.order.ship");
   const counts = {
     WAIT: orders.filter((order) => order.status === "待发货").length,
     PARTIAL: orders.filter((order) => order.status === "部分发货").length,
