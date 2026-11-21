@@ -285,6 +285,11 @@ public final class QueryCases {
         else{require(!Set.of("listings","inventory","offers","lots","mixed","reviews","storefronts","categories").contains(view),"FORBIDDEN");owner=a.userId();}
         var rows=tx.query(type,new Repository.Query(owner,merchant,blank(state),blank(cursor),100));
         List<?> filtered=rows;
+        if((view.equals("roles")||view.equals("roleBindings"))&&"platform".equals(scope)){
+            filtered=rows.stream().filter(x-> x instanceof RoleDefinition role
+                ? role.scopeType().equals("PLATFORM")
+                : ((RoleBinding)x).scopeType().equals("PLATFORM")).toList();
+        }
         if(view.equals("listings")&&"platform".equals(scope)&&!s.hasPlatformPermission(tx,a,"platform.catalog.manage")){
             boolean canClearance=s.hasPlatformPermission(tx,a,"platform.clearance.review"),canWholesale=s.hasPlatformPermission(tx,a,"platform.wholesale.review");
             filtered=rows.stream().filter(x->{var l=(Listing)x;return l.scene().equals("CLEARANCE")?canClearance:canWholesale;}).toList();
