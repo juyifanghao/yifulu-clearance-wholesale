@@ -31,6 +31,11 @@ public final class CaseSupport {
     public Set<String> merchantPermissions(ReadRepository tx,Actor actor,String id){return access.merchantPermissions(tx,actor,id);}
     public Set<String> merchantRoles(ReadRepository tx,Actor actor,String id){return access.merchantRoles(tx,actor,id);}
     public boolean isMerchantMember(ReadRepository tx,Actor actor,String id){return access.isMerchantMember(tx,actor,id);}
+    public void buyer(ReadRepository tx,Actor actor,BuyerRef ref,String permission){access.buyer(tx,actor,ref,permission);}
+    public BuyerOrganization buyerOrganization(ReadRepository tx,Actor actor,String id,String permission){return access.buyerOrganization(tx,actor,id,permission);}
+    public Set<String> buyerOrgPermissions(ReadRepository tx,Actor actor,String id){return access.buyerOrganizationPermissions(tx,actor,id);}
+    public Set<String> buyerOrgRoles(ReadRepository tx,Actor actor,String id){return access.buyerOrganizationRoles(tx,actor,id);}
+    public List<BuyerOrganization> accessibleBuyerOrganizations(ReadRepository tx,Actor actor){return access.accessibleBuyerOrganizations(tx,actor);}
     public long permissionRevision(ReadRepository tx,String scopeType,String scopeId){return access.permissionRevision(tx,scopeType,scopeId);}
     public PermissionRevision bumpPermissionRevision(Repository tx,String scopeType,String scopeId){return access.bumpPermissionRevision(tx,scopeType,scopeId);}
     public AccessContext accessContext(ReadRepository tx,Actor actor){return access.accessContext(tx,actor);}

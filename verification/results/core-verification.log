@@ -2,6 +2,16 @@ PASS T001 Money_nonnegative_and_overflow
 PASS T002 JSON_duplicate_keys_rejected
 PASS T003 JSON_integer_not_truncated
 PASS T004 JSON_unknown_price_rejected
+PASS T200 buyer_org_created_unverified
+PASS T201 buyer_org_role_permission_scopes
+PASS T202 buyer_org_member_revocation_is_immediate
+PASS T203 buyer_org_cannot_escalate_or_cross_scope
+PASS T204 buyer_org_idempotency_and_buyer_ref
+PASS T205 buyer_role_queries_isolate_platform_and_companies
+PASS T206 buyer_org_survives_file_restart
+PASS T207 buyer_org_command_http_route
+PASS T208 buyer_org_concurrent_role_code_unique
+PASS T209 buyer_org_concurrent_binding_unique
 PASS T005 ordinary_buyer_can_purchase
 PASS T006 pending_merchant_cannot_publish
 PASS T007 another_users_qualification_rejected
@@ -113,4 +123,4 @@ PASS T112_aftersales_return_dispute_preserves_full_immutable_timeline
 PASS T113_dashboard_time_window_kpis_scope_isolation_and_phone_masking
 PASS T114_legacy_offer_id_and_listing_stock_id_compatibility
 PASS T115_bootstrap_admin_uses_dynamic_role_binding
-RESULT passed=115 failed=0
+RESULT passed=125 failed=0

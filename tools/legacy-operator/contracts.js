@@ -40,6 +40,11 @@ window.MARKET_CONTRACTS = {
         "$ref": "#/components/schemas/CommandsAppointmentCreate"
       }
     },
+    "buyer.organization.create": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsBuyerOrganizationCreate"
+      }
+    },
     "cart.change": {
       "schema": {
         "$ref": "#/components/schemas/CommandsCartChange"
@@ -499,6 +504,22 @@ window.MARKET_CONTRACTS = {
         "amountCents",
         "payeeRef",
         "receivedAt"
+      ],
+      "type": "object"
+    },
+    "CommandsBuyerOrganizationCreate": {
+      "additionalProperties": false,
+      "properties": {
+        "legalName": {
+          "type": "string"
+        },
+        "subjectType": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "legalName",
+        "subjectType"
       ],
       "type": "object"
     },

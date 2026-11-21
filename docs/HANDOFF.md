@@ -95,11 +95,17 @@ python tools/run_local.py
 权限码只允许来自 `PermissionCatalog`。
 
 - `RoleDefinition` 定义权限集合。
-- `RoleBinding` 把用户绑定到平台或某个商家作用域。
+- `RoleBinding` 把用户绑定到平台、某个商家或某个采购组织作用域。
 - `PermissionRevision` 在授权变化时单调递增。
-- `/api/me` 返回动态角色、权限和商家作用域。
+- `BuyerOrganization` 表示企业或个体经营者采购主体，初始状态固定为 `UNVERIFIED`。
+- `BuyerRef` 区分 `PERSONAL` 与 `ORGANIZATION`，但当前尚未写入 Cart/Order 等交易聚合。
+- `/api/me` 返回动态角色、权限、商家作用域和当前用户可用的采购组织。
 
 不要从请求体读取 `actorId`、`tenantId` 或角色。操作者只来自 Bearer Session。
+
+当前企业采购边界：组织、成员和 `buyer.*` 权限已可管理，但企业订单主体仍在 PR-01-B 开发范围；创建组织不代表可以以组织身份下单、代付或查看组织订单。
+
+实现与验证记录见 [PR-01-A 采购组织与 RBAC](baseline/08-pr01a-buyer-organization-rbac-reimplementation.md)。
 
 ## 5. ID 语义
 

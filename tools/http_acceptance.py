@@ -62,6 +62,12 @@ def run():
   cmd('platform.roles',{'userId':users['reviewer']['userId'],'roles':['REVIEWER']},root);cmd('platform.roles',{'userId':users['finance']['userId'],'roles':['FINANCE']},root);record('真实注册会话和平台角色授权')
   request('GET','/api/me',expected=401,headers={'X-User-Id':users['buyer']['userId'],'X-Role':'ADMIN'});record('伪造请求头不能登录')
   me=request('GET','/api/me',token=buyer);record('普通买家可登录且未获企业/平台权限',not me['platformRoles'] and 'passwordHash' not in me)
+  organization=cmd('buyer.organization.create',{'legalName':'HTTP验收采购企业','subjectType':'ENTERPRISE'},buyer);record('真实HTTP创建未认证采购组织',organization['verificationStatus']=='UNVERIFIED')
+  buyer_role=cmd('role.create',{'scopeType':'BUYER_ORG','scopeId':organization['id'],'code':'HTTP_AUDITOR','name':'HTTP采购审计','permissions':['buyer.order.read']},buyer)
+  cmd('role.binding',{'userId':users['other']['userId'],'roleId':buyer_role['id'],'scopeType':'BUYER_ORG','scopeId':organization['id'],'enabled':True},buyer)
+  other_me=request('GET','/api/me',token=other);record('采购组织成员通过/api/me获得独立作用域',any(item['id']==organization['id'] for item in other_me['buyerOrganizations']))
+  buyer_roles=query('roles',buyer,'buyerOrg',organization['id']);record('采购组织角色查询按组织隔离',any(item['id']==buyer_role['id'] for item in buyer_roles['items']))
+  request('GET','/api/resources/roles/'+buyer_role['id'],token=root,expected=404);record('平台管理员不能绕过采购组织角色隔离')
   proof=evidence(seller,'QUALIFICATION');img=evidence(seller,'PRODUCT')
   merchant=cmd('merchant.apply',{'legalName':'HTTP验收商家','qualificationRef':proof,'categories':['GENERAL','EQUIPMENT']},seller)
   review={'merchantId':merchant['id'],'approve':True,'reason':'仅用于本地验收','payeeRef':'http-test-payee'}

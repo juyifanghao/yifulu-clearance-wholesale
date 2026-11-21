@@ -7,6 +7,7 @@ import java.util.*;
 /** 用例命令。actorId/tenantId 不由请求体携带。金额全部为分，数量为整数销售单位。 */
 public final class Commands {
     private Commands(){}
+    public record BuyerOrganizationCreate(String legalName,String subjectType){}
     public record MerchantApply(String legalName,String qualificationRef,Set<String> categories){}
     public record MerchantReview(String merchantId,boolean approve,String reason,String payeeRef){}
     public record MerchantSuspend(String merchantId,String reason){}

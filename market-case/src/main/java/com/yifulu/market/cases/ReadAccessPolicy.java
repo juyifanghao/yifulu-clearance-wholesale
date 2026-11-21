@@ -34,6 +34,9 @@ public final class ReadAccessPolicy {
             owner = actor.userId();
         } else if (view.equals("vouchers") && "merchant".equals(scope)) {
             throw new BusinessException("FORBIDDEN");
+        } else if (view.equals("buyerOrganizations")) {
+            // 采购组织列表由 /api/me 汇总当前用户拥有和加入的组织，避免 owner 索引假称全量。
+            throw new BusinessException("FORBIDDEN");
         } else if (view.equals("merchants")) {
             s.platform(tx, actor, "platform.merchant.review");
         } else if (view.equals("roles") || view.equals("roleBindings")) {
@@ -67,10 +70,40 @@ public final class ReadAccessPolicy {
     }
 
     public void authorizeResource(ReadRepository tx, Actor actor, Aggregate target, String kind) {
+        s.user(tx, actor);
+        if (kind.equals("buyerOrganizations")) {
+            var organization = (BuyerOrganization) target;
+            require(
+                    organization.enabled()
+                            && (organization.ownerId().equals(actor.userId())
+                            || !s.buyerOrgPermissions(tx, actor, organization.id()).isEmpty()),
+                    "NOT_FOUND"
+            );
+            return;
+        }
+        if (kind.equals("roles")
+                && target instanceof RoleDefinition role
+                && role.scopeType().equals("BUYER_ORG")) {
+            require(
+                    s.buyerOrgPermissions(tx, actor, role.scopeId())
+                            .contains("buyer.role.manage"),
+                    "NOT_FOUND"
+            );
+            return;
+        }
+        if (kind.equals("roleBindings")
+                && target instanceof RoleBinding binding
+                && binding.scopeType().equals("BUYER_ORG")) {
+            require(
+                    s.buyerOrgPermissions(tx, actor, binding.scopeId())
+                            .contains("buyer.member.manage"),
+                    "NOT_FOUND"
+            );
+            return;
+        }
         if (target.ownerId().equals(actor.userId())) {
             return;
         }
-        s.user(tx, actor);
         if (s.platformRoles(tx, actor).contains("ADMIN")) {
             return;
         }

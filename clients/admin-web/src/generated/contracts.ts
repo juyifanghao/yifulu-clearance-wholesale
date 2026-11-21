@@ -71,6 +71,11 @@ export interface CommandsBankVerify {
   voucherId: string;
 }
 
+export interface CommandsBuyerOrganizationCreate {
+  legalName: string;
+  subjectType: string;
+}
+
 export interface CommandsCartChange {
   expectedVersion: number;
   listingId: string;
@@ -411,6 +416,7 @@ export const COMMAND_NAMES = [
   "aftersales.withdraw",
   "appointment.reply",
   "appointment.request",
+  "buyer.organization.create",
   "cart.change",
   "category.save",
   "checkout.preview",
@@ -468,6 +474,7 @@ export interface CommandPayloads {
   "aftersales.withdraw": CommandsAfterSalesId;
   "appointment.reply": CommandsAppointmentReply;
   "appointment.request": CommandsAppointmentCreate;
+  "buyer.organization.create": CommandsBuyerOrganizationCreate;
   "cart.change": CommandsCartChange;
   "category.save": CommandsCategorySave;
   "checkout.preview": CommandsPreview;

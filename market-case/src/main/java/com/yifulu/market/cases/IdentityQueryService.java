@@ -24,6 +24,19 @@ public final class IdentityQueryService {
                     "permissions", merchant.permissions(),
                     "revision", merchant.revision()
             )));
+            var buyerOrganizations = new ArrayList<Map<String, Object>>();
+            for (var organization : s.accessibleBuyerOrganizations(tx, actor)) {
+                buyerOrganizations.add(Map.of(
+                        "id", organization.id(),
+                        "name", organization.legalName(),
+                        "subjectType", organization.subjectType(),
+                        "verificationStatus", organization.verificationStatus(),
+                        "owner", organization.ownerId().equals(context.userId()),
+                        "roles", s.buyerOrgRoles(tx, actor, organization.id()),
+                        "permissions", s.buyerOrgPermissions(tx, actor, organization.id()),
+                        "revision", s.permissionRevision(tx, "BUYER_ORG", organization.id())
+                ));
+            }
             var workspaces = context.availableWorkspaces().stream().map(Enum::name).sorted().toList();
             return Map.of(
                     "id", context.userId(),
@@ -32,7 +45,8 @@ public final class IdentityQueryService {
                     "platformRoles", context.platformRoles(),
                     "permissions", context.platformPermissions(),
                     "platformRevision", context.platformRevision(),
-                    "merchants", merchants
+                    "merchants", merchants,
+                    "buyerOrganizations", buyerOrganizations
             );
         });
     }

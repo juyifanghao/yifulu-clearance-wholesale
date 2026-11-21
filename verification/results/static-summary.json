@@ -85,6 +85,10 @@
       "result": "PASS"
     },
     {
+      "name": "JSON docs\\evidence\\supplier-console\\smoke-summary.json",
+      "result": "PASS"
+    },
+    {
       "name": "JSON docs\\traceability.json",
       "result": "PASS"
     },
@@ -293,7 +297,7 @@
       "result": "PASS"
     }
   ],
-  "passed": 73,
+  "passed": 74,
   "failed": 0,
   "limits": "JSON/XML/Node syntax, Dockerfile version, and report-to-result consistency only. NOT actual WXML compiler or Maven/Spring/MySQL."
 }

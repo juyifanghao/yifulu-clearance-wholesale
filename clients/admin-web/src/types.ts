@@ -75,6 +75,16 @@ export interface LiveUser {
   login: string;
   platformRoles: string[];
   permissions?: string[];
+  buyerOrganizations?: Array<{
+    id: string;
+    name: string;
+    subjectType: "ENTERPRISE" | "SOLE_PROPRIETOR";
+    verificationStatus: "UNVERIFIED" | "VERIFIED" | "REJECTED";
+    owner: boolean;
+    roles: string[];
+    permissions: string[];
+    revision: number;
+  }>;
   merchants: Array<{
     id: string;
     name: string;

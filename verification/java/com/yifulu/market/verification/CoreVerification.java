@@ -65,6 +65,165 @@ public final class CoreVerification {
         check("T002 JSON_duplicate_keys_rejected",()->reject("DUPLICATE_JSON_FIELD",()->new RecordJsonCodec().parse("{\"a\":1,\"a\":2}")));
         check("T003 JSON_integer_not_truncated",()->reject("JSON_INTEGER_REQUIRED",()->new RecordJsonCodec().decode("{\"listingId\":\"a\",\"quantity\":1.5,\"quotationId\":null}",Commands.Selection.class)));
         check("T004 JSON_unknown_price_rejected",()->reject("UNKNOWN_FIELD_price",()->new RecordJsonCodec().decode("{\"checkoutQuoteId\":\"x\",\"price\":0}",Commands.PlaceOrder.class)));
+        test("T200 buyer_org_created_unverified",f->{
+            var organization=f.authorization.createBuyerOrganization(BUYER,f.key(),new Commands.BuyerOrganizationCreate("采购企业甲","ENTERPRISE"));
+            eq(organization.ownerId(),BUYER.userId());
+            eq(organization.verificationStatus(),"UNVERIFIED");
+            yes(f.query.me(BUYER).containsKey("buyerOrganizations"));
+            yes(f.s.uow.readOnly(tx->f.s.buyerOrgPermissions(tx,BUYER,organization.id()).contains("buyer.member.manage")));
+        });
+        test("T201 buyer_org_role_permission_scopes",f->{
+            var first=f.authorization.createBuyerOrganization(BUYER,f.key(),new Commands.BuyerOrganizationCreate("采购公司甲","ENTERPRISE"));
+            var second=f.authorization.createBuyerOrganization(BUYER,f.key(),new Commands.BuyerOrganizationCreate("采购公司乙","ENTERPRISE"));
+            var role=f.authorization.create(BUYER,f.key(),new Commands.RoleCreate("BUYER_ORG",first.id(),"BUYER_READ","采购只读",Set.of("buyer.order.read")));
+            f.authorization.bind(BUYER,f.key(),new Commands.RoleBindingChange(OTHER.userId(),role.id(),"BUYER_ORG",first.id(),true));
+            yes(f.s.uow.readOnly(tx->f.s.buyerOrgPermissions(tx,OTHER,first.id()).contains("buyer.order.read")));
+            yes(f.s.uow.readOnly(tx->f.s.buyerOrgPermissions(tx,OTHER,second.id()).isEmpty()));
+            reject("NOT_FOUND",()->f.query.resource(OTHER,"buyerOrganizations",second.id()));
+            reject("ROLE_SCOPE_MISMATCH",()->f.authorization.bind(BUYER,f.key(),new Commands.RoleBindingChange(OTHER.userId(),role.id(),"BUYER_ORG",second.id(),true)));
+        });
+        test("T202 buyer_org_member_revocation_is_immediate",f->{
+            var organization=f.authorization.createBuyerOrganization(BUYER,f.key(),new Commands.BuyerOrganizationCreate("店铺采购公司","SOLE_PROPRIETOR"));
+            var role=f.authorization.create(BUYER,f.key(),new Commands.RoleCreate("BUYER_ORG",organization.id(),"READ","查看采购订单",Set.of("buyer.order.read")));
+            f.authorization.bind(BUYER,f.key(),new Commands.RoleBindingChange(OTHER.userId(),role.id(),"BUYER_ORG",organization.id(),true));
+            eq(f.query.resource(OTHER,"buyerOrganizations",organization.id()).id(),organization.id());
+            f.authorization.bind(BUYER,f.key(),new Commands.RoleBindingChange(OTHER.userId(),role.id(),"BUYER_ORG",organization.id(),false));
+            reject("NOT_FOUND",()->f.query.resource(OTHER,"buyerOrganizations",organization.id()));
+            yes(f.s.uow.readOnly(tx->f.s.buyerOrgPermissions(tx,OTHER,organization.id()).isEmpty()));
+        });
+        test("T203 buyer_org_cannot_escalate_or_cross_scope",f->{
+            var organization=f.authorization.createBuyerOrganization(BUYER,f.key(),new Commands.BuyerOrganizationCreate("企业主体三","ENTERPRISE"));
+            reject("NOT_FOUND",()->f.authorization.create(SELLER,f.key(),new Commands.RoleCreate("BUYER_ORG",organization.id(),"HACK","越权",Set.of("buyer.order.read"))));
+            reject("ROLE_PERMISSION_SCOPE_MISMATCH",()->f.authorization.create(BUYER,f.key(),new Commands.RoleCreate("BUYER_ORG",organization.id(),"SELLER","越域权限",Set.of("merchant.order.ship"))));
+            var read=f.authorization.create(BUYER,f.key(),new Commands.RoleCreate("BUYER_ORG",organization.id(),"READ","只读",Set.of("buyer.order.read")));
+            reject("NOT_FOUND",()->f.authorization.bind(OTHER,f.key(),new Commands.RoleBindingChange(OTHER.userId(),read.id(),"BUYER_ORG",organization.id(),true)));
+            reject("ROLE_CODE_CONFLICT",()->f.authorization.create(BUYER,f.key(),new Commands.RoleCreate("BUYER_ORG",organization.id(),"READ","重复码",Set.of("buyer.order.read"))));
+        });
+        test("T204 buyer_org_idempotency_and_buyer_ref",f->{
+            var command=new Commands.BuyerOrganizationCreate("测试采购企业","ENTERPRISE");
+            String key=f.key();
+            var first=f.authorization.createBuyerOrganization(BUYER,key,command);
+            var replay=f.authorization.createBuyerOrganization(BUYER,key,command);
+            eq(first.id(),replay.id());
+            reject("IDEMPOTENCY_CONFLICT",()->f.authorization.createBuyerOrganization(BUYER,key,new Commands.BuyerOrganizationCreate("另一名称","ENTERPRISE")));
+            f.s.uow.readOnly(tx->{
+                f.s.buyer(tx,BUYER,BuyerRef.personal(BUYER.userId()),"buyer.order.create");
+                f.s.buyer(tx,BUYER,BuyerRef.organization(first.id()),"buyer.order.create");
+                return null;
+            });
+            reject("NOT_FOUND",()->f.s.uow.readOnly(tx->{
+                f.s.buyer(tx,OTHER,BuyerRef.personal(BUYER.userId()),"buyer.order.create");
+                return null;
+            }));
+            reject("NOT_FOUND",()->f.s.uow.readOnly(tx->{
+                f.s.buyer(tx,OTHER,BuyerRef.organization(first.id()),"buyer.order.create");
+                return null;
+            }));
+        });
+        test("T205 buyer_role_queries_isolate_platform_and_companies",f->{
+            var first=f.authorization.createBuyerOrganization(BUYER,f.key(),new Commands.BuyerOrganizationCreate("采购企业查询甲","ENTERPRISE"));
+            var second=f.authorization.createBuyerOrganization(SELLER,f.key(),new Commands.BuyerOrganizationCreate("采购企业查询乙","ENTERPRISE"));
+            var firstRole=f.authorization.create(BUYER,f.key(),new Commands.RoleCreate("BUYER_ORG",first.id(),"AUDITOR","采购企业甲审计",Set.of("buyer.order.read")));
+            var secondRole=f.authorization.create(SELLER,f.key(),new Commands.RoleCreate("BUYER_ORG",second.id(),"AUDITOR","采购企业乙审计",Set.of("buyer.order.read")));
+            f.authorization.bind(BUYER,f.key(),new Commands.RoleBindingChange(OTHER.userId(),firstRole.id(),"BUYER_ORG",first.id(),true));
+            var roles=f.query.list(BUYER,"roles","buyerOrg",first.id(),null,null);
+            yes(roles.items().stream().anyMatch(row->((RoleDefinition)row).id().equals(firstRole.id())));
+            yes(roles.items().stream().noneMatch(row->((RoleDefinition)row).id().equals(secondRole.id())));
+            reject("NOT_FOUND",()->f.query.resource(ADMIN,"roles",firstRole.id()));
+            reject("NOT_FOUND",()->f.query.resource(OTHER,"roles",secondRole.id()));
+            reject("NOT_FOUND",()->f.query.list(OTHER,"roleBindings","buyerOrg",first.id(),null,null));
+            yes(PermissionCatalog.platform(Set.of("ADMIN")).stream().noneMatch(permission->permission.startsWith("buyer.")));
+        });
+        check("T206 buyer_org_survives_file_restart",()->{
+            try{
+                Path path=Files.createTempDirectory("market-buyer-org-").resolve("db.json");
+                String organizationId;
+                try(var f=new Fixture(new FileUnitOfWork(path,new RecordJsonCodec()))){
+                    organizationId=f.authorization.createBuyerOrganization(BUYER,f.key(),new Commands.BuyerOrganizationCreate("持久化采购企业","ENTERPRISE")).id();
+                }
+                try(var f=new Fixture(new FileUnitOfWork(path,new RecordJsonCodec()))){
+                    yes(f.query.me(BUYER).get("buyerOrganizations").toString().contains(organizationId));
+                }
+            }catch(Exception e){throw new RuntimeException(e);}
+        });
+        test("T207 buyer_org_command_http_route",f->{
+            var router=new com.yifulu.market.trigger.ApiRouter(f.s,f.identity,f.fulfill,f.ops,f.query,f.jobs,f.commands);
+            var registered=f.identity.register("buyer_org_http","Password123456!");
+            String key=f.key();
+            var response=router.handle(new com.yifulu.market.api.Transport.Request(
+                    "POST",
+                    "/api/commands/buyer.organization.create",
+                    Map.of(),
+                    Map.of(
+                            "authorization","Bearer "+registered.token(),
+                            "idempotency-key",key
+                    ),
+                    f.json.encode(new Commands.BuyerOrganizationCreate("HTTP 采购企业","ENTERPRISE")),
+                    "127.0.0.1"
+            ));
+            eq(response.status(),200);
+            yes(f.query.me(new Actor(registered.userId()))
+                    .get("buyerOrganizations").toString().contains("HTTP 采购企业"));
+        });
+        test("T208 buyer_org_concurrent_role_code_unique",f->{
+            var organization=f.authorization.createBuyerOrganization(BUYER,f.key(),new Commands.BuyerOrganizationCreate("并发角色企业","ENTERPRISE"));
+            var command=new Commands.RoleCreate("BUYER_ORG",organization.id(),"CONCURRENT_AUDITOR","并发审计",Set.of("buyer.order.read"));
+            var pool=Executors.newFixedThreadPool(6);
+            var wins=new AtomicInteger();
+            var conflicts=new AtomicInteger();
+            var unexpected=new ConcurrentLinkedQueue<Throwable>();
+            try{
+                var futures=new ArrayList<Future<?>>();
+                for(int i=0;i<12;i++)futures.add(pool.submit(()->{
+                    try{
+                        f.authorization.create(BUYER,f.key(),command);
+                        wins.incrementAndGet();
+                    }catch(BusinessException exception){
+                        if(exception.code().equals("ROLE_CODE_CONFLICT"))conflicts.incrementAndGet();
+                        else unexpected.add(exception);
+                    }catch(Throwable error){
+                        unexpected.add(error);
+                    }
+                }));
+                for(var task:futures)task.get(10,TimeUnit.SECONDS);
+            }catch(Exception e){
+                throw new RuntimeException(e);
+            }finally{
+                pool.shutdownNow();
+            }
+            eq(wins.get(),1);
+            eq(conflicts.get(),11);
+            yes(unexpected.isEmpty());
+            var roles=f.query.list(BUYER,"roles","buyerOrg",organization.id(),null,null);
+            eq(roles.items().size(),1);
+        });
+        test("T209 buyer_org_concurrent_binding_unique",f->{
+            var organization=f.authorization.createBuyerOrganization(BUYER,f.key(),new Commands.BuyerOrganizationCreate("并发成员企业","ENTERPRISE"));
+            var role=f.authorization.create(BUYER,f.key(),new Commands.RoleCreate("BUYER_ORG",organization.id(),"CONCURRENT_READ","并发只读",Set.of("buyer.order.read")));
+            var pool=Executors.newFixedThreadPool(6);
+            var unexpected=new ConcurrentLinkedQueue<Throwable>();
+            try{
+                var futures=new ArrayList<Future<?>>();
+                for(int i=0;i<12;i++)futures.add(pool.submit(()->{
+                    try{
+                        f.authorization.bind(BUYER,f.key(),new Commands.RoleBindingChange(OTHER.userId(),role.id(),"BUYER_ORG",organization.id(),true));
+                    }catch(BusinessException exception){
+                        if(!exception.code().equals("ROLE_BINDING_CONFLICT"))unexpected.add(exception);
+                    }catch(Throwable error){
+                        unexpected.add(error);
+                    }
+                }));
+                for(var task:futures)task.get(10,TimeUnit.SECONDS);
+            }catch(Exception e){
+                throw new RuntimeException(e);
+            }finally{
+                pool.shutdownNow();
+            }
+            yes(unexpected.isEmpty());
+            var bindings=f.query.list(BUYER,"roleBindings","buyerOrg",organization.id(),null,null);
+            eq(bindings.items().size(),1);
+            yes(f.s.uow.readOnly(tx->f.s.buyerOrgPermissions(tx,OTHER,organization.id()).contains("buyer.order.read")));
+        });
         test("T005 ordinary_buyer_can_purchase",f->{var o=f.offer(1,1,10);var order=f.order(o.id(),1);eq(order.ownerId(),BUYER.userId());eq(order.state(),"PENDING_PAYMENT");});
         test("T006 pending_merchant_cannot_publish",f->{var e=f.proof(OTHER,"QUALIFICATION");var m=f.merchantCases.apply(OTHER,f.key(),new Commands.MerchantApply("未审核商家",e.id(),Set.of("GENERAL")));reject("MERCHANT_NOT_ACTIVE",()->f.listings.wholesale(OTHER,f.key(),new Commands.WholesaleCreate(m.id(),"spu","sku","商品","GENERAL","件",1,1,List.of(new WholesaleOffer.Tier(1,1)),"",Set.of("SHIP"),0,"说明",List.of(e.id()),1)));});
         test("T007 another_users_qualification_rejected",f->{var e=f.proof(BUYER,"QUALIFICATION");reject("NOT_FOUND",()->f.merchantCases.apply(OTHER,f.key(),new Commands.MerchantApply("商家",e.id(),Set.of("GENERAL"))));});

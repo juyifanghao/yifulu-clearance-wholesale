@@ -19,6 +19,7 @@ import java.util.*;
 public enum ReadView {
     ORDERS("orders", TradeOrder.class),
     MERCHANTS("merchants", Merchant.class),
+    BUYER_ORGANIZATIONS("buyerOrganizations", BuyerOrganization.class),
     STOREFRONTS("storefronts", Storefront.class),
     CATEGORIES("categories", Category.class),
     REVIEWS("reviews", ReviewRecord.class),

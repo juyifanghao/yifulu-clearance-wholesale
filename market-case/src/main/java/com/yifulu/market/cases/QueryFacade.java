@@ -76,6 +76,16 @@ public final class QueryFacade {
             String cursor,
             String state
     ) {
+        if (scope.equals("buyerOrg")
+                && (view.equals("roles") || view.equals("roleBindings"))) {
+            return resources.listBuyerOrganizationRoles(
+                    actor,
+                    view,
+                    merchantId,
+                    cursor,
+                    state
+            );
+        }
         return resources.list(actor, view, scope, merchantId, cursor, state);
     }
 }

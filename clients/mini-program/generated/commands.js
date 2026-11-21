@@ -9,6 +9,7 @@ const ALL = Object.freeze([
   "aftersales.withdraw",
   "appointment.reply",
   "appointment.request",
+  "buyer.organization.create",
   "cart.change",
   "category.save",
   "checkout.preview",

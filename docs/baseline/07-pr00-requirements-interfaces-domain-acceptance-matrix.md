@@ -3,12 +3,14 @@
 > 范围：**设计交付、非实现验收**。产品规范以 [06 vNext PRD](06-b2b-p0-prd-vnext-dev-baseline.md) 为准，差异以 [04](04-v2.1-to-b2b-p0-delta-migration.md) 为准，执行计划以 [05](05-b2b-p0-implementation-migration-plan.md) 为准。旧代码版本 `main@7c618a3`；以下新增 API **均不在当前可执行路由中**。
 >
 > 具体候选接口见 [openapi-p0-vnext-proposal.json](../api/openapi-p0-vnext-proposal.json)；该文件 `version=0.0.0-pr00-proposal`、`x-implementation-status=proposal-only`，与 `docs/api/openapi.json` 的真实导出分离。先实现再更新导出物，不能反过来宣称 API 已存在。
+>
+> 2026-11-21 更新：PR-01-A 已完成采购组织、组织自定义角色和成员作用域的安全读取；交易主体尚未迁移，仍按下方“设计，未实现”处理交易链路。
 
 ## 1. 需求与契约对照
 
 | 需求及冻结决策 | 受影响 SDD | 设计中的主要 API / 域命令 | 领域事实与关键不变量 | 责任 PR | PR-00 当前状态 |
 |---|---|---|---|---|---|
-| POS-001/POS-002 B / ORG-001～008 | 015、001、014 | `buyer.organization.create`、`buyer.organization.member.change` | BuyerRef/BuyerOrganization/Membership，个人与企业多组织隔离、动态撤权 | 01 | 设计，未实现 |
+| POS-001/POS-002 B / ORG-001～008 | 015、001、014 | `buyer.organization.create`、`role.create`、`role.binding` | BuyerOrganization 与 BUYER_ORG 角色/成员隔离、动态撤权已实现；BuyerRef 交易贯穿未实现 | 01 | PR-01-A 部分实现，PR-01-B 待开发 |
 | ORG-PAY-001 B | 016、007 | 复用 `payment.create`，扩展买方/授权人/真实付款人事实 | 企业订单≠员工个人订单；微信原路退款 | 06 | 设计，未实现 |
 | UNIT-001～008 B、QUANTITY-TECH-001 A | 015、004、005、006 | `cart.scope.change`，后续 `wholesale.*` 兼容升级 | SKU 数量精度 0～3、单价精度 6、固定换算、分币金额与退款守恒 | 02 | 设计，未实现 |
 | PUBLIC/VERIFIED/INQUIRY、QUOTE-001 A | 015、003、004 | `offer.quote.request/issue/accept` | 报价单 1 SKU；未授权价不泄露、单次消费、版本/主体匹配 | 02/05 | 设计，未实现 |

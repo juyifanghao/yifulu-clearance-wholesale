@@ -18,7 +18,10 @@ public final class PermissionCatalog {
             "merchant.wholesale.edit", "merchant.inventory.read", "merchant.inventory.adjust",
             "merchant.quote.read", "merchant.quote.reply", "merchant.order.read",
             "merchant.order.ship", "merchant.pickup.verify", "merchant.aftersales.read",
-            "merchant.aftersales.review", "merchant.refund.request", "merchant.staff.manage", "merchant.shop.edit"
+            "merchant.aftersales.review", "merchant.refund.request", "merchant.staff.manage", "merchant.shop.edit",
+            "buyer.organization.manage", "buyer.member.manage", "buyer.role.manage", "buyer.catalog.read",
+            "buyer.quote.request", "buyer.quote.read", "buyer.cart.manage", "buyer.order.create",
+            "buyer.order.read", "buyer.order.accept", "buyer.payment.create", "buyer.invoice.read"
     );
 
     private static final Map<String, Set<String>> PLATFORM = Map.of(
@@ -45,12 +48,27 @@ public final class PermissionCatalog {
         return MERCHANT.get(code);
     }
 
+    public static Set<String> buyerOwner() {
+        return ALL.stream()
+                .filter(permission -> permission.startsWith("buyer."))
+                .collect(java.util.stream.Collectors.toUnmodifiableSet());
+    }
+
     public static boolean isPreset(String scopeType, String code) {
-        return scopeType.equals("PLATFORM") ? platformPreset(code) != null : merchantPreset(code) != null;
+        return switch (scopeType) {
+            case "PLATFORM" -> platformPreset(code) != null;
+            case "MERCHANT" -> merchantPreset(code) != null;
+            case "BUYER_ORG" -> false;
+            default -> false;
+        };
     }
 
     public static Set<String> preset(String scopeType, String code) {
-        var permissions = scopeType.equals("PLATFORM") ? platformPreset(code) : merchantPreset(code);
+        var permissions = switch (scopeType) {
+            case "PLATFORM" -> platformPreset(code);
+            case "MERCHANT" -> merchantPreset(code);
+            default -> null;
+        };
         if (permissions == null) {
             throw new IllegalArgumentException("Unknown preset role " + scopeType + ":" + code);
         }
@@ -58,7 +76,11 @@ public final class PermissionCatalog {
     }
 
     public static Set<String> platform(Set<String> roles) {
-        if (roles.contains("ADMIN")) return ALL;
+        if (roles.contains("ADMIN")) {
+            return ALL.stream()
+                    .filter(permission -> permission.startsWith("platform."))
+                    .collect(java.util.stream.Collectors.toUnmodifiableSet());
+        }
         var permissions = new TreeSet<String>();
         roles.forEach(role -> permissions.addAll(PLATFORM.getOrDefault(role, Set.of())));
         return Collections.unmodifiableSet(permissions);
