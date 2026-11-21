@@ -17,7 +17,21 @@ concurrency:
 jobs:
   quality-gate:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
+
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: yifulu_market_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -proot --silent"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=30
 
     steps:
       - name: Checkout
@@ -43,6 +57,37 @@ jobs:
 
       - name: Verify core behavior and generated contracts
         run: python tools/verify.py
+
+      - name: Fail when tracked generated artifacts changed
+        run: |
+          git diff --exit-code -- \
+            docs/api/openapi.json \
+            docs/api/command-registry.json \
+            clients/admin-web/src/generated/contracts.ts \
+            clients/mini-program/generated/commands.js \
+            tools/legacy-operator/contracts.js
+
+      - name: Verify production Spring application
+        run: mvn -B -ntp clean verify
+
+      - name: Initialize isolated MySQL schema
+        env:
+          MYSQL_PWD: root
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y default-mysql-client
+          for migration in db/migration/V*.sql; do
+            echo "Applying $migration"
+            mysql -h 127.0.0.1 -uroot --default-character-set=utf8mb4 yifulu_market_test < "$migration"
+          done
+
+      - name: Verify real MySQL transactions and concurrency
+        env:
+          ALLOW_TEST_DATABASE: "true"
+          MYSQL_TEST_URL: jdbc:mysql://127.0.0.1:3306/yifulu_market_test?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC
+          MYSQL_TEST_USER: root
+          MYSQL_TEST_PASSWORD: root
+        run: mvn -B -ntp -Pmysql-it verify
 
       - name: Verify client contracts
         run: node verification/js/client-verification.cjs
