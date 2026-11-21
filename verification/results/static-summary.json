@@ -129,6 +129,10 @@
       "result": "PASS"
     },
     {
+      "name": "JS clients\\mini-program\\generated\\commands.js",
+      "result": "PASS"
+    },
+    {
       "name": "JS clients\\mini-program\\integration\\yifulu-entry-example.js",
       "result": "PASS"
     },
@@ -185,15 +189,11 @@
       "result": "PASS"
     },
     {
-      "name": "JS market-app\\src\\main\\resources\\static\\assets\\contracts.js",
+      "name": "JS tools\\legacy-operator\\contracts.js",
       "result": "PASS"
     },
     {
-      "name": "JS market-app\\src\\main\\resources\\static\\assets\\ui.js",
-      "result": "PASS"
-    },
-    {
-      "name": "JS market-app\\src\\main\\resources\\static\\console\\assets\\index-BnEK1oGZ.js",
+      "name": "JS tools\\legacy-operator\\ui.js",
       "result": "PASS"
     },
     {
@@ -201,7 +201,15 @@
       "result": "PASS"
     },
     {
+      "name": "Python tools\\build_console.py",
+      "result": "PASS"
+    },
+    {
       "name": "Python tools\\check_delivery.py",
+      "result": "PASS"
+    },
+    {
+      "name": "Python tools\\generate_client_contracts.py",
       "result": "PASS"
     },
     {
@@ -281,7 +289,7 @@
       "result": "PASS"
     }
   ],
-  "passed": 70,
+  "passed": 72,
   "failed": 0,
   "limits": "JSON/XML/Node syntax, Dockerfile version, and report-to-result consistency only. NOT actual WXML compiler or Maven/Spring/MySQL."
 }

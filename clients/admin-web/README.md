@@ -25,6 +25,15 @@ npm run dev -- --host 127.0.0.1
 npm run build
 ```
 
+后端同源发布时，从仓库根目录执行：
+
+```bash
+python tools/build_console.py
+```
+
+该命令使用真实 API 模式构建，并把结果同步到后端 `static/console/`。
+`dist` 和 `static/console` 都是生成目录，不应提交。
+
 ## 与后端连接
 
 当前没有设置 `VITE_LIVE_MODE=true` 或 `VITE_API_BASE_URL` 时使用可重复的演示数据，方便做页面和交互验收。连接本地后端时：

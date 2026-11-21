@@ -23,7 +23,7 @@ public final class ApiSchemaExporter {
     public static void main(String[]args)throws Exception{
         Path out=Path.of(args.length==0?"docs/api/openapi.json":args[0]);var paths=new TreeMap<String,Object>();var commands=new TreeMap<String,Object>();
         try(var f=new CoreVerification.Fixture()){
-            var router=new ApiRouter(f.s,f.identity,f.authorization,f.cat,f.checkout,f.pay,f.fulfill,f.after,f.ops,f.query,f.jobs);
+            var router=new ApiRouter(f.s,f.identity,f.fulfill,f.ops,f.query,f.jobs,f.commands);
             router.commandTypes().forEach((name,type)->{var op=operation(schema(type),true);op.put("operationId",name.replace('.','_'));op.put("summary",name);op.put("tags",List.of(name.substring(0,name.indexOf('.'))));paths.put("/api/commands/"+name,Map.of("post",op));commands.put(name,Map.of("javaType",type.getName(),"schema",schema(type)));});
             for(String action:List.of("register","login","wechat")){var op=operation(schema(action.equals("wechat")?ApiRouter.WechatCode.class:ApiRouter.Credentials.class),false);op.put("security",List.of());paths.put("/api/auth/"+action,Map.of("post",op));}
             paths.put("/api/auth/logout",Map.of("post",operation(null,false)));

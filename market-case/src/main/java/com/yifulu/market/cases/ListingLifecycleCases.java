@@ -1,0 +1,423 @@
+package com.yifulu.market.cases;
+
+import com.yifulu.market.domain.catalog.*;
+import com.yifulu.market.domain.inventory.InventoryItem;
+import com.yifulu.market.domain.merchant.Merchant;
+import com.yifulu.market.domain.operations.Records.Evidence;
+import com.yifulu.market.domain.shared.*;
+import com.yifulu.market.domain.wholesale.*;
+import com.yifulu.market.types.*;
+import java.util.*;
+import static com.yifulu.market.types.BusinessException.require;
+
+/** 清仓批次、批发 Offer、审核/下架和内容修订。 */
+public final class ListingLifecycleCases {
+    private final CaseSupport s;
+
+    public ListingLifecycleCases(CaseSupport support) {
+        this.s = support;
+    }
+
+    public ClearanceLot clearance(Actor actor, String key, Commands.ClearanceCreate command) {
+        return s.write(
+                actor,
+                "CreateClearanceLot",
+                key,
+                command,
+                ClearanceLot.class,
+                tx -> s.merchant(tx, actor, command.merchantId(), "merchant.clearance.create"),
+                tx -> {
+                    tx.get(Merchant.class, command.merchantId()).sell(command.category());
+                    s.requireCategory(tx, command.category(), "CLEARANCE");
+                    require(s.now().isBefore(command.expiresAt()), "LISTING_EXPIRED");
+                    s.validation.productImages(tx, actor, command.disclosure().images());
+                    var lot = new ClearanceLot(
+                            s.id("lot"),
+                            0,
+                            command.merchantId(),
+                            command.title(),
+                            command.category(),
+                            command.saleMode(),
+                            command.assets(),
+                            command.priceCents(),
+                            command.negotiable(),
+                            command.disclosure(),
+                            command.deliveryMethods(),
+                            command.deliveryFeeCents(),
+                            command.expiresAt()
+                    );
+                    for (var asset : lot.assets()) {
+                        tx.claim(
+                                "physicalAsset",
+                                s.security.hash(
+                                        command.merchantId() + ":" + asset.assetRef().strip().toUpperCase(Locale.ROOT)
+                                ),
+                                lot.id()
+                        );
+                    }
+                    tx.save(lot, -1);
+                    tx.save(
+                            new InventoryItem(lot.id(), 0, lot.merchantId(), lot.sellableUnits(), 0, 0, false),
+                            -1
+                    );
+                    tx.save(
+                            new Listing(
+                                    lot.id(),
+                                    0,
+                                    lot.merchantId(),
+                                    "CLEARANCE",
+                                    lot.id(),
+                                    lot.version(),
+                                    "PENDING_REVIEW",
+                                    "",
+                                    null,
+                                    lot.id()
+                            ),
+                            -1
+                    );
+                    s.emit(tx, actor, "ClearanceListingSubmitted", lot);
+                    return lot;
+                }
+        );
+    }
+
+    public MixedBatchPolicy mixed(Actor actor, String key, Commands.MixedCreate command) {
+        return s.write(
+                actor,
+                "CreateMixedBatchPolicy",
+                key,
+                command,
+                MixedBatchPolicy.class,
+                tx -> s.merchant(tx, actor, command.merchantId(), "merchant.wholesale.create"),
+                tx -> {
+                    require(
+                            tx.get(Merchant.class, command.merchantId()).state().equals("ACTIVE"),
+                            "MERCHANT_NOT_ACTIVE"
+                    );
+                    var policy = new MixedBatchPolicy(
+                            s.id("mix"),
+                            0,
+                            command.merchantId(),
+                            command.thresholdType(),
+                            command.minimum(),
+                            command.waiveSkuMinimum(),
+                            command.quantityUnit(),
+                            true
+                    );
+                    tx.save(policy, -1);
+                    s.emit(tx, actor, "MixedBatchPolicyCreated", policy);
+                    return policy;
+                }
+        );
+    }
+
+    public WholesaleOffer wholesale(Actor actor, String key, Commands.WholesaleCreate command) {
+        return s.write(
+                actor,
+                "CreateWholesaleOffer",
+                key,
+                command,
+                WholesaleOffer.class,
+                tx -> s.merchant(tx, actor, command.merchantId(), "merchant.wholesale.create"),
+                tx -> {
+                    tx.get(Merchant.class, command.merchantId()).sell(command.category());
+                    s.requireCategory(tx, command.category(), "WHOLESALE");
+                    if (command.mixedGroupId() != null && !command.mixedGroupId().isBlank()) {
+                        require(
+                                tx.get(MixedBatchPolicy.class, command.mixedGroupId())
+                                        .merchantId()
+                                        .equals(command.merchantId()),
+                                "MIXED_GROUP_MISMATCH"
+                        );
+                    }
+                    require(command.stock() >= 0 && command.stock() <= 1_000_000, "INVALID_STOCK");
+                    s.validation.productImages(tx, actor, command.images());
+                    var offer = new WholesaleOffer(
+                            s.id("off"),
+                            0,
+                            command.merchantId(),
+                            command.spuId(),
+                            command.skuCode(),
+                            command.title(),
+                            command.category(),
+                            command.unit(),
+                            command.minOrderQty(),
+                            command.purchaseStep(),
+                            command.tiers(),
+                            command.mixedGroupId(),
+                            command.deliveryMethods(),
+                            command.deliveryFeeCents(),
+                            command.description(),
+                            command.images(),
+                            command.specs()
+                    );
+                    tx.claim(
+                            "merchantSku",
+                            s.security.hash(command.merchantId() + ":" + command.skuCode()),
+                            offer.id()
+                    );
+                    tx.save(offer, -1);
+                    tx.save(
+                            new InventoryItem(
+                                    offer.id(),
+                                    0,
+                                    offer.merchantId(),
+                                    command.stock(),
+                                    0,
+                                    0,
+                                    true
+                            ),
+                            -1
+                    );
+                    tx.save(
+                            new Listing(
+                                    offer.id(),
+                                    0,
+                                    offer.merchantId(),
+                                    "WHOLESALE",
+                                    offer.id(),
+                                    offer.version(),
+                                    "PENDING_REVIEW",
+                                    "",
+                                    null,
+                                    offer.id()
+                            ),
+                            -1
+                    );
+                    s.emit(tx, actor, "WholesaleOfferSubmitted", offer);
+                    return offer;
+                }
+        );
+    }
+
+    public Listing reviewListing(Actor actor, String key, Commands.ListingReview command) {
+        return s.write(actor, "ReviewListing", key, command, Listing.class, tx -> {
+            s.platformAny(tx, actor, Set.of("platform.clearance.review", "platform.wholesale.review"));
+            var listing = tx.get(Listing.class, command.listingId());
+            s.platform(
+                    tx,
+                    actor,
+                    listing.scene().equals("CLEARANCE")
+                            ? "platform.clearance.review"
+                            : "platform.wholesale.review"
+            );
+            require(!s.isMerchantMember(tx, actor, listing.merchantId()), "SELF_APPROVAL_FORBIDDEN");
+        }, tx -> {
+            var listing = tx.get(Listing.class, command.listingId());
+            var merchant = tx.get(Merchant.class, listing.merchantId());
+            require(merchant.state().equals("ACTIVE"), "MERCHANT_NOT_ACTIVE");
+            Object content = listing.scene().equals("CLEARANCE")
+                    ? tx.get(ClearanceLot.class, listing.targetId())
+                    : tx.get(WholesaleOffer.class, listing.targetId());
+            long current = ((Aggregate) content).version();
+            require(current == command.expectedContentVersion(), "CONTENT_VERSION_CONFLICT");
+            var next = listing.review(command.approve(), command.reason(), current, s.now());
+            tx.save(next, listing.version());
+            s.recordReview(
+                    tx,
+                    actor,
+                    listing.merchantId(),
+                    listing.scene() + "_LISTING",
+                    listing.id(),
+                    current,
+                    command.approve() ? "APPROVED" : "REJECTED",
+                    command.reason(),
+                    content
+            );
+            s.emit(tx, actor, command.approve() ? "ListingPublished" : "ListingRejected", next);
+            return next;
+        });
+    }
+
+    public Listing suspendListing(Actor actor, String key, Commands.ListingSuspend command) {
+        return s.write(actor, "SuspendListing", key, command, Listing.class, tx -> {
+            var listing = tx.get(Listing.class, command.listingId());
+            String merchantPermission = listing.scene().equals("CLEARANCE")
+                    ? "merchant.clearance.edit"
+                    : "merchant.wholesale.edit";
+            if (!s.hasMerchantPermission(tx, actor, listing.merchantId(), merchantPermission)) {
+                s.platform(tx, actor, "platform.catalog.manage");
+                require(!s.isMerchantMember(tx, actor, listing.merchantId()), "SELF_APPROVAL_FORBIDDEN");
+            }
+        }, tx -> {
+            var listing = tx.get(Listing.class, command.listingId());
+            var next = listing.suspend(command.reason());
+            tx.save(next, listing.version());
+            s.emit(tx, actor, "ListingSuspended", next);
+            return next;
+        });
+    }
+
+    public Listing resubmitListing(Actor actor, String key, Commands.ListingResubmit command) {
+        return s.write(actor, "ResubmitListing", key, command, Listing.class, tx -> {
+            var listing = tx.get(Listing.class, command.listingId());
+            s.merchant(
+                    tx,
+                    actor,
+                    listing.merchantId(),
+                    listing.scene().equals("CLEARANCE") ? "merchant.clearance.edit" : "merchant.wholesale.edit"
+            );
+        }, tx -> {
+            var listing = tx.get(Listing.class, command.listingId());
+            long version = listing.scene().equals("CLEARANCE")
+                    ? tx.get(ClearanceLot.class, listing.targetId()).version()
+                    : tx.get(WholesaleOffer.class, listing.targetId()).version();
+            var next = listing.resubmit(version);
+            tx.save(next, listing.version());
+            s.emit(tx, actor, "ListingResubmitted", next);
+            return next;
+        });
+    }
+
+    public WholesaleOffer reprice(Actor actor, String key, Commands.Reprice command) {
+        return s.write(
+                actor,
+                "RepriceWholesaleOffer",
+                key,
+                command,
+                WholesaleOffer.class,
+                tx -> s.merchant(
+                        tx,
+                        actor,
+                        tx.get(WholesaleOffer.class, command.offerId()).merchantId(),
+                        "merchant.wholesale.edit"
+                ),
+                tx -> {
+                    var old = tx.get(WholesaleOffer.class, command.offerId());
+                    require(old.version() == command.expectedVersion(), "VERSION_CONFLICT");
+                    var next = old.reprice(command.minOrderQty(), command.purchaseStep(), command.tiers());
+                    tx.save(next, old.version());
+                    var listing = tx.get(Listing.class, old.id());
+                    tx.save(
+                            new Listing(
+                                    listing.id(),
+                                    listing.version() + 1,
+                                    listing.merchantId(),
+                                    listing.scene(),
+                                    listing.targetId(),
+                                    next.version(),
+                                    "PENDING_REVIEW",
+                                    "价规变更重新审核",
+                                    null,
+                                    listing.stockId()
+                            ),
+                            listing.version()
+                    );
+                    s.emit(tx, actor, "WholesaleOfferChanged", next);
+                    return next;
+                }
+        );
+    }
+
+    public ClearanceLot reviseClearance(Actor actor, String key, Commands.ClearanceRevise command) {
+        return s.write(
+                actor,
+                "ReviseClearance",
+                key,
+                command,
+                ClearanceLot.class,
+                tx -> s.merchant(
+                        tx,
+                        actor,
+                        tx.get(ClearanceLot.class, command.lotId()).merchantId(),
+                        "merchant.clearance.edit"
+                ),
+                tx -> {
+                    var old = tx.get(ClearanceLot.class, command.lotId());
+                    require(old.version() == command.expectedVersion(), "VERSION_CONFLICT");
+                    tx.get(Merchant.class, old.merchantId()).sell(old.category());
+                    var listing = tx.get(Listing.class, old.id());
+                    require(!listing.state().equals("PUBLISHED"), "SUSPEND_BEFORE_REVISION");
+                    var stock = tx.get(InventoryItem.class, old.id());
+                    require(stock.reserved() == 0, "RESERVED_LOT_CANNOT_CHANGE");
+                    require(!old.saleMode().equals("TAKE_ALL") || stock.sold() == 0, "LOT_ALREADY_SOLD");
+                    require(command.expiresAt().isAfter(s.now()), "LISTING_EXPIRED");
+                    s.validation.productImages(tx, actor, command.disclosure().images());
+                    var next = new ClearanceLot(
+                            old.id(),
+                            old.version() + 1,
+                            old.merchantId(),
+                            command.title(),
+                            old.category(),
+                            old.saleMode(),
+                            old.assets(),
+                            command.priceCents(),
+                            command.negotiable(),
+                            command.disclosure(),
+                            command.deliveryMethods(),
+                            command.deliveryFeeCents(),
+                            command.expiresAt()
+                    );
+                    tx.save(next, old.version());
+                    tx.save(
+                            new Listing(
+                                    listing.id(),
+                                    listing.version() + 1,
+                                    listing.merchantId(),
+                                    listing.scene(),
+                                    listing.targetId(),
+                                    next.version(),
+                                    "PENDING_REVIEW",
+                                    "修订披露和价格，须重新审核",
+                                    null,
+                                    listing.stockId()
+                            ),
+                            listing.version()
+                    );
+                    s.emit(tx, actor, "ClearanceListingRevised", next);
+                    return next;
+                }
+        );
+    }
+
+    public WholesaleOffer reviseWholesale(Actor actor, String key, Commands.WholesaleRevise command) {
+        return s.write(
+                actor,
+                "ReviseWholesale",
+                key,
+                command,
+                WholesaleOffer.class,
+                tx -> s.merchant(
+                        tx,
+                        actor,
+                        tx.get(WholesaleOffer.class, command.offerId()).merchantId(),
+                        "merchant.wholesale.edit"
+                ),
+                tx -> {
+                    var old = tx.get(WholesaleOffer.class, command.offerId());
+                    require(old.version() == command.expectedVersion(), "VERSION_CONFLICT");
+                    tx.get(Merchant.class, old.merchantId()).sell(old.category());
+                    var listing = tx.get(Listing.class, old.id());
+                    require(!listing.state().equals("PUBLISHED"), "SUSPEND_BEFORE_REVISION");
+                    s.validation.productImages(tx, actor, command.images());
+                    var next = old.revise(
+                            command.title(),
+                            command.description(),
+                            command.images(),
+                            command.deliveryMethods(),
+                            command.deliveryFeeCents(),
+                            command.specs()
+                    );
+                    tx.save(next, old.version());
+                    tx.save(
+                            new Listing(
+                                    listing.id(),
+                                    listing.version() + 1,
+                                    listing.merchantId(),
+                                    listing.scene(),
+                                    listing.targetId(),
+                                    next.version(),
+                                    "PENDING_REVIEW",
+                                    "修订内容，须重新审核",
+                                    null,
+                                    listing.stockId()
+                            ),
+                            listing.version()
+                    );
+                    s.emit(tx, actor, "WholesaleOfferChanged", next);
+                    return next;
+                }
+        );
+    }
+}
+

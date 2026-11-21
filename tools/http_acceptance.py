@@ -94,7 +94,7 @@ def run():
   cmd('refund.confirm',{'refundId':refund['id'],'externalReference':'TEST-HTTP-REFUND','amountCents':refund['amountCents']},finance);record('有独立退款回执后才确认成功',request('GET','/api/resources/refunds/'+refund['id'],token=buyer)['state']=='SUCCEEDED')
   offer=cmd('wholesale.create',{'merchantId':merchant['id'],'spuId':'http-spu','skuCode':'http-sku','title':'批发包装耗材','category':'GENERAL','unit':'件','minOrderQty':20,'purchaseStep':10,'tiers':[{'threshold':1,'unitPriceCents':1000},{'threshold':50,'unitPriceCents':900}],'mixedGroupId':'','deliveryMethods':['SHIP'],'deliveryFeeCents':300,'description':'20件起、每次增加10件','images':[img],'stock':100},seller)
   cmd('listing.review',{'listingId':offer['id'],'expectedContentVersion':offer['version'],'approve':True,'reason':'审核价规'},reviewer)
-  cart=cmd('cart.change',{'offerId':offer['id'],'quantity':20,'expectedVersion':-1},buyer);record('服务端进货车写入')
+  cart=cmd('cart.change',{'listingId':offer['id'],'quantity':20,'expectedVersion':-1},buyer);record('服务端进货车写入')
   cmd('checkout.preview',{'selections':[{'listingId':offer['id'],'quantity':25,'quotationId':''}],'delivery':delivery},buyer,expected=422);record('HTTP拒绝25件的不合法步进')
   bulkpreview=cmd('checkout.preview',{'selections':[{'listingId':offer['id'],'quantity':20,'quotationId':''}],'delivery':delivery},buyer);bulk=cmd('order.place',{'checkoutQuoteId':bulkpreview['id']},buyer)
   bank=cmd('payment.create',{'orderId':bulk['id'],'channel':'BANK'},buyer);voucher=cmd('payment.voucher',{'paymentId':bank['id'],'evidenceIds':[evidence(buyer,'PAYMENT')],'payerNote':'SCREENSHOT-ONLY'},buyer);record('上传银行水单不等于收款',request('GET','/api/resources/payments/'+bank['id'],token=buyer)['state']=='PENDING')

@@ -36,7 +36,7 @@ public final class WechatVerification {
         public RefundFact queryRefund(String m,String p,String n){return refund;}
         public Notification notification(String k,Map<String,String>h,String b){return new Notification("event",refund==null?"TRANSACTION.SUCCESS":"REFUND.SUCCESS",refund==null?fact:null,refund);}
     }
-    static void wechatUser(Fixture f){f.db.transact(tx->{var u=tx.get(UserAccount.class,BUYER.userId());tx.save(new UserAccount(u.id(),u.version()+1,u.login(),u.passwordHash(),"openid-test",u.platformRoles(),true),u.version());return null;});}
+    static void wechatUser(Fixture f){f.db.transact(tx->{var u=tx.get(UserAccount.class,BUYER.userId());tx.save(new UserAccount(u.id(),u.version()+1,u.login(),u.passwordHash(),"openid-test",java.util.Set.of(),true),u.version());return null;});}
     static WechatPayPort.PaymentFact fact(Fixture f,PaymentOrder p){return new WechatPayPort.PaymentFact(p.merchantId(),p.payeeRef(),f.s.security.hash(p.id()).substring(0,32),"wx-tx-test","openid-test",p.amountCents(),"CNY","SUCCESS",f.time.instant());}
     public static void main(String[]args)throws Exception{
         passed=0;failed=0;failures.clear();var generator=KeyPairGenerator.getInstance("RSA");generator.initialize(2048);merchantKey=generator.generateKeyPair();providerKey=generator.generateKeyPair();tmp=Files.createTempDirectory("wx-crypto-test");Files.writeString(tmp.resolve("merchant.pem"),pem("PRIVATE KEY",merchantKey.getPrivate().getEncoded()));Files.writeString(tmp.resolve("provider.pem"),pem("PUBLIC KEY",providerKey.getPublic().getEncoded()));

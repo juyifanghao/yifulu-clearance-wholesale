@@ -1,6 +1,14 @@
+FROM node:22-alpine AS web
+WORKDIR /src/clients/admin-web
+COPY clients/admin-web/package.json clients/admin-web/package-lock.json ./
+RUN npm ci
+COPY clients/admin-web/ ./
+RUN VITE_LIVE_MODE=true npm run build
+
 FROM maven:3.9.9-eclipse-temurin-17 AS build
 WORKDIR /src
 COPY . .
+COPY --from=web /src/clients/admin-web/dist ./market-app/src/main/resources/static/console
 RUN mvn -B -ntp -s config/maven-mirror.xml clean verify && test -s /src/market-app/target/market-app-2.1.0-candidate.jar
 FROM eclipse-temurin:17-jre
 WORKDIR /app

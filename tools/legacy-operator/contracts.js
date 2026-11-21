@@ -1,0 +1,1766 @@
+window.MARKET_CONTRACTS = {
+  "commands": {
+    "aftersales.dispute": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsAfterSalesDispute"
+      }
+    },
+    "aftersales.inspect": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsReturnInspect"
+      }
+    },
+    "aftersales.open": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsAfterSalesOpen"
+      }
+    },
+    "aftersales.return": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsReturnGoods"
+      }
+    },
+    "aftersales.review": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsAfterSalesReview"
+      }
+    },
+    "aftersales.withdraw": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsAfterSalesId"
+      }
+    },
+    "appointment.reply": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsAppointmentReply"
+      }
+    },
+    "appointment.request": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsAppointmentCreate"
+      }
+    },
+    "cart.change": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsCartChange"
+      }
+    },
+    "category.save": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsCategorySave"
+      }
+    },
+    "checkout.preview": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsPreview"
+      }
+    },
+    "clearance.create": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsClearanceCreate"
+      }
+    },
+    "clearance.revise": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsClearanceRevise"
+      }
+    },
+    "evidence.upload": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsEvidenceUpload"
+      }
+    },
+    "finance.reconcile": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsReconcile"
+      }
+    },
+    "inventory.adjust": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsStockAdjust"
+      }
+    },
+    "listing.resubmit": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsListingResubmit"
+      }
+    },
+    "listing.review": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsListingReview"
+      }
+    },
+    "listing.suspend": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsListingSuspend"
+      }
+    },
+    "merchant.apply": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsMerchantApply"
+      }
+    },
+    "merchant.member": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsMemberChange"
+      }
+    },
+    "merchant.restore": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsMerchantRestore"
+      }
+    },
+    "merchant.resubmit": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsMerchantResubmit"
+      }
+    },
+    "merchant.review": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsMerchantReview"
+      }
+    },
+    "merchant.storefront": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsStorefrontSave"
+      }
+    },
+    "merchant.suspend": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsMerchantSuspend"
+      }
+    },
+    "order.cancel": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsOrderId"
+      }
+    },
+    "order.place": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsPlaceOrder"
+      }
+    },
+    "payment.closeUnpaid": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsCloseUnpaid"
+      }
+    },
+    "payment.create": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsPaymentCreate"
+      }
+    },
+    "payment.reverseLate": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsLatePaymentRefund"
+      }
+    },
+    "payment.testConfirm": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsTestPayment"
+      }
+    },
+    "payment.verifyBank": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsBankVerify"
+      }
+    },
+    "payment.voucher": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsVoucherSubmit"
+      }
+    },
+    "platform.roles": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsRoleChange"
+      }
+    },
+    "platform.userStatus": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsUserStatusChange"
+      }
+    },
+    "quotation.accept": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsQuoteId"
+      }
+    },
+    "quotation.issue": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsQuoteIssue"
+      }
+    },
+    "quotation.request": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsQuoteRequest"
+      }
+    },
+    "quotation.withdraw": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsQuoteId"
+      }
+    },
+    "refund.confirm": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsRefundConfirm"
+      }
+    },
+    "refund.request": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsAfterSalesId"
+      }
+    },
+    "role.binding": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsRoleBindingChange"
+      }
+    },
+    "role.create": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsRoleCreate"
+      }
+    },
+    "role.update": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsRoleUpdate"
+      }
+    },
+    "shipment.create": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsShip"
+      }
+    },
+    "shipment.pickup": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsPickup"
+      }
+    },
+    "shipment.receive": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsReceive"
+      }
+    },
+    "wholesale.create": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsWholesaleCreate"
+      }
+    },
+    "wholesale.mixed": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsMixedCreate"
+      }
+    },
+    "wholesale.reprice": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsReprice"
+      }
+    },
+    "wholesale.revise": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsWholesaleRevise"
+      }
+    }
+  },
+  "schemas": {
+    "ApiRouterCredentials": {
+      "additionalProperties": false,
+      "properties": {
+        "login": {
+          "type": "string"
+        },
+        "password": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "login",
+        "password"
+      ],
+      "type": "object"
+    },
+    "ApiRouterPaymentReference": {
+      "additionalProperties": false,
+      "properties": {
+        "paymentId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "paymentId"
+      ],
+      "type": "object"
+    },
+    "ApiRouterRefundReference": {
+      "additionalProperties": false,
+      "properties": {
+        "refundId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "refundId"
+      ],
+      "type": "object"
+    },
+    "ApiRouterWechatCode": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code"
+      ],
+      "type": "object"
+    },
+    "ClearanceLotAssetLine": {
+      "additionalProperties": false,
+      "properties": {
+        "assetRef": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "quantity": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "unit": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "assetRef",
+        "name",
+        "quantity",
+        "unit"
+      ],
+      "type": "object"
+    },
+    "CommandsAfterSalesDispute": {
+      "additionalProperties": false,
+      "properties": {
+        "afterSalesId": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "afterSalesId",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "CommandsAfterSalesId": {
+      "additionalProperties": false,
+      "properties": {
+        "afterSalesId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "afterSalesId"
+      ],
+      "type": "object"
+    },
+    "CommandsAfterSalesOpen": {
+      "additionalProperties": false,
+      "properties": {
+        "evidenceIds": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": false
+        },
+        "includeFreight": {
+          "type": "boolean"
+        },
+        "orderId": {
+          "type": "string"
+        },
+        "quantities": {
+          "additionalProperties": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "type": "object"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "orderId",
+        "type",
+        "quantities",
+        "includeFreight",
+        "reason",
+        "evidenceIds"
+      ],
+      "type": "object"
+    },
+    "CommandsAfterSalesReview": {
+      "additionalProperties": false,
+      "properties": {
+        "afterSalesId": {
+          "type": "string"
+        },
+        "approve": {
+          "type": "boolean"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "afterSalesId",
+        "approve",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "CommandsAppointmentCreate": {
+      "additionalProperties": false,
+      "properties": {
+        "lotId": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "requestedAt": {
+          "format": "date-time",
+          "type": "string"
+        }
+      },
+      "required": [
+        "lotId",
+        "requestedAt",
+        "message"
+      ],
+      "type": "object"
+    },
+    "CommandsAppointmentReply": {
+      "additionalProperties": false,
+      "properties": {
+        "accept": {
+          "type": "boolean"
+        },
+        "appointmentId": {
+          "type": "string"
+        },
+        "reply": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "appointmentId",
+        "reply",
+        "accept"
+      ],
+      "type": "object"
+    },
+    "CommandsBankVerify": {
+      "additionalProperties": false,
+      "properties": {
+        "amountCents": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "approve": {
+          "type": "boolean"
+        },
+        "bankReference": {
+          "type": "string"
+        },
+        "payeeRef": {
+          "type": "string"
+        },
+        "receivedAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "voucherId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "voucherId",
+        "approve",
+        "bankReference",
+        "amountCents",
+        "payeeRef",
+        "receivedAt"
+      ],
+      "type": "object"
+    },
+    "CommandsCartChange": {
+      "additionalProperties": false,
+      "properties": {
+        "expectedVersion": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "listingId": {
+          "type": "string"
+        },
+        "quantity": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "selected": {
+          "nullable": true,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "listingId",
+        "quantity",
+        "expectedVersion"
+      ],
+      "type": "object"
+    },
+    "CommandsCategorySave": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "parentCode": {
+          "type": "string"
+        },
+        "scenes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "sortOrder": {
+          "format": "int32",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "code",
+        "name",
+        "parentCode",
+        "scenes",
+        "sortOrder",
+        "enabled"
+      ],
+      "type": "object"
+    },
+    "CommandsClearanceCreate": {
+      "additionalProperties": false,
+      "properties": {
+        "assets": {
+          "items": {
+            "$ref": "#/components/schemas/ClearanceLotAssetLine"
+          },
+          "type": "array",
+          "uniqueItems": false
+        },
+        "category": {
+          "type": "string"
+        },
+        "deliveryFeeCents": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "deliveryMethods": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "disclosure": {
+          "$ref": "#/components/schemas/Disclosure"
+        },
+        "expiresAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "merchantId": {
+          "type": "string"
+        },
+        "negotiable": {
+          "type": "boolean"
+        },
+        "priceCents": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "saleMode": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "merchantId",
+        "title",
+        "category",
+        "saleMode",
+        "assets",
+        "priceCents",
+        "negotiable",
+        "disclosure",
+        "deliveryMethods",
+        "deliveryFeeCents",
+        "expiresAt"
+      ],
+      "type": "object"
+    },
+    "CommandsClearanceRevise": {
+      "additionalProperties": false,
+      "properties": {
+        "deliveryFeeCents": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "deliveryMethods": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "disclosure": {
+          "$ref": "#/components/schemas/Disclosure"
+        },
+        "expectedVersion": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "expiresAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "lotId": {
+          "type": "string"
+        },
+        "negotiable": {
+          "type": "boolean"
+        },
+        "priceCents": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "lotId",
+        "expectedVersion",
+        "title",
+        "priceCents",
+        "negotiable",
+        "disclosure",
+        "deliveryMethods",
+        "deliveryFeeCents",
+        "expiresAt"
+      ],
+      "type": "object"
+    },
+    "CommandsCloseUnpaid": {
+      "additionalProperties": false,
+      "properties": {
+        "bankCheckReference": {
+          "type": "string"
+        },
+        "orderId": {
+          "type": "string"
+        },
+        "paymentId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "orderId",
+        "paymentId",
+        "bankCheckReference"
+      ],
+      "type": "object"
+    },
+    "CommandsEvidenceUpload": {
+      "additionalProperties": false,
+      "properties": {
+        "base64": {
+          "type": "string"
+        },
+        "mediaType": {
+          "type": "string"
+        },
+        "purpose": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "mediaType",
+        "base64",
+        "purpose"
+      ],
+      "type": "object"
+    },
+    "CommandsLatePaymentRefund": {
+      "additionalProperties": false,
+      "properties": {
+        "orderId": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "orderId",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "CommandsListingResubmit": {
+      "additionalProperties": false,
+      "properties": {
+        "listingId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "listingId"
+      ],
+      "type": "object"
+    },
+    "CommandsListingReview": {
+      "additionalProperties": false,
+      "properties": {
+        "approve": {
+          "type": "boolean"
+        },
+        "expectedContentVersion": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "listingId": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "listingId",
+        "expectedContentVersion",
+        "approve",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "CommandsListingSuspend": {
+      "additionalProperties": false,
+      "properties": {
+        "listingId": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "listingId",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "CommandsMemberChange": {
+      "additionalProperties": false,
+      "properties": {
+        "merchantId": {
+          "type": "string"
+        },
+        "roles": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "userId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "merchantId",
+        "userId",
+        "roles"
+      ],
+      "type": "object"
+    },
+    "CommandsMerchantApply": {
+      "additionalProperties": false,
+      "properties": {
+        "categories": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "legalName": {
+          "type": "string"
+        },
+        "qualificationRef": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "legalName",
+        "qualificationRef",
+        "categories"
+      ],
+      "type": "object"
+    },
+    "CommandsMerchantRestore": {
+      "additionalProperties": false,
+      "properties": {
+        "merchantId": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "merchantId",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "CommandsMerchantResubmit": {
+      "additionalProperties": false,
+      "properties": {
+        "categories": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "merchantId": {
+          "type": "string"
+        },
+        "qualificationRef": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "merchantId",
+        "qualificationRef",
+        "categories"
+      ],
+      "type": "object"
+    },
+    "CommandsMerchantReview": {
+      "additionalProperties": false,
+      "properties": {
+        "approve": {
+          "type": "boolean"
+        },
+        "merchantId": {
+          "type": "string"
+        },
+        "payeeRef": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "merchantId",
+        "approve",
+        "reason",
+        "payeeRef"
+      ],
+      "type": "object"
+    },
+    "CommandsMerchantSuspend": {
+      "additionalProperties": false,
+      "properties": {
+        "merchantId": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "merchantId",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "CommandsMixedCreate": {
+      "additionalProperties": false,
+      "properties": {
+        "merchantId": {
+          "type": "string"
+        },
+        "minimum": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "quantityUnit": {
+          "type": "string"
+        },
+        "thresholdType": {
+          "type": "string"
+        },
+        "waiveSkuMinimum": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "merchantId",
+        "thresholdType",
+        "minimum",
+        "waiveSkuMinimum",
+        "quantityUnit"
+      ],
+      "type": "object"
+    },
+    "CommandsOrderId": {
+      "additionalProperties": false,
+      "properties": {
+        "orderId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "orderId"
+      ],
+      "type": "object"
+    },
+    "CommandsPaymentCreate": {
+      "additionalProperties": false,
+      "properties": {
+        "channel": {
+          "type": "string"
+        },
+        "orderId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "orderId",
+        "channel"
+      ],
+      "type": "object"
+    },
+    "CommandsPickup": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "shipmentId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "shipmentId",
+        "code"
+      ],
+      "type": "object"
+    },
+    "CommandsPlaceOrder": {
+      "additionalProperties": false,
+      "properties": {
+        "checkoutQuoteId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "checkoutQuoteId"
+      ],
+      "type": "object"
+    },
+    "CommandsPreview": {
+      "additionalProperties": false,
+      "properties": {
+        "delivery": {
+          "$ref": "#/components/schemas/Delivery"
+        },
+        "selections": {
+          "items": {
+            "$ref": "#/components/schemas/CommandsSelection"
+          },
+          "type": "array",
+          "uniqueItems": false
+        }
+      },
+      "required": [
+        "selections",
+        "delivery"
+      ],
+      "type": "object"
+    },
+    "CommandsQuoteId": {
+      "additionalProperties": false,
+      "properties": {
+        "quotationId": {
+          "nullable": true,
+          "type": "string"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "CommandsQuoteIssue": {
+      "additionalProperties": false,
+      "properties": {
+        "expiresAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "goodsCents": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "quotationId": {
+          "nullable": true,
+          "type": "string"
+        }
+      },
+      "required": [
+        "goodsCents",
+        "expiresAt"
+      ],
+      "type": "object"
+    },
+    "CommandsQuoteRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "lotId": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "quantity": {
+          "format": "int32",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "lotId",
+        "quantity",
+        "message"
+      ],
+      "type": "object"
+    },
+    "CommandsReceive": {
+      "additionalProperties": false,
+      "properties": {
+        "cumulative": {
+          "additionalProperties": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "type": "object"
+        },
+        "shipmentId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "shipmentId",
+        "cumulative"
+      ],
+      "type": "object"
+    },
+    "CommandsReconcile": {
+      "additionalProperties": false,
+      "properties": {
+        "merchantId": {
+          "type": "string"
+        },
+        "rows": {
+          "items": {
+            "$ref": "#/components/schemas/CommandsStatementRow"
+          },
+          "type": "array",
+          "uniqueItems": false
+        },
+        "sourceReference": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "merchantId",
+        "sourceReference",
+        "rows"
+      ],
+      "type": "object"
+    },
+    "CommandsRefundConfirm": {
+      "additionalProperties": false,
+      "properties": {
+        "amountCents": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "externalReference": {
+          "type": "string"
+        },
+        "refundId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "refundId",
+        "externalReference",
+        "amountCents"
+      ],
+      "type": "object"
+    },
+    "CommandsReprice": {
+      "additionalProperties": false,
+      "properties": {
+        "expectedVersion": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "minOrderQty": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "offerId": {
+          "type": "string"
+        },
+        "purchaseStep": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "tiers": {
+          "items": {
+            "$ref": "#/components/schemas/WholesaleOfferTier"
+          },
+          "type": "array",
+          "uniqueItems": false
+        }
+      },
+      "required": [
+        "offerId",
+        "expectedVersion",
+        "minOrderQty",
+        "purchaseStep",
+        "tiers"
+      ],
+      "type": "object"
+    },
+    "CommandsReturnGoods": {
+      "additionalProperties": false,
+      "properties": {
+        "afterSalesId": {
+          "type": "string"
+        },
+        "carrier": {
+          "type": "string"
+        },
+        "trackingNo": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "afterSalesId",
+        "carrier",
+        "trackingNo"
+      ],
+      "type": "object"
+    },
+    "CommandsReturnInspect": {
+      "additionalProperties": false,
+      "properties": {
+        "afterSalesId": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "afterSalesId",
+        "note"
+      ],
+      "type": "object"
+    },
+    "CommandsRoleBindingChange": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "roleId": {
+          "type": "string"
+        },
+        "scopeId": {
+          "type": "string"
+        },
+        "scopeType": {
+          "type": "string"
+        },
+        "userId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "userId",
+        "roleId",
+        "scopeType",
+        "scopeId",
+        "enabled"
+      ],
+      "type": "object"
+    },
+    "CommandsRoleChange": {
+      "additionalProperties": false,
+      "properties": {
+        "roles": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "userId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "userId",
+        "roles"
+      ],
+      "type": "object"
+    },
+    "CommandsRoleCreate": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "permissions": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "scopeId": {
+          "type": "string"
+        },
+        "scopeType": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "scopeType",
+        "scopeId",
+        "code",
+        "name",
+        "permissions"
+      ],
+      "type": "object"
+    },
+    "CommandsRoleUpdate": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "permissions": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "roleId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "roleId",
+        "name",
+        "permissions",
+        "enabled"
+      ],
+      "type": "object"
+    },
+    "CommandsSelection": {
+      "additionalProperties": false,
+      "properties": {
+        "listingId": {
+          "type": "string"
+        },
+        "quantity": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "quotationId": {
+          "nullable": true,
+          "type": "string"
+        }
+      },
+      "required": [
+        "listingId",
+        "quantity"
+      ],
+      "type": "object"
+    },
+    "CommandsShip": {
+      "additionalProperties": false,
+      "properties": {
+        "carrier": {
+          "type": "string"
+        },
+        "orderId": {
+          "type": "string"
+        },
+        "pickupExpiresAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "pickupLocation": {
+          "type": "string"
+        },
+        "quantities": {
+          "additionalProperties": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "type": "object"
+        },
+        "trackingNo": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "orderId",
+        "quantities",
+        "carrier",
+        "trackingNo",
+        "pickupLocation",
+        "pickupExpiresAt"
+      ],
+      "type": "object"
+    },
+    "CommandsStatementRow": {
+      "additionalProperties": false,
+      "properties": {
+        "paidCents": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "providerTradeNo": {
+          "type": "string"
+        },
+        "refundedCents": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "providerTradeNo",
+        "paidCents",
+        "refundedCents"
+      ],
+      "type": "object"
+    },
+    "CommandsStockAdjust": {
+      "additionalProperties": false,
+      "properties": {
+        "delta": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "expectedVersion": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "stockId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "stockId",
+        "expectedVersion",
+        "delta",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "CommandsStorefrontSave": {
+      "additionalProperties": false,
+      "properties": {
+        "intro": {
+          "type": "string"
+        },
+        "logoRef": {
+          "type": "string"
+        },
+        "merchantId": {
+          "type": "string"
+        },
+        "pickupAddress": {
+          "type": "string"
+        },
+        "servicePhone": {
+          "type": "string"
+        },
+        "shopName": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "merchantId",
+        "shopName",
+        "logoRef",
+        "intro",
+        "servicePhone",
+        "pickupAddress"
+      ],
+      "type": "object"
+    },
+    "CommandsTestPayment": {
+      "additionalProperties": false,
+      "properties": {
+        "amountCents": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "payeeRef": {
+          "type": "string"
+        },
+        "paymentId": {
+          "type": "string"
+        },
+        "providerTradeNo": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "paymentId",
+        "amountCents",
+        "payeeRef",
+        "providerTradeNo"
+      ],
+      "type": "object"
+    },
+    "CommandsUserStatusChange": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "userId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "userId",
+        "enabled",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "CommandsVoucherSubmit": {
+      "additionalProperties": false,
+      "properties": {
+        "evidenceIds": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": false
+        },
+        "payerNote": {
+          "type": "string"
+        },
+        "paymentId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "paymentId",
+        "evidenceIds",
+        "payerNote"
+      ],
+      "type": "object"
+    },
+    "CommandsWholesaleCreate": {
+      "additionalProperties": false,
+      "properties": {
+        "category": {
+          "type": "string"
+        },
+        "deliveryFeeCents": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "deliveryMethods": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "description": {
+          "type": "string"
+        },
+        "images": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": false
+        },
+        "merchantId": {
+          "type": "string"
+        },
+        "minOrderQty": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "mixedGroupId": {
+          "type": "string"
+        },
+        "purchaseStep": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "skuCode": {
+          "type": "string"
+        },
+        "specs": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "nullable": true,
+          "type": "object"
+        },
+        "spuId": {
+          "type": "string"
+        },
+        "stock": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "tiers": {
+          "items": {
+            "$ref": "#/components/schemas/WholesaleOfferTier"
+          },
+          "type": "array",
+          "uniqueItems": false
+        },
+        "title": {
+          "type": "string"
+        },
+        "unit": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "merchantId",
+        "spuId",
+        "skuCode",
+        "title",
+        "category",
+        "unit",
+        "minOrderQty",
+        "purchaseStep",
+        "tiers",
+        "mixedGroupId",
+        "deliveryMethods",
+        "deliveryFeeCents",
+        "description",
+        "images",
+        "stock"
+      ],
+      "type": "object"
+    },
+    "CommandsWholesaleRevise": {
+      "additionalProperties": false,
+      "properties": {
+        "deliveryFeeCents": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "deliveryMethods": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "description": {
+          "type": "string"
+        },
+        "expectedVersion": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "images": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": false
+        },
+        "offerId": {
+          "type": "string"
+        },
+        "specs": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "nullable": true,
+          "type": "object"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "offerId",
+        "expectedVersion",
+        "title",
+        "description",
+        "images",
+        "deliveryMethods",
+        "deliveryFeeCents"
+      ],
+      "type": "object"
+    },
+    "Delivery": {
+      "additionalProperties": false,
+      "properties": {
+        "address": {
+          "type": "string"
+        },
+        "method": {
+          "type": "string"
+        },
+        "phone": {
+          "type": "string"
+        },
+        "receiver": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "method",
+        "receiver",
+        "phone",
+        "address"
+      ],
+      "type": "object"
+    },
+    "Disclosure": {
+      "additionalProperties": false,
+      "properties": {
+        "afterSalesTerms": {
+          "type": "string"
+        },
+        "condition": {
+          "type": "string"
+        },
+        "defects": {
+          "type": "string"
+        },
+        "handoverTerms": {
+          "type": "string"
+        },
+        "images": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": false
+        },
+        "manufactureYear": {
+          "format": "int32",
+          "nullable": true,
+          "type": "integer"
+        },
+        "ownershipDeclaration": {
+          "nullable": true,
+          "type": "string"
+        },
+        "policyVersion": {
+          "type": "string"
+        },
+        "publicLocation": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "condition",
+        "defects",
+        "publicLocation",
+        "images",
+        "handoverTerms",
+        "afterSalesTerms",
+        "policyVersion"
+      ],
+      "type": "object"
+    },
+    "WholesaleOfferTier": {
+      "additionalProperties": false,
+      "properties": {
+        "threshold": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "unitPriceCents": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "threshold",
+        "unitPriceCents"
+      ],
+      "type": "object"
+    }
+  }
+};

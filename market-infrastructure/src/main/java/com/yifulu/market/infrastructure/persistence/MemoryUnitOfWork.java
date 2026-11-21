@@ -13,7 +13,7 @@ public class MemoryUnitOfWork implements UnitOfWork {
     @Override public synchronized <T>T transact(Function<Repository,T> work){
         var next=new HashMap<>(data);var unique=new HashMap<>(claims);T result=work.apply(new Tx(next,unique,false));commit(next,unique);return result;
     }
-    @Override public synchronized <T>T readOnly(Function<Repository,T> work){
+    @Override public synchronized <T>T readOnly(Function<ReadRepository,T> work){
         return work.apply(new Tx(data,claims,true));
     }
     protected static final class Tx implements Repository {

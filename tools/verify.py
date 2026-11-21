@@ -17,6 +17,14 @@ r=subprocess.run(cmd,cwd=ROOT,text=True,encoding='utf-8',errors='replace',stdout
 print(f'JDK source compile: {len(sources)} production + {len(tests)} verification files; exit={r.returncode}')
 if r.returncode: print(r.stdout);sys.exit(r.returncode)
 
+schema=subprocess.run(['java','-Dfile.encoding=UTF-8','-Dsun.stdout.encoding=UTF-8','-Dsun.stderr.encoding=UTF-8','-cp',str(BUILD),'com.yifulu.market.verification.ApiSchemaExporter'],cwd=ROOT,text=True,encoding='utf-8',errors='replace',stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
+(LOG/'openapi-export.log').write_text(schema.stdout,encoding='utf-8')
+print(schema.stdout.strip())
+if schema.returncode:sys.exit(schema.returncode)
+generated=subprocess.run([sys.executable,str(ROOT/'tools/generate_client_contracts.py')],cwd=ROOT,text=True,encoding='utf-8',errors='replace',stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
+print(generated.stdout.strip())
+if generated.returncode:sys.exit(generated.returncode)
+
 combined=[];exit_code=0;suites={}
 for suite,name in [('CoreVerification','core'),('WechatVerification','wechat')]:
     r=subprocess.run(['java','-Dfile.encoding=UTF-8','-Dsun.stdout.encoding=UTF-8','-Dsun.stderr.encoding=UTF-8','-ea','-cp',str(BUILD),'com.yifulu.market.verification.'+suite],cwd=ROOT,text=True,encoding='utf-8',errors='replace',stdout=subprocess.PIPE,stderr=subprocess.STDOUT)

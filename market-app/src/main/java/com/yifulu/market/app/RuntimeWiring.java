@@ -23,11 +23,28 @@ public final class RuntimeWiring implements AutoCloseable {
         var categories=new HashSet<>(Arrays.asList(env.getOrDefault("ALLOWED_CATEGORIES","GENERAL,EQUIPMENT,PACKAGING").split(",")));
         var settings=new Settings(live,categories,Boolean.parseBoolean(env.getOrDefault("BANK_TRANSFER_ENABLED","false")),Boolean.parseBoolean(env.getOrDefault("TEST_PAYMENTS_ENABLED",live?"false":"true")),env.get("FUNDS_APPROVAL_REF"),env.get("CATEGORY_APPROVAL_REF"),Duration.ofMinutes(Long.parseLong(env.getOrDefault("RESERVATION_MINUTES","30"))),Duration.ofMinutes(5),Duration.ofDays(7));
         support=new CaseSupport(uow,codec,security,Clock.systemUTC(),settings);
-        identity=new IdentityCases(support,new WechatIdentityAdapter(env.get("WECHAT_APP_ID"),env.get("WECHAT_APP_SECRET"),codec));
+        var authorization=new AuthorizationCases(support);
+        identity=new IdentityCases(support,new WechatIdentityAdapter(env.get("WECHAT_APP_ID"),env.get("WECHAT_APP_SECRET"),codec),authorization);
         if(env.containsKey("BOOTSTRAP_ADMIN_LOGIN"))identity.bootstrap(required(env,"BOOTSTRAP_ADMIN_LOGIN"),required(env,"BOOTSTRAP_ADMIN_PASSWORD"));
-        var gateway=WechatV3Gateway.fromEnvironment(env,codec,Clock.systemUTC());var authorization=new AuthorizationCases(support);var catalog=new CatalogCases(support);var checkout=new CheckoutCases(support);var payments=new PaymentCases(support,gateway);var fulfillment=new FulfillmentCases(support);var afterSales=new AfterSalesCases(support);var operations=new OperationsCases(support,new LocalBlobStore(dataDir.resolve("private-evidence")));var queries=new QueryCases(support);jobs=new ReliabilityJobs(support,payments);
+        authorization.migrateLegacyRoles();
+        var gateway=WechatV3Gateway.fromEnvironment(env,codec,Clock.systemUTC());
+        var merchant=new MerchantOnboardingCases(support,authorization);
+        var listing=new ListingLifecycleCases(support);
+        var inventory=new InventoryCases(support);
+        var cart=new CartCases(support);
+        var quotations=new QuotationCases(support);
+        var appointments=new AppointmentCases(support);
+        var checkout=new CheckoutCases(support);
+        var payments=new PaymentCases(support,gateway);
+        var fulfillment=new FulfillmentCases(support);
+        var afterSales=new AfterSalesCases(support);
+        var operations=new OperationsCases(support,new LocalBlobStore(dataDir.resolve("private-evidence")));
+        var queries=new QueryFacade(support);
+        jobs=new ReliabilityJobs(support,payments);
         wechat=Boolean.parseBoolean(env.getOrDefault("WECHAT_PAY_ENABLED","false"))?new WechatPaymentCases(support,payments,afterSales,gateway):null;
-        router=new ApiRouter(support,identity,authorization,catalog,checkout,payments,fulfillment,afterSales,operations,queries,jobs);if(wechat!=null)router.enableWechat(wechat);
+        var commandCatalog=CommandCatalog.standard(merchant,listing,inventory,cart,quotations,appointments,checkout,payments,fulfillment,afterSales,operations,identity,authorization);
+        router=new ApiRouter(support,identity,fulfillment,operations,queries,jobs,commandCatalog);
+        if(wechat!=null)router.enableWechat(wechat);
     }
     private static String required(Map<String,String>env,String key){String v=env.get(key);if(v==null||v.isBlank())throw new IllegalArgumentException("Missing "+key);return v;}
     public void close(){uow.close();}

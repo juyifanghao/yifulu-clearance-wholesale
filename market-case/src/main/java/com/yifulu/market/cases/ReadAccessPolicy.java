@@ -1,0 +1,284 @@
+package com.yifulu.market.cases;
+
+import com.yifulu.market.domain.catalog.*;
+import com.yifulu.market.domain.identity.*;
+import com.yifulu.market.domain.operations.Records.*;
+import com.yifulu.market.domain.shared.*;
+import com.yifulu.market.types.*;
+import java.util.*;
+import static com.yifulu.market.types.BusinessException.require;
+
+/** 查询视图与资源的授权矩阵。 */
+public final class ReadAccessPolicy {
+    public record ListScope(String ownerId, String merchantId) {}
+
+    private static final Set<String> BUYER_VIEWS =
+            Set.of("listings", "inventory", "offers", "lots", "mixed", "reviews", "storefronts", "categories");
+    private final CaseSupport s;
+
+    public ReadAccessPolicy(CaseSupport support) {
+        this.s = support;
+    }
+
+    public ListScope listScope(
+            ReadRepository tx,
+            Actor actor,
+            String view,
+            String scope,
+            String merchantId
+    ) {
+        s.user(tx, actor);
+        String owner = null;
+        String merchant = null;
+        if (view.equals("inbox")) {
+            owner = actor.userId();
+        } else if (view.equals("vouchers") && "merchant".equals(scope)) {
+            throw new BusinessException("FORBIDDEN");
+        } else if (view.equals("merchants")) {
+            s.platform(tx, actor, "platform.merchant.review");
+        } else if (view.equals("roles") || view.equals("roleBindings")) {
+            if ("platform".equals(scope)) {
+                merchant = "";
+                s.platform(tx, actor, "platform.role.manage");
+            } else if ("merchant".equals(scope)) {
+                merchant = Checks.text(merchantId, "MERCHANT", 80);
+                s.merchant(tx, actor, merchant, "merchant.staff.manage");
+            } else {
+                throw new BusinessException("FORBIDDEN");
+            }
+        } else if (view.equals("audit")) {
+            s.platform(tx, actor, "platform.audit.read");
+        } else if (view.equals("categories")) {
+            s.platform(tx, actor, "platform.catalog.manage");
+        } else if (view.equals("outbox")) {
+            s.role(tx, actor, "ADMIN");
+        } else if (view.equals("reconciliation")) {
+            s.platform(tx, actor, "platform.reconciliation.read");
+        } else if ("platform".equals(scope)) {
+            platformRead(tx, actor, view);
+        } else if ("merchant".equals(scope)) {
+            merchant = Checks.text(merchantId, "MERCHANT", 80);
+            s.merchantAny(tx, actor, merchant, merchantReadPermissions(view));
+        } else {
+            require(!BUYER_VIEWS.contains(view), "FORBIDDEN");
+            owner = actor.userId();
+        }
+        return new ListScope(owner, merchant);
+    }
+
+    public void authorizeResource(ReadRepository tx, Actor actor, Aggregate target, String kind) {
+        if (target.ownerId().equals(actor.userId())) {
+            return;
+        }
+        s.user(tx, actor);
+        if (s.platformRoles(tx, actor).contains("ADMIN")) {
+            return;
+        }
+        if (Set.of("roles", "roleBindings").contains(kind)) {
+            if (target.merchantId().isBlank()
+                    ? s.hasPlatformPermission(tx, actor, "platform.role.manage")
+                    : s.hasMerchantPermission(tx, actor, target.merchantId(), "merchant.staff.manage")) {
+                return;
+            }
+            throw new BusinessException("NOT_FOUND");
+        }
+        if (kind.equals("audit") && s.hasPlatformPermission(tx, actor, "platform.audit.read")) {
+            return;
+        }
+        if (kind.equals("categories") && s.hasPlatformPermission(tx, actor, "platform.catalog.manage")) {
+            return;
+        }
+        if (kind.equals("reviews")
+                && s.hasPlatformAny(
+                        tx,
+                        actor,
+                        Set.of(
+                                "platform.merchant.review",
+                                "platform.clearance.review",
+                                "platform.wholesale.review",
+                                "platform.audit.read"
+                        )
+                )) {
+            return;
+        }
+        if (kind.equals("storefronts") && s.hasPlatformPermission(tx, actor, "platform.merchant.review")) {
+            return;
+        }
+        if (kind.equals("merchants") && s.hasPlatformPermission(tx, actor, "platform.merchant.review")) {
+            return;
+        }
+        if (kind.equals("lots")
+                && s.hasPlatformAny(
+                        tx,
+                        actor,
+                        Set.of("platform.clearance.review", "platform.catalog.manage")
+                )) {
+            return;
+        }
+        if (Set.of("offers", "mixed").contains(kind)
+                && s.hasPlatformAny(
+                        tx,
+                        actor,
+                        Set.of("platform.wholesale.review", "platform.catalog.manage")
+                )) {
+            return;
+        }
+        if (kind.equals("listings")) {
+            String scenePermission = ((Listing) target).scene().equals("CLEARANCE")
+                    ? "platform.clearance.review"
+                    : "platform.wholesale.review";
+            if (s.hasPlatformAny(tx, actor, Set.of(scenePermission, "platform.catalog.manage"))) {
+                return;
+            }
+        }
+        if (Set.of("payments", "vouchers", "refunds").contains(kind)
+                && s.hasPlatformAny(
+                        tx,
+                        actor,
+                        Set.of("platform.payment.verify", "platform.reconciliation.read")
+                )) {
+            return;
+        }
+        if (kind.equals("reconciliation")
+                && s.hasPlatformPermission(tx, actor, "platform.reconciliation.read")) {
+            return;
+        }
+        if (kind.equals("orders")
+                && s.hasPlatformAny(
+                        tx,
+                        actor,
+                        Set.of("platform.order.read", "platform.aftersales.decide", "platform.payment.verify")
+                )) {
+            return;
+        }
+        if (kind.equals("shipments") && s.hasPlatformPermission(tx, actor, "platform.order.read")) {
+            return;
+        }
+        if (kind.equals("aftersales")
+                && s.hasPlatformPermission(tx, actor, "platform.aftersales.decide")) {
+            return;
+        }
+        if (!target.merchantId().isBlank()
+                && !Set.of("vouchers", "reconciliation", "inbox", "audit", "outbox").contains(kind)) {
+            if (kind.equals("merchants")
+                    && !s.merchantPermissions(tx, actor, target.merchantId()).isEmpty()) {
+                return;
+            }
+            if (kind.equals("listings")) {
+                var permissions = ((Listing) target).scene().equals("CLEARANCE")
+                        ? Set.of("merchant.clearance.create", "merchant.clearance.edit", "merchant.inventory.read")
+                        : Set.of(
+                                "merchant.wholesale.create",
+                                "merchant.wholesale.edit",
+                                "merchant.inventory.read"
+                        );
+                if (s.hasMerchantAny(tx, actor, target.merchantId(), permissions)) {
+                    return;
+                }
+            } else if (!kind.equals("merchants")
+                    && s.hasMerchantAny(
+                            tx,
+                            actor,
+                            target.merchantId(),
+                            merchantReadPermissions(kind)
+                    )) {
+                return;
+            }
+        }
+        throw new BusinessException("NOT_FOUND");
+    }
+
+    private void platformRead(ReadRepository tx, Actor actor, String view) {
+        switch (view) {
+            case "merchants", "storefronts" -> s.platform(tx, actor, "platform.merchant.review");
+            case "reviews" -> s.platformAny(
+                    tx,
+                    actor,
+                    Set.of(
+                            "platform.merchant.review",
+                            "platform.clearance.review",
+                            "platform.wholesale.review",
+                            "platform.audit.read"
+                    )
+            );
+            case "lots" -> s.platformAny(
+                    tx,
+                    actor,
+                    Set.of("platform.clearance.review", "platform.catalog.manage")
+            );
+            case "offers", "mixed" -> s.platformAny(
+                    tx,
+                    actor,
+                    Set.of("platform.wholesale.review", "platform.catalog.manage")
+            );
+            case "listings" -> s.platformAny(
+                    tx,
+                    actor,
+                    Set.of(
+                            "platform.clearance.review",
+                            "platform.wholesale.review",
+                            "platform.catalog.manage"
+                    )
+            );
+            case "payments", "vouchers", "refunds" -> s.platformAny(
+                    tx,
+                    actor,
+                    Set.of("platform.payment.verify", "platform.reconciliation.read")
+            );
+            case "reconciliation" -> s.platform(tx, actor, "platform.reconciliation.read");
+            case "aftersales" -> s.platform(tx, actor, "platform.aftersales.decide");
+            case "orders", "shipments" -> s.platformAny(
+                    tx,
+                    actor,
+                    Set.of("platform.order.read", "platform.aftersales.decide")
+            );
+            default -> throw new BusinessException("FORBIDDEN");
+        }
+    }
+
+    private Set<String> merchantReadPermissions(String kind) {
+        return switch (kind) {
+            case "lots" -> Set.of(
+                    "merchant.clearance.create",
+                    "merchant.clearance.edit",
+                    "merchant.inventory.read"
+            );
+            case "offers", "mixed" -> Set.of(
+                    "merchant.wholesale.create",
+                    "merchant.wholesale.edit",
+                    "merchant.inventory.read"
+            );
+            case "listings" -> Set.of(
+                    "merchant.clearance.create",
+                    "merchant.clearance.edit",
+                    "merchant.wholesale.create",
+                    "merchant.wholesale.edit",
+                    "merchant.inventory.read"
+            );
+            case "inventory" -> Set.of("merchant.inventory.read", "merchant.inventory.adjust");
+            case "quotes", "appointments" -> Set.of("merchant.quote.read", "merchant.quote.reply");
+            case "roles", "roleBindings" -> Set.of("merchant.staff.manage");
+            case "storefronts" -> Set.of("merchant.shop.edit", "merchant.staff.manage");
+            case "reviews" -> Set.of(
+                    "merchant.clearance.create",
+                    "merchant.clearance.edit",
+                    "merchant.wholesale.create",
+                    "merchant.wholesale.edit",
+                    "merchant.shop.edit",
+                    "merchant.staff.manage"
+            );
+            case "aftersales", "payments", "refunds" -> Set.of(
+                    "merchant.aftersales.read",
+                    "merchant.aftersales.review",
+                    "merchant.refund.request"
+            );
+            case "orders", "shipments" -> Set.of(
+                    "merchant.order.read",
+                    "merchant.order.ship",
+                    "merchant.pickup.verify"
+            );
+            default -> throw new BusinessException("FORBIDDEN");
+        };
+    }
+}
+

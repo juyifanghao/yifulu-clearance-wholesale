@@ -13,7 +13,11 @@ export type Section =
   | "settings";
 
 export type ProductMode = "clearance" | "wholesale";
-export type ProductStatus = "PUBLISHED" | "PENDING_REVIEW" | "REJECTED" | "SUSPENDED";
+export type ProductStatus =
+  | "PUBLISHED"
+  | "PENDING_REVIEW"
+  | "REJECTED"
+  | "SUSPENDED";
 
 export interface Product {
   id: string;
@@ -55,7 +59,14 @@ export interface LiveUser {
   login: string;
   platformRoles: string[];
   permissions?: string[];
-  merchants: Array<{ id: string; name: string; state: string; owner: boolean; roles: string[]; permissions?: string[] }>;
+  merchants: Array<{
+    id: string;
+    name: string;
+    state: string;
+    owner: boolean;
+    roles: string[];
+    permissions?: string[];
+  }>;
 }
 
 export interface Merchant {

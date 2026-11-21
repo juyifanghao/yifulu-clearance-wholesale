@@ -22,7 +22,7 @@ public final class JdbcUnitOfWork implements UnitOfWork {
         try{T result=work.apply(new Tx(connection,true));connection.commit();return result;}
         catch(RuntimeException|Error e){try{connection.rollback();}catch(SQLException rollback){e.addSuppressed(rollback);}throw e;}
     }catch(SQLException e){throw sqlError(e);}}
-    @Override public <T>T readOnly(Function<Repository,T> work){try(var connection=factory.open()){
+    @Override public <T>T readOnly(Function<ReadRepository,T> work){try(var connection=factory.open()){
         connection.setAutoCommit(false);connection.setReadOnly(true);connection.setTransactionIsolation(Connection.TRANSACTION_REPEATABLE_READ);
         try{T result=work.apply(new Tx(connection,false));connection.rollback();return result;}
         finally{try{connection.setReadOnly(false);}catch(SQLException ignored){}}
@@ -65,9 +65,9 @@ public final class JdbcUnitOfWork implements UnitOfWork {
         public void save(Aggregate a,long expected){
             if(!locking)throw new UnsupportedOperationException("READ_ONLY_TRANSACTION");
             BusinessException.require(expected==-1?a.version()==0:a.version()>expected,"INVALID_AGGREGATE_VERSION");
-            String sql=expected==-1?"INSERT INTO aggregate_snapshot(owner_id,merchant_id,aggregate_state,version,payload,aggregate_type,aggregate_id) VALUES(?,?,?,?,?,?,?)":"UPDATE aggregate_snapshot SET owner_id=?,merchant_id=?,aggregate_state=?,version=?,payload=? WHERE aggregate_type=? AND aggregate_id=? AND version=?";
+            String sql=expected==-1?"INSERT INTO aggregate_snapshot(owner_id,merchant_id,aggregate_state,version,payload,payload_schema_version,aggregate_type,aggregate_id) VALUES(?,?,?,?,?,?,?,?)":"UPDATE aggregate_snapshot SET owner_id=?,merchant_id=?,aggregate_state=?,version=?,payload=?,payload_schema_version=? WHERE aggregate_type=? AND aggregate_id=? AND version=?";
             try(var p=c.prepareStatement(sql)){
-                p.setString(1,a.ownerId());p.setString(2,a.merchantId());p.setString(3,a.state());p.setLong(4,a.version());p.setString(5,codec.encode(a));p.setString(6,AggregateTypes.name(a.getClass()));p.setString(7,a.id());if(expected!=-1)p.setLong(8,expected);
+                p.setString(1,a.ownerId());p.setString(2,a.merchantId());p.setString(3,a.state());p.setLong(4,a.version());p.setString(5,codec.encode(a));p.setInt(6,AggregateTypes.PAYLOAD_SCHEMA_VERSION);p.setString(7,AggregateTypes.name(a.getClass()));p.setString(8,a.id());if(expected!=-1)p.setLong(9,expected);
                 BusinessException.require(p.executeUpdate()==1,"VERSION_CONFLICT");
                 syncProjection(a);
             }catch(SQLException e){throw sqlError(e);}

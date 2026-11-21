@@ -65,6 +65,128 @@ public final class AuthorizationCases {
                 });
     }
 
+    /**
+     * 把旧版 UserAccount.platformRoles 和 Merchant.members 物化为动态绑定。
+     * 迁移是幂等的；运行时此后只读取 RoleDefinition/RoleBinding。
+     */
+    public void migrateLegacyRoles() {
+        s.uow.transact(tx -> {
+            String userCursor = null;
+            do {
+                var page = tx.query(UserAccount.class, new Repository.Query(null, null, null, userCursor, 200));
+                for (var user : page) {
+                    if (!user.platformRoles().isEmpty()) {
+                        replacePresetRoles(tx, user.id(), "PLATFORM", "", user.platformRoles());
+                    }
+                }
+                userCursor = page.size() == 200 ? page.get(page.size() - 1).id() : null;
+            } while (userCursor != null);
+
+            String merchantCursor = null;
+            do {
+                var page = tx.query(Merchant.class, new Repository.Query(null, null, null, merchantCursor, 200));
+                for (var merchant : page) {
+                    for (var member : merchant.members().entrySet()) {
+                        if (!member.getValue().isEmpty()) {
+                            replacePresetRoles(
+                                    tx,
+                                    member.getKey(),
+                                    "MERCHANT",
+                                    merchant.id(),
+                                    member.getValue()
+                            );
+                        }
+                    }
+                }
+                merchantCursor = page.size() == 200 ? page.get(page.size() - 1).id() : null;
+            } while (merchantCursor != null);
+            return null;
+        });
+    }
+
+    /** 将某作用域内的预设角色替换为目标集合，自定义角色不受影响。 */
+    public int replacePresetRoles(
+            Repository tx,
+            String userId,
+            String scopeType,
+            String scopeId,
+            Set<String> roleCodes
+    ) {
+        String target = scopeType.equals("MERCHANT") ? Checks.text(scopeId, "ROLE_SCOPE_ID", 80) : "";
+        Set<String> desired = roleCodes == null ? Set.of() : Set.copyOf(roleCodes);
+        for (String code : desired) {
+            require(PermissionCatalog.isPreset(scopeType, code), "INVALID_ROLE_CODE");
+        }
+        int changed = 0;
+        Set<String> seen = new HashSet<>();
+        String cursor = null;
+        do {
+            var page = tx.query(RoleBinding.class, new Repository.Query(userId, target, null, cursor, 200));
+            for (var binding : page) {
+                var role = tx.find(RoleDefinition.class, binding.roleId());
+                if (role.isEmpty() || !role.get().scopeType().equals(scopeType)) {
+                    continue;
+                }
+                String code = role.get().code();
+                if (!PermissionCatalog.isPreset(scopeType, code)) {
+                    continue;
+                }
+                seen.add(code);
+                boolean enabled = desired.contains(code);
+                if (binding.enabled() != enabled) {
+                    tx.save(binding.enable(enabled), binding.version());
+                    changed++;
+                }
+            }
+            cursor = page.size() == 200 ? page.get(page.size() - 1).id() : null;
+        } while (cursor != null);
+        for (String code : desired) {
+            if (!seen.contains(code)) {
+                ensurePresetRole(tx, scopeType, target, code);
+                String roleId = presetRoleId(scopeType, target, code);
+                String bindingId = presetBindingId(userId, scopeType, target, code);
+                tx.save(new RoleBinding(bindingId, 0, userId, scopeType, target, roleId, true), -1);
+                changed++;
+            }
+        }
+        if (changed > 0) {
+            s.bumpPermissionRevision(tx, scopeType, target);
+        }
+        return changed;
+    }
+
+    public RoleDefinition ensurePresetRole(
+            Repository tx,
+            String scopeType,
+            String scopeId,
+            String code
+    ) {
+        String target = scopeType.equals("MERCHANT") ? Checks.text(scopeId, "ROLE_SCOPE_ID", 80) : "";
+        Set<String> permissions = PermissionCatalog.preset(scopeType, code);
+        String roleId = presetRoleId(scopeType, target, code);
+        var existing = tx.find(RoleDefinition.class, roleId);
+        if (existing.isPresent()) {
+            var role = existing.get();
+            if (!role.permissions().equals(permissions)) {
+                var next = role.update(role.name(), permissions, true);
+                tx.save(next, role.version());
+                return next;
+            }
+            return role;
+        }
+        var role = new RoleDefinition(roleId, 0, scopeType, target, code, code, permissions, true);
+        tx.save(role, -1);
+        return role;
+    }
+
+    private String presetRoleId(String scopeType, String scopeId, String code) {
+        return "role_" + s.security.hash(scopeType + "|" + scopeId + "|PRESET|" + code).substring(0, 40);
+    }
+
+    private String presetBindingId(String userId, String scopeType, String scopeId, String code) {
+        return "bind_" + s.security.hash(userId + "|" + scopeType + "|" + scopeId + "|" + code).substring(0, 40);
+    }
+
     private void authorizeRole(Repository tx, Actor actor, String roleId) {
         var role = tx.get(RoleDefinition.class, roleId);
         authorizeScope(tx, actor, role.scopeType(), role.scopeId());

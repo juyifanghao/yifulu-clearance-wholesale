@@ -1,7 +1,12 @@
 target/
 .build/
+__pycache__/
+*.pyc
 runtime-data/
 .env
+clients/admin-web/dist/
+clients/admin-web/tsconfig.tsbuildinfo
+market-app/src/main/resources/static/console/
 *.pem
 *.key
 *.p12

@@ -1,4 +1,5 @@
 package com.yifulu.market.infrastructure.json;
+import com.yifulu.market.domain.cart.Cart;
 import com.yifulu.market.types.*;
 import java.lang.reflect.*;
 import java.math.BigDecimal;
@@ -37,7 +38,9 @@ public final class RecordJsonCodec implements Codec {
         if(c==long.class||c==Long.class||c==int.class||c==Integer.class){try{var n=value instanceof Number?new BigDecimal(value.toString()):null;if(n==null)throw new ArithmeticException();if(c==int.class||c==Integer.class)return n.intValueExact();return n.longValueExact();}catch(ArithmeticException e){throw new BusinessException("JSON_INTEGER_REQUIRED");}}
         if(c==Instant.class){try{return Instant.parse((String)value);}catch(Exception e){throw new BusinessException("INVALID_INSTANT");}}
         if(c.isRecord()){
-            if(!(value instanceof Map<?,?> m))throw new BusinessException("JSON_EXPECTED_OBJECT");var components=c.getRecordComponents();Set<String> names=new HashSet<>();for(var rc:components)names.add(rc.getName());
+            if(!(value instanceof Map<?,?> m))throw new BusinessException("JSON_EXPECTED_OBJECT");
+            if(c==Cart.Item.class&&m.containsKey("offerId")&&!m.containsKey("listingId")){var migrated=new LinkedHashMap<Object,Object>();m.forEach((k,v)->migrated.put(k.equals("offerId")?"listingId":k,v));m=migrated;}
+            var components=c.getRecordComponents();Set<String> names=new HashSet<>();for(var rc:components)names.add(rc.getName());
             for(Object key:m.keySet())if(!names.contains(key))throw new BusinessException("UNKNOWN_FIELD_"+key);
             Object[] parameters=new Object[components.length];Class<?>[] signature=new Class<?>[components.length];
             for(int i=0;i<components.length;i++){signature[i]=components[i].getType();parameters[i]=convertType(m.get(components[i].getName()),components[i].getGenericType());}

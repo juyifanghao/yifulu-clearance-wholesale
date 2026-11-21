@@ -1,0 +1,416 @@
+package com.yifulu.market.cases;
+
+import com.yifulu.market.domain.cart.Cart;
+import com.yifulu.market.domain.catalog.*;
+import com.yifulu.market.domain.inventory.InventoryItem;
+import com.yifulu.market.domain.merchant.*;
+import com.yifulu.market.domain.shared.*;
+import com.yifulu.market.domain.wholesale.*;
+import com.yifulu.market.types.*;
+import java.util.*;
+import static com.yifulu.market.types.BusinessException.require;
+
+/** 公共目录、店铺、商品详情和进货车读模型。 */
+public final class CatalogQueryService {
+    private final CaseSupport s;
+
+    public CatalogQueryService(CaseSupport support) {
+        this.s = support;
+    }
+
+    public List<Category> categories(String scene) {
+        return s.uow.readOnly(tx -> {
+            var categories = new LinkedHashMap<String, Category>();
+            var defaults = new ArrayList<>(s.settings.categories());
+            Collections.sort(defaults);
+            for (int i = 0; i < defaults.size(); i++) {
+                categories.put(defaults.get(i), Category.builtin(defaults.get(i), i));
+            }
+            String cursor = null;
+            do {
+                var page = tx.query(Category.class, new Repository.Query(null, null, null, cursor, 100));
+                for (var category : page) {
+                    categories.put(category.code(), category);
+                }
+                cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
+            } while (cursor != null);
+            return categories.values().stream()
+                    .filter(category -> scene == null || scene.isBlank()
+                            ? category.enabled()
+                            : category.supportsScene(scene))
+                    .sorted(Comparator.comparingInt(Category::sortOrder).thenComparing(Category::code))
+                    .toList();
+        });
+    }
+
+    public Map<String, Object> shop(String merchantId) {
+        return s.uow.readOnly(tx -> {
+            var merchant = tx.get(Merchant.class, merchantId);
+            require(merchant.state().equals("ACTIVE"), "NOT_FOUND");
+            var storefront = tx.find(Storefront.class, merchant.id());
+            return Map.of(
+                    "merchantId", merchant.id(),
+                    "shopName", storefront.map(Storefront::shopName).orElse(merchant.legalName()),
+                    "logoRef", storefront.map(Storefront::logoRef).orElse(""),
+                    "intro", storefront.map(Storefront::intro).orElse(""),
+                    "servicePhone", storefront.map(Storefront::servicePhone).orElse(""),
+                    "pickupAddress", storefront.map(Storefront::pickupAddress).orElse(""),
+                    "categories", merchant.categories()
+            );
+        });
+    }
+
+    public ReadPage catalog(String scene, String search, String merchant, String cursor) {
+        return catalog(scene, null, null, null, search, merchant, cursor);
+    }
+
+    public ReadPage catalog(
+            String scene,
+            String category,
+            String saleMode,
+            String spuId,
+            String search,
+            String merchant,
+            String cursor
+    ) {
+        return s.uow.readOnly(tx -> {
+            var ids = tx.searchCatalogIds(new Repository.CatalogQuery(
+                    blank(scene),
+                    blank(category),
+                    blank(merchant),
+                    blank(spuId),
+                    blank(saleMode),
+                    blank(search),
+                    s.now(),
+                    blank(cursor),
+                    100
+            ));
+            var rows = new ArrayList<Object>(ids.size());
+            for (String id : ids) {
+                var view = publicView(tx, tx.get(Listing.class, id));
+                if (view != null) {
+                    rows.add(view);
+                }
+            }
+            return new ReadPage(rows, ids.size() == 100 ? ids.get(ids.size() - 1) : null);
+        });
+    }
+
+    public Map<String, Object> detail(String id) {
+        return s.uow.readOnly(tx -> {
+            var listing = tx.get(Listing.class, id);
+            listing.purchasable();
+            require(
+                    tx.get(Merchant.class, listing.merchantId()).state().equals("ACTIVE"),
+                    "NOT_FOUND"
+            );
+            var result = publicView(tx, listing);
+            require(result != null, "NOT_FOUND");
+            if (listing.scene().equals("WHOLESALE")) {
+                String spuId = (String) result.get("spuId");
+                var siblingIds = tx.searchCatalogIds(new Repository.CatalogQuery(
+                        "WHOLESALE",
+                        null,
+                        listing.merchantId(),
+                        spuId,
+                        null,
+                        null,
+                        s.now(),
+                        null,
+                        100
+                ));
+                var siblings = new ArrayList<Map<String, Object>>();
+                for (String siblingId : siblingIds) {
+                    var siblingListing = tx.get(Listing.class, siblingId);
+                    var offer = tx.get(WholesaleOffer.class, siblingListing.targetId());
+                    var stock = tx.get(InventoryItem.class, siblingListing.stockId());
+                    var row = new LinkedHashMap<String, Object>();
+                    row.put("listingId", siblingListing.id());
+                    row.put("offerId", offer.id());
+                    row.put("skuCode", offer.skuCode());
+                    row.put("title", offer.title());
+                    row.put("specs", offer.specs());
+                    row.put("unit", offer.unit());
+                    row.put("minOrderQty", offer.minOrderQty());
+                    row.put("purchaseStep", offer.purchaseStep());
+                    row.put("tiers", offer.tiers());
+                    row.put("priceCents", offer.tiers().get(0).unitPriceCents());
+                    row.put("mixedGroupId", offer.mixedGroupId());
+                    row.put("available", stock.available());
+                    row.put(
+                            "availability",
+                            stock.available() > 0 ? "AVAILABLE" : stock.reserved() > 0 ? "RESERVED" : "SOLD_OUT"
+                    );
+                    siblings.add(row);
+                }
+                siblings.sort(
+                        Comparator.comparing((Map<String, Object> row) -> (String) row.get("skuCode"))
+                                .thenComparing(row -> (String) row.get("listingId"))
+                );
+                result.put("siblingSkus", siblings);
+            }
+            return result;
+        });
+    }
+
+    private Map<String, Object> publicView(ReadRepository tx, Listing listing) {
+        var stock = tx.get(InventoryItem.class, listing.stockId());
+        var result = new LinkedHashMap<String, Object>();
+        result.put("id", listing.id());
+        result.put("scene", listing.scene());
+        result.put("merchantId", listing.merchantId());
+        String displayName = tx.find(Storefront.class, listing.merchantId())
+                .map(Storefront::shopName)
+                .orElseGet(() -> tx.get(Merchant.class, listing.merchantId()).legalName());
+        result.put("merchantName", displayName);
+        result.put("listingVersion", listing.version());
+        result.put("available", stock.available());
+        result.put(
+                "availability",
+                stock.available() > 0 ? "AVAILABLE" : stock.reserved() > 0 ? "RESERVED" : "SOLD_OUT"
+        );
+        if (listing.scene().equals("CLEARANCE")) {
+            var lot = tx.get(ClearanceLot.class, listing.targetId());
+            if (!s.now().isBefore(lot.expiresAt())) {
+                return null;
+            }
+            result.put("title", lot.title());
+            result.put("category", lot.category());
+            result.put("saleMode", lot.saleMode());
+            result.put("priceCents", lot.unitOrLotPriceCents());
+            result.put("negotiable", lot.negotiable());
+            result.put("disclosure", lot.disclosure());
+            result.put(
+                    "assets",
+                    lot.assets().stream()
+                            .map(asset -> Map.of(
+                                    "name", asset.name(),
+                                    "quantity", asset.quantity(),
+                                    "unit", asset.unit()
+                            ))
+                            .toList()
+            );
+            result.put("deliveryMethods", lot.deliveryMethods());
+            result.put("deliveryFeeCents", lot.deliveryFeeCents());
+            result.put("contentVersion", lot.version());
+            result.put("expiresAt", lot.expiresAt());
+        } else {
+            var offer = tx.get(WholesaleOffer.class, listing.targetId());
+            result.put("title", offer.title());
+            result.put("category", offer.category());
+            result.put("spuId", offer.spuId());
+            result.put("skuCode", offer.skuCode());
+            result.put("specs", offer.specs());
+            result.put("unit", offer.unit());
+            result.put("minOrderQty", offer.minOrderQty());
+            result.put("purchaseStep", offer.purchaseStep());
+            result.put("tiers", offer.tiers());
+            result.put("priceCents", offer.tiers().get(0).unitPriceCents());
+            result.put("mixedGroupId", offer.mixedGroupId());
+            if (!offer.mixedGroupId().isBlank()) {
+                result.put(
+                        "mixedPolicy",
+                        tx.get(MixedBatchPolicy.class, offer.mixedGroupId())
+                );
+            }
+            result.put("description", offer.description());
+            result.put("images", offer.images());
+            result.put("deliveryMethods", offer.deliveryMethods());
+            result.put("deliveryFeeCents", offer.deliveryFeeCents());
+            result.put("contentVersion", offer.version());
+        }
+        return result;
+    }
+
+    public Cart cart(Actor actor) {
+        return s.uow.readOnly(tx -> {
+            s.user(tx, actor);
+            return tx.find(Cart.class, actor.userId())
+                    .orElse(new Cart(actor.userId(), -1, actor.userId(), List.of()));
+        });
+    }
+
+    public Map<String, Object> cartView(Actor actor) {
+        return s.uow.readOnly(tx -> {
+            s.user(tx, actor);
+            var cart = tx.find(Cart.class, actor.userId())
+                    .orElse(new Cart(actor.userId(), -1, actor.userId(), List.of()));
+            var byMerchant = new LinkedHashMap<String, List<Cart.Item>>();
+            for (var item : cart.items()) {
+                byMerchant.computeIfAbsent(item.merchantId(), ignored -> new ArrayList<>()).add(item);
+            }
+            var groups = new ArrayList<Map<String, Object>>();
+            for (var entry : byMerchant.entrySet()) {
+                String merchantId = entry.getKey();
+                var merchant = tx.find(Merchant.class, merchantId);
+                boolean merchantActive = merchant.isPresent() && merchant.get().state().equals("ACTIVE");
+                String merchantName = tx.find(Storefront.class, merchantId)
+                        .map(Storefront::shopName)
+                        .orElseGet(() -> merchant.map(Merchant::legalName).orElse(merchantId));
+                var selectedGroupOffers = new LinkedHashMap<String, List<WholesaleOffer>>();
+                var selectedQuantity = new HashMap<String, Integer>();
+                for (var item : entry.getValue()) {
+                    if (!Boolean.TRUE.equals(item.selected())) {
+                        continue;
+                    }
+                    var offer = tx.find(WholesaleOffer.class, item.listingId());
+                    var listing = tx.find(Listing.class, item.listingId());
+                    if (merchantActive
+                            && offer.isPresent()
+                            && listing.isPresent()
+                            && listing.get().state().equals("PUBLISHED")) {
+                        selectedQuantity.put(offer.get().id(), item.quantity());
+                        if (!offer.get().mixedGroupId().isBlank()) {
+                            selectedGroupOffers
+                                    .computeIfAbsent(offer.get().mixedGroupId(), ignored -> new ArrayList<>())
+                                    .add(offer.get());
+                        }
+                    }
+                }
+                var mixedProgress = new ArrayList<Map<String, Object>>();
+                var satisfiedPolicies = new HashMap<String, MixedBatchPolicy>();
+                for (var group : selectedGroupOffers.entrySet()) {
+                    var policyOptional = tx.find(MixedBatchPolicy.class, group.getKey());
+                    if (policyOptional.isEmpty() || !policyOptional.get().enabled()) {
+                        continue;
+                    }
+                    var policy = policyOptional.get();
+                    long current = 0;
+                    boolean unitConflict = false;
+                    for (var offer : group.getValue()) {
+                        int quantity = selectedQuantity.getOrDefault(offer.id(), 0);
+                        if (policy.thresholdType().equals("QUANTITY")) {
+                            if (!policy.quantityUnit().equals(offer.unit())) {
+                                unitConflict = true;
+                            } else {
+                                current = Math.addExact(current, quantity);
+                            }
+                        } else {
+                            current = Math.addExact(
+                                    current,
+                                    Math.multiplyExact(offer.tierPrice(quantity), quantity)
+                            );
+                        }
+                    }
+                    boolean satisfied = !unitConflict && current >= policy.minimum();
+                    if (satisfied) {
+                        satisfiedPolicies.put(policy.id(), policy);
+                    }
+                    var progress = new LinkedHashMap<String, Object>();
+                    progress.put("mixedGroupId", policy.id());
+                    progress.put("thresholdType", policy.thresholdType());
+                    progress.put("minimum", policy.minimum());
+                    progress.put("current", current);
+                    progress.put("shortfall", satisfied ? 0L : Math.max(0L, policy.minimum() - current));
+                    progress.put("satisfied", satisfied);
+                    progress.put("waiveSkuMinimum", policy.waiveSkuMinimum());
+                    progress.put("quantityUnit", policy.quantityUnit());
+                    progress.put("unitConflict", unitConflict);
+                    mixedProgress.add(progress);
+                }
+                var lines = new ArrayList<Map<String, Object>>();
+                int selectedCount = 0;
+                long selectedGoodsCents = 0;
+                boolean allSelectedValid = true;
+                for (var item : entry.getValue()) {
+                    var offerOptional = tx.find(WholesaleOffer.class, item.listingId());
+                    var listingOptional = tx.find(Listing.class, item.listingId());
+                    var stockOptional = listingOptional.flatMap(
+                            listing -> tx.find(InventoryItem.class, listing.stockId())
+                    );
+                    var row = new LinkedHashMap<String, Object>();
+                    row.put("listingId", item.listingId());
+                    row.put("merchantId", merchantId);
+                    row.put("quantity", item.quantity());
+                    row.put("seenVersion", item.seenVersion());
+                    row.put("selected", item.selected());
+                    if (offerOptional.isEmpty() || listingOptional.isEmpty() || stockOptional.isEmpty()) {
+                        row.put("title", "已失效商品");
+                        row.put("purchasable", false);
+                        row.put("statusCode", "UNPUBLISHED");
+                        if (Boolean.TRUE.equals(item.selected())) {
+                            allSelectedValid = false;
+                        }
+                        lines.add(row);
+                        continue;
+                    }
+                    var offer = offerOptional.get();
+                    var listing = listingOptional.get();
+                    var stock = stockOptional.get();
+                    boolean published = merchantActive
+                            && listing.state().equals("PUBLISHED")
+                            && merchant.get().categories().contains(offer.category());
+                    long unitCents = offer.tierPrice(item.quantity());
+                    long subtotal = Math.multiplyExact(unitCents, item.quantity());
+                    boolean waive = !offer.mixedGroupId().isBlank()
+                            && satisfiedPolicies.containsKey(offer.mixedGroupId())
+                            && satisfiedPolicies.get(offer.mixedGroupId()).waiveSkuMinimum();
+                    String status = "OK";
+                    if (!merchantActive) {
+                        status = "MERCHANT_INACTIVE";
+                    } else if (!published) {
+                        status = "UNPUBLISHED";
+                    } else if (stock.available() < item.quantity()) {
+                        status = "OUT_OF_STOCK";
+                    } else if (!offer.mixedGroupId().isBlank()
+                            && Boolean.TRUE.equals(item.selected())
+                            && !satisfiedPolicies.containsKey(offer.mixedGroupId())) {
+                        status = "MIXED_THRESHOLD_NOT_MET";
+                    } else if (!waive && item.quantity() < offer.minOrderQty()) {
+                        status = "BELOW_MINIMUM";
+                    } else if ((waive
+                                    ? item.quantity() % offer.purchaseStep()
+                                    : (item.quantity() - offer.minOrderQty()) % offer.purchaseStep())
+                            != 0) {
+                        status = "INVALID_PURCHASE_STEP";
+                    }
+                    row.put("title", offer.title());
+                    row.put("skuCode", offer.skuCode());
+                    row.put("spuId", offer.spuId());
+                    row.put("specs", offer.specs());
+                    row.put("unit", offer.unit());
+                    row.put("minOrderQty", offer.minOrderQty());
+                    row.put("purchaseStep", offer.purchaseStep());
+                    row.put("matchedTierThreshold", offer.matchedTier(item.quantity()).threshold());
+                    row.put("unitPriceCents", unitCents);
+                    row.put("lineSubtotalCents", subtotal);
+                    row.put("available", stock.available());
+                    row.put("mixedGroupId", offer.mixedGroupId());
+                    row.put("purchasable", published && stock.available() >= item.quantity());
+                    row.put("versionChanged", offer.version() != item.seenVersion());
+                    row.put("statusCode", status);
+                    if (Boolean.TRUE.equals(item.selected())) {
+                        selectedCount++;
+                        selectedGoodsCents = Math.addExact(selectedGoodsCents, subtotal);
+                        if (!status.equals("OK")) {
+                            allSelectedValid = false;
+                        }
+                    }
+                    lines.add(row);
+                }
+                var group = new LinkedHashMap<String, Object>();
+                group.put("merchantId", merchantId);
+                group.put("merchantName", merchantName);
+                group.put("merchantActive", merchantActive);
+                group.put("lines", lines);
+                group.put("mixedProgress", mixedProgress);
+                group.put("selectedCount", selectedCount);
+                group.put("selectedGoodsCents", selectedGoodsCents);
+                group.put("canCheckout", selectedCount > 0 && allSelectedValid);
+                groups.add(group);
+            }
+            var result = new LinkedHashMap<String, Object>();
+            result.put("id", cart.id());
+            result.put("version", cart.version());
+            result.put("ownerId", cart.ownerId());
+            result.put("items", cart.items());
+            result.put("merchantGroups", groups);
+            return result;
+        });
+    }
+
+    private static String blank(String value) {
+        return value == null || value.isBlank() ? null : value;
+    }
+}
+

@@ -1,0 +1,49 @@
+#!/usr/bin/env python3
+"""构建 React 管理端并同步到后端静态资源目录。"""
+from pathlib import Path
+import argparse
+import os
+import shutil
+import subprocess
+import sys
+
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
+ROOT = Path(__file__).resolve().parents[1]
+WEB = ROOT / "clients" / "admin-web"
+DEST = ROOT / "market-app" / "src" / "main" / "resources" / "static" / "console"
+
+
+def run(command: list[str], env: dict[str, str] | None = None) -> None:
+    print("+", " ".join(command))
+    subprocess.run(command, cwd=WEB, env=env, check=True)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--skip-install", action="store_true", help="复用已有 node_modules")
+    args = parser.parse_args()
+
+    npm = shutil.which("npm")
+    if not npm:
+        raise SystemExit("npm not found")
+    if not args.skip_install:
+        run([npm, "ci"])
+
+    env = os.environ.copy()
+    env["VITE_LIVE_MODE"] = "true"
+    run([npm, "run", "build"], env=env)
+
+    built = WEB / "dist"
+    if not (built / "index.html").is_file():
+        raise SystemExit(f"missing frontend build output: {built}")
+    if DEST.exists():
+        shutil.rmtree(DEST)
+    shutil.copytree(built, DEST)
+    print(f"console -> {DEST.relative_to(ROOT)}")
+
+
+if __name__ == "__main__":
+    main()
+

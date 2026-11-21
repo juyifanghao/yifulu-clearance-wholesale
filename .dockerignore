@@ -6,3 +6,5 @@ runtime-data
 **/*.pem
 **/*.key
 **/node_modules
+clients/admin-web/dist
+market-app/src/main/resources/static/console

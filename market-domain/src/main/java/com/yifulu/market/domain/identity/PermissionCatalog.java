@@ -34,6 +34,29 @@ public final class PermissionCatalog {
 
     private PermissionCatalog() {}
 
+    public static Set<String> platformPreset(String code) {
+        if (code.equals("ADMIN")) {
+            return ALL.stream().filter(x -> x.startsWith("platform.")).collect(java.util.stream.Collectors.toUnmodifiableSet());
+        }
+        return PLATFORM.get(code);
+    }
+
+    public static Set<String> merchantPreset(String code) {
+        return MERCHANT.get(code);
+    }
+
+    public static boolean isPreset(String scopeType, String code) {
+        return scopeType.equals("PLATFORM") ? platformPreset(code) != null : merchantPreset(code) != null;
+    }
+
+    public static Set<String> preset(String scopeType, String code) {
+        var permissions = scopeType.equals("PLATFORM") ? platformPreset(code) : merchantPreset(code);
+        if (permissions == null) {
+            throw new IllegalArgumentException("Unknown preset role " + scopeType + ":" + code);
+        }
+        return permissions;
+    }
+
     public static Set<String> platform(Set<String> roles) {
         if (roles.contains("ADMIN")) return ALL;
         var permissions = new TreeSet<String>();

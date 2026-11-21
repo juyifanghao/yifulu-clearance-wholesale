@@ -12,18 +12,19 @@ GitHub 仓库：[ProfessorZJH/yifulu-clearance-wholesale](https://github.com/Pro
 
 | 路径 | 内容 |
 |---|---|
+| `docs/HANDOFF.md` | 新工程师最短接手路径、五条主链路、权限和 ID 规则 |
 | `docs/review/01-PRD与四色模型评审闭环.md` | 首轮不通过问题、修订、复审结论和上线门槛 |
 | `docs/01-产品PRD-v1.1-工程评审修订版.md` | 独立双板块完整产品基线；区分确认、工程默认、经营待决策 |
 | `docs/02-四色建模与DDD确认-v1.1.md` | 四条彩色Mermaid链路、聚合、状态、事务及不变量 |
 | `docs/sdd/SDD-000～014*` | 15份新SDD，不能使用旧采购版同编号替代 |
 | `docs/04-需求实现验收追踪矩阵.md` | 需求—代码—测试—外部待验收 |
-| `docs/api/openapi.json` | 从48条实际命令和record生成的69条路径契约 |
+| `docs/api/openapi.json` | 从52条实际命令和record生成的76条路径契约 |
 | `docs/验收手册.md` | Windows/命令行/真实MySQL/多角色/微信/故障验收 |
 | `docs/微信接入与资金边界.md` | DIRECT/PARTNER候选适配与默认关闭门槛 |
 | `verification/results/` | 本轮实际运行日志与机器可读结果 |
 | `clients/mini-program/` | 新独立原生微信小程序，11个页面 |
-| `clients/admin-web/` | React + TypeScript 管理端与买家预览，平台/商家双工作空间 |
-| `clients/admin-web/` | 平台端、商家端和买家端移动体验前端；共享工作台组件与 API 适配层 |
+| `clients/admin-web/` | 唯一的平台端、商家端和买家预览前端源码 |
+| `tools/legacy-operator/` | 历史排障操作台，不随应用发布 |
 
 ## 2. 工程结构
 
@@ -33,10 +34,12 @@ market-api               HTTP传输契约
 market-domain            不依赖Spring/JDBC的不可变聚合、值对象、策略与Port
 market-case              鉴权、幂等、事务与跨聚合用例编排
 market-infrastructure    JDBC/MySQL、File本地存储、密码/微信V3、文件存储
-market-trigger           同一HTTP路由与命令注册表
+market-trigger           同一HTTP路由 + 分业务CommandRegistry
 market-app               Spring Boot装配；另有JDK本地验收宿主
 clients/mini-program     微信买家端
-market-app/.../static    merchant.html / platform.html 工程操作台
+clients/admin-web        平台/商家 React 源码
+market-app/.../static/console  管理端构建产物（不入库）
+clients/*/generated      OpenAPI 生成命令名与TypeScript类型
 verification/java|js    本地行为、MySQL专项与客户端Mock验证
 ```
 
@@ -44,7 +47,7 @@ verification/java|js    本地行为、MySQL专项与客户端Mock验证
 
 ### 为什么有两个运行宿主？
 
-Spring Boot是候选正式装配；当前环境不能解析Maven依赖，未能执行真实Spring构建。为避免只交付不可运行的框架源码，额外提供**JDK HttpServer验收宿主**：它与Spring共用同一套ApiRouter、Case、领域、存储和权限实现，不是假后端。它的成功不等于Spring验收成功。没有用伪造的Spring/JUnit类型桩宣称构建通过。
+Spring Boot是候选正式装配。JDK HttpServer验收宿主的用途是快速、低依赖地运行同一套ApiRouter、Case、领域、存储和权限实现，方便本地排障与HTTP验收。两者共用业务内核，但运行宿主和部署约束不同。
 
 ## 3. 先跑完全离线验证
 
@@ -66,6 +69,7 @@ PowerShell示例（从工程根目录执行）：
 
 ```powershell
 python tools/verify.py
+python tools/build_console.py
 $env:PICKUP_SECRET = python -c "import secrets; print(secrets.token_urlsafe(48))"
 $env:BOOTSTRAP_ADMIN_LOGIN = 'market_admin'
 $env:BOOTSTRAP_ADMIN_PASSWORD = Read-Host '输入12位以上的本地管理员密码'
@@ -76,9 +80,9 @@ $env:BANK_TRANSFER_ENABLED = 'false'
 python tools/run_local.py
 ```
 
-浏览器打开`http://127.0.0.1:8080/`。商家页`/merchant.html`，平台页`/platform.html`。公开注册只生成普通账号；初始管理员向不同账号授REVIEWER、FINANCE、SUPPORT，再分别操作。商家审核不能由该商家本人完成；核款职责也要分离。
+浏览器打开`http://127.0.0.1:8080/console/`。平台和商家通过同一登录入口切换工作空间。公开注册只生成普通账号；初始管理员向不同账号授REVIEWER、FINANCE、SUPPORT，再分别操作。商家审核不能由该商家本人完成；核款职责也要分离。
 
-v2.1 管理端构建产物位于 `market-app/src/main/resources/static/console/`，启动后访问 `http://127.0.0.1:8080/console/`。它默认进入真实 API 模式并显示登录页；旧的 `/merchant.html`、`/platform.html` 保留作低依赖验收入口。
+`python tools/build_console.py` 会构建 `clients/admin-web` 并同步到 `market-app/src/main/resources/static/console/`。构建产物不提交 Git；Docker 会在镜像构建阶段自动完成同一步骤。旧的 `merchant.html`、`platform.html` 已移至 `tools/legacy-operator/`，不作为应用入口发布。
 
 `.env`由Compose读取，**Python/JDK/Maven不会自动读取它**。密码不写进命令历史更安全；Read-Host并非密钥管理服务，仅用于本地测试。清理PowerShell环境变量或关闭测试窗口。请勿把File宿主开放公网。
 
@@ -89,10 +93,11 @@ v2.1 管理端构建产物位于 `market-app/src/main/resources/static/console/`
 ### 构建
 
 ```bash
+python tools/build_console.py
 mvn -B -ntp clean verify
 ```
 
-本包没有该命令成功记录，须在有网络和依赖的环境实际执行。JUnit包装执行同一批本地测试，不自动执行MySQL测试。Spring入口是`com.yifulu.market.app.spring.MarketApplication`。
+JUnit包装执行同一批本地测试，不自动执行MySQL测试。Spring入口是`com.yifulu.market.app.spring.MarketApplication`。
 
 ### 隔离MySQL测试环境
 
@@ -104,7 +109,7 @@ docker compose up --build -d
 
 Compose创建**全新**`yifulu_market_test`数据库，MySQL端口默认仅绑定本机3307、应用8080。数据库初始化SQL只在新数据卷首次启动执行。使用已存在的数据卷时需人工确认schema；不要指望反复启动容器会重新迁移。
 
-需要自行启动MySQL时，在新数据库中执行`db/migration/V1__market_aggregate_store.sql`，设置：
+需要自行启动MySQL时，按`db/migration/V1`至`V3`顺序执行全部迁移，设置：
 
 ```text
 STORE_BACKEND=mysql
@@ -126,7 +131,7 @@ MySQL专项：设置`ALLOW_TEST_DATABASE=true`、`MYSQL_TEST_URL`（库名必须
 mvn -B -ntp -Pmysql-it verify
 ```
 
-无数据库/driver时应失败，不能偷偷切换H2或Memory。已编写9项MySQL验证，当前未执行。源码在`verification/java/.../MySqlVerification.java`。
+无数据库/driver时应失败，不能偷偷切换H2或Memory。验证源码位于`verification/java/.../MySqlVerification.java`，执行记录必须与当前环境分开说明。
 
 ## 6. 微信小程序和支付
 
@@ -139,11 +144,11 @@ mvn -B -ntp -Pmysql-it verify
 ## 7. 必须读的限制
 
 1. 工程一致性复审已完成，但收款主体、佣金、发票、品类及售后政策没有被伪造为业务方签字。
-2. 此版生产存储是“聚合快照+筛选索引+唯一认领”的MySQL实现，不是完整的商城规范化关系表/报表系统。JDBC未接连接池，读路径也有行锁；容量与锁竞争待测。
+2. 此版生产存储是“聚合快照+筛选索引+唯一认领”的MySQL实现，不是完整的商城规范化关系表/报表系统。Spring装配已使用HikariCP；容量、锁竞争和多实例压测仍待验收。
 3. File存储是单进程本地验收；正式多实例必须使用MySQL并把私密证据迁到共享对象存储或有保障的共享卷，不得各节点保有互不相通图片。
 4. 本地Outbox投递到持久化Inbox，非已接RocketMQ；自动微信订阅消息、银行账单自动下载未实现。
 5. 小程序与Web是可对接的工程界面，未完成真实开发者工具/浏览器三端UAT。完整地址簿、注销/隐私治理、精细筛选、资质到期提醒、成熟运营报表仍在上线差距中。
-6. 未执行真实Spring/Maven构建、MySQL联调、多实例压测、微信实付和小程序真机审核。不能把本地通过数量解释为全功能已上线验收。
+6. Maven构建和本地验证可以重复执行，但浏览器多角色UAT、真实MySQL环境差异、多实例压测、微信实付和小程序真机审核仍必须独立验收。
 7. 数据库完全独立，**不能在v1.7数据库上覆盖执行**。旧版仅作参考，迁移需另做映射、演练和资金库存对账。
 
 最终先验收“商家审核 → 两类商品 → 预览下单/锁货 → 真实付款 → 发货/自提 → 售后退款”，再讨论扩大容量和新功能。

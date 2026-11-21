@@ -5,22 +5,23 @@ import java.util.*;
 import static com.yifulu.market.types.BusinessException.require;
 /** 进货车仅保存批发采购意图与勾选态。跨商家可存放，结算必须选择一个商家；清仓直购不进车。 */
 public record Cart(String id,long version,String ownerId,List<Item> items) implements Aggregate {
-    public record Item(String offerId,String merchantId,int quantity,long seenVersion,Boolean selected){
+    public record Item(String listingId,String merchantId,int quantity,long seenVersion,Boolean selected){
         public Item{Checks.qty(quantity);selected=selected==null?Boolean.TRUE:selected;}
-        public Item(String offerId,String merchantId,int quantity,long seenVersion){this(offerId,merchantId,quantity,seenVersion,Boolean.TRUE);}
+        public Item(String listingId,String merchantId,int quantity,long seenVersion){this(listingId,merchantId,quantity,seenVersion,Boolean.TRUE);}
+        public String offerId(){return listingId;}
     }
-    public Cart{items=List.copyOf(items);require(items.size()<=100,"CART_LIMIT");require(items.stream().map(Item::offerId).distinct().count()==items.size(),"DUPLICATE_CART_ITEM");}
+    public Cart{items=List.copyOf(items);require(items.size()<=100,"CART_LIMIT");require(items.stream().map(Item::listingId).distinct().count()==items.size(),"DUPLICATE_CART_ITEM");}
     public Cart change(String offer,String merchant,int quantity,long seenVersion){return change(offer,merchant,quantity,seenVersion,null);}
     public Cart change(String offer,String merchant,int quantity,long seenVersion,Boolean selected){
         Boolean keepSelected=selected;
         if(keepSelected==null){
-            for(var existing:items)if(existing.offerId().equals(offer)){keepSelected=existing.selected();break;}
+            for(var existing:items)if(existing.listingId().equals(offer)){keepSelected=existing.selected();break;}
             if(keepSelected==null)keepSelected=Boolean.TRUE;
         }
         var updated=new ArrayList<Item>(items.size()+1);
         boolean replaced=false;
         for(var existing:items){
-            if(existing.offerId().equals(offer)){
+            if(existing.listingId().equals(offer)){
                 replaced=true;
                 if(quantity>0)updated.add(new Item(offer,merchant,quantity,seenVersion,keepSelected));
                 else require(quantity==0,"INVALID_QUANTITY");

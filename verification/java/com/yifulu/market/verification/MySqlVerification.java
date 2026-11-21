@@ -41,7 +41,7 @@ public final class MySqlVerification {
                 int snapAvail=db.readOnly(tx->tx.get(InventoryItem.class,lockId).available());
                 long elapsedMs=TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-startNs);
                 eq(snapAvail,5);yes(elapsedMs<2000);
-                try{db.readOnly(tx->{tx.save(new InventoryItem(lockId+"_ro",0,"merchant-it",1,0,0,true),-1);return null;});throw new AssertionError("Expected readOnly save failure");}catch(UnsupportedOperationException expected){}
+                try{db.readOnly(tx->{((Repository)tx).save(new InventoryItem(lockId+"_ro",0,"merchant-it",1,0,0,true),-1);return null;});throw new AssertionError("Expected readOnly save failure");}catch(UnsupportedOperationException expected){}
                 release.countDown();writer.get(5,TimeUnit.SECONDS);
                 eq(db.readOnly(tx->tx.get(InventoryItem.class,lockId).available()),3);
             }catch(Exception e){throw new RuntimeException(e);}finally{exec.shutdownNow();}
@@ -51,17 +51,17 @@ public final class MySqlVerification {
                 for(int i=0;i<102;i++)f.lot("PIECE",2);
                 var img=f.proof(SELLER,"PRODUCT");
                 String spu="spu_mysql_"+prefix;
-                var w1=f.cat.wholesale(SELLER,f.key(),new Commands.WholesaleCreate(f.merchant.id(),spu,"SKU_"+prefix+"_1","高强缠绕膜MySQL验证","PACKAGING","卷",2,2,List.of(new com.yifulu.market.domain.wholesale.WholesaleOffer.Tier(1,1900)),"",Set.of("SHIP"),0,"说明",List.of(img.id()),30,Map.of("规格","50cm")));
-                var w2=f.cat.wholesale(SELLER,f.key(),new Commands.WholesaleCreate(f.merchant.id(),spu,"SKU_"+prefix+"_2","高强缠绕膜MySQL验证","PACKAGING","卷",2,2,List.of(new com.yifulu.market.domain.wholesale.WholesaleOffer.Tier(1,2300)),"",Set.of("SHIP"),0,"说明",List.of(img.id()),25,Map.of("规格","60cm")));
-                f.cat.reviewListing(REVIEWER,f.key(),new Commands.ListingReview(w1.id(),w1.version(),true,"MySQL投影通过1"));
-                f.cat.reviewListing(REVIEWER,f.key(),new Commands.ListingReview(w2.id(),w2.version(),true,"MySQL投影通过2"));
+                var w1=f.listings.wholesale(SELLER,f.key(),new Commands.WholesaleCreate(f.merchant.id(),spu,"SKU_"+prefix+"_1","高强缠绕膜MySQL验证","PACKAGING","卷",2,2,List.of(new com.yifulu.market.domain.wholesale.WholesaleOffer.Tier(1,1900)),"",Set.of("SHIP"),0,"说明",List.of(img.id()),30,Map.of("规格","50cm")));
+                var w2=f.listings.wholesale(SELLER,f.key(),new Commands.WholesaleCreate(f.merchant.id(),spu,"SKU_"+prefix+"_2","高强缠绕膜MySQL验证","PACKAGING","卷",2,2,List.of(new com.yifulu.market.domain.wholesale.WholesaleOffer.Tier(1,2300)),"",Set.of("SHIP"),0,"说明",List.of(img.id()),25,Map.of("规格","60cm")));
+                f.listings.reviewListing(REVIEWER,f.key(),new Commands.ListingReview(w1.id(),w1.version(),true,"MySQL投影通过1"));
+                f.listings.reviewListing(REVIEWER,f.key(),new Commands.ListingReview(w2.id(),w2.version(),true,"MySQL投影通过2"));
                 var page1=f.query.catalog("WHOLESALE","PACKAGING",null,spu,null,f.merchant.id(),null);
                 eq(page1.items().size(),2);
                 var detail=f.query.detail(w1.id());
                 eq(((List<?>)detail.get("siblingSkus")).size(),2);
-                f.cat.suspendMerchant(REVIEWER,f.key(),new Commands.MerchantSuspend(f.merchant.id(),"MySQL投影冻结联动"));
+                f.merchantCases.suspendMerchant(REVIEWER,f.key(),new Commands.MerchantSuspend(f.merchant.id(),"MySQL投影冻结联动"));
                 eq(f.query.catalog("WHOLESALE","PACKAGING",null,spu,null,f.merchant.id(),null).items().size(),0);
-                f.cat.restoreMerchant(REVIEWER,f.key(),new Commands.MerchantRestore(f.merchant.id(),"MySQL投影解封联动"));
+                f.merchantCases.restoreMerchant(REVIEWER,f.key(),new Commands.MerchantRestore(f.merchant.id(),"MySQL投影解封联动"));
                 eq(f.query.catalog("WHOLESALE","PACKAGING",null,spu,null,f.merchant.id(),null).items().size(),2);
             }
         });

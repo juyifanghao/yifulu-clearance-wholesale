@@ -9,7 +9,7 @@ if hasattr(sys.stderr, 'reconfigure'):
     sys.stderr.reconfigure(encoding='utf-8', errors='replace')
 
 R = Path(__file__).resolve().parents[1]
-EXCLUDED_DIRS = {'.git', '.build', 'target', 'runtime-data', 'node_modules', 'dist'}
+EXCLUDED_DIRS = {'.git', '.build', '__pycache__', 'target', 'runtime-data', 'node_modules', 'dist', 'console'}
 results = []
 
 
@@ -84,6 +84,14 @@ def check_contracts_and_sdd():
     assert len(sdds) >= 15, f'Expected >=15 SDDs, got {len(sdds)}'
     for sid in range(len(sdds)):
         assert len(list((R / 'docs/sdd').glob(f'SDD-{sid:03}-*.md'))) == 1
+    subprocess.run(
+        [sys.executable, str(R / 'tools/generate_client_contracts.py'), '--check'],
+        check=True,
+        capture_output=True,
+        text=True,
+        encoding='utf-8',
+        errors='replace',
+    )
 
 
 def check_dockerfile_version():

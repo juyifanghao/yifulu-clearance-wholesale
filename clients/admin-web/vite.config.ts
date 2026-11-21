@@ -7,7 +7,7 @@ export default defineConfig({
   server: {
     port: 4173,
     host: "127.0.0.1",
-    proxy: { "/api": { target: "http://127.0.0.1:8080", changeOrigin: false } }
+    proxy: { "/api": { target: "http://127.0.0.1:8080", changeOrigin: false } },
   },
-  preview: { port: 4173, host: "127.0.0.1" }
+  preview: { port: 4173, host: "127.0.0.1" },
 });

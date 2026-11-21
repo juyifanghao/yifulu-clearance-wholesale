@@ -9,7 +9,7 @@ if hasattr(sys.stderr, 'reconfigure'):
     sys.stderr.reconfigure(encoding='utf-8', errors='replace')
 
 R = Path(__file__).resolve().parents[1]
-EXCLUDED_DIRS = {'.git', '.build', 'target', 'runtime-data', 'node_modules', 'dist'}
+EXCLUDED_DIRS = {'.git', '.build', '__pycache__', 'target', 'runtime-data', 'node_modules', 'dist', 'console'}
 
 
 def count_static_checks():
@@ -114,7 +114,7 @@ def main():
 | 本地编译覆盖 | {core['production_sources_compiled']} 个非 Spring 生产文件 + {core['verification_sources_compiled']} 个验证程序，Java 17 目标，无伪依赖桩 |
 | HTTP | {cmd_count} 个已注册写命令；OpenAPI 共 {path_count} 条路径、{schema_count} 个 schema |
 | 买家端 | 独立原生微信小程序，{mini_pages} 个页面，真实调用同一 API |
-| 卖家/平台端 | React 管理端候选工程（`/console/`）与低依赖工程操作台，服务端重新鉴权 |
+| 卖家/平台端 | React 管理端候选工程（`/console/`），静态产物由构建生成，服务端重新鉴权 |
 | 持久化 | MySQL JDBC 事务/CAS/唯一认领及 SQL；本地 File 单进程验收存储 |
 | 微信适配 | 独立登录；DIRECT/PARTNER 候选预支付、签名验签、解密、查询/关单/退款 |
 | 验证工具 | 离线 Java、客户端 Mock、实际 HTTP 重启、9 项真实 MySQL 待运行测试、静态与报告一致性校验 |
@@ -177,7 +177,7 @@ python tools/check_delivery.py
 - 动态绑定支持最小权限隔离、跨商家拒绝、角色停用或解绑立即失效、所属商家成员自审回避（`SELF_APPROVAL_FORBIDDEN`）及 `/api/me` 实时聚合。
 
 ### 工程集成与契约
-- 管理端静态构建产物位于 `market-app/src/main/resources/static/console/`。
+- 管理端源码位于 `clients/admin-web`，`market-app/src/main/resources/static/console/` 仅由构建生成。
 - `Dockerfile` 构建产物路径与 POM 版本 `{version}` 保持一致并包含构建期 jar 存在性校验。
 - API 与文档契约当前为 {cmd_count} 个命令、{path_count} 条路径、{sdd_count} 份 SDD。
 
@@ -237,7 +237,10 @@ python tools/check_delivery.py
     tracked = []
     for p in sorted(R.rglob('*'), key=lambda x: x.relative_to(R).as_posix()):
         rel = p.relative_to(R)
-        if not p.is_file() or any(x in EXCLUDED_DIRS for x in rel.parts) or rel.as_posix() == 'FILE_MANIFEST.json':
+        if (not p.is_file()
+                or any(x in EXCLUDED_DIRS for x in rel.parts)
+                or rel.as_posix() == 'FILE_MANIFEST.json'
+                or p.name.endswith('.tsbuildinfo')):
             continue
         data = p.read_bytes()
         tracked.append({

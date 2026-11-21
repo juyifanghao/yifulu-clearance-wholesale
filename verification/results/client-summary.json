@@ -1,5 +1,5 @@
 {
-  "passed": 17,
+  "passed": 18,
   "failed": 0,
   "environment": "Node VM with actual client JS and Mock wx/API. NOT WeChat Developer Tools, NOT browser UI acceptance.",
   "checks": [
@@ -80,12 +80,17 @@
     },
     {
       "id": "C016",
-      "name": "商家和平台页面不使用innerHTML渲染不可信数据",
+      "name": "管理端源码和旧操作台均不使用危险HTML注入",
       "result": "PASS"
     },
     {
       "id": "C017",
       "name": "页面中的售后等链接必须指向真实页面",
+      "result": "PASS"
+    },
+    {
+      "id": "C018",
+      "name": "小程序命令常量与OpenAPI生成结果一致",
       "result": "PASS"
     }
   ]

@@ -1,0 +1,44 @@
+package com.yifulu.market.trigger;
+
+import com.yifulu.market.cases.*;
+import java.util.*;
+
+/** 按业务上下文组合命令注册表，避免路由器保存整个用例容器。 */
+public final class CommandCatalog {
+    private final List<CommandSpec<?>> commands;
+
+    private CommandCatalog(List<CommandSpec<?>> commands) {
+        this.commands = List.copyOf(commands);
+    }
+
+    public static CommandCatalog standard(
+            MerchantOnboardingCases merchant,
+            ListingLifecycleCases listings,
+            InventoryCases inventory,
+            CartCases cart,
+            QuotationCases quotations,
+            AppointmentCases appointments,
+            CheckoutCases checkout,
+            PaymentCases payments,
+            FulfillmentCases fulfillment,
+            AfterSalesCases afterSales,
+            OperationsCases operations,
+            IdentityCases identity,
+            AuthorizationCases authorization
+    ) {
+        var result = new ArrayList<CommandSpec<?>>();
+        result.addAll(MerchantCommandRegistry.commands(merchant));
+        result.addAll(ListingCommandRegistry.commands(listings, inventory));
+        result.addAll(CommerceCommandRegistry.commands(cart, quotations, appointments, checkout));
+        result.addAll(PaymentCommandRegistry.commands(payments, afterSales));
+        result.addAll(FulfillmentCommandRegistry.commands(fulfillment));
+        result.addAll(AfterSalesCommandRegistry.commands(afterSales));
+        result.addAll(GovernanceCommandRegistry.commands(operations, identity, authorization));
+        return new CommandCatalog(result);
+    }
+
+    public List<CommandSpec<?>> commands() {
+        return commands;
+    }
+}
+

@@ -1,0 +1,48 @@
+package com.yifulu.market.cases;
+
+import com.yifulu.market.domain.catalog.Category;
+import com.yifulu.market.domain.operations.Records.Evidence;
+import com.yifulu.market.domain.shared.*;
+import java.util.List;
+import static com.yifulu.market.types.BusinessException.require;
+
+/** 可复用的业务前置条件，不提供事务或命令执行能力。 */
+public final class CommandValidation {
+    private final AccessPolicy access;
+    private final Settings settings;
+
+    public CommandValidation(AccessPolicy access, Settings settings) {
+        this.access = access;
+        this.settings = settings;
+    }
+
+    public boolean categoryAllowed(ReadRepository tx, String code, String scene) {
+        if (code == null || code.isBlank()) {
+            return false;
+        }
+        var persisted = tx.find(Category.class, code);
+        if (persisted.isPresent()) {
+            return scene == null ? persisted.get().enabled() : persisted.get().supportsScene(scene);
+        }
+        return settings.categories().contains(code);
+    }
+
+    public void requireCategory(ReadRepository tx, String code, String scene) {
+        require(categoryAllowed(tx, code, scene), "CATEGORY_NOT_ALLOWED");
+    }
+
+    public void evidence(ReadRepository tx, Actor actor, List<String> ids) {
+        require(ids != null && !ids.isEmpty() && ids.size() <= 8, "EVIDENCE_REQUIRED");
+        for (String id : ids) {
+            access.owner(actor, tx.get(Evidence.class, id));
+        }
+    }
+
+    public void productImages(ReadRepository tx, Actor actor, List<String> ids) {
+        evidence(tx, actor, ids);
+        for (String id : ids) {
+            require(tx.get(Evidence.class, id).purpose().equals("PRODUCT"), "WRONG_EVIDENCE_PURPOSE");
+        }
+    }
+}
+

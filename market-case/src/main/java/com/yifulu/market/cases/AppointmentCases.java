@@ -1,0 +1,83 @@
+package com.yifulu.market.cases;
+
+import com.yifulu.market.domain.catalog.ClearanceLot;
+import com.yifulu.market.domain.catalog.Listing;
+import com.yifulu.market.domain.merchant.Merchant;
+import com.yifulu.market.domain.operations.Records.Appointment;
+import com.yifulu.market.domain.shared.*;
+import com.yifulu.market.types.Checks;
+import java.util.Set;
+import static com.yifulu.market.types.BusinessException.require;
+
+/** 清仓看货预约。 */
+public final class AppointmentCases {
+    private final CaseSupport s;
+
+    public AppointmentCases(CaseSupport support) {
+        this.s = support;
+    }
+
+    public Appointment appointment(Actor actor, String key, Commands.AppointmentCreate command) {
+        return s.write(actor, "RequestViewingAppointment", key, command, Appointment.class, tx -> {}, tx -> {
+            var lot = tx.get(ClearanceLot.class, command.lotId());
+            tx.get(Listing.class, lot.id()).purchasable();
+            tx.get(Merchant.class, lot.merchantId()).sell(lot.category());
+            require(s.now().isBefore(lot.expiresAt()), "LISTING_EXPIRED");
+            require(
+                    command.requestedAt().isAfter(s.now()) && command.requestedAt().isBefore(lot.expiresAt()),
+                    "INVALID_APPOINTMENT_TIME"
+            );
+            Checks.text(command.message(), "MESSAGE", 1000);
+            var appointment = new Appointment(
+                    s.id("apt"),
+                    0,
+                    actor.userId(),
+                    lot.merchantId(),
+                    lot.id(),
+                    command.requestedAt(),
+                    command.message(),
+                    "REQUESTED",
+                    ""
+            );
+            tx.save(appointment, -1);
+            s.emit(tx, actor, "ViewingAppointmentRequested", appointment);
+            return appointment;
+        });
+    }
+
+    public Appointment appointmentReply(Actor actor, String key, Commands.AppointmentReply command) {
+        return s.write(
+                actor,
+                "ReplyViewingAppointment",
+                key,
+                command,
+                Appointment.class,
+                tx -> s.merchantAny(
+                        tx,
+                        actor,
+                        tx.get(Appointment.class, command.appointmentId()).merchantId(),
+                        Set.of("merchant.quote.reply", "merchant.clearance.edit")
+                ),
+                tx -> {
+                    var old = tx.get(Appointment.class, command.appointmentId());
+                    require(old.state().equals("REQUESTED"), "APPOINTMENT_ALREADY_REPLIED");
+                    Checks.text(command.reply(), "REPLY", 1000);
+                    var appointment = new Appointment(
+                            old.id(),
+                            old.version() + 1,
+                            old.ownerId(),
+                            old.merchantId(),
+                            old.lotId(),
+                            old.requestedAt(),
+                            old.message(),
+                            command.accept() ? "ACCEPTED" : "DECLINED",
+                            command.reply()
+                    );
+                    tx.save(appointment, old.version());
+                    s.emit(tx, actor, "ViewingAppointmentReplied", appointment);
+                    return appointment;
+                }
+        );
+    }
+}
+
