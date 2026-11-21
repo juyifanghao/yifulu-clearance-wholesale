@@ -17,9 +17,9 @@ public record PermissionRevision(
 ) implements Aggregate {
     public PermissionRevision {
         Checks.text(id, "REVISION_ID", 100);
-        require(Set.of("PLATFORM", "MERCHANT").contains(scopeType), "INVALID_ROLE_SCOPE");
-        if (scopeType.equals("MERCHANT")) Checks.text(scopeId, "ROLE_SCOPE_ID", 80);
-        else scopeId = "";
+        require(Set.of("PLATFORM", "MERCHANT", "BUYER_ORG").contains(scopeType), "INVALID_ROLE_SCOPE");
+        if (scopeType.equals("PLATFORM")) scopeId = "";
+        else Checks.text(scopeId, "ROLE_SCOPE_ID", 80);
         require(revision >= 1, "INVALID_PERMISSION_REVISION");
         Objects.requireNonNull(updatedAt);
     }
@@ -29,7 +29,7 @@ public record PermissionRevision(
     }
 
     public static String keyOf(String scopeType, String scopeId) {
-        return scopeType.equals("MERCHANT") ? "MERCHANT:" + Checks.text(scopeId, "ROLE_SCOPE_ID", 80) : "PLATFORM";
+        return scopeType.equals("PLATFORM") ? "PLATFORM" : scopeType + ":" + Checks.text(scopeId, "ROLE_SCOPE_ID", 80);
     }
 
     @Override public String merchantId() { return scopeType.equals("MERCHANT") ? scopeId : ""; }
