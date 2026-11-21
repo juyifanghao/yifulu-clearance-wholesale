@@ -57,8 +57,7 @@ export function OffersPage({
   const pageSize = 8;
   const canEdit =
     !permissions ||
-    permissions.includes("merchant.wholesale.edit") ||
-    permissions.includes("merchant.wholesale.create");
+    permissions.includes("merchant.wholesale.edit");
 
   const wholesale = useMemo(
     () => products.filter((product) => product.mode === "wholesale"),
