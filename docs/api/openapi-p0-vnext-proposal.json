@@ -1,0 +1,2531 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "集采云 B2B P0 vNext API 增量契约（PR-00 提案，未实现）",
+    "version": "0.0.0-pr00-proposal",
+    "description": "仅是 PR-00 开发设计稿；不改变由 ApiSchemaExporter 从 Java 路由生成的当前 docs/api/openapi.json。合并或启用前需结合实际 Commands/ApiRouter、权限、数据迁移与自动化测试落地。所有命令需 Bearer + Idempotency-Key，统一 {requestId,data} / {requestId,code,message}。实际 HTTP status、路径命名及细节须与实现 PR 对齐。"
+  },
+  "servers": [
+    {
+      "url": "/",
+      "description": "相对路径（并不代表服务已存在）"
+    }
+  ],
+  "security": [
+    {
+      "bearerAuth": []
+    }
+  ],
+  "tags": [
+    {
+      "name": "Buyer Organization"
+    },
+    {
+      "name": "Quotation"
+    },
+    {
+      "name": "Checkout"
+    },
+    {
+      "name": "Clearance"
+    },
+    {
+      "name": "Payment"
+    },
+    {
+      "name": "Acceptance"
+    },
+    {
+      "name": "Settlement"
+    },
+    {
+      "name": "Invoice"
+    }
+  ],
+  "paths": {
+    "/api/commands/buyer.organization.create": {
+      "post": {
+        "tags": [
+          "Buyer Organization"
+        ],
+        "summary": "创建企业采购组织",
+        "operationId": "buyer_organization_create",
+        "description": "提议中的写命令；未实现，不可直接调用。服务端从认证会话推导 actor，buyerRef / sellerOrgId 仅是待核验目标。",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "description": "1～100字符；同键同内容返回已确认结果，同键异内容冲突；重放前仍进行资源/权限复核",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BuyerOrgCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "仅在对应新 API 已开发并启用后返回；当前为 PR-00 设计稿",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-implementation-status": "proposal-only",
+        "x-sdd-ref": "SDD-015"
+      }
+    },
+    "/api/commands/buyer.organization.member.change": {
+      "post": {
+        "tags": [
+          "Buyer Organization"
+        ],
+        "summary": "管理采购组织成员/角色",
+        "operationId": "buyer_organization_member_change",
+        "description": "提议中的写命令；未实现，不可直接调用。服务端从认证会话推导 actor，buyerRef / sellerOrgId 仅是待核验目标。",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "description": "1～100字符；同键同内容返回已确认结果，同键异内容冲突；重放前仍进行资源/权限复核",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BuyerMemberChange"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "仅在对应新 API 已开发并启用后返回；当前为 PR-00 设计稿",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-implementation-status": "proposal-only",
+        "x-sdd-ref": "SDD-015"
+      }
+    },
+    "/api/commands/offer.quote.request": {
+      "post": {
+        "tags": [
+          "Quotation"
+        ],
+        "summary": "按单一 SKU/Offer 发起询价",
+        "operationId": "offer_quote_request",
+        "description": "提议中的写命令；未实现，不可直接调用。服务端从认证会话推导 actor，buyerRef / sellerOrgId 仅是待核验目标。",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "description": "1～100字符；同键同内容返回已确认结果，同键异内容冲突；重放前仍进行资源/权限复核",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OfferQuoteRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "仅在对应新 API 已开发并启用后返回；当前为 PR-00 设计稿",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-implementation-status": "proposal-only",
+        "x-sdd-ref": "SDD-015"
+      }
+    },
+    "/api/commands/offer.quote.issue": {
+      "post": {
+        "tags": [
+          "Quotation"
+        ],
+        "summary": "卖家针对单一 Offer 出正式报价",
+        "operationId": "offer_quote_issue",
+        "description": "提议中的写命令；未实现，不可直接调用。服务端从认证会话推导 actor，buyerRef / sellerOrgId 仅是待核验目标。",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "description": "1～100字符；同键同内容返回已确认结果，同键异内容冲突；重放前仍进行资源/权限复核",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OfferQuoteIssue"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "仅在对应新 API 已开发并启用后返回；当前为 PR-00 设计稿",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-implementation-status": "proposal-only",
+        "x-sdd-ref": "SDD-015"
+      }
+    },
+    "/api/commands/offer.quote.accept": {
+      "post": {
+        "tags": [
+          "Quotation"
+        ],
+        "summary": "买方接受报价（不锁货）",
+        "operationId": "offer_quote_accept",
+        "description": "提议中的写命令；未实现，不可直接调用。服务端从认证会话推导 actor，buyerRef / sellerOrgId 仅是待核验目标。",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "description": "1～100字符；同键同内容返回已确认结果，同键异内容冲突；重放前仍进行资源/权限复核",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OfferQuoteAccept"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "仅在对应新 API 已开发并启用后返回；当前为 PR-00 设计稿",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-implementation-status": "proposal-only",
+        "x-sdd-ref": "SDD-015"
+      }
+    },
+    "/api/commands/cart.scope.change": {
+      "post": {
+        "tags": [
+          "Buyer Organization"
+        ],
+        "summary": "更新当前个人/企业采购车",
+        "operationId": "cart_scope_change",
+        "description": "提议中的写命令；未实现，不可直接调用。服务端从认证会话推导 actor，buyerRef / sellerOrgId 仅是待核验目标。",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "description": "1～100字符；同键同内容返回已确认结果，同键异内容冲突；重放前仍进行资源/权限复核",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CartScopeChange"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "仅在对应新 API 已开发并启用后返回；当前为 PR-00 设计稿",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-implementation-status": "proposal-only",
+        "x-sdd-ref": "SDD-015"
+      }
+    },
+    "/api/commands/checkout.groups.preview": {
+      "post": {
+        "tags": [
+          "Checkout"
+        ],
+        "summary": "按卖方/场景/交付条件分别核价",
+        "operationId": "checkout_groups_preview",
+        "description": "提议中的写命令；未实现，不可直接调用。服务端从认证会话推导 actor，buyerRef / sellerOrgId 仅是待核验目标。",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "description": "1～100字符；同键同内容返回已确认结果，同键异内容冲突；重放前仍进行资源/权限复核",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrderGroupPreview"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "仅在对应新 API 已开发并启用后返回；当前为 PR-00 设计稿",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-implementation-status": "proposal-only",
+        "x-sdd-ref": "SDD-015"
+      }
+    },
+    "/api/commands/order.submission.create": {
+      "post": {
+        "tags": [
+          "Checkout"
+        ],
+        "summary": "提交分组订单：允许明确的部分成功/失败",
+        "operationId": "order_submission_create",
+        "description": "提议中的写命令；未实现，不可直接调用。服务端从认证会话推导 actor，buyerRef / sellerOrgId 仅是待核验目标。",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "description": "1～100字符；同键同内容返回已确认结果，同键异内容冲突；重放前仍进行资源/权限复核",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrderSubmit"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "仅在对应新 API 已开发并启用后返回；当前为 PR-00 设计稿",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-implementation-status": "proposal-only",
+        "x-sdd-ref": "SDD-015"
+      }
+    },
+    "/api/commands/clearance.split-plan.create": {
+      "post": {
+        "tags": [
+          "Clearance"
+        ],
+        "summary": "创建原始资产销售计划及预定义子批次",
+        "operationId": "clearance_split_plan_create",
+        "description": "提议中的写命令；未实现，不可直接调用。服务端从认证会话推导 actor，buyerRef / sellerOrgId 仅是待核验目标。",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "description": "1～100字符；同键同内容返回已确认结果，同键异内容冲突；重放前仍进行资源/权限复核",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssetSplitPlanCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "仅在对应新 API 已开发并启用后返回；当前为 PR-00 设计稿",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-implementation-status": "proposal-only",
+        "x-sdd-ref": "SDD-015"
+      }
+    },
+    "/api/commands/bank.hold.start": {
+      "post": {
+        "tags": [
+          "Payment"
+        ],
+        "summary": "创建自营银行转账指引和两阶段保留",
+        "operationId": "bank_hold_start",
+        "description": "提议中的写命令；未实现，不可直接调用。服务端从认证会话推导 actor，buyerRef / sellerOrgId 仅是待核验目标。",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "description": "1～100字符；同键同内容返回已确认结果，同键异内容冲突；重放前仍进行资源/权限复核",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BankHoldStart"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "仅在对应新 API 已开发并启用后返回；当前为 PR-00 设计稿",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-implementation-status": "proposal-only",
+        "x-sdd-ref": "SDD-016"
+      }
+    },
+    "/api/commands/bank.proof.submit": {
+      "post": {
+        "tags": [
+          "Payment"
+        ],
+        "summary": "上传自营银行转账待核验凭证",
+        "operationId": "bank_proof_submit",
+        "description": "提议中的写命令；未实现，不可直接调用。服务端从认证会话推导 actor，buyerRef / sellerOrgId 仅是待核验目标。",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "description": "1～100字符；同键同内容返回已确认结果，同键异内容冲突；重放前仍进行资源/权限复核",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BankProofSubmit"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "仅在对应新 API 已开发并启用后返回；当前为 PR-00 设计稿",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-implementation-status": "proposal-only",
+        "x-sdd-ref": "SDD-016"
+      }
+    },
+    "/api/commands/order.acceptance.confirm": {
+      "post": {
+        "tags": [
+          "Acceptance"
+        ],
+        "summary": "买方手动确认整单有效验收",
+        "operationId": "order_acceptance_confirm",
+        "description": "提议中的写命令；未实现，不可直接调用。服务端从认证会话推导 actor，buyerRef / sellerOrgId 仅是待核验目标。特殊设备/专项验收必须经过业务条件核验，不能通过普通自动任务执行。",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "description": "1～100字符；同键同内容返回已确认结果，同键异内容冲突；重放前仍进行资源/权限复核",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AcceptanceManual"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "仅在对应新 API 已开发并启用后返回；当前为 PR-00 设计稿",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-implementation-status": "proposal-only",
+        "x-sdd-ref": "SDD-016"
+      }
+    },
+    "/api/commands/settlement.review": {
+      "post": {
+        "tags": [
+          "Settlement"
+        ],
+        "summary": "有权财务审核结算/冻结",
+        "operationId": "settlement_review",
+        "description": "提议中的写命令；未实现，不可直接调用。服务端从认证会话推导 actor，buyerRef / sellerOrgId 仅是待核验目标。",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "description": "1～100字符；同键同内容返回已确认结果，同键异内容冲突；重放前仍进行资源/权限复核",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettlementReview"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "仅在对应新 API 已开发并启用后返回；当前为 PR-00 设计稿",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-implementation-status": "proposal-only",
+        "x-sdd-ref": "SDD-016"
+      }
+    },
+    "/api/commands/invoice.register": {
+      "post": {
+        "tags": [
+          "Invoice"
+        ],
+        "summary": "卖家登记发票及交付依据",
+        "operationId": "invoice_register",
+        "description": "提议中的写命令；未实现，不可直接调用。服务端从认证会话推导 actor，buyerRef / sellerOrgId 仅是待核验目标。",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "description": "1～100字符；同键同内容返回已确认结果，同键异内容冲突；重放前仍进行资源/权限复核",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InvoiceRegister"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "仅在对应新 API 已开发并启用后返回；当前为 PR-00 设计稿",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-implementation-status": "proposal-only",
+        "x-sdd-ref": "SDD-016"
+      }
+    },
+    "/api/vnext/order-submissions/{submissionId}": {
+      "get": {
+        "tags": [
+          "Checkout"
+        ],
+        "summary": "查询分组提交结果",
+        "operationId": "get_order_submission_vnext",
+        "parameters": [
+          {
+            "name": "submissionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "返回分组状态与成功的子订单 ID；各订单独立支付",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "requestId",
+                    "data"
+                  ],
+                  "properties": {
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/CartGroupResult"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-implementation-status": "proposal-only"
+      }
+    },
+    "/api/vnext/orders/{orderId}/acceptance": {
+      "get": {
+        "tags": [
+          "Acceptance"
+        ],
+        "summary": "查询有效验收证据、自动验收资格与争议阻断",
+        "operationId": "get_order_acceptance_vnext",
+        "parameters": [
+          {
+            "name": "orderId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "仅在对应新 API 已开发并启用后返回；当前为 PR-00 设计稿",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "认证、授权、版本、幂等、存货、合同或资金通道未启用时的明确错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-implementation-status": "proposal-only"
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    },
+    "schemas": {
+      "BuyerRef": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "type",
+          "id"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "PERSONAL",
+              "ORGANIZATION"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        }
+      },
+      "QuantityText": {
+        "type": "string",
+        "description": "十进制数量，字符串保证网络序列化不丢精度；最终允许位数由 SKU 决定，最多 3 位",
+        "pattern": "^(0|[1-9][0-9]*)(\\.[0-9]{1,3})?$",
+        "example": "1.250"
+      },
+      "UnitPriceText": {
+        "type": "string",
+        "description": "成交前由服务端核定，最长 6 位小数；客户不能以此字段改价",
+        "pattern": "^(0|[1-9][0-9]*)(\\.[0-9]{1,6})?$",
+        "example": "0.012345"
+      },
+      "MoneyCents": {
+        "type": "integer",
+        "format": "int64",
+        "minimum": 0,
+        "description": "CNY 最终入账分，不能用客户端金额覆盖报价"
+      },
+      "ResponseEnvelope": {
+        "type": "object",
+        "required": [
+          "requestId",
+          "data"
+        ],
+        "properties": {
+          "requestId": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        }
+      },
+      "ErrorEnvelope": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "requestId",
+          "code",
+          "message"
+        ],
+        "properties": {
+          "requestId": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "BuyerOrgCreate": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "legalName",
+          "subjectType"
+        ],
+        "properties": {
+          "legalName": {
+            "type": "string",
+            "minLength": 1
+          },
+          "subjectType": {
+            "type": "string",
+            "enum": [
+              "ENTERPRISE",
+              "SOLE_PROPRIETOR"
+            ]
+          },
+          "qualificationRef": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        }
+      },
+      "BuyerMemberChange": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "organizationId",
+          "userId",
+          "roleIds",
+          "enabled"
+        ],
+        "properties": {
+          "organizationId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "userId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "roleIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            },
+            "uniqueItems": true
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "expectedRevision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "OfferQuoteRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "buyerRef",
+          "offerId",
+          "quantity",
+          "purchaseUnit"
+        ],
+        "properties": {
+          "buyerRef": {
+            "$ref": "#/components/schemas/BuyerRef"
+          },
+          "offerId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "quantity": {
+            "$ref": "#/components/schemas/QuantityText"
+          },
+          "purchaseUnit": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "deliveryRegion": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "requestedDeliveryAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "remark": {
+            "type": "string",
+            "maxLength": 1000
+          }
+        }
+      },
+      "OfferQuoteIssue": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "quoteRequestId",
+          "offerId",
+          "buyerRef",
+          "quantity",
+          "purchaseUnit",
+          "goodsTotalCents",
+          "expiresAt",
+          "offerVersion"
+        ],
+        "properties": {
+          "quoteRequestId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "offerId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "buyerRef": {
+            "$ref": "#/components/schemas/BuyerRef"
+          },
+          "quantity": {
+            "$ref": "#/components/schemas/QuantityText"
+          },
+          "purchaseUnit": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "goodsTotalCents": {
+            "$ref": "#/components/schemas/MoneyCents"
+          },
+          "unitPrice": {
+            "$ref": "#/components/schemas/UnitPriceText"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "offerVersion": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "deliveryTerms": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        }
+      },
+      "OfferQuoteAccept": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "quoteId",
+          "buyerRef"
+        ],
+        "properties": {
+          "quoteId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "buyerRef": {
+            "$ref": "#/components/schemas/BuyerRef"
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "CartScopeChange": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "buyerRef",
+          "offerId",
+          "quantity",
+          "purchaseUnit",
+          "expectedCartVersion"
+        ],
+        "properties": {
+          "buyerRef": {
+            "$ref": "#/components/schemas/BuyerRef"
+          },
+          "offerId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "quantity": {
+            "$ref": "#/components/schemas/QuantityText"
+          },
+          "purchaseUnit": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "expectedCartVersion": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": -1
+          },
+          "selected": {
+            "type": "boolean"
+          }
+        }
+      },
+      "OrderGroupPreview": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "buyerRef",
+          "selectedItems",
+          "delivery"
+        ],
+        "properties": {
+          "buyerRef": {
+            "$ref": "#/components/schemas/BuyerRef"
+          },
+          "selectedItems": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "offerId",
+                "quantity",
+                "purchaseUnit"
+              ],
+              "properties": {
+                "offerId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
+                },
+                "quantity": {
+                  "$ref": "#/components/schemas/QuantityText"
+                },
+                "purchaseUnit": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
+                },
+                "quoteId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
+                }
+              }
+            }
+          },
+          "delivery": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "method",
+              "recipient",
+              "regionCode"
+            ],
+            "properties": {
+              "method": {
+                "type": "string",
+                "enum": [
+                  "SHIP",
+                  "PICKUP"
+                ]
+              },
+              "recipient": {
+                "type": "string",
+                "minLength": 1
+              },
+              "regionCode": {
+                "type": "string",
+                "minLength": 1
+              },
+              "address": {
+                "type": "string"
+              },
+              "phone": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "OrderSubmit": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "buyerRef",
+          "groupQuotes"
+        ],
+        "properties": {
+          "buyerRef": {
+            "$ref": "#/components/schemas/BuyerRef"
+          },
+          "groupQuotes": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "groupKey",
+                "checkoutQuoteId"
+              ],
+              "properties": {
+                "groupKey": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
+                },
+                "checkoutQuoteId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
+                }
+              }
+            }
+          },
+          "submissionId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        }
+      },
+      "AssetSplitPlanCreate": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "sellerOrgId",
+          "sourceAssetGroupId",
+          "salePlan",
+          "subLots",
+          "expectedVersion"
+        ],
+        "properties": {
+          "sellerOrgId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "sourceAssetGroupId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "salePlan": {
+            "type": "string",
+            "enum": [
+              "WHOLE_LOT",
+              "PREDEFINED_SUBLOTS"
+            ]
+          },
+          "subLots": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "lotKey",
+                "saleMode",
+                "allocations"
+              ],
+              "properties": {
+                "lotKey": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
+                },
+                "saleMode": {
+                  "type": "string",
+                  "enum": [
+                    "PIECE",
+                    "TAKE_ALL"
+                  ]
+                },
+                "allocations": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "sourceAssetId",
+                      "quantity",
+                      "unit"
+                    ],
+                    "properties": {
+                      "sourceAssetId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 100
+                      },
+                      "quantity": {
+                        "$ref": "#/components/schemas/QuantityText"
+                      },
+                      "unit": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 100
+                      }
+                    }
+                  }
+                },
+                "priceCents": {
+                  "$ref": "#/components/schemas/MoneyCents"
+                }
+              }
+            }
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "BankHoldStart": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "orderId",
+          "buyerRef"
+        ],
+        "properties": {
+          "orderId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "buyerRef": {
+            "$ref": "#/components/schemas/BuyerRef"
+          }
+        }
+      },
+      "BankProofSubmit": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "orderId",
+          "buyerRef",
+          "evidenceRef"
+        ],
+        "properties": {
+          "orderId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "buyerRef": {
+            "$ref": "#/components/schemas/BuyerRef"
+          },
+          "evidenceRef": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "payerDescription": {
+            "type": "string",
+            "maxLength": 300
+          }
+        }
+      },
+      "AcceptanceManual": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "orderId",
+          "buyerRef",
+          "expectedVersion"
+        ],
+        "properties": {
+          "orderId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "buyerRef": {
+            "$ref": "#/components/schemas/BuyerRef"
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "confirmationNote": {
+            "type": "string",
+            "maxLength": 400
+          }
+        }
+      },
+      "SettlementReview": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "settlementId",
+          "expectedVersion",
+          "decision"
+        ],
+        "properties": {
+          "settlementId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "decision": {
+            "type": "string",
+            "enum": [
+              "APPROVE",
+              "HOLD",
+              "REJECT"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 500
+          }
+        }
+      },
+      "InvoiceRegister": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "orderId",
+          "sellerOrgId",
+          "invoiceNumber",
+          "invoiceType",
+          "issuedAt",
+          "evidenceRef"
+        ],
+        "properties": {
+          "orderId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "sellerOrgId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "invoiceNumber": {
+            "type": "string",
+            "minLength": 1
+          },
+          "invoiceType": {
+            "type": "string",
+            "enum": [
+              "ELECTRONIC",
+              "PAPER"
+            ]
+          },
+          "issuedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "evidenceRef": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "amountCents": {
+            "$ref": "#/components/schemas/MoneyCents"
+          }
+        }
+      },
+      "CartGroupResult": {
+        "type": "object",
+        "description": "批次提交可能部分成功：所有分组结果必须明确返回；资金订单仍一卖家一订单",
+        "required": [
+          "submissionId",
+          "groups"
+        ],
+        "properties": {
+          "submissionId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "groups": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "groupKey",
+                "state"
+              ],
+              "properties": {
+                "groupKey": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "CREATED",
+                    "FAILED",
+                    "RETRYABLE"
+                  ]
+                },
+                "orderId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
+                },
+                "errorCode": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "x-contract-status": "proposal-only-not-exported"
+}
