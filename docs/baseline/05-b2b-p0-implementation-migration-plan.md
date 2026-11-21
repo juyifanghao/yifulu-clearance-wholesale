@@ -133,6 +133,16 @@
 - WMS 若接入则真实货权和库存权威签收；类目资质、发票、售后/争议条款、银行政策等由相应负责人批准。
 - 文档签收和模型评审**不能代替**线上实际账务、履约和真实用户验收。
 
+### PR-00 本轮设计产物（文档草稿，未合并）
+
+- [P0 vNext 研发 PRD](06-b2b-p0-prd-vnext-dev-baseline.md)
+- [SDD-015 领域边界与数据迁移](../sdd/SDD-015-综合B2B领域边界与数据迁移-vNext.md)
+- [SDD-016 付款、验收、结算与费用](../sdd/SDD-016-P0付款验收结算与费用契约-vNext.md)
+- [vNext OpenAPI 增量提案（未实现）](../api/openapi-p0-vnext-proposal.json)
+- [PR-00 需求→接口→领域→验收矩阵](07-pr00-requirements-interfaces-domain-acceptance-matrix.md)
+
+**注意：** PR-00 的文档设计不证明 PR-01～08 的业务逻辑已实现，也不改变真实 Java ApiSchemaExporter 导出的 `docs/api/openapi.json`。
+
 ## 6. 当前交付状态
 
 - **本文件：研发计划草案，供评审和逐 PR 执行。**
