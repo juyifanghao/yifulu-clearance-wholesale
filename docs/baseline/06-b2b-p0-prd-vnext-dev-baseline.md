@@ -67,6 +67,8 @@
 - 平台端以审核队列、异常订单、对账差异、资金核验、争议冻结和权限审计为中心，查询与操作均必须遵守数据作用域。
 - 所有端的加载/失败/空态/无权/冲突/断网及重复操作反馈有可核验的闭环；不允许用 Toast 占位操作冒充已打通真实 API。
 
+> **PR-00 设计配套材料：** [领域模型与迁移 SDD-015](../sdd/SDD-015-综合B2B领域边界与数据迁移-vNext.md)、[资金与验收 SDD-016](../sdd/SDD-016-P0付款验收结算与费用契约-vNext.md)、[OpenAPI 增量提案（尚未实现）](../api/openapi-p0-vnext-proposal.json)、[需求追踪矩阵](07-pr00-requirements-interfaces-domain-acceptance-matrix.md)。
+
 ## 8. P0 增量交付与 PR-00 入口
 
 沿用 [05 迁移计划](05-b2b-p0-implementation-migration-plan.md)：
