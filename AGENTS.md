@@ -26,6 +26,7 @@ Use its six-step method: **understand -> falsify -> bound -> implement -> verify
 ## Code and evidence
 
 - Keep the existing Java 17 / Spring Boot seven-module monolith with Domain/Case/Port boundaries. Reuse the real call path and mature platform features; no speculative factories, general rule engines or new microservices.
+- Follow `docs/engineering/git-workflow.md` for branches, commits, generated files, PR gates and squash merges.
 - Do not manually edit generated `clients/*/generated`, `clients/admin-web/dist` or `market-app/.../static/console`; use the generators listed in `docs/HANDOFF.md`.
 - For behavioral changes, run relevant checks from `docs/HANDOFF.md`; for high-risk storage/authorization changes, run real MySQL integration and negative/concurrency cases when an isolated test database is available.
 - Explicitly separate **coded**, **build passed**, **mock passed**, **real MySQL passed**, **browser/WeChat tested**, **real funds verified**, **merged**, **deployed**, and **business accepted**. Never invent execution evidence or treat one status as another.

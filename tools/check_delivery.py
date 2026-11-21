@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """离线静态与交付一致性校验（显式 UTF-8，跨平台可执行；非 Spring/MySQL/WXML 编译器）。"""
 from pathlib import Path
-import ast, json, subprocess, sys, xml.etree.ElementTree as ET
+import ast, hashlib, json, subprocess, sys, xml.etree.ElementTree as ET
 
 if hasattr(sys.stdout, 'reconfigure'):
     sys.stdout.reconfigure(encoding='utf-8', errors='replace')
@@ -131,6 +131,26 @@ def check_summaries_and_reports():
     assert counts['commands'] == len(reg)
     assert counts['openapi_paths'] == len(api['paths'])
     assert counts['mini_pages'] == mini_pages
+
+    expected_paths = set()
+    for path in R.rglob('*'):
+        rel = path.relative_to(R)
+        if (
+            not path.is_file()
+            or any(part in EXCLUDED_DIRS for part in rel.parts)
+            or rel.as_posix() == 'FILE_MANIFEST.json'
+            or rel.parts[:2] == ('verification', 'results')
+            or path.name.endswith('.tsbuildinfo')
+        ):
+            continue
+        expected_paths.add(rel.as_posix())
+    manifest_entries = {entry['path']: entry for entry in manifest.get('files', [])}
+    assert set(manifest_entries) == expected_paths, 'FILE_MANIFEST file set is stale'
+    for rel_text, entry in manifest_entries.items():
+        path = R / rel_text
+        data = path.read_bytes()
+        assert entry['bytes'] == len(data), f'FILE_MANIFEST byte count stale: {rel_text}'
+        assert entry['sha256'] == hashlib.sha256(data).hexdigest(), f'FILE_MANIFEST hash stale: {rel_text}'
 
     core_p = core['suites']['core']['passed']
     wechat_p = core['suites']['wechat']['passed']

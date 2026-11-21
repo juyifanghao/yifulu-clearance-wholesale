@@ -1,0 +1,103 @@
+name: Quality Gate
+
+"on":
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quality-gate-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: yifulu_market_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -proot --silent"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: clients/admin-web/package-lock.json
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Build deployable live console
+        run: python tools/build_console.py
+
+      - name: Verify core behavior and generated contracts
+        run: python tools/verify.py
+
+      - name: Fail when tracked generated artifacts changed
+        run: |
+          git diff --exit-code -- \
+            docs/api/openapi.json \
+            docs/api/command-registry.json \
+            clients/admin-web/src/generated/contracts.ts \
+            clients/mini-program/generated/commands.js \
+            tools/legacy-operator/contracts.js
+
+      - name: Verify production Spring application
+        run: mvn -B -ntp clean verify
+
+      - name: Initialize isolated MySQL schema
+        env:
+          MYSQL_PWD: root
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y default-mysql-client
+          mapfile -t migrations < <(find db/migration -maxdepth 1 -type f -name 'V*.sql' -print | sort -V)
+          for migration in "${migrations[@]}"; do
+            echo "Applying $migration"
+            mysql -h 127.0.0.1 -uroot --default-character-set=utf8mb4 yifulu_market_test < "$migration"
+          done
+
+      - name: Verify real MySQL transactions and concurrency
+        env:
+          ALLOW_TEST_DATABASE: "true"
+          MYSQL_TEST_URL: jdbc:mysql://127.0.0.1:3306/yifulu_market_test?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC
+          MYSQL_TEST_USER: root
+          MYSQL_TEST_PASSWORD: root
+        run: mvn -B -ntp -Pmysql-it verify
+
+      - name: Verify client contracts
+        run: node verification/js/client-verification.cjs
+
+      - name: Verify real local HTTP host and restart recovery
+        run: python tools/http_acceptance.py --spawn
+
+      - name: Check generated delivery artifacts are current
+        run: python tools/check_delivery.py

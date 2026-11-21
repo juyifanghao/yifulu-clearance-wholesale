@@ -153,7 +153,7 @@ def main() -> None:
                 stale.append(str(path.relative_to(ROOT)))
         else:
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(content, encoding="utf-8")
+            path.write_text(content, encoding="utf-8", newline="\n")
     if stale:
         raise SystemExit("stale generated contracts: " + ", ".join(stale))
     if not args.check:
