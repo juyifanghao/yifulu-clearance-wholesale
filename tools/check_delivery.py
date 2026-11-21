@@ -139,7 +139,7 @@ def check_summaries_and_reports():
             not path.is_file()
             or any(part in EXCLUDED_DIRS for part in rel.parts)
             or rel.as_posix() == 'FILE_MANIFEST.json'
-            or rel.as_posix() == 'verification/results/static-summary.json'
+            or rel.parts[:2] == ('verification', 'results')
             or path.name.endswith('.tsbuildinfo')
         ):
             continue

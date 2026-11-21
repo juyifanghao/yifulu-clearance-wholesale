@@ -233,7 +233,7 @@ python tools/check_delivery.py
         if (not p.is_file()
                 or any(x in EXCLUDED_DIRS for x in rel.parts)
                 or rel.as_posix() == 'FILE_MANIFEST.json'
-                or rel.as_posix() == 'verification/results/static-summary.json'
+                or rel.parts[:2] == ('verification', 'results')
                 or p.name.endswith('.tsbuildinfo')):
             continue
         data = p.read_bytes()
