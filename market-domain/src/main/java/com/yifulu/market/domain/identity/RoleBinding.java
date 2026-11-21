@@ -11,8 +11,8 @@ public record RoleBinding(String id, long version, String ownerId, String scopeT
     public RoleBinding {
         Checks.text(id, "BINDING_ID", 80);
         Checks.text(ownerId, "USER_ID", 80);
-        require(Set.of("PLATFORM", "MERCHANT").contains(scopeType), "INVALID_ROLE_SCOPE");
-        if (scopeType.equals("MERCHANT")) Checks.text(scopeId, "ROLE_SCOPE_ID", 80);
+        require(Set.of("PLATFORM", "MERCHANT", "BUYER_ORG").contains(scopeType), "INVALID_ROLE_SCOPE");
+        if (!scopeType.equals("PLATFORM")) Checks.text(scopeId, "ROLE_SCOPE_ID", 80);
         else scopeId = "";
         Checks.text(roleId, "ROLE_ID", 80);
     }
