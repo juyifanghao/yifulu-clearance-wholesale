@@ -18,7 +18,10 @@ public final class PermissionCatalog {
             "merchant.wholesale.edit", "merchant.inventory.read", "merchant.inventory.adjust",
             "merchant.quote.read", "merchant.quote.reply", "merchant.order.read",
             "merchant.order.ship", "merchant.pickup.verify", "merchant.aftersales.read",
-            "merchant.aftersales.review", "merchant.refund.request", "merchant.staff.manage", "merchant.shop.edit"
+            "merchant.aftersales.review", "merchant.refund.request", "merchant.staff.manage", "merchant.shop.edit",
+            "buyer.organization.manage", "buyer.member.manage", "buyer.role.manage", "buyer.catalog.read",
+            "buyer.quote.request", "buyer.quote.read", "buyer.cart.manage", "buyer.order.create",
+            "buyer.order.read", "buyer.order.accept", "buyer.payment.create", "buyer.invoice.read"
     );
 
     private static final Map<String, Set<String>> PLATFORM = Map.of(
@@ -33,6 +36,10 @@ public final class PermissionCatalog {
     );
 
     private PermissionCatalog() {}
+
+    public static Set<String> buyerOwner() {
+        return ALL.stream().filter(x -> x.startsWith("buyer.")).collect(java.util.stream.Collectors.toUnmodifiableSet());
+    }
 
     public static Set<String> platform(Set<String> roles) {
         if (roles.contains("ADMIN")) return ALL;
