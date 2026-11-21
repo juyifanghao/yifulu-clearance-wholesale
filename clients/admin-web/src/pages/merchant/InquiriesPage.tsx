@@ -104,8 +104,7 @@ export function InquiriesPage({
   );
   const canReply =
     !permissions ||
-    permissions.includes("merchant.quote.reply") ||
-    permissions.includes("merchant.quote.read");
+    permissions.includes("merchant.quote.reply");
   const counts = {
     WAIT: quotes.filter((quote) => quote.status === "待回复").length,
     QUOTED: quotes.filter((quote) => quote.status === "已报价").length,
