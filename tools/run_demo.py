@@ -2,7 +2,7 @@
 """易富路混合 B2B（批发 + 清仓）一键本地演示启动器。
 
 功能：
-1. 若缺失编译产物（.build）自动运行 tools/verify.py；若缺失管理端静态产物（static/console）自动运行 tools/build_console.py。
+1. 若缺失或过期编译产物（.build）自动运行 tools/verify.py；若缺失或过期管理端静态产物（static/console）自动运行 tools/build_console.py。
 2. 启动本地 JDK HttpServer 宿主（LocalServer）：
    STORE_BACKEND=file, LIVE_MODE=false, WECHAT_PAY_SIMULATOR_ENABLED=true,
    TEST_PAYMENTS_ENABLED=true, ALLOWED_CATEGORIES=GENERAL,HARDWARE,APPAREL,OFFICE,PACKAGING,EQUIPMENT,DISPLAY
@@ -35,19 +35,72 @@ ROOT = Path(__file__).resolve().parents[1]
 ALLOWED_CATEGORIES = "GENERAL,HARDWARE,APPAREL,OFFICE,PACKAGING,EQUIPMENT,DISPLAY"
 
 
-def ensure_backend_compiled() -> None:
+def _production_java_sources() -> list[Path]:
+    return sorted(
+        p
+        for p in ROOT.glob("market-*/src/main/java/**/*.java")
+        if "/app/spring/" not in p.as_posix()
+    )
+
+
+def _backend_stale_reason(entry_class: Path) -> str | None:
+    if not entry_class.is_file():
+        return "未检测到 .build 编译产物"
+    sources = _production_java_sources()
+    sources_manifest = ROOT / ".build" / "sources.txt"
+    if not sources_manifest.is_file():
+        return "未检测到 .build/sources.txt 编译清单"
+    recorded = {
+        line.strip().strip('"').replace("\\", "/")
+        for line in sources_manifest.read_text(encoding="utf-8", errors="replace").splitlines()
+        if line.strip()
+    }
+    current = {str(p).replace("\\", "/") for p in sources}
+    if not current.issubset(recorded):
+        return "检测到新增后端 Java 源文件"
+    entry_mtime = entry_class.stat().st_mtime
+    if any(p.stat().st_mtime > entry_mtime for p in sources):
+        return "检测到后端 Java 源码已更新"
+    return None
+
+
+def _console_input_files() -> list[Path]:
+    web_root = ROOT / "clients" / "admin-web"
+    inputs: list[Path] = []
+    src_dir = web_root / "src"
+    if src_dir.is_dir():
+        inputs.extend(p for p in src_dir.rglob("*") if p.is_file())
+    for name in ("index.html", "package.json", "tsconfig.json", "vite.config.ts"):
+        candidate = web_root / name
+        if candidate.is_file():
+            inputs.append(candidate)
+    return inputs
+
+
+def _console_stale_reason(console_index: Path) -> str | None:
+    if not console_index.is_file():
+        return "未检测到 static/console 前端产物"
+    index_mtime = console_index.stat().st_mtime
+    if any(p.stat().st_mtime > index_mtime for p in _console_input_files()):
+        return "检测到管理端前端源码已更新"
+    return None
+
+
+def ensure_backend_compiled(force: bool = False) -> None:
     entry_class = ROOT / ".build" / "com" / "yifulu" / "market" / "app" / "LocalServer.class"
-    if entry_class.is_file():
+    reason = "已指定 --rebuild 强制重编" if force else _backend_stale_reason(entry_class)
+    if reason is None:
         return
-    print("[1/4] 未检测到 .build 编译产物，正在调用 tools/verify.py 编译后端源码...")
+    print(f"[1/4] {reason}，正在调用 tools/verify.py 编译后端源码...")
     subprocess.run([sys.executable, str(ROOT / "tools" / "verify.py")], cwd=ROOT, check=True)
 
 
-def ensure_console_built() -> None:
+def ensure_console_built(force: bool = False) -> None:
     console_index = ROOT / "market-app" / "src" / "main" / "resources" / "static" / "console" / "index.html"
-    if console_index.is_file():
+    reason = "已指定 --rebuild 强制重构" if force else _console_stale_reason(console_index)
+    if reason is None:
         return
-    print("[2/4] 未检测到 static/console 前端产物，正在调用 tools/build_console.py 构建管理端...")
+    print(f"[2/4] {reason}，正在调用 tools/build_console.py 构建管理端...")
     cmd = [sys.executable, str(ROOT / "tools" / "build_console.py")]
     if (ROOT / "clients" / "admin-web" / "node_modules").is_dir():
         cmd.append("--skip-install")
@@ -353,6 +406,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="可选：指定平台管理员密码（不少于 12 位）",
     )
     parser.add_argument(
+        "--rebuild",
+        action="store_true",
+        help="强制重新编译后端源码并重新构建管理端静态资源",
+    )
+    parser.add_argument(
         "--verify-only",
         action="store_true",
         help="自动启动、执行种子脚本、核验看板与商品计数 > 0 后自动关闭进程并退出 0",
@@ -371,8 +429,8 @@ def main(argv: list[str] | None = None) -> int:
             f"端口 {host}:{port} 已被占用。请先停止旧实例，或通过 --port 指定空闲端口（同一 data-dir 仅允许单实例运行）。"
         )
 
-    ensure_backend_compiled()
-    ensure_console_built()
+    ensure_backend_compiled(force=args.rebuild)
+    ensure_console_built(force=args.rebuild)
 
     bootstrap = load_or_create_bootstrap(
         data_dir,

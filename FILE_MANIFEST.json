@@ -1749,8 +1749,8 @@
     },
     {
       "path": "tools/run_demo.py",
-      "bytes": 21511,
-      "sha256": "10b539e68a7f5240abb45c1343fe6b6ba06c42cd1c66be01d642d9eccda5605c"
+      "bytes": 23756,
+      "sha256": "865dc7781bf7518cbe50e9dd458dba5eec9c8b1d79ff4abc504f892d38cd5bc6"
     },
     {
       "path": "tools/run_local.py",
