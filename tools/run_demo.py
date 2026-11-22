@@ -157,6 +157,16 @@ def verify_seeded_state(base_url: str, admin_login: str, admin_password: str, se
     assert health.get("wechatPaySimulator") is True, f"expected wechatPaySimulator=true, got {health}"
     assert health.get("wechatPayMode") == "SIMULATOR", f"expected SIMULATOR, got {health}"
 
+    class _NoRedirect(urllib.request.HTTPErrorProcessor):
+        def http_response(self, req: Any, resp: Any) -> Any:
+            return resp
+
+    no_redirect = urllib.request.build_opener(_NoRedirect)
+    root_resp = no_redirect.open(urllib.request.Request(f"{base_url}/", method="GET"), timeout=10)
+    assert root_resp.status == 302 and root_resp.headers.get("Location") == "/console/", (
+        f"根路径 / 未重定向到 /console/: status={root_resp.status}, Location={root_resp.headers.get('Location')}"
+    )
+
     html_status, html_ct, html_bytes = http_get_bytes(f"{base_url}/console/")
     assert html_status == 200 and "text/html" in html_ct and len(html_bytes) > 50, "/console/ 未正常返回 HTML"
 
@@ -170,14 +180,32 @@ def verify_seeded_state(base_url: str, admin_login: str, admin_password: str, se
     c_items = clearance.get("items", [])
     w_items = wholesale.get("items", [])
     assert len(c_items) >= 4, f"清仓在售不足 4 个: {len(c_items)}"
-    assert len(w_items) >= 8, f"批发在售不足 8 个: {len(w_items)}"
+    assert len(w_items) >= 10, f"批发在售不足 10 个: {len(w_items)}"
 
-    # 校验 240x240 产品缩略图真实可读且非 1x1 占位图
-    first_w = w_items[0]
-    first_img = first_w["images"][0]
-    img_status, img_ct, img_bytes = http_get_bytes(f"{base_url}/api/media/{first_w['id']}/{first_img}")
-    assert img_status == 200 and "image/png" in img_ct and img_bytes.startswith(b"\x89PNG"), "商品缩略图读取失败"
-    assert len(img_bytes) > 300, f"商品缩略图疑似过小 ({len(img_bytes)} bytes)"
+    # 校验全部清仓与批发在售商品的 560x560 棚拍 JPEG 实图真实可读且 > 20KB
+    first_img_bytes = b""
+    min_img_bytes: int | None = None
+    for item in c_items:
+        c_imgs = item.get("disclosure", {}).get("images", [])
+        assert c_imgs, f"清仓商品缺少披露图片: {item.get('id')}"
+        st, ct, raw = http_get_bytes(f"{base_url}/api/media/{item['id']}/{c_imgs[0]}")
+        assert st == 200 and "image/jpeg" in ct and raw.startswith(b"\xff\xd8\xff"), (
+            f"清仓商品 JPEG 读取失败: id={item['id']} status={st} ct={ct}"
+        )
+        assert len(raw) > 20_000, f"清仓商品 JPEG 小于 20KB ({len(raw)} bytes): {item['id']}"
+        min_img_bytes = len(raw) if min_img_bytes is None else min(min_img_bytes, len(raw))
+
+    for idx, item in enumerate(w_items):
+        w_imgs = item.get("images", [])
+        assert w_imgs, f"批发商品缺少图片: {item.get('id')}"
+        st, ct, raw = http_get_bytes(f"{base_url}/api/media/{item['id']}/{w_imgs[0]}")
+        assert st == 200 and "image/jpeg" in ct and raw.startswith(b"\xff\xd8\xff"), (
+            f"批发商品 JPEG 读取失败: id={item['id']} status={st} ct={ct}"
+        )
+        assert len(raw) > 20_000, f"批发商品 JPEG 小于 20KB ({len(raw)} bytes): {item['id']}"
+        if idx == 0:
+            first_img_bytes = raw
+        min_img_bytes = len(raw) if min_img_bytes is None else min(min_img_bytes, len(raw))
 
     # 校验多规格 SPU 兄弟 SKU 与自营 3 家门店自提点
     cup_item = next((x for x in w_items if x.get("spuId") == "spu-pp-cup"), None)
@@ -185,12 +213,19 @@ def verify_seeded_state(base_url: str, admin_login: str, admin_password: str, se
     cup_detail = http_get_json(f"{base_url}/api/catalog/{cup_item['id']}")
     assert len(cup_detail.get("siblingSkus", [])) >= 2, "多规格商品未返回 siblingSkus"
 
-    self_item = next((x for x in w_items if x.get("sellerType") == "SELF_OPERATED"), None)
-    assert self_item is not None, "未找到 SELF_OPERATED 自营商品"
+    self_item = next(
+        (
+            x
+            for x in w_items
+            if x.get("sellerType") == "SELF_OPERATED" and "PICKUP" in x.get("deliveryMethods", [])
+        ),
+        None,
+    )
+    assert self_item is not None, "未找到支持门店自提的 SELF_OPERATED 自营商品"
     self_shop = http_get_json(f"{base_url}/api/shops/{self_item['merchantId']}")
     assert len(self_shop.get("pickupPoints", [])) >= 3, f"自营门店自提点不足 3 个: {self_shop}"
 
-    # 校验平台与自营商家看板指标 > 0
+    # 校验平台与自营商家看板指标 > 0，以及代发派单与自营发票预置数据存在
     login_req = urllib.request.Request(
         f"{base_url}/api/auth/login",
         data=json.dumps({"login": admin_login, "password": admin_password}).encode("utf-8"),
@@ -202,18 +237,33 @@ def verify_seeded_state(base_url: str, admin_login: str, admin_password: str, se
 
     platform_dash = http_get_json(f"{base_url}/api/dashboard?scope=platform&window=30d", token=admin_token)
     assert int(platform_dash.get("activeMerchants", 0)) >= 3, f"活跃商家数异常: {platform_dash}"
-    assert int(platform_dash.get("paidOrders", 0)) >= 3, f"已付订单数异常: {platform_dash}"
+    assert int(platform_dash.get("paidOrders", 0)) >= 4, f"已付订单数异常: {platform_dash}"
     assert int(platform_dash.get("paidGmvCents", 0)) > 0, f"GMV 异常: {platform_dash}"
 
+    platform_invoices = http_get_json(f"{base_url}/api/query?view=invoices&scope=platform", token=admin_token)
+    inv_items = platform_invoices.get("items", []) if isinstance(platform_invoices, dict) else []
+    assert len(inv_items) >= 1, f"平台待开票/已申请发票为空: {platform_invoices}"
+
+    samples = seed_doc.get("samples", {})
+    assert samples.get("selfSupplierId"), f"缺少自营一件代发供应商种子: {samples}"
+    assert samples.get("pendingDropshipDispatchId"), f"缺少一件代发待处理派单种子: {samples}"
+    assert samples.get("pendingInvoiceRequestId"), f"缺少自营订单开票申请种子: {samples}"
+
     return {
+        "rootRedirect": "/console/",
         "categories": len(cat_codes),
         "clearanceListings": len(c_items),
         "wholesaleListings": len(w_items),
         "selfPickupPoints": len(self_shop.get("pickupPoints", [])),
         "paidOrders": platform_dash.get("paidOrders"),
         "paidGmvCents": platform_dash.get("paidGmvCents"),
-        "thumbnailBytes": len(img_bytes),
-        "readyPickupCode": seed_doc.get("samples", {}).get("readyPickupCode", ""),
+        "thumbnailMediaType": "image/jpeg",
+        "thumbnailBytes": len(first_img_bytes),
+        "minThumbnailBytes": min_img_bytes or 0,
+        "selfSupplierId": samples.get("selfSupplierId"),
+        "pendingDropshipDispatchId": samples.get("pendingDropshipDispatchId"),
+        "pendingInvoiceRequestId": samples.get("pendingInvoiceRequestId"),
+        "readyPickupCode": samples.get("readyPickupCode", ""),
     }
 
 
@@ -232,10 +282,12 @@ def print_demo_banner(host: str, port: int, data_dir: Path, cred_path: Path, see
     print(f"╔{border}╗")
     print(f"║  易富路混合 B2B（批发 + 清仓）本地演示环境已就绪（非生产模式 · 模拟微信支付不扣款）        ║")
     print(f"╠{border}╣")
-    print(f"║  【一、电脑浏览器打开管理端 / 商家工作台】                                                 ║")
-    print(f"║    平台/审核/财务端 : {base_url}/console/")
-    print(f"║    商家工作台直达   : {base_url}/console/#merchant")
-    print(f"║    分步演示剧本手册 : docs/演示手册-混合B2B双板块.md                                       ║")
+    print(f"║  【一、电脑浏览器直达入口（首推 PC 买家采购商城 · 免登录直逛）】                           ║")
+    print(f"║    1. PC 买家采购商城（免登录直逛） : {base_url}/")
+    print(f"║    2. 卖家工作台（自营/工厂/商行）  : {base_url}/console/#merchant")
+    print(f"║    3. 代发门户（合作供应商录单）    : {base_url}/console/#supplier")
+    print(f"║    4. 平台运营后台（审核/财务/开票）: {base_url}/console/#platform")
+    print(f"║    • 分步演示剧本手册               : docs/演示手册-混合B2B双板块.md")
     print(f"╠{thin}╣")
     print(f"║  【二、微信开发者工具（买家小程序 clients/mini-program）本地联调配置】                     ║")
     print(f"║    1) 导入目录 clients/mini-program（测试号/游客模式均可），右上角「详情 -> 本地设置」     ║")
@@ -260,6 +312,12 @@ def print_demo_banner(host: str, port: int, data_dir: Path, cred_path: Path, see
     )
     print(
         f"║    • 待审售后退款申请 : 售后单 {samples.get('openAfterSalesId', '-')}（对应已完成订单 {samples.get('completedOrderId', '-')}）"
+    )
+    print(
+        f"║    • 自营一件代发派单 : 派单 {samples.get('pendingDropshipDispatchId', '-')}（供应商 {samples.get('selfSupplierName', '浙北塑业合作代发一厂')}）"
+    )
+    print(
+        f"║    • 自营待开发票申请 : 发票单 {samples.get('pendingInvoiceRequestId', '-')}（企业抬头档案 {samples.get('buyerInvoiceProfileId', '-')}）"
     )
     print(f"║    • 本地数据目录     : {data_dir}")
     print(f"╚{border}╝")

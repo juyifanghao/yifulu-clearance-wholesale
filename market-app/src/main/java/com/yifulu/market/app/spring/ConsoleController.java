@@ -10,6 +10,11 @@ import org.springframework.web.bind.annotation.GetMapping;
  */
 @Controller
 public class ConsoleController {
+    @GetMapping("/")
+    public String root() {
+        return "redirect:/console/";
+    }
+
     @GetMapping("/console")
     public String consoleWithoutSlash() {
         return "redirect:/console/";
