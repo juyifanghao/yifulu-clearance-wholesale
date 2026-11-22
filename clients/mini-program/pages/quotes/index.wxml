@@ -1,7 +1,7 @@
 <import src="/templates/state.wxml"/>
 <view class="page">
   <view wx:if="{{authState !== 'LOGIN_REQUIRED'}}" class="note">
-    议价仅适用于支持议价的清仓批次。接受商家报价不锁定库存，请在有效期内完成预览与下单。
+    接受商家报价后请在有效期内下单，下单后为您锁定库存。
   </view>
   <template is="pageState" data="{{authState, error, errorRef}}"/>
 
@@ -36,7 +36,7 @@
       <button class="primary" data-id="{{item.id}}" bindtap="accept" disabled="{{busy}}">接受该报价</button>
     </view>
     <view wx:if="{{item.state === 'ACCEPTED'}}" style="margin-top:12rpx">
-      <button class="primary" data-id="{{item.id}}" bindtap="buy" disabled="{{busy}}">按议价去结算下单</button>
+      <button class="primary" data-id="{{item.id}}" bindtap="buy" disabled="{{busy}}">按议价去下单</button>
     </view>
   </view>
 

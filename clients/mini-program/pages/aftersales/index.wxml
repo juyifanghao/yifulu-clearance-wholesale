@@ -15,10 +15,10 @@
       <text class="k">{{item.decisionLabel}}</text>
       <text class="v">{{item.decisionReason}}</text>
     </view>
-    <view class="note">售后批准后将生成退款单，实际退款到账以支付渠道核实结果为准。</view>
+    <view class="note">商家同意后将按原路退回，到账时间以支付渠道为准。</view>
 
     <block wx:if="{{item.state === 'REJECTED'}}">
-      <view class="label">平台仲裁申诉说明</view>
+      <view class="label">申请平台介入说明</view>
       <textarea data-field="reason" value="{{reason}}" bindinput="input" placeholder="补充事实说明，提交平台客服仲裁"/>
       <button class="primary" bindtap="dispute" disabled="{{busy}}">提交平台申诉</button>
     </block>
@@ -30,7 +30,7 @@
       <button class="primary" bindtap="sendBack" disabled="{{busy}}">提交寄回物流</button>
     </block>
 
-    <button wx:if="{{item.canWithdraw}}" class="secondary" bindtap="withdraw" disabled="{{busy}}">撤回售后申请</button>
+    <button wx:if="{{item.canWithdraw}}" class="secondary" bindtap="withdraw" disabled="{{busy}}">撤回申请</button>
     <button bindtap="load" loading="{{busy}}">刷新售后进度</button>
   </view>
 
@@ -43,7 +43,7 @@
 
     <view class="label">选择申请数量</view>
     <view wx:for="{{rows}}" wx:key="id" class="line">
-      <view>{{item.title}}（订单数量 {{item.maximum}}，可退上限由服务端复核）</view>
+      <view>{{item.title}}（共 {{item.maximum}} 件）</view>
       <input type="number" data-id="{{item.id}}" value="{{item.quantity}}" bindinput="qty"/>
     </view>
 

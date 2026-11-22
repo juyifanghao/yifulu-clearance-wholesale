@@ -264,9 +264,9 @@ export const sellerTypeLabel: Record<SellerType, string> = {
 };
 
 export const sellerTypeFullLabel: Record<SellerType, string> = {
-  SELF_OPERATED: "自营（SELF_OPERATED）",
-  FACTORY: "源头工厂（FACTORY）",
-  MERCHANT: "认证商家（MERCHANT）",
+  SELF_OPERATED: "平台自营",
+  FACTORY: "源头工厂",
+  MERCHANT: "认证商家",
 };
 
 export function SellerTypeBadge({
@@ -569,7 +569,7 @@ export function Shell({
             </div>
             <div>
               <b>需要帮助？</b>
-              <span>操作均由服务端实时鉴权</span>
+              <span>按岗位权限展示可用功能</span>
             </div>
           </div>
           <div className="sidebar-user">

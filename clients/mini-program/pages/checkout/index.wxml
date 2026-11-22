@@ -1,8 +1,5 @@
 <import src="/templates/state.wxml"/>
 <view class="page">
-  <view class="note">
-    结算流程：选择收货方式与提货信息 → 生成服务端权威报价快照 → 确认提交并锁定库存。
-  </view>
   <template is="pageState" data="{{authState, error, errorRef}}"/>
 
   <view wx:if="{{!selections.length}}" class="state-card">
@@ -71,13 +68,13 @@
       </block>
 
       <button class="{{quote ? 'secondary' : 'primary'}}" bindtap="preview" loading="{{busy}}">
-        {{quote ? '重新生成服务端报价' : '生成服务端报价'}}
+        {{quote ? '重新核算金额' : '核对订单金额'}}
       </button>
     </view>
 
     <view wx:if="{{quote}}" class="card">
       <view class="row-between" style="padding-bottom:12rpx;border-bottom:1rpx solid #f0f0f0">
-        <text style="font-size:28rpx;font-weight:600">服务端核定结算单</text>
+        <text style="font-size:28rpx;font-weight:600">订单金额明细</text>
         <text class="tag tag-orange">{{quote.deliveryText}}</text>
       </view>
 
@@ -96,7 +93,7 @@
           <text style="flex:1;font-weight:500">{{item.title}} × {{item.quantity}}</text>
           <text style="font-weight:600">¥{{item.goodsText}}</text>
         </view>
-        <view wx:if="{{item.unitPriceText}}" class="muted">核定单价 ¥{{item.unitPriceText}}</view>
+        <view wx:if="{{item.unitPriceText}}" class="muted">单价 ¥{{item.unitPriceText}}</view>
         <view wx:if="{{item.explain}}" class="muted" style="margin-top:4rpx">{{item.explain}}</view>
       </view>
 
@@ -116,9 +113,9 @@
       </view>
 
       <view class="muted" style="margin-top:10rpx">
-        报价有效至 {{quote.expiresText}}。切换门店或修改联系信息后将重新核定报价；点击下方按钮锁定库存并创建订单。
+        报价有效至 {{quote.expiresText}}，提交后为您锁定库存。
       </view>
-      <button class="primary" bindtap="submit" disabled="{{busy}}">确认报价并提交订单</button>
+      <button class="primary" bindtap="submit" disabled="{{busy}}">确认并提交订单</button>
     </view>
   </block>
 </view>
