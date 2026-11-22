@@ -19,6 +19,8 @@ export function ProductPage({
   products,
   isPlatform,
   merchantId,
+  permissions,
+  memberMerchantIds = [],
   onSave,
   onStatus,
   onNavigate,
@@ -27,16 +29,23 @@ export function ProductPage({
   products: Product[];
   isPlatform: boolean;
   merchantId?: string;
+  permissions?: string[];
+  memberMerchantIds?: string[];
   onSave: (product: Product) => void;
   onStatus: (product: Product, status: ProductStatus) => void;
   onNavigate: (section: Section) => void;
 }) {
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("全部状态");
+  const [categoryFilter, setCategoryFilter] = useState("全部类目");
+  const [detailProduct, setDetailProduct] = useState<Product | null>(null);
   const [editor, setEditor] = useState<{ open: boolean; mode: ProductMode }>({
     open: false,
     mode: mode === "wholesale" ? "wholesale" : "clearance",
   });
+  const categories = Array.from(
+    new Set(products.map((product) => product.category).filter(Boolean)),
+  );
   const filtered = products.filter(
     (product) =>
       (mode === "all" || product.mode === mode) &&
@@ -44,8 +53,18 @@ export function ProductPage({
         `${product.title}${product.merchantName}${product.category}`.includes(
           query,
         )) &&
+      (categoryFilter === "全部类目" || product.category === categoryFilter) &&
       (status === "全部状态" || productStatusLabel[product.status] === status),
   );
+  const canReviewProduct = (product: Product) => {
+    if (memberMerchantIds.includes(product.merchantId)) return false;
+    if (!permissions) return true;
+    const needed =
+      product.mode === "clearance"
+        ? "platform.clearance.review"
+        : "platform.wholesale.review";
+    return permissions.includes(needed);
+  };
   const title = isPlatform
     ? mode === "clearance"
       ? "企业清仓审核"
@@ -79,20 +98,29 @@ export function ProductPage({
         desc={desc}
         action={
           !isPlatform && (
-            <button className="btn btn-primary" onClick={openEditor}>
+            <button
+              className="btn btn-primary"
+              disabled={api.isLive()}
+              title={
+                api.isLive()
+                  ? "商家商品发布表单将在后续步骤（D2）提供"
+                  : undefined
+              }
+              onClick={openEditor}
+            >
               <Icon name="plus" size={16} />
               {mode === "clearance" ? "发布清仓商品" : "发布批发商品"}
             </button>
           )
         }
       >
-        {isPlatform && (
+        {isPlatform && mode !== "all" && (
           <button
             className="btn btn-secondary"
             onClick={() => onNavigate("products")}
           >
             <Icon name="filter" size={16} />
-            类目设置
+            全部类目与商品
           </button>
         )}
       </PageTitle>
@@ -112,19 +140,29 @@ export function ProductPage({
           <option>需修改</option>
           <option>已下架</option>
         </select>
-        <select defaultValue="全部类目">
+        <select
+          value={categoryFilter}
+          onChange={(e) => setCategoryFilter(e.target.value)}
+        >
           <option>全部类目</option>
-          <option>商用设备</option>
-          <option>商用家具</option>
-          <option>家居百货</option>
-          <option>餐饮耗材</option>
+          {categories.map((cat) => (
+            <option key={cat}>{cat}</option>
+          ))}
         </select>
-        <button className="btn btn-light">
+        <button
+          className="btn btn-light"
+          disabled
+          title="高级筛选将在后续步骤提供"
+        >
           <Icon name="filter" size={16} />
           更多筛选
         </button>
         <span className="filter-spacer" />
-        <button className="icon-text-button">
+        <button
+          className="icon-text-button"
+          disabled
+          title="商品明细导出将在后续步骤提供"
+        >
           <Icon name="download" size={15} />
           导出
         </button>
@@ -171,7 +209,11 @@ export function ProductPage({
           </div>
           <div className="table-actions">
             <span>共 {filtered.length} 条</span>
-            <button className="icon-button">
+            <button
+              className="icon-button"
+              disabled
+              title="批量表格操作将在后续步骤提供"
+            >
               <Icon name="more" size={18} />
             </button>
           </div>
@@ -189,99 +231,229 @@ export function ProductPage({
             <span>更新时间</span>
             <span>操作</span>
           </div>
-          {filtered.map((product) => (
-            <div className="data-tr" key={product.id}>
-              <span className="check-cell">
-                <input type="checkbox" aria-label={`选择${product.title}`} />
-              </span>
-              <span className="product-info-cell">
-                <ProductThumb product={product} />
-                <span>
-                  <b>{product.title}</b>
-                  <small>
-                    {product.category} · {product.id}
-                  </small>
+          {filtered.map((product) => {
+            const reviewAllowed = canReviewProduct(product);
+            const selfOwned = memberMerchantIds.includes(product.merchantId);
+            return (
+              <div className="data-tr" key={product.id}>
+                <span className="check-cell">
+                  <input type="checkbox" aria-label={`选择${product.title}`} />
                 </span>
-              </span>
-              <span>
-                {isPlatform ? (
-                  <span className="merchant-inline">
-                    <Avatar text={product.merchantName} />
-                    {product.merchantName}
-                  </span>
-                ) : product.mode === "clearance" ? (
-                  product.saleMode === "TAKE_ALL" ? (
-                    "整批全包"
-                  ) : (
-                    "按件出售"
-                  )
-                ) : (
-                  "同商家混批"
-                )}
-              </span>
-              <span>
-                {product.mode === "wholesale" ? (
-                  <>
-                    <b>≥ {product.minOrderQty}</b>
-                    <small>{product.skuCount} 个 SKU</small>
-                  </>
-                ) : (
-                  <>
-                    <strong className="price-text">
-                      {money(product.price)}
-                    </strong>
+                <span className="product-info-cell">
+                  <ProductThumb product={product} />
+                  <span>
+                    <b>{product.title}</b>
                     <small>
-                      {product.saleMode === "TAKE_ALL" ? "整批价" : "单件价"}
+                      {product.category} · {product.id}
                     </small>
-                  </>
-                )}
-              </span>
-              <span>
-                <b>{product.stock.toLocaleString()}</b>
-                <small>已售 {product.sold.toLocaleString()}</small>
-              </span>
-              <span>
-                <StatusBadge status={product.status} />
-                {product.reason && (
-                  <small className="warning-text">{product.reason}</small>
-                )}
-              </span>
-              <span className="muted-text">{product.updatedAt}</span>
-              <span className="row-actions">
-                <button
-                  className="link-button"
-                  onClick={() => setEditor({ open: true, mode: product.mode })}
-                >
-                  查看
-                </button>
-                {isPlatform && product.status === "PENDING_REVIEW" && (
+                  </span>
+                </span>
+                <span>
+                  {isPlatform ? (
+                    <span className="merchant-inline">
+                      <Avatar text={product.merchantName} />
+                      {product.merchantName}
+                    </span>
+                  ) : product.mode === "clearance" ? (
+                    product.saleMode === "TAKE_ALL" ? (
+                      "整批全包"
+                    ) : (
+                      "按件出售"
+                    )
+                  ) : (
+                    "同商家混批"
+                  )}
+                </span>
+                <span>
+                  {product.mode === "wholesale" ? (
+                    <>
+                      <b>≥ {product.minOrderQty}</b>
+                      <small>{product.skuCount} 个 SKU</small>
+                    </>
+                  ) : (
+                    <>
+                      <strong className="price-text">
+                        {money(product.price)}
+                      </strong>
+                      <small>
+                        {product.saleMode === "TAKE_ALL" ? "整批价" : "单件价"}
+                      </small>
+                    </>
+                  )}
+                </span>
+                <span>
+                  <b>{product.stock.toLocaleString()}</b>
+                  <small>已售 {product.sold.toLocaleString()}</small>
+                </span>
+                <span>
+                  <StatusBadge status={product.status} />
+                  {product.reason && (
+                    <small className="warning-text">{product.reason}</small>
+                  )}
+                </span>
+                <span className="muted-text">{product.updatedAt}</span>
+                <span className="row-actions">
                   <button
-                    className="link-button link-green"
-                    onClick={() => onStatus(product, "PUBLISHED")}
+                    className="link-button"
+                    onClick={() => setDetailProduct(product)}
                   >
-                    通过
+                    查看
                   </button>
-                )}
-                {!isPlatform && product.status === "PUBLISHED" && (
-                  <button
-                    className="link-button link-red"
-                    onClick={() => onStatus(product, "SUSPENDED")}
-                  >
-                    下架
-                  </button>
-                )}
-                <button className="icon-button small">
-                  <Icon name="more" size={16} />
-                </button>
-              </span>
-            </div>
-          ))}
+                  {isPlatform && product.status === "PENDING_REVIEW" && (
+                    <>
+                      <button
+                        className="link-button link-green"
+                        disabled={!reviewAllowed}
+                        title={
+                          selfOwned
+                            ? "职责分离限制：不能审核所属商家的商品"
+                            : !reviewAllowed
+                              ? "当前账号无对应板块商品审核权限"
+                              : undefined
+                        }
+                        onClick={() => onStatus(product, "PUBLISHED")}
+                      >
+                        通过
+                      </button>
+                      <button
+                        className="link-button"
+                        disabled
+                        title="商品审核驳回（填写原因）将在后续步骤提供"
+                      >
+                        驳回
+                      </button>
+                    </>
+                  )}
+                  {!isPlatform && product.status === "PUBLISHED" && (
+                    <button
+                      className="link-button link-red"
+                      onClick={() => onStatus(product, "SUSPENDED")}
+                    >
+                      下架
+                    </button>
+                  )}
+                </span>
+              </div>
+            );
+          })}
         </div>
         {filtered.length === 0 && (
           <EmptyState title="没有找到商品" desc="试试修改关键词或筛选条件" />
         )}
       </div>
-      {editor.open && (
+      {detailProduct && (
+        <div className="modal-backdrop" onClick={() => setDetailProduct(null)}>
+          <div
+            className="editor-modal detail-modal"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="modal-header">
+              <div>
+                <span className="eyebrow">LISTING DETAIL</span>
+                <h2>{detailProduct.title}</h2>
+              </div>
+              <button
+                className="icon-button"
+                onClick={() => setDetailProduct(null)}
+                aria-label="关闭商品详情"
+              >
+                <Icon name="close" size={20} />
+              </button>
+            </div>
+            <div className="editor-body detail-modal-body">
+              <dl className="detail-kv-grid">
+                <div>
+                  <dt>商品 / 目标 ID</dt>
+                  <dd>{detailProduct.id}</dd>
+                </div>
+                <div>
+                  <dt>Listing ID</dt>
+                  <dd>{detailProduct.listingId || detailProduct.id}</dd>
+                </div>
+                <div>
+                  <dt>所属商家</dt>
+                  <dd>{detailProduct.merchantName}</dd>
+                </div>
+                <div>
+                  <dt>交易板块</dt>
+                  <dd>{modeLabel[detailProduct.mode]}</dd>
+                </div>
+                <div>
+                  <dt>商品类目</dt>
+                  <dd>{detailProduct.category}</dd>
+                </div>
+                <div>
+                  <dt>当前状态</dt>
+                  <dd>
+                    <StatusBadge status={detailProduct.status} />
+                  </dd>
+                </div>
+                <div>
+                  <dt>参考价格</dt>
+                  <dd>{money(detailProduct.price)}</dd>
+                </div>
+                <div>
+                  <dt>可售库存 / 已售</dt>
+                  <dd>
+                    {detailProduct.stock.toLocaleString()} /{" "}
+                    {detailProduct.sold.toLocaleString()}
+                  </dd>
+                </div>
+                {detailProduct.mode === "clearance" ? (
+                  <>
+                    <div>
+                      <dt>销售方式</dt>
+                      <dd>
+                        {detailProduct.saleMode === "TAKE_ALL"
+                          ? "整批全包"
+                          : "按件出售"}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>成色披露</dt>
+                      <dd>{detailProduct.condition || "—"}</dd>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div>
+                      <dt>最小起订 / 购买倍数</dt>
+                      <dd>
+                        ≥ {detailProduct.minOrderQty ?? 1} / 每次{" "}
+                        {detailProduct.purchaseStep ?? 1}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>SKU / 规格</dt>
+                      <dd>
+                        {detailProduct.skuCode || "—"}{" "}
+                        {detailProduct.specs ? `· ${detailProduct.specs}` : ""}
+                      </dd>
+                    </div>
+                  </>
+                )}
+                {detailProduct.reason && (
+                  <div className="full">
+                    <dt>审核备注</dt>
+                    <dd>{detailProduct.reason}</dd>
+                  </div>
+                )}
+              </dl>
+            </div>
+            <div className="modal-footer">
+              <span />
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => setDetailProduct(null)}
+              >
+                关闭
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {editor.open && !api.isLive() && (
         <ProductEditor
           mode={editor.mode}
           merchantId={merchantId}

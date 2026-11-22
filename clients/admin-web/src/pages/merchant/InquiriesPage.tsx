@@ -29,7 +29,11 @@ const quoteStatusTone = (status: Quote["status"]) => {
   return "gray";
 };
 
-const quoteVisualProduct = (quote: Quote, products: Product[]): Product => {
+const quoteVisualProduct = (
+  quote: Quote,
+  products: Product[],
+  merchantName?: string,
+): Product => {
   const matched = products.find(
     (product) =>
       product.title.includes(quote.product) ||
@@ -42,7 +46,7 @@ const quoteVisualProduct = (quote: Quote, products: Product[]): Product => {
     mode: "wholesale",
     status: "PUBLISHED",
     merchantId: quote.merchantId ?? "m-001",
-    merchantName: "江西华盛五金有限公司",
+    merchantName: merchantName || "当前商家",
     category: "工程材料",
     price: quote.target,
     stock: quote.quantity,
@@ -85,6 +89,7 @@ export function InquiriesPage({
   quotes,
   products,
   permissions,
+  merchantName,
   loading = false,
   onQuoteChange,
   onNotify,
@@ -92,6 +97,7 @@ export function InquiriesPage({
   quotes: Quote[];
   products: Product[];
   permissions?: string[];
+  merchantName?: string;
   loading?: boolean;
   onQuoteChange: (quote: Quote) => void;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
@@ -123,8 +129,9 @@ export function InquiriesPage({
   const selected =
     quotes.find((quote) => quote.id === selectedId) ?? filtered[0] ?? null;
   const quoteProduct = useMemo(
-    () => (selected ? quoteVisualProduct(selected, products) : null),
-    [selected, products],
+    () =>
+      selected ? quoteVisualProduct(selected, products, merchantName) : null,
+    [selected, products, merchantName],
   );
   const expiringSoon = quotes.filter((quote) => {
     if (quote.status !== "已报价" && quote.status !== "待回复") return false;
@@ -207,17 +214,23 @@ export function InquiriesPage({
                 aria-label="搜索询价"
               />
             </label>
-            <select defaultValue="全部状态" aria-label="询价状态">
-              <option>全部状态</option>
-              <option>待报价</option>
-              <option>已报价</option>
-              <option>已成交</option>
-              <option>已关闭</option>
+            <select
+              value={tab}
+              onChange={(event) => setTab(event.target.value as InquiryTab)}
+              aria-label="询价状态"
+            >
+              <option value="WAIT">待报价</option>
+              <option value="QUOTED">已报价</option>
+              <option value="DEAL">已成交</option>
+              <option value="CLOSED">已关闭</option>
             </select>
-            <select defaultValue="近30天" aria-label="提交时间">
-              <option>近30天</option>
-              <option>近7天</option>
-              <option>今天</option>
+            <select
+              defaultValue="全部时间"
+              aria-label="提交时间"
+              disabled
+              title="询价接口暂未返回提交时间戳"
+            >
+              <option>全部时间</option>
             </select>
             <button
               className="supplier-primary-button"

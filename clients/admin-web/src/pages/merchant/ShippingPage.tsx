@@ -136,6 +136,13 @@ export function ShippingPage({
     DONE: orders.filter((order) => order.status === "已完成").length,
     EXCEPTION: orders.filter((order) => order.status === "发货异常").length,
   };
+  const warehouses = useMemo(
+    () =>
+      Array.from(
+        new Set(orders.map((order) => order.warehouse).filter(Boolean)),
+      ) as string[],
+    [orders],
+  );
   const filtered = orders.filter((order) => {
     if (tabForOrder(order) !== tab) return false;
     if (
@@ -243,8 +250,9 @@ export function ShippingPage({
               aria-label="发货仓库"
             >
               <option>全部仓库</option>
-              <option>南昌总仓</option>
-              <option>赣州仓</option>
+              {warehouses.map((item) => (
+                <option key={item}>{item}</option>
+              ))}
             </select>
             <select
               value={delivery}
@@ -389,25 +397,15 @@ export function ShippingPage({
             <div>
               <span>已选 {selected.size} 单</span>
               <button
-                onClick={() =>
-                  onNotify(
-                    selected.size
-                      ? "批量发货需要逐单填写物流信息，请选择订单后单个确认"
-                      : "请先选择需要发货的订单",
-                    "info",
-                  )
-                }
+                disabled
+                title="每笔订单需核对独立物流单号或自提信息，请逐单确认发货"
               >
                 <Icon name="package" size={14} />
                 批量发货
               </button>
               <button
-                onClick={() =>
-                  onNotify(
-                    "面单打印接口尚未接入；当前不会生成虚假面单",
-                    "warning",
-                  )
-                }
+                disabled
+                title="电子面单打印将在后续步骤提供"
               >
                 <Icon name="print" size={14} />
                 批量打印面单
@@ -746,12 +744,8 @@ function OrderDrawer({
           <>
             <button
               className="supplier-outline-button"
-              onClick={() =>
-                onNotify(
-                  "面单打印接口尚未接入，当前不会生成虚假面单",
-                  "warning",
-                )
-              }
+              disabled
+              title="电子面单打印将在后续步骤提供"
             >
               <Icon name="print" size={15} />
               打印面单

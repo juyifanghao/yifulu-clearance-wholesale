@@ -1,5 +1,5 @@
 {
-  "passed": 26,
+  "passed": 28,
   "failed": 0,
   "environment": "Node VM with actual client JS and Mock wx/API. NOT WeChat Developer Tools, NOT browser UI acceptance.",
   "checks": [
@@ -131,6 +131,16 @@
     {
       "id": "C026",
       "name": "订单列表支持中文状态筛选且结算自提自动带出店铺地址",
+      "result": "PASS"
+    },
+    {
+      "id": "C027",
+      "name": "管理端源码命令调用均在真实路由表中注册",
+      "result": "PASS"
+    },
+    {
+      "id": "C028",
+      "name": "管理端非Mock源码不含硬编码身份品牌、固定12角标或假成功提示",
       "result": "PASS"
     }
   ]

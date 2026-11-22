@@ -28,6 +28,8 @@ export interface Product {
   id: string;
   /** Listing aggregate id used by moderation commands. */
   listingId?: string;
+  /** Inventory aggregate id from Listing.stockId. */
+  stockId?: string;
   /** Wholesale offer id used by reprice commands. */
   offerId?: string;
   /** Wholesale offer version used by optimistic concurrency. */
@@ -73,6 +75,7 @@ export interface LiveSession {
 export interface LiveUser {
   id: string;
   login: string;
+  workspaces?: string[];
   platformRoles: string[];
   permissions?: string[];
   merchants: Array<{
@@ -83,6 +86,24 @@ export interface LiveUser {
     roles: string[];
     permissions?: string[];
   }>;
+}
+
+export interface ShopInfo {
+  merchantId: string;
+  shopName: string;
+  logoRef: string;
+  intro: string;
+  servicePhone: string;
+  pickupAddress: string;
+  categories: string[];
+}
+
+export interface CategoryOption {
+  code: string;
+  name: string;
+  parentCode?: string;
+  scenes?: string[];
+  enabled?: boolean;
 }
 
 export interface Merchant {

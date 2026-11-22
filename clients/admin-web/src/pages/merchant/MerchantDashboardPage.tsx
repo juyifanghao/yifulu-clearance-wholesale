@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { MerchantProductVisual } from "../../components/MerchantProductVisual";
-import { EmptyState, Icon } from "../../components/ui";
+import { EmptyState, Icon, canSeeSection } from "../../components/ui";
+import { api } from "../../services/api";
 import type {
   AfterSalesItem,
   DashboardSummary,
@@ -74,6 +75,9 @@ export function MerchantDashboardPage({
   quotes,
   afterSales,
   summary,
+  permissions,
+  userName,
+  merchantName,
   loading = false,
   onNavigate,
 }: {
@@ -82,10 +86,17 @@ export function MerchantDashboardPage({
   quotes: Quote[];
   afterSales: AfterSalesItem[];
   summary?: DashboardSummary | null;
+  permissions?: string[];
+  userName?: string;
+  merchantName?: string;
   loading?: boolean;
   onNavigate: (section: Section) => void;
 }) {
   const [range, setRange] = useState<TrendRange>(7);
+  const canQuotes = canSeeSection("merchant", "quotes", permissions);
+  const canOrders = canSeeSection("merchant", "orders", permissions);
+  const canAfterSales = canSeeSection("merchant", "aftersales", permissions);
+  const canInventory = canSeeSection("merchant", "inventory", permissions);
   const pendingQuotes = quotes.filter((quote) => quote.status === "待回复");
   const pendingShipments = orders.filter(
     (order) => order.status === "待发货" || order.status === "部分发货",
@@ -93,6 +104,15 @@ export function MerchantDashboardPage({
   const pendingAfterSales = afterSales.filter(
     (item) => item.status === "待处理" || item.status === "处理中",
   );
+  const pendingQuoteCount = summary
+    ? Number(summary.pendingQuotes ?? pendingQuotes.length)
+    : pendingQuotes.length;
+  const pendingShipmentCount = summary
+    ? Number(summary.pendingShipments ?? pendingShipments.length)
+    : pendingShipments.length;
+  const pendingAfterSalesCount = summary
+    ? Number(summary.pendingAfterSales ?? pendingAfterSales.length)
+    : pendingAfterSales.length;
   const today = new Date();
   const todaySales = orders
     .filter((order) => {
@@ -105,8 +125,9 @@ export function MerchantDashboardPage({
     : orders.reduce((sum, order) => sum + order.amount, 0);
   const series = useMemo(() => dailySeries(orders, range), [orders, range]);
   const chart = chartPath(series);
+  const lowStockThreshold = api.isLive() ? 5 : 1000;
   const lowStockProducts = products
-    .filter((product) => product.stock <= 1000)
+    .filter((product) => product.stock <= lowStockThreshold)
     .sort((left, right) => left.stock - right.stock)
     .slice(0, 5);
   const completed = orders.filter((order) => order.status === "已完成").length;
@@ -160,7 +181,7 @@ export function MerchantDashboardPage({
         <div>
           <h1>工作台总览</h1>
           <p>
-            你好，张经理
+            你好，{userName || merchantName || "商家伙伴"}
             <i />
             数据更新：今天{" "}
             {new Date().toLocaleTimeString("zh-CN", {
@@ -185,29 +206,35 @@ export function MerchantDashboardPage({
           <section className="dashboard-action-stats">
             <ActionStat
               title="待报价"
-              value={pendingQuotes.length}
+              value={pendingQuoteCount}
               suffix="单"
               tone="orange"
               icon="inquiry"
               action="去报价"
+              disabled={!canQuotes}
+              disabledHint="当前岗位无询盘访问权限"
               onClick={() => onNavigate("quotes")}
             />
             <ActionStat
               title="待发货"
-              value={pendingShipments.length}
+              value={pendingShipmentCount}
               suffix="单"
               tone="blue"
               icon="truck"
               action="去发货"
+              disabled={!canOrders}
+              disabledHint="当前岗位无订单发货权限"
               onClick={() => onNavigate("orders")}
             />
             <ActionStat
               title="待处理售后"
-              value={pendingAfterSales.length}
+              value={pendingAfterSalesCount}
               suffix="单"
               tone="purple"
               icon="shield"
               action="去处理"
+              disabled={!canAfterSales}
+              disabledHint="当前岗位无售后服务权限"
               onClick={() => onNavigate("aftersales")}
             />
             <div className="dashboard-sales-card">
@@ -381,7 +408,11 @@ export function MerchantDashboardPage({
             <section className="supplier-dashboard-panel recent-orders-panel">
               <div className="dashboard-panel-head">
                 <h2>最近订单</h2>
-                <button onClick={() => onNavigate("orders")}>
+                <button
+                  disabled={!canOrders}
+                  title={canOrders ? undefined : "当前岗位无订单访问权限"}
+                  onClick={() => onNavigate("orders")}
+                >
                   更多 <Icon name="chevron" size={13} />
                 </button>
               </div>
@@ -423,23 +454,37 @@ export function MerchantDashboardPage({
                           {order.status}
                         </i>
                       </span>
-                      <button onClick={() => onNavigate("orders")}>
+                      <button
+                        disabled={!canOrders}
+                        onClick={() => onNavigate("orders")}
+                      >
                         {order.status === "待发货" ? "去发货" : "查看"}
                       </button>
                     </div>
                   );
                 })}
                 {orders.length === 0 && (
-                  <EmptyState title="暂无订单" desc="订单生成后会展示在这里" />
+                  <EmptyState
+                    title={canOrders ? "暂无订单" : "无订单读取权限"}
+                    desc={
+                      canOrders
+                        ? "订单生成后会展示在这里"
+                        : "当前岗位未授权读取订单列表"
+                    }
+                  />
                 )}
               </div>
             </section>
             <section className="supplier-dashboard-panel dashboard-quotes-panel">
               <div className="dashboard-panel-head">
                 <h2>
-                  待处理询价 <em>({pendingQuotes.length})</em>
+                  待处理询价 <em>({pendingQuoteCount})</em>
                 </h2>
-                <button onClick={() => onNavigate("quotes")}>
+                <button
+                  disabled={!canQuotes}
+                  title={canQuotes ? undefined : "当前岗位无询盘访问权限"}
+                  onClick={() => onNavigate("quotes")}
+                >
                   更多 <Icon name="chevron" size={13} />
                 </button>
               </div>
@@ -447,6 +492,7 @@ export function MerchantDashboardPage({
                 {pendingQuotes.slice(0, 4).map((quote) => (
                   <button
                     key={quote.id}
+                    disabled={!canQuotes}
                     onClick={() => onNavigate("quotes")}
                   >
                     <span>
@@ -462,8 +508,12 @@ export function MerchantDashboardPage({
                 ))}
                 {pendingQuotes.length === 0 && (
                   <EmptyState
-                    title="暂无待处理询价"
-                    desc="新的客户询价会显示在这里"
+                    title={canQuotes ? "暂无待处理询价" : "无询盘读取权限"}
+                    desc={
+                      canQuotes
+                        ? "新的客户询价会显示在这里"
+                        : "当前岗位未授权读取客户询盘"
+                    }
                   />
                 )}
               </div>
@@ -471,7 +521,11 @@ export function MerchantDashboardPage({
             <section className="supplier-dashboard-panel stock-alert-panel">
               <div className="dashboard-panel-head">
                 <h2>库存预警 ({lowStockProducts.length})</h2>
-                <button onClick={() => onNavigate("inventory")}>
+                <button
+                  disabled={!canInventory}
+                  title={canInventory ? undefined : "当前岗位无库存访问权限"}
+                  onClick={() => onNavigate("inventory")}
+                >
                   更多 <Icon name="chevron" size={13} />
                 </button>
               </div>
@@ -479,6 +533,7 @@ export function MerchantDashboardPage({
                 {lowStockProducts.map((product) => (
                   <button
                     key={product.id}
+                    disabled={!canInventory}
                     onClick={() => onNavigate("inventory")}
                   >
                     <MerchantProductVisual product={product} />
@@ -490,13 +545,17 @@ export function MerchantDashboardPage({
                         {product.unit ?? "件"}
                       </small>
                     </span>
-                    <strong>补货</strong>
+                    <strong>查看</strong>
                   </button>
                 ))}
                 {lowStockProducts.length === 0 && (
                   <EmptyState
-                    title="库存充足"
-                    desc="当前没有低于预警线的商品"
+                    title={canInventory ? "库存充足" : "无库存读取权限"}
+                    desc={
+                      canInventory
+                        ? "当前没有低于预警线的商品"
+                        : "当前岗位未授权读取库存信息"
+                    }
                   />
                 )}
               </div>
@@ -515,6 +574,8 @@ function ActionStat({
   tone,
   icon,
   action,
+  disabled = false,
+  disabledHint,
   onClick,
 }: {
   title: string;
@@ -523,6 +584,8 @@ function ActionStat({
   tone: "orange" | "blue" | "purple";
   icon: string;
   action: string;
+  disabled?: boolean;
+  disabledHint?: string;
   onClick: () => void;
 }) {
   return (
@@ -537,7 +600,12 @@ function ActionStat({
           <em>{suffix}</em>
         </b>
       </div>
-      <button className="is-primary" onClick={onClick}>
+      <button
+        className="is-primary"
+        disabled={disabled}
+        title={disabled ? disabledHint : undefined}
+        onClick={onClick}
+      >
         {action} <Icon name="chevron" size={13} />
       </button>
     </div>

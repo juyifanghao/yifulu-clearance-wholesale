@@ -347,46 +347,83 @@ export function canSeeSection(
 ) {
   if (!permissions) return true;
   if (section === "dashboard" || section === "settings") return true;
-  const required: Record<string, string> =
+  const required: Partial<Record<Section, string[]>> =
     workspace === "platform"
       ? {
-          merchants: "platform.merchant.review",
-          clearance: "platform.clearance.review",
-          wholesale: "platform.wholesale.review",
-          products: "platform.catalog.manage",
-          orders: "platform.order.read",
-          aftersales: "platform.aftersales.decide",
-          permissions: "platform.role.manage",
+          merchants: ["platform.merchant.review"],
+          clearance: ["platform.clearance.review", "platform.catalog.manage"],
+          wholesale: ["platform.wholesale.review", "platform.catalog.manage"],
+          products: [
+            "platform.catalog.manage",
+            "platform.clearance.review",
+            "platform.wholesale.review",
+          ],
+          orders: ["platform.order.read", "platform.aftersales.decide"],
+          aftersales: ["platform.aftersales.decide"],
+          permissions: ["platform.role.manage"],
         }
       : {
-          clearance: "merchant.clearance.create",
-          wholesale: "merchant.wholesale.create",
-          inventory: "merchant.inventory.read",
-          quotes: "merchant.quote.read",
-          orders: "merchant.order.read",
-          aftersales: "merchant.aftersales.read",
-          permissions: "merchant.staff.manage",
+          products: [
+            "merchant.wholesale.create",
+            "merchant.wholesale.edit",
+            "merchant.clearance.create",
+            "merchant.clearance.edit",
+            "merchant.inventory.read",
+          ],
+          clearance: [
+            "merchant.clearance.create",
+            "merchant.clearance.edit",
+            "merchant.inventory.read",
+          ],
+          wholesale: [
+            "merchant.wholesale.create",
+            "merchant.wholesale.edit",
+            "merchant.inventory.read",
+          ],
+          inventory: ["merchant.inventory.read", "merchant.inventory.adjust"],
+          quotes: ["merchant.quote.read", "merchant.quote.reply"],
+          orders: [
+            "merchant.order.read",
+            "merchant.order.ship",
+            "merchant.pickup.verify",
+          ],
+          aftersales: [
+            "merchant.aftersales.read",
+            "merchant.aftersales.review",
+            "merchant.refund.request",
+          ],
+          permissions: ["merchant.staff.manage"],
         };
-  return Boolean(required[section] && permissions.includes(required[section]));
+  return Boolean(
+    required[section]?.some((permission) => permissions.includes(permission)),
+  );
 }
 
 export function Shell({
   workspace,
   section,
   permissions,
-  merchantName = "华东商用设备仓",
-  availableWorkspaces = ["platform", "merchant", "buyer"],
+  merchantName = "当前商家",
+  userName,
+  userRoleLabel,
+  pendingOrderCount,
+  availableWorkspaces = ["platform"],
   onWorkspaceChange,
   onSectionChange,
+  onLogout,
   children,
 }: {
   workspace: "platform" | "merchant";
   section: Section;
   permissions?: string[];
   merchantName?: string;
+  userName?: string;
+  userRoleLabel?: string;
+  pendingOrderCount?: number;
   availableWorkspaces?: Workspace[];
   onWorkspaceChange: (workspace: Workspace) => void;
   onSectionChange: (section: Section) => void;
+  onLogout?: () => void;
   children: ReactNode;
 }) {
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -394,6 +431,10 @@ export function Shell({
     (item) => canSeeSection(workspace, item.section, permissions),
   );
   const title = workspace === "platform" ? "平台管理" : "商家工作台";
+  const displayUser =
+    userName || (workspace === "platform" ? "平台账号" : merchantName);
+  const displayRole =
+    userRoleLabel || (workspace === "platform" ? "平台岗位" : "商家成员");
   return (
     <div className={`console-shell ${mobileOpen ? "sidebar-open" : ""}`}>
       <aside className="sidebar">
@@ -448,9 +489,11 @@ export function Shell({
               >
                 <Icon name={item.icon} size={17} />
                 <span>{item.label}</span>
-                {item.section === "orders" && (
-                  <span className="menu-count">12</span>
-                )}
+                {item.section === "orders" &&
+                  typeof pendingOrderCount === "number" &&
+                  pendingOrderCount > 0 && (
+                    <span className="menu-count">{pendingOrderCount}</span>
+                  )}
               </button>
             </div>
           ))}
@@ -462,19 +505,26 @@ export function Shell({
             </div>
             <div>
               <b>需要帮助？</b>
-              <span>查看操作指引</span>
+              <span>操作均由服务端实时鉴权</span>
             </div>
-            <Icon name="chevron" size={14} />
           </div>
           <div className="sidebar-user">
-            <Avatar text={workspace === "platform" ? "管" : merchantName} />
+            <Avatar text={displayUser} />
             <div>
-              <b>{workspace === "platform" ? "平台管理员" : merchantName}</b>
-              <span>
-                {workspace === "platform" ? "运营审核" : "店铺负责人"}
-              </span>
+              <b>{displayUser}</b>
+              <span>{displayRole}</span>
             </div>
-            <Icon name="more" size={16} />
+            {onLogout && (
+              <button
+                type="button"
+                className="sidebar-logout-btn"
+                onClick={onLogout}
+                title="退出当前登录会话"
+                aria-label="退出登录"
+              >
+                <Icon name="logout" size={16} />
+              </button>
+            )}
           </div>
         </div>
       </aside>
@@ -492,19 +542,39 @@ export function Shell({
             </strong>
           </div>
           <div className="topbar-actions">
-            <div className="global-search">
+            <div
+              className="global-search"
+              title="跨模块全局检索将在后续步骤提供"
+            >
               <Icon name="search" size={16} />
-              <input placeholder="搜索商品、订单、商家" />
+              <input
+                disabled
+                placeholder="全局搜索将在后续步骤提供"
+                aria-label="全局搜索（后续步骤提供）"
+              />
             </div>
-            <button className="icon-button">
+            <button
+              className="icon-button"
+              disabled
+              title="通知中心将在后续步骤提供"
+              aria-label="通知（后续步骤提供）"
+            >
               <Icon name="bell" size={18} />
-              <i className="notification-dot" />
             </button>
-            <button className="top-avatar">
-              <Avatar text={workspace === "platform" ? "管" : "华"} />
-              <span>{workspace === "platform" ? "管理员" : "华东设备仓"}</span>
-              <Icon name="down" size={14} />
-            </button>
+            <div className="top-avatar" aria-label="当前登录账号">
+              <Avatar text={displayUser} />
+              <span>{displayUser}</span>
+            </div>
+            {onLogout && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-logout"
+                onClick={onLogout}
+              >
+                <Icon name="logout" size={15} />
+                退出登录
+              </button>
+            )}
           </div>
         </header>
         <main className="main-content">{children}</main>
@@ -547,6 +617,8 @@ export function StatCard({
   delta,
   icon,
   tone = "blue",
+  disabled = false,
+  title,
   onClick,
 }: {
   label: string;
@@ -554,10 +626,18 @@ export function StatCard({
   delta?: string;
   icon: string;
   tone?: string;
+  disabled?: boolean;
+  title?: string;
   onClick?: () => void;
 }) {
   return (
-    <button className={`stat-card stat-${tone}`} onClick={onClick}>
+    <button
+      type="button"
+      className={`stat-card stat-${tone}`}
+      disabled={disabled}
+      title={title}
+      onClick={onClick}
+    >
       <div className="stat-head">
         <span>{label}</span>
         <span className="stat-icon">

@@ -1117,6 +1117,71 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
     assert.equal(previewBody[1].delivery.address, "深圳龙岗自提仓A区");
     assert.equal(checkoutPage.data.quote.totalText, "50.00");
   });
+  await test("C027", "管理端源码命令调用均在真实路由表中注册", () => {
+    const registry = JSON.parse(
+      fs.readFileSync(path.join(root, "docs/api/command-registry.json"), "utf8"),
+    );
+    const walk = (dir) =>
+      fs
+        .readdirSync(dir, { withFileTypes: true })
+        .flatMap((entry) =>
+          entry.isDirectory()
+            ? walk(path.join(dir, entry.name))
+            : [path.join(dir, entry.name)],
+        );
+    for (const file of walk(path.join(root, "clients/admin-web/src")).filter(
+      (value) => /\.[jt]sx?$/.test(value) && !value.includes("generated"),
+    )) {
+      const s = fs.readFileSync(file, "utf8");
+      for (const m of s.matchAll(
+        /(?:runCommand|command)(?:<[^>]+>)?\(\s*"([a-z]+\.[a-zA-Z]+)"/g,
+      )) {
+        assert(registry[m[1]], "unknown admin-web command " + m[1]);
+      }
+    }
+  });
+  await test(
+    "C028",
+    "管理端非Mock源码不含硬编码身份品牌、固定12角标或假成功提示",
+    () => {
+      const walk = (dir) =>
+        fs
+          .readdirSync(dir, { withFileTypes: true })
+          .flatMap((entry) =>
+            entry.isDirectory()
+              ? walk(path.join(dir, entry.name))
+              : [path.join(dir, entry.name)],
+          );
+      const targets = [
+        path.join(root, "clients/admin-web/index.html"),
+        ...walk(path.join(root, "clients/admin-web/src")).filter(
+          (value) => /\.[jt]sx?$/.test(value) && !value.endsWith("mock.ts"),
+        ),
+      ];
+      const forbidden = [
+        "集采云",
+        "江西华盛五金有限公司",
+        "张经理",
+        "审核通过，已通知商家",
+        "店铺资料已保存",
+        "售后详情已打开",
+        "库存编辑器已打开",
+        "价格编辑器已打开",
+        "已打开发货面板",
+        "<em>12</em>",
+        '<span className="menu-count">12</span>',
+      ];
+      for (const file of targets) {
+        const content = fs.readFileSync(file, "utf8");
+        for (const token of forbidden) {
+          assert(
+            !content.includes(token),
+            `forbidden hardcoded/fake token "${token}" in ${path.relative(root, file)}`,
+          );
+        }
+      }
+    },
+  );
   const result = {
     passed: pass,
     failed: fail,

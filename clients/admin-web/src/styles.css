@@ -166,3 +166,172 @@ input:focus, select:focus, textarea:focus { outline: 3px solid rgba(47, 109, 246
   font-size: 13px;
   text-align: center;
 }
+button:disabled {
+  transform: none !important;
+  box-shadow: none !important;
+}
+.btn-logout {
+  height: 32px;
+  padding: 0 11px;
+  font-size: 11px;
+}
+.sidebar-logout-btn {
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, .08);
+  color: rgba(255, 255, 255, .82);
+  display: inline-grid;
+  place-items: center;
+}
+.sidebar-logout-btn:hover {
+  background: rgba(255, 255, 255, .18);
+  color: #fff;
+}
+.live-auth-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 4px;
+  margin: -18px 0 22px;
+  border-radius: 9px;
+  background: #f2f5fb;
+}
+.live-auth-tabs button {
+  height: 34px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #6b7a91;
+  font-size: 12px;
+  font-weight: 650;
+}
+.live-auth-tabs button.is-active {
+  background: #fff;
+  color: var(--primary);
+  box-shadow: 0 2px 8px rgba(27, 51, 88, .08);
+}
+.live-onboarding-card {
+  width: min(560px, 100%);
+}
+.live-onboarding-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 24px;
+}
+.live-onboarding-head .brand-wrap {
+  margin-bottom: 0;
+  padding: 0;
+}
+.live-account-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  margin-bottom: 22px;
+  border: 1px solid #e3eaf4;
+  border-radius: 10px;
+  background: #f8faff;
+}
+.live-account-box > div {
+  display: grid;
+  gap: 4px;
+}
+.live-account-box span {
+  color: #8492a6;
+  font-size: 11px;
+}
+.live-account-box b,
+.live-account-box code {
+  color: #263854;
+  font-size: 12px;
+  font-weight: 650;
+}
+.live-apply-form {
+  padding-top: 18px;
+  border-top: 1px solid #ebeff6;
+}
+.live-apply-form h2 {
+  margin: 0 0 6px;
+  color: #243652;
+  font-size: 16px;
+}
+.live-category-group {
+  display: grid;
+  gap: 8px;
+}
+.live-category-group > span {
+  color: #53627a;
+  font-size: 12px;
+  font-weight: 650;
+}
+.live-category-group > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.live-category-chip {
+  display: inline-flex !important;
+  align-items: center;
+  gap: 6px !important;
+  padding: 6px 10px;
+  border: 1px solid #dde5f0;
+  border-radius: 7px;
+  background: #fbfcfe;
+  font-weight: 500 !important;
+  cursor: pointer;
+}
+.live-category-chip input {
+  width: 14px !important;
+  height: 14px !important;
+  accent-color: var(--primary);
+}
+.detail-modal {
+  width: min(640px, 100%);
+}
+.detail-modal-body {
+  min-height: 0;
+}
+.detail-kv-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px 18px;
+  margin: 0;
+}
+.detail-kv-grid > div {
+  display: grid;
+  gap: 5px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid #eff2f7;
+}
+.detail-kv-grid > div.full {
+  grid-column: 1 / -1;
+}
+.detail-kv-grid dt {
+  color: #8b97aa;
+  font-size: 11px;
+}
+.detail-kv-grid dd {
+  margin: 0;
+  color: #273752;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.5;
+  word-break: break-all;
+}
+.merchants-table .data-tr > span:not(.row-actions),
+.orders-table .data-tr > span:first-child b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.merchants-table .merchant-cell small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
