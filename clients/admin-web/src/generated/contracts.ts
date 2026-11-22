@@ -174,6 +174,13 @@ export interface CommandsMerchantReview {
   merchantId: string;
   payeeRef: string;
   reason: string;
+  sellerType?: string | null;
+}
+
+export interface CommandsMerchantSellerTypeChange {
+  merchantId: string;
+  reason: string;
+  sellerType: string;
 }
 
 export interface CommandsMerchantSuspend {
@@ -203,12 +210,30 @@ export interface CommandsPickup {
   shipmentId: string;
 }
 
+export interface CommandsPickupPointCreate {
+  address: string;
+  businessHours?: string | null;
+  contactPhone: string;
+  merchantId: string;
+  name: string;
+}
+
+export interface CommandsPickupPointUpdate {
+  address: string;
+  businessHours?: string | null;
+  contactPhone: string;
+  enabled?: boolean | null;
+  name: string;
+  pickupPointId: string;
+}
+
 export interface CommandsPlaceOrder {
   checkoutQuoteId: string;
 }
 
 export interface CommandsPreview {
   delivery: Delivery;
+  pickupPointId?: string | null;
   selections: Array<CommandsSelection>;
 }
 
@@ -302,7 +327,7 @@ export interface CommandsShip {
   carrier: string;
   orderId: string;
   pickupExpiresAt: string;
-  pickupLocation: string;
+  pickupLocation?: string | null;
   quantities: Record<string, number>;
   trackingNo: string;
 }
@@ -379,9 +404,13 @@ export interface CommandsWholesaleRevise {
 }
 
 export interface Delivery {
-  address: string;
+  address?: string | null;
   method: string;
   phone: string;
+  pickupPointHours?: string | null;
+  pickupPointId?: string | null;
+  pickupPointName?: string | null;
+  pickupPointPhone?: string | null;
   receiver: string;
 }
 
@@ -424,9 +453,12 @@ export const COMMAND_NAMES = [
   "listing.suspend",
   "merchant.apply",
   "merchant.member",
+  "merchant.pickupPointCreate",
+  "merchant.pickupPointUpdate",
   "merchant.restore",
   "merchant.resubmit",
   "merchant.review",
+  "merchant.sellerType",
   "merchant.storefront",
   "merchant.suspend",
   "order.cancel",
@@ -481,9 +513,12 @@ export interface CommandPayloads {
   "listing.suspend": CommandsListingSuspend;
   "merchant.apply": CommandsMerchantApply;
   "merchant.member": CommandsMemberChange;
+  "merchant.pickupPointCreate": CommandsPickupPointCreate;
+  "merchant.pickupPointUpdate": CommandsPickupPointUpdate;
   "merchant.restore": CommandsMerchantRestore;
   "merchant.resubmit": CommandsMerchantResubmit;
   "merchant.review": CommandsMerchantReview;
+  "merchant.sellerType": CommandsMerchantSellerTypeChange;
   "merchant.storefront": CommandsStorefrontSave;
   "merchant.suspend": CommandsMerchantSuspend;
   "order.cancel": CommandsOrderId;

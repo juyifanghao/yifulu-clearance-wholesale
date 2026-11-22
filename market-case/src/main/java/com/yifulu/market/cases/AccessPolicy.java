@@ -141,6 +141,7 @@ public final class AccessPolicy {
                             merchant.id(),
                             merchant.legalName(),
                             merchant.state(),
+                            merchant.sellerType(),
                             owner,
                             roles,
                             merchantPermissions(tx, actor, merchant.id()),

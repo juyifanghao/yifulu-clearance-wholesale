@@ -8,10 +8,21 @@ import java.util.*;
 public final class Commands {
     private Commands(){}
     public record MerchantApply(String legalName,String qualificationRef,Set<String> categories){}
-    public record MerchantReview(String merchantId,boolean approve,String reason,String payeeRef){}
+    public record MerchantReview(String merchantId,boolean approve,String reason,String payeeRef,String sellerType){
+        public MerchantReview(String merchantId,boolean approve,String reason,String payeeRef){this(merchantId,approve,reason,payeeRef,null);}
+    }
+    public record MerchantSellerTypeChange(String merchantId,String sellerType,String reason){}
     public record MerchantSuspend(String merchantId,String reason){}
     public record MerchantRestore(String merchantId,String reason){}
     public record StorefrontSave(String merchantId,String shopName,String logoRef,String intro,String servicePhone,String pickupAddress){}
+    public record PickupPointCreate(String merchantId,String name,String address,String contactPhone,String businessHours){
+        public PickupPointCreate(String merchantId,String name,String address,String contactPhone){this(merchantId,name,address,contactPhone,"");}
+    }
+    public record PickupPointUpdate(String pickupPointId,String name,String address,String contactPhone,String businessHours,Boolean enabled){
+        public PickupPointUpdate(String pickupPointId,String name,String address,String contactPhone,String businessHours,boolean enabled){
+            this(pickupPointId,name,address,contactPhone,businessHours,Boolean.valueOf(enabled));
+        }
+    }
     public record CategorySave(String code,String name,String parentCode,Set<String> scenes,int sortOrder,boolean enabled){}
     public record MemberChange(String merchantId,String userId,Set<String> roles){}
     public record MerchantResubmit(String merchantId,String qualificationRef,Set<String> categories){}
@@ -42,7 +53,9 @@ public final class Commands {
     public record AppointmentCreate(String lotId,Instant requestedAt,String message){}
     public record AppointmentReply(String appointmentId,String reply,boolean accept){}
     public record Selection(String listingId,int quantity,String quotationId){}
-    public record Preview(List<Selection> selections,Delivery delivery){}
+    public record Preview(List<Selection> selections,Delivery delivery,String pickupPointId){
+        public Preview(List<Selection> selections,Delivery delivery){this(selections,delivery,null);}
+    }
     public record PlaceOrder(String checkoutQuoteId){}
     public record OrderId(String orderId){}
     public record PaymentCreate(String orderId,String channel){}

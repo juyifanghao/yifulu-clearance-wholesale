@@ -95,7 +95,16 @@ public final class ResourceQueryService {
                 order.goodsCents(),
                 order.freightCents(),
                 order.totalCents(),
-                new Delivery(delivery.method(), delivery.receiver(), maskPhone(delivery.phone()), delivery.address()),
+                new Delivery(
+                        delivery.method(),
+                        delivery.receiver(),
+                        maskPhone(delivery.phone()),
+                        delivery.address(),
+                        delivery.pickupPointId(),
+                        delivery.pickupPointName(),
+                        delivery.pickupPointPhone(),
+                        delivery.pickupPointHours()
+                ),
                 order.payeeRef(),
                 order.state(),
                 order.paymentState(),

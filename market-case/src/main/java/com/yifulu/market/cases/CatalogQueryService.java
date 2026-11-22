@@ -48,15 +48,17 @@ public final class CatalogQueryService {
             var merchant = tx.get(Merchant.class, merchantId);
             require(merchant.state().equals("ACTIVE"), "NOT_FOUND");
             var storefront = tx.find(Storefront.class, merchant.id());
-            return Map.of(
-                    "merchantId", merchant.id(),
-                    "shopName", storefront.map(Storefront::shopName).orElse(merchant.legalName()),
-                    "logoRef", storefront.map(Storefront::logoRef).orElse(""),
-                    "intro", storefront.map(Storefront::intro).orElse(""),
-                    "servicePhone", storefront.map(Storefront::servicePhone).orElse(""),
-                    "pickupAddress", storefront.map(Storefront::pickupAddress).orElse(""),
-                    "categories", merchant.categories()
-            );
+            var result = new LinkedHashMap<String, Object>();
+            result.put("merchantId", merchant.id());
+            result.put("sellerType", merchant.sellerType());
+            result.put("shopName", storefront.map(Storefront::shopName).orElse(merchant.legalName()));
+            result.put("logoRef", storefront.map(Storefront::logoRef).orElse(""));
+            result.put("intro", storefront.map(Storefront::intro).orElse(""));
+            result.put("servicePhone", storefront.map(Storefront::servicePhone).orElse(""));
+            result.put("pickupAddress", storefront.map(Storefront::pickupAddress).orElse(""));
+            result.put("categories", merchant.categories());
+            result.put("pickupPoints", enabledPickupPoints(tx, merchant.id()));
+            return result;
         });
     }
 
@@ -106,6 +108,7 @@ public final class CatalogQueryService {
             );
             var result = publicView(tx, listing);
             require(result != null, "NOT_FOUND");
+            result.put("pickupPoints", enabledPickupPoints(tx, listing.merchantId()));
             if (listing.scene().equals("WHOLESALE")) {
                 String spuId = (String) result.get("spuId");
                 var siblingIds = tx.searchCatalogIds(new Repository.CatalogQuery(
@@ -155,14 +158,16 @@ public final class CatalogQueryService {
 
     private Map<String, Object> publicView(ReadRepository tx, Listing listing) {
         var stock = tx.get(InventoryItem.class, listing.stockId());
+        var merchant = tx.get(Merchant.class, listing.merchantId());
         var result = new LinkedHashMap<String, Object>();
         result.put("id", listing.id());
         result.put("scene", listing.scene());
         result.put("merchantId", listing.merchantId());
         String displayName = tx.find(Storefront.class, listing.merchantId())
                 .map(Storefront::shopName)
-                .orElseGet(() -> tx.get(Merchant.class, listing.merchantId()).legalName());
+                .orElse(merchant.legalName());
         result.put("merchantName", displayName);
+        result.put("sellerType", merchant.sellerType());
         result.put("listingVersion", listing.version());
         result.put("available", stock.available());
         result.put(
@@ -391,6 +396,7 @@ public final class CatalogQueryService {
                 var group = new LinkedHashMap<String, Object>();
                 group.put("merchantId", merchantId);
                 group.put("merchantName", merchantName);
+                group.put("sellerType", merchant.map(Merchant::sellerType).orElse("MERCHANT"));
                 group.put("merchantActive", merchantActive);
                 group.put("lines", lines);
                 group.put("mixedProgress", mixedProgress);
@@ -407,6 +413,29 @@ public final class CatalogQueryService {
             result.put("merchantGroups", groups);
             return result;
         });
+    }
+
+    private List<Map<String, Object>> enabledPickupPoints(ReadRepository tx, String merchantId) {
+        var points = new ArrayList<Map<String, Object>>();
+        String cursor = null;
+        do {
+            var page = tx.query(PickupPoint.class, new Repository.Query(null, merchantId, "ACTIVE", cursor, 100));
+            for (var point : page) {
+                if (!point.enabled()) {
+                    continue;
+                }
+                var row = new LinkedHashMap<String, Object>();
+                row.put("id", point.id());
+                row.put("merchantId", point.merchantId());
+                row.put("name", point.name());
+                row.put("address", point.address());
+                row.put("contactPhone", point.contactPhone());
+                row.put("businessHours", point.businessHours());
+                points.add(row);
+            }
+            cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
+        } while (cursor != null);
+        return points;
     }
 
     private static String blank(String value) {
