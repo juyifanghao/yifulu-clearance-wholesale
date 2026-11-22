@@ -14,19 +14,59 @@ import type {
 } from "../types";
 import {
   Avatar,
+  CopyId,
   EmptyState,
   Icon,
+  PERMISSION_LABELS,
   PageTitle,
   Panel,
   SellerTypeBadge,
   StatusBadge,
   canSeeSection,
   compactMoney,
+  formatCategories,
   modeLabel,
   money,
   sellerTypeFullLabel,
 } from "../components/ui";
 import { ProductThumb } from "../components/ProductThumb";
+
+const PAYMENT_STATE_LABEL: Record<string, string> = {
+  PAID: "已支付",
+  PENDING: "待支付",
+  UNPAID: "待支付",
+  REFUNDED: "已全额退款",
+  PARTIAL_REFUNDED: "部分退款",
+  CLOSED: "已关闭",
+};
+
+const AFTERSALES_RAW_LABEL: Record<string, string> = {
+  APPLIED: "待初审",
+  REJECTED: "已驳回",
+  DISPUTED: "争议待裁决",
+  RETURN_REQUIRED: "待买家寄回",
+  RETURN_IN_TRANSIT: "退货运输中",
+  APPROVED: "待生成退款单",
+  REFUNDING: "退款执行中",
+  REFUNDED: "已退款完结",
+  CLOSED: "买家已撤回",
+};
+
+const ACTOR_ROLE_LABEL: Record<string, string> = {
+  BUYER: "采购买家",
+  MERCHANT: "商家客服",
+  PLATFORM: "平台仲裁",
+  FINANCE: "平台财务",
+  SYSTEM: "系统",
+};
+
+const ROLE_CODE_LABEL: Record<string, string> = {
+  ADMIN: "系统管理员",
+  REVIEWER: "商品与准入审核员",
+  FINANCE: "财务核验员",
+  SUPPORT: "售后与客服专员",
+  OWNER: "店铺主账号",
+};
 
 const exportOrderRows = (orders: Order[]) => {
   const rows = [
@@ -60,9 +100,11 @@ const exportOrderRows = (orders: Order[]) => {
 
 export function OrdersPage({
   orders,
+  products = [],
   isPlatform,
 }: {
   orders: Order[];
+  products?: Product[];
   isPlatform: boolean;
   merchantName?: string;
   onNotify?: (text: string, tone?: ToastMessage["tone"]) => void;
@@ -77,9 +119,9 @@ export function OrdersPage({
       (tab === "全部订单" || order.status === tab) &&
       (scene === "全部场景" || modeLabel[order.mode] === scene) &&
       (!query ||
-        `${order.id}${order.buyer}${order.merchant}${order.item}`.includes(
-          query,
-        )),
+        `${order.id}${order.buyer}${order.merchant}${order.item}`
+          .toLowerCase()
+          .includes(query.trim().toLowerCase())),
   );
   const pendingShipments = orders.filter(
     (order) => order.status === "待发货",
@@ -88,16 +130,39 @@ export function OrdersPage({
   const paidAmount = orders
     .filter((order) => order.status !== "待付款")
     .reduce((sum, order) => sum + order.amount, 0);
+
+  const buildOrderThumbProduct = (order: Order): Product => {
+    const firstLine = order.lines?.[0];
+    const matched = firstLine
+      ? products.find(
+          (p) =>
+            p.id === firstLine.stockId ||
+            p.listingId === firstLine.listingId ||
+            p.id === firstLine.listingId,
+        )
+      : products.find((p) => order.item.includes(p.title));
+    return {
+      id: firstLine?.listingId ?? firstLine?.stockId ?? order.id,
+      title: firstLine?.title ?? order.item,
+      mode: order.mode,
+      category: matched?.category ?? "日用百货",
+      merchantName: order.merchant,
+      merchantId: order.merchantId ?? "m-001",
+      price: order.amount,
+      stock: 1,
+      sold: 1,
+      updatedAt: order.createdAt,
+      cover: "品",
+      accent: matched?.accent ?? (order.mode === "clearance" ? "orange" : "blue"),
+      status: "PUBLISHED",
+      imageUrl: order.imageUrl ?? firstLine?.imageUrl ?? matched?.imageUrl,
+    };
+  };
+
   return (
     <div className="list-page">
       <PageTitle
-        eyebrow="TRADE ORDERS"
-        title={isPlatform ? "订单监管" : "交易订单"}
-        desc={
-          isPlatform
-            ? "查看全平台交易状态，履约发货由所属商家独立执行。"
-            : "跟进订单、发货和自提核销。"
-        }
+        title={isPlatform ? "订单管理" : "交易订单"}
         action={
           <button
             className="btn btn-secondary"
@@ -106,7 +171,7 @@ export function OrdersPage({
             onClick={() => exportOrderRows(visible)}
           >
             <Icon name="download" size={16} />
-            导出订单
+            导出 CSV
           </button>
         }
       />
@@ -114,22 +179,22 @@ export function OrdersPage({
         <div>
           <span>订单总数</span>
           <b>{orders.length}</b>
-          <em>已载入</em>
+          <em>全部板块</em>
         </div>
         <div>
-          <span>待发货</span>
+          <span>待商家发货</span>
           <b>{pendingShipments}</b>
-          <em className="warn">需要关注</em>
+          <em className="warn">履约跟进</em>
         </div>
         <div>
-          <span>售后中</span>
+          <span>售后处理中</span>
           <b>{afterSales}</b>
-          <em className="danger">请及时跟进</em>
+          <em className="danger">争议关注</em>
         </div>
         <div>
-          <span>成交额</span>
+          <span>累计成交额</span>
           <b>{money(paidAmount)}</b>
-          <em>按当前数据</em>
+          <em>已付订单合计</em>
         </div>
       </div>
       <div className="filter-bar">
@@ -138,7 +203,7 @@ export function OrdersPage({
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="搜索订单号、商家、买家或商品"
+            placeholder="搜索订单编号、店铺、收货人或商品名称"
           />
         </div>
         <select value={scene} onChange={(e) => setScene(e.target.value)}>
@@ -146,13 +211,6 @@ export function OrdersPage({
           <option>企业清仓</option>
           <option>批发市场</option>
         </select>
-        <button
-          className="btn btn-light"
-          disabled
-          title="按时间区间筛选将在后续步骤提供"
-        >
-          <Icon name="calendar" size={16} />近 30 天
-        </button>
       </div>
       <div className="table-card">
         <div className="table-tabs large-tabs">
@@ -174,62 +232,77 @@ export function OrdersPage({
         <div className="data-table orders-table">
           <div className="data-thead">
             <span>订单信息</span>
-            <span>买家</span>
-            <span>商品</span>
+            <span>收货买家</span>
+            <span>商品明细</span>
             <span>订单金额</span>
             <span>交付方式</span>
             <span>状态</span>
             <span>下单时间</span>
             <span>操作</span>
           </div>
-          {visible.map((order) => (
-            <div className="data-tr" key={order.id}>
-              <span>
-                <b>{order.id}</b>
-                <small>
-                  {modeLabel[order.mode]} · {order.merchant}
-                </small>
-              </span>
-              <span className="buyer-cell">
-                <Avatar text={order.buyer} />
-                {order.buyer}
-              </span>
-              <span className="order-item-cell">{order.item}</span>
-              <span>
-                <strong className="price-text">{money(order.amount)}</strong>
-              </span>
-              <span>
-                <span className="delivery-tag">
-                  <Icon
-                    name={order.delivery === "自提" ? "shop" : "truck"}
-                    size={14}
-                  />
-                  {order.delivery}
+          {visible.map((order) => {
+            const thumbProduct = buildOrderThumbProduct(order);
+            return (
+              <div className="data-tr" key={order.id}>
+                <span>
+                  <CopyId id={order.id} />
+                  <small>
+                    {modeLabel[order.mode]} · {order.merchant}
+                  </small>
                 </span>
-              </span>
-              <span>
-                <StatusBadge status={order.status} />
-              </span>
-              <span className="muted-text">{order.createdAt}</span>
-              <span className="row-actions">
-                <button
-                  className="link-button"
-                  onClick={() => setDetailOrder(order)}
-                >
-                  查看详情
-                </button>
-                {order.status === "待发货" && (
+                <span className="buyer-cell">
+                  <Avatar text={order.buyer} />
+                  <span>
+                    <b>{order.buyer}</b>
+                    {order.deliveryInfo?.address &&
+                      order.deliveryInfo.address !== "—" && (
+                        <small className="muted-text">
+                          {order.deliveryInfo.address}
+                        </small>
+                      )}
+                  </span>
+                </span>
+                <span className="product-info-cell">
+                  <ProductThumb product={thumbProduct} />
+                  <span>
+                    <b>{order.item}</b>
+                    {order.lines && order.lines.length > 1 && (
+                      <small>共 {order.lines.length} 项商品</small>
+                    )}
+                  </span>
+                </span>
+                <span>
+                  <strong className="price-text">{money(order.amount)}</strong>
+                </span>
+                <span>
+                  <span className="delivery-tag">
+                    <Icon
+                      name={order.delivery === "自提" ? "shop" : "truck"}
+                      size={14}
+                    />
+                    {order.delivery === "自提" ? "到店自提" : "快递发货"}
+                  </span>
+                  {order.deliveryInfo?.pickupPointName && (
+                    <small className="muted-text">
+                      {order.deliveryInfo.pickupPointName}
+                    </small>
+                  )}
+                </span>
+                <span>
+                  <StatusBadge status={order.status} />
+                </span>
+                <span className="muted-text">{order.createdAt}</span>
+                <span className="row-actions">
                   <button
                     className="link-button"
-                    disabled
-                    title="平台仅监管订单履约，实际发货由所属商家在商家工作台执行"
+                    onClick={() => setDetailOrder(order)}
                   >
-                    去发货
+                    查看详情
                   </button>
-                )}
-              </span>
-            </div>
-          ))}
+                </span>
+              </div>
+            );
+          })}
         </div>
         {visible.length === 0 && (
           <EmptyState title="没有匹配订单" desc="换个状态或关键词试试" />
@@ -243,8 +316,7 @@ export function OrdersPage({
           >
             <div className="modal-header">
               <div>
-                <span className="eyebrow">ORDER DETAIL</span>
-                <h2>订单详情 · {detailOrder.id}</h2>
+                <h2>订单详情</h2>
               </div>
               <button
                 className="icon-button"
@@ -258,14 +330,16 @@ export function OrdersPage({
               <dl className="detail-kv-grid">
                 <div>
                   <dt>订单编号</dt>
-                  <dd>{detailOrder.id}</dd>
+                  <dd>
+                    <CopyId id={detailOrder.id} />
+                  </dd>
                 </div>
                 <div>
-                  <dt>所属商家</dt>
+                  <dt>所属店铺</dt>
                   <dd>{detailOrder.merchant}</dd>
                 </div>
                 <div>
-                  <dt>买家标识</dt>
+                  <dt>收货人</dt>
                   <dd>{detailOrder.buyer}</dd>
                 </div>
                 <div>
@@ -279,8 +353,13 @@ export function OrdersPage({
                   </dd>
                 </div>
                 <div>
-                  <dt>支付状态</dt>
-                  <dd>{detailOrder.paymentState || "—"}</dd>
+                  <dt>付款状态</dt>
+                  <dd>
+                    {detailOrder.paymentState
+                      ? (PAYMENT_STATE_LABEL[detailOrder.paymentState] ??
+                        detailOrder.paymentState)
+                      : "—"}
+                  </dd>
                 </div>
                 <div>
                   <dt>订单总额</dt>
@@ -288,18 +367,24 @@ export function OrdersPage({
                 </div>
                 <div>
                   <dt>交付方式</dt>
-                  <dd>{detailOrder.delivery}</dd>
+                  <dd>
+                    {detailOrder.delivery === "自提" ? "到店自提" : "快递发货"}
+                  </dd>
                 </div>
                 <div>
-                  <dt>收货人 / 电话</dt>
+                  <dt>联系人与电话</dt>
                   <dd>
                     {detailOrder.deliveryInfo?.receiver || "—"} ·{" "}
                     {detailOrder.deliveryInfo?.phone || "—"}
                   </dd>
                 </div>
                 <div>
-                  <dt>收货或自提地址</dt>
-                  <dd>{detailOrder.deliveryInfo?.address || "—"}</dd>
+                  <dt>收货或自提门店</dt>
+                  <dd>
+                    {detailOrder.deliveryInfo?.pickupPointName
+                      ? `${detailOrder.deliveryInfo.pickupPointName} · ${detailOrder.deliveryInfo.address}`
+                      : detailOrder.deliveryInfo?.address || "—"}
+                  </dd>
                 </div>
                 <div className="full">
                   <dt>商品明细</dt>
@@ -335,7 +420,7 @@ export function OrdersPage({
 
 const merchantStatusLabel = (status: Merchant["status"]) =>
   status === "ACTIVE"
-    ? "经营中"
+    ? "营业中"
     : status === "PENDING"
       ? "待审核"
       : status === "SUSPENDED"
@@ -386,32 +471,34 @@ export function MerchantsPage({
 
   const isSelfMerchant = (merchant: Merchant) =>
     Boolean(
-      (liveUserId && merchant.owner === liveUserId) ||
+      (liveUserId &&
+        (merchant.ownerId === liveUserId || merchant.owner === liveUserId)) ||
         memberMerchantIds.includes(merchant.id),
     );
 
   const categories = Array.from(
     new Set(
       merchants
-        .flatMap((merchant) => merchant.category.split(" / "))
+        .flatMap((merchant) => formatCategories(merchant.category).split(" / "))
         .map((item) => item.trim())
-        .filter(Boolean),
+        .filter((item) => Boolean(item) && item !== "—"),
     ),
   );
-  const visible = merchants.filter(
-    (merchant) =>
+  const visible = merchants.filter((merchant) => {
+    const humanCat = formatCategories(merchant.category);
+    return (
       (tab === "全部商家" ||
         (tab === "待审核" && merchant.status === "PENDING") ||
         (tab === "经营中" && merchant.status === "ACTIVE") ||
         (tab === "已暂停" && merchant.status === "SUSPENDED") ||
         (tab === "已驳回" && merchant.status === "REJECTED")) &&
-      (categoryFilter === "全部类目" ||
-        merchant.category.includes(categoryFilter)) &&
+      (categoryFilter === "全部类目" || humanCat.includes(categoryFilter)) &&
       (!query ||
-        `${merchant.name}${merchant.owner}${merchant.category}${merchant.id}`.includes(
-          query,
-        )),
-  );
+        `${merchant.name}${merchant.owner}${humanCat}${merchant.id}${merchant.servicePhone ?? ""}`
+          .toLowerCase()
+          .includes(query.trim().toLowerCase()))
+    );
+  });
   const active = merchants.filter((m) => m.status === "ACTIVE").length;
   const pending = merchants.filter((m) => m.status === "PENDING").length;
   const suspended = merchants.filter((m) => m.status === "SUSPENDED").length;
@@ -568,9 +655,7 @@ export function MerchantsPage({
   return (
     <div className="list-page">
       <PageTitle
-        eyebrow="MERCHANTS"
-        title="商家准入与卖家身份治理"
-        desc="审核商家入驻资质、核定收款账户引用与卖家身份（自营 / 源头工厂 / 认证商家），并支持经营状态治理。"
+        title="商家准入与治理"
         action={
           <button
             type="button"
@@ -578,18 +663,18 @@ export function MerchantsPage({
             onClick={() => setTab("待审核")}
           >
             <Icon name="filter" size={16} />
-            筛选待审核（{pending}）
+            待审核商家（{pending}）
           </button>
         }
       />
       <div className="merchant-kpis">
         <div>
-          <span>商家总数</span>
+          <span>入驻商家数</span>
           <b>{merchants.length}</b>
-          <small>按当前数据统计</small>
+          <small>全平台主体</small>
         </div>
         <div>
-          <span>经营中</span>
+          <span>营业中</span>
           <b>{active}</b>
           <small>
             占比{" "}
@@ -601,9 +686,9 @@ export function MerchantsPage({
           </small>
         </div>
         <div>
-          <span>待审核</span>
+          <span>待准入审核</span>
           <b>{pending}</b>
-          <small className="warn-text">需要准入核验</small>
+          <small className="warn-text">等待核验资质</small>
         </div>
         <div>
           <span>已暂停 / 已驳回</span>
@@ -619,7 +704,7 @@ export function MerchantsPage({
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="搜索商家名称、ID、负责人或类目"
+            placeholder="搜索店铺名称、商家编号、联系电话或经营类目"
           />
         </div>
         <select
@@ -658,13 +743,13 @@ export function MerchantsPage({
         </div>
         <div className="data-table merchants-table">
           <div className="data-thead">
-            <span>商家与卖家类型</span>
-            <span>负责人</span>
-            <span>经营类目</span>
-            <span>商品数</span>
-            <span>成交额</span>
+            <span>店铺与身份</span>
+            <span>客服与账号</span>
+            <span>核准类目</span>
+            <span>商品规模</span>
+            <span>累计成交</span>
             <span>状态</span>
-            <span>入驻时间</span>
+            <span>履约能力</span>
             <span>操作</span>
           </div>
           {visible.map((merchant) => {
@@ -679,21 +764,35 @@ export function MerchantsPage({
                       <SellerTypeBadge sellerType={merchant.sellerType} />
                     </span>
                     <small>
-                      {merchant.id}
-                      {merchant.payeeRef ? ` · ${merchant.payeeRef}` : ""}
+                      <CopyId id={merchant.id} />
                     </small>
                   </span>
                 </span>
                 <span>
-                  {merchant.owner}
+                  <b>{merchant.servicePhone || "已实名企业主体"}</b>
+                  {merchant.ownerId ? (
+                    <small>
+                      主账号 <CopyId id={merchant.ownerId} />
+                    </small>
+                  ) : (
+                    <small>{merchant.owner}</small>
+                  )}
                   {selfOwned && (
-                    <small className="warning-text">当前账号关联</small>
+                    <small className="warning-text">当前登录关联</small>
                   )}
                 </span>
-                <span>{merchant.category}</span>
-                <span>{merchant.products}</span>
+                <span>{formatCategories(merchant.category)}</span>
                 <span>
-                  <strong>{compactMoney(merchant.paidAmount)}</strong>
+                  <b>{merchant.products} 款</b>
+                  <small>
+                    在售 {merchant.publishedProducts ?? merchant.products} 款
+                  </small>
+                </span>
+                <span>
+                  <strong className="price-text">
+                    {compactMoney(merchant.paidAmount)}
+                  </strong>
+                  <small>{merchant.paidOrderCount ?? 0} 笔成交</small>
                 </span>
                 <span>
                   <StatusBadge status={merchantStatusLabel(merchant.status)} />
@@ -701,7 +800,13 @@ export function MerchantsPage({
                     <small className="muted-text">{merchant.reason}</small>
                   )}
                 </span>
-                <span className="muted-text">{merchant.joinedAt}</span>
+                <span className="muted-text">
+                  {merchant.pickupPointCount && merchant.pickupPointCount > 0
+                    ? `${merchant.pickupPointCount} 家自提门店`
+                    : merchant.status === "ACTIVE"
+                      ? "全国快递直发"
+                      : "待准入开通"}
+                </span>
                 <span className="row-actions">
                   <button
                     type="button"
@@ -717,7 +822,7 @@ export function MerchantsPage({
                       disabled={!canReviewMerchant}
                       title={
                         !canReviewMerchant
-                          ? "需 platform.merchant.review 权限"
+                          ? "需商家审核权限"
                           : selfOwned
                             ? "当前账号与申请商家为同一主体，需由其他审核员处理"
                             : undefined
@@ -734,9 +839,7 @@ export function MerchantsPage({
                         className="link-button link-blue"
                         disabled={!canReviewMerchant}
                         title={
-                          canReviewMerchant
-                            ? undefined
-                            : "需 platform.merchant.review 权限"
+                          canReviewMerchant ? undefined : "需商家审核权限"
                         }
                         onClick={() => openGovModal(merchant, "sellerType")}
                       >
@@ -747,9 +850,7 @@ export function MerchantsPage({
                         className="link-button link-red"
                         disabled={!canReviewMerchant}
                         title={
-                          canReviewMerchant
-                            ? undefined
-                            : "需 platform.merchant.review 权限"
+                          canReviewMerchant ? undefined : "需商家审核权限"
                         }
                         onClick={() => openGovModal(merchant, "suspend")}
                       >
@@ -763,9 +864,7 @@ export function MerchantsPage({
                       className="link-button link-green"
                       disabled={!canReviewMerchant}
                       title={
-                        canReviewMerchant
-                          ? undefined
-                          : "需 platform.merchant.review 权限"
+                        canReviewMerchant ? undefined : "需商家审核权限"
                       }
                       onClick={() => openGovModal(merchant, "restore")}
                     >
@@ -792,7 +891,6 @@ export function MerchantsPage({
           >
             <div className="modal-header">
               <div>
-                <span className="eyebrow">MERCHANT DETAIL</span>
                 <h2>{detailMerchant.name}</h2>
               </div>
               <button
@@ -807,12 +905,20 @@ export function MerchantsPage({
             <div className="editor-body detail-modal-body">
               <dl className="detail-kv-grid">
                 <div>
-                  <dt>商家主体 ID</dt>
-                  <dd>{detailMerchant.id}</dd>
+                  <dt>商家编号</dt>
+                  <dd>
+                    <CopyId id={detailMerchant.id} />
+                  </dd>
                 </div>
                 <div>
-                  <dt>主账号 / 负责人</dt>
-                  <dd>{detailMerchant.owner}</dd>
+                  <dt>主账号</dt>
+                  <dd>
+                    {detailMerchant.ownerId ? (
+                      <CopyId id={detailMerchant.ownerId} />
+                    ) : (
+                      detailMerchant.owner
+                    )}
+                  </dd>
                 </div>
                 <div>
                   <dt>卖家身份类型</dt>
@@ -834,20 +940,47 @@ export function MerchantsPage({
                   </dd>
                 </div>
                 <div>
-                  <dt>申请经营类目</dt>
-                  <dd>{detailMerchant.category}</dd>
+                  <dt>核准经营类目</dt>
+                  <dd>{formatCategories(detailMerchant.category)}</dd>
                 </div>
                 <div>
-                  <dt>收款账户</dt>
-                  <dd>{detailMerchant.payeeRef || "未设定"}</dd>
+                  <dt>客服电话</dt>
+                  <dd>{detailMerchant.servicePhone || "未登记"}</dd>
                 </div>
                 <div>
-                  <dt>资质文件编号</dt>
-                  <dd>{detailMerchant.qualificationRef || "—"}</dd>
+                  <dt>结算账户标识</dt>
+                  <dd>
+                    {detailMerchant.payeeRef ? (
+                      <CopyId id={detailMerchant.payeeRef} />
+                    ) : (
+                      "待准入核定"
+                    )}
+                  </dd>
                 </div>
                 <div>
-                  <dt>入驻日期</dt>
-                  <dd>{detailMerchant.joinedAt}</dd>
+                  <dt>营业资质文件</dt>
+                  <dd>
+                    {detailMerchant.qualificationRef ? (
+                      <CopyId id={detailMerchant.qualificationRef} />
+                    ) : (
+                      "—"
+                    )}
+                  </dd>
+                </div>
+                <div>
+                  <dt>在售商品 / 累计成交</dt>
+                  <dd>
+                    {detailMerchant.products} 款商品 ·{" "}
+                    {money(detailMerchant.paidAmount)}
+                  </dd>
+                </div>
+                <div>
+                  <dt>自提网点</dt>
+                  <dd>
+                    {detailMerchant.pickupPointCount
+                      ? `${detailMerchant.pickupPointCount} 家门店支持自提`
+                      : "全国快递直发"}
+                  </dd>
                 </div>
                 {detailMerchant.reason && (
                   <div className="full">
@@ -907,7 +1040,6 @@ export function MerchantsPage({
           >
             <div className="modal-header">
               <div>
-                <span className="eyebrow">MERCHANT ONBOARDING REVIEW</span>
                 <h2>商家准入审核 · {reviewTarget.name}</h2>
               </div>
               <button
@@ -933,20 +1065,34 @@ export function MerchantsPage({
               )}
               <dl className="detail-kv-grid">
                 <div>
-                  <dt>商家主体 ID</dt>
-                  <dd>{reviewTarget.id}</dd>
+                  <dt>商家编号</dt>
+                  <dd>
+                    <CopyId id={reviewTarget.id} />
+                  </dd>
                 </div>
                 <div>
-                  <dt>申请人账号 ID</dt>
-                  <dd>{reviewTarget.owner}</dd>
+                  <dt>申请人账号</dt>
+                  <dd>
+                    {reviewTarget.ownerId ? (
+                      <CopyId id={reviewTarget.ownerId} />
+                    ) : (
+                      reviewTarget.owner
+                    )}
+                  </dd>
                 </div>
                 <div>
                   <dt>申请经营类目</dt>
-                  <dd>{reviewTarget.category}</dd>
+                  <dd>{formatCategories(reviewTarget.category)}</dd>
                 </div>
                 <div>
-                  <dt>资质文件引用</dt>
-                  <dd>{reviewTarget.qualificationRef || "—"}</dd>
+                  <dt>营业资质凭证</dt>
+                  <dd>
+                    {reviewTarget.qualificationRef ? (
+                      <CopyId id={reviewTarget.qualificationRef} />
+                    ) : (
+                      "—"
+                    )}
+                  </dd>
                 </div>
               </dl>
 
@@ -979,16 +1125,14 @@ export function MerchantsPage({
                         setReviewSellerType(e.target.value as SellerType)
                       }
                     >
-                      <option value="SELF_OPERATED">
-                        平台自营
-                      </option>
+                      <option value="SELF_OPERATED">平台自营</option>
                       <option value="FACTORY">源头工厂</option>
                       <option value="MERCHANT">认证商家</option>
                     </select>
                   </label>
                   <label className="form-field">
                     <span>
-                      收款账户信息 <em>*</em>
+                      结算收款账户 <em>*</em>
                     </span>
                     <input
                       value={reviewPayeeRef}
@@ -1001,8 +1145,7 @@ export function MerchantsPage({
 
               <label className="form-field mt-14">
                 <span>
-                  {reviewApprove ? "审核通过备注" : "驳回原因说明"}{" "}
-                  <em>*</em>
+                  {reviewApprove ? "审核通过备注" : "驳回原因说明"} <em>*</em>
                 </span>
                 <textarea
                   rows={3}
@@ -1057,7 +1200,6 @@ export function MerchantsPage({
           >
             <div className="modal-header">
               <div>
-                <span className="eyebrow">MERCHANT GOVERNANCE</span>
                 <h2>
                   {govModal.action === "sellerType"
                     ? `变更卖家身份类型 · ${govModal.merchant.name}`
@@ -1102,9 +1244,7 @@ export function MerchantsPage({
                       setGovSellerType(e.target.value as SellerType)
                     }
                   >
-                    <option value="SELF_OPERATED">
-                      平台自营
-                    </option>
+                    <option value="SELF_OPERATED">平台自营</option>
                     <option value="FACTORY">源头工厂</option>
                     <option value="MERCHANT">认证商家</option>
                   </select>
@@ -1163,21 +1303,7 @@ export function QuotesPage({
   );
   return (
     <div className="list-page">
-      <PageTitle
-        eyebrow="QUOTES"
-        title="询价与报价"
-        desc="及时回复买家，报价不会自动锁定库存。"
-        action={
-          <button
-            className="btn btn-secondary"
-            disabled
-            title="高级询价筛选将在后续步骤提供"
-          >
-            <Icon name="filter" size={16} />
-            筛选
-          </button>
-        }
-      />
+      <PageTitle title="询价与报价" />
       <div className="quote-banner">
         <div className="quote-banner-icon">
           <Icon name="clipboard" size={22} />
@@ -1187,13 +1313,13 @@ export function QuotesPage({
             有 {quotes.filter((quote) => quote.status === "待回复").length}{" "}
             个询价等待回复
           </b>
-          <span>建议在 24 小时内给出明确报价，买家接受后再进入下单。</span>
+          <span>建议及时给出明确阶梯报价，买家确认后可直接转采购订单。</span>
         </div>
         <button
           className="btn btn-primary"
           onClick={() => setTab("待回复")}
         >
-          筛选待回复
+          查看待回复
         </button>
       </div>
       <div className="table-card">
@@ -1215,19 +1341,20 @@ export function QuotesPage({
         </div>
         <div className="data-table quotes-table">
           <div className="data-thead">
-            <span>询价信息</span>
-            <span>买家</span>
-            <span>数量</span>
-            <span>买家期望</span>
+            <span>询价商品</span>
+            <span>采购方</span>
+            <span>意向数量</span>
+            <span>目标单价</span>
             <span>状态</span>
             <span>有效期</span>
-            <span>操作</span>
           </div>
           {visible.map((quote) => (
             <div className="data-tr" key={quote.id}>
               <span>
                 <b>{quote.product}</b>
-                <small>{quote.id}</small>
+                <small>
+                  <CopyId id={quote.id} />
+                </small>
               </span>
               <span className="buyer-cell">
                 <Avatar text={quote.buyer} />
@@ -1239,15 +1366,6 @@ export function QuotesPage({
                 <StatusBadge status={quote.status} />
               </span>
               <span className="muted-text">{quote.expires}</span>
-              <span className="row-actions">
-                <button
-                  className="link-button"
-                  disabled
-                  title="询盘回复请由商家在商家工作台「客户询盘」中操作"
-                >
-                  {quote.status === "待回复" ? "去报价" : "查看"}
-                </button>
-              </span>
             </div>
           ))}
         </div>
@@ -1270,7 +1388,9 @@ export function InventoryPage({
   const visible = wholesale.filter((product) => {
     if (
       query &&
-      !`${product.title}${product.skuCode ?? ""}${product.id}`.includes(query)
+      !`${product.title}${product.skuCode ?? ""}${product.id}`
+        .toLowerCase()
+        .includes(query.trim().toLowerCase())
     )
       return false;
     if (stockFilter === "库存预警" && product.stock > warningLine) return false;
@@ -1284,44 +1404,30 @@ export function InventoryPage({
   ).length;
   return (
     <div className="list-page">
-      <PageTitle
-        eyebrow="INVENTORY"
-        title="库存与价格"
-        desc="查看当前商品库存状态；库存调整将在后续步骤提供，阶梯价维护请前往「商品与报价」。"
-        action={
-          <button
-            className="btn btn-primary"
-            disabled
-            title="批量库存盘点将在后续步骤提供"
-          >
-            <Icon name="plus" size={16} />
-            库存盘点
-          </button>
-        }
-      />
+      <PageTitle title="库存总览" />
       <div className="inventory-cards">
         <div>
           <span>可售库存总量</span>
           <b>{available.toLocaleString()}</b>
-          <small>按当前商品统计</small>
+          <small>现货可售</small>
         </div>
         <div>
-          <span>库存预警</span>
+          <span>低库存预警</span>
           <b className="warn-text">{warnings}</b>
-          <small>低于或等于预警线（{warningLine}）</small>
+          <small>低于或等于 {warningLine} 件</small>
         </div>
         <div>
-          <span>商品 SKU 数</span>
+          <span>在管规格数</span>
           <b>
             {wholesale.reduce(
               (sum, product) => sum + (product.skuCount ?? 0),
               0,
             )}
           </b>
-          <small>当前可管理</small>
+          <small>批发商品规格</small>
         </div>
         <div>
-          <span>待审核改价</span>
+          <span>待审核商品</span>
           <b className="danger-text">
             {
               wholesale.filter((product) => product.status === "PENDING_REVIEW")
@@ -1338,7 +1444,7 @@ export function InventoryPage({
             <input
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder="搜索 SKU、商品名称"
+              placeholder="搜索货号、商品名称"
             />
           </div>
           <select
@@ -1349,42 +1455,33 @@ export function InventoryPage({
             <option>库存预警</option>
             <option>库存充足</option>
           </select>
-          <button
-            className="btn btn-light"
-            disabled
-            title="更多库存筛选将在后续步骤提供"
-          >
-            <Icon name="filter" size={16} />
-            更多筛选
-          </button>
         </div>
         <div className="data-table inventory-table">
           <div className="data-thead">
-            <span>商品 / SKU</span>
-            <span>当前价格</span>
-            <span>起批 / 步进</span>
+            <span>商品信息</span>
+            <span>起始批发价</span>
+            <span>起批门槛</span>
             <span>可售库存</span>
-            <span>预警线</span>
-            <span>更新时间</span>
-            <span>操作</span>
+            <span>安全库存线</span>
+            <span>状态</span>
           </div>
-          {visible.map((product, index) => (
+          {visible.map((product) => (
             <div className="data-tr" key={product.id}>
               <span className="product-info-cell">
                 <ProductThumb product={product} />
                 <span>
                   <b>{product.title}</b>
                   <small>
-                    {product.skuCount} 个 SKU · {product.id}
+                    <CopyId id={product.id} />
                   </small>
                 </span>
               </span>
               <span>
                 <strong className="price-text">{money(product.price)}</strong>
-                <small>基础价</small>
+                <small>阶梯起步价</small>
               </span>
               <span>
-                ≥ {product.minOrderQty} / 每次 {product.purchaseStep}
+                {product.minOrderQty} 件起批 · 步进 {product.purchaseStep}
               </span>
               <span>
                 <b
@@ -1397,24 +1494,8 @@ export function InventoryPage({
                 <small>已售 {product.sold.toLocaleString()}</small>
               </span>
               <span>{warningLine}</span>
-              <span className="muted-text">
-                {product.updatedAt || `第 ${index + 1} 条`}
-              </span>
-              <span className="row-actions">
-                <button
-                  className="link-button"
-                  disabled
-                  title="库存增减调整弹窗将在后续步骤提供"
-                >
-                  调整库存
-                </button>
-                <button
-                  className="link-button link-blue"
-                  disabled
-                  title="请前往左侧导航「商品与报价」页面维护阶梯报价"
-                >
-                  改价格
-                </button>
+              <span>
+                <StatusBadge status={product.status} />
               </span>
             </div>
           ))}
@@ -1660,13 +1741,7 @@ export function AfterSalesPage({
   return (
     <div className="list-page">
       <PageTitle
-        eyebrow="AFTER-SALES"
         title={isPlatform ? "售后与纠纷仲裁" : "售后服务"}
-        desc={
-          isPlatform
-            ? "核查交易证据与沟通记录，处理买家申诉的争议案件并跟进退款。"
-            : "查看买家售后申请与当前处理状态。"
-        }
         action={
           isPlatform ? (
             <button
@@ -1675,7 +1750,7 @@ export function AfterSalesPage({
               onClick={() => setTab("平台介入")}
             >
               <Icon name="shield" size={16} />
-              筛选平台介入（{disputed}）
+              待仲裁争议（{disputed}）
             </button>
           ) : undefined
         }
@@ -1684,24 +1759,24 @@ export function AfterSalesPage({
         <div>
           <span>待商家初审</span>
           <b>{pending}</b>
-          <small>等待商家回复</small>
+          <small>等待商家响应</small>
         </div>
         <div>
           <span>平台介入待裁决</span>
           <b className={disputed > 0 ? "danger-text" : undefined}>{disputed}</b>
-          <small>买家已申诉</small>
+          <small>买家已发起申诉</small>
         </div>
         <div>
-          <span>涉及退款预占额</span>
+          <span>涉及退款金额</span>
           <b>{totalAmount > 0 ? money(totalAmount) : "¥0"}</b>
-          <small>按当前加载案件汇总</small>
+          <small>申请退款总额</small>
         </div>
         <div>
-          <span>处理中 / 已闭环</span>
+          <span>处理中 / 已完结</span>
           <b>
             {inProgress} / {resolved}
           </b>
-          <small>含退货中、退款中与已完结</small>
+          <small>含退货与已退款</small>
         </div>
       </div>
       <div className="table-card">
@@ -1735,9 +1810,9 @@ export function AfterSalesPage({
         ) : (
           <div className="data-table aftersales-table">
             <div className="data-thead">
-              <span>售后单 / 类型</span>
-              <span>订单 / 买家</span>
-              <span>商品与预占额</span>
+              <span>售后单与类型</span>
+              <span>收货买家 / 订单</span>
+              <span>商品与退款额</span>
               <span>申请原因</span>
               <span>状态</span>
               <span>申请时间</span>
@@ -1746,24 +1821,28 @@ export function AfterSalesPage({
             {visible.map((item) => (
               <div className="data-tr" key={item.id}>
                 <span>
-                  <b>{item.id}</b>
+                  <CopyId id={item.id} />
                   <small>
                     {item.type === "RETURN_REFUND" ? "退货退款" : "仅退款"} ·{" "}
-                    {item.rawState || item.status}
+                    {AFTERSALES_RAW_LABEL[item.rawState ?? ""] ??
+                      item.rawState ??
+                      item.status}
                   </small>
                 </span>
                 <span className="buyer-cell">
                   <Avatar text={item.buyer} />
                   <span>
                     <b>{item.buyer}</b>
-                    <small>{item.order}</small>
+                    <small>
+                      <CopyId id={item.order} />
+                    </small>
                   </span>
                 </span>
                 <span>
                   <b>{item.item}</b>
                   {item.amount != null && (
                     <small className="price-text">
-                      预占退款：{money(item.amount)}
+                      申请退款：{money(item.amount)}
                     </small>
                   )}
                 </span>
@@ -1771,7 +1850,7 @@ export function AfterSalesPage({
                   {item.reason}
                   {item.decisionReason && (
                     <small className="muted-text">
-                      最新意见：{item.decisionReason}
+                      处理说明：{item.decisionReason}
                     </small>
                   )}
                 </span>
@@ -1822,10 +1901,10 @@ export function AfterSalesPage({
           >
             <div className="modal-header">
               <div>
-                <span className="eyebrow">AFTER-SALES CASE & ARBITRATION</span>
                 <h2>
-                  售后单详情 · {activeCase.id}（
-                  {activeCase.rawState || activeCase.status}）
+                  售后单详情 ·{" "}
+                  {AFTERSALES_RAW_LABEL[activeCase.rawState ?? ""] ??
+                    activeCase.status}
                 </h2>
               </div>
               <button
@@ -1848,12 +1927,16 @@ export function AfterSalesPage({
 
               <dl className="detail-kv-grid">
                 <div>
-                  <dt>售后单 ID</dt>
-                  <dd>{activeCase.id}</dd>
+                  <dt>售后单编号</dt>
+                  <dd>
+                    <CopyId id={activeCase.id} />
+                  </dd>
                 </div>
                 <div>
                   <dt>关联交易订单</dt>
-                  <dd>{activeCase.order}</dd>
+                  <dd>
+                    <CopyId id={activeCase.order} />
+                  </dd>
                 </div>
                 <div>
                   <dt>售后类型</dt>
@@ -1864,7 +1947,7 @@ export function AfterSalesPage({
                   </dd>
                 </div>
                 <div>
-                  <dt>预占退款金额</dt>
+                  <dt>申请退款金额</dt>
                   <dd>
                     {activeCase.amount != null ? money(activeCase.amount) : "—"}
                   </dd>
@@ -1942,7 +2025,7 @@ export function AfterSalesPage({
                       rows={3}
                       value={decisionReason}
                       onChange={(e) => setDecisionReason(e.target.value)}
-                      placeholder="请填写核查举证材料后的明确裁决理由（最多 1000 字）"
+                      placeholder="请填写核查举证材料后的明确裁决理由"
                     />
                   </label>
                   <div className="category-form-actions">
@@ -1953,7 +2036,7 @@ export function AfterSalesPage({
                       title={
                         canDecide
                           ? undefined
-                          : "需 platform.aftersales.decide 权限方可裁决争议"
+                          : "需争议裁决权限方可处理该案件"
                       }
                     >
                       {caseBusy
@@ -2004,7 +2087,7 @@ export function AfterSalesPage({
                     退款处理中
                   </div>
                   <p className="arbitration-desc">
-                    退款单（refund_{activeCase.id}）已就绪，请由财务核验员在「财务与对账」模块执行模拟微信退款或渠道退款确认。
+                    退款单已就绪，请由财务人员在「财务与对账」模块完成退款确认。
                   </p>
                   {onNavigate && (
                     <button
@@ -2021,7 +2104,7 @@ export function AfterSalesPage({
                         onNavigate("finance");
                       }}
                     >
-                      前往财务与对账工作台
+                      前往财务与对账
                     </button>
                   )}
                 </div>
@@ -2043,13 +2126,12 @@ export function AfterSalesPage({
                         <span className="timeline-dot" />
                         <div>
                           <b>
-                            [{entry.actorRole}] {entry.action} →{" "}
-                            {entry.targetState}
+                            [{ACTOR_ROLE_LABEL[entry.actorRole] ?? entry.actorRole}]{" "}
+                            {AFTERSALES_RAW_LABEL[entry.targetState] ??
+                              entry.targetState}
                           </b>
                           {entry.note && <span>{entry.note}</span>}
-                          <small>
-                            {entry.occurredAt} · 操作人：{entry.actorId}
-                          </small>
+                          <small>{entry.occurredAt}</small>
                         </div>
                       </div>
                     ))}
@@ -2256,13 +2338,15 @@ export function PermissionsPage({
   }
 
   const scopeLabel = isPlatform
-    ? "平台"
-    : (liveUser?.merchants[0]?.name ?? "当前商家");
+    ? "平台全局"
+    : (liveUser?.merchants[0]?.name ?? "当前店铺");
   const roles = api.isLive()
     ? [
         {
           id: "session-self",
-          name: liveRoles.length ? liveRoles.join(" / ") : "当前登录身份",
+          name: liveRoles.length
+            ? liveRoles.map((code) => ROLE_CODE_LABEL[code] ?? code).join(" / ")
+            : "当前登录岗位",
           scope: `${scopeLabel} · 当前会话`,
           members: 1,
           permissions: livePermissions.length,
@@ -2271,8 +2355,8 @@ export function PermissionsPage({
         },
         ...remoteRoles.map((item, idx) => ({
           id: item.id || item.code,
-          name: `${item.name} (${item.code})`,
-          scope: `${scopeLabel} · ${item.id}`,
+          name: ROLE_CODE_LABEL[item.code] ?? item.name,
+          scope: `${scopeLabel} · ${item.code}`,
           members: activeCountByRole.get(item.id) ?? 0,
           permissions: item.permissions.length,
           color: ["purple", "orange", "green"][idx % 3],
@@ -2504,13 +2588,7 @@ export function PermissionsPage({
   return (
     <div className="list-page">
       <PageTitle
-        eyebrow="ACCESS CONTROL"
         title={isPlatform ? "角色与权限治理" : "员工与权限"}
-        desc={
-          isPlatform
-            ? "分配审核员、财务核验员、客服专员等平台岗位及自定义角色，调整后即时生效。"
-            : "给员工分配岗位，只能看到需要处理的内容。"
-        }
         action={
           <div className="page-title-actions">
             {isPlatform && (
@@ -2519,9 +2597,7 @@ export function PermissionsPage({
                 className="btn btn-primary"
                 disabled={!isAdmin}
                 title={
-                  isAdmin
-                    ? undefined
-                    : "仅平台管理员可分配平台岗位角色"
+                  isAdmin ? undefined : "仅系统管理员可分配平台岗位角色"
                 }
                 onClick={() => {
                   setGrantError("");
@@ -2562,17 +2638,6 @@ export function PermissionsPage({
           </div>
         }
       />
-      <div className="permission-notice">
-        <div className="notice-icon">
-          <Icon name="shield" size={18} />
-        </div>
-        <div>
-          <b>权限调整立即生效</b>
-          <span>
-            新注册成员可在登录后复制自己的账号编号，交由管理员快速分配对应岗位权限。
-          </span>
-        </div>
-      </div>
       <div className="role-grid">
         {roles.map((role) => (
           <div className="role-card" key={role.id}>
@@ -2602,7 +2667,7 @@ export function PermissionsPage({
                   }
                   onClick={() => openBindModal(role.bindableRoleId)}
                 >
-                  绑定成员到此角色 <Icon name="arrow" size={14} />
+                  分配给成员 <Icon name="arrow" size={14} />
                 </button>
               ) : (
                 <span className="role-scope role-scope-note">
@@ -2623,7 +2688,7 @@ export function PermissionsPage({
               className="link-button"
               onClick={() => void loadGovernanceRoles()}
             >
-              <Icon name="refresh" size={14} /> 刷新绑定列表
+              <Icon name="refresh" size={14} /> 刷新列表
             </button>
           ) : undefined
         }
@@ -2633,7 +2698,7 @@ export function PermissionsPage({
             <div>
               <Avatar text="管" />
               <span>
-                <b>平台管理员</b> 授予演示账号 <strong>REVIEWER / FINANCE</strong>{" "}
+                <b>系统管理员</b> 授予演示账号 <strong>审核员 / 财务核验员</strong>{" "}
                 岗位权限<small>演示模式示例记录</small>
               </span>
             </div>
@@ -2649,9 +2714,9 @@ export function PermissionsPage({
         ) : (
           <div className="data-table role-bindings-table">
             <div className="data-thead">
-              <span>成员账号编号</span>
-              <span>绑定角色（编码 / ID）</span>
-              <span>作用域</span>
+              <span>成员账号</span>
+              <span>绑定角色</span>
+              <span>适用范围</span>
               <span>状态</span>
               <span>操作</span>
             </div>
@@ -2661,18 +2726,30 @@ export function PermissionsPage({
               return (
                 <div className="data-tr" key={binding.id}>
                   <span>
-                    <b>{binding.ownerId}</b>
-                    <small>{binding.id}</small>
+                    <CopyId id={binding.ownerId} />
+                    <small>
+                      绑定单 <CopyId id={binding.id} />
+                    </small>
                   </span>
                   <span>
                     <b>
-                      {role ? `${role.name} (${role.code})` : binding.roleId}
+                      {role
+                        ? (ROLE_CODE_LABEL[role.code] ?? role.name)
+                        : binding.roleId}
                     </b>
-                    <small>{binding.roleId}</small>
+                    <small>
+                      <CopyId id={binding.roleId} />
+                    </small>
                   </span>
                   <span>
-                    {binding.scopeType}
-                    {binding.scopeId ? ` · ${binding.scopeId}` : ""}
+                    {binding.scopeType === "PLATFORM"
+                      ? "平台全局"
+                      : "指定商家"}
+                    {binding.scopeId ? (
+                      <small>
+                        <CopyId id={binding.scopeId} />
+                      </small>
+                    ) : null}
                   </span>
                   <span>
                     <StatusBadge
@@ -2710,7 +2787,6 @@ export function PermissionsPage({
           >
             <div className="modal-header">
               <div>
-                <span className="eyebrow">GRANT PLATFORM ROLES</span>
                 <h2>分配平台岗位角色</h2>
               </div>
               <button
@@ -2729,7 +2805,7 @@ export function PermissionsPage({
               <div className="section-tip">
                 <Icon name="shield" size={17} />
                 <span>
-                  该操作将目标用户的平台预置岗位替换为下方所选集合（自定义角色不受影响；全不选则收回全部预置岗位）。
+                  该操作将目标用户的平台预置岗位更新为下方所选集合（自定义角色不受影响）。
                 </span>
               </div>
               <label className="form-field">
@@ -2739,7 +2815,7 @@ export function PermissionsPage({
                 <input
                   value={grantUserId}
                   onChange={(e) => setGrantUserId(e.target.value)}
-                  placeholder="输入已注册账号的 User ID，例如 usr_..."
+                  placeholder="输入已注册成员的账号编号，例如 usr_..."
                 />
               </label>
               <div className="form-field mt-14">
@@ -2796,7 +2872,6 @@ export function PermissionsPage({
           >
             <div className="modal-header">
               <div>
-                <span className="eyebrow">ROLE BINDING</span>
                 <h2>绑定自定义角色</h2>
               </div>
               <button
@@ -2820,7 +2895,7 @@ export function PermissionsPage({
                   <input
                     value={bindUserId}
                     onChange={(e) => setBindUserId(e.target.value)}
-                    placeholder="输入目标用户 ID，例如 usr_..."
+                    placeholder="输入目标账号编号，例如 usr_..."
                   />
                 </label>
                 <label className="form-field">
@@ -2836,8 +2911,8 @@ export function PermissionsPage({
                       else if (!bindScopeId) setBindScopeId(merchantId);
                     }}
                   >
-                    <option value="PLATFORM">平台级权限</option>
-                    <option value="MERCHANT">指定商家权限</option>
+                    <option value="PLATFORM">平台全局</option>
+                    <option value="MERCHANT">指定商家</option>
                   </select>
                 </label>
                 <label className="form-field">
@@ -2851,8 +2926,8 @@ export function PermissionsPage({
                     onChange={(e) => setBindScopeId(e.target.value)}
                     placeholder={
                       bindScopeType === "PLATFORM"
-                        ? "平台作用域自动为空"
-                        : "输入商家 ID，例如 mer_..."
+                        ? "平台全局无需填写"
+                        : "输入商家编号，例如 mer_..."
                     }
                   />
                 </label>
@@ -2868,7 +2943,7 @@ export function PermissionsPage({
                       <option value="">-- 请选择已创建的角色 --</option>
                       {remoteRoles.map((r) => (
                         <option key={r.id} value={r.id}>
-                          {r.name} ({r.code}) · {r.id}
+                          {ROLE_CODE_LABEL[r.code] ?? r.name}
                         </option>
                       ))}
                     </select>
@@ -2876,7 +2951,7 @@ export function PermissionsPage({
                     <input
                       value={bindRoleId}
                       onChange={(e) => setBindRoleId(e.target.value)}
-                      placeholder="请先创建自定义角色或输入 role_..."
+                      placeholder="请先创建自定义角色"
                     />
                   )}
                 </label>
@@ -2930,7 +3005,6 @@ export function PermissionsPage({
           >
             <div className="modal-header">
               <div>
-                <span className="eyebrow">ROLE MANAGEMENT</span>
                 <h2>新建自定义角色</h2>
               </div>
               <button
@@ -2976,16 +3050,10 @@ export function PermissionsPage({
                         checked={selectedPermissions.includes(permission)}
                         onChange={() => toggleCreatePermission(permission)}
                       />
-                      <span>{permission}</span>
+                      <span>{PERMISSION_LABELS[permission] ?? permission}</span>
                     </label>
                   ))}
                 </div>
-              </div>
-              <div className="section-tip mt-16">
-                <Icon name="shield" size={17} />
-                <span>
-                  创建后可通过「绑定自定义角色」将该角色分配给对应成员。
-                </span>
               </div>
               <div className="modal-footer modal-form-footer">
                 <button
@@ -3026,81 +3094,67 @@ export function SettingsPage({
   const displayShopName = isPlatform
     ? "易富路双板块交易平台"
     : shopInfo?.shopName || merchantName || "当前商家";
-  const displayPhone = isPlatform
-    ? "平台内控工作台"
-    : shopInfo?.servicePhone || "暂未设置客服电话";
-  const displayIntro = isPlatform
-    ? `当前登录账号：${liveUser?.login ?? "平台账号"}（角色：${liveUser?.platformRoles?.join(" / ") || "平台岗位"}）`
-    : shopInfo?.intro ||
-      (shopInfo?.pickupAddress
-        ? `默认自提地址：${shopInfo.pickupAddress}`
-        : "暂未设置店铺简介与自提地址，店铺资料编辑将在后续步骤开放。");
+  const activeRoles = isPlatform
+    ? (liveUser?.platformRoles ?? []).map((r) => ROLE_CODE_LABEL[r] ?? r)
+    : (liveUser?.merchants[0]?.roles ?? []).map((r) => ROLE_CODE_LABEL[r] ?? r);
+  const activePermissions = isPlatform
+    ? (liveUser?.permissions ?? [])
+    : (liveUser?.merchants[0]?.permissions ?? []);
+
   return (
     <div className="list-page">
-      <PageTitle
-        eyebrow="SETTINGS"
-        title={isPlatform ? "系统设置" : "企业设置"}
-        desc="当前展示已生效账号与主体资料；店铺资料编辑与通知偏好保存将在后续步骤提供。"
-      />
+      <PageTitle title={isPlatform ? "账号与系统信息" : "账号与店铺摘要"} />
       <div className="settings-grid">
-        <Panel title={isPlatform ? "平台账号信息" : "店铺与主体资料"}>
-          <div className="settings-form">
-            <label className="form-field">
-              <span>{isPlatform ? "工作台主体" : "店铺 / 企业名称"}</span>
-              <input value={displayShopName} readOnly />
-            </label>
-            <label className="form-field">
-              <span>{isPlatform ? "工作台类型" : "客服电话"}</span>
-              <input value={displayPhone} readOnly />
-            </label>
-            <label className="form-field full">
-              <span>{isPlatform ? "当前会话角色说明" : "店铺简介 / 自提地址"}</span>
-              <textarea value={displayIntro} readOnly rows={4} />
-            </label>
-            <button
-              className="btn btn-primary"
-              disabled
-              title="请前往「店铺与自提网点」编辑保存店铺资料"
-            >
-              保存修改（后续步骤提供）
-            </button>
-          </div>
+        <Panel title={isPlatform ? "当前登录账号" : "当前店铺主体"}>
+          <dl className="detail-kv-grid">
+            <div>
+              <dt>{isPlatform ? "工作台主体" : "店铺名称"}</dt>
+              <dd>{displayShopName}</dd>
+            </div>
+            <div>
+              <dt>登录账号</dt>
+              <dd>{liveUser?.login || "当前会话"}</dd>
+            </div>
+            {liveUser?.id && (
+              <div>
+                <dt>账号编号</dt>
+                <dd>
+                  <CopyId id={liveUser.id} />
+                </dd>
+              </div>
+            )}
+            <div>
+              <dt>生效岗位</dt>
+              <dd>{activeRoles.length ? activeRoles.join(" · ") : "标准成员"}</dd>
+            </div>
+            {!isPlatform && shopInfo?.servicePhone && (
+              <div>
+                <dt>客服电话</dt>
+                <dd>{shopInfo.servicePhone}</dd>
+              </div>
+            )}
+            {!isPlatform && shopInfo?.pickupAddress && (
+              <div className="full">
+                <dt>默认自提地址</dt>
+                <dd>{shopInfo.pickupAddress}</dd>
+              </div>
+            )}
+          </dl>
         </Panel>
-        <Panel title="通知设置（后续步骤提供）">
-          <div className="toggle-list">
-            <label title="通知偏好保存将在后续步骤提供">
-              <span>
-                <b>新订单提醒</b>
-                <small>有买家下单时通知店铺负责人</small>
-              </span>
-              <input type="checkbox" defaultChecked disabled />
-              <i />
-            </label>
-            <label title="通知偏好保存将在后续步骤提供">
-              <span>
-                <b>询价提醒</b>
-                <small>有买家发起询价时通知报价人员</small>
-              </span>
-              <input type="checkbox" defaultChecked disabled />
-              <i />
-            </label>
-            <label title="通知偏好保存将在后续步骤提供">
-              <span>
-                <b>售后提醒</b>
-                <small>有新的售后申请时通知售后人员</small>
-              </span>
-              <input type="checkbox" defaultChecked disabled />
-              <i />
-            </label>
-            <label title="通知偏好保存将在后续步骤提供">
-              <span>
-                <b>库存预警</b>
-                <small>库存低于安全线时通知库存人员</small>
-              </span>
-              <input type="checkbox" defaultChecked disabled />
-              <i />
-            </label>
-          </div>
+        <Panel title={`当前会话已开通权限（${activePermissions.length} 项）`}>
+          {activePermissions.length === 0 ? (
+            <div className="empty-inline">
+              演示模式默认开放当前角色可见操作。
+            </div>
+          ) : (
+            <div className="permission-pill-wrap">
+              {activePermissions.map((perm) => (
+                <span key={perm} className="tag tag-soft">
+                  {PERMISSION_LABELS[perm] ?? perm}
+                </span>
+              ))}
+            </div>
+          )}
         </Panel>
       </div>
     </div>

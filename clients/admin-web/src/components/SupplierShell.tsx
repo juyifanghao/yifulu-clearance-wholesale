@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
-import type { Section, Workspace } from "../types";
-import { Avatar, Icon, canSeeSection } from "./ui";
+import type { Order, Product, Section, Workspace } from "../types";
+import { Avatar, Icon, QuickSearchBar, canSeeSection } from "./ui";
 
 const navGroups: Array<{
   label?: string;
@@ -25,10 +25,10 @@ const navGroups: Array<{
     ],
   },
   {
-    label: "设置",
+    label: "店铺设置",
     items: [
       { section: "permissions", label: "成员与权限", icon: "users" },
-      { section: "settings", label: "企业设置", icon: "settings" },
+      { section: "settings", label: "店铺与门店", icon: "settings" },
     ],
   },
 ];
@@ -39,13 +39,13 @@ const pageMeta: Record<Section, { parent: string; title: string }> = {
   products: { parent: "商品管理", title: "商品与报价" },
   clearance: { parent: "商品管理", title: "清仓批次" },
   wholesale: { parent: "商品管理", title: "商品与报价" },
-  quotes: { parent: "商家工作台", title: "询价与报价" },
-  orders: { parent: "订单管理", title: "订单发货" },
-  inventory: { parent: "仓储物流", title: "库存预警" },
-  suppliers: { parent: "仓储物流", title: "代发供应商与对账" },
-  aftersales: { parent: "交易管理", title: "售后服务" },
-  permissions: { parent: "企业设置", title: "成员与权限" },
-  settings: { parent: "企业设置", title: "店铺与自提网点" },
+  quotes: { parent: "交易管理", title: "客户询盘" },
+  orders: { parent: "交易管理", title: "订单发货" },
+  inventory: { parent: "仓储物流", title: "库存与预警" },
+  suppliers: { parent: "仓储物流", title: "代发与对账" },
+  aftersales: { parent: "仓储物流", title: "售后服务" },
+  permissions: { parent: "店铺设置", title: "成员与权限" },
+  settings: { parent: "店铺设置", title: "店铺与自提网点" },
 };
 
 const sellerTypeBadgeLabel: Record<string, { label: string; tone: string }> = {
@@ -56,22 +56,19 @@ const sellerTypeBadgeLabel: Record<string, { label: string; tone: string }> = {
 
 const merchantStateText: Record<string, string> = {
   APPLIED: "您的商家入驻正在等待平台审核，审核通过后店铺与商品即可公开销售。",
-  SUSPENDED: "当前店铺已暂停经营，请联系平台运营核实恢复。",
-  REJECTED: "商家入驻申请已被驳回，请核对资料后重新提交。",
+  SUSPENDED: "当前店铺已暂停营业，请联系平台运营恢复。",
+  REJECTED: "商家入驻申请未通过，请核对资料后重新提交。",
 };
 
 function SupplierBrandMark() {
   return (
     <span className="supplier-brand-mark" aria-hidden="true">
       <svg viewBox="0 0 44 44">
+        <rect x="4" y="4" width="36" height="36" rx="11" fill="currentColor" />
         <path
-          d="M10 27c0-5 4-9 9-9 1-6 6-10 12-9 6 1 10 6 10 12 2 1 3 3 3 5 0 4-3 7-7 7H15c-3 0-5-2-5-6Z"
-          fill="currentColor"
-        />
-        <path
-          d="M19 33V21l7-5 7 5v12h-5v-8h-4v8Z"
+          d="M14 28V18.5L22 13l8 5.5V28h-5v-6h-6v6Z"
           fill="#fff"
-          opacity=".95"
+          opacity=".96"
         />
       </svg>
     </span>
@@ -87,6 +84,8 @@ export function SupplierShell({
   userName = "商家账号",
   userRoleLabel = "商家成员",
   pendingOrderCount,
+  products,
+  orders,
   availableWorkspaces = ["merchant"],
   onWorkspaceChange,
   onSectionChange,
@@ -101,6 +100,8 @@ export function SupplierShell({
   userName?: string;
   userRoleLabel?: string;
   pendingOrderCount?: number;
+  products?: Product[];
+  orders?: Order[];
   availableWorkspaces?: Workspace[];
   onWorkspaceChange: (workspace: Workspace) => void;
   onSectionChange: (section: Section) => void;
@@ -112,8 +113,7 @@ export function SupplierShell({
   const sellerBadge = sellerType ? sellerTypeBadgeLabel[sellerType] : undefined;
   const stateNotice =
     merchantState && merchantState !== "ACTIVE"
-      ? (merchantStateText[merchantState] ??
-        `当前商家状态：${merchantState}`)
+      ? (merchantStateText[merchantState] ?? "当前店铺状态待核实")
       : "";
   return (
     <div className={`supplier-shell ${mobileOpen ? "is-mobile-open" : ""}`}>
@@ -163,9 +163,9 @@ export function SupplierShell({
         </nav>
         <div className="supplier-side-footer">
           <div className="supplier-side-user">
-            <Avatar text={userName || merchantName} />
+            <Avatar text={merchantName || userName} />
             <span>
-              <b>{userName}</b>
+              <b>{merchantName}</b>
               <small>{userRoleLabel}</small>
             </span>
             {onLogout && (
@@ -173,7 +173,7 @@ export function SupplierShell({
                 type="button"
                 className="supplier-side-logout"
                 onClick={onLogout}
-                title="退出当前登录会话"
+                title="退出登录"
                 aria-label="退出登录"
               >
                 <Icon name="logout" size={16} />
@@ -197,10 +197,24 @@ export function SupplierShell({
             <b>{meta.title}</b>
           </div>
           <div className="supplier-top-actions">
+            <QuickSearchBar
+              workspace="merchant"
+              permissions={permissions}
+              products={products}
+              orders={orders}
+              onNavigate={(next) => {
+                if (next !== "finance") onSectionChange(next);
+              }}
+              className="supplier-quick-search"
+            />
+            <a href="#market" className="storefront-jump-link is-merchant">
+              <Icon name="cart" size={15} />
+              <span>逛采购商城</span>
+            </a>
             {sellerBadge && (
               <span
                 className={`supplier-status-pill tone-${sellerBadge.tone}`}
-                title="平台审核认定的卖家身份类型（只读）"
+                title="卖家类型"
               >
                 {sellerBadge.label}
               </span>
@@ -227,26 +241,6 @@ export function SupplierShell({
               </select>
               <Icon name="down" size={13} />
             </label>
-            <button
-              className="supplier-icon-btn"
-              aria-label="通知（后续步骤提供）"
-              disabled
-              title="通知中心将在后续步骤提供"
-            >
-              <Icon name="bell" size={19} />
-            </button>
-            <button
-              className="supplier-icon-btn"
-              aria-label="帮助（后续步骤提供）"
-              disabled
-              title="帮助文档将在后续步骤提供"
-            >
-              <Icon name="question" size={19} />
-            </button>
-            <div className="supplier-profile" aria-label="当前登录账号">
-              <Avatar text={userName || merchantName} />
-              <span>{userName}</span>
-            </div>
             {onLogout && (
               <button
                 type="button"

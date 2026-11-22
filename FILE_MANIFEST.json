@@ -99,28 +99,28 @@
     },
     {
       "path": "clients/admin-web/src/App.tsx",
-      "bytes": 32558,
-      "sha256": "531596dcad30c82d2b9baa804692f5853d293fa56bc7700138a31323539d08c9"
+      "bytes": 33285,
+      "sha256": "55b403092b45a6ef27df135d8d53efec30a91552ac842dab251910b77d296460"
     },
     {
       "path": "clients/admin-web/src/components/MerchantProductVisual.tsx",
-      "bytes": 6296,
-      "sha256": "34405e224e279cd5d0538cd97b47bb4caf0ca00c7820db78493a2339a8587d23"
+      "bytes": 6747,
+      "sha256": "a0e5a1cc609a1eed0cb9de22bb663df470cd05887002545618d07c26eefa6038"
     },
     {
       "path": "clients/admin-web/src/components/ProductThumb.tsx",
-      "bytes": 417,
-      "sha256": "db83453bb393832c02caa0eaebd818e99adb270a48e7f78b0e6bbf6ccff3ea9b"
+      "bytes": 1017,
+      "sha256": "2f4f927101c7c965394480cd304040f6b4f209fe8370ca04bc8644824a78d688"
     },
     {
       "path": "clients/admin-web/src/components/SupplierShell.tsx",
-      "bytes": 10080,
-      "sha256": "9fbe58478748e0a120389ddbefea0d4b5c2c384865bb7b0bdf250f0d6de74fa9"
+      "bytes": 9791,
+      "sha256": "3cd9f39762373357cdf1846e3d2bbe0442f3ff93fcfea92d003f796cac216e06"
     },
     {
       "path": "clients/admin-web/src/components/ui.tsx",
-      "bytes": 22653,
-      "sha256": "3b8d8e47ca51b0000a023073b5c3832e06dfa8e05a98646cffd3c2053c7ca37b"
+      "bytes": 32500,
+      "sha256": "72dcca704d6c52dc0d08c4ee9e1ecec8c3a53ccdc236b52e0706e985d402be82"
     },
     {
       "path": "clients/admin-web/src/generated/contracts.ts",
@@ -134,8 +134,8 @@
     },
     {
       "path": "clients/admin-web/src/merchant.css",
-      "bytes": 61394,
-      "sha256": "ae6219b350af077d310674e6d0ca0053f22b9affd613f6e2ec0edc1aecbe2158"
+      "bytes": 63715,
+      "sha256": "29cb686858bdd366349575b7105758ac5409f996dc57c9358fd32189bddd49c9"
     },
     {
       "path": "clients/admin-web/src/mock.ts",
@@ -149,73 +149,73 @@
     },
     {
       "path": "clients/admin-web/src/pages/Dashboards.tsx",
-      "bytes": 21136,
-      "sha256": "bc3c24ae6dc3b507b2a133af442e7bd3dbdd1539365268230712bffe477967f1"
+      "bytes": 24360,
+      "sha256": "131e0675f9bc782f14102e958f545c1db9c95f7d55ef86fc3e09148b79b0f52d"
     },
     {
       "path": "clients/admin-web/src/pages/Management.tsx",
-      "bytes": 107912,
-      "sha256": "6ef3f2fbac7e3929dc74a57a12d8fe246b02525c25a9e42f76d3745641c9cdf4"
+      "bytes": 108885,
+      "sha256": "4fb8ad6e6715fe91b0d34b0c2273fa6206caa7466bbede96feb925afe7b60a3e"
     },
     {
       "path": "clients/admin-web/src/pages/PlatformFinancePage.tsx",
-      "bytes": 78913,
-      "sha256": "5c21336e4440078de51f78516113b28c43c84ef9944f3b64a356b6d40386201f"
+      "bytes": 77340,
+      "sha256": "a4303e534dbd9e95ed6e943c77d87f9c57533aeb73564b0ec452b3e979504474"
     },
     {
       "path": "clients/admin-web/src/pages/Products.tsx",
-      "bytes": 62171,
-      "sha256": "68130393ada865259d7d519fe31849952eced43d033ba47ab60c06bed5347888"
+      "bytes": 62012,
+      "sha256": "c4123f16390ca10be1e0f619740c58c6139339ac691d50d9d5f00ceeffe4c7bc"
     },
     {
       "path": "clients/admin-web/src/pages/SupplierPortalPage.tsx",
-      "bytes": 21414,
-      "sha256": "622f2362cbc3f9e8c7775b1f7e10c43b3afa5a0a73795a648f39d8e8b6ba6cc6"
+      "bytes": 21902,
+      "sha256": "f2188e60deac2afc0a4d74d5c0f80003a991f4e8ce7a492596a3f57ea27b0c0d"
     },
     {
       "path": "clients/admin-web/src/pages/merchant/ClearanceLotsPage.tsx",
-      "bytes": 59283,
-      "sha256": "42c793863c9976d562f83eac3006c329e8a852e244cb1dec410eec286dd1d908"
+      "bytes": 58148,
+      "sha256": "2d4beb37cc425b6ac42ac020b5c3a29c03ea291a6031eabcd2114a24d0bb3d87"
     },
     {
       "path": "clients/admin-web/src/pages/merchant/InquiriesPage.tsx",
-      "bytes": 16265,
-      "sha256": "0302ccc37844ab238fee77feac5637410f5c3643dd46faa83836c4e2dd62aae3"
+      "bytes": 16286,
+      "sha256": "5cf154f1453c5399309d9432b8cdf382475729725c7710737413c5e9e4500eb5"
     },
     {
       "path": "clients/admin-web/src/pages/merchant/MerchantAfterSalesPage.tsx",
-      "bytes": 24130,
-      "sha256": "8cf7ef03d3a96e13167ba9889c98add86968ec67406abd203f46c13efc72b92f"
+      "bytes": 24416,
+      "sha256": "e57c7a7f37599dea88068b55ebf3b833436b41a7377482ef06c46f9035f34f8c"
     },
     {
       "path": "clients/admin-web/src/pages/merchant/MerchantDashboardPage.tsx",
-      "bytes": 23526,
-      "sha256": "beded48bfcd372a1375c348fc7ad41315c40f89ea57709dcdfcb30219e25604f"
+      "bytes": 24644,
+      "sha256": "b97e09ac9044c6a993c0b07c0e3da90074cc16e92c74029a9a2c7d3392a5afd8"
     },
     {
       "path": "clients/admin-web/src/pages/merchant/OffersPage.tsx",
-      "bytes": 64722,
-      "sha256": "622140d430252a6a3b2788d233b5a5b4d06a86913a7ab9ab39b5d5cdf3920dad"
+      "bytes": 64239,
+      "sha256": "44299e256ede280a34b5b231e8822b5080dd740d70a033c44bdb15886d2d2d96"
     },
     {
       "path": "clients/admin-web/src/pages/merchant/ShippingPage.tsx",
-      "bytes": 36966,
-      "sha256": "501b69b60f963eb4c3abe7b3a1b2aaf99fccae209ee809de018ca7b60ca4d61f"
+      "bytes": 42859,
+      "sha256": "c616342c5b625d314483d21d08517d984cc1084ccc6b0461d65f5d031d0e08ec"
     },
     {
       "path": "clients/admin-web/src/pages/merchant/StoreSettingsPage.tsx",
-      "bytes": 25044,
-      "sha256": "5c27fa827cdbd9f80aa099d49bbb9c6a99c3f4a0ebbac38e519985aa3e9facbb"
+      "bytes": 25632,
+      "sha256": "cca39473586b467bc587754226f316b8849e78bc6d5d802bf8193cdd394f1bf2"
     },
     {
       "path": "clients/admin-web/src/pages/merchant/SuppliersPage.tsx",
-      "bytes": 31716,
-      "sha256": "c7bedcb534bf38aa3d6d03299e478726289c514ae57d19be7c4cccdcd8150769"
+      "bytes": 31772,
+      "sha256": "4dc31dc1c9f2fb116f91558aa2f758117a7b2a5b355e3d5b3f1b3fc538ff2955"
     },
     {
       "path": "clients/admin-web/src/pages/merchant/merchantApi.ts",
-      "bytes": 26239,
-      "sha256": "ee70f0598a8fe4e893d144878a51c9314b918a3be13e7db38ea8522b951d8869"
+      "bytes": 27384,
+      "sha256": "5ae9c324d15dac186a416d393adb02ea5c1f1fea39262234b61618361e8c32a3"
     },
     {
       "path": "clients/admin-web/src/pages/merchant/shared.tsx",
@@ -284,8 +284,8 @@
     },
     {
       "path": "clients/admin-web/src/services/api.ts",
-      "bytes": 36917,
-      "sha256": "7827d1d0910b738a0c43fcd74506d5f38ad1307a2046171c66258152a4372d8c"
+      "bytes": 43627,
+      "sha256": "e1fcbecf3d584de31325a445aa3b319231a01376d24ee34c3ae0303ddb7dd762"
     },
     {
       "path": "clients/admin-web/src/storefront.css",
@@ -294,13 +294,13 @@
     },
     {
       "path": "clients/admin-web/src/styles.css",
-      "bytes": 67391,
-      "sha256": "4455599342c8fb596dd2efbf76c3c71046ed8ebeb229098027236adce29eb43a"
+      "bytes": 73154,
+      "sha256": "bb081a1571268a123665e5c3189ed3e6c5ea5c86acaed8c34c40f844443a11e8"
     },
     {
       "path": "clients/admin-web/src/types.ts",
-      "bytes": 10613,
-      "sha256": "b833b68b8a7dc2d33f4f2c7f4607f0d6e2ffce9b05732b48557f67593cb844ff"
+      "bytes": 11061,
+      "sha256": "c71711d312c48687491f6204b8a596f670f7724cbd3140286879013a0fe0bf49"
     },
     {
       "path": "clients/admin-web/src/vite-env.d.ts",
@@ -700,7 +700,7 @@
     {
       "path": "docs/00-交付与验证报告.md",
       "bytes": 5892,
-      "sha256": "586f8f0d88b183a6946f9c22753a9f6a75d6566bacea1cc13bec495f5a69bdcb"
+      "sha256": "e06ff322c4c8a20c3353c0babba9e56a15856b9d4db2192f7ea40e40198874a1"
     },
     {
       "path": "docs/01-产品PRD-v1.1-工程评审修订版.md",
@@ -990,7 +990,7 @@
     {
       "path": "docs/实施验收报告-v2.1.md",
       "bytes": 2835,
-      "sha256": "1f266f48488ace0227f39bdece1251738bd3b34fad355906ca56dbb252ec7d98"
+      "sha256": "022cdf861e108e79e0341c53fc7df0d45ca483aa17452c5de0e68c68f6ede840"
     },
     {
       "path": "docs/微信接入与资金边界.md",
@@ -1864,8 +1864,8 @@
     },
     {
       "path": "verification/js/client-verification.cjs",
-      "bytes": 78220,
-      "sha256": "ac1284f0b801b151f7cfa2e68f21525d7e6502fea4d1968396bf1da2ced8b693"
+      "bytes": 83013,
+      "sha256": "f1e7f3ad9272afd66f3024be8dd35243b52fc7a7127897dc69c300d2ca44c290"
     },
     {
       "path": "verification/js/supplier-console-smoke.mjs",

@@ -7,7 +7,14 @@ import type {
   ToastMessage,
   Workspace,
 } from "../types";
-import { EmptyState, Icon, PageTitle, StatusBadge } from "../components/ui";
+import {
+  CopyId,
+  EmptyState,
+  Icon,
+  PageTitle,
+  StatusBadge,
+  formatBuyerContact,
+} from "../components/ui";
 
 const dispatchStateText: Record<string, string> = {
   PENDING: "待发货",
@@ -18,9 +25,17 @@ const dispatchStateText: Record<string, string> = {
 
 const trackingSourceText: Record<string, string> = {
   SUPPLIER_PORTAL: "供应商门户录入",
-  SUPPLIER_API: "供应商 ERP 回传",
-  OPS_MANUAL: "运营兜底录入",
+  SUPPLIER_API: "ERP 自动回传",
+  OPS_MANUAL: "运营录入",
 };
+
+const CARRIER_PRESETS = [
+  "顺丰速运",
+  "中通快运",
+  "德邦快递",
+  "安能物流",
+  "京东物流",
+];
 
 export function SupplierPortalPage({
   liveUser,
@@ -47,7 +62,7 @@ export function SupplierPortalPage({
   const [shipModal, setShipModal] = useState<FulfillmentDispatchItem | null>(
     null,
   );
-  const [carrier, setCarrier] = useState("中通快递");
+  const [carrier, setCarrier] = useState("顺丰速运");
   const [trackingNo, setTrackingNo] = useState("");
   const [lineQtys, setLineQtys] = useState<Record<string, string>>({});
 
@@ -103,7 +118,7 @@ export function SupplierPortalPage({
 
   const openShipModal = (item: FulfillmentDispatchItem) => {
     setModalError("");
-    setCarrier("中通快递");
+    setCarrier("顺丰速运");
     setTrackingNo("");
     const defaults: Record<string, string> = {};
     for (const line of item.lines) {
@@ -119,7 +134,7 @@ export function SupplierPortalPage({
     event.preventDefault();
     if (!shipModal) return;
     if (!carrier.trim() || !trackingNo.trim()) {
-      setModalError("请填写快递公司与运单号");
+      setModalError("请选择快递公司并填写运单号");
       return;
     }
     const quantities: Record<string, number> = {};
@@ -130,7 +145,7 @@ export function SupplierPortalPage({
       }
     }
     if (Object.keys(quantities).length === 0) {
-      setModalError("请至少填写一条大于 0 的本次发货数量");
+      setModalError("请至少填写一条大于 0 的发货数量");
       return;
     }
     setBusy(true);
@@ -170,7 +185,7 @@ export function SupplierPortalPage({
       !correctTrackingNo.trim() ||
       !correctReason.trim()
     ) {
-      setModalError("请完整填写更正后的快递公司、新单号及更正原因");
+      setModalError("请填写快递公司、新运单号及更正原因");
       return;
     }
     setBusy(true);
@@ -182,7 +197,7 @@ export function SupplierPortalPage({
         trackingNo: correctTrackingNo.trim(),
         reason: correctReason.trim(),
       });
-      onNotify("物流单号更正成功（每个包裹仅限更正一次）", "success");
+      onNotify("物流单号更正成功", "success");
       setCorrectModal(null);
       await loadPortalData();
     } catch (cause) {
@@ -203,12 +218,14 @@ export function SupplierPortalPage({
           <div className="brand-mark">易</div>
           <div>
             <b>易富路 · 代发供应商门户</b>
-            <small>
-              仅展示分配给当前供应商的代发派单与物流包裹（已隔离订单金额与买家财务信息）
-            </small>
+            <small>{currentSupplier?.name ?? "供应商代发履约中心"}</small>
           </div>
         </div>
         <div className="supplier-portal-actions">
+          <a href="#market" className="storefront-jump-link">
+            <Icon name="cart" size={15} />
+            <span>逛采购商城</span>
+          </a>
           {suppliers.length > 1 && (
             <select
               value={selectedSupplierId}
@@ -252,11 +269,9 @@ export function SupplierPortalPage({
 
       <main className="supplier-portal-main">
         <PageTitle
-          eyebrow="SUPPLIER DROPSHIP PORTAL"
           title={
             currentSupplier ? `${currentSupplier.name} · 代发工作台` : "代发工作台"
           }
-          desc="查看待代发派单并录入快递单号；买家签收前支持对录错的包裹执行一次单号更正。"
           action={
             <button
               type="button"
@@ -277,7 +292,7 @@ export function SupplierPortalPage({
               className={tab === "dispatches" ? "active" : ""}
               onClick={() => setTab("dispatches")}
             >
-              我的代发派单 <em>{dispatches.length}</em>
+              待发派单 <em>{dispatches.length}</em>
             </button>
             <button
               type="button"
@@ -291,7 +306,7 @@ export function SupplierPortalPage({
           {tab === "dispatches" && (
             <div className="data-table supplier-portal-dispatch-table">
               <div className="data-thead">
-                <span>派单号 / 订单号</span>
+                <span>派单 / 订单</span>
                 <span>收件信息</span>
                 <span>待发商品明细</span>
                 <span>状态</span>
@@ -302,12 +317,14 @@ export function SupplierPortalPage({
                 return (
                   <div className="data-tr" key={d.id}>
                     <span>
-                      <b>{d.id}</b>
-                      <small>订单：{d.orderId}</small>
+                      <CopyId id={d.id} />
+                      <small>
+                        订单 <CopyId id={d.orderId} />
+                      </small>
                     </span>
                     <span>
                       <b>
-                        {d.receiver || "未填收件人"} {d.phone || ""}
+                        {formatBuyerContact(d.receiver, d.phone, "收件客户")}
                       </b>
                       <small>{d.address || "—"}</small>
                     </span>
@@ -317,7 +334,7 @@ export function SupplierPortalPage({
                         return (
                           <small key={l.lineId}>
                             {l.title}
-                            {l.supplierSkuCode ? ` [${l.supplierSkuCode}]` : ""}
+                            {l.supplierSkuCode ? ` (${l.supplierSkuCode})` : ""}
                             ：已发 {shipped} / {l.quantity}
                           </small>
                         );
@@ -338,7 +355,7 @@ export function SupplierPortalPage({
                           录单发货
                         </button>
                       ) : (
-                        <small className="muted-inline">无需操作</small>
+                        <small className="muted-inline">已发完</small>
                       )}
                     </span>
                   </div>
@@ -347,7 +364,7 @@ export function SupplierPortalPage({
               {dispatches.length === 0 && (
                 <EmptyState
                   title="暂无待处理代发派单"
-                  desc="自营订单付款后将自动拆分并推送至本工作台"
+                  desc="分配到当前供应商的订单付款后会自动推送至此"
                 />
               )}
             </div>
@@ -356,10 +373,10 @@ export function SupplierPortalPage({
           {tab === "shipments" && (
             <div className="data-table supplier-portal-shipment-table">
               <div className="data-thead">
-                <span>包裹号 / 订单号</span>
+                <span>包裹 / 订单</span>
                 <span>快递公司 / 运单号</span>
-                <span>单号来源</span>
-                <span>发货件数 / 签收</span>
+                <span>录入方式</span>
+                <span>发货 / 签收件数</span>
                 <span>操作</span>
               </div>
               {shipments.map((sh) => {
@@ -376,8 +393,10 @@ export function SupplierPortalPage({
                 return (
                   <div className="data-tr" key={sh.id}>
                     <span>
-                      <b>{sh.id}</b>
-                      <small>订单：{sh.orderId}</small>
+                      <CopyId id={sh.id} />
+                      <small>
+                        订单 <CopyId id={sh.orderId} />
+                      </small>
                     </span>
                     <span>
                       <b>
@@ -396,7 +415,7 @@ export function SupplierPortalPage({
                     </span>
                     <span>
                       <b>
-                        发 {totalShipped} 件 / 签收 {totalReceived} 件
+                        已发 {totalShipped} 件 / 签收 {totalReceived} 件
                       </b>
                     </span>
                     <span className="row-actions">
@@ -410,7 +429,7 @@ export function SupplierPortalPage({
                         </button>
                       ) : (
                         <small className="muted-inline">
-                          {totalReceived > 0 ? "已签收锁定" : "已更正过一次"}
+                          {totalReceived > 0 ? "已签收" : "已更正"}
                         </small>
                       )}
                     </span>
@@ -419,8 +438,8 @@ export function SupplierPortalPage({
               })}
               {shipments.length === 0 && (
                 <EmptyState
-                  title="暂无代发包裹记录"
-                  desc="录单发货或通过 ERP 接口回传后将在此显示"
+                  title="暂无已发包裹记录"
+                  desc="录入快递单号后将在此显示物流包裹"
                 />
               )}
             </div>
@@ -439,12 +458,11 @@ export function SupplierPortalPage({
           >
             <div className="modal-header">
               <div>
-                <span className="eyebrow">DROPSHIP FULFILLMENT</span>
-                <h2>代发录单发货 · {shipModal.id}</h2>
+                <h2>代发录单发货</h2>
               </div>
               <button
                 type="button"
-                className="icon-btn"
+                className="icon-button"
                 onClick={() => !busy && setShipModal(null)}
                 aria-label="关闭弹窗"
               >
@@ -455,13 +473,25 @@ export function SupplierPortalPage({
               className="editor-body detail-modal-body"
               onSubmit={submitShip}
             >
+              <div className="quick-pill-bar">
+                {CARRIER_PRESETS.map((item) => (
+                  <button
+                    key={item}
+                    type="button"
+                    className={`quick-pill ${carrier === item ? "is-selected" : ""}`}
+                    onClick={() => setCarrier(item)}
+                  >
+                    {item}
+                  </button>
+                ))}
+              </div>
               <div className="form-grid">
                 <label className="form-field">
                   <span>快递公司 *</span>
                   <input
                     value={carrier}
                     onChange={(e) => setCarrier(e.target.value)}
-                    placeholder="例如：中通快递 / 顺丰速运"
+                    placeholder="选择或输入快递公司"
                     required
                   />
                 </label>
@@ -470,7 +500,7 @@ export function SupplierPortalPage({
                   <input
                     value={trackingNo}
                     onChange={(e) => setTrackingNo(e.target.value)}
-                    placeholder="请输入真实快递单号"
+                    placeholder="输入运单号"
                     required
                   />
                 </label>
@@ -482,7 +512,7 @@ export function SupplierPortalPage({
                 return (
                   <label className="form-field" key={line.lineId}>
                     <span>
-                      {line.title}（剩余待发 {remaining} 件）
+                      {line.title}（待发 {remaining} 件）
                     </span>
                     <input
                       type="number"
@@ -538,12 +568,11 @@ export function SupplierPortalPage({
           >
             <div className="modal-header">
               <div>
-                <span className="eyebrow">CORRECT TRACKING</span>
-                <h2>更正物流单号 · {correctModal.id}</h2>
+                <h2>更正物流单号</h2>
               </div>
               <button
                 type="button"
-                className="icon-btn"
+                className="icon-button"
                 onClick={() => !busy && setCorrectModal(null)}
                 aria-label="关闭弹窗"
               >
@@ -554,11 +583,17 @@ export function SupplierPortalPage({
               className="editor-body detail-modal-body"
               onSubmit={submitCorrectTracking}
             >
-              <div className="section-tip tip-orange">
-                <Icon name="alert" size={15} />
-                <span>
-                  每个包裹在买家签收前仅允许更正一次单号，系统会保留原单号审计快照并通知重新同步物流。
-                </span>
+              <div className="quick-pill-bar">
+                {CARRIER_PRESETS.map((item) => (
+                  <button
+                    key={item}
+                    type="button"
+                    className={`quick-pill ${correctCarrier === item ? "is-selected" : ""}`}
+                    onClick={() => setCorrectCarrier(item)}
+                  >
+                    {item}
+                  </button>
+                ))}
               </div>
               <div className="form-grid">
                 <label className="form-field">
@@ -578,13 +613,13 @@ export function SupplierPortalPage({
                   />
                 </label>
               </div>
-              <label className="form-field">
+              <label className="form-field mt-12">
                 <span>更正原因 *</span>
                 <textarea
-                  rows={3}
+                  rows={2}
                   value={correctReason}
                   onChange={(e) => setCorrectReason(e.target.value)}
-                  placeholder="例如：仓库打单重打更换了新运单号"
+                  placeholder="例如：面单重打更换运单号"
                   required
                 />
               </label>

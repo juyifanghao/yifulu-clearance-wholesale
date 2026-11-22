@@ -58,6 +58,8 @@ export interface Product {
   updatedAt: string;
   cover: string;
   accent: string;
+  imageUrl?: string;
+  evidenceId?: string;
   condition?: string;
   saleMode?: "PIECE" | "TAKE_ALL";
   minOrderQty?: number;
@@ -126,7 +128,9 @@ export interface Merchant {
   id: string;
   name: string;
   owner: string;
+  ownerId?: string;
   category: string;
+  categories?: string[];
   status: "ACTIVE" | "PENDING" | "SUSPENDED" | "REJECTED";
   rawState?: string;
   sellerType?: SellerType;
@@ -134,7 +138,11 @@ export interface Merchant {
   qualificationRef?: string;
   reason?: string;
   products: number;
+  publishedProducts?: number;
   paidAmount: number;
+  paidOrderCount?: number;
+  servicePhone?: string;
+  pickupPointCount?: number;
   joinedAt: string;
   logo: string;
 }
@@ -142,6 +150,7 @@ export interface Merchant {
 export interface Order {
   id: string;
   buyer: string;
+  buyerId?: string;
   merchant: string;
   merchantId?: string;
   mode: ProductMode;
@@ -162,11 +171,17 @@ export interface Order {
   state?: string;
   paymentState?: string;
   version?: number;
+  imageUrl?: string;
+  evidenceId?: string;
   lines?: OrderLineItem[];
   deliveryInfo?: {
     receiver: string;
     phone: string;
     address: string;
+    pickupPointId?: string;
+    pickupPointName?: string;
+    pickupPointPhone?: string;
+    pickupPointHours?: string;
   };
   warehouse?: string;
   expiresAt?: string;
@@ -181,11 +196,14 @@ export interface OrderLineItem {
   shipped: number;
   received: number;
   amount: number;
+  imageUrl?: string;
+  evidenceId?: string;
 }
 
 export interface Quote {
   id: string;
   buyer: string;
+  buyerId?: string;
   product: string;
   quantity: number;
   target: number;

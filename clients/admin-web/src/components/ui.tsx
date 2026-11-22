@@ -1,6 +1,8 @@
-import { useState, type ReactNode } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import { productStatusLabel } from "../mock";
 import type {
+  Merchant,
+  Order,
   PlatformSection,
   Product,
   ProductMode,
@@ -12,13 +14,175 @@ import type {
 } from "../types";
 
 export const money = (value: number) =>
-  `¥${value.toLocaleString("zh-CN", { minimumFractionDigits: value < 10 && value % 1 !== 0 ? 2 : 0, maximumFractionDigits: 2 })}`;
+  `¥${value.toLocaleString("zh-CN", {
+    minimumFractionDigits: value < 10 && value % 1 !== 0 ? 2 : 0,
+    maximumFractionDigits: 2,
+  })}`;
+
 export const compactMoney = (value: number) =>
   value >= 10000 ? `¥${(value / 10000).toFixed(1)}万` : money(value);
+
 export const modeLabel: Record<ProductMode, string> = {
   clearance: "企业清仓",
   wholesale: "批发市场",
 };
+
+export const CATEGORY_LABELS: Record<string, string> = {
+  GENERAL: "日用百货",
+  HARDWARE: "五金工具",
+  APPAREL: "服装鞋帽",
+  OFFICE: "办公文具",
+  PACKAGING: "包装耗材",
+  EQUIPMENT: "商用设备",
+  DISPLAY: "展示陈列",
+  FURNITURE: "商用家具",
+  CATERING: "餐饮耗材",
+};
+
+export const formatCategory = (raw?: string | null): string => {
+  if (!raw) return "未分类";
+  const trimmed = raw.trim();
+  if (!trimmed) return "未分类";
+  const upper = trimmed.toUpperCase();
+  if (CATEGORY_LABELS[upper]) return CATEGORY_LABELS[upper];
+  return trimmed;
+};
+
+export const formatCategories = (
+  raw?: string | string[] | null,
+  separator = " · ",
+): string => {
+  const parts = Array.isArray(raw)
+    ? raw
+    : typeof raw === "string"
+      ? raw.split(/[\/,，·]+/)
+      : [];
+  const translated = Array.from(
+    new Set(
+      parts
+        .map((item) => item.trim())
+        .filter(Boolean)
+        .map((item) => formatCategory(item)),
+    ),
+  );
+  return translated.length > 0 ? translated.join(separator) : "综合百货";
+};
+
+export const maskPhone = (phone?: string | null): string => {
+  if (!phone) return "";
+  const trimmed = phone.trim();
+  if (!trimmed || trimmed === "—") return "";
+  if (/^1\d{10}$/.test(trimmed)) {
+    return `${trimmed.slice(0, 3)}****${trimmed.slice(7)}`;
+  }
+  return trimmed;
+};
+
+export const shortCode = (id?: string | null, len = 8): string => {
+  if (!id) return "—";
+  const raw = id.trim();
+  if (!raw) return "—";
+  if (/^(SKU-|SPU-|INV-|RED-|RECON-|DEMO-|ITEM-)/i.test(raw)) {
+    return raw.length > 18 ? `${raw.slice(0, 16)}` : raw;
+  }
+  const stripped = raw.replace(
+    /^(pay_ord_|refund_ord_|ord_|pay_|refund_|mer_|usr_|lst_|lot_|off_|quo_|as_|disp_|ship_|sup_|inv_|wxs_|recon_|role_|rb_|file_|SIMULATED_TX_|SIMULATED_REFUND_)/i,
+    "",
+  );
+  const clean = stripped.replace(/[^a-zA-Z0-9]/g, "").toUpperCase();
+  if (!clean) return raw.slice(0, len).toUpperCase();
+  return clean.slice(0, len);
+};
+
+export const shortId = (id?: string | null, len = 8): string => {
+  if (!id || !id.trim()) return "—";
+  const raw = id.trim();
+  if (/^(SKU-|SPU-|INV-|RED-|RECON-|DEMO-|ITEM-)/i.test(raw)) {
+    return raw;
+  }
+  if (/^SIMULATED_TX_/i.test(raw)) {
+    return `模拟流水 #${shortCode(raw, 8)}`;
+  }
+  if (/^SIMULATED_REFUND_/i.test(raw)) {
+    return `模拟退单 #${shortCode(raw, 8)}`;
+  }
+  return `#${shortCode(raw, len)}`;
+};
+
+export const formatBuyerContact = (
+  receiver?: string | null,
+  phone?: string | null,
+  fallbackLabel = "采购客户",
+): string => {
+  const rec = receiver && receiver !== "—" ? receiver.trim() : "";
+  const masked = maskPhone(phone);
+  if (rec && masked) return `${rec} · ${masked}`;
+  if (rec) return rec;
+  if (masked) return `${fallbackLabel} · ${masked}`;
+  return fallbackLabel;
+};
+
+export const PERMISSION_LABELS: Record<string, string> = {
+  "platform.merchant.review": "商家准入与身份治理",
+  "platform.clearance.review": "清仓商品上架审核",
+  "platform.wholesale.review": "批发商品上架审核",
+  "platform.catalog.manage": "全平台类目与商品管理",
+  "platform.order.read": "全平台订单查阅",
+  "platform.aftersales.decide": "售后争议平台裁决",
+  "platform.payment.verify": "收款核验、退款与开票",
+  "platform.reconciliation.read": "渠道账单核对",
+  "platform.role.manage": "平台岗位与权限分配",
+  "platform.audit.read": "平台操作日志查阅",
+  "merchant.clearance.create": "发布清仓批次",
+  "merchant.clearance.edit": "编辑与下架清仓批次",
+  "merchant.wholesale.create": "发布批发商品",
+  "merchant.wholesale.edit": "编辑报价与上下架",
+  "merchant.inventory.read": "库存明细查看",
+  "merchant.inventory.adjust": "库存盘点增减",
+  "merchant.quote.read": "客户询价查看",
+  "merchant.quote.reply": "客户询价报价回复",
+  "merchant.order.read": "交易订单查看",
+  "merchant.order.ship": "订单发货与备货",
+  "merchant.pickup.verify": "门店自提码核销",
+  "merchant.aftersales.read": "售后工单查看",
+  "merchant.aftersales.review": "售后初审与退货验货",
+  "merchant.refund.request": "发起售后退款单",
+  "merchant.staff.manage": "员工权限与代发商管理",
+  "merchant.shop.edit": "店铺资料与门店维护",
+};
+
+export function CopyId({
+  id,
+  label,
+  len = 8,
+  className = "",
+}: {
+  id?: string | null;
+  label?: string;
+  len?: number;
+  className?: string;
+}) {
+  const [copied, setCopied] = useState(false);
+  if (!id) return <span className="muted-inline">—</span>;
+  const display = label ?? shortId(id, len);
+  return (
+    <button
+      type="button"
+      className={`copy-id-pill ${copied ? "is-copied" : ""} ${className}`.trim()}
+      title={`点击复制完整编号：${id}`}
+      onClick={(event) => {
+        event.stopPropagation();
+        if (navigator.clipboard?.writeText) {
+          void navigator.clipboard.writeText(id);
+        }
+        setCopied(true);
+        window.setTimeout(() => setCopied(false), 1400);
+      }}
+    >
+      <span>{copied ? "已复制" : display}</span>
+    </button>
+  );
+}
 
 const iconPaths: Record<string, ReactNode> = {
   grid: (
@@ -316,10 +480,15 @@ export function StatusBadge({
       ? "orange"
       : status.includes("完成") ||
           status.includes("经营中") ||
+          status.includes("营业中") ||
+          status.includes("在售") ||
           status.includes("一致") ||
           status.includes("已到账") ||
           status.includes("已退款") ||
           status.includes("已核验") ||
+          status.includes("已开票") ||
+          status.includes("已同步") ||
+          status.includes("正常合作") ||
           status.includes("启用") ||
           status === "PUBLISHED" ||
           status === "ACTIVE" ||
@@ -331,6 +500,8 @@ export function StatusBadge({
             status.includes("暂停") ||
             status.includes("差异") ||
             status.includes("异常") ||
+            status.includes("失败") ||
+            status.includes("耗尽") ||
             status.includes("停用") ||
             status === "REJECTED" ||
             status === "SUSPENDED"
@@ -383,7 +554,7 @@ const platformMenu: {
   { section: "aftersales", label: "售后与纠纷", icon: "shield" },
   { section: "finance", label: "财务与对账", icon: "coins" },
   { section: "permissions", label: "角色与权限", icon: "users", divider: true },
-  { section: "settings", label: "系统设置", icon: "chart" },
+  { section: "settings", label: "系统设置", icon: "settings" },
 ];
 
 const merchantMenu: {
@@ -470,6 +641,171 @@ export function canSeeSection(
   );
 }
 
+interface SearchHit {
+  key: string;
+  kind: "商品" | "订单" | "商家";
+  title: string;
+  sub: string;
+  target: PlatformSection;
+}
+
+export function QuickSearchBar({
+  workspace,
+  permissions,
+  products = [],
+  orders = [],
+  merchants = [],
+  onNavigate,
+  className = "",
+}: {
+  workspace: "platform" | "merchant";
+  permissions?: string[];
+  products?: Product[];
+  orders?: Order[];
+  merchants?: Merchant[];
+  onNavigate: (section: PlatformSection) => void;
+  className?: string;
+}) {
+  const [q, setQ] = useState("");
+  const [focused, setFocused] = useState(false);
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+
+  const hits = useMemo(() => {
+    const keyword = q.trim().toLowerCase();
+    if (!keyword) return [] as SearchHit[];
+    const result: SearchHit[] = [];
+
+    if (canSeeSection(workspace, "products", permissions)) {
+      for (const p of products) {
+        const hay = `${p.title} ${p.skuCode ?? ""} ${formatCategory(p.category)} ${p.merchantName}`.toLowerCase();
+        if (hay.includes(keyword)) {
+          const target: PlatformSection =
+            workspace === "merchant"
+              ? p.mode === "clearance"
+                ? "clearance"
+                : "products"
+              : "products";
+          result.push({
+            key: `p-${p.id}`,
+            kind: "商品",
+            title: p.title,
+            sub: `${formatCategory(p.category)} · ${money(p.price)}`,
+            target,
+          });
+          if (result.length >= 6) break;
+        }
+      }
+    }
+
+    if (canSeeSection(workspace, "orders", permissions)) {
+      for (const o of orders) {
+        const hay = `${o.id} ${shortCode(o.id)} ${o.buyer} ${o.item} ${o.merchant}`.toLowerCase();
+        if (hay.includes(keyword)) {
+          result.push({
+            key: `o-${o.id}`,
+            kind: "订单",
+            title: `${shortId(o.id)} · ${o.item}`,
+            sub: `${o.buyer} · ${money(o.amount)} · ${o.status}`,
+            target: "orders",
+          });
+          if (result.length >= 8) break;
+        }
+      }
+    }
+
+    if (workspace === "platform" && canSeeSection("platform", "merchants", permissions)) {
+      for (const m of merchants) {
+        const hay = `${m.name} ${m.id} ${formatCategories(m.category)} ${m.servicePhone ?? ""}`.toLowerCase();
+        if (hay.includes(keyword)) {
+          result.push({
+            key: `m-${m.id}`,
+            kind: "商家",
+            title: m.name,
+            sub: `${formatCategories(m.category)} · ${m.products} 款商品`,
+            target: "merchants",
+          });
+          if (result.length >= 10) break;
+        }
+      }
+    }
+
+    return result.slice(0, 7);
+  }, [q, workspace, permissions, products, orders, merchants]);
+
+  const selectHit = (hit: SearchHit) => {
+    onNavigate(hit.target);
+    setQ("");
+    setFocused(false);
+  };
+
+  return (
+    <div className={`quick-search-wrap ${className}`.trim()} ref={wrapRef}>
+      <div className={`global-search ${focused ? "is-focused" : ""}`}>
+        <Icon name="search" size={15} />
+        <input
+          value={q}
+          onFocus={() => setFocused(true)}
+          onBlur={() => window.setTimeout(() => setFocused(false), 160)}
+          onChange={(e) => {
+            setQ(e.target.value);
+            setFocused(true);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && hits[0]) {
+              selectHit(hits[0]);
+            } else if (e.key === "Escape") {
+              setQ("");
+              setFocused(false);
+            }
+          }}
+          placeholder={
+            workspace === "platform"
+              ? "快速搜索商品、订单或商家…"
+              : "快速搜索商品、订单或收货人…"
+          }
+          aria-label="快捷搜索跳转"
+        />
+        {q && (
+          <button
+            type="button"
+            className="quick-search-clear"
+            onClick={() => setQ("")}
+            aria-label="清空搜索"
+          >
+            <Icon name="close" size={13} />
+          </button>
+        )}
+      </div>
+      {focused && q.trim().length > 0 && (
+        <div className="quick-search-dropdown" role="listbox">
+          {hits.length > 0 ? (
+            hits.map((hit) => (
+              <button
+                type="button"
+                key={hit.key}
+                className="quick-search-item"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  selectHit(hit);
+                }}
+              >
+                <span className="quick-search-tag">{hit.kind}</span>
+                <span className="quick-search-main">
+                  <b>{hit.title}</b>
+                  <small>{hit.sub}</small>
+                </span>
+                <Icon name="chevron" size={14} />
+              </button>
+            ))
+          ) : (
+            <div className="quick-search-empty">未找到匹配项，试试其他关键词</div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function Shell({
   workspace,
   section,
@@ -478,6 +814,9 @@ export function Shell({
   userName,
   userRoleLabel,
   pendingOrderCount,
+  products,
+  orders,
+  merchants,
   availableWorkspaces = ["platform"],
   onWorkspaceChange,
   onSectionChange,
@@ -491,6 +830,9 @@ export function Shell({
   userName?: string;
   userRoleLabel?: string;
   pendingOrderCount?: number;
+  products?: Product[];
+  orders?: Order[];
+  merchants?: Merchant[];
   availableWorkspaces?: Workspace[];
   onWorkspaceChange: (workspace: Workspace) => void;
   onSectionChange: (section: PlatformSection) => void;
@@ -513,7 +855,7 @@ export function Shell({
           <div className="brand-mark">易</div>
           <div>
             <div className="brand-name">易富路</div>
-            <div className="brand-caption">双板块交易平台</div>
+            <div className="brand-caption">清仓与批发运营中心</div>
           </div>
           <button
             className="sidebar-close"
@@ -549,7 +891,7 @@ export function Shell({
           </select>
           <Icon name="down" size={14} />
         </div>
-        <div className="sidebar-label">工作台</div>
+        <div className="sidebar-label">核心导航</div>
         <nav className="side-nav">
           {menu.map((item) => (
             <div key={item.section}>
@@ -573,15 +915,6 @@ export function Shell({
           ))}
         </nav>
         <div className="sidebar-bottom">
-          <div className="help-card">
-            <div className="help-icon">
-              <Icon name="question" size={16} />
-            </div>
-            <div>
-              <b>需要帮助？</b>
-              <span>按岗位权限展示可用功能</span>
-            </div>
-          </div>
           <div className="sidebar-user">
             <Avatar text={displayUser} />
             <div>
@@ -593,7 +926,7 @@ export function Shell({
                 type="button"
                 className="sidebar-logout-btn"
                 onClick={onLogout}
-                title="退出当前登录会话"
+                title="退出登录"
                 aria-label="退出登录"
               >
                 <Icon name="logout" size={16} />
@@ -616,25 +949,18 @@ export function Shell({
             </strong>
           </div>
           <div className="topbar-actions">
-            <div
-              className="global-search"
-              title="跨模块全局检索将在后续步骤提供"
-            >
-              <Icon name="search" size={16} />
-              <input
-                disabled
-                placeholder="全局搜索将在后续步骤提供"
-                aria-label="全局搜索（后续步骤提供）"
-              />
-            </div>
-            <button
-              className="icon-button"
-              disabled
-              title="通知中心将在后续步骤提供"
-              aria-label="通知（后续步骤提供）"
-            >
-              <Icon name="bell" size={18} />
-            </button>
+            <QuickSearchBar
+              workspace={workspace}
+              permissions={permissions}
+              products={products}
+              orders={orders}
+              merchants={merchants}
+              onNavigate={onSectionChange}
+            />
+            <a href="#market" className="storefront-jump-link">
+              <Icon name="cart" size={15} />
+              <span>逛采购商城</span>
+            </a>
             <div className="top-avatar" aria-label="当前登录账号">
               <Avatar text={displayUser} />
               <span>{displayUser}</span>
@@ -658,7 +984,6 @@ export function Shell({
 }
 
 export function PageTitle({
-  eyebrow,
   title,
   desc,
   action,
@@ -673,7 +998,6 @@ export function PageTitle({
   return (
     <div className="page-title">
       <div>
-        <div className="eyebrow">{eyebrow}</div>
         <h1>{title}</h1>
         {desc && <p>{desc}</p>}
       </div>
@@ -721,10 +1045,7 @@ export function StatCard({
       <strong>{value}</strong>
       {delta && (
         <div className="stat-foot">
-          <span className={delta.startsWith("-") ? "negative" : "positive"}>
-            {delta.startsWith("-") ? "↓" : "↑"} {delta.replace("-", "")}{" "}
-          </span>
-          <span>较昨日</span>
+          <span>{delta}</span>
           <Icon name="arrow" size={14} />
         </div>
       )}
@@ -732,7 +1053,7 @@ export function StatCard({
   );
 }
 
-export function TrendChart({ color = "#2f6df6" }: { color?: string }) {
+export function TrendChart({ color = "#2563eb" }: { color?: string }) {
   return (
     <div className="trend-chart">
       <svg
@@ -804,7 +1125,7 @@ export function EmptyState({
   return (
     <div className="empty-state">
       <div className="empty-illustration">
-        <Icon name="box" size={30} />
+        <Icon name="box" size={28} strokeWidth={1.5} />
       </div>
       <b>{title}</b>
       <span>{desc}</span>

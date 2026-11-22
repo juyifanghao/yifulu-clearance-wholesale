@@ -1,5 +1,5 @@
 {
-  "passed": 36,
+  "passed": 37,
   "failed": 0,
   "environment": "Node VM with actual client JS and Mock wx/API. NOT WeChat Developer Tools, NOT browser UI acceptance.",
   "checks": [
@@ -181,6 +181,11 @@
     {
       "id": "C036",
       "name": "PC/Web 1688买家商城默认免登录逛店、完整对接目录/进货单/门店自提/模拟支付/开票/议价真实契约且无CSP内联样式或生硬枚举泄露",
+      "result": "PASS"
+    },
+    {
+      "id": "C037",
+      "name": "管理端完成产品化升级：真实商品与订单缩略图、商家实时统计聚合、快捷搜索与商城入口、极简发布核销且零晦涩术语与零内联样式",
       "result": "PASS"
     }
   ]

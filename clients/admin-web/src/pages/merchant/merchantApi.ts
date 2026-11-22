@@ -3,6 +3,7 @@ import type {
   CommandPayloads,
   Disclosure,
 } from "../../generated/contracts";
+import { formatBuyerContact, shortCode } from "../../components/ui";
 import { api } from "../../services/api";
 import type { CategoryOption, ProductStatus } from "../../types";
 
@@ -191,6 +192,7 @@ export interface ClearanceLotRecord {
   reserved: number;
   sold: number;
   inventoryVersion: number;
+  imageUrl?: string;
 }
 
 export interface MerchantStorefrontView {
@@ -245,6 +247,7 @@ export interface MerchantAfterSalesDetail {
   id: string;
   version: number;
   ownerId: string;
+  buyerDisplay?: string;
   merchantId: string;
   orderId: string;
   type: "REFUND_ONLY" | "RETURN_REFUND";
@@ -424,6 +427,21 @@ export async function loadMerchantClearanceLots(
         reserved: Number(inventory?.reserved ?? 0),
         sold: Number(inventory?.sold ?? 0),
         inventoryVersion: Number(inventory?.version ?? 0),
+        imageUrl: (() => {
+          const imgs = Array.isArray(lot.disclosure?.images)
+            ? lot.disclosure.images.map(String)
+            : [];
+          const first = imgs[0] ?? "";
+          if (!first) return undefined;
+          const lid = String(listing.id ?? "");
+          const notExp =
+            !lot.expiresAt ||
+            new Date(String(lot.expiresAt)).getTime() > Date.now();
+          if (api.isLive() && lid && String(listing.state) === "PUBLISHED" && notExp) {
+            return api.publicMediaUrl(lid, first);
+          }
+          return api.getCachedEvidenceUrl(first);
+        })(),
       };
     }),
   );
@@ -682,10 +700,22 @@ export async function loadMerchantAfterSalesDetails(
           })
           .join("、") || "订单商品";
       const refund = refundByAfterSales.get(String(raw.id));
+      const ownerIdStr = String(raw.ownerId ?? "");
+      const fallbackBuyer = ownerIdStr
+        ? `采购商 #${shortCode(ownerIdStr, 6)}`
+        : "采购客户";
+      const buyerDisplay = order?.delivery
+        ? formatBuyerContact(
+            String(order.delivery.receiver ?? ""),
+            String(order.delivery.phone ?? ""),
+            fallbackBuyer,
+          )
+        : fallbackBuyer;
       return {
         id: String(raw.id ?? ""),
         version: Number(raw.version ?? 0),
-        ownerId: String(raw.ownerId ?? ""),
+        ownerId: ownerIdStr,
+        buyerDisplay,
         merchantId: String(raw.merchantId ?? merchantId),
         orderId,
         type:
