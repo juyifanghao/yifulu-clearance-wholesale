@@ -8,8 +8,8 @@
     "commands": 55,
     "openapi_paths": 80,
     "mini_pages": 12,
-    "admin_web_source_files": 30,
-    "static_console_files": 3
+    "admin_web_source_files": 29,
+    "static_console_files": 0
   },
   "files": [
     {
@@ -59,8 +59,8 @@
     },
     {
       "path": "AGENTS.md",
-      "bytes": 3754,
-      "sha256": "744706624011dae9fbfba4951701cb3ff0a7974013c19f3553d2fa6966e5134d"
+      "bytes": 4003,
+      "sha256": "c2b05a650f9a65ef68bfb5f8a27b63f0f75e9cfdb268a54cead26ab8cc6bd874"
     },
     {
       "path": "Dockerfile",
@@ -69,8 +69,8 @@
     },
     {
       "path": "README.md",
-      "bytes": 10100,
-      "sha256": "af153a466a702b74c0c31937d58afb1d041c28edbf99515f77f4ea831724c7e6"
+      "bytes": 10973,
+      "sha256": "b91d07ab87db4068f3d085cb6cc4a2f7d64f3f3711ccd7b555f2b8dabbbe7a79"
     },
     {
       "path": "clients/admin-web/.env.example",
@@ -599,13 +599,13 @@
     },
     {
       "path": "docs/HANDOFF.md",
-      "bytes": 5824,
-      "sha256": "2f3aa677a3524f8ebbd455558f0d1a95374856b92d093d7a10d2e1b5e689e416"
+      "bytes": 6091,
+      "sha256": "7ef2d60d9ced7d3c31cb996f431cea537f3d248e1facc25e1e663f2b108b8ece"
     },
     {
       "path": "docs/api/README.md",
-      "bytes": 2827,
-      "sha256": "4fe1005ae9de21e701633ae4fe9f704de2500232aca5ec389023e6140daa9055"
+      "bytes": 2830,
+      "sha256": "b9ccd442e2bd49e04257bfdcf6330b0f0c9062506faa1be813a623029249c843"
     },
     {
       "path": "docs/api/command-registry.json",
@@ -639,23 +639,23 @@
     },
     {
       "path": "docs/baseline/04-v2.1-to-b2b-p0-delta-migration.md",
-      "bytes": 25754,
-      "sha256": "2e931990262fbaebab7267847dc4e59a80ff709e4e4251b1678028c5992fa6c6"
+      "bytes": 26111,
+      "sha256": "5b2e8c40451f19da5ddbc6ce00e57884179b76bc57b68f4ef12a415a5ce95979"
     },
     {
       "path": "docs/baseline/05-b2b-p0-implementation-migration-plan.md",
-      "bytes": 20893,
-      "sha256": "2812aa902c92a877ddfc57d2707df55210eb9f36637bc6f0b05b9ec6cbc9bf4d"
+      "bytes": 21399,
+      "sha256": "ce945849ed5bc1e48d55b76decb9eab1aeb18873ca3ba74ca25b4344e1857a6f"
     },
     {
       "path": "docs/baseline/06-b2b-p0-prd-vnext-dev-baseline.md",
-      "bytes": 15193,
-      "sha256": "a143e513f98fd06c86d0d627acd216474e9c248016b41c6559fb93018b6ed983"
+      "bytes": 15570,
+      "sha256": "6385d40f2dae50d9a4c5a6adfb19475a723ff66f2aa4d24f434b44bb139c51fa"
     },
     {
       "path": "docs/baseline/07-pr00-requirements-interfaces-domain-acceptance-matrix.md",
-      "bytes": 8350,
-      "sha256": "03277c849ce73c3174a0f50f52d4c85b27d2e92d99e0e36605cf39c08cd6a657"
+      "bytes": 8707,
+      "sha256": "c826a732bb4e80c247370e4683d841ba15427c6f3f434265a65843d43c920676"
     },
     {
       "path": "docs/diagrams/01-准入发布审核.mmd",
@@ -733,6 +733,21 @@
       "sha256": "0cf51d59d78e15f68237f80652e37dae869a2a1f9e322f8bc6c2a23bc60c35ef"
     },
     {
+      "path": "docs/product/00-产品现状与规划.md",
+      "bytes": 7079,
+      "sha256": "81c70810bfb12ebc24319f3dc13544205ea4474b99b073ee6a935af8a629095d"
+    },
+    {
+      "path": "docs/product/01-老板需求确认清单.md",
+      "bytes": 3688,
+      "sha256": "9653f0a227f34684b64f612c019d3702a999917141f411d2e265d519a146340d"
+    },
+    {
+      "path": "docs/product/02-第一阶段试点方案草案.md",
+      "bytes": 10295,
+      "sha256": "de856159cf9b3028aa5f20c90fc1954255dd6f224ab71a5e6f5ccf53123aea93"
+    },
+    {
       "path": "docs/review/01-PRD与四色模型评审闭环.md",
       "bytes": 5131,
       "sha256": "86d5001f8bcd1c34e6dc5bc0304dc1677df48008440f1eb17226c0270955ea62"
@@ -744,8 +759,8 @@
     },
     {
       "path": "docs/sdd/README.md",
-      "bytes": 2208,
-      "sha256": "1659061432a74d54fa37bb25fd667de2751fe45421607ec84eac64933a820054"
+      "bytes": 2255,
+      "sha256": "26a0d21eeae32501f7e203ce084bac65fed5e91c181e8d6e5964057720d70ed6"
     },
     {
       "path": "docs/sdd/SDD-000-系统边界与独立三端.md",
@@ -824,13 +839,13 @@
     },
     {
       "path": "docs/sdd/SDD-015-综合B2B领域边界与数据迁移-vNext.md",
-      "bytes": 10221,
-      "sha256": "8c00e270841d5939d667e79797d00fb3feeed29879579cf1d67120868acf4ac3"
+      "bytes": 10404,
+      "sha256": "68adfc1f56fedf2b954aac316080461dad66248b2bd52504171c34d2e7f6b566"
     },
     {
       "path": "docs/sdd/SDD-016-P0付款验收结算与费用契约-vNext.md",
-      "bytes": 9264,
-      "sha256": "d65b15e2d2fdf3d49be8a7af40ea8ddc68e9b00872b4b1a625ae31ac97f2d3d5"
+      "bytes": 9447,
+      "sha256": "9bbe166372629064a9bbddd34b4ec0838fbd60a55128d03b71b78f34520e3d74"
     },
     {
       "path": "docs/traceability.json",
