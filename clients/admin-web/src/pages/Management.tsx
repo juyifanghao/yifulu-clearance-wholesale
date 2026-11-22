@@ -1,12 +1,14 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { api } from "../services/api";
 import type {
   AfterSalesItem,
   LiveUser,
   Merchant,
   Order,
+  PlatformSection,
   Product,
   Quote,
+  SellerType,
   ShopInfo,
   ToastMessage,
 } from "../types";
@@ -16,10 +18,13 @@ import {
   Icon,
   PageTitle,
   Panel,
+  SellerTypeBadge,
   StatusBadge,
+  canSeeSection,
   compactMoney,
   modeLabel,
   money,
+  sellerTypeFullLabel,
 } from "../components/ui";
 import { ProductThumb } from "../components/ProductThumb";
 
@@ -328,16 +333,63 @@ export function OrdersPage({
   );
 }
 
+const merchantStatusLabel = (status: Merchant["status"]) =>
+  status === "ACTIVE"
+    ? "经营中"
+    : status === "PENDING"
+      ? "待审核"
+      : status === "SUSPENDED"
+        ? "已暂停"
+        : "已驳回";
+
 export function MerchantsPage({
   merchants,
+  permissions,
+  liveUserId,
+  memberMerchantIds = [],
+  onMerchantUpdated,
+  onNotify,
 }: {
   merchants: Merchant[];
+  permissions?: string[];
+  liveUserId?: string;
+  memberMerchantIds?: string[];
+  onMerchantUpdated?: (merchant: Merchant) => void;
   onNotify?: (text: string, tone?: ToastMessage["tone"]) => void;
 }) {
   const [tab, setTab] = useState("全部商家");
   const [query, setQuery] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("全部类目");
   const [detailMerchant, setDetailMerchant] = useState<Merchant | null>(null);
+
+  // Review modal for APPLIED merchants
+  const [reviewTarget, setReviewTarget] = useState<Merchant | null>(null);
+  const [reviewApprove, setReviewApprove] = useState(true);
+  const [reviewSellerType, setReviewSellerType] =
+    useState<SellerType>("MERCHANT");
+  const [reviewPayeeRef, setReviewPayeeRef] = useState("");
+  const [reviewReason, setReviewReason] = useState("");
+
+  // Governance modal for ACTIVE / SUSPENDED merchants
+  const [govModal, setGovModal] = useState<{
+    merchant: Merchant;
+    action: "sellerType" | "suspend" | "restore";
+  } | null>(null);
+  const [govSellerType, setGovSellerType] = useState<SellerType>("FACTORY");
+  const [govReason, setGovReason] = useState("");
+
+  const [busy, setBusy] = useState(false);
+  const [modalError, setModalError] = useState("");
+
+  const canReviewMerchant =
+    !permissions || permissions.includes("platform.merchant.review");
+
+  const isSelfMerchant = (merchant: Merchant) =>
+    Boolean(
+      (liveUserId && merchant.owner === liveUserId) ||
+        memberMerchantIds.includes(merchant.id),
+    );
+
   const categories = Array.from(
     new Set(
       merchants
@@ -351,25 +403,177 @@ export function MerchantsPage({
       (tab === "全部商家" ||
         (tab === "待审核" && merchant.status === "PENDING") ||
         (tab === "经营中" && merchant.status === "ACTIVE") ||
-        (tab === "已暂停" && merchant.status === "SUSPENDED")) &&
+        (tab === "已暂停" && merchant.status === "SUSPENDED") ||
+        (tab === "已驳回" && merchant.status === "REJECTED")) &&
       (categoryFilter === "全部类目" ||
         merchant.category.includes(categoryFilter)) &&
       (!query ||
-        `${merchant.name}${merchant.owner}${merchant.category}`.includes(
+        `${merchant.name}${merchant.owner}${merchant.category}${merchant.id}`.includes(
           query,
         )),
   );
   const active = merchants.filter((m) => m.status === "ACTIVE").length;
   const pending = merchants.filter((m) => m.status === "PENDING").length;
   const suspended = merchants.filter((m) => m.status === "SUSPENDED").length;
+  const rejected = merchants.filter((m) => m.status === "REJECTED").length;
+
+  const openReviewModal = (merchant: Merchant) => {
+    setModalError("");
+    setReviewApprove(true);
+    setReviewSellerType(merchant.sellerType ?? "MERCHANT");
+    setReviewPayeeRef(
+      merchant.payeeRef || `mch_payee_${merchant.id.slice(-8)}`,
+    );
+    setReviewReason("");
+    setReviewTarget(merchant);
+  };
+
+  const submitMerchantReview = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!reviewTarget) return;
+    if (!reviewReason.trim()) {
+      setModalError("请填写审核意见与原因说明（reason）");
+      return;
+    }
+    if (reviewApprove && !reviewPayeeRef.trim()) {
+      setModalError("准入通过时必须填写收款账户引用（payeeRef）");
+      return;
+    }
+    setBusy(true);
+    setModalError("");
+    try {
+      let updated: Merchant;
+      if (api.isLive()) {
+        updated = await api.reviewMerchant({
+          merchantId: reviewTarget.id,
+          approve: reviewApprove,
+          sellerType: reviewApprove ? reviewSellerType : null,
+          payeeRef: reviewApprove ? reviewPayeeRef.trim() : "",
+          reason: reviewReason.trim(),
+        });
+      } else {
+        updated = {
+          ...reviewTarget,
+          status: reviewApprove ? "ACTIVE" : "REJECTED",
+          rawState: reviewApprove ? "ACTIVE" : "REJECTED",
+          sellerType: reviewApprove ? reviewSellerType : "MERCHANT",
+          payeeRef: reviewApprove ? reviewPayeeRef.trim() : "",
+          reason: reviewReason.trim(),
+        };
+      }
+      onMerchantUpdated?.(updated);
+      onNotify?.(
+        reviewApprove
+          ? `商家「${updated.name}」已准入通过（${sellerTypeFullLabel[updated.sellerType ?? "MERCHANT"]}）`
+          : `商家「${updated.name}」申请已驳回`,
+        reviewApprove ? "success" : "info",
+      );
+      setReviewTarget(null);
+    } catch (cause) {
+      const msg = cause instanceof Error ? cause.message : "商家准入审核失败";
+      setModalError(msg);
+      onNotify?.(msg, "warning");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const openGovModal = (
+    merchant: Merchant,
+    action: "sellerType" | "suspend" | "restore",
+  ) => {
+    setModalError("");
+    const current = merchant.sellerType ?? "MERCHANT";
+    const fallbackNext: SellerType =
+      current === "MERCHANT"
+        ? "FACTORY"
+        : current === "FACTORY"
+          ? "SELF_OPERATED"
+          : "MERCHANT";
+    setGovSellerType(fallbackNext);
+    setGovReason("");
+    setGovModal({ merchant, action });
+  };
+
+  const submitGovAction = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!govModal) return;
+    const { merchant, action } = govModal;
+    if (!govReason.trim()) {
+      setModalError("请填写治理变更原因说明（reason）");
+      return;
+    }
+    if (
+      action === "sellerType" &&
+      govSellerType === (merchant.sellerType ?? "MERCHANT")
+    ) {
+      setModalError("新卖家类型与当前类型一致，请选择需要变更的目标类型");
+      return;
+    }
+    setBusy(true);
+    setModalError("");
+    try {
+      let updated: Merchant;
+      if (api.isLive()) {
+        if (action === "sellerType") {
+          updated = await api.changeMerchantSellerType({
+            merchantId: merchant.id,
+            sellerType: govSellerType,
+            reason: govReason.trim(),
+          });
+        } else if (action === "suspend") {
+          updated = await api.suspendMerchant({
+            merchantId: merchant.id,
+            reason: govReason.trim(),
+          });
+        } else {
+          updated = await api.restoreMerchant({
+            merchantId: merchant.id,
+            reason: govReason.trim(),
+          });
+        }
+      } else {
+        updated = {
+          ...merchant,
+          status:
+            action === "suspend"
+              ? "SUSPENDED"
+              : action === "restore"
+                ? "ACTIVE"
+                : merchant.status,
+          sellerType:
+            action === "sellerType" ? govSellerType : merchant.sellerType,
+          reason: govReason.trim(),
+        };
+      }
+      onMerchantUpdated?.(updated);
+      onNotify?.(
+        action === "sellerType"
+          ? `已将「${updated.name}」卖家身份变更为 ${sellerTypeFullLabel[govSellerType]}`
+          : action === "suspend"
+            ? `已暂停「${updated.name}」经营权限`
+            : `已恢复「${updated.name}」正常经营`,
+        action === "suspend" ? "info" : "success",
+      );
+      setGovModal(null);
+    } catch (cause) {
+      const msg = cause instanceof Error ? cause.message : "商家治理操作失败";
+      setModalError(msg);
+      onNotify?.(msg, "warning");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div className="list-page">
       <PageTitle
         eyebrow="MERCHANTS"
-        title="商家与店铺"
-        desc="查看商家主体与经营状态；准入审核弹窗（含收款主体与卖家类型）将在后续步骤提供。"
+        title="商家准入与卖家身份治理"
+        desc="审核商家入驻资质、核定收款账户引用与卖家身份（自营 / 源头工厂 / 认证商家），并支持经营状态治理。"
         action={
           <button
+            type="button"
             className="btn btn-primary"
             onClick={() => setTab("待审核")}
           >
@@ -399,12 +603,14 @@ export function MerchantsPage({
         <div>
           <span>待审核</span>
           <b>{pending}</b>
-          <small className="warn-text">需要处理</small>
+          <small className="warn-text">需要准入核验</small>
         </div>
         <div>
-          <span>已暂停</span>
-          <b>{suspended}</b>
-          <small className="danger-text">请关注</small>
+          <span>已暂停 / 已驳回</span>
+          <b>{suspended + rejected}</b>
+          <small className="danger-text">
+            暂停 {suspended} · 驳回 {rejected}
+          </small>
         </div>
       </div>
       <div className="filter-bar">
@@ -413,7 +619,7 @@ export function MerchantsPage({
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="搜索商家名称、负责人或类目"
+            placeholder="搜索商家名称、ID、负责人或类目"
           />
         </div>
         <select
@@ -425,19 +631,12 @@ export function MerchantsPage({
             <option key={cat}>{cat}</option>
           ))}
         </select>
-        <button
-          className="btn btn-light"
-          disabled
-          title="输入关键词或选择类目即可实时过滤"
-        >
-          <Icon name="filter" size={16} />
-          高级筛选
-        </button>
       </div>
       <div className="table-card">
         <div className="table-tabs large-tabs">
-          {["全部商家", "待审核", "经营中", "已暂停"].map((item) => (
+          {["全部商家", "待审核", "经营中", "已暂停", "已驳回"].map((item) => (
             <button
+              type="button"
               key={item}
               className={tab === item ? "active" : ""}
               onClick={() => setTab(item)}
@@ -450,14 +649,16 @@ export function MerchantsPage({
                     ? pending
                     : item === "经营中"
                       ? active
-                      : suspended}
+                      : item === "已暂停"
+                        ? suspended
+                        : rejected}
               </em>
             </button>
           ))}
         </div>
         <div className="data-table merchants-table">
           <div className="data-thead">
-            <span>商家</span>
+            <span>商家与卖家类型</span>
             <span>负责人</span>
             <span>经营类目</span>
             <span>商品数</span>
@@ -466,62 +667,120 @@ export function MerchantsPage({
             <span>入驻时间</span>
             <span>操作</span>
           </div>
-          {visible.map((merchant) => (
-            <div className="data-tr" key={merchant.id}>
-              <span className="merchant-cell">
-                <Avatar text={merchant.logo} />
-                <span>
-                  <b>{merchant.name}</b>
-                  <small>{merchant.id}</small>
+          {visible.map((merchant) => {
+            const selfOwned = isSelfMerchant(merchant);
+            return (
+              <div className="data-tr" key={merchant.id}>
+                <span className="merchant-cell">
+                  <Avatar text={merchant.logo} />
+                  <span>
+                    <span className="merchant-title-row">
+                      <b>{merchant.name}</b>
+                      <SellerTypeBadge sellerType={merchant.sellerType} />
+                    </span>
+                    <small>
+                      {merchant.id}
+                      {merchant.payeeRef ? ` · ${merchant.payeeRef}` : ""}
+                    </small>
+                  </span>
                 </span>
-              </span>
-              <span>{merchant.owner}</span>
-              <span>{merchant.category}</span>
-              <span>{merchant.products}</span>
-              <span>
-                <strong>{compactMoney(merchant.paidAmount)}</strong>
-              </span>
-              <span>
-                <StatusBadge
-                  status={
-                    merchant.status === "ACTIVE"
-                      ? "经营中"
-                      : merchant.status === "PENDING"
-                        ? "待审核"
-                        : "已暂停"
-                  }
-                />
-              </span>
-              <span className="muted-text">{merchant.joinedAt}</span>
-              <span className="row-actions">
-                <button
-                  className="link-button"
-                  onClick={() => setDetailMerchant(merchant)}
-                >
-                  查看
-                </button>
-                {merchant.status === "PENDING" && (
+                <span>
+                  {merchant.owner}
+                  {selfOwned && (
+                    <small className="warning-text">当前账号关联</small>
+                  )}
+                </span>
+                <span>{merchant.category}</span>
+                <span>{merchant.products}</span>
+                <span>
+                  <strong>{compactMoney(merchant.paidAmount)}</strong>
+                </span>
+                <span>
+                  <StatusBadge status={merchantStatusLabel(merchant.status)} />
+                  {merchant.reason && (
+                    <small className="muted-text">{merchant.reason}</small>
+                  )}
+                </span>
+                <span className="muted-text">{merchant.joinedAt}</span>
+                <span className="row-actions">
                   <button
+                    type="button"
                     className="link-button"
-                    disabled
-                    title="商家准入审核弹窗（通过/驳回、收款主体与卖家类型）将在后续步骤提供"
+                    onClick={() => setDetailMerchant(merchant)}
                   >
-                    审核
+                    查看
                   </button>
-                )}
-                <button
-                  className="icon-button small"
-                  disabled
-                  title="暂停/恢复等更多治理操作将在后续步骤提供"
-                >
-                  <Icon name="more" size={16} />
-                </button>
-              </span>
-            </div>
-          ))}
+                  {merchant.status === "PENDING" && (
+                    <button
+                      type="button"
+                      className="link-button link-green"
+                      disabled={!canReviewMerchant}
+                      title={
+                        !canReviewMerchant
+                          ? "需 platform.merchant.review 权限"
+                          : selfOwned
+                            ? "注意：当前账号属于该商家，服务端执行职责分离（SELF_APPROVAL_FORBIDDEN）"
+                            : undefined
+                      }
+                      onClick={() => openReviewModal(merchant)}
+                    >
+                      审核
+                    </button>
+                  )}
+                  {merchant.status === "ACTIVE" && (
+                    <>
+                      <button
+                        type="button"
+                        className="link-button link-blue"
+                        disabled={!canReviewMerchant}
+                        title={
+                          canReviewMerchant
+                            ? undefined
+                            : "需 platform.merchant.review 权限"
+                        }
+                        onClick={() => openGovModal(merchant, "sellerType")}
+                      >
+                        变更类型
+                      </button>
+                      <button
+                        type="button"
+                        className="link-button link-red"
+                        disabled={!canReviewMerchant}
+                        title={
+                          canReviewMerchant
+                            ? undefined
+                            : "需 platform.merchant.review 权限"
+                        }
+                        onClick={() => openGovModal(merchant, "suspend")}
+                      >
+                        暂停
+                      </button>
+                    </>
+                  )}
+                  {merchant.status === "SUSPENDED" && (
+                    <button
+                      type="button"
+                      className="link-button link-green"
+                      disabled={!canReviewMerchant}
+                      title={
+                        canReviewMerchant
+                          ? undefined
+                          : "需 platform.merchant.review 权限"
+                      }
+                      onClick={() => openGovModal(merchant, "restore")}
+                    >
+                      恢复经营
+                    </button>
+                  )}
+                </span>
+              </div>
+            );
+          })}
         </div>
         {visible.length === 0 && <EmptyState title="没有找到商家" />}
       </div>
+
+      {/* Merchant Detail Modal */}
       {detailMerchant && (
         <div
           className="modal-backdrop"
@@ -537,6 +796,7 @@ export function MerchantsPage({
                 <h2>{detailMerchant.name}</h2>
               </div>
               <button
+                type="button"
                 className="icon-button"
                 onClick={() => setDetailMerchant(null)}
                 aria-label="关闭商家详情"
@@ -555,35 +815,77 @@ export function MerchantsPage({
                   <dd>{detailMerchant.owner}</dd>
                 </div>
                 <div>
-                  <dt>申请经营类目</dt>
-                  <dd>{detailMerchant.category}</dd>
+                  <dt>卖家身份类型</dt>
+                  <dd className="inline-badge-dd">
+                    <SellerTypeBadge sellerType={detailMerchant.sellerType} />
+                    <span>
+                      {detailMerchant.sellerType
+                        ? sellerTypeFullLabel[detailMerchant.sellerType]
+                        : "待准入核定"}
+                    </span>
+                  </dd>
                 </div>
                 <div>
                   <dt>当前准入状态</dt>
                   <dd>
                     <StatusBadge
-                      status={
-                        detailMerchant.status === "ACTIVE"
-                          ? "经营中"
-                          : detailMerchant.status === "PENDING"
-                            ? "待审核"
-                            : "已暂停"
-                      }
+                      status={merchantStatusLabel(detailMerchant.status)}
                     />
                   </dd>
                 </div>
                 <div>
-                  <dt>入驻时间</dt>
-                  <dd>{detailMerchant.joinedAt}</dd>
+                  <dt>申请经营类目</dt>
+                  <dd>{detailMerchant.category}</dd>
                 </div>
                 <div>
-                  <dt>审核操作说明</dt>
-                  <dd>准入审核（含收款账户引用与卖家类型）将在后续步骤开放</dd>
+                  <dt>收款账户引用（payeeRef）</dt>
+                  <dd>{detailMerchant.payeeRef || "未设定"}</dd>
                 </div>
+                <div>
+                  <dt>资质证据引用（qualificationRef）</dt>
+                  <dd>{detailMerchant.qualificationRef || "—"}</dd>
+                </div>
+                <div>
+                  <dt>入驻日期</dt>
+                  <dd>{detailMerchant.joinedAt}</dd>
+                </div>
+                {detailMerchant.reason && (
+                  <div className="full">
+                    <dt>最近审核 / 治理备注</dt>
+                    <dd>{detailMerchant.reason}</dd>
+                  </div>
+                )}
               </dl>
             </div>
             <div className="modal-footer">
-              <span />
+              <div className="row-actions">
+                {detailMerchant.status === "PENDING" && canReviewMerchant && (
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => {
+                      const target = detailMerchant;
+                      setDetailMerchant(null);
+                      openReviewModal(target);
+                    }}
+                  >
+                    前往审核
+                  </button>
+                )}
+                {detailMerchant.status === "ACTIVE" && canReviewMerchant && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => {
+                      const target = detailMerchant;
+                      setDetailMerchant(null);
+                      openGovModal(target, "sellerType");
+                    }}
+                  >
+                    变更卖家类型
+                  </button>
+                )}
+              </div>
               <button
                 type="button"
                 className="btn btn-secondary"
@@ -592,6 +894,256 @@ export function MerchantsPage({
                 关闭
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Merchant Review Modal (merchant.review) */}
+      {reviewTarget && (
+        <div className="modal-backdrop" onClick={() => setReviewTarget(null)}>
+          <div
+            className="editor-modal detail-modal"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="modal-header">
+              <div>
+                <span className="eyebrow">MERCHANT ONBOARDING REVIEW</span>
+                <h2>商家准入审核 · {reviewTarget.name}</h2>
+              </div>
+              <button
+                type="button"
+                className="icon-button"
+                onClick={() => setReviewTarget(null)}
+                aria-label="关闭准入审核弹窗"
+              >
+                <Icon name="close" size={20} />
+              </button>
+            </div>
+            <form
+              className="editor-body detail-modal-body"
+              onSubmit={submitMerchantReview}
+            >
+              {isSelfMerchant(reviewTarget) && (
+                <div className="section-tip tip-orange">
+                  <Icon name="alert" size={17} />
+                  <span>
+                    职责分离警告（Maker-Checker）：当前登录账号属于该申请商家主体，服务端将拒绝自审并返回 403 SELF_APPROVAL_FORBIDDEN，请切换独立平台审核员账号处理。
+                  </span>
+                </div>
+              )}
+              <dl className="detail-kv-grid">
+                <div>
+                  <dt>商家主体 ID</dt>
+                  <dd>{reviewTarget.id}</dd>
+                </div>
+                <div>
+                  <dt>申请人账号 ID</dt>
+                  <dd>{reviewTarget.owner}</dd>
+                </div>
+                <div>
+                  <dt>申请经营类目</dt>
+                  <dd>{reviewTarget.category}</dd>
+                </div>
+                <div>
+                  <dt>资质文件引用</dt>
+                  <dd>{reviewTarget.qualificationRef || "—"}</dd>
+                </div>
+              </dl>
+
+              <div className="segmented modal-segmented mt-18">
+                <button
+                  type="button"
+                  className={reviewApprove ? "selected" : ""}
+                  onClick={() => setReviewApprove(true)}
+                >
+                  准入通过（ACTIVE）
+                </button>
+                <button
+                  type="button"
+                  className={!reviewApprove ? "selected" : ""}
+                  onClick={() => setReviewApprove(false)}
+                >
+                  驳回申请（REJECTED）
+                </button>
+              </div>
+
+              {reviewApprove && (
+                <div className="form-grid mt-14">
+                  <label className="form-field">
+                    <span>
+                      核定卖家身份类型（sellerType） <em>*</em>
+                    </span>
+                    <select
+                      value={reviewSellerType}
+                      onChange={(e) =>
+                        setReviewSellerType(e.target.value as SellerType)
+                      }
+                    >
+                      <option value="SELF_OPERATED">
+                        自营（SELF_OPERATED）
+                      </option>
+                      <option value="FACTORY">源头工厂（FACTORY）</option>
+                      <option value="MERCHANT">认证商家（MERCHANT）</option>
+                    </select>
+                  </label>
+                  <label className="form-field">
+                    <span>
+                      收款账户引用（payeeRef） <em>*</em>
+                    </span>
+                    <input
+                      value={reviewPayeeRef}
+                      onChange={(e) => setReviewPayeeRef(e.target.value)}
+                      placeholder="例如：mch_self_001"
+                    />
+                  </label>
+                </div>
+              )}
+
+              <label className="form-field mt-14">
+                <span>
+                  {reviewApprove ? "审核通过备注" : "驳回原因说明"}（reason）{" "}
+                  <em>*</em>
+                </span>
+                <textarea
+                  rows={3}
+                  value={reviewReason}
+                  onChange={(e) => setReviewReason(e.target.value)}
+                  placeholder={
+                    reviewApprove
+                      ? "例如：营业执照与经营类目核验一致，准予开通"
+                      : "请明确说明需补充或修正的准入材料"
+                  }
+                />
+              </label>
+
+              {modalError && (
+                <div className="form-error">
+                  <Icon name="alert" size={15} />
+                  <span>{modalError}</span>
+                </div>
+              )}
+
+              <div className="modal-footer modal-form-footer">
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => setReviewTarget(null)}
+                >
+                  取消
+                </button>
+                <button
+                  type="submit"
+                  className="btn btn-primary"
+                  disabled={busy}
+                >
+                  {busy
+                    ? "提交中…"
+                    : reviewApprove
+                      ? "确认通过并生效"
+                      : "确认驳回申请"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Merchant Governance Modal (sellerType / suspend / restore) */}
+      {govModal && (
+        <div className="modal-backdrop" onClick={() => setGovModal(null)}>
+          <div
+            className="editor-modal detail-modal"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="modal-header">
+              <div>
+                <span className="eyebrow">MERCHANT GOVERNANCE</span>
+                <h2>
+                  {govModal.action === "sellerType"
+                    ? `变更卖家身份类型 · ${govModal.merchant.name}`
+                    : govModal.action === "suspend"
+                      ? `暂停商家经营 · ${govModal.merchant.name}`
+                      : `恢复商家经营 · ${govModal.merchant.name}`}
+                </h2>
+              </div>
+              <button
+                type="button"
+                className="icon-button"
+                onClick={() => setGovModal(null)}
+                aria-label="关闭治理弹窗"
+              >
+                <Icon name="close" size={20} />
+              </button>
+            </div>
+            <form
+              className="editor-body detail-modal-body"
+              onSubmit={submitGovAction}
+            >
+              {isSelfMerchant(govModal.merchant) && (
+                <div className="section-tip tip-orange">
+                  <Icon name="alert" size={17} />
+                  <span>
+                    职责分离提示：不能对本人或所属商家执行治理操作（服务端校验 SELF_APPROVAL_FORBIDDEN）。
+                  </span>
+                </div>
+              )}
+              {govModal.action === "sellerType" && (
+                <label className="form-field mb-14">
+                  <span>
+                    目标卖家身份类型（当前：
+                    {sellerTypeFullLabel[
+                      govModal.merchant.sellerType ?? "MERCHANT"
+                    ]}
+                    ） <em>*</em>
+                  </span>
+                  <select
+                    value={govSellerType}
+                    onChange={(e) =>
+                      setGovSellerType(e.target.value as SellerType)
+                    }
+                  >
+                    <option value="SELF_OPERATED">
+                      自营（SELF_OPERATED）
+                    </option>
+                    <option value="FACTORY">源头工厂（FACTORY）</option>
+                    <option value="MERCHANT">认证商家（MERCHANT）</option>
+                  </select>
+                </label>
+              )}
+              <label className="form-field">
+                <span>
+                  治理变更原因（reason） <em>*</em>
+                </span>
+                <textarea
+                  rows={3}
+                  value={govReason}
+                  onChange={(e) => setGovReason(e.target.value)}
+                  placeholder="请填写本次状态或身份类型变更的依据（写入不可变审核快照）"
+                />
+              </label>
+              {modalError && (
+                <div className="form-error">
+                  <Icon name="alert" size={15} />
+                  <span>{modalError}</span>
+                </div>
+              )}
+              <div className="modal-footer modal-form-footer">
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => setGovModal(null)}
+                >
+                  取消
+                </button>
+                <button
+                  type="submit"
+                  className="btn btn-primary"
+                  disabled={busy}
+                >
+                  {busy ? "提交中…" : "确认执行"}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}
@@ -875,15 +1427,52 @@ export function InventoryPage({
   );
 }
 
+const afterSalesStateExplain: Record<string, string> = {
+  APPLIED:
+    "买家已提交售后申请（APPLIED），当前处于商家初审阶段；若商家驳回且买家发起争议申诉（DISPUTED），则由平台仲裁裁决。",
+  REJECTED:
+    "该售后申请已被驳回（REJECTED）；买家在申诉有效期内可提交补充说明升级为平台介入（DISPUTED）。",
+  DISPUTED:
+    "买家已提起争议申诉（DISPUTED），请平台售后专员/管理员核查证据并执行仲裁裁决（aftersales.review）。",
+  RETURN_REQUIRED:
+    "已裁决/同意退货退款（RETURN_REQUIRED），等待买家回填退货物流单号。",
+  RETURN_IN_TRANSIT:
+    "买家已寄出退货商品（RETURN_IN_TRANSIT），等待商家收货验货确认。",
+  APPROVED:
+    "售后申请已获批准（APPROVED），可生成退款申请单（refund.request）交由财务执行退款。",
+  REFUNDING:
+    "已生成退款单（REFUNDING），等待财务在「财务与对账」工作台执行原路或渠道退款确认。",
+  REFUNDED: "渠道退款事实已确认，售后全流程已闭环（REFUNDED）。",
+  CLOSED: "买家已主动撤回售后申请，预占退款额度已释放（CLOSED）。",
+};
+
 export function AfterSalesPage({
   isPlatform,
   items: liveItems,
+  permissions,
+  liveUserId,
+  memberMerchantIds = [],
+  onAfterSalesUpdated,
+  onNavigate,
+  onNotify,
 }: {
   isPlatform: boolean;
   items?: AfterSalesItem[];
+  permissions?: string[];
+  liveUserId?: string;
+  memberMerchantIds?: string[];
+  onAfterSalesUpdated?: (item: AfterSalesItem) => void;
+  onNavigate?: (section: PlatformSection) => void;
   onNotify?: (text: string, tone?: ToastMessage["tone"]) => void;
 }) {
   const [tab, setTab] = useState("全部");
+  const [activeCase, setActiveCase] = useState<AfterSalesItem | null>(null);
+  const [decisionApprove, setDecisionApprove] = useState(true);
+  const [decisionReason, setDecisionReason] = useState("");
+  const [caseBusy, setCaseBusy] = useState(false);
+  const [caseError, setCaseError] = useState("");
+  const [evidenceUrls, setEvidenceUrls] = useState<string[]>([]);
+
   const items: AfterSalesItem[] = api.isLive()
     ? (liveItems ?? [])
     : [
@@ -895,6 +1484,9 @@ export function AfterSalesPage({
           reason: "与描述不符",
           status: "待处理",
           time: "今天 10:20",
+          rawState: "APPLIED",
+          type: "REFUND_ONLY",
+          amount: 320,
         },
         {
           id: "AS-20261115008",
@@ -904,6 +1496,9 @@ export function AfterSalesPage({
           reason: "商品有运输损伤",
           status: "平台介入",
           time: "昨天 16:42",
+          rawState: "DISPUTED",
+          type: "REFUND_ONLY",
+          amount: 150,
         },
         {
           id: "AS-20261114002",
@@ -913,55 +1508,200 @@ export function AfterSalesPage({
           reason: "少发 2 件",
           status: "已处理",
           time: "11-14 11:30",
+          rawState: "REFUNDED",
+          type: "REFUND_ONLY",
+          amount: 88,
         },
       ];
+
+  useEffect(() => {
+    if (!activeCase || !api.isLive() || !activeCase.evidenceIds?.length) {
+      setEvidenceUrls([]);
+      return;
+    }
+    let cancelled = false;
+    const urls: string[] = [];
+    Promise.all(
+      activeCase.evidenceIds.map((id) =>
+        api.fetchEvidenceObjectUrl(id).catch(() => ""),
+      ),
+    ).then((loaded) => {
+      const valid = loaded.filter(Boolean);
+      urls.push(...valid);
+      if (!cancelled) setEvidenceUrls(valid);
+      else valid.forEach((u) => URL.revokeObjectURL(u));
+    });
+    return () => {
+      cancelled = true;
+      urls.forEach((u) => URL.revokeObjectURL(u));
+    };
+  }, [activeCase]);
+
+  const canDecide =
+    !permissions || permissions.includes("platform.aftersales.decide");
+  const canRequestPlatformRefund =
+    !permissions || permissions.includes("platform.payment.verify");
+  const canGoFinance = canSeeSection("platform", "finance", permissions);
+
+  const isSelfArbitration = (item: AfterSalesItem) =>
+    Boolean(
+      (liveUserId && item.ownerId === liveUserId) ||
+        (item.merchantId && memberMerchantIds.includes(item.merchantId)),
+    );
+
   const pending = items.filter((item) => item.status === "待处理").length;
   const disputed = items.filter((item) => item.status === "平台介入").length;
+  const inProgress = items.filter((item) => item.status === "处理中").length;
   const resolved = items.filter((item) => item.status === "已处理").length;
+  const totalAmount = items.reduce((sum, item) => sum + (item.amount ?? 0), 0);
   const visible = items.filter(
     (item) => tab === "全部" || item.status === tab,
   );
+
+  const openCaseModal = (item: AfterSalesItem) => {
+    setCaseError("");
+    setDecisionApprove(true);
+    setDecisionReason("");
+    setActiveCase(item);
+  };
+
+  const submitPlatformArbitration = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!activeCase) return;
+    if (!decisionReason.trim()) {
+      setCaseError("请填写平台争议裁决意见（reason）");
+      return;
+    }
+    setCaseBusy(true);
+    setCaseError("");
+    try {
+      let updated: AfterSalesItem;
+      if (api.isLive()) {
+        const raw = await api.runCommand<"aftersales.review", any>(
+          "aftersales.review",
+          {
+            afterSalesId: activeCase.id,
+            approve: decisionApprove,
+            reason: decisionReason.trim(),
+          },
+        );
+        const mapped = api.mapAfterSalesRecord(raw);
+        updated = {
+          ...mapped,
+          item: activeCase.item,
+        };
+      } else {
+        const nextState = decisionApprove
+          ? activeCase.type === "RETURN_REFUND"
+            ? "RETURN_REQUIRED"
+            : "APPROVED"
+          : "REJECTED";
+        updated = {
+          ...activeCase,
+          rawState: nextState,
+          status: "处理中",
+          decisionReason: decisionReason.trim(),
+        };
+      }
+      setActiveCase(updated);
+      onAfterSalesUpdated?.(updated);
+      onNotify?.(
+        decisionApprove
+          ? updated.rawState === "APPROVED"
+            ? "平台仲裁通过（APPROVED），现可发起退款单"
+            : "平台仲裁通过（RETURN_REQUIRED），待买家退货"
+          : "平台仲裁已驳回该争议申诉",
+        decisionApprove ? "success" : "info",
+      );
+      setDecisionReason("");
+    } catch (cause) {
+      const msg = cause instanceof Error ? cause.message : "售后争议裁决失败";
+      setCaseError(msg);
+      onNotify?.(msg, "warning");
+    } finally {
+      setCaseBusy(false);
+    }
+  };
+
+  const submitRequestRefund = async () => {
+    if (!activeCase) return;
+    setCaseBusy(true);
+    setCaseError("");
+    try {
+      let updated: AfterSalesItem;
+      if (api.isLive()) {
+        await api.runCommand("refund.request", {
+          afterSalesId: activeCase.id,
+        });
+        const refreshed = await api
+          .resource<any>("aftersales", activeCase.id)
+          .catch(() => null);
+        updated = refreshed
+          ? { ...api.mapAfterSalesRecord(refreshed), item: activeCase.item }
+          : { ...activeCase, rawState: "REFUNDING", status: "处理中" };
+      } else {
+        updated = { ...activeCase, rawState: "REFUNDING", status: "处理中" };
+      }
+      setActiveCase(updated);
+      onAfterSalesUpdated?.(updated);
+      onNotify?.(
+        "退款申请单（refund.request）已生成，请财务执行退款出账",
+        "success",
+      );
+    } catch (cause) {
+      const msg = cause instanceof Error ? cause.message : "生成退款单失败";
+      setCaseError(msg);
+      onNotify?.(msg, "warning");
+    } finally {
+      setCaseBusy(false);
+    }
+  };
+
   return (
     <div className="list-page">
       <PageTitle
         eyebrow="AFTER-SALES"
-        title={isPlatform ? "售后与纠纷" : "售后服务"}
+        title={isPlatform ? "售后与纠纷仲裁" : "售后服务"}
         desc={
           isPlatform
-            ? "查看售后与争议案件；争议裁决与退款执行工作流将在后续步骤提供。"
-            : "查看买家售后申请；商家售后审核与退款申请工作流将在后续步骤提供。"
+            ? "核查交易证据与沟通记录，对升级为平台介入（DISPUTED）的争议案件执行裁决，并衔接退款单生成。"
+            : "查看买家售后申请与当前处理状态。"
         }
         action={
-          <button
-            className="btn btn-secondary"
-            disabled
-            title="售后高级筛选将在后续步骤提供"
-          >
-            <Icon name="filter" size={16} />
-            筛选
-          </button>
+          isPlatform ? (
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => setTab("平台介入")}
+            >
+              <Icon name="shield" size={16} />
+              筛选平台介入（{disputed}）
+            </button>
+          ) : undefined
         }
       />
       <div className="after-sales-cards">
         <div>
-          <span>待处理</span>
+          <span>待商家初审</span>
           <b>{pending}</b>
-          <small>按当前数据统计</small>
+          <small>APPLIED 阶段</small>
         </div>
         <div>
-          <span>平台介入</span>
-          <b>{disputed}</b>
-          <small>等待判定</small>
+          <span>平台介入待裁决</span>
+          <b className={disputed > 0 ? "danger-text" : undefined}>{disputed}</b>
+          <small>DISPUTED 争议案件</small>
         </div>
         <div>
-          <span>退款金额</span>
-          <b>—</b>
-          <small>{api.isLive() ? "待接入售后读模型" : "演示数据"}</small>
+          <span>涉及退款预占额</span>
+          <b>{totalAmount > 0 ? money(totalAmount) : "¥0"}</b>
+          <small>按当前加载案件汇总</small>
         </div>
         <div>
-          <span>处理及时率</span>
-          <b>—</b>
-          <small>{api.isLive() ? "待接入售后读模型" : "演示数据"}</small>
+          <span>处理中 / 已闭环</span>
+          <b>
+            {inProgress} / {resolved}
+          </b>
+          <small>含退货中、退款中与已完结</small>
         </div>
       </div>
       <div className="table-card">
@@ -970,9 +1710,11 @@ export function AfterSalesPage({
             { label: "全部", count: items.length },
             { label: "待处理", count: pending },
             { label: "平台介入", count: disputed },
+            { label: "处理中", count: inProgress },
             { label: "已处理", count: resolved },
           ].map((entry) => (
             <button
+              type="button"
               key={entry.label}
               className={tab === entry.label ? "active" : ""}
               onClick={() => setTab(entry.label)}
@@ -993,9 +1735,9 @@ export function AfterSalesPage({
         ) : (
           <div className="data-table aftersales-table">
             <div className="data-thead">
-              <span>售后单</span>
+              <span>售后单 / 类型</span>
               <span>订单 / 买家</span>
-              <span>商品</span>
+              <span>商品与预占额</span>
               <span>申请原因</span>
               <span>状态</span>
               <span>申请时间</span>
@@ -1005,34 +1747,400 @@ export function AfterSalesPage({
               <div className="data-tr" key={item.id}>
                 <span>
                   <b>{item.id}</b>
-                  <small>{item.order}</small>
+                  <small>
+                    {item.type === "RETURN_REFUND" ? "退货退款" : "仅退款"} ·{" "}
+                    {item.rawState || item.status}
+                  </small>
                 </span>
                 <span className="buyer-cell">
                   <Avatar text={item.buyer} />
-                  {item.buyer}
+                  <span>
+                    <b>{item.buyer}</b>
+                    <small>{item.order}</small>
+                  </span>
                 </span>
-                <span>{item.item}</span>
-                <span>{item.reason}</span>
+                <span>
+                  <b>{item.item}</b>
+                  {item.amount != null && (
+                    <small className="price-text">
+                      预占退款：{money(item.amount)}
+                    </small>
+                  )}
+                </span>
+                <span>
+                  {item.reason}
+                  {item.decisionReason && (
+                    <small className="muted-text">
+                      最新意见：{item.decisionReason}
+                    </small>
+                  )}
+                </span>
                 <span>
                   <StatusBadge status={item.status} />
                 </span>
                 <span className="muted-text">{item.time}</span>
                 <span className="row-actions">
-                  <button
-                    className="link-button"
-                    disabled
-                    title="售后审核、争议裁决与退款申请工作流将在后续步骤提供"
-                  >
-                    {item.status === "已处理" ? "查看" : "去处理"}
-                  </button>
+                  {isPlatform ? (
+                    <button
+                      type="button"
+                      className={
+                        item.rawState === "DISPUTED"
+                          ? "link-button link-red"
+                          : item.rawState === "APPROVED"
+                            ? "link-button link-green"
+                            : "link-button"
+                      }
+                      onClick={() => openCaseModal(item)}
+                    >
+                      {item.rawState === "DISPUTED" ||
+                      item.rawState === "APPROVED"
+                        ? "去处理"
+                        : "查看"}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="link-button"
+                      onClick={() => openCaseModal(item)}
+                    >
+                      查看详情
+                    </button>
+                  )}
                 </span>
               </div>
             ))}
           </div>
         )}
       </div>
+
+      {/* Platform After-Sales Arbitration & Detail Modal */}
+      {activeCase && (
+        <div className="modal-backdrop" onClick={() => setActiveCase(null)}>
+          <div
+            className="editor-modal"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="modal-header">
+              <div>
+                <span className="eyebrow">AFTER-SALES CASE & ARBITRATION</span>
+                <h2>
+                  售后单详情 · {activeCase.id}（
+                  {activeCase.rawState || activeCase.status}）
+                </h2>
+              </div>
+              <button
+                type="button"
+                className="icon-button"
+                onClick={() => setActiveCase(null)}
+                aria-label="关闭售后处理弹窗"
+              >
+                <Icon name="close" size={20} />
+              </button>
+            </div>
+            <div className="editor-body">
+              <div className="section-tip">
+                <Icon name="shield" size={17} />
+                <span>
+                  {afterSalesStateExplain[activeCase.rawState ?? ""] ??
+                    "查看当前售后单状态、退款额度与操作轨迹。"}
+                </span>
+              </div>
+
+              <dl className="detail-kv-grid">
+                <div>
+                  <dt>售后单 ID</dt>
+                  <dd>{activeCase.id}</dd>
+                </div>
+                <div>
+                  <dt>关联交易订单</dt>
+                  <dd>{activeCase.order}</dd>
+                </div>
+                <div>
+                  <dt>售后类型</dt>
+                  <dd>
+                    {activeCase.type === "RETURN_REFUND"
+                      ? "退货退款（RETURN_REFUND）"
+                      : "仅退款（REFUND_ONLY）"}
+                  </dd>
+                </div>
+                <div>
+                  <dt>预占退款金额</dt>
+                  <dd>
+                    {activeCase.amount != null ? money(activeCase.amount) : "—"}
+                  </dd>
+                </div>
+                <div>
+                  <dt>买家诉求原因</dt>
+                  <dd>{activeCase.reason}</dd>
+                </div>
+                <div>
+                  <dt>最近审核 / 申诉说明</dt>
+                  <dd>{activeCase.decisionReason || "—"}</dd>
+                </div>
+                {activeCase.returnTracking && (
+                  <div className="full">
+                    <dt>买家退货物流</dt>
+                    <dd>
+                      {activeCase.returnCarrier} · {activeCase.returnTracking}
+                    </dd>
+                  </div>
+                )}
+                {evidenceUrls.length > 0 && (
+                  <div className="full">
+                    <dt>售后举证图片</dt>
+                    <dd className="voucher-preview-row">
+                      {evidenceUrls.map((url, idx) => (
+                        <img
+                          key={url}
+                          src={url}
+                          alt={`售后举证 ${idx + 1}`}
+                          className="voucher-preview-img"
+                        />
+                      ))}
+                    </dd>
+                  </div>
+                )}
+              </dl>
+
+              {isPlatform && activeCase.rawState === "DISPUTED" && (
+                <form
+                  className="arbitration-box"
+                  onSubmit={submitPlatformArbitration}
+                >
+                  <div className="form-section-title section-title-top">
+                    平台争议仲裁裁决（aftersales.review）
+                  </div>
+                  {isSelfArbitration(activeCase) && (
+                    <div className="section-tip tip-orange">
+                      <Icon name="alert" size={17} />
+                      <span>
+                        职责分离限制：当前账号为该笔交易买家或所属商家成员，服务端禁止自裁决（SELF_ARBITRATION_FORBIDDEN）。
+                      </span>
+                    </div>
+                  )}
+                  <div className="segmented modal-segmented">
+                    <button
+                      type="button"
+                      className={decisionApprove ? "selected" : ""}
+                      onClick={() => setDecisionApprove(true)}
+                    >
+                      支持买家诉求（裁决通过）
+                    </button>
+                    <button
+                      type="button"
+                      className={!decisionApprove ? "selected" : ""}
+                      onClick={() => setDecisionApprove(false)}
+                    >
+                      驳回争议申诉（维持驳回）
+                    </button>
+                  </div>
+                  <label className="form-field mt-12">
+                    <span>
+                      平台裁决依据与处理意见 <em>*</em>
+                    </span>
+                    <textarea
+                      rows={3}
+                      value={decisionReason}
+                      onChange={(e) => setDecisionReason(e.target.value)}
+                      placeholder="请填写核查举证材料后的明确裁决理由（最多 1000 字）"
+                    />
+                  </label>
+                  <div className="category-form-actions">
+                    <button
+                      type="submit"
+                      className="btn btn-primary"
+                      disabled={caseBusy || !canDecide}
+                      title={
+                        canDecide
+                          ? undefined
+                          : "需 platform.aftersales.decide 权限方可裁决争议"
+                      }
+                    >
+                      {caseBusy
+                        ? "提交裁决中…"
+                        : decisionApprove
+                          ? "确认裁决通过"
+                          : "确认驳回争议"}
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {isPlatform && activeCase.rawState === "APPROVED" && (
+                <div className="arbitration-box">
+                  <div className="form-section-title section-title-top">
+                    衔接退款执行（refund.request）
+                  </div>
+                  <p className="arbitration-desc">
+                    当前售后案件已处于获批状态（APPROVED）。平台具备资金核验权限（platform.payment.verify）的账号可直接生成退款申请单，随后在「财务与对账」工作台执行原路或渠道退款。
+                  </p>
+                  <div className="category-form-actions">
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={
+                        caseBusy ||
+                        !canRequestPlatformRefund ||
+                        isSelfArbitration(activeCase)
+                      }
+                      title={
+                        !canRequestPlatformRefund
+                          ? "当前客服账号无 platform.payment.verify 权限；请由所属商家、财务核验员或平台管理员生成并执行退款单"
+                          : isSelfArbitration(activeCase)
+                            ? "职责分离限制（MAKER_CHECKER_REQUIRED）：不能为本人或所属商家生成平台退款单"
+                            : undefined
+                      }
+                      onClick={() => void submitRequestRefund()}
+                    >
+                      {caseBusy ? "生成中…" : "生成退款申请单（refund.request）"}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {isPlatform && activeCase.rawState === "REFUNDING" && (
+                <div className="arbitration-box">
+                  <div className="form-section-title section-title-top">
+                    退款单已生成（REFUNDING）
+                  </div>
+                  <p className="arbitration-desc">
+                    退款单（refund_{activeCase.id}）已就绪，请由财务核验员在「财务与对账」模块执行模拟微信退款或渠道退款确认。
+                  </p>
+                  {onNavigate && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      disabled={!canGoFinance}
+                      title={
+                        canGoFinance
+                          ? undefined
+                          : "需财务权限（platform.payment.verify）方可进入财务与对账工作台"
+                      }
+                      onClick={() => {
+                        setActiveCase(null);
+                        onNavigate("finance");
+                      }}
+                    >
+                      前往财务与对账工作台
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {caseError && (
+                <div className="form-error">
+                  <Icon name="alert" size={15} />
+                  <span>{caseError}</span>
+                </div>
+              )}
+
+              {activeCase.timeline && activeCase.timeline.length > 0 && (
+                <>
+                  <div className="form-section-title">售后处理轨迹（Timeline）</div>
+                  <div className="timeline-list">
+                    {activeCase.timeline.map((entry, idx) => (
+                      <div className="timeline-item" key={idx}>
+                        <span className="timeline-dot" />
+                        <div>
+                          <b>
+                            [{entry.actorRole}] {entry.action} →{" "}
+                            {entry.targetState}
+                          </b>
+                          {entry.note && <span>{entry.note}</span>}
+                          <small>
+                            {entry.occurredAt} · 操作人：{entry.actorId}
+                          </small>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
+            <div className="modal-footer">
+              <span />
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => setActiveCase(null)}
+              >
+                关闭
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
+}
+
+const PLATFORM_PERMISSION_CODES = [
+  "platform.merchant.review",
+  "platform.clearance.review",
+  "platform.wholesale.review",
+  "platform.catalog.manage",
+  "platform.order.read",
+  "platform.aftersales.decide",
+  "platform.payment.verify",
+  "platform.reconciliation.read",
+  "platform.role.manage",
+  "platform.audit.read",
+];
+
+const MERCHANT_PERMISSION_CODES = [
+  "merchant.clearance.create",
+  "merchant.clearance.edit",
+  "merchant.wholesale.create",
+  "merchant.wholesale.edit",
+  "merchant.inventory.read",
+  "merchant.inventory.adjust",
+  "merchant.quote.read",
+  "merchant.quote.reply",
+  "merchant.order.read",
+  "merchant.order.ship",
+  "merchant.pickup.verify",
+  "merchant.aftersales.read",
+  "merchant.aftersales.review",
+  "merchant.refund.request",
+  "merchant.staff.manage",
+  "merchant.shop.edit",
+];
+
+const PLATFORM_PRESET_OPTIONS = [
+  {
+    code: "REVIEWER",
+    label: "准入与商品审核员（REVIEWER）",
+    desc: "商家准入、清仓/批发商品审核与类目字典维护",
+  },
+  {
+    code: "FINANCE",
+    label: "财务核验员（FINANCE）",
+    desc: "TEST/银行收款核验、微信/模拟退款执行与渠道对账",
+  },
+  {
+    code: "SUPPORT",
+    label: "售后与客服专员（SUPPORT）",
+    desc: "全平台订单监管查阅与争议售后裁决",
+  },
+];
+
+interface RemoteRoleItem {
+  id: string;
+  code: string;
+  name: string;
+  scopeType: string;
+  scopeId: string;
+  permissions: string[];
+  enabled: boolean;
+}
+
+interface RemoteBindingItem {
+  id: string;
+  ownerId: string;
+  scopeType: string;
+  scopeId: string;
+  roleId: string;
+  enabled: boolean;
 }
 
 export function PermissionsPage({
@@ -1047,13 +2155,33 @@ export function PermissionsPage({
   const [roleModal, setRoleModal] = useState(false);
   const [roleName, setRoleName] = useState("");
   const [roleCode, setRoleCode] = useState("");
-  const [rolePermission, setRolePermission] = useState(
-    isPlatform ? "platform.catalog.manage" : "merchant.inventory.adjust",
+  const [selectedPermissions, setSelectedPermissions] = useState<string[]>(() =>
+    isPlatform ? ["platform.catalog.manage"] : ["merchant.inventory.adjust"],
   );
   const [roleBusy, setRoleBusy] = useState(false);
-  const [remoteRoles, setRemoteRoles] = useState<
-    Array<{ code: string; name: string; permissions: string[] }>
-  >([]);
+
+  // Grant preset platform roles modal (platform.roles)
+  const [grantModal, setGrantModal] = useState(false);
+  const [grantUserId, setGrantUserId] = useState("");
+  const [grantRoles, setGrantRoles] = useState<string[]>(["REVIEWER"]);
+  const [grantBusy, setGrantBusy] = useState(false);
+  const [grantError, setGrantError] = useState("");
+
+  // Bind custom role modal (role.binding)
+  const [bindModal, setBindModal] = useState(false);
+  const [bindUserId, setBindUserId] = useState("");
+  const [bindScopeType, setBindScopeType] = useState<"PLATFORM" | "MERCHANT">(
+    isPlatform ? "PLATFORM" : "MERCHANT",
+  );
+  const [bindScopeId, setBindScopeId] = useState("");
+  const [bindRoleId, setBindRoleId] = useState("");
+  const [bindEnabled, setBindEnabled] = useState(true);
+  const [bindBusy, setBindBusy] = useState(false);
+  const [bindError, setBindError] = useState("");
+
+  const [remoteRoles, setRemoteRoles] = useState<RemoteRoleItem[]>([]);
+  const [remoteBindings, setRemoteBindings] = useState<RemoteBindingItem[]>([]);
+
   const merchantId = liveUser?.merchants[0]?.id ?? "";
   const liveRoles = isPlatform
     ? (liveUser?.platformRoles ?? [])
@@ -1061,44 +2189,71 @@ export function PermissionsPage({
   const livePermissions = isPlatform
     ? (liveUser?.permissions ?? [])
     : (liveUser?.merchants[0]?.permissions ?? []);
+  const isAdmin = !api.isLive()
+    ? true
+    : Boolean(liveUser?.platformRoles?.includes("ADMIN"));
   const canManageRoles = !api.isLive()
     ? true
     : isPlatform
       ? Boolean(livePermissions.includes("platform.role.manage"))
       : Boolean(livePermissions.includes("merchant.staff.manage"));
 
-  useEffect(() => {
+  const loadGovernanceRoles = useCallback(async () => {
     if (!api.isLive() || !canManageRoles) {
       setRemoteRoles([]);
+      setRemoteBindings([]);
       return;
     }
-    let cancelled = false;
-    api
-      .query<any>(
-        "roles",
-        isPlatform ? "platform" : "merchant",
-        isPlatform ? undefined : merchantId,
-      )
-      .then((page) => {
-        if (!cancelled) {
-          setRemoteRoles(
-            page.items.map((item: any) => ({
-              code: String(item.code ?? item.id ?? ""),
-              name: String(item.name ?? item.code ?? "自定义角色"),
-              permissions: Array.isArray(item.permissions)
-                ? item.permissions
-                : [],
-            })),
-          );
-        }
-      })
-      .catch(() => {
-        if (!cancelled) setRemoteRoles([]);
-      });
-    return () => {
-      cancelled = true;
-    };
+    const scope = isPlatform ? "platform" : "merchant";
+    const targetMerchant = isPlatform ? undefined : merchantId;
+    const [rolesRes, bindingsRes] = await Promise.allSettled([
+      api.query<any>("roles", scope, targetMerchant),
+      api.query<any>("roleBindings", scope, targetMerchant),
+    ]);
+    if (rolesRes.status === "fulfilled") {
+      setRemoteRoles(
+        rolesRes.value.items.map((item: any) => ({
+          id: String(item.id ?? ""),
+          code: String(item.code ?? item.id ?? ""),
+          name: String(item.name ?? item.code ?? "自定义角色"),
+          scopeType: String(
+            item.scopeType ?? (isPlatform ? "PLATFORM" : "MERCHANT"),
+          ),
+          scopeId: String(item.scopeId ?? ""),
+          permissions: Array.isArray(item.permissions) ? item.permissions : [],
+          enabled: item.enabled !== false,
+        })),
+      );
+    } else {
+      setRemoteRoles([]);
+    }
+    if (bindingsRes.status === "fulfilled") {
+      setRemoteBindings(
+        bindingsRes.value.items.map((item: any) => ({
+          id: String(item.id ?? ""),
+          ownerId: String(item.ownerId ?? ""),
+          scopeType: String(item.scopeType ?? ""),
+          scopeId: String(item.scopeId ?? ""),
+          roleId: String(item.roleId ?? ""),
+          enabled: Boolean(item.enabled),
+        })),
+      );
+    } else {
+      setRemoteBindings([]);
+    }
   }, [isPlatform, merchantId, canManageRoles]);
+
+  useEffect(() => {
+    void loadGovernanceRoles();
+  }, [loadGovernanceRoles]);
+
+  const roleById = new Map(remoteRoles.map((r) => [r.id, r]));
+  const activeCountByRole = new Map<string, number>();
+  for (const b of remoteBindings) {
+    if (b.enabled) {
+      activeCountByRole.set(b.roleId, (activeCountByRole.get(b.roleId) ?? 0) + 1);
+    }
+  }
 
   const scopeLabel = isPlatform
     ? "平台"
@@ -1106,85 +2261,91 @@ export function PermissionsPage({
   const roles = api.isLive()
     ? [
         {
+          id: "session-self",
           name: liveRoles.length ? liveRoles.join(" / ") : "当前登录身份",
           scope: `${scopeLabel} · 当前会话`,
           members: 1,
           permissions: livePermissions.length,
           color: "blue",
+          bindableRoleId: "",
         },
         ...remoteRoles.map((item, idx) => ({
+          id: item.id || item.code,
           name: `${item.name} (${item.code})`,
-          scope: scopeLabel,
-          members: 0,
+          scope: `${scopeLabel} · ${item.id}`,
+          members: activeCountByRole.get(item.id) ?? 0,
           permissions: item.permissions.length,
           color: ["purple", "orange", "green"][idx % 3],
+          bindableRoleId: item.id,
         })),
       ]
     : isPlatform
       ? [
           {
+            id: "demo-admin",
             name: "平台管理员",
             scope: "平台",
             members: 2,
-            permissions: 38,
+            permissions: 10,
             color: "blue",
+            bindableRoleId: "role_demo_admin",
           },
           {
+            id: "demo-reviewer",
             name: "商品审核员",
             scope: "平台",
             members: 4,
-            permissions: 12,
+            permissions: 4,
             color: "purple",
+            bindableRoleId: "role_demo_reviewer",
           },
           {
+            id: "demo-finance",
             name: "财务核验员",
             scope: "平台",
             members: 2,
-            permissions: 9,
+            permissions: 2,
             color: "orange",
+            bindableRoleId: "role_demo_finance",
           },
           {
+            id: "demo-support",
             name: "售后专员",
             scope: "平台",
             members: 3,
-            permissions: 11,
+            permissions: 2,
             color: "green",
+            bindableRoleId: "role_demo_support",
           },
         ]
       : [
           {
+            id: "m-owner",
             name: "店铺负责人",
             scope: "演示商家",
             members: 1,
-            permissions: 24,
+            permissions: 16,
             color: "blue",
-          },
-          {
-            name: "商品管理员",
-            scope: "演示商家",
-            members: 2,
-            permissions: 12,
-            color: "purple",
-          },
-          {
-            name: "订单专员",
-            scope: "演示商家",
-            members: 3,
-            permissions: 9,
-            color: "orange",
-          },
-          {
-            name: "售后专员",
-            scope: "演示商家",
-            members: 1,
-            permissions: 8,
-            color: "green",
+            bindableRoleId: "",
           },
         ];
+
+  const toggleCreatePermission = (code: string) => {
+    setSelectedPermissions((prev) =>
+      prev.includes(code)
+        ? prev.filter((item) => item !== code)
+        : [...prev, code],
+    );
+  };
+
   const createRole = async (event: FormEvent) => {
     event.preventDefault();
     if (!roleName.trim() || !roleCode.trim()) {
       onNotify("请填写角色名称和编码", "warning");
+      return;
+    }
+    if (selectedPermissions.length === 0) {
+      onNotify("请至少勾选一项受控权限码", "warning");
       return;
     }
     setRoleBusy(true);
@@ -1196,17 +2357,10 @@ export function PermissionsPage({
           scopeId: isPlatform ? "" : merchantId,
           code: normalizedCode,
           name: roleName.trim(),
-          permissions: [rolePermission],
+          permissions: selectedPermissions,
         });
-        setRemoteRoles((prev) => [
-          ...prev.filter((item) => item.code !== normalizedCode),
-          {
-            code: normalizedCode,
-            name: roleName.trim(),
-            permissions: [rolePermission],
-          },
-        ]);
-        onNotify("角色已创建并写入服务端", "success");
+        await loadGovernanceRoles();
+        onNotify("自定义角色已创建并写入服务端", "success");
       } else onNotify("演示角色已创建", "success");
       setRoleModal(false);
       setRoleName("");
@@ -1220,26 +2374,192 @@ export function PermissionsPage({
       setRoleBusy(false);
     }
   };
+
+  const toggleGrantPreset = (code: string) => {
+    setGrantRoles((prev) =>
+      prev.includes(code)
+        ? prev.filter((item) => item !== code)
+        : [...prev, code],
+    );
+  };
+
+  const submitGrantPlatformRoles = async (event: FormEvent) => {
+    event.preventDefault();
+    const targetUser = grantUserId.trim();
+    if (!targetUser) {
+      setGrantError("请填写目标账号的 User ID（例如 usr_...）");
+      return;
+    }
+    setGrantBusy(true);
+    setGrantError("");
+    try {
+      if (api.isLive()) {
+        await api.runCommand("platform.roles", {
+          userId: targetUser,
+          roles: grantRoles,
+        });
+        await loadGovernanceRoles();
+      }
+      onNotify(
+        grantRoles.length > 0
+          ? `已向账号 ${targetUser} 授予平台角色：${grantRoles.join(" / ")}`
+          : `已清空账号 ${targetUser} 的平台预置角色`,
+        "success",
+      );
+      setGrantModal(false);
+      setGrantUserId("");
+    } catch (cause) {
+      const msg = cause instanceof Error ? cause.message : "授予平台角色失败";
+      setGrantError(msg);
+    } finally {
+      setGrantBusy(false);
+    }
+  };
+
+  const openBindModal = (prefillRoleId?: string, prefillUserId?: string) => {
+    setBindError("");
+    const defaultScope = isPlatform ? "PLATFORM" : "MERCHANT";
+    setBindScopeType(defaultScope);
+    setBindScopeId(defaultScope === "MERCHANT" ? merchantId : "");
+    setBindRoleId(prefillRoleId || remoteRoles[0]?.id || "");
+    setBindUserId(prefillUserId || "");
+    setBindEnabled(true);
+    setBindModal(true);
+  };
+
+  const submitRoleBinding = async (event: FormEvent) => {
+    event.preventDefault();
+    const targetUser = bindUserId.trim();
+    const targetRole = bindRoleId.trim();
+    const effectiveScopeId =
+      bindScopeType === "PLATFORM" ? "" : bindScopeId.trim();
+    if (!targetUser) {
+      setBindError("请填写目标用户 ID（例如 usr_...）");
+      return;
+    }
+    if (!targetRole) {
+      setBindError("请选择或输入要绑定的角色 ID（roleId）");
+      return;
+    }
+    if (bindScopeType === "MERCHANT" && !effectiveScopeId) {
+      setBindError("商家作用域绑定必须填写商家主体 ID（scopeId）");
+      return;
+    }
+    setBindBusy(true);
+    setBindError("");
+    try {
+      if (api.isLive()) {
+        await api.runCommand("role.binding", {
+          userId: targetUser,
+          roleId: targetRole,
+          scopeType: bindScopeType,
+          scopeId: effectiveScopeId,
+          enabled: bindEnabled,
+        });
+        await loadGovernanceRoles();
+      }
+      onNotify(
+        bindEnabled
+          ? `已将角色 ${targetRole} 绑定至用户 ${targetUser}`
+          : `已解除用户 ${targetUser} 的角色绑定 ${targetRole}`,
+        "success",
+      );
+      setBindModal(false);
+      setBindUserId("");
+    } catch (cause) {
+      const msg = cause instanceof Error ? cause.message : "角色绑定变更失败";
+      setBindError(msg);
+    } finally {
+      setBindBusy(false);
+    }
+  };
+
+  const toggleExistingBinding = async (binding: RemoteBindingItem) => {
+    if (!api.isLive()) return;
+    try {
+      await api.runCommand("role.binding", {
+        userId: binding.ownerId,
+        roleId: binding.roleId,
+        scopeType: binding.scopeType,
+        scopeId: binding.scopeType === "PLATFORM" ? "" : binding.scopeId,
+        enabled: !binding.enabled,
+      });
+      await loadGovernanceRoles();
+      onNotify(
+        !binding.enabled ? "角色绑定已恢复启用" : "角色绑定已停用解绑",
+        "info",
+      );
+    } catch (cause) {
+      onNotify(
+        cause instanceof Error ? cause.message : "切换绑定状态失败",
+        "warning",
+      );
+    }
+  };
+
+  const permissionChoices = isPlatform
+    ? PLATFORM_PERMISSION_CODES
+    : MERCHANT_PERMISSION_CODES;
+
   return (
     <div className="list-page">
       <PageTitle
         eyebrow="ACCESS CONTROL"
-        title={isPlatform ? "角色与权限" : "员工与权限"}
+        title={isPlatform ? "角色与权限治理" : "员工与权限"}
         desc={
           isPlatform
-            ? "按岗位分配权限，平台角色和商家角色相互隔离。"
+            ? "基于 PermissionCatalog 动态分配平台预置岗位（REVIEWER / FINANCE / SUPPORT）与自定义角色成员绑定，变更实时递增权限版本。"
             : "给员工分配岗位，只能看到需要处理的内容。"
         }
         action={
-          <button
-            className="btn btn-primary"
-            disabled={!canManageRoles}
-            title={canManageRoles ? undefined : "当前账号无角色管理权限"}
-            onClick={() => setRoleModal(true)}
-          >
-            <Icon name="plus" size={16} />
-            新建角色
-          </button>
+          <div className="page-title-actions">
+            {isPlatform && (
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={!isAdmin}
+                title={
+                  isAdmin
+                    ? undefined
+                    : "仅平台管理员（ADMIN）可执行授予平台角色（platform.roles）"
+                }
+                onClick={() => {
+                  setGrantError("");
+                  setGrantModal(true);
+                }}
+              >
+                <Icon name="shield" size={16} />
+                授予平台角色
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn btn-secondary"
+              disabled={!canManageRoles}
+              title={canManageRoles ? undefined : "当前账号无角色绑定权限"}
+              onClick={() => openBindModal()}
+            >
+              <Icon name="users" size={16} />
+              绑定自定义角色
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              disabled={!canManageRoles}
+              title={canManageRoles ? undefined : "当前账号无角色管理权限"}
+              onClick={() => {
+                setSelectedPermissions(
+                  isPlatform
+                    ? ["platform.catalog.manage"]
+                    : ["merchant.inventory.adjust"],
+                );
+                setRoleModal(true);
+              }}
+            >
+              <Icon name="plus" size={16} />
+              新建角色
+            </button>
+          </div>
         }
       />
       <div className="permission-notice">
@@ -1247,87 +2567,374 @@ export function PermissionsPage({
           <Icon name="shield" size={18} />
         </div>
         <div>
-          <b>权限调整会立即生效</b>
+          <b>权限调整会立即在服务端生效</b>
           <span>
-            菜单只是入口，服务端还会再次校验。商家成员无法访问平台审核和其他商家的订单。
+            菜单仅作导航可见性过滤，所有命令与查询均由服务端校验 Bearer 会话与动态 RoleBinding；新注册用户可在登录后的引导卡片复制自己的 User ID（usr_...）交由管理员授权。
           </span>
         </div>
-        <Icon name="question" size={17} />
       </div>
       <div className="role-grid">
         {roles.map((role) => (
-          <div className="role-card" key={role.name}>
+          <div className="role-card" key={role.id}>
             <div className={`role-avatar role-${role.color}`}>
               <Icon name="users" size={21} />
             </div>
             <div className="role-body">
               <div className="role-title">
                 <b>{role.name}</b>
-                <button
-                  className="icon-button small"
-                  disabled
-                  title="更多角色操作将在后续步骤提供"
-                >
-                  <Icon name="more" size={16} />
-                </button>
               </div>
               <span className="role-scope">{role.scope}</span>
               <div className="role-meta">
                 <span>
-                  <b>{role.members}</b> 人员
+                  <b>{role.members}</b> 绑定人员
                 </span>
                 <span>
                   <b>{role.permissions}</b> 项权限
                 </span>
               </div>
-              <button
-                className="role-edit"
-                disabled
-                title="角色成员绑定与权限编辑界面将在后续步骤提供"
-              >
-                管理权限 <Icon name="arrow" size={14} />
-              </button>
+              {role.bindableRoleId ? (
+                <button
+                  type="button"
+                  className="role-edit"
+                  disabled={!canManageRoles}
+                  title={
+                    canManageRoles ? undefined : "当前账号无角色绑定管理权限"
+                  }
+                  onClick={() => openBindModal(role.bindableRoleId)}
+                >
+                  绑定成员到此角色 <Icon name="arrow" size={14} />
+                </button>
+              ) : (
+                <span className="role-scope role-scope-note">
+                  当前登录会话实时权限摘要
+                </span>
+              )}
             </div>
           </div>
         ))}
       </div>
+
       <Panel
-        title="最近的权限变更"
+        title="已登记角色成员绑定（RoleBinding）"
         action={
-          <button
-            className="link-button"
-            disabled
-            title="完整权限审计日志查询将在后续步骤提供"
-          >
-            查看全部 <Icon name="arrow" size={14} />
-          </button>
+          api.isLive() && canManageRoles ? (
+            <button
+              type="button"
+              className="link-button"
+              onClick={() => void loadGovernanceRoles()}
+            >
+              <Icon name="refresh" size={14} /> 刷新绑定列表
+            </button>
+          ) : undefined
         }
       >
-        {api.isLive() ? (
-          <div className="empty-inline">
-            成员角色授权界面与权限审计时间线将在后续步骤提供。
-          </div>
-        ) : (
+        {!api.isLive() ? (
           <div className="audit-list">
             <div>
               <Avatar text="管" />
               <span>
-                <b>平台管理员</b> 给 <strong>商品审核员</strong>{" "}
-                增加了“审核清仓商品”权限<small>今天 10:24 · 变更成功</small>
+                <b>平台管理员</b> 授予演示账号 <strong>REVIEWER / FINANCE</strong>{" "}
+                岗位权限<small>演示模式 · 实时环境将展示真实 RoleBinding 列表</small>
               </span>
             </div>
           </div>
+        ) : !canManageRoles ? (
+          <div className="empty-inline">
+            当前账号无角色管理读取权限（需 {isPlatform ? "platform.role.manage" : "merchant.staff.manage"}）。
+          </div>
+        ) : remoteBindings.length === 0 ? (
+          <div className="empty-inline">
+            暂无角色绑定记录，点击右上角「授予平台角色」或「绑定自定义角色」即可完成成员授权。
+          </div>
+        ) : (
+          <div className="data-table role-bindings-table">
+            <div className="data-thead">
+              <span>被授权用户 ID（ownerId）</span>
+              <span>绑定角色（编码 / ID）</span>
+              <span>作用域</span>
+              <span>状态</span>
+              <span>操作</span>
+            </div>
+            {remoteBindings.map((binding) => {
+              const role = roleById.get(binding.roleId);
+              const isAdminRole = role?.code === "ADMIN";
+              return (
+                <div className="data-tr" key={binding.id}>
+                  <span>
+                    <b>{binding.ownerId}</b>
+                    <small>{binding.id}</small>
+                  </span>
+                  <span>
+                    <b>
+                      {role ? `${role.name} (${role.code})` : binding.roleId}
+                    </b>
+                    <small>{binding.roleId}</small>
+                  </span>
+                  <span>
+                    {binding.scopeType}
+                    {binding.scopeId ? ` · ${binding.scopeId}` : ""}
+                  </span>
+                  <span>
+                    <StatusBadge
+                      status={binding.enabled ? "启用中" : "已停用"}
+                    />
+                  </span>
+                  <span className="row-actions">
+                    <button
+                      type="button"
+                      className="link-button"
+                      disabled={isAdminRole}
+                      title={
+                        isAdminRole
+                          ? "系统管理员（ADMIN）绑定受保护，不可在此处停用"
+                          : undefined
+                      }
+                      onClick={() => void toggleExistingBinding(binding)}
+                    >
+                      {binding.enabled ? "解除绑定" : "恢复绑定"}
+                    </button>
+                  </span>
+                </div>
+              );
+            })}
+          </div>
         )}
       </Panel>
+
+      {/* Grant Preset Platform Roles Modal (platform.roles) */}
+      {grantModal && isPlatform && (
+        <div className="modal-backdrop" onClick={() => setGrantModal(false)}>
+          <div
+            className="editor-modal detail-modal"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="modal-header">
+              <div>
+                <span className="eyebrow">GRANT PLATFORM ROLES</span>
+                <h2>授予平台预置角色（platform.roles）</h2>
+              </div>
+              <button
+                type="button"
+                className="icon-button"
+                onClick={() => setGrantModal(false)}
+                aria-label="关闭授予平台角色弹窗"
+              >
+                <Icon name="close" size={20} />
+              </button>
+            </div>
+            <form
+              className="editor-body detail-modal-body"
+              onSubmit={submitGrantPlatformRoles}
+            >
+              <div className="section-tip">
+                <Icon name="shield" size={17} />
+                <span>
+                  该操作将目标用户的平台预置岗位替换为下方所选集合（自定义角色不受影响；全不选则收回全部预置岗位）。
+                </span>
+              </div>
+              <label className="form-field">
+                <span>
+                  目标用户 ID（userId） <em>*</em>
+                </span>
+                <input
+                  value={grantUserId}
+                  onChange={(e) => setGrantUserId(e.target.value)}
+                  placeholder="输入已注册账号的 User ID，例如 usr_..."
+                />
+              </label>
+              <div className="form-field mt-14">
+                <span>勾选要授予的平台岗位（可多选）</span>
+                <div className="preset-role-checklist">
+                  {PLATFORM_PRESET_OPTIONS.map((opt) => (
+                    <label className="preset-role-option" key={opt.code}>
+                      <input
+                        type="checkbox"
+                        checked={grantRoles.includes(opt.code)}
+                        onChange={() => toggleGrantPreset(opt.code)}
+                      />
+                      <div>
+                        <b>{opt.label}</b>
+                        <small>{opt.desc}</small>
+                      </div>
+                    </label>
+                  ))}
+                </div>
+              </div>
+              {grantError && (
+                <div className="form-error">
+                  <Icon name="alert" size={15} />
+                  <span>{grantError}</span>
+                </div>
+              )}
+              <div className="modal-footer modal-form-footer">
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => setGrantModal(false)}
+                >
+                  取消
+                </button>
+                <button
+                  type="submit"
+                  className="btn btn-primary"
+                  disabled={grantBusy}
+                >
+                  {grantBusy ? "授权提交中…" : "确认授予平台角色"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Bind Custom Role Modal (role.binding) */}
+      {bindModal && (
+        <div className="modal-backdrop" onClick={() => setBindModal(false)}>
+          <div
+            className="editor-modal detail-modal"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="modal-header">
+              <div>
+                <span className="eyebrow">ROLE BINDING</span>
+                <h2>绑定自定义角色（role.binding）</h2>
+              </div>
+              <button
+                type="button"
+                className="icon-button"
+                onClick={() => setBindModal(false)}
+                aria-label="关闭绑定自定义角色弹窗"
+              >
+                <Icon name="close" size={20} />
+              </button>
+            </div>
+            <form
+              className="editor-body detail-modal-body"
+              onSubmit={submitRoleBinding}
+            >
+              <div className="form-grid">
+                <label className="form-field full">
+                  <span>
+                    目标用户 ID（userId） <em>*</em>
+                  </span>
+                  <input
+                    value={bindUserId}
+                    onChange={(e) => setBindUserId(e.target.value)}
+                    placeholder="输入目标用户 ID，例如 usr_..."
+                  />
+                </label>
+                <label className="form-field">
+                  <span>
+                    作用域类型（scopeType） <em>*</em>
+                  </span>
+                  <select
+                    value={bindScopeType}
+                    onChange={(e) => {
+                      const next = e.target.value as "PLATFORM" | "MERCHANT";
+                      setBindScopeType(next);
+                      if (next === "PLATFORM") setBindScopeId("");
+                      else if (!bindScopeId) setBindScopeId(merchantId);
+                    }}
+                  >
+                    <option value="PLATFORM">PLATFORM（平台作用域）</option>
+                    <option value="MERCHANT">MERCHANT（商家作用域）</option>
+                  </select>
+                </label>
+                <label className="form-field">
+                  <span>
+                    作用域主体 ID（scopeId）
+                    {bindScopeType === "MERCHANT" && <em> *</em>}
+                  </span>
+                  <input
+                    value={bindScopeType === "PLATFORM" ? "" : bindScopeId}
+                    disabled={bindScopeType === "PLATFORM"}
+                    onChange={(e) => setBindScopeId(e.target.value)}
+                    placeholder={
+                      bindScopeType === "PLATFORM"
+                        ? "平台作用域自动为空"
+                        : "输入商家 ID，例如 mer_..."
+                    }
+                  />
+                </label>
+                <label className="form-field full">
+                  <span>
+                    选择或输入角色 ID（roleId） <em>*</em>
+                  </span>
+                  {remoteRoles.length > 0 ? (
+                    <select
+                      value={bindRoleId}
+                      onChange={(e) => setBindRoleId(e.target.value)}
+                    >
+                      <option value="">-- 请选择已创建的角色 --</option>
+                      {remoteRoles.map((r) => (
+                        <option key={r.id} value={r.id}>
+                          {r.name} ({r.code}) · {r.id}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      value={bindRoleId}
+                      onChange={(e) => setBindRoleId(e.target.value)}
+                      placeholder="请先创建自定义角色或输入 role_..."
+                    />
+                  )}
+                </label>
+                <div className="form-field full">
+                  <span>绑定生效状态（enabled）</span>
+                  <div className="check-group">
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={bindEnabled}
+                        onChange={(e) => setBindEnabled(e.target.checked)}
+                      />
+                      启用该角色绑定（取消勾选则解除绑定）
+                    </label>
+                  </div>
+                </div>
+              </div>
+              {bindError && (
+                <div className="form-error">
+                  <Icon name="alert" size={15} />
+                  <span>{bindError}</span>
+                </div>
+              )}
+              <div className="modal-footer modal-form-footer">
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => setBindModal(false)}
+                >
+                  取消
+                </button>
+                <button
+                  type="submit"
+                  className="btn btn-primary"
+                  disabled={bindBusy}
+                >
+                  {bindBusy ? "保存中…" : "确认提交绑定"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Create Role Modal (role.create) */}
       {roleModal && (
-        <div className="modal-backdrop">
-          <div className="editor-modal role-modal">
+        <div className="modal-backdrop" onClick={() => setRoleModal(false)}>
+          <div
+            className="editor-modal role-modal"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="modal-header">
               <div>
                 <span className="eyebrow">ROLE MANAGEMENT</span>
-                <h2>新建角色</h2>
+                <h2>新建自定义角色（role.create）</h2>
               </div>
               <button
+                type="button"
                 className="icon-button"
                 onClick={() => setRoleModal(false)}
               >
@@ -1335,55 +2942,52 @@ export function PermissionsPage({
               </button>
             </div>
             <form className="editor-body" onSubmit={createRole}>
-              <label className="form-field">
-                <span>
-                  角色名称 <em>*</em>
-                </span>
-                <input
-                  value={roleName}
-                  onChange={(event) => setRoleName(event.target.value)}
-                  placeholder="例如：库存编辑员"
-                />
-              </label>
-              <label className="form-field">
-                <span>
-                  角色编码 <em>*</em>
-                </span>
-                <input
-                  value={roleCode}
-                  onChange={(event) => setRoleCode(event.target.value)}
-                  placeholder="例如：STOCK_EDITOR"
-                />
-              </label>
-              <label className="form-field">
-                <span>首个权限</span>
-                <select
-                  value={rolePermission}
-                  onChange={(event) => setRolePermission(event.target.value)}
-                >
-                  {(isPlatform
-                    ? [
-                        "platform.catalog.manage",
-                        "platform.order.read",
-                        "platform.aftersales.decide",
-                        "platform.payment.verify",
-                      ]
-                    : [
-                        "merchant.inventory.adjust",
-                        "merchant.order.ship",
-                        "merchant.quote.reply",
-                        "merchant.aftersales.review",
-                      ]
-                  ).map((permission) => (
-                    <option key={permission}>{permission}</option>
-                  ))}
-                </select>
-              </label>
-              <div className="section-tip">
-                <Icon name="shield" size={17} />
-                <span>权限码由服务端受控，角色创建后还需要绑定成员。</span>
+              <div className="form-grid">
+                <label className="form-field">
+                  <span>
+                    角色名称 <em>*</em>
+                  </span>
+                  <input
+                    value={roleName}
+                    onChange={(event) => setRoleName(event.target.value)}
+                    placeholder="例如：商品巡检专员"
+                  />
+                </label>
+                <label className="form-field">
+                  <span>
+                    角色编码 <em>*</em>
+                  </span>
+                  <input
+                    value={roleCode}
+                    onChange={(event) => setRoleCode(event.target.value)}
+                    placeholder="例如：CATALOG_AUDITOR"
+                  />
+                </label>
               </div>
-              <div className="modal-footer">
+              <div className="form-field mt-14">
+                <span>
+                  勾选角色包含的受控权限码（PermissionCatalog） <em>*</em>
+                </span>
+                <div className="permission-code-grid">
+                  {permissionChoices.map((permission) => (
+                    <label key={permission} className="live-category-chip">
+                      <input
+                        type="checkbox"
+                        checked={selectedPermissions.includes(permission)}
+                        onChange={() => toggleCreatePermission(permission)}
+                      />
+                      <span>{permission}</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+              <div className="section-tip mt-16">
+                <Icon name="shield" size={17} />
+                <span>
+                  权限码由服务端 PermissionCatalog 严格受控；创建后可通过「绑定自定义角色」将该角色授予指定用户。
+                </span>
+              </div>
+              <div className="modal-footer modal-form-footer">
                 <button
                   type="button"
                   className="btn btn-secondary"
@@ -1391,7 +2995,11 @@ export function PermissionsPage({
                 >
                   取消
                 </button>
-                <button className="btn btn-primary" disabled={roleBusy}>
+                <button
+                  type="submit"
+                  className="btn btn-primary"
+                  disabled={roleBusy}
+                >
                   {roleBusy ? "保存中…" : "创建角色"}
                 </button>
               </div>

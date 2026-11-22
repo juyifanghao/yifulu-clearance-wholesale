@@ -8,7 +8,7 @@
     "commands": 55,
     "openapi_paths": 80,
     "mini_pages": 12,
-    "admin_web_source_files": 34,
+    "admin_web_source_files": 35,
     "static_console_files": 3
   },
   "files": [
@@ -99,8 +99,8 @@
     },
     {
       "path": "clients/admin-web/src/App.tsx",
-      "bytes": 27416,
-      "sha256": "4cce2381bae31d5ce385df07e6adc041f11fd23eb078fe2ff0b9bdad31232717"
+      "bytes": 30287,
+      "sha256": "d3af0af03faa140530bfda7c816e6e3cfa45e8c16d1ffe3d7a7413dab4263125"
     },
     {
       "path": "clients/admin-web/src/components/MerchantProductVisual.tsx",
@@ -119,8 +119,8 @@
     },
     {
       "path": "clients/admin-web/src/components/ui.tsx",
-      "bytes": 20539,
-      "sha256": "dd05064818e322c1322f38188e1a53e73422bc9ba36a9b29932c527feb917ed1"
+      "bytes": 22326,
+      "sha256": "4cec9178e64df45ac89513f69214f27b5b8ef61baf2b90c1a18d000427d0409c"
     },
     {
       "path": "clients/admin-web/src/generated/contracts.ts",
@@ -149,18 +149,23 @@
     },
     {
       "path": "clients/admin-web/src/pages/Dashboards.tsx",
-      "bytes": 21037,
-      "sha256": "4c1161d57cb6e3db7673c7ce77aed9620ba422d32d60e1dab3ceb687659f5c30"
+      "bytes": 21233,
+      "sha256": "a389acfad55a463520f0b91848a81bb435b4671dd6386269c4d6872aabf88285"
     },
     {
       "path": "clients/admin-web/src/pages/Management.tsx",
-      "bytes": 49654,
-      "sha256": "a661b43f23d52b89408707d0ce083efec279ffb7d42575ec7071fe3a14b57493"
+      "bytes": 109850,
+      "sha256": "a82c68a46424e05ddff15d3b09f2d7a09bdb14cbff8bcd4c827bf15d33137e70"
+    },
+    {
+      "path": "clients/admin-web/src/pages/PlatformFinancePage.tsx",
+      "bytes": 56890,
+      "sha256": "207f37fd9bc885d18e6f9c609173a63091e1cfe817e24147d0200639f123c9fe"
     },
     {
       "path": "clients/admin-web/src/pages/Products.tsx",
-      "bytes": 39683,
-      "sha256": "d4b9918cdb65c17e11c6c0751fb3394b6ae8de80d53b9d242b319fdf357af18b"
+      "bytes": 62310,
+      "sha256": "1347d834c94a345dd5af9d7af9c8096e3d9f08b60d8fb549a419ba6317ebbe25"
     },
     {
       "path": "clients/admin-web/src/pages/merchant/ClearanceLotsPage.tsx",
@@ -209,18 +214,18 @@
     },
     {
       "path": "clients/admin-web/src/services/api.ts",
-      "bytes": 22559,
-      "sha256": "222b47baf4f9af14862bfb7c2b7cd45900fea6e26e525a1eb89b7041a4ff699f"
+      "bytes": 33139,
+      "sha256": "45bfe877eae0e40a42865674a3840f4730d233e6a4a5decffbed8781930c22f7"
     },
     {
       "path": "clients/admin-web/src/styles.css",
-      "bytes": 57302,
-      "sha256": "49239992221b405cfee719e0dc1fee7f0fff79d42d98ae4b3c28f546396fbafa"
+      "bytes": 64266,
+      "sha256": "6323bc69df5a1a267dc2460702fcc92d0f67473c3908b17f0d8dd74d3cd1d8f8"
     },
     {
       "path": "clients/admin-web/src/types.ts",
-      "bytes": 4802,
-      "sha256": "fc66ffd71d20f620b5775a3d36024548d341f23552b38a421fb84e3f9f0d4f78"
+      "bytes": 6896,
+      "sha256": "6e18fa70ab104c3d4abe8198f527a8ab5f893e0c4d0a6aa5cf1119e910efe5ce"
     },
     {
       "path": "clients/admin-web/src/vite-env.d.ts",
@@ -600,7 +605,7 @@
     {
       "path": "docs/00-交付与验证报告.md",
       "bytes": 5892,
-      "sha256": "b5e0dae9871f699350ba78ce4efe535d352656159a8f8e8fddadfaf9210cb5da"
+      "sha256": "86a7a644abcfdd15e5f754ab386de74af387959cd43f4b05cc56ac4d0a3208fc"
     },
     {
       "path": "docs/01-产品PRD-v1.1-工程评审修订版.md",
@@ -875,7 +880,7 @@
     {
       "path": "docs/实施验收报告-v2.1.md",
       "bytes": 2835,
-      "sha256": "7058c771e3cad81c956a0beb41d5d34e89a04d8acdec629e9d153a22a8a7a4ec"
+      "sha256": "31e9e617b16c4861044778b603383009ccd50b73b6f311137742c311aecd6389"
     },
     {
       "path": "docs/微信接入与资金边界.md",
@@ -1599,8 +1604,8 @@
     },
     {
       "path": "verification/js/client-verification.cjs",
-      "bytes": 57533,
-      "sha256": "2a606d651e252f0016d5ee2b406a08d9ddcd3328728510ad14c36149173a1c91"
+      "bytes": 61353,
+      "sha256": "0046bb419992aec863c7bf8acd4aa77c82b0365c76375687f011dcd7bcf57978"
     },
     {
       "path": "verification/js/supplier-console-smoke.mjs",
