@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { MerchantProductVisual } from "../../components/MerchantProductVisual";
-import { EmptyState, Icon } from "../../components/ui";
+import { CopyId, EmptyState, Icon, formatCategory, shortCode } from "../../components/ui";
 import { api } from "../../services/api";
 import type { Product, Quote, ToastMessage } from "../../types";
 import {
@@ -143,15 +143,14 @@ export function InquiriesPage({
   return (
     <div className="supplier-list-page inquiries-page">
       <SupplierPageHeading
-        title="清仓询价与报价"
-        description="集中回复买家议价需求，设置报价金额与有效期。"
+        title="客户询盘与报价"
         action={
           <button
             className="supplier-outline-button"
             onClick={() => exportQuotes(filtered)}
           >
             <Icon name="external" size={15} />
-            导出询价记录
+            导出记录
           </button>
         }
       />
@@ -244,7 +243,9 @@ export function InquiriesPage({
                   key={quote.id}
                   onClick={() => setSelectedId(quote.id)}
                 >
-                  <span className="inquiry-id">{quote.id}</span>
+                  <span className="inquiry-id">
+                    <CopyId id={quote.id} />
+                  </span>
                   <span className="inquiry-buyer">{quote.buyer}</span>
                   <span className="inquiry-product">
                     <b>{quote.product}</b>
@@ -385,7 +386,7 @@ function InquiryReply({
   return (
     <SupplierDrawer
       title={readonly ? "报价详情" : "回复询价"}
-      subtitle={`${quote.id} · ${quote.buyer}`}
+      subtitle={`${shortCode(quote.id)} · ${quote.buyer}`}
       onClose={onClose}
       className="inquiry-reply-drawer"
     >
@@ -394,7 +395,7 @@ function InquiryReply({
           <MerchantProductVisual product={product} />
           <div>
             <b>{quote.product}</b>
-            <span>{product.specs || product.category}</span>
+            <span>{product.specs || formatCategory(product.category)}</span>
             <small>
               需求量 {quote.quantity.toLocaleString()} {quote.unit ?? "件"}
             </small>

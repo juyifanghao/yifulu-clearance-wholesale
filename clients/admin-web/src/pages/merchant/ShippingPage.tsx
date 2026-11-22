@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { MerchantProductVisual } from "../../components/MerchantProductVisual";
-import { EmptyState, Icon } from "../../components/ui";
+import { CopyId, EmptyState, Icon, shortCode } from "../../components/ui";
 import { api } from "../../services/api";
 import type { Order, Product, ToastMessage } from "../../types";
 import {
@@ -38,15 +38,32 @@ const orderStatusTone = (status: Order["status"]) => {
   return "green";
 };
 
+const CARRIER_PILLS = [
+  "顺丰速运",
+  "中通快运",
+  "德邦快递",
+  "安能物流",
+  "京东物流",
+];
+
+const deliveryDisplayLabel = (delivery: Order["delivery"]) =>
+  delivery === "自提" ? "到店自提" : "快递发货";
+
 const orderVisualProduct = (order: Order, products: Product[]): Product => {
   const firstLine = order.lines?.[0];
   const matched = products.find(
     (product) =>
       product.id === firstLine?.stockId ||
+      product.id === firstLine?.listingId ||
       product.listingId === firstLine?.listingId ||
       (firstLine && product.title.includes(firstLine.title.split(" · ")[0])),
   );
-  if (matched) return matched;
+  if (matched) {
+    return {
+      ...matched,
+      imageUrl: order.imageUrl ?? firstLine?.imageUrl ?? matched.imageUrl,
+    };
+  }
   return {
     id: order.id,
     title: firstLine?.title ?? order.item,
@@ -59,8 +76,9 @@ const orderVisualProduct = (order: Order, products: Product[]): Product => {
     stock: firstLine?.quantity ?? 1,
     sold: 0,
     updatedAt: order.createdAt,
-    cover: "货",
+    cover: "品",
     accent: order.mode === "wholesale" ? "steel" : "wood",
+    imageUrl: order.imageUrl ?? firstLine?.imageUrl,
   };
 };
 
@@ -134,6 +152,11 @@ export function ShippingPage({
   const [drawerMode, setDrawerMode] = useState<DrawerMode>("detail");
   const [editorKey, setEditorKey] = useState(0);
   const [shipments, setShipments] = useState<MerchantShipment[]>([]);
+  const [quickBusyOrderId, setQuickBusyOrderId] = useState<string | null>(null);
+  const [rowPickupCodes, setRowPickupCodes] = useState<Record<string, string>>(
+    {},
+  );
+  const [rowVerifyBusyId, setRowVerifyBusyId] = useState<string | null>(null);
 
   const effectiveMerchantId =
     merchantId || orders[0]?.merchantId || products[0]?.merchantId || "";
@@ -224,18 +247,104 @@ export function ShippingPage({
     setEditorKey((value) => value + 1);
   };
 
+  const quickReadyPickup = async (order: Order) => {
+    if (!canShip) {
+      onNotify("当前岗位无发货备货权限", "warning");
+      return;
+    }
+    const active = Object.fromEntries(
+      (order.lines ?? [])
+        .map((line) => [line.id, Math.max(0, line.quantity - line.shipped)])
+        .filter(([, qty]) => Number(qty) > 0),
+    );
+    if (Object.keys(active).length === 0) {
+      onNotify("该订单商品已全部备妥", "info");
+      return;
+    }
+    const fallbackLoc =
+      order.deliveryInfo?.pickupPointId
+        ? ""
+        : order.deliveryInfo?.address && order.deliveryInfo.address !== "—"
+          ? order.deliveryInfo.address
+          : "门店自提处";
+    setQuickBusyOrderId(order.id);
+    try {
+      const updated = await api.shipOrder(order, {
+        quantities: active,
+        carrier: "",
+        trackingNo: "",
+        pickupLocation: fallbackLoc,
+        pickupExpiresAt: new Date(Date.now() + 7 * 86400_000).toISOString(),
+      });
+      onOrderChange(updated);
+      await reloadShipments();
+      setSelectedId(updated.id);
+      setTab(tabForOrder(updated));
+      setDrawerMode("detail");
+      onNotify("已备妥并通知买家到店自提（7天内有效）", "success");
+    } catch (cause) {
+      onNotify(
+        cause instanceof Error ? cause.message : "自提备货提交失败",
+        "warning",
+      );
+    } finally {
+      setQuickBusyOrderId(null);
+    }
+  };
+
+  const quickVerifyRowPickup = async (
+    order: Order,
+    shipment: MerchantShipment,
+  ) => {
+    if (!canVerifyPickup) {
+      onNotify("当前岗位无提货码核销权限", "warning");
+      return;
+    }
+    const code = (rowPickupCodes[shipment.id] ?? "").trim();
+    if (!code) {
+      onNotify("请先输入8位提货码", "warning");
+      return;
+    }
+    setRowVerifyBusyId(shipment.id);
+    try {
+      const verified = await verifyMerchantPickupCode(shipment.id, code);
+      setShipments((prev) =>
+        prev.map((s) => (s.id === verified.id ? verified : s)),
+      );
+      const completedLines = (order.lines ?? []).map((line) => ({
+        ...line,
+        shipped: line.quantity,
+        received: line.quantity,
+      }));
+      const completedOrder: Order = {
+        ...order,
+        status: "已完成",
+        state: "COMPLETED",
+        version: (order.version ?? 0) + 1,
+        lines: completedLines,
+      };
+      onOrderChange(completedOrder);
+      setSelectedId(order.id);
+      setTab("DONE");
+      onNotify("提货码核销成功，订单已完成交接", "success");
+    } catch (cause) {
+      onNotify(formatMerchantError(cause, "提货码核销未通过"), "warning");
+    } finally {
+      setRowVerifyBusyId(null);
+    }
+  };
+
   return (
     <div className="supplier-list-page shipping-page">
       <SupplierPageHeading
         title="订单发货"
-        description="核对收货信息、填写物流发货，并对门店自提订单在线核销买家提货码。"
         action={
           <button
             className="supplier-outline-button"
             onClick={() => exportOrders(filtered)}
           >
             <Icon name="external" size={15} />
-            导出订单
+            导出 CSV
           </button>
         }
       />
@@ -245,20 +354,20 @@ export function ShippingPage({
           {
             label: "待发货订单",
             value: counts.WAIT,
-            helper: counts.WAIT ? "含优先处理订单" : "当前已全部处理",
+            helper: counts.WAIT ? "优先安排出库" : "当前已全部处理",
             onClick: () => setTab("WAIT"),
           },
           {
             label: "部分发货",
             value: counts.PARTIAL,
-            helper: "待完成剩余数量",
+            helper: "待发剩余数量",
             onClick: () => setTab("PARTIAL"),
           },
           {
-            label: "待核销自提",
+            label: "待自提核销",
             value: readyPickupShipments.length,
             dot: readyPickupShipments.length > 0 ? "orange" : "gray",
-            helper: "READY 状态凭码交接",
+            helper: "买家到店凭码核销",
             onClick: () => {
               setTab("SHIPPED");
               if (readyPickupShipments[0]) {
@@ -267,9 +376,9 @@ export function ShippingPage({
             },
           },
           {
-            label: "今天已发货",
+            label: "已发 / 配送中",
             value: todayShipped,
-            helper: "按当前已加载订单统计",
+            helper: "物流与自提合计",
           },
           {
             label: "已完成交接",
@@ -318,18 +427,18 @@ export function ShippingPage({
               onChange={(event) => setDelivery(event.target.value)}
               aria-label="发货方式"
             >
-              <option>全部方式</option>
-              <option>物流</option>
-              <option>自提</option>
+              <option value="全部方式">全部方式</option>
+              <option value="物流">快递发货</option>
+              <option value="自提">到店自提</option>
             </select>
             <button
               className="supplier-primary-button"
               onClick={() => {
                 void reloadShipments();
-                onNotify("筛选条件已应用", "info");
+                onNotify("已刷新订单与自提状态", "info");
               }}
             >
-              查询
+              刷新
             </button>
           </div>
           {loading ? (
@@ -351,13 +460,13 @@ export function ShippingPage({
                   />
                   <i />
                 </label>
-                <span>订单编号</span>
-                <span>采购企业</span>
-                <span>商品 / 规格</span>
+                <span>订单信息</span>
+                <span>收货联系人</span>
+                <span>商品与履约量</span>
                 <span>订单金额</span>
-                <span>发货状态</span>
+                <span>状态</span>
                 <span>下单时间</span>
-                <span>操作</span>
+                <span>快捷操作</span>
               </div>
               {filtered.map((order) => {
                 const lines = order.lines ?? [];
@@ -367,9 +476,10 @@ export function ShippingPage({
                   0,
                 );
                 const orderShips = shipmentsByOrder.get(order.id) ?? [];
-                const hasReadyPickup = orderShips.some(
+                const readyPickupShipment = orderShips.find(
                   (s) => s.method === "PICKUP" && s.state === "READY",
                 );
+                const hasReadyPickup = Boolean(readyPickupShipment);
                 return (
                   <div
                     className={`supplier-table-row ${
@@ -398,9 +508,14 @@ export function ShippingPage({
                       <i />
                     </label>
                     <span className="shipping-order-id">
-                      <b>{order.id}</b>
+                      <CopyId id={order.id} />
                       <small>
-                        {order.delivery} · {order.warehouse}
+                        {deliveryDisplayLabel(order.delivery)}
+                        {order.deliveryInfo?.pickupPointName
+                          ? ` · ${order.deliveryInfo.pickupPointName}`
+                          : order.warehouse
+                            ? ` · ${order.warehouse}`
+                            : ""}
                       </small>
                     </span>
                     <span className="shipping-buyer">{order.buyer}</span>
@@ -423,38 +538,74 @@ export function ShippingPage({
                           order.status,
                         )}`}
                       >
-                        {hasReadyPickup ? "待自提核销" : order.status}
+                        {hasReadyPickup ? "待自提" : order.status}
                       </i>
                     </span>
                     <span>{order.createdAt}</span>
-                    <span className="shipping-row-actions">
+                    <span
+                      className="shipping-row-actions"
+                      onClick={(event) => event.stopPropagation()}
+                    >
                       {order.status === "待发货" ||
                       order.status === "部分发货" ? (
-                        <button
-                          className="is-primary"
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            openShip(order.id);
-                          }}
-                        >
-                          {order.status === "部分发货" ? "继续发货" : "发货"}
-                        </button>
-                      ) : hasReadyPickup ? (
-                        <button
-                          className="is-primary"
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            openDetail(order.id);
-                          }}
-                        >
-                          核销提货码
-                        </button>
+                        order.delivery === "自提" ? (
+                          <button
+                            type="button"
+                            className="is-primary"
+                            disabled={
+                              !canShip || quickBusyOrderId === order.id
+                            }
+                            onClick={() => void quickReadyPickup(order)}
+                          >
+                            {quickBusyOrderId === order.id
+                              ? "通知中…"
+                              : "备妥通知自提"}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className="is-primary"
+                            onClick={() => openShip(order.id)}
+                          >
+                            {order.status === "部分发货" ? "继续发货" : "发货"}
+                          </button>
+                        )
+                      ) : readyPickupShipment ? (
+                        <div className="inline-pickup-verify">
+                          <input
+                            value={rowPickupCodes[readyPickupShipment.id] ?? ""}
+                            onChange={(e) =>
+                              setRowPickupCodes((prev) => ({
+                                ...prev,
+                                [readyPickupShipment.id]: e.target.value,
+                              }))
+                            }
+                            placeholder="输入提货码"
+                            aria-label="列表快捷提货码输入"
+                          />
+                          <button
+                            type="button"
+                            className="is-primary"
+                            disabled={
+                              !canVerifyPickup ||
+                              rowVerifyBusyId === readyPickupShipment.id
+                            }
+                            onClick={() =>
+                              void quickVerifyRowPickup(
+                                order,
+                                readyPickupShipment,
+                              )
+                            }
+                          >
+                            {rowVerifyBusyId === readyPickupShipment.id
+                              ? "核销…"
+                              : "立即核销"}
+                          </button>
+                        </div>
                       ) : (
                         <button
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            openDetail(order.id);
-                          }}
+                          type="button"
+                          onClick={() => openDetail(order.id)}
                         >
                           查看物流
                         </button>
@@ -474,20 +625,6 @@ export function ShippingPage({
           <div className="supplier-table-footer shipping-footer">
             <div>
               <span>已选 {selected.size} 单</span>
-              <button
-                disabled
-                title="每笔订单需核对独立物流单号或自提信息，请逐单确认发货"
-              >
-                <Icon name="package" size={14} />
-                批量发货
-              </button>
-              <button
-                disabled
-                title="电子面单打印将在后续步骤提供"
-              >
-                <Icon name="print" size={14} />
-                批量打印面单
-              </button>
             </div>
             <span>共 {filtered.length} 条</span>
           </div>
@@ -579,12 +716,14 @@ function OrderDrawer({
   const [carrier, setCarrier] = useState("顺丰速运");
   const [trackingNo, setTrackingNo] = useState("");
   const [pickupLocation, setPickupLocation] = useState(() => {
+    const snappedName = order.deliveryInfo?.pickupPointName;
     const addr = order.deliveryInfo?.address;
+    if (snappedName && addr && addr !== "—") return `${snappedName} · ${addr}`;
     if (addr && addr !== "—") return addr;
-    return `${order.warehouse ?? "默认仓"} · 自提区`;
+    return `${order.warehouse ?? "默认门店"} · 自提处`;
   });
   const [pickupExpiresAt, setPickupExpiresAt] = useState(
-    formatDateTimeInput(new Date(Date.now() + 24 * 3600_000)),
+    formatDateTimeInput(new Date(Date.now() + 7 * 86400_000)),
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -690,7 +829,7 @@ function OrderDrawer({
   return (
     <SupplierDrawer
       title={mode === "detail" ? "订单详情" : "发货确认"}
-      subtitle={`订单 ${order.id} · ${order.status}`}
+      subtitle={`${shortCode(order.id)} · ${order.status}`}
       onClose={onClose}
       className="order-drawer"
     >
@@ -699,7 +838,11 @@ function OrderDrawer({
           <MerchantProductVisual product={product} />
           <div>
             <b>{lines[0]?.title ?? order.item}</b>
-            <span>{order.deliveryInfo?.address ?? "—"}</span>
+            <span>
+              {order.deliveryInfo?.pickupPointName
+                ? `${order.deliveryInfo.pickupPointName} · ${order.deliveryInfo.address}`
+                : (order.deliveryInfo?.address ?? "—")}
+            </span>
             <small>
               应发 {total.toLocaleString()} · 已发 {shipped.toLocaleString()}
             </small>
@@ -709,26 +852,31 @@ function OrderDrawer({
         {mode === "detail" ? (
           <dl className="order-info-list">
             <div>
-              <dt>采购企业</dt>
-              <dd>{order.buyer}</dd>
+              <dt>订单编号</dt>
+              <dd>
+                <CopyId id={order.id} />
+              </dd>
             </div>
             <div>
               <dt>收货人</dt>
               <dd>
-                {order.deliveryInfo?.receiver} · {order.deliveryInfo?.phone}
+                {order.deliveryInfo?.receiver || order.buyer}
+                {order.deliveryInfo?.phone
+                  ? ` · ${order.deliveryInfo.phone}`
+                  : ""}
               </dd>
             </div>
             <div>
-              <dt>收货 / 自提地址</dt>
-              <dd>{order.deliveryInfo?.address ?? "—"}</dd>
+              <dt>收货或自提地点</dt>
+              <dd>
+                {order.deliveryInfo?.pickupPointName
+                  ? `${order.deliveryInfo.pickupPointName} · ${order.deliveryInfo.address}`
+                  : (order.deliveryInfo?.address ?? "—")}
+              </dd>
             </div>
             <div>
               <dt>交付方式</dt>
-              <dd>{order.delivery}</dd>
-            </div>
-            <div>
-              <dt>发货仓库</dt>
-              <dd>{order.warehouse ?? "默认仓"}</dd>
+              <dd>{deliveryDisplayLabel(order.delivery)}</dd>
             </div>
             <div>
               <dt>订单金额</dt>
@@ -738,18 +886,16 @@ function OrderDrawer({
         ) : (
           <div className="shipment-compact-info">
             <div>
-              <span>采购企业</span>
+              <span>收货联系人</span>
               <b>{order.buyer}</b>
             </div>
             <div>
-              <span>收货地址</span>
+              <span>收货或自提地址</span>
               <b>{order.deliveryInfo?.address ?? "—"}</b>
             </div>
             <div>
-              <span>交付信息</span>
-              <b>
-                {order.delivery} · {order.warehouse ?? "默认仓"}
-              </b>
+              <span>交付方式</span>
+              <b>{deliveryDisplayLabel(order.delivery)}</b>
             </div>
           </div>
         )}
@@ -810,7 +956,7 @@ function OrderDrawer({
                         <div className="merchant-shipment-head">
                           <b>
                             {shipment.method === "PICKUP"
-                              ? `自提单 ${shipment.id}`
+                              ? `门店自提单 ${shortCode(shipment.id)}`
                               : `${shipment.carrier} · ${shipment.trackingNo}`}
                           </b>
                           <i
@@ -823,15 +969,15 @@ function OrderDrawer({
                             }`}
                           >
                             {shipment.state === "READY"
-                              ? "待核销提货"
+                              ? "待自提"
                               : shipment.state === "RECEIVED"
-                                ? "已完成交接"
+                                ? "已提货"
                                 : "运输中"}
                           </i>
                         </div>
                         {shipment.method === "PICKUP" && (
                           <small>
-                            自提地点：{shipment.pickupLocation || "门店自提点"} ·
+                            自提门店：{shipment.pickupLocation || "门店自提处"} ·
                             有效期至{" "}
                             {shipment.pickupExpiresAt
                               .replace("T", " ")
@@ -841,7 +987,7 @@ function OrderDrawer({
                         {isReadyPickup && (
                           <div className="merchant-pickup-verify-box">
                             <label className="supplier-form-field">
-                              <span>核销提货码</span>
+                              <span>8位提货码核销</span>
                               <div className="merchant-pickup-verify-row">
                                 <input
                                   value={pickupCodes[shipment.id] ?? ""}
@@ -852,7 +998,7 @@ function OrderDrawer({
                                       [shipment.id]: e.target.value,
                                     }));
                                   }}
-                                  placeholder="输入买家出示的自提核销码"
+                                  placeholder="输入提货码"
                                   aria-label="核销提货码输入框"
                                 />
                                 <button
@@ -873,7 +1019,7 @@ function OrderDrawer({
                                 >
                                   {verifyingShipmentId === shipment.id
                                     ? "核销中…"
-                                    : "核销提货码"}
+                                    : "立即核销"}
                                 </button>
                               </div>
                             </label>
@@ -891,17 +1037,10 @@ function OrderDrawer({
                 </div>
               </>
             )}
-
-            <div className="supplier-readonly-note">
-              <Icon name="shield" size={16} />
-              <span>
-                提交前请核对物流公司与运单号，发货后买家将同步收到物流信息。
-              </span>
-            </div>
           </>
         ) : (
           <>
-            <div className="order-section-title">本次发货</div>
+            <div className="order-section-title">本次发货数量（已默认填满剩余可发量）</div>
             <div className="shipment-quantity-list">
               {lines.map((line) => {
                 const max = line.quantity - line.shipped;
@@ -909,7 +1048,7 @@ function OrderDrawer({
                   <label key={line.id}>
                     <span>
                       <b>{line.title}</b>
-                      <small>剩余 {max.toLocaleString()} 可发</small>
+                      <small>待发 {max.toLocaleString()} 件</small>
                     </span>
                     <div className="supplier-suffix-input">
                       <input
@@ -930,44 +1069,58 @@ function OrderDrawer({
               })}
             </div>
             {order.delivery === "物流" ? (
-              <div className="supplier-form-grid-2 shipment-logistics">
-                <label className="supplier-form-field">
-                  <span>
-                    物流公司 <em>*</em>
-                  </span>
-                  <select
-                    value={carrier}
-                    onChange={(event) => setCarrier(event.target.value)}
-                  >
-                    <option>顺丰速运</option>
-                    <option>京东物流</option>
-                    <option>德邦物流</option>
-                    <option>中通快运</option>
-                    <option>安能物流</option>
-                  </select>
-                </label>
-                <label className="supplier-form-field">
-                  <span>
-                    物流单号 <em>*</em>
-                  </span>
-                  <input
-                    value={trackingNo}
-                    onChange={(event) => setTrackingNo(event.target.value)}
-                    placeholder="请填写真实物流单号"
-                  />
-                </label>
-              </div>
+              <>
+                <div className="quick-pill-bar mb-10">
+                  {CARRIER_PILLS.map((pill) => (
+                    <button
+                      type="button"
+                      key={pill}
+                      className={`quick-pill ${
+                        carrier === pill ? "is-active" : ""
+                      }`}
+                      onClick={() => setCarrier(pill)}
+                    >
+                      {pill}
+                    </button>
+                  ))}
+                </div>
+                <div className="supplier-form-grid-2 shipment-logistics">
+                  <label className="supplier-form-field">
+                    <span>
+                      快递公司 <em>*</em>
+                    </span>
+                    <select
+                      value={carrier}
+                      onChange={(event) => setCarrier(event.target.value)}
+                    >
+                      {CARRIER_PILLS.map((c) => (
+                        <option key={c}>{c}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="supplier-form-field">
+                    <span>
+                      物流单号 <em>*</em>
+                    </span>
+                    <input
+                      value={trackingNo}
+                      onChange={(event) => setTrackingNo(event.target.value)}
+                      placeholder="请填写真实物流单号"
+                    />
+                  </label>
+                </div>
+              </>
             ) : (
               <div className="supplier-form-grid-2 shipment-logistics">
                 <label className="supplier-form-field">
-                  <span>自提地点</span>
+                  <span>自提门店地点</span>
                   <input
                     value={pickupLocation}
                     onChange={(event) => setPickupLocation(event.target.value)}
                   />
                 </label>
                 <label className="supplier-form-field">
-                  <span>自提有效期</span>
+                  <span>自提有效期（默认7天）</span>
                   <input
                     type="datetime-local"
                     value={pickupExpiresAt}
@@ -984,9 +1137,7 @@ function OrderDrawer({
             )}
             <div className="supplier-readonly-note">
               <Icon name="shield" size={16} />
-              <span>
-                本次最多可发 {remaining.toLocaleString()} 件。发货前请核对实物数量、收货地址与物流单号；重复提交不会生成第二次发货记录。
-              </span>
+              <span>本次最多可发 {remaining.toLocaleString()} 件。</span>
             </div>
           </>
         )}
@@ -994,27 +1145,35 @@ function OrderDrawer({
       <div className="supplier-drawer-footer order-drawer-footer">
         {mode === "detail" ? (
           <>
-            <button
-              className="supplier-outline-button"
-              disabled
-              title="电子面单打印将在后续步骤提供"
-            >
-              <Icon name="print" size={15} />
-              打印面单
-            </button>
-            {(order.status === "待发货" || order.status === "部分发货") && (
-              <button
-                className="supplier-primary-button wide"
-                disabled={!canShip}
-                onClick={() => onModeChange("ship")}
-              >
-                {canShip
-                  ? order.status === "部分发货"
-                    ? "继续发货"
-                    : "去发货"
-                  : "无发货权限"}
-              </button>
-            )}
+            <span />
+            {(order.status === "待发货" || order.status === "部分发货") &&
+              (order.delivery === "自提" ? (
+                <button
+                  type="button"
+                  className="supplier-primary-button wide"
+                  disabled={!canShip || busy}
+                  onClick={() => void confirmShipment()}
+                >
+                  {busy
+                    ? "通知中…"
+                    : canShip
+                      ? "备妥通知自提"
+                      : "无发货权限"}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="supplier-primary-button wide"
+                  disabled={!canShip}
+                  onClick={() => onModeChange("ship")}
+                >
+                  {canShip
+                    ? order.status === "部分发货"
+                      ? "继续发货"
+                      : "去发货"
+                    : "无发货权限"}
+                </button>
+              ))}
           </>
         ) : (
           <>

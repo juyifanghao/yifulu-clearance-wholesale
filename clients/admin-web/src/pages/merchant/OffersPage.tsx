@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ChangeEvent } from "react";
 import { MerchantProductVisual } from "../../components/MerchantProductVisual";
-import { EmptyState, Icon } from "../../components/ui";
+import { EmptyState, Icon, formatCategory } from "../../components/ui";
 import { api } from "../../services/api";
 import type {
   CategoryOption,
@@ -275,44 +275,26 @@ export function OffersPage({
     >
       <SupplierPageHeading
         title="商品与报价"
-        description="发布批发商品、维护阶梯报价与起订量，并对可补货库存执行实时增减。"
         action={
-          <>
-            <button
-              className="supplier-outline-button"
-              disabled={!canEdit}
-              title={canEdit ? undefined : "当前岗位无批发报价编辑权限"}
-              onClick={() => {
-                const first = pageRows[0] ?? wholesale[0];
-                if (!first) {
-                  onNotify("当前没有可编辑的批发商品", "warning");
-                  return;
-                }
-                setEditor(first);
-              }}
-            >
-              维护报价
-            </button>
-            <button
-              className="supplier-primary-button"
-              disabled={!canCreate || !isMerchantActive}
-              title={
-                !canCreate
-                  ? "当前岗位无发布批发商品权限"
-                  : !isMerchantActive
-                    ? `商家状态为 ${merchantState}，需平台审核通过后才可发布商品`
-                    : undefined
-              }
-              onClick={() => {
-                setEditor(null);
-                setStockTarget(null);
-                setCreating(true);
-              }}
-            >
-              <Icon name="plus" size={16} />
-              发布批发商品
-            </button>
-          </>
+          <button
+            className="supplier-primary-button"
+            disabled={!canCreate || !isMerchantActive}
+            title={
+              !canCreate
+                ? "当前岗位无发布批发商品权限"
+                : !isMerchantActive
+                  ? "店铺审核通过后即可发布商品"
+                  : undefined
+            }
+            onClick={() => {
+              setEditor(null);
+              setStockTarget(null);
+              setCreating(true);
+            }}
+          >
+            <Icon name="plus" size={16} />
+            发布批发商品
+          </button>
         }
       />
       <SupplierKpiStrip
@@ -373,9 +355,7 @@ export function OffersPage({
           <option value="全部商品分类">全部商品分类</option>
           {categories.map((item) => (
             <option key={item} value={item}>
-              {categoryLabelMap.get(item)
-                ? `${categoryLabelMap.get(item)} (${item})`
-                : item}
+              {categoryLabelMap.get(item) ?? formatCategory(item)}
             </option>
           ))}
         </select>
@@ -408,25 +388,6 @@ export function OffersPage({
         <span className="supplier-filter-spacer" />
         <button
           className="supplier-outline-button"
-          disabled={!canCreate || !isMerchantActive}
-          title={
-            !canCreate
-              ? "当前岗位无发布权限"
-              : !isMerchantActive
-                ? "商家需处于正常营业状态才可发布"
-                : undefined
-          }
-          onClick={() => {
-            setEditor(null);
-            setStockTarget(null);
-            setCreating(true);
-          }}
-        >
-          <Icon name="plus" size={14} />
-          新增商品
-        </button>
-        <button
-          className="supplier-primary-button"
           disabled={!canEdit}
           onClick={() => {
             if (!wholesale[0]) {
@@ -501,15 +462,18 @@ export function OffersPage({
                   <span>
                     <b>{product.title}</b>
                     <small>
-                      {categoryLabelMap.get(product.category)
-                        ? `${categoryLabelMap.get(product.category)} · ${product.category}`
-                        : product.category}
+                      {categoryLabelMap.get(product.category) ??
+                        formatCategory(product.category)}
                     </small>
                   </span>
                 </button>
                 <span className="offer-sku-cell">
-                  <b>{product.skuCode || "未设置 SKU"}</b>
-                  <small>{product.specs || product.category}</small>
+                  <b>{product.skuCode || "标准规格"}</b>
+                  <small>
+                    {product.specs ||
+                      (categoryLabelMap.get(product.category) ??
+                        formatCategory(product.category))}
+                  </small>
                 </span>
                 <span className="offer-price-cell">
                   <b>{priceRange(product)}</b>
@@ -609,15 +573,6 @@ export function OffersPage({
             </label>
             <span>已选 {selected.size} 项</span>
             <button onClick={batchEdit}>批量编辑报价</button>
-            <button
-              disabled
-              title="商家端不能替代平台审核直接上架，请对已下架/驳回商品使用重新提审"
-              onClick={() =>
-                onNotify("商家端不能替代平台审核上架", "warning")
-              }
-            >
-              批量上架
-            </button>
             <button
               className={selected.size ? "is-primary" : ""}
               disabled={!selected.size || !canEdit}
@@ -721,6 +676,8 @@ interface UploadedImageItem {
   previewUrl: string;
 }
 
+const WHOLESALE_UNIT_PILLS = ["箱", "件", "包", "套", "卷", "个"];
+
 function WholesaleCreateDrawer({
   merchantId,
   merchantName,
@@ -750,8 +707,13 @@ function WholesaleCreateDrawer({
     () => selectableCategories[0]?.code ?? "GENERAL",
   );
   const [title, setTitle] = useState("");
-  const [spuId, setSpuId] = useState(() => `SPU-${Date.now().toString(36).toUpperCase()}`);
-  const [skuCode, setSkuCode] = useState(() => `SKU-${Date.now().toString(36).toUpperCase()}`);
+  const [spuId, setSpuId] = useState(
+    () => `SPU-${Date.now().toString(36).toUpperCase()}`,
+  );
+  const [skuCode, setSkuCode] = useState(
+    () => `SKU-${Date.now().toString(36).toUpperCase()}`,
+  );
+  const [showCustomCodes, setShowCustomCodes] = useState(false);
   const [unit, setUnit] = useState("箱");
   const [minOrderQty, setMinOrderQty] = useState("10");
   const [purchaseStep, setPurchaseStep] = useState("5");
@@ -760,7 +722,7 @@ function WholesaleCreateDrawer({
     { threshold: "50", unitPrice: "28.50" },
   ]);
   const [specs, setSpecs] = useState<Array<{ key: string; value: string }>>([
-    { key: "规格", value: "" },
+    { key: "", value: "" },
   ]);
   const [deliveryMethods, setDeliveryMethods] = useState<Set<string>>(
     () => new Set(["SHIP", "PICKUP"]),
@@ -897,17 +859,19 @@ function WholesaleCreateDrawer({
       return;
     }
     if (deliveryMethods.size === 0) {
-      setError("请至少选择一种交付方式（物流发货 / 到店自提）");
-      return;
-    }
-    if (!description.trim()) {
-      setError("请填写商品详情描述与采购说明");
+      setError("请至少选择一种交付方式（快递发货 / 到店自提）");
       return;
     }
     if (images.length === 0) {
-      setError("请至少上传 1 张 PNG/JPEG 商品实拍图");
+      setError("请至少上传 1 张商品实拍图");
       return;
     }
+    const effectiveSpuId =
+      spuId.trim() || `SPU-${Date.now().toString(36).toUpperCase()}`;
+    const effectiveSkuCode =
+      skuCode.trim() || `SKU-${Date.now().toString(36).toUpperCase()}`;
+    const effectiveDesc =
+      description.trim() || `${title.trim()}，${moq}${unit.trim()}起批，现货供应`;
 
     const parsedTiers: Array<{ threshold: number; unitPriceCents: number; unitPrice: number }> = [];
     for (let i = 0; i < tiers.length; i += 1) {
@@ -956,8 +920,8 @@ function WholesaleCreateDrawer({
       if (api.isLive()) {
         const res = await createWholesaleOffer({
           merchantId,
-          spuId: spuId.trim(),
-          skuCode: skuCode.trim(),
+          spuId: effectiveSpuId,
+          skuCode: effectiveSkuCode,
           title: title.trim(),
           category,
           unit: unit.trim(),
@@ -972,7 +936,7 @@ function WholesaleCreateDrawer({
           deliveryMethods: Array.from(deliveryMethods),
           deliveryFeeCents: Math.round(feeYuan * 100),
           stock,
-          description: description.trim(),
+          description: effectiveDesc,
           images: images.map((img) => img.id),
         });
         if (res && typeof (res as { id?: string }).id === "string") {
@@ -1003,12 +967,12 @@ function WholesaleCreateDrawer({
         stock,
         sold: 0,
         updatedAt: "刚刚",
-        cover: title.trim().slice(0, 1) || "货",
+        cover: title.trim().slice(0, 1) || "品",
         accent: "mint",
         minOrderQty: moq,
         purchaseStep: step,
         skuCount: 1,
-        skuCode: skuCode.trim(),
+        skuCode: effectiveSkuCode,
         specs: specsText,
         unit: unit.trim(),
         tiers: parsedTiers.map((t) => ({
@@ -1017,6 +981,8 @@ function WholesaleCreateDrawer({
         })),
         quoteStatus: "PENDING",
         stockSource: "SELF",
+        evidenceId: images[0]?.id,
+        imageUrl: images[0]?.previewUrl,
       });
     } catch (cause) {
       setError(formatMerchantError(cause, "发布批发商品失败"));
@@ -1028,40 +994,12 @@ function WholesaleCreateDrawer({
   return (
     <SupplierDrawer
       title="发布批发商品"
-      subtitle="提交后经平台审核通过，即可在批发市场公开销售"
+      subtitle="填写核心报价与实拍图，提交审核通过即可上架"
       onClose={onClose}
       className="quote-editor-drawer wholesale-create-drawer"
     >
       <div className="quote-editor-scroll">
         <div className="quote-editor-section quote-field-grid">
-          <label className="supplier-form-field">
-            <span>
-              经营类目（分类编码） <em>*</em>
-            </span>
-            <select
-              value={category}
-              onChange={(e) => setCategory(e.target.value)}
-              aria-label="批发商品分类"
-            >
-              {selectableCategories.map((item) => (
-                <option key={item.code} value={item.code}>
-                  {item.name} ({item.code})
-                </option>
-              ))}
-            </select>
-            <small>使用平台启用类目编码提交，仅显示当前商家可售范围</small>
-          </label>
-          <label className="supplier-form-field">
-            <span>
-              计价单位 <em>*</em>
-            </span>
-            <input
-              value={unit}
-              onChange={(e) => setUnit(e.target.value)}
-              placeholder="如：箱、件、包"
-              aria-label="计价单位"
-            />
-          </label>
           <label className="supplier-form-field supplier-field-span-2">
             <span>
               商品标题 <em>*</em>
@@ -1075,26 +1013,43 @@ function WholesaleCreateDrawer({
           </label>
           <label className="supplier-form-field">
             <span>
-              商品款号（SPU） <em>*</em>
+              商品分类 <em>*</em>
             </span>
-            <input
-              value={spuId}
-              onChange={(e) => setSpuId(e.target.value)}
-              placeholder="同款多规格填写相同款号"
-              aria-label="SPU编码"
-            />
+            <select
+              value={category}
+              onChange={(e) => setCategory(e.target.value)}
+              aria-label="批发商品分类"
+            >
+              {selectableCategories.map((item) => (
+                <option key={item.code} value={item.code}>
+                  {item.name || formatCategory(item.code)}
+                </option>
+              ))}
+            </select>
           </label>
-          <label className="supplier-form-field">
+          <div className="supplier-form-field">
             <span>
-              商品货号（SKU） <em>*</em>
+              计价单位 <em>*</em>
             </span>
             <input
-              value={skuCode}
-              onChange={(e) => setSkuCode(e.target.value)}
-              placeholder="店内唯一的规格货号"
-              aria-label="SKU编码"
+              value={unit}
+              onChange={(e) => setUnit(e.target.value)}
+              placeholder="如：箱、件、包"
+              aria-label="计价单位"
             />
-          </label>
+            <div className="quick-pill-bar">
+              {WHOLESALE_UNIT_PILLS.map((pill) => (
+                <button
+                  type="button"
+                  key={pill}
+                  className={`quick-pill ${unit === pill ? "is-active" : ""}`}
+                  onClick={() => setUnit(pill)}
+                >
+                  {pill}
+                </button>
+              ))}
+            </div>
+          </div>
           <label className="supplier-form-field">
             <span>
               最小起订量 <em>*</em>
@@ -1151,6 +1106,41 @@ function WholesaleCreateDrawer({
               />
             </div>
           </label>
+
+          <div className="supplier-field-span-2">
+            <button
+              type="button"
+              className="optional-toggle-btn"
+              onClick={() => setShowCustomCodes((prev) => !prev)}
+            >
+              <span>
+                自定义货号（选填，已自动生成 {skuCode}）
+              </span>
+              <Icon name="chevron" size={14} />
+            </button>
+            {showCustomCodes && (
+              <div className="quote-field-grid mt-10">
+                <label className="supplier-form-field">
+                  <span>同款款号</span>
+                  <input
+                    value={spuId}
+                    onChange={(e) => setSpuId(e.target.value)}
+                    placeholder="同款多规格填写相同款号"
+                    aria-label="SPU编码"
+                  />
+                </label>
+                <label className="supplier-form-field">
+                  <span>店内规格货号</span>
+                  <input
+                    value={skuCode}
+                    onChange={(e) => setSkuCode(e.target.value)}
+                    placeholder="店内唯一的规格货号"
+                    aria-label="SKU编码"
+                  />
+                </label>
+              </div>
+            )}
+          </div>
         </div>
 
         <div className="quote-editor-section">
@@ -1346,15 +1336,13 @@ function WholesaleCreateDrawer({
           </div>
 
           <label className="supplier-form-field">
-            <span>
-              商品详情与采购说明 <em>*</em>
-            </span>
+            <span>补充采购说明（选填）</span>
             <textarea
               className="merchant-textarea"
-              rows={3}
+              rows={2}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              placeholder="请如实填写材质标准、整箱包装规格、发货时效及开票/售后说明"
+              placeholder="选填：如整箱包装规格、发货时效及开票说明（留空将自动按标题与起订量生成）"
               aria-label="商品详情描述"
             />
           </label>
@@ -1594,9 +1582,7 @@ function StockAdjustDrawer({
         )}
         <div className="supplier-readonly-note">
           <Icon name="shield" size={16} />
-          <span>
-            库存调整采用乐观锁版本校验（当前版本 v{snapshot.version}），不可扣减已预占库存，所有调整均计入审计日志。
-          </span>
+          <span>不可扣减买家已锁定的待发库存，变动记录实时生效。</span>
         </div>
       </div>
       <div className="supplier-drawer-footer">
@@ -1887,7 +1873,7 @@ function QuoteEditor({
               }
               readOnly
             />
-            <small>保存报价后对应 Listing 自动进入待审核</small>
+            <small>保存报价后商品将进入平台复核</small>
           </label>
         </div>
         {error && (

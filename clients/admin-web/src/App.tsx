@@ -565,6 +565,30 @@ export default function App() {
     }
   }, [liveUser, merchantList, dashboardWindow]);
 
+  const enrichedMerchants = useMemo(() => {
+    if (!api.isLive()) return merchantList;
+    return merchantList.map((merchant) => {
+      const mProducts = products.filter(
+        (item) => item.merchantId === merchant.id,
+      );
+      const publishedCount = mProducts.filter(
+        (item) => item.status === "PUBLISHED",
+      ).length;
+      const mPaidOrders = orderList.filter(
+        (order) =>
+          order.merchantId === merchant.id && order.status !== "待付款",
+      );
+      const paidSum = mPaidOrders.reduce((sum, order) => sum + order.amount, 0);
+      return {
+        ...merchant,
+        products: mProducts.length,
+        publishedProducts: publishedCount,
+        paidAmount: paidSum,
+        paidOrderCount: mPaidOrders.length,
+      };
+    });
+  }, [merchantList, products, orderList]);
+
   const content = useMemo(() => {
     if (!api.isLive() && workspace === "buyer")
       return (
@@ -686,7 +710,7 @@ export default function App() {
         <PlatformDashboard
           products={products}
           orders={orderList}
-          merchants={merchantList}
+          merchants={enrichedMerchants}
           afterSales={afterSalesList}
           summary={dashboardSummary}
           permissions={permissions}
@@ -710,7 +734,7 @@ export default function App() {
     else if (section === "merchants")
       page = (
         <MerchantsPage
-          merchants={merchantList}
+          merchants={enrichedMerchants}
           permissions={permissions}
           liveUserId={liveUser?.id}
           memberMerchantIds={memberMerchantIds}
@@ -811,6 +835,7 @@ export default function App() {
       page = isPlatform ? (
         <OrdersPage
           orders={orderList}
+          products={products}
           merchantName={merchantName}
           isPlatform
           onNotify={notify}
@@ -878,7 +903,7 @@ export default function App() {
     else if (section === "finance" && isPlatform)
       page = (
         <PlatformFinancePage
-          merchants={merchantList}
+          merchants={enrichedMerchants}
           permissions={permissions}
           liveUserId={liveUser?.id}
           memberMerchantIds={memberMerchantIds}
@@ -925,6 +950,9 @@ export default function App() {
           userName={userName}
           userRoleLabel={userRoleLabel}
           pendingOrderCount={pendingOrderCount}
+          products={products}
+          orders={orderList}
+          merchants={enrichedMerchants}
           availableWorkspaces={availableWorkspaces}
           onWorkspaceChange={changeWorkspace}
           onSectionChange={setSection}
@@ -944,6 +972,8 @@ export default function App() {
         userName={userName}
         userRoleLabel={userRoleLabel}
         pendingOrderCount={pendingOrderCount}
+        products={merchantProducts}
+        orders={orderList}
         availableWorkspaces={availableWorkspaces}
         onWorkspaceChange={changeWorkspace}
         onSectionChange={setSection}
@@ -958,6 +988,7 @@ export default function App() {
     dashboardWindow,
     products,
     merchantList,
+    enrichedMerchants,
     orderList,
     quoteList,
     afterSalesList,
@@ -1055,17 +1086,6 @@ export default function App() {
   return (
     <>
       <div className="app-root">{content}</div>
-      {api.isLive() && workspace !== "buyer" && (
-        <div className="sf-floating-market-bar">
-          <button
-            type="button"
-            className="sf-floating-market-btn"
-            onClick={() => changeWorkspace("buyer")}
-          >
-            采购商城
-          </button>
-        </div>
-      )}
       <Toasts messages={toastMessages} />
     </>
   );

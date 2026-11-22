@@ -11,15 +11,28 @@ import type {
 } from "../types";
 import { ProductThumb } from "../components/ProductThumb";
 import {
+  CopyId,
   EmptyState,
   Avatar,
   Icon,
   PageTitle,
   SellerTypeBadge,
   StatusBadge,
+  formatCategory,
   modeLabel,
   money,
 } from "../components/ui";
+
+const CONDITION_DISPLAY: Record<string, string> = {
+  NEW_OVERSTOCK: "全新尾货",
+  DISPLAY_SAMPLE: "门店撤柜样品",
+  USED_EQUIPMENT: "闲置商用设备",
+  MIXED_ASSETS: "撤场打包物资",
+  OTHER: "其他合规物资",
+};
+
+const formatConditionText = (code?: string) =>
+  code ? CONDITION_DISPLAY[code] ?? code : "—";
 
 const DEMO_CATEGORY_PRESETS: Array<{
   code: string;
@@ -104,9 +117,9 @@ export function ProductPage({
     (product) =>
       (mode === "all" || product.mode === mode) &&
       (!query ||
-        `${product.title}${product.merchantName}${product.category}`.includes(
-          query,
-        )) &&
+        `${product.title}${product.merchantName}${product.category}${formatCategory(product.category)}${product.skuCode ?? ""}`
+          .toLowerCase()
+          .includes(query.trim().toLowerCase())) &&
       (categoryFilter === "全部类目" || product.category === categoryFilter) &&
       (status === "全部状态" || productStatusLabel[product.status] === status),
   );
@@ -177,11 +190,6 @@ export function ProductPage({
     : mode === "clearance"
       ? "企业清仓"
       : "批发商品";
-  const desc = isPlatform
-    ? "审核商品信息，确保买家看到的内容真实清楚。"
-    : mode === "clearance"
-      ? "管理尾货、闲置资产和二手商业设备。"
-      : "管理 SKU、起批量和阶梯价格。";
   const openEditor = () =>
     setEditor({
       open: true,
@@ -190,15 +198,7 @@ export function ProductPage({
   return (
     <div className="list-page">
       <PageTitle
-        eyebrow={
-          isPlatform
-            ? "PRODUCT REVIEW"
-            : mode === "clearance"
-              ? "CLEARANCE"
-              : "WHOLESALE"
-        }
         title={title}
-        desc={desc}
         action={
           !isPlatform && (
             <button
@@ -225,12 +225,12 @@ export function ProductPage({
             title={
               canManageCatalog
                 ? undefined
-                : "需 platform.catalog.manage 权限方可维护类目字典"
+                : "当前角色无类目管理权限"
             }
             onClick={() => setCategoryModalOpen(true)}
           >
             <Icon name="clipboard" size={16} />
-            类目字典管理
+            类目管理
           </button>
         )}
         {isPlatform && mode !== "all" && (
@@ -239,8 +239,8 @@ export function ProductPage({
             className="btn btn-secondary"
             onClick={() => onNavigate("products")}
           >
-            <Icon name="filter" size={16} />
-            全部类目与商品
+            <Icon name="list" size={16} />
+            全部商品
           </button>
         )}
       </PageTitle>
@@ -250,7 +250,7 @@ export function ProductPage({
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="搜索商品名称、商家或类目"
+            placeholder="搜索商品名称、货号、商家或类目"
           />
         </div>
         <select value={status} onChange={(e) => setStatus(e.target.value)}>
@@ -264,28 +264,14 @@ export function ProductPage({
           value={categoryFilter}
           onChange={(e) => setCategoryFilter(e.target.value)}
         >
-          <option>全部类目</option>
+          <option value="全部类目">全部类目</option>
           {categories.map((cat) => (
-            <option key={cat}>{cat}</option>
+            <option key={cat} value={cat}>
+              {formatCategory(cat)}
+            </option>
           ))}
         </select>
-        <button
-          className="btn btn-light"
-          disabled
-          title="高级筛选将在后续步骤提供"
-        >
-          <Icon name="filter" size={16} />
-          更多筛选
-        </button>
         <span className="filter-spacer" />
-        <button
-          className="icon-text-button"
-          disabled
-          title="商品明细导出将在后续步骤提供"
-        >
-          <Icon name="download" size={15} />
-          导出
-        </button>
       </div>
       <div className="table-card">
         <div className="table-toolbar">
@@ -328,14 +314,7 @@ export function ProductPage({
             </button>
           </div>
           <div className="table-actions">
-            <span>共 {filtered.length} 条</span>
-            <button
-              className="icon-button"
-              disabled
-              title="批量表格操作将在后续步骤提供"
-            >
-              <Icon name="more" size={18} />
-            </button>
+            <span>共 {filtered.length} 款商品</span>
           </div>
         </div>
         <div className="data-table product-table">
@@ -344,9 +323,9 @@ export function ProductPage({
               <input type="checkbox" aria-label="全选" />
             </span>
             <span>商品信息</span>
-            <span>{isPlatform ? "商家" : "销售方式"}</span>
-            <span>{mode === "wholesale" ? "起批 / SKU" : "价格"}</span>
-            <span>库存 / 销量</span>
+            <span>{isPlatform ? "所属商家" : "销售模式"}</span>
+            <span>{mode === "wholesale" ? "起批 / 单价" : "参考价格"}</span>
+            <span>可售 / 已售</span>
             <span>状态</span>
             <span>更新时间</span>
             <span>操作</span>
@@ -364,7 +343,9 @@ export function ProductPage({
                   <span>
                     <b>{product.title}</b>
                     <small>
-                      {product.category} · {product.id}
+                      {formatCategory(product.category)} ·{" "}
+                      {modeLabel[product.mode]}
+                      {product.skuCode ? ` · ${product.skuCode}` : ""}
                     </small>
                   </span>
                 </span>
@@ -379,19 +360,24 @@ export function ProductPage({
                     </span>
                   ) : product.mode === "clearance" ? (
                     product.saleMode === "TAKE_ALL" ? (
-                      "整批全包"
+                      "整批打包"
                     ) : (
-                      "按件出售"
+                      "按件销售"
                     )
                   ) : (
-                    "同商家混批"
+                    "阶梯批发"
                   )}
                 </span>
                 <span>
                   {product.mode === "wholesale" ? (
                     <>
-                      <b>≥ {product.minOrderQty}</b>
-                      <small>{product.skuCount} 个 SKU</small>
+                      <strong className="price-text">
+                        {money(product.price)}
+                      </strong>
+                      <small>
+                        {product.minOrderQty ?? 1}
+                        {product.unit ?? "件"}起批
+                      </small>
                     </>
                   ) : (
                     <>
@@ -399,7 +385,7 @@ export function ProductPage({
                         {money(product.price)}
                       </strong>
                       <small>
-                        {product.saleMode === "TAKE_ALL" ? "整批价" : "单件价"}
+                        {product.saleMode === "TAKE_ALL" ? "整批打包价" : "单件价"}
                       </small>
                     </>
                   )}
@@ -429,7 +415,7 @@ export function ProductPage({
                         disabled={!reviewAllowed}
                         title={
                           selfOwned
-                            ? "职责分离限制：不能审核所属商家的商品"
+                            ? "不能审核所属商家的商品"
                             : !reviewAllowed
                               ? "当前账号无对应板块商品审核权限"
                               : undefined
@@ -444,7 +430,7 @@ export function ProductPage({
                         disabled={!reviewAllowed}
                         title={
                           selfOwned
-                            ? "职责分离限制：不能驳回所属商家的商品"
+                            ? "不能驳回所属商家的商品"
                             : !reviewAllowed
                               ? "当前账号无对应板块商品审核权限"
                               : undefined
@@ -466,9 +452,9 @@ export function ProductPage({
                       disabled={!canManageCatalog || selfOwned}
                       title={
                         selfOwned
-                          ? "职责分离限制：不能以平台身份强制下架所属商家商品"
+                          ? "不能以平台身份下架所属商家商品"
                           : !canManageCatalog
-                            ? "需 platform.catalog.manage 权限"
+                            ? "当前角色无商品治理权限"
                             : undefined
                       }
                       onClick={() => {
@@ -505,7 +491,6 @@ export function ProductPage({
           >
             <div className="modal-header">
               <div>
-                <span className="eyebrow">LISTING DETAIL</span>
                 <h2>{detailProduct.title}</h2>
               </div>
               <button
@@ -517,14 +502,22 @@ export function ProductPage({
               </button>
             </div>
             <div className="editor-body detail-modal-body">
+              <div className="detail-product-hero">
+                <ProductThumb product={detailProduct} />
+                <div>
+                  <b>{detailProduct.title}</b>
+                  <small>
+                    {formatCategory(detailProduct.category)} ·{" "}
+                    {modeLabel[detailProduct.mode]}
+                  </small>
+                </div>
+              </div>
               <dl className="detail-kv-grid">
                 <div>
-                  <dt>商品 / 目标 ID</dt>
-                  <dd>{detailProduct.id}</dd>
-                </div>
-                <div>
-                  <dt>Listing ID</dt>
-                  <dd>{detailProduct.listingId || detailProduct.id}</dd>
+                  <dt>商品编号</dt>
+                  <dd>
+                    <CopyId id={detailProduct.listingId || detailProduct.id} />
+                  </dd>
                 </div>
                 <div>
                   <dt>所属商家</dt>
@@ -539,7 +532,7 @@ export function ProductPage({
                 </div>
                 <div>
                   <dt>商品类目</dt>
-                  <dd>{detailProduct.category}</dd>
+                  <dd>{formatCategory(detailProduct.category)}</dd>
                 </div>
                 <div>
                   <dt>当前状态</dt>
@@ -561,32 +554,34 @@ export function ProductPage({
                 {detailProduct.mode === "clearance" ? (
                   <>
                     <div>
-                      <dt>销售方式</dt>
+                      <dt>售卖模式</dt>
                       <dd>
                         {detailProduct.saleMode === "TAKE_ALL"
-                          ? "整批全包"
-                          : "按件出售"}
+                          ? "整批打包"
+                          : "按件销售"}
                       </dd>
                     </div>
-                    <div>
-                      <dt>成色披露</dt>
-                      <dd>{detailProduct.condition || "—"}</dd>
+                    <div className="full">
+                      <dt>成色说明</dt>
+                      <dd>{formatConditionText(detailProduct.condition)}</dd>
                     </div>
                   </>
                 ) : (
                   <>
                     <div>
-                      <dt>最小起订 / 购买倍数</dt>
+                      <dt>最小起订 / 加购倍数</dt>
                       <dd>
-                        ≥ {detailProduct.minOrderQty ?? 1} / 每次{" "}
+                        {detailProduct.minOrderQty ?? 1}
+                        {detailProduct.unit ?? "件"}起订 · 每次{" "}
                         {detailProduct.purchaseStep ?? 1}
+                        {detailProduct.unit ?? "件"}
                       </dd>
                     </div>
-                    <div>
-                      <dt>SKU / 规格</dt>
+                    <div className="full">
+                      <dt>货号与规格</dt>
                       <dd>
-                        {detailProduct.skuCode || "—"}{" "}
-                        {detailProduct.specs ? `· ${detailProduct.specs}` : ""}
+                        {detailProduct.skuCode || "标准规格"}
+                        {detailProduct.specs ? ` · ${detailProduct.specs}` : ""}
                       </dd>
                     </div>
                   </>
@@ -623,7 +618,6 @@ export function ProductPage({
           >
             <div className="modal-header">
               <div>
-                <span className="eyebrow">REJECT LISTING</span>
                 <h2>驳回商品审核 · {rejectTarget.title}</h2>
               </div>
               <button
@@ -641,12 +635,10 @@ export function ProductPage({
             >
               <dl className="detail-kv-grid">
                 <div>
-                  <dt>Listing ID</dt>
-                  <dd>{rejectTarget.listingId || rejectTarget.id}</dd>
-                </div>
-                <div>
-                  <dt>内容版本（乐观锁校验）</dt>
-                  <dd>v{rejectTarget.contentVersion ?? 0}</dd>
+                  <dt>商品编号</dt>
+                  <dd>
+                    <CopyId id={rejectTarget.listingId || rejectTarget.id} />
+                  </dd>
                 </div>
                 <div>
                   <dt>所属商家</dt>
@@ -655,22 +647,23 @@ export function ProductPage({
                     <SellerTypeBadge sellerType={rejectTarget.sellerType} />
                   </dd>
                 </div>
-                <div>
-                  <dt>板块 / 类目</dt>
+                <div className="full">
+                  <dt>板块与类目</dt>
                   <dd>
-                    {modeLabel[rejectTarget.mode]} · {rejectTarget.category}
+                    {modeLabel[rejectTarget.mode]} ·{" "}
+                    {formatCategory(rejectTarget.category)}
                   </dd>
                 </div>
               </dl>
               <label className="form-field mt-16">
                 <span>
-                  驳回原因与修改指引 <em>*</em>
+                  驳回修改意见 <em>*</em>
                 </span>
                 <textarea
                   rows={3}
                   value={rejectReason}
                   onChange={(e) => setRejectReason(e.target.value)}
-                  placeholder="请说明需补充或更正的披露信息、图片或阶梯定价说明（最多 500 字）"
+                  placeholder="请说明需补充的图片、成色说明或价格调整原因"
                 />
               </label>
               {rejectError && (
@@ -710,8 +703,7 @@ export function ProductPage({
           >
             <div className="modal-header">
               <div>
-                <span className="eyebrow">SUSPEND LISTING</span>
-                <h2>平台下架商品 · {suspendTarget.title}</h2>
+                <h2>下架商品 · {suspendTarget.title}</h2>
               </div>
               <button
                 type="button"
@@ -728,13 +720,13 @@ export function ProductPage({
             >
               <label className="form-field">
                 <span>
-                  平台下架原因 <em>*</em>
+                  下架原因 <em>*</em>
                 </span>
                 <textarea
                   rows={3}
                   value={suspendReason}
                   onChange={(e) => setSuspendReason(e.target.value)}
-                  placeholder="请填写治理下架原因（最多 500 字）"
+                  placeholder="请填写商品下架原因"
                 />
               </label>
               {suspendError && (

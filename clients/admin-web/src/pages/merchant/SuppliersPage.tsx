@@ -6,7 +6,7 @@ import type {
   SupplierReconciliationReport,
   ToastMessage,
 } from "../../types";
-import { EmptyState, Icon, PageTitle, StatusBadge, money } from "../../components/ui";
+import { CopyId, EmptyState, Icon, PageTitle, StatusBadge, money } from "../../components/ui";
 
 const dispatchStateText: Record<string, string> = {
   PENDING: "待代发",
@@ -290,9 +290,7 @@ export function SuppliersPage({
   return (
     <div className="list-page">
       <PageTitle
-        eyebrow="DROPSHIP & RECONCILIATION"
         title="代发供应商与对账"
-        desc="管理自营下属代发供应商档案、代发操作员隔离账号、ERP 单号回传密钥以及线下对账明细导出。"
         action={
           <div className="page-title-actions">
             <button
@@ -388,7 +386,9 @@ export function SuppliersPage({
               <div className="data-tr" key={item.id}>
                 <span>
                   <b>{item.name}</b>
-                  <small>{item.id}</small>
+                  <small>
+                    <CopyId id={item.id} />
+                  </small>
                   {item.note && <small>备注：{item.note}</small>}
                 </span>
                 <span>
@@ -500,12 +500,16 @@ export function SuppliersPage({
               return (
                 <div className="data-tr" key={d.id}>
                   <span>
-                    <b>{d.id}</b>
-                    <small>订单：{d.orderId}</small>
+                    <CopyId id={d.id} />
+                    <small>
+                      订单 <CopyId id={d.orderId} />
+                    </small>
                   </span>
                   <span>
                     <b>{supplierNames.get(d.supplierId) ?? d.supplierId}</b>
-                    <small>{d.supplierId}</small>
+                    <small>
+                      <CopyId id={d.supplierId} />
+                    </small>
                   </span>
                   <span>
                     <b>
@@ -551,7 +555,7 @@ export function SuppliersPage({
                 <option value="">全部代发供应商</option>
                 {suppliers.map((s) => (
                   <option key={s.id} value={s.id}>
-                    {s.name}（{s.id}）
+                    {s.name}
                   </option>
                 ))}
               </select>
@@ -580,8 +584,10 @@ export function SuppliersPage({
                   key={`${row.dispatchId}-${row.lineId}`}
                 >
                   <span>
-                    <b>{row.orderId}</b>
-                    <small>{row.dispatchId}</small>
+                    <CopyId id={row.orderId} />
+                    <small>
+                      派单 <CopyId id={row.dispatchId} />
+                    </small>
                   </span>
                   <span>
                     <b>{row.supplierName || row.supplierId}</b>

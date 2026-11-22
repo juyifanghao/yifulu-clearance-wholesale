@@ -12,12 +12,21 @@ import type {
   WechatShippingSyncItem,
 } from "../types";
 import {
+  CopyId,
   EmptyState,
   Icon,
   PageTitle,
   StatusBadge,
   money,
 } from "../components/ui";
+
+const formatPayeeAccount = (payeeRef?: string | null): string => {
+  if (!payeeRef) return "默认结算户";
+  if (payeeRef.includes("yifulu-self")) return "易富路自营结算户";
+  if (payeeRef.includes("jinggong-factory")) return "精工五金工厂户";
+  if (payeeRef.includes("huanan-merchant")) return "华南百货商行户";
+  return payeeRef;
+};
 
 const MOCK_PAYMENTS: PlatformPaymentItem[] = [
   {
@@ -779,11 +788,18 @@ export function PlatformFinancePage({
   return (
     <div className="list-page">
       <PageTitle
-        eyebrow="PLATFORM FINANCE"
-        title="财务与对账工作台"
-        desc="核对订单收款、处理售后退款与渠道账单核对。演示或测试通道不涉及真实资金。"
+        title="财务与对账"
         action={
           <div className="page-title-actions">
+            {health && !health.liveMode && (
+              <span
+                className="sim-tag"
+                role="status"
+                title="演示模拟环境，不发生真实资金划拨"
+              >
+                演示环境（{health.wechatPaySimulator ? "SIMULATOR" : "模拟"} · 非真实资金）
+              </span>
+            )}
             <button
               type="button"
               className="btn btn-secondary"
@@ -811,67 +827,30 @@ export function PlatformFinancePage({
         }
       />
 
-      {health && (
-        <div className="finance-channel-banner" role="status">
-          <div className="finance-channel-title">
-            <Icon name="shield" size={17} />
-            <b>当前收付款通道状态</b>
-            {!health.liveMode && (
-              <span className="sim-tag">演示环境 · 非真实资金</span>
-            )}
-          </div>
-          <div className="finance-channel-pills">
-            <span
-              className={`channel-pill ${health.wechatPaySimulator ? "is-sim" : health.wechatPayments ? "is-on" : "is-off"}`}
-            >
-              微信支付：
-              {health.wechatPaySimulator
-                ? "SIMULATOR 模拟通道（演示，不扣款）"
-                : health.wechatPayments
-                  ? "微信正式支付"
-                  : "未启用"}
-            </span>
-            <span
-              className={`channel-pill ${health.testPayments && !health.liveMode ? "is-sim" : "is-off"}`}
-            >
-              测试收款通道：
-              {health.testPayments && !health.liveMode
-                ? "已启用（仅演示财务确认）"
-                : "已关闭"}
-            </span>
-            <span
-              className={`channel-pill ${health.bankTransfer ? "is-on" : "is-off"}`}
-            >
-              对公银行转账核验：{health.bankTransfer ? "已启用" : "未启用"}
-            </span>
-          </div>
-        </div>
-      )}
-
       <div className="order-summary">
         <div>
           <span>待核验收款</span>
           <b>{pendingPaymentsCount}</b>
           <em className={pendingPaymentsCount > 0 ? "warn" : undefined}>
-            请核对到账后确认
+            {pendingPaymentsCount > 0 ? "待核对入账" : "全部已核对"}
           </em>
         </div>
         <div>
           <span>待执行退款</span>
           <b>{pendingRefundsCount}</b>
           <em className={pendingRefundsCount > 0 ? "danger" : undefined}>
-            仅财务可执行出账确认
+            {pendingRefundsCount > 0 ? "待财务退款" : "全部已处理"}
           </em>
         </div>
         <div>
           <span>已到账总额</span>
           <b>{money(confirmedPaidYuan)}</b>
-          <em>已核验支付单累计</em>
+          <em>已确认收款累计</em>
         </div>
         <div>
           <span>已退款总额</span>
           <b>{money(confirmedRefundYuan)}</b>
-          <em>已完成退款单累计</em>
+          <em>已完成退款累计</em>
         </div>
       </div>
 
@@ -881,7 +860,7 @@ export function PlatformFinancePage({
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="搜索支付单号、退款单号、订单号或商家"
+            placeholder="搜索单号、流水号或商家名称"
           />
         </div>
         <select
@@ -889,10 +868,10 @@ export function PlatformFinancePage({
           onChange={(e) => setChannelFilter(e.target.value)}
           aria-label="按支付渠道筛选"
         >
-          <option value="全部渠道">全部渠道</option>
-          <option value="WECHAT">WECHAT（微信/模拟）</option>
-          <option value="TEST">TEST（演示测试）</option>
-          <option value="BANK">BANK（银行转账）</option>
+          <option value="全部渠道">全部收款渠道</option>
+          <option value="WECHAT">微信支付</option>
+          <option value="TEST">测试收款</option>
+          <option value="BANK">对公银行转账</option>
         </select>
       </div>
 
@@ -939,11 +918,11 @@ export function PlatformFinancePage({
           <>
             <div className="data-table finance-payments-table">
               <div className="data-thead">
-                <span>支付单 / 订单</span>
-                <span>商家 / 收款引用</span>
-                <span>支付渠道</span>
-                <span>应收 / 已退</span>
-                <span>转账凭证 / 流水号</span>
+                <span>收款单 / 订单</span>
+                <span>收款商家与账户</span>
+                <span>收款渠道</span>
+                <span>实收金额</span>
+                <span>渠道流水 / 凭证</span>
                 <span>状态</span>
                 <span>操作</span>
               </div>
@@ -954,39 +933,40 @@ export function PlatformFinancePage({
                   payment.merchantId,
                 );
                 const testDisabledReason = !canVerify
-                  ? "需 platform.payment.verify 权限"
+                  ? "需财务核验权限"
                   : blocked
-                    ? "职责分离限制：不能确认本人或所属商家的收款"
+                    ? "不能确认本人或所属商家的收款"
                     : api.isLive() &&
                         (!health?.testPayments || health?.liveMode)
-                      ? "当前环境未启用 TEST 演示支付通道"
+                      ? "当前未启用测试收款通道"
                       : undefined;
                 const bankDisabledReason = !canVerify
                   ? "当前账号暂无财务核验权限"
                   : blocked
-                    ? "不能核验本人或所属商家的转账凭证，请由独立财务处理"
+                    ? "不能核验本人或所属商家的转账凭证"
                     : !voucher || voucher.state !== "SUBMITTED"
-                      ? "买家尚未上传待核验的转账凭证"
+                      ? "买家尚未上传转账凭证"
                       : undefined;
                 return (
                   <div className="data-tr" key={payment.id}>
                     <span>
-                      <b>{payment.id}</b>
-                      <small>订单：{payment.orderId}</small>
+                      <CopyId id={payment.id} />
+                      <small>
+                        订单 <CopyId id={payment.orderId} />
+                      </small>
                     </span>
                     <span>
                       <b>
-                        {merchantNames.get(payment.merchantId) ??
-                          payment.merchantId}
+                        {merchantNames.get(payment.merchantId) ?? "入驻商家"}
                       </b>
-                      <small>收款：{payment.payeeRef || "—"}</small>
+                      <small>{formatPayeeAccount(payment.payeeRef)}</small>
                     </span>
                     <span>
                       <b>{channelDisplay(payment.channel)}</b>
                       {(payment.channel === "TEST" ||
                         (payment.channel === "WECHAT" &&
                           health?.wechatPaySimulator)) && (
-                        <small className="warning-text">演示模拟 · 非真实资金</small>
+                        <small className="warning-text">模拟通道 · 非真实资金</small>
                       )}
                     </span>
                     <span>
@@ -1000,7 +980,7 @@ export function PlatformFinancePage({
                     <span>
                       {payment.providerTradeNo ? (
                         <>
-                          <b>{payment.providerTradeNo}</b>
+                          <CopyId id={payment.providerTradeNo} />
                           <small>
                             {payment.paidAt
                               ? payment.paidAt.replace("T", " ").slice(0, 16)
@@ -1009,11 +989,13 @@ export function PlatformFinancePage({
                         </>
                       ) : voucher ? (
                         <>
-                          <b>凭证：{voucher.id}</b>
-                          <small>状态：{voucher.state}</small>
+                          <CopyId id={voucher.id} />
+                          <small>
+                            {voucher.state === "SUBMITTED" ? "待核验水单" : "已审核"}
+                          </small>
                         </>
                       ) : (
-                        <span className="muted-text">待渠道回执</span>
+                        <span className="muted-text">待付款回执</span>
                       )}
                     </span>
                     <span>
@@ -1048,17 +1030,10 @@ export function PlatformFinancePage({
                         )}
                       {payment.channel === "WECHAT" &&
                         payment.state === "PENDING" && (
-                          <button
-                            type="button"
-                            className="link-button"
-                            disabled
-                            title="微信/模拟微信支付须由买家端发起预支付与渠道回调验证，财务不可手工置为已付"
-                          >
-                            待买家端支付
-                          </button>
+                          <span className="muted-text">待买家付款</span>
                         )}
                       {payment.state !== "PENDING" && (
-                        <span className="muted-text">已闭环</span>
+                        <span className="muted-text">已完成</span>
                       )}
                     </span>
                   </div>
@@ -1067,8 +1042,8 @@ export function PlatformFinancePage({
             </div>
             {visiblePayments.length === 0 && (
               <EmptyState
-                title="暂无支付单记录"
-                desc="买家发起支付后，支付意图与到账事实将在此展示"
+                title="暂无收款单记录"
+                desc="买家发起付款后将自动在此展示"
               />
             )}
           </>
@@ -1078,11 +1053,11 @@ export function PlatformFinancePage({
           <>
             <div className="data-table finance-refunds-table">
               <div className="data-thead">
-                <span>退款单 / 关联单据</span>
+                <span>退款单 / 关联订单</span>
                 <span>所属商家</span>
-                <span>原支付渠道</span>
+                <span>退款渠道</span>
                 <span>退款金额</span>
-                <span>渠道退款单号</span>
+                <span>退款回执单号</span>
                 <span>状态</span>
                 <span>操作</span>
               </div>
@@ -1102,35 +1077,33 @@ export function PlatformFinancePage({
                   !health?.wechatPayments &&
                   !health?.wechatPaySimulator;
                 const disabledReason = !canVerify
-                  ? "需 platform.payment.verify 权限"
+                  ? "需财务核验权限"
                   : blocked
-                    ? "职责分离限制：不能确认本人或所属商家的退款"
+                    ? "不能确认本人或所属商家的退款"
                     : wechatUnavailable
-                      ? "当前环境未启用微信/模拟微信退款通道"
+                      ? "当前未启用微信退款通道"
                       : undefined;
                 return (
                   <div className="data-tr" key={refund.id}>
                     <span>
-                      <b>{refund.id}</b>
+                      <CopyId id={refund.id} />
                       <small>
-                        订单：{refund.orderId}
-                        {refund.afterSalesId
-                          ? ` · 售后：${refund.afterSalesId}`
-                          : ""}
+                        订单 <CopyId id={refund.orderId} />
                       </small>
                     </span>
                     <span>
                       <b>
-                        {merchantNames.get(refund.merchantId) ??
-                          refund.merchantId}
+                        {merchantNames.get(refund.merchantId) ?? "入驻商家"}
                       </b>
-                      <small>支付单：{refund.paymentId}</small>
+                      <small>
+                        收款单 <CopyId id={refund.paymentId} />
+                      </small>
                     </span>
                     <span>
                       <b>{channelDisplay(channel)}</b>
                       {(channel === "TEST" ||
                         (isWechat && health?.wechatPaySimulator)) && (
-                        <small className="warning-text">演示模拟 · 非真实资金</small>
+                        <small className="warning-text">模拟通道 · 非真实资金</small>
                       )}
                     </span>
                     <span>
@@ -1141,7 +1114,7 @@ export function PlatformFinancePage({
                     <span>
                       {refund.providerRefundNo ? (
                         <>
-                          <b>{refund.providerRefundNo}</b>
+                          <CopyId id={refund.providerRefundNo} />
                           <small>
                             {refund.confirmedAt
                               ? refund.confirmedAt
@@ -1151,7 +1124,7 @@ export function PlatformFinancePage({
                           </small>
                         </>
                       ) : (
-                        <span className="muted-text">待渠道执行</span>
+                        <span className="muted-text">待执行退款</span>
                       )}
                     </span>
                     <span>
@@ -1183,7 +1156,7 @@ export function PlatformFinancePage({
             {visibleRefunds.length === 0 && (
               <EmptyState
                 title="暂无退款单记录"
-                desc="售后申请获批并发起退款单后，财务可在此执行退款确认"
+                desc="售后批准并提交退款申请后将展示在此处"
               />
             )}
           </>
@@ -1193,31 +1166,30 @@ export function PlatformFinancePage({
           <>
             {!canReconcile ? (
               <EmptyState
-                title="暂无对账记录访问权限"
-                desc="需 platform.reconciliation.read 权限方可读取或发起渠道对账"
+                title="暂无对账记录查看权限"
+                desc="请联系管理员开通财务对账权限"
               />
             ) : (
               <>
                 <div className="data-table finance-recon-table">
                   <div className="data-thead">
-                    <span>对账批次 ID</span>
+                    <span>对账批次</span>
                     <span>对账商家</span>
-                    <span>外部账单来源</span>
-                    <span>比对笔数</span>
-                    <span>核对结论</span>
-                    <span>差异明细</span>
-                    <span>对账时间</span>
+                    <span>账单来源编号</span>
+                    <span>核对笔数</span>
+                    <span>核对结果</span>
+                    <span>差异说明</span>
+                    <span>核对时间</span>
                   </div>
                   {reconciliations.map((rec) => (
                     <div className="data-tr" key={rec.id}>
                       <span>
-                        <b>{rec.id}</b>
+                        <CopyId id={rec.id} />
                       </span>
                       <span>
                         <b>
-                          {merchantNames.get(rec.merchantId) ?? rec.merchantId}
+                          {merchantNames.get(rec.merchantId) ?? "入驻商家"}
                         </b>
-                        <small>{rec.merchantId}</small>
                       </span>
                       <span>{rec.sourceReference}</span>
                       <span>{rec.comparedRows} 笔</span>
@@ -1248,7 +1220,7 @@ export function PlatformFinancePage({
                 {reconciliations.length === 0 && (
                   <EmptyState
                     title="暂无对账核对记录"
-                    desc="点击右上角「发起对账核对」可校验渠道流水与本地已付账单是否一致"
+                    desc="点击右上角「发起对账核对」可核对渠道流水与订单账单"
                   />
                 )}
               </>
@@ -1260,16 +1232,16 @@ export function PlatformFinancePage({
             {!canReadPayments ? (
               <EmptyState
                 title="暂无开票记录访问权限"
-                desc="需财务核验或对账权限方可查看自营开票申请"
+                desc="需财务权限方可查看自营开票申请"
               />
             ) : (
               <div className="data-table finance-invoices-table">
                 <div className="data-thead">
-                  <span>开票单 / 订单</span>
-                  <span>开票抬头 / 税号</span>
-                  <span>类型 / 邮箱</span>
-                  <span>可开票金额</span>
-                  <span>发票号 / 红冲号</span>
+                  <span>开票申请 / 订单</span>
+                  <span>发票抬头 / 税号</span>
+                  <span>票种 / 邮箱</span>
+                  <span>开票金额</span>
+                  <span>发票号码</span>
                   <span>状态</span>
                   <span>操作</span>
                 </div>
@@ -1281,22 +1253,21 @@ export function PlatformFinancePage({
                   const disabledReason = !canVerify
                     ? "需财务核验权限"
                     : blocked
-                      ? "职责分离限制：不能处理本人或所属商家的开票申请"
+                      ? "不能处理本人或所属商家的开票申请"
                       : undefined;
                   return (
                     <div className="data-tr" key={inv.id}>
                       <span>
-                        <b>{inv.id}</b>
-                        <small>订单：{inv.orderId}</small>
+                        <CopyId id={inv.id} />
                         <small>
-                          商家：{merchantNames.get(inv.merchantId) ?? inv.merchantId}
+                          订单 <CopyId id={inv.orderId} />
                         </small>
                       </span>
                       <span>
                         <b>{inv.title}</b>
                         <small>
                           {inv.buyerKind === "ENTERPRISE" ? "企业抬头" : "个人抬头"}
-                          {inv.taxId ? ` · 税号 ${inv.taxId}` : ""}
+                          {inv.taxId ? ` · ${inv.taxId}` : ""}
                         </small>
                       </span>
                       <span>
@@ -1305,13 +1276,13 @@ export function PlatformFinancePage({
                             ? "增值税专票"
                             : "增值税普票"}
                         </b>
-                        <small>{inv.email || "未留收票邮箱"}</small>
+                        <small>{inv.email || "未填邮箱"}</small>
                       </span>
                       <span>
                         <b>{money(inv.amountCents / 100)}</b>
                       </span>
                       <span>
-                        <b>{inv.invoiceNo || "尚未开票"}</b>
+                        <b>{inv.invoiceNo || "待开票"}</b>
                         {inv.redFlushInvoiceNo && (
                           <small>红字号：{inv.redFlushInvoiceNo}</small>
                         )}
@@ -1337,7 +1308,7 @@ export function PlatformFinancePage({
                               title={disabledReason}
                               onClick={() => openInvoiceAction("issue", inv)}
                             >
-                              上传并开票
+                              上传开票
                             </button>
                             <button
                               type="button"
@@ -1372,7 +1343,7 @@ export function PlatformFinancePage({
                               )
                             }
                           >
-                            查看蓝票 PDF
+                            查看蓝票
                           </button>
                         )}
                         {inv.redFlushEvidenceId && (
@@ -1386,7 +1357,7 @@ export function PlatformFinancePage({
                               )
                             }
                           >
-                            查看红票 PDF
+                            查看红票
                           </button>
                         )}
                       </span>
@@ -1396,7 +1367,7 @@ export function PlatformFinancePage({
                 {visibleInvoices.length === 0 && (
                   <EmptyState
                     title="暂无自营开票申请"
-                    desc="买家在小程序对已付款的自营订单发起开票申请后，将自动出现在此处"
+                    desc="买家对已付自营订单提交开票申请后将展示在此处"
                   />
                 )}
               </div>
@@ -1409,16 +1380,16 @@ export function PlatformFinancePage({
             {!canReadWechatShipping ? (
               <EmptyState
                 title="暂无微信发货同步查看权限"
-                desc="需财务核验或平台订单查看权限"
+                desc="需财务或订单管理权限"
               />
             ) : (
               <div className="data-table finance-wxship-table">
                 <div className="data-thead">
                   <span>同步记录 / 订单</span>
-                  <span>包裹 / 物流单号</span>
-                  <span>微信支付流水</span>
-                  <span>尝试次数</span>
-                  <span>最近错误 / 追踪号</span>
+                  <span>包裹与运单号</span>
+                  <span>支付流水</span>
+                  <span>重试次数</span>
+                  <span>渠道回执</span>
                   <span>状态</span>
                   <span>操作</span>
                 </div>
@@ -1430,8 +1401,10 @@ export function PlatformFinancePage({
                   return (
                     <div className="data-tr" key={item.id}>
                       <span>
-                        <b>{item.id}</b>
-                        <small>订单：{item.orderId}</small>
+                        <CopyId id={item.id} />
+                        <small>
+                          订单 <CopyId id={item.orderId} />
+                        </small>
                       </span>
                       <span>
                         <b>
@@ -1440,13 +1413,16 @@ export function PlatformFinancePage({
                             : item.expressCompany || "快递发货"}
                         </b>
                         <small>
-                          包裹 {item.shipmentId}
+                          <CopyId id={item.shipmentId} />
                           {item.trackingNo ? ` · ${item.trackingNo}` : ""}
                         </small>
                       </span>
                       <span>
-                        <b>{item.transactionId || "—"}</b>
-                        <small>{item.paymentId || ""}</small>
+                        {item.transactionId ? (
+                          <CopyId id={item.transactionId} />
+                        ) : (
+                          <b>—</b>
+                        )}
                       </span>
                       <span>
                         <b>{item.attempts} 次</b>
@@ -1468,17 +1444,17 @@ export function PlatformFinancePage({
                             disabled={!canVerify || retryingSyncId === item.id}
                             title={
                               canVerify
-                                ? "将同步任务重置为待发送状态，由后台 Outbox 调度重传"
+                                ? "重新同步发货信息"
                                 : "需财务核验权限"
                             }
                             onClick={() => void retryWechatShippingSync(item)}
                           >
                             {retryingSyncId === item.id
                               ? "提交中…"
-                              : "重新入队同步"}
+                              : "重新同步"}
                           </button>
                         ) : (
-                          <small className="muted-inline">无需操作</small>
+                          <small className="muted-inline">已闭环</small>
                         )}
                       </span>
                     </div>
@@ -1487,7 +1463,7 @@ export function PlatformFinancePage({
                 {visibleWechatShippings.length === 0 && (
                   <EmptyState
                     title="暂无微信发货同步记录"
-                    desc="微信支付订单发货或自提核销后，将通过 Outbox 自动生成同步记录"
+                    desc="微信支付订单发货或核销后将自动生成同步记录"
                   />
                 )}
               </div>

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { EmptyState, Icon } from "../../components/ui";
+import { CopyId, EmptyState, Icon, shortCode } from "../../components/ui";
 import { api } from "../../services/api";
 import type { AfterSalesItem, ToastMessage } from "../../types";
 import {
@@ -39,6 +39,14 @@ const STATE_META: Record<
   REFUNDING: { label: "退款处理中", tone: "blue", tab: "REFUND" },
   REFUNDED: { label: "已退款完结", tone: "green", tab: "DONE" },
   CLOSED: { label: "已撤回关闭", tone: "gray", tab: "DONE" },
+};
+
+const TIMELINE_ACTOR_LABEL: Record<string, string> = {
+  BUYER: "采购买家",
+  MERCHANT: "本店客服",
+  PLATFORM: "平台仲裁",
+  FINANCE: "平台财务",
+  SYSTEM: "系统",
 };
 
 const fallbackMockDetails = (
@@ -163,14 +171,13 @@ export function MerchantAfterSalesPage({
     <div className="supplier-list-page merchant-aftersales-page">
       <SupplierPageHeading
         title="售后服务处理"
-        description="审核买方仅退款或退货退款申请，验收退回货物，并在审核通过后发起退款单（由平台财务独立核验退回）。"
         action={
           <button
             className="supplier-outline-button"
             onClick={() => void reload()}
           >
             <Icon name="refresh" size={15} />
-            刷新工单
+            刷新
           </button>
         }
       />
@@ -260,8 +267,10 @@ export function MerchantAfterSalesPage({
                     onClick={() => setSelectedId(item.id)}
                   >
                     <span>
-                      <b>{item.id}</b>
-                      <small>订单：{item.orderId}</small>
+                      <CopyId id={item.id} />
+                      <small>
+                        订单 <CopyId id={item.orderId} />
+                      </small>
                     </span>
                     <span>
                       <i
@@ -472,8 +481,8 @@ function AfterSalesCaseDrawer({
 
   return (
     <SupplierDrawer
-      title="售后工单详情与处理"
-      subtitle={`${detail.id} · ${meta.label}`}
+      title="售后工单详情"
+      subtitle={`${shortCode(detail.id)} · ${meta.label}`}
       onClose={onClose}
       className="order-drawer aftersales-drawer"
     >
@@ -481,11 +490,13 @@ function AfterSalesCaseDrawer({
         <dl className="order-info-list">
           <div>
             <dt>关联订单</dt>
-            <dd>{detail.orderId}</dd>
+            <dd>
+              <CopyId id={detail.orderId} />
+            </dd>
           </div>
           <div>
-            <dt>买方账号</dt>
-            <dd>{detail.ownerId}</dd>
+            <dt>收货买家</dt>
+            <dd>{detail.buyerDisplay || <CopyId id={detail.ownerId} />}</dd>
           </div>
           <div>
             <dt>售后类型</dt>
@@ -523,12 +534,12 @@ function AfterSalesCaseDrawer({
           <p>{detail.reason}</p>
           {detail.evidenceIds.length > 0 && (
             <div className="merchant-chip-row">
-              {detail.evidenceIds.map((evId) => (
+              {detail.evidenceIds.map((evId, idx) => (
                 <span key={evId} className="merchant-evidence-item">
                   {evidenceUrls[evId] ? (
                     <img
                       src={evidenceUrls[evId]}
-                      alt={evId}
+                      alt={`售后举证 ${idx + 1}`}
                       className="merchant-evidence-preview"
                     />
                   ) : (
@@ -537,7 +548,7 @@ function AfterSalesCaseDrawer({
                       className="supplier-outline-button"
                       onClick={() => void previewEvidence(evId)}
                     >
-                      查看举证图 ({evId.slice(0, 10)})
+                      查看举证图 {idx + 1}
                     </button>
                   )}
                 </span>
@@ -687,7 +698,8 @@ function AfterSalesCaseDrawer({
                 <div className="merchant-timeline-item" key={idx}>
                   <div>
                     <b>
-                      [{entry.actorRole}] {entry.action} → {entry.targetState}
+                      [{TIMELINE_ACTOR_LABEL[entry.actorRole] ?? entry.actorRole}]{" "}
+                      {STATE_META[entry.targetState]?.label ?? entry.targetState}
                     </b>
                     <small>
                       {entry.occurredAt.replace("T", " ").slice(0, 19)}

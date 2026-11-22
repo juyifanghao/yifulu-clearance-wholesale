@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { MerchantProductVisual } from "../../components/MerchantProductVisual";
-import { EmptyState, Icon, canSeeSection } from "../../components/ui";
+import { CopyId, EmptyState, Icon, canSeeSection } from "../../components/ui";
 import { api } from "../../services/api";
 import type {
   AfterSalesItem,
@@ -197,9 +197,9 @@ export function MerchantDashboardPage({
         <div>
           <h1>工作台总览</h1>
           <p>
-            你好，{userName || merchantName || "商家伙伴"}
+            欢迎回来，{merchantName || userName || "商家伙伴"}
             <i />
-            数据更新：今天{" "}
+            今天{" "}
             {new Date().toLocaleTimeString("zh-CN", {
               hour: "2-digit",
               minute: "2-digit",
@@ -378,9 +378,6 @@ export function MerchantDashboardPage({
                   </div>
                 </div>
               </div>
-              <p className="dashboard-chart-note">
-                仅统计已确认到账的订单金额，不含待付款订单。
-              </p>
             </section>
             <section className="supplier-dashboard-panel distribution-panel">
               <div className="dashboard-panel-head">
@@ -462,16 +459,44 @@ export function MerchantDashboardPage({
                   <span>操作</span>
                 </div>
                 {orders.slice(0, 5).map((order) => {
+                  const firstLine = order.lines?.[0];
                   const product = products.find(
                     (item) =>
-                      item.id === order.lines?.[0]?.stockId ||
-                      item.listingId === order.lines?.[0]?.listingId,
+                      item.id === firstLine?.stockId ||
+                      item.id === firstLine?.listingId ||
+                      item.listingId === firstLine?.listingId,
                   );
+                  const visualProduct: Product = product
+                    ? {
+                        ...product,
+                        imageUrl:
+                          order.imageUrl ??
+                          firstLine?.imageUrl ??
+                          product.imageUrl,
+                      }
+                    : {
+                        id: firstLine?.listingId ?? firstLine?.stockId ?? order.id,
+                        title: firstLine?.title ?? order.item,
+                        mode: order.mode,
+                        category: "日用百货",
+                        merchantName: order.merchant,
+                        merchantId: order.merchantId ?? "m-001",
+                        price: order.amount,
+                        stock: 1,
+                        sold: 1,
+                        updatedAt: order.createdAt,
+                        cover: "品",
+                        accent: order.mode === "clearance" ? "orange" : "blue",
+                        status: "PUBLISHED",
+                        imageUrl: order.imageUrl ?? firstLine?.imageUrl,
+                      };
                   return (
                     <div className="dashboard-mini-row" key={order.id}>
-                      <span>{order.id}</span>
                       <span>
-                        {product && <MerchantProductVisual product={product} />}
+                        <CopyId id={order.id} />
+                      </span>
+                      <span>
+                        <MerchantProductVisual product={visualProduct} />
                         <span>
                           <b>{order.item}</b>
                           <small>{order.buyer}</small>

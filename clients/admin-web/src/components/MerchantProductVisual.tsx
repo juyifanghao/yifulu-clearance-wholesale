@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import type { Product } from "../types";
 
 type VisualKind =
@@ -15,16 +16,16 @@ type VisualKind =
 
 const visualKind = (product: Product): VisualKind => {
   const source = `${product.title}${product.category}`;
-  if (/抽纸|纸巾/.test(source)) return "tissue";
-  if (/背心|女装|服饰/.test(source)) return "garment";
+  if (/抽纸|纸巾|复印纸/.test(source)) return "tissue";
+  if (/背心|女装|服饰|夹克|工装/.test(source)) return "garment";
   if (/头盔|安全帽/.test(source)) return "helmet";
-  if (/刮水器|清洁/.test(source)) return "squeegee";
-  if (/马克笔|文具/.test(source)) return "markers";
-  if (/不锈钢管|钢管/.test(source)) return "pipe";
-  if (/螺栓|紧固/.test(source)) return "bolt";
+  if (/刮水器|清洁|垃圾袋/.test(source)) return "squeegee";
+  if (/马克笔|文具|中性笔/.test(source)) return "markers";
+  if (/不锈钢|操作台|货架|钢管/.test(source)) return "pipe";
+  if (/螺栓|紧固|扳手|五金/.test(source)) return "bolt";
   if (/手套|防护/.test(source)) return "glove";
-  if (/纸箱|瓦楞/.test(source)) return "carton";
-  if (/胶带/.test(source)) return "tape";
+  if (/纸箱|瓦楞|收纳箱|周转/.test(source)) return "carton";
+  if (/胶带|奶茶|饮品杯|注塑/.test(source)) return "tape";
   return "generic";
 };
 
@@ -43,10 +44,10 @@ const Artwork = ({ kind }: { kind: VisualKind }) => {
     case "garment":
       return (
         <>
-          <path d="m28 22 11-8c3 5 11 5 14 0l11 8 7 13-10 7-5-7v40H36V35l-5 7-10-7Z" fill="#6c4749" />
-          <path d="M43 17c2 5 6 7 10 8-1-5-5-9-10-8Z" fill="#dcb7a8" />
-          <path d="M39 38h18v9H39Z" fill="#8d6462" opacity=".7" />
-          <path d="M36 45v30M57 45v30" stroke="#543638" strokeWidth="1.4" />
+          <path d="m28 22 11-8c3 5 11 5 14 0l11 8 7 13-10 7-5-7v40H36V35l-5 7-10-7Z" fill="#4f637d" />
+          <path d="M43 17c2 5 6 7 10 8-1-5-5-9-10-8Z" fill="#cbd5e1" />
+          <path d="M39 38h18v9H39Z" fill="#64748b" opacity=".7" />
+          <path d="M36 45v30M57 45v30" stroke="#334155" strokeWidth="1.4" />
         </>
       );
     case "helmet":
@@ -139,18 +140,14 @@ const Artwork = ({ kind }: { kind: VisualKind }) => {
     default:
       return (
         <>
-          <path d="m17 30 33-16 33 16v40L50 86 17 70Z" fill="#c9d3dd" />
-          <path d="m17 30 33 16 33-16M50 46v40" fill="none" stroke="#8294a4" strokeWidth="2" />
-          <rect x="37" y="18" width="26" height="16" rx="4" fill="#edf2f6" />
-          <text x="50" y="63" textAnchor="middle" fill="#566879" fontSize="20" fontWeight="800">
-            {productFallbackMark}
-          </text>
+          <path d="m20 31 30-15 30 15v39L50 85 20 70Z" fill="#93c5fd" />
+          <path d="m20 31 30 15 30-15" fill="#bfdbfe" />
+          <path d="m20 31 30 15 30-15M50 46v39" fill="none" stroke="#3b82f6" strokeWidth="2.2" />
+          <path d="m35 23.5 30 15v10l-30-15Z" fill="#eff6ff" opacity=".9" />
         </>
       );
   }
 };
-
-const productFallbackMark = "货";
 
 export function MerchantProductVisual({
   product,
@@ -159,6 +156,25 @@ export function MerchantProductVisual({
   product: Product;
   className?: string;
 }) {
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [product.imageUrl]);
+
+  if (product.imageUrl && !failed) {
+    return (
+      <span className={`mp-visual mp-visual-photo ${className}`.trim()}>
+        <img
+          src={product.imageUrl}
+          alt={product.title}
+          loading="lazy"
+          onError={() => setFailed(true)}
+        />
+      </span>
+    );
+  }
+
   const kind = visualKind(product);
   return (
     <span className={`mp-visual mp-visual-${kind} ${className}`.trim()}>

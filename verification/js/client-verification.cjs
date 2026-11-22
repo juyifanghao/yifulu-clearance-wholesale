@@ -2195,6 +2195,112 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
       assert(!/\bstyle=\{/.test(buyerSrc), "Buyer.tsx must not use inline style={}");
     },
   );
+  await test(
+    "C037",
+    "管理端完成产品化升级：真实商品与订单缩略图、商家实时统计聚合、快捷搜索与商城入口、极简发布核销且零晦涩术语与零内联样式",
+    () => {
+      const readWeb = (rel) =>
+        fs.readFileSync(path.join(root, "clients/admin-web/src", rel), "utf8");
+      const apiSrc = readWeb("services/api.ts");
+      const appSrc = readWeb("App.tsx");
+      const uiSrc = readWeb("components/ui.tsx");
+      const thumbSrc = readWeb("components/ProductThumb.tsx");
+      const mpVisualSrc = readWeb("components/MerchantProductVisual.tsx");
+      const supplierShellSrc = readWeb("components/SupplierShell.tsx");
+      const dashSrc = readWeb("pages/Dashboards.tsx");
+      const mgmtSrc = readWeb("pages/Management.tsx");
+      const prodSrc = readWeb("pages/Products.tsx");
+      const financeSrc = readWeb("pages/PlatformFinancePage.tsx");
+      const portalSrc = readWeb("pages/SupplierPortalPage.tsx");
+      const mDashSrc = readWeb("pages/merchant/MerchantDashboardPage.tsx");
+      const offersSrc = readWeb("pages/merchant/OffersPage.tsx");
+      const lotsSrc = readWeb("pages/merchant/ClearanceLotsPage.tsx");
+      const shipSrc = readWeb("pages/merchant/ShippingPage.tsx");
+      const storeSrc = readWeb("pages/merchant/StoreSettingsPage.tsx");
+      const inqSrc = readWeb("pages/merchant/InquiriesPage.tsx");
+      const mAfSrc = readWeb("pages/merchant/MerchantAfterSalesPage.tsx");
+      const supSrc = readWeb("pages/merchant/SuppliersPage.tsx");
+
+      assert(
+        apiSrc.includes("/api/media/") &&
+          apiSrc.includes("/api/order-media/") &&
+          apiSrc.includes("formatBuyerContact"),
+        "api.ts must populate real product/order media URLs and humanized buyer contacts",
+      );
+      assert(
+        thumbSrc.includes("<img") && mpVisualSrc.includes("<img"),
+        "ProductThumb and MerchantProductVisual must render real <img> thumbnails with fallback",
+      );
+      assert(
+        appSrc.includes("enrichedMerchants") &&
+          appSrc.includes("publishedProducts") &&
+          appSrc.includes("paidOrderCount"),
+        "App.tsx must aggregate live merchant product counts and paid GMV",
+      );
+      assert(
+        dashSrc.includes("PlatformComboChart") &&
+          dashSrc.includes("platform-combo-chart"),
+        "PlatformDashboard must render real 7d/30d SVG combo chart",
+      );
+      assert(
+        uiSrc.includes("QuickSearchBar") &&
+          uiSrc.includes('href="#market"') &&
+          supplierShellSrc.includes('href="#market"') &&
+          portalSrc.includes('href="#market"'),
+        "Platform, Merchant, and Supplier headers must expose QuickSearchBar and #market storefront jump",
+      );
+      assert(
+        offersSrc.includes("showCustomCodes") &&
+          offersSrc.includes("WHOLESALE_UNIT_PILLS") &&
+          lotsSrc.includes("CONDITION_OPTIONS") &&
+          !lotsSrc.includes('placeholder="资产编号 assetRef"'),
+        "Wholesale and Clearance publish drawers must auto-generate codes and eliminate manual assetRef inputs",
+      );
+      assert(
+        shipSrc.includes("备妥通知自提") &&
+          shipSrc.includes("inline-pickup-verify") &&
+          shipSrc.includes("立即核销"),
+        "ShippingPage must provide 1-click pickup ready notification and inline 8-digit pickup code verification",
+      );
+
+      const ownedBackofficeFiles = [
+        ["ui.tsx", uiSrc],
+        ["ProductThumb.tsx", thumbSrc],
+        ["MerchantProductVisual.tsx", mpVisualSrc],
+        ["SupplierShell.tsx", supplierShellSrc],
+        ["Dashboards.tsx", dashSrc],
+        ["Management.tsx", mgmtSrc],
+        ["Products.tsx", prodSrc],
+        ["PlatformFinancePage.tsx", financeSrc],
+        ["SupplierPortalPage.tsx", portalSrc],
+        ["MerchantDashboardPage.tsx", mDashSrc],
+        ["OffersPage.tsx", offersSrc],
+        ["ClearanceLotsPage.tsx", lotsSrc],
+        ["ShippingPage.tsx", shipSrc],
+        ["StoreSettingsPage.tsx", storeSrc],
+        ["InquiriesPage.tsx", inqSrc],
+        ["MerchantAfterSalesPage.tsx", mAfSrc],
+        ["SuppliersPage.tsx", supSrc],
+      ];
+      const forbiddenJargon = [
+        "将在后续步骤提供",
+        "需要帮助？",
+        "当前接口尚未提供按日时间序列",
+        "实时经营数据来自服务端聚合看板",
+        "整批买断 TAKE_ALL",
+        "按件清仓 PIECE",
+      ];
+      for (const [name, src] of ownedBackofficeFiles) {
+        assert(!src.includes("style={{"), `${name} must not use inline style={{}}`);
+        for (const phrase of forbiddenJargon) {
+          assert(
+            !src.includes(phrase),
+            `${name} must not contain obsolete placeholder/jargon "${phrase}"`,
+          );
+        }
+      }
+    },
+  );
   const result = {
     passed: pass,
     failed: fail,

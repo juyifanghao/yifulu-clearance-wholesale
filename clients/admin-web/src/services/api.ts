@@ -17,8 +17,39 @@ import type {
   ShopInfo,
 } from "../types";
 import type { CommandName, CommandPayloads } from "../generated/contracts";
+import {
+  formatBuyerContact,
+  formatCategories,
+  shortCode,
+  shortId,
+} from "../components/ui";
 
 type Page<T> = { items: T[]; nextCursor?: string | null };
+
+const evidenceUrlCache = new Map<string, string>();
+const orderMediaCache = new Map<string, string>();
+
+const extractSnapshotFirstImage = (
+  scene: string,
+  snapshotRaw: unknown,
+): string => {
+  if (typeof snapshotRaw !== "string" || !snapshotRaw) return "";
+  try {
+    const parsed = JSON.parse(snapshotRaw) as Record<string, any>;
+    const rawImages =
+      scene.toUpperCase() === "CLEARANCE" &&
+      parsed?.disclosure &&
+      typeof parsed.disclosure === "object"
+        ? parsed.disclosure.images
+        : parsed?.images;
+    if (Array.isArray(rawImages) && typeof rawImages[0] === "string") {
+      return rawImages[0];
+    }
+  } catch {
+    // Ignore malformed snapshot JSON
+  }
+  return "";
+};
 
 const configuredBase = (
   (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? ""
@@ -188,13 +219,17 @@ const mapMerchant = (raw: any): Merchant => {
         : rawState === "REJECTED"
           ? "REJECTED"
           : "PENDING";
+  const ownerId = text(raw.ownerId);
+  const rawCats = Array.isArray(raw.categories)
+    ? raw.categories.map((c: unknown) => text(c)).filter(Boolean)
+    : [];
   return {
     id: text(raw.id),
     name: text(raw.legalName, "未命名商家"),
-    owner: text(raw.ownerId, "负责人"),
-    category: Array.isArray(raw.categories)
-      ? raw.categories.join(" / ")
-      : "待完善经营类目",
+    owner: ownerId ? `账号 ${shortId(ownerId, 6)}` : "主账号",
+    ownerId,
+    categories: rawCats,
+    category: rawCats.length > 0 ? formatCategories(rawCats) : "综合百货",
     status,
     rawState,
     sellerType: normalizeSellerType(raw.sellerType, raw.selfOperated),
@@ -203,7 +238,7 @@ const mapMerchant = (raw: any): Merchant => {
     reason: text(raw.reason),
     products: Number(raw.products ?? 0),
     paidAmount: Number(raw.paidAmount ?? 0),
-    joinedAt: text(raw.createdAt, "—").slice(0, 10),
+    joinedAt: raw.createdAt ? text(raw.createdAt).slice(0, 10) : "已核准",
     logo: firstChar(text(raw.legalName, "商")),
   };
 };
@@ -215,6 +250,7 @@ const mapProduct = (
   merchantName: string,
   index: number,
   sellerType?: SellerType,
+  merchantActive = true,
 ): Product => {
   const scene = text(listing.scene, "CLEARANCE").toUpperCase();
   const mode: ProductMode = scene === "WHOLESALE" ? "wholesale" : "clearance";
@@ -244,9 +280,26 @@ const mapProduct = (
         .map(([key, value]) => `${key}：${text(value)}`)
         .join(" · ")
     : "";
+  const rawImages =
+    mode === "wholesale" ? detail?.images : detail?.disclosure?.images;
+  const firstImage =
+    Array.isArray(rawImages) && rawImages.length > 0 ? text(rawImages[0]) : "";
+  const listingId = text(listing.id);
+  const isPublished = text(listing.state) === "PUBLISHED" && merchantActive;
+  const notExpired =
+    mode === "wholesale" ||
+    !detail?.expiresAt ||
+    new Date(String(detail.expiresAt)).getTime() > Date.now();
+  const imageUrl =
+    liveMode && firstImage && listingId && isPublished && notExpired
+      ? `${configuredBase}/api/media/${encodeURIComponent(listingId)}/${encodeURIComponent(firstImage)}`
+      : firstImage && evidenceUrlCache.has(firstImage)
+        ? evidenceUrlCache.get(firstImage)
+        : undefined;
+  const rawUpdated = text(listing.publishedAt ?? detail?.updatedAt, "");
   return {
     id: text(listing.targetId, listing.id),
-    listingId: text(listing.id),
+    listingId,
     stockId: text(listing.stockId, text(listing.targetId, listing.id)),
     offerId: mode === "wholesale" ? text(detail?.id, listing.targetId) : undefined,
     offerVersion: mode === "wholesale" ? Number(detail?.version ?? 0) : undefined,
@@ -259,16 +312,17 @@ const mapProduct = (
     merchantId: text(listing.merchantId),
     merchantName,
     sellerType,
-    category: text(detail?.category, "未分类"),
+    category: text(detail?.category, "GENERAL"),
     price: centsToYuan(priceCents),
     stock: Math.max(0, onHand - reserved),
     sold: Number(inventory?.sold ?? 0),
-    updatedAt: text(
-      listing.publishedAt ?? detail?.updatedAt,
-      `版本 ${text(listing.version, "0")}`,
-    ),
-    cover: firstChar(text(detail?.title, "货")),
+    updatedAt: rawUpdated
+      ? rawUpdated.replace("T", " ").slice(0, 16)
+      : "刚刚更新",
+    cover: firstChar(text(detail?.title, "品")),
     accent: accentFor(scene, index),
+    imageUrl,
+    evidenceId: firstImage || undefined,
     condition:
       mode === "clearance"
         ? text(detail?.disclosure?.condition, "待补充成色")
@@ -297,20 +351,25 @@ const mapProduct = (
 
 const mapOrder = (raw: any, merchantNames: Map<string, string>): Order => {
   const state = text(raw.state);
+  const scene = text(raw.scene, "WHOLESALE");
   const lines = Array.isArray(raw.lines) ? raw.lines : [];
   const shipped = raw.shipped && typeof raw.shipped === "object" ? raw.shipped : {};
   const received =
     raw.received && typeof raw.received === "object" ? raw.received : {};
-  const orderLines = lines.map((line: any) => ({
-    id: text(line.lineId, line.id),
-    listingId: text(line.listingId),
-    stockId: text(line.stockId),
-    title: text(line.title, "订单商品"),
-    quantity: Number(line.quantity ?? 0),
-    shipped: Number(shipped[text(line.lineId)] ?? 0),
-    received: Number(received[text(line.lineId)] ?? 0),
-    amount: centsToYuan(line.goodsCents),
-  }));
+  const orderLines = lines.map((line: any) => {
+    const lineImg = extractSnapshotFirstImage(scene, line.disclosureSnapshot);
+    return {
+      id: text(line.lineId, line.id),
+      listingId: text(line.listingId),
+      stockId: text(line.stockId),
+      title: text(line.title, "订单商品"),
+      quantity: Number(line.quantity ?? 0),
+      shipped: Number(shipped[text(line.lineId)] ?? 0),
+      received: Number(received[text(line.lineId)] ?? 0),
+      amount: centsToYuan(line.goodsCents),
+      evidenceId: lineImg || undefined,
+    };
+  });
   const totalQuantity = orderLines.reduce(
     (sum: number, line: { quantity: number }) => sum + line.quantity,
     0,
@@ -332,13 +391,21 @@ const mapOrder = (raw: any, merchantNames: Map<string, string>): Order => {
             : shippedQuantity >= totalQuantity
               ? "已发货"
               : "部分发货";
+  const receiver = text(raw.delivery?.receiver, "");
+  const phone = text(raw.delivery?.phone, "");
+  const isPickup = text(raw.delivery?.method) === "PICKUP";
+  const pickupPointName = text(raw.delivery?.pickupPointName, "");
+  const firstEvidenceId =
+    orderLines.find((line: { evidenceId?: string }) => Boolean(line.evidenceId))
+      ?.evidenceId ?? "";
   return {
     id: text(raw.id),
-    buyer: text(raw.ownerId, "买家").slice(0, 12),
+    buyer: formatBuyerContact(receiver, phone, "采购客户"),
+    buyerId: text(raw.ownerId),
     merchant:
-      merchantNames.get(text(raw.merchantId)) ?? text(raw.merchantId, "商家"),
+      merchantNames.get(text(raw.merchantId)) ?? "入驻商家",
     merchantId: text(raw.merchantId),
-    mode: text(raw.scene) === "WHOLESALE" ? "wholesale" : "clearance",
+    mode: scene === "WHOLESALE" ? "wholesale" : "clearance",
     item:
       orderLines
         .map((line: { title: string; quantity: number }) =>
@@ -348,27 +415,36 @@ const mapOrder = (raw: any, merchantNames: Map<string, string>): Order => {
     amount: centsToYuan(raw.totalCents),
     status,
     createdAt: text(raw.createdAt, "—").replace("T", " ").slice(0, 16),
-    delivery: text(raw.delivery?.method) === "PICKUP" ? "自提" : "物流",
+    delivery: isPickup ? "自提" : "物流",
     state,
     paymentState,
     version: Number(raw.version ?? 0),
+    evidenceId: firstEvidenceId || undefined,
     lines: orderLines,
     deliveryInfo: {
-      receiver: text(raw.delivery?.receiver, "—"),
-      phone: text(raw.delivery?.phone, "—"),
-      address: text(raw.delivery?.address, "—"),
+      receiver: receiver || "—",
+      phone: phone || "—",
+      address: text(raw.delivery?.address, isPickup ? "门店自提" : "—"),
+      pickupPointId: text(raw.delivery?.pickupPointId, ""),
+      pickupPointName,
+      pickupPointPhone: text(raw.delivery?.pickupPointPhone, ""),
+      pickupPointHours: text(raw.delivery?.pickupPointHours, ""),
     },
-    warehouse: text(raw.warehouse, "默认仓"),
+    warehouse: isPickup
+      ? pickupPointName || "门店自提"
+      : text(raw.warehouse, "中心仓"),
     expiresAt: text(raw.expiresAt, ""),
   };
 };
 
 const mapQuote = (raw: any, lot?: any): Quote => {
   const quantity = Number(raw.quantity ?? 0);
+  const ownerId = text(raw.ownerId);
   return {
     id: text(raw.id),
-    buyer: text(raw.ownerId, "买家").slice(0, 12),
-    product: text(lot?.title, text(raw.lotId, "清仓批次")),
+    buyer: ownerId ? `采购商 #${shortCode(ownerId, 6)}` : "采购客户",
+    buyerId: ownerId,
+    product: text(lot?.title, "清仓商品批次"),
     quantity,
     target:
       quantity > 0 ? centsToYuan(raw.goodsTotalCents) / quantity : 0,
@@ -386,10 +462,10 @@ const mapQuote = (raw: any, lot?: any): Quote => {
     version: Number(raw.version ?? 0),
     saleMode: text(raw.saleMode),
     message: text(raw.message),
-    unit: "件",
-    region: text(lot?.disclosure?.publicLocation, "待补充"),
-    createdAt: "—",
-    expectedDelivery: "请在报价前与采购方确认",
+    unit: text(lot?.assets?.[0]?.unit, "件"),
+    region: text(lot?.disclosure?.publicLocation, "仓配直发 / 门店自提"),
+    createdAt: text(raw.createdAt, "").replace("T", " ").slice(0, 16) || "近期提交",
+    expectedDelivery: "报价确认后安排交接",
   };
 };
 
@@ -427,10 +503,19 @@ const mapAfterSales = (raw: any, order?: any): AfterSalesItem => {
         note: text(entry.note),
       }))
     : [];
+  const ownerId = text(raw.ownerId);
+  const fallbackBuyer = ownerId ? `采购商 #${shortCode(ownerId, 6)}` : "采购客户";
+  const buyerLabel = order?.delivery
+    ? formatBuyerContact(
+        text(order.delivery.receiver),
+        text(order.delivery.phone),
+        fallbackBuyer,
+      )
+    : fallbackBuyer;
   return {
     id: text(raw.id),
     order: text(raw.orderId),
-    buyer: text(raw.ownerId, "买家").slice(0, 12),
+    buyer: buyerLabel,
     item:
       lines
         .map(
@@ -444,7 +529,7 @@ const mapAfterSales = (raw: any, order?: any): AfterSalesItem => {
     rawState: state,
     type: text(raw.type),
     merchantId: text(raw.merchantId),
-    ownerId: text(raw.ownerId),
+    ownerId,
     amount: totalCents > 0 ? centsToYuan(totalCents) : undefined,
     decisionReason: text(raw.decisionReason),
     returnCarrier: text(raw.returnCarrier),
@@ -528,12 +613,62 @@ export const api = {
     const query = scene ? `?scene=${encodeURIComponent(scene)}` : "";
     return request<CategoryOption[]>(`/api/categories${query}`);
   },
+  publicMediaUrl(listingId: string, evidenceId: string): string {
+    return `${configuredBase}/api/media/${encodeURIComponent(listingId)}/${encodeURIComponent(evidenceId)}`;
+  },
+  getCachedEvidenceUrl(evidenceId?: string | null): string | undefined {
+    return evidenceId ? evidenceUrlCache.get(evidenceId) : undefined;
+  },
+  cacheEvidenceUrl(evidenceId: string, objectUrl: string) {
+    if (evidenceId && objectUrl) evidenceUrlCache.set(evidenceId, objectUrl);
+  },
+  async fetchOrderMediaObjectUrl(
+    orderId: string,
+    evidenceId: string,
+  ): Promise<string | undefined> {
+    if (!liveMode || !orderId || !evidenceId) return undefined;
+    const cacheKey = `${orderId}:${evidenceId}`;
+    const hit = orderMediaCache.get(cacheKey);
+    if (hit) return hit;
+    const headers = new Headers();
+    if (token) headers.set("Authorization", `Bearer ${token}`);
+    try {
+      const response = await fetch(
+        `${configuredBase}/api/order-media/${encodeURIComponent(orderId)}/${encodeURIComponent(evidenceId)}`,
+        { headers, credentials: "include" },
+      );
+      if (!response.ok) return undefined;
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      orderMediaCache.set(cacheKey, url);
+      return url;
+    } catch {
+      return undefined;
+    }
+  },
   async loadMerchants(
     scope: "platform" | "merchant" = "platform",
     merchantId?: string,
   ): Promise<Merchant[]> {
     const page = await this.query("merchants", scope, merchantId);
-    return page.items.map(mapMerchant);
+    const items = page.items.map(mapMerchant);
+    if (!liveMode || scope !== "platform") return items;
+    await Promise.all(
+      items.map(async (m) => {
+        if (m.status !== "ACTIVE") return;
+        const shop = await this.loadShop(m.id);
+        if (!shop) return;
+        if (shop.shopName) {
+          m.name = shop.shopName;
+          m.logo = firstChar(shop.shopName);
+        }
+        if (shop.servicePhone) m.servicePhone = shop.servicePhone;
+        const pts = (shop as ShopInfo & { pickupPoints?: unknown[] })
+          .pickupPoints;
+        if (Array.isArray(pts)) m.pickupPointCount = pts.length;
+      }),
+    );
+    return items;
   },
   async loadProducts(
     scope: "platform" | "merchant",
@@ -543,6 +678,9 @@ export const api = {
   ): Promise<Product[]> {
     const page = await this.query<any>("listings", scope, merchantId);
     const names = new Map(merchants.map((m) => [m.id, m.name]));
+    const activeFlags = new Map(
+      merchants.map((m) => [m.id, m.status === "ACTIVE"]),
+    );
     const sellerTypes = new Map<string, SellerType | undefined>(
       merchants.map((m) => [m.id, m.sellerType]),
     );
@@ -559,6 +697,7 @@ export const api = {
           const shop = await this.loadShop(id);
           if (shop) {
             if (shop.shopName) names.set(id, shop.shopName);
+            activeFlags.set(id, true);
             if (shop.sellerType) {
               sellerTypes.set(id, normalizeSellerType(shop.sellerType));
             }
@@ -583,9 +722,10 @@ export const api = {
           listing,
           detail,
           inventory,
-          names.get(mId) ?? text(listing.merchantId, "商家"),
+          names.get(mId) ?? "入驻商家",
           index,
           sellerTypes.get(mId),
+          activeFlags.get(mId) ?? true,
         );
       }),
     );
@@ -597,9 +737,41 @@ export const api = {
     merchants: Merchant[],
   ): Promise<Order[]> {
     const page = await this.query<any>("orders", scope, merchantId);
-    return page.items.map((row) =>
-      mapOrder(row, new Map(merchants.map((m) => [m.id, m.name]))),
+    const nameMap = new Map(merchants.map((m) => [m.id, m.name]));
+    const missingIds = Array.from(
+      new Set(
+        page.items
+          .map((row) => text(row.merchantId))
+          .filter((id) => id && !nameMap.has(id)),
+      ),
     );
+    if (liveMode && missingIds.length > 0) {
+      await Promise.all(
+        missingIds.map(async (id) => {
+          const shop = await this.loadShop(id);
+          if (shop?.shopName) nameMap.set(id, shop.shopName);
+        }),
+      );
+    }
+    const mapped = page.items.map((row) => mapOrder(row, nameMap));
+    if (liveMode) {
+      await Promise.all(
+        mapped.map(async (order) => {
+          if (!order.evidenceId) return;
+          const url = await this.fetchOrderMediaObjectUrl(
+            order.id,
+            order.evidenceId,
+          );
+          if (url) {
+            order.imageUrl = url;
+            if (order.lines && order.lines[0]) {
+              order.lines[0].imageUrl = url;
+            }
+          }
+        }),
+      );
+    }
+    return mapped;
   },
   async loadQuotes(
     scope: "platform" | "merchant",
@@ -645,11 +817,18 @@ export const api = {
       (purpose === "INVOICE" && file.name.toLowerCase().endsWith(".pdf")
         ? "application/pdf"
         : file.type);
-    return command<"evidence.upload", { id: string }>("evidence.upload", {
-      mediaType,
-      base64: btoa(binary),
-      purpose,
-    });
+    const uploaded = await command<"evidence.upload", { id: string }>(
+      "evidence.upload",
+      {
+        mediaType,
+        base64: btoa(binary),
+        purpose,
+      },
+    );
+    if (purpose === "PRODUCT" && mediaType.startsWith("image/") && uploaded?.id) {
+      evidenceUrlCache.set(uploaded.id, URL.createObjectURL(file));
+    }
+    return uploaded;
   },
   async createClearance(payload: CommandPayloads["clearance.create"]) {
     return command("clearance.create", payload);
@@ -673,7 +852,11 @@ export const api = {
         reason: "工作台下架",
       });
     else throw new Error("当前页面只允许审核通过或下架");
-    return { ...product, status };
+    const nextImageUrl =
+      status === "PUBLISHED" && product.evidenceId && product.listingId
+        ? `${configuredBase}/api/media/${encodeURIComponent(product.listingId)}/${encodeURIComponent(product.evidenceId)}`
+        : product.imageUrl;
+    return { ...product, status, imageUrl: nextImageUrl };
   },
   async repriceWholesale(
     product: Product,

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type ChangeEvent } from "react";
 import type { ClearanceLotAssetLine } from "../../generated/contracts";
-import { EmptyState, Icon } from "../../components/ui";
+import { MerchantProductVisual } from "../../components/MerchantProductVisual";
+import { CopyId, EmptyState, Icon, formatCategory } from "../../components/ui";
 import { api } from "../../services/api";
 import type {
   CategoryOption,
@@ -32,16 +33,68 @@ import {
 
 type LotTab = "all" | "published" | "pending" | "suspended" | "rejected";
 
-const CONDITION_OPTIONS: Array<{ code: string; label: string }> = [
-  { code: "NEW_OVERSTOCK", label: "全新尾货 / 积压库存" },
-  { code: "DISPLAY_SAMPLE", label: "门店样品 / 陈列撤柜" },
-  { code: "USED_EQUIPMENT", label: "二手闲置商用设备" },
-  { code: "MIXED_ASSETS", label: "整店撤场混合物资" },
-  { code: "OTHER", label: "其他合规处置资产" },
+const CONDITION_OPTIONS: Array<{
+  code: string;
+  label: string;
+  pill: string;
+  defaultDefects: string;
+}> = [
+  {
+    code: "NEW_OVERSTOCK",
+    label: "全新尾货",
+    pill: "全新尾货",
+    defaultDefects: "全新未拆封库存尾货，包装完好功能正常",
+  },
+  {
+    code: "DISPLAY_SAMPLE",
+    label: "门店撤场9成新",
+    pill: "门店撤场9成新",
+    defaultDefects: "门店撤场陈列样品，约9成新，通电功能正常",
+  },
+  {
+    code: "USED_EQUIPMENT",
+    label: "闲置设备",
+    pill: "闲置设备",
+    defaultDefects: "成色良好，正常商业使用痕迹，无结构性损坏",
+  },
+  {
+    code: "OTHER",
+    label: "轻微瑕疵",
+    pill: "轻微瑕疵",
+    defaultDefects: "外观有轻微使用划痕或外箱破损，不影响正常使用",
+  },
+  {
+    code: "MIXED_ASSETS",
+    label: "整店撤场打包",
+    pill: "整店撤场",
+    defaultDefects: "整店撤场打包物资，按清单现场清点交接",
+  },
 ];
+
+const CLEARANCE_UNIT_PILLS = ["台", "件", "组", "套", "箱"];
 
 const conditionLabel = (code: string) =>
   CONDITION_OPTIONS.find((item) => item.code === code)?.label ?? code;
+
+const lotVisualProduct = (lot: ClearanceLotRecord): Product => ({
+  id: lot.lotId,
+  listingId: lot.listingId,
+  stockId: lot.stockId,
+  title: lot.title,
+  mode: "clearance",
+  category: lot.category,
+  merchantName: "",
+  merchantId: lot.merchantId,
+  price: lot.unitOrLotPriceCents / 100,
+  stock: Math.max(0, lot.onHand - lot.reserved),
+  sold: lot.sold,
+  updatedAt: "—",
+  cover: "清",
+  accent: "orange",
+  condition: conditionLabel(lot.disclosure.condition),
+  status: lot.listingState,
+  imageUrl: lot.imageUrl,
+});
 
 const statusTone = (state: ProductStatus) => {
   if (state === "PUBLISHED") return "green";
@@ -104,6 +157,7 @@ const fallbackMockLots = (
       reserved: 0,
       sold: item.sold ?? 0,
       inventoryVersion: item.inventoryVersion ?? 0,
+      imageUrl: item.imageUrl,
     }));
 
 export function ClearanceLotsPage({
@@ -294,7 +348,6 @@ export function ClearanceLotsPage({
     >
       <SupplierPageHeading
         title="清仓批次管理"
-        description="支持按件清仓与整批打包买断，如实填写成色与瑕疵说明，实时追踪库存与售出状态。"
         action={
           <>
             <button
@@ -302,7 +355,7 @@ export function ClearanceLotsPage({
               onClick={() => void reload()}
             >
               <Icon name="refresh" size={15} />
-              刷新列表
+              刷新
             </button>
             <button
               className="supplier-primary-button"
@@ -311,7 +364,7 @@ export function ClearanceLotsPage({
                 !canCreate
                   ? "当前岗位无发布清仓批次权限"
                   : !isMerchantActive
-                    ? `商家当前状态为 ${merchantState}，需激活后方可发布`
+                    ? "店铺激活后即可发布清仓商品"
                     : undefined
               }
               onClick={() => {
@@ -353,10 +406,9 @@ export function ClearanceLotsPage({
               setTab(counts.rejected > 0 ? "rejected" : "suspended"),
           },
           {
-            label: "当前可售总单位",
+            label: "当前可售库存",
             value: totalAvailableUnits,
             dot: "blue",
-            helper: "当前在库减去已预占库存",
           },
         ]}
       />
@@ -366,7 +418,7 @@ export function ClearanceLotsPage({
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="搜索批次标题 / 批次ID / 资产编号"
+            placeholder="搜索清仓商品标题 / 物品名称"
             aria-label="搜索清仓批次"
           />
         </label>
@@ -375,9 +427,9 @@ export function ClearanceLotsPage({
           onChange={(e) => setSaleModeFilter(e.target.value)}
           aria-label="售卖模式筛选"
         >
-          <option value="ALL">全部售卖模式</option>
-          <option value="PIECE">按件清仓</option>
-          <option value="TAKE_ALL">整批买断</option>
+          <option value="ALL">全部售卖方式</option>
+          <option value="PIECE">按件销售</option>
+          <option value="TAKE_ALL">整批打包</option>
         </select>
         <span className="supplier-filter-spacer" />
       </div>
@@ -399,11 +451,11 @@ export function ClearanceLotsPage({
         ) : (
           <div className="supplier-table clearance-lots-table">
             <div className="supplier-table-head">
-              <span>清仓批次 / 资产明细</span>
-              <span>售卖模式</span>
-              <span>批次价格</span>
-              <span>库存（在库 / 预占 / 已售）</span>
-              <span>成色与有效期</span>
+              <span>清仓商品与明细</span>
+              <span>售卖方式</span>
+              <span>价格</span>
+              <span>可售库存 / 锁定待发</span>
+              <span>成色与截止时间</span>
               <span>状态</span>
               <span>操作</span>
             </div>
@@ -419,17 +471,19 @@ export function ClearanceLotsPage({
                     setEditingLot(lot);
                   }}
                 >
-                  <span className="clearance-lot-main">
-                    <b>{lot.title}</b>
-                    <small>
-                      {categoryNameMap.get(lot.category)
-                        ? `${categoryNameMap.get(lot.category)} (${lot.category})`
-                        : lot.category}{" "}
-                      ·{" "}
-                      {lot.saleMode === "TAKE_ALL"
-                        ? `含 ${lot.assets.length} 项打包资产`
-                        : `${lot.assets[0]?.assetRef ?? ""}（${lot.assets[0]?.unit ?? "件"}）`}
-                    </small>
+                  <span className="offer-product-cell clearance-lot-main">
+                    <MerchantProductVisual product={lotVisualProduct(lot)} />
+                    <span>
+                      <b>{lot.title}</b>
+                      <small>
+                        {categoryNameMap.get(lot.category) ??
+                          formatCategory(lot.category)}{" "}
+                        ·{" "}
+                        {lot.saleMode === "TAKE_ALL"
+                          ? `含 ${lot.assets.length} 项打包物品`
+                          : `单品按${lot.assets[0]?.unit ?? "件"}售卖`}
+                      </small>
+                    </span>
                   </span>
                   <span>
                     <i
@@ -437,30 +491,28 @@ export function ClearanceLotsPage({
                         lot.saleMode === "TAKE_ALL" ? "is-blue" : ""
                       }`}
                     >
-                      {lot.saleMode === "TAKE_ALL"
-                        ? "整批买断 TAKE_ALL"
-                        : "按件清仓 PIECE"}
+                      {lot.saleMode === "TAKE_ALL" ? "整批打包" : "按件销售"}
                     </i>
-                    <small>{lot.negotiable ? "支持买方议价" : "一口价"}</small>
+                    <small>{lot.negotiable ? "支持议价" : "一口价"}</small>
                   </span>
                   <span>
                     <b>{price(lot.unitOrLotPriceCents / 100)}</b>
                     <small>
                       {lot.saleMode === "TAKE_ALL"
-                        ? "整批打包价"
-                        : `每${lot.assets[0]?.unit ?? "件"}单价`}
+                        ? "整批总价"
+                        : `每${lot.assets[0]?.unit ?? "件"}`}
                     </small>
                   </span>
                   <span>
-                    <b>
-                      在库 {lot.onHand} / 预占 {lot.reserved} / 已售 {lot.sold}
-                    </b>
-                    <small>当前可售：{available}</small>
+                    <b>可售 {available}</b>
+                    <small>
+                      锁定待发 {lot.reserved} · 已售 {lot.sold}
+                    </small>
                   </span>
                   <span>
                     <b>{conditionLabel(lot.disclosure.condition)}</b>
                     <small>
-                      截止：{lot.expiresAt.replace("T", " ").slice(0, 16)}
+                      截止 {lot.expiresAt.replace("T", " ").slice(0, 10)}
                     </small>
                   </span>
                   <span>
@@ -483,9 +535,7 @@ export function ClearanceLotsPage({
                         setEditingLot(lot);
                       }}
                     >
-                      {lot.listingState === "PUBLISHED"
-                        ? "查看详情"
-                        : "修订批次"}
+                      {lot.listingState === "PUBLISHED" ? "查看详情" : "编辑批次"}
                     </button>
                     {lot.listingState === "PUBLISHED" && (
                       <button
@@ -599,46 +649,37 @@ function ClearanceCreateDrawer({
   const [title, setTitle] = useState("");
   const [priceYuan, setPriceYuan] = useState("180.00");
   const [negotiable, setNegotiable] = useState(true);
-  const [pieceAssetRef, setPieceAssetRef] = useState(`AST-P-${seedSuffix}`);
-  const [pieceName, setPieceName] = useState("");
   const [pieceUnit, setPieceUnit] = useState("台");
   const [initialStock, setInitialStock] = useState("10");
   const [bundleAssets, setBundleAssets] = useState<
-    Array<{ assetRef: string; name: string; quantity: string; unit: string }>
+    Array<{ name: string; quantity: string; unit: string }>
   >([
-    {
-      assetRef: `AST-B1-${seedSuffix}`,
-      name: "",
-      quantity: "4",
-      unit: "台",
-    },
-    {
-      assetRef: `AST-B2-${seedSuffix}`,
-      name: "",
-      quantity: "6",
-      unit: "组",
-    },
+    { name: "", quantity: "4", unit: "台" },
+    { name: "", quantity: "6", unit: "组" },
   ]);
 
-  const [condition, setCondition] = useState("USED_EQUIPMENT");
-  const [defects, setDefects] = useState("成色良好，正常商业使用痕迹，无结构性损坏");
-  const [sourceLocation, setSourceLocation] = useState("深圳市直营仓现场存放");
+  const [condition, setCondition] = useState("NEW_OVERSTOCK");
+  const [defects, setDefects] = useState(
+    "全新未拆封库存尾货，包装完好功能正常",
+  );
+  const [sourceLocation, setSourceLocation] = useState("直营仓现场存放");
   const [warrantyTerms, setWarrantyTerms] = useState(
-    "按实拍披露现状交接，提货/签收当场核对资产编号与数量，无额外整机延保",
+    "按实拍现状交接，提货或签收当场核对数量",
   );
   const [handoverTerms, setHandoverTerms] = useState(
-    "支持预约现场看货自提或德邦/顺丰大件物流直发",
+    "支持预约现场看货自提或快递物流直发",
   );
   const [manufactureYear, setManufactureYear] = useState("2024");
   const [ownershipDeclaration, setOwnershipDeclaration] = useState(
-    "商家承诺对处置资产享有合法完整处分权，无抵押查封及权属争议",
+    "商家承诺对处置物品享有合法完整处分权，无权属争议",
   );
+  const [showMoreTerms, setShowMoreTerms] = useState(false);
   const [deliveryMethods, setDeliveryMethods] = useState<Set<string>>(
     () => new Set(["SHIP", "PICKUP"]),
   );
   const [deliveryFeeYuan, setDeliveryFeeYuan] = useState("0");
   const [expiresAt, setExpiresAt] = useState(() =>
-    formatDateTimeInput(new Date(Date.now() + 14 * 86400_000)),
+    formatDateTimeInput(new Date(Date.now() + 30 * 86400_000)),
   );
   const [images, setImages] = useState<UploadedImage[]>([]);
   const [uploading, setUploading] = useState(false);
@@ -756,49 +797,37 @@ function ClearanceCreateDrawer({
     if (saleMode === "PIECE") {
       const stockQty = Number(initialStock);
       if (!Number.isInteger(stockQty) || stockQty < 1) {
-        setError("按件清仓的初始库存必须为大于等于 1 的整数");
-        return;
-      }
-      if (!pieceAssetRef.trim()) {
-        setError("请填写资产编号");
+        setError("按件销售的可售数量必须为大于等于 1 的整数");
         return;
       }
       assetsPayload = [
         {
-          assetRef: pieceAssetRef.trim(),
-          name: (pieceName.trim() || title.trim()),
+          assetRef: `ITEM-1-${seedSuffix}`,
+          name: title.trim(),
           quantity: stockQty,
           unit: pieceUnit.trim() || "件",
         },
       ];
     } else {
       if (bundleAssets.length === 0) {
-        setError("整批买断请至少填写 1 项资产清单");
+        setError("整批打包请至少填写 1 项物品清单");
         return;
       }
-      const seenRefs = new Set<string>();
       for (let i = 0; i < bundleAssets.length; i += 1) {
         const row = bundleAssets[i];
-        const ref = row.assetRef.trim();
         const nm = row.name.trim();
         const qty = Number(row.quantity);
-        const u = row.unit.trim();
-        if (!ref || !nm || !u) {
-          setError(`请完整填写第 ${i + 1} 行资产的编号、名称与单位`);
+        const u = row.unit.trim() || "件";
+        if (!nm) {
+          setError(`请填写第 ${i + 1} 行物品的名称`);
           return;
         }
         if (!Number.isInteger(qty) || qty < 1) {
-          setError(`第 ${i + 1} 行资产数量必须为正整数`);
+          setError(`第 ${i + 1} 行物品数量必须为正整数`);
           return;
         }
-        const upper = ref.toUpperCase();
-        if (seenRefs.has(upper)) {
-          setError(`资产编号 "${ref}" 重复，请保持每行资产编号唯一`);
-          return;
-        }
-        seenRefs.add(upper);
         assetsPayload.push({
-          assetRef: ref,
+          assetRef: `ITEM-${i + 1}-${seedSuffix}`,
           name: nm,
           quantity: qty,
           unit: u,
@@ -845,13 +874,13 @@ function ClearanceCreateDrawer({
   return (
     <SupplierDrawer
       title="发布清仓批次"
-      subtitle="提交后经平台审核上架，成交后自动留存资产清单与成色说明"
+      subtitle="极速填写物品与实拍图，默认 30 天有效，审核通过后公开售卖"
       onClose={onClose}
       className="quote-editor-drawer clearance-drawer"
     >
       <div className="quote-editor-scroll">
         <div className="quote-editor-section">
-          <h3>售卖模式选择</h3>
+          <h3>售卖方式</h3>
           <div className="quote-mode-options">
             <label>
               <input
@@ -860,7 +889,7 @@ function ClearanceCreateDrawer({
                 onChange={() => setSaleMode("PIECE")}
               />
               <i />
-              <span>按件清仓（PIECE · 同质单品逐件售卖）</span>
+              <span>按件销售（同款物品逐件购买）</span>
             </label>
             <label>
               <input
@@ -869,50 +898,14 @@ function ClearanceCreateDrawer({
                 onChange={() => setSaleMode("TAKE_ALL")}
               />
               <i />
-              <span>整批买断（TAKE_ALL · 多资产固定打包一口买断）</span>
+              <span>整批打包（多件物品一单打包买断）</span>
             </label>
           </div>
 
           <div className="quote-field-grid">
-            <label className="supplier-form-field">
-              <span>
-                清仓类目（分类编码） <em>*</em>
-              </span>
-              <select
-                value={category}
-                onChange={(e) => setCategory(e.target.value)}
-                aria-label="清仓批次分类"
-              >
-                {selectableCategories.map((c) => (
-                  <option key={c.code} value={c.code}>
-                    {c.name} ({c.code})
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="supplier-form-field">
-              <span>
-                初始可售库存 <em>*</em>
-              </span>
-              <div className="supplier-suffix-input">
-                <input
-                  value={saleMode === "TAKE_ALL" ? "1" : initialStock}
-                  readOnly={saleMode === "TAKE_ALL"}
-                  inputMode="numeric"
-                  aria-label="清仓初始库存"
-                  onChange={(e) => setInitialStock(e.target.value)}
-                />
-                <i>{saleMode === "TAKE_ALL" ? "批" : pieceUnit || "件"}</i>
-              </div>
-              <small>
-                {saleMode === "TAKE_ALL"
-                  ? "整批买断固定为 1 批（不可拆买）"
-                  : "按件清仓初始可售数量（≥ 1）"}
-              </small>
-            </label>
             <label className="supplier-form-field supplier-field-span-2">
               <span>
-                清仓批次标题 <em>*</em>
+                清仓标题 <em>*</em>
               </span>
               <input
                 value={title}
@@ -924,6 +917,22 @@ function ClearanceCreateDrawer({
                 }
                 aria-label="清仓批次标题"
               />
+            </label>
+            <label className="supplier-form-field">
+              <span>
+                所属分类 <em>*</em>
+              </span>
+              <select
+                value={category}
+                onChange={(e) => setCategory(e.target.value)}
+                aria-label="清仓批次分类"
+              >
+                {selectableCategories.map((c) => (
+                  <option key={c.code} value={c.code}>
+                    {c.name || formatCategory(c.code)}
+                  </option>
+                ))}
+              </select>
             </label>
             <label className="supplier-form-field">
               <span>
@@ -940,17 +949,49 @@ function ClearanceCreateDrawer({
                 />
               </div>
             </label>
-            <label className="supplier-form-field">
-              <span>
-                批次截止有效期 <em>*</em>
-              </span>
-              <input
-                type="datetime-local"
-                value={expiresAt}
-                onChange={(e) => setExpiresAt(e.target.value)}
-                aria-label="批次有效期"
-              />
-            </label>
+            {saleMode === "PIECE" && (
+              <>
+                <label className="supplier-form-field">
+                  <span>
+                    可售数量 <em>*</em>
+                  </span>
+                  <div className="supplier-suffix-input">
+                    <input
+                      value={initialStock}
+                      inputMode="numeric"
+                      aria-label="清仓初始库存"
+                      onChange={(e) => setInitialStock(e.target.value)}
+                    />
+                    <i>{pieceUnit || "件"}</i>
+                  </div>
+                </label>
+                <div className="supplier-form-field">
+                  <span>
+                    计价单位 <em>*</em>
+                  </span>
+                  <input
+                    value={pieceUnit}
+                    onChange={(e) => setPieceUnit(e.target.value)}
+                    placeholder="台 / 件 / 组"
+                    aria-label="按件资产单位"
+                  />
+                  <div className="quick-pill-bar">
+                    {CLEARANCE_UNIT_PILLS.map((pill) => (
+                      <button
+                        type="button"
+                        key={pill}
+                        className={`quick-pill ${
+                          pieceUnit === pill ? "is-active" : ""
+                        }`}
+                        onClick={() => setPieceUnit(pill)}
+                      >
+                        {pill}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </>
+            )}
           </div>
           <label className="merchant-check-chip merchant-inline-toggle">
             <input
@@ -962,234 +1003,120 @@ function ClearanceCreateDrawer({
           </label>
         </div>
 
-        <div className="quote-editor-section">
-          <div className="quote-tier-heading">
-            <b>
-              {saleMode === "TAKE_ALL"
-                ? "整批打包资产清单"
-                : "同质实物资产信息"}
-            </b>
-            <small>资产编号在店内保持唯一，避免一物多卖</small>
-          </div>
-          {saleMode === "PIECE" ? (
-            <div className="quote-field-grid">
-              <label className="supplier-form-field">
-                <span>
-                  资产编号 <em>*</em>
-                </span>
-                <input
-                  value={pieceAssetRef}
-                  onChange={(e) => setPieceAssetRef(e.target.value)}
-                  aria-label="按件资产编号"
-                />
-              </label>
-              <label className="supplier-form-field">
-                <span>
-                  计价单位 <em>*</em>
-                </span>
-                <input
-                  value={pieceUnit}
-                  onChange={(e) => setPieceUnit(e.target.value)}
-                  placeholder="台 / 件 / 组"
-                  aria-label="按件资产单位"
-                />
-              </label>
-              <label className="supplier-form-field supplier-field-span-2">
-                <span>资产名称（留空默认同标题）</span>
-                <input
-                  value={pieceName}
-                  onChange={(e) => setPieceName(e.target.value)}
-                  placeholder="可填写具体品牌型号名称"
-                  aria-label="按件资产名称"
-                />
-              </label>
+        {saleMode === "TAKE_ALL" && (
+          <div className="quote-editor-section">
+            <div className="quote-tier-heading">
+              <b>整批包含物品明细</b>
+              <small>只需填写物品名称、数量与单位</small>
             </div>
-          ) : (
-            <>
-              <div className="merchant-asset-list">
-                {bundleAssets.map((row, index) => (
-                  <div className="merchant-asset-row" key={index}>
-                    <input
-                      value={row.assetRef}
-                      onChange={(e) =>
-                        setBundleAssets((prev) =>
-                          prev.map((item, i) =>
-                            i === index
-                              ? { ...item, assetRef: e.target.value }
-                              : item,
-                          ),
-                        )
-                      }
-                      placeholder="资产编号 assetRef"
-                      aria-label={`资产行${index + 1}编号`}
-                    />
-                    <input
-                      value={row.name}
-                      onChange={(e) =>
-                        setBundleAssets((prev) =>
-                          prev.map((item, i) =>
-                            i === index
-                              ? { ...item, name: e.target.value }
-                              : item,
-                          ),
-                        )
-                      }
-                      placeholder="资产名称与型号"
-                      aria-label={`资产行${index + 1}名称`}
-                    />
-                    <input
-                      value={row.quantity}
-                      inputMode="numeric"
-                      onChange={(e) =>
-                        setBundleAssets((prev) =>
-                          prev.map((item, i) =>
-                            i === index
-                              ? { ...item, quantity: e.target.value }
-                              : item,
-                          ),
-                        )
-                      }
-                      placeholder="数量"
-                      aria-label={`资产行${index + 1}数量`}
-                    />
-                    <input
-                      value={row.unit}
-                      onChange={(e) =>
-                        setBundleAssets((prev) =>
-                          prev.map((item, i) =>
-                            i === index
-                              ? { ...item, unit: e.target.value }
-                              : item,
-                          ),
-                        )
-                      }
-                      placeholder="单位"
-                      aria-label={`资产行${index + 1}单位`}
-                    />
-                    <button
-                      type="button"
-                      className="quote-tier-delete"
-                      disabled={bundleAssets.length <= 1}
-                      onClick={() =>
-                        setBundleAssets((prev) =>
-                          prev.filter((_, i) => i !== index),
-                        )
-                      }
-                      aria-label={`删除资产行${index + 1}`}
-                    >
-                      <Icon name="close" size={14} />
-                    </button>
-                  </div>
-                ))}
-              </div>
-              <button
-                type="button"
-                className="quote-add-tier"
-                onClick={() =>
-                  setBundleAssets((prev) => [
-                    ...prev,
-                    {
-                      assetRef: `AST-B${prev.length + 1}-${seedSuffix}`,
-                      name: "",
-                      quantity: "1",
-                      unit: "台",
-                    },
-                  ])
-                }
-              >
-                <Icon name="plus" size={15} />
-                添加打包资产行
-              </button>
-            </>
-          )}
-        </div>
+            <div className="merchant-asset-list">
+              {bundleAssets.map((row, index) => (
+                <div className="merchant-asset-row is-simple" key={index}>
+                  <input
+                    value={row.name}
+                    onChange={(e) =>
+                      setBundleAssets((prev) =>
+                        prev.map((item, i) =>
+                          i === index ? { ...item, name: e.target.value } : item,
+                        ),
+                      )
+                    }
+                    placeholder="物品名称（如：立式双门冷柜 500L）"
+                    aria-label={`资产行${index + 1}名称`}
+                  />
+                  <input
+                    value={row.quantity}
+                    inputMode="numeric"
+                    onChange={(e) =>
+                      setBundleAssets((prev) =>
+                        prev.map((item, i) =>
+                          i === index
+                            ? { ...item, quantity: e.target.value }
+                            : item,
+                        ),
+                      )
+                    }
+                    placeholder="数量"
+                    aria-label={`资产行${index + 1}数量`}
+                  />
+                  <input
+                    value={row.unit}
+                    onChange={(e) =>
+                      setBundleAssets((prev) =>
+                        prev.map((item, i) =>
+                          i === index ? { ...item, unit: e.target.value } : item,
+                        ),
+                      )
+                    }
+                    placeholder="单位"
+                    aria-label={`资产行${index + 1}单位`}
+                  />
+                  <button
+                    type="button"
+                    className="quote-tier-delete"
+                    disabled={bundleAssets.length <= 1}
+                    onClick={() =>
+                      setBundleAssets((prev) =>
+                        prev.filter((_, i) => i !== index),
+                      )
+                    }
+                    aria-label={`删除资产行${index + 1}`}
+                  >
+                    <Icon name="close" size={14} />
+                  </button>
+                </div>
+              ))}
+            </div>
+            <button
+              type="button"
+              className="quote-add-tier"
+              onClick={() =>
+                setBundleAssets((prev) => [
+                  ...prev,
+                  { name: "", quantity: "1", unit: "台" },
+                ])
+              }
+            >
+              <Icon name="plus" size={15} />
+              添加一项物品
+            </button>
+          </div>
+        )}
 
         <div className="quote-editor-section">
           <div className="quote-tier-heading">
-            <b>成色、货源与售后说明</b>
-            <small>如实填写成色与瑕疵信息，下单后作为双方交易留档</small>
+            <b>成色与实物照片</b>
+            <small>点选成色自动填充说明，也可按实际微调</small>
           </div>
-          <div className="quote-field-grid">
-            <label className="supplier-form-field">
-              <span>
-                成色等级 <em>*</em>
-              </span>
-              <select
-                value={condition}
-                onChange={(e) => setCondition(e.target.value)}
-                aria-label="成色等级"
+          <div className="quick-pill-bar mb-10">
+            {CONDITION_OPTIONS.slice(0, 4).map((opt) => (
+              <button
+                type="button"
+                key={opt.code}
+                className={`quick-pill ${
+                  condition === opt.code ? "is-active" : ""
+                }`}
+                onClick={() => {
+                  setCondition(opt.code);
+                  setDefects(opt.defaultDefects);
+                }}
               >
-                {CONDITION_OPTIONS.map((opt) => (
-                  <option key={opt.code} value={opt.code}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="supplier-form-field">
-              <span>出厂年份（选填）</span>
-              <input
-                value={manufactureYear}
-                inputMode="numeric"
-                onChange={(e) => setManufactureYear(e.target.value)}
-                placeholder="如：2024"
-                aria-label="出厂年份"
-              />
-            </label>
-            <label className="supplier-form-field supplier-field-span-2">
-              <span>
-                货源与存放地点 <em>*</em>
-              </span>
-              <input
-                value={sourceLocation}
-                onChange={(e) => setSourceLocation(e.target.value)}
-                placeholder="例如：直营三店撤柜物资 · 深圳龙岗仓存放"
-                aria-label="货源与存放地"
-              />
-            </label>
-            <label className="supplier-form-field supplier-field-span-2">
-              <span>
-                瑕疵与现状说明 <em>*</em>
-              </span>
-              <textarea
-                className="merchant-textarea"
-                rows={2}
-                value={defects}
-                onChange={(e) => setDefects(e.target.value)}
-                aria-label="瑕疵说明"
-              />
-            </label>
-            <label className="supplier-form-field supplier-field-span-2">
-              <span>
-                质保与售后约定 <em>*</em>
-              </span>
-              <textarea
-                className="merchant-textarea"
-                rows={2}
-                value={warrantyTerms}
-                onChange={(e) => setWarrantyTerms(e.target.value)}
-                aria-label="质保与售后条款"
-              />
-            </label>
-            <label className="supplier-form-field supplier-field-span-2">
-              <span>
-                验货与交接说明 <em>*</em>
-              </span>
-              <input
-                value={handoverTerms}
-                onChange={(e) => setHandoverTerms(e.target.value)}
-                aria-label="交接条款"
-              />
-            </label>
-            <label className="supplier-form-field supplier-field-span-2">
-              <span>权属声明</span>
-              <input
-                value={ownershipDeclaration}
-                onChange={(e) => setOwnershipDeclaration(e.target.value)}
-                aria-label="权属声明"
-              />
-            </label>
+                {opt.pill}
+              </button>
+            ))}
           </div>
+          <label className="supplier-form-field">
+            <span>
+              成色与瑕疵说明 <em>*</em>
+            </span>
+            <textarea
+              className="merchant-textarea"
+              rows={2}
+              value={defects}
+              onChange={(e) => setDefects(e.target.value)}
+              aria-label="瑕疵说明"
+            />
+          </label>
 
           <div className="merchant-check-group">
             <label className="merchant-check-chip">
@@ -1198,7 +1125,7 @@ function ClearanceCreateDrawer({
                 checked={deliveryMethods.has("SHIP")}
                 onChange={() => toggleDelivery("SHIP")}
               />
-              <span>物流发货</span>
+              <span>快递发货</span>
             </label>
             <label className="merchant-check-chip">
               <input
@@ -1206,10 +1133,10 @@ function ClearanceCreateDrawer({
                 checked={deliveryMethods.has("PICKUP")}
                 onChange={() => toggleDelivery("PICKUP")}
               />
-              <span>到店/到仓自提</span>
+              <span>到店自提</span>
             </label>
             <label className="supplier-form-field merchant-inline-fee">
-              <span>固定运费（元）</span>
+              <span>运费（元）</span>
               <input
                 value={deliveryFeeYuan}
                 inputMode="decimal"
@@ -1232,8 +1159,8 @@ function ClearanceCreateDrawer({
               <Icon name="plus" size={16} />
               <span>
                 {uploading
-                  ? "正在上传清仓实拍图…"
-                  : `上传实物与铭牌照片（已传 ${images.length}/12 张，PNG/JPEG）`}
+                  ? "正在上传实拍图…"
+                  : `上传实物照片（已传 ${images.length}/12 张）`}
               </span>
             </label>
             {images.length > 0 && (
@@ -1241,7 +1168,7 @@ function ClearanceCreateDrawer({
                 {images.map((img) => (
                   <div className="merchant-upload-thumb" key={img.id}>
                     {img.previewUrl && <img src={img.previewUrl} alt={img.name} />}
-                    <span title={img.id}>{img.name}</span>
+                    <span>{img.name}</span>
                     <button
                       type="button"
                       onClick={() =>
@@ -1257,6 +1184,70 @@ function ClearanceCreateDrawer({
               </div>
             )}
           </div>
+
+          <button
+            type="button"
+            className="optional-toggle-btn"
+            onClick={() => setShowMoreTerms((prev) => !prev)}
+          >
+            <span>更多交接与有效期设置（默认 30 天有效）</span>
+            <Icon name="chevron" size={14} />
+          </button>
+          {showMoreTerms && (
+            <div className="quote-field-grid mt-10">
+              <label className="supplier-form-field">
+                <span>截止有效期</span>
+                <input
+                  type="datetime-local"
+                  value={expiresAt}
+                  onChange={(e) => setExpiresAt(e.target.value)}
+                  aria-label="批次有效期"
+                />
+              </label>
+              <label className="supplier-form-field">
+                <span>出厂年份（选填）</span>
+                <input
+                  value={manufactureYear}
+                  inputMode="numeric"
+                  onChange={(e) => setManufactureYear(e.target.value)}
+                  placeholder="如：2024"
+                  aria-label="出厂年份"
+                />
+              </label>
+              <label className="supplier-form-field supplier-field-span-2">
+                <span>货源存放地点</span>
+                <input
+                  value={sourceLocation}
+                  onChange={(e) => setSourceLocation(e.target.value)}
+                  aria-label="货源与存放地"
+                />
+              </label>
+              <label className="supplier-form-field supplier-field-span-2">
+                <span>交接说明</span>
+                <input
+                  value={handoverTerms}
+                  onChange={(e) => setHandoverTerms(e.target.value)}
+                  aria-label="交接条款"
+                />
+              </label>
+              <label className="supplier-form-field supplier-field-span-2">
+                <span>售后说明</span>
+                <input
+                  value={warrantyTerms}
+                  onChange={(e) => setWarrantyTerms(e.target.value)}
+                  aria-label="质保与售后条款"
+                />
+              </label>
+              <label className="supplier-form-field supplier-field-span-2">
+                <span>权属承诺</span>
+                <input
+                  value={ownershipDeclaration}
+                  onChange={(e) => setOwnershipDeclaration(e.target.value)}
+                  aria-label="权属声明"
+                />
+              </label>
+            </div>
+          )}
         </div>
 
         {error && (
@@ -1422,30 +1413,40 @@ function ClearanceReviseDrawer({
 
   return (
     <SupplierDrawer
-      title={isPublished ? "清仓批次详情" : "修订清仓批次"}
-      subtitle={`${lot.lotId} · 版本 v${lot.lotVersion} · ${statusLabel(
-        lot.listingState,
-      )}`}
+      title={isPublished ? "清仓批次详情" : "编辑清仓批次"}
+      subtitle={`${statusLabel(lot.listingState)} · ${
+        lot.saleMode === "TAKE_ALL" ? "整批打包" : "按件销售"
+      }`}
       onClose={onClose}
       className="quote-editor-drawer clearance-drawer"
     >
       <div className="quote-editor-scroll">
+        <div className="quote-product-summary">
+          <MerchantProductVisual product={lotVisualProduct(lot)} />
+          <div>
+            <b>{lot.title}</b>
+            <span>
+              <CopyId id={lot.lotId} />
+            </span>
+            <small>{formatCategory(lot.category)}</small>
+          </div>
+        </div>
         <div className="merchant-stat-boxes">
-          <div>
-            <span>实物在库</span>
-            <b>{lot.onHand}</b>
-          </div>
-          <div>
-            <span>下单预占</span>
-            <b>{lot.reserved}</b>
-          </div>
           <div>
             <span>当前可售</span>
             <b className="is-accent">{Math.max(0, lot.onHand - lot.reserved)}</b>
           </div>
           <div>
+            <span>锁定待发</span>
+            <b>{lot.reserved}</b>
+          </div>
+          <div>
             <span>已售出</span>
             <b>{lot.sold}</b>
+          </div>
+          <div>
+            <span>实物总数</span>
+            <b>{lot.onHand}</b>
           </div>
         </div>
 
@@ -1453,7 +1454,7 @@ function ClearanceReviseDrawer({
           <div className="supplier-readonly-note">
             <Icon name="alert" size={16} />
             <span>
-              商品在售期间不可直接修改价格与说明。如需调整，请先点击「先下架此批次」，修改后再重新提交审核。
+              在售商品不可直接修改价格与说明。如需调整，请先点击下方「先下架此批次」，修改后重新提审。
             </span>
           </div>
         )}
@@ -1461,8 +1462,8 @@ function ClearanceReviseDrawer({
           <div className="supplier-inline-error">
             <Icon name="alert" size={15} />
             {hasReserved
-              ? "当前存在买方未完结预占库存，禁止修改批次内容"
-              : "整批买断批次已售出，不可修改"}
+              ? "当前存在未发完订单锁定库存，暂不可修改批次内容"
+              : "整批打包批次已售出，不可修改"}
           </div>
         )}
         {lot.reviewReason && (
@@ -1473,13 +1474,12 @@ function ClearanceReviseDrawer({
         )}
 
         <div className="quote-editor-section">
-          <h3>物理资产组成（创建后锁定防窜换）</h3>
+          <h3>包含物品明细</h3>
           <div className="order-line-list">
             {lot.assets.map((asset) => (
               <div key={asset.assetRef}>
                 <span>
                   <b>{asset.name}</b>
-                  <small>资产编号：{asset.assetRef}</small>
                 </span>
                 <b>
                   {asset.quantity} {asset.unit}
@@ -1626,9 +1626,9 @@ function ClearanceReviseDrawer({
             </label>
           </div>
           <div className="merchant-chip-row">
-            {imageIds.map((id) => (
+            {imageIds.map((id, idx) => (
               <span className="merchant-evidence-chip" key={id}>
-                图片凭证：{id.slice(0, 14)}
+                已传实拍图 {idx + 1}
                 {canReviseNow && imageIds.length > 1 && (
                   <button
                     type="button"

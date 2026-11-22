@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState, type ChangeEvent } from "react";
-import { EmptyState, Icon } from "../../components/ui";
+import { CopyId, EmptyState, Icon, formatCategories } from "../../components/ui";
 import { api } from "../../services/api";
 import type { LiveUser, ShopInfo, ToastMessage } from "../../types";
 import {
   SELLER_TYPE_META,
   createMerchantPickupPoint,
+  fetchAuthorizedEvidenceUrl,
   formatMerchantError,
   loadMerchantPickupPoints,
   loadMerchantStorefront,
@@ -110,6 +111,17 @@ export function StoreSettingsPage({
       if (view.categories.length > 0) {
         setApprovedCategories(view.categories);
       }
+      if (api.isLive() && view.logoRef && Boolean(currentMerchant?.owner)) {
+        const preview = await fetchAuthorizedEvidenceUrl(view.logoRef).catch(
+          () => "",
+        );
+        if (preview) {
+          setLogoPreview((prev) => {
+            if (prev && prev !== preview) URL.revokeObjectURL(prev);
+            return preview;
+          });
+        }
+      }
     } catch (error) {
       onNotify(formatMerchantError(error, "读取店铺资料失败"), "warning");
     } finally {
@@ -132,6 +144,7 @@ export function StoreSettingsPage({
   }, [
     effectiveMerchantId,
     currentMerchant?.sellerType,
+    currentMerchant?.owner,
     merchantName,
     canReadPickupPoints,
     onNotify,
@@ -250,15 +263,14 @@ export function StoreSettingsPage({
       }`}
     >
       <SupplierPageHeading
-        title="店铺与多门店自提网点"
-        description="维护公开店铺名片与客服信息，管理旗下多家直营门店或仓库自提网点。"
+        title="店铺与自提网点"
         action={
           <button
             className="supplier-outline-button"
             onClick={() => void loadAll()}
           >
             <Icon name="refresh" size={15} />
-            刷新配置
+            刷新
           </button>
         }
       />
@@ -268,16 +280,15 @@ export function StoreSettingsPage({
           <div className="merchant-card-head">
             <div>
               <h2>店铺公开资料</h2>
-              <p>将展示在买家小程序的店铺主页、商品详情及订单信息中</p>
+              <p>展示在采购商城店铺页、商品详情及订单信息中</p>
             </div>
             <div className="merchant-seller-badge-wrap">
               <span
                 className={`supplier-status-pill tone-${badgeMeta.tone}`}
                 data-testid="merchant-seller-type-badge"
               >
-                卖家身份：{badgeMeta.label}
+                {badgeMeta.label}
               </span>
-              <small>由平台审核设定（只读）</small>
             </div>
           </div>
 
@@ -287,24 +298,30 @@ export function StoreSettingsPage({
             <div className="merchant-card-body">
               <div className="merchant-identity-strip">
                 <div>
-                  <span>商家主体 ID</span>
-                  <b>{effectiveMerchantId}</b>
-                </div>
-                <div>
-                  <span>主体经营状态</span>
-                  <b>{merchantState || "ACTIVE"}</b>
-                </div>
-                <div>
-                  <span>卖家类型说明</span>
+                  <span>店铺编号</span>
                   <b>
-                    {badgeMeta.label}（{badgeMeta.desc}）
+                    <CopyId id={effectiveMerchantId} />
                   </b>
+                </div>
+                <div>
+                  <span>经营状态</span>
+                  <b>
+                    {merchantState === "SUSPENDED"
+                      ? "已暂停"
+                      : merchantState === "APPLIED"
+                        ? "待审核"
+                        : "营业中"}
+                  </b>
+                </div>
+                <div>
+                  <span>卖家身份</span>
+                  <b>{badgeMeta.label}</b>
                 </div>
                 <div>
                   <span>已核准经营类目</span>
                   <b>
                     {approvedCategories.length > 0
-                      ? approvedCategories.join(" / ")
+                      ? formatCategories(approvedCategories)
                       : "以平台准入记录为准"}
                   </b>
                 </div>
@@ -358,19 +375,23 @@ export function StoreSettingsPage({
               </div>
 
               <div className="merchant-logo-row">
-                <div>
-                  <span>店铺图标</span>
-                  <small>
-                    {logoRef ? `当前凭证：${logoRef}` : "尚未上传自定义店铺标识"}
-                  </small>
-                </div>
-                {logoPreview && (
+                {logoPreview ? (
                   <img
                     src={logoPreview}
-                    alt="店铺标识预览"
+                    alt="店铺标志预览"
                     className="merchant-logo-preview"
                   />
+                ) : (
+                  <span className="merchant-logo-placeholder">
+                    {(shopName || merchantName || "店").slice(0, 1)}
+                  </span>
                 )}
+                <div>
+                  <span>店铺标志</span>
+                  <small>
+                    {logoRef ? "已上传标志图片" : "暂未上传自定义标志"}
+                  </small>
+                </div>
                 {canEditShop && canSaveStorefrontState && (
                   <label className="merchant-upload-trigger compact">
                     <input
@@ -381,7 +402,7 @@ export function StoreSettingsPage({
                       aria-label="上传店铺标识"
                     />
                     <Icon name="plus" size={14} />
-                    <span>{uploadingLogo ? "上传中…" : "上传标识（PNG/JPEG）"}</span>
+                    <span>{uploadingLogo ? "上传中…" : "更换标志图片"}</span>
                   </label>
                 )}
               </div>
