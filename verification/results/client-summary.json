@@ -1,5 +1,5 @@
 {
-  "passed": 28,
+  "passed": 31,
   "failed": 0,
   "environment": "Node VM with actual client JS and Mock wx/API. NOT WeChat Developer Tools, NOT browser UI acceptance.",
   "checks": [
@@ -141,6 +141,21 @@
     {
       "id": "C028",
       "name": "管理端非Mock源码不含硬编码身份品牌、固定12角标或假成功提示",
+      "result": "PASS"
+    },
+    {
+      "id": "C029",
+      "name": "结算页支持多门店自提选择与切换重算预览，且无网点旧店铺保持地址回退兼容",
+      "result": "PASS"
+    },
+    {
+      "id": "C030",
+      "name": "店铺页与详情页展示可自提门店列表，纯快递商品不误标自提网点",
+      "result": "PASS"
+    },
+    {
+      "id": "C031",
+      "name": "订单详情与列表展示门店自提网点快照、兼容无网点回退、保留模拟支付并映射自提错误码",
       "result": "PASS"
     }
   ]

@@ -26,12 +26,15 @@
     <view class="order-head">
       <view>
         <text class="tag {{item.scene === 'CLEARANCE' ? 'tag-red' : 'tag-blue'}}">{{item.sceneText}}</text>
-        <text wx:if="{{item.deliveryText}}" class="tag tag-gray">{{item.deliveryText}}</text>
+        <text wx:if="{{item.deliveryText}}" class="tag {{item.isPickup ? 'tag-orange' : 'tag-gray'}}">{{item.deliveryText}}</text>
         <text class="mono">{{item.createdText || item.id}}</text>
       </view>
       <view class="order-state">
         {{item.stateText}}{{item.subStatusText ? ' · ' + item.subStatusText : ''}}
       </view>
+    </view>
+    <view wx:if="{{item.isPickup &amp;&amp; item.pickupPointSummary}}" class="muted" style="margin:2rpx 0 8rpx">
+      自提网点：{{item.pickupPointSummary}}
     </view>
 
     <view wx:for="{{item.previewLines}}" wx:for-item="line" wx:key="lineId" class="row-between" style="padding:8rpx 0">

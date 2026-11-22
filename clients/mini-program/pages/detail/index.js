@@ -33,6 +33,7 @@ Page({
   data: {
     id: "",
     item: null,
+    pickupPoints: [],
     images: [],
     categoryNames: null,
     qty: "1",
@@ -152,8 +153,17 @@ Page({
       const isTakeAll =
         raw.scene === "CLEARANCE" && raw.saleMode === "TAKE_ALL";
       const defaultQty = isTakeAll ? 1 : raw.minOrderQty || 1;
+      const supportsPickup =
+        !Array.isArray(raw.deliveryMethods) ||
+        !raw.deliveryMethods.length ||
+        raw.deliveryMethods.includes("PICKUP");
+      const pickupPoints =
+        supportsPickup && Array.isArray(raw.pickupPoints)
+          ? raw.pickupPoints.filter((p) => p && p.enabled !== false)
+          : [];
       this.setData({
         id: raw.id,
+        pickupPoints,
         images: ui.images(raw),
         specSummary: ui.specText(raw.specs) || raw.skuCode || "",
         specGroups,
