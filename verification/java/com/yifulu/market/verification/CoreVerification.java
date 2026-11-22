@@ -907,6 +907,7 @@ public final class CoreVerification {
             f.listings.suspendListing(SELLER,f.key(),new Commands.ListingSuspend(dropC.id(),"清仓下架测试"));
             eq(f.ops.orderProductEvidence(BUYER,cOrder.id(),cImg.id()).id(),cImg.id());
             reject("NOT_FOUND",()->f.ops.orderProductEvidence(BUYER,cOrder.id(),wImg.id()));
+        });
         test("T130_invoice_profile_validation_and_ownership_isolation",f->{
             // 个人专票拒绝
             reject("SPECIAL_INVOICE_REQUIRES_ENTERPRISE",()->f.invoices.saveProfile(BUYER,f.key(),
@@ -1085,6 +1086,7 @@ public final class CoreVerification {
             eq(dl.contentType(),"application/pdf");
             yes(dl.headers().getOrDefault("Content-Disposition","").contains("attachment"));
             yes(new String(dl.body(),java.nio.charset.StandardCharsets.UTF_8).startsWith("%PDF-"));
+        });
         test("T137_wechat_shipping_outbox_skips_non_wechat_and_unconfigured_fail_closed",f->{
             var offer=f.offer(1,1,10);
             var order=f.order(offer.id(),2);

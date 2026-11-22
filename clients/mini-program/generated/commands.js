@@ -65,6 +65,7 @@ const ALL = Object.freeze([
   "supplier.setMembers",
   "supplier.setState",
   "supplier.update",
+  "wechatShipping.retry",
   "wholesale.create",
   "wholesale.mixed",
   "wholesale.reprice",

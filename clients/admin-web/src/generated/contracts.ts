@@ -491,6 +491,10 @@ export interface CommandsVoucherSubmit {
   paymentId: string;
 }
 
+export interface CommandsWechatShippingRetry {
+  syncId: string;
+}
+
 export interface CommandsWholesaleCreate {
   category: string;
   deliveryFeeCents: number;
@@ -622,6 +626,7 @@ export const COMMAND_NAMES = [
   "supplier.setMembers",
   "supplier.setState",
   "supplier.update",
+  "wechatShipping.retry",
   "wholesale.create",
   "wholesale.mixed",
   "wholesale.reprice",
@@ -695,6 +700,7 @@ export interface CommandPayloads {
   "supplier.setMembers": CommandsSupplierMembersSet;
   "supplier.setState": CommandsSupplierStateChange;
   "supplier.update": CommandsSupplierUpdate;
+  "wechatShipping.retry": CommandsWechatShippingRetry;
   "wholesale.create": CommandsWholesaleCreate;
   "wholesale.mixed": CommandsMixedCreate;
   "wholesale.reprice": CommandsReprice;
