@@ -1,0 +1,390 @@
+import type { SellerType } from "../../types";
+
+export type StorefrontScene = "ALL" | "WHOLESALE" | "CLEARANCE";
+export type StorefrontSort = "RECOMMENDED" | "PRICE_ASC" | "MOQ_ASC";
+export type StorefrontPageView = "market" | "shop" | "buyer-center";
+export type BuyerCenterTab = "orders" | "quotes" | "aftersales" | "invoices";
+
+export interface PickupPointItem {
+  id: string;
+  merchantId: string;
+  name: string;
+  address: string;
+  contactPhone: string;
+  businessHours?: string | null;
+}
+
+export interface WholesaleTierItem {
+  threshold: number;
+  unitPriceCents: number;
+}
+
+export interface ClearanceAssetItem {
+  name: string;
+  quantity: number;
+  unit: string;
+}
+
+export interface ClearanceDisclosureView {
+  condition?: string;
+  defects?: string;
+  manufactureYear?: number | null;
+  publicLocation?: string;
+  images?: string[];
+  handoverTerms?: string;
+  afterSalesTerms?: string;
+}
+
+export interface MixedPolicyView {
+  id: string;
+  enabled: boolean;
+  thresholdType: "QUANTITY" | "AMOUNT" | string;
+  minimum: number;
+  waiveSkuMinimum: boolean;
+  quantityUnit?: string;
+}
+
+export interface SiblingSkuItem {
+  listingId: string;
+  offerId: string;
+  skuCode: string;
+  title: string;
+  specs?: Record<string, string>;
+  unit: string;
+  minOrderQty: number;
+  purchaseStep: number;
+  tiers: WholesaleTierItem[];
+  priceCents: number;
+  mixedGroupId?: string;
+  available: number;
+  availability: string;
+}
+
+export interface CatalogItem {
+  id: string;
+  scene: "WHOLESALE" | "CLEARANCE";
+  merchantId: string;
+  merchantName: string;
+  sellerType?: SellerType | string;
+  listingVersion?: number;
+  contentVersion?: number;
+  available: number;
+  availability: string;
+  title: string;
+  category: string;
+  priceCents: number;
+  deliveryMethods?: string[];
+  deliveryFeeCents?: number;
+  fulfillmentMode?: string;
+  // Wholesale fields
+  spuId?: string;
+  skuCode?: string;
+  specs?: Record<string, string>;
+  unit?: string;
+  minOrderQty?: number;
+  purchaseStep?: number;
+  tiers?: WholesaleTierItem[];
+  mixedGroupId?: string;
+  mixedPolicy?: MixedPolicyView;
+  description?: string;
+  images?: string[];
+  // Clearance fields
+  saleMode?: "PIECE" | "TAKE_ALL" | string;
+  negotiable?: boolean;
+  disclosure?: ClearanceDisclosureView;
+  assets?: ClearanceAssetItem[];
+  expiresAt?: string;
+}
+
+export interface CatalogDetail extends CatalogItem {
+  pickupPoints?: PickupPointItem[];
+  siblingSkus?: SiblingSkuItem[];
+}
+
+export interface ShopDetail {
+  merchantId: string;
+  sellerType?: SellerType | string;
+  shopName: string;
+  logoRef?: string;
+  intro?: string;
+  servicePhone?: string;
+  pickupAddress?: string;
+  categories?: string[];
+  pickupPoints?: PickupPointItem[];
+}
+
+export interface CartMixedProgress {
+  mixedGroupId: string;
+  thresholdType: string;
+  minimum: number;
+  current: number;
+  shortfall: number;
+  satisfied: boolean;
+  waiveSkuMinimum: boolean;
+  quantityUnit?: string;
+  unitConflict?: boolean;
+}
+
+export interface CartLineView {
+  listingId: string;
+  merchantId: string;
+  quantity: number;
+  seenVersion?: number;
+  selected: boolean;
+  title: string;
+  skuCode?: string;
+  spuId?: string;
+  specs?: Record<string, string>;
+  unit?: string;
+  minOrderQty?: number;
+  purchaseStep?: number;
+  matchedTierThreshold?: number;
+  unitPriceCents?: number;
+  lineSubtotalCents?: number;
+  available?: number;
+  mixedGroupId?: string;
+  purchasable?: boolean;
+  versionChanged?: boolean;
+  statusCode: string;
+}
+
+export interface CartMerchantGroup {
+  merchantId: string;
+  merchantName: string;
+  sellerType?: SellerType | string;
+  merchantActive: boolean;
+  lines: CartLineView[];
+  mixedProgress: CartMixedProgress[];
+  selectedCount: number;
+  selectedGoodsCents: number;
+  canCheckout: boolean;
+}
+
+export interface CartView {
+  id: string;
+  version: number;
+  ownerId: string;
+  items: Array<{
+    listingId: string;
+    merchantId: string;
+    quantity: number;
+    seenVersion: number;
+    selected: boolean;
+  }>;
+  merchantGroups: CartMerchantGroup[];
+}
+
+export interface CheckoutSelection {
+  listingId: string;
+  quantity: number;
+  quotationId?: string;
+}
+
+export interface CheckoutLinePricing {
+  lineId: string;
+  listingId: string;
+  scene: string;
+  ruleCode: string;
+  quantity: number;
+  minOrderQty: number;
+  purchaseStep: number;
+  matchedTierThreshold: number;
+  unitPriceCents: number;
+  goodsCents: number;
+  mixedGroupId?: string;
+  waivedSkuMinimum?: boolean;
+  explain?: string;
+}
+
+export interface BuyerOrderLine {
+  lineId: string;
+  listingId: string;
+  stockId: string;
+  contentVersion?: number;
+  title: string;
+  quantity: number;
+  goodsCents: number;
+  pricingBasis?: string;
+  disclosureSnapshot?: string;
+  quotationId?: string;
+  fulfillmentMode?: string;
+}
+
+export interface BuyerDeliveryInfo {
+  method: "SHIP" | "PICKUP" | string;
+  receiver: string;
+  phone: string;
+  address?: string;
+  pickupPointId?: string;
+  pickupPointName?: string;
+  pickupPointPhone?: string;
+  pickupPointHours?: string;
+}
+
+export interface CheckoutQuoteView {
+  id: string;
+  merchantId: string;
+  scene: string;
+  lines: BuyerOrderLine[];
+  pricing?: CheckoutLinePricing[];
+  pricingBreakdown?: CheckoutLinePricing[];
+  delivery: BuyerDeliveryInfo;
+  goodsCents: number;
+  freightCents: number;
+  totalCents: number;
+  expiresAt: string;
+}
+
+export interface BuyerOrder {
+  id: string;
+  version: number;
+  ownerId: string;
+  merchantId: string;
+  scene: "WHOLESALE" | "CLEARANCE" | string;
+  lines: BuyerOrderLine[];
+  goodsCents: number;
+  freightCents: number;
+  totalCents: number;
+  delivery: BuyerDeliveryInfo;
+  payeeRef?: string;
+  state: string;
+  paymentState: string;
+  shipped?: Record<string, number>;
+  received?: Record<string, number>;
+  refundBudget?: {
+    held: number;
+    refunded: number;
+    paidQty?: Record<string, number>;
+  };
+  createdAt?: string;
+  expiresAt?: string;
+}
+
+export interface BuyerShipment {
+  id: string;
+  version: number;
+  ownerId: string;
+  merchantId: string;
+  orderId: string;
+  method: "SHIP" | "PICKUP" | string;
+  quantities: Record<string, number>;
+  received?: Record<string, number>;
+  carrier?: string;
+  carrierCode?: string;
+  trackingNo?: string;
+  pickupLocation?: string;
+  pickupExpiresAt?: string;
+  state: "SHIPPED" | "READY" | "RECEIVED" | string;
+  fulfillmentMode?: string;
+}
+
+export interface BuyerPayment {
+  id: string;
+  orderId: string;
+  merchantId: string;
+  channel: string;
+  amountCents: number;
+  state: string;
+  providerTradeNo?: string;
+  paidAt?: string;
+  refundedCents?: number;
+}
+
+export interface BuyerQuote {
+  id: string;
+  version: number;
+  ownerId: string;
+  merchantId: string;
+  lotId: string;
+  saleMode: string;
+  quantity: number;
+  goodsTotalCents: number;
+  message?: string;
+  state: "REQUESTED" | "ISSUED" | "ACCEPTED" | "CONSUMED" | "WITHDRAWN" | "EXPIRED" | string;
+  expiresAt?: string;
+}
+
+export interface BuyerAfterSales {
+  id: string;
+  version: number;
+  ownerId: string;
+  merchantId: string;
+  orderId: string;
+  type: "REFUND_ONLY" | "RETURN_REFUND" | string;
+  quantities?: Record<string, number>;
+  allocation?: {
+    cents?: Record<string, number>;
+    freightCents?: number;
+  };
+  reason: string;
+  evidenceIds?: string[];
+  state: string;
+  decisionReason?: string;
+  returnCarrier?: string;
+  returnTracking?: string;
+  createdAt?: string;
+}
+
+export interface InvoiceProfileItem {
+  id: string;
+  version: number;
+  ownerId: string;
+  invoiceType: "NORMAL" | "SPECIAL" | string;
+  buyerKind: "ENTERPRISE" | "PERSONAL" | string;
+  title: string;
+  taxId?: string;
+  email?: string;
+  bankName?: string;
+  bankAccount?: string;
+  registerAddress?: string;
+  registerPhone?: string;
+  state: string;
+  updatedAt?: string;
+}
+
+export interface InvoiceRequestItem {
+  id: string;
+  version: number;
+  ownerId: string;
+  merchantId: string;
+  orderId: string;
+  amountCents: number;
+  invoiceType: string;
+  buyerKind: string;
+  title: string;
+  taxId?: string;
+  email?: string;
+  state: string;
+  invoiceNo?: string;
+  evidenceId?: string;
+  rejectReason?: string;
+  redFlushInvoiceNo?: string;
+  issuedAt?: string;
+  createdAt?: string;
+}
+
+export interface TrackingEventView {
+  time?: string;
+  status?: string;
+  description: string;
+  location?: string;
+}
+
+export interface TrackingResultView {
+  provider?: string;
+  carrierCode?: string;
+  trackingNo: string;
+  state?: string;
+  events: TrackingEventView[];
+  fetchedAt?: string;
+}
+
+export interface SpecOptionGroup {
+  name: string;
+  options: Array<{
+    value: string;
+    selected: boolean;
+    listingId: string;
+    soldOut: boolean;
+  }>;
+}

@@ -8,7 +8,7 @@
     "commands": 69,
     "openapi_paths": 98,
     "mini_pages": 13,
-    "admin_web_source_files": 37,
+    "admin_web_source_files": 50,
     "static_console_files": 3
   },
   "files": [
@@ -99,8 +99,8 @@
     },
     {
       "path": "clients/admin-web/src/App.tsx",
-      "bytes": 31226,
-      "sha256": "7cfe9d6430ac0ce414849f6efd1a58da8a32eadee2e5dd793d7eb2005dee94c9"
+      "bytes": 32558,
+      "sha256": "531596dcad30c82d2b9baa804692f5853d293fa56bc7700138a31323539d08c9"
     },
     {
       "path": "clients/admin-web/src/components/MerchantProductVisual.tsx",
@@ -129,8 +129,8 @@
     },
     {
       "path": "clients/admin-web/src/main.tsx",
-      "bytes": 257,
-      "sha256": "31c966ffce08f0c4eabcd2fde1363eff112ed398892e99366119ca0f9e2c842c"
+      "bytes": 284,
+      "sha256": "e7000d3b93fa1b2bc1217b8320ba31da287d59bbf74a40d9eacbfe21554d8344"
     },
     {
       "path": "clients/admin-web/src/merchant.css",
@@ -144,8 +144,8 @@
     },
     {
       "path": "clients/admin-web/src/pages/Buyer.tsx",
-      "bytes": 26923,
-      "sha256": "81843e186154363e1bbbe4dfec3dcb6f823eabff5d1af67c56b700ec971d3984"
+      "bytes": 17329,
+      "sha256": "23faa44f3b9d3abd6e171c1a429b410bcc7e84e7dd1bf1b3e1f7ae385b423a9e"
     },
     {
       "path": "clients/admin-web/src/pages/Dashboards.tsx",
@@ -223,9 +223,74 @@
       "sha256": "b10fc483932e8cd0dcfc89b405460125b6fa3cfb652c4ce82a4607871fc26259"
     },
     {
+      "path": "clients/admin-web/src/pages/storefront/BuyerCenterView.tsx",
+      "bytes": 73113,
+      "sha256": "1d286a029afb44799b50ff7548c74d435a6075199ff0dc626398a8d91188bdf6"
+    },
+    {
+      "path": "clients/admin-web/src/pages/storefront/CartDrawer.tsx",
+      "bytes": 14696,
+      "sha256": "124d4e2c9a5d25560c82152a959e3da1baa0f3ea35710a51579e7f53087109a8"
+    },
+    {
+      "path": "clients/admin-web/src/pages/storefront/CatalogGrid.tsx",
+      "bytes": 21870,
+      "sha256": "93491abb73c3db4801d43be796dbb4925ef9ff8ed28e5f0ccd6e508fcb283e87"
+    },
+    {
+      "path": "clients/admin-web/src/pages/storefront/CheckoutModal.tsx",
+      "bytes": 30773,
+      "sha256": "c29be9c2203a3d6e7e6ed9b323d1c5334ad9942bc3455ffc3c56136cd1095c58"
+    },
+    {
+      "path": "clients/admin-web/src/pages/storefront/ProductDetailModal.tsx",
+      "bytes": 31933,
+      "sha256": "828d10584da08520a8f810a1130997ee022f3aa1b51e1135814992fda91fe4bd"
+    },
+    {
+      "path": "clients/admin-web/src/pages/storefront/ShopView.tsx",
+      "bytes": 7525,
+      "sha256": "a1b7d606262ad15e7117a938b40f95f3e302e45b0d957d78664c765bdb83cfc2"
+    },
+    {
+      "path": "clients/admin-web/src/pages/storefront/StorefrontApp.tsx",
+      "bytes": 16628,
+      "sha256": "6a79da05e05a3e5f013f99107dee0df0fa96d5807ca8039792820aab9fd75c3e"
+    },
+    {
+      "path": "clients/admin-web/src/pages/storefront/StorefrontHeader.tsx",
+      "bytes": 9779,
+      "sha256": "b64b0e7a1a026d0de101fa2afe244a947dae53b6879a7b8aab7c810c34b20190"
+    },
+    {
+      "path": "clients/admin-web/src/pages/storefront/StorefrontIcons.tsx",
+      "bytes": 10073,
+      "sha256": "8f345af740391d1bc5eaa1ba3d774b61e782c4ae7944f849d290ed2c4ccab41b"
+    },
+    {
+      "path": "clients/admin-web/src/pages/storefront/storefrontApi.ts",
+      "bytes": 18859,
+      "sha256": "c2a1d6ec4eaeb9c246d458acb6bc0afdff245412f81d683e925dc8ae2cae9872"
+    },
+    {
+      "path": "clients/admin-web/src/pages/storefront/storefrontFormat.ts",
+      "bytes": 15495,
+      "sha256": "cf98ab8b4c290725724d33d44372aef7ffd5e523c630a73be0513aa89449a5b7"
+    },
+    {
+      "path": "clients/admin-web/src/pages/storefront/storefrontTypes.ts",
+      "bytes": 8593,
+      "sha256": "0279961122dda36244106e2920ff5af53a0a515ab97c0274eacb04b8227a1d3d"
+    },
+    {
       "path": "clients/admin-web/src/services/api.ts",
       "bytes": 36917,
       "sha256": "7827d1d0910b738a0c43fcd74506d5f38ad1307a2046171c66258152a4372d8c"
+    },
+    {
+      "path": "clients/admin-web/src/storefront.css",
+      "bytes": 69621,
+      "sha256": "e83e94639b8439adc63e3fbca4e25ebce95d5ada8b542550479f784b7409c95f"
     },
     {
       "path": "clients/admin-web/src/styles.css",
@@ -635,7 +700,7 @@
     {
       "path": "docs/00-交付与验证报告.md",
       "bytes": 5892,
-      "sha256": "6234b919e4f6b91d3d18d21bb3a8c6014f2133375967c2020887bf385f7c34b9"
+      "sha256": "586f8f0d88b183a6946f9c22753a9f6a75d6566bacea1cc13bec495f5a69bdcb"
     },
     {
       "path": "docs/01-产品PRD-v1.1-工程评审修订版.md",
@@ -925,7 +990,7 @@
     {
       "path": "docs/实施验收报告-v2.1.md",
       "bytes": 2835,
-      "sha256": "574a866374ef2d133731387444ad4e0e2f543b7f0a12cf82505eb6b649c858d1"
+      "sha256": "1f266f48488ace0227f39bdece1251738bd3b34fad355906ca56dbb252ec7d98"
     },
     {
       "path": "docs/微信接入与资金边界.md",
@@ -1799,8 +1864,8 @@
     },
     {
       "path": "verification/js/client-verification.cjs",
-      "bytes": 73115,
-      "sha256": "db59020ea2539aa9ba57c213269de67aeaac5bafefa50ecc0e904bf032070c3f"
+      "bytes": 78220,
+      "sha256": "ac1284f0b801b151f7cfa2e68f21525d7e6502fea4d1968396bf1da2ced8b693"
     },
     {
       "path": "verification/js/supplier-console-smoke.mjs",

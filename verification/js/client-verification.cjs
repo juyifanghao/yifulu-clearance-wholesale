@@ -2070,6 +2070,131 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
       assert.equal(orderPage.data.error, "");
     },
   );
+  await test(
+    "C036",
+    "PC/Web 1688买家商城默认免登录逛店、完整对接目录/进货单/门店自提/模拟支付/开票/议价真实契约且无CSP内联样式或生硬枚举泄露",
+    () => {
+      const sfDir = path.join(root, "clients/admin-web/src/pages/storefront");
+      const requiredFiles = [
+        "StorefrontApp.tsx",
+        "StorefrontHeader.tsx",
+        "CatalogGrid.tsx",
+        "ProductDetailModal.tsx",
+        "ShopView.tsx",
+        "CartDrawer.tsx",
+        "CheckoutModal.tsx",
+        "BuyerCenterView.tsx",
+        "storefrontApi.ts",
+        "storefrontFormat.ts",
+        "StorefrontIcons.tsx",
+        "storefrontTypes.ts",
+      ];
+      for (const file of requiredFiles) {
+        assert(
+          fs.existsSync(path.join(sfDir, file)),
+          `missing storefront module ${file}`,
+        );
+      }
+      assert(
+        fs.existsSync(path.join(root, "clients/admin-web/src/storefront.css")),
+        "missing storefront.css",
+      );
+
+      const appSrc = fs.readFileSync(
+        path.join(root, "clients/admin-web/src/App.tsx"),
+        "utf8",
+      );
+      const buyerSrc = fs.readFileSync(
+        path.join(root, "clients/admin-web/src/pages/Buyer.tsx"),
+        "utf8",
+      );
+      const sfApiSrc = fs.readFileSync(
+        path.join(sfDir, "storefrontApi.ts"),
+        "utf8",
+      );
+      const detailSrc = fs.readFileSync(
+        path.join(sfDir, "ProductDetailModal.tsx"),
+        "utf8",
+      );
+      const checkoutSrc = fs.readFileSync(
+        path.join(sfDir, "CheckoutModal.tsx"),
+        "utf8",
+      );
+      const centerSrc = fs.readFileSync(
+        path.join(sfDir, "BuyerCenterView.tsx"),
+        "utf8",
+      );
+
+      // 1. 默认 /console/ 免登录进入 StorefrontApp，保留 #merchant/#supplier/#platform 工作台路由与 Buyer.tsx 兼容导出
+      assert(appSrc.includes("<StorefrontApp"), "App.tsx must mount StorefrontApp");
+      assert(appSrc.includes('"#market"'), "App.tsx must sync #market hash");
+      assert(appSrc.includes('"#merchant"') && appSrc.includes('"#platform"') && appSrc.includes('"#supplier"'));
+      for (const exp of ["export function LiveLogin", "export function LiveOnboarding", "export function BuyerApp"]) {
+        assert(buyerSrc.includes(exp), `Buyer.tsx must keep backward-compatible ${exp}`);
+      }
+
+      // 2. 真实契约与命令全链路接线
+      for (const route of [
+        "/api/catalog",
+        "/api/shops/",
+        "/api/cart",
+        "/api/media/",
+        "/api/order-media/",
+        "/api/pickup-code/",
+        "/api/shipments/",
+        "/api/wechat/prepay",
+        "/api/wechat/simulator/pay",
+      ]) {
+        assert(sfApiSrc.includes(route), `storefrontApi.ts must wire ${route}`);
+      }
+      for (const cmd of [
+        "cart.change",
+        "checkout.preview",
+        "order.place",
+        "payment.create",
+        "payment.voucher",
+        "order.cancel",
+        "shipment.receive",
+        "quotation.request",
+        "quotation.accept",
+        "appointment.request",
+        "aftersales.open",
+        "invoice.profileSave",
+        "invoice.request",
+      ]) {
+        assert(sfApiSrc.includes(`"${cmd}"`), `storefrontApi.ts must wire command ${cmd}`);
+      }
+
+      // 3. 诚实标注模拟支付、负向错误中文映射、清仓清单不暴露内部 assetRef、旧版微信阻断文案已移除
+      assert(
+        checkoutSrc.includes("演示免扣款") && checkoutSrc.includes("不产生真实扣款"),
+        "CheckoutModal must clearly label simulated WeChat payment as demo/non-charging",
+      );
+      assert(!detailSrc.includes("asset.assetRef"), "ProductDetailModal must not expose raw assetRef");
+      assert(detailSrc.includes("supportsPickup(detail)"), "ProductDetailModal must gate pickup points by supportsPickup");
+      assert(centerSrc.includes("接受报价并下单"), "BuyerCenterView must support 1-click quote accept & order");
+      assert(!buyerSrc.includes("（{cat.code}）"), "Buyer.tsx must not display raw English category code in parentheses");
+      assert(!buyerSrc.includes("买家采购请使用微信小程序"), "Buyer.tsx must remove obsolete mini-program-only blocker");
+      for (const negCode of [
+        "BELOW_MINIMUM",
+        "INVALID_PURCHASE_STEP",
+        "PICKUP_POINT_REQUIRED",
+        "INVOICE_SELF_OPERATED_ONLY",
+        "CHECKOUT_QUOTE_EXPIRED",
+      ]) {
+        assert(sfApiSrc.includes(negCode), `storefrontApi.ts must map negative code ${negCode}`);
+      }
+
+      // 4. 严格 CSP 门禁：所有新增商城文件与 Buyer.tsx 严禁任何内联 style={{}} / style={}
+      for (const file of requiredFiles) {
+        const src = fs.readFileSync(path.join(sfDir, file), "utf8");
+        assert(!src.includes("style={{"), `${file} must not use inline style={{}}`);
+        assert(!/\bstyle=\{/.test(src), `${file} must not use inline style={}`);
+      }
+      assert(!buyerSrc.includes("style={{"), "Buyer.tsx must not use inline style={{}}");
+      assert(!/\bstyle=\{/.test(buyerSrc), "Buyer.tsx must not use inline style={}");
+    },
+  );
   const result = {
     passed: pass,
     failed: fail,

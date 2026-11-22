@@ -44,6 +44,7 @@ import {
   SettingsPage,
 } from "./pages/Management";
 import { BuyerApp, LiveLogin, LiveOnboarding } from "./pages/Buyer";
+import { StorefrontApp } from "./pages/storefront/StorefrontApp";
 
 const hasAnyPermission = (
   granted: string[] | undefined,
@@ -51,7 +52,7 @@ const hasAnyPermission = (
 ): boolean =>
   Boolean(granted && required.some((permission) => granted.includes(permission)));
 
-const workspacesForUser = (user: LiveUser): Workspace[] => {
+const backofficeWorkspacesForUser = (user: LiveUser): Workspace[] => {
   const result: Workspace[] = [];
   if ((user.platformRoles?.length ?? 0) > 0 || (user.permissions?.length ?? 0) > 0) {
     result.push("platform");
@@ -62,15 +63,24 @@ const workspacesForUser = (user: LiveUser): Workspace[] => {
   if ((user.suppliers?.length ?? 0) > 0) {
     result.push("supplier");
   }
-  if (!api.isLive()) {
-    result.push("buyer");
-  }
   return result;
 };
 
+const workspacesForUser = (user: LiveUser): Workspace[] => [
+  ...backofficeWorkspacesForUser(user),
+  "buyer",
+];
+
 const defaultWorkspaceForUser = (user: LiveUser): Workspace => {
-  const allowed = workspacesForUser(user);
-  return allowed[0] ?? (api.isLive() ? "platform" : "buyer");
+  const allowed = backofficeWorkspacesForUser(user);
+  return allowed[0] ?? "buyer";
+};
+
+const workspaceFromHash = (rawHash: string): Workspace => {
+  if (rawHash === "#merchant") return "merchant";
+  if (rawHash === "#supplier") return "supplier";
+  if (rawHash === "#platform") return "platform";
+  return "buyer";
 };
 
 const platformRoleNameMap: Record<string, string> = {
@@ -106,12 +116,9 @@ const formatMerchantRole = (
 };
 
 export default function App() {
-  const [workspace, setWorkspace] = useState<Workspace>(() => {
-    if (window.location.hash === "#merchant") return "merchant";
-    if (window.location.hash === "#supplier") return "supplier";
-    if (!api.isLive() && window.location.hash === "#buyer") return "buyer";
-    return "platform";
-  });
+  const [workspace, setWorkspace] = useState<Workspace>(() =>
+    workspaceFromHash(window.location.hash),
+  );
   const [section, setSection] = useState<PlatformSection>("dashboard");
   const [dashboardWindow, setDashboardWindow] = useState<"7d" | "30d">("7d");
   const [products, setProducts] = useState<Product[]>(() =>
@@ -164,25 +171,25 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (api.isLive() && workspace === "buyer") {
-      setWorkspace("platform");
-      return;
+    const targetHash =
+      workspace === "buyer"
+        ? api.isLive()
+          ? "#market"
+          : "#buyer"
+        : `#${workspace}`;
+    if (window.location.hash !== targetHash) {
+      window.location.hash = targetHash;
     }
-    window.location.hash = workspace;
   }, [workspace]);
 
   useEffect(() => {
-    if (!api.isLive()) return;
     const onHashChange = () => {
-      if (window.location.hash === "#buyer") {
-        window.location.hash = liveUser
-          ? defaultWorkspaceForUser(liveUser)
-          : "platform";
-      }
+      const next = workspaceFromHash(window.location.hash);
+      setWorkspace((prev) => (prev === next ? prev : next));
     };
     window.addEventListener("hashchange", onHashChange);
     return () => window.removeEventListener("hashchange", onHashChange);
-  }, [liveUser]);
+  }, []);
 
   useEffect(() => {
     if (!api.isLive()) {
@@ -200,10 +207,6 @@ export default function App() {
       .then((user) => {
         if (cancelled) return;
         setLiveUser(user);
-        const allowed = workspacesForUser(user);
-        if (allowed.length > 0 && !allowed.includes(workspace)) {
-          setWorkspace(allowed[0]);
-        }
       })
       .catch(() => {
         if (!cancelled) {
@@ -233,19 +236,23 @@ export default function App() {
   const availableWorkspaces: Workspace[] = api.isLive()
     ? liveUser
       ? workspacesForUser(liveUser)
-      : []
+      : ["buyer"]
     : ["platform", "merchant", "buyer"];
 
   useEffect(() => {
     if (!api.isLive() || !liveUser) return;
-    const allowed = workspacesForUser(liveUser);
-    if (allowed.length === 0) {
+    if (workspace === "buyer") {
+      setLiveLoading(false);
+      return;
+    }
+    const allowedBackoffice = backofficeWorkspacesForUser(liveUser);
+    if (allowedBackoffice.length === 0) {
       clearLiveDatasets();
       setLiveLoading(false);
       return;
     }
-    if (!allowed.includes(workspace)) {
-      setWorkspace(allowed[0]);
+    if (!allowedBackoffice.includes(workspace)) {
+      setWorkspace(allowedBackoffice[0]);
       setSection("dashboard");
       return;
     }
@@ -441,7 +448,15 @@ export default function App() {
   }, [workspace, liveUser, dashboardWindow, clearLiveDatasets, notify]);
 
   const changeWorkspace = (next: Workspace) => {
-    if (api.isLive() && next === "buyer") return;
+    if (next === "buyer") {
+      setWorkspace("buyer");
+      return;
+    }
+    if (api.isLive() && !liveUser) {
+      setWorkspace(next);
+      setSection("dashboard");
+      return;
+    }
     if (!availableWorkspaces.includes(next)) {
       notify("当前账号没有该工作空间权限", "warning");
       return;
@@ -451,12 +466,13 @@ export default function App() {
   };
 
   const handleLogout = useCallback(async () => {
-    await api.logout();
+    const logoutReq = api.logout();
     clearLiveDatasets();
     setLiveUser(null);
     setSection("dashboard");
-    setWorkspace("platform");
+    setWorkspace("buyer");
     notify("已安全退出登录", "info");
+    await logoutReq;
   }, [clearLiveDatasets, notify]);
 
   const saveProduct = (product: Product) => {
@@ -957,6 +973,20 @@ export default function App() {
     syncAfterFinanceAction,
   ]);
 
+  if (api.isLive() && workspace === "buyer") {
+    return (
+      <>
+        <StorefrontApp
+          user={liveUser}
+          onUserChange={setLiveUser}
+          onSwitchWorkspace={changeWorkspace}
+          onLogout={handleLogout}
+          onNotify={notify}
+        />
+        <Toasts messages={toastMessages} />
+      </>
+    );
+  }
   if (api.isLive() && sessionChecking) {
     return (
       <div className="live-loading">
@@ -969,11 +999,17 @@ export default function App() {
     return (
       <>
         <LiveLogin
+          onGoStorefront={() => setWorkspace("buyer")}
           onLoggedIn={(user, registered) => {
             clearLiveDatasets();
             setLiveUser(user);
             setSection("dashboard");
-            setWorkspace(defaultWorkspaceForUser(user));
+            const allowedBackoffice = backofficeWorkspacesForUser(user);
+            setWorkspace(
+              allowedBackoffice.includes(workspace)
+                ? workspace
+                : defaultWorkspaceForUser(user),
+            );
             if (registered) {
               notify("账号注册成功", "success");
             }
@@ -983,14 +1019,19 @@ export default function App() {
       </>
     );
   }
-  if (api.isLive() && liveUser && availableWorkspaces.length === 0) {
+  if (
+    api.isLive() &&
+    liveUser &&
+    backofficeWorkspacesForUser(liveUser).length === 0
+  ) {
     return (
       <>
         <LiveOnboarding
           user={liveUser}
+          onGoStorefront={() => setWorkspace("buyer")}
           onRefreshUser={(next) => {
             setLiveUser(next);
-            const allowed = workspacesForUser(next);
+            const allowed = backofficeWorkspacesForUser(next);
             if (allowed.length > 0) {
               setSection("dashboard");
               setWorkspace(allowed[0]);
@@ -1014,6 +1055,17 @@ export default function App() {
   return (
     <>
       <div className="app-root">{content}</div>
+      {api.isLive() && workspace !== "buyer" && (
+        <div className="sf-floating-market-bar">
+          <button
+            type="button"
+            className="sf-floating-market-btn"
+            onClick={() => changeWorkspace("buyer")}
+          >
+            采购商城
+          </button>
+        </div>
+      )}
       <Toasts messages={toastMessages} />
     </>
   );
