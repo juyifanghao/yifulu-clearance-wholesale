@@ -877,6 +877,33 @@ public final class CoreVerification {
             var nfApi=router.handle(new com.yifulu.market.api.Transport.Request("POST","/api/supplier-api/shipments",Map.of(),Map.of("x-supplier-id",sup.id(),"x-supplier-key",apiKey),"{\"dispatchId\":\"disp_missing\",\"externalShipmentNo\":\"e2\",\"quantities\":{\"l1\":1},\"carrier\":\"顺丰\",\"carrierCode\":\"SF\",\"trackingNo\":\"SF1\"}","127.0.0.1"));
             eq(nfApi.status(),404);
         });
+        test("T129_order_product_evidence_works_for_dropship_after_suspension",f->{
+            var sup=f.suppliers.create(SELLER,f.key(),new Commands.SupplierCreate(f.merchant.id(),"快照图片测试厂","吴","13977770001",""));
+            var wImg=f.proof(SELLER,"PRODUCT");
+            var cImg=f.proof(SELLER,"PRODUCT");
+            var otherPrivate=f.proof(SELLER,"PAYMENT");
+            var dropW=f.listings.wholesale(SELLER,f.key(),new Commands.WholesaleCreate(
+                    f.merchant.id(),"spu-snap","sku-snap","代发批发快照图","GENERAL","箱",1,1,
+                    List.of(new WholesaleOffer.Tier(1,1000)),"",Set.of("SHIP"),0,"代发描述",List.of(wImg.id()),10,Map.of(),
+                    "SUPPLIER_DROPSHIP",sup.id(),"SN-W1",500L));
+            f.listings.reviewListing(REVIEWER,f.key(),new Commands.ListingReview(dropW.id(),dropW.version(),true,"通过"));
+            var wOrder=f.order(dropW.id(),1);
+            f.listings.suspendListing(SELLER,f.key(),new Commands.ListingSuspend(dropW.id(),"下架测试"));
+            eq(f.ops.orderProductEvidence(BUYER,wOrder.id(),wImg.id()).id(),wImg.id());
+            reject("NOT_FOUND",()->f.ops.orderProductEvidence(BUYER,wOrder.id(),otherPrivate.id()));
+
+            var disc=new Disclosure("USED_EQUIPMENT","轻微划痕，功能正常",2025,"测试仓",List.of(cImg.id()),"现场装卸确认","按已发布规则","policy-v1");
+            var dropC=f.listings.clearance(SELLER,f.key(),new Commands.ClearanceCreate(
+                    f.merchant.id(),"代发清仓快照图","EQUIPMENT","PIECE",
+                    List.of(new ClearanceLot.AssetLine(f.key(),"清仓设备",5,"台")),
+                    2000,false,disc,Set.of("SHIP"),0,f.time.instant().plusSeconds(86400),
+                    "SUPPLIER_DROPSHIP",sup.id(),"SN-C1",900L));
+            f.listings.reviewListing(REVIEWER,f.key(),new Commands.ListingReview(dropC.id(),dropC.version(),true,"通过"));
+            var cOrder=f.order(dropC.id(),1);
+            f.listings.suspendListing(SELLER,f.key(),new Commands.ListingSuspend(dropC.id(),"清仓下架测试"));
+            eq(f.ops.orderProductEvidence(BUYER,cOrder.id(),cImg.id()).id(),cImg.id());
+            reject("NOT_FOUND",()->f.ops.orderProductEvidence(BUYER,cOrder.id(),wImg.id()));
+        });
         System.out.println("RESULT passed="+passed+" failed="+failed);if(failed>0)throw new AssertionError(String.join("\n",failures));
     }
 }

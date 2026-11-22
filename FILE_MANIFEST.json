@@ -605,7 +605,7 @@
     {
       "path": "docs/00-交付与验证报告.md",
       "bytes": 5892,
-      "sha256": "9af0404ab0237915264e75e01e5fd194525a2762ae4f80c5a86a336eb3526ea5"
+      "sha256": "8a97ebe7dabe313d8c89abf7307e6936374edf13fb52c15e930ae004aadc6104"
     },
     {
       "path": "docs/01-产品PRD-v1.1-工程评审修订版.md",
@@ -880,7 +880,7 @@
     {
       "path": "docs/实施验收报告-v2.1.md",
       "bytes": 2835,
-      "sha256": "c3c3439498cdf5710a3926b508237764bb2343ed73d6ee3b77774b4e4da808c1"
+      "sha256": "15df002b2d9e16937aafcf4258b416050b626c53c1dadcb4b77fdc2cca8f0a9d"
     },
     {
       "path": "docs/微信接入与资金边界.md",
@@ -1069,8 +1069,8 @@
     },
     {
       "path": "market-case/src/main/java/com/yifulu/market/cases/OperationsCases.java",
-      "bytes": 6643,
-      "sha256": "467f79ccca87c29ab77e13da21bba27b8f37206da13fda45e4bf71ede27bd8aa"
+      "bytes": 6943,
+      "sha256": "374d1762b9c64053d27b4c293dd841544480d9e6da9740c531b5f9ae4668853c"
     },
     {
       "path": "market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java",
@@ -1629,8 +1629,8 @@
     },
     {
       "path": "verification/java/com/yifulu/market/verification/CoreVerification.java",
-      "bytes": 117606,
-      "sha256": "2291f64eca68640674bb9e55b0838c2860199f3f142b9de1ca89ba78ca21877a"
+      "bytes": 119913,
+      "sha256": "4fd98083c70078d0ed5fda2237728b9ca5f5892846c9761a122cda81ea657c8c"
     },
     {
       "path": "verification/java/com/yifulu/market/verification/MySqlVerification.java",
