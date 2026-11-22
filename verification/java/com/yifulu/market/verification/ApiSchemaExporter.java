@@ -13,10 +13,22 @@ public final class ApiSchemaExporter {
         Class<?> c=(Class<?>)type;if(c==String.class)return Map.of("type","string");if(c==boolean.class||c==Boolean.class)return Map.of("type","boolean");if(c==int.class||c==Integer.class)return Map.of("type","integer","format","int32");if(c==long.class||c==Long.class)return Map.of("type","integer","format","int64");if(c==Instant.class)return Map.of("type","string","format","date-time");
         if(!c.isRecord())return Map.of("type","object");String name=c.getEnclosingClass()==null?c.getSimpleName():c.getEnclosingClass().getSimpleName()+c.getSimpleName();if(!definitions.containsKey(name)){
             var props=new LinkedHashMap<String,Object>();var required=new ArrayList<String>();definitions.put(name,Map.of());for(var component:c.getRecordComponents()){
-                Object v=schema(component.getGenericType());boolean optional=Set.of("manufactureYear","quotationId","ownershipDeclaration","specs","selected").contains(component.getName());if(optional){var nullable=new LinkedHashMap<String,Object>();nullable.putAll((Map<String,Object>)v);nullable.put("nullable",true);v=nullable;}else required.add(component.getName());
+                Object v=schema(component.getGenericType());boolean optional=isOptional(name,component.getName());if(optional){var nullable=new LinkedHashMap<String,Object>();nullable.putAll((Map<String,Object>)v);nullable.put("nullable",true);v=nullable;}else required.add(component.getName());
                 props.put(component.getName(),v);
             }definitions.put(name,Map.of("type","object","additionalProperties",false,"properties",props,"required",required));}
         return Map.of("$ref","#/components/schemas/"+name);
+    }
+    static boolean isOptional(String schemaName,String field){
+        if(Set.of("manufactureYear","quotationId","ownershipDeclaration","specs","selected").contains(field))return true;
+        return switch(schemaName){
+            case "CommandsMerchantReview"->field.equals("sellerType");
+            case "CommandsPickupPointCreate"->field.equals("businessHours");
+            case "CommandsPickupPointUpdate"->field.equals("businessHours")||field.equals("enabled");
+            case "CommandsPreview"->field.equals("pickupPointId");
+            case "CommandsShip"->field.equals("pickupLocation");
+            case "Delivery"->Set.of("address","pickupPointId","pickupPointName","pickupPointPhone","pickupPointHours").contains(field);
+            default->false;
+        };
     }
     static Map<String,Object> response(){return Map.of("200",Map.of("description","成功，data按用例返回领域/读模型；passwordHash/openId等敏感键已裁剪","content",Map.of("application/json",Map.of("schema",Map.of("type","object","required",List.of("requestId","data"),"properties",Map.of("requestId",Map.of("type","string"),"data",Map.of()))))),"default",Map.of("description","错误：401/403/404/409/422/429/503/500；查看code和requestId"));}
     static Map<String,Object> operation(Object input,boolean idem){var op=new LinkedHashMap<String,Object>();op.put("responses",response());if(input!=null)op.put("requestBody",Map.of("required",true,"content",Map.of("application/json",Map.of("schema",input))));if(idem)op.put("parameters",List.of(Map.of("name","Idempotency-Key","in","header","required",true,"schema",Map.of("type","string","minLength",1,"maxLength",100))));return op;}

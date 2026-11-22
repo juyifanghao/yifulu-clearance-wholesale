@@ -8,8 +8,10 @@ import com.yifulu.market.types.Checks;
 import java.util.*;
 import static com.yifulu.market.types.BusinessException.require;
 
-/** 商家准入、店铺资料、类目与成员管理。 */
+/** 商家准入、卖家身份类型、店铺资料、自提网点、类目与成员管理。 */
 public final class MerchantOnboardingCases {
+    private static final Set<String> PICKUP_POINT_PERMISSIONS =
+            Set.of("merchant.shop.edit", "merchant.order.ship", "merchant.pickup.verify");
     private final CaseSupport s;
     private final AuthorizationCases authorization;
 
@@ -61,7 +63,8 @@ public final class MerchantOnboardingCases {
             var next = merchant.review(
                     command.approve(),
                     command.reason(),
-                    command.payeeRef() == null ? "" : command.payeeRef()
+                    command.payeeRef() == null ? "" : command.payeeRef(),
+                    command.sellerType()
             );
             tx.save(next, merchant.version());
             if (command.approve() && tx.find(Storefront.class, merchant.id()).isEmpty()) {
@@ -90,6 +93,31 @@ public final class MerchantOnboardingCases {
                     merchant
             );
             s.emit(tx, actor, command.approve() ? "MerchantApproved" : "MerchantRejected", next);
+            return next;
+        });
+    }
+
+    public Merchant changeSellerType(Actor actor, String key, Commands.MerchantSellerTypeChange command) {
+        return s.write(actor, "ChangeMerchantSellerType", key, command, Merchant.class, tx -> {
+            s.platform(tx, actor, "platform.merchant.review");
+            var merchant = tx.get(Merchant.class, command.merchantId());
+            require(!s.isMerchantMember(tx, actor, merchant.id()), "SELF_APPROVAL_FORBIDDEN");
+        }, tx -> {
+            var merchant = tx.get(Merchant.class, command.merchantId());
+            var next = merchant.changeSellerType(command.sellerType(), command.reason());
+            tx.save(next, merchant.version());
+            s.recordReview(
+                    tx,
+                    actor,
+                    merchant.id(),
+                    "MERCHANT",
+                    merchant.id(),
+                    merchant.version(),
+                    "SELLER_TYPE_" + next.sellerType(),
+                    command.reason(),
+                    merchant
+            );
+            s.emit(tx, actor, "MerchantSellerTypeChanged", next);
             return next;
         });
     }
@@ -205,6 +233,74 @@ public final class MerchantOnboardingCases {
                             );
                     tx.save(next, existing.map(Storefront::version).orElse(-1L));
                     s.emit(tx, actor, "StorefrontUpdated", next);
+                    return next;
+                }
+        );
+    }
+
+    public PickupPoint createPickupPoint(Actor actor, String key, Commands.PickupPointCreate command) {
+        return s.write(
+                actor,
+                "CreatePickupPoint",
+                key,
+                command,
+                PickupPoint.class,
+                tx -> s.merchantAny(
+                        tx,
+                        actor,
+                        Checks.text(command.merchantId(), "MERCHANT_ID", 80),
+                        PICKUP_POINT_PERMISSIONS
+                ),
+                tx -> {
+                    var merchant = tx.get(Merchant.class, command.merchantId());
+                    require(merchant.state().equals("ACTIVE"), "MERCHANT_NOT_ACTIVE");
+                    var point = new PickupPoint(
+                            s.id("pp"),
+                            0,
+                            merchant.id(),
+                            command.name(),
+                            command.address(),
+                            command.contactPhone(),
+                            command.businessHours(),
+                            true,
+                            s.now()
+                    );
+                    tx.save(point, -1);
+                    s.emit(tx, actor, "PickupPointCreated", point);
+                    return point;
+                }
+        );
+    }
+
+    public PickupPoint updatePickupPoint(Actor actor, String key, Commands.PickupPointUpdate command) {
+        return s.write(
+                actor,
+                "UpdatePickupPoint",
+                key,
+                command,
+                PickupPoint.class,
+                tx -> {
+                    var existing = tx.get(
+                            PickupPoint.class,
+                            Checks.text(command.pickupPointId(), "PICKUP_POINT_ID", 80)
+                    );
+                    s.merchantAny(tx, actor, existing.merchantId(), PICKUP_POINT_PERMISSIONS);
+                },
+                tx -> {
+                    var existing = tx.get(PickupPoint.class, command.pickupPointId());
+                    var merchant = tx.get(Merchant.class, existing.merchantId());
+                    require(merchant.state().equals("ACTIVE"), "MERCHANT_NOT_ACTIVE");
+                    boolean nextEnabled = command.enabled() == null ? existing.enabled() : command.enabled();
+                    var next = existing.update(
+                            command.name(),
+                            command.address(),
+                            command.contactPhone(),
+                            command.businessHours(),
+                            nextEnabled,
+                            s.now()
+                    );
+                    tx.save(next, existing.version());
+                    s.emit(tx, actor, nextEnabled ? "PickupPointUpdated" : "PickupPointDisabled", next);
                     return next;
                 }
         );

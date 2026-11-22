@@ -105,6 +105,16 @@ window.MARKET_CONTRACTS = {
         "$ref": "#/components/schemas/CommandsMemberChange"
       }
     },
+    "merchant.pickupPointCreate": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsPickupPointCreate"
+      }
+    },
+    "merchant.pickupPointUpdate": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsPickupPointUpdate"
+      }
+    },
     "merchant.restore": {
       "schema": {
         "$ref": "#/components/schemas/CommandsMerchantRestore"
@@ -118,6 +128,11 @@ window.MARKET_CONTRACTS = {
     "merchant.review": {
       "schema": {
         "$ref": "#/components/schemas/CommandsMerchantReview"
+      }
+    },
+    "merchant.sellerType": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsMerchantSellerTypeChange"
       }
     },
     "merchant.storefront": {
@@ -891,6 +906,10 @@ window.MARKET_CONTRACTS = {
         },
         "reason": {
           "type": "string"
+        },
+        "sellerType": {
+          "nullable": true,
+          "type": "string"
         }
       },
       "required": [
@@ -898,6 +917,26 @@ window.MARKET_CONTRACTS = {
         "approve",
         "reason",
         "payeeRef"
+      ],
+      "type": "object"
+    },
+    "CommandsMerchantSellerTypeChange": {
+      "additionalProperties": false,
+      "properties": {
+        "merchantId": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "sellerType": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "merchantId",
+        "sellerType",
+        "reason"
       ],
       "type": "object"
     },
@@ -990,6 +1029,66 @@ window.MARKET_CONTRACTS = {
       ],
       "type": "object"
     },
+    "CommandsPickupPointCreate": {
+      "additionalProperties": false,
+      "properties": {
+        "address": {
+          "type": "string"
+        },
+        "businessHours": {
+          "nullable": true,
+          "type": "string"
+        },
+        "contactPhone": {
+          "type": "string"
+        },
+        "merchantId": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "merchantId",
+        "name",
+        "address",
+        "contactPhone"
+      ],
+      "type": "object"
+    },
+    "CommandsPickupPointUpdate": {
+      "additionalProperties": false,
+      "properties": {
+        "address": {
+          "type": "string"
+        },
+        "businessHours": {
+          "nullable": true,
+          "type": "string"
+        },
+        "contactPhone": {
+          "type": "string"
+        },
+        "enabled": {
+          "nullable": true,
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "pickupPointId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "pickupPointId",
+        "name",
+        "address",
+        "contactPhone"
+      ],
+      "type": "object"
+    },
     "CommandsPlaceOrder": {
       "additionalProperties": false,
       "properties": {
@@ -1007,6 +1106,10 @@ window.MARKET_CONTRACTS = {
       "properties": {
         "delivery": {
           "$ref": "#/components/schemas/Delivery"
+        },
+        "pickupPointId": {
+          "nullable": true,
+          "type": "string"
         },
         "selections": {
           "items": {
@@ -1355,6 +1458,7 @@ window.MARKET_CONTRACTS = {
           "type": "string"
         },
         "pickupLocation": {
+          "nullable": true,
           "type": "string"
         },
         "quantities": {
@@ -1373,7 +1477,6 @@ window.MARKET_CONTRACTS = {
         "quantities",
         "carrier",
         "trackingNo",
-        "pickupLocation",
         "pickupExpiresAt"
       ],
       "type": "object"
@@ -1675,12 +1778,29 @@ window.MARKET_CONTRACTS = {
       "additionalProperties": false,
       "properties": {
         "address": {
+          "nullable": true,
           "type": "string"
         },
         "method": {
           "type": "string"
         },
         "phone": {
+          "type": "string"
+        },
+        "pickupPointHours": {
+          "nullable": true,
+          "type": "string"
+        },
+        "pickupPointId": {
+          "nullable": true,
+          "type": "string"
+        },
+        "pickupPointName": {
+          "nullable": true,
+          "type": "string"
+        },
+        "pickupPointPhone": {
+          "nullable": true,
           "type": "string"
         },
         "receiver": {
@@ -1690,8 +1810,7 @@ window.MARKET_CONTRACTS = {
       "required": [
         "method",
         "receiver",
-        "phone",
-        "address"
+        "phone"
       ],
       "type": "object"
     },

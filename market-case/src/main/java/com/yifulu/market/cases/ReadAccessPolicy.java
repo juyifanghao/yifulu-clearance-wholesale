@@ -13,7 +13,7 @@ public final class ReadAccessPolicy {
     public record ListScope(String ownerId, String merchantId) {}
 
     private static final Set<String> BUYER_VIEWS =
-            Set.of("listings", "inventory", "offers", "lots", "mixed", "reviews", "storefronts", "categories");
+            Set.of("listings", "inventory", "offers", "lots", "mixed", "reviews", "storefronts", "pickupPoints", "categories");
     private final CaseSupport s;
 
     public ReadAccessPolicy(CaseSupport support) {
@@ -56,6 +56,9 @@ public final class ReadAccessPolicy {
             s.platform(tx, actor, "platform.reconciliation.read");
         } else if ("platform".equals(scope)) {
             platformRead(tx, actor, view);
+            if (view.equals("pickupPoints") && merchantId != null && !merchantId.isBlank()) {
+                merchant = Checks.text(merchantId, "MERCHANT", 80);
+            }
         } else if ("merchant".equals(scope)) {
             merchant = Checks.text(merchantId, "MERCHANT", 80);
             s.merchantAny(tx, actor, merchant, merchantReadPermissions(view));
@@ -102,6 +105,14 @@ public final class ReadAccessPolicy {
             return;
         }
         if (kind.equals("storefronts") && s.hasPlatformPermission(tx, actor, "platform.merchant.review")) {
+            return;
+        }
+        if (kind.equals("pickupPoints")
+                && s.hasPlatformAny(
+                        tx,
+                        actor,
+                        Set.of("platform.merchant.review", "platform.order.read", "platform.catalog.manage")
+                )) {
             return;
         }
         if (kind.equals("merchants") && s.hasPlatformPermission(tx, actor, "platform.merchant.review")) {
@@ -191,6 +202,11 @@ public final class ReadAccessPolicy {
     private void platformRead(ReadRepository tx, Actor actor, String view) {
         switch (view) {
             case "merchants", "storefronts" -> s.platform(tx, actor, "platform.merchant.review");
+            case "pickupPoints" -> s.platformAny(
+                    tx,
+                    actor,
+                    Set.of("platform.merchant.review", "platform.order.read", "platform.catalog.manage")
+            );
             case "reviews" -> s.platformAny(
                     tx,
                     actor,
@@ -259,6 +275,13 @@ public final class ReadAccessPolicy {
             case "quotes", "appointments" -> Set.of("merchant.quote.read", "merchant.quote.reply");
             case "roles", "roleBindings" -> Set.of("merchant.staff.manage");
             case "storefronts" -> Set.of("merchant.shop.edit", "merchant.staff.manage");
+            case "pickupPoints" -> Set.of(
+                    "merchant.shop.edit",
+                    "merchant.order.read",
+                    "merchant.order.ship",
+                    "merchant.pickup.verify",
+                    "merchant.staff.manage"
+            );
             case "reviews" -> Set.of(
                     "merchant.clearance.create",
                     "merchant.clearance.edit",

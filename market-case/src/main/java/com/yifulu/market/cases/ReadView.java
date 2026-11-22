@@ -20,6 +20,7 @@ public enum ReadView {
     ORDERS("orders", TradeOrder.class),
     MERCHANTS("merchants", Merchant.class),
     STOREFRONTS("storefronts", Storefront.class),
+    PICKUP_POINTS("pickupPoints", PickupPoint.class),
     CATEGORIES("categories", Category.class),
     REVIEWS("reviews", ReviewRecord.class),
     ROLES("roles", RoleDefinition.class),
