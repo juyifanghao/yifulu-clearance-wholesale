@@ -10,9 +10,11 @@ if hasattr(sys.stderr,'reconfigure'):sys.stderr.reconfigure(encoding='utf-8',err
 ROOT=Path(__file__).resolve().parents[1];RESULTS=ROOT/'verification/results';RESULTS.mkdir(exist_ok=True)
 PNG='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jF1kAAAAASUVORK5CYII='
 class TestServer:
- def __init__(self):
+ def __init__(self,extra_env=None):
   self.path=Path(tempfile.mkdtemp(prefix='yifulu-http-'));self.log=(self.path/'server.log').open('w',encoding='utf-8');s=socket.socket();s.bind(('127.0.0.1',0));self.port=s.getsockname()[1];s.close();self.base=f'http://127.0.0.1:{self.port}';self.password=secrets.token_urlsafe(24)
-  self.env={**os.environ,'PORT':str(self.port),'BIND_HOST':'127.0.0.1','STORE_BACKEND':'file','DATA_DIR':str(self.path/'data'),'PICKUP_SECRET':secrets.token_hex(32),'BOOTSTRAP_ADMIN_LOGIN':'test_admin','BOOTSTRAP_ADMIN_PASSWORD':self.password,'LIVE_MODE':'false','TEST_PAYMENTS_ENABLED':'true','BANK_TRANSFER_ENABLED':'true','WECHAT_PAY_ENABLED':'false','WECHAT_APP_ID':'','WECHAT_APP_SECRET':''};self.process=None
+  self.env={**os.environ,'PORT':str(self.port),'BIND_HOST':'127.0.0.1','STORE_BACKEND':'file','DATA_DIR':str(self.path/'data'),'PICKUP_SECRET':secrets.token_hex(32),'BOOTSTRAP_ADMIN_LOGIN':'test_admin','BOOTSTRAP_ADMIN_PASSWORD':self.password,'LIVE_MODE':'false','TEST_PAYMENTS_ENABLED':'true','BANK_TRANSFER_ENABLED':'true','WECHAT_PAY_ENABLED':'false','WECHAT_PAY_SIMULATOR_ENABLED':'false','WECHAT_MCH_ID':'','WECHAT_PAY_ACCOUNTS_FILE':'','FUNDS_APPROVAL_REF':'','WECHAT_APP_ID':'','WECHAT_APP_SECRET':''}
+  if extra_env:self.env.update(extra_env)
+  self.process=None
  def start(self):
   self.process=subprocess.Popen(['java','-Dfile.encoding=UTF-8','-Dsun.stdout.encoding=UTF-8','-Dsun.stderr.encoding=UTF-8','-cp',str(ROOT/'.build'),'com.yifulu.market.app.LocalServer'],cwd=ROOT,env=self.env,stdout=self.log,stderr=subprocess.STDOUT)
   for _ in range(150):
@@ -53,12 +55,13 @@ def run():
   from urllib.parse import urlencode
   return request('GET','/api/query?'+urlencode({'view':kind,'scope':scope,'merchantId':merchantId,'state':state}),token=token)
  try:
-  server.start();h=request('GET','/api/health');record('真实本地 HTTP 宿主启动，明确为非生产模式',not h['liveMode'] and h['testPayments'] and not h['wechatPayments'])
+  server.start();h=request('GET','/api/health');record('真实本地 HTTP 宿主启动，明确为非生产模式且默认关闭模拟器',not h['liveMode'] and h['testPayments'] and not h['wechatPayments'] and not h['wechatPaySimulator'] and h['wechatPayMode']=='DISABLED')
   root=request('POST','/api/auth/login',{'login':'test_admin','password':server.password})['token']
   users={}
   for who in ['seller','buyer','other','reviewer','finance']:
    users[who]=request('POST','/api/auth/register',{'login':'test_'+who,'password':secrets.token_urlsafe(20)})
   seller,buyer,other,reviewer,finance=[users[n]['token']for n in ['seller','buyer','other','reviewer','finance']]
+  request('POST','/api/wechat/simulator/pay',{'paymentId':'none','outcome':'SUCCESS'},token=buyer,expected=404);record('模拟器未开启时模拟支付入口返回404')
   cmd('platform.roles',{'userId':users['reviewer']['userId'],'roles':['REVIEWER']},root);cmd('platform.roles',{'userId':users['finance']['userId'],'roles':['FINANCE']},root);record('真实注册会话和平台角色授权')
   request('GET','/api/me',expected=401,headers={'X-User-Id':users['buyer']['userId'],'X-Role':'ADMIN'});record('伪造请求头不能登录')
   me=request('GET','/api/me',token=buyer);record('普通买家可登录且未获企业/平台权限',not me['platformRoles'] and 'passwordHash' not in me)
@@ -138,6 +141,18 @@ def run():
   historical=request('GET',f'/api/order-media/{order["id"]}/{img}',token=buyer);record('商品下架后本人仍可读成交快照图片',historical.startswith(b'\x89PNG'))
   request('GET',f'/api/order-media/{order["id"]}/{img}',token=other,expected=404);record('历史成交图片仍有订单归属保护')
   request('GET',f'/api/order-media/{order["id"]}/{proof}',token=buyer,expected=404);record('历史图片接口不能读取无关营业资质')
+  server.stop();server.env['WECHAT_PAY_SIMULATOR_ENABLED']='true';server.start()
+  hsim=request('GET','/api/health');record('开启演示模拟微信支付时health明确暴露SIMULATOR且保持wechatPayments为false',hsim['wechatPaySimulator'] and hsim['wechatPayMode']=='SIMULATOR' and not hsim['wechatPayments'])
+  simpreview=cmd('checkout.preview',{'selections':[{'listingId':offer['id'],'quantity':20,'quotationId':''}],'delivery':delivery},buyer);simorder=cmd('order.place',{'checkoutQuoteId':simpreview['id']},buyer)
+  simp=cmd('payment.create',{'orderId':simorder['id'],'channel':'WECHAT'},buyer);simpre=request('POST','/api/wechat/prepay',{'paymentId':simp['id']},token=buyer)
+  record('模拟预支付返回SIMULATED且不直接置订单已付',simpre['signType']=='SIMULATED' and request('GET','/api/resources/orders/'+simorder['id'],token=buyer)['state']=='PENDING_PAYMENT')
+  request('POST','/api/wechat/simulator/pay',{'paymentId':simp['id'],'outcome':'SUCCESS'},token=other,expected=404);record('非订单归属人不可触发模拟支付')
+  request('POST','/api/wechat/simulator/pay',{'paymentId':simp['id'],'outcome':'SUCCESS'},token=buyer);request('POST','/api/wechat/simulator/pay',{'paymentId':simp['id'],'outcome':'SUCCESS'},token=buyer)
+  simpaid=request('GET','/api/resources/orders/'+simorder['id'],token=buyer);record('模拟支付经WechatPaymentCases对账入账且重放幂等',simpaid['paymentState']=='PAID' and simpaid['state']=='ACTIVE')
+  simas=cmd('aftersales.open',{'orderId':simorder['id'],'type':'REFUND_ONLY','quantities':{simorder['lines'][0]['lineId']:10},'includeFreight':False,'reason':'演示模拟原路退款验收','evidenceIds':[afterproof]},buyer)
+  cmd('aftersales.review',{'afterSalesId':simas['id'],'approve':True,'reason':'同意演示退款'},seller);simref=cmd('refund.request',{'afterSalesId':simas['id']},seller)
+  cmd('refund.confirm',{'refundId':simref['id'],'externalReference':'MANUAL','amountCents':simref['amountCents']},finance,expected=422)
+  simrefdone=request('POST','/api/wechat/refund',{'refundId':simref['id']},token=finance);record('模拟微信原路退款经渠道适配器核验完成',simrefdone['state']=='SUCCEEDED' and simrefdone['providerRefundNo'].startswith('SIMULATED_'))
   request('POST','/api/auth/logout',{},buyer);request('GET','/api/me',token=buyer,expected=401);record('注销后原会话不可继续使用')
   summary={'passed':len(checks),'failed':0,'checks':checks,'host':'JDK HttpServer with the SAME ApiRouter/Cases as Spring shell','storage':'FileUnitOfWork actual persisted JSON file','process_restart_executed':process_restart,'excluded':['Spring Boot runtime','MySQL','WeChat live payments','WeChat Developer Tools','real bank facts'],'test_money':'TEST channel; BANK only synthetic no-payment verification'}
  except Exception as e:

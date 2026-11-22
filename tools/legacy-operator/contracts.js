@@ -317,6 +317,22 @@ window.MARKET_CONTRACTS = {
       ],
       "type": "object"
     },
+    "ApiRouterSimulatedPayment": {
+      "additionalProperties": false,
+      "properties": {
+        "outcome": {
+          "type": "string"
+        },
+        "paymentId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "paymentId",
+        "outcome"
+      ],
+      "type": "object"
+    },
     "ApiRouterWechatCode": {
       "additionalProperties": false,
       "properties": {

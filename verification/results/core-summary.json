@@ -1,9 +1,9 @@
 {
   "java_release": 17,
-  "production_sources_compiled": 99,
+  "production_sources_compiled": 101,
   "verification_sources_compiled": 4,
   "excluded": "market-app/app/spring (real Maven dependencies not available locally)",
-  "passed": 139,
+  "passed": 154,
   "failed": 0,
   "exit_code": 0,
   "suites": {
@@ -13,11 +13,11 @@
       "exit_code": 0
     },
     "wechat": {
-      "passed": 19,
+      "passed": 34,
       "failed": 0,
       "exit_code": 0
     }
   },
-  "seconds": 11.7,
+  "seconds": 9.59,
   "test_storage": "MemoryUnitOfWork; FileUnitOfWork restart. WeChat crypto uses generated test keys and fake Wire, NOT live provider. NOT MySQL."
 }

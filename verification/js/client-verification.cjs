@@ -390,6 +390,112 @@ function mockPage(name, api, wxExtra = {}) {
     );
     assert.deepEqual(generated.ALL, Object.keys(registry).sort());
   });
+  await test(
+    "C019",
+    "订单页在模拟微信通道启用时走预支付+模拟触发并刷新，绝不调wx.requestPayment",
+    async () => {
+      const steps = [];
+      let paymentCalled = false;
+      const api = {
+        command: async (name, body) => {
+          steps.push(["cmd", name, body]);
+          return { id: "pay_1", channel: "WECHAT", state: "PENDING" };
+        },
+        request: async (url, method, body) => {
+          steps.push(["req", method || "GET", url, body || null]);
+          if (url === "/api/health")
+            return {
+              wechatPayments: false,
+              wechatPaySimulator: true,
+              wechatPayMode: "SIMULATOR",
+              bankTransfer: false,
+            };
+          if (url.startsWith("/api/resources/orders/"))
+            return {
+              id: "ord_1",
+              state: steps.some((x) => x[2] === "/api/wechat/simulator/pay")
+                ? "ACTIVE"
+                : "PENDING_PAYMENT",
+              paymentState: steps.some(
+                (x) => x[2] === "/api/wechat/simulator/pay",
+              )
+                ? "PAID"
+                : "UNPAID",
+              totalCents: 3000,
+              lines: [{ lineId: "l1", title: "测试商品", quantity: 1, goodsCents: 3000 }],
+              delivery: { receiver: "甲", phone: "13800000000", address: "测试" },
+            };
+          return {};
+        },
+        all: async () => [],
+      };
+      const page = mockPage("order", api, {
+        requestPayment: () => {
+          paymentCalled = true;
+        },
+      });
+      page.onLoad({ id: "ord_1" });
+      await page.load();
+      assert.equal(page.data.simulator, true);
+      assert.equal(page.data.wechat, false);
+      steps.length = 0;
+      await page.simulatePay();
+      assert.equal(paymentCalled, false);
+      assert.equal(page.data.error, "");
+      assert.equal(page.data.order.paymentState, "PAID");
+      assert.deepEqual(
+        steps.slice(0, 3).map((x) => x[1] + ":" + x[2]),
+        [
+          "payment.create:[object Object]",
+          "POST:/api/wechat/prepay",
+          "POST:/api/wechat/simulator/pay",
+        ],
+      );
+      assert.deepEqual(steps[2][3], { paymentId: "pay_1", outcome: "SUCCESS" });
+    },
+  );
+  await test(
+    "C020",
+    "订单页在模拟微信通道关闭时保持原行为且WXML明确标注演示不扣款",
+    async () => {
+      let called = false;
+      const page = mockPage("order", {
+        command: async () => {
+          called = true;
+        },
+        request: async (url) =>
+          url === "/api/health"
+            ? {
+                wechatPayments: true,
+                wechatPaySimulator: false,
+                wechatPayMode: "WECHAT_V3",
+                bankTransfer: false,
+              }
+            : {
+                id: "ord_2",
+                state: "PENDING_PAYMENT",
+                paymentState: "UNPAID",
+                totalCents: 1000,
+                lines: [],
+                delivery: { receiver: "乙", phone: "13800000000", address: "测试" },
+              },
+        all: async () => [],
+      });
+      page.onLoad({ id: "ord_2" });
+      await page.load();
+      assert.equal(page.data.simulator, false);
+      assert.equal(page.data.wechat, true);
+      await page.simulatePay();
+      assert.equal(called, false);
+      assert.equal(page.data.error, "模拟微信支付未启用");
+      const wxml = fs.readFileSync(
+        path.join(mini, "pages/order/index.wxml"),
+        "utf8",
+      );
+      assert(wxml.includes("模拟微信支付（演示，不扣款）"));
+      assert(wxml.includes("bindtap=\"simulatePay\""));
+    },
+  );
   const result = {
     passed: pass,
     failed: fail,

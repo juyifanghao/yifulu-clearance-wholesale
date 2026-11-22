@@ -10,6 +10,7 @@ Page({
     error: "",
     bank: false,
     wechat: false,
+    simulator: false,
     pickup: "",
   },
   onLoad(o) {
@@ -27,6 +28,9 @@ Page({
         api.all("payments"),
         api.all("aftersales"),
       ]);
+      const simulator = Boolean(
+        h.wechatPaySimulator || h.wechatPayMode === "SIMULATOR",
+      );
       this.setData({
         order: Object.assign(o, {
           stateText: state(o.state),
@@ -40,9 +44,34 @@ Page({
         refunds: af
           .filter((x) => x.orderId === o.id)
           .map((x) => Object.assign(x, { stateText: state(x.state) })),
-        bank: h.bankTransfer,
-        wechat: h.wechatPayments,
+        bank: Boolean(h.bankTransfer),
+        // 演示模拟通道独立展示，绝不触发 wx.requestPayment，也不冒充真实微信收银台。
+        simulator,
+        wechat: Boolean(h.wechatPayments) && !simulator,
       });
+    });
+  },
+  simulatePay() {
+    return run(this, async () => {
+      if (!this.data.simulator) throw new Error("模拟微信支付未启用");
+      const p =
+        this.data.payment ||
+        (await api.command("payment.create", {
+          orderId: this.data.id,
+          channel: "WECHAT",
+        }));
+      this.setData({ payment: p });
+      if (p.channel !== "WECHAT")
+        throw new Error("已有其他支付渠道，不能重复开不同渠道");
+      if (p.state !== "SUCCEEDED") {
+        await api.request("/api/wechat/prepay", "POST", { paymentId: p.id });
+      }
+      await api.request("/api/wechat/simulator/pay", "POST", {
+        paymentId: p.id,
+        outcome: "SUCCESS",
+      });
+    }).then(() => {
+      if (!this.data.error) return this.load();
     });
   },
   pay() {

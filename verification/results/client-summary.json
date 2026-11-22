@@ -1,5 +1,5 @@
 {
-  "passed": 18,
+  "passed": 20,
   "failed": 0,
   "environment": "Node VM with actual client JS and Mock wx/API. NOT WeChat Developer Tools, NOT browser UI acceptance.",
   "checks": [
@@ -91,6 +91,16 @@
     {
       "id": "C018",
       "name": "小程序命令常量与OpenAPI生成结果一致",
+      "result": "PASS"
+    },
+    {
+      "id": "C019",
+      "name": "订单页在模拟微信通道启用时走预支付+模拟触发并刷新，绝不调wx.requestPayment",
+      "result": "PASS"
+    },
+    {
+      "id": "C020",
+      "name": "订单页在模拟微信通道关闭时保持原行为且WXML明确标注演示不扣款",
       "result": "PASS"
     }
   ]
