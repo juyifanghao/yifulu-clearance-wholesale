@@ -1,5 +1,5 @@
 {
-  "passed": 34,
+  "passed": 35,
   "failed": 0,
   "environment": "Node VM with actual client JS and Mock wx/API. NOT WeChat Developer Tools, NOT browser UI acceptance.",
   "checks": [
@@ -171,6 +171,11 @@
     {
       "id": "C034",
       "name": "管理端完整对接代发供应商、独立供应商门户、自营开票与微信发货同步真实契约且无CSP内联样式",
+      "result": "PASS"
+    },
+    {
+      "id": "C035",
+      "name": "小程序完整对接自营开票抬头/申请/PDF查看与包裹物流轨迹（含未配置降级）",
       "result": "PASS"
     }
   ]

@@ -7,7 +7,7 @@
     "sdd": 17,
     "commands": 69,
     "openapi_paths": 98,
-    "mini_pages": 12,
+    "mini_pages": 13,
     "admin_web_source_files": 37,
     "static_console_files": 3
   },
@@ -264,8 +264,8 @@
     },
     {
       "path": "clients/mini-program/app.json",
-      "bytes": 1054,
-      "sha256": "0975bcd8b1feb26142abe34708e5f32d8e19331ef7142a14b6782910353a90bf"
+      "bytes": 1192,
+      "sha256": "cf2fae84e335ca2b13ab56ea8eaf40cb3529a1e23a1546807f71f86698fc1b88"
     },
     {
       "path": "clients/mini-program/app.wxss",
@@ -428,6 +428,26 @@
       "sha256": "ef4339c8a155b86972c18db084717f84ab6160c35724bb1bb9576b0d1aa4f484"
     },
     {
+      "path": "clients/mini-program/pages/invoices/index.js",
+      "bytes": 7965,
+      "sha256": "99b216a17bc81b9d6575e45150948d5261a3c818458e8fecca14ae307fee3fc4"
+    },
+    {
+      "path": "clients/mini-program/pages/invoices/index.json",
+      "bytes": 89,
+      "sha256": "bc3785720e79cc22bce5c4bd7113e7addb76d895524abe19c38c227f64639675"
+    },
+    {
+      "path": "clients/mini-program/pages/invoices/index.wxml",
+      "bytes": 7838,
+      "sha256": "050f16f5e42948ab6c5611d7b40f7f0824243e119241e6ea52c5bc21762bcd6e"
+    },
+    {
+      "path": "clients/mini-program/pages/invoices/index.wxss",
+      "bytes": 319,
+      "sha256": "6835a31b54d71cb2422024064c979de1bbf4cf03be1a33e985f8e03fb6bc96a9"
+    },
+    {
       "path": "clients/mini-program/pages/login/index.js",
       "bytes": 1647,
       "sha256": "213bfa2d364b2a12ae830ac7e7ff593272eb06166780e1e93d489b954badbb10"
@@ -449,8 +469,8 @@
     },
     {
       "path": "clients/mini-program/pages/order/index.js",
-      "bytes": 10384,
-      "sha256": "6619df104280e167a2f1c4363402303d8c154a663aa63a58e6fdf44535496e7c"
+      "bytes": 19421,
+      "sha256": "7588b42d66472774396cfa3118b77bc0e48f3059ed82dfa551cd9eabe0bd7200"
     },
     {
       "path": "clients/mini-program/pages/order/index.json",
@@ -459,13 +479,13 @@
     },
     {
       "path": "clients/mini-program/pages/order/index.wxml",
-      "bytes": 8938,
-      "sha256": "3d48177bc198d431e8de9d7229e455bbed8a2877536fd99e2fbb4ed14aa0158f"
+      "bytes": 18104,
+      "sha256": "e373dd42bedc930535eff786e5244ea3896d928ea1dc47b15cc31e276cd2ff81"
     },
     {
       "path": "clients/mini-program/pages/order/index.wxss",
-      "bytes": 65,
-      "sha256": "ef4339c8a155b86972c18db084717f84ab6160c35724bb1bb9576b0d1aa4f484"
+      "bytes": 823,
+      "sha256": "033b678a2e1bc0e44ed4f999df16f0a9a469816024ab0480690050709ad75106"
     },
     {
       "path": "clients/mini-program/pages/orders/index.js",
@@ -479,8 +499,8 @@
     },
     {
       "path": "clients/mini-program/pages/orders/index.wxml",
-      "bytes": 2771,
-      "sha256": "57ca4d612dc17eb48c7b758d3b1520d4987e02a9b34479cbc587a02b6f33b3e2"
+      "bytes": 2881,
+      "sha256": "f9439d1bddb5d1cce6d6000ea43b4ed026300ae338b2a750ddada39add51306e"
     },
     {
       "path": "clients/mini-program/pages/orders/index.wxss",
@@ -569,18 +589,18 @@
     },
     {
       "path": "clients/mini-program/utils/api.js",
-      "bytes": 5443,
-      "sha256": "aaa029a42aee0ac20395375ff86e83efe2939c3c5ebd035bbacd98656a53d324"
+      "bytes": 6349,
+      "sha256": "af16510c894e138e80737db37e7abbcb572b6b583df82a7d7fa9691a1d6f8895"
     },
     {
       "path": "clients/mini-program/utils/errors.js",
-      "bytes": 8862,
-      "sha256": "9234fb1e4f5b15ca064e9417743c59a44d701a034f9a6ae431b263818ad93d28"
+      "bytes": 10556,
+      "sha256": "cd88a216b49e25eef4abcd5b08892322c5478f811b7b604a5d4ce3f175534393"
     },
     {
       "path": "clients/mini-program/utils/ui.js",
-      "bytes": 9135,
-      "sha256": "f86c301a50245bc6c9676e27f922dd494cfde2ad440bb1ab89b74b9639002325"
+      "bytes": 9751,
+      "sha256": "a90a4b9d8846f18f04fea8f76e0facaa72aac7cf8d881e1c4796518131b165d4"
     },
     {
       "path": "compose.yaml",
@@ -615,7 +635,7 @@
     {
       "path": "docs/00-交付与验证报告.md",
       "bytes": 5892,
-      "sha256": "b379250ab00c0b205f0e4b85f222f3b27e606d0ff928010804d3d6b497477e55"
+      "sha256": "1f6a9cda5b963219b956330b95bda23ecf00a264e374fb631aa3f36f285cb7d7"
     },
     {
       "path": "docs/01-产品PRD-v1.1-工程评审修订版.md",
@@ -905,7 +925,7 @@
     {
       "path": "docs/实施验收报告-v2.1.md",
       "bytes": 2835,
-      "sha256": "7ba59c9534e90704a3cb0ce7fed3b77171d3e884a4fe30f6f24f60f18c94c247"
+      "sha256": "db153c8ce8d3f490571354c19c17dd18ca199d293ebe84a31ae03cd07d8ee55d"
     },
     {
       "path": "docs/微信接入与资金边界.md",
@@ -1719,8 +1739,8 @@
     },
     {
       "path": "verification/js/client-verification.cjs",
-      "bytes": 63561,
-      "sha256": "daad942748b8c6d6f04d666dd510ea83e413d9f3254897cf9d5f719392110ffa"
+      "bytes": 73115,
+      "sha256": "db59020ea2539aa9ba57c213269de67aeaac5bafefa50ecc0e904bf032070c3f"
     },
     {
       "path": "verification/js/supplier-console-smoke.mjs",

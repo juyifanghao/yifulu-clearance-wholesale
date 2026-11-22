@@ -92,6 +92,23 @@ const MESSAGES = {
   PICKUP_ALREADY_USED_OR_UNAVAILABLE: "该提货码已核销或当前不可使用",
   PICKUP_REQUIRES_HANDOVER: "门店自提订单请出示提货码由门店核销交付",
   AFTERSALES_BLOCKS_HANDOVER: "订单存在处理中的售后，暂不可核销提货",
+  INVOICE_SELF_OPERATED_ONLY: "仅平台自营订单支持在系统内申请开票",
+  ORDER_NOT_INVOICABLE: "当前订单状态不支持申请开票",
+  REFUND_IN_PROGRESS_BLOCKS_INVOICE: "订单存在处理中的退款，完成后方可申请或开具发票",
+  INVOICE_AMOUNT_INVALID: "订单当前可开票金额无效（可能已全额退款）",
+  INVOICE_PROFILE_DELETED: "所选发票抬头已删除，请重新选择或新增抬头",
+  INVALID_INVOICE_TYPE: "请选择有效的发票类型（普通发票或专用发票）",
+  INVALID_INVOICE_BUYER_KIND: "请选择有效的购买方类型（企业或个人）",
+  SPECIAL_INVOICE_REQUIRES_ENTERPRISE: "增值税专用发票仅支持企业抬头申请",
+  INVALID_TAX_ID: "纳税人识别号须为 15-20 位数字或字母",
+  INVALID_INVOICE_EMAIL: "请填写有效的收票电子邮箱",
+  SPECIAL_INVOICE_FIELDS_REQUIRED: "增值税专用发票须完整填写开户行、银行账号、注册地址和注册电话",
+  INVALID_INVOICE_STATE: "当前发票记录状态不支持重新申请",
+  INVOICE_ALREADY_ISSUED: "该订单发票已开具，无需重复申请",
+  LOGISTICS_TRACKING_NOT_CONFIGURED: "当前环境暂未开通实时物流轨迹查询服务",
+  PICKUP_HAS_NO_TRACKING: "到店自提批次不包含快递物流轨迹",
+  DROPSHIP_PICKUP_NOT_SUPPORTED: "供应商代发商品不支持到店自提，请选择快递物流",
+  TRACKING_CORRECTION_LIMIT_REACHED: "物流单号已达到更正次数上限",
 };
 
 const FIELD_NAMES = {
@@ -110,6 +127,12 @@ const FIELD_NAMES = {
   CARRIER: "物流公司",
   TRACKING_NO: "运单号",
   IDEMPOTENCY_KEY: "请求幂等键",
+  INVOICE_TITLE: "发票抬头名称",
+  TAX_ID: "纳税人识别号",
+  BANK_NAME: "开户银行",
+  BANK_ACCOUNT: "银行账号",
+  REGISTER_ADDRESS: "企业注册地址",
+  REGISTER_PHONE: "企业注册电话",
 };
 
 function byPattern(code) {
