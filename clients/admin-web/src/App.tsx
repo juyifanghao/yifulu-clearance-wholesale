@@ -25,8 +25,11 @@ import { PlatformDashboard } from "./pages/Dashboards";
 import { SupplierShell } from "./components/SupplierShell";
 import { MerchantDashboardPage } from "./pages/merchant/MerchantDashboardPage";
 import { OffersPage } from "./pages/merchant/OffersPage";
+import { ClearanceLotsPage } from "./pages/merchant/ClearanceLotsPage";
 import { InquiriesPage } from "./pages/merchant/InquiriesPage";
 import { ShippingPage } from "./pages/merchant/ShippingPage";
+import { MerchantAfterSalesPage } from "./pages/merchant/MerchantAfterSalesPage";
+import { StoreSettingsPage } from "./pages/merchant/StoreSettingsPage";
 import { ProductPage } from "./pages/Products";
 import {
   AfterSalesPage,
@@ -543,6 +546,38 @@ export default function App() {
       permissions,
     );
 
+    const refreshMerchantProducts = async () => {
+      if (!api.isLive() || !currentMerchant?.id) return;
+      try {
+        const refreshed = await api.loadProducts(
+          "merchant",
+          currentMerchant.id,
+          merchantList,
+          true,
+        );
+        setProducts(refreshed);
+      } catch {
+        // Keep current list on transient refresh failure
+      }
+    };
+    const refreshMerchantAfterSales = async () => {
+      if (!api.isLive() || !currentMerchant?.id) return;
+      try {
+        const refreshed = await api.loadAfterSales(
+          "merchant",
+          currentMerchant.id,
+        );
+        setAfterSalesList(refreshed);
+      } catch {
+        // Keep current list on transient refresh failure
+      }
+    };
+    const currentSellerType = (
+      currentMerchant as
+        | (LiveUser["merchants"][number] & { sellerType?: string })
+        | undefined
+    )?.sellerType;
+
     let page: ReactNode;
     if (!sectionPermitted) {
       page = (
@@ -584,10 +619,10 @@ export default function App() {
     else if (section === "merchants")
       page = <MerchantsPage merchants={merchantList} onNotify={notify} />;
     else if (section === "clearance")
-      page = (
+      page = isPlatform ? (
         <ProductPage
           mode="clearance"
-          products={isPlatform ? products : merchantProducts}
+          products={products}
           merchantId={currentMerchant?.id}
           permissions={permissions}
           memberMerchantIds={memberMerchantIds}
@@ -595,6 +630,15 @@ export default function App() {
           onSave={saveProduct}
           onStatus={updateStatus}
           onNavigate={onNavigate}
+        />
+      ) : (
+        <ClearanceLotsPage
+          merchantId={currentMerchant?.id}
+          merchantState={currentMerchant?.state}
+          products={merchantProducts}
+          permissions={permissions}
+          onRefreshProducts={refreshMerchantProducts}
+          onNotify={notify}
         />
       );
     else if (section === "wholesale")
@@ -612,6 +656,9 @@ export default function App() {
       ) : (
         <OffersPage
           products={merchantProducts}
+          merchantId={currentMerchant?.id}
+          merchantName={merchantName}
+          merchantState={currentMerchant?.state}
           permissions={permissions}
           onProductsChange={(next) =>
             setProducts((items) => [
@@ -619,6 +666,7 @@ export default function App() {
               ...next,
             ])
           }
+          onRefreshProducts={refreshMerchantProducts}
           onStatus={updateStatus}
           onNotify={notify}
         />
@@ -638,6 +686,9 @@ export default function App() {
       ) : (
         <OffersPage
           products={merchantProducts}
+          merchantId={currentMerchant?.id}
+          merchantName={merchantName}
+          merchantState={currentMerchant?.state}
           permissions={permissions}
           onProductsChange={(next) =>
             setProducts((items) => [
@@ -645,6 +696,7 @@ export default function App() {
               ...next,
             ])
           }
+          onRefreshProducts={refreshMerchantProducts}
           onStatus={updateStatus}
           onNotify={notify}
         />
@@ -661,6 +713,7 @@ export default function App() {
         <ShippingPage
           orders={orderList}
           products={products}
+          merchantId={currentMerchant?.id}
           permissions={permissions}
           onOrderChange={updateOrder}
           onNotify={notify}
@@ -688,10 +741,18 @@ export default function App() {
         />
       );
     else if (section === "aftersales")
-      page = (
+      page = isPlatform ? (
         <AfterSalesPage
           isPlatform={isPlatform}
           items={afterSalesList}
+          onNotify={notify}
+        />
+      ) : (
+        <MerchantAfterSalesPage
+          merchantId={currentMerchant?.id}
+          fallbackItems={afterSalesList}
+          permissions={permissions}
+          onRefreshAfterSales={refreshMerchantAfterSales}
           onNotify={notify}
         />
       );
@@ -704,12 +765,23 @@ export default function App() {
         />
       );
     else
-      page = (
+      page = isPlatform ? (
         <SettingsPage
           isPlatform={isPlatform}
           liveUser={liveUser}
           merchantName={merchantName}
           shopInfo={shopInfo}
+          onNotify={notify}
+        />
+      ) : (
+        <StoreSettingsPage
+          merchantId={currentMerchant?.id}
+          merchantName={merchantName}
+          merchantState={currentMerchant?.state}
+          liveUser={liveUser}
+          shopInfo={shopInfo}
+          permissions={permissions}
+          onShopSaved={setShopInfo}
           onNotify={notify}
         />
       );
@@ -738,6 +810,7 @@ export default function App() {
         permissions={permissions}
         merchantName={merchantName}
         merchantState={api.isLive() ? currentMerchant?.state : undefined}
+        sellerType={api.isLive() ? currentSellerType : undefined}
         userName={userName}
         userRoleLabel={userRoleLabel}
         pendingOrderCount={pendingOrderCount}

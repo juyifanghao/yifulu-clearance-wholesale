@@ -8,7 +8,7 @@
     "commands": 55,
     "openapi_paths": 80,
     "mini_pages": 12,
-    "admin_web_source_files": 30,
+    "admin_web_source_files": 34,
     "static_console_files": 3
   },
   "files": [
@@ -99,8 +99,8 @@
     },
     {
       "path": "clients/admin-web/src/App.tsx",
-      "bytes": 24886,
-      "sha256": "33e8b97e0392ef973ce803efc74402b70ba1483548463a7715ad3de25f29dcfd"
+      "bytes": 27416,
+      "sha256": "4cce2381bae31d5ce385df07e6adc041f11fd23eb078fe2ff0b9bdad31232717"
     },
     {
       "path": "clients/admin-web/src/components/MerchantProductVisual.tsx",
@@ -114,8 +114,8 @@
     },
     {
       "path": "clients/admin-web/src/components/SupplierShell.tsx",
-      "bytes": 9106,
-      "sha256": "e04b68dd40a50a1e3b44227df6debd24a6c33df2f21dc97c871a3cf546858bba"
+      "bytes": 9842,
+      "sha256": "ef17c08b48ca2e3bc84cb13763b5c706db965fd4e3ae11d34b09f4d758502c6f"
     },
     {
       "path": "clients/admin-web/src/components/ui.tsx",
@@ -134,8 +134,8 @@
     },
     {
       "path": "clients/admin-web/src/merchant.css",
-      "bytes": 50967,
-      "sha256": "727f3992ca463750420710375e9f3b7b1194ef8b87c252408c0269ed2cce2f11"
+      "bytes": 61394,
+      "sha256": "ae6219b350af077d310674e6d0ca0053f22b9affd613f6e2ec0edc1aecbe2158"
     },
     {
       "path": "clients/admin-web/src/mock.ts",
@@ -163,24 +163,44 @@
       "sha256": "d4b9918cdb65c17e11c6c0751fb3394b6ae8de80d53b9d242b319fdf357af18b"
     },
     {
+      "path": "clients/admin-web/src/pages/merchant/ClearanceLotsPage.tsx",
+      "bytes": 59716,
+      "sha256": "a3f8035325a0f15eb397b4d9b2c0846943878ffa515967024fa592b51bd675a4"
+    },
+    {
       "path": "clients/admin-web/src/pages/merchant/InquiriesPage.tsx",
       "bytes": 18199,
       "sha256": "5b974c8943ca969df81307502e4d6f3274fdc4b2a237dbb69ea04e5e811c74da"
     },
     {
+      "path": "clients/admin-web/src/pages/merchant/MerchantAfterSalesPage.tsx",
+      "bytes": 24283,
+      "sha256": "6bd7f717289a7af111fa1d605ade8cc20e9e0b45bb57f58a28d804bdfd6e64e5"
+    },
+    {
       "path": "clients/admin-web/src/pages/merchant/MerchantDashboardPage.tsx",
-      "bytes": 22449,
-      "sha256": "c3ececd3232264c2090123bc2b47087b1c8c69dd845fe48ac72781aa0a1ae176"
+      "bytes": 23547,
+      "sha256": "f65464b86e06d3f1e414a3c7680dd52d7dba94d515ba04db4de0a96feaa6f3a3"
     },
     {
       "path": "clients/admin-web/src/pages/merchant/OffersPage.tsx",
-      "bytes": 26715,
-      "sha256": "b330b49b3d9f491fd688708c0abe9ea7399bb38283f07a3a4d60529c52e65cbc"
+      "bytes": 64900,
+      "sha256": "581b54db80a4cdf649ef405494ac1fa2b6c788cfed086e0bdbd5398e47aba56a"
     },
     {
       "path": "clients/admin-web/src/pages/merchant/ShippingPage.tsx",
-      "bytes": 27079,
-      "sha256": "0b8260cec2fa55928344180977fda48bfc924fb7241c31cad5f0d9bdbb45b0e4"
+      "bytes": 37008,
+      "sha256": "a41ddf61059b93447aa2be856a64b7c3627fecf284b3aace40f2580e0780ca57"
+    },
+    {
+      "path": "clients/admin-web/src/pages/merchant/StoreSettingsPage.tsx",
+      "bytes": 25067,
+      "sha256": "842a3cdeb1bd8d8e5dcfd5a9bd496589b93225f7a08301e55530a0cc36b4c1fc"
+    },
+    {
+      "path": "clients/admin-web/src/pages/merchant/merchantApi.ts",
+      "bytes": 26346,
+      "sha256": "c1f5caeca041445a8562047a429afa168eeec5a2702bd3c0ff3a7a73e7577d1a"
     },
     {
       "path": "clients/admin-web/src/pages/merchant/shared.tsx",

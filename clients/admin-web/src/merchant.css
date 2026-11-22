@@ -3041,3 +3041,596 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* D2 - Merchant publish, clearance lots, storefront, pickup verification & aftersales */
+.order-donut {
+  position: relative;
+}
+
+.order-donut-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.order-donut > div {
+  position: relative;
+  z-index: 1;
+}
+
+.distribution-legend i.legend-dot.is-green {
+  background: #31b779;
+}
+
+.distribution-legend i.legend-dot.is-blue {
+  background: #3f83f8;
+}
+
+.distribution-legend i.legend-dot.is-yellow {
+  background: #f4bc32;
+}
+
+.distribution-legend i.legend-dot.is-gray {
+  background: #d9dee7;
+}
+
+.fulfillment-progress-svg {
+  width: 100%;
+  height: 6px;
+  display: block;
+}
+
+.supplier-shell textarea {
+  font: inherit;
+}
+
+.offers-table .supplier-table-head,
+.offers-table .supplier-table-row {
+  grid-template-columns:
+    24px minmax(200px, 1.6fr) minmax(105px, 0.9fr) 132px
+    108px 94px 82px 175px;
+}
+
+.offer-actions {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+
+.offer-actions button:disabled {
+  color: #b4bcc8;
+  text-decoration: none;
+}
+
+.clearance-lots-page.has-supplier-drawer .supplier-page-heading,
+.clearance-lots-page.has-supplier-drawer .offers-kpis,
+.clearance-lots-page.has-supplier-drawer .supplier-filter-row,
+.clearance-lots-page.has-supplier-drawer .supplier-table-card,
+.store-settings-page.has-supplier-drawer .supplier-page-heading,
+.store-settings-page.has-supplier-drawer .merchant-settings-grid {
+  margin-right: 390px;
+}
+
+.clearance-lots-table .supplier-table-head,
+.clearance-lots-table .supplier-table-row {
+  min-width: 900px;
+  grid-template-columns:
+    minmax(220px, 1.8fr) 130px 115px 170px 150px 88px 150px;
+}
+
+.aftersales-merchant-table .supplier-table-head,
+.aftersales-merchant-table .supplier-table-row {
+  min-width: 850px;
+  grid-template-columns:
+    168px 88px minmax(180px, 1.6fr) 105px 96px 118px 90px;
+}
+
+.aftersales-merchant-table .supplier-table-row > span:first-child b,
+.aftersales-merchant-table .supplier-table-row > span:first-child small,
+.clearance-lot-main b,
+.clearance-lot-main small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.supplier-field-span-2 {
+  grid-column: 1 / -1;
+}
+
+.merchant-textarea {
+  width: 100%;
+  padding: 9px 11px;
+  border: 1px solid #dfe4ec;
+  border-radius: 6px;
+  color: #363e4b;
+  background: #fff;
+  font-size: 12px;
+  line-height: 1.5;
+  resize: vertical;
+  outline: 0;
+}
+
+.merchant-textarea:focus {
+  border-color: var(--supplier-orange);
+}
+
+.merchant-textarea[readonly] {
+  background: #f8f9fb;
+  color: #6b7381;
+}
+
+.merchant-kv-list,
+.merchant-asset-list {
+  display: grid;
+  gap: 8px;
+}
+
+.merchant-kv-row {
+  display: grid;
+  grid-template-columns: 1fr 1.2fr 26px;
+  gap: 8px;
+  align-items: center;
+}
+
+.merchant-asset-row {
+  display: grid;
+  grid-template-columns: 1fr 1.2fr 64px 56px 26px;
+  gap: 6px;
+  align-items: center;
+}
+
+.merchant-kv-row input,
+.merchant-asset-row input {
+  height: 32px;
+  min-width: 0;
+  padding: 0 9px;
+  border: 1px solid #e1e5ed;
+  border-radius: 5px;
+  font-size: 11px;
+  color: #373f4c;
+  background: #fff;
+}
+
+.merchant-check-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.merchant-check-chip {
+  min-height: 32px;
+  padding: 0 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid #e2e6ee;
+  border-radius: 6px;
+  background: #fafbfd;
+  font-size: 11px;
+  color: #464e5c;
+  cursor: pointer;
+}
+
+.merchant-inline-toggle {
+  margin-top: 10px;
+}
+
+.merchant-inline-fee {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+
+.merchant-inline-fee input {
+  width: 86px;
+  height: 30px;
+}
+
+.merchant-upload-box {
+  margin: 12px 0;
+  display: grid;
+  gap: 10px;
+}
+
+.merchant-upload-trigger {
+  min-height: 40px;
+  padding: 8px 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border: 1px dashed #ffad82;
+  border-radius: 7px;
+  color: var(--supplier-orange);
+  background: #fff9f5;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.merchant-upload-trigger.compact {
+  min-height: 32px;
+  padding: 4px 10px;
+  font-size: 11px;
+}
+
+.merchant-upload-trigger input[type="file"] {
+  display: none;
+}
+
+.merchant-upload-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.merchant-upload-thumb {
+  position: relative;
+  padding: 6px;
+  border: 1px solid #e7ebf2;
+  border-radius: 6px;
+  background: #fff;
+  display: grid;
+  gap: 4px;
+}
+
+.merchant-upload-thumb img {
+  width: 100%;
+  height: 56px;
+  object-fit: cover;
+  border-radius: 4px;
+  background: #f2f4f8;
+}
+
+.merchant-upload-thumb span {
+  font-size: 10px;
+  color: #6f7785;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.merchant-upload-thumb button {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 18px;
+  height: 18px;
+  border: 0;
+  border-radius: 50%;
+  color: #fff;
+  background: rgba(32, 38, 51, 0.68);
+  display: grid;
+  place-items: center;
+}
+
+.merchant-stat-boxes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+  margin-bottom: 16px;
+}
+
+.merchant-stat-boxes > div {
+  padding: 10px 12px;
+  border: 1px solid #ebeff5;
+  border-radius: 7px;
+  background: #f9fafc;
+  display: grid;
+  gap: 4px;
+}
+
+.merchant-stat-boxes span {
+  font-size: 10px;
+  color: #858d9b;
+}
+
+.merchant-stat-boxes b {
+  font-size: 16px;
+  color: #242b38;
+}
+
+.merchant-stat-boxes b.is-accent {
+  color: var(--supplier-orange);
+}
+
+.merchant-settings-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.merchant-settings-card {
+  padding: 20px;
+}
+
+.merchant-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  padding-bottom: 16px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid #edf0f5;
+}
+
+.merchant-card-head h2 {
+  margin: 0;
+  font-size: 16px;
+  color: #222834;
+}
+
+.merchant-card-head p {
+  margin: 5px 0 0;
+  font-size: 12px;
+  color: #848c9a;
+}
+
+.merchant-seller-badge-wrap {
+  display: grid;
+  justify-items: end;
+  gap: 4px;
+}
+
+.merchant-seller-badge-wrap small {
+  font-size: 10px;
+  color: #969eab;
+}
+
+.merchant-card-body {
+  display: grid;
+  gap: 16px;
+}
+
+.merchant-identity-strip {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  padding: 12px;
+  border-radius: 8px;
+  background: #f7f9fc;
+}
+
+.merchant-identity-strip span {
+  display: block;
+  font-size: 10px;
+  color: #8b93a1;
+}
+
+.merchant-identity-strip b {
+  display: block;
+  margin-top: 3px;
+  font-size: 12px;
+  color: #2f3644;
+}
+
+.merchant-logo-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid #ebeff5;
+  border-radius: 7px;
+  background: #fafbfd;
+}
+
+.merchant-logo-row span {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  color: #363d4a;
+}
+
+.merchant-logo-row small {
+  font-size: 10px;
+  color: #8d95a3;
+}
+
+.merchant-logo-preview {
+  width: 42px;
+  height: 42px;
+  object-fit: cover;
+  border-radius: 6px;
+  border: 1px solid #e3e7ef;
+}
+
+.merchant-card-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.merchant-pickup-list {
+  display: grid;
+  gap: 10px;
+}
+
+.merchant-pickup-card {
+  padding: 13px 14px;
+  border: 1px solid #e9edf4;
+  border-radius: 8px;
+  background: #fcfdff;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.merchant-pickup-main {
+  min-width: 0;
+  display: grid;
+  gap: 5px;
+}
+
+.merchant-pickup-main > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.merchant-pickup-main p {
+  margin: 0;
+  font-size: 12px;
+  color: #464e5c;
+}
+
+.merchant-pickup-main small {
+  font-size: 11px;
+  color: #8a92a0;
+}
+
+.merchant-shipment-list {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.merchant-shipment-card {
+  padding: 11px 12px;
+  border: 1px solid #e6ebf3;
+  border-radius: 8px;
+  background: #fafbfd;
+  display: grid;
+  gap: 7px;
+}
+
+.merchant-shipment-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.merchant-shipment-card > small {
+  font-size: 11px;
+  color: #7c8493;
+}
+
+.merchant-pickup-verify-box {
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px dashed #e2e7f0;
+  display: grid;
+  gap: 8px;
+}
+
+.merchant-pickup-verify-row {
+  display: flex;
+  gap: 8px;
+}
+
+.merchant-pickup-verify-row input {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid #dce2ec;
+  border-radius: 6px;
+  font-size: 12px;
+  background: #fff;
+}
+
+.merchant-reason-box {
+  padding: 11px 12px;
+  margin-bottom: 14px;
+  border-radius: 7px;
+  background: #f8f9fc;
+  border: 1px solid #eceff5;
+  font-size: 12px;
+  color: #3a4250;
+}
+
+.merchant-reason-box p {
+  margin: 0;
+  line-height: 1.5;
+}
+
+.merchant-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 8px;
+}
+
+.merchant-evidence-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 4px;
+  background: #eef2f8;
+  color: #4f5868;
+  font-size: 11px;
+}
+
+.merchant-evidence-chip button {
+  border: 0;
+  background: transparent;
+  color: #cf4c44;
+  padding: 0 2px;
+}
+
+.merchant-evidence-preview {
+  width: 72px;
+  height: 72px;
+  object-fit: cover;
+  border-radius: 6px;
+  border: 1px solid #dfe4ed;
+}
+
+.merchant-action-pair {
+  display: flex;
+  justify-content: flex-end;
+  gap: 9px;
+  margin-top: 10px;
+}
+
+.merchant-timeline {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.merchant-timeline-item {
+  padding: 9px 11px;
+  border-left: 2px solid var(--supplier-orange);
+  background: #f9fafc;
+  border-radius: 0 6px 6px 0;
+  font-size: 11px;
+}
+
+.merchant-timeline-item > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.merchant-timeline-item small {
+  color: #8c94a2;
+}
+
+.merchant-timeline-item p {
+  margin: 4px 0 0;
+  color: #5b6372;
+}
+
+@media (max-width: 1320px) {
+  .clearance-lots-page.has-supplier-drawer .supplier-page-heading,
+  .clearance-lots-page.has-supplier-drawer .offers-kpis,
+  .clearance-lots-page.has-supplier-drawer .supplier-filter-row,
+  .clearance-lots-page.has-supplier-drawer .supplier-table-card,
+  .store-settings-page.has-supplier-drawer .supplier-page-heading,
+  .store-settings-page.has-supplier-drawer .merchant-settings-grid {
+    margin-right: 0;
+  }
+
+  .merchant-settings-grid {
+    grid-template-columns: 1fr;
+  }
+}

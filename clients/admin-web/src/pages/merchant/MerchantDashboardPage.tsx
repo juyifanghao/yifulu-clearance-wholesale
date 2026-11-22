@@ -146,32 +146,48 @@ export function MerchantDashboardPage({
       label: "已完成",
       value: completed,
       color: "#31b779",
+      tone: "green",
       count: completed,
     },
     {
       label: "进行中（售后以外）",
       value: active,
       color: "#3f83f8",
+      tone: "blue",
       count: active,
     },
     {
       label: "待处理（付款/异常）",
       value: pending,
       color: "#f4bc32",
+      tone: "yellow",
       count: pending,
     },
-    { label: "其他", value: other, color: "#d9dee7", count: other },
+    {
+      label: "其他",
+      value: other,
+      color: "#d9dee7",
+      tone: "gray",
+      count: other,
+    },
   ];
-  const gradientStops = (() => {
-    let cursor = 0;
+  const donutArcs = (() => {
+    const circumference = 2 * Math.PI * 54;
+    let offset = 0;
     return segments
       .filter((segment) => segment.value > 0)
       .map((segment) => {
-        const from = cursor;
-        cursor += (segment.value / Math.max(distributionTotal, 1)) * 100;
-        return `${segment.color} ${from}% ${cursor}%`;
-      })
-      .join(", ");
+        const length =
+          (segment.value / Math.max(distributionTotal, 1)) * circumference;
+        const arc = {
+          label: segment.label,
+          color: segment.color,
+          dashArray: `${length} ${Math.max(0, circumference - length)}`,
+          dashOffset: -offset,
+        };
+        offset += length;
+        return arc;
+      });
   })();
   const currentDate = `${today.getFullYear()}年${today.getMonth() + 1}月${today.getDate()}日`;
 
@@ -371,14 +387,35 @@ export function MerchantDashboardPage({
                 <h2>订单状态分布</h2>
               </div>
               <div className="order-distribution">
-                <div
-                  className="order-donut"
-                  style={{
-                    background: distributionTotal
-                      ? `conic-gradient(${gradientStops})`
-                      : "#edf0f5",
-                  }}
-                >
+                <div className="order-donut">
+                  <svg
+                    className="order-donut-svg"
+                    viewBox="0 0 140 140"
+                    aria-hidden="true"
+                  >
+                    <circle
+                      cx="70"
+                      cy="70"
+                      r="54"
+                      fill="none"
+                      stroke="#edf0f5"
+                      strokeWidth="16"
+                    />
+                    {donutArcs.map((arc) => (
+                      <circle
+                        key={arc.label}
+                        cx="70"
+                        cy="70"
+                        r="54"
+                        fill="none"
+                        stroke={arc.color}
+                        strokeWidth="16"
+                        strokeDasharray={arc.dashArray}
+                        strokeDashoffset={arc.dashOffset}
+                        transform="rotate(-90 70 70)"
+                      />
+                    ))}
+                  </svg>
                   <div>
                     <span>近{range}天订单</span>
                     <b>{distributionTotal}</b>
@@ -388,7 +425,7 @@ export function MerchantDashboardPage({
                 <div className="distribution-legend">
                   {segments.map((segment) => (
                     <div key={segment.label}>
-                      <i style={{ background: segment.color }} />
+                      <i className={`legend-dot is-${segment.tone}`} />
                       <span>{segment.label}</span>
                       <b>{segment.count} 单</b>
                       <em>
