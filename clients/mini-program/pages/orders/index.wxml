@@ -6,6 +6,7 @@
       <view class="mono">{{userId}}</view>
     </view>
     <view>
+      <navigator class="link" url="/pages/invoices/index" style="margin:0 20rpx 0 0">我的发票</navigator>
       <navigator class="link" url="/pages/quotes/index" style="margin:0 20rpx 0 0">我的议价</navigator>
       <navigator class="link" url="/pages/login/index" style="margin:0">切换/退出</navigator>
     </view>

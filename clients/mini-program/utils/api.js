@@ -174,6 +174,34 @@ async function upload(purpose) {
     "upload." + uid(),
   );
 }
+function shipmentTracking(shipmentId) {
+  return request("/api/shipments/" + encodeURIComponent(shipmentId) + "/tracking");
+}
+async function openEvidencePdf(evidenceId) {
+  const s = session();
+  if (!s) throw loginRequired();
+  const downloaded = await new Promise((resolve, reject) =>
+    wx.downloadFile({
+      url: url("/api/evidence/" + encodeURIComponent(evidenceId)),
+      header: { Authorization: "Bearer " + s.token },
+      success: resolve,
+      fail: reject,
+    }),
+  );
+  if (downloaded.statusCode !== 200) {
+    throw new Error("电子发票文件下载失败（HTTP " + downloaded.statusCode + "）");
+  }
+  await new Promise((resolve, reject) =>
+    wx.openDocument({
+      filePath: downloaded.tempFilePath,
+      fileType: "pdf",
+      showMenu: true,
+      success: resolve,
+      fail: reject,
+    }),
+  );
+  return downloaded.tempFilePath;
+}
 module.exports = {
   TAB_PAGES,
   isTabPage,
@@ -188,4 +216,6 @@ module.exports = {
   all,
   upload,
   url,
+  shipmentTracking,
+  openEvidencePdf,
 };

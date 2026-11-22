@@ -88,6 +88,29 @@ const enums = {
     BELOW_MINIMUM: "未达到单规格起批量",
     INVALID_PURCHASE_STEP: "数量需符合起批量与加购步长",
   },
+  invoiceState: {
+    REQUESTED: "待平台财务开票",
+    ISSUED: "已开具电子发票",
+    REJECTED: "开票申请已驳回",
+    RED_FLUSH_REQUIRED: "退款待红冲",
+    RED_FLUSHED: "已红冲（可按净额重申）",
+  },
+  invoiceType: {
+    NORMAL: "增值税普通发票",
+    SPECIAL: "增值税专用发票",
+  },
+  buyerKind: {
+    ENTERPRISE: "企业单位",
+    PERSONAL: "个人",
+  },
+  trackingState: {
+    COLLECTED: "已揽收",
+    IN_TRANSIT: "运输中",
+    OUT_FOR_DELIVERY: "派送中",
+    DELIVERED: "已签收",
+    EXCEPTION: "物流异常",
+    UNKNOWN: "轨迹更新中",
+  },
 };
 function label(group, value) {
   const table = enums[group] || {};

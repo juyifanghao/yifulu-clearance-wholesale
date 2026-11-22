@@ -45,6 +45,10 @@
       "result": "PASS"
     },
     {
+      "name": "JSON clients\\mini-program\\pages\\invoices\\index.json",
+      "result": "PASS"
+    },
+    {
       "name": "JSON clients\\mini-program\\pages\\login\\index.json",
       "result": "PASS"
     },
@@ -181,6 +185,10 @@
       "result": "PASS"
     },
     {
+      "name": "JS clients\\mini-program\\pages\\invoices\\index.js",
+      "result": "PASS"
+    },
+    {
       "name": "JS clients\\mini-program\\pages\\login\\index.js",
       "result": "PASS"
     },
@@ -297,6 +305,10 @@
       "result": "PASS"
     },
     {
+      "name": "WXML XML-shape clients\\mini-program\\pages\\invoices\\index.wxml",
+      "result": "PASS"
+    },
+    {
       "name": "WXML XML-shape clients\\mini-program\\pages\\login\\index.wxml",
       "result": "PASS"
     },
@@ -341,7 +353,7 @@
       "result": "PASS"
     }
   ],
-  "passed": 85,
+  "passed": 88,
   "failed": 0,
   "limits": "JSON/XML/Node syntax, Dockerfile version, and report-to-result consistency only. NOT actual WXML compiler or Maven/Spring/MySQL."
 }

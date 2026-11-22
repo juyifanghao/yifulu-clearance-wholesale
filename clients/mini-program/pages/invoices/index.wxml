@@ -1,0 +1,155 @@
+<import src="/templates/state.wxml"/>
+<view class="page">
+  <view wx:if="{{authState !== 'LOGIN_REQUIRED'}}" class="note">
+    仅平台自营已付款订单支持在系统内申请电子发票；已开具订单若发生退款将自动触发红冲流程。
+  </view>
+  <template is="pageState" data="{{authState, error, errorRef}}"/>
+
+  <view wx:if="{{authState !== 'LOGIN_REQUIRED'}}" class="tabs">
+    <view class="tab {{tab === 'records' ? 'active' : ''}}" data-tab="records" bindtap="switchTab">
+      发票记录 ({{records.length}})
+    </view>
+    <view class="tab {{tab === 'profiles' ? 'active' : ''}}" data-tab="profiles" bindtap="switchTab">
+      发票抬头 ({{profiles.length}})
+    </view>
+  </view>
+
+  <block wx:if="{{tab === 'records' && authState !== 'LOGIN_REQUIRED'}}">
+    <view wx:if="{{loaded && !busy && !records.length}}" class="empty">
+      暂无开票记录，请在已付款的自营订单详情中申请开票
+    </view>
+
+    <view wx:for="{{records}}" wx:key="id" class="card">
+      <view class="row-between" style="margin-bottom:10rpx">
+        <text class="tag {{item.stateClass}}">{{item.stateText}}</text>
+        <text class="price" style="font-size:30rpx">¥{{item.amountText}}</text>
+      </view>
+      <view class="kv">
+        <text class="k">关联订单</text>
+        <text class="v text-link" style="margin:0" data-order-id="{{item.orderId}}" bindtap="openOrder">{{item.orderId}} ›</text>
+      </view>
+      <view class="kv">
+        <text class="k">发票类型</text>
+        <text class="v">{{item.invoiceTypeText}} · {{item.buyerKindText}}</text>
+      </view>
+      <view class="kv">
+        <text class="k">发票抬头</text>
+        <text class="v">{{item.title}}</text>
+      </view>
+      <view wx:if="{{item.taxId}}" class="kv">
+        <text class="k">税号</text>
+        <text class="v mono">{{item.taxId}}</text>
+      </view>
+      <view wx:if="{{item.invoiceNo}}" class="kv">
+        <text class="k">发票号码</text>
+        <text class="v mono">{{item.invoiceNo}}</text>
+      </view>
+      <view wx:if="{{item.email}}" class="kv">
+        <text class="k">收票邮箱</text>
+        <text class="v">{{item.email}}</text>
+      </view>
+      <view wx:if="{{item.issuedText}}" class="kv">
+        <text class="k">开具时间</text>
+        <text class="v">{{item.issuedText}}</text>
+      </view>
+      <view wx:if="{{item.rejectReason}}" class="error" style="margin-top:10rpx">
+        驳回原因：{{item.rejectReason}}
+      </view>
+      <view wx:if="{{item.redFlushReason}}" class="note" style="margin-top:10rpx">
+        红冲说明：{{item.redFlushReason}}{{item.redFlushInvoiceNo ? '（红字发票号：' + item.redFlushInvoiceNo + '）' : ''}}
+      </view>
+      <view class="row" style="margin-top:12rpx">
+        <button wx:if="{{item.evidenceId}}" class="primary" size="mini" data-evidence-id="{{item.evidenceId}}" bindtap="openPdf" disabled="{{busy}}">
+          查看电子发票 PDF
+        </button>
+        <button wx:if="{{item.redFlushEvidenceId}}" class="secondary" size="mini" data-evidence-id="{{item.redFlushEvidenceId}}" bindtap="openPdf" disabled="{{busy}}">
+          查看红冲凭证
+        </button>
+        <button wx:if="{{item.canResubmit}}" class="secondary" size="mini" data-order-id="{{item.orderId}}" bindtap="openOrder" disabled="{{busy}}">
+          去订单重新申请
+        </button>
+      </view>
+    </view>
+  </block>
+
+  <block wx:if="{{tab === 'profiles' && authState !== 'LOGIN_REQUIRED'}}">
+    <button wx:if="{{!formOpen}}" class="primary" bindtap="openCreate" disabled="{{busy}}">
+      新增发票抬头
+    </button>
+
+    <view wx:if="{{formOpen}}" class="card">
+      <view class="row-between" style="margin-bottom:8rpx">
+        <text class="status">{{editingId ? '编辑发票抬头' : '新增发票抬头'}}</text>
+        <text class="muted" bindtap="cancelForm">取消</text>
+      </view>
+
+      <view class="label">发票类型</view>
+      <view class="seg-row">
+        <view class="seg-btn {{form.invoiceType === 'NORMAL' ? 'active' : ''}}" data-value="NORMAL" bindtap="pickInvoiceType">
+          增值税普通发票
+        </view>
+        <view class="seg-btn {{form.invoiceType === 'SPECIAL' ? 'active' : ''}}" data-value="SPECIAL" bindtap="pickInvoiceType">
+          增值税专用发票
+        </view>
+      </view>
+
+      <view class="label">购买方类型</view>
+      <view class="seg-row">
+        <view class="seg-btn {{form.buyerKind === 'ENTERPRISE' ? 'active' : ''}}" data-value="ENTERPRISE" bindtap="pickBuyerKind">
+          企业单位
+        </view>
+        <view class="seg-btn {{form.buyerKind === 'PERSONAL' ? 'active' : ''}} {{form.invoiceType === 'SPECIAL' ? 'disabled' : ''}}" data-value="PERSONAL" bindtap="pickBuyerKind">
+          个人
+        </view>
+      </view>
+
+      <view class="label">抬头名称 *</view>
+      <input value="{{form.title}}" data-field="title" bindinput="onField" placeholder="请填写企业全称或个人姓名" maxlength="120" />
+
+      <view class="label">纳税人识别号{{form.buyerKind === 'ENTERPRISE' || form.invoiceType === 'SPECIAL' ? ' *' : '（选填）'}}</view>
+      <input value="{{form.taxId}}" data-field="taxId" bindinput="onField" placeholder="15-20 位统一社会信用代码/税号" maxlength="20" />
+
+      <view class="label">收票邮箱（选填）</view>
+      <input value="{{form.email}}" data-field="email" bindinput="onField" placeholder="用于接收电子发票通知" maxlength="120" />
+
+      <block wx:if="{{form.invoiceType === 'SPECIAL'}}">
+        <view class="label">开户银行 *</view>
+        <input value="{{form.bankName}}" data-field="bankName" bindinput="onField" placeholder="例：中国工商银行杭州某某支行" maxlength="120" />
+
+        <view class="label">银行账号 *</view>
+        <input value="{{form.bankAccount}}" data-field="bankAccount" bindinput="onField" placeholder="企业对公银行账号" maxlength="60" />
+
+        <view class="label">企业注册地址 *</view>
+        <input value="{{form.registerAddress}}" data-field="registerAddress" bindinput="onField" placeholder="营业执照登记地址" maxlength="200" />
+
+        <view class="label">企业注册电话 *</view>
+        <input value="{{form.registerPhone}}" data-field="registerPhone" bindinput="onField" placeholder="营业执照登记联系电话" maxlength="40" />
+      </block>
+
+      <view class="row" style="margin-top:16rpx">
+        <button class="secondary" bindtap="cancelForm" disabled="{{busy}}">取消</button>
+        <button class="primary" bindtap="saveProfile" loading="{{busy}}" disabled="{{busy}}">保存抬头</button>
+      </view>
+    </view>
+
+    <view wx:if="{{loaded && !busy && !profiles.length && !formOpen}}" class="empty">
+      暂无保存的发票抬头，点击上方按钮新增
+    </view>
+
+    <view wx:for="{{profiles}}" wx:key="id" class="card">
+      <view class="row-between" style="margin-bottom:8rpx">
+        <text class="status">{{item.title}}</text>
+        <text class="tag {{item.invoiceType === 'SPECIAL' ? 'tag-blue' : 'tag-orange'}}">{{item.invoiceTypeText}}</text>
+      </view>
+      <view class="muted">{{item.buyerKindText}}{{item.taxId ? ' · 税号 ' + item.taxId : ''}}</view>
+      <view wx:if="{{item.email}}" class="muted">邮箱：{{item.email}}</view>
+      <view wx:if="{{item.invoiceType === 'SPECIAL'}}" class="muted">
+        {{item.bankName}} · {{item.bankAccount}}
+      </view>
+      <view class="row" style="margin-top:12rpx">
+        <button class="secondary" size="mini" data-id="{{item.id}}" bindtap="openEdit" disabled="{{busy}}">编辑</button>
+        <button size="mini" data-id="{{item.id}}" bindtap="deleteProfile" disabled="{{busy}}">删除</button>
+      </view>
+    </view>
+  </block>
+</view>

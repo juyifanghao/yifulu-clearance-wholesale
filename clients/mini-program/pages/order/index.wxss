@@ -1,1 +1,11 @@
-/* 页面复用 app.wxss 的表单、卡片与状态样式。 */
+.tracking-box{margin:12rpx 0;padding:14rpx 16rpx;background:#f7f8fa;border-radius:10rpx}
+.tracking-node{display:flex;align-items:flex-start;gap:12rpx;padding:8rpx 0;border-bottom:1rpx solid #eceef2}
+.tracking-node:last-child{border-bottom:0}
+.tracking-dot{width:14rpx;height:14rpx;border-radius:50%;background:#ff6a00;margin-top:10rpx;flex:none}
+.tracking-body{flex:1;min-width:0}
+.tracking-desc{font-size:24rpx;color:#222}
+.invoice-form{margin-top:14rpx;padding-top:14rpx;border-top:1rpx solid #f0f0f0}
+.seg-row{display:flex;gap:12rpx;margin:8rpx 0 12rpx}
+.seg-btn{flex:1;text-align:center;padding:14rpx 12rpx;border-radius:10rpx;background:#f7f8fa;border:2rpx solid #e5e6eb;font-size:24rpx;color:#555}
+.seg-btn.active{background:#fff3e8;border-color:#ff6a00;color:#ff6a00;font-weight:600}
+.seg-btn.disabled{opacity:0.45}
