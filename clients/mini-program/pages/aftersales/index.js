@@ -1,4 +1,6 @@
-const { api, run, form, state } = require("../../utils/ui");
+const ui = require("../../utils/ui");
+const { api, run, form, state, money } = ui;
+
 Page({
   data: {
     id: "",
@@ -15,9 +17,14 @@ Page({
     trackingNo: "",
     busy: false,
     error: "",
+    errorRef: "",
+    authState: "",
   },
   onLoad(o) {
-    this.setData({ id: o.id || "", orderId: o.orderId || "" });
+    this.setData({
+      id: (o && o.id) || "",
+      orderId: (o && o.orderId) || "",
+    });
   },
   onShow() {
     if (api.requireLogin()) this.load();
@@ -26,23 +33,35 @@ Page({
     return run(this, async () => {
       if (this.data.id) {
         const x = await api.request(
-          "/api/resources/aftersales/" + this.data.id,
+          "/api/resources/aftersales/" + encodeURIComponent(this.data.id),
         );
+        const decisionLabel =
+          x.state === "DISPUTED" ? "买家申诉说明" : "审核/处理说明";
         this.setData({
-          item: Object.assign(x, { stateText: state(x.state) }),
+          item: Object.assign({}, x, {
+            stateText: state(x.state),
+            typeText: ui.label("aftersalesType", x.type),
+            amountText:
+              x.amountCents !== undefined ? money(x.amountCents) : "",
+            decisionLabel,
+            canWithdraw:
+              x.state === "APPLIED" ||
+              x.state === "REJECTED" ||
+              x.state === "DISPUTED",
+          }),
           orderId: x.orderId,
         });
-      } else {
+      } else if (this.data.orderId) {
         const o = await api.request(
-          "/api/resources/orders/" + this.data.orderId,
+          "/api/resources/orders/" + encodeURIComponent(this.data.orderId),
         );
         this.setData({
           order: o,
-          rows: o.lines.map((x) => ({
+          rows: (o.lines || []).map((x) => ({
             id: x.lineId,
             title: x.title,
             maximum: x.quantity,
-            quantity: 0,
+            quantity: x.quantity,
           })),
         });
       }
@@ -58,6 +77,10 @@ Page({
         : x,
     );
     this.setData({ rows });
+  },
+  pickType(e) {
+    const next = e.currentTarget.dataset.type;
+    if (next) this.setData({ type: next });
   },
   type(e) {
     this.setData({ type: this.data.types[Number(e.detail.value)] });
@@ -85,7 +108,7 @@ Page({
         reason: this.data.reason,
         evidenceIds: this.data.evidenceIds,
       });
-      this.setData({ id: result.id });
+      this.setData({ id: result.id, reason: "" });
     }).then(() => {
       if (!this.data.error) return this.load();
     });

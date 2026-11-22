@@ -1,11 +1,11 @@
 {
-  "passed": 20,
+  "passed": 26,
   "failed": 0,
   "environment": "Node VM with actual client JS and Mock wx/API. NOT WeChat Developer Tools, NOT browser UI acceptance.",
   "checks": [
     {
       "id": "C001",
-      "name": "小程序所有注册页面都有四件套",
+      "name": "小程序所有注册页面与tabBar都有完整四件套",
       "result": "PASS"
     },
     {
@@ -101,6 +101,36 @@
     {
       "id": "C020",
       "name": "订单页在模拟微信通道关闭时保持原行为且WXML明确标注演示不扣款",
+      "result": "PASS"
+    },
+    {
+      "id": "C021",
+      "name": "进货车绑定listingId改删并直接使用merchantGroups按店铺结算（含不可结算拦截）",
+      "result": "PASS"
+    },
+    {
+      "id": "C022",
+      "name": "tabBar页面跳转统一走wx.switchTab且无违规navigateTo/navigator",
+      "result": "PASS"
+    },
+    {
+      "id": "C023",
+      "name": "错误映射输出可读中文并保留requestId与未登录/无权限状态",
+      "result": "PASS"
+    },
+    {
+      "id": "C024",
+      "name": "店铺页加载/api/shops与/api/catalog且无字段时不伪造卖家身份徽标",
+      "result": "PASS"
+    },
+    {
+      "id": "C025",
+      "name": "详情页支持多规格切换与起批步长正反例拦截",
+      "result": "PASS"
+    },
+    {
+      "id": "C026",
+      "name": "订单列表支持中文状态筛选且结算自提自动带出店铺地址",
       "result": "PASS"
     }
   ]

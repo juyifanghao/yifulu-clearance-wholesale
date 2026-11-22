@@ -1,3 +1,4 @@
 {
-  "navigationBarTitleText": "清仓询价"
+  "navigationBarTitleText": "我的议价",
+  "enablePullDownRefresh": true
 }

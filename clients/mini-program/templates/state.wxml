@@ -1,0 +1,19 @@
+<!-- 页面通用状态：未登录引导、无权限说明、可读错误（错误码与请求号次要展示）。 -->
+<template name="pageState">
+  <view wx:if="{{authState === 'LOGIN_REQUIRED'}}" class="state-card">
+    <view class="state-title">请先登录账号</view>
+    <view class="muted">登录后可使用进货车、提交订单与查看交易记录；浏览商品和店铺无需登录。</view>
+    <view class="state-action">
+      <navigator url="/pages/login/index" class="btn btn-primary">去登录</navigator>
+    </view>
+  </view>
+  <view wx:elif="{{authState === 'FORBIDDEN'}}" class="state-card">
+    <view class="state-title">当前账号暂无权限</view>
+    <view class="muted">{{error || '当前账号无权执行该操作或查看该内容。'}}</view>
+    <view wx:if="{{errorRef}}" class="error-ref">排查编号：{{errorRef}}</view>
+  </view>
+  <view wx:if="{{error &amp;&amp; authState !== 'LOGIN_REQUIRED' &amp;&amp; authState !== 'FORBIDDEN'}}" class="error">
+    <view>{{error}}</view>
+    <view wx:if="{{errorRef}}" class="error-ref">排查编号：{{errorRef}}</view>
+  </view>
+</template>

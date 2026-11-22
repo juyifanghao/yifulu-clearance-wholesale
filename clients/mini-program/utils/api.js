@@ -1,6 +1,15 @@
 const config = require("../config");
 const commands = require("../generated/commands");
+const errors = require("./errors");
 const SESSION = "market.session.v2";
+const TAB_PAGES = [
+  "/pages/home/index",
+  "/pages/clearance/index",
+  "/pages/wholesale/index",
+  "/pages/cart/index",
+  "/pages/orders/index",
+];
+
 function session() {
   return wx.getStorageSync(SESSION) || null;
 }
@@ -12,6 +21,24 @@ function clearSession() {
 }
 function url(path) {
   return config.apiBase.replace(/\/$/, "") + path;
+}
+function isTabPage(targetUrl) {
+  const clean = String(targetUrl || "").split("?")[0];
+  return TAB_PAGES.includes(clean);
+}
+/* 微信小程序跳转到 tabBar 页面必须使用 wx.switchTab，不能调用 navigateTo / redirectTo。 */
+function go(targetUrl, options = {}) {
+  const clean = String(targetUrl || "").split("?")[0];
+  if (isTabPage(clean)) {
+    if (typeof wx.switchTab === "function") {
+      return wx.switchTab({ url: clean });
+    }
+    return wx.navigateTo({ url: clean });
+  }
+  if (options.redirect && typeof wx.redirectTo === "function") {
+    return wx.redirectTo({ url: targetUrl });
+  }
+  return wx.navigateTo({ url: targetUrl });
 }
 function request(path, method = "GET", data, headers = {}) {
   return new Promise((resolve, reject) => {
@@ -30,13 +57,7 @@ function request(path, method = "GET", data, headers = {}) {
       success(r) {
         if (r.statusCode >= 200 && r.statusCode < 300)
           return resolve(r.data && r.data.data);
-        const value = r.data || {};
-        const error = new Error(
-          (value.code || "HTTP_" + r.statusCode) +
-            (value.requestId ? " · " + value.requestId : ""),
-        );
-        error.code = value.code;
-        error.status = r.statusCode;
+        const error = errors.fromResponse(r.statusCode, r.data);
         if (r.statusCode === 401) clearSession();
         reject(error);
       },
@@ -57,12 +78,20 @@ function uid() {
     Math.random().toString(36).slice(2)
   );
 }
+function loginRequired() {
+  const e = new Error(errors.message("LOGIN_REQUIRED", 401));
+  e.code = "LOGIN_REQUIRED";
+  e.status = 401;
+  e.ref = "";
+  e.loginRequired = true;
+  return e;
+}
 function command(name, body, scope = name) {
   if (!commands.ALL.includes(name)) {
     return Promise.reject(new Error("UNKNOWN_COMMAND_" + name));
   }
   const s = session();
-  if (!s) return Promise.reject(new Error("请先登录新小程序"));
+  if (!s) return Promise.reject(loginRequired());
   const storage = "market.pending.v2." + s.userId;
   let list = wx.getStorageSync(storage) || [];
   const fingerprint = JSON.stringify(body);
@@ -99,7 +128,7 @@ function command(name, body, scope = name) {
 }
 function requireLogin() {
   if (session()) return true;
-  wx.navigateTo({ url: "/pages/login/index" });
+  go("/pages/login/index");
   return false;
 }
 async function all(view, extra = {}) {
@@ -132,13 +161,13 @@ async function upload(purpose) {
   );
   const file = chosen.tempFiles[0];
   if (file.size > 2 * 1024 * 1024)
-    throw new Error("图片不得超过2MiB，请先压缩为JPEG或PNG");
+    throw new Error("图片不得超过 2MB，请先压缩为 JPEG 或 PNG");
   const bytes = wx.getFileSystemManager().readFileSync(file.tempFilePath);
   const data = new Uint8Array(bytes);
   let mediaType;
   if (data[0] === 0x89 && data[1] === 0x50) mediaType = "image/png";
   else if (data[0] === 0xff && data[1] === 0xd8) mediaType = "image/jpeg";
-  else throw new Error("仅支持JPEG/PNG");
+  else throw new Error("仅支持 JPEG / PNG 图片");
   return command(
     "evidence.upload",
     { mediaType, base64: wx.arrayBufferToBase64(bytes), purpose },
@@ -146,12 +175,16 @@ async function upload(purpose) {
   );
 }
 module.exports = {
+  TAB_PAGES,
+  isTabPage,
+  go,
   request,
   command,
   session,
   setSession,
   clearSession,
   requireLogin,
+  loginRequired,
   all,
   upload,
   url,

@@ -1,1 +1,193 @@
-<view class="page"><view wx:if="{{busy}}">正在加载 / 处理…</view><view class="error" wx:if="{{error}}">{{error}}</view><button wx:if="{{error}}" bindtap="load">刷新详情</button><block wx:if="{{item}}"><view class="card"><view class="status">{{item.title}}</view><view class="muted">{{item.merchantName}} · {{item.availability}}</view><view class="price">¥{{item.priceText}}{{item.saleMode==='TAKE_ALL'?' / 整批':' / 单位起'}}</view><view>可售：{{item.available}}个销售单位</view><view wx:if="{{item.saleMode==='TAKE_ALL'}}" class="note">整批只能买1个完整包，价格不会乘以资产台数。</view><image wx:for="{{images}}" wx:key="*this" src="{{item}}" mode="widthFix"/></view><view wx:if="{{item.scene==='CLEARANCE'}}" class="card"><view class="label">资产清单</view><view wx:for="{{item.assets}}" wx:key="name">{{item.name}}：{{item.quantity}}{{item.unit}}</view><view class="label">成色和瑕疵披露</view><view>{{item.disclosure.condition}} · {{item.disclosure.defects}}</view><view>所在地：{{item.disclosure.publicLocation}}</view><view>交付：{{item.disclosure.handoverTerms}}</view><view>售后：{{item.disclosure.afterSalesTerms}}</view><view class="muted">政策版本：{{item.disclosure.policyVersion}}</view></view><view wx:else="" class="card"><view>{{item.description}}</view><view>起批 {{item.minOrderQty}}{{item.unit}}；步进 {{item.purchaseStep}}</view><view wx:for="{{item.tiers}}" wx:key="threshold">{{item.threshold}}起：¥{{item.priceText}} / 单位</view><view wx:if="{{item.mixedPolicy}}" class="note">混批 {{item.mixedPolicy.thresholdType}} 门槛 {{item.mixedPolicy.minimum}}；起批豁免 {{item.mixedPolicy.waiveSkuMinimum?'是':'否'}}。阶梯仍按单SKU计算。</view></view><view class="card"><view>运费政策基数：¥{{item.freightText}}；最终以服务端预览为准。</view><view class="label">购买数量（销售单位）</view><input type="number" value="{{qty}}" data-field="qty" bindinput="input" disabled="{{item.saleMode==='TAKE_ALL'}}"/><button class="primary" bindtap="buy" disabled="{{busy||item.available===0}}">预览订单</button><button wx:if="{{item.scene==='WHOLESALE'}}" bindtap="add" disabled="{{busy}}">保存到进货车</button></view><view wx:if="{{item.scene==='CLEARANCE'}}" class="card"><view class="label">询价 / 预约看货</view><textarea value="{{message}}" data-field="message" bindinput="input" placeholder="填写需求，不要填写账户密码等敏感信息"/><button wx:if="{{item.negotiable}}" bindtap="inquire" disabled="{{busy}}">向商家询价</button><input value="{{visitAt}}" data-field="visitAt" bindinput="input" placeholder="预约时间，如2027-01-01T10:00:00+08:00"/><button bindtap="appointment" disabled="{{busy}}">提交看货申请（不锁货）</button></view></block></view>
+<import src="/templates/state.wxml"/>
+<view class="page with-bottom-bar">
+  <template is="pageState" data="{{authState, error, errorRef}}"/>
+  <view wx:if="{{error &amp;&amp; !item}}" class="load-more" bindtap="load">点击刷新详情</view>
+
+  <block wx:if="{{item}}">
+    <swiper wx:if="{{images.length}}" class="swiper" indicator-dots="{{images.length > 1}}" circular="{{true}}">
+      <swiper-item wx:for="{{images}}" wx:key="*this">
+        <image src="{{item}}" mode="aspectFill" data-src="{{item}}" bindtap="previewImage"/>
+      </swiper-item>
+    </swiper>
+    <view wx:else="" class="no-image">暂无商品实拍图</view>
+
+    <view class="price-panel">
+      <view wx:if="{{item.scene === 'WHOLESALE' &amp;&amp; item.tiers.length}}" class="tier-table">
+        <view wx:for="{{item.tiers}}" wx:for-item="tier" wx:key="threshold" class="tier-cell {{tier.active ? 'on' : ''}}">
+          <view class="tier-price">¥{{tier.priceText}}</view>
+          <view class="tier-qty">≥{{tier.threshold}}{{item.unitText}}</view>
+        </view>
+      </view>
+      <view wx:else="" class="price-row" style="margin-bottom:8rpx">
+        <text class="price-symbol">¥</text>
+        <text class="price-num" style="font-size:44rpx">{{item.priceText}}</text>
+        <text class="price-unit">/{{item.unitText}}</text>
+      </view>
+
+      <view class="goods-tags">
+        <text class="tag {{item.scene === 'CLEARANCE' ? 'tag-red' : 'tag-blue'}}">{{item.sceneText}}</text>
+        <text wx:if="{{item.saleModeText}}" class="tag tag-orange">{{item.saleModeText}}</text>
+        <text wx:if="{{item.conditionText}}" class="tag tag-gray">{{item.conditionText}}</text>
+        <text wx:if="{{item.negotiable}}" class="tag tag-orange">支持议价</text>
+        <text wx:if="{{item.categoryText}}" class="tag tag-gray">{{item.categoryText}}</text>
+        <text class="tag {{item.soldOut ? 'tag-gray' : 'tag-green'}}">{{item.stockText}}</text>
+      </view>
+      <view style="font-size:32rpx;font-weight:600;margin-top:8rpx">{{item.title}}</view>
+      <view wx:if="{{mixedText}}" class="note" style="margin-top:12rpx;margin-bottom:0">{{mixedText}}</view>
+      <view wx:if="{{item.scene === 'CLEARANCE' &amp;&amp; item.saleMode === 'TAKE_ALL'}}" class="note" style="margin-top:12rpx;margin-bottom:0">
+        整批打包清仓：固定按 1 整批一口价购买，总价包含下方全部资产明细，不会按资产台数重复相乘。
+      </view>
+      <view wx:if="{{item.scene === 'CLEARANCE' &amp;&amp; item.saleMode === 'PIECE'}}" class="note" style="margin-top:12rpx;margin-bottom:0">
+        按件清仓：支持按件选购（上限为当前可售件数），具体成色与瑕疵请核对下方披露信息。
+      </view>
+    </view>
+
+    <view class="card">
+      <view wx:if="{{item.scene === 'WHOLESALE'}}" class="kv" bindtap="openSheet">
+        <text class="k">规格选择</text>
+        <view class="v row-between">
+          <text>{{specSummary || '默认规格'}}{{hasMultiSku ? '（共 ' + siblingList.length + ' 个规格可选）' : ''}}</text>
+          <text class="arrow">切换 ›</text>
+        </view>
+      </view>
+      <view wx:if="{{item.scene === 'WHOLESALE'}}" class="kv">
+        <text class="k">起批规则</text>
+        <text class="v">{{item.minOrderQty}}{{item.unitText}}起批，每次按 {{item.purchaseStep}}{{item.unitText}} 增减</text>
+      </view>
+      <view class="kv">
+        <text class="k">收货方式</text>
+        <text class="v">{{item.deliveryText || '以结算页为准'}} · {{item.freightText}}（自提免运费）</text>
+      </view>
+      <view class="qty-row" style="margin-bottom:0">
+        <text style="font-weight:600">采购数量（{{item.unitText}}）</text>
+        <view class="stepper">
+          <view class="step-btn {{canMinus ? '' : 'off'}}" bindtap="minus">-</view>
+          <input type="number" value="{{qty}}" bindinput="qtyInput" disabled="{{item.saleMode === 'TAKE_ALL'}}"/>
+          <view class="step-btn {{canPlus ? '' : 'off'}}" bindtap="plus">+</view>
+        </view>
+      </view>
+      <view wx:if="{{qtyHint}}" class="hint">{{qtyHint}}</view>
+      <view wx:else="" class="muted" style="text-align:right;margin-top:6rpx">
+        当前单价 ¥{{activeUnitPriceText}} / {{item.unitText}} · 预计货款 ¥{{estSubtotalText}}（以结算预览为准）
+      </view>
+    </view>
+
+    <view class="card" bindtap="openShop">
+      <view class="row-between">
+        <view>
+          <view style="font-size:28rpx;font-weight:600">{{item.merchantName}}<seller-badge source="{{item}}"/></view>
+          <view class="muted" style="margin-top:4rpx">查看该店铺全部清仓与批发在售商品</view>
+        </view>
+        <view class="btn btn-ghost">进店逛逛 ›</view>
+      </view>
+    </view>
+
+    <view wx:if="{{item.scene === 'CLEARANCE'}}" class="card">
+      <view class="label" style="margin-top:0">
+        {{item.saleMode === 'TAKE_ALL' ? '整批包含资产清单（共 ' + item.assetCount + ' 项）' : '批次货物构成参考'}}
+      </view>
+      <view wx:for="{{item.assets}}" wx:for-item="asset" wx:key="name" class="asset-row">
+        <text>{{asset.name}}</text>
+        <text style="font-weight:600">{{asset.quantity}} {{asset.unit}}</text>
+      </view>
+      <view class="label" style="margin-top:22rpx">成色与现状披露</view>
+      <view class="kv"><text class="k">成色等级</text><text class="v">{{item.conditionText}}</text></view>
+      <view class="kv"><text class="k">瑕疵说明</text><text class="v">{{item.disclosure.defects || '无额外说明'}}</text></view>
+      <view class="kv"><text class="k">货物所在地</text><text class="v">{{item.disclosure.publicLocation || '-'}}</text></view>
+      <view class="kv"><text class="k">交接条款</text><text class="v">{{item.disclosure.handoverTerms || '-'}}</text></view>
+      <view class="kv"><text class="k">售后约定</text><text class="v">{{item.disclosure.afterSalesTerms || '-'}}</text></view>
+      <view wx:if="{{expiresText}}" class="kv"><text class="k">有效截止</text><text class="v">{{expiresText}}</text></view>
+      <view class="muted" style="margin-top:8rpx">披露规范版本：{{item.disclosure.policyVersion}}（下单时自动固化成交快照）</view>
+    </view>
+
+    <view wx:else="" class="card">
+      <view class="label" style="margin-top:0">商品说明</view>
+      <view>{{item.description || '商家暂未补充图文说明'}}</view>
+      <view wx:if="{{item.skuCode}}" class="muted" style="margin-top:10rpx">SKU 编码：{{item.skuCode}}</view>
+    </view>
+
+    <view wx:if="{{item.scene === 'CLEARANCE'}}" class="card">
+      <view class="label" style="margin-top:0">清仓议价与预约现场看货</view>
+      <view class="muted">预约看货与发起议价均不锁定库存；请勿在留言中填写银行卡或密码等敏感信息。</view>
+      <textarea value="{{message}}" data-field="message" bindinput="input" placeholder="填写议价意向或现场看货说明"/>
+      <button wx:if="{{item.negotiable}}" class="secondary" bindtap="inquire" disabled="{{busy || !canSubmit}}">提交议价申请</button>
+      <view wx:else="" class="muted" style="margin:8rpx 0">该清仓批次为一口价，不支持议价</view>
+      <view class="label">预约看货时间</view>
+      <view class="row">
+        <picker mode="date" value="{{visitDate}}" bindchange="pickDate">
+          <view>日期：{{visitDate}}</view>
+        </picker>
+        <picker mode="time" value="{{visitTime}}" bindchange="pickTime">
+          <view>时间：{{visitTime}}</view>
+        </picker>
+      </view>
+      <button bindtap="appointment" disabled="{{busy}}">提交预约看货申请</button>
+    </view>
+
+    <view class="bottom-bar">
+      <view class="bar-icon" bindtap="openShop">店铺</view>
+      <view class="bar-icon" bindtap="openCart">进货车</view>
+      <view class="bar-actions">
+        <view wx:if="{{item.scene === 'WHOLESALE' &amp;&amp; hasMultiSku}}" class="btn btn-ghost" bindtap="openSheet">选规格</view>
+        <view wx:if="{{item.scene === 'WHOLESALE'}}" class="btn {{canSubmit &amp;&amp; !busy ? 'btn-ghost' : 'btn-disabled'}}" bindtap="add">加进货车</view>
+        <view class="btn {{canSubmit &amp;&amp; !busy ? 'btn-primary' : 'btn-disabled'}}" bindtap="buy">
+          {{item.soldOut ? item.availabilityText : '立即购买'}}
+        </view>
+      </view>
+    </view>
+
+    <block wx:if="{{sheetOpen}}">
+      <view class="sheet-mask" bindtap="closeSheet"></view>
+      <view class="sheet" catchtap="noop">
+        <view class="sheet-close" bindtap="closeSheet">×</view>
+        <view class="sheet-head">
+          <image wx:if="{{images.length}}" class="sheet-thumb" src="{{images[0]}}" mode="aspectFill"/>
+          <view wx:else="" class="sheet-thumb goods-thumb-empty">暂无图</view>
+          <view style="flex:1;min-width:0">
+            <view class="price-row">
+              <text class="price-symbol">¥</text>
+              <text class="price-num">{{activeUnitPriceText}}</text>
+              <text class="price-unit">/{{item.unitText}}</text>
+            </view>
+            <view class="muted">{{item.stockText}} · {{item.minOrderQty}}{{item.unitText}}起批</view>
+            <view class="muted" style="margin-top:4rpx">已选：{{specSummary || item.title}}</view>
+          </view>
+        </view>
+
+        <block wx:if="{{specGroups.length}}">
+          <view wx:for="{{specGroups}}" wx:for-item="group" wx:key="name">
+            <view class="spec-name">{{group.name}}</view>
+            <view>
+              <text wx:for="{{group.values}}" wx:for-item="opt" wx:key="value" class="spec-value {{opt.selected ? 'on' : ''}} {{opt.soldOut ? 'off' : ''}}" data-listing-id="{{opt.listingId}}" bindtap="pickSpec">{{opt.value}}</text>
+            </view>
+          </view>
+        </block>
+        <block wx:elif="{{siblingList.length > 1}}">
+          <view class="spec-name">可选规格</view>
+          <view>
+            <text wx:for="{{siblingList}}" wx:for-item="sib" wx:key="listingId" class="spec-value {{sib.selected ? 'on' : ''}} {{sib.soldOut ? 'off' : ''}}" data-listing-id="{{sib.listingId}}" bindtap="pickSpec">{{sib.label}}</text>
+          </view>
+        </block>
+
+        <view class="qty-row">
+          <view>
+            <view style="font-weight:600">采购数量（{{item.unitText}}）</view>
+            <view class="muted">起批 {{item.minOrderQty}}{{item.unitText}}，步长 {{item.purchaseStep}}{{item.unitText}}</view>
+          </view>
+          <view class="stepper">
+            <view class="step-btn {{canMinus ? '' : 'off'}}" bindtap="minus">-</view>
+            <input type="number" value="{{qty}}" bindinput="qtyInput"/>
+            <view class="step-btn {{canPlus ? '' : 'off'}}" bindtap="plus">+</view>
+          </view>
+        </view>
+        <view wx:if="{{qtyHint}}" class="hint">{{qtyHint}}</view>
+        <view wx:else="" class="muted" style="margin-bottom:16rpx">预计货款：¥{{estSubtotalText}}</view>
+
+        <view class="row" style="margin-top:16rpx">
+          <view class="btn {{canSubmit &amp;&amp; !busy ? 'btn-ghost' : 'btn-disabled'}}" style="flex:1" bindtap="add">加入进货车</view>
+          <view class="btn {{canSubmit &amp;&amp; !busy ? 'btn-primary' : 'btn-disabled'}}" style="flex:1" bindtap="buy">立即购买</view>
+        </view>
+      </view>
+    </block>
+  </block>
+</view>

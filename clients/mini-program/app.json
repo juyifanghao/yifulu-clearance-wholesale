@@ -4,6 +4,7 @@
     "pages/clearance/index",
     "pages/wholesale/index",
     "pages/detail/index",
+    "pages/shop/index",
     "pages/login/index",
     "pages/cart/index",
     "pages/checkout/index",
@@ -16,7 +17,20 @@
     "navigationBarTitleText": "易富路交易市场",
     "navigationBarBackgroundColor": "#FFFFFF",
     "navigationBarTextStyle": "black",
-    "backgroundColor": "#F3F5F7"
+    "backgroundColor": "#F2F3F5"
+  },
+  "tabBar": {
+    "color": "#666666",
+    "selectedColor": "#FF6A00",
+    "backgroundColor": "#FFFFFF",
+    "borderStyle": "black",
+    "list": [
+      { "pagePath": "pages/home/index", "text": "首页" },
+      { "pagePath": "pages/clearance/index", "text": "清仓" },
+      { "pagePath": "pages/wholesale/index", "text": "批发" },
+      { "pagePath": "pages/cart/index", "text": "进货车" },
+      { "pagePath": "pages/orders/index", "text": "订单" }
+    ]
   },
   "style": "v2",
   "sitemapLocation": "sitemap.json"

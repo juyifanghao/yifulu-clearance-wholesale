@@ -1,3 +1,7 @@
 {
-  "navigationBarTitleText": "进货车"
+  "navigationBarTitleText": "进货车",
+  "enablePullDownRefresh": true,
+  "usingComponents": {
+    "seller-badge": "/components/seller-badge/index"
+  }
 }
