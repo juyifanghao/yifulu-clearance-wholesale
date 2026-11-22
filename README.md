@@ -10,7 +10,7 @@ GitHub 仓库：[ProfessorZJH/yifulu-clearance-wholesale](https://github.com/Pro
 
 ## 当前产品状态（2026-11-22）
 
-目前没有老板或业务方签收的书面需求。现有代码可作为“企业清仓 + 线上批发”的演示和试点底座；综合 B2B vNext 文档是候选设计，不是当前开发承诺。先看 [产品现状与规划](docs/product/00-产品现状与规划.md) 和 [老板需求确认清单](docs/product/01-老板需求确认清单.md)。
+目前没有老板或业务方签收的书面需求。现有代码可作为“企业清仓 + 线上批发”的演示和试点底座；综合 B2B vNext 文档是候选设计，不是当前开发承诺。先看 [产品现状与规划](docs/product/00-产品现状与规划.md) 、[老板需求确认清单](docs/product/01-老板需求确认清单.md) 和 [第一阶段试点方案草案](docs/product/02-第一阶段试点方案草案.md)。
 
 ## 1. 从哪里开始
 
@@ -18,6 +18,7 @@ GitHub 仓库：[ProfessorZJH/yifulu-clearance-wholesale](https://github.com/Pro
 |---|---|
 | `docs/product/00-产品现状与规划.md` | 当前产品判断、试点路线和候选文档状态 |
 | `docs/product/01-老板需求确认清单.md` | 需要业务方确认的问题与记录表 |
+| `docs/product/02-第一阶段试点方案草案.md` | 基于最新已知信息的公司自营试点草案 |
 | `docs/HANDOFF.md` | 新工程师最短接手路径、五条主链路、权限和 ID 规则 |
 | `docs/演示手册-混合B2B双板块.md` | 一键本地演示（`python tools/run_demo.py`）与三端分幕操作手册 |
 | `docs/review/01-PRD与四色模型评审闭环.md` | 首轮不通过问题、修订、复审结论和上线门槛 |
