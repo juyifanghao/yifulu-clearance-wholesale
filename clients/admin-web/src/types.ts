@@ -1,4 +1,4 @@
-export type Workspace = "platform" | "merchant" | "buyer";
+export type Workspace = "platform" | "merchant" | "supplier" | "buyer";
 export type Section =
   | "dashboard"
   | "merchants"
@@ -9,6 +9,7 @@ export type Section =
   | "aftersales"
   | "quotes"
   | "inventory"
+  | "suppliers"
   | "permissions"
   | "settings";
 
@@ -91,6 +92,12 @@ export interface LiveUser {
     owner: boolean;
     roles: string[];
     permissions?: string[];
+  }>;
+  suppliers?: Array<{
+    id: string;
+    merchantId: string;
+    name: string;
+    state: string;
   }>;
 }
 
@@ -319,4 +326,154 @@ export interface DashboardSummary {
   publishedWholesaleListings?: number;
   suspendedListings?: number;
   disputedAfterSales?: number;
+}
+
+export interface PlatformInvoiceItem {
+  id: string;
+  version: number;
+  ownerId: string;
+  merchantId: string;
+  orderId: string;
+  amountCents: number;
+  invoiceType: string;
+  buyerKind: string;
+  title: string;
+  taxId?: string | null;
+  email?: string | null;
+  bankName?: string | null;
+  bankAccount?: string | null;
+  registerAddress?: string | null;
+  registerPhone?: string | null;
+  state: string;
+  invoiceNo?: string | null;
+  evidenceId?: string | null;
+  issuedBy?: string | null;
+  issuedAt?: string | null;
+  rejectReason?: string | null;
+  redFlushReason?: string | null;
+  redFlushInvoiceNo?: string | null;
+  redFlushEvidenceId?: string | null;
+  redFlushedAt?: string | null;
+  createdAt?: string | null;
+  updatedAt?: string | null;
+}
+
+export interface WechatShippingSyncItem {
+  id: string;
+  version: number;
+  buyerUserId: string;
+  merchantId: string;
+  orderId: string;
+  shipmentId: string;
+  paymentId?: string | null;
+  transactionId?: string | null;
+  logisticsType: number;
+  expressCompany?: string | null;
+  trackingNo?: string | null;
+  state: string;
+  attempts: number;
+  lastError?: string | null;
+  providerTraceId?: string | null;
+  nextAttemptAt?: string | null;
+  syncedAt?: string | null;
+  updatedAt?: string | null;
+}
+
+export interface SupplierItem {
+  id: string;
+  version: number;
+  merchantId: string;
+  name: string;
+  contactName?: string | null;
+  contactPhone?: string | null;
+  state: string;
+  memberUserIds?: string[];
+  apiKeyPrefix?: string | null;
+  note?: string | null;
+}
+
+export interface FulfillmentDispatchLine {
+  lineId: string;
+  listingId?: string;
+  title: string;
+  supplierSkuCode?: string | null;
+  quantity: number;
+  supplierCostCents?: number | null;
+}
+
+export interface FulfillmentDispatchItem {
+  id: string;
+  version: number;
+  orderId: string;
+  merchantId: string;
+  supplierId: string;
+  scene?: string;
+  state: string;
+  receiver?: string | null;
+  phone?: string | null;
+  address?: string | null;
+  lines: FulfillmentDispatchLine[];
+  shipped?: Record<string, number>;
+  createdAt?: string | null;
+  updatedAt?: string | null;
+}
+
+export interface SupplierShipmentItem {
+  id: string;
+  version: number;
+  orderId: string;
+  merchantId: string;
+  supplierId?: string | null;
+  dispatchId?: string | null;
+  fulfillmentMode?: string | null;
+  trackingSource?: string | null;
+  carrier: string;
+  carrierCode?: string | null;
+  trackingNo: string;
+  trackingCorrectionCount?: number;
+  previousTrackingNo?: string | null;
+  quantities?: Record<string, number>;
+  received?: Record<string, number>;
+  shippedAt?: string | null;
+}
+
+export interface SupplierReconciliationRow {
+  dispatchId: string;
+  merchantId: string;
+  supplierId: string;
+  supplierName: string;
+  orderId: string;
+  scene: string;
+  lineId: string;
+  title: string;
+  supplierSkuCode?: string | null;
+  orderedQty: number;
+  shippedQty: number;
+  receivedQty: number;
+  unitCostCents?: number | null;
+  shippedCostCents?: number | null;
+  receivedCostCents?: number | null;
+  dispatchState: string;
+  orderState: string;
+  paymentState: string;
+  refundedCents: number;
+  heldRefundCents: number;
+  trackingSummary?: string;
+  createdAt?: string;
+}
+
+export interface SupplierReconciliationReport {
+  merchantId: string;
+  supplierId: string;
+  generatedAt: string;
+  summary: {
+    rowCount: number;
+    orderedQty: number;
+    shippedQty: number;
+    receivedQty: number;
+    estimatedShippedCostCents: number;
+    estimatedReceivedCostCents: number;
+    refundedOrderCount: number;
+  };
+  rows: SupplierReconciliationRow[];
 }

@@ -30,6 +30,8 @@ import { InquiriesPage } from "./pages/merchant/InquiriesPage";
 import { ShippingPage } from "./pages/merchant/ShippingPage";
 import { MerchantAfterSalesPage } from "./pages/merchant/MerchantAfterSalesPage";
 import { StoreSettingsPage } from "./pages/merchant/StoreSettingsPage";
+import { SuppliersPage } from "./pages/merchant/SuppliersPage";
+import { SupplierPortalPage } from "./pages/SupplierPortalPage";
 import { ProductPage } from "./pages/Products";
 import { PlatformFinancePage } from "./pages/PlatformFinancePage";
 import {
@@ -56,6 +58,9 @@ const workspacesForUser = (user: LiveUser): Workspace[] => {
   }
   if ((user.merchants?.length ?? 0) > 0) {
     result.push("merchant");
+  }
+  if ((user.suppliers?.length ?? 0) > 0) {
+    result.push("supplier");
   }
   if (!api.isLive()) {
     result.push("buyer");
@@ -103,6 +108,7 @@ const formatMerchantRole = (
 export default function App() {
   const [workspace, setWorkspace] = useState<Workspace>(() => {
     if (window.location.hash === "#merchant") return "merchant";
+    if (window.location.hash === "#supplier") return "supplier";
     if (!api.isLive() && window.location.hash === "#buyer") return "buyer";
     return "platform";
   });
@@ -241,6 +247,11 @@ export default function App() {
     if (!allowed.includes(workspace)) {
       setWorkspace(allowed[0]);
       setSection("dashboard");
+      return;
+    }
+    if (workspace === "supplier") {
+      clearLiveDatasets();
+      setLiveLoading(false);
       return;
     }
     let cancelled = false;
@@ -547,6 +558,16 @@ export default function App() {
           onNotify={notify}
         />
       );
+    if (workspace === "supplier" && liveUser)
+      return (
+        <SupplierPortalPage
+          liveUser={liveUser}
+          availableWorkspaces={availableWorkspaces}
+          onWorkspaceChange={changeWorkspace}
+          onLogout={api.isLive() ? () => void handleLogout() : undefined}
+          onNotify={notify}
+        />
+      );
     const isPlatform = workspace === "platform";
     const currentMerchant = liveUser?.merchants[0];
     const merchantId = currentMerchant?.id ?? "m-001";
@@ -806,6 +827,14 @@ export default function App() {
         <InventoryPage
           products={merchantProducts}
           merchantId={currentMerchant?.id}
+          onNotify={notify}
+        />
+      );
+    else if (section === "suppliers" && !isPlatform)
+      page = (
+        <SuppliersPage
+          merchantId={currentMerchant?.id}
+          permissions={permissions}
           onNotify={notify}
         />
       );

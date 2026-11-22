@@ -5,9 +5,11 @@ import type {
   Merchant,
   PlatformPaymentItem,
   PlatformReconciliationItem,
+  PlatformInvoiceItem,
   PlatformRefundItem,
   PlatformVoucherItem,
   ToastMessage,
+  WechatShippingSyncItem,
 } from "../types";
 import {
   EmptyState,
@@ -65,9 +67,9 @@ export function PlatformFinancePage({
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
   onFinanceMutated?: () => void;
 }) {
-  const [tab, setTab] = useState<"payments" | "refunds" | "reconciliation">(
-    "payments",
-  );
+  const [tab, setTab] = useState<
+    "payments" | "refunds" | "reconciliation" | "invoices" | "wechatShipping"
+  >("payments");
   const [query, setQuery] = useState("");
   const [channelFilter, setChannelFilter] = useState("全部渠道");
   const [loading, setLoading] = useState(false);
@@ -82,6 +84,18 @@ export function PlatformFinancePage({
   const [reconciliations, setReconciliations] = useState<
     PlatformReconciliationItem[]
   >([]);
+  const [invoices, setInvoices] = useState<PlatformInvoiceItem[]>([]);
+  const [wechatShippings, setWechatShippings] = useState<
+    WechatShippingSyncItem[]
+  >([]);
+  const [invoiceModal, setInvoiceModal] = useState<{
+    mode: "issue" | "reject" | "redFlush";
+    item: PlatformInvoiceItem;
+  } | null>(null);
+  const [invoiceNoInput, setInvoiceNoInput] = useState("");
+  const [invoiceReasonInput, setInvoiceReasonInput] = useState("");
+  const [invoicePdfFile, setInvoicePdfFile] = useState<File | null>(null);
+  const [retryingSyncId, setRetryingSyncId] = useState("");
 
   // Modals
   const [testModal, setTestModal] = useState<PlatformPaymentItem | null>(null);
@@ -116,6 +130,10 @@ export function PlatformFinancePage({
   const canReconcile =
     !permissions || permissions.includes("platform.reconciliation.read");
   const canReadPayments = canVerify || canReconcile;
+  const canReadWechatShipping =
+    !permissions ||
+    permissions.includes("platform.payment.verify") ||
+    permissions.includes("platform.order.read");
 
   const merchantNames = useMemo(
     () => new Map(merchants.map((m) => [m.id, m.name])),
@@ -135,25 +153,35 @@ export function PlatformFinancePage({
     if (!api.isLive()) return;
     setLoading(true);
     try {
-      const [healthRes, payRes, voucherRes, refundRes, reconRes] =
-        await Promise.allSettled([
-          api.health(),
-          canReadPayments
-            ? api.query<PlatformPaymentItem>("payments", "platform")
-            : Promise.resolve({ items: [] as PlatformPaymentItem[] }),
-          canReadPayments
-            ? api.query<PlatformVoucherItem>("vouchers", "platform")
-            : Promise.resolve({ items: [] as PlatformVoucherItem[] }),
-          canReadPayments
-            ? api.query<PlatformRefundItem>("refunds", "platform")
-            : Promise.resolve({ items: [] as PlatformRefundItem[] }),
-          canReconcile
-            ? api.query<PlatformReconciliationItem>(
-                "reconciliation",
-                "platform",
-              )
-            : Promise.resolve({ items: [] as PlatformReconciliationItem[] }),
-        ]);
+      const [
+        healthRes,
+        payRes,
+        voucherRes,
+        refundRes,
+        reconRes,
+        invoiceRes,
+        wxShipRes,
+      ] = await Promise.allSettled([
+        api.health(),
+        canReadPayments
+          ? api.query<PlatformPaymentItem>("payments", "platform")
+          : Promise.resolve({ items: [] as PlatformPaymentItem[] }),
+        canReadPayments
+          ? api.query<PlatformVoucherItem>("vouchers", "platform")
+          : Promise.resolve({ items: [] as PlatformVoucherItem[] }),
+        canReadPayments
+          ? api.query<PlatformRefundItem>("refunds", "platform")
+          : Promise.resolve({ items: [] as PlatformRefundItem[] }),
+        canReconcile
+          ? api.query<PlatformReconciliationItem>("reconciliation", "platform")
+          : Promise.resolve({ items: [] as PlatformReconciliationItem[] }),
+        canReadPayments
+          ? api.query<PlatformInvoiceItem>("invoices", "platform")
+          : Promise.resolve({ items: [] as PlatformInvoiceItem[] }),
+        canReadWechatShipping
+          ? api.query<WechatShippingSyncItem>("wechatShipping", "platform")
+          : Promise.resolve({ items: [] as WechatShippingSyncItem[] }),
+      ]);
 
       if (healthRes.status === "fulfilled") setHealth(healthRes.value);
       const loadedPayments =
@@ -188,10 +216,16 @@ export function PlatformFinancePage({
       setReconciliations(
         reconRes.status === "fulfilled" ? reconRes.value.items : [],
       );
+      setInvoices(
+        invoiceRes.status === "fulfilled" ? invoiceRes.value.items : [],
+      );
+      setWechatShippings(
+        wxShipRes.status === "fulfilled" ? wxShipRes.value.items : [],
+      );
     } finally {
       setLoading(false);
     }
-  }, [canReadPayments, canReconcile]);
+  }, [canReadPayments, canReadWechatShipping, canReconcile]);
 
   useEffect(() => {
     void loadFinanceData();
@@ -571,6 +605,177 @@ export function PlatformFinancePage({
     }
   };
 
+  const visibleInvoices = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return invoices;
+    return invoices.filter((item) =>
+      [
+        item.id,
+        item.orderId,
+        item.title,
+        item.taxId ?? "",
+        item.invoiceNo ?? "",
+        item.redFlushInvoiceNo ?? "",
+        merchantNames.get(item.merchantId) ?? item.merchantId,
+      ]
+        .join(" ")
+        .toLowerCase()
+        .includes(q),
+    );
+  }, [invoices, merchantNames, query]);
+
+  const visibleWechatShippings = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return wechatShippings;
+    return wechatShippings.filter((item) =>
+      [
+        item.id,
+        item.orderId,
+        item.shipmentId,
+        item.trackingNo ?? "",
+        item.expressCompany ?? "",
+        item.state,
+        item.lastError ?? "",
+      ]
+        .join(" ")
+        .toLowerCase()
+        .includes(q),
+    );
+  }, [query, wechatShippings]);
+
+  const openInvoiceAction = (
+    mode: "issue" | "reject" | "redFlush",
+    item: PlatformInvoiceItem,
+  ) => {
+    setModalError("");
+    setInvoicePdfFile(null);
+    setInvoiceNoInput(
+      mode === "issue"
+        ? `INV-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}-${item.orderId.slice(-6)}`
+        : mode === "redFlush"
+          ? `RED-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}-${item.orderId.slice(-6)}`
+          : "",
+    );
+    setInvoiceReasonInput("");
+    setInvoiceModal({ mode, item });
+  };
+
+  const openEvidencePdf = async (evidenceId: string, label: string) => {
+    try {
+      const url = await api.fetchEvidenceObjectUrl(evidenceId);
+      const win = window.open(url, "_blank", "noopener,noreferrer");
+      if (!win) {
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = `${label}.pdf`;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+      }
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    } catch (cause) {
+      onNotify(
+        cause instanceof Error ? cause.message : "发票 PDF 加载失败",
+        "warning",
+      );
+    }
+  };
+
+  const submitInvoiceAction = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!invoiceModal) return;
+    const { mode, item } = invoiceModal;
+    setActionBusy(true);
+    setModalError("");
+    try {
+      if (mode === "issue") {
+        if (!invoiceNoInput.trim()) {
+          setModalError("请填写电子发票号码");
+          return;
+        }
+        if (!invoicePdfFile) {
+          setModalError("请先选择电子发票 PDF 文件（不超过 2MB）");
+          return;
+        }
+        const uploaded = await api.uploadEvidence(invoicePdfFile, "INVOICE");
+        await api.runCommand("invoice.issue", {
+          invoiceId: item.id,
+          invoiceNo: invoiceNoInput.trim(),
+          evidenceId: uploaded.id,
+        });
+        onNotify("电子发票已开具并同步给买家下载", "success");
+      } else if (mode === "reject") {
+        if (!invoiceReasonInput.trim()) {
+          setModalError("请填写开票驳回原因");
+          return;
+        }
+        await api.runCommand("invoice.reject", {
+          invoiceId: item.id,
+          reason: invoiceReasonInput.trim(),
+        });
+        onNotify("开票申请已驳回", "info");
+      } else {
+        if (!invoiceNoInput.trim()) {
+          setModalError("请填写红字发票号码");
+          return;
+        }
+        let redEvidenceId: string | undefined;
+        if (invoicePdfFile) {
+          const uploaded = await api.uploadEvidence(invoicePdfFile, "INVOICE");
+          redEvidenceId = uploaded.id;
+        }
+        await api.runCommand("invoice.markRedFlushed", {
+          invoiceId: item.id,
+          redFlushInvoiceNo: invoiceNoInput.trim(),
+          redFlushEvidenceId: redEvidenceId ?? null,
+        });
+        onNotify("退款红冲发票已登记完成", "success");
+      }
+      await loadFinanceData();
+      onFinanceMutated?.();
+      setInvoiceModal(null);
+    } catch (cause) {
+      setModalError(
+        cause instanceof Error ? cause.message : "开票处理失败，请重试",
+      );
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const retryWechatShippingSync = async (item: WechatShippingSyncItem) => {
+    setRetryingSyncId(item.id);
+    try {
+      await api.runCommand("wechatShipping.retry", { syncId: item.id });
+      await loadFinanceData();
+      onNotify("已重新入队微信发货信息同步", "success");
+    } catch (cause) {
+      onNotify(
+        cause instanceof Error ? cause.message : "微信发货同步重试失败",
+        "warning",
+      );
+    } finally {
+      setRetryingSyncId("");
+    }
+  };
+
+  const invoiceStateText: Record<string, string> = {
+    REQUESTED: "待开票",
+    ISSUED: "已开票",
+    REJECTED: "已驳回",
+    RED_FLUSH_PENDING: "待红冲",
+    RED_FLUSHED: "已红冲",
+  };
+
+  const wechatSyncStateText: Record<string, string> = {
+    PENDING: "待同步",
+    SYNCED: "已同步",
+    SKIPPED_NON_WECHAT: "非微信支付跳过",
+    SKIPPED_NOT_CONFIGURED: "未配置通道跳过",
+    FAILED: "同步失败",
+    DEAD: "重试耗尽",
+  };
+
   return (
     <div className="list-page">
       <PageTitle
@@ -713,6 +918,20 @@ export function PlatformFinancePage({
             onClick={() => setTab("reconciliation")}
           >
             对账记录 <em>{reconciliations.length}</em>
+          </button>
+          <button
+            type="button"
+            className={tab === "invoices" ? "active" : ""}
+            onClick={() => setTab("invoices")}
+          >
+            自营开票 <em>{invoices.length}</em>
+          </button>
+          <button
+            type="button"
+            className={tab === "wechatShipping" ? "active" : ""}
+            onClick={() => setTab("wechatShipping")}
+          >
+            微信发货同步 <em>{wechatShippings.length}</em>
           </button>
         </div>
 
@@ -1033,6 +1252,245 @@ export function PlatformFinancePage({
                   />
                 )}
               </>
+            )}
+          </>
+        )}
+        {tab === "invoices" && (
+          <>
+            {!canReadPayments ? (
+              <EmptyState
+                title="暂无开票记录访问权限"
+                desc="需财务核验或对账权限方可查看自营开票申请"
+              />
+            ) : (
+              <div className="data-table finance-invoices-table">
+                <div className="data-thead">
+                  <span>开票单 / 订单</span>
+                  <span>开票抬头 / 税号</span>
+                  <span>类型 / 邮箱</span>
+                  <span>可开票金额</span>
+                  <span>发票号 / 红冲号</span>
+                  <span>状态</span>
+                  <span>操作</span>
+                </div>
+                {visibleInvoices.map((inv) => {
+                  const blocked = isMakerCheckerBlocked(
+                    inv.ownerId,
+                    inv.merchantId,
+                  );
+                  const disabledReason = !canVerify
+                    ? "需财务核验权限"
+                    : blocked
+                      ? "职责分离限制：不能处理本人或所属商家的开票申请"
+                      : undefined;
+                  return (
+                    <div className="data-tr" key={inv.id}>
+                      <span>
+                        <b>{inv.id}</b>
+                        <small>订单：{inv.orderId}</small>
+                        <small>
+                          商家：{merchantNames.get(inv.merchantId) ?? inv.merchantId}
+                        </small>
+                      </span>
+                      <span>
+                        <b>{inv.title}</b>
+                        <small>
+                          {inv.buyerKind === "ENTERPRISE" ? "企业抬头" : "个人抬头"}
+                          {inv.taxId ? ` · 税号 ${inv.taxId}` : ""}
+                        </small>
+                      </span>
+                      <span>
+                        <b>
+                          {inv.invoiceType === "VAT_SPECIAL"
+                            ? "增值税专票"
+                            : "增值税普票"}
+                        </b>
+                        <small>{inv.email || "未留收票邮箱"}</small>
+                      </span>
+                      <span>
+                        <b>{money(inv.amountCents / 100)}</b>
+                      </span>
+                      <span>
+                        <b>{inv.invoiceNo || "尚未开票"}</b>
+                        {inv.redFlushInvoiceNo && (
+                          <small>红字号：{inv.redFlushInvoiceNo}</small>
+                        )}
+                        {inv.rejectReason && (
+                          <small>驳回：{inv.rejectReason}</small>
+                        )}
+                        {inv.redFlushReason && !inv.redFlushInvoiceNo && (
+                          <small>红冲事由：{inv.redFlushReason}</small>
+                        )}
+                      </span>
+                      <span>
+                        <StatusBadge
+                          status={invoiceStateText[inv.state] ?? inv.state}
+                        />
+                      </span>
+                      <span className="row-actions">
+                        {inv.state === "REQUESTED" && (
+                          <>
+                            <button
+                              type="button"
+                              className="link-button"
+                              disabled={Boolean(disabledReason)}
+                              title={disabledReason}
+                              onClick={() => openInvoiceAction("issue", inv)}
+                            >
+                              上传并开票
+                            </button>
+                            <button
+                              type="button"
+                              className="link-button link-red"
+                              disabled={Boolean(disabledReason)}
+                              title={disabledReason}
+                              onClick={() => openInvoiceAction("reject", inv)}
+                            >
+                              驳回
+                            </button>
+                          </>
+                        )}
+                        {inv.state === "RED_FLUSH_PENDING" && (
+                          <button
+                            type="button"
+                            className="link-button link-orange"
+                            disabled={Boolean(disabledReason)}
+                            title={disabledReason}
+                            onClick={() => openInvoiceAction("redFlush", inv)}
+                          >
+                            登记红冲
+                          </button>
+                        )}
+                        {inv.evidenceId && (
+                          <button
+                            type="button"
+                            className="link-button"
+                            onClick={() =>
+                              void openEvidencePdf(
+                                inv.evidenceId!,
+                                `invoice-${inv.invoiceNo || inv.id}`,
+                              )
+                            }
+                          >
+                            查看蓝票 PDF
+                          </button>
+                        )}
+                        {inv.redFlushEvidenceId && (
+                          <button
+                            type="button"
+                            className="link-button"
+                            onClick={() =>
+                              void openEvidencePdf(
+                                inv.redFlushEvidenceId!,
+                                `red-invoice-${inv.redFlushInvoiceNo || inv.id}`,
+                              )
+                            }
+                          >
+                            查看红票 PDF
+                          </button>
+                        )}
+                      </span>
+                    </div>
+                  );
+                })}
+                {visibleInvoices.length === 0 && (
+                  <EmptyState
+                    title="暂无自营开票申请"
+                    desc="买家在小程序对已付款的自营订单发起开票申请后，将自动出现在此处"
+                  />
+                )}
+              </div>
+            )}
+          </>
+        )}
+
+        {tab === "wechatShipping" && (
+          <>
+            {!canReadWechatShipping ? (
+              <EmptyState
+                title="暂无微信发货同步查看权限"
+                desc="需财务核验或平台订单查看权限"
+              />
+            ) : (
+              <div className="data-table finance-wxship-table">
+                <div className="data-thead">
+                  <span>同步记录 / 订单</span>
+                  <span>包裹 / 物流单号</span>
+                  <span>微信支付流水</span>
+                  <span>尝试次数</span>
+                  <span>最近错误 / 追踪号</span>
+                  <span>状态</span>
+                  <span>操作</span>
+                </div>
+                {visibleWechatShippings.map((item) => {
+                  const retryable =
+                    item.state === "FAILED" ||
+                    item.state === "DEAD" ||
+                    item.state === "SKIPPED_NOT_CONFIGURED";
+                  return (
+                    <div className="data-tr" key={item.id}>
+                      <span>
+                        <b>{item.id}</b>
+                        <small>订单：{item.orderId}</small>
+                      </span>
+                      <span>
+                        <b>
+                          {item.logisticsType === 4
+                            ? "门店自提核销"
+                            : item.expressCompany || "快递发货"}
+                        </b>
+                        <small>
+                          包裹 {item.shipmentId}
+                          {item.trackingNo ? ` · ${item.trackingNo}` : ""}
+                        </small>
+                      </span>
+                      <span>
+                        <b>{item.transactionId || "—"}</b>
+                        <small>{item.paymentId || ""}</small>
+                      </span>
+                      <span>
+                        <b>{item.attempts} 次</b>
+                      </span>
+                      <span>
+                        <b>{item.providerTraceId || "—"}</b>
+                        {item.lastError && <small>{item.lastError}</small>}
+                      </span>
+                      <span>
+                        <StatusBadge
+                          status={wechatSyncStateText[item.state] ?? item.state}
+                        />
+                      </span>
+                      <span className="row-actions">
+                        {retryable ? (
+                          <button
+                            type="button"
+                            className="link-button"
+                            disabled={!canVerify || retryingSyncId === item.id}
+                            title={
+                              canVerify
+                                ? "将同步任务重置为待发送状态，由后台 Outbox 调度重传"
+                                : "需财务核验权限"
+                            }
+                            onClick={() => void retryWechatShippingSync(item)}
+                          >
+                            {retryingSyncId === item.id
+                              ? "提交中…"
+                              : "重新入队同步"}
+                          </button>
+                        ) : (
+                          <small className="muted-inline">无需操作</small>
+                        )}
+                      </span>
+                    </div>
+                  );
+                })}
+                {visibleWechatShippings.length === 0 && (
+                  <EmptyState
+                    title="暂无微信发货同步记录"
+                    desc="微信支付订单发货或自提核销后，将通过 Outbox 自动生成同步记录"
+                  />
+                )}
+              </div>
             )}
           </>
         )}
@@ -1558,6 +2016,138 @@ export function PlatformFinancePage({
                   disabled={actionBusy}
                 >
                   {actionBusy ? "比对中…" : "提交对账核对"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+      {invoiceModal && (
+        <div
+          className="modal-backdrop"
+          onClick={() => !actionBusy && setInvoiceModal(null)}
+        >
+          <div
+            className="editor-modal detail-modal"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="modal-header">
+              <div>
+                <span className="eyebrow">SELF-OPERATED INVOICE</span>
+                <h2>
+                  {invoiceModal.mode === "issue"
+                    ? "上传电子发票 PDF 并开具"
+                    : invoiceModal.mode === "reject"
+                      ? "驳回开票申请"
+                      : "登记退款红冲发票"}
+                </h2>
+              </div>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => !actionBusy && setInvoiceModal(null)}
+                aria-label="关闭弹窗"
+              >
+                <Icon name="close" size={18} />
+              </button>
+            </div>
+            <form className="editor-body detail-modal-body" onSubmit={submitInvoiceAction}>
+              <div className="detail-kv-grid">
+                <div>
+                  <span>订单编号</span>
+                  <b>{invoiceModal.item.orderId}</b>
+                </div>
+                <div>
+                  <span>可开票金额</span>
+                  <b>{money(invoiceModal.item.amountCents / 100)}</b>
+                </div>
+                <div>
+                  <span>开票抬头</span>
+                  <b>{invoiceModal.item.title}</b>
+                </div>
+                <div>
+                  <span>纳税人识别号</span>
+                  <b>{invoiceModal.item.taxId || "个人抬头无税号"}</b>
+                </div>
+              </div>
+
+              {invoiceModal.mode !== "reject" ? (
+                <>
+                  <label className="form-field">
+                    <span>
+                      {invoiceModal.mode === "issue"
+                        ? "蓝字电子发票号码 *"
+                        : "红字电子发票号码 *"}
+                    </span>
+                    <input
+                      value={invoiceNoInput}
+                      onChange={(e) => setInvoiceNoInput(e.target.value)}
+                      placeholder="请输入税局开出的电子发票号码"
+                      required
+                    />
+                  </label>
+                  <label className="form-field">
+                    <span>
+                      {invoiceModal.mode === "issue"
+                        ? "电子发票 PDF 文件 *（不超过 2MB）"
+                        : "红字发票 PDF 文件（可选，不超过 2MB）"}
+                    </span>
+                    <input
+                      type="file"
+                      accept="application/pdf,.pdf"
+                      onChange={(e) =>
+                        setInvoicePdfFile(e.target.files?.[0] ?? null)
+                      }
+                    />
+                    {invoicePdfFile && (
+                      <small>
+                        已选择：{invoicePdfFile.name}（
+                        {(invoicePdfFile.size / 1024).toFixed(1)} KB）
+                      </small>
+                    )}
+                  </label>
+                </>
+              ) : (
+                <label className="form-field">
+                  <span>驳回原因 *</span>
+                  <textarea
+                    rows={3}
+                    value={invoiceReasonInput}
+                    onChange={(e) => setInvoiceReasonInput(e.target.value)}
+                    placeholder="请说明抬头、税号或订单退款变动原因，便于买家修正后重提"
+                    required
+                  />
+                </label>
+              )}
+
+              {modalError && (
+                <div className="form-error">
+                  <Icon name="alert" size={15} />
+                  <span>{modalError}</span>
+                </div>
+              )}
+
+              <div className="modal-footer modal-form-footer">
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={actionBusy}
+                  onClick={() => setInvoiceModal(null)}
+                >
+                  取消
+                </button>
+                <button
+                  type="submit"
+                  className="btn btn-primary"
+                  disabled={actionBusy}
+                >
+                  {actionBusy
+                    ? "提交中…"
+                    : invoiceModal.mode === "issue"
+                      ? "确认上传并开票"
+                      : invoiceModal.mode === "reject"
+                        ? "确认驳回"
+                        : "确认登记红冲"}
                 </button>
               </div>
             </form>
