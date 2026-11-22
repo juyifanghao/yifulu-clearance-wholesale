@@ -739,13 +739,13 @@
     },
     {
       "path": "docs/product/01-老板需求确认清单.md",
-      "bytes": 3688,
-      "sha256": "9653f0a227f34684b64f612c019d3702a999917141f411d2e265d519a146340d"
+      "bytes": 4140,
+      "sha256": "582a00cbe7300b409bbc73d127319319f025b1bb6b0d55634c409042b18a6d18"
     },
     {
       "path": "docs/product/02-第一阶段试点方案草案.md",
-      "bytes": 10295,
-      "sha256": "de856159cf9b3028aa5f20c90fc1954255dd6f224ab71a5e6f5ccf53123aea93"
+      "bytes": 14471,
+      "sha256": "b25778716d49000de5d9c2e1070f2a1f0fd5ff5fcbf12b5eaae52207a9a4525e"
     },
     {
       "path": "docs/review/01-PRD与四色模型评审闭环.md",
