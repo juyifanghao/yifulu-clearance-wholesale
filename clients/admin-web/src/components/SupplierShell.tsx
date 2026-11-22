@@ -11,6 +11,7 @@ const navGroups: Array<{
     items: [
       { section: "dashboard", label: "工作台", icon: "grid" },
       { section: "products", label: "商品与报价", icon: "list" },
+      { section: "clearance", label: "清仓批次", icon: "box" },
       { section: "quotes", label: "客户询盘", icon: "inquiry" },
       { section: "orders", label: "订单发货", icon: "package", badge: true },
     ],
@@ -34,15 +35,21 @@ const navGroups: Array<{
 const pageMeta: Record<Section, { parent: string; title: string }> = {
   dashboard: { parent: "商家工作台", title: "工作台总览" },
   merchants: { parent: "商家工作台", title: "企业资料" },
-  products: { parent: "商品管理", title: "报价" },
-  clearance: { parent: "商品管理", title: "清仓商品" },
-  wholesale: { parent: "商品管理", title: "报价" },
+  products: { parent: "商品管理", title: "商品与报价" },
+  clearance: { parent: "商品管理", title: "清仓批次" },
+  wholesale: { parent: "商品管理", title: "商品与报价" },
   quotes: { parent: "商家工作台", title: "询价与报价" },
   orders: { parent: "订单管理", title: "订单发货" },
   inventory: { parent: "仓储物流", title: "库存预警" },
   aftersales: { parent: "交易管理", title: "售后服务" },
   permissions: { parent: "企业设置", title: "成员与权限" },
-  settings: { parent: "企业设置", title: "企业设置" },
+  settings: { parent: "企业设置", title: "店铺与自提网点" },
+};
+
+const sellerTypeBadgeLabel: Record<string, { label: string; tone: string }> = {
+  SELF_OPERATED: { label: "自营", tone: "orange" },
+  FACTORY: { label: "工厂", tone: "blue" },
+  MERCHANT: { label: "商家", tone: "green" },
 };
 
 const merchantStateText: Record<string, string> = {
@@ -74,6 +81,7 @@ export function SupplierShell({
   permissions,
   merchantName = "商家工作台",
   merchantState,
+  sellerType,
   userName = "商家账号",
   userRoleLabel = "商家成员",
   pendingOrderCount,
@@ -87,6 +95,7 @@ export function SupplierShell({
   permissions?: string[];
   merchantName?: string;
   merchantState?: string;
+  sellerType?: string;
   userName?: string;
   userRoleLabel?: string;
   pendingOrderCount?: number;
@@ -98,6 +107,7 @@ export function SupplierShell({
 }) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const meta = pageMeta[section] ?? pageMeta.dashboard;
+  const sellerBadge = sellerType ? sellerTypeBadgeLabel[sellerType] : undefined;
   const stateNotice =
     merchantState && merchantState !== "ACTIVE"
       ? (merchantStateText[merchantState] ??
@@ -185,6 +195,14 @@ export function SupplierShell({
             <b>{meta.title}</b>
           </div>
           <div className="supplier-top-actions">
+            {sellerBadge && (
+              <span
+                className={`supplier-status-pill tone-${sellerBadge.tone}`}
+                title="平台审核认定的卖家身份类型（只读）"
+              >
+                {sellerBadge.label}
+              </span>
+            )}
             <label className="supplier-company-select">
               <span>{merchantName}</span>
               <select
