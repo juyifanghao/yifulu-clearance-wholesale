@@ -245,7 +245,15 @@
       "result": "PASS"
     },
     {
+      "name": "Python tools\\run_demo.py",
+      "result": "PASS"
+    },
+    {
       "name": "Python tools\\run_local.py",
+      "result": "PASS"
+    },
+    {
+      "name": "Python tools\\seed_demo.py",
       "result": "PASS"
     },
     {
@@ -333,7 +341,7 @@
       "result": "PASS"
     }
   ],
-  "passed": 83,
+  "passed": 85,
   "failed": 0,
   "limits": "JSON/XML/Node syntax, Dockerfile version, and report-to-result consistency only. NOT actual WXML compiler or Maven/Spring/MySQL."
 }
