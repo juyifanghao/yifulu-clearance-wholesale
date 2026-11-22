@@ -1,7 +1,7 @@
 <import src="/templates/state.wxml"/>
 <view class="page with-bottom-bar">
   <template is="pageState" data="{{authState, error, errorRef}}"/>
-  <view wx:if="{{error &amp;&amp; !item}}" class="load-more" bindtap="load">点击刷新详情</view>
+  <view wx:if="{{error && !item}}" class="load-more" bindtap="load">点击刷新详情</view>
 
   <block wx:if="{{item}}">
     <swiper wx:if="{{images.length}}" class="swiper" indicator-dots="{{images.length > 1}}" circular="{{true}}">
@@ -12,7 +12,7 @@
     <view wx:else="" class="no-image">暂无商品实拍图</view>
 
     <view class="price-panel">
-      <view wx:if="{{item.scene === 'WHOLESALE' &amp;&amp; item.tiers.length}}" class="tier-table">
+      <view wx:if="{{item.scene === 'WHOLESALE' && item.tiers.length}}" class="tier-table">
         <view wx:for="{{item.tiers}}" wx:for-item="tier" wx:key="threshold" class="tier-cell {{tier.active ? 'on' : ''}}">
           <view class="tier-price">¥{{tier.priceText}}</view>
           <view class="tier-qty">≥{{tier.threshold}}{{item.unitText}}</view>
@@ -34,10 +34,10 @@
       </view>
       <view style="font-size:32rpx;font-weight:600;margin-top:8rpx">{{item.title}}</view>
       <view wx:if="{{mixedText}}" class="note" style="margin-top:12rpx;margin-bottom:0">{{mixedText}}</view>
-      <view wx:if="{{item.scene === 'CLEARANCE' &amp;&amp; item.saleMode === 'TAKE_ALL'}}" class="note" style="margin-top:12rpx;margin-bottom:0">
+      <view wx:if="{{item.scene === 'CLEARANCE' && item.saleMode === 'TAKE_ALL'}}" class="note" style="margin-top:12rpx;margin-bottom:0">
         整批打包一口价，总价包含下方全部清单明细。
       </view>
-      <view wx:if="{{item.scene === 'CLEARANCE' &amp;&amp; item.saleMode === 'PIECE'}}" class="note" style="margin-top:12rpx;margin-bottom:0">
+      <view wx:if="{{item.scene === 'CLEARANCE' && item.saleMode === 'PIECE'}}" class="note" style="margin-top:12rpx;margin-bottom:0">
         按件清仓，可按需选择件数，具体成色与瑕疵见下方说明。
       </view>
     </view>
@@ -142,9 +142,9 @@
       <view class="bar-icon" bindtap="openShop">店铺</view>
       <view class="bar-icon" bindtap="openCart">进货车</view>
       <view class="bar-actions">
-        <view wx:if="{{item.scene === 'WHOLESALE' &amp;&amp; hasMultiSku}}" class="btn btn-ghost" bindtap="openSheet">选规格</view>
-        <view wx:if="{{item.scene === 'WHOLESALE'}}" class="btn {{canSubmit &amp;&amp; !busy ? 'btn-ghost' : 'btn-disabled'}}" bindtap="add">加进货车</view>
-        <view class="btn {{canSubmit &amp;&amp; !busy ? 'btn-primary' : 'btn-disabled'}}" bindtap="buy">
+        <view wx:if="{{item.scene === 'WHOLESALE' && hasMultiSku}}" class="btn btn-ghost" bindtap="openSheet">选规格</view>
+        <view wx:if="{{item.scene === 'WHOLESALE'}}" class="btn {{canSubmit && !busy ? 'btn-ghost' : 'btn-disabled'}}" bindtap="add">加进货车</view>
+        <view class="btn {{canSubmit && !busy ? 'btn-primary' : 'btn-disabled'}}" bindtap="buy">
           {{item.soldOut ? item.availabilityText : '立即购买'}}
         </view>
       </view>
@@ -198,8 +198,8 @@
         <view wx:else="" class="muted" style="margin-bottom:16rpx">预计货款：¥{{estSubtotalText}}</view>
 
         <view class="row" style="margin-top:16rpx">
-          <view class="btn {{canSubmit &amp;&amp; !busy ? 'btn-ghost' : 'btn-disabled'}}" style="flex:1" bindtap="add">加入进货车</view>
-          <view class="btn {{canSubmit &amp;&amp; !busy ? 'btn-primary' : 'btn-disabled'}}" style="flex:1" bindtap="buy">立即购买</view>
+          <view class="btn {{canSubmit && !busy ? 'btn-ghost' : 'btn-disabled'}}" style="flex:1" bindtap="add">加入进货车</view>
+          <view class="btn {{canSubmit && !busy ? 'btn-primary' : 'btn-disabled'}}" style="flex:1" bindtap="buy">立即购买</view>
         </view>
       </view>
     </block>

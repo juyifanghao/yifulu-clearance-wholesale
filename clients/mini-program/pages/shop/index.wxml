@@ -2,7 +2,7 @@
 <import src="/templates/goods.wxml"/>
 <view class="page">
   <template is="pageState" data="{{authState, error, errorRef}}"/>
-  <view wx:if="{{error &amp;&amp; !shop}}" class="load-more" bindtap="reload">点击重试</view>
+  <view wx:if="{{error && !shop}}" class="load-more" bindtap="reload">点击重试</view>
   <view wx:if="{{shop}}" class="shop-head">
     <view class="shop-name">{{shop.shopName}}<seller-badge source="{{shop}}"/></view>
     <view wx:if="{{shop.intro}}" class="muted" style="margin-top:8rpx">{{shop.intro}}</view>
@@ -34,7 +34,7 @@
     <view class="tab {{scene === 'CLEARANCE' ? 'active' : ''}}" data-scene="CLEARANCE" bindtap="pickScene">企业清仓</view>
     <view class="tab {{scene === 'WHOLESALE' ? 'active' : ''}}" data-scene="WHOLESALE" bindtap="pickScene">批发采购</view>
   </view>
-  <view wx:if="{{loaded &amp;&amp; !busy &amp;&amp; !items.length}}" class="empty">该店铺当前筛选下暂无在售商品</view>
+  <view wx:if="{{loaded && !busy && !items.length}}" class="empty">该店铺当前筛选下暂无在售商品</view>
   <block wx:for="{{items}}" wx:key="id">
     <template is="goodsCard" data="{{item}}"/>
   </block>

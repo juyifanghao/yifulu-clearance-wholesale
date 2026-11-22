@@ -6,7 +6,7 @@ page{background:#f2f3f5;color:#222;font-size:26rpx;line-height:1.55}
 .muted{color:#888;font-size:22rpx}
 .card{background:#fff;border-radius:16rpx;padding:24rpx;margin:16rpx 0;box-shadow:0 2rpx 12rpx rgba(0,0,0,.03)}
 .row{display:flex;gap:16rpx;align-items:center;flex-wrap:wrap}
-.row>*{flex:1}
+.row>view,.row>button,.row>navigator,.row>input,.row>picker,.row>text{flex:1}
 .row-between{display:flex;justify-content:space-between;align-items:center;gap:16rpx}
 .price{font-size:34rpx;color:#ff4000;font-weight:700}
 .label{font-weight:600;margin-top:16rpx;margin-bottom:6rpx}

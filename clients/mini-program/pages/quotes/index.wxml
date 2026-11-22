@@ -5,7 +5,7 @@
   </view>
   <template is="pageState" data="{{authState, error, errorRef}}"/>
 
-  <view wx:if="{{loaded &amp;&amp; !busy &amp;&amp; !items.length &amp;&amp; authState !== 'LOGIN_REQUIRED'}}" class="empty">
+  <view wx:if="{{loaded && !busy && !items.length && authState !== 'LOGIN_REQUIRED'}}" class="empty">
     暂无清仓议价记录
   </view>
 

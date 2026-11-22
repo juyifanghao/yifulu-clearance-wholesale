@@ -45,7 +45,7 @@
               <view class="pickup-meta">地址：{{item.address}}</view>
               <view class="pickup-meta">
                 <text wx:if="{{item.contactPhone}}">电话：{{item.contactPhone}}</text>
-                <text wx:if="{{item.contactPhone &amp;&amp; item.businessHours}}"> · </text>
+                <text wx:if="{{item.contactPhone && item.businessHours}}"> · </text>
                 <text wx:if="{{item.businessHours}}">营业时间：{{item.businessHours}}</text>
               </view>
             </view>
@@ -78,12 +78,12 @@
         <text class="tag tag-orange">{{quote.deliveryText}}</text>
       </view>
 
-      <view wx:if="{{quote.delivery &amp;&amp; quote.delivery.method === 'PICKUP'}}" class="pickup-brief" style="margin:12rpx 0 4rpx">
+      <view wx:if="{{quote.delivery && quote.delivery.method === 'PICKUP'}}" class="pickup-brief" style="margin:12rpx 0 4rpx">
         <view style="font-weight:600">自提网点：{{quote.delivery.pickupPointName || quote.delivery.address || '商家自提点'}}</view>
-        <view wx:if="{{quote.delivery.pickupPointName &amp;&amp; quote.delivery.address}}" class="pickup-meta">地址：{{quote.delivery.address}}</view>
+        <view wx:if="{{quote.delivery.pickupPointName && quote.delivery.address}}" class="pickup-meta">地址：{{quote.delivery.address}}</view>
         <view wx:if="{{quote.delivery.pickupPointPhone || quote.delivery.pickupPointHours}}" class="pickup-meta">
           <text wx:if="{{quote.delivery.pickupPointPhone}}">电话：{{quote.delivery.pickupPointPhone}}</text>
-          <text wx:if="{{quote.delivery.pickupPointPhone &amp;&amp; quote.delivery.pickupPointHours}}"> · </text>
+          <text wx:if="{{quote.delivery.pickupPointPhone && quote.delivery.pickupPointHours}}"> · </text>
           <text wx:if="{{quote.delivery.pickupPointHours}}">营业时间：{{quote.delivery.pickupPointHours}}</text>
         </view>
       </view>
@@ -104,7 +104,7 @@
         </view>
         <view class="summary-row">
           <text class="muted">运费</text>
-          <text>{{method === 'PICKUP' &amp;&amp; quote.freightCents === 0 ? '¥0.00（自提免运费）' : '¥' + quote.freightText}}</text>
+          <text>{{method === 'PICKUP' && quote.freightCents === 0 ? '¥0.00（自提免运费）' : '¥' + quote.freightText}}</text>
         </view>
         <view class="summary-row" style="padding-top:12rpx;border-top:1rpx solid #f0f0f0">
           <text style="font-weight:600">应付合计</text>

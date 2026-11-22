@@ -12,7 +12,7 @@
     <view class="muted">{{error || '当前账号无权执行该操作或查看该内容。'}}</view>
     <view wx:if="{{errorRef}}" class="error-ref">排查编号：{{errorRef}}</view>
   </view>
-  <view wx:if="{{error &amp;&amp; authState !== 'LOGIN_REQUIRED' &amp;&amp; authState !== 'FORBIDDEN'}}" class="error">
+  <view wx:if="{{error && authState !== 'LOGIN_REQUIRED' && authState !== 'FORBIDDEN'}}" class="error">
     <view>{{error}}</view>
     <view wx:if="{{errorRef}}" class="error-ref">排查编号：{{errorRef}}</view>
   </view>

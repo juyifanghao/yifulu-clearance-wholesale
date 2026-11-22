@@ -16,9 +16,9 @@
   </view>
 
   <template is="pageState" data="{{authState, error, errorRef}}"/>
-  <view wx:if="{{error &amp;&amp; authState !== 'LOGIN_REQUIRED'}}" class="load-more" bindtap="refresh">点击重试</view>
+  <view wx:if="{{error && authState !== 'LOGIN_REQUIRED'}}" class="load-more" bindtap="refresh">点击重试</view>
 
-  <view wx:if="{{loaded &amp;&amp; !busy &amp;&amp; !items.length &amp;&amp; authState !== 'LOGIN_REQUIRED'}}" class="empty">
+  <view wx:if="{{loaded && !busy && !items.length && authState !== 'LOGIN_REQUIRED'}}" class="empty">
     当前筛选下暂无订单记录
   </view>
 
@@ -33,7 +33,7 @@
         {{item.stateText}}{{item.subStatusText ? ' · ' + item.subStatusText : ''}}
       </view>
     </view>
-    <view wx:if="{{item.isPickup &amp;&amp; item.pickupPointSummary}}" class="muted" style="margin:2rpx 0 8rpx">
+    <view wx:if="{{item.isPickup && item.pickupPointSummary}}" class="muted" style="margin:2rpx 0 8rpx">
       自提网点：{{item.pickupPointSummary}}
     </view>
 

@@ -22,7 +22,7 @@
     <button class="secondary" bindtap="logout" disabled="{{busy}}">退出当前登录</button>
   </view>
 
-  <view wx:if="{{dev &amp;&amp; !current}}" class="card">
+  <view wx:if="{{dev && !current}}" class="card">
     <view class="tag tag-orange">演示体验通道</view>
     <view style="font-weight:600;margin-top:8rpx">体验账号密码登录</view>
     <view class="muted">可使用内部体验账号快速登录</view>
