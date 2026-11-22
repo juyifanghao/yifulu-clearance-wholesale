@@ -13,6 +13,7 @@ GitHub 仓库：[ProfessorZJH/yifulu-clearance-wholesale](https://github.com/Pro
 | 路径 | 内容 |
 |---|---|
 | `docs/HANDOFF.md` | 新工程师最短接手路径、五条主链路、权限和 ID 规则 |
+| `docs/演示手册-混合B2B双板块.md` | 一键本地演示（`python tools/run_demo.py`）与三端分幕操作手册 |
 | `docs/review/01-PRD与四色模型评审闭环.md` | 首轮不通过问题、修订、复审结论和上线门槛 |
 | `docs/01-产品PRD-v1.1-工程评审修订版.md` | 独立双板块完整产品基线；区分确认、工程默认、经营待决策 |
 | `docs/02-四色建模与DDD确认-v1.1.md` | 四条彩色Mermaid链路、聚合、状态、事务及不变量 |

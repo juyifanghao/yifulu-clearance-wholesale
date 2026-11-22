@@ -8,8 +8,8 @@
     "commands": 55,
     "openapi_paths": 80,
     "mini_pages": 12,
-    "admin_web_source_files": 29,
-    "static_console_files": 0
+    "admin_web_source_files": 30,
+    "static_console_files": 3
   },
   "files": [
     {
@@ -69,8 +69,8 @@
     },
     {
       "path": "README.md",
-      "bytes": 9974,
-      "sha256": "d8727f526a490b2ea969218f85967ee7d928400d2c4a648e40d1266ffa449c98"
+      "bytes": 10100,
+      "sha256": "af153a466a702b74c0c31937d58afb1d041c28edbf99515f77f4ea831724c7e6"
     },
     {
       "path": "clients/admin-web/.env.example",
@@ -580,7 +580,7 @@
     {
       "path": "docs/00-交付与验证报告.md",
       "bytes": 5892,
-      "sha256": "a7d627ad0ed06cc93de2f0c5a4178fb18d6e87c6c45b58d79b6a2fe35db2c714"
+      "sha256": "b5e0dae9871f699350ba78ce4efe535d352656159a8f8e8fddadfaf9210cb5da"
     },
     {
       "path": "docs/01-产品PRD-v1.1-工程评审修订版.md",
@@ -599,8 +599,8 @@
     },
     {
       "path": "docs/HANDOFF.md",
-      "bytes": 5519,
-      "sha256": "e62ce3244a0a9bb7084895e8b47eee6f266d9654d81eef134a08f1e283650422"
+      "bytes": 5824,
+      "sha256": "2f3aa677a3524f8ebbd455558f0d1a95374856b92d093d7a10d2e1b5e689e416"
     },
     {
       "path": "docs/api/README.md",
@@ -855,7 +855,7 @@
     {
       "path": "docs/实施验收报告-v2.1.md",
       "bytes": 2835,
-      "sha256": "d5223a6832614028b7881e41522997acd00e08cb858b20a8b58d530d69cf51be"
+      "sha256": "7058c771e3cad81c956a0beb41d5d34e89a04d8acdec629e9d153a22a8a7a4ec"
     },
     {
       "path": "docs/微信接入与资金边界.md",
@@ -866,6 +866,11 @@
       "path": "docs/旧版资产处置与技术取舍.md",
       "bytes": 2031,
       "sha256": "7e64564f942431b867279fe2e5346fe50b7356a4985091478124027930f49170"
+    },
+    {
+      "path": "docs/演示手册-混合B2B双板块.md",
+      "bytes": 14430,
+      "sha256": "fbf95ea6b479f36d1609e8ed8af977f55e9b9700974599e09a83e406c7557321"
     },
     {
       "path": "docs/验收手册.md",
@@ -1523,9 +1528,19 @@
       "sha256": "718c8c26436420fa045112162ea558099aeb61a7bef5a8cff08b7382af08199e"
     },
     {
+      "path": "tools/run_demo.py",
+      "bytes": 18206,
+      "sha256": "a0c0eb0d5c4f17ae81886cd2a0d2e0800ca65216b0d481da33fef35de91c999c"
+    },
+    {
       "path": "tools/run_local.py",
       "bytes": 780,
       "sha256": "af38133163365705405f6ad6796f795fdb34a839250e0af6a890e7a8b24521ea"
+    },
+    {
+      "path": "tools/seed_demo.py",
+      "bytes": 63334,
+      "sha256": "8cc5391c8f0eee24f6ca0257b720a95aeb2fd2b97ff1f11ca8b3a634ee8d3ccc"
     },
     {
       "path": "tools/spring_mysql_smoke.py",
