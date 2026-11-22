@@ -1,0 +1,7 @@
+{
+  "navigationBarTitleText": "店铺主页",
+  "enablePullDownRefresh": true,
+  "usingComponents": {
+    "seller-badge": "/components/seller-badge/index"
+  }
+}

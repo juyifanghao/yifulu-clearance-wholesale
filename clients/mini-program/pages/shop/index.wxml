@@ -1,0 +1,32 @@
+<import src="/templates/state.wxml"/>
+<import src="/templates/goods.wxml"/>
+<view class="page">
+  <template is="pageState" data="{{authState, error, errorRef}}"/>
+  <view wx:if="{{error &amp;&amp; !shop}}" class="load-more" bindtap="reload">点击重试</view>
+  <view wx:if="{{shop}}" class="shop-head">
+    <view class="shop-name">{{shop.shopName}}<seller-badge source="{{shop}}"/></view>
+    <view wx:if="{{shop.intro}}" class="muted" style="margin-top:8rpx">{{shop.intro}}</view>
+    <view wx:if="{{shopCategories.length}}" class="goods-tags" style="margin-top:10rpx">
+      <text wx:for="{{shopCategories}}" wx:key="*this" class="tag tag-gray">{{item}}</text>
+    </view>
+    <view wx:if="{{shop.servicePhone}}" class="kv" style="margin-top:8rpx">
+      <text class="k">联系电话</text>
+      <text class="v seller-link" bindtap="call">{{shop.servicePhone}}（点击拨打）</text>
+    </view>
+    <view wx:if="{{shop.pickupAddress}}" class="kv">
+      <text class="k">自提地点</text>
+      <text class="v">{{shop.pickupAddress}}</text>
+    </view>
+  </view>
+  <view wx:if="{{shop}}" class="tabs">
+    <view class="tab {{scene === '' ? 'active' : ''}}" data-scene="" bindtap="pickScene">全部在售</view>
+    <view class="tab {{scene === 'CLEARANCE' ? 'active' : ''}}" data-scene="CLEARANCE" bindtap="pickScene">企业清仓</view>
+    <view class="tab {{scene === 'WHOLESALE' ? 'active' : ''}}" data-scene="WHOLESALE" bindtap="pickScene">批发采购</view>
+  </view>
+  <view wx:if="{{loaded &amp;&amp; !busy &amp;&amp; !items.length}}" class="empty">该店铺当前筛选下暂无在售商品</view>
+  <block wx:for="{{items}}" wx:key="id">
+    <template is="goodsCard" data="{{item}}"/>
+  </block>
+  <view wx:if="{{busy}}" class="load-more">正在加载…</view>
+  <view wx:elif="{{cursor}}" class="load-more" bindtap="more">点击加载更多</view>
+</view>

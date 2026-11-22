@@ -1,1 +1,151 @@
-page{background:#f3f5f7;color:#182539;font-size:28rpx;line-height:1.65} .page{padding:28rpx 28rpx 80rpx}.hero{padding:24rpx 0}.hero .title{font-size:44rpx;font-weight:700}.muted{color:#69788b;font-size:24rpx}.card{background:white;border:1rpx solid #e3e8ef;border-radius:18rpx;padding:26rpx;margin:22rpx 0}.row{display:flex;gap:18rpx;align-items:center;flex-wrap:wrap}.row>*{flex:1}.price{font-size:36rpx;color:#b54716;font-weight:700}.label{font-weight:600;margin-top:18rpx}.error{background:#fff0ef;color:#9b241c;padding:22rpx;border-radius:12rpx;word-break:break-all}.note{background:#edf4fc;padding:22rpx;border-radius:12rpx}.tag{background:#e9eef4;padding:6rpx 16rpx;border-radius:10rpx;font-size:24rpx} input,textarea,picker{box-sizing:border-box;background:#f7f9fc;border:1rpx solid #dce3ec;border-radius:10rpx;padding:18rpx;margin:12rpx 0;width:100%}textarea{min-height:150rpx}button{margin:18rpx 0;border-radius:12rpx;font-size:28rpx}button.primary{background:#17477e;color:white}button.secondary{background:#edf1f6;color:#294867}image{max-width:100%;border-radius:12rpx}.mono{font-size:23rpx;word-break:break-all}.spacer{height:20rpx}.status{font-weight:600}navigator.link{display:inline-block;color:#17477e;margin:8rpx 16rpx 8rpx 0} .line{padding:18rpx 0;border-bottom:1rpx solid #e3e8ef}.danger{color:#9b241c}
+/* 全局样式：B2B 紧凑货架布局。保留 card/row/price/label/error/note/tag 等既有类名以兼容订单详情等页面。 */
+page{background:#f2f3f5;color:#222;font-size:26rpx;line-height:1.55}
+.page{padding:20rpx 20rpx 60rpx}
+.hero{padding:12rpx 0 16rpx}
+.hero .title{font-size:38rpx;font-weight:700}
+.muted{color:#888;font-size:22rpx}
+.card{background:#fff;border-radius:12rpx;padding:22rpx;margin:16rpx 0}
+.row{display:flex;gap:16rpx;align-items:center;flex-wrap:wrap}
+.row>*{flex:1}
+.row-between{display:flex;justify-content:space-between;align-items:center;gap:16rpx}
+.price{font-size:34rpx;color:#ff4000;font-weight:700}
+.label{font-weight:600;margin-top:16rpx;margin-bottom:6rpx}
+.error{background:#fff2ef;color:#c0281b;padding:18rpx 22rpx;border-radius:10rpx;margin:12rpx 0;word-break:break-all}
+.error-ref{color:#b07b74;font-size:20rpx;margin-top:6rpx}
+.note{background:#fff7e8;color:#8a5a00;padding:16rpx 20rpx;border-radius:10rpx;font-size:24rpx;margin:12rpx 0}
+.tag{display:inline-block;background:#f2f3f5;color:#555;padding:2rpx 12rpx;border-radius:6rpx;font-size:20rpx;margin:4rpx 8rpx 4rpx 0}
+input,textarea,picker{box-sizing:border-box;background:#f7f8fa;border:1rpx solid #e5e6eb;border-radius:8rpx;padding:16rpx;margin:10rpx 0;width:100%}
+textarea{min-height:140rpx}
+button{margin:14rpx 0;border-radius:40rpx;font-size:28rpx}
+button.primary{background:#ff6a00;color:#fff}
+button.secondary{background:#fff3e8;color:#ff6a00}
+image{max-width:100%;border-radius:8rpx}
+.mono{font-size:22rpx;color:#888;word-break:break-all}
+.spacer{height:20rpx}
+.status{font-weight:600}
+navigator.link,.text-link{display:inline-block;color:#2f6fbf;margin:8rpx 16rpx 8rpx 0;font-size:24rpx}
+.line{padding:16rpx 0;border-bottom:1rpx solid #f0f0f0}
+.line:last-child{border-bottom:0}
+.danger{color:#c0281b}
+
+/* 通用按钮（navigator / view 形态） */
+.btn{display:inline-block;text-align:center;padding:0 28rpx;height:64rpx;line-height:64rpx;border-radius:32rpx;font-size:26rpx;background:#f2f3f5;color:#333}
+.btn-primary{background:#ff6a00;color:#fff}
+.btn-ghost{background:#fff3e8;color:#ff6a00}
+.btn-disabled{background:#e5e6eb;color:#999}
+
+/* 状态块 */
+.state-card{background:#fff;border-radius:12rpx;padding:40rpx 24rpx;margin:16rpx 0;text-align:center}
+.state-title{font-size:30rpx;font-weight:600;margin-bottom:8rpx}
+.state-action{margin-top:20rpx}
+.empty{text-align:center;color:#999;padding:60rpx 0;background:#fff;border-radius:12rpx;margin:16rpx 0}
+.load-more{text-align:center;color:#888;padding:20rpx 0;font-size:24rpx}
+
+/* 搜索与筛选 */
+.search-bar{display:flex;align-items:center;background:#fff;border:2rpx solid #ff6a00;border-radius:36rpx;padding-left:24rpx;margin-bottom:16rpx;overflow:hidden}
+.search-bar input{flex:1;background:transparent;border:0;margin:0;padding:12rpx 0;height:56rpx;min-height:56rpx}
+.search-bar .search-btn{background:#ff6a00;color:#fff;padding:0 32rpx;height:72rpx;line-height:72rpx;font-size:26rpx}
+.chips{white-space:nowrap;margin-bottom:12rpx}
+.chip{display:inline-block;padding:6rpx 22rpx;margin-right:12rpx;border-radius:28rpx;background:#fff;color:#555;font-size:24rpx;border:1rpx solid #e5e6eb}
+.chip.active{background:#fff3e8;color:#ff6a00;border-color:#ff6a00;font-weight:600}
+
+/* 板块入口 */
+.entries{display:flex;gap:16rpx;margin-bottom:16rpx}
+.entry{flex:1;background:#fff;border-radius:12rpx;padding:18rpx 20rpx}
+.entry-title{font-size:30rpx;font-weight:700}
+.entry-clearance .entry-title{color:#d4380d}
+.entry-wholesale .entry-title{color:#0958d9}
+.quick-links{display:flex;justify-content:space-between;align-items:center;background:#fff;border-radius:12rpx;padding:14rpx 20rpx;margin-bottom:14rpx;font-size:24rpx}
+.section-head{display:flex;justify-content:space-between;align-items:center;margin:18rpx 0 10rpx;font-weight:600;font-size:28rpx}
+
+/* 商品卡片（行式，信息密集） */
+.goods{display:flex;background:#fff;border-radius:12rpx;padding:16rpx;margin-bottom:12rpx}
+.goods-thumb{width:200rpx;height:200rpx;flex:none;border-radius:8rpx;background:#f2f3f5;margin-right:18rpx}
+.goods-thumb-empty{display:flex;align-items:center;justify-content:center;color:#bbb;font-size:22rpx}
+.goods-body{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:space-between}
+.goods-title{font-size:28rpx;font-weight:500;line-height:1.4;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.goods-tags{margin:6rpx 0}
+.tag-red{background:#fff1f0;color:#cf1322}
+.tag-blue{background:#e6f4ff;color:#0958d9}
+.tag-orange{background:#fff3e8;color:#d46b08}
+.tag-green{background:#f6ffed;color:#389e0d}
+.tag-gray{background:#f2f3f5;color:#666}
+.price-row{display:flex;align-items:baseline;flex-wrap:wrap}
+.price-symbol{color:#ff4000;font-size:24rpx;font-weight:600}
+.price-num{color:#ff4000;font-size:36rpx;font-weight:700;margin-right:6rpx}
+.price-unit{color:#888;font-size:22rpx;margin-right:12rpx}
+.price-hint{color:#d46b08;font-size:22rpx}
+.goods-meta{color:#888;font-size:22rpx;display:flex;justify-content:space-between;align-items:center;margin-top:4rpx}
+.seller-link{color:#2f6fbf;font-size:22rpx;max-width:60%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sold-out{opacity:.58}
+
+/* 详情 */
+.swiper{height:580rpx;background:#fff;border-radius:12rpx;overflow:hidden}
+.swiper image{width:100%;height:580rpx;border-radius:0}
+.no-image{height:260rpx;display:flex;align-items:center;justify-content:center;color:#bbb;background:#fff;border-radius:12rpx}
+.price-panel{background:#fff;border-radius:12rpx;padding:22rpx;margin:14rpx 0}
+.tier-table{display:flex;border:1rpx solid #ffd8bf;border-radius:8rpx;overflow:hidden;margin:12rpx 0}
+.tier-cell{flex:1;text-align:center;padding:12rpx 6rpx;border-right:1rpx solid #ffd8bf;background:#fffaf5}
+.tier-cell:last-child{border-right:0}
+.tier-cell.on{background:#fff1e6}
+.tier-cell.on .tier-price{color:#ff4000}
+.tier-price{font-size:30rpx;font-weight:700;color:#333}
+.tier-qty{font-size:22rpx;color:#888}
+.kv{display:flex;padding:12rpx 0;border-bottom:1rpx solid #f5f5f5;font-size:26rpx;align-items:flex-start}
+.kv:last-child{border-bottom:0}
+.kv .k{width:156rpx;color:#888;flex:none}
+.kv .v{flex:1;min-width:0;word-break:break-all}
+.arrow{color:#bbb;margin-left:8rpx}
+.asset-row{display:flex;justify-content:space-between;padding:10rpx 14rpx;background:#f7f8fa;border-radius:8rpx;margin-top:8rpx;font-size:24rpx}
+.with-bottom-bar{padding-bottom:170rpx}
+.bottom-bar{position:fixed;left:0;right:0;bottom:0;display:flex;align-items:center;background:#fff;border-top:1rpx solid #eee;padding:12rpx 16rpx;padding-bottom:calc(12rpx + env(safe-area-inset-bottom));z-index:10}
+.bar-icon{width:100rpx;text-align:center;font-size:22rpx;color:#555;padding:6rpx 0}
+.bar-actions{flex:1;display:flex;gap:12rpx;justify-content:flex-end}
+.bar-actions .btn{flex:1;max-width:260rpx}
+
+/* 规格弹层 */
+.sheet-mask{position:fixed;left:0;right:0;top:0;bottom:0;background:rgba(0,0,0,.45);z-index:20}
+.sheet{position:fixed;left:0;right:0;bottom:0;background:#fff;border-radius:20rpx 20rpx 0 0;padding:24rpx 24rpx calc(24rpx + env(safe-area-inset-bottom));z-index:21;max-height:80vh;overflow-y:auto}
+.sheet-head{display:flex;margin-bottom:16rpx;padding-right:48rpx}
+.sheet-thumb{width:148rpx;height:148rpx;border-radius:8rpx;background:#f2f3f5;margin-right:18rpx;flex:none}
+.sheet-close{position:absolute;right:24rpx;top:18rpx;color:#999;font-size:36rpx;padding:0 10rpx}
+.spec-name{font-size:26rpx;font-weight:600;margin:16rpx 0 8rpx}
+.spec-value{display:inline-block;padding:8rpx 24rpx;margin:0 14rpx 14rpx 0;border-radius:8rpx;background:#f5f6f7;border:1rpx solid #f5f6f7;font-size:24rpx}
+.spec-value.on{background:#fff3e8;border-color:#ff6a00;color:#ff6a00;font-weight:600}
+.spec-value.off{color:#bbb;text-decoration:line-through}
+.stepper{display:flex;align-items:center}
+.stepper .step-btn{width:60rpx;height:56rpx;line-height:56rpx;text-align:center;background:#f2f3f5;border-radius:6rpx;font-size:32rpx;color:#333}
+.stepper .step-btn.off{color:#ccc}
+.stepper input{width:128rpx;height:56rpx;min-height:56rpx;margin:0 8rpx;padding:0 8rpx;text-align:center;background:#f7f8fa}
+.qty-row{display:flex;justify-content:space-between;align-items:center;margin:14rpx 0}
+.hint{color:#d46b08;font-size:22rpx;margin-top:6rpx}
+
+/* 店铺 */
+.shop-head{background:linear-gradient(180deg,#fff3e8,#fff);border-radius:12rpx;padding:24rpx;margin-bottom:16rpx}
+.shop-name{font-size:34rpx;font-weight:700}
+.tabs{display:flex;background:#fff;border-radius:12rpx;margin-bottom:14rpx;overflow:hidden}
+.tab{flex:1;text-align:center;padding:16rpx 0;color:#555;font-size:26rpx}
+.tab.active{color:#ff6a00;font-weight:600;border-bottom:4rpx solid #ff6a00}
+
+/* 进货车 */
+.cart-group{background:#fff;border-radius:12rpx;margin-bottom:16rpx;padding:8rpx 20rpx 18rpx}
+.group-head{display:flex;justify-content:space-between;align-items:center;padding:14rpx 0;border-bottom:1rpx solid #f2f2f2}
+.group-name{font-weight:600;font-size:28rpx;color:#222}
+.cart-line{display:flex;padding:18rpx 0;border-bottom:1rpx solid #f5f5f5}
+.check{width:54rpx;flex:none;padding-top:6rpx}
+.check-box{width:36rpx;height:36rpx;border-radius:50%;border:2rpx solid #ccc;text-align:center;line-height:36rpx;font-size:22rpx;color:#fff}
+.check-box.on{background:#ff6a00;border-color:#ff6a00}
+.line-body{flex:1;min-width:0}
+.line-foot{display:flex;justify-content:space-between;align-items:center;margin-top:10rpx;gap:12rpx}
+.line-status{color:#cf1322;font-size:22rpx;margin-top:6rpx}
+.link-btn{color:#888;font-size:22rpx;padding:4rpx 0 4rpx 14rpx}
+.group-foot{display:flex;justify-content:space-between;align-items:center;padding-top:16rpx;gap:16rpx}
+.mixed{background:#f6ffed;color:#389e0d;font-size:22rpx;padding:10rpx 14rpx;border-radius:8rpx;margin-top:10rpx}
+.mixed.short{background:#fff7e6;color:#d46b08}
+
+/* 订单列表与结算 */
+.account{display:flex;justify-content:space-between;align-items:center;background:#fff;border-radius:12rpx;padding:20rpx 22rpx;margin-bottom:14rpx}
+.order-card{background:#fff;border-radius:12rpx;padding:20rpx 22rpx;margin-bottom:12rpx}
+.order-head{display:flex;justify-content:space-between;align-items:center;font-size:24rpx;color:#888;margin-bottom:10rpx}
+.order-state{color:#ff6a00;font-weight:600}
+.summary-row{display:flex;justify-content:space-between;align-items:center;padding:8rpx 0;font-size:26rpx}

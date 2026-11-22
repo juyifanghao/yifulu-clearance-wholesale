@@ -1,0 +1,3 @@
+.seller-badge{display:inline-block;margin-left:8rpx;padding:0 10rpx;font-size:20rpx;line-height:32rpx;border-radius:6rpx;color:#fff;background:#ff6a00;vertical-align:middle}
+.seller-badge-factory{background:#0958d9}
+.seller-badge-merchant{background:#5c6b77}

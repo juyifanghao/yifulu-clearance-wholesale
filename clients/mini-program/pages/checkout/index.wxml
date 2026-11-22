@@ -1,1 +1,92 @@
-<view class="page"><view class="hero"><view class="title">确认订单</view><view class="muted">先生成服务端报价，再确认锁货。页面不是库存锁。</view></view><view class="error" wx:if="{{error}}">{{error}}</view><view class="card"><view class="label">收货方式</view><picker range="{{deliveryMethods}}" bindchange="pick">{{method==='SHIP'?'物流配送':'商家自提'}}</picker><input placeholder="收货人 / 提货人" value="{{receiver}}" data-field="receiver" bindinput="input"/><input placeholder="联系电话" value="{{phone}}" data-field="phone" bindinput="input"/><textarea placeholder="物流地址；自提请填写约定地点说明" value="{{address}}" data-field="address" bindinput="input"/><button bindtap="preview" loading="{{busy}}">生成 / 刷新服务端报价</button></view><view wx:if="{{quote}}" class="card"><view wx:for="{{quote.lines}}" wx:key="lineId" class="line">{{item.title}} × {{item.quantity}}　¥{{item.goodsText}}</view><view>货款：¥{{quote.goodsText}}</view><view>运费：¥{{quote.freightText}}</view><view class="price">合计 ¥{{quote.totalText}}</view><view class="muted">报价有效至 {{quote.expiresAt}}。提交时仍校验版本与库存；改变地址需重新预览。</view><button class="primary" bindtap="submit" disabled="{{busy}}">确认以上快照并创建订单</button></view></view>
+<import src="/templates/state.wxml"/>
+<view class="page">
+  <view class="note">
+    结算流程：填写收货信息 → 生成服务端权威报价快照 → 确认提交并锁定库存。
+  </view>
+  <template is="pageState" data="{{authState, error, errorRef}}"/>
+
+  <view wx:if="{{!selections.length}}" class="state-card">
+    <view class="state-title">尚未选择待结算商品</view>
+    <view class="muted">请从商品详情或进货车选择同一家店铺的商品进入结算。</view>
+    <view class="state-action">
+      <view class="btn btn-primary" bindtap="backCart">返回进货车</view>
+    </view>
+  </view>
+
+  <block wx:else="">
+    <view wx:if="{{previewItems.length}}" class="card">
+      <view class="row-between" style="margin-bottom:8rpx">
+        <text style="font-weight:600">{{shopName || '待结算商品清单'}}</text>
+        <text class="muted">共 {{previewItems.length}} 项</text>
+      </view>
+      <view wx:for="{{previewItems}}" wx:key="listingId" class="line">
+        <view class="row-between">
+          <text style="flex:1;font-weight:500">{{item.title}}</text>
+          <text style="font-weight:600">×{{item.quantity}} {{item.unit}}</text>
+        </view>
+        <view wx:if="{{item.specSummary}}" class="muted">{{item.specSummary}}</view>
+        <text wx:if="{{item.negotiated}}" class="tag tag-orange">按已接受议价单结算</text>
+      </view>
+    </view>
+
+    <view class="card">
+      <view class="label" style="margin-top:0">收货方式</view>
+      <view class="chips" style="margin-bottom:8rpx">
+        <view wx:if="{{allowShip}}" class="chip {{method === 'SHIP' ? 'active' : ''}}" data-method="SHIP" bindtap="pickMethod">快递物流</view>
+        <view wx:if="{{allowPickup}}" class="chip {{method === 'PICKUP' ? 'active' : ''}}" data-method="PICKUP" bindtap="pickMethod">到店自提（免运费）</view>
+      </view>
+      <view wx:if="{{method === 'PICKUP' &amp;&amp; shopPickupAddress}}" class="note" style="margin:8rpx 0">
+        商家自提地址：{{shopPickupAddress}}{{shopPhone ? '（电话 ' + shopPhone + '）' : ''}}
+      </view>
+
+      <view class="label">{{method === 'PICKUP' ? '提货人姓名' : '收货人姓名'}}</view>
+      <input placeholder="请输入真实姓名或联系人" value="{{receiver}}" data-field="receiver" bindinput="input"/>
+
+      <view class="label">联系电话</view>
+      <input type="number" placeholder="请输入联系手机号" value="{{phone}}" data-field="phone" bindinput="input"/>
+
+      <view class="label">{{method === 'PICKUP' ? '自提地点 / 提货备注' : '详细收货地址'}}</view>
+      <textarea placeholder="{{method === 'PICKUP' ? '请确认自提门店或备注预计提货时间' : '请填写省市区及详细门牌地址'}}" value="{{address}}" data-field="address" bindinput="input"/>
+
+      <button class="{{quote ? 'secondary' : 'primary'}}" bindtap="preview" loading="{{busy}}">
+        {{quote ? '重新生成服务端报价' : '生成服务端报价'}}
+      </button>
+    </view>
+
+    <view wx:if="{{quote}}" class="card">
+      <view class="row-between" style="padding-bottom:12rpx;border-bottom:1rpx solid #f0f0f0">
+        <text style="font-size:28rpx;font-weight:600">服务端核定结算单</text>
+        <text class="tag tag-orange">{{quote.deliveryText}}</text>
+      </view>
+
+      <view wx:for="{{quote.lines}}" wx:key="lineId" class="line">
+        <view class="row-between">
+          <text style="flex:1;font-weight:500">{{item.title}} × {{item.quantity}}</text>
+          <text style="font-weight:600">¥{{item.goodsText}}</text>
+        </view>
+        <view wx:if="{{item.unitPriceText}}" class="muted">核定单价 ¥{{item.unitPriceText}}</view>
+        <view wx:if="{{item.explain}}" class="muted" style="margin-top:4rpx">{{item.explain}}</view>
+      </view>
+
+      <view style="margin-top:12rpx">
+        <view class="summary-row">
+          <text class="muted">商品货款</text>
+          <text>¥{{quote.goodsText}}</text>
+        </view>
+        <view class="summary-row">
+          <text class="muted">运费</text>
+          <text>{{method === 'PICKUP' &amp;&amp; quote.freightCents === 0 ? '¥0.00（自提免运费）' : '¥' + quote.freightText}}</text>
+        </view>
+        <view class="summary-row" style="padding-top:12rpx;border-top:1rpx solid #f0f0f0">
+          <text style="font-weight:600">应付合计</text>
+          <text class="price">¥{{quote.totalText}}</text>
+        </view>
+      </view>
+
+      <view class="muted" style="margin-top:10rpx">
+        报价有效至 {{quote.expiresText}}。修改收货信息后须重新生成报价；点击下方按钮将校验库存并锁定订单。
+      </view>
+      <button class="primary" bindtap="submit" disabled="{{busy}}">确认报价并提交订单</button>
+    </view>
+  </block>
+</view>

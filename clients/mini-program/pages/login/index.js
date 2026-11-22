@@ -1,9 +1,13 @@
-const { api, run, form } = require("../../utils/ui");
+const ui = require("../../utils/ui");
+const { api, run, form } = ui;
 const config = require("../../config");
+
 Page({
   data: {
     busy: false,
     error: "",
+    errorRef: "",
+    authState: "",
     current: null,
     login: "",
     password: "",
@@ -20,7 +24,7 @@ Page({
       const code = await new Promise((resolve, reject) =>
         wx.login({
           success: (r) =>
-            r.code ? resolve(r.code) : reject(new Error("微信未返回code")),
+            r.code ? resolve(r.code) : reject(new Error("微信未返回登录凭证")),
           fail: reject,
         }),
       );
@@ -28,12 +32,12 @@ Page({
       api.setSession(result);
       this.setData({ current: result });
       wx.navigateBack({
-        fail: () => wx.reLaunch({ url: "/pages/home/index" }),
+        fail: () => ui.go("/pages/home/index"),
       });
     });
   },
   passwordLogin() {
-    if (!this.data.dev) return;
+    if (!this.data.dev) return Promise.resolve();
     return run(this, async () => {
       const result = await api.request("/api/auth/login", "POST", {
         login: this.data.login,
@@ -42,7 +46,7 @@ Page({
       api.setSession(result);
       this.setData({ current: result, password: "" });
       wx.navigateBack({
-        fail: () => wx.reLaunch({ url: "/pages/home/index" }),
+        fail: () => ui.go("/pages/home/index"),
       });
     });
   },
@@ -55,5 +59,8 @@ Page({
         this.setData({ current: null });
       }
     });
+  },
+  goHome() {
+    ui.go("/pages/home/index");
   },
 });

@@ -1,1 +1,54 @@
-<view class="page"><view class="hero"><view class="title">我的订单</view></view><view class="error" wx:if="{{error}}">{{error}}</view><button bindtap="refresh" loading="{{busy}}">刷新</button><view wx:if="{{!items.length &amp;&amp; !busy}}" class="card">暂无订单</view><navigator wx:for="{{items}}" wx:key="id" class="card" url="/pages/order/index?id={{item.id}}"><view class="status">{{item.stateText}} · {{item.scene==='CLEARANCE'?'企业清仓':'批发市场'}}</view><view class="mono">{{item.id}}</view><view>{{item.lines[0].title}}</view><view class="price">¥{{item.totalText}}</view></navigator><button wx:if="{{cursor}}" bindtap="more" disabled="{{busy}}">下一页</button></view>
+<import src="/templates/state.wxml"/>
+<view class="page">
+  <view wx:if="{{userId}}" class="account">
+    <view>
+      <view style="font-weight:600">买家账户</view>
+      <view class="mono">{{userId}}</view>
+    </view>
+    <view>
+      <navigator class="link" url="/pages/quotes/index" style="margin:0 20rpx 0 0">我的议价</navigator>
+      <navigator class="link" url="/pages/login/index" style="margin:0">切换/退出</navigator>
+    </view>
+  </view>
+
+  <view wx:if="{{authState !== 'LOGIN_REQUIRED'}}" class="tabs">
+    <view wx:for="{{tabs}}" wx:key="code" class="tab {{stateFilter === item.code ? 'active' : ''}}" data-code="{{item.code}}" bindtap="pickTab">{{item.name}}</view>
+  </view>
+
+  <template is="pageState" data="{{authState, error, errorRef}}"/>
+  <view wx:if="{{error &amp;&amp; authState !== 'LOGIN_REQUIRED'}}" class="load-more" bindtap="refresh">点击重试</view>
+
+  <view wx:if="{{loaded &amp;&amp; !busy &amp;&amp; !items.length &amp;&amp; authState !== 'LOGIN_REQUIRED'}}" class="empty">
+    当前筛选下暂无订单记录
+  </view>
+
+  <view wx:for="{{items}}" wx:key="id" class="order-card" data-id="{{item.id}}" bindtap="openOrder">
+    <view class="order-head">
+      <view>
+        <text class="tag {{item.scene === 'CLEARANCE' ? 'tag-red' : 'tag-blue'}}">{{item.sceneText}}</text>
+        <text wx:if="{{item.deliveryText}}" class="tag tag-gray">{{item.deliveryText}}</text>
+        <text class="mono">{{item.createdText || item.id}}</text>
+      </view>
+      <view class="order-state">
+        {{item.stateText}}{{item.subStatusText ? ' · ' + item.subStatusText : ''}}
+      </view>
+    </view>
+
+    <view wx:for="{{item.previewLines}}" wx:for-item="line" wx:key="lineId" class="row-between" style="padding:8rpx 0">
+      <view class="goods-title" style="flex:1;font-size:26rpx">{{line.title}}</view>
+      <view class="muted">×{{line.quantity}} · ¥{{line.goodsText}}</view>
+    </view>
+    <view wx:if="{{item.moreLineCount}}" class="muted">等共 {{item.lines.length}} 种商品</view>
+
+    <view class="row-between" style="margin-top:12rpx;padding-top:12rpx;border-top:1rpx solid #f5f5f5">
+      <text class="mono">单号 {{item.id}}</text>
+      <view>
+        <text class="muted">共 {{item.totalPieces}} 件（运费 ¥{{item.freightText}}）合计 </text>
+        <text class="price" style="font-size:30rpx">¥{{item.totalText}}</text>
+      </view>
+    </view>
+  </view>
+
+  <view wx:if="{{busy}}" class="load-more">正在加载订单…</view>
+  <view wx:elif="{{cursor}}" class="load-more" bindtap="more">点击加载下一页</view>
+</view>

@@ -1,3 +1,7 @@
 {
-  "navigationBarTitleText": "易富路交易市场"
+  "navigationBarTitleText": "易富路交易市场",
+  "enablePullDownRefresh": true,
+  "usingComponents": {
+    "seller-badge": "/components/seller-badge/index"
+  }
 }

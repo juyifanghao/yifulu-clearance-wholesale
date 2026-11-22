@@ -1,1 +1,22 @@
-<view class="page"><view class="hero"><view class="title">{{title}}</view><view class="muted">服务端价格与库存 · 先浏览后登录</view></view><view class="row"><input value="{{q}}" placeholder="搜索商品名称" bindinput="input"/><button bindtap="search" loading="{{busy}}">搜索</button></view><view class="error" wx:if="{{error}}">{{error}}</view><button wx:if="{{error}}" bindtap="search">重试</button><view wx:if="{{!busy &amp;&amp; !items.length}}" class="card">暂无匹配商品</view><navigator wx:for="{{items}}" wx:key="id" url="/pages/detail/index?id={{item.id}}" class="card"><view class="status">{{item.title}}</view><view class="muted">{{item.merchantName}} · {{item.available}}个销售单位可售</view><view class="price">¥{{item.priceText}}<text class="muted">{{item.saleMode==='TAKE_ALL'?' / 整批':' / 销售单位起'}}</text></view><view class="tag">{{item.availability}}</view></navigator><button wx:if="{{cursor}}" bindtap="more" loading="{{busy}}">继续加载</button><navigator class="link" url="/pages/cart/index">进货车</navigator><navigator class="link" url="/pages/orders/index">我的订单</navigator></view>
+<import src="/templates/state.wxml"/>
+<import src="/templates/goods.wxml"/>
+<view class="page">
+  <view class="search-bar">
+    <input value="{{q}}" placeholder="搜索清仓设备、尾货、撤场货架" confirm-type="search" bindinput="input" bindconfirm="search"/>
+    <view wx:if="{{q}}" class="link-btn" style="padding-right:16rpx" bindtap="clearSearch">清空</view>
+    <view class="search-btn" bindtap="search">搜索</view>
+  </view>
+  <scroll-view scroll-x="{{true}}" class="chips">
+    <view class="chip {{category === '' ? 'active' : ''}}" data-code="" bindtap="pickCategory">全部类目</view>
+    <view wx:for="{{categories}}" wx:key="code" class="chip {{category === item.code ? 'active' : ''}}" data-code="{{item.code}}" bindtap="pickCategory">{{item.name}}</view>
+  </scroll-view>
+  <template is="pageState" data="{{authState, error, errorRef}}"/>
+  <view wx:if="{{error}}" class="load-more" bindtap="search">点击重试</view>
+  <view wx:if="{{loaded &amp;&amp; !busy &amp;&amp; !items.length}}" class="empty">暂无匹配的清仓商品</view>
+  <block wx:for="{{items}}" wx:key="id">
+    <template is="goodsCard" data="{{item}}"/>
+  </block>
+  <view wx:if="{{busy}}" class="load-more">正在加载…</view>
+  <view wx:elif="{{cursor}}" class="load-more" bindtap="more">点击加载更多</view>
+  <view wx:elif="{{items.length}}" class="load-more">没有更多了</view>
+</view>

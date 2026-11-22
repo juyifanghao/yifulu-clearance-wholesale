@@ -1,3 +1,7 @@
 {
-  "navigationBarTitleText": "企业清仓"
+  "navigationBarTitleText": "企业清仓",
+  "enablePullDownRefresh": true,
+  "usingComponents": {
+    "seller-badge": "/components/seller-badge/index"
+  }
 }

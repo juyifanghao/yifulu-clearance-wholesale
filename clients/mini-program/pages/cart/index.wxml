@@ -1,1 +1,69 @@
-<view class="page"><view class="hero"><view class="title">进货车</view><view class="muted">保存在服务端。加车不占库存，提交时重新计价。</view></view><view class="error" wx:if="{{error}}">{{error}}</view><button bindtap="load" loading="{{busy}}">刷新</button><view wx:if="{{!groups.length &amp;&amp; !busy}}" class="card">进货车为空</view><view wx:for="{{groups}}" wx:for-item="group" wx:key="merchantId" class="card"><view class="status">{{group.name}}</view><view wx:for="{{group.items}}" wx:key="offerId" class="line"><view>{{item.title}}</view><input type="number" value="{{item.quantity}}" data-id="{{item.offerId}}" bindblur="edit" disabled="{{busy}}"/><button size="mini" data-id="{{item.offerId}}" bindtap="remove" disabled="{{busy}}">移除</button></view><button class="primary" data-id="{{group.merchantId}}" bindtap="checkout" disabled="{{busy}}">该商家单独结算</button></view></view>
+<import src="/templates/state.wxml"/>
+<view class="page">
+  <view wx:if="{{authState !== 'LOGIN_REQUIRED'}}" class="note">
+    加车不占用库存；一笔订单仅包含同一家店铺商品，请按店铺分别去结算。
+  </view>
+  <template is="pageState" data="{{authState, error, errorRef}}"/>
+  <view wx:if="{{loaded &amp;&amp; !busy &amp;&amp; !groups.length &amp;&amp; authState !== 'LOGIN_REQUIRED'}}" class="state-card">
+    <view class="state-title">进货车还是空的</view>
+    <view class="muted">批发商品可加入进货车按店铺合并下单；清仓商品支持直接购买。</view>
+    <view class="state-action">
+      <view class="btn btn-primary" bindtap="goBrowse">去批发市场选购</view>
+    </view>
+  </view>
+  <view wx:for="{{groups}}" wx:for-item="group" wx:key="merchantId" class="cart-group">
+    <view class="group-head">
+      <view class="group-name" bindtap="openShop" data-merchant-id="{{group.merchantId}}">
+        {{group.merchantName}} ›<seller-badge source="{{group}}"/>
+      </view>
+      <text class="muted">{{group.merchantActive ? '正常接单' : '暂停接单'}}</text>
+    </view>
+    <view wx:for="{{group.mixedViews}}" wx:for-item="mix" wx:key="id" class="mixed {{mix.satisfied ? '' : 'short'}}">
+      {{mix.text}}
+    </view>
+    <view wx:for="{{group.lines}}" wx:key="listingId" class="cart-line">
+      <view class="check" data-id="{{item.listingId}}" bindtap="toggle">
+        <view class="check-box {{item.selected ? 'on' : ''}}">{{item.selected ? '✓' : ''}}</view>
+      </view>
+      <view class="line-body">
+        <view class="row-between">
+          <view class="goods-title" style="flex:1" data-id="{{item.listingId}}" bindtap="openDetail">{{item.title}}</view>
+          <text class="link-btn" data-id="{{item.listingId}}" bindtap="remove">移除</text>
+        </view>
+        <view wx:if="{{item.specSummary}}" class="muted" style="margin-top:4rpx">{{item.specSummary}}</view>
+        <view wx:if="{{item.ruleText}}" class="muted" style="margin-top:2rpx">{{item.ruleText}}</view>
+        <view wx:if="{{item.versionChanged}}" class="hint">商品报价已更新，以下为最新阶梯价</view>
+        <view wx:if="{{item.statusText}}" class="line-status">{{item.statusText}}</view>
+        <view class="line-foot">
+          <view>
+            <view wx:if="{{item.hasPrice}}" class="price-row">
+              <text class="price-symbol">¥</text>
+              <text class="price-num" style="font-size:30rpx">{{item.unitPriceText}}</text>
+              <text class="price-unit">/{{item.unit}}</text>
+            </view>
+            <view wx:if="{{item.hasPrice}}" class="muted">小计 ¥{{item.subtotalText}}</view>
+          </view>
+          <view class="stepper">
+            <view class="step-btn {{item.canMinus ? '' : 'off'}}" data-id="{{item.listingId}}" data-delta="-1" bindtap="step">-</view>
+            <input type="number" value="{{item.quantity}}" data-id="{{item.listingId}}" bindblur="edit" confirm-type="done" bindconfirm="edit" disabled="{{busy}}"/>
+            <view class="step-btn {{item.canPlus ? '' : 'off'}}" data-id="{{item.listingId}}" data-delta="1" bindtap="step">+</view>
+          </view>
+        </view>
+      </view>
+    </view>
+    <view class="group-foot">
+      <view>
+        <view>
+          <text class="muted">已选 {{group.selectedCount}} 种 · 货款合计 </text>
+          <text class="price" style="font-size:32rpx">¥{{group.selectedGoodsText}}</text>
+        </view>
+        <view wx:if="{{group.checkoutHint}}" class="hint">{{group.checkoutHint}}</view>
+        <view wx:else="" class="muted">不含运费，下一步由服务端预览最终总价</view>
+      </view>
+      <view class="btn {{group.canCheckout &amp;&amp; !busy ? 'btn-primary' : 'btn-disabled'}}" data-id="{{group.merchantId}}" bindtap="checkout">
+        本店铺去结算
+      </view>
+    </view>
+  </view>
+  <view wx:if="{{busy}}" class="load-more">正在同步进货车…</view>
+</view>

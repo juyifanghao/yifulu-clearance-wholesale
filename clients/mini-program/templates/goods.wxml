@@ -1,0 +1,30 @@
+<!-- 商品行卡片：首页、清仓、批发、店铺共用。页面需实现 openDetail / openShop 并注册 seller-badge 组件。 -->
+<template name="goodsCard">
+  <view class="goods {{item.soldOut ? 'sold-out' : ''}}" bindtap="openDetail" data-id="{{item.id}}">
+    <image wx:if="{{item.thumb}}" class="goods-thumb" src="{{item.thumb}}" mode="aspectFill" lazy-load="{{true}}"/>
+    <view wx:else="" class="goods-thumb goods-thumb-empty">暂无图片</view>
+    <view class="goods-body">
+      <view>
+        <view class="goods-title">{{item.title}}</view>
+        <view class="goods-tags">
+          <text class="tag {{item.scene === 'CLEARANCE' ? 'tag-red' : 'tag-blue'}}">{{item.sceneText}}</text>
+          <text wx:if="{{item.saleModeText}}" class="tag tag-orange">{{item.saleModeText}}</text>
+          <text wx:if="{{item.conditionText}}" class="tag tag-gray">{{item.conditionText}}</text>
+          <text wx:if="{{item.negotiable}}" class="tag tag-orange">可议价</text>
+          <text wx:if="{{item.moqText}}" class="tag tag-orange">{{item.moqText}}</text>
+          <text wx:if="{{item.categoryText}}" class="tag tag-gray">{{item.categoryText}}</text>
+        </view>
+      </view>
+      <view class="price-row">
+        <text class="price-symbol">¥</text>
+        <text class="price-num">{{item.priceText}}</text>
+        <text class="price-unit">/{{item.unitText}}</text>
+        <text wx:if="{{item.tierHint}}" class="price-hint">{{item.tierHint}}</text>
+      </view>
+      <view class="goods-meta">
+        <view class="seller-link" catchtap="openShop" data-merchant-id="{{item.merchantId}}">{{item.merchantName}} ›<seller-badge source="{{item}}"/></view>
+        <text>{{item.stockText}}{{item.location ? ' · ' + item.location : ''}}</text>
+      </view>
+    </view>
+  </view>
+</template>

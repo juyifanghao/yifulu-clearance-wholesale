@@ -17,6 +17,10 @@
       "result": "PASS"
     },
     {
+      "name": "JSON clients\\mini-program\\components\\seller-badge\\index.json",
+      "result": "PASS"
+    },
+    {
       "name": "JSON clients\\mini-program\\pages\\aftersales\\index.json",
       "result": "PASS"
     },
@@ -54,6 +58,10 @@
     },
     {
       "name": "JSON clients\\mini-program\\pages\\quotes\\index.json",
+      "result": "PASS"
+    },
+    {
+      "name": "JSON clients\\mini-program\\pages\\shop\\index.json",
       "result": "PASS"
     },
     {
@@ -133,6 +141,10 @@
       "result": "PASS"
     },
     {
+      "name": "JS clients\\mini-program\\components\\seller-badge\\index.js",
+      "result": "PASS"
+    },
+    {
       "name": "JS clients\\mini-program\\config.js",
       "result": "PASS"
     },
@@ -185,11 +197,19 @@
       "result": "PASS"
     },
     {
+      "name": "JS clients\\mini-program\\pages\\shop\\index.js",
+      "result": "PASS"
+    },
+    {
       "name": "JS clients\\mini-program\\pages\\wholesale\\index.js",
       "result": "PASS"
     },
     {
       "name": "JS clients\\mini-program\\utils\\api.js",
+      "result": "PASS"
+    },
+    {
+      "name": "JS clients\\mini-program\\utils\\errors.js",
       "result": "PASS"
     },
     {
@@ -241,6 +261,10 @@
       "result": "PASS"
     },
     {
+      "name": "WXML XML-shape clients\\mini-program\\components\\seller-badge\\index.wxml",
+      "result": "PASS"
+    },
+    {
       "name": "WXML XML-shape clients\\mini-program\\pages\\aftersales\\index.wxml",
       "result": "PASS"
     },
@@ -281,7 +305,19 @@
       "result": "PASS"
     },
     {
+      "name": "WXML XML-shape clients\\mini-program\\pages\\shop\\index.wxml",
+      "result": "PASS"
+    },
+    {
       "name": "WXML XML-shape clients\\mini-program\\pages\\wholesale\\index.wxml",
+      "result": "PASS"
+    },
+    {
+      "name": "WXML XML-shape clients\\mini-program\\templates\\goods.wxml",
+      "result": "PASS"
+    },
+    {
+      "name": "WXML XML-shape clients\\mini-program\\templates\\state.wxml",
       "result": "PASS"
     },
     {
@@ -297,7 +333,7 @@
       "result": "PASS"
     }
   ],
-  "passed": 74,
+  "passed": 83,
   "failed": 0,
   "limits": "JSON/XML/Node syntax, Dockerfile version, and report-to-result consistency only. NOT actual WXML compiler or Maven/Spring/MySQL."
 }

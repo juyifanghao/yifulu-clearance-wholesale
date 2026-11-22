@@ -1,0 +1,1 @@
+<text wx:if="{{label}}" class="seller-badge seller-badge-{{tone}}">{{label}}</text>
