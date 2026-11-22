@@ -6,24 +6,31 @@ GitHub 仓库：[ProfessorZJH/yifulu-clearance-wholesale](https://github.com/Pro
 
 本版本增加 `clients/admin-web` 管理端候选工程：默认使用可重复演示数据，设置 `VITE_LIVE_MODE=true` 后通过 `/api/auth`、`/api/me`、`/api/query` 和 `/api/commands` 连接真实后端。商品图片证据上传、清仓基础发布、批发基础发布、商品审核/下架和售后列表已经接入真实命令；前端权限只是界面辅助，服务端仍是最终授权来源。
 
-> 本包已交付业务规则与候选代码，并附实际本地验证记录。**不是已获业务/法务批准、已通过真实MySQL、已通过Spring Boot运行或微信实付验收的上线包。** 未验证的边界和未实现的产品外围功能均列在文档中。无内置真实商户密钥或默认管理员密码。
+> 本包已交付业务规则与候选代码，并附实际本地验证记录。**不是已获业务/法务批准、已完成生产压测或微信实付验收的上线包。** 已有隔离 MySQL 与 Spring Boot 冒烟记录，见 `verification/results/`；它们不等于生产验收。 未验证的边界和未实现的产品外围功能均列在文档中。无内置真实商户密钥或默认管理员密码。
+
+## 当前产品状态（2026-11-22）
+
+目前没有老板或业务方签收的书面需求。现有代码可作为“企业清仓 + 线上批发”的演示和试点底座；综合 B2B vNext 文档是候选设计，不是当前开发承诺。先看 [产品现状与规划](docs/product/00-产品现状与规划.md) 、[老板需求确认清单](docs/product/01-老板需求确认清单.md) 和 [第一阶段试点方案草案](docs/product/02-第一阶段试点方案草案.md)。
 
 ## 1. 从哪里开始
 
 | 路径 | 内容 |
 |---|---|
+| `docs/product/00-产品现状与规划.md` | 当前产品判断、试点路线和候选文档状态 |
+| `docs/product/01-老板需求确认清单.md` | 需要业务方确认的问题与记录表 |
+| `docs/product/02-第一阶段试点方案草案.md` | 基于最新已知信息的公司自营试点草案 |
 | `docs/HANDOFF.md` | 新工程师最短接手路径、五条主链路、权限和 ID 规则 |
 | `docs/演示手册-混合B2B双板块.md` | 一键本地演示（`python tools/run_demo.py`）与三端分幕操作手册 |
 | `docs/review/01-PRD与四色模型评审闭环.md` | 首轮不通过问题、修订、复审结论和上线门槛 |
-| `docs/01-产品PRD-v1.1-工程评审修订版.md` | 独立双板块完整产品基线；区分确认、工程默认、经营待决策 |
+| `docs/01-产品PRD-v1.1-工程评审修订版.md` | 当前 v2.1 实现对应的 PRD；不是业务方签收文件 |
 | `docs/02-四色建模与DDD确认-v1.1.md` | 四条彩色Mermaid链路、聚合、状态、事务及不变量 |
-| `docs/sdd/SDD-000～014*` | 15份新SDD，不能使用旧采购版同编号替代 |
+| `docs/sdd/SDD-000～014*` | 当前 v2.1 实现相关 SDD；SDD-015/016 是 vNext 候选设计 |
 | `docs/04-需求实现验收追踪矩阵.md` | 需求—代码—测试—外部待验收 |
-| `docs/api/openapi.json` | 从52条实际命令和record生成的76条路径契约 |
+| `docs/api/openapi.json` | 从 55 个实际命令和 record 生成的 80 条路径契约 |
 | `docs/验收手册.md` | Windows/命令行/真实MySQL/多角色/微信/故障验收 |
 | `docs/微信接入与资金边界.md` | DIRECT/PARTNER候选适配与默认关闭门槛 |
 | `verification/results/` | 本轮实际运行日志与机器可读结果 |
-| `clients/mini-program/` | 新独立原生微信小程序，11个页面 |
+| `clients/mini-program/` | 新独立原生微信小程序，12 个页面 |
 | `clients/admin-web/` | 唯一的平台端、商家端和买家预览前端源码 |
 | `tools/legacy-operator/` | 历史排障操作台，不随应用发布 |
 
