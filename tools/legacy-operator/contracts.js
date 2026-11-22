@@ -65,6 +65,11 @@ window.MARKET_CONTRACTS = {
         "$ref": "#/components/schemas/CommandsClearanceRevise"
       }
     },
+    "dispatch.ship": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsDispatchShip"
+      }
+    },
     "evidence.upload": {
       "schema": {
         "$ref": "#/components/schemas/CommandsEvidenceUpload"
@@ -240,6 +245,11 @@ window.MARKET_CONTRACTS = {
         "$ref": "#/components/schemas/CommandsRoleUpdate"
       }
     },
+    "shipment.correctTracking": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsCorrectTracking"
+      }
+    },
     "shipment.create": {
       "schema": {
         "$ref": "#/components/schemas/CommandsShip"
@@ -253,6 +263,31 @@ window.MARKET_CONTRACTS = {
     "shipment.receive": {
       "schema": {
         "$ref": "#/components/schemas/CommandsReceive"
+      }
+    },
+    "supplier.create": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsSupplierCreate"
+      }
+    },
+    "supplier.revokeApiKey": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsSupplierId"
+      }
+    },
+    "supplier.setMembers": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsSupplierMembersSet"
+      }
+    },
+    "supplier.setState": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsSupplierStateChange"
+      }
+    },
+    "supplier.update": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsSupplierUpdate"
       }
     },
     "wholesale.create": {
@@ -627,6 +662,10 @@ window.MARKET_CONTRACTS = {
           "format": "date-time",
           "type": "string"
         },
+        "fulfillmentMode": {
+          "nullable": true,
+          "type": "string"
+        },
         "merchantId": {
           "type": "string"
         },
@@ -638,6 +677,19 @@ window.MARKET_CONTRACTS = {
           "type": "integer"
         },
         "saleMode": {
+          "type": "string"
+        },
+        "supplierCostCents": {
+          "format": "int64",
+          "nullable": true,
+          "type": "integer"
+        },
+        "supplierId": {
+          "nullable": true,
+          "type": "string"
+        },
+        "supplierSkuCode": {
+          "nullable": true,
           "type": "string"
         },
         "title": {
@@ -684,6 +736,10 @@ window.MARKET_CONTRACTS = {
           "format": "date-time",
           "type": "string"
         },
+        "fulfillmentMode": {
+          "nullable": true,
+          "type": "string"
+        },
         "lotId": {
           "type": "string"
         },
@@ -693,6 +749,19 @@ window.MARKET_CONTRACTS = {
         "priceCents": {
           "format": "int64",
           "type": "integer"
+        },
+        "supplierCostCents": {
+          "format": "int64",
+          "nullable": true,
+          "type": "integer"
+        },
+        "supplierId": {
+          "nullable": true,
+          "type": "string"
+        },
+        "supplierSkuCode": {
+          "nullable": true,
+          "type": "string"
         },
         "title": {
           "type": "string"
@@ -728,6 +797,66 @@ window.MARKET_CONTRACTS = {
         "orderId",
         "paymentId",
         "bankCheckReference"
+      ],
+      "type": "object"
+    },
+    "CommandsCorrectTracking": {
+      "additionalProperties": false,
+      "properties": {
+        "carrier": {
+          "type": "string"
+        },
+        "carrierCode": {
+          "nullable": true,
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "shipmentId": {
+          "type": "string"
+        },
+        "trackingNo": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "shipmentId",
+        "carrier",
+        "trackingNo",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "CommandsDispatchShip": {
+      "additionalProperties": false,
+      "properties": {
+        "carrier": {
+          "type": "string"
+        },
+        "carrierCode": {
+          "nullable": true,
+          "type": "string"
+        },
+        "dispatchId": {
+          "type": "string"
+        },
+        "quantities": {
+          "additionalProperties": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "type": "object"
+        },
+        "trackingNo": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "dispatchId",
+        "quantities",
+        "carrier",
+        "trackingNo"
       ],
       "type": "object"
     },
@@ -1466,6 +1595,10 @@ window.MARKET_CONTRACTS = {
         "carrier": {
           "type": "string"
         },
+        "carrierCode": {
+          "nullable": true,
+          "type": "string"
+        },
         "orderId": {
           "type": "string"
         },
@@ -1577,6 +1710,150 @@ window.MARKET_CONTRACTS = {
       ],
       "type": "object"
     },
+    "CommandsSupplierApiShip": {
+      "additionalProperties": false,
+      "properties": {
+        "carrier": {
+          "type": "string"
+        },
+        "carrierCode": {
+          "nullable": true,
+          "type": "string"
+        },
+        "dispatchId": {
+          "type": "string"
+        },
+        "externalShipmentNo": {
+          "type": "string"
+        },
+        "quantities": {
+          "additionalProperties": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "type": "object"
+        },
+        "trackingNo": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "dispatchId",
+        "externalShipmentNo",
+        "quantities",
+        "carrier",
+        "trackingNo"
+      ],
+      "type": "object"
+    },
+    "CommandsSupplierCreate": {
+      "additionalProperties": false,
+      "properties": {
+        "contactName": {
+          "nullable": true,
+          "type": "string"
+        },
+        "contactPhone": {
+          "nullable": true,
+          "type": "string"
+        },
+        "merchantId": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "note": {
+          "nullable": true,
+          "type": "string"
+        }
+      },
+      "required": [
+        "merchantId",
+        "name"
+      ],
+      "type": "object"
+    },
+    "CommandsSupplierId": {
+      "additionalProperties": false,
+      "properties": {
+        "supplierId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "supplierId"
+      ],
+      "type": "object"
+    },
+    "CommandsSupplierMembersSet": {
+      "additionalProperties": false,
+      "properties": {
+        "memberUserIds": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "supplierId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "supplierId",
+        "memberUserIds"
+      ],
+      "type": "object"
+    },
+    "CommandsSupplierStateChange": {
+      "additionalProperties": false,
+      "properties": {
+        "reason": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "supplierId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "supplierId",
+        "state",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "CommandsSupplierUpdate": {
+      "additionalProperties": false,
+      "properties": {
+        "contactName": {
+          "nullable": true,
+          "type": "string"
+        },
+        "contactPhone": {
+          "nullable": true,
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "note": {
+          "nullable": true,
+          "type": "string"
+        },
+        "supplierId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "supplierId",
+        "name"
+      ],
+      "type": "object"
+    },
     "CommandsTestPayment": {
       "additionalProperties": false,
       "properties": {
@@ -1666,6 +1943,10 @@ window.MARKET_CONTRACTS = {
         "description": {
           "type": "string"
         },
+        "fulfillmentMode": {
+          "nullable": true,
+          "type": "string"
+        },
         "images": {
           "items": {
             "type": "string"
@@ -1703,6 +1984,19 @@ window.MARKET_CONTRACTS = {
         "stock": {
           "format": "int32",
           "type": "integer"
+        },
+        "supplierCostCents": {
+          "format": "int64",
+          "nullable": true,
+          "type": "integer"
+        },
+        "supplierId": {
+          "nullable": true,
+          "type": "string"
+        },
+        "supplierSkuCode": {
+          "nullable": true,
+          "type": "string"
         },
         "tiers": {
           "items": {
@@ -1758,6 +2052,10 @@ window.MARKET_CONTRACTS = {
           "format": "int64",
           "type": "integer"
         },
+        "fulfillmentMode": {
+          "nullable": true,
+          "type": "string"
+        },
         "images": {
           "items": {
             "type": "string"
@@ -1774,6 +2072,19 @@ window.MARKET_CONTRACTS = {
           },
           "nullable": true,
           "type": "object"
+        },
+        "supplierCostCents": {
+          "format": "int64",
+          "nullable": true,
+          "type": "integer"
+        },
+        "supplierId": {
+          "nullable": true,
+          "type": "string"
+        },
+        "supplierSkuCode": {
+          "nullable": true,
+          "type": "string"
         },
         "title": {
           "type": "string"

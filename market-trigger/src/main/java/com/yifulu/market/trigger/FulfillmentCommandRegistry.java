@@ -11,8 +11,9 @@ public final class FulfillmentCommandRegistry {
         return List.of(
                 new CommandSpec<>("shipment.create", Commands.Ship.class, fulfillment::ship),
                 new CommandSpec<>("shipment.receive", Commands.Receive.class, fulfillment::receive),
-                new CommandSpec<>("shipment.pickup", Commands.Pickup.class, fulfillment::pickup)
+                new CommandSpec<>("shipment.pickup", Commands.Pickup.class, fulfillment::pickup),
+                new CommandSpec<>("shipment.correctTracking", Commands.CorrectTracking.class, fulfillment::correctTracking),
+                new CommandSpec<>("dispatch.ship", Commands.DispatchShip.class, fulfillment::dispatchShip)
         );
     }
 }
-

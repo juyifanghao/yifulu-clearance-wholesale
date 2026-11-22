@@ -1,0 +1,180 @@
+package com.yifulu.market.cases;
+
+import com.yifulu.market.domain.fulfillment.FulfillmentDispatch;
+import com.yifulu.market.domain.fulfillment.Shipment;
+import com.yifulu.market.domain.merchant.Supplier;
+import com.yifulu.market.domain.shared.Actor;
+import com.yifulu.market.domain.shared.Repository;
+import com.yifulu.market.domain.trade.TradeOrder;
+import com.yifulu.market.types.Checks;
+import java.time.Instant;
+import java.util.*;
+
+/** 按供应商汇总代发订单明细与参考结算成本，支撑第一阶段线下对账（CSV/JSON 导出）。 */
+public final class SupplierReconciliationQueryService {
+    private final CaseSupport s;
+
+    public SupplierReconciliationQueryService(CaseSupport support) {
+        this.s = support;
+    }
+
+    public Map<String, Object> report(Actor actor, String merchantId, String supplierId, Instant from, Instant to) {
+        return s.uow.readOnly(tx -> {
+            s.user(tx, actor);
+            String resolvedMerchant = blank(merchantId);
+            String resolvedSupplier = blank(supplierId);
+            if (resolvedMerchant != null) {
+                resolvedMerchant = Checks.text(resolvedMerchant, "MERCHANT", 80);
+                if (!s.hasMerchantAny(tx, actor, resolvedMerchant, Set.of("merchant.order.read", "merchant.order.ship"))) {
+                    s.platform(tx, actor, "platform.reconciliation.read");
+                }
+            } else {
+                s.platform(tx, actor, "platform.reconciliation.read");
+            }
+            if (resolvedSupplier != null) {
+                resolvedSupplier = Checks.text(resolvedSupplier, "SUPPLIER_ID", 80);
+            }
+
+            var supplierNames = new HashMap<String, String>();
+            String sCursor = null;
+            do {
+                var page = tx.query(Supplier.class, new Repository.Query(null, resolvedMerchant, null, sCursor, 100));
+                for (var sup : page) supplierNames.put(sup.id(), sup.name());
+                sCursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
+            } while (sCursor != null);
+
+            var shipmentsByOrder = new HashMap<String, List<Shipment>>();
+            String shCursor = null;
+            do {
+                var page = tx.query(Shipment.class, new Repository.Query(null, resolvedMerchant, null, shCursor, 100));
+                for (var sh : page) {
+                    if ("SUPPLIER_DROPSHIP".equals(sh.fulfillmentMode())) {
+                        shipmentsByOrder.computeIfAbsent(sh.orderId(), k -> new ArrayList<>()).add(sh);
+                    }
+                }
+                shCursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
+            } while (shCursor != null);
+
+            var rows = new ArrayList<Map<String, Object>>();
+            long totalOrderedQty = 0, totalShippedQty = 0, totalReceivedQty = 0;
+            long totalShippedCostCents = 0, totalReceivedCostCents = 0;
+            int refundedOrderCount = 0;
+
+            String dCursor = null;
+            do {
+                var page = tx.query(FulfillmentDispatch.class,
+                        new Repository.Query(resolvedSupplier, resolvedMerchant, null, dCursor, 100));
+                for (var d : page) {
+                    if (from != null && d.createdAt().isBefore(from)) continue;
+                    if (to != null && d.createdAt().isAfter(to)) continue;
+                    var orderOpt = tx.find(TradeOrder.class, d.orderId());
+                    String orderState = orderOpt.map(TradeOrder::state).orElse("UNKNOWN");
+                    String paymentState = orderOpt.map(TradeOrder::paymentState).orElse("UNKNOWN");
+                    long refundedCents = orderOpt.map(o -> o.refundBudget().refunded()).orElse(0L);
+                    long heldRefundCents = orderOpt.map(o -> o.refundBudget().held()).orElse(0L);
+                    Map<String, Integer> orderReceived = orderOpt.map(TradeOrder::received).orElse(Map.of());
+                    if (refundedCents > 0 || heldRefundCents > 0) refundedOrderCount++;
+
+                    var matchingShipments = shipmentsByOrder.getOrDefault(d.orderId(), List.of()).stream()
+                            .filter(sh -> sh.supplierId().equals(d.supplierId()))
+                            .toList();
+                    String trackingSummary = matchingShipments.stream()
+                            .map(sh -> sh.carrier() + ":" + sh.trackingNo() + "(" + sh.trackingSource() + ")")
+                            .collect(java.util.stream.Collectors.joining("; "));
+
+                    for (var line : d.lines()) {
+                        int ordered = line.quantity();
+                        int shipped = d.shipped().getOrDefault(line.lineId(), 0);
+                        int received = Math.min(ordered, orderReceived.getOrDefault(line.lineId(), 0));
+                        long unitCost = line.supplierCostCents() == null ? 0L : line.supplierCostCents();
+                        long shippedCost = Math.multiplyExact(unitCost, shipped);
+                        long receivedCost = Math.multiplyExact(unitCost, received);
+
+                        totalOrderedQty += ordered;
+                        totalShippedQty += shipped;
+                        totalReceivedQty += received;
+                        totalShippedCostCents = Math.addExact(totalShippedCostCents, shippedCost);
+                        totalReceivedCostCents = Math.addExact(totalReceivedCostCents, receivedCost);
+
+                        var row = new LinkedHashMap<String, Object>();
+                        row.put("dispatchId", d.id());
+                        row.put("merchantId", d.merchantId());
+                        row.put("supplierId", d.supplierId());
+                        row.put("supplierName", supplierNames.getOrDefault(d.supplierId(), ""));
+                        row.put("orderId", d.orderId());
+                        row.put("scene", d.scene());
+                        row.put("lineId", line.lineId());
+                        row.put("title", line.title());
+                        row.put("supplierSkuCode", line.supplierSkuCode());
+                        row.put("orderedQty", ordered);
+                        row.put("shippedQty", shipped);
+                        row.put("receivedQty", received);
+                        row.put("unitCostCents", line.supplierCostCents());
+                        row.put("shippedCostCents", line.supplierCostCents() == null ? null : shippedCost);
+                        row.put("receivedCostCents", line.supplierCostCents() == null ? null : receivedCost);
+                        row.put("dispatchState", d.state());
+                        row.put("orderState", orderState);
+                        row.put("paymentState", paymentState);
+                        row.put("refundedCents", refundedCents);
+                        row.put("heldRefundCents", heldRefundCents);
+                        row.put("trackingSummary", trackingSummary);
+                        row.put("createdAt", d.createdAt());
+                        rows.add(row);
+                    }
+                }
+                dCursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
+            } while (dCursor != null);
+
+            var summary = new LinkedHashMap<String, Object>();
+            summary.put("rowCount", rows.size());
+            summary.put("orderedQty", totalOrderedQty);
+            summary.put("shippedQty", totalShippedQty);
+            summary.put("receivedQty", totalReceivedQty);
+            summary.put("estimatedShippedCostCents", totalShippedCostCents);
+            summary.put("estimatedReceivedCostCents", totalReceivedCostCents);
+            summary.put("refundedOrderCount", refundedOrderCount);
+
+            var out = new LinkedHashMap<String, Object>();
+            out.put("merchantId", resolvedMerchant == null ? "" : resolvedMerchant);
+            out.put("supplierId", resolvedSupplier == null ? "" : resolvedSupplier);
+            out.put("generatedAt", s.now());
+            out.put("summary", summary);
+            out.put("rows", rows);
+            return out;
+        });
+    }
+
+    @SuppressWarnings("unchecked")
+    public String toCsv(Map<String, Object> report) {
+        var sb = new StringBuilder("\uFEFF");
+        var headers = List.of("dispatchId", "merchantId", "supplierId", "supplierName", "orderId", "scene",
+                "lineId", "title", "supplierSkuCode", "orderedQty", "shippedQty", "receivedQty",
+                "unitCostCents", "shippedCostCents", "receivedCostCents",
+                "dispatchState", "orderState", "paymentState", "refundedCents", "heldRefundCents",
+                "trackingSummary", "createdAt");
+        sb.append(String.join(",", headers)).append("\r\n");
+        var rows = (List<Map<String, Object>>) report.getOrDefault("rows", List.of());
+        for (var row : rows) {
+            for (int i = 0; i < headers.size(); i++) {
+                if (i > 0) sb.append(',');
+                sb.append(csvCell(row.get(headers.get(i))));
+            }
+            sb.append("\r\n");
+        }
+        return sb.toString();
+    }
+
+    private static String csvCell(Object val) {
+        if (val == null) return "";
+        String s = val.toString();
+        if (!s.isEmpty() && "=+-@\t\r".indexOf(s.charAt(0)) >= 0) s = "'" + s;
+        if (s.contains(",") || s.contains("\"") || s.contains("\n") || s.contains("\r")) {
+            return "\"" + s.replace("\"", "\"\"") + "\"";
+        }
+        return s;
+    }
+
+    private static String blank(String value) {
+        return value == null || value.isBlank() ? null : value.strip();
+    }
+}

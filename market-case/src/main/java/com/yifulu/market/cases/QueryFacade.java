@@ -3,6 +3,7 @@ package com.yifulu.market.cases;
 import com.yifulu.market.domain.cart.Cart;
 import com.yifulu.market.domain.catalog.Category;
 import com.yifulu.market.domain.shared.*;
+import java.time.Instant;
 import java.util.*;
 
 /** HTTP 查询入口；按读模型职责委派，不承载具体授权或组装逻辑。 */
@@ -11,6 +12,7 @@ public final class QueryFacade {
     private final CatalogQueryService catalog;
     private final DashboardQueryService dashboard;
     private final ResourceQueryService resources;
+    private final SupplierReconciliationQueryService supplierReconciliation;
 
     public QueryFacade(CaseSupport support) {
         this.identity = new IdentityQueryService(support);
@@ -18,6 +20,7 @@ public final class QueryFacade {
         var access = new ReadAccessPolicy(support);
         this.dashboard = new DashboardQueryService(support);
         this.resources = new ResourceQueryService(support, access);
+        this.supplierReconciliation = new SupplierReconciliationQueryService(support);
     }
 
     public Map<String, Object> me(Actor actor) {
@@ -76,7 +79,33 @@ public final class QueryFacade {
             String cursor,
             String state
     ) {
-        return resources.list(actor, view, scope, merchantId, cursor, state);
+        return resources.list(actor, view, scope, merchantId, null, cursor, state);
+    }
+
+    public ReadPage list(
+            Actor actor,
+            String view,
+            String scope,
+            String merchantId,
+            String supplierId,
+            String cursor,
+            String state
+    ) {
+        return resources.list(actor, view, scope, merchantId, supplierId, cursor, state);
+    }
+
+    public Map<String, Object> supplierReconciliation(
+            Actor actor,
+            String merchantId,
+            String supplierId,
+            Instant from,
+            Instant to
+    ) {
+        return supplierReconciliation.report(actor, merchantId, supplierId, from, to);
+    }
+
+    public String supplierReconciliationCsv(Map<String, Object> report) {
+        return supplierReconciliation.toCsv(report);
     }
 }
 

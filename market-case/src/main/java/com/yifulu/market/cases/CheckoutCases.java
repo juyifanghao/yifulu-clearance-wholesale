@@ -28,7 +28,7 @@ public final class CheckoutCases {
             long price=lot.total(pick.quantity());String basis=lot.saleMode().equals("TAKE_ALL")?"LOT_TOTAL":"PIECE_PRICE";String quotation=pick.quotationId()==null?"":pick.quotationId();
             if(!quotation.isBlank()){var q=tx.get(Quotation.class,quotation);q.validate(a.userId(),lot.id(),lot.version(),lot.saleMode(),pick.quantity(),s.now());price=q.goodsTotalCents();basis="NEGOTIATED_GOODS_TOTAL";versions.put("quotation:"+q.id(),q.version());if(q.expiresAt().isBefore(expiry))expiry=q.expiresAt();}
             if(lot.expiresAt().isBefore(expiry))expiry=lot.expiresAt();
-            lines.add(new OrderLine(lot.id(),listing.id(),lot.id(),lot.version(),lot.title(),pick.quantity(),price,basis,s.codec.encode(lot),quotation));
+            lines.add(new OrderLine(lot.id(),listing.id(),lot.id(),lot.version(),lot.title(),pick.quantity(),price,basis,s.codec.encode(lot.publicDisclosureMap()),quotation,lot.fulfillmentMode(),lot.supplierId(),lot.supplierSkuCode()));
             String explain=!quotation.isBlank()?"清仓议价单 "+quotation+" 锁定商品总价 "+price+" 分（原挂牌价 "+lot.unitOrLotPriceCents()+" 分）":lot.saleMode().equals("TAKE_ALL")?"清仓整批一口价（固定1批，包含全部资产明细，不按资产件数相乘）":"清仓按件计价：单价 "+lot.unitOrLotPriceCents()+" 分 × "+pick.quantity()+" 件";
             pricing.add(new LinePricing(lot.id(),listing.id(),"CLEARANCE",basis,pick.quantity(),1,1,1,lot.unitOrLotPriceCents(),price,"",false,explain));
             versions.put("clearance:"+lot.id(),lot.version());versions.put("listing:"+listing.id(),listing.version());feeByProduct.put(lot.id(),lot.deliveryFeeCents());
@@ -38,7 +38,7 @@ public final class CheckoutCases {
             var policies=new HashMap<String,MixedBatchPolicy>();
             for(var group:groupOffers.entrySet()){var policy=tx.get(MixedBatchPolicy.class,group.getKey());policy.validate(group.getValue(),quantities);policies.put(policy.id(),policy);versions.put("mixed:"+policy.id(),policy.version());}
             for(var offer:offers){int qty=quantities.get(offer.id());boolean waive=!offer.mixedGroupId().isBlank()&&policies.get(offer.mixedGroupId()).waiveSkuMinimum();var tier=offer.matchedTier(qty);long unit=offer.unitPrice(qty,waive);long total=new Money(unit).multiply(qty).cents();
-                lines.add(new OrderLine(offer.id(),offer.id(),offer.id(),offer.version(),offer.title(),qty,total,"SKU_TIER_UNIT_"+unit,s.codec.encode(offer),""));
+                lines.add(new OrderLine(offer.id(),offer.id(),offer.id(),offer.version(),offer.title(),qty,total,"SKU_TIER_UNIT_"+unit,s.codec.encode(offer.publicDisclosureMap()),"",offer.fulfillmentMode(),offer.supplierId(),offer.supplierSkuCode()));
                 String ruleCode=offer.mixedGroupId().isBlank()?"TIER_STANDARD":(waive?"TIER_MIXED_WAIVED":"TIER_MIXED_GROUP");
                 String explain="命中阶梯 >="+tier.threshold()+offer.unit()+" 单价 "+unit+" 分"+(offer.mixedGroupId().isBlank()?"（单SKU起批 "+offer.minOrderQty()+offer.unit()+"，步进 "+offer.purchaseStep()+offer.unit()+"）":(waive?"（混批组 "+offer.mixedGroupId()+" 达标并豁免单SKU起批 "+offer.minOrderQty()+offer.unit()+"，按步进 "+offer.purchaseStep()+offer.unit()+" 校验）":"（混批组 "+offer.mixedGroupId()+" 达标，单SKU仍须满足起批 "+offer.minOrderQty()+offer.unit()+" 与步进 "+offer.purchaseStep()+offer.unit()+"）"));
                 pricing.add(new LinePricing(offer.id(),offer.id(),"WHOLESALE",ruleCode,qty,offer.minOrderQty(),offer.purchaseStep(),tier.threshold(),unit,total,offer.mixedGroupId(),waive,explain));

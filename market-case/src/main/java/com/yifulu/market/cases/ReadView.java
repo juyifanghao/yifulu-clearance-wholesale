@@ -2,6 +2,7 @@ package com.yifulu.market.cases;
 
 import com.yifulu.market.domain.aftersales.AfterSalesCase;
 import com.yifulu.market.domain.catalog.*;
+import com.yifulu.market.domain.fulfillment.FulfillmentDispatch;
 import com.yifulu.market.domain.fulfillment.Shipment;
 import com.yifulu.market.domain.identity.*;
 import com.yifulu.market.domain.inventory.InventoryItem;
@@ -21,6 +22,7 @@ public enum ReadView {
     MERCHANTS("merchants", Merchant.class),
     STOREFRONTS("storefronts", Storefront.class),
     PICKUP_POINTS("pickupPoints", PickupPoint.class),
+    SUPPLIERS("suppliers", Supplier.class),
     CATEGORIES("categories", Category.class),
     REVIEWS("reviews", ReviewRecord.class),
     ROLES("roles", RoleDefinition.class),
@@ -36,6 +38,7 @@ public enum ReadView {
     VOUCHERS("vouchers", PaymentVoucher.class),
     REFUNDS("refunds", RefundOrder.class),
     SHIPMENTS("shipments", Shipment.class),
+    DISPATCHES("dispatches", FulfillmentDispatch.class),
     AFTER_SALES("aftersales", AfterSalesCase.class),
     RECONCILIATION("reconciliation", Reconciliation.class),
     INBOX("inbox", InboxEntry.class),

@@ -3,6 +3,7 @@ package com.yifulu.market.cases;
 import com.yifulu.market.domain.catalog.*;
 import com.yifulu.market.domain.inventory.InventoryItem;
 import com.yifulu.market.domain.merchant.Merchant;
+import com.yifulu.market.domain.merchant.Supplier;
 import com.yifulu.market.domain.operations.Records.Evidence;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.domain.wholesale.*;
@@ -31,6 +32,7 @@ public final class ListingLifecycleCases {
                     s.requireCategory(tx, command.category(), "CLEARANCE");
                     require(s.now().isBefore(command.expiresAt()), "LISTING_EXPIRED");
                     s.validation.productImages(tx, actor, command.disclosure().images());
+                    validateSupplier(tx, command.merchantId(), command.fulfillmentMode(), command.supplierId());
                     var lot = new ClearanceLot(
                             s.id("lot"),
                             0,
@@ -44,7 +46,11 @@ public final class ListingLifecycleCases {
                             command.disclosure(),
                             command.deliveryMethods(),
                             command.deliveryFeeCents(),
-                            command.expiresAt()
+                            command.expiresAt(),
+                            command.fulfillmentMode(),
+                            command.supplierId(),
+                            command.supplierSkuCode(),
+                            command.supplierCostCents()
                     );
                     for (var asset : lot.assets()) {
                         tx.claim(
@@ -132,6 +138,7 @@ public final class ListingLifecycleCases {
                     }
                     require(command.stock() >= 0 && command.stock() <= 1_000_000, "INVALID_STOCK");
                     s.validation.productImages(tx, actor, command.images());
+                    validateSupplier(tx, command.merchantId(), command.fulfillmentMode(), command.supplierId());
                     var offer = new WholesaleOffer(
                             s.id("off"),
                             0,
@@ -149,7 +156,11 @@ public final class ListingLifecycleCases {
                             command.deliveryFeeCents(),
                             command.description(),
                             command.images(),
-                            command.specs()
+                            command.specs(),
+                            command.fulfillmentMode(),
+                            command.supplierId(),
+                            command.supplierSkuCode(),
+                            command.supplierCostCents()
                     );
                     tx.claim(
                             "merchantSku",
@@ -333,6 +344,13 @@ public final class ListingLifecycleCases {
                     require(!old.saleMode().equals("TAKE_ALL") || stock.sold() == 0, "LOT_ALREADY_SOLD");
                     require(command.expiresAt().isAfter(s.now()), "LISTING_EXPIRED");
                     s.validation.productImages(tx, actor, command.disclosure().images());
+                    String resolvedMode = command.fulfillmentMode() == null || command.fulfillmentMode().isBlank()
+                            ? old.fulfillmentMode() : command.fulfillmentMode().strip();
+                    String resolvedSupplier = command.supplierId() == null
+                            ? (resolvedMode.equals("COMPANY_WAREHOUSE") ? "" : old.supplierId()) : command.supplierId().strip();
+                    String resolvedSku = command.supplierSkuCode() == null ? old.supplierSkuCode() : command.supplierSkuCode().strip();
+                    Long resolvedCost = command.supplierCostCents() == null ? old.supplierCostCents() : command.supplierCostCents();
+                    validateSupplier(tx, old.merchantId(), resolvedMode, resolvedSupplier);
                     var next = new ClearanceLot(
                             old.id(),
                             old.version() + 1,
@@ -346,7 +364,11 @@ public final class ListingLifecycleCases {
                             command.disclosure(),
                             command.deliveryMethods(),
                             command.deliveryFeeCents(),
-                            command.expiresAt()
+                            command.expiresAt(),
+                            resolvedMode,
+                            resolvedSupplier,
+                            resolvedSku,
+                            resolvedCost
                     );
                     tx.save(next, old.version());
                     tx.save(
@@ -390,13 +412,22 @@ public final class ListingLifecycleCases {
                     var listing = tx.get(Listing.class, old.id());
                     require(!listing.state().equals("PUBLISHED"), "SUSPEND_BEFORE_REVISION");
                     s.validation.productImages(tx, actor, command.images());
+                    String resolvedMode = command.fulfillmentMode() == null || command.fulfillmentMode().isBlank()
+                            ? old.fulfillmentMode() : command.fulfillmentMode().strip();
+                    String resolvedSupplier = command.supplierId() == null
+                            ? (resolvedMode.equals("COMPANY_WAREHOUSE") ? "" : old.supplierId()) : command.supplierId().strip();
+                    validateSupplier(tx, old.merchantId(), resolvedMode, resolvedSupplier);
                     var next = old.revise(
                             command.title(),
                             command.description(),
                             command.images(),
                             command.deliveryMethods(),
                             command.deliveryFeeCents(),
-                            command.specs()
+                            command.specs(),
+                            command.fulfillmentMode(),
+                            command.supplierId(),
+                            command.supplierSkuCode(),
+                            command.supplierCostCents()
                     );
                     tx.save(next, old.version());
                     tx.save(
@@ -418,6 +449,17 @@ public final class ListingLifecycleCases {
                     return next;
                 }
         );
+    }
+
+    private void validateSupplier(Repository tx, String merchantId, String fulfillmentMode, String supplierId) {
+        String mode = fulfillmentMode == null || fulfillmentMode.isBlank() ? "COMPANY_WAREHOUSE" : fulfillmentMode.strip();
+        if ("SUPPLIER_DROPSHIP".equals(mode)) {
+            String sid = Checks.text(supplierId, "SUPPLIER_ID", 80);
+            var supplier = tx.find(Supplier.class, sid)
+                    .orElseThrow(() -> new BusinessException("SUPPLIER_NOT_FOUND"));
+            require(supplier.merchantId().equals(merchantId), "SUPPLIER_MERCHANT_MISMATCH");
+            require(supplier.active(), "SUPPLIER_NOT_ACTIVE");
+        }
     }
 }
 

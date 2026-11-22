@@ -151,6 +151,22 @@ public final class AccessPolicy {
             }
             cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
         } while (cursor != null);
+        var supplierScopes = new LinkedHashMap<String, SupplierScope>();
+        String supCursor = null;
+        do {
+            var page = tx.query(Supplier.class, new Repository.Query(null, null, "ACTIVE", supCursor, 100));
+            for (var supplier : page) {
+                if (supplier.hasMember(actor.userId())) {
+                    supplierScopes.put(supplier.id(), new SupplierScope(
+                            supplier.id(),
+                            supplier.merchantId(),
+                            supplier.name(),
+                            supplier.state()
+                    ));
+                }
+            }
+            supCursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
+        } while (supCursor != null);
         return new AccessContext(
                 user.id(),
                 user.login(),
@@ -158,8 +174,39 @@ public final class AccessPolicy {
                 platformRoles(tx, actor),
                 platformPermissions(tx, actor),
                 permissionRevision(tx, "PLATFORM", ""),
-                scopes
+                scopes,
+                supplierScopes
         );
+    }
+
+    public Supplier supplier(ReadRepository tx, Actor actor, String supplierId) {
+        user(tx, actor);
+        var supplier = tx.get(Supplier.class, supplierId);
+        require(supplier.active(), "SUPPLIER_DISABLED");
+        require(supplier.hasMember(actor.userId()), "FORBIDDEN");
+        return supplier;
+    }
+
+    public boolean isActiveSupplierMember(ReadRepository tx, Actor actor, String supplierId) {
+        if (supplierId == null || supplierId.isBlank()) return false;
+        user(tx, actor);
+        return tx.find(Supplier.class, supplierId)
+                .map(s -> s.active() && s.hasMember(actor.userId()))
+                .orElse(false);
+    }
+
+    public Set<String> activeSupplierIds(ReadRepository tx, Actor actor) {
+        user(tx, actor);
+        var ids = new LinkedHashSet<String>();
+        String cursor = null;
+        do {
+            var page = tx.query(Supplier.class, new Repository.Query(null, null, "ACTIVE", cursor, 100));
+            for (var supplier : page) {
+                if (supplier.hasMember(actor.userId())) ids.add(supplier.id());
+            }
+            cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
+        } while (cursor != null);
+        return Collections.unmodifiableSet(ids);
     }
 
     public void owner(Actor actor, Aggregate value) {
