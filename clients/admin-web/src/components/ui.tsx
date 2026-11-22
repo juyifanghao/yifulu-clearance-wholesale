@@ -445,6 +445,13 @@ export function canSeeSection(
             "merchant.inventory.read",
           ],
           inventory: ["merchant.inventory.read", "merchant.inventory.adjust"],
+          suppliers: [
+            "merchant.staff.manage",
+            "merchant.order.read",
+            "merchant.order.ship",
+            "merchant.wholesale.create",
+            "merchant.wholesale.edit",
+          ],
           quotes: ["merchant.quote.read", "merchant.quote.reply"],
           orders: [
             "merchant.order.read",
@@ -532,6 +539,9 @@ export function Shell({
             )}
             {availableWorkspaces.includes("merchant") && (
               <option value="merchant">商家工作台</option>
+            )}
+            {availableWorkspaces.includes("supplier") && (
+              <option value="supplier">代发供应商门户</option>
             )}
             {availableWorkspaces.includes("buyer") && (
               <option value="buyer">买家小程序预览</option>

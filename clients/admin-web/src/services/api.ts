@@ -9,6 +9,7 @@ import type {
   Order,
   PlatformRefundItem,
   Product,
+  SupplierReconciliationReport,
   ProductMode,
   ProductStatus,
   Quote,
@@ -47,6 +48,23 @@ const errorMessages: Record<string, string> = {
   SELLER_TYPE_UNCHANGED: "所选卖家类型与当前类型一致，无需重复变更",
   INVALID_SELLER_TYPE: "无效的卖家身份类型，请选择自营、源头工厂或认证商家",
   INVALID_MERCHANT_STATE: "当前商家状态不允许执行该操作，请刷新后核实最新状态",
+  SUPPLIER_DISABLED: "该代发供应商已停用，无法执行当前操作",
+  DROPSHIP_PICKUP_NOT_SUPPORTED: "供应商代发商品不支持到店自提",
+  MIXED_FULFILLMENT_OWNER_IN_SHIPMENT: "同一包裹不能混装不同履约主体（公司仓与代发供应商）的商品",
+  TRACKING_CORRECTION_LIMIT_REACHED: "该包裹已更正过一次物流单号，不可再次修改",
+  SHIPMENT_ALREADY_RECEIVED: "买家已确认收货，不能再修改物流单号",
+  INVOICE_SELF_OPERATED_ONLY: "仅平台自营订单支持在系统内申请开票",
+  INVOICE_NOT_REQUESTED: "当前开票记录不处于待开票状态，请刷新核实",
+  INVOICE_AMOUNT_STALE: "订单可开票金额已因退款发生变化，请驳回后由买家重新发起申请",
+  INVOICE_AMOUNT_INVALID: "订单当前可开票金额无效（可能已全额退款）",
+  REFUND_IN_PROGRESS_BLOCKS_INVOICE: "订单存在处理中的退款，完成后方可开具发票",
+  INVOICE_PROFILE_DELETED: "所选开票抬头已删除",
+  WRONG_EVIDENCE_PURPOSE: "上传的凭证用途不匹配，请重新上传电子发票 PDF",
+  UNSUPPORTED_FILE_TYPE: "不支持的文件格式，发票请上传标准 PDF 文件",
+  FILE_SIZE_LIMIT: "文件大小超过 2MB 限制，请压缩后重新上传",
+  WECHAT_SHIPPING_NOT_CONFIGURED: "当前环境尚未配置微信发货信息上传通道，暂无法执行同步重试",
+  WECHAT_SHIPPING_NOT_RETRYABLE: "当前同步记录状态不支持重试",
+  LOGISTICS_TRACKING_NOT_CONFIGURED: "当前环境尚未配置外部物流轨迹查询服务",
   MERCHANT_NOT_ACTIVE: "所属商家当前未处于正常经营状态",
   CONTENT_VERSION_CONFLICT:
     "商品信息刚刚已更新，请刷新列表重新核对后再审核",
@@ -478,12 +496,14 @@ export const api = {
   },
   async query<T = any>(
     view: string,
-    scope: "platform" | "merchant" | "buyer" = "buyer",
+    scope: "platform" | "merchant" | "supplier" | "buyer" = "buyer",
     merchantId?: string,
     state?: string,
+    supplierId?: string,
   ): Promise<Page<T>> {
     const params = new URLSearchParams({ view, scope });
     if (merchantId) params.set("merchantId", merchantId);
+    if (supplierId) params.set("supplierId", supplierId);
     if (state) params.set("state", state);
     return request<Page<T>>(`/api/query?${params.toString()}`);
   },
@@ -614,11 +634,19 @@ export const api = {
     file: File,
     purpose = "PRODUCT",
   ): Promise<{ id: string }> {
+    if (file.size > 2 * 1024 * 1024) {
+      throw new Error("文件大小超过 2MB 限制，请压缩后重新上传");
+    }
     const bytes = new Uint8Array(await file.arrayBuffer());
     let binary = "";
     for (const byte of bytes) binary += String.fromCharCode(byte);
+    const mediaType =
+      file.type ||
+      (purpose === "INVOICE" && file.name.toLowerCase().endsWith(".pdf")
+        ? "application/pdf"
+        : file.type);
     return command<"evidence.upload", { id: string }>("evidence.upload", {
-      mediaType: file.type,
+      mediaType,
       base64: btoa(binary),
       purpose,
     });
@@ -922,6 +950,56 @@ export const api = {
     }
     const blob = await response.blob();
     return URL.createObjectURL(blob);
+  },
+  async rotateSupplierApiKey(
+    supplierId: string,
+  ): Promise<{ supplierId: string; apiKey: string; apiKeyPrefix: string }> {
+    return request<{ supplierId: string; apiKey: string; apiKeyPrefix: string }>(
+      `/api/suppliers/${encodeURIComponent(supplierId)}/api-key`,
+      { method: "POST" },
+    );
+  },
+  async loadSupplierReconciliation(
+    merchantId?: string,
+    supplierId?: string,
+  ): Promise<SupplierReconciliationReport> {
+    const params = new URLSearchParams({ format: "json" });
+    if (merchantId) params.set("merchantId", merchantId);
+    if (supplierId) params.set("supplierId", supplierId);
+    return request<SupplierReconciliationReport>(
+      `/api/reports/supplier-reconciliation?${params.toString()}`,
+    );
+  },
+  async downloadSupplierReconciliationCsv(
+    merchantId?: string,
+    supplierId?: string,
+  ): Promise<void> {
+    const params = new URLSearchParams({ format: "csv" });
+    if (merchantId) params.set("merchantId", merchantId);
+    if (supplierId) params.set("supplierId", supplierId);
+    const headers = new Headers();
+    if (token) headers.set("Authorization", `Bearer ${token}`);
+    const response = await fetch(
+      `${configuredBase}/api/reports/supplier-reconciliation?${params.toString()}`,
+      { headers, credentials: "include" },
+    );
+    if (!response.ok) {
+      throw new Error(`对账 CSV 导出失败（${response.status}）`);
+    }
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `supplier-reconciliation-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  },
+  async loadShipmentTracking(shipmentId: string): Promise<any> {
+    return request<any>(
+      `/api/shipments/${encodeURIComponent(shipmentId)}/tracking`,
+    );
   },
   mapAfterSalesRecord: mapAfterSales,
 };

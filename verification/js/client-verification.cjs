@@ -1779,6 +1779,68 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
       }
     },
   );
+  await test(
+    "C034",
+    "管理端完整对接代发供应商、独立供应商门户、自营开票与微信发货同步真实契约且无CSP内联样式",
+    () => {
+      const finance = fs.readFileSync(
+        path.join(root, "clients/admin-web/src/pages/PlatformFinancePage.tsx"),
+        "utf8",
+      );
+      const suppliers = fs.readFileSync(
+        path.join(root, "clients/admin-web/src/pages/merchant/SuppliersPage.tsx"),
+        "utf8",
+      );
+      const portal = fs.readFileSync(
+        path.join(root, "clients/admin-web/src/pages/SupplierPortalPage.tsx"),
+        "utf8",
+      );
+      const apiSrc = fs.readFileSync(
+        path.join(root, "clients/admin-web/src/services/api.ts"),
+        "utf8",
+      );
+      for (const cmd of [
+        "invoice.issue",
+        "invoice.reject",
+        "invoice.markRedFlushed",
+        "wechatShipping.retry",
+      ]) {
+        assert(finance.includes(`"${cmd}"`), `PlatformFinancePage must wire ${cmd}`);
+      }
+      for (const cmd of [
+        "supplier.create",
+        "supplier.update",
+        "supplier.setState",
+        "supplier.setMembers",
+        "supplier.revokeApiKey",
+      ]) {
+        assert(suppliers.includes(`"${cmd}"`), `SuppliersPage must wire ${cmd}`);
+      }
+      for (const cmd of ["dispatch.ship", "shipment.correctTracking"]) {
+        assert(portal.includes(`"${cmd}"`), `SupplierPortalPage must wire ${cmd}`);
+      }
+      assert(
+        apiSrc.includes("/api/suppliers/") &&
+          apiSrc.includes("/api/reports/supplier-reconciliation"),
+        "api.ts must wire supplier API key rotation and reconciliation export",
+      );
+      for (const code of [
+        "INVOICE_SELF_OPERATED_ONLY",
+        "INVOICE_AMOUNT_STALE",
+        "WECHAT_SHIPPING_NOT_CONFIGURED",
+        "TRACKING_CORRECTION_LIMIT_REACHED",
+      ]) {
+        assert(apiSrc.includes(code), `api.ts must map negative error ${code}`);
+      }
+      for (const [name, src] of [
+        ["PlatformFinancePage.tsx", finance],
+        ["SuppliersPage.tsx", suppliers],
+        ["SupplierPortalPage.tsx", portal],
+      ]) {
+        assert(!src.includes("style={{"), `${name} must not use inline style={{}}`);
+      }
+    },
+  );
   const result = {
     passed: pass,
     failed: fail,

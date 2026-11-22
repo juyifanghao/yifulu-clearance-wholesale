@@ -20,6 +20,7 @@ const navGroups: Array<{
     label: "仓储物流",
     items: [
       { section: "inventory", label: "库存与预警", icon: "warehouse" },
+      { section: "suppliers", label: "代发与对账", icon: "package" },
       { section: "aftersales", label: "售后服务", icon: "shield" },
     ],
   },
@@ -41,6 +42,7 @@ const pageMeta: Record<Section, { parent: string; title: string }> = {
   quotes: { parent: "商家工作台", title: "询价与报价" },
   orders: { parent: "订单管理", title: "订单发货" },
   inventory: { parent: "仓储物流", title: "库存预警" },
+  suppliers: { parent: "仓储物流", title: "代发供应商与对账" },
   aftersales: { parent: "交易管理", title: "售后服务" },
   permissions: { parent: "企业设置", title: "成员与权限" },
   settings: { parent: "企业设置", title: "店铺与自提网点" },
@@ -215,6 +217,9 @@ export function SupplierShell({
                 <option value="merchant">{merchantName}</option>
                 {availableWorkspaces.includes("platform") && (
                   <option value="platform">平台管理端</option>
+                )}
+                {availableWorkspaces.includes("supplier") && (
+                  <option value="supplier">代发供应商门户</option>
                 )}
                 {availableWorkspaces.includes("buyer") && (
                   <option value="buyer">买家端预览</option>
