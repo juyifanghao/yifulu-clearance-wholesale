@@ -189,10 +189,28 @@ def run():
   request('POST','/api/wechat/simulator/pay',{'paymentId':simp['id'],'outcome':'SUCCESS'},token=other,expected=404);record('非订单归属人不可触发模拟支付')
   request('POST','/api/wechat/simulator/pay',{'paymentId':simp['id'],'outcome':'SUCCESS'},token=buyer);request('POST','/api/wechat/simulator/pay',{'paymentId':simp['id'],'outcome':'SUCCESS'},token=buyer)
   simpaid=request('GET','/api/resources/orders/'+simorder['id'],token=buyer);record('模拟支付经WechatPaymentCases对账入账且重放幂等',simpaid['paymentState']=='PAID' and simpaid['state']=='ACTIVE')
+  pdf_b64=base64.b64encode(b'%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n').decode()
+  cmd('evidence.upload',{'mediaType':'application/pdf','base64':pdf_b64,'purpose':'PRODUCT'},finance,expected=422)
+  cmd('evidence.upload',{'mediaType':'application/pdf','base64':PNG,'purpose':'INVOICE'},finance,expected=422)
+  inv_pdf=cmd('evidence.upload',{'mediaType':'application/pdf','base64':pdf_b64,'purpose':'INVOICE'},finance)['id']
+  inv_prof=cmd('invoice.profileSave',{'invoiceType':'NORMAL','buyerKind':'ENTERPRISE','title':'HTTP验收采购企业','taxId':'91330100MA27X88888','email':'fin@httpbuyer.com'},buyer)
+  inv_req=cmd('invoice.request',{'orderId':simorder['id'],'profileId':inv_prof['id']},buyer)
+  record('自营已付订单可申请开票且金额由服务端计算',inv_req['state']=='REQUESTED' and inv_req['amountCents']==simpaid['totalCents'])
+  inv_issued=cmd('invoice.issue',{'invoiceId':inv_req['id'],'invoiceNo':'HTTP-INV-2026-001','evidenceId':inv_pdf},finance)
+  record('财务上传PDF电子发票开具成功',inv_issued['state']=='ISSUED' and inv_issued['evidenceId']==inv_pdf)
+  dl_pdf=request('GET','/api/evidence/'+inv_pdf,token=buyer)
+  request('GET','/api/evidence/'+inv_pdf,token=other,expected=404)
+  record('买家本人可下载PDF电子发票且无关用户404隔离',isinstance(dl_pdf,bytes) and dl_pdf.startswith(b'%PDF-'))
   simas=cmd('aftersales.open',{'orderId':simorder['id'],'type':'REFUND_ONLY','quantities':{simorder['lines'][0]['lineId']:10},'includeFreight':False,'reason':'演示模拟原路退款验收','evidenceIds':[afterproof]},buyer)
   cmd('aftersales.review',{'afterSalesId':simas['id'],'approve':True,'reason':'同意演示退款'},seller);simref=cmd('refund.request',{'afterSalesId':simas['id']},seller)
   cmd('refund.confirm',{'refundId':simref['id'],'externalReference':'MANUAL','amountCents':simref['amountCents']},finance,expected=422)
   simrefdone=request('POST','/api/wechat/refund',{'refundId':simref['id']},token=finance);record('模拟微信原路退款经渠道适配器核验完成',simrefdone['state']=='SUCCEEDED' and simrefdone['providerRefundNo'].startswith('SIMULATED_'))
+  inv_after_refund=request('GET','/api/resources/invoices/'+inv_req['id'],token=buyer)
+  record('已开发票订单退款成功后自动标记为待红冲',inv_after_refund['state']=='RED_FLUSH_REQUIRED' and simref['id'] in inv_after_refund['redFlushReason'])
+  red_pdf=cmd('evidence.upload',{'mediaType':'application/pdf','base64':pdf_b64,'purpose':'INVOICE'},finance)['id']
+  inv_flushed=cmd('invoice.markRedFlushed',{'invoiceId':inv_req['id'],'redFlushInvoiceNo':'HTTP-RED-2026-001','redFlushEvidenceId':red_pdf},finance)
+  dl_red=request('GET','/api/evidence/'+red_pdf,token=buyer)
+  record('财务登记红冲完成且买家可下载红字发票PDF',inv_flushed['state']=='RED_FLUSHED' and isinstance(dl_red,bytes) and dl_red.startswith(b'%PDF-'))
   request('POST','/api/auth/logout',{},buyer);request('GET','/api/me',token=buyer,expected=401);record('注销后原会话不可继续使用')
   summary={'passed':len(checks),'failed':0,'checks':checks,'host':'JDK HttpServer with the SAME ApiRouter/Cases as Spring shell','storage':'FileUnitOfWork actual persisted JSON file','process_restart_executed':process_restart,'excluded':['Spring Boot runtime','MySQL','WeChat live payments','WeChat Developer Tools','real bank facts'],'test_money':'TEST channel; BANK only synthetic no-payment verification'}
  except Exception as e:

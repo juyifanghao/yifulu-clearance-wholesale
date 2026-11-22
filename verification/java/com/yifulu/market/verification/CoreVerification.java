@@ -12,6 +12,7 @@ import com.yifulu.market.domain.quotation.*;
 import com.yifulu.market.domain.payment.*;
 import com.yifulu.market.domain.fulfillment.*;
 import com.yifulu.market.domain.aftersales.*;
+import com.yifulu.market.domain.invoice.*;
 import com.yifulu.market.domain.operations.Records.*;
 import com.yifulu.market.infrastructure.json.*;
 import com.yifulu.market.infrastructure.persistence.*;
@@ -28,18 +29,21 @@ import java.util.function.*;
 public final class CoreVerification {
     static int passed,failed;static final List<String> failures=new ArrayList<>();
     static final String PNG="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jF1kAAAAASUVORK5CYII=";
+    static final String PDF=Base64.getEncoder().encodeToString("%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
     static final Actor SELLER=new Actor("seller"),BUYER=new Actor("buyer"),OTHER=new Actor("other"),REVIEWER=new Actor("reviewer"),FINANCE=new Actor("finance"),SUPPORT=new Actor("support"),ADMIN=new Actor("admin");
     static final class Time extends Clock {Instant value=Instant.parse("2026-11-15T00:00:00Z");public ZoneId getZone(){return ZoneOffset.UTC;}public Clock withZone(ZoneId z){return this;}public Instant instant(){return value;}void add(long seconds){value=value.plusSeconds(seconds);}}
     static final class Fixture implements AutoCloseable {
-        final UnitOfWork db;final RecordJsonCodec json=new RecordJsonCodec();final Time time=new Time();final CaseSupport s;final IdentityCases identity;final AuthorizationCases authorization;final MerchantOnboardingCases merchantCases;final ListingLifecycleCases listings;final InventoryCases inventory;final CartCases cart;final QuotationCases quotations;final AppointmentCases appointments;final CheckoutCases checkout;final PaymentCases pay;final SupplierCases suppliers;final FulfillmentCases fulfill;final AfterSalesCases after;final OperationsCases ops;final QueryFacade query;final ReliabilityJobs jobs;final com.yifulu.market.trigger.CommandCatalog commands;final Map<String,byte[]> files=new HashMap<>();Merchant merchant;int sequence;
+        final UnitOfWork db;final RecordJsonCodec json=new RecordJsonCodec();final Time time=new Time();final CaseSupport s;final IdentityCases identity;final AuthorizationCases authorization;final MerchantOnboardingCases merchantCases;final ListingLifecycleCases listings;final InventoryCases inventory;final CartCases cart;final QuotationCases quotations;final AppointmentCases appointments;final CheckoutCases checkout;final PaymentCases pay;final SupplierCases suppliers;final FulfillmentCases fulfill;final AfterSalesCases after;final OperationsCases ops;final InvoiceCases invoices;final QueryFacade query;final ReliabilityJobs jobs;final com.yifulu.market.trigger.CommandCatalog commands;final Map<String,byte[]> files=new HashMap<>();Merchant merchant;int sequence;
         Fixture(){this(new MemoryUnitOfWork());}
-        Fixture(UnitOfWork db){this.db=db;s=new CaseSupport(db,json,new SecurityAdapter("test-secret-only-not-a-production-credential-123456"),time,Settings.local());authorization=new AuthorizationCases(s);identity=new IdentityCases(s,c->{throw new BusinessException("WECHAT_DISABLED_IN_TEST");},authorization);merchantCases=new MerchantOnboardingCases(s,authorization);listings=new ListingLifecycleCases(s);inventory=new InventoryCases(s);cart=new CartCases(s);quotations=new QuotationCases(s);appointments=new AppointmentCases(s);checkout=new CheckoutCases(s);pay=new PaymentCases(s);suppliers=new SupplierCases(s);fulfill=new FulfillmentCases(s);after=new AfterSalesCases(s);ops=new OperationsCases(s,new BlobPort(){public String store(String id,byte[]b){files.put(id,b.clone());return id;}public byte[]read(String key){return files.get(key).clone();}});query=new QueryFacade(s);jobs=new ReliabilityJobs(s,pay);commands=com.yifulu.market.trigger.CommandCatalog.standard(merchantCases,listings,inventory,cart,quotations,appointments,checkout,pay,fulfill,after,ops,identity,authorization,suppliers);
+        Fixture(UnitOfWork db){this.db=db;s=new CaseSupport(db,json,new SecurityAdapter("test-secret-only-not-a-production-credential-123456"),time,Settings.local());authorization=new AuthorizationCases(s);identity=new IdentityCases(s,c->{throw new BusinessException("WECHAT_DISABLED_IN_TEST");},authorization);merchantCases=new MerchantOnboardingCases(s,authorization);listings=new ListingLifecycleCases(s);inventory=new InventoryCases(s);cart=new CartCases(s);quotations=new QuotationCases(s);appointments=new AppointmentCases(s);checkout=new CheckoutCases(s);pay=new PaymentCases(s);suppliers=new SupplierCases(s);fulfill=new FulfillmentCases(s);after=new AfterSalesCases(s);ops=new OperationsCases(s,new BlobPort(){public String store(String id,byte[]b){files.put(id,b.clone());return id;}public byte[]read(String key){return files.get(key).clone();}});invoices=new InvoiceCases(s);query=new QueryFacade(s);jobs=new ReliabilityJobs(s,pay);commands=com.yifulu.market.trigger.CommandCatalog.standard(merchantCases,listings,inventory,cart,quotations,appointments,checkout,pay,fulfill,after,ops,identity,authorization,suppliers,invoices);
             db.transact(tx->{for(var a:List.of(SELLER,BUYER,OTHER,REVIEWER,FINANCE,SUPPORT,ADMIN)){Set<String> roles=a==REVIEWER?Set.of("REVIEWER"):a==FINANCE?Set.of("FINANCE"):a==SUPPORT?Set.of("SUPPORT"):a==ADMIN?Set.of("ADMIN"):Set.of();if(tx.find(UserAccount.class,a.userId()).isEmpty())tx.save(new UserAccount(a.userId(),0,a.userId(),"","",roles,true),-1);}return null;});
             authorization.migrateLegacyRoles();
             var existing=db.transact(tx->tx.query(Merchant.class,CaseSupport.owned(SELLER.userId())));if(existing.isEmpty()){var e=proof(SELLER,"QUALIFICATION");merchant=merchantCases.apply(SELLER,key(),new Commands.MerchantApply("测试清仓商家",e.id(),Set.of("GENERAL","EQUIPMENT","PACKAGING")));merchant=merchantCases.reviewMerchant(REVIEWER,key(),new Commands.MerchantReview(merchant.id(),true,"人工审核测试资料","test-payee"));}else merchant=existing.get(0);
         }
         String key(){return "k"+(++sequence)+"_"+UUID.randomUUID();}
         Evidence proof(Actor a,String purpose){return ops.upload(a,key(),new Commands.EvidenceUpload("image/png",PNG,purpose));}
+        Evidence invoicePdf(Actor a){return ops.upload(a,key(),new Commands.EvidenceUpload("application/pdf",PDF,"INVOICE"));}
+        void makeSelfOperated(){merchant=merchantCases.changeSellerType(REVIEWER,key(),new Commands.MerchantSellerTypeChange(merchant.id(),"SELF_OPERATED","切换为自营测试"));}
         ClearanceLot lot(String mode,int qty){var img=proof(SELLER,"PRODUCT");var disclosure=new Disclosure("USED_EQUIPMENT","外壳有划痕，功能待买家验收",2020,"测试城市",List.of(img.id()),"自提装卸由双方确认","依已发布售后规则处理","test-policy-1");var assets=mode.equals("TAKE_ALL")?List.of(new ClearanceLot.AssetLine(key(),"冷柜",qty,"台"),new ClearanceLot.AssetLine(key(),"配件",2,"箱")):List.of(new ClearanceLot.AssetLine(key(),"椅子",qty,"件"));var lot=listings.clearance(SELLER,key(),new Commands.ClearanceCreate(merchant.id(),"测试清仓资产","EQUIPMENT",mode,assets,10000,true,disclosure,Set.of("SHIP","PICKUP"),500,time.instant().plusSeconds(86400)));listings.reviewListing(REVIEWER,key(),new Commands.ListingReview(lot.id(),lot.version(),true,"披露审核通过"));return lot;}
         WholesaleOffer offer(int minimum,int step,int stock,String group,String unit){var image=proof(SELLER,"PRODUCT");var o=listings.wholesale(SELLER,key(),new Commands.WholesaleCreate(merchant.id(),"spu-"+sequence,"sku-"+sequence,"测试批发商品","GENERAL",unit,minimum,step,List.of(new WholesaleOffer.Tier(1,1000),new WholesaleOffer.Tier(50,950),new WholesaleOffer.Tier(100,900)),group,Set.of("SHIP","PICKUP"),300,"规格与价规说明",List.of(image.id()),stock));listings.reviewListing(REVIEWER,key(),new Commands.ListingReview(o.id(),o.version(),true,"审核通过"));return o;}
         WholesaleOffer offer(int minimum,int step,int stock){return offer(minimum,step,stock,"","件");}
@@ -903,6 +907,184 @@ public final class CoreVerification {
             f.listings.suspendListing(SELLER,f.key(),new Commands.ListingSuspend(dropC.id(),"清仓下架测试"));
             eq(f.ops.orderProductEvidence(BUYER,cOrder.id(),cImg.id()).id(),cImg.id());
             reject("NOT_FOUND",()->f.ops.orderProductEvidence(BUYER,cOrder.id(),wImg.id()));
+        test("T130_invoice_profile_validation_and_ownership_isolation",f->{
+            // 个人专票拒绝
+            reject("SPECIAL_INVOICE_REQUIRES_ENTERPRISE",()->f.invoices.saveProfile(BUYER,f.key(),
+                    new Commands.InvoiceProfileSave(null,"SPECIAL","PERSONAL","张三","","a@b.com","工行","62220001","杭州","0571-1")));
+            // 企业缺少税号或格式非法拒绝
+            reject("INVALID_TAX_ID",()->f.invoices.saveProfile(BUYER,f.key(),
+                    new Commands.InvoiceProfileSave(null,"NORMAL","ENTERPRISE","杭州采购有限公司","123","a@b.com","","","","")));
+            // 专票缺少开户行/账号/地址/电话拒绝
+            reject("SPECIAL_INVOICE_FIELDS_REQUIRED",()->f.invoices.saveProfile(BUYER,f.key(),
+                    new Commands.InvoiceProfileSave(null,"SPECIAL","ENTERPRISE","杭州采购有限公司","91330100MA27X12345","fin@buyer.com","工行","","","")));
+            // 合法专票与个人普票创建、修改、删除与跨用户隔离
+            var p1=f.invoices.saveProfile(BUYER,f.key(),
+                    new Commands.InvoiceProfileSave(null,"SPECIAL","ENTERPRISE","杭州采购有限公司","91330100MA27X12345","fin@buyer.com","中国工商银行杭州分行","1202020109001234567","杭州市拱墅区石祥路100号","0571-88001122"));
+            eq(p1.state(),"ACTIVE");eq(p1.merchantId(),"");
+            var p2=f.invoices.saveProfile(BUYER,f.key(),
+                    new Commands.InvoiceProfileSave(null,"NORMAL","PERSONAL","李四","","li@buyer.com","","","",""));
+            eq(p2.taxId(),"");
+            // 其他用户不可修改或删除
+            reject("NOT_FOUND",()->f.invoices.saveProfile(OTHER,f.key(),
+                    new Commands.InvoiceProfileSave(p1.id(),"NORMAL","ENTERPRISE","篡改抬头","91330100MA27X12345","","","","","")));
+            reject("NOT_FOUND",()->f.invoices.deleteProfile(OTHER,f.key(),new Commands.InvoiceProfileDelete(p1.id())));
+            // 本人修改并删除
+            var updated=f.invoices.saveProfile(BUYER,f.key(),
+                    new Commands.InvoiceProfileSave(p1.id(),"NORMAL","ENTERPRISE","杭州采购集团","91330100MA27X12345","new@buyer.com","","","",""));
+            eq(updated.version(),1L);eq(updated.title(),"杭州采购集团");
+            var deleted=f.invoices.deleteProfile(BUYER,f.key(),new Commands.InvoiceProfileDelete(p1.id()));
+            eq(deleted.state(),"DELETED");
+            reject("INVOICE_PROFILE_DELETED",()->f.invoices.deleteProfile(BUYER,f.key(),new Commands.InvoiceProfileDelete(p1.id())));
+        });
+        test("T131_invoice_request_only_for_paid_self_operated_orders_and_preserves_snapshot",f->{
+            var prof=f.invoices.saveProfile(BUYER,f.key(),
+                    new Commands.InvoiceProfileSave(null,"NORMAL","ENTERPRISE","原抬头公司","91330100MA27X12345","inv@buyer.com","","","",""));
+            var offer=f.offer(1,1,10);
+            var order=f.order(offer.id(),2);
+            // 非自营商家拒绝
+            reject("INVOICE_SELF_OPERATED_ONLY",()->f.invoices.request(BUYER,f.key(),Commands.InvoiceRequestCreate.fromProfile(order.id(),prof.id())));
+            // 切换为自营，但未付款订单拒绝
+            f.makeSelfOperated();
+            reject("ORDER_NOT_PAID",()->f.invoices.request(BUYER,f.key(),Commands.InvoiceRequestCreate.fromProfile(order.id(),prof.id())));
+            // 付款后其他用户不可代申请
+            f.paid(order);
+            reject("NOT_FOUND",()->f.invoices.request(OTHER,f.key(),
+                    new Commands.InvoiceRequestCreate(order.id(),null,"NORMAL","PERSONAL","他人","","","","","","")));
+            // 存在在途退款冻结时阻止开票
+            var as=f.refund(order,1);
+            reject("REFUND_IN_PROGRESS_BLOCKS_INVOICE",()->f.invoices.request(BUYER,f.key(),Commands.InvoiceRequestCreate.fromProfile(order.id(),prof.id())));
+            f.after.withdraw(BUYER,f.key(),new Commands.AfterSalesId(as.id()));
+            // 正常申请开票，金额由服务端权威计算
+            var req=f.invoices.request(BUYER,f.key(),Commands.InvoiceRequestCreate.fromProfile(order.id(),prof.id()));
+            eq(req.id(),"inv_"+order.id());eq(req.state(),"REQUESTED");eq(req.amountCents(),order.totalCents());eq(req.title(),"原抬头公司");
+            // 重复申请拒绝
+            reject("INVOICE_ALREADY_EXISTS",()->f.invoices.request(BUYER,f.key(),Commands.InvoiceRequestCreate.fromProfile(order.id(),prof.id())));
+            // 后续修改并删除抬头档案不影响历史开票快照
+            f.invoices.saveProfile(BUYER,f.key(),new Commands.InvoiceProfileSave(prof.id(),"NORMAL","ENTERPRISE","已变更抬头","91330100MA27X99999","","","","",""));
+            f.invoices.deleteProfile(BUYER,f.key(),new Commands.InvoiceProfileDelete(prof.id()));
+            eq(f.get(InvoiceRequest.class,req.id()).title(),"原抬头公司");
+            eq(f.get(InvoiceRequest.class,req.id()).taxId(),"91330100MA27X12345");
+        });
+        test("T132_invoice_issue_pdf_and_buyer_download_isolation",f->{
+            f.makeSelfOperated();
+            // PDF 魔数校验与用途隔离：PRODUCT 不可传 PDF，假 PDF 被拒
+            reject("UNSUPPORTED_FILE_TYPE",()->f.ops.upload(FINANCE,f.key(),new Commands.EvidenceUpload("application/pdf",PDF,"PRODUCT")));
+            reject("UNSUPPORTED_FILE_TYPE",()->f.ops.upload(FINANCE,f.key(),new Commands.EvidenceUpload("application/pdf",PNG,"INVOICE")));
+            var pdf=f.invoicePdf(FINANCE);
+            var wrongPurpose=f.proof(FINANCE,"PAYMENT");
+            var offer=f.offer(1,1,10);
+            var o1=f.order(offer.id(),2);f.paid(o1);
+            var o2=f.order(offer.id(),1);f.paid(o2);
+            var inv1=f.invoices.request(BUYER,f.key(),new Commands.InvoiceRequestCreate(o1.id(),null,"NORMAL","ENTERPRISE","买方甲","91330100MA27X11111","a@b.com","","","",""));
+            var inv2=f.invoices.request(BUYER,f.key(),new Commands.InvoiceRequestCreate(o2.id(),null,"NORMAL","ENTERPRISE","买方甲","91330100MA27X11111","a@b.com","","","",""));
+            // 非财务角色不可开票；错误文件用途拒绝
+            reject("FORBIDDEN",()->f.invoices.issue(SELLER,f.key(),new Commands.InvoiceIssue(inv1.id(),"INV-2026-0001",pdf.id())));
+            reject("WRONG_EVIDENCE_PURPOSE",()->f.invoices.issue(FINANCE,f.key(),new Commands.InvoiceIssue(inv1.id(),"INV-2026-0001",wrongPurpose.id())));
+            // 财务正常开具
+            var issued=f.invoices.issue(FINANCE,f.key(),new Commands.InvoiceIssue(inv1.id(),"INV-2026-0001",pdf.id()));
+            eq(issued.state(),"ISSUED");eq(issued.invoiceNo(),"INV-2026-0001");eq(issued.evidenceId(),pdf.id());eq(issued.issuedBy(),FINANCE.userId());
+            // 同一发票号不可复用在第二笔订单
+            var pdf2=f.invoicePdf(FINANCE);
+            reject("UNIQUE_CLAIM_CONFLICT",()->f.invoices.issue(FINANCE,f.key(),new Commands.InvoiceIssue(inv2.id(),"INV-2026-0001",pdf2.id())));
+            // 买家本人、财务、商家订单读权限可下载 PDF，无关买家 404 隔离
+            eq(f.ops.authorizedEvidence(BUYER,pdf.id()).mediaType(),"application/pdf");
+            eq(f.ops.authorizedEvidence(FINANCE,pdf.id()).id(),pdf.id());
+            eq(f.ops.authorizedEvidence(SELLER,pdf.id()).id(),pdf.id());
+            reject("NOT_FOUND",()->f.ops.authorizedEvidence(OTHER,pdf.id()));
+        });
+        test("T133_invoice_reject_and_resubmit_recalculates_net_amount",f->{
+            f.makeSelfOperated();
+            var offer=f.offer(1,1,10);
+            var order=f.order(offer.id(),3);f.paid(order);
+            var req=f.invoices.request(BUYER,f.key(),new Commands.InvoiceRequestCreate(order.id(),null,"NORMAL","ENTERPRISE","旧名称公司","91330100MA27X22222","","","","",""));
+            var rej=f.invoices.reject(FINANCE,f.key(),new Commands.InvoiceReject(req.id(),"税号与企业名称不符"));
+            eq(rej.state(),"REJECTED");eq(rej.rejectReason(),"税号与企业名称不符");
+            // 驳回后若发生1件部分退款，再重提应按净已付金额自动重算
+            var as=f.refund(order,1);
+            f.after.review(SELLER,f.key(),new Commands.AfterSalesReview(as.id(),true,"同意部分退"));
+            var r=f.after.requestRefund(SELLER,f.key(),new Commands.AfterSalesId(as.id()));
+            f.after.confirmRefund(FINANCE,f.key(),new Commands.RefundConfirm(r.id(),"REF-PART-1",r.amountCents()));
+            var resub=f.invoices.request(BUYER,f.key(),new Commands.InvoiceRequestCreate(order.id(),null,"NORMAL","ENTERPRISE","正确名称公司","91330100MA27X33333","ok@b.com","","","",""));
+            eq(resub.state(),"REQUESTED");eq(resub.amountCents(),order.totalCents()-r.amountCents());eq(resub.title(),"正确名称公司");
+            var pdf=f.invoicePdf(FINANCE);
+            var issued=f.invoices.issue(FINANCE,f.key(),new Commands.InvoiceIssue(resub.id(),"INV-2026-0002",pdf.id()));
+            eq(issued.state(),"ISSUED");eq(issued.amountCents(),order.totalCents()-r.amountCents());
+        });
+        test("T134_refund_on_issued_invoice_triggers_red_flush_and_mark_red_flushed",f->{
+            f.makeSelfOperated();
+            var offer=f.offer(1,1,10);
+            var order=f.order(offer.id(),2);f.paid(order);
+            var req=f.invoices.request(BUYER,f.key(),new Commands.InvoiceRequestCreate(order.id(),null,"NORMAL","ENTERPRISE","红冲测试公司","91330100MA27X44444","","","","",""));
+            var bluePdf=f.invoicePdf(FINANCE);
+            var issued=f.invoices.issue(FINANCE,f.key(),new Commands.InvoiceIssue(req.id(),"BLUE-2026-001",bluePdf.id()));
+            eq(issued.state(),"ISSUED");
+            // 订单发生退款落账后，已开发票自动进入 RED_FLUSH_REQUIRED
+            var as=f.refund(order,1);
+            f.after.review(SELLER,f.key(),new Commands.AfterSalesReview(as.id(),true,"同意退款"));
+            var r=f.after.requestRefund(SELLER,f.key(),new Commands.AfterSalesId(as.id()));
+            f.after.confirmRefund(FINANCE,f.key(),new Commands.RefundConfirm(r.id(),"REF-RF-1",r.amountCents()));
+            var flagged=f.get(InvoiceRequest.class,req.id());
+            eq(flagged.state(),"RED_FLUSH_REQUIRED");
+            yes(flagged.redFlushReason().contains(r.id()));
+            // 红字发票号不可与蓝字相同
+            var redPdf=f.invoicePdf(FINANCE);
+            reject("RED_FLUSH_INVOICE_NO_DUPLICATE",()->f.invoices.markRedFlushed(FINANCE,f.key(),new Commands.InvoiceMarkRedFlushed(req.id(),"BLUE-2026-001",redPdf.id())));
+            // 财务登记红冲完成，买家可下载红字发票，无关用户拒绝
+            var flushed=f.invoices.markRedFlushed(FINANCE,f.key(),new Commands.InvoiceMarkRedFlushed(req.id(),"RED-2026-001",redPdf.id()));
+            eq(flushed.state(),"RED_FLUSHED");eq(flushed.redFlushInvoiceNo(),"RED-2026-001");eq(flushed.redFlushEvidenceId(),redPdf.id());
+            eq(f.ops.authorizedEvidence(BUYER,redPdf.id()).id(),redPdf.id());
+            reject("NOT_FOUND",()->f.ops.authorizedEvidence(OTHER,redPdf.id()));
+            // 已红冲记录保留审计链路不可覆盖重提
+            reject("INVOICE_ALREADY_EXISTS",()->f.invoices.request(BUYER,f.key(),new Commands.InvoiceRequestCreate(order.id(),null,"NORMAL","ENTERPRISE","红冲测试公司","91330100MA27X44444","","","","","")));
+        });
+        test("T135_refund_on_requested_invoice_auto_rejects_stale_request",f->{
+            f.makeSelfOperated();
+            var offer=f.offer(1,1,10);
+            var order=f.order(offer.id(),2);f.paid(order);
+            var req=f.invoices.request(BUYER,f.key(),new Commands.InvoiceRequestCreate(order.id(),null,"NORMAL","ENTERPRISE","未开先退公司","91330100MA27X55555","","","","",""));
+            // 尚未开具时发生全额退款（含运费）
+            var as=f.after.open(BUYER,f.key(),new Commands.AfterSalesOpen(order.id(),"REFUND_ONLY",Map.of(order.lines().get(0).lineId(),2),true,"整单退款",List.of(f.proof(BUYER,"AFTERSALES").id())));
+            f.after.review(SELLER,f.key(),new Commands.AfterSalesReview(as.id(),true,"同意全退"));
+            var r=f.after.requestRefund(SELLER,f.key(),new Commands.AfterSalesId(as.id()));
+            f.after.confirmRefund(FINANCE,f.key(),new Commands.RefundConfirm(r.id(),"REF-FULL-1",r.amountCents()));
+            var autoRejected=f.get(InvoiceRequest.class,req.id());
+            eq(autoRejected.state(),"REJECTED");
+            yes(autoRejected.rejectReason().contains(r.id()));
+            // 无法再直接开具旧申请，且全额退款后净额为0不可重提
+            var pdf=f.invoicePdf(FINANCE);
+            reject("INVOICE_NOT_REQUESTED",()->f.invoices.issue(FINANCE,f.key(),new Commands.InvoiceIssue(req.id(),"INV-STALE-1",pdf.id())));
+            reject("INVOICE_AMOUNT_INVALID",()->f.invoices.request(BUYER,f.key(),new Commands.InvoiceRequestCreate(order.id(),null,"NORMAL","ENTERPRISE","未开先退公司","91330100MA27X55555","","","","","")));
+        });
+        test("T136_invoice_read_views_and_router_pdf_download_headers",f->{
+            f.makeSelfOperated();
+            var router=new com.yifulu.market.trigger.ApiRouter(f.s,f.identity,f.fulfill,f.suppliers,f.ops,f.query,f.jobs,f.commands);
+            var buyerSess=f.identity.register("inv_buyer_http","Passw0rd123456!");
+            var buyerActor=new Actor(buyerSess.userId());
+            var prof=f.invoices.saveProfile(buyerActor,f.key(),new Commands.InvoiceProfileSave(null,"NORMAL","ENTERPRISE","路由测试企业","91330100MA27X66666","r@b.com","","","",""));
+            // 抬头列表仅本人 buyer 视图可读，平台/商家视图拒绝
+            eq(f.query.list(buyerActor,"invoiceProfiles","buyer",null,null,null).items().size(),1);
+            reject("FORBIDDEN",()->f.query.list(FINANCE,"invoiceProfiles","platform",null,null,null));
+            reject("FORBIDDEN",()->f.query.list(SELLER,"invoiceProfiles","merchant",f.merchant.id(),null,null));
+            reject("NOT_FOUND",()->f.query.resource(OTHER,"invoiceProfiles",prof.id()));
+            // 订单开票列表：买家看本人、财务看平台、商家看本店、他人隔离
+            var offer=f.offer(1,1,10);
+            var q=f.checkout.preview(buyerActor,f.key(),new Commands.Preview(List.of(new Commands.Selection(offer.id(),2,"")),delivery("SHIP")));
+            var order=f.checkout.place(buyerActor,f.key(),new Commands.PlaceOrder(q.id()));
+            f.paid(order);
+            var inv=f.invoices.request(buyerActor,f.key(),Commands.InvoiceRequestCreate.fromProfile(order.id(),prof.id()));
+            var pdf=f.invoicePdf(FINANCE);
+            f.invoices.issue(FINANCE,f.key(),new Commands.InvoiceIssue(inv.id(),"INV-HTTP-001",pdf.id()));
+            eq(f.query.list(buyerActor,"invoices","buyer",null,null,null).items().size(),1);
+            eq(f.query.list(FINANCE,"invoices","platform",null,null,null).items().size(),1);
+            eq(f.query.list(SELLER,"invoices","merchant",f.merchant.id(),null,null).items().size(),1);
+            eq(f.query.list(OTHER,"invoices","buyer",null,null,null).items().size(),0);
+            reject("NOT_FOUND",()->f.query.resource(OTHER,"invoices",inv.id()));
+            // ApiRouter 返回 PDF 二进制与安全下载头
+            var dl=router.handle(new com.yifulu.market.api.Transport.Request("GET","/api/evidence/"+pdf.id(),Map.of(),Map.of("authorization","Bearer "+buyerSess.token()),"","127.0.0.1"));
+            eq(dl.status(),200);
+            eq(dl.contentType(),"application/pdf");
+            yes(dl.headers().getOrDefault("Content-Disposition","").contains("attachment"));
+            yes(new String(dl.body(),java.nio.charset.StandardCharsets.UTF_8).startsWith("%PDF-"));
         });
         System.out.println("RESULT passed="+passed+" failed="+failed);if(failed>0)throw new AssertionError(String.join("\n",failures));
     }

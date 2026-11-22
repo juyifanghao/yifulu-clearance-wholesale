@@ -1,0 +1,144 @@
+package com.yifulu.market.domain.invoice;
+
+import com.yifulu.market.domain.shared.Aggregate;
+import com.yifulu.market.types.Checks;
+import java.time.Instant;
+import java.util.Set;
+import static com.yifulu.market.types.BusinessException.require;
+
+/** 买家发票抬头档案，仅归属买家本人；开票申请时会固化抬头快照而不受后续抬头修改影响。 */
+public record InvoiceProfile(
+        String id,
+        long version,
+        String ownerId,
+        String invoiceType,
+        String buyerKind,
+        String title,
+        String taxId,
+        String email,
+        String bankName,
+        String bankAccount,
+        String registerAddress,
+        String registerPhone,
+        String state,
+        Instant updatedAt
+) implements Aggregate {
+    public static final Set<String> INVOICE_TYPES = Set.of("NORMAL", "SPECIAL");
+    public static final Set<String> BUYER_KINDS = Set.of("ENTERPRISE", "PERSONAL");
+    public static final Set<String> STATES = Set.of("ACTIVE", "DELETED");
+
+    public InvoiceProfile {
+        Checks.text(id, "ID", 80);
+        Checks.text(ownerId, "OWNER", 80);
+        invoiceType = norm(invoiceType);
+        buyerKind = norm(buyerKind);
+        title = norm(title);
+        taxId = norm(taxId);
+        email = norm(email);
+        bankName = norm(bankName);
+        bankAccount = norm(bankAccount);
+        registerAddress = norm(registerAddress);
+        registerPhone = norm(registerPhone);
+        validateHeader(invoiceType, buyerKind, title, taxId, email, bankName, bankAccount, registerAddress, registerPhone);
+        require(STATES.contains(state), "INVALID_INVOICE_PROFILE_STATE");
+        Checks.notNull(updatedAt, "UPDATED_AT");
+    }
+
+    public static String norm(String value) {
+        return value == null ? "" : value.strip();
+    }
+
+    public static void validateHeader(
+            String invoiceType,
+            String buyerKind,
+            String title,
+            String taxId,
+            String email,
+            String bankName,
+            String bankAccount,
+            String registerAddress,
+            String registerPhone
+    ) {
+        require(INVOICE_TYPES.contains(invoiceType), "INVALID_INVOICE_TYPE");
+        require(BUYER_KINDS.contains(buyerKind), "INVALID_INVOICE_BUYER_KIND");
+        require(!(invoiceType.equals("SPECIAL") && buyerKind.equals("PERSONAL")), "SPECIAL_INVOICE_REQUIRES_ENTERPRISE");
+        Checks.text(title, "INVOICE_TITLE", 120);
+        if (buyerKind.equals("ENTERPRISE") || invoiceType.equals("SPECIAL")) {
+            require(taxId.matches("^[0-9A-Za-z]{15,20}$"), "INVALID_TAX_ID");
+        } else if (!taxId.isEmpty()) {
+            require(taxId.matches("^[0-9A-Za-z]{15,20}$"), "INVALID_TAX_ID");
+        }
+        if (!email.isEmpty()) {
+            require(email.length() <= 120 && email.contains("@") && email.contains(".") && !email.contains(" "), "INVALID_INVOICE_EMAIL");
+        }
+        require(bankName.length() <= 120, "INVALID_BANK_NAME");
+        require(bankAccount.length() <= 60, "INVALID_BANK_ACCOUNT");
+        require(registerAddress.length() <= 200, "INVALID_REGISTER_ADDRESS");
+        require(registerPhone.length() <= 40, "INVALID_REGISTER_PHONE");
+        if (invoiceType.equals("SPECIAL")) {
+            require(
+                    !bankName.isEmpty()
+                            && !bankAccount.isEmpty()
+                            && !registerAddress.isEmpty()
+                            && !registerPhone.isEmpty(),
+                    "SPECIAL_INVOICE_FIELDS_REQUIRED"
+            );
+        }
+    }
+
+    @Override
+    public String merchantId() {
+        return "";
+    }
+
+    public InvoiceProfile update(
+            String nextType,
+            String nextBuyerKind,
+            String nextTitle,
+            String nextTaxId,
+            String nextEmail,
+            String nextBankName,
+            String nextBankAccount,
+            String nextRegisterAddress,
+            String nextRegisterPhone,
+            Instant now
+    ) {
+        require(state.equals("ACTIVE"), "INVOICE_PROFILE_DELETED");
+        return new InvoiceProfile(
+                id,
+                version + 1,
+                ownerId,
+                nextType,
+                nextBuyerKind,
+                nextTitle,
+                nextTaxId,
+                nextEmail,
+                nextBankName,
+                nextBankAccount,
+                nextRegisterAddress,
+                nextRegisterPhone,
+                "ACTIVE",
+                now
+        );
+    }
+
+    public InvoiceProfile delete(Instant now) {
+        require(state.equals("ACTIVE"), "INVOICE_PROFILE_DELETED");
+        return new InvoiceProfile(
+                id,
+                version + 1,
+                ownerId,
+                invoiceType,
+                buyerKind,
+                title,
+                taxId,
+                email,
+                bankName,
+                bankAccount,
+                registerAddress,
+                registerPhone,
+                "DELETED",
+                now
+        );
+    }
+}

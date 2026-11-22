@@ -41,10 +41,11 @@ public final class RuntimeWiring implements AutoCloseable {
         var fulfillment=new FulfillmentCases(support);
         var afterSales=new AfterSalesCases(support);
         var operations=new OperationsCases(support,new LocalBlobStore(dataDir.resolve("private-evidence")));
+        var invoices=new InvoiceCases(support);
         var queries=new QueryFacade(support);
         jobs=new ReliabilityJobs(support,payments);
         wechat=wechatSimulator||Boolean.parseBoolean(env.getOrDefault("WECHAT_PAY_ENABLED","false"))?new WechatPaymentCases(support,payments,afterSales,gateway):null;
-        var commandCatalog=CommandCatalog.standard(merchant,listing,inventory,cart,quotations,appointments,checkout,payments,fulfillment,afterSales,operations,identity,authorization,suppliers);
+        var commandCatalog=CommandCatalog.standard(merchant,listing,inventory,cart,quotations,appointments,checkout,payments,fulfillment,afterSales,operations,identity,authorization,suppliers,invoices);
         router=new ApiRouter(support,identity,fulfillment,suppliers,operations,queries,jobs,commandCatalog);
         if(wechat!=null)router.enableWechat(wechat);
     }

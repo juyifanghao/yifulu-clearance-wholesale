@@ -128,4 +128,16 @@ public final class Commands {
     public record DispatchShip(String dispatchId,Map<String,Integer> quantities,String carrier,String carrierCode,String trackingNo){}
     public record SupplierApiShip(String dispatchId,String externalShipmentNo,Map<String,Integer> quantities,String carrier,String carrierCode,String trackingNo){}
     public record CorrectTracking(String shipmentId,String carrier,String carrierCode,String trackingNo,String reason){}
+    public record InvoiceProfileSave(String profileId,String invoiceType,String buyerKind,String title,String taxId,
+                                     String email,String bankName,String bankAccount,String registerAddress,String registerPhone){}
+    public record InvoiceProfileDelete(String profileId){}
+    public record InvoiceRequestCreate(String orderId,String profileId,String invoiceType,String buyerKind,String title,
+                                       String taxId,String email,String bankName,String bankAccount,String registerAddress,String registerPhone){
+        public static InvoiceRequestCreate fromProfile(String orderId,String profileId){
+            return new InvoiceRequestCreate(orderId,profileId,null,null,null,null,null,null,null,null,null);
+        }
+    }
+    public record InvoiceIssue(String invoiceId,String invoiceNo,String evidenceId){}
+    public record InvoiceReject(String invoiceId,String reason){}
+    public record InvoiceMarkRedFlushed(String invoiceId,String redFlushInvoiceNo,String redFlushEvidenceId){}
 }

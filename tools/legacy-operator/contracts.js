@@ -85,6 +85,36 @@ window.MARKET_CONTRACTS = {
         "$ref": "#/components/schemas/CommandsStockAdjust"
       }
     },
+    "invoice.issue": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsInvoiceIssue"
+      }
+    },
+    "invoice.markRedFlushed": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsInvoiceMarkRedFlushed"
+      }
+    },
+    "invoice.profileDelete": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsInvoiceProfileDelete"
+      }
+    },
+    "invoice.profileSave": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsInvoiceProfileSave"
+      }
+    },
+    "invoice.reject": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsInvoiceReject"
+      }
+    },
+    "invoice.request": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsInvoiceRequestCreate"
+      }
+    },
     "listing.resubmit": {
       "schema": {
         "$ref": "#/components/schemas/CommandsListingResubmit"
@@ -877,6 +907,174 @@ window.MARKET_CONTRACTS = {
         "mediaType",
         "base64",
         "purpose"
+      ],
+      "type": "object"
+    },
+    "CommandsInvoiceIssue": {
+      "additionalProperties": false,
+      "properties": {
+        "evidenceId": {
+          "type": "string"
+        },
+        "invoiceId": {
+          "type": "string"
+        },
+        "invoiceNo": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "invoiceId",
+        "invoiceNo",
+        "evidenceId"
+      ],
+      "type": "object"
+    },
+    "CommandsInvoiceMarkRedFlushed": {
+      "additionalProperties": false,
+      "properties": {
+        "invoiceId": {
+          "type": "string"
+        },
+        "redFlushEvidenceId": {
+          "nullable": true,
+          "type": "string"
+        },
+        "redFlushInvoiceNo": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "invoiceId",
+        "redFlushInvoiceNo"
+      ],
+      "type": "object"
+    },
+    "CommandsInvoiceProfileDelete": {
+      "additionalProperties": false,
+      "properties": {
+        "profileId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "profileId"
+      ],
+      "type": "object"
+    },
+    "CommandsInvoiceProfileSave": {
+      "additionalProperties": false,
+      "properties": {
+        "bankAccount": {
+          "nullable": true,
+          "type": "string"
+        },
+        "bankName": {
+          "nullable": true,
+          "type": "string"
+        },
+        "buyerKind": {
+          "type": "string"
+        },
+        "email": {
+          "nullable": true,
+          "type": "string"
+        },
+        "invoiceType": {
+          "type": "string"
+        },
+        "profileId": {
+          "nullable": true,
+          "type": "string"
+        },
+        "registerAddress": {
+          "nullable": true,
+          "type": "string"
+        },
+        "registerPhone": {
+          "nullable": true,
+          "type": "string"
+        },
+        "taxId": {
+          "nullable": true,
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "invoiceType",
+        "buyerKind",
+        "title"
+      ],
+      "type": "object"
+    },
+    "CommandsInvoiceReject": {
+      "additionalProperties": false,
+      "properties": {
+        "invoiceId": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "invoiceId",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "CommandsInvoiceRequestCreate": {
+      "additionalProperties": false,
+      "properties": {
+        "bankAccount": {
+          "nullable": true,
+          "type": "string"
+        },
+        "bankName": {
+          "nullable": true,
+          "type": "string"
+        },
+        "buyerKind": {
+          "nullable": true,
+          "type": "string"
+        },
+        "email": {
+          "nullable": true,
+          "type": "string"
+        },
+        "invoiceType": {
+          "nullable": true,
+          "type": "string"
+        },
+        "orderId": {
+          "type": "string"
+        },
+        "profileId": {
+          "nullable": true,
+          "type": "string"
+        },
+        "registerAddress": {
+          "nullable": true,
+          "type": "string"
+        },
+        "registerPhone": {
+          "nullable": true,
+          "type": "string"
+        },
+        "taxId": {
+          "nullable": true,
+          "type": "string"
+        },
+        "title": {
+          "nullable": true,
+          "type": "string"
+        }
+      },
+      "required": [
+        "orderId"
       ],
       "type": "object"
     },

@@ -1,6 +1,7 @@
 package com.yifulu.market.cases;
 
 import com.yifulu.market.domain.aftersales.AfterSalesCase;
+import com.yifulu.market.domain.invoice.*;
 import com.yifulu.market.domain.catalog.*;
 import com.yifulu.market.domain.fulfillment.FulfillmentDispatch;
 import com.yifulu.market.domain.fulfillment.Shipment;
@@ -40,6 +41,8 @@ public enum ReadView {
     SHIPMENTS("shipments", Shipment.class),
     DISPATCHES("dispatches", FulfillmentDispatch.class),
     AFTER_SALES("aftersales", AfterSalesCase.class),
+    INVOICE_PROFILES("invoiceProfiles", InvoiceProfile.class),
+    INVOICES("invoices", InvoiceRequest.class),
     RECONCILIATION("reconciliation", Reconciliation.class),
     INBOX("inbox", InboxEntry.class),
     AUDIT("audit", AuditEntry.class),

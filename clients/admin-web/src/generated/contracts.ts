@@ -154,6 +154,54 @@ export interface CommandsEvidenceUpload {
   purpose: string;
 }
 
+export interface CommandsInvoiceIssue {
+  evidenceId: string;
+  invoiceId: string;
+  invoiceNo: string;
+}
+
+export interface CommandsInvoiceMarkRedFlushed {
+  invoiceId: string;
+  redFlushEvidenceId?: string | null;
+  redFlushInvoiceNo: string;
+}
+
+export interface CommandsInvoiceProfileDelete {
+  profileId: string;
+}
+
+export interface CommandsInvoiceProfileSave {
+  bankAccount?: string | null;
+  bankName?: string | null;
+  buyerKind: string;
+  email?: string | null;
+  invoiceType: string;
+  profileId?: string | null;
+  registerAddress?: string | null;
+  registerPhone?: string | null;
+  taxId?: string | null;
+  title: string;
+}
+
+export interface CommandsInvoiceReject {
+  invoiceId: string;
+  reason: string;
+}
+
+export interface CommandsInvoiceRequestCreate {
+  bankAccount?: string | null;
+  bankName?: string | null;
+  buyerKind?: string | null;
+  email?: string | null;
+  invoiceType?: string | null;
+  orderId: string;
+  profileId?: string | null;
+  registerAddress?: string | null;
+  registerPhone?: string | null;
+  taxId?: string | null;
+  title?: string | null;
+}
+
 export interface CommandsLatePaymentRefund {
   orderId: string;
   reason: string;
@@ -527,6 +575,12 @@ export const COMMAND_NAMES = [
   "evidence.upload",
   "finance.reconcile",
   "inventory.adjust",
+  "invoice.issue",
+  "invoice.markRedFlushed",
+  "invoice.profileDelete",
+  "invoice.profileSave",
+  "invoice.reject",
+  "invoice.request",
   "listing.resubmit",
   "listing.review",
   "listing.suspend",
@@ -594,6 +648,12 @@ export interface CommandPayloads {
   "evidence.upload": CommandsEvidenceUpload;
   "finance.reconcile": CommandsReconcile;
   "inventory.adjust": CommandsStockAdjust;
+  "invoice.issue": CommandsInvoiceIssue;
+  "invoice.markRedFlushed": CommandsInvoiceMarkRedFlushed;
+  "invoice.profileDelete": CommandsInvoiceProfileDelete;
+  "invoice.profileSave": CommandsInvoiceProfileSave;
+  "invoice.reject": CommandsInvoiceReject;
+  "invoice.request": CommandsInvoiceRequestCreate;
   "listing.resubmit": CommandsListingResubmit;
   "listing.review": CommandsListingReview;
   "listing.suspend": CommandsListingSuspend;
