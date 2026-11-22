@@ -55,7 +55,15 @@ for p in sorted(files('.js') + files('.cjs')):
 for p in files('.py'):
     check('Python ' + str(p.relative_to(R)), lambda p=p: ast.parse(p.read_text(encoding='utf-8')))
 
-def normalize_wxml_for_xml_check(text: str) -> str:
+def assert_no_xml_entities_in_wxml_mustache(text: str, rel: str) -> None:
+    for match in re.finditer(r'\{\{(.*?)\}\}', text, flags=re.S):
+        inner = match.group(1)
+        if re.search(r'&(?:amp|lt|gt);', inner):
+            raise ValueError(f'XML entity inside WXML mustache expression in {rel}: {{{{{inner}}}}}')
+
+
+def normalize_wxml_for_xml_check(text: str, rel: str = '') -> str:
+    assert_no_xml_entities_in_wxml_mustache(text, rel)
     def escape_mustache(match: re.Match) -> str:
         inner = match.group(1)
         inner = re.sub(r'&(?!amp;|lt;|gt;|quot;|apos;|#\d+;|#x[0-9a-fA-F]+;)', '&amp;', inner)
@@ -67,7 +75,7 @@ def normalize_wxml_for_xml_check(text: str) -> str:
 for p in files('.wxml'):
     check(
         'WXML XML-shape ' + str(p.relative_to(R)),
-        lambda p=p: ET.fromstring('<root xmlns:wx="urn:wx">' + normalize_wxml_for_xml_check(p.read_text(encoding='utf-8')) + '</root>'),
+        lambda p=p: ET.fromstring('<root xmlns:wx="urn:wx">' + normalize_wxml_for_xml_check(p.read_text(encoding='utf-8'), str(p.relative_to(R))) + '</root>'),
     )
 
 
