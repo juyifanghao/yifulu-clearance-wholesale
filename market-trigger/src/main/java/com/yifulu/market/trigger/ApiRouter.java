@@ -11,6 +11,8 @@ public final class ApiRouter {
     private final CaseSupport s;private final IdentityCases identity;private final FulfillmentCases fulfillment;private final OperationsCases operations;private final QueryFacade queries;private final ReliabilityJobs jobs;
     private WechatPaymentCases wechat;public void enableWechat(WechatPaymentCases service){this.wechat=service;}
     public record PaymentReference(String paymentId){}public record RefundReference(String refundId){}
+    /** 仅演示：outcome=SUCCESS|CLOSED|FAIL|PAYERROR。 */
+    public record SimulatedPayment(String paymentId,String outcome){}
     private final Map<String,CommandSpec<?>> handlers=new LinkedHashMap<>();private final ConcurrentHashMap<String,Window>authLimits=new ConcurrentHashMap<>();
     private record Window(long minute,int count){}
     public record Credentials(String login,String password){}
@@ -31,14 +33,17 @@ public final class ApiRouter {
             else if(r.method().equals("POST")&&r.path().equals("/api/auth/logout")){identity.logout(token(r));result=Map.of("loggedOut",true);}
             else throw new BusinessException("NOT_FOUND");return ok(result,requestId);
         }
-        if(r.method().equals("GET")&&r.path().equals("/api/health"))return ok(Map.of("status","UP","liveMode",s.settings.liveMode(),"testPayments",s.settings.testPaymentEnabled(),"bankTransfer",s.settings.bankTransferEnabled(),"wechatPayments",wechat!=null),requestId);
+        if(r.method().equals("GET")&&r.path().equals("/api/health")){boolean sim=wechat!=null&&wechat.simulator();var health=new LinkedHashMap<String,Object>();health.put("status","UP");health.put("liveMode",s.settings.liveMode());health.put("testPayments",s.settings.testPaymentEnabled());health.put("bankTransfer",s.settings.bankTransferEnabled());health.put("wechatPayments",wechat!=null&&!sim);health.put("wechatPaySimulator",sim);health.put("wechatPayMode",wechat==null?"DISABLED":sim?"SIMULATOR":"WECHAT_V3");return ok(health,requestId);}
         if(r.method().equals("GET")&&r.path().equals("/api/categories"))return ok(queries.categories(r.query().get("scene")),requestId);
         if(r.method().equals("GET")&&r.path().startsWith("/api/shops/"))return ok(queries.shop(r.path().substring("/api/shops/".length())),requestId);
         if(r.method().equals("GET")&&r.path().equals("/api/catalog"))return ok(queries.catalog(r.query().get("scene"),r.query().get("category"),r.query().get("saleMode"),r.query().get("spuId"),r.query().get("q"),r.query().get("merchantId"),r.query().get("cursor")),requestId);
         if(r.method().equals("GET")&&r.path().startsWith("/api/catalog/"))return ok(queries.detail(r.path().substring("/api/catalog/".length())),requestId);
         if(r.method().equals("GET")&&r.path().startsWith("/api/media/")){String[] parts=r.path().substring(11).split("/");if(parts.length!=2)throw new BusinessException("NOT_FOUND");var e=operations.publicProductEvidence(parts[0],parts[1]);return new Response(200,e.mediaType(),operations.readBlob(e),Map.of("Cache-Control","no-store","X-Content-Type-Options","nosniff"));}
+        // 演示模拟支付入口：仅模拟器装配时开放，未启用时一律 404。
+        if(r.path().startsWith("/api/wechat/simulator/")&&(wechat==null||!wechat.simulator()))throw new BusinessException("NOT_FOUND");
         Actor actor=identity.authenticate(token(r));
         if(r.method().equals("POST")&&r.path().startsWith("/api/wechat/")){if(wechat==null)throw new BusinessException("WECHAT_PAY_NOT_CONFIGURED");Object result;switch(r.path()){
+            case "/api/wechat/simulator/pay"->{var c=s.codec.decode(r.body(),SimulatedPayment.class);result=wechat.simulate(actor,c.paymentId(),c.outcome());}
             case "/api/wechat/prepay"->result=wechat.prepare(actor,s.codec.decode(r.body(),PaymentReference.class).paymentId());
             case "/api/wechat/query"->result=wechat.query(actor,s.codec.decode(r.body(),PaymentReference.class).paymentId());
             case "/api/wechat/close"->result=wechat.close(actor,s.codec.decode(r.body(),PaymentReference.class).paymentId());
@@ -53,7 +58,7 @@ public final class ApiRouter {
         if(r.method().equals("GET")&&r.path().startsWith("/api/order-media/")){String[] parts=r.path().substring("/api/order-media/".length()).split("/");if(parts.length!=2)throw new BusinessException("NOT_FOUND");var file=operations.orderProductEvidence(actor,parts[0],parts[1]);return new Response(200,file.mediaType(),operations.readBlob(file),Map.of("Cache-Control","private, no-store","X-Content-Type-Options","nosniff"));}
         if(r.method().equals("GET")&&r.path().startsWith("/api/evidence/")){var evidence=operations.authorizedEvidence(actor,r.path().substring(14));return new Response(200,evidence.mediaType(),operations.readBlob(evidence),Map.of("Cache-Control","no-store","X-Content-Type-Options","nosniff"));}
         if(r.method().equals("POST")&&r.path().startsWith("/api/commands/")){var handler=handlers.get(r.path().substring(14));if(handler==null)throw new BusinessException("NOT_FOUND");Object payload=s.codec.decode(r.body(),handler.type());return ok(handler.invoke(actor,r.headers().get("idempotency-key"),payload),requestId);}
-        if(r.method().equals("POST")&&r.path().equals("/api/admin/run-jobs")){s.uow.transact(tx->{s.role(tx,actor,"ADMIN");return null;});return ok(Map.of("expiredOrders",jobs.expire(),"deliveredEvents",jobs.dispatch()),requestId);}
+        if(r.method().equals("POST")&&r.path().equals("/api/admin/run-jobs")){s.uow.transact(tx->{s.role(tx,actor,"ADMIN");return null;});return ok(Map.of("expiredOrders",jobs.expire(),"deliveredEvents",jobs.dispatch(),"wechatSweep",wechat!=null?wechat.sweep():Map.of("checked",0,"failures",0)),requestId);}
         throw new BusinessException("NOT_FOUND");
     }catch(BusinessException e){return error(status(e.code()),e.code(),requestId);}catch(IllegalArgumentException|NullPointerException|ArithmeticException e){return error(400,"INVALID_REQUEST",requestId);}catch(RuntimeException e){System.err.println("request="+requestId+" internal="+e.getClass().getSimpleName());return error(500,"INTERNAL_ERROR",requestId);}}
     private String token(Request r){String auth=r.headers().getOrDefault("authorization","");if(!auth.startsWith("Bearer "))throw new BusinessException("UNAUTHORIZED");return auth.substring(7);}

@@ -15,6 +15,11 @@ export interface ApiRouterRefundReference {
   refundId: string;
 }
 
+export interface ApiRouterSimulatedPayment {
+  outcome: string;
+  paymentId: string;
+}
+
 export interface ApiRouterWechatCode {
   code: string;
 }

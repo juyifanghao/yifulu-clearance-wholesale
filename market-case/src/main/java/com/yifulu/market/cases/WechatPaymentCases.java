@@ -13,21 +13,50 @@ public final class WechatPaymentCases {
     private static final Actor SYSTEM=new Actor("system:wechat");
     public WechatPaymentCases(CaseSupport s,PaymentCases payments,AfterSalesCases after,WechatPayPort port){this.s=s;this.payments=payments;this.after=after;this.port=port;}
     public boolean enabled(){return port!=null;}
+    /** 仅演示：渠道为模拟器（LIVE_MODE=false 且显式开启）。模拟事实永远不是真实资金凭证。 */
+    public boolean simulator(){return port instanceof WechatPaySimulatorPort;}
     private String out(String id){return s.security.hash(id).substring(0,32);}
+    private String payerOpenId(UserAccount user){if(user.openId()!=null&&!user.openId().isBlank())return user.openId();return simulator()?"SIMULATED_OPENID_"+user.id():user.openId();}
     private PaymentOrder authorized(Actor a,String id){return s.uow.transact(tx->{s.user(tx,a);var p=tx.get(PaymentOrder.class,id);require(p.ownerId().equals(a.userId())||s.hasPlatformPermission(tx,a,"platform.payment.verify"),"NOT_FOUND");require(p.channel().equals("WECHAT"),"NOT_WECHAT_PAYMENT");return p;});}
-    public WechatPayPort.Prepay prepare(Actor a,String paymentId){var p=authorized(a,paymentId);var request=s.uow.transact(tx->{var order=tx.get(TradeOrder.class,p.orderId());s.owner(a,order);require(order.state().equals("PENDING_PAYMENT")&&p.state().equals("PENDING")&&s.now().isBefore(order.expiresAt()),"ORDER_NOT_PAYABLE");var user=tx.get(UserAccount.class,p.ownerId());require(user.openId()!=null&&!user.openId().isBlank(),"WECHAT_LOGIN_REQUIRED");return new WechatPayPort.PayRequest(p.merchantId(),p.payeeRef(),out(p.id()),p.amountCents(),user.openId(),"易富路清仓/批发交易",order.expiresAt());});return port.prepay(request);}
+    public WechatPayPort.Prepay prepare(Actor a,String paymentId){var p=authorized(a,paymentId);var request=s.uow.transact(tx->{var order=tx.get(TradeOrder.class,p.orderId());s.owner(a,order);require(order.state().equals("PENDING_PAYMENT")&&p.state().equals("PENDING")&&s.now().isBefore(order.expiresAt()),"ORDER_NOT_PAYABLE");var user=tx.get(UserAccount.class,p.ownerId());String openId=payerOpenId(user);require(openId!=null&&!openId.isBlank(),"WECHAT_LOGIN_REQUIRED");return new WechatPayPort.PayRequest(p.merchantId(),p.payeeRef(),out(p.id()),p.amountCents(),openId,"易富路清仓/批发交易",order.expiresAt());});return port.prepay(request);}
+    /** 仅演示：订单买家本人触发模拟渠道结果（SUCCESS|CLOSED|FAIL|PAYERROR），并经真实查单/事实校验链路同步本地状态，绝不直接改写 TradeOrder。 */
+    public PaymentOrder simulate(Actor a,String paymentId,String outcome){
+        require(port instanceof WechatPaySimulatorPort,"NOT_FOUND");
+        require(outcome!=null&&Set.of("SUCCESS","CLOSED","FAIL","FAILURE","PAYERROR").contains(outcome),"INVALID_SIMULATED_OUTCOME");
+        record Target(PaymentOrder payment,TradeOrder order){}
+        var target=s.uow.transact(tx->{
+            s.user(tx,a);var payment=tx.get(PaymentOrder.class,paymentId);require(payment.ownerId().equals(a.userId()),"NOT_FOUND");require(payment.channel().equals("WECHAT"),"NOT_WECHAT_PAYMENT");
+            var order=tx.get(TradeOrder.class,payment.orderId());s.owner(a,order);
+            if(payment.state().equals("SUCCEEDED")){require(outcome.equals("SUCCESS"),"WECHAT_ORDER_PAID");return new Target(payment,order);}
+            if(outcome.equals("CLOSED")){
+                if(payment.state().equals("CLOSED")&&order.state().equals("CANCELLED"))return new Target(payment,order);
+                require((order.state().equals("PENDING_PAYMENT")||order.state().equals("CLOSING"))&&payment.state().equals("PENDING"),"ORDER_NOT_PAYABLE");
+                return new Target(payment,order);
+            }
+            require(order.state().equals("PENDING_PAYMENT")&&payment.state().equals("PENDING")&&s.now().isBefore(order.expiresAt()),"ORDER_NOT_PAYABLE");
+            return new Target(payment,order);
+        });
+        var p=target.payment();
+        if(p.state().equals("CLOSED")&&target.order().state().equals("CANCELLED"))return p;
+        ((WechatPaySimulatorPort)port).simulatePayment(p.merchantId(),p.payeeRef(),out(p.id()),outcome);
+        if(outcome.equals("CLOSED")&&target.order().state().equals("CLOSING")){closeVerified(p);return s.uow.transact(tx->tx.get(PaymentOrder.class,p.id()));}
+        return query(a,p.id());
+    }
     public PaymentOrder query(Actor a,String id){var p=authorized(a,id);var fact=port.query(p.merchantId(),p.payeeRef(),out(p.id()));return applyPayment(fact);}
-    public PaymentOrder applyPayment(WechatPayPort.PaymentFact fact){return s.uow.transact(tx->{String id=tx.claimOwner("wxPayment",fact.outTradeNo()).orElseThrow(()->new BusinessException("NOT_FOUND"));var p=tx.get(PaymentOrder.class,id);validate(tx,p,fact);if(fact.tradeState().equals("SUCCESS")){require(fact.paidAt()!=null&&!fact.paidAt().isAfter(s.now().plusSeconds(300)),"WECHAT_PAYMENT_TIME_INVALID");var next=payments.applyFact(tx,SYSTEM,p,fact.totalCents(),fact.payeeRef(),fact.transactionId(),fact.paidAt());audit(tx,"WechatPaymentVerified",next);return next;}return p;});}
+    public PaymentOrder applyPayment(WechatPayPort.PaymentFact fact){return s.uow.transact(tx->{String id=tx.claimOwner("wxPayment",fact.outTradeNo()).orElseThrow(()->new BusinessException("NOT_FOUND"));var p=tx.get(PaymentOrder.class,id);validate(tx,p,fact);if(fact.tradeState().equals("SUCCESS")){require(fact.paidAt()!=null&&!fact.paidAt().isAfter(s.now().plusSeconds(300)),"WECHAT_PAYMENT_TIME_INVALID");boolean wasPending=!p.state().equals("SUCCEEDED");var next=payments.applyFact(tx,SYSTEM,p,fact.totalCents(),fact.payeeRef(),fact.transactionId(),fact.paidAt());if(wasPending)audit(tx,"WechatPaymentVerified",next);return next;}return p;});}
     private void validate(Repository tx,PaymentOrder p,WechatPayPort.PaymentFact f){require(p.channel().equals("WECHAT")&&p.merchantId().equals(f.merchantId())&&p.payeeRef().equals(f.payeeRef())&&p.amountCents()==f.totalCents()&&f.currency().equals("CNY")&&out(p.id()).equals(f.outTradeNo()),"PAYMENT_FACT_MISMATCH");
-        if(f.tradeState().equals("SUCCESS")){var user=tx.get(UserAccount.class,p.ownerId());require(Objects.equals(user.openId(),f.payerOpenId()),"PAYMENT_PAYER_MISMATCH");}
+        if(f.tradeState().equals("SUCCESS")){var user=tx.get(UserAccount.class,p.ownerId());require(Objects.equals(payerOpenId(user),f.payerOpenId()),"PAYMENT_PAYER_MISMATCH");}
     }
     public void notification(String accountKey,Map<String,String>headers,String body){var n=port.notification(accountKey,headers,body);if(n.payment()!=null)applyPayment(n.payment());else if(n.refund()!=null)applyRefund(n.refund());}
     /** 关闭和再次查单必须都成功；任何未知结果都保留 CLOSING 与原库存占用。 */
     public TradeOrder close(Actor a,String id){var p=authorized(a,id);return closeVerified(p);}
-    private TradeOrder closeVerified(PaymentOrder p){var order=s.uow.transact(tx->tx.get(TradeOrder.class,p.orderId()));require(order.state().equals("CLOSING"),"ORDER_NOT_CLOSING");var fact=port.query(p.merchantId(),p.payeeRef(),out(p.id()));
+    private TradeOrder closeVerified(PaymentOrder p){var order=s.uow.transact(tx->tx.get(TradeOrder.class,p.orderId()));require(order.state().equals("CLOSING"),"ORDER_NOT_CLOSING");
+        WechatPayPort.PaymentFact fact;
+        try{fact=port.query(p.merchantId(),p.payeeRef(),out(p.id()));}
+        catch(BusinessException e){if(simulator()&&e.code().equals("WECHAT_HTTP_404")){((WechatPaySimulatorPort)port).sealUncreatedClosed(p.merchantId(),p.payeeRef(),out(p.id()),p.amountCents());fact=port.query(p.merchantId(),p.payeeRef(),out(p.id()));}else throw e;}
         if(fact.tradeState().equals("SUCCESS")){applyPayment(fact);return s.uow.transact(tx->tx.get(TradeOrder.class,p.orderId()));}
         var initialFact=fact;s.uow.transact(tx->{validate(tx,tx.get(PaymentOrder.class,p.id()),initialFact);return null;});
-        if(!fact.tradeState().equals("CLOSED")){require(fact.tradeState().equals("NOTPAY"),"PAYMENT_RESULT_UNKNOWN");port.close(p.merchantId(),p.payeeRef(),out(p.id()));fact=port.query(p.merchantId(),p.payeeRef(),out(p.id()));}
+        if(!fact.tradeState().equals("CLOSED")){require(Set.of("NOTPAY","PAYERROR").contains(fact.tradeState()),"PAYMENT_RESULT_UNKNOWN");port.close(p.merchantId(),p.payeeRef(),out(p.id()));fact=port.query(p.merchantId(),p.payeeRef(),out(p.id()));}
         if(fact.tradeState().equals("SUCCESS")){applyPayment(fact);return s.uow.transact(tx->tx.get(TradeOrder.class,p.orderId()));}
         require(fact.tradeState().equals("CLOSED"),"PAYMENT_RESULT_UNKNOWN");var closedFact=fact;
         return s.uow.transact(tx->{var current=tx.get(PaymentOrder.class,p.id());validate(tx,current,closedFact);var currentOrder=tx.get(TradeOrder.class,p.orderId());if(currentOrder.state().equals("CANCELLED"))return currentOrder;require(current.state().equals("PENDING"),"PAYMENT_STATE_CONFLICT");tx.save(current.close(),current.version());var next=payments.cancelAndRelease(tx,SYSTEM,currentOrder);audit(tx,"WechatOrderClosed",next);return next;});
@@ -40,16 +69,16 @@ public final class WechatPaymentCases {
     }
     private RefundOrder applyRefund(WechatPayPort.RefundFact f){return s.uow.transact(tx->{String id=tx.claimOwner("wxRefund",f.outRefundNo()).orElseThrow(()->new BusinessException("NOT_FOUND"));var r=tx.get(RefundOrder.class,id);var p=tx.get(PaymentOrder.class,r.paymentId());
         require(p.channel().equals("WECHAT")&&p.merchantId().equals(f.merchantId())&&p.payeeRef().equals(f.payeeRef())&&out(p.id()).equals(f.outTradeNo())&&p.providerTradeNo().equals(f.transactionId())&&f.totalCents()==p.amountCents()&&f.refundCents()==r.amountCents()&&f.currency().equals("CNY"),"REFUND_FACT_MISMATCH");
-        if(f.status().equals("SUCCESS")){var next=after.applyRefundFact(tx,SYSTEM,r,f.refundCents(),f.refundId());audit(tx,"WechatRefundVerified",next);return next;}
+        if(f.status().equals("SUCCESS")){boolean wasPending=!r.state().equals("SUCCEEDED");var next=after.applyRefundFact(tx,SYSTEM,r,f.refundCents(),f.refundId());if(wasPending)audit(tx,"WechatRefundVerified",next);return next;}
         if(!Set.of("PROCESSING","ABNORMAL","CLOSED").contains(f.status()))throw new BusinessException("WECHAT_REFUND_STATE_UNKNOWN");
         if(!f.status().equals("PROCESSING")&&!r.state().equals("SUCCEEDED")&&!r.state().equals("UNKNOWN")){var next=r.unknown();tx.save(next,r.version());s.emit(tx,SYSTEM,"RefundResultUnknown",next);return next;}return r;
     });}
-    private void audit(Repository tx,String action,Aggregate a){tx.save(new AuditEntry(s.id("audit"),0,SYSTEM.userId(),a.merchantId(),action,a.getClass().getSimpleName(),a.id(),"verified-provider-fact",s.now()),-1);}
+    private void audit(Repository tx,String action,Aggregate a){tx.save(new AuditEntry(s.id("audit"),0,SYSTEM.userId(),a.merchantId(),action,a.getClass().getSimpleName(),a.id(),simulator()?"simulated-provider-fact-demo-only-not-real-funds":"verified-provider-fact",s.now()),-1);}
     private String paymentCursor=null,refundCursor=null;
     /** 持久化意图扫描，可被多实例重复执行；外部原单号幂等、本地事务/CAS去重。只扫描配置好的微信商家。 */
     public synchronized Map<String,Integer> sweep(){int checked=0,failures=0;
         var ps=s.uow.transact(tx->tx.query(PaymentOrder.class,new Repository.Query(null,null,"PENDING",paymentCursor,20)));paymentCursor=ps.size()==20?ps.get(ps.size()-1).id():null;
-        for(var p:ps)if(p.channel().equals("WECHAT")&&port.configured(p.merchantId(),p.payeeRef())){try{var order=s.uow.transact(tx->tx.get(TradeOrder.class,p.orderId()));if(order.state().equals("CLOSING"))closeVerified(p);else applyPayment(port.query(p.merchantId(),p.payeeRef(),out(p.id())));checked++;}catch(RuntimeException e){failures++;}}
+        for(var p:ps)if(p.channel().equals("WECHAT")&&port.configured(p.merchantId(),p.payeeRef())){try{var order=s.uow.transact(tx->tx.get(TradeOrder.class,p.orderId()));if(order.state().equals("CLOSING"))closeVerified(p);else{try{applyPayment(port.query(p.merchantId(),p.payeeRef(),out(p.id())));}catch(BusinessException e){if(!e.code().equals("WECHAT_HTTP_404"))throw e;}}checked++;}catch(RuntimeException e){failures++;}}
         var rs=s.uow.transact(tx->tx.query(RefundOrder.class,new Repository.Query(null,null,null,refundCursor,20)));refundCursor=rs.size()==20?rs.get(rs.size()-1).id():null;
         for(var r:rs)if(!r.state().equals("SUCCEEDED")){var p=s.uow.transact(tx->tx.get(PaymentOrder.class,r.paymentId()));if(p.channel().equals("WECHAT")&&port.configured(p.merchantId(),p.payeeRef()))try{if(r.state().equals("UNKNOWN")){try{applyRefund(port.queryRefund(p.merchantId(),p.payeeRef(),out(r.id())));}catch(BusinessException e){if(e.code().equals("WECHAT_HTTP_404"))sendRefund(r);else throw e;}}else sendRefund(r);checked++;}catch(RuntimeException e){failures++;}}
         return Map.of("checked",checked,"failures",failures);
