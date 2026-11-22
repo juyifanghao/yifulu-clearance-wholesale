@@ -24,7 +24,8 @@ public final class CommandCatalog {
             AfterSalesCases afterSales,
             OperationsCases operations,
             IdentityCases identity,
-            AuthorizationCases authorization
+            AuthorizationCases authorization,
+            InvoiceCases invoices
     ) {
         var result = new ArrayList<CommandSpec<?>>();
         result.addAll(MerchantCommandRegistry.commands(merchant));
@@ -34,6 +35,7 @@ public final class CommandCatalog {
         result.addAll(FulfillmentCommandRegistry.commands(fulfillment));
         result.addAll(AfterSalesCommandRegistry.commands(afterSales));
         result.addAll(GovernanceCommandRegistry.commands(operations, identity, authorization));
+        result.addAll(InvoiceCommandRegistry.commands(invoices));
         return new CommandCatalog(result);
     }
 

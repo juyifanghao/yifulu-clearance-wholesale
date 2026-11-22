@@ -11,11 +11,12 @@ import com.yifulu.market.domain.trade.*;
 import com.yifulu.market.domain.payment.*;
 import com.yifulu.market.domain.fulfillment.*;
 import com.yifulu.market.domain.aftersales.*;
+import com.yifulu.market.domain.invoice.*;
 import com.yifulu.market.domain.operations.Records.*;
 import java.util.*;
 public final class AggregateTypes {
     public static final int PAYLOAD_SCHEMA_VERSION=2;
-    public static final List<Class<? extends Aggregate>> ALL=List.of(UserAccount.class,Session.class,RoleDefinition.class,RoleBinding.class,PermissionRevision.class,Merchant.class,Storefront.class,PickupPoint.class,Category.class,ClearanceLot.class,Listing.class,WholesaleOffer.class,MixedBatchPolicy.class,InventoryItem.class,StockReservation.class,Cart.class,Quotation.class,TradeOrder.class,CheckoutQuote.class,PaymentOrder.class,PaymentVoucher.class,RefundOrder.class,Shipment.class,AfterSalesCase.class,CommandReceipt.class,AuditEntry.class,OutboxEvent.class,InboxEntry.class,Evidence.class,Appointment.class,Reconciliation.class,ReviewRecord.class);
+    public static final List<Class<? extends Aggregate>> ALL=List.of(UserAccount.class,Session.class,RoleDefinition.class,RoleBinding.class,PermissionRevision.class,Merchant.class,Storefront.class,PickupPoint.class,Category.class,ClearanceLot.class,Listing.class,WholesaleOffer.class,MixedBatchPolicy.class,InventoryItem.class,StockReservation.class,Cart.class,Quotation.class,TradeOrder.class,CheckoutQuote.class,PaymentOrder.class,PaymentVoucher.class,RefundOrder.class,Shipment.class,AfterSalesCase.class,CommandReceipt.class,AuditEntry.class,OutboxEvent.class,InboxEntry.class,Evidence.class,Appointment.class,Reconciliation.class,ReviewRecord.class,InvoiceProfile.class,InvoiceRequest.class);
     public static String name(Class<?> type){if(ALL.stream().noneMatch(x->x==type))throw new IllegalArgumentException("Unregistered aggregate");return type.getSimpleName();}
     public static Class<? extends Aggregate> type(String name){return ALL.stream().filter(x->x.getSimpleName().equals(name)).findFirst().orElseThrow(()->new IllegalArgumentException("Unregistered aggregate"));}
     private AggregateTypes(){}

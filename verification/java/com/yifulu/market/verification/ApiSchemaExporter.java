@@ -27,6 +27,9 @@ public final class ApiSchemaExporter {
             case "CommandsPreview"->field.equals("pickupPointId");
             case "CommandsShip"->field.equals("pickupLocation");
             case "Delivery"->Set.of("address","pickupPointId","pickupPointName","pickupPointPhone","pickupPointHours").contains(field);
+            case "CommandsInvoiceProfileSave"->Set.of("profileId","taxId","email","bankName","bankAccount","registerAddress","registerPhone").contains(field);
+            case "CommandsInvoiceRequestCreate"->Set.of("profileId","invoiceType","buyerKind","title","taxId","email","bankName","bankAccount","registerAddress","registerPhone").contains(field);
+            case "CommandsInvoiceMarkRedFlushed"->field.equals("redFlushEvidenceId");
             default->false;
         };
     }
@@ -45,7 +48,7 @@ public final class ApiSchemaExporter {
             }
             for(String path:List.of("/api/catalog/{listingId}","/api/shops/{merchantId}","/api/resources/{view}/{id}","/api/evidence/{id}","/api/pickup-code/{shipmentId}","/api/media/{listingId}/{evidenceId}","/api/order-media/{orderId}/{evidenceId}")){
                 var op=operation(null,false);var params=new ArrayList<Object>();for(var part:path.split("/"))if(part.startsWith("{"))params.add(Map.of("name",part.substring(1,part.length()-1),"in","path","required",true,"schema",Map.of("type","string")));op.put("parameters",params);
-                if(path.startsWith("/api/media/")||path.startsWith("/api/catalog/")||path.startsWith("/api/shops/"))op.put("security",List.of());if(path.startsWith("/api/evidence/")||path.startsWith("/api/media/")||path.startsWith("/api/order-media/"))op.put("responses",Map.of("200",Map.of("description","授权图片二进制，JPEG/PNG，非JSON envelope","content",Map.of("image/jpeg",Map.of("schema",Map.of("type","string","format","binary")),"image/png",Map.of("schema",Map.of("type","string","format","binary"))))));paths.put(path,Map.of("get",op));
+                if(path.startsWith("/api/media/")||path.startsWith("/api/catalog/")||path.startsWith("/api/shops/"))op.put("security",List.of());if(path.startsWith("/api/evidence/"))op.put("responses",Map.of("200",Map.of("description","授权文件二进制（JPEG/PNG/电子发票PDF），非JSON envelope","content",Map.of("image/jpeg",Map.of("schema",Map.of("type","string","format","binary")),"image/png",Map.of("schema",Map.of("type","string","format","binary")),"application/pdf",Map.of("schema",Map.of("type","string","format","binary"))))));else if(path.startsWith("/api/media/")||path.startsWith("/api/order-media/"))op.put("responses",Map.of("200",Map.of("description","授权图片二进制，JPEG/PNG，非JSON envelope","content",Map.of("image/jpeg",Map.of("schema",Map.of("type","string","format","binary")),"image/png",Map.of("schema",Map.of("type","string","format","binary"))))));paths.put(path,Map.of("get",op));
             }
             for(String action:List.of("prepay","query","close","refund"))paths.put("/api/wechat/"+action,Map.of("post",operation(schema(action.equals("refund")?ApiRouter.RefundReference.class:ApiRouter.PaymentReference.class),false)));
             var simulated=operation(schema(ApiRouter.SimulatedPayment.class),false);simulated.put("summary","仅演示：模拟微信支付渠道结果(SUCCESS/CLOSED/FAIL)");simulated.put("description","仅在LIVE_MODE=false且WECHAT_PAY_SIMULATOR_ENABLED=true时存在，否则404。仅限订单买家本人；更新模拟渠道状态并经WechatPaymentCases查单与事实校验入账，绝不直接改写TradeOrder。模拟结果不是真实资金凭证。");paths.put("/api/wechat/simulator/pay",Map.of("post",simulated));

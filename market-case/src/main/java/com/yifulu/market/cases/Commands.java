@@ -92,4 +92,16 @@ public final class Commands {
             this(offerId,expectedVersion,title,description,images,deliveryMethods,deliveryFeeCents,null);
         }
     }
+    public record InvoiceProfileSave(String profileId,String invoiceType,String buyerKind,String title,String taxId,
+                                     String email,String bankName,String bankAccount,String registerAddress,String registerPhone){}
+    public record InvoiceProfileDelete(String profileId){}
+    public record InvoiceRequestCreate(String orderId,String profileId,String invoiceType,String buyerKind,String title,
+                                       String taxId,String email,String bankName,String bankAccount,String registerAddress,String registerPhone){
+        public static InvoiceRequestCreate fromProfile(String orderId,String profileId){
+            return new InvoiceRequestCreate(orderId,profileId,null,null,null,null,null,null,null,null,null);
+        }
+    }
+    public record InvoiceIssue(String invoiceId,String invoiceNo,String evidenceId){}
+    public record InvoiceReject(String invoiceId,String reason){}
+    public record InvoiceMarkRedFlushed(String invoiceId,String redFlushInvoiceNo,String redFlushEvidenceId){}
 }

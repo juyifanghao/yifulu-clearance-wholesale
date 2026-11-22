@@ -32,6 +32,9 @@ public final class ReadAccessPolicy {
         String merchant = null;
         if (view.equals("inbox")) {
             owner = actor.userId();
+        } else if (view.equals("invoiceProfiles")) {
+            require(!"platform".equals(scope) && !"merchant".equals(scope), "FORBIDDEN");
+            owner = actor.userId();
         } else if (view.equals("vouchers") && "merchant".equals(scope)) {
             throw new BusinessException("FORBIDDEN");
         } else if (view.equals("merchants")) {
@@ -142,7 +145,7 @@ public final class ReadAccessPolicy {
                 return;
             }
         }
-        if (Set.of("payments", "vouchers", "refunds").contains(kind)
+        if (Set.of("payments", "vouchers", "refunds", "invoices").contains(kind)
                 && s.hasPlatformAny(
                         tx,
                         actor,
@@ -236,7 +239,7 @@ public final class ReadAccessPolicy {
                             "platform.catalog.manage"
                     )
             );
-            case "payments", "vouchers", "refunds" -> s.platformAny(
+            case "payments", "vouchers", "refunds", "invoices" -> s.platformAny(
                     tx,
                     actor,
                     Set.of("platform.payment.verify", "platform.reconciliation.read")
@@ -295,6 +298,7 @@ public final class ReadAccessPolicy {
                     "merchant.aftersales.review",
                     "merchant.refund.request"
             );
+            case "invoices" -> Set.of("merchant.order.read");
             case "orders", "shipments" -> Set.of(
                     "merchant.order.read",
                     "merchant.order.ship",

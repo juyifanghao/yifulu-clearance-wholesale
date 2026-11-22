@@ -78,6 +78,17 @@ public final class AfterSalesCases {
             if(hold.state().equals("RESERVED")){for(var e:new TreeMap<>(hold.quantities()).entrySet()){var stock=tx.get(com.yifulu.market.domain.inventory.InventoryItem.class,e.getKey());tx.save(stock.release(e.getValue()),stock.version());}tx.save(hold.release(),hold.version());}
         }
         tx.save(next,refund.version());
+        tx.find(com.yifulu.market.domain.invoice.InvoiceRequest.class,InvoiceCases.invoiceIdForOrder(order.id())).ifPresent(inv->{
+            if(inv.state().equals("ISSUED")||inv.state().equals("RED_FLUSH_REQUIRED")){
+                var flagged=inv.requireRedFlush("订单退款触发待红冲:"+next.id(),s.now());
+                tx.save(flagged,inv.version());
+                s.emit(tx,a,"InvoiceRedFlushRequired",flagged);
+            }else if(inv.state().equals("REQUESTED")){
+                var rejected=inv.reject("订单发生退款，原开票申请已自动退回:"+next.id(),s.now());
+                tx.save(rejected,inv.version());
+                s.emit(tx,a,"InvoiceRejected",rejected);
+            }
+        });
         // 退款不自动恢复库存，返仓/重新销售必须有独立验货与上架流程。
         s.emit(tx,a,"RefundConfirmed",next);return next;
     }
