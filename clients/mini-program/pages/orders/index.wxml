@@ -17,9 +17,9 @@
   </view>
 
   <template is="pageState" data="{{authState, error, errorRef}}"/>
-  <view wx:if="{{error &amp;&amp; authState !== 'LOGIN_REQUIRED'}}" class="load-more" bindtap="refresh">点击重新加载</view>
+  <view wx:if="{{error && authState !== 'LOGIN_REQUIRED'}}" class="load-more" bindtap="refresh">点击重新加载</view>
 
-  <view wx:if="{{loaded &amp;&amp; !busy &amp;&amp; !items.length &amp;&amp; authState !== 'LOGIN_REQUIRED'}}" class="empty">
+  <view wx:if="{{loaded && !busy && !items.length && authState !== 'LOGIN_REQUIRED'}}" class="empty">
     当前状态下暂无订单记录
   </view>
 
@@ -35,7 +35,7 @@
       </text>
     </view>
 
-    <view wx:if="{{item.isPickup &amp;&amp; item.pickupPointSummary}}" class="pickup-brief" style="margin:0 0 12rpx">
+    <view wx:if="{{item.isPickup && item.pickupPointSummary}}" class="pickup-brief" style="margin:0 0 12rpx">
       <text style="font-size:23rpx;color:#4e5969">自提门店：{{item.pickupPointSummary}}</text>
     </view>
 

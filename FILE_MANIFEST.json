@@ -544,8 +544,8 @@
     },
     {
       "path": "clients/mini-program/pages/order/index.wxml",
-      "bytes": 19357,
-      "sha256": "64698b73fffa391a69f331fe4805c4a6736c1406757184c486a84ea7cd25f99b"
+      "bytes": 19221,
+      "sha256": "0ae5d61359c484fe4e30553a9b50478a0191a8cb8e6f2e096a3804abcde23a3a"
     },
     {
       "path": "clients/mini-program/pages/order/index.wxss",
@@ -564,8 +564,8 @@
     },
     {
       "path": "clients/mini-program/pages/orders/index.wxml",
-      "bytes": 3357,
-      "sha256": "8ecd249a752777aa9ac99bfea0bbfe52dd16ec4f7201a9586819f7f020a841e1"
+      "bytes": 3317,
+      "sha256": "c63c9a3fffb16ffcd2e9216c5fbc567b7b26ad6e85a2b5998f4f41f65c57f450"
     },
     {
       "path": "clients/mini-program/pages/orders/index.wxss",
@@ -1704,8 +1704,8 @@
     },
     {
       "path": "tools/check_delivery.py",
-      "bytes": 10339,
-      "sha256": "2e0dc0e75f95a5dbcd8b82fcc9ba61f4eb60414e0cb95c0ccfea4927e531049a"
+      "bytes": 10756,
+      "sha256": "290f282f2a49753191d46ad7f3891cdf2353dd001e4b4c1eef4dd83722eca3f3"
     },
     {
       "path": "tools/demo-assets/01-display-racks.jpg",
