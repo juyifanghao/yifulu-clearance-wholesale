@@ -379,7 +379,7 @@ export function MerchantDashboardPage({
                 </div>
               </div>
               <p className="dashboard-chart-note">
-                按当前账号可见订单聚合，不含未付款意向与仅上传水单的支付。
+                仅统计已确认到账的订单金额，不含待付款订单。
               </p>
             </section>
             <section className="supplier-dashboard-panel distribution-panel">

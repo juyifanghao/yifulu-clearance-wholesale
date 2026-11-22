@@ -27,15 +27,28 @@ public final class Commands {
     public record MemberChange(String merchantId,String userId,Set<String> roles){}
     public record MerchantResubmit(String merchantId,String qualificationRef,Set<String> categories){}
     public record ClearanceCreate(String merchantId,String title,String category,String saleMode,List<ClearanceLot.AssetLine> assets,
-                                  long priceCents,boolean negotiable,Disclosure disclosure,Set<String> deliveryMethods,long deliveryFeeCents,Instant expiresAt){}
+                                  long priceCents,boolean negotiable,Disclosure disclosure,Set<String> deliveryMethods,long deliveryFeeCents,Instant expiresAt,
+                                  String fulfillmentMode,String supplierId,String supplierSkuCode,Long supplierCostCents){
+        public ClearanceCreate(String merchantId,String title,String category,String saleMode,List<ClearanceLot.AssetLine> assets,
+                               long priceCents,boolean negotiable,Disclosure disclosure,Set<String> deliveryMethods,long deliveryFeeCents,Instant expiresAt){
+            this(merchantId,title,category,saleMode,assets,priceCents,negotiable,disclosure,deliveryMethods,deliveryFeeCents,expiresAt,null,null,null,null);
+        }
+    }
     public record WholesaleCreate(String merchantId,String spuId,String skuCode,String title,String category,String unit,
                                   int minOrderQty,int purchaseStep,List<WholesaleOffer.Tier> tiers,String mixedGroupId,
                                   Set<String> deliveryMethods,long deliveryFeeCents,String description,List<String> images,int stock,
-                                  Map<String,String> specs){
+                                  Map<String,String> specs,
+                                  String fulfillmentMode,String supplierId,String supplierSkuCode,Long supplierCostCents){
+        public WholesaleCreate(String merchantId,String spuId,String skuCode,String title,String category,String unit,
+                               int minOrderQty,int purchaseStep,List<WholesaleOffer.Tier> tiers,String mixedGroupId,
+                               Set<String> deliveryMethods,long deliveryFeeCents,String description,List<String> images,int stock,
+                               Map<String,String> specs){
+            this(merchantId,spuId,skuCode,title,category,unit,minOrderQty,purchaseStep,tiers,mixedGroupId,deliveryMethods,deliveryFeeCents,description,images,stock,specs,null,null,null,null);
+        }
         public WholesaleCreate(String merchantId,String spuId,String skuCode,String title,String category,String unit,
                                int minOrderQty,int purchaseStep,List<WholesaleOffer.Tier> tiers,String mixedGroupId,
                                Set<String> deliveryMethods,long deliveryFeeCents,String description,List<String> images,int stock){
-            this(merchantId,spuId,skuCode,title,category,unit,minOrderQty,purchaseStep,tiers,mixedGroupId,deliveryMethods,deliveryFeeCents,description,images,stock,Map.of());
+            this(merchantId,spuId,skuCode,title,category,unit,minOrderQty,purchaseStep,tiers,mixedGroupId,deliveryMethods,deliveryFeeCents,description,images,stock,Map.of(),null,null,null,null);
         }
     }
     public record MixedCreate(String merchantId,String thresholdType,long minimum,boolean waiveSkuMinimum,String quantityUnit){}
@@ -63,9 +76,14 @@ public final class Commands {
     public record BankVerify(String voucherId,boolean approve,String bankReference,long amountCents,String payeeRef,Instant receivedAt){}
     public record TestPayment(String paymentId,long amountCents,String payeeRef,String providerTradeNo){}
     public record CloseUnpaid(String orderId,String paymentId,String bankCheckReference){}
-    public record Ship(String orderId,Map<String,Integer> quantities,String carrier,String trackingNo,String pickupLocation,Instant pickupExpiresAt){}
+    public record Ship(String orderId,Map<String,Integer> quantities,String carrier,String trackingNo,String pickupLocation,Instant pickupExpiresAt,String carrierCode){
+        public Ship(String orderId,Map<String,Integer> quantities,String carrier,String trackingNo,String pickupLocation,Instant pickupExpiresAt){
+            this(orderId,quantities,carrier,trackingNo,pickupLocation,pickupExpiresAt,null);
+        }
+    }
     public record Receive(String shipmentId,Map<String,Integer> cumulative){}
     public record Pickup(String shipmentId,String code){}
+    public record WechatShippingRetry(String syncId){}
     public record AfterSalesOpen(String orderId,String type,Map<String,Integer> quantities,boolean includeFreight,String reason,List<String> evidenceIds){}
     public record AfterSalesReview(String afterSalesId,boolean approve,String reason){}
     public record AfterSalesDispute(String afterSalesId,String reason){}
@@ -84,12 +102,43 @@ public final class Commands {
     public record RoleBindingChange(String userId,String roleId,String scopeType,String scopeId,boolean enabled){}
     /** 批次组成和销售模式不可在修订命令中变更。 */
     public record ClearanceRevise(String lotId,long expectedVersion,String title,long priceCents,boolean negotiable,
-        com.yifulu.market.domain.catalog.Disclosure disclosure,Set<String> deliveryMethods,long deliveryFeeCents,Instant expiresAt){}
-    public record WholesaleRevise(String offerId,long expectedVersion,String title,String description,List<String> images,
-        Set<String> deliveryMethods,long deliveryFeeCents,Map<String,String> specs){
-        public WholesaleRevise(String offerId,long expectedVersion,String title,String description,List<String> images,
-                               Set<String> deliveryMethods,long deliveryFeeCents){
-            this(offerId,expectedVersion,title,description,images,deliveryMethods,deliveryFeeCents,null);
+        com.yifulu.market.domain.catalog.Disclosure disclosure,Set<String> deliveryMethods,long deliveryFeeCents,Instant expiresAt,
+        String fulfillmentMode,String supplierId,String supplierSkuCode,Long supplierCostCents){
+        public ClearanceRevise(String lotId,long expectedVersion,String title,long priceCents,boolean negotiable,
+                               com.yifulu.market.domain.catalog.Disclosure disclosure,Set<String> deliveryMethods,long deliveryFeeCents,Instant expiresAt){
+            this(lotId,expectedVersion,title,priceCents,negotiable,disclosure,deliveryMethods,deliveryFeeCents,expiresAt,null,null,null,null);
         }
     }
+    public record WholesaleRevise(String offerId,long expectedVersion,String title,String description,List<String> images,
+        Set<String> deliveryMethods,long deliveryFeeCents,Map<String,String> specs,
+        String fulfillmentMode,String supplierId,String supplierSkuCode,Long supplierCostCents){
+        public WholesaleRevise(String offerId,long expectedVersion,String title,String description,List<String> images,
+                               Set<String> deliveryMethods,long deliveryFeeCents,Map<String,String> specs){
+            this(offerId,expectedVersion,title,description,images,deliveryMethods,deliveryFeeCents,specs,null,null,null,null);
+        }
+        public WholesaleRevise(String offerId,long expectedVersion,String title,String description,List<String> images,
+                               Set<String> deliveryMethods,long deliveryFeeCents){
+            this(offerId,expectedVersion,title,description,images,deliveryMethods,deliveryFeeCents,null,null,null,null,null);
+        }
+    }
+    public record SupplierCreate(String merchantId,String name,String contactName,String contactPhone,String note){}
+    public record SupplierUpdate(String supplierId,String name,String contactName,String contactPhone,String note){}
+    public record SupplierStateChange(String supplierId,String state,String reason){}
+    public record SupplierMembersSet(String supplierId,Set<String> memberUserIds){}
+    public record SupplierId(String supplierId){}
+    public record DispatchShip(String dispatchId,Map<String,Integer> quantities,String carrier,String carrierCode,String trackingNo){}
+    public record SupplierApiShip(String dispatchId,String externalShipmentNo,Map<String,Integer> quantities,String carrier,String carrierCode,String trackingNo){}
+    public record CorrectTracking(String shipmentId,String carrier,String carrierCode,String trackingNo,String reason){}
+    public record InvoiceProfileSave(String profileId,String invoiceType,String buyerKind,String title,String taxId,
+                                     String email,String bankName,String bankAccount,String registerAddress,String registerPhone){}
+    public record InvoiceProfileDelete(String profileId){}
+    public record InvoiceRequestCreate(String orderId,String profileId,String invoiceType,String buyerKind,String title,
+                                       String taxId,String email,String bankName,String bankAccount,String registerAddress,String registerPhone){
+        public static InvoiceRequestCreate fromProfile(String orderId,String profileId){
+            return new InvoiceRequestCreate(orderId,profileId,null,null,null,null,null,null,null,null,null);
+        }
+    }
+    public record InvoiceIssue(String invoiceId,String invoiceNo,String evidenceId){}
+    public record InvoiceReject(String invoiceId,String reason){}
+    public record InvoiceMarkRedFlushed(String invoiceId,String redFlushInvoiceNo,String redFlushEvidenceId){}
 }

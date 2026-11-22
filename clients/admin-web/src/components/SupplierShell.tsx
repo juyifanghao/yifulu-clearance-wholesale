@@ -53,9 +53,9 @@ const sellerTypeBadgeLabel: Record<string, { label: string; tone: string }> = {
 };
 
 const merchantStateText: Record<string, string> = {
-  APPLIED: "当前商家状态为「待平台审核（APPLIED）」，审核通过后店铺与商品方可公开销售。",
-  SUSPENDED: "当前商家状态为「已暂停经营（SUSPENDED）」，请联系平台运营核实恢复。",
-  REJECTED: "当前商家入驻申请已被驳回（REJECTED），请重新核对资料后再次提交。",
+  APPLIED: "您的商家入驻正在等待平台审核，审核通过后店铺与商品即可公开销售。",
+  SUSPENDED: "当前店铺已暂停经营，请联系平台运营核实恢复。",
+  REJECTED: "商家入驻申请已被驳回，请核对资料后重新提交。",
 };
 
 function SupplierBrandMark() {

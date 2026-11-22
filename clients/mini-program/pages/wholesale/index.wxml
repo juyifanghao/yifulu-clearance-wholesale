@@ -12,7 +12,7 @@
   </scroll-view>
   <template is="pageState" data="{{authState, error, errorRef}}"/>
   <view wx:if="{{error}}" class="load-more" bindtap="search">点击重试</view>
-  <view wx:if="{{loaded &amp;&amp; !busy &amp;&amp; !items.length}}" class="empty">暂无匹配的批发商品</view>
+  <view wx:if="{{loaded && !busy && !items.length}}" class="empty">暂无匹配的批发商品</view>
   <block wx:for="{{items}}" wx:key="id">
     <template is="goodsCard" data="{{item}}"/>
   </block>

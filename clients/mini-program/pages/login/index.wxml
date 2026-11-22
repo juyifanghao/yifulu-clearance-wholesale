@@ -2,15 +2,14 @@
 <view class="page">
   <view class="hero">
     <view class="title">买家账号登录</view>
-    <view class="muted">登录后可使用批发进货车、下单锁货、清仓议价与订单售后。</view>
+    <view class="muted">登录后可进货下单、发起清仓议价并查看订单进度</view>
   </view>
   <template is="pageState" data="{{authState, error, errorRef}}"/>
 
   <view wx:if="{{!current}}" class="card">
     <view style="font-weight:600;margin-bottom:8rpx">微信一键登录</view>
-    <view class="muted">正式环境使用微信授权登录建立买家会话；不会自动授予商家或后台权限。</view>
-    <button class="primary" bindtap="wechat" loading="{{busy}}">微信登录</button>
-    <view class="muted">正式上线须配置企业主体小程序 AppID、HTTPS 合法域名与隐私保护指引。</view>
+    <view class="muted">使用微信快捷登录，立即开始批发与清仓采购</view>
+    <button class="primary" bindtap="wechat" loading="{{busy}}">微信一键登录</button>
   </view>
 
   <view wx:else="" class="card">
@@ -23,10 +22,10 @@
     <button class="secondary" bindtap="logout" disabled="{{busy}}">退出当前登录</button>
   </view>
 
-  <view wx:if="{{dev &amp;&amp; !current}}" class="card">
-    <view class="tag tag-orange">本地开发 / 内部演示模式</view>
-    <view style="font-weight:600;margin-top:8rpx">测试账号密码登录</view>
-    <view class="muted">仅在本地联调与演示时开启（发布版本必须关闭 allowDevelopmentPassword）。</view>
+  <view wx:if="{{dev && !current}}" class="card">
+    <view class="tag tag-orange">演示体验通道</view>
+    <view style="font-weight:600;margin-top:8rpx">体验账号密码登录</view>
+    <view class="muted">可使用内部体验账号快速登录</view>
     <input data-field="login" value="{{login}}" bindinput="input" placeholder="输入演示买家账号"/>
     <input data-field="password" value="{{password}}" bindinput="input" password="{{true}}" placeholder="输入登录密码"/>
     <button class="secondary" bindtap="passwordLogin" disabled="{{busy}}">使用测试账号登录</button>

@@ -324,7 +324,7 @@ export function PlatformFinancePage({
     if (!testModal) return;
     const providerTradeNo = testTradeNo.trim();
     if (!providerTradeNo) {
-      setModalError("请填写外部演示流水号（providerTradeNo）");
+      setModalError("请填写测试交易流水号");
       return;
     }
     setActionBusy(true);
@@ -381,7 +381,7 @@ export function PlatformFinancePage({
     if (!effectiveReference) {
       setModalError(
         bankApprove
-          ? "通过核验必须填写真实银行到账流水号（bankReference）"
+          ? "审核通过请填写银行回单流水号"
           : "驳回凭证请填写核验回执或驳回说明",
       );
       return;
@@ -430,7 +430,7 @@ export function PlatformFinancePage({
     const { refund, payment } = refundModal;
     const isWechat = payment?.channel === "WECHAT";
     if (!isWechat && !refundExternalRef.trim()) {
-      setModalError("请填写外部退款回执单号（externalReference）");
+      setModalError("请填写退款回执单号");
       return;
     }
     setActionBusy(true);
@@ -517,7 +517,7 @@ export function PlatformFinancePage({
       return;
     }
     if (!reconSourceRef.trim()) {
-      setModalError("请填写外部对账单来源编号（sourceReference）");
+      setModalError("请填写对账单编号");
       return;
     }
     const cleanRows = reconRows
@@ -576,7 +576,7 @@ export function PlatformFinancePage({
       <PageTitle
         eyebrow="PLATFORM FINANCE"
         title="财务与对账工作台"
-        desc="集中核验收款事实、执行原路/测试退款与渠道对账。模拟或测试通道仅用于演示验收，不代表真实资金交割。"
+        desc="核对订单收款、处理售后退款与渠道账单核对。演示或测试通道不涉及真实资金。"
         action={
           <div className="page-title-actions">
             <button
@@ -595,7 +595,7 @@ export function PlatformFinancePage({
               title={
                 canReconcile
                   ? undefined
-                  : "需 platform.reconciliation.read 权限方可发起渠道对账"
+                  : "当前账号暂无对账权限"
               }
               onClick={openReconcileModal}
             >
@@ -610,7 +610,7 @@ export function PlatformFinancePage({
         <div className="finance-channel-banner" role="status">
           <div className="finance-channel-title">
             <Icon name="shield" size={17} />
-            <b>当前服务端资金通道状态</b>
+            <b>当前收付款通道状态</b>
             {!health.liveMode && (
               <span className="sim-tag">演示环境 · 非真实资金</span>
             )}
@@ -623,13 +623,13 @@ export function PlatformFinancePage({
               {health.wechatPaySimulator
                 ? "SIMULATOR 模拟通道（演示，不扣款）"
                 : health.wechatPayments
-                  ? "WECHAT_V3 正式通道"
+                  ? "微信正式支付"
                   : "未启用"}
             </span>
             <span
               className={`channel-pill ${health.testPayments && !health.liveMode ? "is-sim" : "is-off"}`}
             >
-              TEST 测试通道：
+              测试收款通道：
               {health.testPayments && !health.liveMode
                 ? "已启用（仅演示财务确认）"
                 : "已关闭"}
@@ -637,7 +637,7 @@ export function PlatformFinancePage({
             <span
               className={`channel-pill ${health.bankTransfer ? "is-on" : "is-off"}`}
             >
-              银行对公水单核验：{health.bankTransfer ? "已启用" : "未启用"}
+              对公银行转账核验：{health.bankTransfer ? "已启用" : "未启用"}
             </span>
           </div>
         </div>
@@ -648,7 +648,7 @@ export function PlatformFinancePage({
           <span>待核验收款</span>
           <b>{pendingPaymentsCount}</b>
           <em className={pendingPaymentsCount > 0 ? "warn" : undefined}>
-            需核对外部渠道事实
+            请核对到账后确认
           </em>
         </div>
         <div>
@@ -724,7 +724,7 @@ export function PlatformFinancePage({
                 <span>商家 / 收款引用</span>
                 <span>支付渠道</span>
                 <span>应收 / 已退</span>
-                <span>水单 / 外部单号</span>
+                <span>转账凭证 / 流水号</span>
                 <span>状态</span>
                 <span>操作</span>
               </div>
@@ -743,11 +743,11 @@ export function PlatformFinancePage({
                       ? "当前环境未启用 TEST 演示支付通道"
                       : undefined;
                 const bankDisabledReason = !canVerify
-                  ? "需 platform.payment.verify 权限"
+                  ? "当前账号暂无财务核验权限"
                   : blocked
-                    ? "职责分离限制：不能核验本人或所属商家的银行水单"
+                    ? "不能核验本人或所属商家的转账凭证，请由独立财务处理"
                     : !voucher || voucher.state !== "SUBMITTED"
-                      ? "买家尚未提交待核验的银行水单凭证"
+                      ? "买家尚未上传待核验的转账凭证"
                       : undefined;
                 return (
                   <div className="data-tr" key={payment.id}>
@@ -790,7 +790,7 @@ export function PlatformFinancePage({
                         </>
                       ) : voucher ? (
                         <>
-                          <b>水单：{voucher.id}</b>
+                          <b>凭证：{voucher.id}</b>
                           <small>状态：{voucher.state}</small>
                         </>
                       ) : (
@@ -824,7 +824,7 @@ export function PlatformFinancePage({
                               voucher && openBankVerify(payment, voucher)
                             }
                           >
-                            核验水单
+                            核验凭证
                           </button>
                         )}
                       {payment.channel === "WECHAT" &&
@@ -1048,7 +1048,7 @@ export function PlatformFinancePage({
             <div className="modal-header">
               <div>
                 <span className="eyebrow">DEMO TEST PAYMENT</span>
-                <h2>确认 TEST 演示支付入账</h2>
+                <h2>确认演示测试收款</h2>
               </div>
               <button
                 type="button"
@@ -1066,7 +1066,7 @@ export function PlatformFinancePage({
               <div className="section-tip tip-orange">
                 <Icon name="alert" size={17} />
                 <span>
-                  演示/模拟说明：TEST 通道仅在本地非正式环境（LIVE_MODE=false）可用，用于模拟到账事实，不代表真实银行或微信收款。
+                  演示说明：测试通道仅用于体验流程，不代表真实银行或微信到账（非真实资金）。
                 </span>
               </div>
               <dl className="detail-kv-grid">
@@ -1086,13 +1086,13 @@ export function PlatformFinancePage({
                   </dd>
                 </div>
                 <div>
-                  <dt>收款账户引用（payeeRef）</dt>
+                  <dt>收款账户</dt>
                   <dd>{testModal.payeeRef}</dd>
                 </div>
               </dl>
               <label className="form-field mt-16">
                 <span>
-                  测试渠道交易流水号（providerTradeNo） <em>*</em>
+                  测试交易流水号 <em>*</em>
                 </span>
                 <input
                   value={testTradeNo}
@@ -1155,7 +1155,7 @@ export function PlatformFinancePage({
               <div className="section-tip">
                 <Icon name="shield" size={17} />
                 <span>
-                  水单截图仅作线索参考；请务必与企业网银实际到账金额、收款户名及银行回单号核对一致后再确认通过。
+                  转账截图仅作参考，请核对企业网银实际到账金额、收款户名及银行回单号一致后再通过。
                 </span>
               </div>
               <dl className="detail-kv-grid">
@@ -1183,13 +1183,13 @@ export function PlatformFinancePage({
                 </div>
                 {voucherPreviewUrls.length > 0 && (
                   <div className="full">
-                    <dt>买家提交水单图片</dt>
+                    <dt>买家上传的转账凭证</dt>
                     <dd className="voucher-preview-row">
                       {voucherPreviewUrls.map((url, idx) => (
                         <img
                           key={url}
                           src={url}
-                          alt={`转账水单凭证 ${idx + 1}`}
+                          alt={`转账凭证 ${idx + 1}`}
                           className="voucher-preview-img"
                         />
                       ))}
@@ -1210,7 +1210,7 @@ export function PlatformFinancePage({
                   className={!bankApprove ? "selected" : ""}
                   onClick={() => setBankApprove(false)}
                 >
-                  驳回水单凭证
+                  驳回凭证
                 </button>
               </div>
               <div className="form-grid mt-14">
@@ -1261,7 +1261,7 @@ export function PlatformFinancePage({
                     ? "提交中…"
                     : bankApprove
                       ? "确认到账并放行订单"
-                      : "确认驳回水单"}
+                      : "确认驳回凭证"}
                 </button>
               </div>
             </form>
@@ -1342,7 +1342,7 @@ export function PlatformFinancePage({
               {refundModal.payment?.channel !== "WECHAT" && (
                 <label className="form-field mt-16">
                   <span>
-                    外部退款回执单号（externalReference） <em>*</em>
+                    退款回执单号 <em>*</em>
                   </span>
                   <input
                     value={refundExternalRef}
@@ -1394,7 +1394,7 @@ export function PlatformFinancePage({
             <div className="modal-header">
               <div>
                 <span className="eyebrow">STATEMENT RECONCILIATION</span>
-                <h2>发起渠道账单对账（finance.reconcile）</h2>
+                <h2>发起渠道对账</h2>
               </div>
               <button
                 type="button"
@@ -1469,7 +1469,7 @@ export function PlatformFinancePage({
               </div>
               <div className="tier-table">
                 <div className="tier-row tier-head">
-                  <span>渠道交易号（providerTradeNo）</span>
+                  <span>渠道交易单号</span>
                   <span>实收金额（元）</span>
                   <span>已退金额（元）</span>
                 </div>

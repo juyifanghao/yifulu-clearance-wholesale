@@ -25,8 +25,15 @@ public final class ApiSchemaExporter {
             case "CommandsPickupPointCreate"->field.equals("businessHours");
             case "CommandsPickupPointUpdate"->field.equals("businessHours")||field.equals("enabled");
             case "CommandsPreview"->field.equals("pickupPointId");
-            case "CommandsShip"->field.equals("pickupLocation");
+            case "CommandsShip"->Set.of("pickupLocation","carrierCode").contains(field);
+            case "CommandsClearanceCreate","CommandsClearanceRevise","CommandsWholesaleCreate","CommandsWholesaleRevise"->
+                Set.of("fulfillmentMode","supplierId","supplierSkuCode","supplierCostCents").contains(field);
+            case "CommandsDispatchShip","CommandsSupplierApiShip","CommandsCorrectTracking"->field.equals("carrierCode");
+            case "CommandsSupplierCreate","CommandsSupplierUpdate"->Set.of("contactName","contactPhone","note").contains(field);
             case "Delivery"->Set.of("address","pickupPointId","pickupPointName","pickupPointPhone","pickupPointHours").contains(field);
+            case "CommandsInvoiceProfileSave"->Set.of("profileId","taxId","email","bankName","bankAccount","registerAddress","registerPhone").contains(field);
+            case "CommandsInvoiceRequestCreate"->Set.of("profileId","invoiceType","buyerKind","title","taxId","email","bankName","bankAccount","registerAddress","registerPhone").contains(field);
+            case "CommandsInvoiceMarkRedFlushed"->field.equals("redFlushEvidenceId");
             default->false;
         };
     }
@@ -35,21 +42,39 @@ public final class ApiSchemaExporter {
     public static void main(String[]args)throws Exception{
         Path out=Path.of(args.length==0?"docs/api/openapi.json":args[0]);var paths=new TreeMap<String,Object>();var commands=new TreeMap<String,Object>();
         try(var f=new CoreVerification.Fixture()){
-            var router=new ApiRouter(f.s,f.identity,f.fulfill,f.ops,f.query,f.jobs,f.commands);
+            var router=new ApiRouter(f.s,f.identity,f.fulfill,f.suppliers,f.ops,f.query,f.jobs,f.commands);
             router.commandTypes().forEach((name,type)->{var op=operation(schema(type),true);op.put("operationId",name.replace('.','_'));op.put("summary",name);op.put("tags",List.of(name.substring(0,name.indexOf('.'))));paths.put("/api/commands/"+name,Map.of("post",op));commands.put(name,Map.of("javaType",type.getName(),"schema",schema(type)));});
             for(String action:List.of("register","login","wechat")){var op=operation(schema(action.equals("wechat")?ApiRouter.WechatCode.class:ApiRouter.Credentials.class),false);op.put("security",List.of());paths.put("/api/auth/"+action,Map.of("post",op));}
             paths.put("/api/auth/logout",Map.of("post",operation(null,false)));
             for(String path:List.of("/api/health","/api/categories","/api/me","/api/dashboard","/api/cart","/api/catalog","/api/query")){
                 var op=operation(null,false);if(path.equals("/api/health")||path.equals("/api/categories")||path.equals("/api/catalog"))op.put("security",List.of());
-                if(path.equals("/api/categories")||path.equals("/api/dashboard")||path.equals("/api/catalog")||path.equals("/api/query")){var params=new ArrayList<Object>();List<String> keys=path.endsWith("categories")?List.of("scene"):path.endsWith("dashboard")?List.of("scope","merchantId","window"):path.endsWith("catalog")?List.of("scene","category","saleMode","spuId","q","merchantId","cursor"):List.of("view","scope","merchantId","cursor","state");for(String q:keys)params.add(Map.of("name",q,"in","query","required",false,"schema",Map.of("type","string")));op.put("parameters",params);}paths.put(path,Map.of("get",op));
+                if(path.equals("/api/categories")||path.equals("/api/dashboard")||path.equals("/api/catalog")||path.equals("/api/query")){var params=new ArrayList<Object>();List<String> keys=path.endsWith("categories")?List.of("scene"):path.endsWith("dashboard")?List.of("scope","merchantId","window"):path.endsWith("catalog")?List.of("scene","category","saleMode","spuId","q","merchantId","cursor"):List.of("view","scope","merchantId","supplierId","cursor","state");for(String q:keys)params.add(Map.of("name",q,"in","query","required",false,"schema",Map.of("type","string")));op.put("parameters",params);}paths.put(path,Map.of("get",op));
             }
-            for(String path:List.of("/api/catalog/{listingId}","/api/shops/{merchantId}","/api/resources/{view}/{id}","/api/evidence/{id}","/api/pickup-code/{shipmentId}","/api/media/{listingId}/{evidenceId}","/api/order-media/{orderId}/{evidenceId}")){
+            for(String path:List.of("/api/catalog/{listingId}","/api/shops/{merchantId}","/api/resources/{view}/{id}","/api/evidence/{id}","/api/pickup-code/{shipmentId}","/api/shipments/{shipmentId}/tracking","/api/media/{listingId}/{evidenceId}","/api/order-media/{orderId}/{evidenceId}")){
                 var op=operation(null,false);var params=new ArrayList<Object>();for(var part:path.split("/"))if(part.startsWith("{"))params.add(Map.of("name",part.substring(1,part.length()-1),"in","path","required",true,"schema",Map.of("type","string")));op.put("parameters",params);
-                if(path.startsWith("/api/media/")||path.startsWith("/api/catalog/")||path.startsWith("/api/shops/"))op.put("security",List.of());if(path.startsWith("/api/evidence/")||path.startsWith("/api/media/")||path.startsWith("/api/order-media/"))op.put("responses",Map.of("200",Map.of("description","授权图片二进制，JPEG/PNG，非JSON envelope","content",Map.of("image/jpeg",Map.of("schema",Map.of("type","string","format","binary")),"image/png",Map.of("schema",Map.of("type","string","format","binary"))))));paths.put(path,Map.of("get",op));
+                if(path.startsWith("/api/media/")||path.startsWith("/api/catalog/")||path.startsWith("/api/shops/"))op.put("security",List.of());if(path.startsWith("/api/evidence/"))op.put("responses",Map.of("200",Map.of("description","授权文件二进制（JPEG/PNG/电子发票PDF），非JSON envelope","content",Map.of("image/jpeg",Map.of("schema",Map.of("type","string","format","binary")),"image/png",Map.of("schema",Map.of("type","string","format","binary")),"application/pdf",Map.of("schema",Map.of("type","string","format","binary"))))));else if(path.startsWith("/api/media/")||path.startsWith("/api/order-media/"))op.put("responses",Map.of("200",Map.of("description","授权图片二进制，JPEG/PNG，非JSON envelope","content",Map.of("image/jpeg",Map.of("schema",Map.of("type","string","format","binary")),"image/png",Map.of("schema",Map.of("type","string","format","binary"))))));paths.put(path,Map.of("get",op));
             }
             for(String action:List.of("prepay","query","close","refund"))paths.put("/api/wechat/"+action,Map.of("post",operation(schema(action.equals("refund")?ApiRouter.RefundReference.class:ApiRouter.PaymentReference.class),false)));
             var simulated=operation(schema(ApiRouter.SimulatedPayment.class),false);simulated.put("summary","仅演示：模拟微信支付渠道结果(SUCCESS/CLOSED/FAIL)");simulated.put("description","仅在LIVE_MODE=false且WECHAT_PAY_SIMULATOR_ENABLED=true时存在，否则404。仅限订单买家本人；更新模拟渠道状态并经WechatPaymentCases查单与事实校验入账，绝不直接改写TradeOrder。模拟结果不是真实资金凭证。");paths.put("/api/wechat/simulator/pay",Map.of("post",simulated));
             paths.put("/api/admin/run-jobs",Map.of("post",operation(null,false)));
+            var rotateKey=operation(null,false);
+            rotateKey.put("parameters",List.of(Map.of("name","supplierId","in","path","required",true,"schema",Map.of("type","string"))));
+            rotateKey.put("summary","签发或轮换供应商回传 API 密钥（仅本次返回明文，不落库）");
+            paths.put("/api/suppliers/{supplierId}/api-key",Map.of("post",rotateKey));
+            var supApiShip=operation(schema(com.yifulu.market.cases.Commands.SupplierApiShip.class),false);
+            supApiShip.put("security",List.of());
+            supApiShip.put("summary","供应商外部 ERP / 打单系统回调回传物流单号（按 externalShipmentNo 幂等）");
+            supApiShip.put("parameters",List.of(
+                    Map.of("name","X-Supplier-Id","in","header","required",true,"schema",Map.of("type","string")),
+                    Map.of("name","X-Supplier-Key","in","header","required",true,"schema",Map.of("type","string"))
+            ));
+            paths.put("/api/supplier-api/shipments",Map.of("post",supApiShip));
+            var supRecon=operation(null,false);
+            supRecon.put("summary","按供应商导出代发订单对账明细（支持 json / csv）");
+            var reconParams=new ArrayList<Object>();
+            for(String q:List.of("merchantId","supplierId","from","to","format"))reconParams.add(Map.of("name",q,"in","query","required",false,"schema",Map.of("type","string")));
+            supRecon.put("parameters",reconParams);
+            paths.put("/api/reports/supplier-reconciliation",Map.of("get",supRecon));
             var notification=operation(Map.of("type","object","description","微信V3原始JSON，必须原样验证HTTP头签名后解密resource。"),false);notification.put("security",List.of());var headers=new ArrayList<Object>();headers.add(Map.of("name","accountKey","in","path","required",true,"schema",Map.of("type","string")));for(String h:List.of("Wechatpay-Serial","Wechatpay-Signature","Wechatpay-Timestamp","Wechatpay-Nonce"))headers.add(Map.of("name",h,"in","header","required",true,"schema",Map.of("type","string")));notification.put("parameters",headers);notification.put("responses",Map.of("204",Map.of("description","验证及处理成功，无body"),"default",Map.of("description","不可信或处理失败；微信可按协议重试")));paths.put("/api/wechat/notify/{accountKey}",Map.of("post",notification));
         }
         var doc=Map.of("openapi","3.0.3","info",Map.of("title","易富路独立清仓/批发候选API","version","2.1.0-candidate","description","生成自已注册命令和record；业务资格、状态机详见SDD。金额整数分，quantity销售单位。此文件不表示外部通道验收通过。"),"servers",List.of(Map.of("url","http://127.0.0.1:8080","description","仅本地验收；部署换HTTPS")),"security",List.of(Map.of("bearerAuth",List.of())),"paths",paths,"components",Map.of("schemas",definitions,"securitySchemes",Map.of("bearerAuth",Map.of("type","http","scheme","bearer"))));

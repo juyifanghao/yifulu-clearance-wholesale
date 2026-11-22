@@ -3,9 +3,10 @@
 ## Read before nontrivial changes
 
 - `docs/HANDOFF.md` describes current source paths, API commands, generated files and executable checks.
-- `docs/baseline/06-b2b-p0-prd-vnext-dev-baseline.md` is the approved vNext product scope.
+- `docs/product/00-产品现状与规划.md` is the current product-direction entry. There is no signed business PRD yet.
+- `docs/baseline/06-b2b-p0-prd-vnext-dev-baseline.md` is a candidate vNext scope, not an approved current commitment. Do not implement vNext-only features unless the user or a confirmed product document requests them.
 - `docs/baseline/07-pr00-requirements-interfaces-domain-acceptance-matrix.md` maps requirements to planned implementation and acceptance; proposal-only API entries are not live routes.
-- Consult the affected SDD and actual source/SQL/tests. Older v2.1 defaults cannot override the vNext business baseline.
+- Consult the affected SDD and actual source/SQL/tests. Current v2.1 behavior stays authoritative until a confirmed product decision changes it.
 
 ## When to use the local skill
 
@@ -15,10 +16,10 @@ Use its six-step method: **understand -> falsify -> bound -> implement -> verify
 
 ## Business invariants outrank slice shortcuts
 
-- The final P0 scope stays intact; a slice can narrow the scenarios **currently supported**, never falsify a record's business meaning.
+- A slice can narrow the scenarios **currently supported**, but must never falsify a record's business meaning.
 - Distinguish acting account, `BuyerRef(PERSONAL|ORGANIZATION)`, seller/merchant, payer/authorizer and actual channel payer. Every sensitive read/write must validate current membership, permission, resource ownership and status. A client-supplied organization ID is not proof of authority.
 - One trade order belongs to exactly one actual seller and legal collection path. Multi-seller cart submission needs separate groups; do not silently drop items or invent a cross-seller payment order.
-- Server is the pricing authority. SKU quantity precision is 0-3 decimal places and price precision at most 6; preserve exact decimal calculation, authoritative amounts in cents, historical snapshots and refund conservation.
+- Server is the pricing authority. Current quantities are integers; if decimal quantities are later confirmed, preserve exact decimal calculation, authoritative amounts in cents, historical snapshots and refund conservation.
 - Local, WMS and supplier inventory have distinct authorities. Never double-reserve an asset, assume UNKNOWN means success, or pay for unconfirmed external stock.
 - External payment request, bank receipt image, delivery, valid whole-order acceptance, settlement eligibility and actual payout are distinct facts. Real payment, automatic acceptance, automatic fee charging and payout remain gated by channel and business approvals.
 - A limited slice must reject or visibly disable unsupported operations and preserve historical migration/audit data; it must not fake business success.

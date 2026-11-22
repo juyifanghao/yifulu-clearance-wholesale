@@ -91,8 +91,8 @@ export function PlatformDashboard({
         title="经营概览"
         desc={
           api.isLive()
-            ? "实时经营数据来自服务端聚合看板及当前角色可见范围。"
-            : "当前为可重复演示数据，用于验证页面与交互。"
+            ? "平台核心交易与待办事项实时概览"
+            : "当前为演示数据模式"
         }
         action={
           canMerchants ? (
@@ -182,7 +182,7 @@ export function PlatformDashboard({
           </div>
           {api.isLive() ? (
             <div className="empty-inline">
-              当前接口尚未提供按日时间序列，展示服务端实时核验汇总。
+              以上为所选时间窗口内的实时汇总数据
             </div>
           ) : (
             <TrendChart />
@@ -451,7 +451,7 @@ export function MerchantDashboard({
           </div>
           {api.isLive() ? (
             <div className="empty-inline">
-              当前接口尚未提供时间序列，先展示实时汇总值。
+              以上为当前统计窗口内的实时汇总数据
             </div>
           ) : (
             <TrendChart color="#2f6df6" />
@@ -508,7 +508,7 @@ export function MerchantDashboard({
               </span>
               <span>
                 <b>库存预警</b>
-                <small>{lowStock} 个 SKU 库存低于安全线</small>
+                <small>{lowStock} 个商品规格库存低于安全线</small>
               </span>
               <strong>{lowStock}</strong>
               <Icon name="chevron" size={15} />
@@ -568,7 +568,7 @@ export function MerchantDashboard({
                 <Icon name="box" size={19} />
               </span>
               <b>发布批发商品</b>
-              <small>设置 SKU 和阶梯价</small>
+              <small>设置规格与阶梯批发价</small>
             </button>
             <button onClick={() => onNavigate("orders")}>
               <span className="quick-icon quick-orange">

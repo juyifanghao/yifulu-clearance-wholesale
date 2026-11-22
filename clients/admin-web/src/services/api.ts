@@ -37,19 +37,19 @@ const errorMessages: Record<string, string> = {
   RATE_LIMITED: "请求过于频繁，请稍后再试",
   FORBIDDEN: "当前账号没有执行该操作的权限",
   SELF_APPROVAL_FORBIDDEN:
-    "职责分离限制（SELF_APPROVAL_FORBIDDEN）：不能审核或治理本人及所属商家",
+    "不能审核或操作本人及所属商家，请由其他审核员处理",
   SELF_ARBITRATION_FORBIDDEN:
-    "职责分离限制（SELF_ARBITRATION_FORBIDDEN）：不能裁决本人或所属商家的售后纠纷",
+    "不能裁决本人或所属商家的售后纠纷，请由其他客服处理",
   MAKER_CHECKER_REQUIRED:
-    "职责分离限制（MAKER_CHECKER_REQUIRED）：不能核验本人或所属商家的收付款与退款单据",
+    "不能核验本人或所属商家的收付款与退款单据，请由独立财务处理",
   UNIQUE_CLAIM_CONFLICT: "当前账号已提交过商家入驻申请，不可重复申请",
   CATEGORY_NOT_ALLOWED: "所选经营类目未启用或不在允许范围内",
   SELLER_TYPE_UNCHANGED: "所选卖家类型与当前类型一致，无需重复变更",
   INVALID_SELLER_TYPE: "无效的卖家身份类型，请选择自营、源头工厂或认证商家",
   INVALID_MERCHANT_STATE: "当前商家状态不允许执行该操作，请刷新后核实最新状态",
-  MERCHANT_NOT_ACTIVE: "所属商家当前未处于正常经营（ACTIVE）状态",
+  MERCHANT_NOT_ACTIVE: "所属商家当前未处于正常经营状态",
   CONTENT_VERSION_CONFLICT:
-    "商品内容版本已变更（CONTENT_VERSION_CONFLICT），请刷新列表重新核对后再审核",
+    "商品信息刚刚已更新，请刷新列表重新核对后再审核",
   INVALID_LISTING_STATE: "当前商品审核状态已变更，请刷新后重试",
   INVALID_CATEGORY_CODE:
     "类目编码须为大写字母开头，仅含大写字母、数字或下划线（2-40 位）",
@@ -70,10 +70,10 @@ const errorMessages: Record<string, string> = {
   REFUND_CHANNEL_ADAPTER_REQUIRED:
     "微信支付退款请通过微信/模拟退款通道执行，不可手工确认",
   INVALID_AFTERSALES_STATE:
-    "当前售后单状态不允许此操作（仅买家申诉后的 DISPUTED 状态可由平台裁决）",
-  AFTERSALES_NOT_APPROVED: "售后单尚未裁决通过（APPROVED），暂不可生成退款单",
-  INVALID_PLATFORM_ROLES: "仅支持授予 REVIEWER、FINANCE、SUPPORT 平台预置角色",
-  ADMIN_CANNOT_BE_CHANGED_HERE: "系统管理员（ADMIN）角色受保护，不可在此处变更",
+    "当前售后单状态不支持此操作，仅买家申诉后可由平台裁决",
+  AFTERSALES_NOT_APPROVED: "售后单尚未审核通过，暂不可生成退款单",
+  INVALID_PLATFORM_ROLES: "仅支持授予审核员、财务核验员或客服专员角色",
+  ADMIN_CANNOT_BE_CHANGED_HERE: "系统管理员角色受保护，不可在此处变更",
   ROLE_CODE_CONFLICT: "该角色编码在当前作用域下已存在",
   ROLE_SCOPE_MISMATCH: "角色作用域与绑定目标不匹配",
   ROLE_DISABLED: "目标角色已停用，无法新增启用绑定",

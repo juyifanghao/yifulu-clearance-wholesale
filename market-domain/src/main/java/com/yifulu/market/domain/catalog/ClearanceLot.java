@@ -8,7 +8,9 @@ import static com.yifulu.market.types.BusinessException.require;
 public record ClearanceLot(String id,long version,String merchantId,String title,String category,
                            String saleMode,List<AssetLine> assets,long unitOrLotPriceCents,
                            boolean negotiable,Disclosure disclosure,Set<String> deliveryMethods,
-                           long deliveryFeeCents,Instant expiresAt) implements Aggregate {
+                           long deliveryFeeCents,Instant expiresAt,
+                           String fulfillmentMode,String supplierId,String supplierSkuCode,Long supplierCostCents) implements Aggregate {
+    public static final Set<String> FULFILLMENT_MODES=Set.of("COMPANY_WAREHOUSE","SUPPLIER_DROPSHIP");
     public record AssetLine(String assetRef,String name,int quantity,String unit){
         public AssetLine{Checks.text(assetRef,"ASSET_REF",100);Checks.text(name,"ASSET_NAME",200);Checks.qty(quantity);Checks.text(unit,"UNIT",30);}
     }
@@ -23,6 +25,33 @@ public record ClearanceLot(String id,long version,String merchantId,String title
         Checks.notNull(disclosure,"DISCLOSURE");deliveryMethods=Set.copyOf(deliveryMethods);
         require(!deliveryMethods.isEmpty()&&Set.of("SHIP","PICKUP").containsAll(deliveryMethods),"INVALID_DELIVERY");
         Checks.amount(deliveryFeeCents);Checks.notNull(expiresAt,"EXPIRY");
+        fulfillmentMode=fulfillmentMode==null||fulfillmentMode.isBlank()?"COMPANY_WAREHOUSE":fulfillmentMode.strip();
+        require(FULFILLMENT_MODES.contains(fulfillmentMode),"INVALID_FULFILLMENT_MODE");
+        supplierId=supplierId==null?"":supplierId.strip();
+        supplierSkuCode=supplierSkuCode==null?"":supplierSkuCode.strip();
+        if(!supplierSkuCode.isEmpty())Checks.text(supplierSkuCode,"SUPPLIER_SKU_CODE",80);
+        if(fulfillmentMode.equals("SUPPLIER_DROPSHIP")){
+            Checks.text(supplierId,"SUPPLIER_ID",80);
+            require(!deliveryMethods.contains("PICKUP"),"DROPSHIP_PICKUP_NOT_SUPPORTED");
+        }else{
+            require(supplierId.isEmpty(),"WAREHOUSE_SUPPLIER_NOT_ALLOWED");
+        }
+        if(supplierCostCents!=null)Checks.amount(supplierCostCents);
+    }
+    public ClearanceLot(String id,long version,String merchantId,String title,String category,
+                        String saleMode,List<AssetLine> assets,long unitOrLotPriceCents,
+                        boolean negotiable,Disclosure disclosure,Set<String> deliveryMethods,
+                        long deliveryFeeCents,Instant expiresAt){
+        this(id,version,merchantId,title,category,saleMode,assets,unitOrLotPriceCents,negotiable,disclosure,deliveryMethods,deliveryFeeCents,expiresAt,"COMPANY_WAREHOUSE","","",null);
+    }
+    /** 供订单披露快照使用的脱敏视图：不向买家暴露内部供应商成本与货号。 */
+    public Map<String,Object> publicDisclosureMap(){
+        var m=new LinkedHashMap<String,Object>();
+        m.put("id",id);m.put("version",version);m.put("merchantId",merchantId);m.put("title",title);m.put("category",category);
+        m.put("saleMode",saleMode);m.put("assets",assets);m.put("unitOrLotPriceCents",unitOrLotPriceCents);m.put("negotiable",negotiable);
+        m.put("disclosure",disclosure);m.put("deliveryMethods",deliveryMethods);m.put("deliveryFeeCents",deliveryFeeCents);
+        m.put("expiresAt",expiresAt);m.put("fulfillmentMode",fulfillmentMode);
+        return m;
     }
     public int sellableUnits(){return saleMode.equals("TAKE_ALL")?1:assets.get(0).quantity();}
     public long total(int units){Checks.qty(units);require(!saleMode.equals("TAKE_ALL")||units==1,"TAKE_ALL_REQUIRES_ONE_LOT");return new Money(unitOrLotPriceCents).multiply(units).cents();}

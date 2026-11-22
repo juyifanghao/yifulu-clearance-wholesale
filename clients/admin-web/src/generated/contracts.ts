@@ -99,10 +99,14 @@ export interface CommandsClearanceCreate {
   deliveryMethods: Array<string>;
   disclosure: Disclosure;
   expiresAt: string;
+  fulfillmentMode?: string | null;
   merchantId: string;
   negotiable: boolean;
   priceCents: number;
   saleMode: string;
+  supplierCostCents?: number | null;
+  supplierId?: string | null;
+  supplierSkuCode?: string | null;
   title: string;
 }
 
@@ -112,9 +116,13 @@ export interface CommandsClearanceRevise {
   disclosure: Disclosure;
   expectedVersion: number;
   expiresAt: string;
+  fulfillmentMode?: string | null;
   lotId: string;
   negotiable: boolean;
   priceCents: number;
+  supplierCostCents?: number | null;
+  supplierId?: string | null;
+  supplierSkuCode?: string | null;
   title: string;
 }
 
@@ -124,10 +132,74 @@ export interface CommandsCloseUnpaid {
   paymentId: string;
 }
 
+export interface CommandsCorrectTracking {
+  carrier: string;
+  carrierCode?: string | null;
+  reason: string;
+  shipmentId: string;
+  trackingNo: string;
+}
+
+export interface CommandsDispatchShip {
+  carrier: string;
+  carrierCode?: string | null;
+  dispatchId: string;
+  quantities: Record<string, number>;
+  trackingNo: string;
+}
+
 export interface CommandsEvidenceUpload {
   base64: string;
   mediaType: string;
   purpose: string;
+}
+
+export interface CommandsInvoiceIssue {
+  evidenceId: string;
+  invoiceId: string;
+  invoiceNo: string;
+}
+
+export interface CommandsInvoiceMarkRedFlushed {
+  invoiceId: string;
+  redFlushEvidenceId?: string | null;
+  redFlushInvoiceNo: string;
+}
+
+export interface CommandsInvoiceProfileDelete {
+  profileId: string;
+}
+
+export interface CommandsInvoiceProfileSave {
+  bankAccount?: string | null;
+  bankName?: string | null;
+  buyerKind: string;
+  email?: string | null;
+  invoiceType: string;
+  profileId?: string | null;
+  registerAddress?: string | null;
+  registerPhone?: string | null;
+  taxId?: string | null;
+  title: string;
+}
+
+export interface CommandsInvoiceReject {
+  invoiceId: string;
+  reason: string;
+}
+
+export interface CommandsInvoiceRequestCreate {
+  bankAccount?: string | null;
+  bankName?: string | null;
+  buyerKind?: string | null;
+  email?: string | null;
+  invoiceType?: string | null;
+  orderId: string;
+  profileId?: string | null;
+  registerAddress?: string | null;
+  registerPhone?: string | null;
+  taxId?: string | null;
+  title?: string | null;
 }
 
 export interface CommandsLatePaymentRefund {
@@ -330,6 +402,7 @@ export interface CommandsSelection {
 
 export interface CommandsShip {
   carrier: string;
+  carrierCode?: string | null;
   orderId: string;
   pickupExpiresAt: string;
   pickupLocation?: string | null;
@@ -359,6 +432,46 @@ export interface CommandsStorefrontSave {
   shopName: string;
 }
 
+export interface CommandsSupplierApiShip {
+  carrier: string;
+  carrierCode?: string | null;
+  dispatchId: string;
+  externalShipmentNo: string;
+  quantities: Record<string, number>;
+  trackingNo: string;
+}
+
+export interface CommandsSupplierCreate {
+  contactName?: string | null;
+  contactPhone?: string | null;
+  merchantId: string;
+  name: string;
+  note?: string | null;
+}
+
+export interface CommandsSupplierId {
+  supplierId: string;
+}
+
+export interface CommandsSupplierMembersSet {
+  memberUserIds: Array<string>;
+  supplierId: string;
+}
+
+export interface CommandsSupplierStateChange {
+  reason: string;
+  state: string;
+  supplierId: string;
+}
+
+export interface CommandsSupplierUpdate {
+  contactName?: string | null;
+  contactPhone?: string | null;
+  name: string;
+  note?: string | null;
+  supplierId: string;
+}
+
 export interface CommandsTestPayment {
   amountCents: number;
   payeeRef: string;
@@ -378,11 +491,16 @@ export interface CommandsVoucherSubmit {
   paymentId: string;
 }
 
+export interface CommandsWechatShippingRetry {
+  syncId: string;
+}
+
 export interface CommandsWholesaleCreate {
   category: string;
   deliveryFeeCents: number;
   deliveryMethods: Array<string>;
   description: string;
+  fulfillmentMode?: string | null;
   images: Array<string>;
   merchantId: string;
   minOrderQty: number;
@@ -392,6 +510,9 @@ export interface CommandsWholesaleCreate {
   specs?: Record<string, string> | null;
   spuId: string;
   stock: number;
+  supplierCostCents?: number | null;
+  supplierId?: string | null;
+  supplierSkuCode?: string | null;
   tiers: Array<WholesaleOfferTier>;
   title: string;
   unit: string;
@@ -402,9 +523,13 @@ export interface CommandsWholesaleRevise {
   deliveryMethods: Array<string>;
   description: string;
   expectedVersion: number;
+  fulfillmentMode?: string | null;
   images: Array<string>;
   offerId: string;
   specs?: Record<string, string> | null;
+  supplierCostCents?: number | null;
+  supplierId?: string | null;
+  supplierSkuCode?: string | null;
   title: string;
 }
 
@@ -450,9 +575,16 @@ export const COMMAND_NAMES = [
   "checkout.preview",
   "clearance.create",
   "clearance.revise",
+  "dispatch.ship",
   "evidence.upload",
   "finance.reconcile",
   "inventory.adjust",
+  "invoice.issue",
+  "invoice.markRedFlushed",
+  "invoice.profileDelete",
+  "invoice.profileSave",
+  "invoice.reject",
+  "invoice.request",
   "listing.resubmit",
   "listing.review",
   "listing.suspend",
@@ -485,9 +617,16 @@ export const COMMAND_NAMES = [
   "role.binding",
   "role.create",
   "role.update",
+  "shipment.correctTracking",
   "shipment.create",
   "shipment.pickup",
   "shipment.receive",
+  "supplier.create",
+  "supplier.revokeApiKey",
+  "supplier.setMembers",
+  "supplier.setState",
+  "supplier.update",
+  "wechatShipping.retry",
   "wholesale.create",
   "wholesale.mixed",
   "wholesale.reprice",
@@ -510,9 +649,16 @@ export interface CommandPayloads {
   "checkout.preview": CommandsPreview;
   "clearance.create": CommandsClearanceCreate;
   "clearance.revise": CommandsClearanceRevise;
+  "dispatch.ship": CommandsDispatchShip;
   "evidence.upload": CommandsEvidenceUpload;
   "finance.reconcile": CommandsReconcile;
   "inventory.adjust": CommandsStockAdjust;
+  "invoice.issue": CommandsInvoiceIssue;
+  "invoice.markRedFlushed": CommandsInvoiceMarkRedFlushed;
+  "invoice.profileDelete": CommandsInvoiceProfileDelete;
+  "invoice.profileSave": CommandsInvoiceProfileSave;
+  "invoice.reject": CommandsInvoiceReject;
+  "invoice.request": CommandsInvoiceRequestCreate;
   "listing.resubmit": CommandsListingResubmit;
   "listing.review": CommandsListingReview;
   "listing.suspend": CommandsListingSuspend;
@@ -545,9 +691,16 @@ export interface CommandPayloads {
   "role.binding": CommandsRoleBindingChange;
   "role.create": CommandsRoleCreate;
   "role.update": CommandsRoleUpdate;
+  "shipment.correctTracking": CommandsCorrectTracking;
   "shipment.create": CommandsShip;
   "shipment.pickup": CommandsPickup;
   "shipment.receive": CommandsReceive;
+  "supplier.create": CommandsSupplierCreate;
+  "supplier.revokeApiKey": CommandsSupplierId;
+  "supplier.setMembers": CommandsSupplierMembersSet;
+  "supplier.setState": CommandsSupplierStateChange;
+  "supplier.update": CommandsSupplierUpdate;
+  "wechatShipping.retry": CommandsWechatShippingRetry;
   "wholesale.create": CommandsWholesaleCreate;
   "wholesale.mixed": CommandsMixedCreate;
   "wholesale.reprice": CommandsReprice;

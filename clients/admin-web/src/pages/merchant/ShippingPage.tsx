@@ -228,7 +228,7 @@ export function ShippingPage({
     <div className="supplier-list-page shipping-page">
       <SupplierPageHeading
         title="订单发货"
-        description="核对收货信息、分批发货跟踪物流，并对到店自提（PICKUP）订单在线核销买方提货码。"
+        description="核对收货信息、填写物流发货，并对门店自提订单在线核销买家提货码。"
         action={
           <button
             className="supplier-outline-button"
@@ -895,7 +895,7 @@ function OrderDrawer({
             <div className="supplier-readonly-note">
               <Icon name="shield" size={16} />
               <span>
-                发货提交会校验订单已支付、无售后冻结和累计发货数量，重复提交使用幂等键保护。
+                提交前请核对物流公司与运单号，发货后买家将同步收到物流信息。
               </span>
             </div>
           </>

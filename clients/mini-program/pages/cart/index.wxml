@@ -1,10 +1,10 @@
 <import src="/templates/state.wxml"/>
 <view class="page">
   <view wx:if="{{authState !== 'LOGIN_REQUIRED'}}" class="note">
-    加车不占用库存；一笔订单仅包含同一家店铺商品，请按店铺分别去结算。
+    同一家店铺商品可合并结算，加车暂不占库存。
   </view>
   <template is="pageState" data="{{authState, error, errorRef}}"/>
-  <view wx:if="{{loaded &amp;&amp; !busy &amp;&amp; !groups.length &amp;&amp; authState !== 'LOGIN_REQUIRED'}}" class="state-card">
+  <view wx:if="{{loaded && !busy && !groups.length && authState !== 'LOGIN_REQUIRED'}}" class="state-card">
     <view class="state-title">进货车还是空的</view>
     <view class="muted">批发商品可加入进货车按店铺合并下单；清仓商品支持直接购买。</view>
     <view class="state-action">
@@ -58,9 +58,9 @@
           <text class="price" style="font-size:32rpx">¥{{group.selectedGoodsText}}</text>
         </view>
         <view wx:if="{{group.checkoutHint}}" class="hint">{{group.checkoutHint}}</view>
-        <view wx:else="" class="muted">不含运费，下一步由服务端预览最终总价</view>
+        <view wx:else="" class="muted">不含运费，结算时自动核算</view>
       </view>
-      <view class="btn {{group.canCheckout &amp;&amp; !busy ? 'btn-primary' : 'btn-disabled'}}" data-id="{{group.merchantId}}" bindtap="checkout">
+      <view class="btn {{group.canCheckout && !busy ? 'btn-primary' : 'btn-disabled'}}" data-id="{{group.merchantId}}" bindtap="checkout">
         本店铺去结算
       </view>
     </view>

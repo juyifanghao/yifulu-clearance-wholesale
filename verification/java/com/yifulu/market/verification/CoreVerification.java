@@ -12,6 +12,7 @@ import com.yifulu.market.domain.quotation.*;
 import com.yifulu.market.domain.payment.*;
 import com.yifulu.market.domain.fulfillment.*;
 import com.yifulu.market.domain.aftersales.*;
+import com.yifulu.market.domain.invoice.*;
 import com.yifulu.market.domain.operations.Records.*;
 import com.yifulu.market.infrastructure.json.*;
 import com.yifulu.market.infrastructure.persistence.*;
@@ -28,18 +29,21 @@ import java.util.function.*;
 public final class CoreVerification {
     static int passed,failed;static final List<String> failures=new ArrayList<>();
     static final String PNG="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jF1kAAAAASUVORK5CYII=";
+    static final String PDF=Base64.getEncoder().encodeToString("%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
     static final Actor SELLER=new Actor("seller"),BUYER=new Actor("buyer"),OTHER=new Actor("other"),REVIEWER=new Actor("reviewer"),FINANCE=new Actor("finance"),SUPPORT=new Actor("support"),ADMIN=new Actor("admin");
     static final class Time extends Clock {Instant value=Instant.parse("2026-11-15T00:00:00Z");public ZoneId getZone(){return ZoneOffset.UTC;}public Clock withZone(ZoneId z){return this;}public Instant instant(){return value;}void add(long seconds){value=value.plusSeconds(seconds);}}
     static final class Fixture implements AutoCloseable {
-        final UnitOfWork db;final RecordJsonCodec json=new RecordJsonCodec();final Time time=new Time();final CaseSupport s;final IdentityCases identity;final AuthorizationCases authorization;final MerchantOnboardingCases merchantCases;final ListingLifecycleCases listings;final InventoryCases inventory;final CartCases cart;final QuotationCases quotations;final AppointmentCases appointments;final CheckoutCases checkout;final PaymentCases pay;final FulfillmentCases fulfill;final AfterSalesCases after;final OperationsCases ops;final QueryFacade query;final ReliabilityJobs jobs;final com.yifulu.market.trigger.CommandCatalog commands;final Map<String,byte[]> files=new HashMap<>();Merchant merchant;int sequence;
+        final UnitOfWork db;final RecordJsonCodec json=new RecordJsonCodec();final Time time=new Time();final CaseSupport s;final IdentityCases identity;final AuthorizationCases authorization;final MerchantOnboardingCases merchantCases;final ListingLifecycleCases listings;final InventoryCases inventory;final CartCases cart;final QuotationCases quotations;final AppointmentCases appointments;final CheckoutCases checkout;final PaymentCases pay;final SupplierCases suppliers;final FulfillmentCases fulfill;final AfterSalesCases after;final OperationsCases ops;final InvoiceCases invoices;final WechatShippingSyncCases wechatShipping;final LogisticsQueryCases logistics;final QueryFacade query;final ReliabilityJobs jobs;final com.yifulu.market.trigger.CommandCatalog commands;final Map<String,byte[]> files=new HashMap<>();Merchant merchant;int sequence;
         Fixture(){this(new MemoryUnitOfWork());}
-        Fixture(UnitOfWork db){this.db=db;s=new CaseSupport(db,json,new SecurityAdapter("test-secret-only-not-a-production-credential-123456"),time,Settings.local());authorization=new AuthorizationCases(s);identity=new IdentityCases(s,c->{throw new BusinessException("WECHAT_DISABLED_IN_TEST");},authorization);merchantCases=new MerchantOnboardingCases(s,authorization);listings=new ListingLifecycleCases(s);inventory=new InventoryCases(s);cart=new CartCases(s);quotations=new QuotationCases(s);appointments=new AppointmentCases(s);checkout=new CheckoutCases(s);pay=new PaymentCases(s);fulfill=new FulfillmentCases(s);after=new AfterSalesCases(s);ops=new OperationsCases(s,new BlobPort(){public String store(String id,byte[]b){files.put(id,b.clone());return id;}public byte[]read(String key){return files.get(key).clone();}});query=new QueryFacade(s);jobs=new ReliabilityJobs(s,pay);commands=com.yifulu.market.trigger.CommandCatalog.standard(merchantCases,listings,inventory,cart,quotations,appointments,checkout,pay,fulfill,after,ops,identity,authorization);
+        Fixture(UnitOfWork db){this.db=db;s=new CaseSupport(db,json,new SecurityAdapter("test-secret-only-not-a-production-credential-123456"),time,Settings.local());authorization=new AuthorizationCases(s);identity=new IdentityCases(s,c->{throw new BusinessException("WECHAT_DISABLED_IN_TEST");},authorization);merchantCases=new MerchantOnboardingCases(s,authorization);listings=new ListingLifecycleCases(s);inventory=new InventoryCases(s);cart=new CartCases(s);quotations=new QuotationCases(s);appointments=new AppointmentCases(s);checkout=new CheckoutCases(s);pay=new PaymentCases(s);suppliers=new SupplierCases(s);fulfill=new FulfillmentCases(s);after=new AfterSalesCases(s);ops=new OperationsCases(s,new BlobPort(){public String store(String id,byte[]b){files.put(id,b.clone());return id;}public byte[]read(String key){return files.get(key).clone();}});invoices=new InvoiceCases(s);wechatShipping=new WechatShippingSyncCases(s,new com.yifulu.market.infrastructure.integration.WechatShippingAdapter(false,"","",json,time,null));logistics=new LogisticsQueryCases(s,com.yifulu.market.infrastructure.integration.LogisticsAdapterFactory.unconfiguredTracking(),com.yifulu.market.infrastructure.integration.LogisticsAdapterFactory.unconfiguredWaybill());query=new QueryFacade(s);jobs=new ReliabilityJobs(s,pay);jobs.attachWechatShipping(wechatShipping);commands=com.yifulu.market.trigger.CommandCatalog.standard(merchantCases,listings,inventory,cart,quotations,appointments,checkout,pay,fulfill,after,ops,identity,authorization,suppliers,invoices,wechatShipping);
             db.transact(tx->{for(var a:List.of(SELLER,BUYER,OTHER,REVIEWER,FINANCE,SUPPORT,ADMIN)){Set<String> roles=a==REVIEWER?Set.of("REVIEWER"):a==FINANCE?Set.of("FINANCE"):a==SUPPORT?Set.of("SUPPORT"):a==ADMIN?Set.of("ADMIN"):Set.of();if(tx.find(UserAccount.class,a.userId()).isEmpty())tx.save(new UserAccount(a.userId(),0,a.userId(),"","",roles,true),-1);}return null;});
             authorization.migrateLegacyRoles();
             var existing=db.transact(tx->tx.query(Merchant.class,CaseSupport.owned(SELLER.userId())));if(existing.isEmpty()){var e=proof(SELLER,"QUALIFICATION");merchant=merchantCases.apply(SELLER,key(),new Commands.MerchantApply("测试清仓商家",e.id(),Set.of("GENERAL","EQUIPMENT","PACKAGING")));merchant=merchantCases.reviewMerchant(REVIEWER,key(),new Commands.MerchantReview(merchant.id(),true,"人工审核测试资料","test-payee"));}else merchant=existing.get(0);
         }
         String key(){return "k"+(++sequence)+"_"+UUID.randomUUID();}
         Evidence proof(Actor a,String purpose){return ops.upload(a,key(),new Commands.EvidenceUpload("image/png",PNG,purpose));}
+        Evidence invoicePdf(Actor a){return ops.upload(a,key(),new Commands.EvidenceUpload("application/pdf",PDF,"INVOICE"));}
+        void makeSelfOperated(){merchant=merchantCases.changeSellerType(REVIEWER,key(),new Commands.MerchantSellerTypeChange(merchant.id(),"SELF_OPERATED","切换为自营测试"));}
         ClearanceLot lot(String mode,int qty){var img=proof(SELLER,"PRODUCT");var disclosure=new Disclosure("USED_EQUIPMENT","外壳有划痕，功能待买家验收",2020,"测试城市",List.of(img.id()),"自提装卸由双方确认","依已发布售后规则处理","test-policy-1");var assets=mode.equals("TAKE_ALL")?List.of(new ClearanceLot.AssetLine(key(),"冷柜",qty,"台"),new ClearanceLot.AssetLine(key(),"配件",2,"箱")):List.of(new ClearanceLot.AssetLine(key(),"椅子",qty,"件"));var lot=listings.clearance(SELLER,key(),new Commands.ClearanceCreate(merchant.id(),"测试清仓资产","EQUIPMENT",mode,assets,10000,true,disclosure,Set.of("SHIP","PICKUP"),500,time.instant().plusSeconds(86400)));listings.reviewListing(REVIEWER,key(),new Commands.ListingReview(lot.id(),lot.version(),true,"披露审核通过"));return lot;}
         WholesaleOffer offer(int minimum,int step,int stock,String group,String unit){var image=proof(SELLER,"PRODUCT");var o=listings.wholesale(SELLER,key(),new Commands.WholesaleCreate(merchant.id(),"spu-"+sequence,"sku-"+sequence,"测试批发商品","GENERAL",unit,minimum,step,List.of(new WholesaleOffer.Tier(1,1000),new WholesaleOffer.Tier(50,950),new WholesaleOffer.Tier(100,900)),group,Set.of("SHIP","PICKUP"),300,"规格与价规说明",List.of(image.id()),stock));listings.reviewListing(REVIEWER,key(),new Commands.ListingReview(o.id(),o.version(),true,"审核通过"));return o;}
         WholesaleOffer offer(int minimum,int step,int stock){return offer(minimum,step,stock,"","件");}
@@ -654,6 +658,597 @@ public final class CoreVerification {
             f.fulfill.pickup(SELLER,f.key(),new Commands.Pickup(ship1.id(),f.fulfill.pickupCode(BUYER,ship1.id())));
             f.fulfill.pickup(SELLER,f.key(),new Commands.Pickup(ship2.id(),f.fulfill.pickupCode(BUYER,ship2.id())));
             eq(f.get(TradeOrder.class,order.id()).state(),"COMPLETED");
+        });
+        test("T121_supplier_dropship_listing_validation_and_public_privacy",f->{
+            var sup=f.suppliers.create(SELLER,f.key(),new Commands.SupplierCreate(f.merchant.id(),"杭州直发工厂","王厂长","13900001111","月结30天"));
+            eq(sup.state(),"ACTIVE");
+            var img=f.proof(SELLER,"PRODUCT");
+            // 直发商品不允许自提
+            reject("DROPSHIP_PICKUP_NOT_SUPPORTED",()->f.listings.wholesale(SELLER,f.key(),new Commands.WholesaleCreate(
+                    f.merchant.id(),"spu-bad","sku-bad","直发禁止自提","GENERAL","箱",1,1,
+                    List.of(new WholesaleOffer.Tier(1,1000)),"",Set.of("SHIP","PICKUP"),0,"说明",List.of(img.id()),10,Map.of(),
+                    "SUPPLIER_DROPSHIP",sup.id(),"EXT-BAD",700L)));
+            // 公司仓商品不能填 supplierId
+            reject("WAREHOUSE_SUPPLIER_NOT_ALLOWED",()->f.listings.wholesale(SELLER,f.key(),new Commands.WholesaleCreate(
+                    f.merchant.id(),"spu-wh-bad","sku-wh-bad","仓库带供应商","GENERAL","箱",1,1,
+                    List.of(new WholesaleOffer.Tier(1,1000)),"",Set.of("SHIP"),0,"说明",List.of(img.id()),10,Map.of(),
+                    "COMPANY_WAREHOUSE",sup.id(),"",null)));
+            // 合法直发批发商品（带内部成本价）
+            var off=f.listings.wholesale(SELLER,f.key(),new Commands.WholesaleCreate(
+                    f.merchant.id(),"spu-drop","sku-drop-1","直发纸箱","GENERAL","箱",1,1,
+                    List.of(new WholesaleOffer.Tier(1,1200)),"",Set.of("SHIP"),200,"说明",List.of(img.id()),20,Map.of(),
+                    "SUPPLIER_DROPSHIP",sup.id(),"SUP-SKU-01",850L));
+            f.listings.reviewListing(REVIEWER,f.key(),new Commands.ListingReview(off.id(),off.version(),true,"通过"));
+            // 公开详情不暴露 supplierId / supplierSkuCode / supplierCostCents
+            var detail=f.query.detail(off.id());
+            eq(detail.get("fulfillmentMode"),"SUPPLIER_DROPSHIP");
+            yes(!detail.containsKey("supplierId")&&!detail.containsKey("supplierCostCents")&&!detail.containsKey("supplierSkuCode"));
+            // 买家下单快照也不包含内部采购成本
+            var order=f.order(off.id(),3);
+            eq(order.lines().get(0).fulfillmentMode(),"SUPPLIER_DROPSHIP");
+            eq(order.lines().get(0).supplierId(),sup.id());
+            yes(!order.lines().get(0).disclosureSnapshot().contains("supplierCostCents"));
+            yes(!order.lines().get(0).disclosureSnapshot().contains("850"));
+            // 停用供应商后不能再新建关联直发商品
+            f.suppliers.setState(SELLER,f.key(),new Commands.SupplierStateChange(sup.id(),"DISABLED","暂停合作"));
+            reject("SUPPLIER_NOT_ACTIVE",()->f.listings.wholesale(SELLER,f.key(),new Commands.WholesaleCreate(
+                    f.merchant.id(),"spu-drop2","sku-drop-2","停用供应商直发","GENERAL","箱",1,1,
+                    List.of(new WholesaleOffer.Tier(1,1200)),"",Set.of("SHIP"),0,"说明",List.of(img.id()),10,Map.of(),
+                    "SUPPLIER_DROPSHIP",sup.id(),"SUP-SKU-02",800L)));
+        });
+        test("T122_mixed_fulfillment_order_splits_dispatches_and_blocks_mixed_parcel",f->{
+            var supA=f.suppliers.create(SELLER,f.key(),new Commands.SupplierCreate(f.merchant.id(),"华东A厂","李A","13911110001",""));
+            var supB=f.suppliers.create(SELLER,f.key(),new Commands.SupplierCreate(f.merchant.id(),"华南B厂","陈B","13911110002",""));
+            var img=f.proof(SELLER,"PRODUCT");
+            var wh=f.offer(1,1,20);
+            var dropA=f.listings.wholesale(SELLER,f.key(),new Commands.WholesaleCreate(
+                    f.merchant.id(),"spu-a","sku-a","A厂代发品","GENERAL","箱",1,1,
+                    List.of(new WholesaleOffer.Tier(1,1500)),"",Set.of("SHIP"),100,"说明",List.of(img.id()),20,Map.of(),
+                    "SUPPLIER_DROPSHIP",supA.id(),"A-001",1000L));
+            var dropB=f.listings.wholesale(SELLER,f.key(),new Commands.WholesaleCreate(
+                    f.merchant.id(),"spu-b","sku-b","B厂代发品","GENERAL","箱",1,1,
+                    List.of(new WholesaleOffer.Tier(1,2000)),"",Set.of("SHIP"),100,"说明",List.of(img.id()),20,Map.of(),
+                    "SUPPLIER_DROPSHIP",supB.id(),"B-001",1400L));
+            f.listings.reviewListing(REVIEWER,f.key(),new Commands.ListingReview(dropA.id(),dropA.version(),true,"通过"));
+            f.listings.reviewListing(REVIEWER,f.key(),new Commands.ListingReview(dropB.id(),dropB.version(),true,"通过"));
+            var quote=f.checkout.preview(BUYER,f.key(),new Commands.Preview(List.of(
+                    new Commands.Selection(wh.id(),2,""),
+                    new Commands.Selection(dropA.id(),3,""),
+                    new Commands.Selection(dropB.id(),4,"")),delivery("SHIP")));
+            var order=f.checkout.place(BUYER,f.key(),new Commands.PlaceOrder(quote.id()));
+            // 未付款时不生成代发派单
+            eq(f.count(FulfillmentDispatch.class),0L);
+            f.paid(order);
+            // 付款后仅为两家直发供应商各生成 1 张隔离派单（公司仓不生成供应商派单）
+            var dispatches=f.query.list(SELLER,"dispatches","merchant",f.merchant.id(),null,null).items();
+            eq(dispatches.size(),2);
+            // 禁止同一包裹混装公司仓 + 供应商A，或供应商A + 供应商B
+            reject("MIXED_FULFILLMENT_OWNER_IN_SHIPMENT",()->f.fulfill.ship(SELLER,f.key(),new Commands.Ship(
+                    order.id(),Map.of(wh.id(),1,dropA.id(),1),"顺丰","SF-MIX","",null)));
+            reject("MIXED_FULFILLMENT_OWNER_IN_SHIPMENT",()->f.fulfill.ship(SELLER,f.key(),new Commands.Ship(
+                    order.id(),Map.of(dropA.id(),1,dropB.id(),1),"顺丰","SF-MIX2","",null)));
+            // 运营正常分包裹发公司仓和代发兜底，并同步更新派单状态
+            var whShip=f.fulfill.ship(SELLER,f.key(),new Commands.Ship(order.id(),Map.of(wh.id(),2),"中通","ZTO-1","",null,"ZTO"));
+            eq(whShip.fulfillmentMode(),"COMPANY_WAREHOUSE");eq(whShip.trackingSource(),"OPS_MANUAL");eq(whShip.carrierCode(),"ZTO");
+            var opsDropShip=f.fulfill.ship(SELLER,f.key(),new Commands.Ship(order.id(),Map.of(dropA.id(),3),"圆通","YTO-1","",null,"YTO"));
+            eq(opsDropShip.fulfillmentMode(),"SUPPLIER_DROPSHIP");eq(opsDropShip.supplierId(),supA.id());eq(opsDropShip.trackingSource(),"OPS_MANUAL");
+            var dispA=f.get(FulfillmentDispatch.class,opsDropShip.dispatchId());
+            eq(dispA.state(),"SHIPPED");
+        });
+        test("T123_supplier_portal_isolation_and_dispatch_ship",f->{
+            var supA=f.suppliers.create(SELLER,f.key(),new Commands.SupplierCreate(f.merchant.id(),"隔离测试A","甲","13922220001",""));
+            var supB=f.suppliers.create(SELLER,f.key(),new Commands.SupplierCreate(f.merchant.id(),"隔离测试B","乙","13922220002",""));
+            f.suppliers.setMembers(SELLER,f.key(),new Commands.SupplierMembersSet(supA.id(),Set.of(OTHER.userId())));
+            // /api/me 返回 SUPPLIER 工作空间与供应商作用域
+            var me=f.query.me(OTHER);
+            yes(((List<?>)me.get("workspaces")).contains("SUPPLIER"));
+            eq(((List<?>)me.get("suppliers")).size(),1);
+            var img=f.proof(SELLER,"PRODUCT");
+            var dropA=f.listings.wholesale(SELLER,f.key(),new Commands.WholesaleCreate(
+                    f.merchant.id(),"spu-iso-a","sku-iso-a","A商品","GENERAL","箱",1,1,
+                    List.of(new WholesaleOffer.Tier(1,1800)),"",Set.of("SHIP"),0,"说明",List.of(img.id()),20,Map.of(),
+                    "SUPPLIER_DROPSHIP",supA.id(),"SA-1",900L));
+            var dropB=f.listings.wholesale(SELLER,f.key(),new Commands.WholesaleCreate(
+                    f.merchant.id(),"spu-iso-b","sku-iso-b","B商品","GENERAL","箱",1,1,
+                    List.of(new WholesaleOffer.Tier(1,2200)),"",Set.of("SHIP"),0,"说明",List.of(img.id()),20,Map.of(),
+                    "SUPPLIER_DROPSHIP",supB.id(),"SB-1",1200L));
+            f.listings.reviewListing(REVIEWER,f.key(),new Commands.ListingReview(dropA.id(),dropA.version(),true,"通过"));
+            f.listings.reviewListing(REVIEWER,f.key(),new Commands.ListingReview(dropB.id(),dropB.version(),true,"通过"));
+            var quote=f.checkout.preview(BUYER,f.key(),new Commands.Preview(List.of(
+                    new Commands.Selection(dropA.id(),2,""),new Commands.Selection(dropB.id(),2,"")),delivery("SHIP")));
+            var order=f.checkout.place(BUYER,f.key(),new Commands.PlaceOrder(quote.id()));
+            f.paid(order);
+            // 供应商A只能查到自己的派单，且内部采购成本已被脱敏
+            var supDispatches=f.query.list(OTHER,"dispatches","supplier",null,null,null,null).items();
+            eq(supDispatches.size(),1);
+            var dispA=(FulfillmentDispatch)supDispatches.get(0);
+            eq(dispA.supplierId(),supA.id());
+            eq(dispA.lines().get(0).supplierCostCents(),null);
+            // 供应商A不能看原始 TradeOrder，也不能看供应商B的派单
+            reject("NOT_FOUND",()->f.query.resource(OTHER,"orders",order.id()));
+            var dispB=((List<FulfillmentDispatch>)f.query.list(SELLER,"dispatches","merchant",f.merchant.id(),supB.id(),null,null).items()).get(0);
+            reject("NOT_FOUND",()->f.query.resource(OTHER,"dispatches",dispB.id()));
+            // 买家不能读 suppliers 或 dispatches
+            reject("FORBIDDEN",()->f.query.list(BUYER,"dispatches","buyer",null,null,null,null));
+            reject("FORBIDDEN",()->f.query.list(BUYER,"suppliers","buyer",null,null,null,null));
+            reject("NOT_FOUND",()->f.query.resource(BUYER,"dispatches",dispA.id()));
+            // 供应商A门户发货
+            var shipA=f.fulfill.dispatchShip(OTHER,f.key(),new Commands.DispatchShip(dispA.id(),Map.of(dropA.id(),2),"顺丰","SF","SF-PORTAL-001"));
+            eq(shipA.trackingSource(),"SUPPLIER_PORTAL");eq(shipA.supplierId(),supA.id());
+            // 供应商A不能通过门户给供应商B的派单发货
+            reject("FORBIDDEN",()->f.fulfill.dispatchShip(OTHER,f.key(),new Commands.DispatchShip(dispB.id(),Map.of(dropB.id(),1),"顺丰","SF","SF-BAD")));
+            // 供应商A可以查到自己的发货单
+            eq(f.query.list(OTHER,"shipments","supplier",null,null,null,null).items().size(),1);
+        });
+        test("T124_supplier_api_callback_auth_idempotency_and_revoke",f->{
+            var sup=f.suppliers.create(SELLER,f.key(),new Commands.SupplierCreate(f.merchant.id(),"ERP直连厂","赵","13933330001",""));
+            var keyResp=f.suppliers.rotateApiKey(SELLER,sup.id());
+            String apiKey=(String)keyResp.get("apiKey");
+            yes(apiKey.startsWith("supk_"));
+            var img=f.proof(SELLER,"PRODUCT");
+            var drop=f.listings.wholesale(SELLER,f.key(),new Commands.WholesaleCreate(
+                    f.merchant.id(),"spu-erp","sku-erp","ERP商品","GENERAL","箱",1,1,
+                    List.of(new WholesaleOffer.Tier(1,1600)),"",Set.of("SHIP"),0,"说明",List.of(img.id()),20,Map.of(),
+                    "SUPPLIER_DROPSHIP",sup.id(),"ERP-SKU-9",1000L));
+            f.listings.reviewListing(REVIEWER,f.key(),new Commands.ListingReview(drop.id(),drop.version(),true,"通过"));
+            var order=f.order(drop.id(),5);f.paid(order);
+            var disp=((List<FulfillmentDispatch>)f.query.list(SELLER,"dispatches","merchant",f.merchant.id(),sup.id(),null,null).items()).get(0);
+            // 错误密钥拒绝
+            var req=new Commands.SupplierApiShip(disp.id(),"ERP-PKG-1001",Map.of(drop.id(),3),"京东物流","JD","JD-8888");
+            reject("UNAUTHORIZED",()->f.fulfill.supplierApiShip(sup.id(),"wrong-key",req));
+            // 正常回调
+            var sh1=f.fulfill.supplierApiShip(sup.id(),apiKey,req);
+            eq(sh1.trackingSource(),"SUPPLIER_API");eq(sh1.externalShipmentNo(),"ERP-PKG-1001");
+            // 相同 externalShipmentNo + 相同载荷幂等返回同一包裹
+            var sh1Replay=f.fulfill.supplierApiShip(sup.id(),apiKey,req);
+            eq(sh1Replay.id(),sh1.id());
+            // 相同 externalShipmentNo + 不同载荷冲突
+            reject("IDEMPOTENCY_CONFLICT",()->f.fulfill.supplierApiShip(sup.id(),apiKey,
+                    new Commands.SupplierApiShip(disp.id(),"ERP-PKG-1001",Map.of(drop.id(),2),"京东物流","JD","JD-9999")));
+            // 吊销密钥后立即拒绝
+            f.suppliers.revokeApiKey(SELLER,f.key(),new Commands.SupplierId(sup.id()));
+            reject("UNAUTHORIZED",()->f.fulfill.supplierApiShip(sup.id(),apiKey,
+                    new Commands.SupplierApiShip(disp.id(),"ERP-PKG-1002",Map.of(drop.id(),2),"京东物流","JD","JD-9999")));
+        });
+        test("T125_tracking_correction_once_and_locked_after_receipt",f->{
+            var sup=f.suppliers.create(SELLER,f.key(),new Commands.SupplierCreate(f.merchant.id(),"改单测试厂","钱","13944440001",""));
+            f.suppliers.setMembers(SELLER,f.key(),new Commands.SupplierMembersSet(sup.id(),Set.of(OTHER.userId())));
+            var img=f.proof(SELLER,"PRODUCT");
+            var drop=f.listings.wholesale(SELLER,f.key(),new Commands.WholesaleCreate(
+                    f.merchant.id(),"spu-cor","sku-cor","改单商品","GENERAL","箱",1,1,
+                    List.of(new WholesaleOffer.Tier(1,1000)),"",Set.of("SHIP"),0,"说明",List.of(img.id()),20,Map.of(),
+                    "SUPPLIER_DROPSHIP",sup.id(),"COR-1",600L));
+            f.listings.reviewListing(REVIEWER,f.key(),new Commands.ListingReview(drop.id(),drop.version(),true,"通过"));
+            var order=f.order(drop.id(),2);f.paid(order);
+            var disp=((List<FulfillmentDispatch>)f.query.list(SELLER,"dispatches","merchant",f.merchant.id(),sup.id(),null,null).items()).get(0);
+            var sh=f.fulfill.dispatchShip(OTHER,f.key(),new Commands.DispatchShip(disp.id(),Map.of(drop.id(),2),"顺丰","SF","SF-TYPO"));
+            // 买家不能改单号
+            reject("FORBIDDEN",()->f.fulfill.correctTracking(BUYER,f.key(),new Commands.CorrectTracking(sh.id(),"圆通","YTO","YTO-1","买家尝试改")));
+            // 供应商更正一次成功
+            var fixed=f.fulfill.correctTracking(OTHER,f.key(),new Commands.CorrectTracking(sh.id(),"顺丰速运","SF","SF-REAL-01","录错一位数字"));
+            eq(fixed.trackingNo(),"SF-REAL-01");eq(fixed.previousTrackingNo(),"SF-TYPO");eq(fixed.trackingCorrectionCount(),1);
+            // 第二次更正拒绝
+            reject("TRACKING_CORRECTION_LIMIT_REACHED",()->f.fulfill.correctTracking(SELLER,f.key(),new Commands.CorrectTracking(sh.id(),"中通","ZTO","ZTO-2","再改一次")));
+            // 公司仓包裹买家签收后锁定不能改单号
+            var wh=f.offer(1,1,10);var o2=f.order(wh.id(),1);f.paid(o2);var sh2=f.ship(o2,1);
+            f.fulfill.receive(BUYER,f.key(),new Commands.Receive(sh2.id(),Map.of(wh.id(),1)));
+            reject("SHIPMENT_TRACKING_LOCKED",()->f.fulfill.correctTracking(SELLER,f.key(),new Commands.CorrectTracking(sh2.id(),"顺丰","SF","SF-LATE","签收后改")));
+        });
+        test("T126_supplier_reconciliation_report_and_csv_export",f->{
+            var sup=f.suppliers.create(SELLER,f.key(),new Commands.SupplierCreate(f.merchant.id(),"对账测试厂","孙","13955550001",""));
+            var img=f.proof(SELLER,"PRODUCT");
+            var drop=f.listings.wholesale(SELLER,f.key(),new Commands.WholesaleCreate(
+                    f.merchant.id(),"spu-rec","sku-rec","=公式注入商品名","GENERAL","箱",1,1,
+                    List.of(new WholesaleOffer.Tier(1,2000)),"",Set.of("SHIP"),0,"说明",List.of(img.id()),20,Map.of(),
+                    "SUPPLIER_DROPSHIP",sup.id(),"REC-01",1250L));
+            f.listings.reviewListing(REVIEWER,f.key(),new Commands.ListingReview(drop.id(),drop.version(),true,"通过"));
+            var order=f.order(drop.id(),4);f.paid(order);
+            var sh=f.fulfill.ship(SELLER,f.key(),new Commands.Ship(order.id(),Map.of(drop.id(),3),"顺丰","SF-REC-1","",null,"SF"));
+            f.fulfill.receive(BUYER,f.key(),new Commands.Receive(sh.id(),Map.of(drop.id(),2)));
+            var rep=f.query.supplierReconciliation(SELLER,f.merchant.id(),sup.id(),null,null);
+            @SuppressWarnings("unchecked") var sum=(Map<String,Object>)rep.get("summary");
+            eq(sum.get("orderedQty"),4L);eq(sum.get("shippedQty"),3L);eq(sum.get("receivedQty"),2L);
+            eq(sum.get("estimatedShippedCostCents"),3750L);eq(sum.get("estimatedReceivedCostCents"),2500L);
+            String csv=f.query.supplierReconciliationCsv(rep);
+            yes(csv.startsWith("\uFEFFdispatchId,"));
+            yes(csv.contains("'=公式注入商品名"));
+            yes(csv.contains("SF-REC-1"));
+            reject("FORBIDDEN",()->f.query.supplierReconciliation(BUYER,f.merchant.id(),sup.id(),null,null));
+        });
+        test("T127_legacy_json_snapshots_decode_cleanly_with_fulfillment_defaults",f->{
+            var oldOffer=f.json.decode("{\"id\":\"off_old\",\"version\":0,\"merchantId\":\"m1\",\"spuId\":\"s1\",\"skuCode\":\"k1\",\"title\":\"旧批发\",\"category\":\"GENERAL\",\"unit\":\"件\",\"minOrderQty\":1,\"purchaseStep\":1,\"tiers\":[{\"threshold\":1,\"unitPriceCents\":1000}],\"mixedGroupId\":\"\",\"deliveryMethods\":[\"SHIP\"],\"deliveryFeeCents\":0,\"description\":\"desc\",\"images\":[\"img1\"],\"specs\":{}}",WholesaleOffer.class);
+            eq(oldOffer.fulfillmentMode(),"COMPANY_WAREHOUSE");eq(oldOffer.supplierId(),"");eq(oldOffer.supplierCostCents(),null);
+            var oldLine=f.json.decode("{\"lineId\":\"l1\",\"listingId\":\"l1\",\"stockId\":\"l1\",\"contentVersion\":0,\"title\":\"旧行\",\"quantity\":2,\"goodsCents\":2000,\"priceBasis\":\"B\",\"disclosureSnapshot\":\"{}\",\"quotationId\":\"\"}",OrderLine.class);
+            eq(oldLine.fulfillmentMode(),"COMPANY_WAREHOUSE");eq(oldLine.supplierId(),"");
+            var oldShip=f.json.decode("{\"id\":\"sh_old\",\"version\":0,\"ownerId\":\"b1\",\"merchantId\":\"m1\",\"orderId\":\"o1\",\"method\":\"SHIP\",\"quantities\":{\"l1\":1},\"received\":{},\"carrier\":\"顺丰\",\"trackingNo\":\"SF1\",\"pickupLocation\":\"\",\"pickupExpiresAt\":null,\"pickupHash\":\"\",\"state\":\"SHIPPED\"}",Shipment.class);
+            eq(oldShip.fulfillmentMode(),"COMPANY_WAREHOUSE");eq(oldShip.trackingSource(),"OPS_MANUAL");eq(oldShip.trackingCorrectionCount(),0);
+        });
+        test("T128_api_router_masks_supplier_api_key_hash_and_routes_supplier_api",f->{
+            var router=new com.yifulu.market.trigger.ApiRouter(f.s,f.identity,f.fulfill,f.suppliers,f.ops,f.query,f.jobs,f.commands);
+            var sup=f.suppliers.create(SELLER,f.key(),new Commands.SupplierCreate(f.merchant.id(),"路由安全厂","周","13966660001",""));
+            var keyResp=f.suppliers.rotateApiKey(SELLER,sup.id());
+            String apiKey=(String)keyResp.get("apiKey");
+            var sess=f.identity.register("sup_ops_user","Passw0rd123456!");
+            f.merchantCases.member(SELLER,f.key(),new Commands.MemberChange(f.merchant.id(),sess.userId(),Set.of("FULFILLMENT")));
+            var listResp=router.handle(new com.yifulu.market.api.Transport.Request("GET","/api/query",Map.of("view","suppliers","scope","merchant","merchantId",f.merchant.id()),Map.of("authorization","Bearer "+sess.token()),"","127.0.0.1"));
+            eq(listResp.status(),200);
+            String body=new String(listResp.body(),java.nio.charset.StandardCharsets.UTF_8);
+            yes(!body.contains("apiKeyHash"));yes(body.contains("apiKeyPrefix"));
+            // 外部回传路由未带密钥返回 401
+            var badApi=router.handle(new com.yifulu.market.api.Transport.Request("POST","/api/supplier-api/shipments",Map.of(),Map.of(),"{\"dispatchId\":\"d1\",\"externalShipmentNo\":\"e1\",\"quantities\":{\"l1\":1},\"carrier\":\"顺丰\",\"carrierCode\":\"SF\",\"trackingNo\":\"SF1\"}","127.0.0.1"));
+            eq(badApi.status(),401);
+            // 合法密钥回调未知 dispatch 返回 404
+            var nfApi=router.handle(new com.yifulu.market.api.Transport.Request("POST","/api/supplier-api/shipments",Map.of(),Map.of("x-supplier-id",sup.id(),"x-supplier-key",apiKey),"{\"dispatchId\":\"disp_missing\",\"externalShipmentNo\":\"e2\",\"quantities\":{\"l1\":1},\"carrier\":\"顺丰\",\"carrierCode\":\"SF\",\"trackingNo\":\"SF1\"}","127.0.0.1"));
+            eq(nfApi.status(),404);
+        });
+        test("T129_order_product_evidence_works_for_dropship_after_suspension",f->{
+            var sup=f.suppliers.create(SELLER,f.key(),new Commands.SupplierCreate(f.merchant.id(),"快照图片测试厂","吴","13977770001",""));
+            var wImg=f.proof(SELLER,"PRODUCT");
+            var cImg=f.proof(SELLER,"PRODUCT");
+            var otherPrivate=f.proof(SELLER,"PAYMENT");
+            var dropW=f.listings.wholesale(SELLER,f.key(),new Commands.WholesaleCreate(
+                    f.merchant.id(),"spu-snap","sku-snap","代发批发快照图","GENERAL","箱",1,1,
+                    List.of(new WholesaleOffer.Tier(1,1000)),"",Set.of("SHIP"),0,"代发描述",List.of(wImg.id()),10,Map.of(),
+                    "SUPPLIER_DROPSHIP",sup.id(),"SN-W1",500L));
+            f.listings.reviewListing(REVIEWER,f.key(),new Commands.ListingReview(dropW.id(),dropW.version(),true,"通过"));
+            var wOrder=f.order(dropW.id(),1);
+            f.listings.suspendListing(SELLER,f.key(),new Commands.ListingSuspend(dropW.id(),"下架测试"));
+            eq(f.ops.orderProductEvidence(BUYER,wOrder.id(),wImg.id()).id(),wImg.id());
+            reject("NOT_FOUND",()->f.ops.orderProductEvidence(BUYER,wOrder.id(),otherPrivate.id()));
+
+            var disc=new Disclosure("USED_EQUIPMENT","轻微划痕，功能正常",2025,"测试仓",List.of(cImg.id()),"现场装卸确认","按已发布规则","policy-v1");
+            var dropC=f.listings.clearance(SELLER,f.key(),new Commands.ClearanceCreate(
+                    f.merchant.id(),"代发清仓快照图","EQUIPMENT","PIECE",
+                    List.of(new ClearanceLot.AssetLine(f.key(),"清仓设备",5,"台")),
+                    2000,false,disc,Set.of("SHIP"),0,f.time.instant().plusSeconds(86400),
+                    "SUPPLIER_DROPSHIP",sup.id(),"SN-C1",900L));
+            f.listings.reviewListing(REVIEWER,f.key(),new Commands.ListingReview(dropC.id(),dropC.version(),true,"通过"));
+            var cOrder=f.order(dropC.id(),1);
+            f.listings.suspendListing(SELLER,f.key(),new Commands.ListingSuspend(dropC.id(),"清仓下架测试"));
+            eq(f.ops.orderProductEvidence(BUYER,cOrder.id(),cImg.id()).id(),cImg.id());
+            reject("NOT_FOUND",()->f.ops.orderProductEvidence(BUYER,cOrder.id(),wImg.id()));
+        });
+        test("T130_invoice_profile_validation_and_ownership_isolation",f->{
+            // 个人专票拒绝
+            reject("SPECIAL_INVOICE_REQUIRES_ENTERPRISE",()->f.invoices.saveProfile(BUYER,f.key(),
+                    new Commands.InvoiceProfileSave(null,"SPECIAL","PERSONAL","张三","","a@b.com","工行","62220001","杭州","0571-1")));
+            // 企业缺少税号或格式非法拒绝
+            reject("INVALID_TAX_ID",()->f.invoices.saveProfile(BUYER,f.key(),
+                    new Commands.InvoiceProfileSave(null,"NORMAL","ENTERPRISE","杭州采购有限公司","123","a@b.com","","","","")));
+            // 专票缺少开户行/账号/地址/电话拒绝
+            reject("SPECIAL_INVOICE_FIELDS_REQUIRED",()->f.invoices.saveProfile(BUYER,f.key(),
+                    new Commands.InvoiceProfileSave(null,"SPECIAL","ENTERPRISE","杭州采购有限公司","91330100MA27X12345","fin@buyer.com","工行","","","")));
+            // 合法专票与个人普票创建、修改、删除与跨用户隔离
+            var p1=f.invoices.saveProfile(BUYER,f.key(),
+                    new Commands.InvoiceProfileSave(null,"SPECIAL","ENTERPRISE","杭州采购有限公司","91330100MA27X12345","fin@buyer.com","中国工商银行杭州分行","1202020109001234567","杭州市拱墅区石祥路100号","0571-88001122"));
+            eq(p1.state(),"ACTIVE");eq(p1.merchantId(),"");
+            var p2=f.invoices.saveProfile(BUYER,f.key(),
+                    new Commands.InvoiceProfileSave(null,"NORMAL","PERSONAL","李四","","li@buyer.com","","","",""));
+            eq(p2.taxId(),"");
+            // 其他用户不可修改或删除
+            reject("NOT_FOUND",()->f.invoices.saveProfile(OTHER,f.key(),
+                    new Commands.InvoiceProfileSave(p1.id(),"NORMAL","ENTERPRISE","篡改抬头","91330100MA27X12345","","","","","")));
+            reject("NOT_FOUND",()->f.invoices.deleteProfile(OTHER,f.key(),new Commands.InvoiceProfileDelete(p1.id())));
+            // 本人修改并删除
+            var updated=f.invoices.saveProfile(BUYER,f.key(),
+                    new Commands.InvoiceProfileSave(p1.id(),"NORMAL","ENTERPRISE","杭州采购集团","91330100MA27X12345","new@buyer.com","","","",""));
+            eq(updated.version(),1L);eq(updated.title(),"杭州采购集团");
+            var deleted=f.invoices.deleteProfile(BUYER,f.key(),new Commands.InvoiceProfileDelete(p1.id()));
+            eq(deleted.state(),"DELETED");
+            reject("INVOICE_PROFILE_DELETED",()->f.invoices.deleteProfile(BUYER,f.key(),new Commands.InvoiceProfileDelete(p1.id())));
+        });
+        test("T131_invoice_request_only_for_paid_self_operated_orders_and_preserves_snapshot",f->{
+            var prof=f.invoices.saveProfile(BUYER,f.key(),
+                    new Commands.InvoiceProfileSave(null,"NORMAL","ENTERPRISE","原抬头公司","91330100MA27X12345","inv@buyer.com","","","",""));
+            var offer=f.offer(1,1,10);
+            var order=f.order(offer.id(),2);
+            // 非自营商家拒绝
+            reject("INVOICE_SELF_OPERATED_ONLY",()->f.invoices.request(BUYER,f.key(),Commands.InvoiceRequestCreate.fromProfile(order.id(),prof.id())));
+            // 切换为自营，但未付款订单拒绝
+            f.makeSelfOperated();
+            reject("ORDER_NOT_PAID",()->f.invoices.request(BUYER,f.key(),Commands.InvoiceRequestCreate.fromProfile(order.id(),prof.id())));
+            // 付款后其他用户不可代申请
+            f.paid(order);
+            reject("NOT_FOUND",()->f.invoices.request(OTHER,f.key(),
+                    new Commands.InvoiceRequestCreate(order.id(),null,"NORMAL","PERSONAL","他人","","","","","","")));
+            // 存在在途退款冻结时阻止开票
+            var as=f.refund(order,1);
+            reject("REFUND_IN_PROGRESS_BLOCKS_INVOICE",()->f.invoices.request(BUYER,f.key(),Commands.InvoiceRequestCreate.fromProfile(order.id(),prof.id())));
+            f.after.withdraw(BUYER,f.key(),new Commands.AfterSalesId(as.id()));
+            // 正常申请开票，金额由服务端权威计算
+            var req=f.invoices.request(BUYER,f.key(),Commands.InvoiceRequestCreate.fromProfile(order.id(),prof.id()));
+            eq(req.id(),"inv_"+order.id());eq(req.state(),"REQUESTED");eq(req.amountCents(),order.totalCents());eq(req.title(),"原抬头公司");
+            // 重复申请拒绝
+            reject("INVOICE_ALREADY_EXISTS",()->f.invoices.request(BUYER,f.key(),Commands.InvoiceRequestCreate.fromProfile(order.id(),prof.id())));
+            // 后续修改并删除抬头档案不影响历史开票快照
+            f.invoices.saveProfile(BUYER,f.key(),new Commands.InvoiceProfileSave(prof.id(),"NORMAL","ENTERPRISE","已变更抬头","91330100MA27X99999","","","","",""));
+            f.invoices.deleteProfile(BUYER,f.key(),new Commands.InvoiceProfileDelete(prof.id()));
+            eq(f.get(InvoiceRequest.class,req.id()).title(),"原抬头公司");
+            eq(f.get(InvoiceRequest.class,req.id()).taxId(),"91330100MA27X12345");
+        });
+        test("T132_invoice_issue_pdf_and_buyer_download_isolation",f->{
+            f.makeSelfOperated();
+            // PDF 魔数校验与用途隔离：PRODUCT 不可传 PDF，假 PDF 被拒
+            reject("UNSUPPORTED_FILE_TYPE",()->f.ops.upload(FINANCE,f.key(),new Commands.EvidenceUpload("application/pdf",PDF,"PRODUCT")));
+            reject("UNSUPPORTED_FILE_TYPE",()->f.ops.upload(FINANCE,f.key(),new Commands.EvidenceUpload("application/pdf",PNG,"INVOICE")));
+            var pdf=f.invoicePdf(FINANCE);
+            var wrongPurpose=f.proof(FINANCE,"PAYMENT");
+            var offer=f.offer(1,1,10);
+            var o1=f.order(offer.id(),2);f.paid(o1);
+            var o2=f.order(offer.id(),1);f.paid(o2);
+            var inv1=f.invoices.request(BUYER,f.key(),new Commands.InvoiceRequestCreate(o1.id(),null,"NORMAL","ENTERPRISE","买方甲","91330100MA27X11111","a@b.com","","","",""));
+            var inv2=f.invoices.request(BUYER,f.key(),new Commands.InvoiceRequestCreate(o2.id(),null,"NORMAL","ENTERPRISE","买方甲","91330100MA27X11111","a@b.com","","","",""));
+            // 非财务角色不可开票；错误文件用途拒绝
+            reject("FORBIDDEN",()->f.invoices.issue(SELLER,f.key(),new Commands.InvoiceIssue(inv1.id(),"INV-2026-0001",pdf.id())));
+            reject("WRONG_EVIDENCE_PURPOSE",()->f.invoices.issue(FINANCE,f.key(),new Commands.InvoiceIssue(inv1.id(),"INV-2026-0001",wrongPurpose.id())));
+            // 财务正常开具
+            var issued=f.invoices.issue(FINANCE,f.key(),new Commands.InvoiceIssue(inv1.id(),"INV-2026-0001",pdf.id()));
+            eq(issued.state(),"ISSUED");eq(issued.invoiceNo(),"INV-2026-0001");eq(issued.evidenceId(),pdf.id());eq(issued.issuedBy(),FINANCE.userId());
+            // 同一发票号不可复用在第二笔订单
+            var pdf2=f.invoicePdf(FINANCE);
+            reject("UNIQUE_CLAIM_CONFLICT",()->f.invoices.issue(FINANCE,f.key(),new Commands.InvoiceIssue(inv2.id(),"INV-2026-0001",pdf2.id())));
+            // 买家本人、财务、商家订单读权限可下载 PDF，无关买家 404 隔离
+            eq(f.ops.authorizedEvidence(BUYER,pdf.id()).mediaType(),"application/pdf");
+            eq(f.ops.authorizedEvidence(FINANCE,pdf.id()).id(),pdf.id());
+            eq(f.ops.authorizedEvidence(SELLER,pdf.id()).id(),pdf.id());
+            reject("NOT_FOUND",()->f.ops.authorizedEvidence(OTHER,pdf.id()));
+        });
+        test("T133_invoice_reject_and_resubmit_recalculates_net_amount",f->{
+            f.makeSelfOperated();
+            var offer=f.offer(1,1,10);
+            var order=f.order(offer.id(),3);f.paid(order);
+            var req=f.invoices.request(BUYER,f.key(),new Commands.InvoiceRequestCreate(order.id(),null,"NORMAL","ENTERPRISE","旧名称公司","91330100MA27X22222","","","","",""));
+            var rej=f.invoices.reject(FINANCE,f.key(),new Commands.InvoiceReject(req.id(),"税号与企业名称不符"));
+            eq(rej.state(),"REJECTED");eq(rej.rejectReason(),"税号与企业名称不符");
+            // 驳回后若发生1件部分退款，再重提应按净已付金额自动重算
+            var as=f.refund(order,1);
+            f.after.review(SELLER,f.key(),new Commands.AfterSalesReview(as.id(),true,"同意部分退"));
+            var r=f.after.requestRefund(SELLER,f.key(),new Commands.AfterSalesId(as.id()));
+            f.after.confirmRefund(FINANCE,f.key(),new Commands.RefundConfirm(r.id(),"REF-PART-1",r.amountCents()));
+            var resub=f.invoices.request(BUYER,f.key(),new Commands.InvoiceRequestCreate(order.id(),null,"NORMAL","ENTERPRISE","正确名称公司","91330100MA27X33333","ok@b.com","","","",""));
+            eq(resub.state(),"REQUESTED");eq(resub.amountCents(),order.totalCents()-r.amountCents());eq(resub.title(),"正确名称公司");
+            var pdf=f.invoicePdf(FINANCE);
+            var issued=f.invoices.issue(FINANCE,f.key(),new Commands.InvoiceIssue(resub.id(),"INV-2026-0002",pdf.id()));
+            eq(issued.state(),"ISSUED");eq(issued.amountCents(),order.totalCents()-r.amountCents());
+        });
+        test("T134_refund_on_issued_invoice_triggers_red_flush_and_mark_red_flushed",f->{
+            f.makeSelfOperated();
+            var offer=f.offer(1,1,10);
+            var order=f.order(offer.id(),2);f.paid(order);
+            var req=f.invoices.request(BUYER,f.key(),new Commands.InvoiceRequestCreate(order.id(),null,"NORMAL","ENTERPRISE","红冲测试公司","91330100MA27X44444","","","","",""));
+            var bluePdf=f.invoicePdf(FINANCE);
+            var issued=f.invoices.issue(FINANCE,f.key(),new Commands.InvoiceIssue(req.id(),"BLUE-2026-001",bluePdf.id()));
+            eq(issued.state(),"ISSUED");
+            // 订单发生退款落账后，已开发票自动进入 RED_FLUSH_REQUIRED
+            var as=f.refund(order,1);
+            f.after.review(SELLER,f.key(),new Commands.AfterSalesReview(as.id(),true,"同意退款"));
+            var r=f.after.requestRefund(SELLER,f.key(),new Commands.AfterSalesId(as.id()));
+            f.after.confirmRefund(FINANCE,f.key(),new Commands.RefundConfirm(r.id(),"REF-RF-1",r.amountCents()));
+            var flagged=f.get(InvoiceRequest.class,req.id());
+            eq(flagged.state(),"RED_FLUSH_REQUIRED");
+            yes(flagged.redFlushReason().contains(r.id()));
+            // 红字发票号不可与蓝字相同
+            var redPdf=f.invoicePdf(FINANCE);
+            reject("RED_FLUSH_INVOICE_NO_DUPLICATE",()->f.invoices.markRedFlushed(FINANCE,f.key(),new Commands.InvoiceMarkRedFlushed(req.id(),"BLUE-2026-001",redPdf.id())));
+            // 财务登记红冲完成，买家可下载红字发票，无关用户拒绝
+            var flushed=f.invoices.markRedFlushed(FINANCE,f.key(),new Commands.InvoiceMarkRedFlushed(req.id(),"RED-2026-001",redPdf.id()));
+            eq(flushed.state(),"RED_FLUSHED");eq(flushed.redFlushInvoiceNo(),"RED-2026-001");eq(flushed.redFlushEvidenceId(),redPdf.id());
+            eq(f.ops.authorizedEvidence(BUYER,redPdf.id()).id(),redPdf.id());
+            reject("NOT_FOUND",()->f.ops.authorizedEvidence(OTHER,redPdf.id()));
+            // 已红冲记录保留审计链路不可覆盖重提
+            reject("INVOICE_ALREADY_EXISTS",()->f.invoices.request(BUYER,f.key(),new Commands.InvoiceRequestCreate(order.id(),null,"NORMAL","ENTERPRISE","红冲测试公司","91330100MA27X44444","","","","","")));
+        });
+        test("T135_refund_on_requested_invoice_auto_rejects_stale_request",f->{
+            f.makeSelfOperated();
+            var offer=f.offer(1,1,10);
+            var order=f.order(offer.id(),2);f.paid(order);
+            var req=f.invoices.request(BUYER,f.key(),new Commands.InvoiceRequestCreate(order.id(),null,"NORMAL","ENTERPRISE","未开先退公司","91330100MA27X55555","","","","",""));
+            // 尚未开具时发生全额退款（含运费）
+            var as=f.after.open(BUYER,f.key(),new Commands.AfterSalesOpen(order.id(),"REFUND_ONLY",Map.of(order.lines().get(0).lineId(),2),true,"整单退款",List.of(f.proof(BUYER,"AFTERSALES").id())));
+            f.after.review(SELLER,f.key(),new Commands.AfterSalesReview(as.id(),true,"同意全退"));
+            var r=f.after.requestRefund(SELLER,f.key(),new Commands.AfterSalesId(as.id()));
+            f.after.confirmRefund(FINANCE,f.key(),new Commands.RefundConfirm(r.id(),"REF-FULL-1",r.amountCents()));
+            var autoRejected=f.get(InvoiceRequest.class,req.id());
+            eq(autoRejected.state(),"REJECTED");
+            yes(autoRejected.rejectReason().contains(r.id()));
+            // 无法再直接开具旧申请，且全额退款后净额为0不可重提
+            var pdf=f.invoicePdf(FINANCE);
+            reject("INVOICE_NOT_REQUESTED",()->f.invoices.issue(FINANCE,f.key(),new Commands.InvoiceIssue(req.id(),"INV-STALE-1",pdf.id())));
+            reject("INVOICE_AMOUNT_INVALID",()->f.invoices.request(BUYER,f.key(),new Commands.InvoiceRequestCreate(order.id(),null,"NORMAL","ENTERPRISE","未开先退公司","91330100MA27X55555","","","","","")));
+        });
+        test("T136_invoice_read_views_and_router_pdf_download_headers",f->{
+            f.makeSelfOperated();
+            var router=new com.yifulu.market.trigger.ApiRouter(f.s,f.identity,f.fulfill,f.suppliers,f.ops,f.query,f.jobs,f.commands);
+            var buyerSess=f.identity.register("inv_buyer_http","Passw0rd123456!");
+            var buyerActor=new Actor(buyerSess.userId());
+            var prof=f.invoices.saveProfile(buyerActor,f.key(),new Commands.InvoiceProfileSave(null,"NORMAL","ENTERPRISE","路由测试企业","91330100MA27X66666","r@b.com","","","",""));
+            // 抬头列表仅本人 buyer 视图可读，平台/商家视图拒绝
+            eq(f.query.list(buyerActor,"invoiceProfiles","buyer",null,null,null).items().size(),1);
+            reject("FORBIDDEN",()->f.query.list(FINANCE,"invoiceProfiles","platform",null,null,null));
+            reject("FORBIDDEN",()->f.query.list(SELLER,"invoiceProfiles","merchant",f.merchant.id(),null,null));
+            reject("NOT_FOUND",()->f.query.resource(OTHER,"invoiceProfiles",prof.id()));
+            // 订单开票列表：买家看本人、财务看平台、商家看本店、他人隔离
+            var offer=f.offer(1,1,10);
+            var q=f.checkout.preview(buyerActor,f.key(),new Commands.Preview(List.of(new Commands.Selection(offer.id(),2,"")),delivery("SHIP")));
+            var order=f.checkout.place(buyerActor,f.key(),new Commands.PlaceOrder(q.id()));
+            f.paid(order);
+            var inv=f.invoices.request(buyerActor,f.key(),Commands.InvoiceRequestCreate.fromProfile(order.id(),prof.id()));
+            var pdf=f.invoicePdf(FINANCE);
+            f.invoices.issue(FINANCE,f.key(),new Commands.InvoiceIssue(inv.id(),"INV-HTTP-001",pdf.id()));
+            eq(f.query.list(buyerActor,"invoices","buyer",null,null,null).items().size(),1);
+            eq(f.query.list(FINANCE,"invoices","platform",null,null,null).items().size(),1);
+            eq(f.query.list(SELLER,"invoices","merchant",f.merchant.id(),null,null).items().size(),1);
+            eq(f.query.list(OTHER,"invoices","buyer",null,null,null).items().size(),0);
+            reject("NOT_FOUND",()->f.query.resource(OTHER,"invoices",inv.id()));
+            // ApiRouter 返回 PDF 二进制与安全下载头
+            var dl=router.handle(new com.yifulu.market.api.Transport.Request("GET","/api/evidence/"+pdf.id(),Map.of(),Map.of("authorization","Bearer "+buyerSess.token()),"","127.0.0.1"));
+            eq(dl.status(),200);
+            eq(dl.contentType(),"application/pdf");
+            yes(dl.headers().getOrDefault("Content-Disposition","").contains("attachment"));
+            yes(new String(dl.body(),java.nio.charset.StandardCharsets.UTF_8).startsWith("%PDF-"));
+        });
+        test("T137_wechat_shipping_outbox_skips_non_wechat_and_unconfigured_fail_closed",f->{
+            var offer=f.offer(1,1,10);
+            var order=f.order(offer.id(),2);
+            f.paid(order); // TEST 支付非真实微信支付
+            var sh=f.ship(order,2);
+            f.jobs.dispatch();
+            var sync=f.get(WechatShippingSync.class,WechatShippingSync.idForShipment(sh.id()));
+            eq(sync.state(),"SKIPPED_NON_WECHAT");eq(sync.logisticsType(),1);
+            // 真实微信支付订单但未配置上传开关 -> SKIPPED_NOT_CONFIGURED，不产生任何外呼且重试被 fail-closed 拒绝
+            var o2=f.order(offer.id(),1);
+            f.db.transact(tx->{
+                var cur=tx.get(TradeOrder.class,o2.id());
+                var payOrder=new PaymentOrder("pay_"+o2.id(),0,BUYER.userId(),f.merchant.id(),o2.id(),"WECHAT",cur.payeeRef(),o2.totalCents(),"SUCCEEDED","4200001234567890",f.time.instant(),0);
+                tx.save(payOrder,-1);tx.save(cur.paid(),cur.version());return null;
+            });
+            var sh2=f.ship(o2,1);
+            f.jobs.dispatch();
+            var sync2=f.get(WechatShippingSync.class,WechatShippingSync.idForShipment(sh2.id()));
+            eq(sync2.state(),"SKIPPED_NOT_CONFIGURED");
+            eq(f.wechatShipping.sweep().get("synced"),0);
+            reject("WECHAT_SHIPPING_NOT_CONFIGURED",()->f.wechatShipping.retry(FINANCE,f.key(),new Commands.WechatShippingRetry(sync2.id())));
+        });
+        test("T138_wechat_shipping_outbox_async_sweep_uploads_and_retries_with_backoff",f->{
+            // 绑定买家 openId，模拟真实微信支付单 + 可配置 Fake Port（先失败一次，退避后再成功）
+            f.db.transact(tx->{
+                var u=tx.get(UserAccount.class,BUYER.userId());
+                tx.save(new UserAccount(u.id(),u.version()+1,u.login(),u.passwordHash(),"wx_openid_buyer_001",u.platformRoles(),u.enabled()),u.version());
+                return null;
+            });
+            var calls=new ArrayList<WechatShippingPort.UploadCommand>();
+            var failFirst=new java.util.concurrent.atomic.AtomicBoolean(true);
+            WechatShippingPort fakePort=new WechatShippingPort(){
+                public boolean configured(){return true;}
+                public UploadResult upload(UploadCommand c){
+                    calls.add(c);
+                    if(failFirst.getAndSet(false))return new UploadResult(false,40001,"temporary token error","rid-err-1");
+                    return new UploadResult(true,0,"ok","rid-ok-1");
+                }
+            };
+            var wxShip=new WechatShippingSyncCases(f.s,fakePort);
+            f.jobs.attachWechatShipping(wxShip);
+
+            var offer=f.offer(1,1,10);
+            var order=f.order(offer.id(),2);
+            f.db.transact(tx->{
+                var cur=tx.get(TradeOrder.class,order.id());
+                tx.save(new PaymentOrder("pay_"+order.id(),0,BUYER.userId(),f.merchant.id(),order.id(),"WECHAT",cur.payeeRef(),order.totalCents(),"SUCCEEDED","42000099887766",f.time.instant(),0),-1);
+                tx.save(cur.paid(),cur.version());return null;
+            });
+            var sh=f.ship(order,2);
+            // 1) Outbox 消费阶段仅入队 PENDING，不调用外部网络
+            f.jobs.dispatch();
+            eq(calls.size(),0);
+            var queued=f.get(WechatShippingSync.class,WechatShippingSync.idForShipment(sh.id()));
+            eq(queued.state(),"PENDING");
+            // 2) 首次 sweep 失败进入 FAILED 并设置退避时间
+            var first=wxShip.sweep();
+            eq(first.get("failed"),1);eq(calls.size(),1);
+            var failedSync=f.get(WechatShippingSync.class,queued.id());
+            eq(failedSync.state(),"FAILED");eq(failedSync.attempts(),1);yes(failedSync.nextAttemptAt().isAfter(f.time.instant()));
+            // 退避未到期前不重复呼叫
+            eq(wxShip.sweep().get("synced"),0);eq(calls.size(),1);
+            // 3) 退避到期后自动重试成功落库 SYNCED
+            f.time.add(60);
+            var second=wxShip.sweep();
+            eq(second.get("synced"),1);eq(calls.size(),2);
+            var synced=f.get(WechatShippingSync.class,queued.id());
+            eq(synced.state(),"SYNCED");eq(synced.providerTraceId(),"rid-ok-1");eq(calls.get(1).logisticsType(),1);eq(calls.get(1).payerOpenId(),"wx_openid_buyer_001");
+            // 4) 门店自提核销事件同样走 Outbox -> logisticsType=4
+            var pOrder=f.checkout.place(BUYER,f.key(),new Commands.PlaceOrder(f.previewPickup(offer.id(),1).id()));
+            f.db.transact(tx->{
+                var cur=tx.get(TradeOrder.class,pOrder.id());
+                tx.save(new PaymentOrder("pay_"+pOrder.id(),0,BUYER.userId(),f.merchant.id(),pOrder.id(),"WECHAT",cur.payeeRef(),pOrder.totalCents(),"SUCCEEDED","42000011223344",f.time.instant(),0),-1);
+                tx.save(cur.paid(),cur.version());return null;
+            });
+            var pSh=f.ship(pOrder,1);
+            f.fulfill.pickup(SELLER,f.key(),new Commands.Pickup(pSh.id(),f.fulfill.pickupCode(BUYER,pSh.id())));
+            f.jobs.dispatch();
+            eq(wxShip.sweep().get("synced"),1);
+            eq(calls.get(2).logisticsType(),4);
+        });
+        test("T139_wechat_shipping_adapter_token_cache_payload_and_fail_closed",f->{
+            var unconf=new com.yifulu.market.infrastructure.integration.WechatShippingAdapter(false,"wx123","sec",f.json,f.time,null);
+            yes(!unconf.configured());
+            reject("WECHAT_SHIPPING_NOT_CONFIGURED",()->unconf.upload(new WechatShippingPort.UploadCommand("o1","s1","4200001","op1",1,"SF","SF123","测试货品","138****5678",true,f.time.instant())));
+            var tokenCalls=new AtomicInteger();var captured=new ArrayList<String>();
+            com.yifulu.market.infrastructure.integration.WechatShippingAdapter.Wire wire=(method,url,headers,body)->{
+                if(url.contains("stable_token")){tokenCalls.incrementAndGet();return new com.yifulu.market.infrastructure.integration.WechatShippingAdapter.HttpResponseData(200,"{\"access_token\":\"tok_abc\",\"expires_in\":7200}");}
+                captured.add(body);
+                return new com.yifulu.market.infrastructure.integration.WechatShippingAdapter.HttpResponseData(200,"{\"errcode\":0,\"errmsg\":\"ok\",\"rid\":\"rid_live_test\"}");
+            };
+            var adapter=new com.yifulu.market.infrastructure.integration.WechatShippingAdapter(true,"wx_app_1","wx_sec_1",f.json,f.time,wire);
+            yes(adapter.configured());
+            var r1=adapter.upload(new WechatShippingPort.UploadCommand("o1","s1","4200001","op1",1,"SF","SF123","批发纸箱","138****5678",true,f.time.instant()));
+            var r2=adapter.upload(new WechatShippingPort.UploadCommand("o2","s2","4200002","op2",4,"","","自提设备","",true,f.time.instant()));
+            yes(r1.accepted());yes(r2.accepted());eq(tokenCalls.get(),1); // token 命中缓存
+            yes(captured.get(0).contains("\"transaction_id\":\"4200001\""));
+            yes(captured.get(0).contains("\"receiver_contact\":\"138****5678\""));
+            yes(captured.get(1).contains("\"logistics_type\":4"));
+        });
+        test("T140_wechat_shipping_manual_retry_rbac_and_read_scope",f->{
+            WechatShippingPort okPort=new WechatShippingPort(){
+                public boolean configured(){return true;}
+                public UploadResult upload(UploadCommand c){return new UploadResult(true,0,"ok","rid-manual");}
+            };
+            var wxShip=new WechatShippingSyncCases(f.s,okPort);
+            var offer=f.offer(1,1,10);var order=f.order(offer.id(),1);f.paid(order);var sh=f.ship(order,1);
+            // 造一条 FAILED 状态同步单验证读视图权限与手动重试 RBAC
+            String syncId=WechatShippingSync.idForShipment(sh.id());
+            f.db.transact(tx->{tx.save(new WechatShippingSync(syncId,0,BUYER.userId(),f.merchant.id(),order.id(),sh.id(),"pay_"+order.id(),"420000777",1,"SF","SF999","FAILED",3,"NET_ERR","",f.time.instant().plusSeconds(600),null,f.time.instant()),-1);return null;});
+            // 买家不可读内部微信同步视图和资源
+            reject("FORBIDDEN",()->f.query.list(BUYER,"wechatShipping","buyer",null,null,null));
+            reject("NOT_FOUND",()->f.query.resource(BUYER,"wechatShipping",syncId));
+            // 平台财务/商家可读
+            eq(f.query.list(FINANCE,"wechatShipping","platform",null,null,null).items().size(),1);
+            eq(f.query.list(SELLER,"wechatShipping","merchant",f.merchant.id(),null,null).items().size(),1);
+            // 非财务不可触发手动重试
+            reject("FORBIDDEN",()->wxShip.retry(SELLER,f.key(),new Commands.WechatShippingRetry(syncId)));
+            var retried=wxShip.retry(FINANCE,f.key(),new Commands.WechatShippingRetry(syncId));
+            eq(retried.state(),"PENDING");eq(retried.attempts(),0);
+        });
+        test("T141_logistics_tracking_and_waybill_adapters_fail_closed_and_http_json",f->{
+            // 默认 NONE 严格 fail-closed
+            var noneT=com.yifulu.market.infrastructure.integration.LogisticsAdapterFactory.trackingFromEnvironment(Map.of(),false,f.json,f.time,null);
+            var noneW=com.yifulu.market.infrastructure.integration.LogisticsAdapterFactory.waybillFromEnvironment(Map.of(),false,f.json,null);
+            yes(!noneT.configured());yes(!noneW.configured());
+            reject("LOGISTICS_TRACKING_NOT_CONFIGURED",()->noneT.query("SF","SF1","5678"));
+            reject("WAYBILL_NOT_CONFIGURED",()->noneW.create(new WaybillPort.WaybillRequest("m1","o1","SF","发","13800000001","杭州","收","13800000002","上海","货")));
+            // LIVE_MODE 拒绝非 HTTPS 物流网关
+            boolean rejectedHttp=false;
+            try{com.yifulu.market.infrastructure.integration.LogisticsAdapterFactory.trackingFromEnvironment(Map.of("LOGISTICS_TRACKING_PROVIDER","HTTP_JSON","LOGISTICS_TRACKING_ENDPOINT","http://insecure.local/track","LOGISTICS_TRACKING_API_KEY","k1"),true,f.json,f.time,null);}catch(IllegalArgumentException ex){rejectedHttp=true;}
+            yes(rejectedHttp);
+            // HTTP_JSON 注入 Wire 正常解析轨迹与面单
+            com.yifulu.market.infrastructure.integration.LogisticsAdapterFactory.Wire tWire=(m,u,h,b)->new com.yifulu.market.infrastructure.integration.LogisticsAdapterFactory.HttpResponseData(200,"{\"state\":\"IN_TRANSIT\",\"events\":[{\"time\":\"2026-11-15T01:00:00Z\",\"status\":\"COLLECTED\",\"description\":\"顺丰已揽收\",\"location\":\"杭州\"}]}");
+            var tPort=com.yifulu.market.infrastructure.integration.LogisticsAdapterFactory.trackingFromEnvironment(Map.of("LOGISTICS_TRACKING_PROVIDER","HTTP_JSON","LOGISTICS_TRACKING_ENDPOINT","https://logistics.example/track","LOGISTICS_TRACKING_API_KEY","key1"),true,f.json,f.time,tWire);
+            var tr=tPort.query("SF","SF100","5678");
+            eq(tr.state(),"IN_TRANSIT");eq(tr.events().size(),1);eq(tr.events().get(0).location(),"杭州");
+            com.yifulu.market.infrastructure.integration.LogisticsAdapterFactory.Wire wWire=(m,u,h,b)->new com.yifulu.market.infrastructure.integration.LogisticsAdapterFactory.HttpResponseData(200,"{\"waybillId\":\"wb_001\",\"carrierCode\":\"SF\",\"trackingNo\":\"SF888001\",\"printPayload\":\"ZPL^XA^XZ\"}");
+            var wPort=com.yifulu.market.infrastructure.integration.LogisticsAdapterFactory.waybillFromEnvironment(Map.of("WAYBILL_PROVIDER","HTTP_JSON","WAYBILL_ENDPOINT","https://waybill.example","WAYBILL_API_KEY","key2"),true,f.json,wWire);
+            var wb=wPort.create(new WaybillPort.WaybillRequest("m1","o1","SF","发","13800000001","杭州","收","13800000002","上海","货"));
+            eq(wb.waybillId(),"wb_001");eq(wb.trackingNo(),"SF888001");
+        });
+        test("T142_router_health_exposes_slice4_readiness_and_tracking_route_isolation",f->{
+            var router=new com.yifulu.market.trigger.ApiRouter(f.s,f.identity,f.fulfill,f.suppliers,f.ops,f.query,f.jobs,f.commands);
+            router.enableWechatShipping(f.wechatShipping);
+            router.enableLogistics(f.logistics);
+            var h=router.handle(new com.yifulu.market.api.Transport.Request("GET","/api/health",Map.of(),Map.of(),"","127.0.0.1"));
+            eq(h.status(),200);
+            String hBody=new String(h.body(),java.nio.charset.StandardCharsets.UTF_8);
+            yes(hBody.contains("\"wechatShippingUpload\":false"));
+            yes(hBody.contains("\"logisticsTrackingProvider\":\"NONE\""));
+            yes(hBody.contains("\"waybillProvider\":\"NONE\""));
+            var buyerSess=f.identity.register("s4_buyer","Passw0rd123456!");
+            var otherSess=f.identity.register("s4_other","Passw0rd123456!");
+            var buyerActor=new Actor(buyerSess.userId());
+            var offer=f.offer(1,1,10);
+            var order=f.checkout.place(buyerActor,f.key(),new Commands.PlaceOrder(f.preview(buyerActor,offer.id(),1).id()));
+            f.paid(order);
+            var sh=f.ship(order,1);
+            // 未配置物流商 -> 本人访问返回 503，无关用户返回 404
+            eq(router.handle(new com.yifulu.market.api.Transport.Request("GET","/api/shipments/"+sh.id()+"/tracking",Map.of(),Map.of("authorization","Bearer "+buyerSess.token()),"","127.0.0.1")).status(),503);
+            eq(router.handle(new com.yifulu.market.api.Transport.Request("GET","/api/shipments/"+sh.id()+"/tracking",Map.of(),Map.of("authorization","Bearer "+otherSess.token()),"","127.0.0.1")).status(),404);
         });
         System.out.println("RESULT passed="+passed+" failed="+failed);if(failed>0)throw new AssertionError(String.join("\n",failures));
     }

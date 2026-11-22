@@ -24,16 +24,21 @@ public final class CommandCatalog {
             AfterSalesCases afterSales,
             OperationsCases operations,
             IdentityCases identity,
-            AuthorizationCases authorization
+            AuthorizationCases authorization,
+            SupplierCases suppliers,
+            InvoiceCases invoices,
+            WechatShippingSyncCases wechatShipping
     ) {
         var result = new ArrayList<CommandSpec<?>>();
         result.addAll(MerchantCommandRegistry.commands(merchant));
+        result.addAll(SupplierCommandRegistry.commands(suppliers));
         result.addAll(ListingCommandRegistry.commands(listings, inventory));
         result.addAll(CommerceCommandRegistry.commands(cart, quotations, appointments, checkout));
         result.addAll(PaymentCommandRegistry.commands(payments, afterSales));
-        result.addAll(FulfillmentCommandRegistry.commands(fulfillment));
+        result.addAll(FulfillmentCommandRegistry.commands(fulfillment, wechatShipping));
         result.addAll(AfterSalesCommandRegistry.commands(afterSales));
         result.addAll(GovernanceCommandRegistry.commands(operations, identity, authorization));
+        result.addAll(InvoiceCommandRegistry.commands(invoices));
         return new CommandCatalog(result);
     }
 
@@ -41,4 +46,3 @@ public final class CommandCatalog {
         return commands;
     }
 }
-

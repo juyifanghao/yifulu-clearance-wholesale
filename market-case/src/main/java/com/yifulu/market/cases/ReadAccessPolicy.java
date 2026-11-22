@@ -1,6 +1,7 @@
 package com.yifulu.market.cases;
 
 import com.yifulu.market.domain.catalog.*;
+import com.yifulu.market.domain.fulfillment.*;
 import com.yifulu.market.domain.identity.*;
 import com.yifulu.market.domain.operations.Records.*;
 import com.yifulu.market.domain.shared.*;
@@ -13,7 +14,7 @@ public final class ReadAccessPolicy {
     public record ListScope(String ownerId, String merchantId) {}
 
     private static final Set<String> BUYER_VIEWS =
-            Set.of("listings", "inventory", "offers", "lots", "mixed", "reviews", "storefronts", "pickupPoints", "categories");
+            Set.of("listings", "inventory", "offers", "lots", "mixed", "reviews", "storefronts", "pickupPoints", "categories", "suppliers", "dispatches", "wechatShipping");
     private final CaseSupport s;
 
     public ReadAccessPolicy(CaseSupport support) {
@@ -27,10 +28,24 @@ public final class ReadAccessPolicy {
             String scope,
             String merchantId
     ) {
+        return listScope(tx, actor, view, scope, merchantId, null);
+    }
+
+    public ListScope listScope(
+            ReadRepository tx,
+            Actor actor,
+            String view,
+            String scope,
+            String merchantId,
+            String supplierId
+    ) {
         s.user(tx, actor);
         String owner = null;
         String merchant = null;
         if (view.equals("inbox")) {
+            owner = actor.userId();
+        } else if (view.equals("invoiceProfiles")) {
+            require(!"platform".equals(scope) && !"merchant".equals(scope), "FORBIDDEN");
             owner = actor.userId();
         } else if (view.equals("vouchers") && "merchant".equals(scope)) {
             throw new BusinessException("FORBIDDEN");
@@ -62,6 +77,18 @@ public final class ReadAccessPolicy {
         } else if ("merchant".equals(scope)) {
             merchant = Checks.text(merchantId, "MERCHANT", 80);
             s.merchantAny(tx, actor, merchant, merchantReadPermissions(view));
+            if (view.equals("dispatches") && supplierId != null && !supplierId.isBlank()) {
+                owner = Checks.text(supplierId, "SUPPLIER_ID", 80);
+            }
+        } else if ("supplier".equals(scope)) {
+            require(Set.of("dispatches", "shipments").contains(view), "FORBIDDEN");
+            if (supplierId != null && !supplierId.isBlank()) {
+                String sid = Checks.text(supplierId, "SUPPLIER_ID", 80);
+                s.supplier(tx, actor, sid);
+                if (view.equals("dispatches")) owner = sid;
+            } else {
+                require(!s.activeSupplierIds(tx, actor).isEmpty(), "FORBIDDEN");
+            }
         } else {
             require(!BUYER_VIEWS.contains(view), "FORBIDDEN");
             owner = actor.userId();
@@ -70,7 +97,7 @@ public final class ReadAccessPolicy {
     }
 
     public void authorizeResource(ReadRepository tx, Actor actor, Aggregate target, String kind) {
-        if (target.ownerId().equals(actor.userId())) {
+        if (!Set.of("suppliers", "dispatches").contains(kind) && target.ownerId().equals(actor.userId())) {
             return;
         }
         s.user(tx, actor);
@@ -142,7 +169,7 @@ public final class ReadAccessPolicy {
                 return;
             }
         }
-        if (Set.of("payments", "vouchers", "refunds").contains(kind)
+        if (Set.of("payments", "vouchers", "refunds", "invoices").contains(kind)
                 && s.hasPlatformAny(
                         tx,
                         actor,
@@ -162,7 +189,25 @@ public final class ReadAccessPolicy {
                 )) {
             return;
         }
-        if (kind.equals("shipments") && s.hasPlatformPermission(tx, actor, "platform.order.read")) {
+        if (kind.equals("shipments")) {
+            if (s.hasPlatformPermission(tx, actor, "platform.order.read")) return;
+            if (target instanceof Shipment sh
+                    && "SUPPLIER_DROPSHIP".equals(sh.fulfillmentMode())
+                    && s.isActiveSupplierMember(tx, actor, sh.supplierId())) {
+                return;
+            }
+        }
+        if (kind.equals("dispatches")) {
+            if (s.hasPlatformAny(tx, actor, Set.of("platform.order.read", "platform.reconciliation.read"))) return;
+            if (target instanceof FulfillmentDispatch d && s.isActiveSupplierMember(tx, actor, d.supplierId())) {
+                return;
+            }
+        }
+        if (kind.equals("suppliers")
+                && s.hasPlatformAny(tx, actor, Set.of("platform.merchant.review", "platform.order.read", "platform.reconciliation.read"))) {
+            return;
+        }
+        if (kind.equals("wechatShipping") && s.hasPlatformAny(tx, actor, Set.of("platform.payment.verify", "platform.order.read"))) {
             return;
         }
         if (kind.equals("aftersales")
@@ -236,7 +281,8 @@ public final class ReadAccessPolicy {
                             "platform.catalog.manage"
                     )
             );
-            case "payments", "vouchers", "refunds" -> s.platformAny(
+            case "wechatShipping" -> s.platformAny(tx, actor, Set.of("platform.payment.verify", "platform.order.read"));
+            case "payments", "vouchers", "refunds", "invoices" -> s.platformAny(
                     tx,
                     actor,
                     Set.of("platform.payment.verify", "platform.reconciliation.read")
@@ -247,6 +293,16 @@ public final class ReadAccessPolicy {
                     tx,
                     actor,
                     Set.of("platform.order.read", "platform.aftersales.decide")
+            );
+            case "suppliers" -> s.platformAny(
+                    tx,
+                    actor,
+                    Set.of("platform.merchant.review", "platform.order.read", "platform.reconciliation.read")
+            );
+            case "dispatches" -> s.platformAny(
+                    tx,
+                    actor,
+                    Set.of("platform.order.read", "platform.reconciliation.read")
             );
             default -> throw new BusinessException("FORBIDDEN");
         }
@@ -295,10 +351,25 @@ public final class ReadAccessPolicy {
                     "merchant.aftersales.review",
                     "merchant.refund.request"
             );
+            case "invoices" -> Set.of("merchant.order.read");
+            case "wechatShipping" -> Set.of("merchant.order.read", "merchant.order.ship");
             case "orders", "shipments" -> Set.of(
                     "merchant.order.read",
                     "merchant.order.ship",
                     "merchant.pickup.verify"
+            );
+            case "suppliers" -> Set.of(
+                    "merchant.staff.manage",
+                    "merchant.order.read",
+                    "merchant.order.ship",
+                    "merchant.wholesale.create",
+                    "merchant.wholesale.edit",
+                    "merchant.clearance.create",
+                    "merchant.clearance.edit"
+            );
+            case "dispatches" -> Set.of(
+                    "merchant.order.read",
+                    "merchant.order.ship"
             );
             default -> throw new BusinessException("FORBIDDEN");
         };

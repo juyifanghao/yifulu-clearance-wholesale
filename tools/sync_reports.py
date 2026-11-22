@@ -10,19 +10,20 @@ if hasattr(sys.stderr, 'reconfigure'):
 
 R = Path(__file__).resolve().parents[1]
 EXCLUDED_DIRS = {'.git', '.build', '__pycache__', 'target', 'runtime-data', 'node_modules', 'dist', 'console'}
+EXCLUDED_FILES = {'project.private.config.json'}
 
 
 def count_static_checks():
     def files(ext):
         return [
             p for p in R.rglob('*' + ext)
-            if not any(x in EXCLUDED_DIRS for x in p.relative_to(R).parts)
+            if not any(x in EXCLUDED_DIRS for x in p.relative_to(R).parts) and p.name not in EXCLUDED_FILES
         ]
 
     json_cnt = sum(1 for p in files('.json') if 'results' not in p.relative_to(R).parts)
     xml_cnt = sum(
         1 for p in R.glob('**/pom.xml')
-        if not any(x in EXCLUDED_DIRS for x in p.relative_to(R).parts)
+        if not any(x in EXCLUDED_DIRS for x in p.relative_to(R).parts) and p.name not in EXCLUDED_FILES
     )
     js_cnt = len(files('.js')) + len(files('.cjs'))
     py_cnt = len(files('.py'))
@@ -234,7 +235,8 @@ python tools/check_delivery.py
                 or any(x in EXCLUDED_DIRS for x in rel.parts)
                 or rel.as_posix() == 'FILE_MANIFEST.json'
                 or rel.parts[:2] == ('verification', 'results')
-                or p.name.endswith('.tsbuildinfo')):
+                or p.name.endswith('.tsbuildinfo')
+                or p.name in EXCLUDED_FILES):
             continue
         data = p.read_bytes()
         tracked.append({

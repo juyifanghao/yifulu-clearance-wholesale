@@ -294,7 +294,7 @@ export function ClearanceLotsPage({
     >
       <SupplierPageHeading
         title="清仓批次管理"
-        description="支持按件同质清仓（PIECE）与整批多资产打包买断（TAKE_ALL），如实披露成色瑕疵并实时追踪库存预占与售出状态。"
+        description="支持按件清仓与整批打包买断，如实填写成色与瑕疵说明，实时追踪库存与售出状态。"
         action={
           <>
             <button
@@ -356,7 +356,7 @@ export function ClearanceLotsPage({
             label: "当前可售总单位",
             value: totalAvailableUnits,
             dot: "blue",
-            helper: "在库(onHand) - 预占(reserved)",
+            helper: "当前在库减去已预占库存",
           },
         ]}
       />
@@ -376,8 +376,8 @@ export function ClearanceLotsPage({
           aria-label="售卖模式筛选"
         >
           <option value="ALL">全部售卖模式</option>
-          <option value="PIECE">按件清仓（PIECE）</option>
-          <option value="TAKE_ALL">整批买断（TAKE_ALL）</option>
+          <option value="PIECE">按件清仓</option>
+          <option value="TAKE_ALL">整批买断</option>
         </select>
         <span className="supplier-filter-spacer" />
       </div>
@@ -756,11 +756,11 @@ function ClearanceCreateDrawer({
     if (saleMode === "PIECE") {
       const stockQty = Number(initialStock);
       if (!Number.isInteger(stockQty) || stockQty < 1) {
-        setError("按件清仓（PIECE）初始库存件数必须为大于等于 1 的整数");
+        setError("按件清仓的初始库存必须为大于等于 1 的整数");
         return;
       }
       if (!pieceAssetRef.trim()) {
-        setError("请填写同质资产编号（assetRef）");
+        setError("请填写资产编号");
         return;
       }
       assetsPayload = [
@@ -773,7 +773,7 @@ function ClearanceCreateDrawer({
       ];
     } else {
       if (bundleAssets.length === 0) {
-        setError("整批买断（TAKE_ALL）请至少填写 1 行资产清单");
+        setError("整批买断请至少填写 1 项资产清单");
         return;
       }
       const seenRefs = new Set<string>();
@@ -845,7 +845,7 @@ function ClearanceCreateDrawer({
   return (
     <SupplierDrawer
       title="发布清仓批次"
-      subtitle="提交后进入平台清仓审核，成交时自动冻结资产清单与瑕疵披露快照"
+      subtitle="提交后经平台审核上架，成交后自动留存资产清单与成色说明"
       onClose={onClose}
       className="quote-editor-drawer clearance-drawer"
     >
@@ -958,7 +958,7 @@ function ClearanceCreateDrawer({
               checked={negotiable}
               onChange={(e) => setNegotiable(e.target.checked)}
             />
-            <span>支持买方在线询价议价（negotiable）</span>
+            <span>支持买家在线议价</span>
           </label>
         </div>
 
@@ -966,16 +966,16 @@ function ClearanceCreateDrawer({
           <div className="quote-tier-heading">
             <b>
               {saleMode === "TAKE_ALL"
-                ? "整批打包实物资产清单（AssetLine）"
+                ? "整批打包资产清单"
                 : "同质实物资产信息"}
             </b>
-            <small>资产编号（assetRef）在商家内防重登记，禁止一物多卖</small>
+            <small>资产编号在店内保持唯一，避免一物多卖</small>
           </div>
           {saleMode === "PIECE" ? (
             <div className="quote-field-grid">
               <label className="supplier-form-field">
                 <span>
-                  资产批次编号（assetRef） <em>*</em>
+                  资产编号 <em>*</em>
                 </span>
                 <input
                   value={pieceAssetRef}
@@ -1106,13 +1106,13 @@ function ClearanceCreateDrawer({
 
         <div className="quote-editor-section">
           <div className="quote-tier-heading">
-            <b>清仓成色、货源与质保披露（Disclosure）</b>
-            <small>所有披露项在买方下单时固化为不可篡改的合同证据</small>
+            <b>成色、货源与售后说明</b>
+            <small>如实填写成色与瑕疵信息，下单后作为双方交易留档</small>
           </div>
           <div className="quote-field-grid">
             <label className="supplier-form-field">
               <span>
-                成色等级（condition） <em>*</em>
+                成色等级 <em>*</em>
               </span>
               <select
                 value={condition}
@@ -1138,7 +1138,7 @@ function ClearanceCreateDrawer({
             </label>
             <label className="supplier-form-field supplier-field-span-2">
               <span>
-                货源与存放所在地（source / publicLocation） <em>*</em>
+                货源与存放地点 <em>*</em>
               </span>
               <input
                 value={sourceLocation}
@@ -1149,7 +1149,7 @@ function ClearanceCreateDrawer({
             </label>
             <label className="supplier-form-field supplier-field-span-2">
               <span>
-                瑕疵与现状说明（defects） <em>*</em>
+                瑕疵与现状说明 <em>*</em>
               </span>
               <textarea
                 className="merchant-textarea"
@@ -1161,7 +1161,7 @@ function ClearanceCreateDrawer({
             </label>
             <label className="supplier-form-field supplier-field-span-2">
               <span>
-                质保与售后边界（warranty / afterSalesTerms） <em>*</em>
+                质保与售后约定 <em>*</em>
               </span>
               <textarea
                 className="merchant-textarea"
@@ -1173,7 +1173,7 @@ function ClearanceCreateDrawer({
             </label>
             <label className="supplier-form-field supplier-field-span-2">
               <span>
-                验货与交接条款（handoverTerms） <em>*</em>
+                验货与交接说明 <em>*</em>
               </span>
               <input
                 value={handoverTerms}
@@ -1198,7 +1198,7 @@ function ClearanceCreateDrawer({
                 checked={deliveryMethods.has("SHIP")}
                 onChange={() => toggleDelivery("SHIP")}
               />
-              <span>物流发货（SHIP）</span>
+              <span>物流发货</span>
             </label>
             <label className="merchant-check-chip">
               <input
@@ -1206,7 +1206,7 @@ function ClearanceCreateDrawer({
                 checked={deliveryMethods.has("PICKUP")}
                 onChange={() => toggleDelivery("PICKUP")}
               />
-              <span>到店/到仓自提（PICKUP）</span>
+              <span>到店/到仓自提</span>
             </label>
             <label className="supplier-form-field merchant-inline-fee">
               <span>固定运费（元）</span>
@@ -1432,11 +1432,11 @@ function ClearanceReviseDrawer({
       <div className="quote-editor-scroll">
         <div className="merchant-stat-boxes">
           <div>
-            <span>实物在库（onHand）</span>
+            <span>实物在库</span>
             <b>{lot.onHand}</b>
           </div>
           <div>
-            <span>买方预占（reserved）</span>
+            <span>下单预占</span>
             <b>{lot.reserved}</b>
           </div>
           <div>
@@ -1444,7 +1444,7 @@ function ClearanceReviseDrawer({
             <b className="is-accent">{Math.max(0, lot.onHand - lot.reserved)}</b>
           </div>
           <div>
-            <span>已售（sold）</span>
+            <span>已售出</span>
             <b>{lot.sold}</b>
           </div>
         </div>
@@ -1453,7 +1453,7 @@ function ClearanceReviseDrawer({
           <div className="supplier-readonly-note">
             <Icon name="alert" size={16} />
             <span>
-              在售（PUBLISHED）状态下不可直接篡改披露与价格。如需修订，请先点击下方「先下架此批次」，下架后即可修改并重新提审。
+              商品在售期间不可直接修改价格与说明。如需调整，请先点击「先下架此批次」，修改后再重新提交审核。
             </span>
           </div>
         )}
@@ -1606,7 +1606,7 @@ function ClearanceReviseDrawer({
                   })
                 }
               />
-              <span>物流发货（SHIP）</span>
+              <span>物流发货</span>
             </label>
             <label className="merchant-check-chip">
               <input
@@ -1622,7 +1622,7 @@ function ClearanceReviseDrawer({
                   })
                 }
               />
-              <span>到店自提（PICKUP）</span>
+              <span>到店自提</span>
             </label>
           </div>
           <div className="merchant-chip-row">

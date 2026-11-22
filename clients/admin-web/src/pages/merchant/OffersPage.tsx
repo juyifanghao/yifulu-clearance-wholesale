@@ -473,7 +473,7 @@ export function OffersPage({
               <span>商品信息</span>
               <span>SKU / 规格</span>
               <span>当前报价</span>
-              <span>起订量（MOQ）</span>
+              <span>起订量</span>
               <span>可售库存</span>
               <span>状态</span>
               <span>操作</span>
@@ -865,11 +865,11 @@ function WholesaleCreateDrawer({
       return;
     }
     if (!spuId.trim()) {
-      setError("请填写 SPU 编码（用于多规格归组）");
+      setError("请填写商品款号（同款多规格共用）");
       return;
     }
     if (!skuCode.trim()) {
-      setError("请填写唯一 SKU 编码");
+      setError("请填写唯一的商品货号");
       return;
     }
     if (!unit.trim()) {
@@ -881,7 +881,7 @@ function WholesaleCreateDrawer({
     const stock = Number(initialStock);
     const feeYuan = Number(deliveryFeeYuan);
     if (!Number.isInteger(moq) || moq < 1) {
-      setError("最小起订量（MOQ）必须为大于等于 1 的整数");
+      setError("最小起订量必须为大于等于 1 的整数");
       return;
     }
     if (!Number.isInteger(step) || step < 1) {
@@ -1028,7 +1028,7 @@ function WholesaleCreateDrawer({
   return (
     <SupplierDrawer
       title="发布批发商品"
-      subtitle="提交后进入平台商品审核（PENDING_REVIEW），审核通过后在批发目录公开销售"
+      subtitle="提交后经平台审核通过，即可在批发市场公开销售"
       onClose={onClose}
       className="quote-editor-drawer wholesale-create-drawer"
     >
@@ -1075,29 +1075,29 @@ function WholesaleCreateDrawer({
           </label>
           <label className="supplier-form-field">
             <span>
-              SPU 编码 <em>*</em>
+              商品款号（SPU） <em>*</em>
             </span>
             <input
               value={spuId}
               onChange={(e) => setSpuId(e.target.value)}
-              placeholder="同款多规格共用同一 SPU"
+              placeholder="同款多规格填写相同款号"
               aria-label="SPU编码"
             />
           </label>
           <label className="supplier-form-field">
             <span>
-              SKU 编码 <em>*</em>
+              商品货号（SKU） <em>*</em>
             </span>
             <input
               value={skuCode}
               onChange={(e) => setSkuCode(e.target.value)}
-              placeholder="商家内唯一 SKU 编码"
+              placeholder="店内唯一的规格货号"
               aria-label="SKU编码"
             />
           </label>
           <label className="supplier-form-field">
             <span>
-              最小起订量（MOQ） <em>*</em>
+              最小起订量 <em>*</em>
             </span>
             <div className="supplier-suffix-input">
               <input
@@ -1227,7 +1227,7 @@ function WholesaleCreateDrawer({
         <div className="quote-editor-section">
           <div className="quote-tier-heading">
             <b>规格参数（选填，最多 10 项）</b>
-            <small>同 SPU 下不同规格在小程序详情页支持买方切换</small>
+            <small>相同款号下的不同规格将在小程序详情页合并展示，方便买家切换</small>
           </div>
           <div className="merchant-kv-list">
             {specs.map((pair, idx) => (
@@ -1288,7 +1288,7 @@ function WholesaleCreateDrawer({
         <div className="quote-editor-section">
           <div className="quote-tier-heading">
             <b>交付方式与商品实拍图</b>
-            <small>图片通过 evidence.upload（PRODUCT）存证，仅限 PNG / JPEG</small>
+            <small>支持上传商品实拍图，仅限 PNG / JPG 格式</small>
           </div>
           <div className="merchant-check-group">
             <label className="merchant-check-chip">
@@ -1297,7 +1297,7 @@ function WholesaleCreateDrawer({
                 checked={deliveryMethods.has("SHIP")}
                 onChange={() => toggleDelivery("SHIP")}
               />
-              <span>物流快递发货（SHIP）</span>
+              <span>快递物流发货</span>
             </label>
             <label className="merchant-check-chip">
               <input
@@ -1305,7 +1305,7 @@ function WholesaleCreateDrawer({
                 checked={deliveryMethods.has("PICKUP")}
                 onChange={() => toggleDelivery("PICKUP")}
               />
-              <span>支持到店自提（PICKUP）</span>
+              <span>支持到店自提</span>
             </label>
           </div>
 
@@ -1485,18 +1485,18 @@ function StockAdjustDrawer({
   return (
     <SupplierDrawer
       title="调整批发商品库存"
-      subtitle={`${product.title} · 库存聚合 ${stockId}`}
+      subtitle={product.title}
       onClose={onClose}
       className="quote-editor-drawer stock-adjust-drawer"
     >
       <div className="quote-editor-scroll">
         <div className="merchant-stat-boxes">
           <div>
-            <span>实物在库（onHand）</span>
+            <span>实物在库</span>
             <b>{loadingSnap ? "…" : snapshot.onHand.toLocaleString()}</b>
           </div>
           <div>
-            <span>买方预占（reserved）</span>
+            <span>下单预占</span>
             <b>{loadingSnap ? "…" : snapshot.reserved.toLocaleString()}</b>
           </div>
           <div>
@@ -1506,7 +1506,7 @@ function StockAdjustDrawer({
             </b>
           </div>
           <div>
-            <span>累计已售（sold）</span>
+            <span>累计已售</span>
             <b>{loadingSnap ? "…" : snapshot.sold.toLocaleString()}</b>
           </div>
         </div>
@@ -1841,7 +1841,7 @@ function QuoteEditor({
         <div className="quote-editor-section quote-field-grid">
           <label className="supplier-form-field">
             <span>
-              最小起订量（MOQ） <em>*</em>
+              最小起订量 <em>*</em>
             </span>
             <div className="supplier-suffix-input">
               <input
@@ -1899,8 +1899,7 @@ function QuoteEditor({
         <div className="supplier-readonly-note">
           <Icon name="shield" size={16} />
           <span>
-            当前服务端会校验报价版本；已下单商品不受后续价规变更影响。
-            商家提交的改价必须重新审核后才会对采购方展示。
+            调价仅影响新订单，已下单客户不受影响；改价后需重新审核通过才会对外展示。
           </span>
         </div>
       </div>

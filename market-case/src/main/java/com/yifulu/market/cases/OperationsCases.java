@@ -11,18 +11,41 @@ public final class OperationsCases {
     private final CaseSupport s;private final BlobPort blobs;
     public OperationsCases(CaseSupport s,BlobPort blobs){this.s=s;this.blobs=blobs;}
     public Evidence upload(Actor a,String key,Commands.EvidenceUpload c){
-        Checks.text(c.base64(),"FILE",3_000_000);require(Set.of("QUALIFICATION","PRODUCT","PAYMENT","AFTERSALES").contains(c.purpose()),"INVALID_EVIDENCE_PURPOSE");
+        Checks.text(c.base64(),"FILE",3_000_000);require(Set.of("QUALIFICATION","PRODUCT","PAYMENT","AFTERSALES","INVOICE").contains(c.purpose()),"INVALID_EVIDENCE_PURPOSE");
         byte[] bytes;try{bytes=Base64.getDecoder().decode(c.base64());}catch(IllegalArgumentException e){throw new BusinessException("INVALID_FILE_ENCODING");}
         require(bytes.length>8&&bytes.length<=2*1024*1024,"FILE_SIZE_LIMIT");
         boolean png=bytes[0]==(byte)137&&bytes[1]==80&&bytes[2]==78&&bytes[3]==71&&bytes[4]==13&&bytes[5]==10&&bytes[6]==26&&bytes[7]==10;
         boolean jpeg=bytes[0]==(byte)255&&bytes[1]==(byte)216&&bytes[2]==(byte)255;
-        require((c.mediaType().equals("image/png")&&png)||(c.mediaType().equals("image/jpeg")&&jpeg),"UNSUPPORTED_FILE_TYPE");
+        boolean pdf=bytes[0]==0x25&&bytes[1]==0x50&&bytes[2]==0x44&&bytes[3]==0x46&&bytes[4]==0x2D;
+        require((c.mediaType().equals("image/png")&&png)||(c.mediaType().equals("image/jpeg")&&jpeg)||(c.purpose().equals("INVOICE")&&c.mediaType().equals("application/pdf")&&pdf),"UNSUPPORTED_FILE_TYPE");
         String checksum=s.security.hashBytes(bytes);
         return s.write(a,"UploadEvidence",key,Map.of("hash",checksum,"purpose",c.purpose(),"mediaType",c.mediaType()),Evidence.class,tx->{},tx->{String id=s.id("file");String storage=blobs.store(id,bytes);var evidence=new Evidence(id,0,a.userId(),c.mediaType(),checksum,bytes.length,storage,c.purpose(),s.now());tx.save(evidence,-1);return evidence;});
     }
     public Evidence authorizedEvidence(Actor a,String id){return s.uow.readOnly(tx->{s.user(tx,a);var e=tx.get(Evidence.class,id);
-        boolean allowed=e.ownerId().equals(a.userId())||(e.purpose().equals("QUALIFICATION")&&s.hasPlatformPermission(tx,a,"platform.merchant.review"))||(e.purpose().equals("PAYMENT")&&s.hasPlatformPermission(tx,a,"platform.payment.verify"))||(e.purpose().equals("AFTERSALES")&&s.hasPlatformPermission(tx,a,"platform.aftersales.decide"));
+        boolean allowed=e.ownerId().equals(a.userId())||(e.purpose().equals("QUALIFICATION")&&s.hasPlatformPermission(tx,a,"platform.merchant.review"))||(e.purpose().equals("PAYMENT")&&s.hasPlatformPermission(tx,a,"platform.payment.verify"))||(e.purpose().equals("AFTERSALES")&&s.hasPlatformPermission(tx,a,"platform.aftersales.decide"))||(e.purpose().equals("INVOICE")&&s.hasPlatformAny(tx,a,Set.of("platform.payment.verify","platform.reconciliation.read")));
         if(!allowed&&e.purpose().equals("AFTERSALES")){String cursor=null;while(true){var page=tx.query(com.yifulu.market.domain.aftersales.AfterSalesCase.class,new Repository.Query(e.ownerId(),null,null,cursor,100));for(var after:page){if(after.evidenceIds().contains(id)&&s.hasMerchantAny(tx,a,after.merchantId(),Set.of("merchant.aftersales.read","merchant.aftersales.review")))allowed=true;}if(allowed||page.size()<100)break;cursor=page.get(page.size()-1).id();}}
+        if(!allowed&&e.purpose().equals("INVOICE")){
+            String cursor=null;
+            while(true){
+                var page=tx.query(com.yifulu.market.domain.invoice.InvoiceRequest.class,new Repository.Query(a.userId(),null,null,cursor,100));
+                for(var inv:page){if(id.equals(inv.evidenceId())||id.equals(inv.redFlushEvidenceId()))allowed=true;}
+                if(allowed||page.size()<100)break;
+                cursor=page.get(page.size()-1).id();
+            }
+            if(!allowed){
+                for(var scope:s.accessContext(tx,a).merchants().values()){
+                    if(!scope.allows("merchant.order.read"))continue;
+                    String mCursor=null;
+                    while(true){
+                        var page=tx.query(com.yifulu.market.domain.invoice.InvoiceRequest.class,new Repository.Query(null,scope.merchantId(),null,mCursor,100));
+                        for(var inv:page){if(id.equals(inv.evidenceId())||id.equals(inv.redFlushEvidenceId()))allowed=true;}
+                        if(allowed||page.size()<100)break;
+                        mCursor=page.get(page.size()-1).id();
+                    }
+                    if(allowed)break;
+                }
+            }
+        }
         require(allowed,"NOT_FOUND");return e;
     });}
     public Evidence publicProductEvidence(String listingId,String evidenceId){return s.uow.readOnly(tx->{
@@ -35,11 +58,19 @@ public final class OperationsCases {
         s.user(tx,a);var order=tx.get(TradeOrder.class,orderId);tx.get(Merchant.class,order.merchantId());
         require(order.ownerId().equals(a.userId())||s.hasMerchantAny(tx,a,order.merchantId(),Set.of("merchant.order.read","merchant.order.ship","merchant.pickup.verify","merchant.aftersales.read","merchant.aftersales.review"))||s.hasPlatformAny(tx,a,Set.of("platform.order.read","platform.aftersales.decide")),"NOT_FOUND");
         boolean linked=false;for(var line:order.lines()){
-            List<String> ids=order.scene().equals("CLEARANCE")?s.codec.decode(line.disclosureSnapshot(),com.yifulu.market.domain.catalog.ClearanceLot.class).disclosure().images():s.codec.decode(line.disclosureSnapshot(),com.yifulu.market.domain.wholesale.WholesaleOffer.class).images();
-            if(ids.contains(evidenceId))linked=true;
+            if(snapshotImages(order.scene(),line.disclosureSnapshot()).contains(evidenceId))linked=true;
         }
         require(linked,"NOT_FOUND");var evidence=tx.get(Evidence.class,evidenceId);require(evidence.purpose().equals("PRODUCT"),"NOT_FOUND");return evidence;
     });}
+    private List<String> snapshotImages(String scene,String snapshot){
+        Object parsed=s.codec.parse(snapshot);
+        if(!(parsed instanceof Map<?,?> map))return List.of();
+        Object rawImages=scene.equals("CLEARANCE")&&map.get("disclosure") instanceof Map<?,?> disc?disc.get("images"):map.get("images");
+        if(!(rawImages instanceof List<?> list))return List.of();
+        var ids=new ArrayList<String>(list.size());
+        for(Object item:list)if(item instanceof String str)ids.add(str);
+        return ids;
+    }
     public byte[] readBlob(Evidence e){return blobs.read(e.storageKey());}
     public Reconciliation reconcile(Actor a,String key,Commands.Reconcile c){return s.write(a,"ReconcilePaymentStatement",key,c,Reconciliation.class,tx->s.platform(tx,a,"platform.reconciliation.read"),tx->{
         tx.get(Merchant.class,c.merchantId());Checks.text(c.sourceReference(),"STATEMENT_SOURCE",300);require(c.rows()!=null&&c.rows().size()<=500,"STATEMENT_ROW_LIMIT");var external=new TreeMap<String,Commands.StatementRow>();

@@ -1,8 +1,8 @@
-> **新综合 B2B P0 设计（2026-11-21）：** [PR-00 提议接口](openapi-p0-vnext-proposal.json) 对应 [正式 vNext PRD](../baseline/06-b2b-p0-prd-vnext-dev-baseline.md) 和 [追踪矩阵](../baseline/07-pr00-requirements-interfaces-domain-acceptance-matrix.md)。该新 JSON 是**提案，不是运行路由导出**；下面的 `openapi.json` 仍然只表示当前已实现的 Java 路由。不可将新接口直接当作可用 API。
+> **新综合 B2B P0 设计（2026-11-21）：** [PR-00 提议接口](openapi-p0-vnext-proposal.json) 对应 [候选 vNext PRD](../baseline/06-b2b-p0-prd-vnext-dev-baseline.md) 和 [追踪矩阵](../baseline/07-pr00-requirements-interfaces-domain-acceptance-matrix.md)。该新 JSON 是**提案，不是运行路由导出**；下面的 `openapi.json` 仍然只表示当前已实现的 Java 路由。不可将新接口直接当作可用 API。
 
 # API 契约
 
-`openapi.json`：OpenAPI3.0.3；`command-registry.json`：实际48个command的Java类型和schema。
+`openapi.json`：OpenAPI3.0.3；`command-registry.json`：实际 55 个 command的Java类型和schema。
 
 生成：先`python tools/verify.py`，再`java -cp .build com.yifulu.market.verification.ApiSchemaExporter`。生成器属于验证工具，不增加生产权限。路径schema从真实路由/record反射，业务不变量仍见SDD和domain。
 

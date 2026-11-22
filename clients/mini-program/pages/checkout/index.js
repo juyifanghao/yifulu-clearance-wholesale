@@ -46,7 +46,14 @@ Page({
   },
   onLoad() {
     const selections = wx.getStorageSync("market.checkout.selections") || [];
-    this.setData({ selections });
+    const savedContact = wx.getStorageSync("market.checkout.contact");
+    const init = { selections };
+    if (savedContact && typeof savedContact === "object") {
+      if (savedContact.receiver) init.receiver = savedContact.receiver;
+      if (savedContact.phone) init.phone = savedContact.phone;
+      if (savedContact.address) init.address = savedContact.address;
+    }
+    this.setData(init);
     if (selections.length && api && typeof api.request === "function") {
       this.loadContext(selections);
     }
@@ -238,6 +245,15 @@ Page({
             address: this.data.address,
           },
         };
+      }
+      if (this.data.receiver || this.data.phone || this.data.address) {
+        try {
+          wx.setStorageSync("market.checkout.contact", {
+            receiver: this.data.receiver || "",
+            phone: this.data.phone || "",
+            address: this.data.address || "",
+          });
+        } catch (ignored) {}
       }
       const q = await api.command("checkout.preview", payload);
       const pricingMap = {};

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """离线静态与交付一致性校验（显式 UTF-8，跨平台可执行；非 Spring/MySQL/WXML 编译器）。"""
 from pathlib import Path
-import ast, hashlib, json, subprocess, sys, xml.etree.ElementTree as ET
+import ast, hashlib, json, re, subprocess, sys, xml.etree.ElementTree as ET
 
 if hasattr(sys.stdout, 'reconfigure'):
     sys.stdout.reconfigure(encoding='utf-8', errors='replace')
@@ -10,6 +10,7 @@ if hasattr(sys.stderr, 'reconfigure'):
 
 R = Path(__file__).resolve().parents[1]
 EXCLUDED_DIRS = {'.git', '.build', '__pycache__', 'target', 'runtime-data', 'node_modules', 'dist', 'console'}
+EXCLUDED_FILES = {'project.private.config.json'}
 results = []
 
 
@@ -24,7 +25,7 @@ def check(name, fn):
 def files(ext):
     return sorted(
         p for p in R.rglob('*' + ext)
-        if not any(x in EXCLUDED_DIRS for x in p.relative_to(R).parts)
+        if not any(x in EXCLUDED_DIRS for x in p.relative_to(R).parts) and p.name not in EXCLUDED_FILES
     )
 
 
@@ -54,10 +55,19 @@ for p in sorted(files('.js') + files('.cjs')):
 for p in files('.py'):
     check('Python ' + str(p.relative_to(R)), lambda p=p: ast.parse(p.read_text(encoding='utf-8')))
 
+def normalize_wxml_for_xml_check(text: str) -> str:
+    def escape_mustache(match: re.Match) -> str:
+        inner = match.group(1)
+        inner = re.sub(r'&(?!amp;|lt;|gt;|quot;|apos;|#\d+;|#x[0-9a-fA-F]+;)', '&amp;', inner)
+        inner = inner.replace('<', '&lt;').replace('>', '&gt;')
+        return '{{' + inner + '}}'
+    return re.sub(r'\{\{(.*?)\}\}', escape_mustache, text, flags=re.S)
+
+
 for p in files('.wxml'):
     check(
         'WXML XML-shape ' + str(p.relative_to(R)),
-        lambda p=p: ET.fromstring('<root xmlns:wx="urn:wx">' + p.read_text(encoding='utf-8') + '</root>'),
+        lambda p=p: ET.fromstring('<root xmlns:wx="urn:wx">' + normalize_wxml_for_xml_check(p.read_text(encoding='utf-8')) + '</root>'),
     )
 
 
@@ -141,6 +151,7 @@ def check_summaries_and_reports():
             or rel.as_posix() == 'FILE_MANIFEST.json'
             or rel.parts[:2] == ('verification', 'results')
             or path.name.endswith('.tsbuildinfo')
+            or path.name in EXCLUDED_FILES
         ):
             continue
         expected_paths.add(rel.as_posix())

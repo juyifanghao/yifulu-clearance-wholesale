@@ -12,7 +12,7 @@ import java.time.*;
 import java.util.*;
 import javax.sql.DataSource;
 public final class RuntimeWiring implements AutoCloseable {
-    public final CaseSupport support;public final IdentityCases identity;public final ApiRouter router;public final ReliabilityJobs jobs;public final WechatPaymentCases wechat;private final UnitOfWork uow;
+    public final CaseSupport support;public final IdentityCases identity;public final ApiRouter router;public final ReliabilityJobs jobs;public final WechatPaymentCases wechat;public final WechatShippingSyncCases wechatShipping;public final LogisticsQueryCases logistics;private final UnitOfWork uow;
     public RuntimeWiring(Map<String,String> env){this(env,null);}
     public RuntimeWiring(Map<String,String> env,DataSource mysqlPool){
         boolean live=Boolean.parseBoolean(env.getOrDefault("LIVE_MODE","false"));String backend=env.getOrDefault("STORE_BACKEND","file");
@@ -37,15 +37,22 @@ public final class RuntimeWiring implements AutoCloseable {
         var appointments=new AppointmentCases(support);
         var checkout=new CheckoutCases(support);
         var payments=new PaymentCases(support,gateway);
+        var suppliers=new SupplierCases(support);
         var fulfillment=new FulfillmentCases(support);
         var afterSales=new AfterSalesCases(support);
         var operations=new OperationsCases(support,new LocalBlobStore(dataDir.resolve("private-evidence")));
+        var invoices=new InvoiceCases(support);
         var queries=new QueryFacade(support);
+        wechatShipping=new WechatShippingSyncCases(support,WechatShippingAdapter.fromEnvironment(env,codec,Clock.systemUTC()));
+        logistics=new LogisticsQueryCases(support,LogisticsAdapterFactory.trackingFromEnvironment(env,live,codec,Clock.systemUTC(),null),LogisticsAdapterFactory.waybillFromEnvironment(env,live,codec,null));
         jobs=new ReliabilityJobs(support,payments);
+        jobs.attachWechatShipping(wechatShipping);
         wechat=wechatSimulator||Boolean.parseBoolean(env.getOrDefault("WECHAT_PAY_ENABLED","false"))?new WechatPaymentCases(support,payments,afterSales,gateway):null;
-        var commandCatalog=CommandCatalog.standard(merchant,listing,inventory,cart,quotations,appointments,checkout,payments,fulfillment,afterSales,operations,identity,authorization);
-        router=new ApiRouter(support,identity,fulfillment,operations,queries,jobs,commandCatalog);
+        var commandCatalog=CommandCatalog.standard(merchant,listing,inventory,cart,quotations,appointments,checkout,payments,fulfillment,afterSales,operations,identity,authorization,suppliers,invoices,wechatShipping);
+        router=new ApiRouter(support,identity,fulfillment,suppliers,operations,queries,jobs,commandCatalog);
         if(wechat!=null)router.enableWechat(wechat);
+        router.enableWechatShipping(wechatShipping);
+        router.enableLogistics(logistics);
     }
     private static String required(Map<String,String>env,String key){String v=env.get(key);if(v==null||v.isBlank())throw new IllegalArgumentException("Missing "+key);return v;}
     /** 演示模拟支付：只允许 LIVE_MODE=false 且未配置任何真实微信商户凭据；任一冲突直接拒绝启动。 */
