@@ -432,11 +432,11 @@ export function MerchantsPage({
     event.preventDefault();
     if (!reviewTarget) return;
     if (!reviewReason.trim()) {
-      setModalError("请填写审核意见与原因说明（reason）");
+      setModalError("请填写审核意见与原因说明");
       return;
     }
     if (reviewApprove && !reviewPayeeRef.trim()) {
-      setModalError("准入通过时必须填写收款账户引用（payeeRef）");
+      setModalError("审核通过时请填写收款账户信息");
       return;
     }
     setBusy(true);
@@ -500,7 +500,7 @@ export function MerchantsPage({
     if (!govModal) return;
     const { merchant, action } = govModal;
     if (!govReason.trim()) {
-      setModalError("请填写治理变更原因说明（reason）");
+      setModalError("请填写变更原因说明");
       return;
     }
     if (
@@ -719,7 +719,7 @@ export function MerchantsPage({
                         !canReviewMerchant
                           ? "需 platform.merchant.review 权限"
                           : selfOwned
-                            ? "注意：当前账号属于该商家，服务端执行职责分离（SELF_APPROVAL_FORBIDDEN）"
+                            ? "当前账号与申请商家为同一主体，需由其他审核员处理"
                             : undefined
                       }
                       onClick={() => openReviewModal(merchant)}
@@ -838,11 +838,11 @@ export function MerchantsPage({
                   <dd>{detailMerchant.category}</dd>
                 </div>
                 <div>
-                  <dt>收款账户引用（payeeRef）</dt>
+                  <dt>收款账户</dt>
                   <dd>{detailMerchant.payeeRef || "未设定"}</dd>
                 </div>
                 <div>
-                  <dt>资质证据引用（qualificationRef）</dt>
+                  <dt>资质文件编号</dt>
                   <dd>{detailMerchant.qualificationRef || "—"}</dd>
                 </div>
                 <div>
@@ -927,7 +927,7 @@ export function MerchantsPage({
                 <div className="section-tip tip-orange">
                   <Icon name="alert" size={17} />
                   <span>
-                    职责分离警告（Maker-Checker）：当前登录账号属于该申请商家主体，服务端将拒绝自审并返回 403 SELF_APPROVAL_FORBIDDEN，请切换独立平台审核员账号处理。
+                    提示：当前登录账号属于该申请商家主体，不能自行审核，请由其他平台审核员处理。
                   </span>
                 </div>
               )}
@@ -956,14 +956,14 @@ export function MerchantsPage({
                   className={reviewApprove ? "selected" : ""}
                   onClick={() => setReviewApprove(true)}
                 >
-                  准入通过（ACTIVE）
+                  审核通过
                 </button>
                 <button
                   type="button"
                   className={!reviewApprove ? "selected" : ""}
                   onClick={() => setReviewApprove(false)}
                 >
-                  驳回申请（REJECTED）
+                  驳回申请
                 </button>
               </div>
 
@@ -971,7 +971,7 @@ export function MerchantsPage({
                 <div className="form-grid mt-14">
                   <label className="form-field">
                     <span>
-                      核定卖家身份类型（sellerType） <em>*</em>
+                      卖家身份类型 <em>*</em>
                     </span>
                     <select
                       value={reviewSellerType}
@@ -980,15 +980,15 @@ export function MerchantsPage({
                       }
                     >
                       <option value="SELF_OPERATED">
-                        自营（SELF_OPERATED）
+                        平台自营
                       </option>
-                      <option value="FACTORY">源头工厂（FACTORY）</option>
-                      <option value="MERCHANT">认证商家（MERCHANT）</option>
+                      <option value="FACTORY">源头工厂</option>
+                      <option value="MERCHANT">认证商家</option>
                     </select>
                   </label>
                   <label className="form-field">
                     <span>
-                      收款账户引用（payeeRef） <em>*</em>
+                      收款账户信息 <em>*</em>
                     </span>
                     <input
                       value={reviewPayeeRef}
@@ -1001,7 +1001,7 @@ export function MerchantsPage({
 
               <label className="form-field mt-14">
                 <span>
-                  {reviewApprove ? "审核通过备注" : "驳回原因说明"}（reason）{" "}
+                  {reviewApprove ? "审核通过备注" : "驳回原因说明"}{" "}
                   <em>*</em>
                 </span>
                 <textarea
@@ -1083,7 +1083,7 @@ export function MerchantsPage({
                 <div className="section-tip tip-orange">
                   <Icon name="alert" size={17} />
                   <span>
-                    职责分离提示：不能对本人或所属商家执行治理操作（服务端校验 SELF_APPROVAL_FORBIDDEN）。
+                    提示：不能对本人或所属商家执行该操作，请由其他审核员处理。
                   </span>
                 </div>
               )}
@@ -1103,22 +1103,22 @@ export function MerchantsPage({
                     }
                   >
                     <option value="SELF_OPERATED">
-                      自营（SELF_OPERATED）
+                      平台自营
                     </option>
-                    <option value="FACTORY">源头工厂（FACTORY）</option>
-                    <option value="MERCHANT">认证商家（MERCHANT）</option>
+                    <option value="FACTORY">源头工厂</option>
+                    <option value="MERCHANT">认证商家</option>
                   </select>
                 </label>
               )}
               <label className="form-field">
                 <span>
-                  治理变更原因（reason） <em>*</em>
+                  变更原因 <em>*</em>
                 </span>
                 <textarea
                   rows={3}
                   value={govReason}
                   onChange={(e) => setGovReason(e.target.value)}
-                  placeholder="请填写本次状态或身份类型变更的依据（写入不可变审核快照）"
+                  placeholder="请填写本次状态或身份变更的原因说明"
                 />
               </label>
               {modalError && (
@@ -1429,21 +1429,21 @@ export function InventoryPage({
 
 const afterSalesStateExplain: Record<string, string> = {
   APPLIED:
-    "买家已提交售后申请（APPLIED），当前处于商家初审阶段；若商家驳回且买家发起争议申诉（DISPUTED），则由平台仲裁裁决。",
+    "买家已提交售后申请，等待商家初审；若商家驳回且买家发起申诉，将由平台介入裁决。",
   REJECTED:
-    "该售后申请已被驳回（REJECTED）；买家在申诉有效期内可提交补充说明升级为平台介入（DISPUTED）。",
+    "该售后申请已被驳回，买家可在申诉有效期内补充说明申请平台介入。",
   DISPUTED:
-    "买家已提起争议申诉（DISPUTED），请平台售后专员/管理员核查证据并执行仲裁裁决（aftersales.review）。",
+    "买家已申请平台介入，请核查双方举证材料后做出裁决。",
   RETURN_REQUIRED:
-    "已裁决/同意退货退款（RETURN_REQUIRED），等待买家回填退货物流单号。",
+    "已同意退货退款，等待买家填写退货物流单号。",
   RETURN_IN_TRANSIT:
-    "买家已寄出退货商品（RETURN_IN_TRANSIT），等待商家收货验货确认。",
+    "买家已寄出退货商品，等待商家收货验货。",
   APPROVED:
-    "售后申请已获批准（APPROVED），可生成退款申请单（refund.request）交由财务执行退款。",
+    "售后申请已通过，可生成退款单交由财务执行打款。",
   REFUNDING:
-    "已生成退款单（REFUNDING），等待财务在「财务与对账」工作台执行原路或渠道退款确认。",
-  REFUNDED: "渠道退款事实已确认，售后全流程已闭环（REFUNDED）。",
-  CLOSED: "买家已主动撤回售后申请，预占退款额度已释放（CLOSED）。",
+    "已生成退款单，等待财务在「财务与对账」中完成退款确认。",
+  REFUNDED: "退款已确认到账，本笔售后已完成。",
+  CLOSED: "买家已主动撤回售后申请。",
 };
 
 export function AfterSalesPage({
@@ -1569,7 +1569,7 @@ export function AfterSalesPage({
     event.preventDefault();
     if (!activeCase) return;
     if (!decisionReason.trim()) {
-      setCaseError("请填写平台争议裁决意见（reason）");
+      setCaseError("请填写平台裁决意见");
       return;
     }
     setCaseBusy(true);
@@ -1608,8 +1608,8 @@ export function AfterSalesPage({
       onNotify?.(
         decisionApprove
           ? updated.rawState === "APPROVED"
-            ? "平台仲裁通过（APPROVED），现可发起退款单"
-            : "平台仲裁通过（RETURN_REQUIRED），待买家退货"
+            ? "平台仲裁通过，现可发起退款单"
+            : "平台仲裁通过，等待买家寄回退货"
           : "平台仲裁已驳回该争议申诉",
         decisionApprove ? "success" : "info",
       );
@@ -1645,7 +1645,7 @@ export function AfterSalesPage({
       setActiveCase(updated);
       onAfterSalesUpdated?.(updated);
       onNotify?.(
-        "退款申请单（refund.request）已生成，请财务执行退款出账",
+        "退款申请单已生成，请财务执行退款",
         "success",
       );
     } catch (cause) {
@@ -1664,7 +1664,7 @@ export function AfterSalesPage({
         title={isPlatform ? "售后与纠纷仲裁" : "售后服务"}
         desc={
           isPlatform
-            ? "核查交易证据与沟通记录，对升级为平台介入（DISPUTED）的争议案件执行裁决，并衔接退款单生成。"
+            ? "核查交易证据与沟通记录，处理买家申诉的争议案件并跟进退款。"
             : "查看买家售后申请与当前处理状态。"
         }
         action={
@@ -1684,12 +1684,12 @@ export function AfterSalesPage({
         <div>
           <span>待商家初审</span>
           <b>{pending}</b>
-          <small>APPLIED 阶段</small>
+          <small>等待商家回复</small>
         </div>
         <div>
           <span>平台介入待裁决</span>
           <b className={disputed > 0 ? "danger-text" : undefined}>{disputed}</b>
-          <small>DISPUTED 争议案件</small>
+          <small>买家已申诉</small>
         </div>
         <div>
           <span>涉及退款预占额</span>
@@ -1859,8 +1859,8 @@ export function AfterSalesPage({
                   <dt>售后类型</dt>
                   <dd>
                     {activeCase.type === "RETURN_REFUND"
-                      ? "退货退款（RETURN_REFUND）"
-                      : "仅退款（REFUND_ONLY）"}
+                      ? "退货退款"
+                      : "仅退款"}
                   </dd>
                 </div>
                 <div>
@@ -1908,13 +1908,13 @@ export function AfterSalesPage({
                   onSubmit={submitPlatformArbitration}
                 >
                   <div className="form-section-title section-title-top">
-                    平台争议仲裁裁决（aftersales.review）
+                    平台争议裁决
                   </div>
                   {isSelfArbitration(activeCase) && (
                     <div className="section-tip tip-orange">
                       <Icon name="alert" size={17} />
                       <span>
-                        职责分离限制：当前账号为该笔交易买家或所属商家成员，服务端禁止自裁决（SELF_ARBITRATION_FORBIDDEN）。
+                        提示：当前账号与本笔订单存在关联，不能自行裁决，请由其他客服处理。
                       </span>
                     </div>
                   )}
@@ -1969,10 +1969,10 @@ export function AfterSalesPage({
               {isPlatform && activeCase.rawState === "APPROVED" && (
                 <div className="arbitration-box">
                   <div className="form-section-title section-title-top">
-                    衔接退款执行（refund.request）
+                    发起退款执行
                   </div>
                   <p className="arbitration-desc">
-                    当前售后案件已处于获批状态（APPROVED）。平台具备资金核验权限（platform.payment.verify）的账号可直接生成退款申请单，随后在「财务与对账」工作台执行原路或渠道退款。
+                    当前售后申请已通过，财务人员可直接生成退款单，随后在「财务与对账」中执行原路退回。
                   </p>
                   <div className="category-form-actions">
                     <button
@@ -1985,14 +1985,14 @@ export function AfterSalesPage({
                       }
                       title={
                         !canRequestPlatformRefund
-                          ? "当前客服账号无 platform.payment.verify 权限；请由所属商家、财务核验员或平台管理员生成并执行退款单"
+                          ? "需财务核验权限，请由所属商家或平台财务生成退款单"
                           : isSelfArbitration(activeCase)
-                            ? "职责分离限制（MAKER_CHECKER_REQUIRED）：不能为本人或所属商家生成平台退款单"
+                            ? "不能为本人或所属商家生成平台退款单，请由独立财务处理"
                             : undefined
                       }
                       onClick={() => void submitRequestRefund()}
                     >
-                      {caseBusy ? "生成中…" : "生成退款申请单（refund.request）"}
+                      {caseBusy ? "生成中…" : "生成退款申请单"}
                     </button>
                   </div>
                 </div>
@@ -2001,7 +2001,7 @@ export function AfterSalesPage({
               {isPlatform && activeCase.rawState === "REFUNDING" && (
                 <div className="arbitration-box">
                   <div className="form-section-title section-title-top">
-                    退款单已生成（REFUNDING）
+                    退款处理中
                   </div>
                   <p className="arbitration-desc">
                     退款单（refund_{activeCase.id}）已就绪，请由财务核验员在「财务与对账」模块执行模拟微信退款或渠道退款确认。
@@ -2014,7 +2014,7 @@ export function AfterSalesPage({
                       title={
                         canGoFinance
                           ? undefined
-                          : "需财务权限（platform.payment.verify）方可进入财务与对账工作台"
+                          : "需财务核验权限方可进入财务与对账工作台"
                       }
                       onClick={() => {
                         setActiveCase(null);
@@ -2036,7 +2036,7 @@ export function AfterSalesPage({
 
               {activeCase.timeline && activeCase.timeline.length > 0 && (
                 <>
-                  <div className="form-section-title">售后处理轨迹（Timeline）</div>
+                  <div className="form-section-title">售后处理记录</div>
                   <div className="timeline-list">
                     {activeCase.timeline.map((entry, idx) => (
                       <div className="timeline-item" key={idx}>
@@ -2109,17 +2109,17 @@ const MERCHANT_PERMISSION_CODES = [
 const PLATFORM_PRESET_OPTIONS = [
   {
     code: "REVIEWER",
-    label: "准入与商品审核员（REVIEWER）",
+    label: "准入与商品审核员",
     desc: "商家准入、清仓/批发商品审核与类目字典维护",
   },
   {
     code: "FINANCE",
-    label: "财务核验员（FINANCE）",
+    label: "财务核验员",
     desc: "TEST/银行收款核验、微信/模拟退款执行与渠道对账",
   },
   {
     code: "SUPPORT",
-    label: "售后与客服专员（SUPPORT）",
+    label: "售后与客服专员",
     desc: "全平台订单监管查阅与争议售后裁决",
   },
 ];
@@ -2360,7 +2360,7 @@ export function PermissionsPage({
           permissions: selectedPermissions,
         });
         await loadGovernanceRoles();
-        onNotify("自定义角色已创建并写入服务端", "success");
+        onNotify("自定义角色已创建", "success");
       } else onNotify("演示角色已创建", "success");
       setRoleModal(false);
       setRoleName("");
@@ -2438,11 +2438,11 @@ export function PermissionsPage({
       return;
     }
     if (!targetRole) {
-      setBindError("请选择或输入要绑定的角色 ID（roleId）");
+      setBindError("请选择或输入要绑定的角色");
       return;
     }
     if (bindScopeType === "MERCHANT" && !effectiveScopeId) {
-      setBindError("商家作用域绑定必须填写商家主体 ID（scopeId）");
+      setBindError("商家岗位绑定请填写对应的商家编号");
       return;
     }
     setBindBusy(true);
@@ -2508,7 +2508,7 @@ export function PermissionsPage({
         title={isPlatform ? "角色与权限治理" : "员工与权限"}
         desc={
           isPlatform
-            ? "基于 PermissionCatalog 动态分配平台预置岗位（REVIEWER / FINANCE / SUPPORT）与自定义角色成员绑定，变更实时递增权限版本。"
+            ? "分配审核员、财务核验员、客服专员等平台岗位及自定义角色，调整后即时生效。"
             : "给员工分配岗位，只能看到需要处理的内容。"
         }
         action={
@@ -2521,7 +2521,7 @@ export function PermissionsPage({
                 title={
                   isAdmin
                     ? undefined
-                    : "仅平台管理员（ADMIN）可执行授予平台角色（platform.roles）"
+                    : "仅平台管理员可分配平台岗位角色"
                 }
                 onClick={() => {
                   setGrantError("");
@@ -2567,9 +2567,9 @@ export function PermissionsPage({
           <Icon name="shield" size={18} />
         </div>
         <div>
-          <b>权限调整会立即在服务端生效</b>
+          <b>权限调整立即生效</b>
           <span>
-            菜单仅作导航可见性过滤，所有命令与查询均由服务端校验 Bearer 会话与动态 RoleBinding；新注册用户可在登录后的引导卡片复制自己的 User ID（usr_...）交由管理员授权。
+            新注册成员可在登录后复制自己的账号编号，交由管理员快速分配对应岗位权限。
           </span>
         </div>
       </div>
@@ -2615,7 +2615,7 @@ export function PermissionsPage({
       </div>
 
       <Panel
-        title="已登记角色成员绑定（RoleBinding）"
+        title="已分配成员列表"
         action={
           api.isLive() && canManageRoles ? (
             <button
@@ -2634,13 +2634,13 @@ export function PermissionsPage({
               <Avatar text="管" />
               <span>
                 <b>平台管理员</b> 授予演示账号 <strong>REVIEWER / FINANCE</strong>{" "}
-                岗位权限<small>演示模式 · 实时环境将展示真实 RoleBinding 列表</small>
+                岗位权限<small>演示模式示例记录</small>
               </span>
             </div>
           </div>
         ) : !canManageRoles ? (
           <div className="empty-inline">
-            当前账号无角色管理读取权限（需 {isPlatform ? "platform.role.manage" : "merchant.staff.manage"}）。
+            当前账号暂无角色管理查看权限，请联系管理员开通。
           </div>
         ) : remoteBindings.length === 0 ? (
           <div className="empty-inline">
@@ -2649,7 +2649,7 @@ export function PermissionsPage({
         ) : (
           <div className="data-table role-bindings-table">
             <div className="data-thead">
-              <span>被授权用户 ID（ownerId）</span>
+              <span>成员账号编号</span>
               <span>绑定角色（编码 / ID）</span>
               <span>作用域</span>
               <span>状态</span>
@@ -2686,7 +2686,7 @@ export function PermissionsPage({
                       disabled={isAdminRole}
                       title={
                         isAdminRole
-                          ? "系统管理员（ADMIN）绑定受保护，不可在此处停用"
+                          ? "系统管理员账号受保护，不可在此处停用"
                           : undefined
                       }
                       onClick={() => void toggleExistingBinding(binding)}
@@ -2711,7 +2711,7 @@ export function PermissionsPage({
             <div className="modal-header">
               <div>
                 <span className="eyebrow">GRANT PLATFORM ROLES</span>
-                <h2>授予平台预置角色（platform.roles）</h2>
+                <h2>分配平台岗位角色</h2>
               </div>
               <button
                 type="button"
@@ -2734,7 +2734,7 @@ export function PermissionsPage({
               </div>
               <label className="form-field">
                 <span>
-                  目标用户 ID（userId） <em>*</em>
+                  目标成员账号编号 <em>*</em>
                 </span>
                 <input
                   value={grantUserId}
@@ -2797,7 +2797,7 @@ export function PermissionsPage({
             <div className="modal-header">
               <div>
                 <span className="eyebrow">ROLE BINDING</span>
-                <h2>绑定自定义角色（role.binding）</h2>
+                <h2>绑定自定义角色</h2>
               </div>
               <button
                 type="button"
@@ -2815,7 +2815,7 @@ export function PermissionsPage({
               <div className="form-grid">
                 <label className="form-field full">
                   <span>
-                    目标用户 ID（userId） <em>*</em>
+                    目标成员账号编号 <em>*</em>
                   </span>
                   <input
                     value={bindUserId}
@@ -2825,7 +2825,7 @@ export function PermissionsPage({
                 </label>
                 <label className="form-field">
                   <span>
-                    作用域类型（scopeType） <em>*</em>
+                    适用范围 <em>*</em>
                   </span>
                   <select
                     value={bindScopeType}
@@ -2836,13 +2836,13 @@ export function PermissionsPage({
                       else if (!bindScopeId) setBindScopeId(merchantId);
                     }}
                   >
-                    <option value="PLATFORM">PLATFORM（平台作用域）</option>
-                    <option value="MERCHANT">MERCHANT（商家作用域）</option>
+                    <option value="PLATFORM">平台级权限</option>
+                    <option value="MERCHANT">指定商家权限</option>
                   </select>
                 </label>
                 <label className="form-field">
                   <span>
-                    作用域主体 ID（scopeId）
+                    所属商家编号
                     {bindScopeType === "MERCHANT" && <em> *</em>}
                   </span>
                   <input
@@ -2858,7 +2858,7 @@ export function PermissionsPage({
                 </label>
                 <label className="form-field full">
                   <span>
-                    选择或输入角色 ID（roleId） <em>*</em>
+                    选择角色 <em>*</em>
                   </span>
                   {remoteRoles.length > 0 ? (
                     <select
@@ -2881,7 +2881,7 @@ export function PermissionsPage({
                   )}
                 </label>
                 <div className="form-field full">
-                  <span>绑定生效状态（enabled）</span>
+                  <span>启用状态</span>
                   <div className="check-group">
                     <label>
                       <input
@@ -2931,7 +2931,7 @@ export function PermissionsPage({
             <div className="modal-header">
               <div>
                 <span className="eyebrow">ROLE MANAGEMENT</span>
-                <h2>新建自定义角色（role.create）</h2>
+                <h2>新建自定义角色</h2>
               </div>
               <button
                 type="button"
@@ -2966,7 +2966,7 @@ export function PermissionsPage({
               </div>
               <div className="form-field mt-14">
                 <span>
-                  勾选角色包含的受控权限码（PermissionCatalog） <em>*</em>
+                  勾选角色权限项 <em>*</em>
                 </span>
                 <div className="permission-code-grid">
                   {permissionChoices.map((permission) => (
@@ -2984,7 +2984,7 @@ export function PermissionsPage({
               <div className="section-tip mt-16">
                 <Icon name="shield" size={17} />
                 <span>
-                  权限码由服务端 PermissionCatalog 严格受控；创建后可通过「绑定自定义角色」将该角色授予指定用户。
+                  创建后可通过「绑定自定义角色」将该角色分配给对应成员。
                 </span>
               </div>
               <div className="modal-footer modal-form-footer">
@@ -3060,7 +3060,7 @@ export function SettingsPage({
             <button
               className="btn btn-primary"
               disabled
-              title="店铺资料编辑保存将在后续步骤（D2）提供"
+              title="请前往「店铺与自提网点」编辑保存店铺资料"
             >
               保存修改（后续步骤提供）
             </button>

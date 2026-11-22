@@ -491,8 +491,8 @@ function AfterSalesCaseDrawer({
             <dt>售后类型</dt>
             <dd>
               {detail.type === "RETURN_REFUND"
-                ? "退货退款（RETURN_REFUND）"
-                : "仅退款（REFUND_ONLY）"}
+                ? "退货退款"
+                : "仅退款"}
             </dd>
           </div>
           <div>
@@ -609,7 +609,7 @@ function AfterSalesCaseDrawer({
 
         {detail.state === "RETURN_IN_TRANSIT" && (
           <div className="quote-editor-section">
-            <div className="order-section-title">退货拆箱验货（aftersales.inspect）</div>
+            <div className="order-section-title">退货收货验货</div>
             <label className="supplier-form-field">
               <span>
                 实物验收记录 <em>*</em>
@@ -636,7 +636,7 @@ function AfterSalesCaseDrawer({
 
         {detail.state === "APPROVED" && (
           <div className="quote-editor-section">
-            <div className="order-section-title">发起退款单（refund.request）</div>
+            <div className="order-section-title">发起退款申请</div>
             <div className="supplier-readonly-note">
               <Icon name="coins" size={16} />
               <span>
@@ -662,7 +662,7 @@ function AfterSalesCaseDrawer({
           <div className="supplier-readonly-note">
             <Icon name="shield" size={16} />
             <span>
-              买方已提起争议申诉，当前由平台客服专员（SUPPORT）独立仲裁，商家端只读等待裁决结果。
+              买家已申请平台介入，平台客服正在核查处理，请耐心等待结果。
             </span>
           </div>
         )}
@@ -674,7 +674,7 @@ function AfterSalesCaseDrawer({
               {detail.refundId ? `退款单号：${detail.refundId} · ` : ""}
               {detail.state === "REFUNDED"
                 ? "退款已由支付渠道/平台财务确认退回买方。"
-                : "退款申请已提交（REQUESTED），按职责分离规则需由独立平台财务核验确认。"}
+                : "退款申请已提交，等待平台财务核验打款。"}
             </span>
           </div>
         )}

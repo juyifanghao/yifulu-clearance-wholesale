@@ -143,8 +143,8 @@ export function InquiriesPage({
   return (
     <div className="supplier-list-page inquiries-page">
       <SupplierPageHeading
-        title="询价与报价"
-        description="集中回复客户需求，管理报价版本与有效期。"
+        title="清仓询价与报价"
+        description="集中回复买家议价需求，设置报价金额与有效期。"
         action={
           <button
             className="supplier-outline-button"
@@ -180,15 +180,6 @@ export function InquiriesPage({
           },
         ]}
       />
-      {api.isLive() && (
-        <div className="supplier-api-gap-banner">
-          <Icon name="alert" size={16} />
-          <span>
-            当前后端仅开放清仓商品议价询价；批发商品询价所需的商品、可供数量与预计发货 DTO
-            尚未实现。本页不会把未持久化的字段伪装为报价成功。
-          </span>
-        </div>
-      )}
       <div className="inquiry-workspace">
         <section className="supplier-table-card inquiry-table-card">
           <SupplierTabs
@@ -223,14 +214,6 @@ export function InquiriesPage({
               <option value="QUOTED">已报价</option>
               <option value="DEAL">已成交</option>
               <option value="CLOSED">已关闭</option>
-            </select>
-            <select
-              defaultValue="全部时间"
-              aria-label="提交时间"
-              disabled
-              title="询价接口暂未返回提交时间戳"
-            >
-              <option>全部时间</option>
             </select>
             <button
               className="supplier-primary-button"
@@ -457,29 +440,6 @@ function InquiryReply({
               />
             </div>
           </label>
-          <div className="supplier-form-grid-2">
-            <label className="supplier-form-field">
-              <span>可供数量</span>
-              <div className="supplier-suffix-input">
-                <input
-                  value={quote.quantity}
-                  readOnly
-                  aria-label="可供数量"
-                />
-                <i>{quote.unit ?? "件"}</i>
-              </div>
-              <small className="supplier-field-gap">接口暂未提供可供数量字段</small>
-            </label>
-            <label className="supplier-form-field">
-              <span>预计发货</span>
-              <input
-                value={quote.expectedDelivery ?? "3天内"}
-                readOnly
-                aria-label="预计发货"
-              />
-              <small className="supplier-field-gap">接口暂未提供交期字段</small>
-            </label>
-          </div>
           <label className="supplier-form-field">
             <span>运费</span>
             <input value="单独核算（当前报价不含运费）" readOnly />
@@ -494,7 +454,7 @@ function InquiryReply({
               readOnly={readonly}
               onChange={(event) => setExpiresAt(event.target.value)}
             />
-            <small>服务端限制为未来 7 天内有效</small>
+            <small>报价有效期最长 7 天</small>
           </label>
           <div className="inquiry-estimate">
             <span>预计货品金额</span>
@@ -510,7 +470,7 @@ function InquiryReply({
         <div className="supplier-readonly-note">
           <Icon name="shield" size={16} />
           <span>
-            提交后生成正式报价版本并绑定当前商品披露版本。采购方确认报价后仍需完成库存与交付确认，才可进入下单。
+            提交后买方可在有效期内按此报价下单，实际库存以下单时为准。
           </span>
         </div>
       </div>
@@ -521,14 +481,6 @@ function InquiryReply({
           </button>
         ) : (
           <>
-            <button
-              className="supplier-outline-button"
-              disabled
-              title="后端暂无报价草稿命令"
-              onClick={() => onNotify("后端暂无报价草稿命令", "warning")}
-            >
-              保存草稿
-            </button>
             <button
               className="supplier-primary-button"
               disabled={busy || !canReply}

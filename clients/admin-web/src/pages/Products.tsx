@@ -206,7 +206,7 @@ export function ProductPage({
               disabled={api.isLive()}
               title={
                 api.isLive()
-                  ? "商家商品发布表单将在后续步骤（D2）提供"
+                  ? "请在商家工作台的「清仓批次」或「商品与报价」发布商品"
                   : undefined
               }
               onClick={openEditor}
@@ -953,7 +953,7 @@ function CategoryDictionaryModal({
         <div className="modal-header">
           <div>
             <span className="eyebrow">CATEGORY DICTIONARY</span>
-            <h2>平台类目字典管理（category.save）</h2>
+            <h2>平台类目管理</h2>
           </div>
           <button
             type="button"
@@ -968,7 +968,7 @@ function CategoryDictionaryModal({
           <div className="section-tip">
             <Icon name="clipboard" size={17} />
             <span>
-              统一维护全平台商品类目编码、中文名称与适用交易板块（CLEARANCE / WHOLESALE）。点击下方快捷预置或表格中的「编辑」可快速填入。
+              统一维护全平台商品类目名称、编码与适用交易板块。点击下方常用类目或表格中的「编辑」可快速填入。
             </span>
           </div>
 
@@ -990,7 +990,7 @@ function CategoryDictionaryModal({
             <div className="form-grid">
               <label className="form-field">
                 <span>
-                  类目编码（code） <em>*</em>
+                  类目编码 <em>*</em>
                 </span>
                 <input
                   value={code}
@@ -1000,7 +1000,7 @@ function CategoryDictionaryModal({
               </label>
               <label className="form-field">
                 <span>
-                  中文名称（name） <em>*</em>
+                  类目名称 <em>*</em>
                 </span>
                 <input
                   value={name}
@@ -1009,7 +1009,7 @@ function CategoryDictionaryModal({
                 />
               </label>
               <label className="form-field">
-                <span>上级类目编码（parentCode，可选）</span>
+                <span>上级类目编码（选填）</span>
                 <input
                   value={parentCode}
                   onChange={(e) => setParentCode(e.target.value.toUpperCase())}
@@ -1017,7 +1017,7 @@ function CategoryDictionaryModal({
                 />
               </label>
               <label className="form-field">
-                <span>排序权重（sortOrder）</span>
+                <span>排序权重</span>
                 <input
                   type="number"
                   min={0}
@@ -1028,7 +1028,7 @@ function CategoryDictionaryModal({
               </label>
               <div className="form-field">
                 <span>
-                  适用板块（scenes） <em>*</em>
+                  适用板块 <em>*</em>
                 </span>
                 <div className="check-group">
                   <label>
@@ -1037,7 +1037,7 @@ function CategoryDictionaryModal({
                       checked={scenes.includes("CLEARANCE")}
                       onChange={() => toggleScene("CLEARANCE")}
                     />
-                    企业清仓（CLEARANCE）
+                    企业清仓
                   </label>
                   <label>
                     <input
@@ -1045,12 +1045,12 @@ function CategoryDictionaryModal({
                       checked={scenes.includes("WHOLESALE")}
                       onChange={() => toggleScene("WHOLESALE")}
                     />
-                    批发市场（WHOLESALE）
+                    批发市场
                   </label>
                 </div>
               </div>
               <div className="form-field">
-                <span>启用状态（enabled）</span>
+                <span>启用状态</span>
                 <div className="check-group">
                   <label>
                     <input

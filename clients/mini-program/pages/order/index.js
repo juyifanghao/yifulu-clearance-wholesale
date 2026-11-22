@@ -276,19 +276,26 @@ Page({
     );
     try {
       const snap = JSON.parse(line.disclosureSnapshot);
+      const disc = snap.disclosure || null;
+      const rows = [];
+      if (disc) {
+        if (disc.condition) rows.push("成色等级：" + ui.label("condition", disc.condition));
+        if (disc.defects) rows.push("瑕疵说明：" + disc.defects);
+        if (disc.publicLocation) rows.push("货物所在地：" + disc.publicLocation);
+        if (disc.handoverTerms) rows.push("交接条款：" + disc.handoverTerms);
+        if (disc.afterSalesTerms) rows.push("售后约定：" + disc.afterSalesTerms);
+      } else if (snap.description) {
+        rows.push("商品说明：" + snap.description);
+      }
       this.setData({
         historyView: {
           title: line.title,
-          text: JSON.stringify(
-            snap.disclosure || { description: snap.description },
-            null,
-            2,
-          ),
-          images: snap.disclosure ? snap.disclosure.images : snap.images,
+          text: rows.length ? rows.join("\n") : "无额外说明",
+          images: disc ? disc.images : snap.images,
         },
       });
     } catch (error) {
-      this.setData({ error: "无法读取成交快照，请联系平台核对订单" });
+      this.setData({ error: "暂无法查看商品留档，请联系客服处理" });
     }
   },
   closeHistory() {

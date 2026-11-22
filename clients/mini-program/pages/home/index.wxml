@@ -17,7 +17,7 @@
     </view>
   </view>
   <view class="quick-links">
-    <text class="muted">{{loggedIn ? '已登录买家账号' : '未登录 · 可自由浏览商品与店铺'}}</text>
+    <text class="muted">{{loggedIn ? '已登录买家' : '游客浏览'}}</text>
     <view>
       <navigator class="link" url="/pages/quotes/index" style="margin:0 16rpx 0 0">我的议价</navigator>
       <navigator class="link" url="/pages/login/index" style="margin:0">{{loggedIn ? '账号管理' : '去登录'}}</navigator>
@@ -34,7 +34,7 @@
   </scroll-view>
   <view class="section-head">
     <text>{{q ? '搜索结果' : '全站直供货源'}}</text>
-    <text class="muted">实时库存与阶梯价</text>
+    <text class="muted">现货直发 · 阶梯批发</text>
   </view>
   <template is="pageState" data="{{authState, error, errorRef}}"/>
   <view wx:if="{{error}}" class="load-more" bindtap="search">点击重试</view>

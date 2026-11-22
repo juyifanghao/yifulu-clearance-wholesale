@@ -268,7 +268,7 @@ export function StoreSettingsPage({
           <div className="merchant-card-head">
             <div>
               <h2>店铺公开资料</h2>
-              <p>展示在买家小程序店铺主页、商品详情与订单快照中</p>
+              <p>将展示在买家小程序的店铺主页、商品详情及订单信息中</p>
             </div>
             <div className="merchant-seller-badge-wrap">
               <span
@@ -359,7 +359,7 @@ export function StoreSettingsPage({
 
               <div className="merchant-logo-row">
                 <div>
-                  <span>店铺标识（logoRef）</span>
+                  <span>店铺图标</span>
                   <small>
                     {logoRef ? `当前凭证：${logoRef}` : "尚未上传自定义店铺标识"}
                   </small>
@@ -423,7 +423,7 @@ export function StoreSettingsPage({
             <div>
               <h2>门店与自提网点（{pickupPoints.length}）</h2>
               <p>
-                支持配置多家直营门店/仓库自提点；买方结算选定网点后，订单自动固化网点地址与营业时间快照。
+                支持配置多家直营门店或仓库自提点，买家下单时可自行选择就近网点自提。
               </p>
             </div>
             <button
@@ -690,7 +690,7 @@ function PickupPointDrawer({
               checked={enabled}
               onChange={(e) => setEnabled(e.target.checked)}
             />
-            <span>启用该自提网点（停用后不影响历史已下单快照）</span>
+            <span>启用该自提网点（停用后仅新订单不可选，不影响已有订单）</span>
           </label>
         )}
 
