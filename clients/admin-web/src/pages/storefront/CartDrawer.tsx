@@ -1,0 +1,393 @@
+import { useEffect, useState } from "react";
+import type {
+  CartLineView,
+  CartMerchantGroup,
+  CartMixedProgress,
+  CartView,
+  CheckoutSelection,
+} from "./storefrontTypes";
+import {
+  cartStatusLabelOf,
+  formatSpecSummary,
+  formatYuan,
+} from "./storefrontFormat";
+import { storefrontApi, translateStorefrontError } from "./storefrontApi";
+import {
+  PriceDisplay,
+  ProductPhoto,
+  SellerBadge,
+  SfIcon,
+} from "./StorefrontIcons";
+
+function formatMixProgressText(progress: CartMixedProgress): string {
+  if (progress.thresholdType === "QUANTITY") {
+    const u = progress.quantityUnit || "件";
+    if (progress.satisfied) {
+      return `同店混批已达标（已选 ${progress.current}/${progress.minimum}${u}${progress.waiveSkuMinimum ? "，已免单款起批量" : ""}）`;
+    }
+    return `同店混批凑单中：已选 ${progress.current}/${progress.minimum}${u}，还差 ${progress.shortfall}${u}`;
+  }
+  if (progress.satisfied) {
+    return `同店混批金额已达标（满 ¥${formatYuan(progress.minimum)}）`;
+  }
+  return `同店混批凑单：还差 ¥${formatYuan(progress.shortfall)}`;
+}
+
+export function CartDrawer({
+  open,
+  isLoggedIn,
+  cart,
+  loading,
+  onClose,
+  onCartUpdated,
+  onOpenShop,
+  onOpenProductById,
+  onCheckoutGroup,
+  onOpenAuth,
+  onNotify,
+}: {
+  open: boolean;
+  isLoggedIn: boolean;
+  cart: CartView | null;
+  loading: boolean;
+  onClose: () => void;
+  onCartUpdated: (next: CartView) => void;
+  onOpenShop: (merchantId: string) => void;
+  onOpenProductById: (listingId: string) => void;
+  onCheckoutGroup: (merchantId: string, selections: CheckoutSelection[]) => void;
+  onOpenAuth: () => void;
+  onNotify: (text: string, tone?: "success" | "info" | "warning") => void;
+}) {
+  const [busyListingId, setBusyListingId] = useState("");
+  const [imageMap, setImageMap] = useState<Record<string, string>>({});
+  const [drawerError, setDrawerError] = useState("");
+
+  useEffect(() => {
+    if (!open || !cart) return;
+    const ids = cart.merchantGroups.flatMap((g) =>
+      g.lines.map((l) => l.listingId),
+    );
+    if (ids.length === 0) return;
+    let cancelled = false;
+    storefrontApi
+      .ensureListingImages(ids)
+      .then((map) => {
+        if (!cancelled) setImageMap(map);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [open, cart]);
+
+  if (!open) return null;
+
+  const updateLine = async (
+    listingId: string,
+    quantity: number,
+    selected?: boolean,
+  ) => {
+    if (!cart) return;
+    setBusyListingId(listingId);
+    setDrawerError("");
+    try {
+      const updated = await storefrontApi.changeCart({
+        listingId,
+        quantity,
+        expectedVersion: cart.version,
+        selected: selected ?? null,
+      });
+      onCartUpdated(updated);
+      if (quantity === 0) {
+        onNotify("已从进货单移除", "info");
+      }
+    } catch (cause) {
+      setDrawerError(translateStorefrontError(cause, "更新进货单数量失败"));
+    } finally {
+      setBusyListingId("");
+    }
+  };
+
+  const stepCartLine = (
+    group: CartMerchantGroup,
+    line: CartLineView,
+    delta: number,
+  ) => {
+    const step = Math.max(1, line.purchaseStep || 1);
+    const mixedSatisfied = Boolean(
+      line.mixedGroupId &&
+        group.mixedProgress.some(
+          (p) =>
+            p.mixedGroupId === line.mixedGroupId &&
+            p.satisfied &&
+            p.waiveSkuMinimum,
+        ),
+    );
+    const minAllowed = mixedSatisfied ? step : Math.max(1, line.minOrderQty || 1);
+    const maxAllowed = Math.max(minAllowed, line.available ?? 9999);
+    const next = Math.min(
+      maxAllowed,
+      Math.max(minAllowed, line.quantity + delta * step),
+    );
+    if (next === line.quantity) return;
+    void updateLine(line.listingId, next, line.selected);
+  };
+
+  const handleGroupCheckout = (group: CartMerchantGroup) => {
+    if (!group.canCheckout) return;
+    const selections: CheckoutSelection[] = group.lines
+      .filter((line) => line.selected && line.statusCode === "OK")
+      .map((line) => ({
+        listingId: line.listingId,
+        quantity: line.quantity,
+        quotationId: "",
+      }));
+    if (selections.length === 0) return;
+    onCheckoutGroup(group.merchantId, selections);
+  };
+
+  const groups = cart?.merchantGroups ?? [];
+
+  return (
+    <div className="sf-drawer-backdrop" onClick={onClose}>
+      <aside
+        className="sf-cart-drawer"
+        role="dialog"
+        aria-modal="true"
+        aria-label="进货单"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="sf-drawer-head">
+          <div className="sf-drawer-title">
+            <SfIcon name="cart" size={20} />
+            <h2>进货单</h2>
+            {cart && cart.items.length > 0 && (
+              <span className="sf-drawer-count">{cart.items.length} 款</span>
+            )}
+          </div>
+          <button
+            type="button"
+            className="sf-modal-close"
+            onClick={onClose}
+            aria-label="关闭进货单"
+          >
+            <SfIcon name="close" size={20} />
+          </button>
+        </div>
+
+        {drawerError && <div className="sf-inline-alert">{drawerError}</div>}
+
+        <div className="sf-drawer-body">
+          {!isLoggedIn ? (
+            <div className="sf-state-box">
+              <h3>登录后同步您的专属进货单</h3>
+              <p>支持同店多规格混批凑单、自动匹配阶梯批价与分店铺一键结算</p>
+              <button
+                type="button"
+                className="sf-btn sf-btn-primary"
+                onClick={onOpenAuth}
+              >
+                立即登录 / 注册
+              </button>
+            </div>
+          ) : loading && !cart ? (
+            <div className="sf-state-box">
+              <div className="sf-spinner" />
+              <p>正在同步进货单与阶梯价格…</p>
+            </div>
+          ) : groups.length === 0 ? (
+            <div className="sf-state-box">
+              <h3>进货单还是空的</h3>
+              <p>去源头批发频道挑选好货，整箱阶梯价更划算</p>
+              <button
+                type="button"
+                className="sf-btn sf-btn-outline"
+                onClick={onClose}
+              >
+                继续逛货源大市场
+              </button>
+            </div>
+          ) : (
+            <div className="sf-cart-groups">
+              {groups.map((group) => {
+                const blockedHint =
+                  group.selectedCount === 0
+                    ? "请先勾选要结算的商品"
+                    : group.lines
+                        .filter((l) => l.selected && l.statusCode !== "OK")
+                        .map((l) => cartStatusLabelOf(l.statusCode))
+                        .find(Boolean) || "请调整数量满足起批规则";
+
+                return (
+                  <section key={group.merchantId} className="sf-cart-group-card">
+                    <div className="sf-cart-group-head">
+                      <button
+                        type="button"
+                        className="sf-cart-shop-link"
+                        onClick={() => {
+                          onClose();
+                          onOpenShop(group.merchantId);
+                        }}
+                      >
+                        <SellerBadge sellerType={group.sellerType} short />
+                        <b>{group.merchantName}</b>
+                        <span>进店 &gt;</span>
+                      </button>
+                    </div>
+
+                    {group.mixedProgress.map((prog) => (
+                      <div key={prog.mixedGroupId} className="sf-mix-bar-box">
+                        <div className="sf-mix-bar-text">
+                          <SfIcon name="spark" size={14} />
+                          <span>{formatMixProgressText(prog)}</span>
+                        </div>
+                        <progress
+                          className={`sf-mix-progress ${prog.satisfied ? "is-done" : ""}`}
+                          value={Math.min(prog.current, Math.max(1, prog.minimum))}
+                          max={Math.max(1, prog.minimum)}
+                        />
+                      </div>
+                    ))}
+
+                    <div className="sf-cart-lines">
+                      {group.lines.map((line) => {
+                        const unit = line.unit || "件";
+                        const statusText = cartStatusLabelOf(line.statusCode);
+                        const busy = busyListingId === line.listingId;
+                        return (
+                          <div key={line.listingId} className="sf-cart-line">
+                            <input
+                              type="checkbox"
+                              className="sf-cart-checkbox"
+                              checked={Boolean(line.selected)}
+                              disabled={busy}
+                              onChange={(e) =>
+                                void updateLine(
+                                  line.listingId,
+                                  line.quantity,
+                                  e.target.checked,
+                                )
+                              }
+                              aria-label={`勾选 ${line.title}`}
+                            />
+
+                            <button
+                              type="button"
+                              className="sf-cart-thumb-btn"
+                              onClick={() => {
+                                onClose();
+                                onOpenProductById(line.listingId);
+                              }}
+                            >
+                              <ProductPhoto
+                                listingId={line.listingId}
+                                imageId={imageMap[line.listingId]}
+                                title={line.title}
+                                className="sf-cart-thumb"
+                              />
+                            </button>
+
+                            <div className="sf-cart-line-main">
+                              <button
+                                type="button"
+                                className="sf-cart-line-title"
+                                onClick={() => {
+                                  onClose();
+                                  onOpenProductById(line.listingId);
+                                }}
+                              >
+                                {line.title}
+                              </button>
+                              {formatSpecSummary(line.specs) && (
+                                <small className="sf-cart-line-spec">
+                                  {formatSpecSummary(line.specs)}
+                                </small>
+                              )}
+
+                              <div className="sf-cart-line-price-row">
+                                <span>
+                                  单价 <b>¥{formatYuan(line.unitPriceCents)}</b>/{unit}
+                                </span>
+                                <PriceDisplay
+                                  cents={line.lineSubtotalCents}
+                                  size="sm"
+                                />
+                              </div>
+
+                              <div className="sf-cart-line-controls">
+                                <div className="sf-stepper sf-stepper-sm">
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() => stepCartLine(group, line, -1)}
+                                    aria-label="减少数量"
+                                  >
+                                    −
+                                  </button>
+                                  <span>{line.quantity}</span>
+                                  <button
+                                    type="button"
+                                    disabled={
+                                      busy ||
+                                      line.quantity + (line.purchaseStep || 1) >
+                                        (line.available ?? 9999)
+                                    }
+                                    onClick={() => stepCartLine(group, line, 1)}
+                                    aria-label="增加数量"
+                                  >
+                                    +
+                                  </button>
+                                </div>
+                                <button
+                                  type="button"
+                                  className="sf-cart-del-btn"
+                                  disabled={busy}
+                                  onClick={() =>
+                                    void updateLine(line.listingId, 0)
+                                  }
+                                  title="删除该商品"
+                                >
+                                  <SfIcon name="trash" size={14} />
+                                  删除
+                                </button>
+                              </div>
+
+                              {statusText && (
+                                <div className="sf-cart-line-warn">{statusText}</div>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    <div className="sf-cart-group-foot">
+                      <div className="sf-cart-subtotal">
+                        <span>
+                          已选 {group.selectedCount} 款 · 货款小计：
+                        </span>
+                        <PriceDisplay cents={group.selectedGoodsCents} size="md" />
+                        {!group.canCheckout && (
+                          <small className="sf-cart-foot-hint">{blockedHint}</small>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        className="sf-btn sf-btn-primary"
+                        disabled={!group.canCheckout}
+                        title={!group.canCheckout ? blockedHint : "单独结算本店商品"}
+                        onClick={() => handleGroupCheckout(group)}
+                      >
+                        去结算
+                      </button>
+                    </div>
+                  </section>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </aside>
+    </div>
+  );
+}

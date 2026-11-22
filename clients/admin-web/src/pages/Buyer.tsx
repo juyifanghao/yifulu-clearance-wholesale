@@ -1,5 +1,4 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { orders as orderSeed } from "../mock";
 import { api } from "../services/api";
 import type {
   CategoryOption,
@@ -8,483 +7,39 @@ import type {
   ToastMessage,
   Workspace,
 } from "../types";
-import { ProductThumb } from "../components/ProductThumb";
-import {
-  Avatar,
-  EmptyState,
-  Icon,
-  StatusBadge,
-  modeLabel,
-  money,
-} from "../components/ui";
+import { categoryNameOf } from "./storefront/storefrontFormat";
+import { translateStorefrontError } from "./storefront/storefrontApi";
+import { SfIcon } from "./storefront/StorefrontIcons";
 
-export function BuyerApp({
-  products,
-  onWorkspaceChange,
-  onNotify,
-}: {
-  products: Product[];
-  onWorkspaceChange: (workspace: Workspace) => void;
-  onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
-}) {
-  const [tab, setTab] = useState<
-    "home" | "clearance" | "wholesale" | "cart" | "orders"
-  >("home");
-  const [detail, setDetail] = useState<Product | null>(null);
-  const [query, setQuery] = useState("");
-  const [cart, setCart] = useState<Product[]>([]);
-  const [category, setCategory] = useState("全部");
-  const visible = products.filter(
-    (product) =>
-      product.status === "PUBLISHED" &&
-      (!query || product.title.includes(query)) &&
-      (category === "全部" || product.category === category) &&
-      (tab === "home" ||
-        tab === "cart" ||
-        tab === "orders" ||
-        product.mode === tab),
-  );
-  const addToCart = (product: Product) => {
-    setCart((items) =>
-      items.some((item) => item.id === product.id)
-        ? items
-        : [...items, product],
-    );
-    onNotify("已加入进货车", "success");
-  };
-  if (detail)
-    return (
-      <div className="buyer-app">
-        <div className="buyer-detail-top">
-          <button onClick={() => setDetail(null)}>
-            <Icon name="back" size={20} />
-          </button>
-          <b>商品详情</b>
-          <button onClick={() => setTab("cart")}>
-            <Icon name="cart" size={20} />
-            {cart.length > 0 && <i>{cart.length}</i>}
-          </button>
-        </div>
-        <div className="buyer-detail-visual">
-          <ProductThumb product={detail} large />
-          <span className="detail-favorite">
-            <Icon name="heart" size={19} />
-          </span>
-        </div>
-        <div className="buyer-detail-body">
-          <span className={`buyer-chip chip-${detail.mode}`}>
-            {modeLabel[detail.mode]}
-          </span>
-          <h1>{detail.title}</h1>
-          <div className="buyer-detail-price">
-            {money(detail.price)}
-            {detail.mode === "wholesale" && <small>起</small>}
-          </div>
-          {detail.mode === "clearance" ? (
-            <div className="detail-facts">
-              <span>
-                <b>{detail.condition}</b>
-                <small>商品状态</small>
-              </span>
-              <span>
-                <b>
-                  {detail.saleMode === "TAKE_ALL"
-                    ? "整批 1 批"
-                    : `${detail.stock} 件`}
-                </b>
-                <small>可售数量</small>
-              </span>
-              <span>
-                <b>{detail.saleMode === "TAKE_ALL" ? "可议价" : "支持自提"}</b>
-                <small>交易方式</small>
-              </span>
-            </div>
-          ) : (
-            <div className="wholesale-rule">
-              <div>
-                <span>起批量</span>
-                <b>{detail.minOrderQty} 件</b>
-              </div>
-              <div>
-                <span>购买倍数</span>
-                <b>每次 {detail.purchaseStep} 件</b>
-              </div>
-              <div>
-                <span>阶梯价</span>
-                <b>满 100 件 ¥8.90</b>
-              </div>
-            </div>
-          )}
-          <div className="buyer-info-card">
-            <div>
-              <Icon name="shop" size={17} />
-              <span>
-                <b>{detail.merchantName}</b>
-                <small>已经营 2 年 · 近 30 天成交 128 笔</small>
-              </span>
-              <Icon name="chevron" size={16} />
-            </div>
-            <div>
-              <Icon name="shield" size={17} />
-              <span>
-                <b>平台保障</b>
-                <small>商品信息经过审核，交易更安心</small>
-              </span>
-              <Icon name="chevron" size={16} />
-            </div>
-          </div>
-          <div className="detail-description">
-            <h3>商品说明</h3>
-            <p>
-              {detail.mode === "clearance"
-                ? "库存真实，图片为实物拍摄。下单前请确认尺寸、数量和交付方式，成色和瑕疵以页面说明为准。"
-                : "支持同商家混批。不同数量对应不同单价，实际价格以结算页为准。"}
-            </p>
-          </div>
-        </div>
-        <div className="buyer-detail-actions">
-          <button className="buyer-cart-btn" onClick={() => addToCart(detail)}>
-            <Icon name="cart" size={19} />
-            加入进货车
-          </button>
-          <button
-            className="buyer-buy-btn"
-            onClick={() => {
-              addToCart(detail);
-              setTab("cart");
-              setDetail(null);
-            }}
-          >
-            立即购买
-          </button>
-        </div>
-      </div>
-    );
-  return (
-    <div className="buyer-app">
-      <header className="buyer-topbar">
-        <div className="buyer-brand">
-          <div className="buyer-logo">易</div>
-          <span>易富路</span>
-        </div>
-        <div className="buyer-top-actions">
-          <button onClick={() => setTab("cart")}>
-            <Icon name="cart" size={20} />
-            {cart.length > 0 && <i>{cart.length}</i>}
-          </button>
-          <button onClick={() => onWorkspaceChange("merchant")}>
-            <Icon name="user" size={20} />
-          </button>
-        </div>
-      </header>
-      <div className="buyer-scroll">
-        <div className="buyer-search">
-          <Icon name="search" size={17} />
-          <input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="搜清仓、批发商品"
-          />
-        </div>
-        {tab === "home" && (
-          <>
-            <div className="buyer-hero">
-              <div>
-                <span>易富路 · 双板块</span>
-                <h1>好货，直接买</h1>
-                <p>企业清仓找实惠，批发进货更简单</p>
-                <div>
-                  <button onClick={() => setTab("clearance")}>
-                    逛企业清仓 <Icon name="arrow" size={14} />
-                  </button>
-                  <button className="ghost" onClick={() => setTab("wholesale")}>
-                    去批发市场 <Icon name="arrow" size={14} />
-                  </button>
-                </div>
-              </div>
-              <div className="hero-orb">
-                <span>1688</span>
-                <small>优选货源</small>
-              </div>
-            </div>
-            <div className="buyer-entry-grid">
-              <button onClick={() => setTab("clearance")}>
-                <span className="entry-icon entry-blue">
-                  <Icon name="box" size={23} />
-                </span>
-                <span>
-                  <b>企业清仓</b>
-                  <small>尾货 · 闲置设备 · 整批资产</small>
-                </span>
-                <Icon name="arrow" size={15} />
-              </button>
-              <button onClick={() => setTab("wholesale")}>
-                <span className="entry-icon entry-purple">
-                  <Icon name="shop" size={23} />
-                </span>
-                <span>
-                  <b>批发市场</b>
-                  <small>起批 · 阶梯价 · 同店混批</small>
-                </span>
-                <Icon name="arrow" size={15} />
-              </button>
-            </div>
-            <div className="buyer-section-head">
-              <h2>精选好货</h2>
-              <button onClick={() => setTab("clearance")}>
-                查看全部 <Icon name="arrow" size={14} />
-              </button>
-            </div>
-          </>
-        )}
-        {tab !== "home" && tab !== "cart" && tab !== "orders" && (
-          <>
-            <div className="buyer-page-title">
-              <button onClick={() => setTab("home")}>
-                <Icon name="back" size={18} />
-              </button>
-              <div>
-                <h1>{modeLabel[tab]}</h1>
-                <p>
-                  {tab === "clearance"
-                    ? "真实库存，按件或整批购买"
-                    : "起批更划算，同商家可以混批"}
-                </p>
-              </div>
-            </div>
-            <div className="buyer-chips">
-              {["全部", "商用设备", "商用家具", "家居百货", "餐饮耗材"].map(
-                (item) => (
-                  <button
-                    className={category === item ? "active" : ""}
-                    key={item}
-                    onClick={() => setCategory(item)}
-                  >
-                    {item}
-                  </button>
-                ),
-              )}
-            </div>
-          </>
-        )}
-        {tab === "cart" ? (
-          <BuyerCart
-            cart={cart}
-            onBack={() => setTab("home")}
-            onRemove={(id) =>
-              setCart((items) => items.filter((item) => item.id !== id))
-            }
-            onNotify={onNotify}
-          />
-        ) : tab === "orders" ? (
-          <BuyerOrders />
-        ) : (
-          <div className="buyer-products">
-            {visible.map((product) => (
-              <button
-                className="buyer-product-card"
-                key={product.id}
-                onClick={() => setDetail(product)}
-              >
-                <ProductThumb product={product} />
-                <div className="buyer-product-body">
-                  <span className={`buyer-chip chip-${product.mode}`}>
-                    {modeLabel[product.mode]}
-                  </span>
-                  <h3>{product.title}</h3>
-                  <p>
-                    {product.mode === "clearance"
-                      ? `${product.condition} · ${product.saleMode === "TAKE_ALL" ? "整批全包" : "按件出售"}`
-                      : `起批 ${product.minOrderQty} 件 · 每次加 ${product.purchaseStep} 件`}
-                  </p>
-                  <div>
-                    <strong>{money(product.price)}</strong>
-                    {product.mode === "wholesale" && <small>起</small>}
-                    <span>已售 {product.sold}</span>
-                  </div>
-                </div>
-              </button>
-            ))}
-            {visible.length === 0 && (
-              <EmptyState
-                title="暂时没有找到商品"
-                desc="换个关键词或类目试试"
-              />
-            )}
-          </div>
-        )}
-      </div>
-      <nav className="buyer-bottom-nav">
-        <button
-          className={tab === "home" ? "active" : ""}
-          onClick={() => setTab("home")}
-        >
-          <Icon name="home" size={20} />
-          <span>首页</span>
-        </button>
-        <button
-          className={tab === "clearance" ? "active" : ""}
-          onClick={() => setTab("clearance")}
-        >
-          <Icon name="box" size={20} />
-          <span>企业清仓</span>
-        </button>
-        <button
-          className={tab === "wholesale" ? "active" : ""}
-          onClick={() => setTab("wholesale")}
-        >
-          <Icon name="shop" size={20} />
-          <span>批发市场</span>
-        </button>
-        <button
-          className={tab === "cart" ? "active" : ""}
-          onClick={() => setTab("cart")}
-        >
-          <Icon name="cart" size={20} />
-          {cart.length > 0 && <i>{cart.length}</i>}
-          <span>进货车</span>
-        </button>
-        <button
-          className={tab === "orders" ? "active" : ""}
-          onClick={() => setTab("orders")}
-        >
-          <Icon name="user" size={20} />
-          <span>我的</span>
-        </button>
-      </nav>
-    </div>
-  );
-}
-
-export function BuyerCart({
-  cart,
-  onBack,
-  onRemove,
-  onNotify,
-}: {
-  cart: Product[];
-  onBack: () => void;
-  onRemove: (id: string) => void;
-  onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
-}) {
-  const total = cart.reduce((sum, item) => sum + item.price, 0);
-  return (
-    <div className="buyer-cart-page">
-      <div className="cart-store">
-        <div>
-          <Avatar text="华" />
-          <span>
-            <b>华东商用设备仓</b>
-            <small>同一家店可以一起结算</small>
-          </span>
-        </div>
-        <Icon name="chevron" size={16} />
-      </div>
-      {cart.length === 0 ? (
-        <EmptyState title="进货车还是空的" desc="先去挑一些好货吧" />
-      ) : (
-        <>
-          {cart.map((item) => (
-            <div className="cart-item" key={item.id}>
-              <ProductThumb product={item} />
-              <div>
-                <h3>{item.title}</h3>
-                <p>
-                  {item.mode === "clearance"
-                    ? item.saleMode === "TAKE_ALL"
-                      ? "整批全包"
-                      : "按件购买"
-                    : `起批 ${item.minOrderQty} 件`}
-                </p>
-                <strong>{money(item.price)}</strong>
-              </div>
-              <button onClick={() => onRemove(item.id)}>
-                <Icon name="close" size={16} />
-              </button>
-            </div>
-          ))}
-          <div className="cart-summary">
-            <div>
-              <span>商品金额</span>
-              <b>{money(total)}</b>
-            </div>
-            <div>
-              <span>运费</span>
-              <b>待结算</b>
-            </div>
-            <div className="cart-total">
-              <span>合计</span>
-              <strong>{money(total)}</strong>
-            </div>
-          </div>
-          <button
-            className="buyer-checkout-btn"
-            disabled
-            title="采购结算请使用买家微信小程序"
-          >
-            去结算（请在微信小程序操作）
-          </button>
-        </>
-      )}
-    </div>
-  );
-}
-
-export function BuyerOrders() {
-  return (
-    <div className="buyer-orders-page">
-      <div className="buyer-order-tabs">
-        <button className="active">全部</button>
-        <button disabled>待付款</button>
-        <button disabled>待发货</button>
-        <button disabled>配送中</button>
-        <button disabled>售后</button>
-      </div>
-      {orderSeed.slice(0, 3).map((order) => (
-        <div className="buyer-order-card" key={order.id}>
-          <div className="buyer-order-head">
-            <span>{order.merchant}</span>
-            <StatusBadge status={order.status} />
-          </div>
-          <div className="buyer-order-main">
-            <div className={`order-art art-${order.mode}`}>
-              <span>{order.mode === "clearance" ? "清" : "批"}</span>
-            </div>
-            <div>
-              <b>{order.item}</b>
-              <small>
-                {order.createdAt} · {order.delivery}
-              </small>
-              <strong>{money(order.amount)}</strong>
-            </div>
-          </div>
-          <div className="buyer-order-actions">
-            <button disabled title="离线静态预览">
-              查看详情
-            </button>
-          </div>
-        </div>
-      ))}
-    </div>
-  );
-}
-
-export function LiveLogin({
+function AuthFormCore({
+  initialMode = "login",
+  headingContext = "storefront",
   onLoggedIn,
+  onGoStorefront,
 }: {
+  initialMode?: "login" | "register";
+  headingContext?: "storefront" | "workspace";
   onLoggedIn: (user: LiveUser, registered?: boolean) => void;
+  onGoStorefront?: () => void;
 }) {
-  const [mode, setMode] = useState<"login" | "register">("login");
+  const [mode, setMode] = useState<"login" | "register">(initialMode);
   const [login, setLogin] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+
+  useEffect(() => {
+    setMode(initialMode);
+    setError("");
+  }, [initialMode]);
+
   const switchMode = (next: "login" | "register") => {
     setMode(next);
     setError("");
   };
-  const submit = async (event: FormEvent) => {
+
+  const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     const normalized = login.trim().toLowerCase();
     if (mode === "register") {
@@ -492,15 +47,15 @@ export function LiveLogin({
         !/^[a-z0-9][a-z0-9_.-]{2,79}$/.test(normalized) ||
         normalized.startsWith("wx_")
       ) {
-        setError("登录名需为 3-80 位字母、数字或 _.-，且不能以 wx_ 开头");
+        setError("账号名请使用 3~80 位字母、数字或下划线");
         return;
       }
       if (password.length < 12) {
-        setError("密码长度至少需要 12 位字符");
+        setError("为了保护交易安全，密码请至少设置 12 位");
         return;
       }
       if (password !== confirmPassword) {
-        setError("两次输入的密码不一致，请重新确认");
+        setError("两次输入的密码不一致，请核对后再试");
         return;
       }
     }
@@ -516,124 +71,178 @@ export function LiveLogin({
       }
     } catch (cause) {
       setError(
-        cause instanceof Error
-          ? cause.message
-          : mode === "register"
-            ? "注册失败，请检查账号格式和密码长度"
-            : "登录失败，请检查账号和密码",
+        translateStorefrontError(
+          cause,
+          mode === "register"
+            ? "注册未能完成，请检查账号名称和密码长度"
+            : "账号或密码不正确，请重新输入",
+        ),
       );
     } finally {
       setBusy(false);
     }
   };
+
   return (
-    <div className="live-login">
-      <div className="live-login-card">
-        <div className="brand-wrap">
-          <div className="brand-mark">易</div>
-          <div>
-            <div className="brand-name">易富路</div>
-            <div className="brand-caption">双板块交易平台</div>
-          </div>
+    <div className="sf-auth-card-inner">
+      <div className="sf-auth-brand">
+        <span className="sf-brand-mark">易</span>
+        <div>
+          <strong>易富路 · 批发清仓网</strong>
+          <small>
+            {headingContext === "storefront"
+              ? "一个账号通用采购进货与商家经营"
+              : "商家中心与平台运营工作台"}
+          </small>
         </div>
-        <div className="live-auth-tabs" role="tablist" aria-label="登录与注册切换">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === "login"}
-            className={mode === "login" ? "is-active" : ""}
-            onClick={() => switchMode("login")}
-          >
-            账号登录
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === "register"}
-            className={mode === "register" ? "is-active" : ""}
-            onClick={() => switchMode("register")}
-          >
-            注册新账号
-          </button>
-        </div>
-        <div className="eyebrow">SECURE WORKSPACE</div>
-        <h1>{mode === "login" ? "登录管理工作台" : "注册平台与商家账号"}</h1>
-        <p>
-          {mode === "login"
-            ? "登录后将自动进入您对应的商家或平台工作台。"
-            : "注册后可申请商家入驻，或将账号编号提供给管理员开通岗位权限。"}
-        </p>
-        <form onSubmit={submit}>
-          <label>
-            登录名
+      </div>
+
+      <div className="sf-auth-tabs" role="tablist" aria-label="登录与注册切换">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mode === "login"}
+          className={mode === "login" ? "is-active" : ""}
+          onClick={() => switchMode("login")}
+        >
+          会员登录
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mode === "register"}
+          className={mode === "register" ? "is-active" : ""}
+          onClick={() => switchMode("register")}
+        >
+          免费注册
+        </button>
+      </div>
+
+      <form className="sf-auth-form" onSubmit={handleSubmit}>
+        <label className="sf-auth-field">
+          <span>账号名</span>
+          <input
+            value={login}
+            onChange={(e) => setLogin(e.target.value)}
+            autoComplete="username"
+            required
+            placeholder={
+              mode === "register"
+                ? "请设置 3 位以上字母或数字账号"
+                : "请输入会员账号"
+            }
+          />
+        </label>
+
+        <label className="sf-auth-field">
+          <span>{mode === "register" ? "设置登录密码（12位以上）" : "登录密码"}</span>
+          <input
+            type="password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            autoComplete={
+              mode === "register" ? "new-password" : "current-password"
+            }
+            required
+            placeholder={
+              mode === "register" ? "请输入至少 12 位密码" : "请输入登录密码"
+            }
+          />
+        </label>
+
+        {mode === "register" && (
+          <label className="sf-auth-field">
+            <span>确认登录密码</span>
             <input
-              value={login}
-              onChange={(event) => setLogin(event.target.value)}
-              autoComplete="username"
-              required
-              placeholder={
-                mode === "register"
-                  ? "3-80 位字母、数字或 _.-"
-                  : "请输入登录名"
-              }
-            />
-          </label>
-          <label>
-            {mode === "register" ? "设置密码（至少 12 位）" : "密码"}
-            <input
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
               type="password"
-              autoComplete={
-                mode === "register" ? "new-password" : "current-password"
-              }
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
+              autoComplete="new-password"
               required
-              placeholder={
-                mode === "register" ? "请输入至少 12 位密码" : "请输入密码"
-              }
+              placeholder="请再次输入密码"
             />
           </label>
-          {mode === "register" && (
-            <label>
-              确认密码
-              <input
-                value={confirmPassword}
-                onChange={(event) => setConfirmPassword(event.target.value)}
-                type="password"
-                autoComplete="new-password"
-                required
-                placeholder="请再次输入密码"
-              />
-            </label>
-          )}
-          {error && <div className="live-login-error">{error}</div>}
-          <button className="btn btn-primary" disabled={busy}>
-            {busy
-              ? mode === "register"
-                ? "正在注册…"
-                : "正在登录…"
-              : mode === "register"
-                ? "注册并进入工作台"
-                : "登录并进入工作台"}
+        )}
+
+        {error && <div className="sf-inline-alert">{error}</div>}
+
+        <button
+          type="submit"
+          className="sf-btn sf-btn-primary sf-btn-block sf-auth-submit"
+          disabled={busy}
+        >
+          {busy
+            ? mode === "register"
+              ? "正在创建账号…"
+              : "正在安全登录…"
+            : mode === "register"
+              ? "立即免费注册"
+              : "立即登录"}
+        </button>
+      </form>
+
+      {onGoStorefront && (
+        <div className="sf-auth-foot-link">
+          <button
+            type="button"
+            className="sf-link-btn"
+            onClick={onGoStorefront}
+          >
+            先不登录，直接逛源头批发与清仓大市场 &gt;
           </button>
-        </form>
-        <small>
-          普通注册账号不会自动获得平台或商家管理权限；买家采购请使用微信小程序。
-        </small>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function StorefrontAuthModal({
+  open,
+  initialMode = "login",
+  promptText = "",
+  onClose,
+  onLoggedIn,
+}: {
+  open: boolean;
+  initialMode?: "login" | "register";
+  promptText?: string;
+  onClose: () => void;
+  onLoggedIn: (user: LiveUser, registered?: boolean) => void;
+}) {
+  if (!open) return null;
+  return (
+    <div className="sf-modal-backdrop" onClick={onClose}>
+      <div
+        className="sf-auth-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label="会员登录与注册"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <button
+          type="button"
+          className="sf-modal-close sf-auth-close"
+          onClick={onClose}
+          aria-label="关闭登录窗口"
+        >
+          <SfIcon name="close" size={19} />
+        </button>
+        {promptText && <div className="sf-auth-prompt">{promptText}</div>}
+        <AuthFormCore
+          initialMode={initialMode}
+          headingContext="storefront"
+          onLoggedIn={onLoggedIn}
+        />
       </div>
     </div>
   );
 }
 
-export function LiveOnboarding({
-  user,
-  onRefreshUser,
-  onLogout,
+function MerchantApplyFormCore({
+  onApplied,
   onNotify,
 }: {
-  user: LiveUser;
-  onRefreshUser: (next: LiveUser) => void;
-  onLogout: () => void;
+  onApplied: (updatedUser: LiveUser) => void;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
 }) {
   const [categories, setCategories] = useState<CategoryOption[]>([]);
@@ -643,7 +252,6 @@ export function LiveOnboarding({
   ]);
   const [qualificationFile, setQualificationFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -658,6 +266,17 @@ export function LiveOnboarding({
       .catch(() => undefined);
   }, []);
 
+  const availableCategories =
+    categories.length > 0
+      ? categories
+      : [
+          { code: "GENERAL", name: "日用百货" },
+          { code: "HARDWARE", name: "五金工具" },
+          { code: "PACKAGING", name: "包装耗材" },
+          { code: "OFFICE", name: "办公文具" },
+          { code: "EQUIPMENT", name: "商用设备" },
+        ];
+
   const toggleCategory = (code: string) => {
     setSelectedCategories((prev) =>
       prev.includes(code)
@@ -666,36 +285,18 @@ export function LiveOnboarding({
     );
   };
 
-  const refreshAccess = async () => {
-    setRefreshing(true);
-    try {
-      const next = await api.me();
-      onRefreshUser(next);
-      if (!next.permissions?.length && !next.merchants?.length) {
-        onNotify("权限已刷新，当前仍未分配平台角色或商家主体", "info");
-      }
-    } catch (cause) {
-      onNotify(
-        cause instanceof Error ? cause.message : "刷新权限状态失败",
-        "warning",
-      );
-    } finally {
-      setRefreshing(false);
-    }
-  };
-
-  const submitMerchantApply = async (event: FormEvent) => {
+  const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     if (!legalName.trim()) {
-      setError("请填写企业或个体工商户法定名称");
+      setError("请填写营业执照上的企业或个体工商户名称");
       return;
     }
     if (selectedCategories.length === 0) {
-      setError("请至少选择一个经营类目");
+      setError("请至少勾选一个主营商品类目");
       return;
     }
     if (!qualificationFile) {
-      setError("请上传营业执照或主体资质图片");
+      setError("请上传清晰的营业执照或主体资质照片");
       return;
     }
     setError("");
@@ -711,112 +312,273 @@ export function LiveOnboarding({
         categories: selectedCategories,
       });
       const updatedUser = await api.me();
-      onNotify("商家入驻申请已提交，等待平台审核", "success");
-      onRefreshUser(updatedUser);
+      onNotify("开店入驻资料已提交，平台审核通过后即可上架供货", "success");
+      onApplied(updatedUser);
     } catch (cause) {
-      setError(
-        cause instanceof Error ? cause.message : "入驻申请提交失败，请重试",
-      );
+      setError(translateStorefrontError(cause, "提交开店申请失败，请稍后重试"));
     } finally {
       setBusy(false);
     }
   };
 
-  const availableCategories =
-    categories.length > 0
-      ? categories
-      : [
-          { code: "GENERAL", name: "通用百货" },
-          { code: "EQUIPMENT", name: "商用设备" },
-          { code: "PACKAGING", name: "包装耗材" },
-        ];
+  return (
+    <form className="sf-apply-form" onSubmit={handleSubmit}>
+      <label className="sf-auth-field">
+        <span>企业或个体工商户名称 *</span>
+        <input
+          value={legalName}
+          onChange={(e) => setLegalName(e.target.value)}
+          placeholder="例如：金华精工塑料包装制品厂"
+          required
+        />
+      </label>
+
+      <div className="sf-auth-field">
+        <span>选择主营类目（可多选）*</span>
+        <div className="sf-apply-cats">
+          {availableCategories.map((cat) => {
+            const active = selectedCategories.includes(cat.code);
+            return (
+              <label
+                key={cat.code}
+                className={`sf-apply-cat-chip ${active ? "is-checked" : ""}`}
+              >
+                <input
+                  type="checkbox"
+                  checked={active}
+                  onChange={() => toggleCategory(cat.code)}
+                />
+                <span>{categoryNameOf(cat.code, availableCategories)}</span>
+              </label>
+            );
+          })}
+        </div>
+      </div>
+
+      <label className="sf-auth-field">
+        <span>上传营业执照照片（JPG/PNG，不超过 2MB）*</span>
+        <input
+          type="file"
+          accept="image/png,image/jpeg,image/webp"
+          onChange={(e) => setQualificationFile(e.target.files?.[0] ?? null)}
+          required
+        />
+      </label>
+
+      {error && <div className="sf-inline-alert">{error}</div>}
+
+      <button
+        type="submit"
+        className="sf-btn sf-btn-primary sf-btn-block"
+        disabled={busy}
+      >
+        {busy ? "正在提交入驻资料…" : "提交免费开店申请"}
+      </button>
+    </form>
+  );
+}
+
+export function StorefrontOpenShopModal({
+  open,
+  onClose,
+  onApplied,
+  onNotify,
+}: {
+  open: boolean;
+  onClose: () => void;
+  onApplied: (updatedUser: LiveUser) => void;
+  onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
+}) {
+  if (!open) return null;
+  return (
+    <div className="sf-modal-backdrop" onClick={onClose}>
+      <div
+        className="sf-compact-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label="免费申请开店"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="sf-compact-modal-head">
+          <h3>源头工厂 / 批发商家免费入驻开店</h3>
+          <button
+            type="button"
+            className="sf-modal-close"
+            onClick={onClose}
+            aria-label="关闭开店申请窗口"
+          >
+            <SfIcon name="close" size={18} />
+          </button>
+        </div>
+        <div className="sf-compact-modal-body">
+          <p className="sf-modal-subtext">
+            提交主体营业执照即可零门槛入驻易富路批发与清仓双频道，审核通过后立享商品发布与客户询盘能力。
+          </p>
+          <MerchantApplyFormCore onApplied={onApplied} onNotify={onNotify} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function LiveLogin({
+  onLoggedIn,
+  onGoStorefront,
+}: {
+  onLoggedIn: (user: LiveUser, registered?: boolean) => void;
+  onGoStorefront?: () => void;
+}) {
+  return (
+    <div className="sf-standalone-auth">
+      <div className="sf-standalone-card">
+        <AuthFormCore
+          initialMode="login"
+          headingContext="workspace"
+          onLoggedIn={onLoggedIn}
+          onGoStorefront={
+            onGoStorefront ??
+            (() => {
+              window.location.hash = "#market";
+            })
+          }
+        />
+      </div>
+    </div>
+  );
+}
+
+export function LiveOnboarding({
+  user,
+  onRefreshUser,
+  onLogout,
+  onNotify,
+  onGoStorefront,
+}: {
+  user: LiveUser;
+  onRefreshUser: (next: LiveUser) => void;
+  onLogout: () => void;
+  onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
+  onGoStorefront?: () => void;
+}) {
+  const [refreshing, setRefreshing] = useState(false);
+
+  const refreshAccess = async () => {
+    setRefreshing(true);
+    try {
+      const next = await api.me();
+      onRefreshUser(next);
+      if (!next.permissions?.length && !next.merchants?.length) {
+        onNotify("当前账号尚未开通卖家店铺，可直接去商城采购或提交开店资料", "info");
+      }
+    } catch (cause) {
+      onNotify(translateStorefrontError(cause, "状态刷新失败"), "warning");
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  const copyAccountId = () => {
+    if (navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(user.id);
+    }
+    onNotify("员工授权识别码已复制，可发送给店铺或平台管理员", "success");
+  };
 
   return (
-    <div className="live-login">
-      <div className="live-login-card live-onboarding-card">
-        <div className="live-onboarding-head">
-          <div className="brand-wrap">
-            <div className="brand-mark">易</div>
+    <div className="sf-standalone-auth">
+      <div className="sf-standalone-card sf-standalone-onboarding">
+        <div className="sf-onboarding-top">
+          <div className="sf-auth-brand">
+            <span className="sf-brand-mark">易</span>
             <div>
-              <div className="brand-name">易富路</div>
-              <div className="brand-caption">账号工作空间引导</div>
+              <strong>欢迎您，{user.login}</strong>
+              <small>采购进货立即可用 · 供货开店在线申请</small>
             </div>
           </div>
           <button
             type="button"
-            className="btn btn-secondary btn-logout"
+            className="sf-btn sf-btn-ghost sf-btn-sm"
             onClick={onLogout}
           >
-            <Icon name="logout" size={15} />
-            退出登录
+            退出账号
           </button>
         </div>
-        <div className="eyebrow">ACCOUNT READY</div>
-        <h1>你好，{user.login}</h1>
-        <p>
-          当前账号尚未分配平台管理角色，也尚未绑定商家主体。网页端仅提供平台与商家后台，买家采购请使用微信小程序。
-        </p>
-        <div className="live-account-box">
+
+        <div className="sf-onboarding-market-cta">
           <div>
-            <span>登录账号</span>
-            <b>{user.login}</b>
-          </div>
-          <div>
-            <span>用户 ID（供管理员授权使用）</span>
-            <code>{user.id}</code>
+            <b>想要进货采购或捡漏清仓好货？</b>
+            <p>您的买家权限已自动就绪，现在即可前往大市场选购商品、查看进货单与自提码。</p>
           </div>
           <button
             type="button"
-            className="btn btn-light"
-            disabled={refreshing}
-            onClick={() => void refreshAccess()}
+            className="sf-btn sf-btn-primary"
+            onClick={
+              onGoStorefront ??
+              (() => {
+                window.location.hash = "#market";
+              })
+            }
           >
-            <Icon name="refresh" size={15} />
-            {refreshing ? "正在刷新…" : "刷新权限状态"}
+            前往采购商城
           </button>
         </div>
-        <form className="live-apply-form" onSubmit={submitMerchantApply}>
-          <h2>申请成为入驻商家</h2>
-          <label>
-            企业 / 主体法定名称
-            <input
-              value={legalName}
-              onChange={(event) => setLegalName(event.target.value)}
-              placeholder="例如：赣州恒通五金制品有限公司"
-            />
-          </label>
-          <div className="live-category-group">
-            <span>申请经营类目</span>
-            <div>
-              {availableCategories.map((cat) => (
-                <label key={cat.code} className="live-category-chip">
-                  <input
-                    type="checkbox"
-                    checked={selectedCategories.includes(cat.code)}
-                    onChange={() => toggleCategory(cat.code)}
-                  />
-                  <span>
-                    {cat.name}（{cat.code}）
-                  </span>
-                </label>
-              ))}
-            </div>
+
+        <div className="sf-onboarding-staff-bar">
+          <span>如果是企业员工需要管理员分配后台岗位：</span>
+          <div className="sf-onboarding-staff-btns">
+            <button
+              type="button"
+              className="sf-btn sf-btn-outline sf-btn-sm"
+              onClick={copyAccountId}
+            >
+              <SfIcon name="copy" size={14} />
+              复制员工授权码
+            </button>
+            <button
+              type="button"
+              className="sf-btn sf-btn-ghost sf-btn-sm"
+              disabled={refreshing}
+              onClick={() => void refreshAccess()}
+            >
+              <SfIcon name="refresh" size={14} />
+              {refreshing ? "正在检查…" : "刷新岗位状态"}
+            </button>
           </div>
-          <label>
-            主体营业资质图片（PNG / JPG）
-            <input
-              type="file"
-              accept="image/png,image/jpeg"
-              onChange={(event) =>
-                setQualificationFile(event.target.files?.[0] ?? null)
-              }
-            />
-          </label>
-          {error && <div className="live-login-error">{error}</div>}
-          <button className="btn btn-primary" disabled={busy}>
-            {busy ? "正在提交入驻申请…" : "提交商家入驻申请"}
+        </div>
+
+        <div className="sf-onboarding-apply-section">
+          <h2>申请免费入驻成为供货商家</h2>
+          <MerchantApplyFormCore onApplied={onRefreshUser} onNotify={onNotify} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function BuyerApp({
+  products,
+  onWorkspaceChange,
+}: {
+  products: Product[];
+  onWorkspaceChange: (workspace: Workspace) => void;
+  onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
+}) {
+  return (
+    <div className="sf-offline-preview sf-container">
+      <div className="sf-shop-hero-card">
+        <div className="sf-shop-title-row">
+          <h1>易富路批发与清仓商城（本地演示数据）</h1>
+          <button
+            type="button"
+            className="sf-btn sf-btn-outline sf-btn-sm"
+            onClick={() => onWorkspaceChange("merchant")}
+          >
+            切换商家工作台
           </button>
-        </form>
+        </div>
+        <p className="sf-shop-intro">
+          共展示 {products.filter((p) => p.status === "PUBLISHED").length} 款样板货源。连接实时服务后将开启完整进货单、阶梯算价与门店自提功能。
+        </p>
       </div>
     </div>
   );
