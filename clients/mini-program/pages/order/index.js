@@ -1,4 +1,87 @@
-const { api, run, money, state } = require("../../utils/ui");
+const ui = require("../../utils/ui");
+const { api, run, money, state } = ui;
+
+function decoratePayment(p) {
+  if (!p) return null;
+  const channelText =
+    p.channel === "WECHAT"
+      ? "微信支付"
+      : p.channel === "BANK"
+        ? "对公银行转账"
+        : p.channel === "TEST"
+          ? "测试核销通道"
+          : p.channel || "";
+  const stateText =
+    p.state === "SUCCEEDED"
+      ? "已到账确认"
+      : p.state === "PENDING"
+        ? "待渠道/财务确认"
+        : p.state === "FAILED"
+          ? "支付未成功"
+          : state(p.state);
+  return Object.assign({}, p, { channelText, stateText });
+}
+
+function decorateShipment(s) {
+  const isPickup = s.method === "PICKUP";
+  const methodText = isPickup
+    ? "门店自提"
+    : ui.label("delivery", s.method) || s.method || "";
+  const stateText =
+    s.state === "READY"
+      ? "已备妥待自提"
+      : s.state === "SHIPPED"
+        ? "已发货待收货"
+        : s.state === "RECEIVED"
+          ? isPickup
+            ? "已核销提货"
+            : "已确认收货"
+          : state(s.state);
+  return Object.assign({}, s, {
+    isPickup,
+    methodText,
+    stateText,
+    pickupExpiresText: ui.timeText(s.pickupExpiresAt),
+  });
+}
+
+function decorateOrderDetail(o) {
+  const d = o.delivery || {};
+  const isPickup = d.method === "PICKUP";
+  const deliveryBadge = isPickup
+    ? "门店自提"
+    : d.method === "SHIP"
+      ? "快递物流"
+      : "";
+  const lines = (o.lines || []).map((x) =>
+    Object.assign({}, x, { goodsText: money(x.goodsCents) }),
+  );
+  const goodsCents =
+    o.goodsCents !== undefined && o.goodsCents !== null
+      ? o.goodsCents
+      : o.totalCents;
+  const freightCents = o.freightCents || 0;
+  return Object.assign({}, o, {
+    stateText: state(o.state),
+    paymentStateText: state(o.paymentState),
+    sceneText: o.scene ? ui.label("sceneShort", o.scene) : "",
+    goodsCents,
+    freightCents,
+    goodsText: money(goodsCents),
+    freightText: money(freightCents),
+    totalText: money(o.totalCents),
+    createdText: ui.timeText(o.createdAt),
+    payDeadlineText: ui.timeText(o.payDeadline),
+    isPickup,
+    deliveryBadge,
+    pickupPointName: isPickup ? d.pickupPointName || "" : "",
+    pickupAddress: d.address || "",
+    pickupPointPhone: isPickup ? d.pickupPointPhone || "" : "",
+    pickupPointHours: isPickup ? d.pickupPointHours || "" : "",
+    lines,
+  });
+}
+
 Page({
   data: {
     id: "",
@@ -6,18 +89,30 @@ Page({
     payment: null,
     shipments: [],
     refunds: [],
+    historyView: null,
     busy: false,
     error: "",
+    errorRef: "",
+    authState: "",
     bank: false,
     wechat: false,
     simulator: false,
     pickup: "",
   },
   onLoad(o) {
-    this.setData({ id: o.id });
+    this.setData({ id: (o && o.id) || "" });
   },
   onShow() {
     if (api.requireLogin()) this.load();
+  },
+  onPullDownRefresh() {
+    if (!api.session || !api.session()) {
+      if (typeof wx.stopPullDownRefresh === "function") wx.stopPullDownRefresh();
+      return;
+    }
+    this.load().then(() => {
+      if (typeof wx.stopPullDownRefresh === "function") wx.stopPullDownRefresh();
+    });
   },
   load() {
     return run(this, async () => {
@@ -31,19 +126,19 @@ Page({
       const simulator = Boolean(
         h.wechatPaySimulator || h.wechatPayMode === "SIMULATOR",
       );
+      const rawPayment = pa.find((x) => x.orderId === o.id) || null;
       this.setData({
-        order: Object.assign(o, {
-          stateText: state(o.state),
-          totalText: money(o.totalCents),
-          lines: o.lines.map((x) =>
-            Object.assign(x, { goodsText: money(x.goodsCents) }),
-          ),
-        }),
-        shipments: sh.filter((x) => x.orderId === o.id),
-        payment: pa.find((x) => x.orderId === o.id) || null,
+        order: decorateOrderDetail(o),
+        shipments: sh.filter((x) => x.orderId === o.id).map(decorateShipment),
+        payment: decoratePayment(rawPayment),
         refunds: af
           .filter((x) => x.orderId === o.id)
-          .map((x) => Object.assign(x, { stateText: state(x.state) })),
+          .map((x) =>
+            Object.assign({}, x, {
+              stateText: state(x.state),
+              typeText: x.type ? ui.label("aftersalesType", x.type) : "",
+            }),
+          ),
         bank: Boolean(h.bankTransfer),
         // 演示模拟通道独立展示，绝不触发 wx.requestPayment，也不冒充真实微信收银台。
         simulator,
@@ -60,7 +155,7 @@ Page({
           orderId: this.data.id,
           channel: "WECHAT",
         }));
-      this.setData({ payment: p });
+      this.setData({ payment: decoratePayment(p) });
       if (p.channel !== "WECHAT")
         throw new Error("已有其他支付渠道，不能重复开不同渠道");
       if (p.state !== "SUCCEEDED") {
@@ -82,7 +177,7 @@ Page({
           orderId: this.data.id,
           channel: "WECHAT",
         }));
-      this.setData({ payment: p });
+      this.setData({ payment: decoratePayment(p) });
       if (p.channel !== "WECHAT")
         throw new Error("已有其他支付渠道，不能重复开不同渠道");
       const pre = await api.request("/api/wechat/prepay", "POST", {
@@ -125,7 +220,7 @@ Page({
           orderId: this.data.id,
           channel: "BANK",
         }));
-      this.setData({ payment: p });
+      this.setData({ payment: decoratePayment(p) });
       if (p.channel !== "BANK")
         throw new Error("已有其他支付渠道，不能上传银行水单");
       const e = await api.upload("PAYMENT");
@@ -196,6 +291,9 @@ Page({
       this.setData({ error: "无法读取成交快照，请联系平台核对订单" });
     }
   },
+  closeHistory() {
+    this.setData({ historyView: null });
+  },
   historyImage(e) {
     return run(this, async () => {
       const imageId = e.currentTarget.dataset.id;
@@ -217,11 +315,12 @@ Page({
     });
   },
   aftersales() {
-    wx.navigateTo({ url: "/pages/aftersales/index?orderId=" + this.data.id });
+    ui.go("/pages/aftersales/index?orderId=" + encodeURIComponent(this.data.id));
   },
   openAf(e) {
-    wx.navigateTo({
-      url: "/pages/aftersales/index?id=" + e.currentTarget.dataset.id,
-    });
+    ui.go(
+      "/pages/aftersales/index?id=" +
+        encodeURIComponent(e.currentTarget.dataset.id),
+    );
   },
 });

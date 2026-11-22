@@ -1,1 +1,178 @@
-<view class="page"><view class="error" wx:if="{{error}}">{{error}}</view><button bindtap="load" loading="{{busy}}">刷新订单</button><block wx:if="{{order}}"><view class="card"><view class="status">{{order.stateText}}</view><view class="mono">{{order.id}}</view><view>支付事实：{{order.paymentState}}</view><view class="price">¥{{order.totalText}}</view><view wx:for="{{order.lines}}" wx:key="lineId" class="line">{{item.title}} × {{item.quantity}}　¥{{item.goodsText}}<button size="mini" data-id="{{item.lineId}}" bindtap="history">查看下单时披露</button></view><view>收货：{{order.delivery.receiver}} · {{order.delivery.phone}}</view><view>{{order.delivery.address}}</view></view><view wx:if="{{historyView}}" class="card"><view class="status">{{historyView.title}} · 成交披露</view><text selectable="{{true}}" class="mono">{{historyView.text}}</text><button wx:for="{{historyView.images}}" wx:key="*this" size="mini" data-id="{{item}}" bindtap="historyImage" disabled="{{busy}}">查看成交图片 {{index+1}}</button></view><view wx:if="{{order.state==='PENDING_PAYMENT'}}" class="card"><button wx:if="{{wechat &amp;&amp; (!payment||payment.channel==='WECHAT')}}" class="primary" bindtap="pay" disabled="{{busy}}">微信支付</button><button wx:if="{{simulator &amp;&amp; (!payment||payment.channel==='WECHAT')}}" class="primary" bindtap="simulatePay" disabled="{{busy}}">模拟微信支付（演示，不扣款）</button><view wx:if="{{simulator}}" class="note">演示专用模拟微信支付通道：不唤起微信收银台，不发生真实扣款，仍经服务端预支付与渠道查单核验。</view><button wx:if="{{bank &amp;&amp; (!payment||payment.channel==='BANK')}}" bindtap="voucher" disabled="{{busy}}">上传银行转账凭证</button><view wx:if="{{bank}}" class="note">仅向已核验的本订单收款方转账。此页面不提供未经核准的银行账号；上传截图不代表到账。</view><view wx:if="{{!wechat &amp;&amp; !simulator &amp;&amp; !bank}}" class="note">真实支付通道尚未启用。工程验收请由授权财务使用测试工具。</view><button bindtap="cancel" disabled="{{busy}}">申请取消订单</button></view><view wx:if="{{payment}}" class="card"><view>支付渠道 {{payment.channel}}<text wx:if="{{simulator &amp;&amp; payment.channel==='WECHAT'}}">（演示模拟，非真实资金）</text>；状态 {{payment.state}}</view><button wx:if="{{payment.channel==='WECHAT'}}" bindtap="queryPay" disabled="{{busy}}">核查微信付款结果</button></view><view wx:for="{{shipments}}" wx:key="id" class="card"><view class="mono">发货批次 {{item.id}}</view><view>{{item.method}} · {{item.state}}</view><view>{{item.carrier}} {{item.trackingNo}} {{item.pickupLocation}}</view><button wx:if="{{item.method==='SHIP' &amp;&amp; item.state!=='RECEIVED'}}" data-id="{{item.id}}" bindtap="receive" disabled="{{busy}}">确认该批全部收货</button><button wx:if="{{item.method==='PICKUP' &amp;&amp; item.state==='READY'}}" data-id="{{item.id}}" bindtap="code" disabled="{{busy}}">查看本人提货码</button></view><view wx:if="{{pickup}}" class="card"><view class="status">提货码 {{pickup}}</view><view>仅现场交付时提供给商家，已核销不可重复使用。</view></view><button wx:if="{{order.paymentState==='PAID'}}" bindtap="aftersales">申请售后</button><view wx:for="{{refunds}}" wx:key="id" class="card" data-id="{{item.id}}" bindtap="openAf"><view>{{item.stateText}}</view><view>{{item.reason}}</view><view class="muted">点击查看进度 / 申诉 / 退回</view></view></block></view>
+<import src="/templates/state.wxml"/>
+<view class="page">
+  <template is="pageState" data="{{authState, error, errorRef}}"/>
+
+  <block wx:if="{{order}}">
+    <view class="card">
+      <view class="row-between" style="padding-bottom:14rpx;border-bottom:1rpx solid #f2f2f2">
+        <view>
+          <view class="order-state" style="font-size:34rpx">{{order.stateText}}</view>
+          <view class="muted" style="margin-top:4rpx">支付状态：{{order.paymentStateText}}</view>
+        </view>
+        <view>
+          <text wx:if="{{order.sceneText}}" class="tag {{order.scene === 'CLEARANCE' ? 'tag-red' : 'tag-blue'}}">{{order.sceneText}}</text>
+          <text wx:if="{{order.deliveryBadge}}" class="tag {{order.isPickup ? 'tag-orange' : 'tag-gray'}}">{{order.deliveryBadge}}</text>
+        </view>
+      </view>
+      <view class="kv">
+        <text class="k">订单编号</text>
+        <text class="v mono">{{order.id}}</text>
+      </view>
+      <view wx:if="{{order.createdText}}" class="kv">
+        <text class="k">下单时间</text>
+        <text class="v">{{order.createdText}}</text>
+      </view>
+      <view wx:if="{{order.state === 'PENDING_PAYMENT' &amp;&amp; order.payDeadlineText}}" class="kv">
+        <text class="k">锁库截止</text>
+        <text class="v">{{order.payDeadlineText}}</text>
+      </view>
+    </view>
+
+    <view class="card">
+      <view class="row-between" style="margin-bottom:8rpx">
+        <text style="font-size:28rpx;font-weight:600">{{order.isPickup ? '自提门店与提货人快照' : '收货地址信息'}}</text>
+        <text wx:if="{{order.deliveryBadge}}" class="tag {{order.isPickup ? 'tag-orange' : 'tag-blue'}}">{{order.deliveryBadge}}</text>
+      </view>
+
+      <block wx:if="{{order.isPickup}}">
+        <view wx:if="{{order.pickupPointName}}" class="kv">
+          <text class="k">自提门店</text>
+          <text class="v" style="font-weight:600">{{order.pickupPointName}}</text>
+        </view>
+        <view class="kv">
+          <text class="k">自提地址</text>
+          <text class="v">{{order.pickupAddress || '到店自提'}}</text>
+        </view>
+        <view wx:if="{{order.pickupPointPhone}}" class="kv">
+          <text class="k">门店电话</text>
+          <text class="v">{{order.pickupPointPhone}}</text>
+        </view>
+        <view wx:if="{{order.pickupPointHours}}" class="kv">
+          <text class="k">营业时间</text>
+          <text class="v">{{order.pickupPointHours}}</text>
+        </view>
+        <view class="kv">
+          <text class="k">提货联系</text>
+          <text class="v">{{order.delivery.receiver}} · {{order.delivery.phone}}</text>
+        </view>
+      </block>
+
+      <block wx:else="">
+        <view class="kv">
+          <text class="k">收货联系</text>
+          <text class="v">{{order.delivery.receiver}} · {{order.delivery.phone}}</text>
+        </view>
+        <view class="kv">
+          <text class="k">收货地址</text>
+          <text class="v">{{order.delivery.address}}</text>
+        </view>
+      </block>
+    </view>
+
+    <view class="card">
+      <view class="label" style="margin-top:0">成交商品清单</view>
+      <view wx:for="{{order.lines}}" wx:key="lineId" class="line">
+        <view class="row-between">
+          <text style="flex:1;font-weight:500">{{item.title}} × {{item.quantity}}</text>
+          <text style="font-weight:600">¥{{item.goodsText}}</text>
+        </view>
+        <view wx:if="{{item.disclosureSnapshot}}" style="margin-top:8rpx;text-align:right">
+          <text class="text-link" style="margin:0" data-id="{{item.lineId}}" bindtap="history">查看下单时成交快照 ›</text>
+        </view>
+      </view>
+      <view style="margin-top:12rpx">
+        <view class="summary-row">
+          <text class="muted">商品货款</text>
+          <text>¥{{order.goodsText}}</text>
+        </view>
+        <view class="summary-row">
+          <text class="muted">运费</text>
+          <text>{{order.isPickup &amp;&amp; order.freightCents === 0 ? '¥0.00（自提免运费）' : '¥' + order.freightText}}</text>
+        </view>
+        <view class="summary-row" style="padding-top:12rpx;border-top:1rpx solid #f0f0f0">
+          <text style="font-weight:600">订单总额</text>
+          <text class="price">¥{{order.totalText}}</text>
+        </view>
+      </view>
+    </view>
+
+    <view wx:if="{{historyView}}" class="card">
+      <view class="row-between" style="margin-bottom:8rpx">
+        <text class="status">{{historyView.title}} · 下单时披露快照</text>
+        <text class="muted" bindtap="closeHistory">收起</text>
+      </view>
+      <text selectable="{{true}}" class="mono">{{historyView.text}}</text>
+      <view wx:if="{{historyView.images &amp;&amp; historyView.images.length}}" style="margin-top:12rpx">
+        <button wx:for="{{historyView.images}}" wx:key="*this" size="mini" data-id="{{item}}" bindtap="historyImage" disabled="{{busy}}">查看成交图片 {{index + 1}}</button>
+      </view>
+    </view>
+
+    <view wx:if="{{order.state === 'PENDING_PAYMENT'}}" class="card">
+      <view class="label" style="margin-top:0">订单支付</view>
+      <button wx:if="{{wechat &amp;&amp; (!payment || payment.channel === 'WECHAT')}}" class="primary" bindtap="pay" disabled="{{busy}}">微信支付</button>
+      <button wx:if="{{simulator &amp;&amp; (!payment || payment.channel === 'WECHAT')}}" class="primary" bindtap="simulatePay" disabled="{{busy}}">模拟微信支付（演示，不扣款）</button>
+      <view wx:if="{{simulator}}" class="note">演示专用模拟微信支付通道：不唤起微信收银台，不发生真实扣款，仍经服务端预支付与渠道查单核验。</view>
+      <button wx:if="{{bank &amp;&amp; (!payment || payment.channel === 'BANK')}}" class="secondary" bindtap="voucher" disabled="{{busy}}">上传银行转账凭证</button>
+      <view wx:if="{{bank}}" class="note">仅向已核验的本订单收款方转账。此页面不提供未经核准的银行账号；上传截图不代表到账。</view>
+      <view wx:if="{{!wechat &amp;&amp; !simulator &amp;&amp; !bank}}" class="note">真实支付通道尚未启用。工程验收请由授权财务使用测试工具。</view>
+      <button bindtap="cancel" disabled="{{busy}}">申请取消订单</button>
+    </view>
+
+    <view wx:if="{{payment}}" class="card">
+      <view class="row-between">
+        <view>
+          <text style="font-weight:600">支付渠道：{{payment.channelText}}</text>
+          <text wx:if="{{simulator &amp;&amp; payment.channel === 'WECHAT'}}" class="tag tag-orange" style="margin-left:8rpx">演示模拟·非真实资金</text>
+        </view>
+        <text class="status">{{payment.stateText}}</text>
+      </view>
+      <button wx:if="{{payment.channel === 'WECHAT'}}" class="secondary" bindtap="queryPay" disabled="{{busy}}">核查微信付款结果</button>
+    </view>
+
+    <view wx:for="{{shipments}}" wx:key="id" class="card">
+      <view class="row-between" style="margin-bottom:8rpx">
+        <view>
+          <text class="tag {{item.isPickup ? 'tag-orange' : 'tag-blue'}}">{{item.methodText}}</text>
+          <text class="mono">批次 {{item.id}}</text>
+        </view>
+        <text class="status">{{item.stateText}}</text>
+      </view>
+      <block wx:if="{{item.isPickup}}">
+        <view class="kv">
+          <text class="k">自提地点</text>
+          <text class="v">{{item.pickupLocation || order.pickupPointName || order.pickupAddress}}</text>
+        </view>
+        <view wx:if="{{item.pickupExpiresText}}" class="kv">
+          <text class="k">提货截止</text>
+          <text class="v">{{item.pickupExpiresText}}</text>
+        </view>
+      </block>
+      <block wx:else="">
+        <view class="kv">
+          <text class="k">物流单号</text>
+          <text class="v">{{item.carrier}} {{item.trackingNo}}</text>
+        </view>
+      </block>
+      <button wx:if="{{item.method === 'SHIP' &amp;&amp; item.state !== 'RECEIVED'}}" class="primary" data-id="{{item.id}}" bindtap="receive" disabled="{{busy}}">确认该批全部收货</button>
+      <button wx:if="{{item.method === 'PICKUP' &amp;&amp; item.state === 'READY'}}" class="primary" data-id="{{item.id}}" bindtap="code" disabled="{{busy}}">查看本人提货码</button>
+    </view>
+
+    <view wx:if="{{pickup}}" class="code-panel">
+      <view style="font-weight:600">本人现场提货码</view>
+      <view class="code-num">{{pickup}}</view>
+      <view class="muted">请仅在到店清点货物无误后出示给店员核销；已核销不可重复使用。</view>
+    </view>
+
+    <button wx:if="{{order.paymentState === 'PAID'}}" class="secondary" bindtap="aftersales">申请售后 / 退款</button>
+
+    <view wx:for="{{refunds}}" wx:key="id" class="card" data-id="{{item.id}}" bindtap="openAf">
+      <view class="row-between">
+        <text style="font-weight:600">{{item.typeText || '售后单'}} · {{item.stateText}}</text>
+        <text class="arrow">查看进度 ›</text>
+      </view>
+      <view class="muted" style="margin-top:6rpx">{{item.reason}}</view>
+    </view>
+  </block>
+
+  <button bindtap="load" loading="{{busy}}">刷新订单状态</button>
+</view>

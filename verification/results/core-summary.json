@@ -18,6 +18,6 @@
       "exit_code": 0
     }
   },
-  "seconds": 8.69,
+  "seconds": 8.31,
   "test_storage": "MemoryUnitOfWork; FileUnitOfWork restart. WeChat crypto uses generated test keys and fake Wire, NOT live provider. NOT MySQL."
 }

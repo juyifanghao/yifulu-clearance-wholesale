@@ -5,6 +5,7 @@ Page({
   data: {
     merchantId: "",
     shop: null,
+    pickupPoints: [],
     shopCategories: [],
     names: {},
     scene: "",
@@ -57,9 +58,13 @@ Page({
           api.request("/api/categories"),
         ]);
         const names = ui.categoryNames(categories);
+        const pickupPoints = Array.isArray(shop.pickupPoints)
+          ? shop.pickupPoints.filter((p) => p && p.enabled !== false)
+          : [];
         this.setData({
           shop,
           names,
+          pickupPoints,
           shopCategories: (shop.categories || []).map((c) => names[c] || c),
         });
         if (typeof wx.setNavigationBarTitle === "function" && shop.shopName) {

@@ -82,6 +82,16 @@ const MESSAGES = {
   UNSUPPORTED_FILE_TYPE: "仅支持上传 JPEG 或 PNG 格式图片",
   INVALID_PICKUP_CODE: "提货码不正确，请核对后重试",
   PICKUP_CODE_EXPIRED: "提货码已过期，请刷新重新获取",
+  PICKUP_POINT_REQUIRED: "请选择自提门店后再生成报价",
+  PICKUP_POINT_DISABLED: "所选自提门店已暂停服务，请切换其他自提门店",
+  INVALID_PICKUP_POINT: "所选自提门店不可用，请重新选择自提门店",
+  PICKUP_POINT_NOT_FOUND: "所选自提门店不存在或已下线，请重新选择",
+  PICKUP_POINT_MERCHANT_MISMATCH: "所选自提门店不属于当前结算店铺，请重新选择",
+  PICKUP_POINT_MISMATCH: "自提门店选择信息不一致，请重新生成报价",
+  PICKUP_CODE_UNAVAILABLE: "当前批次尚未备妥自提或提货码已失效，请刷新订单查看",
+  PICKUP_ALREADY_USED_OR_UNAVAILABLE: "该提货码已核销或当前不可使用",
+  PICKUP_REQUIRES_HANDOVER: "门店自提订单请出示提货码由门店核销交付",
+  AFTERSALES_BLOCKS_HANDOVER: "订单存在处理中的售后，暂不可核销提货",
 };
 
 const FIELD_NAMES = {
@@ -90,6 +100,11 @@ const FIELD_NAMES = {
   RECEIVER: "收货人",
   PHONE: "联系电话",
   ADDRESS: "地址或自提说明",
+  PICKUP_POINT_ID: "自提门店",
+  PICKUP_POINT_NAME: "自提门店名称",
+  PICKUP_POINT_ADDRESS: "自提门店地址",
+  PICKUP_POINT_PHONE: "自提门店电话",
+  PICKUP_POINT_HOURS: "自提门店营业时间",
   REASON: "原因说明",
   MESSAGE: "留言内容",
   CARRIER: "物流公司",

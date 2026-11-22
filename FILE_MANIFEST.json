@@ -8,8 +8,8 @@
     "commands": 55,
     "openapi_paths": 80,
     "mini_pages": 12,
-    "admin_web_source_files": 30,
-    "static_console_files": 3
+    "admin_web_source_files": 29,
+    "static_console_files": 0
   },
   "files": [
     {
@@ -234,8 +234,8 @@
     },
     {
       "path": "clients/mini-program/app.wxss",
-      "bytes": 10365,
-      "sha256": "153ec40a8ceddefdc94a1e6aeb2cf9922b5c7e69f284b86f5d63373b00712601"
+      "bytes": 10998,
+      "sha256": "00c488f0f8bdf1aa7e16ec5dab630b21f080b1a2003a8117283d44047e0cd817"
     },
     {
       "path": "clients/mini-program/components/seller-badge/index.js",
@@ -314,18 +314,18 @@
     },
     {
       "path": "clients/mini-program/pages/checkout/index.js",
-      "bytes": 5978,
-      "sha256": "37ffb2594547fcab355b46f16af053567b0225c2614f39d198015e14923c2a8b"
+      "bytes": 8880,
+      "sha256": "528d8565c0f576aee4b8b8fdc9b398b95138c9b0b95330bc7d409841597bcc2d"
     },
     {
       "path": "clients/mini-program/pages/checkout/index.json",
-      "bytes": 47,
-      "sha256": "f2e9b387be7f1ee7b748dbc1c6193100374aa686029b682bec1d8a1a729f331f"
+      "bytes": 128,
+      "sha256": "4d254f8ef8a48e7cfc165f1a84e914f62bb55c3764d4a1d320f3f361fb36b699"
     },
     {
       "path": "clients/mini-program/pages/checkout/index.wxml",
-      "bytes": 4849,
-      "sha256": "d1b043fd580ebeae4433c9d6fa05c98ebe42224e7a3f442989d6155cac4399f3"
+      "bytes": 6970,
+      "sha256": "2987fbd6b52722545178af57b0251394db3a734f785c1bc704e802c5dcda10a0"
     },
     {
       "path": "clients/mini-program/pages/checkout/index.wxss",
@@ -354,8 +354,8 @@
     },
     {
       "path": "clients/mini-program/pages/detail/index.js",
-      "bytes": 9193,
-      "sha256": "197815727224267605f482edfba709a91dbd7bdb20b41b27f1f61a3876c3a835"
+      "bytes": 9570,
+      "sha256": "8e666d11a57a928a2a9335474b081264105af8b8eb2511af7ce921977369b04e"
     },
     {
       "path": "clients/mini-program/pages/detail/index.json",
@@ -364,8 +364,8 @@
     },
     {
       "path": "clients/mini-program/pages/detail/index.wxml",
-      "bytes": 11445,
-      "sha256": "cf9eb5a664c7f23c68f2099c01822674e448e590860633c0eb6a333ef9afea6c"
+      "bytes": 12357,
+      "sha256": "f2d0792cb38fd44bc5301bfe3ae5140ad57735ab00b377c24ae7d943421643bd"
     },
     {
       "path": "clients/mini-program/pages/detail/index.wxss",
@@ -414,18 +414,18 @@
     },
     {
       "path": "clients/mini-program/pages/order/index.js",
-      "bytes": 7007,
-      "sha256": "653467ecf43b5f3cb1b970016748d9f8540ac64f5d0ef3c340b2f29528fb6e7e"
+      "bytes": 9872,
+      "sha256": "b44cf161116e0b6f24053723b5b4f7c8221e281e33b5ab70fdb64969825fba64"
     },
     {
       "path": "clients/mini-program/pages/order/index.json",
-      "bytes": 50,
-      "sha256": "d2001b594d1e00e887ecaa4f1941164e8e41eb4e8854819b9f6e906c0e41eb3b"
+      "bytes": 83,
+      "sha256": "d020532d2e231f499630181f77c6f28a1a882ec8a770d2530c5eaad01cf32713"
     },
     {
       "path": "clients/mini-program/pages/order/index.wxml",
-      "bytes": 3605,
-      "sha256": "66bbb1be0b73b96c8ccd7a1c74316b1bb7b76381d428ccac4086ce9d195a5202"
+      "bytes": 9206,
+      "sha256": "9422ad712910a1739e8676099f06ca5fb127ceb8e1feab47a8e3d1f305daf862"
     },
     {
       "path": "clients/mini-program/pages/order/index.wxss",
@@ -434,8 +434,8 @@
     },
     {
       "path": "clients/mini-program/pages/orders/index.js",
-      "bytes": 3804,
-      "sha256": "caa1184fa0f0251c2beae25728bc2b89e5f1f337d8e7ea445c8c992d8d4cdc16"
+      "bytes": 4121,
+      "sha256": "33fd9c73f32df2c3fe79dc836ae8d35d91c851669da92be85f25717b9d78b9fc"
     },
     {
       "path": "clients/mini-program/pages/orders/index.json",
@@ -444,8 +444,8 @@
     },
     {
       "path": "clients/mini-program/pages/orders/index.wxml",
-      "bytes": 2600,
-      "sha256": "5268f7479ee8df0ec345ada886a7cec81570a5cbf215cdc05029d0081c081e89"
+      "bytes": 2811,
+      "sha256": "e484057c80d3195280af63d9a6505f7ca5b6b73cf3b481fad90ecdb6e9f3fd47"
     },
     {
       "path": "clients/mini-program/pages/orders/index.wxss",
@@ -474,8 +474,8 @@
     },
     {
       "path": "clients/mini-program/pages/shop/index.js",
-      "bytes": 2582,
-      "sha256": "a03a8ecded8c9bd5d73e50ecc10eae984b32c87223e656879351e25b3965515d"
+      "bytes": 2776,
+      "sha256": "c58f692ee7f7b323febab71360ba8c18c5e8473ec9b250b08cf79efbae01c698"
     },
     {
       "path": "clients/mini-program/pages/shop/index.json",
@@ -484,8 +484,8 @@
     },
     {
       "path": "clients/mini-program/pages/shop/index.wxml",
-      "bytes": 1878,
-      "sha256": "852485119821caee6e80ddacadffc5b4b329af664c978b5d2277355ba09a3de5"
+      "bytes": 2575,
+      "sha256": "974cdef022254345263f75fc7e9f969d5db606b8572aaaad6579f4db9ca86d51"
     },
     {
       "path": "clients/mini-program/pages/shop/index.wxss",
@@ -539,8 +539,8 @@
     },
     {
       "path": "clients/mini-program/utils/errors.js",
-      "bytes": 7758,
-      "sha256": "79567c3c8bc558cbe31622048feb929d4ea5ad824983f4f1d7a0e08f438467df"
+      "bytes": 8862,
+      "sha256": "9234fb1e4f5b15ca064e9417743c59a44d701a034f9a6ae431b263818ad93d28"
     },
     {
       "path": "clients/mini-program/utils/ui.js",
@@ -580,7 +580,7 @@
     {
       "path": "docs/00-交付与验证报告.md",
       "bytes": 5892,
-      "sha256": "0cf91bdd3daffefdbc25e71cc34b94c2038b146837bad5a4be53c06ba9c720d6"
+      "sha256": "a7d627ad0ed06cc93de2f0c5a4178fb18d6e87c6c45b58d79b6a2fe35db2c714"
     },
     {
       "path": "docs/01-产品PRD-v1.1-工程评审修订版.md",
@@ -855,7 +855,7 @@
     {
       "path": "docs/实施验收报告-v2.1.md",
       "bytes": 2835,
-      "sha256": "9c7810af9c48c66c68a7aa372574a7c4f4d941cf77bd5f93a4c36930e272bd78"
+      "sha256": "d5223a6832614028b7881e41522997acd00e08cb858b20a8b58d530d69cf51be"
     },
     {
       "path": "docs/微信接入与资金边界.md",
@@ -1564,8 +1564,8 @@
     },
     {
       "path": "verification/js/client-verification.cjs",
-      "bytes": 40054,
-      "sha256": "5b0dcf0a6820eebece5858e2b17bef2f0a128b48191b856e0d8c93bbc4013163"
+      "bytes": 57533,
+      "sha256": "2a606d651e252f0016d5ee2b406a08d9ddcd3328728510ad14c36149173a1c91"
     },
     {
       "path": "verification/js/supplier-console-smoke.mjs",

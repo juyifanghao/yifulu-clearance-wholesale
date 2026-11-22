@@ -149,3 +149,12 @@ navigator.link,.text-link{display:inline-block;color:#2f6fbf;margin:8rpx 16rpx 8
 .order-head{display:flex;justify-content:space-between;align-items:center;font-size:24rpx;color:#888;margin-bottom:10rpx}
 .order-state{color:#ff6a00;font-weight:600}
 .summary-row{display:flex;justify-content:space-between;align-items:center;padding:8rpx 0;font-size:26rpx}
+
+/* 自提门店卡片与核销码 */
+.pickup-list{margin:8rpx 0 12rpx}
+.pickup-card{border:2rpx solid #e5e6eb;border-radius:10rpx;padding:16rpx 18rpx;margin-top:12rpx;background:#fafafa}
+.pickup-card.active{border-color:#ff6a00;background:#fff7f0}
+.pickup-brief{padding:12rpx 16rpx;background:#f7f8fa;border-radius:8rpx;margin-top:8rpx}
+.pickup-meta{color:#666;font-size:22rpx;margin-top:4rpx;word-break:break-all}
+.code-panel{background:#fff7e8;border:2rpx dashed #ff6a00;border-radius:12rpx;padding:22rpx;text-align:center;margin:16rpx 0}
+.code-num{font-size:44rpx;font-weight:700;color:#d4380d;letter-spacing:4rpx;margin:8rpx 0}

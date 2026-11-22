@@ -1,3 +1,4 @@
 {
-  "navigationBarTitleText": "订单与支付"
+  "navigationBarTitleText": "订单与支付",
+  "enablePullDownRefresh": true
 }

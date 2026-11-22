@@ -13,7 +13,18 @@
       <text class="k">联系电话</text>
       <text class="v seller-link" bindtap="call">{{shop.servicePhone}}（点击拨打）</text>
     </view>
-    <view wx:if="{{shop.pickupAddress}}" class="kv">
+    <view wx:if="{{pickupPoints.length}}" style="margin-top:12rpx">
+      <view style="font-weight:600;font-size:24rpx;color:#333">可自提门店（{{pickupPoints.length}}家）</view>
+      <view wx:for="{{pickupPoints}}" wx:for-item="store" wx:key="id" class="pickup-brief">
+        <view class="row-between">
+          <text style="font-weight:600;font-size:25rpx">{{store.name}}</text>
+          <text wx:if="{{store.contactPhone}}" class="muted">{{store.contactPhone}}</text>
+        </view>
+        <view class="pickup-meta">{{store.address}}</view>
+        <view wx:if="{{store.businessHours}}" class="pickup-meta">营业时间：{{store.businessHours}}</view>
+      </view>
+    </view>
+    <view wx:elif="{{shop.pickupAddress}}" class="kv">
       <text class="k">自提地点</text>
       <text class="v">{{shop.pickupAddress}}</text>
     </view>

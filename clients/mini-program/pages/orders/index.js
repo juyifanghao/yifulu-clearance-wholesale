@@ -38,6 +38,13 @@ function decorateOrder(x) {
   );
   const totalPieces = lines.reduce((sum, l) => sum + (l.quantity || 0), 0);
   const subStatus = fulfillmentLabel(x);
+  const d = x.delivery || {};
+  const isPickup = d.method === "PICKUP";
+  const pickupPointSummary = isPickup
+    ? d.pickupPointName
+      ? d.pickupPointName + (d.address ? " · " + d.address : "")
+      : d.address || ""
+    : "";
   return Object.assign({}, x, {
     lines,
     previewLines: lines.slice(0, 3),
@@ -50,7 +57,13 @@ function decorateOrder(x) {
     subStatusText: subStatus,
     paymentStateText: state(x.paymentState),
     sceneText: ui.label("sceneShort", x.scene),
-    deliveryText: x.delivery ? ui.label("delivery", x.delivery.method) : "",
+    isPickup,
+    deliveryText: isPickup
+      ? "门店自提"
+      : d.method
+        ? ui.label("delivery", d.method)
+        : "",
+    pickupPointSummary,
     createdText: ui.timeText(x.createdAt),
   });
 }

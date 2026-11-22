@@ -1,13 +1,36 @@
 const ui = require("../../utils/ui");
 const { api, run, money, form } = ui;
 
+function normalizePickupPoints(rawList, activeId) {
+  const clean = (Array.isArray(rawList) ? rawList : []).filter(
+    (p) => p && p.id && p.enabled !== false,
+  );
+  const chosenId =
+    clean.some((p) => p.id === activeId)
+      ? activeId
+      : clean.length
+        ? clean[0].id
+        : "";
+  const list = clean.map((p) =>
+    Object.assign({}, p, {
+      selected: p.id === chosenId,
+    }),
+  );
+  const selected = list.find((p) => p.id === chosenId) || null;
+  return { list, chosenId, selected };
+}
+
 Page({
   data: {
     selections: [],
     previewItems: [],
     shopName: "",
+    shopMeta: null,
     shopPickupAddress: "",
     shopPhone: "",
+    pickupPoints: [],
+    pickupPointId: "",
+    selectedPickupPoint: null,
     deliveryMethods: ["SHIP", "PICKUP"],
     allowShip: true,
     allowPickup: true,
@@ -78,32 +101,44 @@ Page({
       if (!deliveryMethods.includes(method)) method = deliveryMethods[0];
 
       let shopName = (valid[0] && valid[0].merchantName) || "";
+      let sellerType = (valid[0] && valid[0].sellerType) || "";
       let shopPickupAddress = "";
       let shopPhone = "";
+      let rawPoints =
+        valid[0] && Array.isArray(valid[0].pickupPoints)
+          ? valid[0].pickupPoints
+          : [];
       if (valid[0] && valid[0].merchantId) {
         const shop = await api
           .request("/api/shops/" + encodeURIComponent(valid[0].merchantId))
           .catch(() => null);
         if (shop) {
           shopName = shop.shopName || shopName;
+          sellerType = shop.sellerType || sellerType;
           shopPickupAddress = shop.pickupAddress || "";
           shopPhone = shop.servicePhone || "";
+          if (Array.isArray(shop.pickupPoints)) {
+            rawPoints = shop.pickupPoints;
+          }
         }
       }
-      const nextAddress =
-        method === "PICKUP" && !this.data.address
-          ? shopPickupAddress || "到店自提"
-          : this.data.address;
+      const { list, chosenId, selected } = normalizePickupPoints(
+        rawPoints,
+        this.data.pickupPointId,
+      );
       this.setData({
         previewItems,
         shopName,
+        shopMeta: sellerType ? { sellerType } : null,
         shopPickupAddress,
         shopPhone,
+        pickupPoints: list,
+        pickupPointId: chosenId,
+        selectedPickupPoint: selected,
         deliveryMethods,
         allowShip: deliveryMethods.includes("SHIP"),
         allowPickup: deliveryMethods.includes("PICKUP"),
         method,
-        address: nextAddress,
       });
     } catch (ignored) {
       /* 摘要辅助查询失败不阻断服务端 checkout.preview 主链路。 */
@@ -115,36 +150,96 @@ Page({
   pickMethod(e) {
     const next = e.currentTarget.dataset.method;
     if (!next || !this.data.deliveryMethods.includes(next)) return;
-    let address = this.data.address;
-    if (next === "PICKUP" && !address) {
-      address = this.data.shopPickupAddress || "到店自提";
-    } else if (
-      next === "SHIP" &&
-      (address === "到店自提" || address === this.data.shopPickupAddress)
-    ) {
-      address = "";
-    }
-    this.setData({ method: next, address, quote: null });
+    const { list, chosenId, selected } = normalizePickupPoints(
+      this.data.pickupPoints,
+      this.data.pickupPointId,
+    );
+    this.setData({
+      method: next,
+      pickupPoints: list,
+      pickupPointId: chosenId,
+      selectedPickupPoint: selected,
+      quote: null,
+    });
   },
   pick(e) {
     const next = this.data.deliveryMethods[Number(e.detail.value)] || "SHIP";
     this.pickMethod({ currentTarget: { dataset: { method: next } } });
   },
+  selectPickupPoint(e) {
+    const nextId =
+      e && e.currentTarget && e.currentTarget.dataset
+        ? e.currentTarget.dataset.id
+        : "";
+    if (!nextId) return Promise.resolve();
+    const { list, chosenId, selected } = normalizePickupPoints(
+      this.data.pickupPoints,
+      nextId,
+    );
+    if (!selected || chosenId !== nextId) return Promise.resolve();
+    if (chosenId === this.data.pickupPointId && this.data.quote) {
+      return Promise.resolve();
+    }
+    const hadQuote = Boolean(this.data.quote);
+    const hasContact =
+      Boolean(String(this.data.receiver || "").trim()) &&
+      Boolean(String(this.data.phone || "").trim());
+    this.setData({
+      pickupPoints: list,
+      pickupPointId: chosenId,
+      selectedPickupPoint: selected,
+      quote: null,
+    });
+    if (this.data.method === "PICKUP" && (hadQuote || hasContact)) {
+      return this.preview();
+    }
+    return Promise.resolve();
+  },
   preview() {
     return run(this, async () => {
-      const addressValue =
-        this.data.method === "PICKUP" && !String(this.data.address || "").trim()
-          ? this.data.shopPickupAddress || "到店自提"
-          : this.data.address;
-      const q = await api.command("checkout.preview", {
-        selections: this.data.selections,
-        delivery: {
-          method: this.data.method,
-          receiver: this.data.receiver,
-          phone: this.data.phone,
-          address: addressValue,
-        },
-      });
+      let payload;
+      if (this.data.method === "PICKUP") {
+        const points = this.data.pickupPoints || [];
+        if (points.length > 0) {
+          const pointId = this.data.pickupPointId || points[0].id;
+          payload = {
+            selections: this.data.selections,
+            pickupPointId: pointId,
+            delivery: {
+              method: "PICKUP",
+              receiver: this.data.receiver,
+              phone: this.data.phone,
+              address: "",
+              pickupPointId: pointId,
+            },
+          };
+        } else {
+          const fallbackAddress =
+            this.data.shopPickupAddress ||
+            String(this.data.address || "").trim() ||
+            "到店自提";
+          payload = {
+            selections: this.data.selections,
+            delivery: {
+              method: "PICKUP",
+              receiver: this.data.receiver,
+              phone: this.data.phone,
+              address: fallbackAddress,
+            },
+          };
+        }
+      } else {
+        payload = {
+          selections: this.data.selections,
+          delivery: {
+            method: "SHIP",
+            receiver: this.data.receiver,
+            phone: this.data.phone,
+            address: this.data.address,
+          },
+        };
+      }
+      const q = await api.command("checkout.preview", payload);
       const pricingMap = {};
       for (const p of q.pricingBreakdown || []) {
         pricingMap[p.lineId] = p;
@@ -157,17 +252,18 @@ Page({
           explain: p ? p.explain : "",
         });
       });
+      const qDelivery = q.delivery || payload.delivery;
       this.setData({
-        address: addressValue,
         quote: Object.assign({}, q, {
+          delivery: qDelivery,
           goodsText: money(q.goodsCents),
           freightText: money(q.freightCents),
           totalText: money(q.totalCents),
           expiresText: ui.timeText(q.expiresAt),
-          deliveryText: ui.label(
-            "delivery",
-            (q.delivery && q.delivery.method) || this.data.method,
-          ),
+          deliveryText:
+            qDelivery.method === "PICKUP"
+              ? "门店自提"
+              : ui.label("delivery", qDelivery.method || this.data.method),
           lines,
         }),
       });
