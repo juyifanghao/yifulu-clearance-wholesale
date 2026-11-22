@@ -1,5 +1,6 @@
 import type {
   AfterSalesItem,
+  CategoryOption,
   DashboardSummary,
   LiveSession,
   LiveUser,
@@ -9,6 +10,7 @@ import type {
   ProductMode,
   ProductStatus,
   Quote,
+  ShopInfo,
 } from "../types";
 import type { CommandName, CommandPayloads } from "../generated/contracts";
 
@@ -23,6 +25,19 @@ const liveMode =
 const tokenKey = "yifulu.market.console.token";
 let token = sessionStorage.getItem(tokenKey) ?? "";
 
+const errorMessages: Record<string, string> = {
+  INVALID_CREDENTIALS: "账号或密码不正确，请核对后重试",
+  LOGIN_ALREADY_EXISTS: "该登录名已被注册，请直接登录或更换登录名",
+  INVALID_LOGIN: "登录名需为 3-80 位字母、数字或 _.-，且不能以 wx_ 开头",
+  PASSWORD_TOO_SHORT: "密码长度至少需要 12 位字符",
+  ACCOUNT_DISABLED: "当前账号已被停用，请联系平台管理员",
+  RATE_LIMITED: "请求过于频繁，请稍后再试",
+  FORBIDDEN: "当前账号没有执行该操作的权限",
+  SELF_APPROVAL_FORBIDDEN: "职责分离限制：不能审核本人或所属商家的申请",
+  UNIQUE_CLAIM_CONFLICT: "当前账号已提交过商家入驻申请，不可重复申请",
+  CATEGORY_NOT_ALLOWED: "所选经营类目未启用或不在允许范围内",
+};
+
 const unwrap = async <T>(response: Response): Promise<T> => {
   const body = await response.json().catch(() => ({}));
   if (!response.ok) {
@@ -31,9 +46,18 @@ const unwrap = async <T>(response: Response): Promise<T> => {
       sessionStorage.removeItem(tokenKey);
       window.dispatchEvent(new CustomEvent("market-auth-expired"));
     }
-    throw new Error(
-      body?.message || body?.code || `请求失败（${response.status}）`,
-    );
+    const code = typeof body?.code === "string" ? body.code : "";
+    const friendly = code ? errorMessages[code] : undefined;
+    const rawMessage =
+      typeof body?.message === "string" && body.message !== code
+        ? body.message
+        : "";
+    const error = new Error(
+      friendly || rawMessage || code || `请求失败（${response.status}）`,
+    ) as Error & { code?: string; status?: number };
+    error.code = code;
+    error.status = response.status;
+    throw error;
   }
   return (body?.data ?? body) as T;
 };
@@ -118,12 +142,17 @@ const mapProduct = (
       ? (rawTiers[rawTiers.length - 1]?.unitPriceCents ??
         rawTiers[0]?.unitPriceCents)
       : detail?.unitOrLotPriceCents;
-  const onHand = Number(inventory?.onHand ?? 0);
-  const reserved = Number(inventory?.reserved ?? 0);
   const saleMode =
     mode === "clearance"
       ? (text(detail?.saleMode, "PIECE") as "PIECE" | "TAKE_ALL")
       : undefined;
+  const fallbackOnHand =
+    saleMode === "TAKE_ALL"
+      ? 1
+      : Number(detail?.assets?.[0]?.quantity ?? 0);
+  const onHand =
+    inventory != null ? Number(inventory.onHand ?? 0) : fallbackOnHand;
+  const reserved = Number(inventory?.reserved ?? 0);
   const specs = detail?.specs && typeof detail.specs === "object"
     ? Object.entries(detail.specs)
         .map(([key, value]) => `${key}：${text(value)}`)
@@ -132,6 +161,7 @@ const mapProduct = (
   return {
     id: text(listing.targetId, listing.id),
     listingId: text(listing.id),
+    stockId: text(listing.stockId, text(listing.targetId, listing.id)),
     offerId: mode === "wholesale" ? text(detail?.id, listing.targetId) : undefined,
     offerVersion: mode === "wholesale" ? Number(detail?.version ?? 0) : undefined,
     listingVersion: Number(listing.version ?? 0),
@@ -369,6 +399,15 @@ export const api = {
   async resource<T = any>(kind: string, id: string): Promise<T> {
     return request<T>(`/api/resources/${kind}/${encodeURIComponent(id)}`);
   },
+  async loadShop(merchantId: string): Promise<ShopInfo | null> {
+    return request<ShopInfo>(
+      `/api/shops/${encodeURIComponent(merchantId)}`,
+    ).catch(() => null);
+  },
+  async loadCategories(scene?: string): Promise<CategoryOption[]> {
+    const query = scene ? `?scene=${encodeURIComponent(scene)}` : "";
+    return request<CategoryOption[]>(`/api/categories${query}`);
+  },
   async loadMerchants(
     scope: "platform" | "merchant" = "platform",
     merchantId?: string,
@@ -380,16 +419,22 @@ export const api = {
     scope: "platform" | "merchant",
     merchantId: string | undefined,
     merchants: Merchant[],
+    includeInventory = true,
   ): Promise<Product[]> {
     const page = await this.query<any>("listings", scope, merchantId);
     const names = new Map(merchants.map((m) => [m.id, m.name]));
-    return Promise.all(
+    const mapped = await Promise.all(
       page.items.map(async (listing, index) => {
         const kind = text(listing.scene) === "WHOLESALE" ? "offers" : "lots";
+        const targetId = text(listing.targetId);
+        const stockId = text(listing.stockId, targetId);
         const [detail, inventory] = await Promise.all([
-          this.resource(kind, text(listing.targetId)),
-          this.resource("inventory", text(listing.targetId)),
+          this.resource(kind, targetId).catch(() => undefined),
+          includeInventory
+            ? this.resource("inventory", stockId).catch(() => undefined)
+            : Promise.resolve(undefined),
         ]);
+        if (!detail) return null;
         return mapProduct(
           listing,
           detail,
@@ -400,6 +445,7 @@ export const api = {
         );
       }),
     );
+    return mapped.filter((item): item is Product => item !== null);
   },
   async loadOrders(
     scope: "platform" | "merchant",

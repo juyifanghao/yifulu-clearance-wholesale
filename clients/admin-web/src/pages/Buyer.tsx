@@ -1,7 +1,13 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { orders as orderSeed } from "../mock";
 import { api } from "../services/api";
-import type { LiveUser, Product, ToastMessage, Workspace } from "../types";
+import type {
+  CategoryOption,
+  LiveUser,
+  Product,
+  ToastMessage,
+  Workspace,
+} from "../types";
 import { ProductThumb } from "../components/ProductThumb";
 import {
   Avatar,
@@ -413,12 +419,10 @@ export function BuyerCart({
           </div>
           <button
             className="buyer-checkout-btn"
-            onClick={() => {
-              onNotify("结算页已打开", "info");
-              onBack();
-            }}
+            disabled
+            title="采购结算请使用买家微信小程序"
           >
-            去结算
+            去结算（请在微信小程序操作）
           </button>
         </>
       )}
@@ -431,10 +435,10 @@ export function BuyerOrders() {
     <div className="buyer-orders-page">
       <div className="buyer-order-tabs">
         <button className="active">全部</button>
-        <button>待付款</button>
-        <button>待发货</button>
-        <button>配送中</button>
-        <button>售后</button>
+        <button disabled>待付款</button>
+        <button disabled>待发货</button>
+        <button disabled>配送中</button>
+        <button disabled>售后</button>
       </div>
       {orderSeed.slice(0, 3).map((order) => (
         <div className="buyer-order-card" key={order.id}>
@@ -455,13 +459,9 @@ export function BuyerOrders() {
             </div>
           </div>
           <div className="buyer-order-actions">
-            <button>查看详情</button>
-            {order.status === "待付款" && (
-              <button className="primary">去付款</button>
-            )}
-            {order.status === "待发货" && (
-              <button className="primary">催发货</button>
-            )}
+            <button disabled title="离线静态预览">
+              查看详情
+            </button>
           </div>
         </div>
       ))}
@@ -472,22 +472,55 @@ export function BuyerOrders() {
 export function LiveLogin({
   onLoggedIn,
 }: {
-  onLoggedIn: (user: LiveUser) => void;
+  onLoggedIn: (user: LiveUser, registered?: boolean) => void;
 }) {
+  const [mode, setMode] = useState<"login" | "register">("login");
   const [login, setLogin] = useState("");
   const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const switchMode = (next: "login" | "register") => {
+    setMode(next);
+    setError("");
+  };
   const submit = async (event: FormEvent) => {
     event.preventDefault();
+    const normalized = login.trim().toLowerCase();
+    if (mode === "register") {
+      if (
+        !/^[a-z0-9][a-z0-9_.-]{2,79}$/.test(normalized) ||
+        normalized.startsWith("wx_")
+      ) {
+        setError("登录名需为 3-80 位字母、数字或 _.-，且不能以 wx_ 开头");
+        return;
+      }
+      if (password.length < 12) {
+        setError("密码长度至少需要 12 位字符");
+        return;
+      }
+      if (password !== confirmPassword) {
+        setError("两次输入的密码不一致，请重新确认");
+        return;
+      }
+    }
     setError("");
     setBusy(true);
     try {
-      await api.login(login, password);
-      onLoggedIn(await api.me());
+      if (mode === "register") {
+        await api.register(normalized, password);
+        onLoggedIn(await api.me(), true);
+      } else {
+        await api.login(normalized, password);
+        onLoggedIn(await api.me(), false);
+      }
     } catch (cause) {
       setError(
-        cause instanceof Error ? cause.message : "登录失败，请检查账号和密码",
+        cause instanceof Error
+          ? cause.message
+          : mode === "register"
+            ? "注册失败，请检查账号格式和密码长度"
+            : "登录失败，请检查账号和密码",
       );
     } finally {
       setBusy(false);
@@ -503,9 +536,33 @@ export function LiveLogin({
             <div className="brand-caption">双板块交易平台</div>
           </div>
         </div>
+        <div className="live-auth-tabs" role="tablist" aria-label="登录与注册切换">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === "login"}
+            className={mode === "login" ? "is-active" : ""}
+            onClick={() => switchMode("login")}
+          >
+            账号登录
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === "register"}
+            className={mode === "register" ? "is-active" : ""}
+            onClick={() => switchMode("register")}
+          >
+            注册新账号
+          </button>
+        </div>
         <div className="eyebrow">SECURE WORKSPACE</div>
-        <h1>登录管理工作台</h1>
-        <p>平台和商家账号由服务端分配工作空间与数据范围。</p>
+        <h1>{mode === "login" ? "登录管理工作台" : "注册平台与商家账号"}</h1>
+        <p>
+          {mode === "login"
+            ? "平台和商家账号由服务端分配工作空间与数据范围。"
+            : "注册后可申请商家入驻，或将账号 ID 提供给管理员授予平台岗位角色。"}
+        </p>
         <form onSubmit={submit}>
           <label>
             登录名
@@ -514,26 +571,252 @@ export function LiveLogin({
               onChange={(event) => setLogin(event.target.value)}
               autoComplete="username"
               required
-              placeholder="请输入登录名"
+              placeholder={
+                mode === "register"
+                  ? "3-80 位字母、数字或 _.-"
+                  : "请输入登录名"
+              }
             />
           </label>
           <label>
-            密码
+            {mode === "register" ? "设置密码（至少 12 位）" : "密码"}
             <input
               value={password}
               onChange={(event) => setPassword(event.target.value)}
               type="password"
-              autoComplete="current-password"
+              autoComplete={
+                mode === "register" ? "new-password" : "current-password"
+              }
               required
-              placeholder="请输入密码"
+              placeholder={
+                mode === "register" ? "请输入至少 12 位密码" : "请输入密码"
+              }
+            />
+          </label>
+          {mode === "register" && (
+            <label>
+              确认密码
+              <input
+                value={confirmPassword}
+                onChange={(event) => setConfirmPassword(event.target.value)}
+                type="password"
+                autoComplete="new-password"
+                required
+                placeholder="请再次输入密码"
+              />
+            </label>
+          )}
+          {error && <div className="live-login-error">{error}</div>}
+          <button className="btn btn-primary" disabled={busy}>
+            {busy
+              ? mode === "register"
+                ? "正在注册…"
+                : "正在登录…"
+              : mode === "register"
+                ? "注册并进入工作台"
+                : "登录并进入工作台"}
+          </button>
+        </form>
+        <small>
+          普通注册账号不会自动获得平台或商家管理权限；买家采购请使用微信小程序。
+        </small>
+      </div>
+    </div>
+  );
+}
+
+export function LiveOnboarding({
+  user,
+  onRefreshUser,
+  onLogout,
+  onNotify,
+}: {
+  user: LiveUser;
+  onRefreshUser: (next: LiveUser) => void;
+  onLogout: () => void;
+  onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
+}) {
+  const [categories, setCategories] = useState<CategoryOption[]>([]);
+  const [legalName, setLegalName] = useState("");
+  const [selectedCategories, setSelectedCategories] = useState<string[]>([
+    "GENERAL",
+  ]);
+  const [qualificationFile, setQualificationFile] = useState<File | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    api
+      .loadCategories()
+      .then((items) => {
+        if (items.length > 0) {
+          setCategories(items);
+          setSelectedCategories([items[0].code]);
+        }
+      })
+      .catch(() => undefined);
+  }, []);
+
+  const toggleCategory = (code: string) => {
+    setSelectedCategories((prev) =>
+      prev.includes(code)
+        ? prev.filter((item) => item !== code)
+        : [...prev, code],
+    );
+  };
+
+  const refreshAccess = async () => {
+    setRefreshing(true);
+    try {
+      const next = await api.me();
+      onRefreshUser(next);
+      if (!next.permissions?.length && !next.merchants?.length) {
+        onNotify("权限已刷新，当前仍未分配平台角色或商家主体", "info");
+      }
+    } catch (cause) {
+      onNotify(
+        cause instanceof Error ? cause.message : "刷新权限状态失败",
+        "warning",
+      );
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  const submitMerchantApply = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!legalName.trim()) {
+      setError("请填写企业或个体工商户法定名称");
+      return;
+    }
+    if (selectedCategories.length === 0) {
+      setError("请至少选择一个经营类目");
+      return;
+    }
+    if (!qualificationFile) {
+      setError("请上传营业执照或主体资质图片");
+      return;
+    }
+    setError("");
+    setBusy(true);
+    try {
+      const proof = await api.uploadEvidence(
+        qualificationFile,
+        "QUALIFICATION",
+      );
+      await api.runCommand("merchant.apply", {
+        legalName: legalName.trim(),
+        qualificationRef: proof.id,
+        categories: selectedCategories,
+      });
+      const updatedUser = await api.me();
+      onNotify("商家入驻申请已提交，等待平台审核", "success");
+      onRefreshUser(updatedUser);
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : "入驻申请提交失败，请重试",
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const availableCategories =
+    categories.length > 0
+      ? categories
+      : [
+          { code: "GENERAL", name: "通用百货" },
+          { code: "EQUIPMENT", name: "商用设备" },
+          { code: "PACKAGING", name: "包装耗材" },
+        ];
+
+  return (
+    <div className="live-login">
+      <div className="live-login-card live-onboarding-card">
+        <div className="live-onboarding-head">
+          <div className="brand-wrap">
+            <div className="brand-mark">易</div>
+            <div>
+              <div className="brand-name">易富路</div>
+              <div className="brand-caption">账号工作空间引导</div>
+            </div>
+          </div>
+          <button
+            type="button"
+            className="btn btn-secondary btn-logout"
+            onClick={onLogout}
+          >
+            <Icon name="logout" size={15} />
+            退出登录
+          </button>
+        </div>
+        <div className="eyebrow">ACCOUNT READY</div>
+        <h1>你好，{user.login}</h1>
+        <p>
+          当前账号尚未分配平台管理角色，也尚未绑定商家主体。网页端仅提供平台与商家后台，买家采购请使用微信小程序。
+        </p>
+        <div className="live-account-box">
+          <div>
+            <span>登录账号</span>
+            <b>{user.login}</b>
+          </div>
+          <div>
+            <span>用户 ID（供管理员授权使用）</span>
+            <code>{user.id}</code>
+          </div>
+          <button
+            type="button"
+            className="btn btn-light"
+            disabled={refreshing}
+            onClick={() => void refreshAccess()}
+          >
+            <Icon name="refresh" size={15} />
+            {refreshing ? "正在刷新…" : "刷新权限状态"}
+          </button>
+        </div>
+        <form className="live-apply-form" onSubmit={submitMerchantApply}>
+          <h2>申请成为入驻商家</h2>
+          <label>
+            企业 / 主体法定名称
+            <input
+              value={legalName}
+              onChange={(event) => setLegalName(event.target.value)}
+              placeholder="例如：赣州恒通五金制品有限公司"
+            />
+          </label>
+          <div className="live-category-group">
+            <span>申请经营类目</span>
+            <div>
+              {availableCategories.map((cat) => (
+                <label key={cat.code} className="live-category-chip">
+                  <input
+                    type="checkbox"
+                    checked={selectedCategories.includes(cat.code)}
+                    onChange={() => toggleCategory(cat.code)}
+                  />
+                  <span>
+                    {cat.name}（{cat.code}）
+                  </span>
+                </label>
+              ))}
+            </div>
+          </div>
+          <label>
+            主体营业资质图片（PNG / JPG）
+            <input
+              type="file"
+              accept="image/png,image/jpeg"
+              onChange={(event) =>
+                setQualificationFile(event.target.files?.[0] ?? null)
+              }
             />
           </label>
           {error && <div className="live-login-error">{error}</div>}
           <button className="btn btn-primary" disabled={busy}>
-            {busy ? "正在登录…" : "登录并进入工作台"}
+            {busy ? "正在提交入驻申请…" : "提交商家入驻申请"}
           </button>
         </form>
-        <small>普通注册账号只能浏览和购买，不能自动获得商家或平台权限。</small>
       </div>
     </div>
   );

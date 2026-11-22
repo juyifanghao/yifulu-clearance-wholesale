@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { api } from "../services/api";
 import type {
   AfterSalesItem,
@@ -7,6 +7,7 @@ import type {
   Order,
   Product,
   Quote,
+  ShopInfo,
   ToastMessage,
 } from "../types";
 import {
@@ -22,24 +23,58 @@ import {
 } from "../components/ui";
 import { ProductThumb } from "../components/ProductThumb";
 
+const exportOrderRows = (orders: Order[]) => {
+  const rows = [
+    ["订单号", "所属商家", "买家", "板块", "商品", "金额", "交付方式", "状态", "下单时间"],
+    ...orders.map((order) => [
+      order.id,
+      order.merchant,
+      order.buyer,
+      modeLabel[order.mode],
+      order.item,
+      String(order.amount),
+      order.delivery,
+      order.status,
+      order.createdAt,
+    ]),
+  ];
+  const csv = rows
+    .map((row) =>
+      row.map((cell) => `"${cell.replaceAll('"', '""')}"`).join(","),
+    )
+    .join("\r\n");
+  const url = URL.createObjectURL(
+    new Blob([`\uFEFF${csv}`], { type: "text/csv;charset=utf-8" }),
+  );
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `订单列表-${new Date().toISOString().slice(0, 10)}.csv`;
+  link.click();
+  URL.revokeObjectURL(url);
+};
+
 export function OrdersPage({
   orders,
   isPlatform,
-  merchantName,
-  onNotify,
 }: {
   orders: Order[];
   isPlatform: boolean;
   merchantName?: string;
-  onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
+  onNotify?: (text: string, tone?: ToastMessage["tone"]) => void;
 }) {
   const [tab, setTab] = useState("全部订单");
   const [query, setQuery] = useState("");
+  const [scene, setScene] = useState("全部场景");
+  const [detailOrder, setDetailOrder] = useState<Order | null>(null);
   const tabs = ["全部订单", "待付款", "待发货", "配送中", "售后中", "已完成"];
   const visible = orders.filter(
     (order) =>
       (tab === "全部订单" || order.status === tab) &&
-      (!query || `${order.id}${order.buyer}${order.item}`.includes(query)),
+      (scene === "全部场景" || modeLabel[order.mode] === scene) &&
+      (!query ||
+        `${order.id}${order.buyer}${order.merchant}${order.item}`.includes(
+          query,
+        )),
   );
   const pendingShipments = orders.filter(
     (order) => order.status === "待发货",
@@ -55,11 +90,16 @@ export function OrdersPage({
         title={isPlatform ? "订单监管" : "交易订单"}
         desc={
           isPlatform
-            ? "查看全平台交易状态，及时处理异常订单。"
+            ? "查看全平台交易状态，履约发货由所属商家独立执行。"
             : "跟进订单、发货和自提核销。"
         }
         action={
-          <button className="btn btn-secondary">
+          <button
+            className="btn btn-secondary"
+            disabled={visible.length === 0}
+            title={visible.length === 0 ? "当前没有可导出的订单" : undefined}
+            onClick={() => exportOrderRows(visible)}
+          >
             <Icon name="download" size={16} />
             导出订单
           </button>
@@ -74,12 +114,12 @@ export function OrdersPage({
         <div>
           <span>待发货</span>
           <b>{pendingShipments}</b>
-          <em className="warn">需要处理</em>
+          <em className="warn">需要关注</em>
         </div>
         <div>
           <span>售后中</span>
           <b>{afterSales}</b>
-          <em className="danger">请及时回复</em>
+          <em className="danger">请及时跟进</em>
         </div>
         <div>
           <span>成交额</span>
@@ -93,15 +133,19 @@ export function OrdersPage({
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="搜索订单号、买家或商品"
+            placeholder="搜索订单号、商家、买家或商品"
           />
         </div>
-        <select defaultValue="全部场景">
+        <select value={scene} onChange={(e) => setScene(e.target.value)}>
           <option>全部场景</option>
           <option>企业清仓</option>
           <option>批发市场</option>
         </select>
-        <button className="btn btn-light">
+        <button
+          className="btn btn-light"
+          disabled
+          title="按时间区间筛选将在后续步骤提供"
+        >
           <Icon name="calendar" size={16} />近 30 天
         </button>
       </div>
@@ -137,7 +181,9 @@ export function OrdersPage({
             <div className="data-tr" key={order.id}>
               <span>
                 <b>{order.id}</b>
-                <small>{modeLabel[order.mode]}</small>
+                <small>
+                  {modeLabel[order.mode]} · {order.merchant}
+                </small>
               </span>
               <span className="buyer-cell">
                 <Avatar text={order.buyer} />
@@ -163,14 +209,15 @@ export function OrdersPage({
               <span className="row-actions">
                 <button
                   className="link-button"
-                  onClick={() => onNotify(`已打开订单 ${order.id}`)}
+                  onClick={() => setDetailOrder(order)}
                 >
                   查看详情
                 </button>
                 {order.status === "待发货" && (
                   <button
-                    className="link-button link-green"
-                    onClick={() => onNotify("已打开发货面板", "info")}
+                    className="link-button"
+                    disabled
+                    title="平台仅监管订单履约，实际发货由所属商家在商家工作台执行"
                   >
                     去发货
                   </button>
@@ -183,25 +230,130 @@ export function OrdersPage({
           <EmptyState title="没有匹配订单" desc="换个状态或关键词试试" />
         )}
       </div>
+      {detailOrder && (
+        <div className="modal-backdrop" onClick={() => setDetailOrder(null)}>
+          <div
+            className="editor-modal detail-modal"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="modal-header">
+              <div>
+                <span className="eyebrow">ORDER DETAIL</span>
+                <h2>订单详情 · {detailOrder.id}</h2>
+              </div>
+              <button
+                className="icon-button"
+                onClick={() => setDetailOrder(null)}
+                aria-label="关闭订单详情"
+              >
+                <Icon name="close" size={20} />
+              </button>
+            </div>
+            <div className="editor-body detail-modal-body">
+              <dl className="detail-kv-grid">
+                <div>
+                  <dt>订单编号</dt>
+                  <dd>{detailOrder.id}</dd>
+                </div>
+                <div>
+                  <dt>所属商家</dt>
+                  <dd>{detailOrder.merchant}</dd>
+                </div>
+                <div>
+                  <dt>买家标识</dt>
+                  <dd>{detailOrder.buyer}</dd>
+                </div>
+                <div>
+                  <dt>交易板块</dt>
+                  <dd>{modeLabel[detailOrder.mode]}</dd>
+                </div>
+                <div>
+                  <dt>订单状态</dt>
+                  <dd>
+                    <StatusBadge status={detailOrder.status} />
+                  </dd>
+                </div>
+                <div>
+                  <dt>支付状态</dt>
+                  <dd>{detailOrder.paymentState || "—"}</dd>
+                </div>
+                <div>
+                  <dt>订单总额</dt>
+                  <dd>{money(detailOrder.amount)}</dd>
+                </div>
+                <div>
+                  <dt>交付方式</dt>
+                  <dd>{detailOrder.delivery}</dd>
+                </div>
+                <div>
+                  <dt>收货人 / 电话</dt>
+                  <dd>
+                    {detailOrder.deliveryInfo?.receiver || "—"} ·{" "}
+                    {detailOrder.deliveryInfo?.phone || "—"}
+                  </dd>
+                </div>
+                <div>
+                  <dt>收货或自提地址</dt>
+                  <dd>{detailOrder.deliveryInfo?.address || "—"}</dd>
+                </div>
+                <div className="full">
+                  <dt>商品明细</dt>
+                  <dd>
+                    {detailOrder.lines?.length
+                      ? detailOrder.lines
+                          .map(
+                            (line) =>
+                              `${line.title} × ${line.quantity}（已发 ${line.shipped} / 已收 ${line.received}，${money(line.amount)}）`,
+                          )
+                          .join("；")
+                      : detailOrder.item}
+                  </dd>
+                </div>
+              </dl>
+            </div>
+            <div className="modal-footer">
+              <span />
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => setDetailOrder(null)}
+              >
+                关闭
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
 
 export function MerchantsPage({
   merchants,
-  onNotify,
 }: {
   merchants: Merchant[];
-  onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
+  onNotify?: (text: string, tone?: ToastMessage["tone"]) => void;
 }) {
   const [tab, setTab] = useState("全部商家");
   const [query, setQuery] = useState("");
+  const [categoryFilter, setCategoryFilter] = useState("全部类目");
+  const [detailMerchant, setDetailMerchant] = useState<Merchant | null>(null);
+  const categories = Array.from(
+    new Set(
+      merchants
+        .flatMap((merchant) => merchant.category.split(" / "))
+        .map((item) => item.trim())
+        .filter(Boolean),
+    ),
+  );
   const visible = merchants.filter(
     (merchant) =>
       (tab === "全部商家" ||
         (tab === "待审核" && merchant.status === "PENDING") ||
         (tab === "经营中" && merchant.status === "ACTIVE") ||
         (tab === "已暂停" && merchant.status === "SUSPENDED")) &&
+      (categoryFilter === "全部类目" ||
+        merchant.category.includes(categoryFilter)) &&
       (!query ||
         `${merchant.name}${merchant.owner}${merchant.category}`.includes(
           query,
@@ -215,14 +367,14 @@ export function MerchantsPage({
       <PageTitle
         eyebrow="MERCHANTS"
         title="商家与店铺"
-        desc="审核入驻申请，管理商家经营状态和店铺资料。"
+        desc="查看商家主体与经营状态；准入审核弹窗（含收款主体与卖家类型）将在后续步骤提供。"
         action={
           <button
             className="btn btn-primary"
-            onClick={() => onNotify("入驻审核流程已打开", "info")}
+            onClick={() => setTab("待审核")}
           >
-            <Icon name="plus" size={16} />
-            查看入驻申请
+            <Icon name="filter" size={16} />
+            筛选待审核（{pending}）
           </button>
         }
       />
@@ -264,15 +416,22 @@ export function MerchantsPage({
             placeholder="搜索商家名称、负责人或类目"
           />
         </div>
-        <select defaultValue="全部类目">
+        <select
+          value={categoryFilter}
+          onChange={(e) => setCategoryFilter(e.target.value)}
+        >
           <option>全部类目</option>
-          <option>商用设备</option>
-          <option>家居百货</option>
-          <option>工业耗材</option>
+          {categories.map((cat) => (
+            <option key={cat}>{cat}</option>
+          ))}
         </select>
-        <button className="btn btn-light">
+        <button
+          className="btn btn-light"
+          disabled
+          title="输入关键词或选择类目即可实时过滤"
+        >
           <Icon name="filter" size={16} />
-          筛选
+          高级筛选
         </button>
       </div>
       <div className="table-card">
@@ -337,19 +496,24 @@ export function MerchantsPage({
               <span className="row-actions">
                 <button
                   className="link-button"
-                  onClick={() => onNotify(`已打开 ${merchant.name} 详情`)}
+                  onClick={() => setDetailMerchant(merchant)}
                 >
                   查看
                 </button>
                 {merchant.status === "PENDING" && (
                   <button
-                    className="link-button link-green"
-                    onClick={() => onNotify("审核通过，已通知商家", "success")}
+                    className="link-button"
+                    disabled
+                    title="商家准入审核弹窗（通过/驳回、收款主体与卖家类型）将在后续步骤提供"
                   >
                     审核
                   </button>
                 )}
-                <button className="icon-button small">
+                <button
+                  className="icon-button small"
+                  disabled
+                  title="暂停/恢复等更多治理操作将在后续步骤提供"
+                >
                   <Icon name="more" size={16} />
                 </button>
               </span>
@@ -358,17 +522,93 @@ export function MerchantsPage({
         </div>
         {visible.length === 0 && <EmptyState title="没有找到商家" />}
       </div>
+      {detailMerchant && (
+        <div
+          className="modal-backdrop"
+          onClick={() => setDetailMerchant(null)}
+        >
+          <div
+            className="editor-modal detail-modal"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="modal-header">
+              <div>
+                <span className="eyebrow">MERCHANT DETAIL</span>
+                <h2>{detailMerchant.name}</h2>
+              </div>
+              <button
+                className="icon-button"
+                onClick={() => setDetailMerchant(null)}
+                aria-label="关闭商家详情"
+              >
+                <Icon name="close" size={20} />
+              </button>
+            </div>
+            <div className="editor-body detail-modal-body">
+              <dl className="detail-kv-grid">
+                <div>
+                  <dt>商家主体 ID</dt>
+                  <dd>{detailMerchant.id}</dd>
+                </div>
+                <div>
+                  <dt>主账号 / 负责人</dt>
+                  <dd>{detailMerchant.owner}</dd>
+                </div>
+                <div>
+                  <dt>申请经营类目</dt>
+                  <dd>{detailMerchant.category}</dd>
+                </div>
+                <div>
+                  <dt>当前准入状态</dt>
+                  <dd>
+                    <StatusBadge
+                      status={
+                        detailMerchant.status === "ACTIVE"
+                          ? "经营中"
+                          : detailMerchant.status === "PENDING"
+                            ? "待审核"
+                            : "已暂停"
+                      }
+                    />
+                  </dd>
+                </div>
+                <div>
+                  <dt>入驻时间</dt>
+                  <dd>{detailMerchant.joinedAt}</dd>
+                </div>
+                <div>
+                  <dt>审核操作说明</dt>
+                  <dd>准入审核（含收款账户引用与卖家类型）将在后续步骤开放</dd>
+                </div>
+              </dl>
+            </div>
+            <div className="modal-footer">
+              <span />
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => setDetailMerchant(null)}
+              >
+                关闭
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
 
 export function QuotesPage({
   quotes,
-  onNotify,
 }: {
   quotes: Quote[];
-  onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
+  onNotify?: (text: string, tone?: ToastMessage["tone"]) => void;
 }) {
+  const [tab, setTab] = useState("全部询价");
+  const visible = quotes.filter(
+    (quote) => tab === "全部询价" || quote.status === tab,
+  );
   return (
     <div className="list-page">
       <PageTitle
@@ -376,7 +616,11 @@ export function QuotesPage({
         title="询价与报价"
         desc="及时回复买家，报价不会自动锁定库存。"
         action={
-          <button className="btn btn-secondary">
+          <button
+            className="btn btn-secondary"
+            disabled
+            title="高级询价筛选将在后续步骤提供"
+          >
             <Icon name="filter" size={16} />
             筛选
           </button>
@@ -395,25 +639,27 @@ export function QuotesPage({
         </div>
         <button
           className="btn btn-primary"
-          onClick={() => onNotify("已定位到待回复询价", "info")}
+          onClick={() => setTab("待回复")}
         >
-          先处理待回复
+          筛选待回复
         </button>
       </div>
       <div className="table-card">
         <div className="table-tabs large-tabs">
-          <button className="active">
-            全部询价 <em>{quotes.length}</em>
-          </button>
-          <button>
-            待回复 <em>{quotes.filter((q) => q.status === "待回复").length}</em>
-          </button>
-          <button>
-            已报价 <em>{quotes.filter((q) => q.status === "已报价").length}</em>
-          </button>
-          <button>
-            已接受 <em>{quotes.filter((q) => q.status === "已接受").length}</em>
-          </button>
+          {["全部询价", "待回复", "已报价", "已接受"].map((item) => (
+            <button
+              key={item}
+              className={tab === item ? "active" : ""}
+              onClick={() => setTab(item)}
+            >
+              {item}{" "}
+              <em>
+                {item === "全部询价"
+                  ? quotes.length
+                  : quotes.filter((q) => q.status === item).length}
+              </em>
+            </button>
+          ))}
         </div>
         <div className="data-table quotes-table">
           <div className="data-thead">
@@ -425,7 +671,7 @@ export function QuotesPage({
             <span>有效期</span>
             <span>操作</span>
           </div>
-          {quotes.map((quote) => (
+          {visible.map((quote) => (
             <div className="data-tr" key={quote.id}>
               <span>
                 <b>{quote.product}</b>
@@ -443,15 +689,9 @@ export function QuotesPage({
               <span className="muted-text">{quote.expires}</span>
               <span className="row-actions">
                 <button
-                  className="link-button link-green"
-                  onClick={() =>
-                    onNotify(
-                      quote.status === "待回复"
-                        ? "报价面板已打开"
-                        : "询价详情已打开",
-                      "info",
-                    )
-                  }
+                  className="link-button"
+                  disabled
+                  title="询盘回复请由商家在商家工作台「客户询盘」中操作"
                 >
                   {quote.status === "待回复" ? "去报价" : "查看"}
                 </button>
@@ -466,26 +706,41 @@ export function QuotesPage({
 
 export function InventoryPage({
   products,
-  merchantId,
-  onNotify,
 }: {
   products: Product[];
   merchantId?: string;
-  onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
+  onNotify?: (text: string, tone?: ToastMessage["tone"]) => void;
 }) {
+  const [query, setQuery] = useState("");
+  const [stockFilter, setStockFilter] = useState("全部库存");
+  const warningLine = api.isLive() ? 5 : 100;
   const wholesale = products.filter((item) => item.mode === "wholesale");
+  const visible = wholesale.filter((product) => {
+    if (
+      query &&
+      !`${product.title}${product.skuCode ?? ""}${product.id}`.includes(query)
+    )
+      return false;
+    if (stockFilter === "库存预警" && product.stock > warningLine) return false;
+    if (stockFilter === "库存充足" && product.stock <= warningLine)
+      return false;
+    return true;
+  });
   const available = wholesale.reduce((sum, product) => sum + product.stock, 0);
-  const warnings = wholesale.filter((product) => product.stock < 100).length;
+  const warnings = wholesale.filter(
+    (product) => product.stock <= warningLine,
+  ).length;
   return (
     <div className="list-page">
       <PageTitle
         eyebrow="INVENTORY"
         title="库存与价格"
-        desc="盘点库存、调整价格，改价后商品会重新审核。"
+        desc="查看当前商品库存状态；库存调整将在后续步骤提供，阶梯价维护请前往「商品与报价」。"
         action={
           <button
             className="btn btn-primary"
-            onClick={() => onNotify("盘点操作已打开", "info")}
+            disabled
+            title="批量库存盘点将在后续步骤提供"
           >
             <Icon name="plus" size={16} />
             库存盘点
@@ -501,7 +756,7 @@ export function InventoryPage({
         <div>
           <span>库存预警</span>
           <b className="warn-text">{warnings}</b>
-          <small>低于安全库存</small>
+          <small>低于或等于预警线（{warningLine}）</small>
         </div>
         <div>
           <span>商品 SKU 数</span>
@@ -528,14 +783,25 @@ export function InventoryPage({
         <div className="filter-bar inner-filter">
           <div className="filter-search">
             <Icon name="search" size={17} />
-            <input placeholder="搜索 SKU、商品名称" />
+            <input
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="搜索 SKU、商品名称"
+            />
           </div>
-          <select defaultValue="全部库存">
+          <select
+            value={stockFilter}
+            onChange={(event) => setStockFilter(event.target.value)}
+          >
             <option>全部库存</option>
             <option>库存预警</option>
             <option>库存充足</option>
           </select>
-          <button className="btn btn-light">
+          <button
+            className="btn btn-light"
+            disabled
+            title="更多库存筛选将在后续步骤提供"
+          >
             <Icon name="filter" size={16} />
             更多筛选
           </button>
@@ -550,7 +816,7 @@ export function InventoryPage({
             <span>更新时间</span>
             <span>操作</span>
           </div>
-          {wholesale.map((product, index) => (
+          {visible.map((product, index) => (
             <div className="data-tr" key={product.id}>
               <span className="product-info-cell">
                 <ProductThumb product={product} />
@@ -569,25 +835,31 @@ export function InventoryPage({
                 ≥ {product.minOrderQty} / 每次 {product.purchaseStep}
               </span>
               <span>
-                <b className={product.stock < 1000 ? "warning-text" : ""}>
+                <b
+                  className={
+                    product.stock <= warningLine ? "warning-text" : ""
+                  }
+                >
                   {product.stock.toLocaleString()}
                 </b>
                 <small>已售 {product.sold.toLocaleString()}</small>
               </span>
-              <span>100</span>
+              <span>{warningLine}</span>
               <span className="muted-text">
                 {product.updatedAt || `第 ${index + 1} 条`}
               </span>
               <span className="row-actions">
                 <button
                   className="link-button"
-                  onClick={() => onNotify("库存编辑器已打开", "info")}
+                  disabled
+                  title="库存增减调整弹窗将在后续步骤提供"
                 >
                   调整库存
                 </button>
                 <button
                   className="link-button link-blue"
-                  onClick={() => onNotify("价格编辑器已打开", "info")}
+                  disabled
+                  title="请前往左侧导航「商品与报价」页面维护阶梯报价"
                 >
                   改价格
                 </button>
@@ -595,6 +867,9 @@ export function InventoryPage({
             </div>
           ))}
         </div>
+        {visible.length === 0 && (
+          <EmptyState title="没有匹配的库存商品" desc="调整关键词或库存筛选试试" />
+        )}
       </div>
     </div>
   );
@@ -603,12 +878,12 @@ export function InventoryPage({
 export function AfterSalesPage({
   isPlatform,
   items: liveItems,
-  onNotify,
 }: {
   isPlatform: boolean;
   items?: AfterSalesItem[];
-  onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
+  onNotify?: (text: string, tone?: ToastMessage["tone"]) => void;
 }) {
+  const [tab, setTab] = useState("全部");
   const items: AfterSalesItem[] = api.isLive()
     ? (liveItems ?? [])
     : [
@@ -642,6 +917,10 @@ export function AfterSalesPage({
       ];
   const pending = items.filter((item) => item.status === "待处理").length;
   const disputed = items.filter((item) => item.status === "平台介入").length;
+  const resolved = items.filter((item) => item.status === "已处理").length;
+  const visible = items.filter(
+    (item) => tab === "全部" || item.status === tab,
+  );
   return (
     <div className="list-page">
       <PageTitle
@@ -649,11 +928,15 @@ export function AfterSalesPage({
         title={isPlatform ? "售后与纠纷" : "售后服务"}
         desc={
           isPlatform
-            ? "审核退款申请，处理买卖双方无法解决的纠纷。"
-            : "查看售后申请，按订单事实处理退款和退货。"
+            ? "查看售后与争议案件；争议裁决与退款执行工作流将在后续步骤提供。"
+            : "查看买家售后申请；商家售后审核与退款申请工作流将在后续步骤提供。"
         }
         action={
-          <button className="btn btn-secondary">
+          <button
+            className="btn btn-secondary"
+            disabled
+            title="售后高级筛选将在后续步骤提供"
+          >
             <Icon name="filter" size={16} />
             筛选
           </button>
@@ -683,26 +966,27 @@ export function AfterSalesPage({
       </div>
       <div className="table-card">
         <div className="table-tabs large-tabs">
-          <button className="active">
-            全部 <em>{items.length}</em>
-          </button>
-          <button>
-            待处理 <em>{pending}</em>
-          </button>
-          <button>
-            平台介入 <em>{disputed}</em>
-          </button>
-          <button>
-            已处理{" "}
-            <em>{items.filter((item) => item.status === "已处理").length}</em>
-          </button>
+          {[
+            { label: "全部", count: items.length },
+            { label: "待处理", count: pending },
+            { label: "平台介入", count: disputed },
+            { label: "已处理", count: resolved },
+          ].map((entry) => (
+            <button
+              key={entry.label}
+              className={tab === entry.label ? "active" : ""}
+              onClick={() => setTab(entry.label)}
+            >
+              {entry.label} <em>{entry.count}</em>
+            </button>
+          ))}
         </div>
-        {items.length === 0 ? (
+        {visible.length === 0 ? (
           <EmptyState
             title="暂无售后数据"
             desc={
               api.isLive()
-                ? "后端售后读模型接入后会显示真实案件"
+                ? "当前筛选条件下没有售后案件"
                 : "暂无演示案件"
             }
           />
@@ -717,7 +1001,7 @@ export function AfterSalesPage({
               <span>申请时间</span>
               <span>操作</span>
             </div>
-            {items.map((item) => (
+            {visible.map((item) => (
               <div className="data-tr" key={item.id}>
                 <span>
                   <b>{item.id}</b>
@@ -736,7 +1020,8 @@ export function AfterSalesPage({
                 <span className="row-actions">
                   <button
                     className="link-button"
-                    onClick={() => onNotify("售后详情已打开", "info")}
+                    disabled
+                    title="售后审核、争议裁决与退款申请工作流将在后续步骤提供"
                   >
                     {item.status === "已处理" ? "查看" : "去处理"}
                   </button>
@@ -763,26 +1048,77 @@ export function PermissionsPage({
   const [roleName, setRoleName] = useState("");
   const [roleCode, setRoleCode] = useState("");
   const [rolePermission, setRolePermission] = useState(
-    "platform.catalog.manage",
+    isPlatform ? "platform.catalog.manage" : "merchant.inventory.adjust",
   );
   const [roleBusy, setRoleBusy] = useState(false);
+  const [remoteRoles, setRemoteRoles] = useState<
+    Array<{ code: string; name: string; permissions: string[] }>
+  >([]);
+  const merchantId = liveUser?.merchants[0]?.id ?? "";
   const liveRoles = isPlatform
     ? (liveUser?.platformRoles ?? [])
     : (liveUser?.merchants[0]?.roles ?? []);
   const livePermissions = isPlatform
     ? (liveUser?.permissions ?? [])
     : (liveUser?.merchants[0]?.permissions ?? []);
+  const canManageRoles = !api.isLive()
+    ? true
+    : isPlatform
+      ? Boolean(livePermissions.includes("platform.role.manage"))
+      : Boolean(livePermissions.includes("merchant.staff.manage"));
+
+  useEffect(() => {
+    if (!api.isLive() || !canManageRoles) {
+      setRemoteRoles([]);
+      return;
+    }
+    let cancelled = false;
+    api
+      .query<any>(
+        "roles",
+        isPlatform ? "platform" : "merchant",
+        isPlatform ? undefined : merchantId,
+      )
+      .then((page) => {
+        if (!cancelled) {
+          setRemoteRoles(
+            page.items.map((item: any) => ({
+              code: String(item.code ?? item.id ?? ""),
+              name: String(item.name ?? item.code ?? "自定义角色"),
+              permissions: Array.isArray(item.permissions)
+                ? item.permissions
+                : [],
+            })),
+          );
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setRemoteRoles([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isPlatform, merchantId, canManageRoles]);
+
+  const scopeLabel = isPlatform
+    ? "平台"
+    : (liveUser?.merchants[0]?.name ?? "当前商家");
   const roles = api.isLive()
     ? [
         {
-          name: liveRoles.length ? liveRoles.join(" / ") : "当前账号",
-          scope: isPlatform
-            ? "平台"
-            : (liveUser?.merchants[0]?.name ?? "当前商家"),
+          name: liveRoles.length ? liveRoles.join(" / ") : "当前登录身份",
+          scope: `${scopeLabel} · 当前会话`,
           members: 1,
           permissions: livePermissions.length,
           color: "blue",
         },
+        ...remoteRoles.map((item, idx) => ({
+          name: `${item.name} (${item.code})`,
+          scope: scopeLabel,
+          members: 0,
+          permissions: item.permissions.length,
+          color: ["purple", "orange", "green"][idx % 3],
+        })),
       ]
     : isPlatform
       ? [
@@ -818,28 +1154,28 @@ export function PermissionsPage({
       : [
           {
             name: "店铺负责人",
-            scope: "华东商用设备仓",
+            scope: "演示商家",
             members: 1,
             permissions: 24,
             color: "blue",
           },
           {
             name: "商品管理员",
-            scope: "华东商用设备仓",
+            scope: "演示商家",
             members: 2,
             permissions: 12,
             color: "purple",
           },
           {
             name: "订单专员",
-            scope: "华东商用设备仓",
+            scope: "演示商家",
             members: 3,
             permissions: 9,
             color: "orange",
           },
           {
             name: "售后专员",
-            scope: "华东商用设备仓",
+            scope: "演示商家",
             members: 1,
             permissions: 8,
             color: "green",
@@ -853,15 +1189,24 @@ export function PermissionsPage({
     }
     setRoleBusy(true);
     try {
+      const normalizedCode = roleCode.trim().toUpperCase();
       if (api.isLive()) {
         await api.runCommand("role.create", {
           scopeType: isPlatform ? "PLATFORM" : "MERCHANT",
-          scopeId: isPlatform ? "" : (liveUser?.merchants[0]?.id ?? ""),
-          code: roleCode.trim().toUpperCase(),
+          scopeId: isPlatform ? "" : merchantId,
+          code: normalizedCode,
           name: roleName.trim(),
           permissions: [rolePermission],
         });
-        onNotify("角色已创建，下一次刷新后显示", "success");
+        setRemoteRoles((prev) => [
+          ...prev.filter((item) => item.code !== normalizedCode),
+          {
+            code: normalizedCode,
+            name: roleName.trim(),
+            permissions: [rolePermission],
+          },
+        ]);
+        onNotify("角色已创建并写入服务端", "success");
       } else onNotify("演示角色已创建", "success");
       setRoleModal(false);
       setRoleName("");
@@ -888,6 +1233,8 @@ export function PermissionsPage({
         action={
           <button
             className="btn btn-primary"
+            disabled={!canManageRoles}
+            title={canManageRoles ? undefined : "当前账号无角色管理权限"}
             onClick={() => setRoleModal(true)}
           >
             <Icon name="plus" size={16} />
@@ -916,7 +1263,11 @@ export function PermissionsPage({
             <div className="role-body">
               <div className="role-title">
                 <b>{role.name}</b>
-                <button className="icon-button small">
+                <button
+                  className="icon-button small"
+                  disabled
+                  title="更多角色操作将在后续步骤提供"
+                >
                   <Icon name="more" size={16} />
                 </button>
               </div>
@@ -931,7 +1282,8 @@ export function PermissionsPage({
               </div>
               <button
                 className="role-edit"
-                onClick={() => onNotify(`${role.name}权限已打开`, "info")}
+                disabled
+                title="角色成员绑定与权限编辑界面将在后续步骤提供"
               >
                 管理权限 <Icon name="arrow" size={14} />
               </button>
@@ -942,27 +1294,30 @@ export function PermissionsPage({
       <Panel
         title="最近的权限变更"
         action={
-          <button className="link-button">
+          <button
+            className="link-button"
+            disabled
+            title="完整权限审计日志查询将在后续步骤提供"
+          >
             查看全部 <Icon name="arrow" size={14} />
           </button>
         }
       >
-        <div className="audit-list">
-          <div>
-            <Avatar text="管" />
-            <span>
-              <b>平台管理员</b> 给 <strong>商品审核员</strong>{" "}
-              增加了“审核清仓商品”权限<small>今天 10:24 · 变更成功</small>
-            </span>
+        {api.isLive() ? (
+          <div className="empty-inline">
+            成员角色授权界面与权限审计时间线将在后续步骤提供。
           </div>
-          <div>
-            <Avatar text="华" />
-            <span>
-              <b>华东设备仓</b> 邀请 <strong>陈小雨</strong>{" "}
-              加入店铺，职位为“订单专员”<small>昨天 17:08 · 等待确认</small>
-            </span>
+        ) : (
+          <div className="audit-list">
+            <div>
+              <Avatar text="管" />
+              <span>
+                <b>平台管理员</b> 给 <strong>商品审核员</strong>{" "}
+                增加了“审核清仓商品”权限<small>今天 10:24 · 变更成功</small>
+              </span>
+            </div>
           </div>
-        </div>
+        )}
       </Panel>
       {roleModal && (
         <div className="modal-backdrop">
@@ -1049,75 +1404,92 @@ export function PermissionsPage({
 }
 
 export function SettingsPage({
-  onNotify,
+  isPlatform = false,
+  liveUser,
+  merchantName,
+  shopInfo,
 }: {
-  onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
+  isPlatform?: boolean;
+  liveUser?: LiveUser | null;
+  merchantName?: string;
+  shopInfo?: ShopInfo | null;
+  onNotify?: (text: string, tone?: ToastMessage["tone"]) => void;
 }) {
+  const displayShopName = isPlatform
+    ? "易富路双板块交易平台"
+    : shopInfo?.shopName || merchantName || "当前商家";
+  const displayPhone = isPlatform
+    ? "平台内控工作台"
+    : shopInfo?.servicePhone || "暂未设置客服电话";
+  const displayIntro = isPlatform
+    ? `当前登录账号：${liveUser?.login ?? "平台账号"}（角色：${liveUser?.platformRoles?.join(" / ") || "平台岗位"}）`
+    : shopInfo?.intro ||
+      (shopInfo?.pickupAddress
+        ? `默认自提地址：${shopInfo.pickupAddress}`
+        : "暂未设置店铺简介与自提地址，店铺资料编辑将在后续步骤开放。");
   return (
     <div className="list-page">
       <PageTitle
         eyebrow="SETTINGS"
-        title="系统设置"
-        desc="管理店铺资料、通知偏好和操作记录。"
+        title={isPlatform ? "系统设置" : "企业设置"}
+        desc="当前展示已生效账号与主体资料；店铺资料编辑与通知偏好保存将在后续步骤提供。"
       />
       <div className="settings-grid">
-        <Panel title="店铺资料">
+        <Panel title={isPlatform ? "平台账号信息" : "店铺与主体资料"}>
           <div className="settings-form">
             <label className="form-field">
-              <span>店铺名称</span>
-              <input defaultValue="华东商用设备仓" />
+              <span>{isPlatform ? "工作台主体" : "店铺 / 企业名称"}</span>
+              <input value={displayShopName} readOnly />
             </label>
             <label className="form-field">
-              <span>客服电话</span>
-              <input defaultValue="400-820-1688" />
+              <span>{isPlatform ? "工作台类型" : "客服电话"}</span>
+              <input value={displayPhone} readOnly />
             </label>
             <label className="form-field full">
-              <span>店铺简介</span>
-              <textarea
-                defaultValue="专注商用设备清仓与餐饮空间资产处置，为买家提供真实库存和透明交付信息。"
-                rows={4}
-              />
+              <span>{isPlatform ? "当前会话角色说明" : "店铺简介 / 自提地址"}</span>
+              <textarea value={displayIntro} readOnly rows={4} />
             </label>
             <button
               className="btn btn-primary"
-              onClick={() => onNotify("店铺资料已保存", "success")}
+              disabled
+              title="店铺资料编辑保存将在后续步骤（D2）提供"
             >
-              保存修改
+              保存修改（后续步骤提供）
             </button>
           </div>
         </Panel>
-        <Panel title="通知设置">
+        <Panel title="通知设置（后续步骤提供）">
           <div className="toggle-list">
-            <label>
+            <label title="通知偏好保存将在后续步骤提供">
               <span>
                 <b>新订单提醒</b>
                 <small>有买家下单时通知店铺负责人</small>
               </span>
-              <input type="checkbox" defaultChecked />
+              <input type="checkbox" defaultChecked disabled />
               <i />
             </label>
-            <label>
+            <label title="通知偏好保存将在后续步骤提供">
               <span>
                 <b>询价提醒</b>
                 <small>有买家发起询价时通知报价人员</small>
               </span>
-              <input type="checkbox" defaultChecked />
+              <input type="checkbox" defaultChecked disabled />
               <i />
             </label>
-            <label>
+            <label title="通知偏好保存将在后续步骤提供">
               <span>
                 <b>售后提醒</b>
                 <small>有新的售后申请时通知售后人员</small>
               </span>
-              <input type="checkbox" defaultChecked />
+              <input type="checkbox" defaultChecked disabled />
               <i />
             </label>
-            <label>
+            <label title="通知偏好保存将在后续步骤提供">
               <span>
                 <b>库存预警</b>
                 <small>库存低于安全线时通知库存人员</small>
               </span>
-              <input type="checkbox" defaultChecked />
+              <input type="checkbox" defaultChecked disabled />
               <i />
             </label>
           </div>

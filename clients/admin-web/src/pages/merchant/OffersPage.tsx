@@ -49,6 +49,7 @@ export function OffersPage({
 }) {
   const [tab, setTab] = useState<QuoteTab>("all");
   const [query, setQuery] = useState("");
+  const [categoryFilter, setCategoryFilter] = useState("全部商品分类");
   const [statusFilter, setStatusFilter] = useState("全部状态");
   const [stockFilter, setStockFilter] = useState("全部库存来源");
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -75,6 +76,13 @@ export function OffersPage({
         item.quoteStatus === "ABNORMAL" || item.status === "REJECTED",
     ).length,
   };
+  const categories = useMemo(
+    () =>
+      Array.from(
+        new Set(wholesale.map((item) => item.category).filter(Boolean)),
+      ),
+    [wholesale],
+  );
   const filtered = wholesale.filter((product) => {
     if (tab === "published" && product.status !== "PUBLISHED") return false;
     if (tab === "suspended" && product.status !== "SUSPENDED") return false;
@@ -83,6 +91,11 @@ export function OffersPage({
       tab === "abnormal" &&
       product.quoteStatus !== "ABNORMAL" &&
       product.status !== "REJECTED"
+    )
+      return false;
+    if (
+      categoryFilter !== "全部商品分类" &&
+      product.category !== categoryFilter
     )
       return false;
     if (
@@ -247,11 +260,18 @@ export function OffersPage({
             aria-label="搜索报价商品"
           />
         </label>
-        <select defaultValue="全部商品分类" aria-label="商品分类">
+        <select
+          value={categoryFilter}
+          onChange={(event) => {
+            setCategoryFilter(event.target.value);
+            setPage(1);
+          }}
+          aria-label="商品分类"
+        >
           <option>全部商品分类</option>
-          <option>五金材料</option>
-          <option>劳保用品</option>
-          <option>包装耗材</option>
+          {categories.map((item) => (
+            <option key={item}>{item}</option>
+          ))}
         </select>
         <select
           value={statusFilter}
@@ -282,7 +302,8 @@ export function OffersPage({
         <span className="supplier-filter-spacer" />
         <button
           className="supplier-outline-button"
-          onClick={() => onNotify("批量操作仅对当前已选商品生效", "info")}
+          disabled
+          title="请勾选商品后使用表格底部的批量编辑报价或批量下架按钮"
         >
           批量操作 <Icon name="down" size={13} />
         </button>

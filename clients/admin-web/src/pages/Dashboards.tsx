@@ -1,6 +1,7 @@
 import { api } from "../services/api";
 import type {
   AfterSalesItem,
+  DashboardSummary,
   Merchant,
   Order,
   Product,
@@ -8,7 +9,6 @@ import type {
   Section,
 } from "../types";
 import {
-  Avatar,
   EmptyState,
   Icon,
   PageTitle,
@@ -16,6 +16,7 @@ import {
   StatCard,
   StatusBadge,
   TrendChart,
+  canSeeSection,
   compactMoney,
   money,
 } from "../components/ui";
@@ -25,35 +26,64 @@ export function PlatformDashboard({
   orders,
   merchants,
   afterSales,
+  summary,
+  permissions,
+  windowValue = "7d",
+  onWindowChange,
   onNavigate,
 }: {
   products: Product[];
   orders: Order[];
   merchants: Merchant[];
   afterSales: AfterSalesItem[];
+  summary?: DashboardSummary | null;
+  permissions?: string[];
+  windowValue?: "7d" | "30d";
+  onWindowChange?: (next: "7d" | "30d") => void;
   onNavigate: (section: Section) => void;
 }) {
-  const pendingMerchants = merchants.filter(
-    (item) => item.status === "PENDING",
-  );
-  const pendingProducts = products.filter(
-    (item) => item.status === "PENDING_REVIEW",
-  );
+  const canMerchants = canSeeSection("platform", "merchants", permissions);
+  const canClearance = canSeeSection("platform", "clearance", permissions);
+  const canProducts = canSeeSection("platform", "products", permissions);
+  const canOrders = canSeeSection("platform", "orders", permissions);
+  const canAfterSales = canSeeSection("platform", "aftersales", permissions);
+
+  const pendingMerchantsCount = summary
+    ? Number(summary.pendingMerchantReviews ?? 0)
+    : merchants.filter((item) => item.status === "PENDING").length;
+  const pendingProductsCount = summary
+    ? Number(summary.pendingListingReviews ?? 0)
+    : products.filter((item) => item.status === "PENDING_REVIEW").length;
   const paidOrders = orders.filter((item) => item.status !== "待付款");
-  const paidAmount = paidOrders.reduce((sum, item) => sum + item.amount, 0);
-  const clearanceCount = products.filter(
-    (item) => item.mode === "clearance",
-  ).length;
-  const wholesaleCount = products.filter(
-    (item) => item.mode === "wholesale",
-  ).length;
-  const suspendedCount = products.filter(
-    (item) => item.status === "SUSPENDED",
-  ).length;
-  const disputedAfterSales = afterSales.filter(
-    (item) => item.status === "平台介入",
-  ).length;
-  const payableOrders = orders.filter((item) => item.status === "待付款").length;
+  const paidOrdersCount = summary
+    ? Number(summary.paidOrders ?? 0)
+    : paidOrders.length;
+  const paidAmount = summary
+    ? Number(summary.paidGmvCents ?? 0) / 100
+    : paidOrders.reduce((sum, item) => sum + item.amount, 0);
+  const clearanceCount = summary
+    ? Number(summary.publishedClearanceListings ?? 0) +
+      Number(summary.pendingClearanceReviews ?? 0)
+    : products.filter((item) => item.mode === "clearance").length;
+  const wholesaleCount = summary
+    ? Number(summary.publishedWholesaleListings ?? 0) +
+      Number(summary.pendingWholesaleReviews ?? 0)
+    : products.filter((item) => item.mode === "wholesale").length;
+  const suspendedCount = summary
+    ? Number(summary.suspendedListings ?? 0)
+    : products.filter((item) => item.status === "SUSPENDED").length;
+  const disputedAfterSales = summary
+    ? Number(summary.disputedAfterSales ?? 0)
+    : afterSales.filter((item) => item.status === "平台介入").length;
+  const payableOrders = canOrders
+    ? orders.filter((item) => item.status === "待付款").length
+    : Math.max(0, Number(summary?.ordersCreated ?? 0) - paidOrdersCount);
+  const totalProductGauge = Math.max(
+    1,
+    clearanceCount + wholesaleCount + pendingProductsCount + suspendedCount,
+  );
+  const barWidth = (count: number) =>
+    count > 0 ? `${Math.min(100, Math.max(6, Math.round((count / totalProductGauge) * 100)))}%` : "0%";
   return (
     <div className="dashboard-page">
       <PageTitle
@@ -61,17 +91,19 @@ export function PlatformDashboard({
         title="经营概览"
         desc={
           api.isLive()
-            ? "实时经营数据来自当前账号可见范围。"
+            ? "实时经营数据来自服务端聚合看板及当前角色可见范围。"
             : "当前为可重复演示数据，用于验证页面与交互。"
         }
         action={
-          <button
-            className="btn btn-primary"
-            onClick={() => onNavigate("merchants")}
-          >
-            <Icon name="users" size={16} />
-            查看待办
-          </button>
+          canMerchants ? (
+            <button
+              className="btn btn-primary"
+              onClick={() => onNavigate("merchants")}
+            >
+              <Icon name="users" size={16} />
+              查看待办
+            </button>
+          ) : null
         }
       />
       <div className="stat-grid">
@@ -80,28 +112,36 @@ export function PlatformDashboard({
           value={money(paidAmount)}
           icon="chart"
           tone="blue"
-          onClick={() => onNavigate("orders")}
+          disabled={!canOrders}
+          title={canOrders ? undefined : "当前角色无订单监管访问权限"}
+          onClick={canOrders ? () => onNavigate("orders") : undefined}
         />
         <StatCard
           label="支付订单"
-          value={String(paidOrders.length)}
+          value={String(paidOrdersCount)}
           icon="clipboard"
           tone="purple"
-          onClick={() => onNavigate("orders")}
+          disabled={!canOrders}
+          title={canOrders ? undefined : "当前角色无订单监管访问权限"}
+          onClick={canOrders ? () => onNavigate("orders") : undefined}
         />
         <StatCard
           label="待审核商家"
-          value={String(pendingMerchants.length).padStart(2, "0")}
+          value={String(pendingMerchantsCount)}
           icon="shop"
           tone="orange"
-          onClick={() => onNavigate("merchants")}
+          disabled={!canMerchants}
+          title={canMerchants ? undefined : "当前角色无商家审核访问权限"}
+          onClick={canMerchants ? () => onNavigate("merchants") : undefined}
         />
         <StatCard
           label="待审核商品"
-          value={String(pendingProducts.length).padStart(2, "0")}
+          value={String(pendingProductsCount)}
           icon="box"
           tone="green"
-          onClick={() => onNavigate("clearance")}
+          disabled={!canClearance}
+          title={canClearance ? undefined : "当前角色无商品审核访问权限"}
+          onClick={canClearance ? () => onNavigate("clearance") : undefined}
         />
       </div>
       <div className="dashboard-grid">
@@ -109,8 +149,22 @@ export function PlatformDashboard({
           title="成交趋势"
           action={
             <div className="segmented">
-              <button className="selected">近 7 天</button>
-              <button>近 30 天</button>
+              <button
+                type="button"
+                className={windowValue === "7d" ? "selected" : ""}
+                onClick={() => onWindowChange?.("7d")}
+              >
+                近 7 天
+              </button>
+              <button
+                type="button"
+                className={windowValue === "30d" ? "selected" : ""}
+                disabled={!onWindowChange}
+                title={onWindowChange ? undefined : "窗口切换将在后续步骤提供"}
+                onClick={() => onWindowChange?.("30d")}
+              >
+                近 30 天
+              </button>
             </div>
           }
         >
@@ -118,17 +172,17 @@ export function PlatformDashboard({
             <div>
               <span>成交金额</span>
               <strong>{money(paidAmount)}</strong>
-              <em>{paidOrders.length} 笔已支付</em>
+              <em>{paidOrdersCount} 笔已验证到账</em>
             </div>
             <div>
-              <span>成交订单</span>
-              <strong>{paidOrders.length}</strong>
-              <em>当前查询结果</em>
+              <span>已退金额</span>
+              <strong>{money(Number(summary?.refundedCents ?? 0) / 100)}</strong>
+              <em>统计窗口：{windowValue === "30d" ? "近 30 天" : "近 7 天"}</em>
             </div>
           </div>
           {api.isLive() ? (
             <div className="empty-inline">
-              当前接口尚未提供时间序列，先展示实时汇总值。
+              当前接口尚未提供按日时间序列，展示服务端实时核验汇总。
             </div>
           ) : (
             <TrendChart />
@@ -139,6 +193,8 @@ export function PlatformDashboard({
           action={
             <button
               className="link-button"
+              disabled={!canMerchants}
+              title={canMerchants ? undefined : "当前角色无商家审核访问权限"}
               onClick={() => onNavigate("merchants")}
             >
               全部处理 <Icon name="arrow" size={14} />
@@ -146,29 +202,41 @@ export function PlatformDashboard({
           }
         >
           <div className="todo-list">
-            <button onClick={() => onNavigate("merchants")}>
+            <button
+              disabled={!canMerchants}
+              title={canMerchants ? undefined : "当前角色无商家审核访问权限"}
+              onClick={() => onNavigate("merchants")}
+            >
               <span className="todo-icon todo-orange">
                 <Icon name="shop" size={17} />
               </span>
               <span>
                 <b>商家入驻审核</b>
-                <small>{pendingMerchants.length} 家商家等待审核</small>
+                <small>{pendingMerchantsCount} 家商家等待审核</small>
               </span>
-              <strong>{pendingMerchants.length}</strong>
+              <strong>{pendingMerchantsCount}</strong>
               <Icon name="chevron" size={15} />
             </button>
-            <button onClick={() => onNavigate("clearance")}>
+            <button
+              disabled={!canClearance}
+              title={canClearance ? undefined : "当前角色无商品审核访问权限"}
+              onClick={() => onNavigate("clearance")}
+            >
               <span className="todo-icon todo-blue">
                 <Icon name="box" size={17} />
               </span>
               <span>
                 <b>商品发布审核</b>
-                <small>{pendingProducts.length} 个商品等待审核</small>
+                <small>{pendingProductsCount} 个商品等待审核</small>
               </span>
-              <strong>{pendingProducts.length}</strong>
+              <strong>{pendingProductsCount}</strong>
               <Icon name="chevron" size={15} />
             </button>
-            <button onClick={() => onNavigate("aftersales")}>
+            <button
+              disabled={!canAfterSales}
+              title={canAfterSales ? undefined : "当前角色无售后纠纷裁决权限"}
+              onClick={() => onNavigate("aftersales")}
+            >
               <span className="todo-icon todo-red">
                 <Icon name="shield" size={17} />
               </span>
@@ -179,13 +247,17 @@ export function PlatformDashboard({
               <strong>{disputedAfterSales}</strong>
               <Icon name="chevron" size={15} />
             </button>
-            <button onClick={() => onNavigate("orders")}>
+            <button
+              disabled={!canOrders}
+              title={canOrders ? undefined : "当前角色无订单监管访问权限"}
+              onClick={() => onNavigate("orders")}
+            >
               <span className="todo-icon todo-green">
                 <Icon name="truck" size={17} />
               </span>
               <span>
                 <b>待付款订单</b>
-                <small>{payableOrders} 笔订单等待买家付款</small>
+                <small>{payableOrders} 笔订单等待付款核验</small>
               </span>
               <strong>{payableOrders}</strong>
               <Icon name="chevron" size={15} />
@@ -199,19 +271,29 @@ export function PlatformDashboard({
           action={
             <button
               className="link-button"
+              disabled={!canOrders}
+              title={canOrders ? undefined : "当前角色无订单监管访问权限"}
               onClick={() => onNavigate("orders")}
             >
               查看全部 <Icon name="arrow" size={14} />
             </button>
           }
         >
-          <OrderMiniTable orders={orders.slice(0, 4)} />
+          {canOrders ? (
+            <OrderMiniTable orders={orders.slice(0, 4)} />
+          ) : (
+            <div className="empty-inline">
+              当前角色未授权读取订单明细（需 platform.order.read 权限）。
+            </div>
+          )}
         </Panel>
         <Panel
           title="平台商品概况"
           action={
             <button
               className="link-button"
+              disabled={!canProducts}
+              title={canProducts ? undefined : "当前角色无商品目录访问权限"}
               onClick={() => onNavigate("products")}
             >
               商品管理 <Icon name="arrow" size={14} />
@@ -222,28 +304,37 @@ export function PlatformDashboard({
             <div className="bar-row">
               <span>企业清仓</span>
               <div>
-                <i style={{ width: "72%" }} />
+                <i style={{ width: barWidth(clearanceCount) }} />
               </div>
               <b>{clearanceCount} 个</b>
             </div>
             <div className="bar-row">
               <span>批发市场</span>
               <div>
-                <i className="bar-purple" style={{ width: "88%" }} />
+                <i
+                  className="bar-purple"
+                  style={{ width: barWidth(wholesaleCount) }}
+                />
               </div>
               <b>{wholesaleCount} 个</b>
             </div>
             <div className="bar-row">
               <span>待审核</span>
               <div>
-                <i className="bar-orange" style={{ width: "18%" }} />
+                <i
+                  className="bar-orange"
+                  style={{ width: barWidth(pendingProductsCount) }}
+                />
               </div>
-              <b>{pendingProducts.length} 个</b>
+              <b>{pendingProductsCount} 个</b>
             </div>
             <div className="bar-row">
               <span>已下架</span>
               <div>
-                <i className="bar-red" style={{ width: "12%" }} />
+                <i
+                  className="bar-red"
+                  style={{ width: barWidth(suspendedCount) }}
+                />
               </div>
               <b>{suspendedCount} 个</b>
             </div>
