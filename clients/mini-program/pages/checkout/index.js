@@ -5,12 +5,11 @@ function normalizePickupPoints(rawList, activeId) {
   const clean = (Array.isArray(rawList) ? rawList : []).filter(
     (p) => p && p.id && p.enabled !== false,
   );
-  const chosenId =
-    clean.some((p) => p.id === activeId)
-      ? activeId
-      : clean.length
-        ? clean[0].id
-        : "";
+  const chosenId = clean.some((p) => p.id === activeId)
+    ? activeId
+    : clean.length
+      ? clean[0].id
+      : "";
   const list = clean.map((p) =>
     Object.assign({}, p, {
       selected: p.id === chosenId,
@@ -63,6 +62,25 @@ Page({
       api.requireLogin();
     }
   },
+  canAutoPreview() {
+    const hasSelections =
+      Array.isArray(this.data.selections) && this.data.selections.length > 0;
+    const hasReceiver = Boolean(String(this.data.receiver || "").trim());
+    const hasPhone = String(this.data.phone || "").trim().length >= 7;
+    if (!hasSelections || !hasReceiver || !hasPhone) return false;
+    if (this.data.method === "PICKUP") {
+      return this.data.pickupPoints.length > 0
+        ? Boolean(this.data.pickupPointId)
+        : true;
+    }
+    return Boolean(String(this.data.address || "").trim());
+  },
+  autoPreview() {
+    if (!this.data.quote && !this.data.busy && this.canAutoPreview()) {
+      return this.preview();
+    }
+    return Promise.resolve();
+  },
   async loadContext(selections) {
     try {
       const details = await Promise.all(
@@ -84,7 +102,7 @@ Page({
           : "件";
         return {
           listingId: s.listingId,
-          title: (d && d.title) || s.listingId,
+          title: (d && d.title) || "待结算商品",
           specSummary: d ? ui.specText(d.specs) : "",
           quantity: s.quantity,
           unit,
@@ -147,6 +165,13 @@ Page({
         allowPickup: deliveryMethods.includes("PICKUP"),
         method,
       });
+      if (
+        !this.data.quote &&
+        this.canAutoPreview() &&
+        (!api.session || api.session())
+      ) {
+        await this.preview();
+      }
     } catch (ignored) {
       /* 摘要辅助查询失败不阻断服务端 checkout.preview 主链路。 */
     }
@@ -156,7 +181,9 @@ Page({
   },
   pickMethod(e) {
     const next = e.currentTarget.dataset.method;
-    if (!next || !this.data.deliveryMethods.includes(next)) return;
+    if (!next || !this.data.deliveryMethods.includes(next)) {
+      return Promise.resolve();
+    }
     const { list, chosenId, selected } = normalizePickupPoints(
       this.data.pickupPoints,
       this.data.pickupPointId,
@@ -168,10 +195,14 @@ Page({
       selectedPickupPoint: selected,
       quote: null,
     });
+    if (this.canAutoPreview()) {
+      return this.preview();
+    }
+    return Promise.resolve();
   },
   pick(e) {
     const next = this.data.deliveryMethods[Number(e.detail.value)] || "SHIP";
-    this.pickMethod({ currentTarget: { dataset: { method: next } } });
+    return this.pickMethod({ currentTarget: { dataset: { method: next } } });
   },
   selectPickupPoint(e) {
     const nextId =
@@ -265,7 +296,7 @@ Page({
         return Object.assign({}, x, {
           goodsText: money(x.goodsCents),
           unitPriceText: p ? money(p.unitPriceCents) : "",
-          explain: p ? p.explain : "",
+          explain: p ? ui.humanizeExplain(p.explain) : "",
         });
       });
       const qDelivery = q.delivery || payload.delivery;
@@ -285,8 +316,13 @@ Page({
       });
     });
   },
-  submit() {
-    if (!this.data.quote) return Promise.resolve();
+  async submit() {
+    if (this.data.busy) return;
+    if (!this.data.quote) {
+      if (!this.data.selections || !this.data.selections.length) return;
+      await this.preview();
+      if (!this.data.quote || this.data.error) return;
+    }
     return run(this, async () => {
       const result = await api.command(
         "order.place",

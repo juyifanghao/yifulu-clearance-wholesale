@@ -6,12 +6,14 @@ Page({
     items: [],
     categories: [],
     names: {},
+    scene: "",
     category: "",
     q: "",
     cursor: "",
     loaded: false,
     loggedIn: false,
     userId: "",
+    accountText: "",
     busy: false,
     error: "",
     errorRef: "",
@@ -22,7 +24,12 @@ Page({
   },
   onShow() {
     const s = api.session();
-    this.setData({ loggedIn: !!s, userId: (s && s.userId) || "" });
+    const uid = (s && s.userId) || "";
+    this.setData({
+      loggedIn: !!s,
+      userId: uid,
+      accountText: uid ? ui.accountLabel(uid) : "",
+    });
   },
   onPullDownRefresh() {
     this.search().then(() => {
@@ -39,6 +46,10 @@ Page({
     this.setData({ q: "" });
     return this.search();
   },
+  pickScene(e) {
+    this.setData({ scene: e.currentTarget.dataset.scene || "" });
+    return this.search();
+  },
   pickCategory(e) {
     this.setData({ category: e.currentTarget.dataset.code || "" });
     return this.search();
@@ -50,7 +61,6 @@ Page({
   more() {
     return this.load(this.data.cursor);
   },
-  /* 首页商品流：同时拉取清仓与批发两个板块的已上架商品。 */
   load(cursor) {
     return run(this, async () => {
       if (!this.data.categories.length) {
@@ -59,7 +69,12 @@ Page({
       }
       const p = await api.request(
         "/api/catalog?" +
-          ui.query({ q: this.data.q, category: this.data.category, cursor }),
+          ui.query({
+            scene: this.data.scene,
+            q: this.data.q,
+            category: this.data.category,
+            cursor,
+          }),
       );
       this.setData({
         items: (cursor ? this.data.items : []).concat(

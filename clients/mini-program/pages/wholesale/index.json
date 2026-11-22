@@ -1,5 +1,5 @@
 {
-  "navigationBarTitleText": "批发采购",
+  "navigationBarTitleText": "源头好货批发",
   "enablePullDownRefresh": true,
   "usingComponents": {
     "seller-badge": "/components/seller-badge/index"

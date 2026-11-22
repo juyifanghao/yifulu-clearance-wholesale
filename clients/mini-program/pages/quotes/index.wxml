@@ -1,42 +1,56 @@
 <import src="/templates/state.wxml"/>
 <view class="page">
-  <view wx:if="{{authState !== 'LOGIN_REQUIRED'}}" class="note">
-    接受商家报价后请在有效期内下单，下单后为您锁定库存。
-  </view>
   <template is="pageState" data="{{authState, error, errorRef}}"/>
 
-  <view wx:if="{{loaded && !busy && !items.length && authState !== 'LOGIN_REQUIRED'}}" class="empty">
-    暂无清仓议价记录
+  <view wx:if="{{loaded && !busy && !items.length && authState !== 'LOGIN_REQUIRED'}}" class="state-card">
+    <view class="state-title">暂无清仓议价记录</view>
+    <view class="muted">在支持议价的清仓商品详情页可发起在线议价</view>
+    <view class="state-action">
+      <navigator url="/pages/clearance/index" open-type="switchTab" class="btn btn-primary">去清仓频道逛逛</navigator>
+    </view>
   </view>
 
   <view wx:for="{{items}}" wx:key="id" class="order-card">
     <view class="order-head">
-      <text class="mono">议价单 {{item.id}}</text>
-      <text class="order-state">{{item.stateText}}</text>
+      <view class="row-inline">
+        <text class="tag tag-red" style="margin:0">清仓议价</text>
+        <text class="ref-no">议价单 {{item.shortNo}}</text>
+      </view>
+      <text class="state-pill {{item.state === 'CONSUMED' ? 'state-pill-done' : (item.state === 'EXPIRED' ? 'state-pill-muted' : '')}}">
+        {{item.stateText}}
+      </text>
     </view>
-    <view style="font-weight:600;font-size:28rpx" data-lot-id="{{item.lotId}}" bindtap="openDetail">
-      {{item.lotTitle}}
+
+    <view style="font-weight:700;font-size:29rpx;color:#1f2329" data-lot-id="{{item.lotId}}" bindtap="openDetail">
+      {{item.lotTitle}} ›
     </view>
     <view wx:if="{{item.merchantName}}" class="muted" style="margin-top:4rpx">{{item.merchantName}}</view>
-    <view class="kv" style="margin-top:8rpx">
-      <text class="k">申请数量</text>
-      <text class="v">{{item.quantity}}</text>
-    </view>
-    <view class="kv">
-      <text class="k">商家报价</text>
-      <text class="v price" style="font-size:30rpx">{{item.hasQuotePrice ? '¥' + item.goodsText : '待商家出价'}}</text>
-    </view>
-    <view wx:if="{{item.expiresText}}" class="kv">
-      <text class="k">有效期至</text>
-      <text class="v">{{item.expiresText}}</text>
-    </view>
-    <view wx:if="{{item.message}}" class="muted" style="margin-top:8rpx">买家说明：{{item.message}}</view>
 
-    <view wx:if="{{item.state === 'ISSUED'}}" style="margin-top:12rpx">
-      <button class="primary" data-id="{{item.id}}" bindtap="accept" disabled="{{busy}}">接受该报价</button>
+    <view style="margin-top:12rpx">
+      <view class="kv">
+        <text class="k">采购数量</text>
+        <text class="v">{{item.quantity}} 批/件</text>
+      </view>
+      <view class="kv">
+        <text class="k">商家报价</text>
+        <text class="v price" style="font-size:32rpx">{{item.hasQuotePrice ? '¥' + item.goodsText : '等待商家出价'}}</text>
+      </view>
+      <view wx:if="{{item.expiresText}}" class="kv">
+        <text class="k">有效截止</text>
+        <text class="v">{{item.expiresText}}</text>
+      </view>
+      <view wx:if="{{item.message}}" class="kv">
+        <text class="k">议价备注</text>
+        <text class="v">{{item.message}}</text>
+      </view>
     </view>
-    <view wx:if="{{item.state === 'ACCEPTED'}}" style="margin-top:12rpx">
-      <button class="primary" data-id="{{item.id}}" bindtap="buy" disabled="{{busy}}">按议价去下单</button>
+
+    <view wx:if="{{item.state === 'ISSUED'}}" class="card-actions">
+      <view class="btn btn-sm btn-outline" data-id="{{item.id}}" bindtap="accept">仅确认报价</view>
+      <view class="btn btn-sm btn-primary" data-id="{{item.id}}" bindtap="acceptAndBuy">接受报价去下单</view>
+    </view>
+    <view wx:elif="{{item.state === 'ACCEPTED'}}" class="card-actions">
+      <view class="btn btn-sm btn-primary" data-id="{{item.id}}" bindtap="buy">接受报价去下单</view>
     </view>
   </view>
 

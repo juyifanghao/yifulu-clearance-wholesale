@@ -1,22 +1,36 @@
 <import src="/templates/state.wxml"/>
 <import src="/templates/goods.wxml"/>
 <view class="page">
+  <view class="channel-banner channel-banner-clearance">
+    <view>
+      <view class="channel-banner-title">企业尾货清仓</view>
+      <view class="muted">实拍成色披露 · 整批买断 · 支持预约看货与议价</view>
+    </view>
+    <navigator url="/pages/quotes/index" class="btn btn-sm btn-ghost">我的议价 ›</navigator>
+  </view>
+
   <view class="search-bar">
-    <input value="{{q}}" placeholder="搜索清仓设备、尾货、撤场货架" confirm-type="search" bindinput="input" bindconfirm="search"/>
-    <view wx:if="{{q}}" class="link-btn" style="padding-right:16rpx" bindtap="clearSearch">清空</view>
+    <input value="{{q}}" placeholder="搜清仓设备、库存尾货、撤场物资" confirm-type="search" bindinput="input" bindconfirm="search"/>
+    <view wx:if="{{q}}" class="search-clear" bindtap="clearSearch">清空</view>
     <view class="search-btn" bindtap="search">搜索</view>
   </view>
+
   <scroll-view scroll-x="{{true}}" class="chips">
     <view class="chip {{category === '' ? 'active' : ''}}" data-code="" bindtap="pickCategory">全部类目</view>
     <view wx:for="{{categories}}" wx:key="code" class="chip {{category === item.code ? 'active' : ''}}" data-code="{{item.code}}" bindtap="pickCategory">{{item.name}}</view>
   </scroll-view>
+
   <template is="pageState" data="{{authState, error, errorRef}}"/>
   <view wx:if="{{error}}" class="load-more" bindtap="search">点击重试</view>
-  <view wx:if="{{loaded && !busy && !items.length}}" class="empty">暂无匹配的清仓商品</view>
-  <block wx:for="{{items}}" wx:key="id">
-    <template is="goodsCard" data="{{item}}"/>
-  </block>
-  <view wx:if="{{busy}}" class="load-more">正在加载…</view>
+  <view wx:if="{{loaded && !busy && !items.length}}" class="empty">暂无符合条件的清仓货源</view>
+
+  <view wx:if="{{items.length}}" class="goods-grid">
+    <block wx:for="{{items}}" wx:key="id">
+      <template is="goodsCard" data="{{item}}"/>
+    </block>
+  </view>
+
+  <view wx:if="{{busy}}" class="load-more">正在加载清仓批次…</view>
   <view wx:elif="{{cursor}}" class="load-more" bindtap="more">点击加载更多</view>
-  <view wx:elif="{{items.length}}" class="load-more">没有更多了</view>
+  <view wx:elif="{{items.length}}" class="load-more">— 已展示全部清仓批次 —</view>
 </view>

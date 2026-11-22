@@ -3,6 +3,52 @@ const api = require("./api");
 function money(n) {
   return (Number(n || 0) / 100).toFixed(2);
 }
+function priceParts(n) {
+  const text = money(n);
+  const dot = text.indexOf(".");
+  return {
+    text,
+    int: dot >= 0 ? text.slice(0, dot) : text,
+    dec: dot >= 0 ? text.slice(dot) : ".00",
+  };
+}
+function shortId(raw) {
+  if (!raw) return "";
+  const s = String(raw).trim();
+  const stripped = s.replace(
+    /^(?:ord|quo|quotation|afs|aftersales|shp|ship|pay|checkout|usr|user|lot|off|mer)_/i,
+    "",
+  );
+  if (stripped.length <= 10) return stripped.toUpperCase();
+  return stripped.slice(0, 8).toUpperCase();
+}
+function accountLabel(raw) {
+  if (!raw) return "";
+  const s = String(raw).trim();
+  if (/^(?:usr|user|u)_[0-9a-f-]{8,}$/i.test(s)) {
+    return (
+      "尾号 " +
+      s
+        .replace(/^(?:usr|user|u)_/i, "")
+        .replace(/-/g, "")
+        .slice(0, 6)
+        .toUpperCase()
+    );
+  }
+  if (s.length > 16) return s.slice(0, 8).toUpperCase();
+  return s;
+}
+function humanizeExplain(explain) {
+  if (!explain) return "";
+  return String(explain)
+    .replace(/(\d+)\s*分/g, (_, cents) => "¥" + money(Number(cents)))
+    .replace(/命中阶梯\s*>=\s*/g, "已享阶梯价 ≥")
+    .replace(/单SKU起批/g, "起批")
+    .replace(/步进\s*/g, "每次加减 ")
+    .replace(/混批组\s*[A-Za-z0-9_-]+\s*/g, "店铺混批")
+    .replace(/议价单\s*[A-Za-z0-9_-]+\s*/g, "议价单")
+    .replace(/，不按资产件数相乘/g, "");
+}
 function form(e) {
   return { [e.currentTarget.dataset.field]: e.detail.value };
 }
@@ -183,8 +229,20 @@ function decorateListing(x, categoryMap) {
         ? "整批"
         : "件"
       : x.unit || "件";
+  const parts = priceParts(x.priceCents);
+  const moqBadge =
+    x.scene === "CLEARANCE"
+      ? x.saleMode === "TAKE_ALL"
+        ? "整批买断"
+        : "1件起购"
+      : x.minOrderQty
+        ? x.minOrderQty + unitText + "起批"
+        : "现货批发";
   return Object.assign({}, x, {
-    priceText: money(x.priceCents),
+    priceText: parts.text,
+    priceInt: parts.int,
+    priceDec: parts.dec,
+    moqBadge,
     thumb: imgs[0] || "",
     sceneText: label("sceneShort", x.scene),
     availabilityText: label("availability", x.availability),
@@ -308,6 +366,10 @@ function timeText(iso) {
 
 module.exports = {
   money,
+  priceParts,
+  shortId,
+  accountLabel,
+  humanizeExplain,
   form,
   run,
   state,

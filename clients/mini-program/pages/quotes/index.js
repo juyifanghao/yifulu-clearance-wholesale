@@ -61,8 +61,10 @@ Page({
         loaded: true,
         items: items.map((x) => {
           const meta = (x.lotId && titles[x.lotId]) || null;
+          const shortNo = "#" + ui.shortId(x.id);
           return Object.assign({}, x, {
-            lotTitle: (meta && meta.title) || x.lotId || "清仓批次",
+            shortNo,
+            lotTitle: (meta && meta.title) || "清仓议价商品",
             merchantName: (meta && meta.merchantName) || "",
             goodsText: money(x.goodsTotalCents),
             hasQuotePrice: Number(x.goodsTotalCents) > 0,
@@ -80,6 +82,18 @@ Page({
       });
     }).then(() => {
       if (!this.data.error) return this.load();
+    });
+  },
+  acceptAndBuy(e) {
+    const id = e.currentTarget.dataset.id;
+    const q = this.data.items.find((x) => x.id === id);
+    if (!q) return Promise.resolve();
+    return run(this, async () => {
+      await api.command("quotation.accept", { quotationId: id });
+      wx.setStorageSync("market.checkout.selections", [
+        { listingId: q.lotId, quantity: q.quantity, quotationId: q.id },
+      ]);
+      ui.go("/pages/checkout/index");
     });
   },
   buy(e) {

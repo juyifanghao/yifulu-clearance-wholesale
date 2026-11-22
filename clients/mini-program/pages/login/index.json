@@ -1,3 +1,5 @@
 {
-  "navigationBarTitleText": "登录与会话"
+  "navigationBarTitleText": "账号登录",
+  "navigationBarBackgroundColor": "#FF5000",
+  "navigationBarTextStyle": "white"
 }

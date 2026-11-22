@@ -45,7 +45,25 @@ function decorateOrder(x) {
       ? d.pickupPointName + (d.address ? " · " + d.address : "")
       : d.address || ""
     : "";
+  const primaryAction =
+    x.state === "PENDING_PAYMENT"
+      ? "去支付"
+      : x.state === "ACTIVE" && isPickup
+        ? "查看提货码"
+        : x.state === "ACTIVE" && subStatus === "已发货待收货"
+          ? "确认收货"
+          : "查看详情";
+  const isPrimaryHighlight =
+    x.state === "PENDING_PAYMENT" ||
+    (x.state === "ACTIVE" && (isPickup || subStatus === "已发货待收货"));
+  const stateTone =
+    x.state === "COMPLETED"
+      ? "done"
+      : x.state === "CANCELLED" || x.state === "CLOSED"
+        ? "muted"
+        : "active";
   return Object.assign({}, x, {
+    shortNo: "#" + ui.shortId(x.id),
     lines,
     previewLines: lines.slice(0, 3),
     moreLineCount: lines.length > 3 ? lines.length - 3 : 0,
@@ -55,6 +73,9 @@ function decorateOrder(x) {
     totalText: money(x.totalCents),
     stateText: state(x.state),
     subStatusText: subStatus,
+    stateTone,
+    primaryAction,
+    isPrimaryHighlight,
     paymentStateText: state(x.paymentState),
     sceneText: ui.label("sceneShort", x.scene),
     isPickup,
@@ -76,6 +97,7 @@ Page({
     cursor: "",
     loaded: false,
     userId: "",
+    accountText: "",
     busy: false,
     error: "",
     errorRef: "",
@@ -86,6 +108,7 @@ Page({
     if (!s) {
       this.setData({
         userId: "",
+        accountText: "",
         items: [],
         cursor: "",
         loaded: false,
@@ -95,7 +118,8 @@ Page({
       });
       return;
     }
-    this.setData({ userId: s.userId || "" });
+    const uid = s.userId || "";
+    this.setData({ userId: uid, accountText: ui.accountLabel(uid) });
     this.load(false);
   },
   onPullDownRefresh() {

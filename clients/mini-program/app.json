@@ -18,11 +18,11 @@
     "navigationBarTitleText": "易富路交易市场",
     "navigationBarBackgroundColor": "#FFFFFF",
     "navigationBarTextStyle": "black",
-    "backgroundColor": "#F2F3F5"
+    "backgroundColor": "#F5F6F8"
   },
   "tabBar": {
-    "color": "#666666",
-    "selectedColor": "#FF6A00",
+    "color": "#6E737D",
+    "selectedColor": "#FF5000",
     "backgroundColor": "#FFFFFF",
     "borderStyle": "black",
     "list": [

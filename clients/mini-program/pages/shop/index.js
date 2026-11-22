@@ -63,6 +63,7 @@ Page({
           : [];
         this.setData({
           shop,
+          shopInitial: String(shop.shopName || "店").slice(0, 1),
           names,
           pickupPoints,
           shopCategories: (shop.categories || []).map((c) => names[c] || c),
