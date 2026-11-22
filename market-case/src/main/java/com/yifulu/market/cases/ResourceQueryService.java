@@ -1,6 +1,8 @@
 package com.yifulu.market.cases;
 
 import com.yifulu.market.domain.catalog.Listing;
+import com.yifulu.market.domain.fulfillment.FulfillmentDispatch;
+import com.yifulu.market.domain.fulfillment.Shipment;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.domain.trade.Delivery;
 import com.yifulu.market.domain.trade.TradeOrder;
@@ -33,6 +35,12 @@ public final class ResourceQueryService {
                     )) {
                 return maskOrder(order);
             }
+            if (target instanceof FulfillmentDispatch dispatch
+                    && !s.platformRoles(tx, actor).contains("ADMIN")
+                    && !s.hasPlatformPermission(tx, actor, "platform.reconciliation.read")
+                    && !s.hasMerchantAny(tx, actor, dispatch.merchantId(), Set.of("merchant.order.read", "merchant.order.ship"))) {
+                return dispatch.forSupplierView();
+            }
             return target;
         });
     }
@@ -45,10 +53,49 @@ public final class ResourceQueryService {
             String cursor,
             String state
     ) {
+        return list(actor, view, scope, merchantId, null, cursor, state);
+    }
+
+    public ReadPage list(
+            Actor actor,
+            String view,
+            String scope,
+            String merchantId,
+            String supplierId,
+            String cursor,
+            String state
+    ) {
         return s.uow.readOnly(tx -> {
             s.user(tx, actor);
             Class<? extends Aggregate> type = ReadView.of(view).type();
-            var listScope = access.listScope(tx, actor, view, scope, merchantId);
+            var listScope = access.listScope(tx, actor, view, scope, merchantId, supplierId);
+            if ("supplier".equals(scope)) {
+                Set<String> allowedSuppliers = (supplierId != null && !supplierId.isBlank())
+                        ? Set.of(supplierId.strip())
+                        : s.activeSupplierIds(tx, actor);
+                if (view.equals("dispatches")) {
+                    var rows = tx.query(
+                            FulfillmentDispatch.class,
+                            new Repository.Query(listScope.ownerId(), null, blank(state), blank(cursor), 100)
+                    );
+                    var filtered = rows.stream()
+                            .filter(d -> allowedSuppliers.contains(d.supplierId()))
+                            .map(FulfillmentDispatch::forSupplierView)
+                            .toList();
+                    return new ReadPage(filtered, rows.size() == 100 ? rows.get(rows.size() - 1).id() : null);
+                }
+                if (view.equals("shipments")) {
+                    var rows = tx.query(
+                            Shipment.class,
+                            new Repository.Query(null, null, blank(state), blank(cursor), 100)
+                    );
+                    var filtered = rows.stream()
+                            .filter(sh -> "SUPPLIER_DROPSHIP".equals(sh.fulfillmentMode())
+                                    && allowedSuppliers.contains(sh.supplierId()))
+                            .toList();
+                    return new ReadPage(filtered, rows.size() == 100 ? rows.get(rows.size() - 1).id() : null);
+                }
+            }
             var rows = tx.query(
                     type,
                     new Repository.Query(

@@ -35,11 +35,19 @@ public final class OperationsCases {
         s.user(tx,a);var order=tx.get(TradeOrder.class,orderId);tx.get(Merchant.class,order.merchantId());
         require(order.ownerId().equals(a.userId())||s.hasMerchantAny(tx,a,order.merchantId(),Set.of("merchant.order.read","merchant.order.ship","merchant.pickup.verify","merchant.aftersales.read","merchant.aftersales.review"))||s.hasPlatformAny(tx,a,Set.of("platform.order.read","platform.aftersales.decide")),"NOT_FOUND");
         boolean linked=false;for(var line:order.lines()){
-            List<String> ids=order.scene().equals("CLEARANCE")?s.codec.decode(line.disclosureSnapshot(),com.yifulu.market.domain.catalog.ClearanceLot.class).disclosure().images():s.codec.decode(line.disclosureSnapshot(),com.yifulu.market.domain.wholesale.WholesaleOffer.class).images();
-            if(ids.contains(evidenceId))linked=true;
+            if(snapshotImages(order.scene(),line.disclosureSnapshot()).contains(evidenceId))linked=true;
         }
         require(linked,"NOT_FOUND");var evidence=tx.get(Evidence.class,evidenceId);require(evidence.purpose().equals("PRODUCT"),"NOT_FOUND");return evidence;
     });}
+    private List<String> snapshotImages(String scene,String snapshot){
+        Object parsed=s.codec.parse(snapshot);
+        if(!(parsed instanceof Map<?,?> map))return List.of();
+        Object rawImages=scene.equals("CLEARANCE")&&map.get("disclosure") instanceof Map<?,?> disc?disc.get("images"):map.get("images");
+        if(!(rawImages instanceof List<?> list))return List.of();
+        var ids=new ArrayList<String>(list.size());
+        for(Object item:list)if(item instanceof String str)ids.add(str);
+        return ids;
+    }
     public byte[] readBlob(Evidence e){return blobs.read(e.storageKey());}
     public Reconciliation reconcile(Actor a,String key,Commands.Reconcile c){return s.write(a,"ReconcilePaymentStatement",key,c,Reconciliation.class,tx->s.platform(tx,a,"platform.reconciliation.read"),tx->{
         tx.get(Merchant.class,c.merchantId());Checks.text(c.sourceReference(),"STATEMENT_SOURCE",300);require(c.rows()!=null&&c.rows().size()<=500,"STATEMENT_ROW_LIMIT");var external=new TreeMap<String,Commands.StatementRow>();

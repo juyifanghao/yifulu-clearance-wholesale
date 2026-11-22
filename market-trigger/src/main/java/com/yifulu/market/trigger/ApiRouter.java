@@ -4,11 +4,12 @@ import com.yifulu.market.cases.*;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.types.*;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.*;
 /** 无框架路由内核；Spring MVC 与 JDK 验收服务器使用同一鉴权、命令和查询实现。 */
 public final class ApiRouter {
-    private final CaseSupport s;private final IdentityCases identity;private final FulfillmentCases fulfillment;private final OperationsCases operations;private final QueryFacade queries;private final ReliabilityJobs jobs;
+    private final CaseSupport s;private final IdentityCases identity;private final FulfillmentCases fulfillment;private final SupplierCases suppliers;private final OperationsCases operations;private final QueryFacade queries;private final ReliabilityJobs jobs;
     private WechatPaymentCases wechat;public void enableWechat(WechatPaymentCases service){this.wechat=service;}
     public record PaymentReference(String paymentId){}public record RefundReference(String refundId){}
     /** 仅演示：outcome=SUCCESS|CLOSED|FAIL|PAYERROR。 */
@@ -18,13 +19,22 @@ public final class ApiRouter {
     public record Credentials(String login,String password){}
     public record WechatCode(String code){}
     public ApiRouter(CaseSupport s,IdentityCases identity,FulfillmentCases fulfillment,OperationsCases operations,QueryFacade queries,ReliabilityJobs jobs,CommandCatalog catalog){
-        this.s=s;this.identity=identity;this.fulfillment=fulfillment;this.operations=operations;this.queries=queries;this.jobs=jobs;
+        this(s,identity,fulfillment,new SupplierCases(s),operations,queries,jobs,catalog);
+    }
+    public ApiRouter(CaseSupport s,IdentityCases identity,FulfillmentCases fulfillment,SupplierCases suppliers,OperationsCases operations,QueryFacade queries,ReliabilityJobs jobs,CommandCatalog catalog){
+        this.s=s;this.identity=identity;this.fulfillment=fulfillment;this.suppliers=suppliers;this.operations=operations;this.queries=queries;this.jobs=jobs;
         for(var spec:catalog.commands())if(handlers.putIfAbsent(spec.name(),spec)!=null)throw new IllegalArgumentException("Duplicate command "+spec.name());
     }
     public Map<String,Class<?>> commandTypes(){var types=new TreeMap<String,Class<?>>();handlers.forEach((k,v)->types.put(k,v.type()));return types;}
     public Response handle(Request r){String requestId=UUID.randomUUID().toString();try{
         if(r.body()!=null&&r.body().length()>4_000_000)return error(413,"REQUEST_TOO_LARGE",requestId);
         if(r.method().equals("POST")&&r.path().startsWith("/api/wechat/notify/")){if(wechat==null)throw new BusinessException("WECHAT_PAY_NOT_CONFIGURED");wechat.notification(r.path().substring(19),r.headers(),r.body());return new Response(204,"application/json",new byte[0],Map.of());}
+        if(r.method().equals("POST")&&r.path().equals("/api/supplier-api/shipments")){
+            rateLimit(r.remoteAddress());
+            var payload=s.codec.decode(r.body(),Commands.SupplierApiShip.class);
+            var shipment=fulfillment.supplierApiShip(r.headers().get("x-supplier-id"),r.headers().get("x-supplier-key"),payload);
+            return ok(shipment,requestId);
+        }
         if(r.path().startsWith("/api/auth/")){
             rateLimit(r.remoteAddress());Object result;
             if(r.method().equals("POST")&&r.path().equals("/api/auth/register")){var c=s.codec.decode(r.body(),Credentials.class);result=identity.register(c.login(),c.password());}
@@ -52,7 +62,22 @@ public final class ApiRouter {
         if(r.method().equals("GET")&&r.path().equals("/api/me"))return ok(queries.me(actor),requestId);
         if(r.method().equals("GET")&&r.path().equals("/api/dashboard"))return ok(queries.dashboard(actor,r.query().get("scope"),r.query().get("merchantId"),r.query().get("window")),requestId);
         if(r.method().equals("GET")&&r.path().equals("/api/cart"))return ok(queries.cartView(actor),requestId);
-        if(r.method().equals("GET")&&r.path().equals("/api/query"))return ok(queries.list(actor,r.query().getOrDefault("view","orders"),r.query().getOrDefault("scope","buyer"),r.query().get("merchantId"),r.query().get("cursor"),r.query().get("state")),requestId);
+        if(r.method().equals("GET")&&r.path().equals("/api/query"))return ok(queries.list(actor,r.query().getOrDefault("view","orders"),r.query().getOrDefault("scope","buyer"),r.query().get("merchantId"),r.query().get("supplierId"),r.query().get("cursor"),r.query().get("state")),requestId);
+        if(r.method().equals("POST")&&r.path().startsWith("/api/suppliers/")&&r.path().endsWith("/api-key")){
+            String supplierId=r.path().substring("/api/suppliers/".length(),r.path().length()-"/api-key".length());
+            if(supplierId.isEmpty()||supplierId.contains("/"))throw new BusinessException("NOT_FOUND");
+            return ok(suppliers.rotateApiKey(actor,supplierId),requestId);
+        }
+        if(r.method().equals("GET")&&r.path().equals("/api/reports/supplier-reconciliation")){
+            Instant from=parseOptionalInstant(r.query().get("from"));
+            Instant to=parseOptionalInstant(r.query().get("to"));
+            var report=queries.supplierReconciliation(actor,r.query().get("merchantId"),r.query().get("supplierId"),from,to);
+            if("csv".equalsIgnoreCase(r.query().get("format"))){
+                byte[] csv=queries.supplierReconciliationCsv(report).getBytes(StandardCharsets.UTF_8);
+                return new Response(200,"text/csv; charset=utf-8",csv,Map.of("Cache-Control","no-store","X-Content-Type-Options","nosniff","Content-Disposition","attachment; filename=\"supplier-reconciliation.csv\""));
+            }
+            return ok(report,requestId);
+        }
         if(r.method().equals("GET")&&r.path().startsWith("/api/resources/")){String[] parts=r.path().substring(15).split("/");if(parts.length!=2)throw new BusinessException("NOT_FOUND");return ok(queries.resource(actor,parts[0],parts[1]),requestId);}
         if(r.method().equals("GET")&&r.path().startsWith("/api/pickup-code/"))return ok(Map.of("code",fulfillment.pickupCode(actor,r.path().substring(17))),requestId);
         if(r.method().equals("GET")&&r.path().startsWith("/api/order-media/")){String[] parts=r.path().substring("/api/order-media/".length()).split("/");if(parts.length!=2)throw new BusinessException("NOT_FOUND");var file=operations.orderProductEvidence(actor,parts[0],parts[1]);return new Response(200,file.mediaType(),operations.readBlob(file),Map.of("Cache-Control","private, no-store","X-Content-Type-Options","nosniff"));}
@@ -64,8 +89,9 @@ public final class ApiRouter {
     private String token(Request r){String auth=r.headers().getOrDefault("authorization","");if(!auth.startsWith("Bearer "))throw new BusinessException("UNAUTHORIZED");return auth.substring(7);}
     private void rateLimit(String remote){long minute=s.clock.instant().getEpochSecond()/60;if(authLimits.size()>10000)authLimits.entrySet().removeIf(e->e.getValue().minute()<minute-1);var limit=authLimits.compute(remote,(k,v)->v==null||v.minute()!=minute?new Window(minute,1):new Window(minute,v.count()+1));if(limit.count()>60)throw new BusinessException("RATE_LIMITED");}
     private Response ok(Object value,String id){return json(200,Map.of("requestId",id,"data",sanitize(s.codec.parse(s.codec.encode(value)))));}
-    private Object sanitize(Object value){if(value instanceof Map<?,?>map){var result=new LinkedHashMap<String,Object>();map.forEach((k,v)->{if(!Set.of("passwordHash","openId","pickupHash","storageKey","resultJson").contains(k))result.put((String)k,sanitize(v));});return result;}if(value instanceof List<?>list)return list.stream().map(this::sanitize).toList();return value;}
+    private Instant parseOptionalInstant(String raw){if(raw==null||raw.isBlank())return null;try{return Instant.parse(raw.strip());}catch(Exception e){throw new BusinessException("INVALID_INSTANT");}}
+    private Object sanitize(Object value){if(value instanceof Map<?,?>map){var result=new LinkedHashMap<String,Object>();map.forEach((k,v)->{if(!Set.of("passwordHash","openId","pickupHash","storageKey","resultJson","apiKeyHash").contains(k))result.put((String)k,sanitize(v));});return result;}if(value instanceof List<?>list)return list.stream().map(this::sanitize).toList();return value;}
     private Response error(int status,String code,String id){return json(status,Map.of("requestId",id,"code",code,"message",code));}
     private Response json(int status,Object value){return new Response(status,"application/json; charset=utf-8",s.codec.encode(value).getBytes(StandardCharsets.UTF_8),Map.of("Cache-Control","no-store","X-Content-Type-Options","nosniff"));}
-    private int status(String code){if(code.equals("RATE_LIMITED"))return 429;if(Set.of("UNAUTHORIZED","INVALID_CREDENTIALS").contains(code))return 401;if(code.equals("NOT_FOUND"))return 404;if(code.contains("FORBIDDEN")||code.equals("MAKER_CHECKER_REQUIRED")||code.equals("ACCOUNT_DISABLED"))return 403;if(code.contains("CONFLICT")||code.contains("REPREVIEW")||code.equals("OUT_OF_STOCK")||code.equals("IDEMPOTENCY_CONFLICT"))return 409;if(code.endsWith("NOT_CONFIGURED")||code.endsWith("NOT_ENABLED")||code.equals("PAYMENT_CHANNEL_NOT_ENABLED"))return 503;return 422;}
+    private int status(String code){if(code.equals("RATE_LIMITED"))return 429;if(Set.of("UNAUTHORIZED","INVALID_CREDENTIALS").contains(code))return 401;if(code.equals("NOT_FOUND"))return 404;if(code.contains("FORBIDDEN")||code.equals("MAKER_CHECKER_REQUIRED")||code.equals("ACCOUNT_DISABLED")||code.equals("SUPPLIER_DISABLED"))return 403;if(code.contains("CONFLICT")||code.contains("REPREVIEW")||code.equals("OUT_OF_STOCK")||code.equals("IDEMPOTENCY_CONFLICT"))return 409;if(code.endsWith("NOT_CONFIGURED")||code.endsWith("NOT_ENABLED")||code.equals("PAYMENT_CHANNEL_NOT_ENABLED"))return 503;return 422;}
 }

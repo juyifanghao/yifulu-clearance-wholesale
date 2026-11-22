@@ -34,6 +34,9 @@ public final class CaseSupport {
     public long permissionRevision(ReadRepository tx,String scopeType,String scopeId){return access.permissionRevision(tx,scopeType,scopeId);}
     public PermissionRevision bumpPermissionRevision(Repository tx,String scopeType,String scopeId){return access.bumpPermissionRevision(tx,scopeType,scopeId);}
     public AccessContext accessContext(ReadRepository tx,Actor actor){return access.accessContext(tx,actor);}
+    public com.yifulu.market.domain.merchant.Supplier supplier(ReadRepository tx,Actor actor,String supplierId){return access.supplier(tx,actor,supplierId);}
+    public boolean isActiveSupplierMember(ReadRepository tx,Actor actor,String supplierId){return access.isActiveSupplierMember(tx,actor,supplierId);}
+    public Set<String> activeSupplierIds(ReadRepository tx,Actor actor){return access.activeSupplierIds(tx,actor);}
     public void owner(Actor actor,Aggregate value){access.owner(actor,value);}
     public <T extends Aggregate>T write(Actor actor,String command,String key,Object payload,Class<T>type,Consumer<Repository>guard,Function<Repository,T>action){
         Checks.text(key,"IDEMPOTENCY_KEY",100);String fingerprint=security.hash(codec.encode(payload));String receiptId=security.hash(actor.userId()+"\n"+command+"\n"+key);

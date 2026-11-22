@@ -1,7 +1,10 @@
 package com.yifulu.market.cases;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.domain.merchant.*;
+import com.yifulu.market.domain.catalog.ClearanceLot;
+import com.yifulu.market.domain.fulfillment.FulfillmentDispatch;
 import com.yifulu.market.domain.trade.*;
+import com.yifulu.market.domain.wholesale.WholesaleOffer;
 import com.yifulu.market.domain.inventory.*;
 import com.yifulu.market.domain.payment.*;
 import com.yifulu.market.domain.operations.Records.*;
@@ -39,7 +42,7 @@ public final class PaymentCases {
         var order=tx.get(TradeOrder.class,p.orderId());var hold=tx.get(StockReservation.class,order.id());
         if(order.state().equals("PENDING_PAYMENT")&&hold.state().equals("RESERVED")&&!paidAt.isAfter(order.expiresAt())){
             for(var e:new TreeMap<>(hold.quantities()).entrySet()){var item=tx.get(InventoryItem.class,e.getKey());tx.save(item.confirm(e.getValue()),item.version());}
-            tx.save(hold.confirm(),hold.version());var paid=order.paid();tx.save(paid,order.version());s.emit(tx,a,"OrderPaid",paid);
+            tx.save(hold.confirm(),hold.version());var paid=order.paid();tx.save(paid,order.version());createSupplierDispatches(tx,a,paid);s.emit(tx,a,"OrderPaid",paid);
         }else{
             var conflict=order.paymentException();tx.save(conflict,order.version());s.emit(tx,a,"PaymentExceptionDetected",conflict);
         }
@@ -53,5 +56,34 @@ public final class PaymentCases {
         Checks.text(c.bankCheckReference(),"CLOSE_EVIDENCE",200);var order=tx.get(TradeOrder.class,c.orderId());var payment=tx.get(PaymentOrder.class,c.paymentId());require(payment.orderId().equals(order.id()),"PAYMENT_ORDER_MISMATCH");require(!a.userId().equals(order.ownerId())&&!s.isMerchantMember(tx,a,order.merchantId()),"MAKER_CHECKER_REQUIRED");require(order.state().equals("CLOSING"),"ORDER_NOT_CLOSING");require(Set.of("BANK","TEST").contains(payment.channel()),"CHANNEL_CLOSE_ADAPTER_REQUIRED");
         var closed=payment.close();tx.save(closed,payment.version());return cancelAndRelease(tx,a,order);
     });}
+    private void createSupplierDispatches(Repository tx,Actor a,TradeOrder order){
+        var grouped=new TreeMap<String,List<OrderLine>>();
+        for(var line:order.lines()){
+            if("SUPPLIER_DROPSHIP".equals(line.fulfillmentMode())&&!line.supplierId().isBlank()){
+                grouped.computeIfAbsent(line.supplierId(),k->new ArrayList<>()).add(line);
+            }
+        }
+        if(grouped.isEmpty())return;
+        for(var entry:grouped.entrySet()){
+            String supplierId=entry.getKey();
+            String claimKey=order.id()+":"+supplierId;
+            if(tx.claimOwner("orderSupplierDispatch",claimKey).isPresent())continue;
+            String dispatchId=s.id("disp");
+            tx.claim("orderSupplierDispatch",claimKey,dispatchId);
+            var dispatchLines=new ArrayList<FulfillmentDispatch.DispatchLine>();
+            for(var line:entry.getValue()){
+                Long cost=order.scene().equals("CLEARANCE")
+                        ?tx.find(ClearanceLot.class,line.stockId()).map(ClearanceLot::supplierCostCents).orElse(null)
+                        :tx.find(WholesaleOffer.class,line.stockId()).map(WholesaleOffer::supplierCostCents).orElse(null);
+                dispatchLines.add(new FulfillmentDispatch.DispatchLine(
+                        line.lineId(),line.listingId(),line.title(),line.supplierSkuCode(),line.quantity(),cost));
+            }
+            var dispatch=new FulfillmentDispatch(dispatchId,0,order.merchantId(),order.id(),supplierId,order.scene(),
+                    dispatchLines,order.delivery().receiver(),order.delivery().phone(),order.delivery().address(),
+                    Map.of(),"PENDING",s.now());
+            tx.save(dispatch,-1);
+            s.emit(tx,a,"FulfillmentDispatchCreated",dispatch);
+        }
+    }
     TradeOrder cancelAndRelease(Repository tx,Actor a,TradeOrder order){var hold=tx.get(StockReservation.class,order.id());require(hold.state().equals("RESERVED"),"RESERVATION_NOT_ACTIVE");for(var e:new TreeMap<>(hold.quantities()).entrySet()){var item=tx.get(InventoryItem.class,e.getKey());tx.save(item.release(e.getValue()),item.version());}tx.save(hold.release(),hold.version());var cancelled=order.cancel();tx.save(cancelled,order.version());s.emit(tx,a,"StockReleased",cancelled);s.emit(tx,a,"OrderCancelled",cancelled);return cancelled;}
 }

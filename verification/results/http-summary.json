@@ -1,5 +1,5 @@
 {
-  "passed": 51,
+  "passed": 58,
   "failed": 0,
   "checks": [
     {
@@ -209,51 +209,86 @@
     },
     {
       "id": "H042",
-      "name": "旧登录会话权限撤销立即生效",
+      "name": "绑定代发供应商账号后/api/me暴露SUPPLIER工作空间",
       "result": "PASS"
     },
     {
       "id": "H043",
-      "name": "商品下架后本人仍可读成交快照图片",
+      "name": "付款后按供应商拆分隔离派单且供应商视图隐藏内部成本与原订单",
       "result": "PASS"
     },
     {
       "id": "H044",
-      "name": "历史成交图片仍有订单归属保护",
+      "name": "代发供应商账号无法读取原始TradeOrder",
       "result": "PASS"
     },
     {
       "id": "H045",
-      "name": "历史图片接口不能读取无关营业资质",
+      "name": "供应商门户发货成功且签收前最多允许更正一次单号",
       "result": "PASS"
     },
     {
       "id": "H046",
-      "name": "开启演示模拟微信支付时health明确暴露SIMULATOR且保持wechatPayments为false",
+      "name": "供应商查询响应不暴露apiKeyHash",
       "result": "PASS"
     },
     {
       "id": "H047",
-      "name": "模拟预支付返回SIMULATED且不直接置订单已付",
+      "name": "供应商ERP回调API按密钥鉴权且externalShipmentNo重放幂等",
       "result": "PASS"
     },
     {
       "id": "H048",
-      "name": "非订单归属人不可触发模拟支付",
+      "name": "按供应商导出代发对账明细支持JSON与UTF-8 BOM CSV",
       "result": "PASS"
     },
     {
       "id": "H049",
-      "name": "模拟支付经WechatPaymentCases对账入账且重放幂等",
+      "name": "旧登录会话权限撤销立即生效",
       "result": "PASS"
     },
     {
       "id": "H050",
-      "name": "模拟微信原路退款经渠道适配器核验完成",
+      "name": "商品下架后本人仍可读成交快照图片",
       "result": "PASS"
     },
     {
       "id": "H051",
+      "name": "历史成交图片仍有订单归属保护",
+      "result": "PASS"
+    },
+    {
+      "id": "H052",
+      "name": "历史图片接口不能读取无关营业资质",
+      "result": "PASS"
+    },
+    {
+      "id": "H053",
+      "name": "开启演示模拟微信支付时health明确暴露SIMULATOR且保持wechatPayments为false",
+      "result": "PASS"
+    },
+    {
+      "id": "H054",
+      "name": "模拟预支付返回SIMULATED且不直接置订单已付",
+      "result": "PASS"
+    },
+    {
+      "id": "H055",
+      "name": "非订单归属人不可触发模拟支付",
+      "result": "PASS"
+    },
+    {
+      "id": "H056",
+      "name": "模拟支付经WechatPaymentCases对账入账且重放幂等",
+      "result": "PASS"
+    },
+    {
+      "id": "H057",
+      "name": "模拟微信原路退款经渠道适配器核验完成",
+      "result": "PASS"
+    },
+    {
+      "id": "H058",
       "name": "注销后原会话不可继续使用",
       "result": "PASS"
     }

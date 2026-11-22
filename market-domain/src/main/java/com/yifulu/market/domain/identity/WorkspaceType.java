@@ -4,5 +4,6 @@ package com.yifulu.market.domain.identity;
 public enum WorkspaceType {
     PLATFORM,
     MERCHANT,
+    SUPPLIER,
     BUYER
 }

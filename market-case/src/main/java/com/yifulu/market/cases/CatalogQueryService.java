@@ -197,6 +197,7 @@ public final class CatalogQueryService {
             );
             result.put("deliveryMethods", lot.deliveryMethods());
             result.put("deliveryFeeCents", lot.deliveryFeeCents());
+            result.put("fulfillmentMode", lot.fulfillmentMode());
             result.put("contentVersion", lot.version());
             result.put("expiresAt", lot.expiresAt());
         } else {
@@ -222,6 +223,7 @@ public final class CatalogQueryService {
             result.put("images", offer.images());
             result.put("deliveryMethods", offer.deliveryMethods());
             result.put("deliveryFeeCents", offer.deliveryFeeCents());
+            result.put("fulfillmentMode", offer.fulfillmentMode());
             result.put("contentVersion", offer.version());
         }
         return result;
