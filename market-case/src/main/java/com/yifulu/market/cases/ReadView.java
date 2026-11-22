@@ -3,8 +3,7 @@ package com.yifulu.market.cases;
 import com.yifulu.market.domain.aftersales.AfterSalesCase;
 import com.yifulu.market.domain.invoice.*;
 import com.yifulu.market.domain.catalog.*;
-import com.yifulu.market.domain.fulfillment.FulfillmentDispatch;
-import com.yifulu.market.domain.fulfillment.Shipment;
+import com.yifulu.market.domain.fulfillment.*;
 import com.yifulu.market.domain.identity.*;
 import com.yifulu.market.domain.inventory.InventoryItem;
 import com.yifulu.market.domain.merchant.*;
@@ -40,6 +39,7 @@ public enum ReadView {
     REFUNDS("refunds", RefundOrder.class),
     SHIPMENTS("shipments", Shipment.class),
     DISPATCHES("dispatches", FulfillmentDispatch.class),
+    WECHAT_SHIPPING("wechatShipping", WechatShippingSync.class),
     AFTER_SALES("aftersales", AfterSalesCase.class),
     INVOICE_PROFILES("invoiceProfiles", InvoiceProfile.class),
     INVOICES("invoices", InvoiceRequest.class),

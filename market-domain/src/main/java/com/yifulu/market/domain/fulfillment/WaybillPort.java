@@ -1,10 +1,27 @@
 package com.yifulu.market.domain.fulfillment;
 
-/** 公司仓电子面单下单端口；待确定快递与面单账户后在基础设施层实现。 */
+/** 电子面单打单/取消适配端口（默认未配置 fail-closed；后续接入快递100/快递鸟/顺丰/云打印时实现）。 */
 public interface WaybillPort {
-    record WaybillRequest(String orderId, String senderName, String senderPhone, String senderAddress,
-                          String receiverName, String receiverPhone, String receiverAddress,
-                          String carrierCode, String itemSummary) {}
-    record WaybillResult(String carrier, String carrierCode, String trackingNo, String labelReference) {}
-    WaybillResult createWaybill(WaybillRequest request);
+    String providerName();
+
+    boolean configured();
+
+    WaybillResult create(WaybillRequest request);
+
+    void cancel(String waybillId, String reason);
+
+    record WaybillRequest(
+            String merchantId,
+            String orderId,
+            String carrierCode,
+            String senderName,
+            String senderPhone,
+            String senderAddress,
+            String receiverName,
+            String receiverPhone,
+            String receiverAddress,
+            String itemSummary
+    ) {}
+
+    record WaybillResult(String provider, String waybillId, String carrierCode, String trackingNo, String printPayload) {}
 }
