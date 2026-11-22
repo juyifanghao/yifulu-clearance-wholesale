@@ -1,5 +1,7 @@
 {
-  "navigationBarTitleText": "易富路交易市场",
+  "navigationBarTitleText": "易富路批采",
+  "navigationBarBackgroundColor": "#FF5000",
+  "navigationBarTextStyle": "white",
   "enablePullDownRefresh": true,
   "usingComponents": {
     "seller-badge": "/components/seller-badge/index"

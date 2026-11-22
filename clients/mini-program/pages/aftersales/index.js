@@ -36,9 +36,11 @@ Page({
           "/api/resources/aftersales/" + encodeURIComponent(this.data.id),
         );
         const decisionLabel =
-          x.state === "DISPUTED" ? "买家申诉说明" : "审核/处理说明";
+          x.state === "DISPUTED" ? "申诉说明" : "处理说明";
         this.setData({
           item: Object.assign({}, x, {
+            shortNo: "#" + ui.shortId(x.id),
+            orderShortNo: "#" + ui.shortId(x.orderId),
             stateText: state(x.state),
             typeText: ui.label("aftersalesType", x.type),
             amountText:
@@ -56,7 +58,9 @@ Page({
           "/api/resources/orders/" + encodeURIComponent(this.data.orderId),
         );
         this.setData({
-          order: o,
+          order: Object.assign({}, o, {
+            shortNo: "#" + ui.shortId(o.id),
+          }),
           rows: (o.lines || []).map((x) => ({
             id: x.lineId,
             title: x.title,
@@ -66,6 +70,15 @@ Page({
         });
       }
     });
+  },
+  copyCaseNo() {
+    if (
+      this.data.item &&
+      this.data.item.id &&
+      typeof wx.setClipboardData === "function"
+    ) {
+      wx.setClipboardData({ data: this.data.item.id });
+    }
   },
   input(e) {
     this.setData(form(e));

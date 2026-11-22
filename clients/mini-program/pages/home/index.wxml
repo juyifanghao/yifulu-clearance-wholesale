@@ -1,48 +1,75 @@
 <import src="/templates/state.wxml"/>
 <import src="/templates/goods.wxml"/>
-<view class="page">
-  <view class="search-bar">
-    <input value="{{q}}" placeholder="搜索清仓设备、尾货与批发耗材" confirm-type="search" bindinput="input" bindconfirm="search"/>
-    <view wx:if="{{q}}" class="link-btn" style="padding-right:16rpx" bindtap="clearSearch">清空</view>
-    <view class="search-btn" bindtap="search">搜索</view>
-  </view>
-  <view class="entries">
-    <view class="entry entry-clearance" bindtap="openClearance">
-      <view class="entry-title">企业清仓</view>
-      <view class="muted">整批打包 · 按件清仓 · 议价看货</view>
+<view class="page-flush">
+  <view class="home-hero">
+    <view class="brand-bar">
+      <view>
+        <text class="brand-title">易富路批采</text>
+        <text class="brand-sub">源头好货 · 尾货清仓</text>
+      </view>
+      <view class="brand-links">
+        <navigator class="hero-pill" url="/pages/quotes/index">我的议价</navigator>
+        <navigator class="hero-pill" url="/pages/login/index">{{loggedIn ? '已登录' : '去登录'}}</navigator>
+      </view>
     </view>
-    <view class="entry entry-wholesale" bindtap="openWholesale">
-      <view class="entry-title">批发采购</view>
-      <view class="muted">阶梯单价 · 起批步长 · 按店混批</view>
+    <view class="search-bar">
+      <input value="{{q}}" placeholder="搜源头好货、商用设备、包装耗材" confirm-type="search" bindinput="input" bindconfirm="search"/>
+      <view wx:if="{{q}}" class="search-clear" bindtap="clearSearch">清空</view>
+      <view class="search-btn" bindtap="search">搜索</view>
+    </view>
+    <view class="trust-bar">
+      <text>源头直供</text>
+      <text>·</text>
+      <text>阶梯低价</text>
+      <text>·</text>
+      <text>门店自提免邮</text>
+      <text>·</text>
+      <text>实拍披露</text>
     </view>
   </view>
-  <view class="quick-links">
-    <text class="muted">{{loggedIn ? '已登录买家' : '游客浏览'}}</text>
-    <view>
-      <navigator class="link" url="/pages/quotes/index" style="margin:0 16rpx 0 0">我的议价</navigator>
-      <navigator class="link" url="/pages/login/index" style="margin:0">{{loggedIn ? '账号管理' : '去登录'}}</navigator>
+
+  <view class="container">
+    <view class="entries">
+      <view class="entry entry-wholesale" bindtap="openWholesale">
+        <view class="entry-badge">拿货必逛</view>
+        <view class="entry-title">源头好货批发</view>
+        <view class="entry-desc">多买多省 · 支持同店混批</view>
+        <view class="entry-go">进入批发频道 ›</view>
+      </view>
+      <view class="entry entry-clearance" bindtap="openClearance">
+        <view class="entry-badge">超值捡漏</view>
+        <view class="entry-title">企业尾货清仓</view>
+        <view class="entry-desc">整批买断 · 看货在线议价</view>
+        <view class="entry-go">进入清仓频道 ›</view>
+      </view>
     </view>
+
+    <scroll-view scroll-x="{{true}}" class="chips">
+      <view class="chip {{category === '' ? 'active' : ''}}" data-code="" bindtap="pickCategory">全部类目</view>
+      <view wx:for="{{categories}}" wx:key="code" class="chip {{category === item.code ? 'active' : ''}}" data-code="{{item.code}}" bindtap="pickCategory">{{item.name}}</view>
+    </scroll-view>
+
+    <view class="section-head">
+      <view class="section-title">{{q ? '「' + q + '」优选货源' : '精选源头货盘'}}</view>
+      <view class="row-inline">
+        <text class="chip {{scene === '' ? 'active' : ''}}" style="margin:0;padding:6rpx 20rpx;font-size:22rpx" data-scene="" bindtap="pickScene">全部</text>
+        <text class="chip {{scene === 'WHOLESALE' ? 'active' : ''}}" style="margin:0;padding:6rpx 20rpx;font-size:22rpx" data-scene="WHOLESALE" bindtap="pickScene">批发</text>
+        <text class="chip {{scene === 'CLEARANCE' ? 'active' : ''}}" style="margin:0;padding:6rpx 20rpx;font-size:22rpx" data-scene="CLEARANCE" bindtap="pickScene">清仓</text>
+      </view>
+    </view>
+
+    <template is="pageState" data="{{authState, error, errorRef}}"/>
+    <view wx:if="{{error}}" class="load-more" bindtap="search">点击重新加载</view>
+    <view wx:if="{{loaded && !busy && !items.length}}" class="empty">暂无符合筛选条件的在售货源</view>
+
+    <view wx:if="{{items.length}}" class="goods-grid">
+      <block wx:for="{{items}}" wx:key="id">
+        <template is="goodsCard" data="{{item}}"/>
+      </block>
+    </view>
+
+    <view wx:if="{{busy}}" class="load-more">正在加载优选货源…</view>
+    <view wx:elif="{{cursor}}" class="load-more" bindtap="more">上滑或点击加载更多</view>
+    <view wx:elif="{{items.length}}" class="load-more">— 已展示全部精选货源 —</view>
   </view>
-  <view wx:if="{{q}}" class="note">
-    <text>正在跨板块搜索「{{q}}」：</text>
-    <text class="text-link" bindtap="openClearance">只看清仓 ›</text>
-    <text class="text-link" bindtap="openWholesale">只看批发 ›</text>
-  </view>
-  <scroll-view scroll-x="{{true}}" class="chips">
-    <view class="chip {{category === '' ? 'active' : ''}}" data-code="" bindtap="pickCategory">全部类目</view>
-    <view wx:for="{{categories}}" wx:key="code" class="chip {{category === item.code ? 'active' : ''}}" data-code="{{item.code}}" bindtap="pickCategory">{{item.name}}</view>
-  </scroll-view>
-  <view class="section-head">
-    <text>{{q ? '搜索结果' : '全站直供货源'}}</text>
-    <text class="muted">现货直发 · 阶梯批发</text>
-  </view>
-  <template is="pageState" data="{{authState, error, errorRef}}"/>
-  <view wx:if="{{error}}" class="load-more" bindtap="search">点击重试</view>
-  <view wx:if="{{loaded && !busy && !items.length}}" class="empty">暂无符合筛选条件的在售商品</view>
-  <block wx:for="{{items}}" wx:key="id">
-    <template is="goodsCard" data="{{item}}"/>
-  </block>
-  <view wx:if="{{busy}}" class="load-more">正在加载…</view>
-  <view wx:elif="{{cursor}}" class="load-more" bindtap="more">点击加载更多</view>
-  <view wx:elif="{{items.length}}" class="load-more">已展示全部在售商品</view>
 </view>

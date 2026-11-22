@@ -1,29 +1,37 @@
-<!-- 商品行卡片：首页、清仓、批发、店铺共用。页面需实现 openDetail / openShop 并注册 seller-badge 组件。 -->
+<!-- 1688 双列商业级商品卡片：首页、清仓、批发、店铺共用。 -->
 <template name="goodsCard">
-  <view class="goods {{item.soldOut ? 'sold-out' : ''}}" bindtap="openDetail" data-id="{{item.id}}">
-    <image wx:if="{{item.thumb}}" class="goods-thumb" src="{{item.thumb}}" mode="aspectFill" lazy-load="{{true}}"/>
-    <view wx:else="" class="goods-thumb goods-thumb-empty">暂无图片</view>
-    <view class="goods-body">
+  <view class="goods-card {{item.soldOut ? 'sold-out' : ''}}" bindtap="openDetail" data-id="{{item.id}}">
+    <view class="goods-cover-wrap">
+      <image wx:if="{{item.thumb}}" class="goods-cover" src="{{item.thumb}}" mode="aspectFill" lazy-load="{{true}}"/>
+      <view wx:else="" class="goods-cover goods-thumb-empty">实拍准备中</view>
+      <view class="goods-ribbon {{item.scene === 'CLEARANCE' ? 'goods-ribbon-clearance' : ''}}">
+        {{item.scene === 'CLEARANCE' ? (item.saleModeText || '尾货清仓') : '源头批发'}}
+      </view>
+      <view wx:if="{{item.soldOut}}" class="goods-soldout-mask">{{item.availabilityText}}</view>
+    </view>
+    <view class="goods-card-body">
       <view>
         <view class="goods-title">{{item.title}}</view>
-        <view class="goods-tags">
-          <text class="tag {{item.scene === 'CLEARANCE' ? 'tag-red' : 'tag-blue'}}">{{item.sceneText}}</text>
-          <text wx:if="{{item.saleModeText}}" class="tag tag-orange">{{item.saleModeText}}</text>
-          <text wx:if="{{item.conditionText}}" class="tag tag-gray">{{item.conditionText}}</text>
-          <text wx:if="{{item.negotiable}}" class="tag tag-orange">可议价</text>
-          <text wx:if="{{item.moqText}}" class="tag tag-orange">{{item.moqText}}</text>
-          <text wx:if="{{item.categoryText}}" class="tag tag-gray">{{item.categoryText}}</text>
+        <view class="goods-pills">
+          <text wx:if="{{item.moqBadge}}" class="moq-pill">{{item.moqBadge}}</text>
+          <text wx:if="{{item.tierHint}}" class="sub-pill">{{item.tierHint}}</text>
+          <text wx:if="{{item.conditionText}}" class="sub-pill">{{item.conditionText}}</text>
+          <text wx:if="{{item.negotiable}}" class="sub-pill sub-pill-red">可议价</text>
         </view>
       </view>
-      <view class="price-row">
-        <text class="price-symbol">¥</text>
-        <text class="price-num">{{item.priceText}}</text>
-        <text class="price-unit">/{{item.unitText}}</text>
-        <text wx:if="{{item.tierHint}}" class="price-hint">{{item.tierHint}}</text>
-      </view>
-      <view class="goods-meta">
-        <view class="seller-link" catchtap="openShop" data-merchant-id="{{item.merchantId}}">{{item.merchantName}} ›<seller-badge source="{{item}}"/></view>
-        <text>{{item.stockText}}{{item.location ? ' · ' + item.location : ''}}</text>
+      <view>
+        <view class="price-row">
+          <text class="price-symbol">¥</text>
+          <text class="price-int">{{item.priceInt || item.priceText}}</text>
+          <text wx:if="{{item.priceInt}}" class="price-dec">{{item.priceDec}}</text>
+          <text class="price-unit">/{{item.unitText}}</text>
+        </view>
+        <view class="goods-seller-row">
+          <view class="seller-link" catchtap="openShop" data-merchant-id="{{item.merchantId}}">
+            <text>{{item.merchantName}} ›</text>
+          </view>
+          <seller-badge source="{{item}}"/>
+        </view>
       </view>
     </view>
   </view>

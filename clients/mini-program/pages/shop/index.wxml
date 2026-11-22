@@ -2,19 +2,26 @@
 <import src="/templates/goods.wxml"/>
 <view class="page">
   <template is="pageState" data="{{authState, error, errorRef}}"/>
-  <view wx:if="{{error && !shop}}" class="load-more" bindtap="reload">点击重试</view>
+  <view wx:if="{{error && !shop}}" class="load-more" bindtap="reload">点击重新加载店铺</view>
+
   <view wx:if="{{shop}}" class="shop-head">
-    <view class="shop-name">{{shop.shopName}}<seller-badge source="{{shop}}"/></view>
-    <view wx:if="{{shop.intro}}" class="muted" style="margin-top:8rpx">{{shop.intro}}</view>
-    <view wx:if="{{shopCategories.length}}" class="goods-tags" style="margin-top:10rpx">
-      <text wx:for="{{shopCategories}}" wx:key="*this" class="tag tag-gray">{{item}}</text>
+    <view class="row-between">
+      <view style="display:flex;align-items:center;flex:1;min-width:0">
+        <view class="shop-avatar">{{shopInitial || '店'}}</view>
+        <view style="flex:1;min-width:0">
+          <view class="shop-name">{{shop.shopName}}<seller-badge source="{{shop}}"/></view>
+          <view wx:if="{{shop.intro}}" class="muted" style="margin-top:4rpx">{{shop.intro}}</view>
+        </view>
+      </view>
+      <view wx:if="{{shop.servicePhone}}" class="btn btn-sm btn-ghost" bindtap="call">联系商家</view>
     </view>
-    <view wx:if="{{shop.servicePhone}}" class="kv" style="margin-top:8rpx">
-      <text class="k">联系电话</text>
-      <text class="v seller-link" bindtap="call">{{shop.servicePhone}}（点击拨打）</text>
+
+    <view wx:if="{{shopCategories.length}}" style="margin-top:14rpx">
+      <text wx:for="{{shopCategories}}" wx:key="*this" class="tag tag-gray">主营 · {{item}}</text>
     </view>
-    <view wx:if="{{pickupPoints.length}}" style="margin-top:12rpx">
-      <view style="font-weight:600;font-size:24rpx;color:#333">可自提门店（{{pickupPoints.length}}家）</view>
+
+    <view wx:if="{{pickupPoints.length}}" style="margin-top:16rpx;padding-top:14rpx;border-top:1rpx solid #f5e6dc">
+      <view style="font-weight:700;font-size:24rpx;color:#1f2329">可自提门店（{{pickupPoints.length}}家）</view>
       <view wx:for="{{pickupPoints}}" wx:for-item="store" wx:key="id" class="pickup-brief">
         <view class="row-between">
           <text style="font-weight:600;font-size:25rpx">{{store.name}}</text>
@@ -24,20 +31,26 @@
         <view wx:if="{{store.businessHours}}" class="pickup-meta">营业时间：{{store.businessHours}}</view>
       </view>
     </view>
-    <view wx:elif="{{shop.pickupAddress}}" class="kv">
-      <text class="k">自提地点</text>
+    <view wx:elif="{{shop.pickupAddress}}" class="kv" style="margin-top:10rpx">
+      <text class="k">自提地址</text>
       <text class="v">{{shop.pickupAddress}}</text>
     </view>
   </view>
+
   <view wx:if="{{shop}}" class="tabs">
-    <view class="tab {{scene === '' ? 'active' : ''}}" data-scene="" bindtap="pickScene">全部在售</view>
-    <view class="tab {{scene === 'CLEARANCE' ? 'active' : ''}}" data-scene="CLEARANCE" bindtap="pickScene">企业清仓</view>
-    <view class="tab {{scene === 'WHOLESALE' ? 'active' : ''}}" data-scene="WHOLESALE" bindtap="pickScene">批发采购</view>
+    <view class="tab {{scene === '' ? 'active' : ''}}" data-scene="" bindtap="pickScene">全部商品</view>
+    <view class="tab {{scene === 'WHOLESALE' ? 'active' : ''}}" data-scene="WHOLESALE" bindtap="pickScene">源头批发</view>
+    <view class="tab {{scene === 'CLEARANCE' ? 'active' : ''}}" data-scene="CLEARANCE" bindtap="pickScene">尾货清仓</view>
   </view>
-  <view wx:if="{{loaded && !busy && !items.length}}" class="empty">该店铺当前筛选下暂无在售商品</view>
-  <block wx:for="{{items}}" wx:key="id">
-    <template is="goodsCard" data="{{item}}"/>
-  </block>
-  <view wx:if="{{busy}}" class="load-more">正在加载…</view>
+
+  <view wx:if="{{loaded && !busy && !items.length}}" class="empty">当前分类下暂无在售商品</view>
+
+  <view wx:if="{{items.length}}" class="goods-grid">
+    <block wx:for="{{items}}" wx:key="id">
+      <template is="goodsCard" data="{{item}}"/>
+    </block>
+  </view>
+
+  <view wx:if="{{busy}}" class="load-more">正在加载店铺商品…</view>
   <view wx:elif="{{cursor}}" class="load-more" bindtap="more">点击加载更多</view>
 </view>

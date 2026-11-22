@@ -9,12 +9,17 @@ Page({
     errorRef: "",
     authState: "",
     current: null,
+    accountText: "",
     login: "",
     password: "",
     dev: config.allowDevelopmentPassword,
   },
   onShow() {
-    this.setData({ current: api.session() });
+    const s = api.session();
+    this.setData({
+      current: s,
+      accountText: s && s.userId ? ui.accountLabel(s.userId) : "",
+    });
   },
   input(e) {
     this.setData(form(e));
@@ -24,13 +29,16 @@ Page({
       const code = await new Promise((resolve, reject) =>
         wx.login({
           success: (r) =>
-            r.code ? resolve(r.code) : reject(new Error("微信未返回登录凭证")),
+            r.code ? resolve(r.code) : reject(new Error("未获取到微信授权凭证，请重试")),
           fail: reject,
         }),
       );
       const result = await api.request("/api/auth/wechat", "POST", { code });
       api.setSession(result);
-      this.setData({ current: result });
+      this.setData({
+        current: result,
+        accountText: result && result.userId ? ui.accountLabel(result.userId) : "",
+      });
       wx.navigateBack({
         fail: () => ui.go("/pages/home/index"),
       });
@@ -44,7 +52,11 @@ Page({
         password: this.data.password,
       });
       api.setSession(result);
-      this.setData({ current: result, password: "" });
+      this.setData({
+        current: result,
+        accountText: result && result.userId ? ui.accountLabel(result.userId) : "",
+        password: "",
+      });
       wx.navigateBack({
         fail: () => ui.go("/pages/home/index"),
       });
@@ -56,7 +68,7 @@ Page({
         await api.request("/api/auth/logout", "POST", {});
       } finally {
         api.clearSession();
-        this.setData({ current: null });
+        this.setData({ current: null, accountText: "" });
       }
     });
   },

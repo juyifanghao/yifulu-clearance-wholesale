@@ -2,13 +2,13 @@
 <view class="page">
   <view wx:if="{{userId}}" class="account">
     <view>
-      <view style="font-weight:600">买家账户</view>
-      <view class="mono">{{userId}}</view>
+      <view style="font-weight:700;font-size:27rpx">已登录买家 · {{accountText}}</view>
+      <view class="muted" style="margin-top:2rpx">可随时查看订单物流、提货码与议价单</view>
     </view>
-    <view>
-      <navigator class="link" url="/pages/invoices/index" style="margin:0 20rpx 0 0">我的发票</navigator>
-      <navigator class="link" url="/pages/quotes/index" style="margin:0 20rpx 0 0">我的议价</navigator>
-      <navigator class="link" url="/pages/login/index" style="margin:0">切换/退出</navigator>
+    <view class="row-inline">
+      <navigator class="btn btn-sm btn-ghost" url="/pages/invoices/index">我的发票</navigator>
+      <navigator class="btn btn-sm btn-ghost" url="/pages/quotes/index">议价单</navigator>
+      <navigator class="btn btn-sm btn-outline" url="/pages/login/index">切换账号</navigator>
     </view>
   </view>
 
@@ -17,42 +17,49 @@
   </view>
 
   <template is="pageState" data="{{authState, error, errorRef}}"/>
-  <view wx:if="{{error && authState !== 'LOGIN_REQUIRED'}}" class="load-more" bindtap="refresh">点击重试</view>
+  <view wx:if="{{error &amp;&amp; authState !== 'LOGIN_REQUIRED'}}" class="load-more" bindtap="refresh">点击重新加载</view>
 
-  <view wx:if="{{loaded && !busy && !items.length && authState !== 'LOGIN_REQUIRED'}}" class="empty">
-    当前筛选下暂无订单记录
+  <view wx:if="{{loaded &amp;&amp; !busy &amp;&amp; !items.length &amp;&amp; authState !== 'LOGIN_REQUIRED'}}" class="empty">
+    当前状态下暂无订单记录
   </view>
 
   <view wx:for="{{items}}" wx:key="id" class="order-card" data-id="{{item.id}}" bindtap="openOrder">
     <view class="order-head">
-      <view>
-        <text class="tag {{item.scene === 'CLEARANCE' ? 'tag-red' : 'tag-blue'}}">{{item.sceneText}}</text>
-        <text wx:if="{{item.deliveryText}}" class="tag {{item.isPickup ? 'tag-orange' : 'tag-gray'}}">{{item.deliveryText}}</text>
-        <text class="mono">{{item.createdText || item.id}}</text>
+      <view class="row-inline">
+        <text class="tag {{item.scene === 'CLEARANCE' ? 'tag-red' : 'tag-orange'}}" style="margin:0">{{item.sceneText}}</text>
+        <text wx:if="{{item.deliveryText}}" class="tag {{item.isPickup ? 'tag-blue' : 'tag-gray'}}" style="margin:0">{{item.deliveryText}}</text>
+        <text class="ref-no">订单号 {{item.shortNo}}</text>
       </view>
-      <view class="order-state">
-        {{item.stateText}}{{item.subStatusText ? ' · ' + item.subStatusText : ''}}
-      </view>
-    </view>
-    <view wx:if="{{item.isPickup && item.pickupPointSummary}}" class="muted" style="margin:2rpx 0 8rpx">
-      自提网点：{{item.pickupPointSummary}}
+      <text class="state-pill {{item.stateTone === 'done' ? 'state-pill-done' : (item.stateTone === 'muted' ? 'state-pill-muted' : '')}}">
+        {{item.subStatusText || item.stateText}}
+      </text>
     </view>
 
-    <view wx:for="{{item.previewLines}}" wx:for-item="line" wx:key="lineId" class="row-between" style="padding:8rpx 0">
+    <view wx:if="{{item.isPickup &amp;&amp; item.pickupPointSummary}}" class="pickup-brief" style="margin:0 0 12rpx">
+      <text style="font-size:23rpx;color:#4e5969">自提门店：{{item.pickupPointSummary}}</text>
+    </view>
+
+    <view wx:for="{{item.previewLines}}" wx:for-item="line" wx:key="lineId" class="row-between" style="padding:10rpx 0">
       <view class="goods-title" style="flex:1;font-size:26rpx">{{line.title}}</view>
-      <view class="muted">×{{line.quantity}} · ¥{{line.goodsText}}</view>
+      <view class="subtext" style="font-weight:600">×{{line.quantity}} · ¥{{line.goodsText}}</view>
     </view>
-    <view wx:if="{{item.moreLineCount}}" class="muted">等共 {{item.lines.length}} 种商品</view>
+    <view wx:if="{{item.moreLineCount}}" class="muted">等共 {{item.lines.length}} 款商品</view>
 
-    <view class="row-between" style="margin-top:12rpx;padding-top:12rpx;border-top:1rpx solid #f5f5f5">
-      <text class="mono">单号 {{item.id}}</text>
+    <view class="row-between" style="margin-top:12rpx">
+      <text class="muted">{{item.createdText || '近期下单'}}</text>
       <view>
-        <text class="muted">共 {{item.totalPieces}} 件（运费 ¥{{item.freightText}}）合计 </text>
-        <text class="price" style="font-size:30rpx">¥{{item.totalText}}</text>
+        <text class="muted">共 {{item.totalPieces}} 件 · 实付 </text>
+        <text class="price" style="font-size:32rpx">¥{{item.totalText}}</text>
+      </view>
+    </view>
+
+    <view class="card-actions">
+      <view class="btn btn-sm {{item.isPrimaryHighlight ? 'btn-primary' : 'btn-outline'}}">
+        {{item.primaryAction}}
       </view>
     </view>
   </view>
 
   <view wx:if="{{busy}}" class="load-more">正在加载订单…</view>
-  <view wx:elif="{{cursor}}" class="load-more" bindtap="more">点击加载下一页</view>
+  <view wx:elif="{{cursor}}" class="load-more" bindtap="more">点击加载更多订单</view>
 </view>

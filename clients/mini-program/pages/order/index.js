@@ -81,15 +81,15 @@ function decoratePayment(p) {
       : p.channel === "BANK"
         ? "对公银行转账"
         : p.channel === "TEST"
-          ? "测试核销通道"
+          ? "平台核销收款"
           : p.channel || "";
   const stateText =
     p.state === "SUCCEEDED"
-      ? "已到账确认"
+      ? "已支付确认"
       : p.state === "PENDING"
-        ? "待渠道/财务确认"
+        ? "待确认到账"
         : p.state === "FAILED"
-          ? "支付未成功"
+          ? "支付未完成"
           : state(p.state);
   return Object.assign({}, p, { channelText, stateText });
 }
@@ -110,6 +110,7 @@ function decorateShipment(s) {
             : "已确认收货"
           : state(s.state);
   return Object.assign({}, s, {
+    shortNo: "#" + ui.shortId(s.id),
     isPickup,
     isDropship: s.fulfillmentMode === "SUPPLIER_DROPSHIP",
     methodText,
@@ -136,6 +137,7 @@ function decorateOrderDetail(o) {
       : o.totalCents;
   const freightCents = o.freightCents || 0;
   return Object.assign({}, o, {
+    shortNo: "#" + ui.shortId(o.id),
     stateText: state(o.state),
     paymentStateText: state(o.paymentState),
     sceneText: o.scene ? ui.label("sceneShort", o.scene) : "",
@@ -154,6 +156,80 @@ function decorateOrderDetail(o) {
     pickupPointHours: isPickup ? d.pickupPointHours || "" : "",
     lines,
   });
+}
+
+function buildSnapshotView(line) {
+  const snap = JSON.parse(line.disclosureSnapshot);
+  const disc = snap && snap.disclosure ? snap.disclosure : null;
+  const fields = [];
+  if (disc) {
+    if (disc.condition) {
+      fields.push({
+        label: "成色情况",
+        value: ui.label("condition", disc.condition),
+      });
+    }
+    const sourceParts = [];
+    if (disc.publicLocation) sourceParts.push(disc.publicLocation);
+    if (disc.manufactureYear) sourceParts.push(disc.manufactureYear + "年出厂");
+    if (disc.ownershipDeclaration) sourceParts.push(disc.ownershipDeclaration);
+    if (sourceParts.length) {
+      fields.push({ label: "来源与归属", value: sourceParts.join(" · ") });
+    }
+    fields.push({
+      label: "瑕疵说明",
+      value: disc.defects || "无额外瑕疵说明",
+    });
+    if (disc.afterSalesTerms) {
+      fields.push({ label: "质保说明", value: disc.afterSalesTerms });
+    }
+    if (disc.handoverTerms) {
+      fields.push({ label: "交接说明", value: disc.handoverTerms });
+    }
+  } else if (snap) {
+    const specsText = ui.specText(snap.specs);
+    if (specsText) fields.push({ label: "已选规格", value: specsText });
+    if (snap.skuCode) fields.push({ label: "商品货号", value: snap.skuCode });
+    if (snap.minOrderQty) {
+      const unit = snap.unit || "件";
+      fields.push({
+        label: "起批规则",
+        value:
+          snap.minOrderQty +
+          unit +
+          "起批" +
+          (snap.purchaseStep > 1
+            ? " · 每次加减 " + snap.purchaseStep + unit
+            : ""),
+      });
+    }
+    if (snap.description) {
+      fields.push({ label: "商品说明", value: snap.description });
+    }
+  }
+  const assets = Array.isArray(snap && snap.assets)
+    ? snap.assets.map((a) => ({
+        name: a.name || "清单货品",
+        quantity: a.quantity || 1,
+        unit: a.unit || "件",
+      }))
+    : [];
+  const imgs =
+    disc && Array.isArray(disc.images)
+      ? disc.images
+      : snap && Array.isArray(snap.images)
+        ? snap.images
+        : [];
+  const text = fields.length
+    ? fields.map((f) => f.label + "：" + f.value).join("\n")
+    : "下单时无额外补充说明";
+  return {
+    title: line.title,
+    fields,
+    assets,
+    text,
+    images: imgs,
+  };
 }
 
 Page({
@@ -240,6 +316,7 @@ Page({
           .filter((x) => x.orderId === o.id)
           .map((x) =>
             Object.assign({}, x, {
+              shortNo: "#" + ui.shortId(x.id),
               stateText: state(x.state),
               typeText: x.type ? ui.label("aftersalesType", x.type) : "",
             }),
@@ -403,6 +480,15 @@ Page({
   manageInvoiceProfiles() {
     ui.go("/pages/invoices/index?tab=profiles");
   },
+  copyOrderNo() {
+    if (
+      this.data.order &&
+      this.data.order.id &&
+      typeof wx.setClipboardData === "function"
+    ) {
+      wx.setClipboardData({ data: this.data.order.id });
+    }
+  },
   simulatePay() {
     return run(this, async () => {
       if (!this.data.simulator) throw new Error("模拟微信支付未启用");
@@ -414,7 +500,7 @@ Page({
         }));
       this.setData({ payment: decoratePayment(p) });
       if (p.channel !== "WECHAT")
-        throw new Error("已有其他支付渠道，不能重复开不同渠道");
+        throw new Error("当前订单已使用其他付款方式，无法切换");
       if (p.state !== "SUCCEEDED") {
         await api.request("/api/wechat/prepay", "POST", { paymentId: p.id });
       }
@@ -436,7 +522,7 @@ Page({
         }));
       this.setData({ payment: decoratePayment(p) });
       if (p.channel !== "WECHAT")
-        throw new Error("已有其他支付渠道，不能重复开不同渠道");
+        throw new Error("当前订单已使用其他付款方式，无法切换");
       const pre = await api.request("/api/wechat/prepay", "POST", {
         paymentId: p.id,
       });
@@ -479,14 +565,14 @@ Page({
         }));
       this.setData({ payment: decoratePayment(p) });
       if (p.channel !== "BANK")
-        throw new Error("已有其他支付渠道，不能上传银行水单");
+        throw new Error("当前订单已使用其他付款方式，无法上传水单");
       const e = await api.upload("PAYMENT");
       await api.command("payment.voucher", {
         paymentId: p.id,
         evidenceIds: [e.id],
-        payerNote: "买家提交，请独立核验真实银行流水",
+        payerNote: "买家上传银行转账回单",
       });
-      wx.showToast({ title: "凭证已提交，尚未到账确认", icon: "none" });
+      wx.showToast({ title: "回单已提交，等待财务核实", icon: "none" });
     }).then(() => {
       if (!this.data.error) return this.load();
     });
@@ -505,8 +591,8 @@ Page({
     return run(this, async () => {
       const confirm = await new Promise((resolve) =>
         wx.showModal({
-          title: "确认已收到该批全部货物？",
-          content: "有少货时不要确认全量，可先申请售后。",
+          title: "确认已收到本批货物？",
+          content: "请清点数量与外观无误后再确认收货；如有少货破损请先申请售后。",
           success: resolve,
         }),
       );
@@ -531,28 +617,11 @@ Page({
     const line = this.data.order.lines.find(
       (x) => x.lineId === e.currentTarget.dataset.id,
     );
+    if (!line || !line.disclosureSnapshot) return;
     try {
-      const snap = JSON.parse(line.disclosureSnapshot);
-      const disc = snap.disclosure || null;
-      const rows = [];
-      if (disc) {
-        if (disc.condition) rows.push("成色等级：" + ui.label("condition", disc.condition));
-        if (disc.defects) rows.push("瑕疵说明：" + disc.defects);
-        if (disc.publicLocation) rows.push("货物所在地：" + disc.publicLocation);
-        if (disc.handoverTerms) rows.push("交接条款：" + disc.handoverTerms);
-        if (disc.afterSalesTerms) rows.push("售后约定：" + disc.afterSalesTerms);
-      } else if (snap.description) {
-        rows.push("商品说明：" + snap.description);
-      }
-      this.setData({
-        historyView: {
-          title: line.title,
-          text: rows.length ? rows.join("\\n") : "无额外说明",
-          images: disc ? disc.images : snap.images,
-        },
-      });
+      this.setData({ historyView: buildSnapshotView(line) });
     } catch (error) {
-      this.setData({ error: "暂无法查看商品留档，请联系客服处理" });
+      this.setData({ error: "商品快照暂时无法展开，请稍后重试" });
     }
   },
   closeHistory() {
@@ -571,7 +640,7 @@ Page({
         }),
       );
       if (result.statusCode !== 200)
-        throw new Error("历史成交图片读取被拒绝：" + result.statusCode);
+        throw new Error("无法加载留档图片（状态 " + result.statusCode + "）");
       wx.previewImage({
         urls: [result.tempFilePath],
         current: result.tempFilePath,

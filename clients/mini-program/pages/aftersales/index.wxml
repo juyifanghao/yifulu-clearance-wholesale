@@ -4,61 +4,86 @@
 
   <view wx:if="{{item}}" class="card">
     <view class="order-head">
-      <text class="tag tag-orange">{{item.typeText || item.type}}</text>
-      <text class="order-state">{{item.stateText}}</text>
+      <view class="row-inline">
+        <text class="tag tag-orange" style="margin:0">{{item.typeText || '售后服务'}}</text>
+        <text class="ref-no">服务单 {{item.shortNo}}</text>
+      </view>
+      <text class="state-pill {{item.state === 'REFUNDED' ? 'state-pill-done' : (item.state === 'WITHDRAWN' ? 'state-pill-muted' : '')}}">
+        {{item.stateText}}
+      </text>
     </view>
-    <view class="kv"><text class="k">售后单号</text><text class="v mono">{{item.id}}</text></view>
-    <view class="kv"><text class="k">关联订单</text><text class="v mono">{{item.orderId}}</text></view>
-    <view wx:if="{{item.amountText}}" class="kv"><text class="k">申请金额</text><text class="v price" style="font-size:28rpx">¥{{item.amountText}}</text></view>
+
+    <view class="kv">
+      <text class="k">服务单号</text>
+      <view class="v">
+        <text class="ref-no">{{item.shortNo}}</text>
+        <text class="copy-pill" bindtap="copyCaseNo">复制单号</text>
+      </view>
+    </view>
+    <view class="kv"><text class="k">关联订单</text><text class="v ref-no">{{item.orderShortNo}}</text></view>
+    <view wx:if="{{item.amountText}}" class="kv"><text class="k">退款金额</text><text class="v price" style="font-size:30rpx">¥{{item.amountText}}</text></view>
     <view class="kv"><text class="k">申请原因</text><text class="v">{{item.reason}}</text></view>
     <view wx:if="{{item.decisionReason}}" class="kv">
       <text class="k">{{item.decisionLabel}}</text>
       <text class="v">{{item.decisionReason}}</text>
     </view>
-    <view class="note">商家同意后将按原路退回，到账时间以支付渠道为准。</view>
+
+    <view class="note">售后审核通过后，退款将按原支付方式退回。</view>
 
     <block wx:if="{{item.state === 'REJECTED'}}">
-      <view class="label">申请平台介入说明</view>
-      <textarea data-field="reason" value="{{reason}}" bindinput="input" placeholder="补充事实说明，提交平台客服仲裁"/>
-      <button class="primary" bindtap="dispute" disabled="{{busy}}">提交平台申诉</button>
+      <view class="label">申请平台客服介入</view>
+      <textarea data-field="reason" value="{{reason}}" bindinput="input" placeholder="请补充具体情况说明，平台客服将介入处理"/>
+      <button class="primary" bindtap="dispute" disabled="{{busy}}">提交平台介入申请</button>
     </block>
 
     <block wx:if="{{item.state === 'RETURN_REQUIRED'}}">
-      <view class="label">寄回退货物流信息</view>
-      <input data-field="carrier" value="{{carrier}}" bindinput="input" placeholder="填写退货物流公司名称"/>
-      <input data-field="trackingNo" value="{{trackingNo}}" bindinput="input" placeholder="填写退货运单号"/>
-      <button class="primary" bindtap="sendBack" disabled="{{busy}}">提交寄回物流</button>
+      <view class="label">填写寄回快递单号</view>
+      <input data-field="carrier" value="{{carrier}}" bindinput="input" placeholder="填写快递公司名称（如顺丰、德邦）"/>
+      <input data-field="trackingNo" value="{{trackingNo}}" bindinput="input" placeholder="填写退货快递运单号"/>
+      <button class="primary" bindtap="sendBack" disabled="{{busy}}">提交退货物流</button>
     </block>
 
-    <button wx:if="{{item.canWithdraw}}" class="secondary" bindtap="withdraw" disabled="{{busy}}">撤回申请</button>
-    <button bindtap="load" loading="{{busy}}">刷新售后进度</button>
+    <view class="row" style="margin-top:12rpx">
+      <button wx:if="{{item.canWithdraw}}" class="secondary" bindtap="withdraw" disabled="{{busy}}">撤回申请</button>
+      <button class="subtle" bindtap="load" loading="{{busy}}">刷新进度</button>
+    </view>
   </view>
 
   <view wx:else="" class="card">
-    <view class="label" style="margin-top:0">售后类型</view>
+    <view class="card-head">
+      <text class="card-title">发起售后申请</text>
+      <text wx:if="{{order && order.shortNo}}" class="muted">订单 {{order.shortNo}}</text>
+    </view>
+
+    <view class="label" style="margin-top:4rpx">服务类型</view>
     <view class="chips">
       <view class="chip {{type === 'REFUND_ONLY' ? 'active' : ''}}" data-type="REFUND_ONLY" bindtap="pickType">仅退款</view>
-      <view class="chip {{type === 'RETURN_REFUND' ? 'active' : ''}}" data-type="RETURN_REFUND" bindtap="pickType">退货退款（需已收货）</view>
+      <view class="chip {{type === 'RETURN_REFUND' ? 'active' : ''}}" data-type="RETURN_REFUND" bindtap="pickType">退货退款</view>
     </view>
 
-    <view class="label">选择申请数量</view>
+    <view class="label">申请商品与数量</view>
     <view wx:for="{{rows}}" wx:key="id" class="line">
-      <view>{{item.title}}（共 {{item.maximum}} 件）</view>
-      <input type="number" data-id="{{item.id}}" value="{{item.quantity}}" bindinput="qty"/>
-    </view>
-
-    <view class="row-between" style="padding:12rpx 0">
-      <view>
-        <view>同时申请退运费</view>
-        <view class="muted">仅整单未发货且全量退款时支持退运费</view>
+      <view class="row-between">
+        <text style="flex:1;font-weight:600">{{item.title}}</text>
+        <text class="muted">可退 {{item.maximum}} 件</text>
       </view>
-      <switch checked="{{includeFreight}}" bindchange="freight"/>
+      <input type="number" data-id="{{item.id}}" value="{{item.quantity}}" bindinput="qty" placeholder="填写申请退货/退款数量"/>
     </view>
 
-    <view class="label">售后原因说明</view>
-    <textarea data-field="reason" value="{{reason}}" bindinput="input" placeholder="请如实填写破损、少货或取消原因"/>
+    <view class="row-between" style="padding:14rpx 0">
+      <view>
+        <view style="font-weight:600">退回运费</view>
+        <view class="muted">整单未发货且全额退款时可一并退回运费</view>
+      </view>
+      <switch color="#FF5000" checked="{{includeFreight}}" bindchange="freight"/>
+    </view>
 
-    <button class="secondary" bindtap="upload" disabled="{{busy}}">上传凭证图片（已传 {{evidenceIds.length}} 张）</button>
-    <button class="primary" bindtap="submit" disabled="{{busy}}">提交售后申请</button>
+    <view class="label">问题说明</view>
+    <textarea data-field="reason" value="{{reason}}" bindinput="input" placeholder="请填写少货、破损或退款原因，方便商家快速处理"/>
+
+    <button class="secondary" bindtap="upload" disabled="{{busy}}">
+      {{evidenceIds.length ? '继续上传凭证（已传 ' + evidenceIds.length + ' 张）' : '上传实拍凭证图片（选填）'}}
+    </button>
+    <button class="primary" bindtap="submit" loading="{{busy}}" disabled="{{busy}}">提交售后申请</button>
   </view>
 </view>

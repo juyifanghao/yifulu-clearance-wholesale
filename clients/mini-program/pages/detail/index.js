@@ -14,18 +14,16 @@ function formatMixedPolicy(policy, unitText) {
   if (policy.thresholdType === "QUANTITY") {
     const unit = policy.quantityUnit || unitText || "件";
     return (
-      "支持同店混批：满 " +
+      "同店混批优惠：满 " +
       policy.minimum +
       unit +
-      (policy.waiveSkuMinimum ? " 可豁免单规格起批量" : " 起订") +
-      "（单价仍按本规格阶梯计算）"
+      (policy.waiveSkuMinimum ? " 可免单款起批量" : " 起订")
     );
   }
   return (
-    "支持同店混批：满 ¥" +
+    "同店混批优惠：满 ¥" +
     money(policy.minimum) +
-    (policy.waiveSkuMinimum ? " 可豁免单规格起批量" : " 起订") +
-    "（单价仍按本规格阶梯计算）"
+    (policy.waiveSkuMinimum ? " 可免单款起批量" : " 起订")
   );
 }
 
@@ -136,8 +134,8 @@ Page({
       const decorated = ui.decorateListing(raw, names);
       decorated.freightText =
         raw.deliveryFeeCents > 0
-          ? "基础运费 ¥" + money(raw.deliveryFeeCents)
-          : "免基础运费";
+          ? "运费 ¥" + money(raw.deliveryFeeCents)
+          : "包邮";
       decorated.rawTiers = raw.tiers || [];
       decorated.assetCount = (raw.assets || []).length;
       const siblings = raw.siblingSkus || [];
