@@ -66,6 +66,7 @@ public final class Commands {
     public record Ship(String orderId,Map<String,Integer> quantities,String carrier,String trackingNo,String pickupLocation,Instant pickupExpiresAt){}
     public record Receive(String shipmentId,Map<String,Integer> cumulative){}
     public record Pickup(String shipmentId,String code){}
+    public record WechatShippingRetry(String syncId){}
     public record AfterSalesOpen(String orderId,String type,Map<String,Integer> quantities,boolean includeFreight,String reason,List<String> evidenceIds){}
     public record AfterSalesReview(String afterSalesId,boolean approve,String reason){}
     public record AfterSalesDispute(String afterSalesId,String reason){}

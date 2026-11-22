@@ -9,7 +9,8 @@ import java.util.*;
 import java.util.function.Consumer;
 /** 可信调度器入口，不接受客户端操作者伪造。持久化本地通知，不冒充已集成 MQ。 */
 public final class ReliabilityJobs {
-    private final CaseSupport s;private final PaymentCases payments;private final Consumer<OutboxEvent> beforeDelivery;
+    private final CaseSupport s;private final PaymentCases payments;private final Consumer<OutboxEvent> beforeDelivery;private WechatShippingSyncCases wechatShipping;
+    public void attachWechatShipping(WechatShippingSyncCases service){this.wechatShipping=service;}
     private static final Actor SYSTEM=new Actor("system-scheduler");
     public ReliabilityJobs(CaseSupport s,PaymentCases payments){this(s,payments,e->{});}
     public ReliabilityJobs(CaseSupport s,PaymentCases payments,Consumer<OutboxEvent> beforeDelivery){this.s=s;this.payments=payments;this.beforeDelivery=beforeDelivery;}
@@ -19,6 +20,7 @@ public final class ReliabilityJobs {
         for(String id:ids){try{s.uow.transact(tx->{var e=tx.get(OutboxEvent.class,id);if(!e.state().equals("NEW")||e.nextAttemptAt().isAfter(s.now()))return null;
             beforeDelivery.accept(e);var recipients=new TreeSet<String>();String buyer=e.payload().getOrDefault("ownerId","");if(!buyer.isBlank())recipients.add(buyer);if(!e.merchantId().isBlank())tx.find(Merchant.class,e.merchantId()).ifPresent(m->recipients.add(m.ownerId()));
             for(String user:recipients){String inboxId=s.security.hash(e.id()+":"+user);if(tx.find(InboxEntry.class,inboxId).isEmpty())tx.save(new InboxEntry(inboxId,0,user,e.merchantId(),e.eventType(),e.aggregateId(),e.occurredAt()),-1);}
+            if(wechatShipping!=null)wechatShipping.enqueueFromOutbox(tx,e);
             tx.save(e.sent(),e.version());return null;
         });delivered++;}catch(RuntimeException error){s.uow.transact(tx->{var e=tx.get(OutboxEvent.class,id);if(e.state().equals("NEW"))tx.save(e.failed(s.now()),e.version());return null;});}}
         return delivered;

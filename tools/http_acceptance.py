@@ -57,6 +57,7 @@ def run():
   return request('GET','/api/query?'+urlencode({'view':kind,'scope':scope,'merchantId':merchantId,'state':state}),token=token)
  try:
   server.start();h=request('GET','/api/health');record('真实本地 HTTP 宿主启动，明确为非生产模式且默认关闭模拟器',not h['liveMode'] and h['testPayments'] and not h['wechatPayments'] and not h['wechatPaySimulator'] and h['wechatPayMode']=='DISABLED')
+  record('health 明确暴露微信发货同步与物流适配器默认未配置 fail-closed',h['wechatShippingUpload']==False and h['logisticsTrackingProvider']=='NONE' and h['waybillProvider']=='NONE')
   class NoRedirect(urllib.request.HTTPErrorProcessor):
    def http_response(self,req,resp):return resp
   no_redirect=urllib.request.build_opener(NoRedirect)
@@ -140,6 +141,11 @@ def run():
   cmd('shipment.pickup',{'shipmentId':pickup_ship['id'],'code':pickup_code},seller)
   record('自提免手填地址、历史订单网点快照不变且默认带出备货网点完成核销',pickup_order['freightCents']==0 and pickup_ship['pickupLocation']=='城东直营一店 · 杭州市上城区九堡100号' and request('GET','/api/resources/orders/'+pickup_order['id'],token=buyer)['state']=='COMPLETED')
   request('POST','/api/admin/run-jobs',{},root);record('本地Outbox消息实际落地Inbox',len(query('inbox',buyer)['items'])>0)
+  wx_syncs=request('GET','/api/query?view=wechatShipping&scope=platform',token=finance)['items']
+  record('Outbox异步消费生成微信发货同步单且非微信实单安全跳过',len(wx_syncs)>0 and all(x['state']=='SKIPPED_NON_WECHAT' for x in wx_syncs))
+  request('GET','/api/shipments/'+shipment['id']+'/tracking',token=buyer,expected=503)
+  request('GET','/api/shipments/'+shipment['id']+'/tracking',token=other,expected=404)
+  record('物流轨迹路由未配置返回503且无关买家404隔离')
   server.stop();server.start();process_restart=True;record('服务进程确实停止并重新启动')
   reloaded_pickup_order=request('GET','/api/resources/orders/'+pickup_order['id'],token=buyer);record('重启后自提订单网点快照与商家自营身份持久保留',reloaded_pickup_order['delivery']['address']=='杭州市上城区九堡100号' and reloaded_pickup_order['delivery']['pickupPointName']=='城东直营一店' and request('GET','/api/shops/'+merchant['id'])['sellerType']=='SELF_OPERATED')
   cart_reload=request('GET','/api/cart',token=buyer);record('新进程从文件数据库重载购物车',cart_reload['items'][0]['quantity']==20)

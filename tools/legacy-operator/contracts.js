@@ -255,6 +255,11 @@ window.MARKET_CONTRACTS = {
         "$ref": "#/components/schemas/CommandsReceive"
       }
     },
+    "wechatShipping.retry": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsWechatShippingRetry"
+      }
+    },
     "wholesale.create": {
       "schema": {
         "$ref": "#/components/schemas/CommandsWholesaleCreate"
@@ -1643,6 +1648,18 @@ window.MARKET_CONTRACTS = {
         "paymentId",
         "evidenceIds",
         "payerNote"
+      ],
+      "type": "object"
+    },
+    "CommandsWechatShippingRetry": {
+      "additionalProperties": false,
+      "properties": {
+        "syncId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "syncId"
       ],
       "type": "object"
     },

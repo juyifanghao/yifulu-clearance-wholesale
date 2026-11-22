@@ -31,9 +31,9 @@ public final class CoreVerification {
     static final Actor SELLER=new Actor("seller"),BUYER=new Actor("buyer"),OTHER=new Actor("other"),REVIEWER=new Actor("reviewer"),FINANCE=new Actor("finance"),SUPPORT=new Actor("support"),ADMIN=new Actor("admin");
     static final class Time extends Clock {Instant value=Instant.parse("2026-11-15T00:00:00Z");public ZoneId getZone(){return ZoneOffset.UTC;}public Clock withZone(ZoneId z){return this;}public Instant instant(){return value;}void add(long seconds){value=value.plusSeconds(seconds);}}
     static final class Fixture implements AutoCloseable {
-        final UnitOfWork db;final RecordJsonCodec json=new RecordJsonCodec();final Time time=new Time();final CaseSupport s;final IdentityCases identity;final AuthorizationCases authorization;final MerchantOnboardingCases merchantCases;final ListingLifecycleCases listings;final InventoryCases inventory;final CartCases cart;final QuotationCases quotations;final AppointmentCases appointments;final CheckoutCases checkout;final PaymentCases pay;final FulfillmentCases fulfill;final AfterSalesCases after;final OperationsCases ops;final QueryFacade query;final ReliabilityJobs jobs;final com.yifulu.market.trigger.CommandCatalog commands;final Map<String,byte[]> files=new HashMap<>();Merchant merchant;int sequence;
+        final UnitOfWork db;final RecordJsonCodec json=new RecordJsonCodec();final Time time=new Time();final CaseSupport s;final IdentityCases identity;final AuthorizationCases authorization;final MerchantOnboardingCases merchantCases;final ListingLifecycleCases listings;final InventoryCases inventory;final CartCases cart;final QuotationCases quotations;final AppointmentCases appointments;final CheckoutCases checkout;final PaymentCases pay;final FulfillmentCases fulfill;final AfterSalesCases after;final OperationsCases ops;final WechatShippingSyncCases wechatShipping;final LogisticsQueryCases logistics;final QueryFacade query;final ReliabilityJobs jobs;final com.yifulu.market.trigger.CommandCatalog commands;final Map<String,byte[]> files=new HashMap<>();Merchant merchant;int sequence;
         Fixture(){this(new MemoryUnitOfWork());}
-        Fixture(UnitOfWork db){this.db=db;s=new CaseSupport(db,json,new SecurityAdapter("test-secret-only-not-a-production-credential-123456"),time,Settings.local());authorization=new AuthorizationCases(s);identity=new IdentityCases(s,c->{throw new BusinessException("WECHAT_DISABLED_IN_TEST");},authorization);merchantCases=new MerchantOnboardingCases(s,authorization);listings=new ListingLifecycleCases(s);inventory=new InventoryCases(s);cart=new CartCases(s);quotations=new QuotationCases(s);appointments=new AppointmentCases(s);checkout=new CheckoutCases(s);pay=new PaymentCases(s);fulfill=new FulfillmentCases(s);after=new AfterSalesCases(s);ops=new OperationsCases(s,new BlobPort(){public String store(String id,byte[]b){files.put(id,b.clone());return id;}public byte[]read(String key){return files.get(key).clone();}});query=new QueryFacade(s);jobs=new ReliabilityJobs(s,pay);commands=com.yifulu.market.trigger.CommandCatalog.standard(merchantCases,listings,inventory,cart,quotations,appointments,checkout,pay,fulfill,after,ops,identity,authorization);
+        Fixture(UnitOfWork db){this.db=db;s=new CaseSupport(db,json,new SecurityAdapter("test-secret-only-not-a-production-credential-123456"),time,Settings.local());authorization=new AuthorizationCases(s);identity=new IdentityCases(s,c->{throw new BusinessException("WECHAT_DISABLED_IN_TEST");},authorization);merchantCases=new MerchantOnboardingCases(s,authorization);listings=new ListingLifecycleCases(s);inventory=new InventoryCases(s);cart=new CartCases(s);quotations=new QuotationCases(s);appointments=new AppointmentCases(s);checkout=new CheckoutCases(s);pay=new PaymentCases(s);fulfill=new FulfillmentCases(s);after=new AfterSalesCases(s);ops=new OperationsCases(s,new BlobPort(){public String store(String id,byte[]b){files.put(id,b.clone());return id;}public byte[]read(String key){return files.get(key).clone();}});wechatShipping=new WechatShippingSyncCases(s,new com.yifulu.market.infrastructure.integration.WechatShippingAdapter(false,"","",json,time,null));logistics=new LogisticsQueryCases(s,com.yifulu.market.infrastructure.integration.LogisticsAdapterFactory.unconfiguredTracking(),com.yifulu.market.infrastructure.integration.LogisticsAdapterFactory.unconfiguredWaybill());query=new QueryFacade(s);jobs=new ReliabilityJobs(s,pay);jobs.attachWechatShipping(wechatShipping);commands=com.yifulu.market.trigger.CommandCatalog.standard(merchantCases,listings,inventory,cart,quotations,appointments,checkout,pay,fulfill,after,ops,identity,authorization,wechatShipping);
             db.transact(tx->{for(var a:List.of(SELLER,BUYER,OTHER,REVIEWER,FINANCE,SUPPORT,ADMIN)){Set<String> roles=a==REVIEWER?Set.of("REVIEWER"):a==FINANCE?Set.of("FINANCE"):a==SUPPORT?Set.of("SUPPORT"):a==ADMIN?Set.of("ADMIN"):Set.of();if(tx.find(UserAccount.class,a.userId()).isEmpty())tx.save(new UserAccount(a.userId(),0,a.userId(),"","",roles,true),-1);}return null;});
             authorization.migrateLegacyRoles();
             var existing=db.transact(tx->tx.query(Merchant.class,CaseSupport.owned(SELLER.userId())));if(existing.isEmpty()){var e=proof(SELLER,"QUALIFICATION");merchant=merchantCases.apply(SELLER,key(),new Commands.MerchantApply("测试清仓商家",e.id(),Set.of("GENERAL","EQUIPMENT","PACKAGING")));merchant=merchantCases.reviewMerchant(REVIEWER,key(),new Commands.MerchantReview(merchant.id(),true,"人工审核测试资料","test-payee"));}else merchant=existing.get(0);
@@ -654,6 +654,169 @@ public final class CoreVerification {
             f.fulfill.pickup(SELLER,f.key(),new Commands.Pickup(ship1.id(),f.fulfill.pickupCode(BUYER,ship1.id())));
             f.fulfill.pickup(SELLER,f.key(),new Commands.Pickup(ship2.id(),f.fulfill.pickupCode(BUYER,ship2.id())));
             eq(f.get(TradeOrder.class,order.id()).state(),"COMPLETED");
+        });
+        test("T121_wechat_shipping_outbox_skips_non_wechat_and_unconfigured_fail_closed",f->{
+            var offer=f.offer(1,1,10);
+            var order=f.order(offer.id(),2);
+            f.paid(order); // TEST 支付非真实微信支付
+            var sh=f.ship(order,2);
+            f.jobs.dispatch();
+            var sync=f.get(WechatShippingSync.class,WechatShippingSync.idForShipment(sh.id()));
+            eq(sync.state(),"SKIPPED_NON_WECHAT");eq(sync.logisticsType(),1);
+            // 真实微信支付订单但未配置上传开关 -> SKIPPED_NOT_CONFIGURED，不产生任何外呼且重试被 fail-closed 拒绝
+            var o2=f.order(offer.id(),1);
+            f.db.transact(tx->{
+                var cur=tx.get(TradeOrder.class,o2.id());
+                var payOrder=new PaymentOrder("pay_"+o2.id(),0,BUYER.userId(),f.merchant.id(),o2.id(),"WECHAT",cur.payeeRef(),o2.totalCents(),"SUCCEEDED","4200001234567890",f.time.instant(),0);
+                tx.save(payOrder,-1);tx.save(cur.paid(),cur.version());return null;
+            });
+            var sh2=f.ship(o2,1);
+            f.jobs.dispatch();
+            var sync2=f.get(WechatShippingSync.class,WechatShippingSync.idForShipment(sh2.id()));
+            eq(sync2.state(),"SKIPPED_NOT_CONFIGURED");
+            eq(f.wechatShipping.sweep().get("synced"),0);
+            reject("WECHAT_SHIPPING_NOT_CONFIGURED",()->f.wechatShipping.retry(FINANCE,f.key(),new Commands.WechatShippingRetry(sync2.id())));
+        });
+        test("T122_wechat_shipping_outbox_async_sweep_uploads_and_retries_with_backoff",f->{
+            // 绑定买家 openId，模拟真实微信支付单 + 可配置 Fake Port（先失败一次，退避后再成功）
+            f.db.transact(tx->{
+                var u=tx.get(UserAccount.class,BUYER.userId());
+                tx.save(new UserAccount(u.id(),u.version()+1,u.login(),u.passwordHash(),"wx_openid_buyer_001",u.platformRoles(),u.enabled()),u.version());
+                return null;
+            });
+            var calls=new ArrayList<WechatShippingPort.UploadCommand>();
+            var failFirst=new java.util.concurrent.atomic.AtomicBoolean(true);
+            WechatShippingPort fakePort=new WechatShippingPort(){
+                public boolean configured(){return true;}
+                public UploadResult upload(UploadCommand c){
+                    calls.add(c);
+                    if(failFirst.getAndSet(false))return new UploadResult(false,40001,"temporary token error","rid-err-1");
+                    return new UploadResult(true,0,"ok","rid-ok-1");
+                }
+            };
+            var wxShip=new WechatShippingSyncCases(f.s,fakePort);
+            f.jobs.attachWechatShipping(wxShip);
+
+            var offer=f.offer(1,1,10);
+            var order=f.order(offer.id(),2);
+            f.db.transact(tx->{
+                var cur=tx.get(TradeOrder.class,order.id());
+                tx.save(new PaymentOrder("pay_"+order.id(),0,BUYER.userId(),f.merchant.id(),order.id(),"WECHAT",cur.payeeRef(),order.totalCents(),"SUCCEEDED","42000099887766",f.time.instant(),0),-1);
+                tx.save(cur.paid(),cur.version());return null;
+            });
+            var sh=f.ship(order,2);
+            // 1) Outbox 消费阶段仅入队 PENDING，不调用外部网络
+            f.jobs.dispatch();
+            eq(calls.size(),0);
+            var queued=f.get(WechatShippingSync.class,WechatShippingSync.idForShipment(sh.id()));
+            eq(queued.state(),"PENDING");
+            // 2) 首次 sweep 失败进入 FAILED 并设置退避时间
+            var first=wxShip.sweep();
+            eq(first.get("failed"),1);eq(calls.size(),1);
+            var failedSync=f.get(WechatShippingSync.class,queued.id());
+            eq(failedSync.state(),"FAILED");eq(failedSync.attempts(),1);yes(failedSync.nextAttemptAt().isAfter(f.time.instant()));
+            // 退避未到期前不重复呼叫
+            eq(wxShip.sweep().get("synced"),0);eq(calls.size(),1);
+            // 3) 退避到期后自动重试成功落库 SYNCED
+            f.time.add(60);
+            var second=wxShip.sweep();
+            eq(second.get("synced"),1);eq(calls.size(),2);
+            var synced=f.get(WechatShippingSync.class,queued.id());
+            eq(synced.state(),"SYNCED");eq(synced.providerTraceId(),"rid-ok-1");eq(calls.get(1).logisticsType(),1);eq(calls.get(1).payerOpenId(),"wx_openid_buyer_001");
+            // 4) 门店自提核销事件同样走 Outbox -> logisticsType=4
+            var pOrder=f.checkout.place(BUYER,f.key(),new Commands.PlaceOrder(f.previewPickup(offer.id(),1).id()));
+            f.db.transact(tx->{
+                var cur=tx.get(TradeOrder.class,pOrder.id());
+                tx.save(new PaymentOrder("pay_"+pOrder.id(),0,BUYER.userId(),f.merchant.id(),pOrder.id(),"WECHAT",cur.payeeRef(),pOrder.totalCents(),"SUCCEEDED","42000011223344",f.time.instant(),0),-1);
+                tx.save(cur.paid(),cur.version());return null;
+            });
+            var pSh=f.ship(pOrder,1);
+            f.fulfill.pickup(SELLER,f.key(),new Commands.Pickup(pSh.id(),f.fulfill.pickupCode(BUYER,pSh.id())));
+            f.jobs.dispatch();
+            eq(wxShip.sweep().get("synced"),1);
+            eq(calls.get(2).logisticsType(),4);
+        });
+        test("T123_wechat_shipping_adapter_token_cache_payload_and_fail_closed",f->{
+            var unconf=new com.yifulu.market.infrastructure.integration.WechatShippingAdapter(false,"wx123","sec",f.json,f.time,null);
+            yes(!unconf.configured());
+            reject("WECHAT_SHIPPING_NOT_CONFIGURED",()->unconf.upload(new WechatShippingPort.UploadCommand("o1","s1","4200001","op1",1,"SF","SF123","测试货品","138****5678",true,f.time.instant())));
+            var tokenCalls=new AtomicInteger();var captured=new ArrayList<String>();
+            com.yifulu.market.infrastructure.integration.WechatShippingAdapter.Wire wire=(method,url,headers,body)->{
+                if(url.contains("stable_token")){tokenCalls.incrementAndGet();return new com.yifulu.market.infrastructure.integration.WechatShippingAdapter.HttpResponseData(200,"{\"access_token\":\"tok_abc\",\"expires_in\":7200}");}
+                captured.add(body);
+                return new com.yifulu.market.infrastructure.integration.WechatShippingAdapter.HttpResponseData(200,"{\"errcode\":0,\"errmsg\":\"ok\",\"rid\":\"rid_live_test\"}");
+            };
+            var adapter=new com.yifulu.market.infrastructure.integration.WechatShippingAdapter(true,"wx_app_1","wx_sec_1",f.json,f.time,wire);
+            yes(adapter.configured());
+            var r1=adapter.upload(new WechatShippingPort.UploadCommand("o1","s1","4200001","op1",1,"SF","SF123","批发纸箱","138****5678",true,f.time.instant()));
+            var r2=adapter.upload(new WechatShippingPort.UploadCommand("o2","s2","4200002","op2",4,"","","自提设备","",true,f.time.instant()));
+            yes(r1.accepted());yes(r2.accepted());eq(tokenCalls.get(),1); // token 命中缓存
+            yes(captured.get(0).contains("\"transaction_id\":\"4200001\""));
+            yes(captured.get(0).contains("\"receiver_contact\":\"138****5678\""));
+            yes(captured.get(1).contains("\"logistics_type\":4"));
+        });
+        test("T124_wechat_shipping_manual_retry_rbac_and_read_scope",f->{
+            WechatShippingPort okPort=new WechatShippingPort(){
+                public boolean configured(){return true;}
+                public UploadResult upload(UploadCommand c){return new UploadResult(true,0,"ok","rid-manual");}
+            };
+            var wxShip=new WechatShippingSyncCases(f.s,okPort);
+            var offer=f.offer(1,1,10);var order=f.order(offer.id(),1);f.paid(order);var sh=f.ship(order,1);
+            // 造一条 FAILED 状态同步单验证读视图权限与手动重试 RBAC
+            String syncId=WechatShippingSync.idForShipment(sh.id());
+            f.db.transact(tx->{tx.save(new WechatShippingSync(syncId,0,BUYER.userId(),f.merchant.id(),order.id(),sh.id(),"pay_"+order.id(),"420000777",1,"SF","SF999","FAILED",3,"NET_ERR","",f.time.instant().plusSeconds(600),null,f.time.instant()),-1);return null;});
+            // 买家不可读内部微信同步视图和资源
+            reject("FORBIDDEN",()->f.query.list(BUYER,"wechatShipping","buyer",null,null,null));
+            reject("NOT_FOUND",()->f.query.resource(BUYER,"wechatShipping",syncId));
+            // 平台财务/商家可读
+            eq(f.query.list(FINANCE,"wechatShipping","platform",null,null,null).items().size(),1);
+            eq(f.query.list(SELLER,"wechatShipping","merchant",f.merchant.id(),null,null).items().size(),1);
+            // 非财务不可触发手动重试
+            reject("FORBIDDEN",()->wxShip.retry(SELLER,f.key(),new Commands.WechatShippingRetry(syncId)));
+            var retried=wxShip.retry(FINANCE,f.key(),new Commands.WechatShippingRetry(syncId));
+            eq(retried.state(),"PENDING");eq(retried.attempts(),0);
+        });
+        test("T125_logistics_tracking_and_waybill_adapters_fail_closed_and_http_json",f->{
+            // 默认 NONE 严格 fail-closed
+            var noneT=com.yifulu.market.infrastructure.integration.LogisticsAdapterFactory.trackingFromEnvironment(Map.of(),false,f.json,f.time,null);
+            var noneW=com.yifulu.market.infrastructure.integration.LogisticsAdapterFactory.waybillFromEnvironment(Map.of(),false,f.json,null);
+            yes(!noneT.configured());yes(!noneW.configured());
+            reject("LOGISTICS_TRACKING_NOT_CONFIGURED",()->noneT.query("SF","SF1","5678"));
+            reject("WAYBILL_NOT_CONFIGURED",()->noneW.create(new WaybillPort.WaybillRequest("m1","o1","SF","发","13800000001","杭州","收","13800000002","上海","货")));
+            // LIVE_MODE 拒绝非 HTTPS 物流网关
+            boolean rejectedHttp=false;
+            try{com.yifulu.market.infrastructure.integration.LogisticsAdapterFactory.trackingFromEnvironment(Map.of("LOGISTICS_TRACKING_PROVIDER","HTTP_JSON","LOGISTICS_TRACKING_ENDPOINT","http://insecure.local/track","LOGISTICS_TRACKING_API_KEY","k1"),true,f.json,f.time,null);}catch(IllegalArgumentException ex){rejectedHttp=true;}
+            yes(rejectedHttp);
+            // HTTP_JSON 注入 Wire 正常解析轨迹与面单
+            com.yifulu.market.infrastructure.integration.LogisticsAdapterFactory.Wire tWire=(m,u,h,b)->new com.yifulu.market.infrastructure.integration.LogisticsAdapterFactory.HttpResponseData(200,"{\"state\":\"IN_TRANSIT\",\"events\":[{\"time\":\"2026-11-15T01:00:00Z\",\"status\":\"COLLECTED\",\"description\":\"顺丰已揽收\",\"location\":\"杭州\"}]}");
+            var tPort=com.yifulu.market.infrastructure.integration.LogisticsAdapterFactory.trackingFromEnvironment(Map.of("LOGISTICS_TRACKING_PROVIDER","HTTP_JSON","LOGISTICS_TRACKING_ENDPOINT","https://logistics.example/track","LOGISTICS_TRACKING_API_KEY","key1"),true,f.json,f.time,tWire);
+            var tr=tPort.query("SF","SF100","5678");
+            eq(tr.state(),"IN_TRANSIT");eq(tr.events().size(),1);eq(tr.events().get(0).location(),"杭州");
+            com.yifulu.market.infrastructure.integration.LogisticsAdapterFactory.Wire wWire=(m,u,h,b)->new com.yifulu.market.infrastructure.integration.LogisticsAdapterFactory.HttpResponseData(200,"{\"waybillId\":\"wb_001\",\"carrierCode\":\"SF\",\"trackingNo\":\"SF888001\",\"printPayload\":\"ZPL^XA^XZ\"}");
+            var wPort=com.yifulu.market.infrastructure.integration.LogisticsAdapterFactory.waybillFromEnvironment(Map.of("WAYBILL_PROVIDER","HTTP_JSON","WAYBILL_ENDPOINT","https://waybill.example","WAYBILL_API_KEY","key2"),true,f.json,wWire);
+            var wb=wPort.create(new WaybillPort.WaybillRequest("m1","o1","SF","发","13800000001","杭州","收","13800000002","上海","货"));
+            eq(wb.waybillId(),"wb_001");eq(wb.trackingNo(),"SF888001");
+        });
+        test("T126_router_health_exposes_slice4_readiness_and_tracking_route_isolation",f->{
+            var router=new com.yifulu.market.trigger.ApiRouter(f.s,f.identity,f.fulfill,f.ops,f.query,f.jobs,f.commands);
+            router.enableWechatShipping(f.wechatShipping);
+            router.enableLogistics(f.logistics);
+            var h=router.handle(new com.yifulu.market.api.Transport.Request("GET","/api/health",Map.of(),Map.of(),"","127.0.0.1"));
+            eq(h.status(),200);
+            String hBody=new String(h.body(),java.nio.charset.StandardCharsets.UTF_8);
+            yes(hBody.contains("\"wechatShippingUpload\":false"));
+            yes(hBody.contains("\"logisticsTrackingProvider\":\"NONE\""));
+            yes(hBody.contains("\"waybillProvider\":\"NONE\""));
+            var buyerSess=f.identity.register("s4_buyer","Passw0rd123456!");
+            var otherSess=f.identity.register("s4_other","Passw0rd123456!");
+            var buyerActor=new Actor(buyerSess.userId());
+            var offer=f.offer(1,1,10);
+            var order=f.checkout.place(buyerActor,f.key(),new Commands.PlaceOrder(f.preview(buyerActor,offer.id(),1).id()));
+            f.paid(order);
+            var sh=f.ship(order,1);
+            // 未配置物流商 -> 本人访问返回 503，无关用户返回 404
+            eq(router.handle(new com.yifulu.market.api.Transport.Request("GET","/api/shipments/"+sh.id()+"/tracking",Map.of(),Map.of("authorization","Bearer "+buyerSess.token()),"","127.0.0.1")).status(),503);
+            eq(router.handle(new com.yifulu.market.api.Transport.Request("GET","/api/shipments/"+sh.id()+"/tracking",Map.of(),Map.of("authorization","Bearer "+otherSess.token()),"","127.0.0.1")).status(),404);
         });
         System.out.println("RESULT passed="+passed+" failed="+failed);if(failed>0)throw new AssertionError(String.join("\n",failures));
     }

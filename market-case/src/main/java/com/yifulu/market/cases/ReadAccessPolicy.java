@@ -13,7 +13,7 @@ public final class ReadAccessPolicy {
     public record ListScope(String ownerId, String merchantId) {}
 
     private static final Set<String> BUYER_VIEWS =
-            Set.of("listings", "inventory", "offers", "lots", "mixed", "reviews", "storefronts", "pickupPoints", "categories");
+            Set.of("listings", "inventory", "offers", "lots", "mixed", "reviews", "storefronts", "pickupPoints", "categories", "wechatShipping");
     private final CaseSupport s;
 
     public ReadAccessPolicy(CaseSupport support) {
@@ -165,6 +165,9 @@ public final class ReadAccessPolicy {
         if (kind.equals("shipments") && s.hasPlatformPermission(tx, actor, "platform.order.read")) {
             return;
         }
+        if (kind.equals("wechatShipping") && s.hasPlatformAny(tx, actor, Set.of("platform.payment.verify", "platform.order.read"))) {
+            return;
+        }
         if (kind.equals("aftersales")
                 && s.hasPlatformPermission(tx, actor, "platform.aftersales.decide")) {
             return;
@@ -236,6 +239,7 @@ public final class ReadAccessPolicy {
                             "platform.catalog.manage"
                     )
             );
+            case "wechatShipping" -> s.platformAny(tx, actor, Set.of("platform.payment.verify", "platform.order.read"));
             case "payments", "vouchers", "refunds" -> s.platformAny(
                     tx,
                     actor,
@@ -295,6 +299,7 @@ public final class ReadAccessPolicy {
                     "merchant.aftersales.review",
                     "merchant.refund.request"
             );
+            case "wechatShipping" -> Set.of("merchant.order.read", "merchant.order.ship");
             case "orders", "shipments" -> Set.of(
                     "merchant.order.read",
                     "merchant.order.ship",

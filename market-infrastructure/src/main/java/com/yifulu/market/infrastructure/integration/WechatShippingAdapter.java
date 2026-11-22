@@ -1,0 +1,135 @@
+package com.yifulu.market.infrastructure.integration;
+
+import com.yifulu.market.domain.fulfillment.WechatShippingPort;
+import com.yifulu.market.types.*;
+import java.io.IOException;
+import java.net.URI;
+import java.net.http.*;
+import java.time.*;
+import java.time.format.DateTimeFormatter;
+import java.util.*;
+
+/**
+ * 微信小程序发货信息录入 HTTP 适配器（支持 Wire 注入用于离线契约测试）。
+ * 默认关闭；未配置 AppID/AppSecret 或未显式开启 WECHAT_SHIPPING_UPLOAD_ENABLED=true 时严格 fail-closed。
+ */
+public final class WechatShippingAdapter implements WechatShippingPort {
+    public interface Wire {
+        HttpResponseData send(String method, String url, Map<String, String> headers, String body);
+    }
+
+    public record HttpResponseData(int status, String body) {}
+
+    private static final String TOKEN_URL = "https://api.weixin.qq.com/cgi-bin/stable_token";
+    private static final String UPLOAD_URL = "https://api.weixin.qq.com/wxa/sec/order/upload_shipping_info?access_token=";
+
+    private final boolean enabled;
+    private final String appId;
+    private final String appSecret;
+    private final Codec codec;
+    private final Clock clock;
+    private final Wire wire;
+
+    private String cachedToken;
+    private Instant tokenExpiresAt = Instant.EPOCH;
+
+    public WechatShippingAdapter(boolean enabled, String appId, String appSecret, Codec codec, Clock clock, Wire wire) {
+        this.enabled = enabled;
+        this.appId = appId == null ? "" : appId.strip();
+        this.appSecret = appSecret == null ? "" : appSecret.strip();
+        this.codec = codec;
+        this.clock = clock;
+        this.wire = wire != null ? wire : defaultWire();
+    }
+
+    public static WechatShippingAdapter fromEnvironment(Map<String, String> env, Codec codec, Clock clock) {
+        boolean enabled = Boolean.parseBoolean(env.getOrDefault("WECHAT_SHIPPING_UPLOAD_ENABLED", "false"));
+        return new WechatShippingAdapter(enabled, env.get("WECHAT_APP_ID"), env.get("WECHAT_APP_SECRET"), codec, clock, null);
+    }
+
+    @Override
+    public boolean configured() {
+        return enabled && !appId.isBlank() && !appSecret.isBlank();
+    }
+
+    @Override
+    @SuppressWarnings("unchecked")
+    public UploadResult upload(UploadCommand c) {
+        BusinessException.require(configured(), "WECHAT_SHIPPING_NOT_CONFIGURED");
+        Checks.text(c.transactionId(), "TRANSACTION_ID", 120);
+        Checks.text(c.payerOpenId(), "PAYER_OPENID", 120);
+
+        String accessToken = accessToken();
+        var item = new LinkedHashMap<String, Object>();
+        if (c.logisticsType() == 1) {
+            item.put("tracking_no", c.trackingNo());
+            item.put("express_company", c.expressCompany());
+            if (c.receiverContact() != null && !c.receiverContact().isBlank()) {
+                item.put("contact", Map.of("receiver_contact", c.receiverContact()));
+            }
+        }
+        item.put("item_desc", c.itemDesc());
+
+        var payload = new LinkedHashMap<String, Object>();
+        payload.put("order_key", Map.of("order_number_type", 2, "transaction_id", c.transactionId()));
+        payload.put("logistics_type", c.logisticsType());
+        payload.put("delivery_mode", c.allDelivered() ? 1 : 2);
+        payload.put("is_all_delivered", c.allDelivered());
+        payload.put("shipping_list", List.of(item));
+        payload.put("upload_time", DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(c.uploadTime().atOffset(ZoneOffset.ofHours(8))));
+        payload.put("payer", Map.of("openid", c.payerOpenId()));
+
+        var resp = wire.send("POST", UPLOAD_URL + accessToken, Map.of("Content-Type", "application/json"), codec.encode(payload));
+        BusinessException.require(resp.status() == 200, "WECHAT_SHIPPING_HTTP_" + resp.status());
+        var parsed = (Map<String, Object>) codec.parse(resp.body());
+        int errCode = parsed.get("errcode") instanceof Number n ? n.intValue() : -1;
+        String errMsg = parsed.get("errmsg") instanceof String s ? s : "unknown";
+        String traceId = parsed.get("rid") instanceof String s ? s : "";
+        return new UploadResult(errCode == 0, errCode, errMsg, traceId);
+    }
+
+    @SuppressWarnings("unchecked")
+    private synchronized String accessToken() {
+        Instant now = clock.instant();
+        if (cachedToken != null && now.isBefore(tokenExpiresAt.minusSeconds(120))) {
+            return cachedToken;
+        }
+        var reqBody = codec.encode(Map.of(
+                "grant_type", "client_credential",
+                "appid", appId,
+                "secret", appSecret,
+                "force_refresh", false
+        ));
+        var resp = wire.send("POST", TOKEN_URL, Map.of("Content-Type", "application/json"), reqBody);
+        BusinessException.require(resp.status() == 200, "WECHAT_TOKEN_HTTP_" + resp.status());
+        var parsed = (Map<String, Object>) codec.parse(resp.body());
+        Object token = parsed.get("access_token");
+        BusinessException.require(token instanceof String && !((String) token).isBlank(), "WECHAT_TOKEN_UNAVAILABLE");
+        long ttl = parsed.get("expires_in") instanceof Number n ? n.longValue() : 7200L;
+        cachedToken = (String) token;
+        tokenExpiresAt = now.plusSeconds(Math.max(300L, ttl));
+        return cachedToken;
+    }
+
+    private static Wire defaultWire() {
+        var client = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofSeconds(5))
+                .followRedirects(HttpClient.Redirect.NEVER)
+                .build();
+        return (method, url, headers, body) -> {
+            try {
+                var builder = HttpRequest.newBuilder(URI.create(url))
+                        .timeout(Duration.ofSeconds(10))
+                        .method(method, HttpRequest.BodyPublishers.ofString(body == null ? "" : body));
+                headers.forEach(builder::header);
+                var r = client.send(builder.build(), HttpResponse.BodyHandlers.ofString());
+                return new HttpResponseData(r.statusCode(), r.body());
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new BusinessException("WECHAT_SHIPPING_UNAVAILABLE");
+            } catch (IOException e) {
+                throw new BusinessException("WECHAT_SHIPPING_UNAVAILABLE");
+            }
+        };
+    }
+}
