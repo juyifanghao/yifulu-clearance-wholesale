@@ -34,6 +34,8 @@ if hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
 ROOT = Path(__file__).resolve().parents[1]
+DEMO_ASSETS_DIR = ROOT / "tools" / "demo-assets"
+_JPEG_B64_CACHE: dict[str, str] = {}
 
 # 7 个受控演示类目（遵循规划基线，排除食品/美妆/医疗器械/3C 等需额外许可品类）
 DEMO_CATEGORIES: list[dict[str, Any]] = [
@@ -56,6 +58,15 @@ BUYER_ACCOUNTS: list[dict[str, Any]] = [
     {"login": "demo_buyer_shop", "label": "门店采购员（买家）"},
     {"login": "demo_buyer_personal", "label": "个体进货买家"},
 ]
+
+SUPPLIER_PARTNER_SPEC: dict[str, Any] = {
+    "login": "demo_supplier_partner",
+    "label": "自营合作代发商（浙北塑业）",
+    "supplierName": "浙北塑业合作代发一厂",
+    "contactName": "周厂长",
+    "contactPhone": "13757106688",
+    "note": "易富路自营封箱胶带与塑业耗材合作产线，支持订单自动拆单推送与一件代发回传单号",
+}
 
 SELLER_SPECS: list[dict[str, Any]] = [
     {
@@ -139,6 +150,7 @@ CLEARANCE_SPECS: list[dict[str, Any]] = [
         "defects": "立柱底部有轻微理货车擦痕，层板卡扣齐全无变形，LED灯带与收银台电源测试正常。",
         "handoverTerms": "整批一口价含清单全部12项陈列资产，支持三大直营门店预约调拨自提或同城专车配送。",
         "afterSalesTerms": "清仓整批物资按现场或披露照片现状交接，签收或自提核销时当面清点件数。",
+        "photo": "01-display-racks.jpg",
         "variant": 1,
         "assets": [
             {"assetRef": "DEMO-RACK-01", "name": "双面中岛主货架（120×90×165cm）", "quantity": 6, "unit": "组"},
@@ -171,6 +183,7 @@ CLEARANCE_SPECS: list[dict[str, Any]] = [
         "defects": "台面有正常使用细纹，无凹陷无锈蚀，调节地脚完好。",
         "handoverTerms": "整批共13台套不锈钢设备打包出售，支持门店自提免运费或物流打木架发货。",
         "afterSalesTerms": "按披露清单逐项清点交付，非清单缺件问题不接受单台拆退。",
+        "photo": "02-stainless-workbench.jpg",
         "variant": 2,
         "assets": [
             {"assetRef": "DEMO-EQP-01", "name": "1.8米加厚双层不锈钢平工作台", "quantity": 3, "unit": "台"},
@@ -195,6 +208,7 @@ CLEARANCE_SPECS: list[dict[str, Any]] = [
         "defects": "全新独立塑封库存尾货，尺码以L/XL为主，外箱轻微压痕不影响穿着。",
         "handoverTerms": "支持按件起拍或议价整拿，48小时内仓库打包发出。",
         "afterSalesTerms": "全新尾货签收7日内如有破损开线包退换，断码清仓不因尺码偏好退换。",
+        "photo": "03-workwear-jacket.jpg",
         "variant": 3,
         "assets": [
             {"assetRef": "DEMO-APP-JACKET-01", "name": "深藏青纯棉耐磨工装夹克（L/XL混码）", "quantity": 120, "unit": "件"},
@@ -216,6 +230,7 @@ CLEARANCE_SPECS: list[dict[str, Any]] = [
         "defects": "外贸中性英文纸盒包装改版余单，工具本体全新防锈油封完好。",
         "handoverTerms": "一口价按套直发，含8mm-24mm共12支常用规格及牛津布卷袋。",
         "afterSalesTerms": "工业级CR-V锻造，签收核验如有缺支或断裂由工厂补发。",
+        "photo": "04-wrench-set.jpg",
         "variant": 4,
         "assets": [
             {"assetRef": "DEMO-HDW-WRENCH-12", "name": "8-24mm铬钒钢两用扳手12件套（含卷袋）", "quantity": 85, "unit": "套"},
@@ -223,7 +238,7 @@ CLEARANCE_SPECS: list[dict[str, Any]] = [
     },
 ]
 
-# 9 个批发商品（含 2 组多规格同 SPU 兄弟 SKU + 1 组同店显式混批策略）
+# 批发商品（含 2 组多规格同 SPU 兄弟 SKU + 1 组同店显式混批策略 + 1 款自营一件代发合作产线商品）
 WHOLESALE_SPECS: list[dict[str, Any]] = [
     {
         "sellerKey": "factory",
@@ -245,6 +260,7 @@ WHOLESALE_SPECS: list[dict[str, Any]] = [
         "description": "食品接触级全新PP原料注塑成型，杯身挺括耐冷热（-10℃~110℃），90mm通用口径适配封口膜与防漏杯盖，整箱500只防尘袋装。",
         "specs": {"容量": "500ml", "口径规格": "90口径·500只/箱"},
         "stock": 600,
+        "photo": "05-pp-cups.jpg",
         "variant": 1,
     },
     {
@@ -267,6 +283,7 @@ WHOLESALE_SPECS: list[dict[str, Any]] = [
         "description": "大容量700ml水果茶/柠檬茶主力杯型，高透磨砂质感可选，90mm通用口径与500ml共用杯盖，整箱500只原厂直发。",
         "specs": {"容量": "700ml", "口径规格": "90口径·500只/箱"},
         "stock": 500,
+        "photo": "05-pp-cups.jpg",
         "variant": 2,
     },
     {
@@ -289,6 +306,7 @@ WHOLESALE_SPECS: list[dict[str, Any]] = [
         "description": "52μ高初粘压敏胶涂布，抗拉不断裂，适合电商仓配与门店打包；与60mm规格共享同店满10箱混批豁免单规格起批量。",
         "specs": {"宽度": "45mm", "整箱装量": "100码×72卷/箱"},
         "stock": 400,
+        "photo": "06-packing-tape.jpg",
         "variant": 3,
     },
     {
@@ -311,6 +329,7 @@ WHOLESALE_SPECS: list[dict[str, Any]] = [
         "description": "60mm加宽重型封箱规格，重货五层瓦楞纸箱一次封牢；支持与45mm规格同店混批满10箱起订。",
         "specs": {"宽度": "60mm", "整箱装量": "100码×54卷/箱"},
         "stock": 400,
+        "photo": "06-packing-tape.jpg",
         "variant": 4,
     },
     {
@@ -333,6 +352,7 @@ WHOLESALE_SPECS: list[dict[str, Any]] = [
         "description": "全新高密度HDPE抗冲击材质，底部网格加强筋承重60kg，空箱可套叠、满箱可堆码，支持快递物流及三大直营门店免运费自提。",
         "specs": {"容积": "60L（600×400×340mm）", "颜色": "工业蓝带连体盖"},
         "stock": 800,
+        "photo": "07-storage-bin.jpg",
         "variant": 1,
     },
     {
@@ -355,6 +375,7 @@ WHOLESALE_SPECS: list[dict[str, Any]] = [
         "description": "免螺丝蝴蝶孔卡扣结构，单人10分钟快速组装，层高自由调节，适合门店后仓、便利店库房及办公室档案收纳，支持三大门店自提。",
         "specs": {"外形尺寸": "120×40×180cm", "层数颜色": "四层哑光白"},
         "stock": 180,
+        "photo": "08-steel-shelving.jpg",
         "variant": 2,
     },
     {
@@ -377,6 +398,7 @@ WHOLESALE_SPECS: list[dict[str, Any]] = [
         "description": "CR-V铬钒合金钢热处理，72齿双向快脱棘轮扳手配强磁批头，门店物业维保与五金门市常备畅销款。",
         "specs": {"件数配置": "38件套棘轮组", "外盒": "防摔吹塑工具箱"},
         "stock": 500,
+        "photo": "09-socket-toolkit.jpg",
         "variant": 1,
     },
     {
@@ -399,6 +421,7 @@ WHOLESALE_SPECS: list[dict[str, Any]] = [
         "description": "750g/打加密纯棉线针织，掌心PVC颗粒防滑点塑，透气吸汗抓握稳固，适合仓储装卸、五金装配及日常门店理货。",
         "specs": {"克重规格": "750g加厚点塑", "包装": "12双/打"},
         "stock": 1000,
+        "photo": "10-work-gloves.jpg",
         "variant": 1,
     },
     {
@@ -421,6 +444,7 @@ WHOLESALE_SPECS: list[dict[str, Any]] = [
         "description": "原生木浆静电防卡纸裁切，兼容激光/喷墨打印与高速双面复印，整箱8包共4000张防潮箱装。",
         "specs": {"纸张克重": "70g高白度", "整箱装量": "500张×8包/箱"},
         "stock": 600,
+        "photo": "11-copy-paper.jpg",
         "variant": 1,
     },
     {
@@ -443,6 +467,33 @@ WHOLESALE_SPECS: list[dict[str, Any]] = [
         "description": "碳化钨球珠不断墨，软胶防滑握杆，门店收银签单与企业日常办公高频耗材。",
         "specs": {"笔尖颜色": "0.5mm黑色", "包装": "12支/盒"},
         "stock": 1200,
+        "photo": "12-gel-pens.jpg",
+        "variant": 2,
+    },
+    {
+        "sellerKey": "self",
+        "spuId": "spu-self-tape-drop",
+        "skuCode": "SKU-TAPE-SELF-DROP",
+        "title": "易富路自营定制印字高粘BOPP封箱胶带 48mm×100y（合作产线直发）",
+        "category": "PACKAGING",
+        "unit": "箱",
+        "minOrderQty": 4,
+        "purchaseStep": 2,
+        "tiers": [
+            {"threshold": 1, "unitPriceCents": 14600},
+            {"threshold": 10, "unitPriceCents": 13600},
+            {"threshold": 30, "unitPriceCents": 12800},
+        ],
+        "useMixed": False,
+        "deliveryMethods": ["SHIP"],
+        "deliveryFeeCents": 1200,
+        "description": "易富路自营品质监制，由浙北塑业合作产线整箱一件代发，支持自营统一开具电子发票。",
+        "specs": {"宽度规格": "48mm加厚印字", "整箱装量": "100码×60卷/箱"},
+        "stock": 300,
+        "photo": "06-packing-tape.jpg",
+        "fulfillmentMode": "SUPPLIER_DROPSHIP",
+        "supplierSkuCode": "ZB-BOPP-48",
+        "supplierCostCents": 11800,
         "variant": 2,
     },
 ]
@@ -609,6 +660,22 @@ def generate_demo_png_base64(category: str, variant: int = 1) -> str:
     return base64.b64encode(png_bytes).decode("ascii")
 
 
+def load_demo_jpeg_base64(filename: str) -> str:
+    """读取 tools/demo-assets 下的 560x560 高清棚拍商品 JPEG 并缓存 Base64。"""
+    cached = _JPEG_B64_CACHE.get(filename)
+    if cached:
+        return cached
+    asset_path = DEMO_ASSETS_DIR / filename
+    if not asset_path.is_file():
+        raise FileNotFoundError(f"缺少演示棚拍商品图文件: {asset_path}")
+    raw = asset_path.read_bytes()
+    if len(raw) <= 20_000 or not raw.startswith(b"\xff\xd8\xff"):
+        raise ValueError(f"商品图 {asset_path} 不是大于 20KB 的有效 JPEG (bytes={len(raw)})")
+    encoded = base64.b64encode(raw).decode("ascii")
+    _JPEG_B64_CACHE[filename] = encoded
+    return encoded
+
+
 class DemoApiClient:
     def __init__(self, base_url: str) -> None:
         self.base_url = base_url.rstrip("/")
@@ -671,20 +738,22 @@ class DemoApiClient:
         token: str,
         scope: str = "buyer",
         merchant_id: str = "",
+        supplier_id: str = "",
         state: str = "",
     ) -> list[dict[str, Any]]:
         items: list[dict[str, Any]] = []
         cursor = ""
         while True:
-            qs = urllib.parse.urlencode(
-                {
-                    "view": view,
-                    "scope": scope,
-                    "merchantId": merchant_id,
-                    "state": state,
-                    "cursor": cursor,
-                }
-            )
+            params: dict[str, str] = {
+                "view": view,
+                "scope": scope,
+                "merchantId": merchant_id,
+                "state": state,
+                "cursor": cursor,
+            }
+            if supplier_id:
+                params["supplierId"] = supplier_id
+            qs = urllib.parse.urlencode(params)
             _, page = self.request("GET", f"/api/query?{qs}", token=token)
             batch = page.get("items", []) if isinstance(page, dict) else []
             items.extend(batch)
@@ -703,6 +772,19 @@ class DemoApiClient:
                 "purpose": purpose,
             },
             token=token,
+        )
+        return str(res["id"])
+
+    def upload_studio_jpeg(self, token: str, filename: str, seller_key: str) -> str:
+        res = self.cmd(
+            "evidence.upload",
+            {
+                "mediaType": "image/jpeg",
+                "base64": load_demo_jpeg_base64(filename),
+                "purpose": "PRODUCT",
+            },
+            token=token,
+            idem_key=f"seed-studio-jpg-{seller_key}-{filename}",
         )
         return str(res["id"])
 
@@ -845,7 +927,7 @@ def seed_demo(
             "label": "平台超级管理员",
             "login": admin_login,
             "password": admin_password,
-            "workspace": "平台端 (/console/)",
+            "workspace": "平台运营后台 (/console/#platform)",
         }
     ]
     platform_users: dict[str, dict[str, Any]] = {}
@@ -865,7 +947,7 @@ def seed_demo(
                 "label": spec["label"],
                 "login": acc["login"],
                 "password": acc["password"],
-                "workspace": "平台端 (/console/)",
+                "workspace": "平台运营后台 (/console/#platform)",
             }
         )
 
@@ -882,7 +964,7 @@ def seed_demo(
                 "label": spec["label"],
                 "login": acc["login"],
                 "password": acc["password"],
-                "workspace": "微信小程序买家端",
+                "workspace": "PC买家商城 (/) & 小程序",
             }
         )
 
@@ -995,10 +1077,71 @@ def seed_demo(
                 "label": f"{spec['label']}（{spec['shopName']}）",
                 "login": acc["login"],
                 "password": acc["password"],
-                "workspace": "商家工作台 (/console/#merchant)",
+                "workspace": "卖家工作台 (/console/#merchant)",
                 "merchantId": merchant_id,
             }
         )
+
+    # 4.5 为自营卖家创建合作一件代发供应商并绑定 demo_supplier_partner 门户账号（幂等）
+    self_seller = sellers["self"]
+    supplier_partner = ensure_account(
+        client,
+        SUPPLIER_PARTNER_SPEC["login"],
+        password_for(SUPPLIER_PARTNER_SPEC["login"]),
+    )
+    existing_suppliers = client.query_items(
+        "suppliers",
+        self_seller["token"],
+        scope="merchant",
+        merchant_id=self_seller["merchantId"],
+    )
+    self_supplier = next(
+        (s for s in existing_suppliers if s.get("name") == SUPPLIER_PARTNER_SPEC["supplierName"]),
+        None,
+    )
+    if not self_supplier:
+        self_supplier = client.cmd(
+            "supplier.create",
+            {
+                "merchantId": self_seller["merchantId"],
+                "name": SUPPLIER_PARTNER_SPEC["supplierName"],
+                "contactName": SUPPLIER_PARTNER_SPEC["contactName"],
+                "contactPhone": SUPPLIER_PARTNER_SPEC["contactPhone"],
+                "note": SUPPLIER_PARTNER_SPEC["note"],
+            },
+            self_seller["token"],
+        )
+    elif self_supplier.get("state") != "ACTIVE":
+        self_supplier = client.cmd(
+            "supplier.setState",
+            {
+                "supplierId": self_supplier["id"],
+                "state": "ACTIVE",
+                "reason": "恢复演示合作代发供应商启用态",
+            },
+            self_seller["token"],
+        )
+
+    if set(self_supplier.get("memberUserIds", [])) != {supplier_partner["userId"]}:
+        self_supplier = client.cmd(
+            "supplier.setMembers",
+            {
+                "supplierId": self_supplier["id"],
+                "memberUserIds": [supplier_partner["userId"]],
+            },
+            self_seller["token"],
+        )
+
+    accounts_summary.append(
+        {
+            "roleGroup": "SUPPLIER",
+            "label": SUPPLIER_PARTNER_SPEC["label"],
+            "login": supplier_partner["login"],
+            "password": supplier_partner["password"],
+            "workspace": "代发门户 (/console/#supplier)",
+            "supplierId": self_supplier["id"],
+        }
+    )
 
     # 5. 为工厂卖家创建同店显式混批策略（满 10 箱豁免单规格起批量）
     factory = sellers["factory"]
@@ -1064,14 +1207,13 @@ def seed_demo(
         sdata = sellers[skey]
         lot = seller_lots[skey].get(spec["title"])
         if not lot:
-            img1 = client.upload_png(sdata["token"], "PRODUCT", spec["category"], variant=spec["variant"])
-            img2 = client.upload_png(sdata["token"], "PRODUCT", spec["category"], variant=spec["variant"] + 2)
+            img1 = client.upload_studio_jpeg(sdata["token"], spec["photo"], skey)
             disclosure = {
                 "condition": spec["condition"],
                 "defects": spec["defects"],
                 "manufactureYear": spec["manufactureYear"],
                 "publicLocation": spec["publicLocation"],
-                "images": [img1, img2],
+                "images": [img1],
                 "handoverTerms": spec["handoverTerms"],
                 "afterSalesTerms": spec["afterSalesTerms"],
                 "policyVersion": "demo-v1",
@@ -1102,7 +1244,7 @@ def seed_demo(
                     "listingId": lot["id"],
                     "expectedContentVersion": lot["version"],
                     "approve": True,
-                    "reason": "资产明细、实拍图与现场交接披露核验通过",
+                    "reason": "资产明细、棚拍实图与现场交接披露核验通过",
                 },
                 reviewer_token,
             )
@@ -1113,30 +1255,31 @@ def seed_demo(
         sdata = sellers[skey]
         offer = seller_offers[skey].get(spec["skuCode"])
         if not offer:
-            img1 = client.upload_png(sdata["token"], "PRODUCT", spec["category"], variant=spec["variant"])
-            img2 = client.upload_png(sdata["token"], "PRODUCT", spec["category"], variant=spec["variant"] + 2)
-            offer = client.cmd(
-                "wholesale.create",
-                {
-                    "merchantId": sdata["merchantId"],
-                    "spuId": spec["spuId"],
-                    "skuCode": spec["skuCode"],
-                    "title": spec["title"],
-                    "category": spec["category"],
-                    "unit": spec["unit"],
-                    "minOrderQty": spec["minOrderQty"],
-                    "purchaseStep": spec["purchaseStep"],
-                    "tiers": spec["tiers"],
-                    "mixedGroupId": factory_mixed_id if spec["useMixed"] else "",
-                    "deliveryMethods": spec["deliveryMethods"],
-                    "deliveryFeeCents": spec["deliveryFeeCents"],
-                    "description": spec["description"],
-                    "images": [img1, img2],
-                    "stock": spec["stock"],
-                    "specs": spec["specs"],
-                },
-                sdata["token"],
-            )
+            img1 = client.upload_studio_jpeg(sdata["token"], spec["photo"], skey)
+            create_payload: dict[str, Any] = {
+                "merchantId": sdata["merchantId"],
+                "spuId": spec["spuId"],
+                "skuCode": spec["skuCode"],
+                "title": spec["title"],
+                "category": spec["category"],
+                "unit": spec["unit"],
+                "minOrderQty": spec["minOrderQty"],
+                "purchaseStep": spec["purchaseStep"],
+                "tiers": spec["tiers"],
+                "mixedGroupId": factory_mixed_id if spec["useMixed"] else "",
+                "deliveryMethods": spec["deliveryMethods"],
+                "deliveryFeeCents": spec["deliveryFeeCents"],
+                "description": spec["description"],
+                "images": [img1],
+                "stock": spec["stock"],
+                "specs": spec["specs"],
+            }
+            if spec.get("fulfillmentMode") == "SUPPLIER_DROPSHIP":
+                create_payload["fulfillmentMode"] = "SUPPLIER_DROPSHIP"
+                create_payload["supplierId"] = self_supplier["id"]
+                create_payload["supplierSkuCode"] = spec.get("supplierSkuCode", "")
+                create_payload["supplierCostCents"] = spec.get("supplierCostCents")
+            offer = client.cmd("wholesale.create", create_payload, sdata["token"])
             listings_created += 1
         listing = seller_listings[skey].get(offer["id"])
         if not listing or listing.get("state") == "PENDING_REVIEW":
@@ -1160,11 +1303,15 @@ def seed_demo(
     rack_lot = lots_by_code["LOT-SELF-RACK-12"]
     bin_offer = offers_by_sku["SKU-BIN-60L"]
     shelf_offer = offers_by_sku["SKU-SHELF-4T"]
+    drop_tape_offer = offers_by_sku["SKU-TAPE-SELF-DROP"]
     cup500_offer = offers_by_sku["SKU-CUP-500"]
     tape45_offer = offers_by_sku["SKU-TAPE-45"]
     tape60_offer = offers_by_sku["SKU-TAPE-60"]
 
-    sample_summary: dict[str, Any] = {}
+    sample_summary: dict[str, Any] = {
+        "selfSupplierId": self_supplier["id"],
+        "selfSupplierName": self_supplier["name"],
+    }
 
     # 7.1 待卖家回复的清仓议价单（S03 客户询盘）
     shop_quotes = client.query_items("quotes", buyer_shop["token"], scope="buyer")
@@ -1378,7 +1525,127 @@ def seed_demo(
     sample_summary["completedOrderId"] = completed_order["id"]
     sample_summary["openAfterSalesId"] = open_aftersales["id"]
 
-    # 7.5 为个体买家预置跨卖家 + 同店混批进货车（若当前进货车为空）
+    # 7.5 自营一件代发已付款订单 -> 自动拆分生成待处理代发派单（供 #supplier 与 #merchant 代发页即开即看）
+    dropship_order = next(
+        (
+            o
+            for o in shop_orders
+            if any(line.get("listingId") == drop_tape_offer["id"] for line in o.get("lines", []))
+        ),
+        None,
+    )
+    if not dropship_order:
+        preview_drop = client.cmd(
+            "checkout.preview",
+            {
+                "selections": [{"listingId": drop_tape_offer["id"], "quantity": 4, "quotationId": ""}],
+                "delivery": {
+                    "method": "SHIP",
+                    "receiver": "陈店长（门店打包耗材补货）",
+                    "phone": "13857108801",
+                    "address": "杭州市西湖区文三路259号社区联营超市后仓",
+                },
+            },
+            buyer_shop["token"],
+        )
+        dropship_order = client.cmd(
+            "order.place",
+            {"checkoutQuoteId": preview_drop["id"]},
+            buyer_shop["token"],
+        )
+        pay_order_for_demo(
+            client,
+            str(dropship_order["id"]),
+            buyer_shop["token"],
+            finance_token,
+            simulator_enabled,
+        )
+    supplier_dispatches = client.query_items(
+        "dispatches",
+        supplier_partner["token"],
+        scope="supplier",
+        supplier_id=str(self_supplier["id"]),
+    )
+    matched_dispatch = next(
+        (d for d in supplier_dispatches if d.get("orderId") == dropship_order["id"]),
+        supplier_dispatches[0] if supplier_dispatches else None,
+    )
+    sample_summary["dropshipOrderId"] = dropship_order["id"]
+    sample_summary["pendingDropshipDispatchId"] = matched_dispatch["id"] if matched_dispatch else ""
+
+    # 7.6 买家企业发票抬头档案 + 自营已付款订单开票申请（供买家端与平台财务开票台即开即看）
+    shop_profiles = client.query_items("invoiceProfiles", buyer_shop["token"], scope="buyer")
+    shop_inv_profile = next(
+        (
+            p
+            for p in shop_profiles
+            if p.get("state") == "ACTIVE" and p.get("taxId") == "91330106MA28Y6688X"
+        ),
+        None,
+    )
+    if not shop_inv_profile:
+        shop_inv_profile = client.cmd(
+            "invoice.profileSave",
+            {
+                "profileId": "",
+                "invoiceType": "NORMAL",
+                "buyerKind": "ENTERPRISE",
+                "title": "杭州城西联营生活超市有限公司",
+                "taxId": "91330106MA28Y6688X",
+                "email": "finance@chengximart.cn",
+                "bankName": "中国工商银行杭州文三路支行",
+                "bankAccount": "1202022709900088661",
+                "registerAddress": "杭州市西湖区文三路259号一楼",
+                "registerPhone": "0571-88996601",
+            },
+            buyer_shop["token"],
+        )
+
+    personal_profiles = client.query_items("invoiceProfiles", buyer_personal["token"], scope="buyer")
+    personal_inv_profile = next(
+        (
+            p
+            for p in personal_profiles
+            if p.get("state") == "ACTIVE" and p.get("taxId") == "92330105MA27K9912L"
+        ),
+        None,
+    )
+    if not personal_inv_profile:
+        client.cmd(
+            "invoice.profileSave",
+            {
+                "profileId": "",
+                "invoiceType": "NORMAL",
+                "buyerKind": "ENTERPRISE",
+                "title": "杭州拱墅鲜果茶饮管理店",
+                "taxId": "92330105MA27K9912L",
+                "email": "lin@fruittea.cn",
+                "bankName": "",
+                "bankAccount": "",
+                "registerAddress": "杭州市拱墅区湖墅南路112号",
+                "registerPhone": "13957109902",
+            },
+            buyer_personal["token"],
+        )
+
+    shop_invoices = client.query_items("invoices", buyer_shop["token"], scope="buyer")
+    shop_invoice_req = next(
+        (inv for inv in shop_invoices if inv.get("orderId") == paid_wait_ship["id"]),
+        None,
+    )
+    if not shop_invoice_req:
+        shop_invoice_req = client.cmd(
+            "invoice.request",
+            {
+                "orderId": paid_wait_ship["id"],
+                "profileId": shop_inv_profile["id"],
+            },
+            buyer_shop["token"],
+        )
+    sample_summary["buyerInvoiceProfileId"] = shop_inv_profile["id"]
+    sample_summary["pendingInvoiceRequestId"] = shop_invoice_req["id"]
+
+    # 7.7 为个体买家预置跨卖家 + 同店混批进货车（若当前进货车为空）
     _, cart_view = client.request("GET", "/api/cart", token=buyer_personal["token"])
     if not cart_view.get("items"):
         v = int(cart_view.get("version", -1))
@@ -1415,6 +1682,7 @@ def seed_demo(
             "categoriesUpdated": categories_written,
             "merchants": len(sellers),
             "selfOperatedPickupPoints": len(self_seller["pickupPoints"]),
+            "activeDropshipSuppliers": 1,
             "publishedClearance": len(clearance_cat.get("items", [])),
             "publishedWholesale": len(wholesale_cat.get("items", [])),
             "listingsCreatedThisRun": listings_created,
@@ -1466,6 +1734,12 @@ def print_seed_report(doc: dict[str, Any], credentials_out: Path | None) -> None
     )
     print(
         f"  4. 已签收订单与待审售后单: 订单 {samples.get('completedOrderId')}  |  售后单 {samples.get('openAfterSalesId')}"
+    )
+    print(
+        f"  5. 自营合作一件代发派单 (#supplier): 供应商 {samples.get('selfSupplierId')}  |  待发派单 {samples.get('pendingDropshipDispatchId')}"
+    )
+    print(
+        f"  6. 自营订单待开具发票申请 (#platform): 发票单 {samples.get('pendingInvoiceRequestId')}  |  买家税号抬头 {samples.get('buyerInvoiceProfileId')}"
     )
     if credentials_out:
         print(f"凭据与单号已写入本地未跟踪文件: {credentials_out}")

@@ -12,7 +12,7 @@ PNG='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jF1k
 class TestServer:
  def __init__(self,extra_env=None):
   self.path=Path(tempfile.mkdtemp(prefix='yifulu-http-'));self.log=(self.path/'server.log').open('w',encoding='utf-8');s=socket.socket();s.bind(('127.0.0.1',0));self.port=s.getsockname()[1];s.close();self.base=f'http://127.0.0.1:{self.port}';self.password=secrets.token_urlsafe(24)
-  self.web=self.path/'web';(self.web/'console'/'assets').mkdir(parents=True);(self.web/'console'/'index.html').write_text('<!doctype html><div id="root" data-fixture="console"></div>',encoding='utf-8');(self.web/'console'/'assets'/'app.js').write_text('void 0;',encoding='utf-8');(self.web/'console'/'data.json').write_text('{}',encoding='utf-8');(self.web/'console'/'html').write_text('noop',encoding='utf-8')
+  self.web=self.path/'web';(self.web/'console'/'assets').mkdir(parents=True);(self.web/'console'/'index.html').write_text('<!doctype html><div id="root" data-fixture="console"></div>',encoding='utf-8');(self.web/'console'/'assets'/'app.js').write_text('void 0;',encoding='utf-8');(self.web/'console'/'assets'/'photo.jpg').write_bytes(b'\xff\xd8\xff\xd9');(self.web/'console'/'data.json').write_text('{}',encoding='utf-8');(self.web/'console'/'html').write_text('noop',encoding='utf-8')
   self.env={**os.environ,'WEB_DIR':str(self.web),'PORT':str(self.port),'BIND_HOST':'127.0.0.1','STORE_BACKEND':'file','DATA_DIR':str(self.path/'data'),'PICKUP_SECRET':secrets.token_hex(32),'BOOTSTRAP_ADMIN_LOGIN':'test_admin','BOOTSTRAP_ADMIN_PASSWORD':self.password,'LIVE_MODE':'false','TEST_PAYMENTS_ENABLED':'true','BANK_TRANSFER_ENABLED':'true','WECHAT_PAY_ENABLED':'false','WECHAT_PAY_SIMULATOR_ENABLED':'false','WECHAT_MCH_ID':'','WECHAT_PAY_ACCOUNTS_FILE':'','FUNDS_APPROVAL_REF':'','WECHAT_APP_ID':'','WECHAT_APP_SECRET':''}
   if extra_env:self.env.update(extra_env)
   self.process=None
@@ -61,6 +61,8 @@ def run():
   class NoRedirect(urllib.request.HTTPErrorProcessor):
    def http_response(self,req,resp):return resp
   no_redirect=urllib.request.build_opener(NoRedirect)
+  r_root=no_redirect.open(urllib.request.Request(server.base+'/',method='GET'),timeout=12);r_jpg=no_redirect.open(urllib.request.Request(server.base+'/console/assets/photo.jpg',method='GET'),timeout=12)
+  record('根路径无index.html时302重定向到/console/且静态JPEG返回image/jpeg',r_root.status==302 and r_root.headers.get('Location')=='/console/' and r_jpg.status==200 and r_jpg.headers.get('Content-Type')=='image/jpeg')
   r_slash=no_redirect.open(urllib.request.Request(server.base+'/console',method='GET'),timeout=12);record('管理端目录无尾斜杠重定向到 /console/',r_slash.status==301 and r_slash.headers.get('Location')=='/console/')
   r_html=no_redirect.open(urllib.request.Request(server.base+'/console/',method='GET'),timeout=12);html_body=r_html.read().decode('utf-8',errors='replace')
   record('管理端 /console/ 返回 HTML 与安全响应头',r_html.status==200 and 'text/html' in (r_html.headers.get('Content-Type') or '') and 'data-fixture="console"' in html_body and r_html.headers.get('X-Content-Type-Options')=='nosniff')

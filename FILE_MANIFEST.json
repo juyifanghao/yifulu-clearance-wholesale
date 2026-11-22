@@ -635,7 +635,7 @@
     {
       "path": "docs/00-交付与验证报告.md",
       "bytes": 5892,
-      "sha256": "1f6a9cda5b963219b956330b95bda23ecf00a264e374fb631aa3f36f285cb7d7"
+      "sha256": "6234b919e4f6b91d3d18d21bb3a8c6014f2133375967c2020887bf385f7c34b9"
     },
     {
       "path": "docs/01-产品PRD-v1.1-工程评审修订版.md",
@@ -925,7 +925,7 @@
     {
       "path": "docs/实施验收报告-v2.1.md",
       "bytes": 2835,
-      "sha256": "db153c8ce8d3f490571354c19c17dd18ca199d293ebe84a31ae03cd07d8ee55d"
+      "sha256": "574a866374ef2d133731387444ad4e0e2f543b7f0a12cf82505eb6b649c858d1"
     },
     {
       "path": "docs/微信接入与资金边界.md",
@@ -939,8 +939,8 @@
     },
     {
       "path": "docs/演示手册-混合B2B双板块.md",
-      "bytes": 14430,
-      "sha256": "fbf95ea6b479f36d1609e8ed8af977f55e9b9700974599e09a83e406c7557321"
+      "bytes": 15338,
+      "sha256": "7cc3174df63095e3eb690b8b651575df8d56cab1806866db1868565f7f9ad933"
     },
     {
       "path": "docs/验收手册.md",
@@ -964,8 +964,8 @@
     },
     {
       "path": "market-app/src/main/java/com/yifulu/market/app/LocalServer.java",
-      "bytes": 5331,
-      "sha256": "c7eb7b3163b21de569276d972e8b6dad8e49d78020109cb18e2e62b81a08cbc7"
+      "bytes": 5749,
+      "sha256": "a8e5581c02fdf73d2b2bbcae715631140b8a2ceff08f655e953b836f0e042941"
     },
     {
       "path": "market-app/src/main/java/com/yifulu/market/app/RuntimeWiring.java",
@@ -979,8 +979,8 @@
     },
     {
       "path": "market-app/src/main/java/com/yifulu/market/app/spring/ConsoleController.java",
-      "bytes": 690,
-      "sha256": "71a98502be77c543e5ad9d845d46cf1fd254dbd06fc739de1331dd2f7a15f961"
+      "bytes": 782,
+      "sha256": "8f60a526d0ba1e7b4d8955c465da140684b8b0cca9128820835224e4bb1f9ef3"
     },
     {
       "path": "market-app/src/main/java/com/yifulu/market/app/spring/MarketApplication.java",
@@ -1643,14 +1643,74 @@
       "sha256": "2e0dc0e75f95a5dbcd8b82fcc9ba61f4eb60414e0cb95c0ccfea4927e531049a"
     },
     {
+      "path": "tools/demo-assets/01-display-racks.jpg",
+      "bytes": 37675,
+      "sha256": "eb29547ee6751a2043d5cf26c6eaee1610373450e6cdba8fd527ceb17a883cca"
+    },
+    {
+      "path": "tools/demo-assets/02-stainless-workbench.jpg",
+      "bytes": 24764,
+      "sha256": "9842c9f85c1894b01c360cdc9d95238ea01e0474e4d062abb5f8796608f6f0c0"
+    },
+    {
+      "path": "tools/demo-assets/03-workwear-jacket.jpg",
+      "bytes": 33629,
+      "sha256": "05dfdc8c716aae9c5ef53040ced14edd78e5df2c3921fe0fab4d9bc40bf0122b"
+    },
+    {
+      "path": "tools/demo-assets/04-wrench-set.jpg",
+      "bytes": 46128,
+      "sha256": "999072bb389267ea4c4e331e8081e03d6758688b7e42764dba5e30527709abb1"
+    },
+    {
+      "path": "tools/demo-assets/05-pp-cups.jpg",
+      "bytes": 25736,
+      "sha256": "f5e46642ba4afd80885e7938d0c19108094d78e4c2991acacec5b031c460fa7a"
+    },
+    {
+      "path": "tools/demo-assets/06-packing-tape.jpg",
+      "bytes": 27840,
+      "sha256": "c4223366251258a3ba96590c8f8b6f3b6de746377a2fd182a1b2cd63791caa65"
+    },
+    {
+      "path": "tools/demo-assets/07-storage-bin.jpg",
+      "bytes": 39108,
+      "sha256": "9e77740c8eae3ef681cf6b08a0fba725f7d09197d833f4fcc711b45472ed9f78"
+    },
+    {
+      "path": "tools/demo-assets/08-steel-shelving.jpg",
+      "bytes": 34594,
+      "sha256": "fb560b59666a9e1f053a09739aadb115709722a95570f3ed2af7f1644db78553"
+    },
+    {
+      "path": "tools/demo-assets/09-socket-toolkit.jpg",
+      "bytes": 46848,
+      "sha256": "6872ff6cd68d3b0ab8e7e0558147419817d8c3062d7a5f0bd9bbc4fe77f259d4"
+    },
+    {
+      "path": "tools/demo-assets/10-work-gloves.jpg",
+      "bytes": 48341,
+      "sha256": "b122f1e575f010f498a699f68c517efffdd9df0c1c2352bf9f5a4bd45b583608"
+    },
+    {
+      "path": "tools/demo-assets/11-copy-paper.jpg",
+      "bytes": 26456,
+      "sha256": "6f6575e81526af1e80d8d97ba7454b97dc41215c23df927dd6416ca2081141b0"
+    },
+    {
+      "path": "tools/demo-assets/12-gel-pens.jpg",
+      "bytes": 30075,
+      "sha256": "ec389da1d2e8a051ceff6218d5de9466ec07b2092a0362fd3bd55764edc7207b"
+    },
+    {
       "path": "tools/generate_client_contracts.py",
       "bytes": 6021,
       "sha256": "46a7f7c1b459b9eebe497585cb89c9a91541e6083dcd9a4a2af219fc00b8424e"
     },
     {
       "path": "tools/http_acceptance.py",
-      "bytes": 33270,
-      "sha256": "2f23ccb47520fbfa4b2a3090a74646fce2d2ee35d445cf28ecf67ae5e2188e62"
+      "bytes": 33780,
+      "sha256": "a870b8e839af9e0fbba3748dcd70c3839b700b1a5a78bef5145838afa94dc2ac"
     },
     {
       "path": "tools/legacy-operator/README.md",
@@ -1689,8 +1749,8 @@
     },
     {
       "path": "tools/run_demo.py",
-      "bytes": 18206,
-      "sha256": "a0c0eb0d5c4f17ae81886cd2a0d2e0800ca65216b0d481da33fef35de91c999c"
+      "bytes": 21511,
+      "sha256": "10b539e68a7f5240abb45c1343fe6b6ba06c42cd1c66be01d642d9eccda5605c"
     },
     {
       "path": "tools/run_local.py",
@@ -1699,8 +1759,8 @@
     },
     {
       "path": "tools/seed_demo.py",
-      "bytes": 63334,
-      "sha256": "8cc5391c8f0eee24f6ca0257b720a95aeb2fd2b97ff1f11ca8b3a634ee8d3ccc"
+      "bytes": 74035,
+      "sha256": "d26d0e98e1091d117a178a02747f1bf367487c532391fb6ebb178e61bc671c55"
     },
     {
       "path": "tools/spring_mysql_smoke.py",
