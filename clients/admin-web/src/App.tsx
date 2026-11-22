@@ -12,10 +12,10 @@ import type {
   LiveUser,
   Merchant,
   Order,
+  PlatformSection,
   Product,
   ProductStatus,
   Quote,
-  Section,
   ShopInfo,
   ToastMessage,
   Workspace,
@@ -31,6 +31,7 @@ import { ShippingPage } from "./pages/merchant/ShippingPage";
 import { MerchantAfterSalesPage } from "./pages/merchant/MerchantAfterSalesPage";
 import { StoreSettingsPage } from "./pages/merchant/StoreSettingsPage";
 import { ProductPage } from "./pages/Products";
+import { PlatformFinancePage } from "./pages/PlatformFinancePage";
 import {
   AfterSalesPage,
   InventoryPage,
@@ -105,7 +106,7 @@ export default function App() {
     if (!api.isLive() && window.location.hash === "#buyer") return "buyer";
     return "platform";
   });
-  const [section, setSection] = useState<Section>("dashboard");
+  const [section, setSection] = useState<PlatformSection>("dashboard");
   const [dashboardWindow, setDashboardWindow] = useState<"7d" | "30d">("7d");
   const [products, setProducts] = useState<Product[]>(() =>
     api.isLive() ? [] : initialProducts,
@@ -483,6 +484,59 @@ export default function App() {
       items.map((item) => (item.id === order.id ? order : item)),
     );
   };
+  const updateMerchant = useCallback((updated: Merchant) => {
+    setMerchantList((items) =>
+      items.map((item) => (item.id === updated.id ? updated : item)),
+    );
+    setProducts((items) =>
+      items.map((item) =>
+        item.merchantId === updated.id
+          ? {
+              ...item,
+              merchantName: updated.name || item.merchantName,
+              sellerType: updated.sellerType ?? item.sellerType,
+            }
+          : item,
+      ),
+    );
+  }, []);
+  const updateProduct = useCallback((updated: Product) => {
+    setProducts((items) =>
+      items.map((item) => (item.id === updated.id ? updated : item)),
+    );
+  }, []);
+  const updateAfterSales = useCallback((updated: AfterSalesItem) => {
+    setAfterSalesList((items) =>
+      items.map((item) => (item.id === updated.id ? updated : item)),
+    );
+  }, []);
+  const syncAfterFinanceAction = useCallback(() => {
+    if (!api.isLive() || !liveUser) return;
+    const perms = liveUser.permissions ?? [];
+    if (
+      hasAnyPermission(perms, [
+        "platform.order.read",
+        "platform.aftersales.decide",
+      ])
+    ) {
+      void api
+        .loadOrders("platform", undefined, merchantList)
+        .then(setOrderList)
+        .catch(() => undefined);
+    }
+    if (hasAnyPermission(perms, ["platform.aftersales.decide"])) {
+      void api
+        .loadAfterSales("platform")
+        .then(setAfterSalesList)
+        .catch(() => undefined);
+    }
+    if (perms.length > 0) {
+      void api
+        .loadDashboard("platform", undefined, dashboardWindow)
+        .then(setDashboardSummary)
+        .catch(() => undefined);
+    }
+  }, [liveUser, merchantList, dashboardWindow]);
 
   const content = useMemo(() => {
     if (!api.isLive() && workspace === "buyer")
@@ -532,7 +586,7 @@ export default function App() {
             (item) => item.status === "待发货" || item.status === "部分发货",
           ).length;
 
-    const onNavigate = (next: Section) => {
+    const onNavigate = (next: PlatformSection) => {
       if (!canSeeSection(isPlatform ? "platform" : "merchant", next, permissions)) {
         notify("当前角色没有该模块的访问权限", "warning");
         return;
@@ -617,7 +671,16 @@ export default function App() {
         />
       );
     else if (section === "merchants")
-      page = <MerchantsPage merchants={merchantList} onNotify={notify} />;
+      page = (
+        <MerchantsPage
+          merchants={merchantList}
+          permissions={permissions}
+          liveUserId={liveUser?.id}
+          memberMerchantIds={memberMerchantIds}
+          onMerchantUpdated={updateMerchant}
+          onNotify={notify}
+        />
+      );
     else if (section === "clearance")
       page = isPlatform ? (
         <ProductPage
@@ -629,6 +692,8 @@ export default function App() {
           isPlatform={isPlatform}
           onSave={saveProduct}
           onStatus={updateStatus}
+          onProductUpdated={updateProduct}
+          onNotify={notify}
           onNavigate={onNavigate}
         />
       ) : (
@@ -651,6 +716,8 @@ export default function App() {
           isPlatform
           onSave={saveProduct}
           onStatus={updateStatus}
+          onProductUpdated={updateProduct}
+          onNotify={notify}
           onNavigate={onNavigate}
         />
       ) : (
@@ -681,6 +748,8 @@ export default function App() {
           isPlatform={isPlatform}
           onSave={saveProduct}
           onStatus={updateStatus}
+          onProductUpdated={updateProduct}
+          onNotify={notify}
           onNavigate={onNavigate}
         />
       ) : (
@@ -745,6 +814,11 @@ export default function App() {
         <AfterSalesPage
           isPlatform={isPlatform}
           items={afterSalesList}
+          permissions={permissions}
+          liveUserId={liveUser?.id}
+          memberMerchantIds={memberMerchantIds}
+          onAfterSalesUpdated={updateAfterSales}
+          onNavigate={onNavigate}
           onNotify={notify}
         />
       ) : (
@@ -754,6 +828,17 @@ export default function App() {
           permissions={permissions}
           onRefreshAfterSales={refreshMerchantAfterSales}
           onNotify={notify}
+        />
+      );
+    else if (section === "finance" && isPlatform)
+      page = (
+        <PlatformFinancePage
+          merchants={merchantList}
+          permissions={permissions}
+          liveUserId={liveUser?.id}
+          memberMerchantIds={memberMerchantIds}
+          onNotify={notify}
+          onFinanceMutated={syncAfterFinanceAction}
         />
       );
     else if (section === "permissions")
@@ -806,7 +891,7 @@ export default function App() {
     }
     return (
       <SupplierShell
-        section={section}
+        section={section === "finance" ? "dashboard" : section}
         permissions={permissions}
         merchantName={merchantName}
         merchantState={api.isLive() ? currentMerchant?.state : undefined}
@@ -837,6 +922,10 @@ export default function App() {
     availableWorkspaces,
     handleLogout,
     notify,
+    updateMerchant,
+    updateProduct,
+    updateAfterSales,
+    syncAfterFinanceAction,
   ]);
 
   if (api.isLive() && sessionChecking) {

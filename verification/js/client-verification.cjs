@@ -1657,6 +1657,128 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
       );
     },
   );
+  await test(
+    "C032",
+    "管理端平台治理与财务工作台全部对接真实命令契约并明确标注模拟资金通道",
+    () => {
+      const management = fs.readFileSync(
+        path.join(root, "clients/admin-web/src/pages/Management.tsx"),
+        "utf8",
+      );
+      const products = fs.readFileSync(
+        path.join(root, "clients/admin-web/src/pages/Products.tsx"),
+        "utf8",
+      );
+      const finance = fs.readFileSync(
+        path.join(root, "clients/admin-web/src/pages/PlatformFinancePage.tsx"),
+        "utf8",
+      );
+      const apiSrc = fs.readFileSync(
+        path.join(root, "clients/admin-web/src/services/api.ts"),
+        "utf8",
+      );
+
+      for (const cmd of [
+        "merchant.review",
+        "merchant.sellerType",
+        "merchant.suspend",
+        "merchant.restore",
+        "listing.review",
+        "category.save",
+      ]) {
+        assert(
+          apiSrc.includes(`"${cmd}"`),
+          `api.ts must wire command ${cmd}`,
+        );
+      }
+      assert(
+        apiSrc.includes('"/api/wechat/refund"'),
+        "api.ts must wire POST /api/wechat/refund",
+      );
+      assert(
+        apiSrc.includes("expectedContentVersion"),
+        "listing.review rejection must pass expectedContentVersion",
+      );
+
+      for (const cmd of [
+        "payment.testConfirm",
+        "payment.verifyBank",
+        "refund.confirm",
+        "finance.reconcile",
+      ]) {
+        assert(
+          finance.includes(`"${cmd}"`),
+          `PlatformFinancePage must wire command ${cmd}`,
+        );
+      }
+      assert(finance.includes("providerTradeNo"));
+      assert(finance.includes("bankReference"));
+      assert(finance.includes("externalReference"));
+      assert(
+        finance.includes("非真实资金") && finance.includes("SIMULATOR"),
+        "PlatformFinancePage must clearly label simulated channels as non-real funds",
+      );
+
+      for (const cmd of [
+        "aftersales.review",
+        "refund.request",
+        "platform.roles",
+        "role.binding",
+        "role.create",
+      ]) {
+        assert(
+          management.includes(`"${cmd}"`),
+          `Management.tsx must wire command ${cmd}`,
+        );
+      }
+      assert(products.includes("CategoryDictionaryModal"));
+    },
+  );
+  await test(
+    "C033",
+    "管理端平台权限门禁、职责分离负向错误映射完整且平台页面无CSP内联样式违规",
+    () => {
+      const uiSrc = fs.readFileSync(
+        path.join(root, "clients/admin-web/src/components/ui.tsx"),
+        "utf8",
+      );
+      const apiSrc = fs.readFileSync(
+        path.join(root, "clients/admin-web/src/services/api.ts"),
+        "utf8",
+      );
+      assert(
+        uiSrc.includes(
+          'finance: ["platform.payment.verify", "platform.reconciliation.read"]',
+        ),
+        "finance section must be gated by platform.payment.verify / platform.reconciliation.read",
+      );
+      for (const code of [
+        "SELF_APPROVAL_FORBIDDEN",
+        "SELF_ARBITRATION_FORBIDDEN",
+        "MAKER_CHECKER_REQUIRED",
+        "CONTENT_VERSION_CONFLICT",
+        "SELLER_TYPE_UNCHANGED",
+        "REFUND_CHANNEL_ADAPTER_REQUIRED",
+      ]) {
+        assert(
+          apiSrc.includes(code),
+          `api.ts errorMessages must surface negative code ${code}`,
+        );
+      }
+      for (const rel of [
+        "clients/admin-web/src/pages/Dashboards.tsx",
+        "clients/admin-web/src/pages/Management.tsx",
+        "clients/admin-web/src/pages/Products.tsx",
+        "clients/admin-web/src/pages/PlatformFinancePage.tsx",
+      ]) {
+        const text = fs.readFileSync(path.join(root, rel), "utf8");
+        assert(
+          !text.includes("style={{"),
+          `${rel} must not use inline style={{}} under strict style-src 'self' CSP`,
+        );
+      }
+    },
+  );
   const result = {
     passed: pass,
     failed: fail,

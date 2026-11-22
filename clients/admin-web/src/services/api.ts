@@ -2,14 +2,17 @@ import type {
   AfterSalesItem,
   CategoryOption,
   DashboardSummary,
+  HealthStatus,
   LiveSession,
   LiveUser,
   Merchant,
   Order,
+  PlatformRefundItem,
   Product,
   ProductMode,
   ProductStatus,
   Quote,
+  SellerType,
   ShopInfo,
 } from "../types";
 import type { CommandName, CommandPayloads } from "../generated/contracts";
@@ -33,9 +36,47 @@ const errorMessages: Record<string, string> = {
   ACCOUNT_DISABLED: "当前账号已被停用，请联系平台管理员",
   RATE_LIMITED: "请求过于频繁，请稍后再试",
   FORBIDDEN: "当前账号没有执行该操作的权限",
-  SELF_APPROVAL_FORBIDDEN: "职责分离限制：不能审核本人或所属商家的申请",
+  SELF_APPROVAL_FORBIDDEN:
+    "职责分离限制（SELF_APPROVAL_FORBIDDEN）：不能审核或治理本人及所属商家",
+  SELF_ARBITRATION_FORBIDDEN:
+    "职责分离限制（SELF_ARBITRATION_FORBIDDEN）：不能裁决本人或所属商家的售后纠纷",
+  MAKER_CHECKER_REQUIRED:
+    "职责分离限制（MAKER_CHECKER_REQUIRED）：不能核验本人或所属商家的收付款与退款单据",
   UNIQUE_CLAIM_CONFLICT: "当前账号已提交过商家入驻申请，不可重复申请",
   CATEGORY_NOT_ALLOWED: "所选经营类目未启用或不在允许范围内",
+  SELLER_TYPE_UNCHANGED: "所选卖家类型与当前类型一致，无需重复变更",
+  INVALID_SELLER_TYPE: "无效的卖家身份类型，请选择自营、源头工厂或认证商家",
+  INVALID_MERCHANT_STATE: "当前商家状态不允许执行该操作，请刷新后核实最新状态",
+  MERCHANT_NOT_ACTIVE: "所属商家当前未处于正常经营（ACTIVE）状态",
+  CONTENT_VERSION_CONFLICT:
+    "商品内容版本已变更（CONTENT_VERSION_CONFLICT），请刷新列表重新核对后再审核",
+  INVALID_LISTING_STATE: "当前商品审核状态已变更，请刷新后重试",
+  INVALID_CATEGORY_CODE:
+    "类目编码须为大写字母开头，仅含大写字母、数字或下划线（2-40 位）",
+  INVALID_PARENT_CATEGORY: "上级类目编码格式无效且不能指向自身",
+  PARENT_CATEGORY_NOT_FOUND: "所填上级类目不存在或尚未启用",
+  INVALID_CATEGORY_SCENE: "请至少选择一个适用板块（企业清仓或批发市场）",
+  INVALID_SORT_ORDER: "排序值需在 0 到 100000 之间",
+  PAYMENT_FACT_MISMATCH: "付款金额或收款账户引用与原支付单不一致",
+  PAYMENT_ALREADY_CONFIRMED: "该支付单已确认到账，请勿重复操作",
+  TEST_CHANNEL_DISABLED: "当前环境未启用 TEST 演示支付通道",
+  BANK_CHANNEL_DISABLED: "当前环境未启用银行转账核验通道",
+  VOUCHER_ALREADY_REVIEWED: "该银行转账凭证已核验，请刷新查看最新状态",
+  INVALID_BANK_RECEIVED_TIME: "银行到账时间无效（不能晚于当前服务器时间）",
+  WECHAT_PAY_NOT_CONFIGURED: "当前环境或商家未配置微信支付/模拟退款通道",
+  WECHAT_REFUND_AMOUNT_EXCEEDED: "退款金额超出原支付单可退余额",
+  REFUND_FACT_MISMATCH: "退款核验金额与退款申请单金额不一致",
+  REFUND_ALREADY_CONFIRMED: "该退款单已完成确认",
+  REFUND_CHANNEL_ADAPTER_REQUIRED:
+    "微信支付退款请通过微信/模拟退款通道执行，不可手工确认",
+  INVALID_AFTERSALES_STATE:
+    "当前售后单状态不允许此操作（仅买家申诉后的 DISPUTED 状态可由平台裁决）",
+  AFTERSALES_NOT_APPROVED: "售后单尚未裁决通过（APPROVED），暂不可生成退款单",
+  INVALID_PLATFORM_ROLES: "仅支持授予 REVIEWER、FINANCE、SUPPORT 平台预置角色",
+  ADMIN_CANNOT_BE_CHANGED_HERE: "系统管理员（ADMIN）角色受保护，不可在此处变更",
+  ROLE_CODE_CONFLICT: "该角色编码在当前作用域下已存在",
+  ROLE_SCOPE_MISMATCH: "角色作用域与绑定目标不匹配",
+  ROLE_DISABLED: "目标角色已停用，无法新增启用绑定",
 };
 
 const unwrap = async <T>(response: Response): Promise<T> => {
@@ -104,24 +145,50 @@ const statusOf = (state: string): ProductStatus =>
         ? "SUSPENDED"
         : "PENDING_REVIEW";
 
-const mapMerchant = (raw: any): Merchant => ({
-  id: text(raw.id),
-  name: text(raw.legalName, "未命名商家"),
-  owner: text(raw.ownerId, "负责人"),
-  category: Array.isArray(raw.categories)
-    ? raw.categories.join(" / ")
-    : "待完善经营类目",
-  status:
-    raw.state === "ACTIVE"
+const normalizeSellerType = (
+  value: unknown,
+  selfOperated?: unknown,
+): SellerType | undefined => {
+  if (
+    value === "SELF_OPERATED" ||
+    value === "FACTORY" ||
+    value === "MERCHANT"
+  ) {
+    return value;
+  }
+  if (selfOperated === true) return "SELF_OPERATED";
+  return undefined;
+};
+
+const mapMerchant = (raw: any): Merchant => {
+  const rawState = text(raw.state, "APPLIED");
+  const status: Merchant["status"] =
+    rawState === "ACTIVE"
       ? "ACTIVE"
-      : raw.state === "SUSPENDED"
+      : rawState === "SUSPENDED"
         ? "SUSPENDED"
-        : "PENDING",
-  products: Number(raw.products ?? 0),
-  paidAmount: Number(raw.paidAmount ?? 0),
-  joinedAt: text(raw.createdAt, "—").slice(0, 10),
-  logo: firstChar(text(raw.legalName, "商")),
-});
+        : rawState === "REJECTED"
+          ? "REJECTED"
+          : "PENDING";
+  return {
+    id: text(raw.id),
+    name: text(raw.legalName, "未命名商家"),
+    owner: text(raw.ownerId, "负责人"),
+    category: Array.isArray(raw.categories)
+      ? raw.categories.join(" / ")
+      : "待完善经营类目",
+    status,
+    rawState,
+    sellerType: normalizeSellerType(raw.sellerType, raw.selfOperated),
+    payeeRef: text(raw.payeeRef),
+    qualificationRef: text(raw.qualificationRef),
+    reason: text(raw.reason),
+    products: Number(raw.products ?? 0),
+    paidAmount: Number(raw.paidAmount ?? 0),
+    joinedAt: text(raw.createdAt, "—").slice(0, 10),
+    logo: firstChar(text(raw.legalName, "商")),
+  };
+};
 
 const mapProduct = (
   listing: any,
@@ -129,6 +196,7 @@ const mapProduct = (
   inventory: any,
   merchantName: string,
   index: number,
+  sellerType?: SellerType,
 ): Product => {
   const scene = text(listing.scene, "CLEARANCE").toUpperCase();
   const mode: ProductMode = scene === "WHOLESALE" ? "wholesale" : "clearance";
@@ -172,6 +240,7 @@ const mapProduct = (
     status: statusOf(text(listing.state)),
     merchantId: text(listing.merchantId),
     merchantName,
+    sellerType,
     category: text(detail?.category, "未分类"),
     price: centsToYuan(priceCents),
     stock: Math.max(0, onHand - reserved),
@@ -306,6 +375,18 @@ const mapQuote = (raw: any, lot?: any): Quote => {
   };
 };
 
+const allocationTotalCents = (allocation: any): number => {
+  if (!allocation || typeof allocation !== "object") return 0;
+  const lineSum =
+    allocation.cents && typeof allocation.cents === "object"
+      ? Object.values(allocation.cents).reduce<number>(
+          (sum, val) => sum + Number(val ?? 0),
+          0,
+        )
+      : 0;
+  return lineSum + Number(allocation.freightCents ?? 0);
+};
+
 const mapAfterSales = (raw: any, order?: any): AfterSalesItem => {
   const state = text(raw.state);
   const status: AfterSalesItem["status"] =
@@ -317,6 +398,17 @@ const mapAfterSales = (raw: any, order?: any): AfterSalesItem => {
           ? "已处理"
           : "处理中";
   const lines = Array.isArray(order?.lines) ? order.lines : [];
+  const totalCents = allocationTotalCents(raw.allocation);
+  const timeline = Array.isArray(raw.timeline)
+    ? raw.timeline.map((entry: any) => ({
+        occurredAt: text(entry.occurredAt, "").replace("T", " ").slice(0, 19),
+        actorId: text(entry.actorId),
+        actorRole: text(entry.actorRole),
+        action: text(entry.action),
+        targetState: text(entry.targetState),
+        note: text(entry.note),
+      }))
+    : [];
   return {
     id: text(raw.id),
     order: text(raw.orderId),
@@ -331,6 +423,18 @@ const mapAfterSales = (raw: any, order?: any): AfterSalesItem => {
     reason: text(raw.reason, "售后申请"),
     status,
     time: text(raw.createdAt, "—").replace("T", " ").slice(0, 16),
+    rawState: state,
+    type: text(raw.type),
+    merchantId: text(raw.merchantId),
+    ownerId: text(raw.ownerId),
+    amount: totalCents > 0 ? centsToYuan(totalCents) : undefined,
+    decisionReason: text(raw.decisionReason),
+    returnCarrier: text(raw.returnCarrier),
+    returnTracking: text(raw.returnTracking),
+    evidenceIds: Array.isArray(raw.evidenceIds)
+      ? raw.evidenceIds.map((id: unknown) => text(id))
+      : [],
+    timeline,
   };
 };
 
@@ -369,12 +473,8 @@ export const api = {
   async me(): Promise<LiveUser> {
     return request<LiveUser>("/api/me");
   },
-  async health() {
-    return request<{
-      status: string;
-      liveMode: boolean;
-      testPayments: boolean;
-    }>("/api/health");
+  async health(): Promise<HealthStatus> {
+    return request<HealthStatus>("/api/health");
   },
   async query<T = any>(
     view: string,
@@ -423,6 +523,29 @@ export const api = {
   ): Promise<Product[]> {
     const page = await this.query<any>("listings", scope, merchantId);
     const names = new Map(merchants.map((m) => [m.id, m.name]));
+    const sellerTypes = new Map<string, SellerType | undefined>(
+      merchants.map((m) => [m.id, m.sellerType]),
+    );
+    const missingMerchantIds = Array.from(
+      new Set(
+        page.items
+          .map((item) => text(item.merchantId))
+          .filter((id) => id && !names.has(id)),
+      ),
+    );
+    if (missingMerchantIds.length > 0) {
+      await Promise.all(
+        missingMerchantIds.map(async (id) => {
+          const shop = await this.loadShop(id);
+          if (shop) {
+            if (shop.shopName) names.set(id, shop.shopName);
+            if (shop.sellerType) {
+              sellerTypes.set(id, normalizeSellerType(shop.sellerType));
+            }
+          }
+        }),
+      );
+    }
     const mapped = await Promise.all(
       page.items.map(async (listing, index) => {
         const kind = text(listing.scene) === "WHOLESALE" ? "offers" : "lots";
@@ -435,13 +558,14 @@ export const api = {
             : Promise.resolve(undefined),
         ]);
         if (!detail) return null;
+        const mId = text(listing.merchantId);
         return mapProduct(
           listing,
           detail,
           inventory,
-          names.get(text(listing.merchantId)) ??
-            text(listing.merchantId, "商家"),
+          names.get(mId) ?? text(listing.merchantId, "商家"),
           index,
+          sellerTypes.get(mId),
         );
       }),
     );
@@ -661,4 +785,143 @@ export const api = {
   ): Promise<T> {
     return command<N, T>(name, payload);
   },
+  async reviewMerchant(
+    payload: CommandPayloads["merchant.review"],
+  ): Promise<Merchant> {
+    const raw = await command<"merchant.review", any>(
+      "merchant.review",
+      payload,
+    );
+    return mapMerchant(raw);
+  },
+  async changeMerchantSellerType(
+    payload: CommandPayloads["merchant.sellerType"],
+  ): Promise<Merchant> {
+    const raw = await command<"merchant.sellerType", any>(
+      "merchant.sellerType",
+      payload,
+    );
+    return mapMerchant(raw);
+  },
+  async suspendMerchant(
+    payload: CommandPayloads["merchant.suspend"],
+  ): Promise<Merchant> {
+    const raw = await command<"merchant.suspend", any>(
+      "merchant.suspend",
+      payload,
+    );
+    return mapMerchant(raw);
+  },
+  async restoreMerchant(
+    payload: CommandPayloads["merchant.restore"],
+  ): Promise<Merchant> {
+    const raw = await command<"merchant.restore", any>(
+      "merchant.restore",
+      payload,
+    );
+    return mapMerchant(raw);
+  },
+  async rejectListing(product: Product, reason: string): Promise<Product> {
+    const trimmed = reason.trim();
+    if (!trimmed) throw new Error("请填写商品审核驳回原因");
+    if (!liveMode) {
+      return { ...product, status: "REJECTED", reason: trimmed };
+    }
+    if (!product.listingId) throw new Error("商品缺少审核标识，请刷新后重试");
+    await command("listing.review", {
+      listingId: product.listingId,
+      approve: false,
+      expectedContentVersion: product.contentVersion ?? 0,
+      reason: trimmed,
+    });
+    return { ...product, status: "REJECTED", reason: trimmed };
+  },
+  async suspendListingWithReason(
+    product: Product,
+    reason: string,
+  ): Promise<Product> {
+    const trimmed = reason.trim();
+    if (!trimmed) throw new Error("请填写下架原因");
+    if (!liveMode) {
+      return { ...product, status: "SUSPENDED", reason: trimmed };
+    }
+    if (!product.listingId) throw new Error("商品缺少审核标识，请刷新后重试");
+    await command("listing.suspend", {
+      listingId: product.listingId,
+      reason: trimmed,
+    });
+    return { ...product, status: "SUSPENDED", reason: trimmed };
+  },
+  async loadAllPlatformCategories(): Promise<CategoryOption[]> {
+    const [publicItems, persistedPage] = await Promise.all([
+      this.loadCategories().catch(() => [] as CategoryOption[]),
+      this.query<any>("categories", "platform").catch(() => ({
+        items: [] as any[],
+      })),
+    ]);
+    const byCode = new Map<string, CategoryOption>();
+    for (const item of publicItems) {
+      byCode.set(item.code, {
+        code: item.code,
+        name: item.name,
+        parentCode: item.parentCode ?? "",
+        scenes: Array.isArray(item.scenes) ? item.scenes : ["CLEARANCE", "WHOLESALE"],
+        sortOrder: Number((item as any).sortOrder ?? 10),
+        enabled: item.enabled !== false,
+        version: Number((item as any).version ?? 0),
+      });
+    }
+    for (const raw of persistedPage.items) {
+      const code = text(raw.code);
+      if (!code) continue;
+      byCode.set(code, {
+        code,
+        name: text(raw.name, code),
+        parentCode: text(raw.parentCode, ""),
+        scenes: Array.isArray(raw.scenes) ? raw.scenes : [],
+        sortOrder: Number(raw.sortOrder ?? 10),
+        enabled: Boolean(raw.enabled),
+        version: Number(raw.version ?? 0),
+      });
+    }
+    return Array.from(byCode.values()).sort(
+      (a, b) =>
+        (a.sortOrder ?? 0) - (b.sortOrder ?? 0) ||
+        a.code.localeCompare(b.code),
+    );
+  },
+  async saveCategory(
+    payload: CommandPayloads["category.save"],
+  ): Promise<CategoryOption> {
+    const raw = await command<"category.save", any>("category.save", payload);
+    return {
+      code: text(raw.code, payload.code),
+      name: text(raw.name, payload.name),
+      parentCode: text(raw.parentCode, payload.parentCode),
+      scenes: Array.isArray(raw.scenes) ? raw.scenes : payload.scenes,
+      sortOrder: Number(raw.sortOrder ?? payload.sortOrder),
+      enabled: raw.enabled != null ? Boolean(raw.enabled) : payload.enabled,
+      version: Number(raw.version ?? 0),
+    };
+  },
+  async wechatRefund(refundId: string): Promise<PlatformRefundItem> {
+    return request<PlatformRefundItem>("/api/wechat/refund", {
+      method: "POST",
+      body: JSON.stringify({ refundId }),
+    });
+  },
+  async fetchEvidenceObjectUrl(evidenceId: string): Promise<string> {
+    const headers = new Headers();
+    if (token) headers.set("Authorization", `Bearer ${token}`);
+    const response = await fetch(
+      `${configuredBase}/api/evidence/${encodeURIComponent(evidenceId)}`,
+      { headers, credentials: "include" },
+    );
+    if (!response.ok) {
+      throw new Error(`凭证文件加载失败（${response.status}）`);
+    }
+    const blob = await response.blob();
+    return URL.createObjectURL(blob);
+  },
+  mapAfterSalesRecord: mapAfterSales,
 };

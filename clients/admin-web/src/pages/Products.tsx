@@ -1,18 +1,57 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { productStatusLabel } from "../mock";
 import { api } from "../services/api";
-import type { Product, ProductMode, ProductStatus, Section } from "../types";
+import type {
+  CategoryOption,
+  PlatformSection,
+  Product,
+  ProductMode,
+  ProductStatus,
+  ToastMessage,
+} from "../types";
 import { ProductThumb } from "../components/ProductThumb";
 import {
   EmptyState,
   Avatar,
   Icon,
   PageTitle,
-  Panel,
+  SellerTypeBadge,
   StatusBadge,
   modeLabel,
   money,
 } from "../components/ui";
+
+const DEMO_CATEGORY_PRESETS: Array<{
+  code: string;
+  name: string;
+  scenes: string[];
+  sortOrder: number;
+}> = [
+  {
+    code: "HARDWARE",
+    name: "五金工具",
+    scenes: ["CLEARANCE", "WHOLESALE"],
+    sortOrder: 15,
+  },
+  {
+    code: "APPAREL",
+    name: "服装鞋帽",
+    scenes: ["CLEARANCE", "WHOLESALE"],
+    sortOrder: 25,
+  },
+  {
+    code: "OFFICE",
+    name: "办公文具",
+    scenes: ["WHOLESALE"],
+    sortOrder: 35,
+  },
+  {
+    code: "DISPLAY",
+    name: "展示陈列",
+    scenes: ["CLEARANCE"],
+    sortOrder: 45,
+  },
+];
 
 export function ProductPage({
   mode,
@@ -23,6 +62,8 @@ export function ProductPage({
   memberMerchantIds = [],
   onSave,
   onStatus,
+  onProductUpdated,
+  onNotify,
   onNavigate,
 }: {
   mode: ProductMode | "all";
@@ -33,16 +74,29 @@ export function ProductPage({
   memberMerchantIds?: string[];
   onSave: (product: Product) => void;
   onStatus: (product: Product, status: ProductStatus) => void;
-  onNavigate: (section: Section) => void;
+  onProductUpdated?: (product: Product) => void;
+  onNotify?: (text: string, tone?: ToastMessage["tone"]) => void;
+  onNavigate: (section: PlatformSection) => void;
 }) {
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("全部状态");
   const [categoryFilter, setCategoryFilter] = useState("全部类目");
   const [detailProduct, setDetailProduct] = useState<Product | null>(null);
+  const [rejectTarget, setRejectTarget] = useState<Product | null>(null);
+  const [rejectReason, setRejectReason] = useState("");
+  const [rejectBusy, setRejectBusy] = useState(false);
+  const [rejectError, setRejectError] = useState("");
+  const [suspendTarget, setSuspendTarget] = useState<Product | null>(null);
+  const [suspendReason, setSuspendReason] = useState("");
+  const [suspendBusy, setSuspendBusy] = useState(false);
+  const [suspendError, setSuspendError] = useState("");
+  const [categoryModalOpen, setCategoryModalOpen] = useState(false);
   const [editor, setEditor] = useState<{ open: boolean; mode: ProductMode }>({
     open: false,
     mode: mode === "wholesale" ? "wholesale" : "clearance",
   });
+  const canManageCatalog =
+    !permissions || permissions.includes("platform.catalog.manage");
   const categories = Array.from(
     new Set(products.map((product) => product.category).filter(Boolean)),
   );
@@ -64,6 +118,55 @@ export function ProductPage({
         ? "platform.clearance.review"
         : "platform.wholesale.review";
     return permissions.includes(needed);
+  };
+  const submitRejectListing = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!rejectTarget) return;
+    if (!rejectReason.trim()) {
+      setRejectError("请填写明确的商品驳回原因");
+      return;
+    }
+    setRejectBusy(true);
+    setRejectError("");
+    try {
+      const updated = await api.rejectListing(rejectTarget, rejectReason);
+      onProductUpdated?.(updated);
+      onNotify?.("商品已驳回，审核意见已记录并同步商家", "info");
+      setRejectTarget(null);
+      setRejectReason("");
+    } catch (cause) {
+      setRejectError(
+        cause instanceof Error ? cause.message : "商品驳回操作失败",
+      );
+    } finally {
+      setRejectBusy(false);
+    }
+  };
+  const submitSuspendListing = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!suspendTarget) return;
+    if (!suspendReason.trim()) {
+      setSuspendError("请填写强制下架原因");
+      return;
+    }
+    setSuspendBusy(true);
+    setSuspendError("");
+    try {
+      const updated = await api.suspendListingWithReason(
+        suspendTarget,
+        suspendReason,
+      );
+      onProductUpdated?.(updated);
+      onNotify?.("商品已下架", "info");
+      setSuspendTarget(null);
+      setSuspendReason("");
+    } catch (cause) {
+      setSuspendError(
+        cause instanceof Error ? cause.message : "商品下架操作失败",
+      );
+    } finally {
+      setSuspendBusy(false);
+    }
   };
   const title = isPlatform
     ? mode === "clearance"
@@ -114,8 +217,25 @@ export function ProductPage({
           )
         }
       >
+        {isPlatform && (
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={!canManageCatalog}
+            title={
+              canManageCatalog
+                ? undefined
+                : "需 platform.catalog.manage 权限方可维护类目字典"
+            }
+            onClick={() => setCategoryModalOpen(true)}
+          >
+            <Icon name="clipboard" size={16} />
+            类目字典管理
+          </button>
+        )}
         {isPlatform && mode !== "all" && (
           <button
+            type="button"
             className="btn btn-secondary"
             onClick={() => onNavigate("products")}
           >
@@ -252,7 +372,10 @@ export function ProductPage({
                   {isPlatform ? (
                     <span className="merchant-inline">
                       <Avatar text={product.merchantName} />
-                      {product.merchantName}
+                      <span className="merchant-inline-name">
+                        {product.merchantName}
+                      </span>
+                      <SellerTypeBadge sellerType={product.sellerType} />
                     </span>
                   ) : product.mode === "clearance" ? (
                     product.saleMode === "TAKE_ALL" ? (
@@ -316,13 +439,46 @@ export function ProductPage({
                         通过
                       </button>
                       <button
-                        className="link-button"
-                        disabled
-                        title="商品审核驳回（填写原因）将在后续步骤提供"
+                        type="button"
+                        className="link-button link-red"
+                        disabled={!reviewAllowed}
+                        title={
+                          selfOwned
+                            ? "职责分离限制：不能驳回所属商家的商品"
+                            : !reviewAllowed
+                              ? "当前账号无对应板块商品审核权限"
+                              : undefined
+                        }
+                        onClick={() => {
+                          setRejectError("");
+                          setRejectReason("");
+                          setRejectTarget(product);
+                        }}
                       >
                         驳回
                       </button>
                     </>
+                  )}
+                  {isPlatform && product.status === "PUBLISHED" && (
+                    <button
+                      type="button"
+                      className="link-button link-red"
+                      disabled={!canManageCatalog || selfOwned}
+                      title={
+                        selfOwned
+                          ? "职责分离限制：不能以平台身份强制下架所属商家商品"
+                          : !canManageCatalog
+                            ? "需 platform.catalog.manage 权限"
+                            : undefined
+                      }
+                      onClick={() => {
+                        setSuspendError("");
+                        setSuspendReason("");
+                        setSuspendTarget(product);
+                      }}
+                    >
+                      下架
+                    </button>
                   )}
                   {!isPlatform && product.status === "PUBLISHED" && (
                     <button
@@ -372,7 +528,10 @@ export function ProductPage({
                 </div>
                 <div>
                   <dt>所属商家</dt>
-                  <dd>{detailProduct.merchantName}</dd>
+                  <dd className="inline-badge-dd">
+                    <span>{detailProduct.merchantName}</span>
+                    <SellerTypeBadge sellerType={detailProduct.sellerType} />
+                  </dd>
                 </div>
                 <div>
                   <dt>交易板块</dt>
@@ -453,6 +612,163 @@ export function ProductPage({
           </div>
         </div>
       )}
+      {rejectTarget && (
+        <div
+          className="modal-backdrop"
+          onClick={() => setRejectTarget(null)}
+        >
+          <div
+            className="editor-modal detail-modal"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="modal-header">
+              <div>
+                <span className="eyebrow">REJECT LISTING</span>
+                <h2>驳回商品审核 · {rejectTarget.title}</h2>
+              </div>
+              <button
+                type="button"
+                className="icon-button"
+                onClick={() => setRejectTarget(null)}
+                aria-label="关闭商品驳回弹窗"
+              >
+                <Icon name="close" size={20} />
+              </button>
+            </div>
+            <form
+              className="editor-body detail-modal-body"
+              onSubmit={submitRejectListing}
+            >
+              <dl className="detail-kv-grid">
+                <div>
+                  <dt>Listing ID</dt>
+                  <dd>{rejectTarget.listingId || rejectTarget.id}</dd>
+                </div>
+                <div>
+                  <dt>内容版本（乐观锁校验）</dt>
+                  <dd>v{rejectTarget.contentVersion ?? 0}</dd>
+                </div>
+                <div>
+                  <dt>所属商家</dt>
+                  <dd className="inline-badge-dd">
+                    <span>{rejectTarget.merchantName}</span>
+                    <SellerTypeBadge sellerType={rejectTarget.sellerType} />
+                  </dd>
+                </div>
+                <div>
+                  <dt>板块 / 类目</dt>
+                  <dd>
+                    {modeLabel[rejectTarget.mode]} · {rejectTarget.category}
+                  </dd>
+                </div>
+              </dl>
+              <label className="form-field mt-16">
+                <span>
+                  驳回原因与修改指引 <em>*</em>
+                </span>
+                <textarea
+                  rows={3}
+                  value={rejectReason}
+                  onChange={(e) => setRejectReason(e.target.value)}
+                  placeholder="请说明需补充或更正的披露信息、图片或阶梯定价说明（最多 500 字）"
+                />
+              </label>
+              {rejectError && (
+                <div className="form-error">
+                  <Icon name="alert" size={15} />
+                  <span>{rejectError}</span>
+                </div>
+              )}
+              <div className="modal-footer modal-form-footer">
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => setRejectTarget(null)}
+                >
+                  取消
+                </button>
+                <button
+                  type="submit"
+                  className="btn btn-primary"
+                  disabled={rejectBusy}
+                >
+                  {rejectBusy ? "提交中…" : "确认驳回商品"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+      {suspendTarget && (
+        <div
+          className="modal-backdrop"
+          onClick={() => setSuspendTarget(null)}
+        >
+          <div
+            className="editor-modal detail-modal"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="modal-header">
+              <div>
+                <span className="eyebrow">SUSPEND LISTING</span>
+                <h2>平台下架商品 · {suspendTarget.title}</h2>
+              </div>
+              <button
+                type="button"
+                className="icon-button"
+                onClick={() => setSuspendTarget(null)}
+                aria-label="关闭下架弹窗"
+              >
+                <Icon name="close" size={20} />
+              </button>
+            </div>
+            <form
+              className="editor-body detail-modal-body"
+              onSubmit={submitSuspendListing}
+            >
+              <label className="form-field">
+                <span>
+                  平台下架原因 <em>*</em>
+                </span>
+                <textarea
+                  rows={3}
+                  value={suspendReason}
+                  onChange={(e) => setSuspendReason(e.target.value)}
+                  placeholder="请填写治理下架原因（最多 500 字）"
+                />
+              </label>
+              {suspendError && (
+                <div className="form-error">
+                  <Icon name="alert" size={15} />
+                  <span>{suspendError}</span>
+                </div>
+              )}
+              <div className="modal-footer modal-form-footer">
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => setSuspendTarget(null)}
+                >
+                  取消
+                </button>
+                <button
+                  type="submit"
+                  className="btn btn-primary"
+                  disabled={suspendBusy}
+                >
+                  {suspendBusy ? "提交中…" : "确认下架"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+      {categoryModalOpen && isPlatform && (
+        <CategoryDictionaryModal
+          onClose={() => setCategoryModalOpen(false)}
+          onNotify={onNotify}
+        />
+      )}
       {editor.open && !api.isLive() && (
         <ProductEditor
           mode={editor.mode}
@@ -464,6 +780,384 @@ export function ProductPage({
           }}
         />
       )}
+    </div>
+  );
+}
+
+function CategoryDictionaryModal({
+  onClose,
+  onNotify,
+}: {
+  onClose: () => void;
+  onNotify?: (text: string, tone?: ToastMessage["tone"]) => void;
+}) {
+  const [items, setItems] = useState<CategoryOption[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [code, setCode] = useState("");
+  const [name, setName] = useState("");
+  const [parentCode, setParentCode] = useState("");
+  const [scenes, setScenes] = useState<string[]>(["CLEARANCE", "WHOLESALE"]);
+  const [sortOrder, setSortOrder] = useState("20");
+  const [enabled, setEnabled] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  const loadCategories = async () => {
+    if (!api.isLive()) {
+      setItems([
+        {
+          code: "GENERAL",
+          name: "日用百货",
+          parentCode: "",
+          scenes: ["CLEARANCE", "WHOLESALE"],
+          sortOrder: 10,
+          enabled: true,
+        },
+        {
+          code: "EQUIPMENT",
+          name: "商用设备",
+          parentCode: "",
+          scenes: ["CLEARANCE"],
+          sortOrder: 20,
+          enabled: true,
+        },
+        {
+          code: "PACKAGING",
+          name: "包装耗材",
+          parentCode: "",
+          scenes: ["WHOLESALE"],
+          sortOrder: 30,
+          enabled: true,
+        },
+      ]);
+      return;
+    }
+    setLoading(true);
+    try {
+      const list = await api.loadAllPlatformCategories();
+      setItems(list);
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : "读取类目字典失败",
+      );
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadCategories();
+  }, []);
+
+  const toggleScene = (scene: string) => {
+    setScenes((prev) =>
+      prev.includes(scene)
+        ? prev.filter((item) => item !== scene)
+        : [...prev, scene],
+    );
+  };
+
+  const applyPreset = (preset: {
+    code: string;
+    name: string;
+    scenes: string[];
+    sortOrder: number;
+  }) => {
+    setError("");
+    setCode(preset.code);
+    setName(preset.name);
+    setParentCode("");
+    setScenes(preset.scenes);
+    setSortOrder(String(preset.sortOrder));
+    setEnabled(true);
+  };
+
+  const selectForEdit = (item: CategoryOption) => {
+    setError("");
+    setCode(item.code);
+    setName(item.name);
+    setParentCode(item.parentCode ?? "");
+    setScenes(
+      item.scenes && item.scenes.length > 0
+        ? item.scenes
+        : ["CLEARANCE", "WHOLESALE"],
+    );
+    setSortOrder(String(item.sortOrder ?? 10));
+    setEnabled(item.enabled !== false);
+  };
+
+  const handleSubmit = async (event: FormEvent) => {
+    event.preventDefault();
+    const normalizedCode = code.trim().toUpperCase();
+    const normalizedName = name.trim();
+    const normalizedParent = parentCode.trim().toUpperCase();
+    const orderNum = Number(sortOrder);
+    if (!/^[A-Z][A-Z0-9_]{1,39}$/.test(normalizedCode)) {
+      setError(
+        "类目编码须以大写字母开头，仅含大写字母、数字或下划线（2-40 位）",
+      );
+      return;
+    }
+    if (!normalizedName) {
+      setError("请填写类目中文名称");
+      return;
+    }
+    if (scenes.length === 0) {
+      setError("请至少勾选一个适用交易板块（企业清仓或批发市场）");
+      return;
+    }
+    if (!Number.isInteger(orderNum) || orderNum < 0 || orderNum > 100000) {
+      setError("排序值须为 0 至 100000 的整数");
+      return;
+    }
+    setSaving(true);
+    setError("");
+    try {
+      const payload = {
+        code: normalizedCode,
+        name: normalizedName,
+        parentCode: normalizedParent,
+        scenes,
+        sortOrder: orderNum,
+        enabled,
+      };
+      if (api.isLive()) {
+        await api.saveCategory(payload);
+        await loadCategories();
+      } else {
+        setItems((prev) => [
+          ...prev.filter((item) => item.code !== normalizedCode),
+          payload,
+        ]);
+      }
+      onNotify?.(
+        `类目「${normalizedName}（${normalizedCode}）」已保存生效`,
+        "success",
+      );
+      setCode("");
+      setName("");
+      setParentCode("");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "类目保存失败");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div
+        className="editor-modal category-dict-modal"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="modal-header">
+          <div>
+            <span className="eyebrow">CATEGORY DICTIONARY</span>
+            <h2>平台类目字典管理（category.save）</h2>
+          </div>
+          <button
+            type="button"
+            className="icon-button"
+            onClick={onClose}
+            aria-label="关闭类目字典管理"
+          >
+            <Icon name="close" size={20} />
+          </button>
+        </div>
+        <div className="editor-body">
+          <div className="section-tip">
+            <Icon name="clipboard" size={17} />
+            <span>
+              统一维护全平台商品类目编码、中文名称与适用交易板块（CLEARANCE / WHOLESALE）。点击下方快捷预置或表格中的「编辑」可快速填入。
+            </span>
+          </div>
+
+          <div className="preset-bar">
+            <span>常用类目快捷填入：</span>
+            {DEMO_CATEGORY_PRESETS.map((preset) => (
+              <button
+                key={preset.code}
+                type="button"
+                className="preset-chip"
+                onClick={() => applyPreset(preset)}
+              >
+                + {preset.name} ({preset.code})
+              </button>
+            ))}
+          </div>
+
+          <form className="category-save-form" onSubmit={handleSubmit}>
+            <div className="form-grid">
+              <label className="form-field">
+                <span>
+                  类目编码（code） <em>*</em>
+                </span>
+                <input
+                  value={code}
+                  onChange={(e) => setCode(e.target.value.toUpperCase())}
+                  placeholder="例如：HARDWARE"
+                />
+              </label>
+              <label className="form-field">
+                <span>
+                  中文名称（name） <em>*</em>
+                </span>
+                <input
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="例如：五金工具"
+                />
+              </label>
+              <label className="form-field">
+                <span>上级类目编码（parentCode，可选）</span>
+                <input
+                  value={parentCode}
+                  onChange={(e) => setParentCode(e.target.value.toUpperCase())}
+                  placeholder="顶级类目留空"
+                />
+              </label>
+              <label className="form-field">
+                <span>排序权重（sortOrder）</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={100000}
+                  value={sortOrder}
+                  onChange={(e) => setSortOrder(e.target.value)}
+                />
+              </label>
+              <div className="form-field">
+                <span>
+                  适用板块（scenes） <em>*</em>
+                </span>
+                <div className="check-group">
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={scenes.includes("CLEARANCE")}
+                      onChange={() => toggleScene("CLEARANCE")}
+                    />
+                    企业清仓（CLEARANCE）
+                  </label>
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={scenes.includes("WHOLESALE")}
+                      onChange={() => toggleScene("WHOLESALE")}
+                    />
+                    批发市场（WHOLESALE）
+                  </label>
+                </div>
+              </div>
+              <div className="form-field">
+                <span>启用状态（enabled）</span>
+                <div className="check-group">
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={enabled}
+                      onChange={(e) => setEnabled(e.target.checked)}
+                    />
+                    启用该类目（允许商家入驻与发品选用）
+                  </label>
+                </div>
+              </div>
+            </div>
+            {error && (
+              <div className="form-error">
+                <Icon name="alert" size={15} />
+                <span>{error}</span>
+              </div>
+            )}
+            <div className="category-form-actions">
+              <button
+                type="submit"
+                className="btn btn-primary"
+                disabled={saving}
+              >
+                {saving ? "保存中…" : "保存类目字典"}
+              </button>
+              <button
+                type="button"
+                className="btn btn-light"
+                onClick={() => {
+                  setCode("");
+                  setName("");
+                  setParentCode("");
+                  setScenes(["CLEARANCE", "WHOLESALE"]);
+                  setSortOrder("20");
+                  setEnabled(true);
+                  setError("");
+                }}
+              >
+                清空表单
+              </button>
+            </div>
+          </form>
+
+          <div className="form-section-title row-title">
+            <span>当前已生效 / 已登记类目（{items.length}）</span>
+            <button
+              type="button"
+              className="link-button"
+              disabled={loading}
+              onClick={() => void loadCategories()}
+            >
+              {loading ? "加载中…" : "刷新列表"}
+            </button>
+          </div>
+          <div className="tier-table category-dict-table">
+            <div className="tier-row tier-head category-dict-row">
+              <span>编码</span>
+              <span>中文名称</span>
+              <span>适用板块</span>
+              <span>排序</span>
+              <span>状态</span>
+              <span>操作</span>
+            </div>
+            {items.map((item) => (
+              <div className="tier-row category-dict-row" key={item.code}>
+                <b>{item.code}</b>
+                <span>
+                  {item.name}
+                  {item.parentCode ? `（上级：${item.parentCode}）` : ""}
+                </span>
+                <span>
+                  {(item.scenes ?? [])
+                    .map((s) => (s === "CLEARANCE" ? "清仓" : "批发"))
+                    .join(" / ") || "—"}
+                </span>
+                <span>{item.sortOrder ?? 0}</span>
+                <span>
+                  <StatusBadge
+                    status={item.enabled === false ? "已停用" : "启用中"}
+                  />
+                </span>
+                <span>
+                  <button
+                    type="button"
+                    className="link-button"
+                    onClick={() => selectForEdit(item)}
+                  >
+                    编辑
+                  </button>
+                </span>
+              </div>
+            ))}
+            {items.length === 0 && (
+              <div className="empty-inline compact-empty">
+                暂无类目字典记录
+              </div>
+            )}
+          </div>
+        </div>
+        <div className="modal-footer">
+          <span />
+          <button type="button" className="btn btn-secondary" onClick={onClose}>
+            关闭
+          </button>
+        </div>
+      </div>
     </div>
   );
 }

@@ -12,6 +12,10 @@ export type Section =
   | "permissions"
   | "settings";
 
+export type PlatformSection = Section | "finance";
+
+export type SellerType = "SELF_OPERATED" | "FACTORY" | "MERCHANT";
+
 export type ProductMode = "clearance" | "wholesale";
 export type ProductStatus =
   | "PUBLISHED"
@@ -44,6 +48,7 @@ export interface Product {
   status: ProductStatus;
   merchantId: string;
   merchantName: string;
+  sellerType?: SellerType;
   category: string;
   price: number;
   originalPrice?: number;
@@ -82,6 +87,7 @@ export interface LiveUser {
     id: string;
     name: string;
     state: string;
+    sellerType?: SellerType;
     owner: boolean;
     roles: string[];
     permissions?: string[];
@@ -90,6 +96,7 @@ export interface LiveUser {
 
 export interface ShopInfo {
   merchantId: string;
+  sellerType?: SellerType;
   shopName: string;
   logoRef: string;
   intro: string;
@@ -103,7 +110,9 @@ export interface CategoryOption {
   name: string;
   parentCode?: string;
   scenes?: string[];
+  sortOrder?: number;
   enabled?: boolean;
+  version?: number;
 }
 
 export interface Merchant {
@@ -111,7 +120,12 @@ export interface Merchant {
   name: string;
   owner: string;
   category: string;
-  status: "ACTIVE" | "PENDING" | "SUSPENDED";
+  status: "ACTIVE" | "PENDING" | "SUSPENDED" | "REJECTED";
+  rawState?: string;
+  sellerType?: SellerType;
+  payeeRef?: string;
+  qualificationRef?: string;
+  reason?: string;
   products: number;
   paidAmount: number;
   joinedAt: string;
@@ -181,6 +195,15 @@ export interface Quote {
   expectedDelivery?: string;
 }
 
+export interface AfterSalesTimelineItem {
+  occurredAt: string;
+  actorId: string;
+  actorRole: string;
+  action: string;
+  targetState: string;
+  note: string;
+}
+
 export interface AfterSalesItem {
   id: string;
   order: string;
@@ -189,6 +212,80 @@ export interface AfterSalesItem {
   reason: string;
   status: "待处理" | "平台介入" | "处理中" | "已处理";
   time: string;
+  rawState?: string;
+  type?: string;
+  merchantId?: string;
+  ownerId?: string;
+  amount?: number;
+  decisionReason?: string;
+  returnCarrier?: string;
+  returnTracking?: string;
+  evidenceIds?: string[];
+  timeline?: AfterSalesTimelineItem[];
+}
+
+export interface HealthStatus {
+  status: string;
+  liveMode: boolean;
+  testPayments: boolean;
+  bankTransfer?: boolean;
+  wechatPayments?: boolean;
+  wechatPaySimulator?: boolean;
+  wechatPayMode?: string;
+}
+
+export interface PlatformPaymentItem {
+  id: string;
+  version: number;
+  ownerId: string;
+  merchantId: string;
+  orderId: string;
+  channel: string;
+  payeeRef: string;
+  amountCents: number;
+  state: string;
+  providerTradeNo?: string | null;
+  paidAt?: string | null;
+  refundedCents: number;
+}
+
+export interface PlatformVoucherItem {
+  id: string;
+  version: number;
+  ownerId: string;
+  merchantId: string;
+  paymentId: string;
+  evidenceIds: string[];
+  payerNote: string;
+  state: string;
+  reviewedBy?: string | null;
+  bankReference?: string | null;
+  submittedAt: string;
+}
+
+export interface PlatformRefundItem {
+  id: string;
+  version: number;
+  ownerId: string;
+  merchantId: string;
+  orderId: string;
+  paymentId: string;
+  afterSalesId?: string | null;
+  amountCents: number;
+  state: string;
+  providerRefundNo?: string | null;
+  confirmedAt?: string | null;
+}
+
+export interface PlatformReconciliationItem {
+  id: string;
+  version: number;
+  ownerId: string;
+  merchantId: string;
+  createdAt: string;
+  sourceReference: string;
+  mismatches: string[];
+  comparedRows: number;
 }
 
 export interface ToastMessage {

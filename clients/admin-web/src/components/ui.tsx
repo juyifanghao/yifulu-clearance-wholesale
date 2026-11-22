@@ -1,10 +1,12 @@
 import { useState, type ReactNode } from "react";
 import { productStatusLabel } from "../mock";
 import type {
+  PlatformSection,
   Product,
   ProductMode,
   ProductStatus,
   Section,
+  SellerType,
   ToastMessage,
   Workspace,
 } from "../types";
@@ -255,6 +257,46 @@ export function Icon({
   );
 }
 
+export const sellerTypeLabel: Record<SellerType, string> = {
+  SELF_OPERATED: "自营",
+  FACTORY: "工厂",
+  MERCHANT: "商家",
+};
+
+export const sellerTypeFullLabel: Record<SellerType, string> = {
+  SELF_OPERATED: "自营（SELF_OPERATED）",
+  FACTORY: "源头工厂（FACTORY）",
+  MERCHANT: "认证商家（MERCHANT）",
+};
+
+export function SellerTypeBadge({
+  sellerType,
+}: {
+  sellerType?: SellerType | string | null;
+}) {
+  if (
+    sellerType !== "SELF_OPERATED" &&
+    sellerType !== "FACTORY" &&
+    sellerType !== "MERCHANT"
+  ) {
+    return null;
+  }
+  const cls =
+    sellerType === "SELF_OPERATED"
+      ? "seller-self"
+      : sellerType === "FACTORY"
+        ? "seller-factory"
+        : "seller-merchant";
+  return (
+    <span
+      className={`seller-badge ${cls}`}
+      title={sellerTypeFullLabel[sellerType]}
+    >
+      {sellerTypeLabel[sellerType]}
+    </span>
+  );
+}
+
 export function StatusBadge({
   status,
   tone,
@@ -264,13 +306,33 @@ export function StatusBadge({
 }) {
   const inferred =
     tone ||
-    (status.includes("待") || status === "PENDING_REVIEW"
+    (status.includes("待") ||
+    status.includes("介入") ||
+    status.includes("处理中") ||
+    status.includes("退款中") ||
+    status === "PENDING_REVIEW" ||
+    status === "REQUESTED" ||
+    status === "PENDING"
       ? "orange"
-      : status.includes("完成") || status === "PUBLISHED" || status === "ACTIVE"
+      : status.includes("完成") ||
+          status.includes("经营中") ||
+          status.includes("一致") ||
+          status.includes("已到账") ||
+          status.includes("已退款") ||
+          status.includes("已核验") ||
+          status.includes("启用") ||
+          status === "PUBLISHED" ||
+          status === "ACTIVE" ||
+          status === "SUCCEEDED" ||
+          status === "VERIFIED"
         ? "green"
         : status.includes("售后") ||
+            status.includes("驳回") ||
+            status.includes("暂停") ||
+            status.includes("差异") ||
+            status.includes("异常") ||
+            status.includes("停用") ||
             status === "REJECTED" ||
-            status === "SUSPENDED" ||
             status === "SUSPENDED"
           ? "red"
           : "gray");
@@ -307,7 +369,7 @@ export function Toasts({ messages }: { messages: ToastMessage[] }) {
 }
 
 const platformMenu: {
-  section: Section;
+  section: PlatformSection;
   label: string;
   icon: string;
   divider?: boolean;
@@ -319,6 +381,7 @@ const platformMenu: {
   { section: "products", label: "类目与商品", icon: "clipboard" },
   { section: "orders", label: "订单监管", icon: "truck" },
   { section: "aftersales", label: "售后与纠纷", icon: "shield" },
+  { section: "finance", label: "财务与对账", icon: "coins" },
   { section: "permissions", label: "角色与权限", icon: "users", divider: true },
   { section: "settings", label: "系统设置", icon: "chart" },
 ];
@@ -342,12 +405,12 @@ const merchantMenu: {
 
 export function canSeeSection(
   workspace: "platform" | "merchant",
-  section: Section,
+  section: PlatformSection,
   permissions?: string[],
 ) {
   if (!permissions) return true;
   if (section === "dashboard" || section === "settings") return true;
-  const required: Partial<Record<Section, string[]>> =
+  const required: Partial<Record<PlatformSection, string[]>> =
     workspace === "platform"
       ? {
           merchants: ["platform.merchant.review"],
@@ -360,6 +423,7 @@ export function canSeeSection(
           ],
           orders: ["platform.order.read", "platform.aftersales.decide"],
           aftersales: ["platform.aftersales.decide"],
+          finance: ["platform.payment.verify", "platform.reconciliation.read"],
           permissions: ["platform.role.manage"],
         }
       : {
@@ -414,7 +478,7 @@ export function Shell({
   children,
 }: {
   workspace: "platform" | "merchant";
-  section: Section;
+  section: PlatformSection;
   permissions?: string[];
   merchantName?: string;
   userName?: string;
@@ -422,7 +486,7 @@ export function Shell({
   pendingOrderCount?: number;
   availableWorkspaces?: Workspace[];
   onWorkspaceChange: (workspace: Workspace) => void;
-  onSectionChange: (section: Section) => void;
+  onSectionChange: (section: PlatformSection) => void;
   onLogout?: () => void;
   children: ReactNode;
 }) {

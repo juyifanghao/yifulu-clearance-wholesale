@@ -4,6 +4,7 @@ import type {
   DashboardSummary,
   Merchant,
   Order,
+  PlatformSection,
   Product,
   Quote,
   Section,
@@ -40,13 +41,14 @@ export function PlatformDashboard({
   permissions?: string[];
   windowValue?: "7d" | "30d";
   onWindowChange?: (next: "7d" | "30d") => void;
-  onNavigate: (section: Section) => void;
+  onNavigate: (section: PlatformSection) => void;
 }) {
   const canMerchants = canSeeSection("platform", "merchants", permissions);
   const canClearance = canSeeSection("platform", "clearance", permissions);
   const canProducts = canSeeSection("platform", "products", permissions);
   const canOrders = canSeeSection("platform", "orders", permissions);
   const canAfterSales = canSeeSection("platform", "aftersales", permissions);
+  const canFinance = canSeeSection("platform", "finance", permissions);
 
   const pendingMerchantsCount = summary
     ? Number(summary.pendingMerchantReviews ?? 0)
@@ -82,8 +84,6 @@ export function PlatformDashboard({
     1,
     clearanceCount + wholesaleCount + pendingProductsCount + suspendedCount,
   );
-  const barWidth = (count: number) =>
-    count > 0 ? `${Math.min(100, Math.max(6, Math.round((count / totalProductGauge) * 100)))}%` : "0%";
   return (
     <div className="dashboard-page">
       <PageTitle
@@ -248,15 +248,19 @@ export function PlatformDashboard({
               <Icon name="chevron" size={15} />
             </button>
             <button
-              disabled={!canOrders}
-              title={canOrders ? undefined : "当前角色无订单监管访问权限"}
-              onClick={() => onNavigate("orders")}
+              disabled={!canFinance && !canOrders}
+              title={
+                canFinance || canOrders
+                  ? undefined
+                  : "当前角色无财务与订单访问权限"
+              }
+              onClick={() => onNavigate(canFinance ? "finance" : "orders")}
             >
               <span className="todo-icon todo-green">
-                <Icon name="truck" size={17} />
+                <Icon name={canFinance ? "coins" : "truck"} size={17} />
               </span>
               <span>
-                <b>待付款订单</b>
+                <b>{canFinance ? "收付款与退款核验" : "待付款订单"}</b>
                 <small>{payableOrders} 笔订单等待付款核验</small>
               </span>
               <strong>{payableOrders}</strong>
@@ -303,39 +307,38 @@ export function PlatformDashboard({
           <div className="mini-bars">
             <div className="bar-row">
               <span>企业清仓</span>
-              <div>
-                <i style={{ width: barWidth(clearanceCount) }} />
-              </div>
+              <progress
+                className="mini-progress"
+                value={clearanceCount}
+                max={totalProductGauge}
+              />
               <b>{clearanceCount} 个</b>
             </div>
             <div className="bar-row">
               <span>批发市场</span>
-              <div>
-                <i
-                  className="bar-purple"
-                  style={{ width: barWidth(wholesaleCount) }}
-                />
-              </div>
+              <progress
+                className="mini-progress progress-purple"
+                value={wholesaleCount}
+                max={totalProductGauge}
+              />
               <b>{wholesaleCount} 个</b>
             </div>
             <div className="bar-row">
               <span>待审核</span>
-              <div>
-                <i
-                  className="bar-orange"
-                  style={{ width: barWidth(pendingProductsCount) }}
-                />
-              </div>
+              <progress
+                className="mini-progress progress-orange"
+                value={pendingProductsCount}
+                max={totalProductGauge}
+              />
               <b>{pendingProductsCount} 个</b>
             </div>
             <div className="bar-row">
               <span>已下架</span>
-              <div>
-                <i
-                  className="bar-red"
-                  style={{ width: barWidth(suspendedCount) }}
-                />
-              </div>
+              <progress
+                className="mini-progress progress-red"
+                value={suspendedCount}
+                max={totalProductGauge}
+              />
               <b>{suspendedCount} 个</b>
             </div>
           </div>
