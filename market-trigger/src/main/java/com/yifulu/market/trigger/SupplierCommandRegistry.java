@@ -5,7 +5,8 @@ import com.yifulu.market.cases.SupplierCases;
 import java.util.List;
 
 public final class SupplierCommandRegistry {
-    private SupplierCommandRegistry() {}
+    private SupplierCommandRegistry() {
+    }
 
     public static List<CommandSpec<?>> commands(SupplierCases suppliers) {
         return List.of(
@@ -13,7 +14,6 @@ public final class SupplierCommandRegistry {
                 new CommandSpec<>("supplier.update", Commands.SupplierUpdate.class, suppliers::update),
                 new CommandSpec<>("supplier.setState", Commands.SupplierStateChange.class, suppliers::setState),
                 new CommandSpec<>("supplier.setMembers", Commands.SupplierMembersSet.class, suppliers::setMembers),
-                new CommandSpec<>("supplier.revokeApiKey", Commands.SupplierId.class, suppliers::revokeApiKey)
-        );
+                new CommandSpec<>("supplier.revokeApiKey", Commands.SupplierId.class, suppliers::revokeApiKey));
     }
 }

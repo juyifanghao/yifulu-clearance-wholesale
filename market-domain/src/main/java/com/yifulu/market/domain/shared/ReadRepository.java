@@ -16,4 +16,3 @@ public interface ReadRepository {
         throw new UnsupportedOperationException("CATALOG_SEARCH_UNSUPPORTED");
     }
 }
-

@@ -23,15 +23,13 @@ public final class IdentityQueryService {
                     "owner", merchant.owner(),
                     "roles", merchant.roles(),
                     "permissions", merchant.permissions(),
-                    "revision", merchant.revision()
-            )));
+                    "revision", merchant.revision())));
             var suppliers = new ArrayList<Map<String, Object>>();
             context.suppliers().values().forEach(sup -> suppliers.add(Map.of(
                     "id", sup.supplierId(),
                     "merchantId", sup.merchantId(),
                     "name", sup.supplierName(),
-                    "state", sup.state()
-            )));
+                    "state", sup.state())));
             var workspaces = context.availableWorkspaces().stream().map(Enum::name).sorted().toList();
             return Map.of(
                     "id", context.userId(),
@@ -41,9 +39,7 @@ public final class IdentityQueryService {
                     "permissions", context.platformPermissions(),
                     "platformRevision", context.platformRevision(),
                     "merchants", merchants,
-                    "suppliers", suppliers
-            );
+                    "suppliers", suppliers);
         });
     }
 }
-

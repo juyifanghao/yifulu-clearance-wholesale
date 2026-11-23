@@ -20,9 +20,11 @@ public final class LogisticsAdapterFactory {
 
     public record HttpResponseData(int status, String body) {}
 
-    private LogisticsAdapterFactory() {}
+    private LogisticsAdapterFactory() {
+    }
 
-    public static LogisticsTrackingPort trackingFromEnvironment(Map<String, String> env, boolean liveMode, Codec codec, Clock clock, Wire wire) {
+    public static LogisticsTrackingPort trackingFromEnvironment(Map<String, String> env, boolean liveMode, Codec codec,
+            Clock clock, Wire wire) {
         String provider = env.getOrDefault("LOGISTICS_TRACKING_PROVIDER", "NONE").strip().toUpperCase(Locale.ROOT);
         if (provider.isEmpty() || provider.equals("NONE")) {
             return unconfiguredTracking();
@@ -30,7 +32,8 @@ public final class LogisticsAdapterFactory {
         if (provider.equals("HTTP_JSON")) {
             String endpoint = env.getOrDefault("LOGISTICS_TRACKING_ENDPOINT", "").strip();
             String apiKey = env.getOrDefault("LOGISTICS_TRACKING_API_KEY", "").strip();
-            if (endpoint.isEmpty() || apiKey.isEmpty()) return unconfiguredTracking();
+            if (endpoint.isEmpty() || apiKey.isEmpty())
+                return unconfiguredTracking();
             if (liveMode && !endpoint.startsWith("https://")) {
                 throw new IllegalArgumentException("LOGISTICS_TRACKING_ENDPOINT must use HTTPS in LIVE_MODE");
             }
@@ -39,7 +42,8 @@ public final class LogisticsAdapterFactory {
         throw new IllegalArgumentException("Unsupported LOGISTICS_TRACKING_PROVIDER: " + provider);
     }
 
-    public static WaybillPort waybillFromEnvironment(Map<String, String> env, boolean liveMode, Codec codec, Wire wire) {
+    public static WaybillPort waybillFromEnvironment(Map<String, String> env, boolean liveMode, Codec codec,
+            Wire wire) {
         String provider = env.getOrDefault("WAYBILL_PROVIDER", "NONE").strip().toUpperCase(Locale.ROOT);
         if (provider.isEmpty() || provider.equals("NONE")) {
             return unconfiguredWaybill();
@@ -47,7 +51,8 @@ public final class LogisticsAdapterFactory {
         if (provider.equals("HTTP_JSON")) {
             String endpoint = env.getOrDefault("WAYBILL_ENDPOINT", "").strip();
             String apiKey = env.getOrDefault("WAYBILL_API_KEY", "").strip();
-            if (endpoint.isEmpty() || apiKey.isEmpty()) return unconfiguredWaybill();
+            if (endpoint.isEmpty() || apiKey.isEmpty())
+                return unconfiguredWaybill();
             if (liveMode && !endpoint.startsWith("https://")) {
                 throw new IllegalArgumentException("WAYBILL_ENDPOINT must use HTTPS in LIVE_MODE");
             }
@@ -58,9 +63,16 @@ public final class LogisticsAdapterFactory {
 
     public static LogisticsTrackingPort unconfiguredTracking() {
         return new LogisticsTrackingPort() {
-            @Override public String providerName() { return "NONE"; }
-            @Override public boolean configured() { return false; }
-            @Override public TrackingResult query(String carrierCode, String trackingNo, String receiverPhoneTail) {
+            @Override
+            public String providerName() {
+                return "NONE";
+            }
+            @Override
+            public boolean configured() {
+                return false;
+            }
+            @Override
+            public TrackingResult query(String carrierCode, String trackingNo, String receiverPhoneTail) {
                 throw new BusinessException("LOGISTICS_TRACKING_NOT_CONFIGURED");
             }
         };
@@ -68,12 +80,20 @@ public final class LogisticsAdapterFactory {
 
     public static WaybillPort unconfiguredWaybill() {
         return new WaybillPort() {
-            @Override public String providerName() { return "NONE"; }
-            @Override public boolean configured() { return false; }
-            @Override public WaybillResult create(WaybillRequest request) {
+            @Override
+            public String providerName() {
+                return "NONE";
+            }
+            @Override
+            public boolean configured() {
+                return false;
+            }
+            @Override
+            public WaybillResult create(WaybillRequest request) {
                 throw new BusinessException("WAYBILL_NOT_CONFIGURED");
             }
-            @Override public void cancel(String waybillId, String reason) {
+            @Override
+            public void cancel(String waybillId, String reason) {
                 throw new BusinessException("WAYBILL_NOT_CONFIGURED");
             }
         };
@@ -93,8 +113,14 @@ public final class LogisticsAdapterFactory {
             this.wire = wire;
         }
 
-        @Override public String providerName() { return "HTTP_JSON"; }
-        @Override public boolean configured() { return true; }
+        @Override
+        public String providerName() {
+            return "HTTP_JSON";
+        }
+        @Override
+        public boolean configured() {
+            return true;
+        }
 
         @Override
         @SuppressWarnings("unchecked")
@@ -102,9 +128,10 @@ public final class LogisticsAdapterFactory {
             var payload = Map.of(
                     "carrierCode", carrierCode == null ? "" : carrierCode,
                     "trackingNo", trackingNo == null ? "" : trackingNo,
-                    "phoneTail", receiverPhoneTail == null ? "" : receiverPhoneTail
-            );
-            var resp = wire.send("POST", endpoint, Map.of("Content-Type", "application/json", "Authorization", "Bearer " + apiKey), codec.encode(payload));
+                    "phoneTail", receiverPhoneTail == null ? "" : receiverPhoneTail);
+            var resp = wire.send("POST", endpoint,
+                    Map.of("Content-Type", "application/json", "Authorization", "Bearer " + apiKey),
+                    codec.encode(payload));
             BusinessException.require(resp.status() == 200, "LOGISTICS_TRACKING_UNAVAILABLE");
             var parsed = (Map<String, Object>) codec.parse(resp.body());
             String state = parsed.get("state") instanceof String s ? s : "IN_TRANSIT";
@@ -136,13 +163,21 @@ public final class LogisticsAdapterFactory {
             this.wire = wire;
         }
 
-        @Override public String providerName() { return "HTTP_JSON"; }
-        @Override public boolean configured() { return true; }
+        @Override
+        public String providerName() {
+            return "HTTP_JSON";
+        }
+        @Override
+        public boolean configured() {
+            return true;
+        }
 
         @Override
         @SuppressWarnings("unchecked")
         public WaybillResult create(WaybillRequest request) {
-            var resp = wire.send("POST", endpoint + "/create", Map.of("Content-Type", "application/json", "Authorization", "Bearer " + apiKey), codec.encode(request));
+            var resp = wire.send("POST", endpoint + "/create",
+                    Map.of("Content-Type", "application/json", "Authorization", "Bearer " + apiKey),
+                    codec.encode(request));
             BusinessException.require(resp.status() == 200, "WAYBILL_PROVIDER_UNAVAILABLE");
             var parsed = (Map<String, Object>) codec.parse(resp.body());
             String waybillId = Checks.text((String) parsed.get("waybillId"), "WAYBILL_ID", 100);
@@ -154,7 +189,8 @@ public final class LogisticsAdapterFactory {
 
         @Override
         public void cancel(String waybillId, String reason) {
-            var resp = wire.send("POST", endpoint + "/cancel", Map.of("Content-Type", "application/json", "Authorization", "Bearer " + apiKey),
+            var resp = wire.send("POST", endpoint + "/cancel",
+                    Map.of("Content-Type", "application/json", "Authorization", "Bearer " + apiKey),
                     codec.encode(Map.of("waybillId", waybillId, "reason", reason == null ? "" : reason)));
             BusinessException.require(resp.status() == 200 || resp.status() == 204, "WAYBILL_PROVIDER_UNAVAILABLE");
         }

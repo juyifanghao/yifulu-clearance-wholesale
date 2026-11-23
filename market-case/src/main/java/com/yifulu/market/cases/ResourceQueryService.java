@@ -31,14 +31,14 @@ public final class ResourceQueryService {
                             tx,
                             actor,
                             order.merchantId(),
-                            Set.of("merchant.order.read", "merchant.order.ship", "merchant.pickup.verify")
-                    )) {
+                            Set.of("merchant.order.read", "merchant.order.ship", "merchant.pickup.verify"))) {
                 return maskOrder(order);
             }
             if (target instanceof FulfillmentDispatch dispatch
                     && !s.platformRoles(tx, actor).contains("ADMIN")
                     && !s.hasPlatformPermission(tx, actor, "platform.reconciliation.read")
-                    && !s.hasMerchantAny(tx, actor, dispatch.merchantId(), Set.of("merchant.order.read", "merchant.order.ship"))) {
+                    && !s.hasMerchantAny(tx, actor, dispatch.merchantId(),
+                            Set.of("merchant.order.read", "merchant.order.ship"))) {
                 return dispatch.forSupplierView();
             }
             return target;
@@ -51,8 +51,7 @@ public final class ResourceQueryService {
             String scope,
             String merchantId,
             String cursor,
-            String state
-    ) {
+            String state) {
         return list(actor, view, scope, merchantId, null, cursor, state);
     }
 
@@ -63,8 +62,7 @@ public final class ResourceQueryService {
             String merchantId,
             String supplierId,
             String cursor,
-            String state
-    ) {
+            String state) {
         return s.uow.readOnly(tx -> {
             s.user(tx, actor);
             Class<? extends Aggregate> type = ReadView.of(view).type();
@@ -76,8 +74,7 @@ public final class ResourceQueryService {
                 if (view.equals("dispatches")) {
                     var rows = tx.query(
                             FulfillmentDispatch.class,
-                            new Repository.Query(listScope.ownerId(), null, blank(state), blank(cursor), 100)
-                    );
+                            new Repository.Query(listScope.ownerId(), null, blank(state), blank(cursor), 100));
                     var filtered = rows.stream()
                             .filter(d -> allowedSuppliers.contains(d.supplierId()))
                             .map(FulfillmentDispatch::forSupplierView)
@@ -87,8 +84,7 @@ public final class ResourceQueryService {
                 if (view.equals("shipments")) {
                     var rows = tx.query(
                             Shipment.class,
-                            new Repository.Query(null, null, blank(state), blank(cursor), 100)
-                    );
+                            new Repository.Query(null, null, blank(state), blank(cursor), 100));
                     var filtered = rows.stream()
                             .filter(sh -> sh.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP
                                     && allowedSuppliers.contains(sh.supplierId()))
@@ -103,9 +99,7 @@ public final class ResourceQueryService {
                             listScope.merchantId(),
                             blank(state),
                             blank(cursor),
-                            100
-                    )
-            );
+                            100));
             List<?> filtered = rows;
             if (view.equals("listings")
                     && "platform".equals(scope)
@@ -150,8 +144,7 @@ public final class ResourceQueryService {
                         delivery.pickupPointId(),
                         delivery.pickupPointName(),
                         delivery.pickupPointPhone(),
-                        delivery.pickupPointHours()
-                ),
+                        delivery.pickupPointHours()),
                 order.payeeRef(),
                 order.state(),
                 order.paymentState(),
@@ -159,8 +152,7 @@ public final class ResourceQueryService {
                 order.received(),
                 order.refundBudget(),
                 order.createdAt(),
-                order.expiresAt()
-        );
+                order.expiresAt());
     }
 
     private static String maskPhone(String phone) {
@@ -171,4 +163,3 @@ public final class ResourceQueryService {
     }
 
 }
-

@@ -15,7 +15,8 @@ public final class QuotationCases {
     }
 
     public Quotation requestQuote(Actor actor, String key, Commands.QuoteRequest command) {
-        return s.write(actor, "RequestClearanceQuote", key, command, Quotation.class, tx -> {}, tx -> {
+        return s.write(actor, "RequestClearanceQuote", key, command, Quotation.class, tx -> {
+        }, tx -> {
             var lot = tx.get(ClearanceLot.class, command.lotId());
             tx.get(Listing.class, lot.id()).purchasable();
             tx.get(Merchant.class, lot.merchantId()).sell(lot.category());
@@ -35,8 +36,7 @@ public final class QuotationCases {
                     command.message(),
                     "REQUESTED",
                     null,
-                    null
-            );
+                    null);
             tx.save(quote, -1);
             s.emit(tx, actor, "ClearanceQuoteRequested", quote);
             return quote;
@@ -54,8 +54,7 @@ public final class QuotationCases {
                         tx,
                         actor,
                         tx.get(Quotation.class, command.quotationId()).merchantId(),
-                        "merchant.quote.reply"
-                ),
+                        "merchant.quote.reply"),
                 tx -> {
                     var quote = tx.get(Quotation.class, command.quotationId());
                     var lot = tx.get(ClearanceLot.class, quote.lotId());
@@ -67,8 +66,7 @@ public final class QuotationCases {
                     tx.save(next, quote.version());
                     s.emit(tx, actor, "ClearanceQuoteIssued", next);
                     return next;
-                }
-        );
+                });
     }
 
     public Quotation acceptQuote(Actor actor, String key, Commands.QuoteId command) {
@@ -85,8 +83,7 @@ public final class QuotationCases {
                     tx.save(next, quote.version());
                     s.emit(tx, actor, "ClearanceQuoteAccepted", next);
                     return next;
-                }
-        );
+                });
     }
 
     public Quotation withdrawQuote(Actor actor, String key, Commands.QuoteId command) {
@@ -100,16 +97,13 @@ public final class QuotationCases {
                         tx,
                         actor,
                         tx.get(Quotation.class, command.quotationId()).merchantId(),
-                        "merchant.quote.reply"
-                ),
+                        "merchant.quote.reply"),
                 tx -> {
                     var quote = tx.get(Quotation.class, command.quotationId());
                     var next = quote.withdraw();
                     tx.save(next, quote.version());
                     s.emit(tx, actor, "ClearanceQuoteWithdrawn", next);
                     return next;
-                }
-        );
+                });
     }
 }
-

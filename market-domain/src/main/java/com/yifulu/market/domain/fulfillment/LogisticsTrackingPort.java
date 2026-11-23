@@ -19,8 +19,7 @@ public interface LogisticsTrackingPort {
             String trackingNo,
             String state,
             List<TrackingEvent> events,
-            Instant fetchedAt
-    ) {
+            Instant fetchedAt) {
         public TrackingResult {
             events = events == null ? List.of() : List.copyOf(events);
         }

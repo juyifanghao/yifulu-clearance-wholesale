@@ -15,16 +15,14 @@ public record Category(
         String parentCode,
         Set<MarketScene> scenes,
         int sortOrder,
-        boolean enabled
-) implements Aggregate {
+        boolean enabled) implements Aggregate {
     private static final Map<String, String> DEFAULT_LABELS = Map.of(
             "GENERAL", "日用百货",
             "EQUIPMENT", "商用设备",
             "PACKAGING", "包装耗材",
             "FURNITURE", "商用家具",
             "CATERING", "餐饮耗材",
-            "DISPLAY", "展示陈列"
-    );
+            "DISPLAY", "展示陈列");
 
     public Category {
         Checks.text(code, "CATEGORY_CODE", 40);
@@ -40,14 +38,18 @@ public record Category(
         require(sortOrder >= 0 && sortOrder <= 100_000, "INVALID_SORT_ORDER");
     }
 
-    @Override public String state() { return enabled ? "ACTIVE" : "DISABLED"; }
+    @Override
+    public String state() {
+        return enabled ? "ACTIVE" : "DISABLED";
+    }
 
     public boolean supportsScene(MarketScene scene) {
         return enabled && scene != null && scenes.contains(scene);
     }
 
     public boolean supportsScene(String scene) {
-        if (!enabled || scene == null || scene.isBlank()) return false;
+        if (!enabled || scene == null || scene.isBlank())
+            return false;
         try {
             return scenes.contains(MarketScene.parse(scene));
         } catch (RuntimeException ignored) {
@@ -55,11 +57,13 @@ public record Category(
         }
     }
 
-    public Category update(String nextName, String nextParent, Set<MarketScene> nextScenes, int nextSort, boolean nextEnabled) {
+    public Category update(String nextName, String nextParent, Set<MarketScene> nextScenes, int nextSort,
+            boolean nextEnabled) {
         return new Category(id, version + 1, code, nextName, nextParent, nextScenes, nextSort, nextEnabled);
     }
 
     public static Category builtin(String code, int index) {
-        return new Category(code, 0, code, DEFAULT_LABELS.getOrDefault(code, code), "", Set.of(MarketScene.CLEARANCE, MarketScene.WHOLESALE), (index + 1) * 10, true);
+        return new Category(code, 0, code, DEFAULT_LABELS.getOrDefault(code, code), "",
+                Set.of(MarketScene.CLEARANCE, MarketScene.WHOLESALE), (index + 1) * 10, true);
     }
 }

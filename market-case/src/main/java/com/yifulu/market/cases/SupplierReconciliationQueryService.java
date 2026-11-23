@@ -26,7 +26,8 @@ public final class SupplierReconciliationQueryService {
             String resolvedSupplier = blank(supplierId);
             if (resolvedMerchant != null) {
                 resolvedMerchant = Checks.text(resolvedMerchant, "MERCHANT", 80);
-                if (!s.hasMerchantAny(tx, actor, resolvedMerchant, Set.of("merchant.order.read", "merchant.order.ship"))) {
+                if (!s.hasMerchantAny(tx, actor, resolvedMerchant,
+                        Set.of("merchant.order.read", "merchant.order.ship"))) {
                     s.platform(tx, actor, "platform.reconciliation.read");
                 }
             } else {
@@ -40,7 +41,8 @@ public final class SupplierReconciliationQueryService {
             String sCursor = null;
             do {
                 var page = tx.query(Supplier.class, new Repository.Query(null, resolvedMerchant, null, sCursor, 100));
-                for (var sup : page) supplierNames.put(sup.id(), sup.name());
+                for (var sup : page)
+                    supplierNames.put(sup.id(), sup.name());
                 sCursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
             } while (sCursor != null);
 
@@ -66,15 +68,18 @@ public final class SupplierReconciliationQueryService {
                 var page = tx.query(FulfillmentDispatch.class,
                         new Repository.Query(resolvedSupplier, resolvedMerchant, null, dCursor, 100));
                 for (var d : page) {
-                    if (from != null && d.createdAt().isBefore(from)) continue;
-                    if (to != null && d.createdAt().isAfter(to)) continue;
+                    if (from != null && d.createdAt().isBefore(from))
+                        continue;
+                    if (to != null && d.createdAt().isAfter(to))
+                        continue;
                     var orderOpt = tx.find(TradeOrder.class, d.orderId());
                     String orderState = orderOpt.map(TradeOrder::state).orElse("UNKNOWN");
                     String paymentState = orderOpt.map(TradeOrder::paymentState).orElse("UNKNOWN");
                     long refundedCents = orderOpt.map(o -> o.refundBudget().refunded()).orElse(0L);
                     long heldRefundCents = orderOpt.map(o -> o.refundBudget().held()).orElse(0L);
                     Map<String, Integer> orderReceived = orderOpt.map(TradeOrder::received).orElse(Map.of());
-                    if (refundedCents > 0 || heldRefundCents > 0) refundedOrderCount++;
+                    if (refundedCents > 0 || heldRefundCents > 0)
+                        refundedOrderCount++;
 
                     var matchingShipments = shipmentsByOrder.getOrDefault(d.orderId(), List.of()).stream()
                             .filter(sh -> sh.supplierId().equals(d.supplierId()))
@@ -157,7 +162,8 @@ public final class SupplierReconciliationQueryService {
         var rows = (List<Map<String, Object>>) report.getOrDefault("rows", List.of());
         for (var row : rows) {
             for (int i = 0; i < headers.size(); i++) {
-                if (i > 0) sb.append(',');
+                if (i > 0)
+                    sb.append(',');
                 sb.append(csvCell(row.get(headers.get(i))));
             }
             sb.append("\r\n");
@@ -166,9 +172,11 @@ public final class SupplierReconciliationQueryService {
     }
 
     private static String csvCell(Object val) {
-        if (val == null) return "";
+        if (val == null)
+            return "";
         String s = val.toString();
-        if (!s.isEmpty() && "=+-@\t\r".indexOf(s.charAt(0)) >= 0) s = "'" + s;
+        if (!s.isEmpty() && "=+-@\t\r".indexOf(s.charAt(0)) >= 0)
+            s = "'" + s;
         if (s.contains(",") || s.contains("\"") || s.contains("\n") || s.contains("\r")) {
             return "\"" + s.replace("\"", "\"\"") + "\"";
         }

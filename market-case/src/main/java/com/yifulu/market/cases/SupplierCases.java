@@ -33,7 +33,8 @@ public final class SupplierCases {
 
     public Supplier update(Actor actor, String key, Commands.SupplierUpdate c) {
         return s.write(actor, "UpdateSupplier", key, c, Supplier.class,
-                tx -> s.merchant(tx, actor, tx.get(Supplier.class, c.supplierId()).merchantId(), "merchant.staff.manage"),
+                tx -> s.merchant(tx, actor, tx.get(Supplier.class, c.supplierId()).merchantId(),
+                        "merchant.staff.manage"),
                 tx -> {
                     var old = tx.get(Supplier.class, c.supplierId());
                     var next = old.update(c.name(), c.contactName(), c.contactPhone(), c.note());
@@ -45,7 +46,8 @@ public final class SupplierCases {
 
     public Supplier setState(Actor actor, String key, Commands.SupplierStateChange c) {
         return s.write(actor, "ChangeSupplierState", key, c, Supplier.class,
-                tx -> s.merchant(tx, actor, tx.get(Supplier.class, c.supplierId()).merchantId(), "merchant.staff.manage"),
+                tx -> s.merchant(tx, actor, tx.get(Supplier.class, c.supplierId()).merchantId(),
+                        "merchant.staff.manage"),
                 tx -> {
                     Checks.text(c.reason(), "REASON", 500);
                     var old = tx.get(Supplier.class, c.supplierId());
@@ -58,7 +60,8 @@ public final class SupplierCases {
 
     public Supplier setMembers(Actor actor, String key, Commands.SupplierMembersSet c) {
         return s.write(actor, "SetSupplierMembers", key, c, Supplier.class,
-                tx -> s.merchant(tx, actor, tx.get(Supplier.class, c.supplierId()).merchantId(), "merchant.staff.manage"),
+                tx -> s.merchant(tx, actor, tx.get(Supplier.class, c.supplierId()).merchantId(),
+                        "merchant.staff.manage"),
                 tx -> {
                     var old = tx.get(Supplier.class, c.supplierId());
                     var members = c.memberUserIds() == null ? Set.<String>of() : c.memberUserIds();
@@ -75,7 +78,8 @@ public final class SupplierCases {
 
     public Supplier revokeApiKey(Actor actor, String key, Commands.SupplierId c) {
         return s.write(actor, "RevokeSupplierApiKey", key, c, Supplier.class,
-                tx -> s.merchant(tx, actor, tx.get(Supplier.class, c.supplierId()).merchantId(), "merchant.staff.manage"),
+                tx -> s.merchant(tx, actor, tx.get(Supplier.class, c.supplierId()).merchantId(),
+                        "merchant.staff.manage"),
                 tx -> {
                     var old = tx.get(Supplier.class, c.supplierId());
                     var next = old.revokeApiKey();

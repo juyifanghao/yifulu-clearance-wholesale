@@ -46,8 +46,7 @@ public final class QueryFacade {
             String spuId,
             String search,
             String merchant,
-            String cursor
-    ) {
+            String cursor) {
         return catalog.catalog(scene, category, saleMode, spuId, search, merchant, cursor);
     }
 
@@ -77,8 +76,7 @@ public final class QueryFacade {
             String scope,
             String merchantId,
             String cursor,
-            String state
-    ) {
+            String state) {
         return resources.list(actor, view, scope, merchantId, null, cursor, state);
     }
 
@@ -89,8 +87,7 @@ public final class QueryFacade {
             String merchantId,
             String supplierId,
             String cursor,
-            String state
-    ) {
+            String state) {
         return resources.list(actor, view, scope, merchantId, supplierId, cursor, state);
     }
 
@@ -99,8 +96,7 @@ public final class QueryFacade {
             String merchantId,
             String supplierId,
             Instant from,
-            Instant to
-    ) {
+            Instant to) {
         return supplierReconciliation.report(actor, merchantId, supplierId, from, to);
     }
 
@@ -108,4 +104,3 @@ public final class QueryFacade {
         return supplierReconciliation.toCsv(report);
     }
 }
-

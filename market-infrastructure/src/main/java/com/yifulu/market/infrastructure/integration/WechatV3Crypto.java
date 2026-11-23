@@ -9,22 +9,71 @@ import javax.crypto.*;
 import javax.crypto.spec.*;
 /** APIv3 SHA256/RSA 签名、可信公钥验签和 AES-GCM 解密。先验签，再解密；解密不替代身份验证。 */
 public final class WechatV3Crypto {
-    private WechatV3Crypto(){}
-    public static PrivateKey privateKey(String pem){try{return KeyFactory.getInstance("RSA").generatePrivate(new PKCS8EncodedKeySpec(decodePem(pem,"PRIVATE KEY")));}catch(Exception e){throw new IllegalArgumentException("Expected PKCS8 RSA private key",e);}}
-    public static PublicKey publicKey(String pem){try{return KeyFactory.getInstance("RSA").generatePublic(new X509EncodedKeySpec(decodePem(pem,"PUBLIC KEY")));}catch(Exception e){throw new IllegalArgumentException("Expected X509 RSA public key",e);}}
-    private static byte[] decodePem(String pem,String label){return Base64.getDecoder().decode(pem.replace("-----BEGIN "+label+"-----","").replace("-----END "+label+"-----","").replaceAll("\\s",""));}
-    public static String sign(PrivateKey key,String data){try{Signature s=Signature.getInstance("SHA256withRSA");s.initSign(key);s.update(data.getBytes(StandardCharsets.UTF_8));return Base64.getEncoder().encodeToString(s.sign());}catch(GeneralSecurityException e){throw new IllegalStateException(e);}}
-    public static void verify(Map<String,PublicKey> trusted,Map<String,String> h,String body,Clock clock){
-        try{String serial=h.get("wechatpay-serial"),ts=h.get("wechatpay-timestamp"),nonce=h.get("wechatpay-nonce"),sig=h.get("wechatpay-signature");
-            if(serial==null||ts==null||nonce==null||sig==null||!trusted.containsKey(serial)||nonce.length()>128||sig.startsWith("WECHATPAY/SIGNTEST/"))throw new BusinessException("WECHAT_SIGNATURE_INVALID");
-            long time=Long.parseLong(ts),now=clock.instant().getEpochSecond();if(time<now-300||time>now+300)throw new BusinessException("WECHAT_TIMESTAMP_INVALID");
-            Signature verifier=Signature.getInstance("SHA256withRSA");verifier.initVerify(trusted.get(serial));verifier.update((ts+"\n"+nonce+"\n"+body+"\n").getBytes(StandardCharsets.UTF_8));
-            if(!verifier.verify(Base64.getDecoder().decode(sig)))throw new BusinessException("WECHAT_SIGNATURE_INVALID");
-        }catch(BusinessException e){throw e;}catch(Exception e){throw new BusinessException("WECHAT_SIGNATURE_INVALID");}
+    private WechatV3Crypto() {
     }
-    public static String decrypt(String key,String nonce,String associated,String cipher){try{
-        byte[] rawKey=key.getBytes(StandardCharsets.UTF_8);if(rawKey.length!=32)throw new IllegalArgumentException();
-        Cipher aes=Cipher.getInstance("AES/GCM/NoPadding");aes.init(Cipher.DECRYPT_MODE,new SecretKeySpec(rawKey,"AES"),new GCMParameterSpec(128,nonce.getBytes(StandardCharsets.UTF_8)));
-        if(associated!=null)aes.updateAAD(associated.getBytes(StandardCharsets.UTF_8));return new String(aes.doFinal(Base64.getDecoder().decode(cipher)),StandardCharsets.UTF_8);
-    }catch(Exception e){throw new BusinessException("WECHAT_DECRYPTION_FAILED");}}
+    public static PrivateKey privateKey(String pem) {
+        try {
+            return KeyFactory.getInstance("RSA")
+                    .generatePrivate(new PKCS8EncodedKeySpec(decodePem(pem, "PRIVATE KEY")));
+        } catch (Exception e) {
+            throw new IllegalArgumentException("Expected PKCS8 RSA private key", e);
+        }
+    }
+    public static PublicKey publicKey(String pem) {
+        try {
+            return KeyFactory.getInstance("RSA").generatePublic(new X509EncodedKeySpec(decodePem(pem, "PUBLIC KEY")));
+        } catch (Exception e) {
+            throw new IllegalArgumentException("Expected X509 RSA public key", e);
+        }
+    }
+    private static byte[] decodePem(String pem, String label) {
+        return Base64.getDecoder().decode(pem.replace("-----BEGIN " + label + "-----", "")
+                .replace("-----END " + label + "-----", "").replaceAll("\\s", ""));
+    }
+    public static String sign(PrivateKey key, String data) {
+        try {
+            Signature s = Signature.getInstance("SHA256withRSA");
+            s.initSign(key);
+            s.update(data.getBytes(StandardCharsets.UTF_8));
+            return Base64.getEncoder().encodeToString(s.sign());
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+    public static void verify(Map<String, PublicKey> trusted, Map<String, String> h, String body, Clock clock) {
+        try {
+            String serial = h.get("wechatpay-serial"), ts = h.get("wechatpay-timestamp"),
+                    nonce = h.get("wechatpay-nonce"), sig = h.get("wechatpay-signature");
+            if (serial == null || ts == null || nonce == null || sig == null || !trusted.containsKey(serial)
+                    || nonce.length() > 128 || sig.startsWith("WECHATPAY/SIGNTEST/"))
+                throw new BusinessException("WECHAT_SIGNATURE_INVALID");
+            long time = Long.parseLong(ts), now = clock.instant().getEpochSecond();
+            if (time < now - 300 || time > now + 300)
+                throw new BusinessException("WECHAT_TIMESTAMP_INVALID");
+            Signature verifier = Signature.getInstance("SHA256withRSA");
+            verifier.initVerify(trusted.get(serial));
+            verifier.update((ts + "\n" + nonce + "\n" + body + "\n").getBytes(StandardCharsets.UTF_8));
+            if (!verifier.verify(Base64.getDecoder().decode(sig)))
+                throw new BusinessException("WECHAT_SIGNATURE_INVALID");
+        } catch (BusinessException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new BusinessException("WECHAT_SIGNATURE_INVALID");
+        }
+    }
+    public static String decrypt(String key, String nonce, String associated, String cipher) {
+        try {
+            byte[] rawKey = key.getBytes(StandardCharsets.UTF_8);
+            if (rawKey.length != 32)
+                throw new IllegalArgumentException();
+            Cipher aes = Cipher.getInstance("AES/GCM/NoPadding");
+            aes.init(Cipher.DECRYPT_MODE, new SecretKeySpec(rawKey, "AES"),
+                    new GCMParameterSpec(128, nonce.getBytes(StandardCharsets.UTF_8)));
+            if (associated != null)
+                aes.updateAAD(associated.getBytes(StandardCharsets.UTF_8));
+            return new String(aes.doFinal(Base64.getDecoder().decode(cipher)), StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            throw new BusinessException("WECHAT_DECRYPTION_FAILED");
+        }
+    }
 }

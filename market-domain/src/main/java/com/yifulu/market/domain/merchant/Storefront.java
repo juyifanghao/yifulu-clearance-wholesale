@@ -19,26 +19,32 @@ public record Storefront(
         String intro,
         String servicePhone,
         String pickupAddress,
-        Instant updatedAt
-) implements Aggregate {
+        Instant updatedAt) implements Aggregate {
     public Storefront {
         Checks.text(id, "STOREFRONT_ID", 80);
         Checks.text(ownerId, "OWNER_ID", 80);
         Checks.text(merchantId, "MERCHANT_ID", 80);
-        if (!id.equals(merchantId)) throw new IllegalArgumentException("Storefront id must equal merchantId");
+        if (!id.equals(merchantId))
+            throw new IllegalArgumentException("Storefront id must equal merchantId");
         Checks.text(shopName, "SHOP_NAME", 120);
         logoRef = logoRef == null ? "" : logoRef.strip();
-        if (!logoRef.isEmpty()) Checks.text(logoRef, "LOGO_REF", 120);
+        if (!logoRef.isEmpty())
+            Checks.text(logoRef, "LOGO_REF", 120);
         intro = intro == null ? "" : intro.strip();
-        if (!intro.isEmpty()) Checks.text(intro, "SHOP_INTRO", 1000);
+        if (!intro.isEmpty())
+            Checks.text(intro, "SHOP_INTRO", 1000);
         servicePhone = servicePhone == null ? "" : servicePhone.strip();
-        if (!servicePhone.isEmpty()) Checks.text(servicePhone, "SERVICE_PHONE", 40);
+        if (!servicePhone.isEmpty())
+            Checks.text(servicePhone, "SERVICE_PHONE", 40);
         pickupAddress = pickupAddress == null ? "" : pickupAddress.strip();
-        if (!pickupAddress.isEmpty()) Checks.text(pickupAddress, "PICKUP_ADDRESS", 300);
+        if (!pickupAddress.isEmpty())
+            Checks.text(pickupAddress, "PICKUP_ADDRESS", 300);
         Objects.requireNonNull(updatedAt);
     }
 
-    public Storefront update(String nextName, String nextLogo, String nextIntro, String nextPhone, String nextPickup, Instant now) {
-        return new Storefront(id, version + 1, ownerId, merchantId, nextName, nextLogo, nextIntro, nextPhone, nextPickup, now);
+    public Storefront update(String nextName, String nextLogo, String nextIntro, String nextPhone, String nextPickup,
+            Instant now) {
+        return new Storefront(id, version + 1, ownerId, merchantId, nextName, nextLogo, nextIntro, nextPhone,
+                nextPickup, now);
     }
 }

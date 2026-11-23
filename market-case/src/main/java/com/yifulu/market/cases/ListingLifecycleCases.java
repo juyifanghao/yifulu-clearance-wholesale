@@ -50,22 +50,18 @@ public final class ListingLifecycleCases {
                             command.fulfillmentMode(),
                             command.supplierId(),
                             command.supplierSkuCode(),
-                            command.supplierCostCents()
-                    );
+                            command.supplierCostCents());
                     for (var asset : lot.assets()) {
                         tx.claim(
                                 "physicalAsset",
                                 s.security.hash(
-                                        command.merchantId() + ":" + asset.assetRef().strip().toUpperCase(Locale.ROOT)
-                                ),
-                                lot.id()
-                        );
+                                        command.merchantId() + ":" + asset.assetRef().strip().toUpperCase(Locale.ROOT)),
+                                lot.id());
                     }
                     tx.save(lot, -1);
                     tx.save(
                             new InventoryItem(lot.id(), 0, lot.merchantId(), lot.sellableUnits(), 0, 0, false),
-                            -1
-                    );
+                            -1);
                     tx.save(
                             new Listing(
                                     lot.id(),
@@ -77,14 +73,11 @@ public final class ListingLifecycleCases {
                                     "PENDING_REVIEW",
                                     "",
                                     null,
-                                    lot.id()
-                            ),
-                            -1
-                    );
+                                    lot.id()),
+                            -1);
                     s.emit(tx, actor, "ClearanceListingSubmitted", lot);
                     return lot;
-                }
-        );
+                });
     }
 
     public MixedBatchPolicy mixed(Actor actor, String key, Commands.MixedCreate command) {
@@ -98,8 +91,7 @@ public final class ListingLifecycleCases {
                 tx -> {
                     require(
                             tx.get(Merchant.class, command.merchantId()).state().equals("ACTIVE"),
-                            "MERCHANT_NOT_ACTIVE"
-                    );
+                            "MERCHANT_NOT_ACTIVE");
                     var policy = new MixedBatchPolicy(
                             s.id("mix"),
                             0,
@@ -108,13 +100,11 @@ public final class ListingLifecycleCases {
                             command.minimum(),
                             command.waiveSkuMinimum(),
                             command.quantityUnit(),
-                            true
-                    );
+                            true);
                     tx.save(policy, -1);
                     s.emit(tx, actor, "MixedBatchPolicyCreated", policy);
                     return policy;
-                }
-        );
+                });
     }
 
     public WholesaleOffer wholesale(Actor actor, String key, Commands.WholesaleCreate command) {
@@ -133,8 +123,7 @@ public final class ListingLifecycleCases {
                                 tx.get(MixedBatchPolicy.class, command.mixedGroupId())
                                         .merchantId()
                                         .equals(command.merchantId()),
-                                "MIXED_GROUP_MISMATCH"
-                        );
+                                "MIXED_GROUP_MISMATCH");
                     }
                     require(command.stock() >= 0 && command.stock() <= 1_000_000, "INVALID_STOCK");
                     s.validation.productImages(tx, actor, command.images());
@@ -160,13 +149,11 @@ public final class ListingLifecycleCases {
                             command.fulfillmentMode(),
                             command.supplierId(),
                             command.supplierSkuCode(),
-                            command.supplierCostCents()
-                    );
+                            command.supplierCostCents());
                     tx.claim(
                             "merchantSku",
                             s.security.hash(command.merchantId() + ":" + command.skuCode()),
-                            offer.id()
-                    );
+                            offer.id());
                     tx.save(offer, -1);
                     tx.save(
                             new InventoryItem(
@@ -176,10 +163,8 @@ public final class ListingLifecycleCases {
                                     command.stock(),
                                     0,
                                     0,
-                                    true
-                            ),
-                            -1
-                    );
+                                    true),
+                            -1);
                     tx.save(
                             new Listing(
                                     offer.id(),
@@ -191,14 +176,11 @@ public final class ListingLifecycleCases {
                                     "PENDING_REVIEW",
                                     "",
                                     null,
-                                    offer.id()
-                            ),
-                            -1
-                    );
+                                    offer.id()),
+                            -1);
                     s.emit(tx, actor, "WholesaleOfferSubmitted", offer);
                     return offer;
-                }
-        );
+                });
     }
 
     public Listing reviewListing(Actor actor, String key, Commands.ListingReview command) {
@@ -210,8 +192,7 @@ public final class ListingLifecycleCases {
                     actor,
                     listing.scene().equals("CLEARANCE")
                             ? "platform.clearance.review"
-                            : "platform.wholesale.review"
-            );
+                            : "platform.wholesale.review");
             require(!s.isMerchantMember(tx, actor, listing.merchantId()), "SELF_APPROVAL_FORBIDDEN");
         }, tx -> {
             var listing = tx.get(Listing.class, command.listingId());
@@ -233,8 +214,7 @@ public final class ListingLifecycleCases {
                     current,
                     command.approve() ? "APPROVED" : "REJECTED",
                     command.reason(),
-                    content
-            );
+                    content);
             s.emit(tx, actor, command.approve() ? "ListingPublished" : "ListingRejected", next);
             return next;
         });
@@ -266,8 +246,7 @@ public final class ListingLifecycleCases {
                     tx,
                     actor,
                     listing.merchantId(),
-                    listing.scene().equals("CLEARANCE") ? "merchant.clearance.edit" : "merchant.wholesale.edit"
-            );
+                    listing.scene().equals("CLEARANCE") ? "merchant.clearance.edit" : "merchant.wholesale.edit");
         }, tx -> {
             var listing = tx.get(Listing.class, command.listingId());
             long version = listing.scene().equals("CLEARANCE")
@@ -291,8 +270,7 @@ public final class ListingLifecycleCases {
                         tx,
                         actor,
                         tx.get(WholesaleOffer.class, command.offerId()).merchantId(),
-                        "merchant.wholesale.edit"
-                ),
+                        "merchant.wholesale.edit"),
                 tx -> {
                     var old = tx.get(WholesaleOffer.class, command.offerId());
                     require(old.version() == command.expectedVersion(), "VERSION_CONFLICT");
@@ -310,14 +288,11 @@ public final class ListingLifecycleCases {
                                     "PENDING_REVIEW",
                                     "价规变更重新审核",
                                     null,
-                                    listing.stockId()
-                            ),
-                            listing.version()
-                    );
+                                    listing.stockId()),
+                            listing.version());
                     s.emit(tx, actor, "WholesaleOfferChanged", next);
                     return next;
-                }
-        );
+                });
     }
 
     public ClearanceLot reviseClearance(Actor actor, String key, Commands.ClearanceRevise command) {
@@ -331,8 +306,7 @@ public final class ListingLifecycleCases {
                         tx,
                         actor,
                         tx.get(ClearanceLot.class, command.lotId()).merchantId(),
-                        "merchant.clearance.edit"
-                ),
+                        "merchant.clearance.edit"),
                 tx -> {
                     var old = tx.get(ClearanceLot.class, command.lotId());
                     require(old.version() == command.expectedVersion(), "VERSION_CONFLICT");
@@ -345,11 +319,17 @@ public final class ListingLifecycleCases {
                     require(command.expiresAt().isAfter(s.now()), "LISTING_EXPIRED");
                     s.validation.productImages(tx, actor, command.disclosure().images());
                     FulfillmentMode resolvedMode = command.fulfillmentMode() == null
-                            ? old.fulfillmentMode() : command.fulfillmentMode();
+                            ? old.fulfillmentMode()
+                            : command.fulfillmentMode();
                     String resolvedSupplier = command.supplierId() == null
-                            ? (resolvedMode == FulfillmentMode.COMPANY_WAREHOUSE ? "" : old.supplierId()) : command.supplierId().strip();
-                    String resolvedSku = command.supplierSkuCode() == null ? old.supplierSkuCode() : command.supplierSkuCode().strip();
-                    Long resolvedCost = command.supplierCostCents() == null ? old.supplierCostCents() : command.supplierCostCents();
+                            ? (resolvedMode == FulfillmentMode.COMPANY_WAREHOUSE ? "" : old.supplierId())
+                            : command.supplierId().strip();
+                    String resolvedSku = command.supplierSkuCode() == null
+                            ? old.supplierSkuCode()
+                            : command.supplierSkuCode().strip();
+                    Long resolvedCost = command.supplierCostCents() == null
+                            ? old.supplierCostCents()
+                            : command.supplierCostCents();
                     validateSupplier(tx, old.merchantId(), resolvedMode, resolvedSupplier);
                     var next = new ClearanceLot(
                             old.id(),
@@ -368,8 +348,7 @@ public final class ListingLifecycleCases {
                             resolvedMode,
                             resolvedSupplier,
                             resolvedSku,
-                            resolvedCost
-                    );
+                            resolvedCost);
                     tx.save(next, old.version());
                     tx.save(
                             new Listing(
@@ -382,14 +361,11 @@ public final class ListingLifecycleCases {
                                     "PENDING_REVIEW",
                                     "修订披露和价格，须重新审核",
                                     null,
-                                    listing.stockId()
-                            ),
-                            listing.version()
-                    );
+                                    listing.stockId()),
+                            listing.version());
                     s.emit(tx, actor, "ClearanceListingRevised", next);
                     return next;
-                }
-        );
+                });
     }
 
     public WholesaleOffer reviseWholesale(Actor actor, String key, Commands.WholesaleRevise command) {
@@ -403,8 +379,7 @@ public final class ListingLifecycleCases {
                         tx,
                         actor,
                         tx.get(WholesaleOffer.class, command.offerId()).merchantId(),
-                        "merchant.wholesale.edit"
-                ),
+                        "merchant.wholesale.edit"),
                 tx -> {
                     var old = tx.get(WholesaleOffer.class, command.offerId());
                     require(old.version() == command.expectedVersion(), "VERSION_CONFLICT");
@@ -413,9 +388,11 @@ public final class ListingLifecycleCases {
                     require(!listing.state().equals("PUBLISHED"), "SUSPEND_BEFORE_REVISION");
                     s.validation.productImages(tx, actor, command.images());
                     FulfillmentMode resolvedMode = command.fulfillmentMode() == null
-                            ? old.fulfillmentMode() : command.fulfillmentMode();
+                            ? old.fulfillmentMode()
+                            : command.fulfillmentMode();
                     String resolvedSupplier = command.supplierId() == null
-                            ? (resolvedMode == FulfillmentMode.COMPANY_WAREHOUSE ? "" : old.supplierId()) : command.supplierId().strip();
+                            ? (resolvedMode == FulfillmentMode.COMPANY_WAREHOUSE ? "" : old.supplierId())
+                            : command.supplierId().strip();
                     validateSupplier(tx, old.merchantId(), resolvedMode, resolvedSupplier);
                     var next = old.revise(
                             command.title(),
@@ -427,8 +404,7 @@ public final class ListingLifecycleCases {
                             command.fulfillmentMode(),
                             command.supplierId(),
                             command.supplierSkuCode(),
-                            command.supplierCostCents()
-                    );
+                            command.supplierCostCents());
                     tx.save(next, old.version());
                     tx.save(
                             new Listing(
@@ -441,17 +417,15 @@ public final class ListingLifecycleCases {
                                     "PENDING_REVIEW",
                                     "修订内容，须重新审核",
                                     null,
-                                    listing.stockId()
-                            ),
-                            listing.version()
-                    );
+                                    listing.stockId()),
+                            listing.version());
                     s.emit(tx, actor, "WholesaleOfferChanged", next);
                     return next;
-                }
-        );
+                });
     }
 
-    private void validateSupplier(Repository tx, String merchantId, FulfillmentMode fulfillmentMode, String supplierId) {
+    private void validateSupplier(Repository tx, String merchantId, FulfillmentMode fulfillmentMode,
+            String supplierId) {
         FulfillmentMode mode = fulfillmentMode == null ? FulfillmentMode.COMPANY_WAREHOUSE : fulfillmentMode;
         if (mode == FulfillmentMode.SUPPLIER_DROPSHIP) {
             String sid = Checks.text(supplierId, "SUPPLIER_ID", 80);
@@ -462,4 +436,3 @@ public final class ListingLifecycleCases {
         }
     }
 }
-

@@ -18,101 +18,603 @@ import javax.crypto.spec.*;
 import static com.yifulu.market.verification.CoreVerification.*;
 /** 合成 RSA/AES 测试密钥 + 可控 Wire；是真实加解密测试，不是微信官方沙箱或实付验收。 */
 public final class WechatVerification {
-    static KeyPair merchantKey,providerKey;static final RecordJsonCodec JSON=new RecordJsonCodec();static final Clock CLOCK=Clock.fixed(Instant.parse("2026-11-15T00:00:00Z"),ZoneOffset.UTC);static final String APIKEY="01234567890123456789012345678901";static Path tmp;
-    static String pem(String label,byte[] data){return "-----BEGIN "+label+"-----\n"+Base64.getMimeEncoder(64,new byte[]{'\n'}).encodeToString(data)+"\n-----END "+label+"-----\n";}
-    static Map<String,String> signed(String body){String ts=Long.toString(CLOCK.instant().getEpochSecond()),nonce="test-nonce";return Map.of("wechatpay-serial","PUB_KEY_ID_TEST","wechatpay-timestamp",ts,"wechatpay-nonce",nonce,"wechatpay-signature",WechatV3Crypto.sign(providerKey.getPrivate(),ts+"\n"+nonce+"\n"+body+"\n"));}
-    static String encrypt(String text)throws Exception{var cipher=Cipher.getInstance("AES/GCM/NoPadding");cipher.init(Cipher.ENCRYPT_MODE,new SecretKeySpec(APIKEY.getBytes(StandardCharsets.UTF_8),"AES"),new GCMParameterSpec(128,"123456789012".getBytes(StandardCharsets.UTF_8)));cipher.updateAAD("transaction".getBytes(StandardCharsets.UTF_8));return Base64.getEncoder().encodeToString(cipher.doFinal(text.getBytes(StandardCharsets.UTF_8)));}
-    static WechatV3Gateway.Account spec(String mode){return new WechatV3Gateway.Account("a1","merchant","payee",mode,"wx-new","wx-provider","1900000001",mode.equals("PARTNER")?"1900000002":"","SERIAL",tmp.resolve("merchant.pem").toString(),"WX_KEY",Map.of("PUB_KEY_ID_TEST",tmp.resolve("provider.pem").toString()),"https://example.invalid/api/wechat/notify/a1","https://example.invalid/api/wechat/notify/a1","TEST-CONTRACT-NOT-REAL-APPROVAL");}
-    static WechatV3Gateway gateway(String mode,WechatV3Gateway.Wire wire){return new WechatV3Gateway(List.of(spec(mode)),Map.of("WX_KEY",APIKEY,"WECHAT_APP_ID","wx-new"),JSON,CLOCK,wire);}
-    static WechatV3Gateway.WireResponse response(Object value){String body=JSON.encode(value);return new WechatV3Gateway.WireResponse(200,signed(body),body);}
-    static Map<String,Object> payment(String mode){var map=new LinkedHashMap<String,Object>();if(mode.equals("DIRECT")){map.put("appid","wx-new");map.put("mchid","1900000001");}else{map.put("sub_appid","wx-new");map.put("sp_mchid","1900000001");map.put("sub_mchid","1900000002");}map.put("out_trade_no","TRADE1");map.put("transaction_id","WXTX1");map.put("trade_state","SUCCESS");map.put("success_time",CLOCK.instant().toString());map.put("payer",Map.of(mode.equals("DIRECT")?"openid":"sub_openid","openid-test"));map.put("amount",Map.of("total",1000,"currency","CNY"));return map;}
-    static String envelope(String event,Map<String,Object> fact){try{return JSON.encode(Map.of("id","event1","event_type",event,"resource",Map.of("algorithm","AEAD_AES_256_GCM","nonce","123456789012","associated_data","transaction","ciphertext",encrypt(JSON.encode(fact)))));}catch(Exception e){throw new RuntimeException(e);}}
-    static class FakePort implements WechatPayPort {
-        PaymentFact fact;RefundFact refund;boolean unknown;public boolean configured(String m,String p){return true;}
-        public Prepay prepay(PayRequest r){if(unknown)throw new BusinessException("WECHAT_RESULT_UNKNOWN");return new Prepay("1","nonce","prepay_id=test","RSA","test-not-real");}
-        public PaymentFact query(String m,String p,String n){return fact;}
-        public void close(String m,String p,String n){fact=new PaymentFact(m,p,n,null,null,fact.totalCents(),"CNY","CLOSED",null);}
-        public RefundFact refund(RefundRequest r){return refund==null?new RefundFact(r.merchantId(),r.payeeRef(),r.outTradeNo(),r.outRefundNo(),r.transactionId(),"wx-ref",r.totalCents(),r.refundCents(),"CNY","PROCESSING"):refund;}
-        public RefundFact queryRefund(String m,String p,String n){return refund;}
-        public Notification notification(String k,Map<String,String>h,String b){return new Notification("event",refund==null?"TRANSACTION.SUCCESS":"REFUND.SUCCESS",refund==null?fact:null,refund);}
+    static KeyPair merchantKey, providerKey;
+    static final RecordJsonCodec JSON = new RecordJsonCodec();
+    static final Clock CLOCK = Clock.fixed(Instant.parse("2026-11-15T00:00:00Z"), ZoneOffset.UTC);
+    static final String APIKEY = "01234567890123456789012345678901";
+    static Path tmp;
+    static String pem(String label, byte[] data) {
+        return "-----BEGIN " + label + "-----\n" + Base64.getMimeEncoder(64, new byte[]{'\n'}).encodeToString(data)
+                + "\n-----END " + label + "-----\n";
     }
-    static void wechatUser(Fixture f){f.db.transact(tx->{var u=tx.get(UserAccount.class,BUYER.userId());tx.save(new UserAccount(u.id(),u.version()+1,u.login(),u.passwordHash(),"openid-test",java.util.Set.of(),true),u.version());return null;});}
-    static WechatPayPort.PaymentFact fact(Fixture f,PaymentOrder p){return new WechatPayPort.PaymentFact(p.merchantId(),p.payeeRef(),f.s.security.hash(p.id()).substring(0,32),"wx-tx-test","openid-test",p.amountCents(),"CNY","SUCCESS",f.time.instant());}
+    static Map<String, String> signed(String body) {
+        String ts = Long.toString(CLOCK.instant().getEpochSecond()), nonce = "test-nonce";
+        return Map.of("wechatpay-serial", "PUB_KEY_ID_TEST", "wechatpay-timestamp", ts, "wechatpay-nonce", nonce,
+                "wechatpay-signature",
+                WechatV3Crypto.sign(providerKey.getPrivate(), ts + "\n" + nonce + "\n" + body + "\n"));
+    }
+    static String encrypt(String text) throws Exception {
+        var cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(APIKEY.getBytes(StandardCharsets.UTF_8), "AES"),
+                new GCMParameterSpec(128, "123456789012".getBytes(StandardCharsets.UTF_8)));
+        cipher.updateAAD("transaction".getBytes(StandardCharsets.UTF_8));
+        return Base64.getEncoder().encodeToString(cipher.doFinal(text.getBytes(StandardCharsets.UTF_8)));
+    }
+    static WechatV3Gateway.Account spec(String mode) {
+        return new WechatV3Gateway.Account("a1", "merchant", "payee", mode, "wx-new", "wx-provider", "1900000001",
+                mode.equals("PARTNER") ? "1900000002" : "", "SERIAL", tmp.resolve("merchant.pem").toString(), "WX_KEY",
+                Map.of("PUB_KEY_ID_TEST", tmp.resolve("provider.pem").toString()),
+                "https://example.invalid/api/wechat/notify/a1", "https://example.invalid/api/wechat/notify/a1",
+                "TEST-CONTRACT-NOT-REAL-APPROVAL");
+    }
+    static WechatV3Gateway gateway(String mode, WechatV3Gateway.Wire wire) {
+        return new WechatV3Gateway(List.of(spec(mode)), Map.of("WX_KEY", APIKEY, "WECHAT_APP_ID", "wx-new"), JSON,
+                CLOCK, wire);
+    }
+    static WechatV3Gateway.WireResponse response(Object value) {
+        String body = JSON.encode(value);
+        return new WechatV3Gateway.WireResponse(200, signed(body), body);
+    }
+    static Map<String, Object> payment(String mode) {
+        var map = new LinkedHashMap<String, Object>();
+        if (mode.equals("DIRECT")) {
+            map.put("appid", "wx-new");
+            map.put("mchid", "1900000001");
+        } else {
+            map.put("sub_appid", "wx-new");
+            map.put("sp_mchid", "1900000001");
+            map.put("sub_mchid", "1900000002");
+        }
+        map.put("out_trade_no", "TRADE1");
+        map.put("transaction_id", "WXTX1");
+        map.put("trade_state", "SUCCESS");
+        map.put("success_time", CLOCK.instant().toString());
+        map.put("payer", Map.of(mode.equals("DIRECT") ? "openid" : "sub_openid", "openid-test"));
+        map.put("amount", Map.of("total", 1000, "currency", "CNY"));
+        return map;
+    }
+    static String envelope(String event, Map<String, Object> fact) {
+        try {
+            return JSON.encode(Map.of("id", "event1", "event_type", event, "resource",
+                    Map.of("algorithm", "AEAD_AES_256_GCM", "nonce", "123456789012", "associated_data", "transaction",
+                            "ciphertext", encrypt(JSON.encode(fact)))));
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
+    }
+    static class FakePort implements WechatPayPort {
+        PaymentFact fact;
+        RefundFact refund;
+        boolean unknown;
+        public boolean configured(String m, String p) {
+            return true;
+        }
+        public Prepay prepay(PayRequest r) {
+            if (unknown)
+                throw new BusinessException("WECHAT_RESULT_UNKNOWN");
+            return new Prepay("1", "nonce", "prepay_id=test", "RSA", "test-not-real");
+        }
+        public PaymentFact query(String m, String p, String n) {
+            return fact;
+        }
+        public void close(String m, String p, String n) {
+            fact = new PaymentFact(m, p, n, null, null, fact.totalCents(), "CNY", "CLOSED", null);
+        }
+        public RefundFact refund(RefundRequest r) {
+            return refund == null
+                    ? new RefundFact(r.merchantId(), r.payeeRef(), r.outTradeNo(), r.outRefundNo(), r.transactionId(),
+                            "wx-ref", r.totalCents(), r.refundCents(), "CNY", "PROCESSING")
+                    : refund;
+        }
+        public RefundFact queryRefund(String m, String p, String n) {
+            return refund;
+        }
+        public Notification notification(String k, Map<String, String> h, String b) {
+            return new Notification("event", refund == null ? "TRANSACTION.SUCCESS" : "REFUND.SUCCESS",
+                    refund == null ? fact : null, refund);
+        }
+    }
+    static void wechatUser(Fixture f) {
+        f.db.transact(tx -> {
+            var u = tx.get(UserAccount.class, BUYER.userId());
+            tx.save(new UserAccount(u.id(), u.version() + 1, u.login(), u.passwordHash(), "openid-test",
+                    java.util.Set.of(), true), u.version());
+            return null;
+        });
+    }
+    static WechatPayPort.PaymentFact fact(Fixture f, PaymentOrder p) {
+        return new WechatPayPort.PaymentFact(p.merchantId(), p.payeeRef(), f.s.security.hash(p.id()).substring(0, 32),
+                "wx-tx-test", "openid-test", p.amountCents(), "CNY", "SUCCESS", f.time.instant());
+    }
     // ---- 演示模拟渠道（WECHAT_PAY_SIMULATOR_ENABLED）：模拟器 + 真实 WechatPaymentCases；不是实付验收 ----
-    record Sim(Path file,WechatPaySimulator port,PaymentCases pay,WechatPaymentCases wx){}
-    static Sim sim(Fixture f,Path file){var port=new WechatPaySimulator(file,JSON,f.time);var pay=new PaymentCases(f.s,port);return new Sim(file,port,pay,new WechatPaymentCases(f.s,pay,f.after,port));}
-    static Sim sim(Fixture f){return sim(f,tmp.resolve("sim-"+UUID.randomUUID()+".json"));}
-    static PaymentOrder simPayment(Fixture f,Sim x,TradeOrder o){return x.pay().create(BUYER,f.key(),new Commands.PaymentCreate(o.id(),"WECHAT"));}
-    static Map<String,String> runtimeEnv(Path dir,String... pairs){var env=new HashMap<String,String>(Map.of("STORE_BACKEND","file","DATA_DIR",dir.toString(),"PICKUP_SECRET","test-secret-only-not-a-production-credential-123456","LIVE_MODE","false"));for(int i=0;i<pairs.length;i+=2)env.put(pairs[i],pairs[i+1]);return env;}
-    static void refusesStartup(Map<String,String> env,String fragment){try{new com.yifulu.market.app.RuntimeWiring(env).close();throw new AssertionError("Expected startup refusal");}catch(IllegalArgumentException e){yes(e.getMessage().contains(fragment));}}
-    static com.yifulu.market.api.Transport.Response call(com.yifulu.market.app.RuntimeWiring rt,String method,String path,String body){return rt.router.handle(new com.yifulu.market.api.Transport.Request(method,path,Map.of(),Map.of(),body,"127.0.0.1"));}
-    static Map<?,?> data(com.yifulu.market.api.Transport.Response r){return (Map<?,?>)((Map<?,?>)JSON.parse(new String(r.body(),StandardCharsets.UTF_8))).get("data");}
-    static void deleteTree(Path root){try(var walk=Files.walk(root)){walk.sorted(Comparator.reverseOrder()).forEach(p->{try{Files.delete(p);}catch(java.io.IOException e){throw new RuntimeException(e);}});}catch(java.io.IOException e){throw new RuntimeException(e);}}
-    static void withRuntime(Map<String,String> extra,java.util.function.Consumer<com.yifulu.market.app.RuntimeWiring> body){Path dir;try{dir=Files.createTempDirectory("wx-sim-runtime");}catch(java.io.IOException e){throw new RuntimeException(e);}
-        var pairs=extra.entrySet().stream().flatMap(e->java.util.stream.Stream.of(e.getKey(),e.getValue())).toArray(String[]::new);try(var rt=new com.yifulu.market.app.RuntimeWiring(runtimeEnv(dir,pairs))){body.accept(rt);}finally{deleteTree(dir);}}
-    public static void main(String[]args)throws Exception{
-        passed=0;failed=0;failures.clear();var generator=KeyPairGenerator.getInstance("RSA");generator.initialize(2048);merchantKey=generator.generateKeyPair();providerKey=generator.generateKeyPair();tmp=Files.createTempDirectory("wx-crypto-test");Files.writeString(tmp.resolve("merchant.pem"),pem("PRIVATE KEY",merchantKey.getPrivate().getEncoded()));Files.writeString(tmp.resolve("provider.pem"),pem("PUBLIC KEY",providerKey.getPublic().getEncoded()));
-        check("W001_RSA_valid_raw_body",()->WechatV3Crypto.verify(Map.of("PUB_KEY_ID_TEST",providerKey.getPublic()),signed("{\"x\":1}"),"{\"x\":1}",CLOCK));
-        check("W002_RSA_tamper_rejected",()->reject("WECHAT_SIGNATURE_INVALID",()->WechatV3Crypto.verify(Map.of("PUB_KEY_ID_TEST",providerKey.getPublic()),signed("{}"),"{ }",CLOCK)));
-        check("W003_untrusted_serial_rejected",()->reject("WECHAT_SIGNATURE_INVALID",()->WechatV3Crypto.verify(Map.of("OTHER",providerKey.getPublic()),signed("{}"),"{}",CLOCK)));
-        check("W004_old_timestamp_rejected",()->reject("WECHAT_TIMESTAMP_INVALID",()->WechatV3Crypto.verify(Map.of("PUB_KEY_ID_TEST",providerKey.getPublic()),signed("{}"),"{}",Clock.offset(CLOCK,Duration.ofMinutes(6)))));
-        check("W005_signature_probe_rejected",()->{var h=new HashMap<>(signed("{}"));h.put("wechatpay-signature","WECHATPAY/SIGNTEST/invalid");reject("WECHAT_SIGNATURE_INVALID",()->WechatV3Crypto.verify(Map.of("PUB_KEY_ID_TEST",providerKey.getPublic()),h,"{}",CLOCK));});
-        check("W006_AES_GCM_roundtrip",()->{try{eq(WechatV3Crypto.decrypt(APIKEY,"123456789012","transaction",encrypt("中文支付事实")),"中文支付事实");}catch(Exception e){throw new RuntimeException(e);}});
-        check("W007_AES_GCM_wrong_key_rejected",()->{try{String c=encrypt("x");reject("WECHAT_DECRYPTION_FAILED",()->WechatV3Crypto.decrypt("11234567890123456789012345678901","123456789012","transaction",c));}catch(Exception e){throw new RuntimeException(e);}});
-        check("W008_prepay_authorization_and_payload",()->{var g=gateway("DIRECT",(method,path,h,body)->{eq(method,"POST");eq(path,"/v3/pay/transactions/jsapi");var auth=h.get("Authorization");yes(auth.contains("mchid=\"1900000001\""));var parsed=(Map<?,?>)JSON.parse(body);eq(parsed.get("out_trade_no"),"TRADE1");eq(parsed.get("appid"),"wx-new");return response(Map.of("prepay_id","p1"));});var p=g.prepay(new WechatPayPort.PayRequest("merchant","payee","TRADE1",1000,"openid-test","test",CLOCK.instant().plusSeconds(1000)));eq(p.packageValue(),"prepay_id=p1");try{var verifier=Signature.getInstance("SHA256withRSA");verifier.initVerify(merchantKey.getPublic());verifier.update(("wx-new\n"+p.timeStamp()+"\n"+p.nonceStr()+"\n"+p.packageValue()+"\n").getBytes(StandardCharsets.UTF_8));yes(verifier.verify(Base64.getDecoder().decode(p.paySign())));}catch(Exception e){throw new RuntimeException(e);}});
-        check("W009_partner_query_account_payer_mapping",()->{var g=gateway("PARTNER",(m,p,h,b)->{yes(p.contains("sp_mchid=1900000001&sub_mchid=1900000002"));return response(payment("PARTNER"));});eq(g.query("merchant","payee","TRADE1").payerOpenId(),"openid-test");});
-        check("W010_response_signature_required",()->{var g=gateway("DIRECT",(m,p,h,b)->new WechatV3Gateway.WireResponse(200,Map.of(),"{\"prepay_id\":\"x\"}"));reject("WECHAT_SIGNATURE_INVALID",()->g.prepay(new WechatPayPort.PayRequest("merchant","payee","TRADE1",1000,"x","x",CLOCK.instant().plusSeconds(1000))));});
-        check("W011_signed_encrypted_notification",()->{var g=gateway("DIRECT",(m,p,h,b)->response(Map.of()));String raw=envelope("TRANSACTION.SUCCESS",payment("DIRECT"));eq(g.notification("a1",signed(raw),raw).payment().totalCents(),1000L);});
-        check("W012_notification_wrong_merchant_rejected",()->{var data=payment("DIRECT");data.put("mchid","1900000999");String raw=envelope("TRANSACTION.SUCCESS",data);var g=gateway("DIRECT",(m,p,h,b)->response(Map.of()));reject("WECHAT_ACCOUNT_MISMATCH",()->g.notification("a1",signed(raw),raw));});
-        check("W013_partner_refund_callback_no_currency_field",()->{var data=new LinkedHashMap<String,Object>();data.put("sp_mchid","1900000001");data.put("sub_mchid","1900000002");data.put("out_trade_no","TRADE1");data.put("out_refund_no","REF1");data.put("transaction_id","WXTX1");data.put("refund_id","WXREF1");data.put("refund_status","SUCCESS");data.put("amount",Map.of("total",1000,"refund",500));String raw=envelope("REFUND.SUCCESS",data);eq(gateway("PARTNER",(m,p,h,b)->response(Map.of())).notification("a1",signed(raw),raw).refund().currency(),"CNY");});
-        test("W014_prepay_does_not_mark_paid",f->{wechatUser(f);var port=new FakePort();var pay=new PaymentCases(f.s,port);var wx=new WechatPaymentCases(f.s,pay,f.after,port);var o=f.order(f.offer(1,1,10).id(),1);var p=pay.create(BUYER,f.key(),new Commands.PaymentCreate(o.id(),"WECHAT"));wx.prepare(BUYER,p.id());eq(f.get(TradeOrder.class,o.id()).state(),"PENDING_PAYMENT");});
-        test("W015_verified_fact_replay_once",f->{wechatUser(f);var port=new FakePort();var pay=new PaymentCases(f.s,port);var wx=new WechatPaymentCases(f.s,pay,f.after,port);var o=f.order(f.offer(1,1,10).id(),1);var p=pay.create(BUYER,f.key(),new Commands.PaymentCreate(o.id(),"WECHAT"));port.fact=fact(f,p);wx.query(BUYER,p.id());wx.query(BUYER,p.id());eq(f.get(TradeOrder.class,o.id()).state(),"ACTIVE");eq(f.get(TradeOrder.class,o.id()).paymentState(),"PAID");});
-        test("W016_wrong_payer_rejected",f->{wechatUser(f);var port=new FakePort();var pay=new PaymentCases(f.s,port);var wx=new WechatPaymentCases(f.s,pay,f.after,port);var o=f.order(f.offer(1,1,10).id(),1);var p=pay.create(BUYER,f.key(),new Commands.PaymentCreate(o.id(),"WECHAT"));var v=fact(f,p);port.fact=new WechatPayPort.PaymentFact(v.merchantId(),v.payeeRef(),v.outTradeNo(),v.transactionId(),"attacker",v.totalCents(),"CNY","SUCCESS",v.paidAt());reject("PAYMENT_PAYER_MISMATCH",()->wx.query(BUYER,p.id()));eq(f.get(PaymentOrder.class,p.id()).state(),"PENDING");});
-        test("W017_unknown_network_preserves_intent",f->{wechatUser(f);var port=new FakePort();port.unknown=true;var pay=new PaymentCases(f.s,port);var wx=new WechatPaymentCases(f.s,pay,f.after,port);var o=f.order(f.offer(1,1,10).id(),1);var p=pay.create(BUYER,f.key(),new Commands.PaymentCreate(o.id(),"WECHAT"));reject("WECHAT_RESULT_UNKNOWN",()->wx.prepare(BUYER,p.id()));eq(f.get(PaymentOrder.class,p.id()).state(),"PENDING");});
-        test("W018_provider_close_before_stock_release",f->{wechatUser(f);var port=new FakePort();var pay=new PaymentCases(f.s,port);var wx=new WechatPaymentCases(f.s,pay,f.after,port);var o=f.order(f.offer(1,1,10).id(),1);var p=pay.create(BUYER,f.key(),new Commands.PaymentCreate(o.id(),"WECHAT"));pay.cancel(BUYER,f.key(),new Commands.OrderId(o.id()));port.fact=new WechatPayPort.PaymentFact(p.merchantId(),p.payeeRef(),f.s.security.hash(p.id()).substring(0,32),null,null,p.amountCents(),"CNY","NOTPAY",null);wx.close(BUYER,p.id());eq(f.get(TradeOrder.class,o.id()).state(),"CANCELLED");});
-        test("W019_refund_processing_not_success_then_callback",f->{wechatUser(f);var port=new FakePort();var pay=new PaymentCases(f.s,port);var wx=new WechatPaymentCases(f.s,pay,f.after,port);var o=f.order(f.offer(1,1,10).id(),1);var p=pay.create(BUYER,f.key(),new Commands.PaymentCreate(o.id(),"WECHAT"));port.fact=fact(f,p);wx.query(BUYER,p.id());var as=f.refund(o,1);f.after.review(SELLER,f.key(),new Commands.AfterSalesReview(as.id(),true,"已核实"));var ref=f.after.requestRefund(FINANCE,f.key(),new Commands.AfterSalesId(as.id()));eq(wx.executeRefund(FINANCE,ref.id()).state(),"REQUESTED");port.refund=new WechatPayPort.RefundFact(p.merchantId(),p.payeeRef(),f.s.security.hash(p.id()).substring(0,32),f.s.security.hash(ref.id()).substring(0,32),port.fact.transactionId(),"wx-ref",p.amountCents(),ref.amountCents(),"CNY","SUCCESS");wx.notification("unused",Map.of(),"verified-in-adapter-suite");wx.notification("unused",Map.of(),"verified-in-adapter-suite");eq(f.get(RefundOrder.class,ref.id()).state(),"SUCCEEDED");eq(f.get(PaymentOrder.class,p.id()).refundedCents(),ref.amountCents());});
-        check("W020_simulator_off_by_default_health_and_trigger_404",()->withRuntime(Map.of(),rt->{eq(rt.wechat,null);var h=data(call(rt,"GET","/api/health",""));eq(h.get("wechatPayMode"),"DISABLED");eq(h.get("wechatPayments"),false);eq(h.get("wechatPaySimulator"),false);eq(call(rt,"POST","/api/wechat/simulator/pay","{\"paymentId\":\"x\",\"outcome\":\"SUCCESS\"}").status(),404);}));
-        check("W021_startup_refuses_live_mode_with_simulator",()->{try{var dir=Files.createTempDirectory("wx-sim-live");try{refusesStartup(runtimeEnv(dir,"LIVE_MODE","true","STORE_BACKEND","mysql","WECHAT_PAY_SIMULATOR_ENABLED","true"),"LIVE_MODE=true");}finally{deleteTree(dir);}}catch(java.io.IOException e){throw new RuntimeException(e);}});
-        check("W022_startup_refuses_simulator_with_real_merchant_config",()->{try{var dir=Files.createTempDirectory("wx-sim-real");try{
-            refusesStartup(runtimeEnv(dir,"WECHAT_PAY_SIMULATOR_ENABLED","true","WECHAT_PAY_ENABLED","true"),"real WeChat merchant credentials");
-            refusesStartup(runtimeEnv(dir,"WECHAT_PAY_SIMULATOR_ENABLED","true","WECHAT_PAY_ACCOUNTS_FILE","accounts.json"),"real WeChat merchant credentials");
-            refusesStartup(runtimeEnv(dir,"WECHAT_PAY_SIMULATOR_ENABLED","true","WECHAT_MCH_ID","1900000001"),"real WeChat merchant credentials");
-            refusesStartup(runtimeEnv(dir,"WECHAT_PAY_SIMULATOR_ENABLED","true","WECHAT_API_V3_KEY","01234567890123456789012345678901"),"real WeChat merchant credentials");
-            refusesStartup(runtimeEnv(dir,"WECHAT_PAY_SIMULATOR_ENABLED","true","FUNDS_APPROVAL_REF","APPROVAL-1"),"real WeChat merchant credentials");
-        }finally{deleteTree(dir);}}catch(java.io.IOException e){throw new RuntimeException(e);}});
-        check("W023_simulator_enabled_reports_SIMULATOR_and_requires_session",()->withRuntime(Map.of("WECHAT_PAY_SIMULATOR_ENABLED","true"),rt->{yes(rt.wechat.simulator());var h=data(call(rt,"GET","/api/health",""));eq(h.get("wechatPayMode"),"SIMULATOR");eq(h.get("wechatPaySimulator"),true);eq(h.get("wechatPayments"),false);eq(h.get("liveMode"),false);eq(call(rt,"POST","/api/wechat/simulator/pay","{\"paymentId\":\"x\",\"outcome\":\"SUCCESS\"}").status(),401);}));
-        test("W024_prepay_alone_does_not_mark_paid",f->{var x=sim(f);var o=f.order(f.offer(1,1,10).id(),1);var p=simPayment(f,x,o);var pre=x.wx().prepare(BUYER,p.id());eq(pre.signType(),"SIMULATED");eq(f.get(TradeOrder.class,o.id()).state(),"PENDING_PAYMENT");eq(f.get(PaymentOrder.class,p.id()).state(),"PENDING");x.wx().query(BUYER,p.id());eq(f.get(TradeOrder.class,o.id()).state(),"PENDING_PAYMENT");});
-        test("W025_sim_success_reconciles_via_cases_and_replay_idempotent",f->{var x=sim(f);var o=f.order(f.offer(1,1,10).id(),1);var p=simPayment(f,x,o);x.wx().prepare(BUYER,p.id());
-            var paid=x.wx().simulate(BUYER,p.id(),"SUCCESS");eq(paid.state(),"SUCCEEDED");yes(paid.providerTradeNo().startsWith(WechatPaySimulator.PREFIX));
-            var orderAfter=f.get(TradeOrder.class,o.id());eq(orderAfter.paymentState(),"PAID");eq(orderAfter.state(),"ACTIVE");
-            var replay=x.wx().simulate(BUYER,p.id(),"SUCCESS");eq(replay.version(),paid.version());eq(replay.providerTradeNo(),paid.providerTradeNo());
-            var queried=x.wx().query(BUYER,p.id());eq(queried.version(),paid.version());eq(f.get(TradeOrder.class,o.id()).version(),orderAfter.version());
-            var audits=f.db.readOnly(tx->tx.query(com.yifulu.market.domain.operations.Records.AuditEntry.class,new Repository.Query(null,o.merchantId(),null,null,50)));
-            yes(audits.stream().anyMatch(a->a.command().equals("WechatPaymentVerified")&&a.requestKey().equals("simulated-provider-fact-demo-only-not-real-funds")));});
-        test("W026_sim_trigger_owner_only",f->{var x=sim(f);var o=f.order(f.offer(1,1,10).id(),1);var p=simPayment(f,x,o);x.wx().prepare(BUYER,p.id());reject("NOT_FOUND",()->x.wx().simulate(OTHER,p.id(),"SUCCESS"));reject("NOT_FOUND",()->x.wx().simulate(SELLER,p.id(),"SUCCESS"));reject("NOT_FOUND",()->x.wx().simulate(FINANCE,p.id(),"SUCCESS"));eq(f.get(TradeOrder.class,o.id()).state(),"PENDING_PAYMENT");});
-        test("W027_sim_trigger_requires_prepay_and_valid_outcome",f->{var x=sim(f);var o=f.order(f.offer(1,1,10).id(),1);var p=simPayment(f,x,o);reject("WECHAT_SIMULATOR_PREPAY_REQUIRED",()->x.wx().simulate(BUYER,p.id(),"SUCCESS"));x.wx().prepare(BUYER,p.id());reject("INVALID_SIMULATED_OUTCOME",()->x.wx().simulate(BUYER,p.id(),"PAID"));reject("INVALID_SIMULATED_OUTCOME",()->x.wx().simulate(BUYER,p.id(),null));eq(f.get(PaymentOrder.class,p.id()).state(),"PENDING");x.wx().simulate(BUYER,p.id(),"SUCCESS");reject("WECHAT_ORDER_PAID",()->x.wx().simulate(BUYER,p.id(),"CLOSED"));reject("WECHAT_ORDER_PAID",()->x.wx().simulate(BUYER,p.id(),"FAIL"));});
-        test("W028_sim_fail_keeps_unpaid_then_retry_succeeds",f->{var x=sim(f);var o=f.order(f.offer(1,1,10).id(),1);var p=simPayment(f,x,o);x.wx().prepare(BUYER,p.id());eq(x.wx().simulate(BUYER,p.id(),"FAIL").state(),"PENDING");eq(f.get(TradeOrder.class,o.id()).state(),"PENDING_PAYMENT");x.wx().prepare(BUYER,p.id());eq(x.wx().simulate(BUYER,p.id(),"SUCCESS").state(),"SUCCEEDED");eq(f.get(TradeOrder.class,o.id()).paymentState(),"PAID");});
-        test("W029_sim_closed_cancelled_or_expired_order_cannot_be_paid",f->{var x=sim(f);
-            var o1=f.order(f.offer(1,1,10).id(),1);var p1=simPayment(f,x,o1);x.wx().prepare(BUYER,p1.id());f.pay.cancel(BUYER,f.key(),new Commands.OrderId(o1.id()));eq(x.wx().simulate(BUYER,p1.id(),"CLOSED").state(),"CLOSED");eq(f.get(TradeOrder.class,o1.id()).state(),"CANCELLED");
-            reject("ORDER_NOT_PAYABLE",()->x.wx().simulate(BUYER,p1.id(),"SUCCESS"));reject("WECHAT_SIMULATOR_TRADE_CLOSED",()->x.port().simulatePayment(p1.merchantId(),p1.payeeRef(),f.s.security.hash(p1.id()).substring(0,32),"SUCCESS"));
-            var o2=f.order(f.offer(1,1,10).id(),1);var p2=simPayment(f,x,o2);x.wx().prepare(BUYER,p2.id());x.wx().simulate(BUYER,p2.id(),"CLOSED");reject("WECHAT_SIMULATOR_TRADE_CLOSED",()->x.wx().simulate(BUYER,p2.id(),"SUCCESS"));f.pay.cancel(BUYER,f.key(),new Commands.OrderId(o2.id()));eq(x.wx().close(BUYER,p2.id()).state(),"CANCELLED");
-            var o3=f.order(f.offer(1,1,10).id(),1);var p3=simPayment(f,x,o3);f.pay.cancel(BUYER,f.key(),new Commands.OrderId(o3.id()));eq(x.wx().close(BUYER,p3.id()).state(),"CANCELLED");
-            var o4=f.order(f.offer(1,1,10).id(),1);var p4=simPayment(f,x,o4);x.wx().prepare(BUYER,p4.id());f.time.add(3600);reject("ORDER_NOT_PAYABLE",()->x.wx().simulate(BUYER,p4.id(),"SUCCESS"));reject("ORDER_NOT_PAYABLE",()->x.port().simulatePayment(p4.merchantId(),p4.payeeRef(),f.s.security.hash(p4.id()).substring(0,32),"SUCCESS"));eq(f.get(PaymentOrder.class,p4.id()).state(),"PENDING");});
-        test("W030_sim_rejects_any_external_notification",f->{var x=sim(f);var o=f.order(f.offer(1,1,10).id(),1);var p=simPayment(f,x,o);x.wx().prepare(BUYER,p.id());reject("WECHAT_SIMULATOR_NOTIFICATION_REJECTED",()->x.wx().notification("any",Map.of(),"{\"event_type\":\"TRANSACTION.SUCCESS\"}"));eq(f.get(TradeOrder.class,o.id()).state(),"PENDING_PAYMENT");});
-        test("W031_sim_refund_loop_via_execute_and_sweep",f->{var x=sim(f);var o=f.order(f.offer(1,1,10).id(),1);var p=simPayment(f,x,o);x.wx().prepare(BUYER,p.id());x.wx().simulate(BUYER,p.id(),"SUCCESS");
-            var as=f.refund(o,1);f.after.review(SELLER,f.key(),new Commands.AfterSalesReview(as.id(),true,"已核实"));var ref=f.after.requestRefund(FINANCE,f.key(),new Commands.AfterSalesId(as.id()));
-            reject("REFUND_CHANNEL_ADAPTER_REQUIRED",()->f.after.confirmRefund(FINANCE,f.key(),new Commands.RefundConfirm(ref.id(),"MANUAL-NOT-ALLOWED",ref.amountCents())));
-            eq(x.wx().executeRefund(FINANCE,ref.id()).state(),"SUCCEEDED");eq(x.wx().executeRefund(FINANCE,ref.id()).state(),"SUCCEEDED");var done=f.get(RefundOrder.class,ref.id());yes(done.providerRefundNo().startsWith(WechatPaySimulator.PREFIX));eq(f.get(PaymentOrder.class,p.id()).refundedCents(),ref.amountCents());
-            var o2=f.order(f.offer(1,1,10).id(),1);var p2=simPayment(f,x,o2);x.wx().prepare(BUYER,p2.id());x.wx().simulate(BUYER,p2.id(),"SUCCESS");
-            var as2=f.refund(o2,1);f.after.review(SELLER,f.key(),new Commands.AfterSalesReview(as2.id(),true,"已核实"));var ref2=f.after.requestRefund(SELLER,f.key(),new Commands.AfterSalesId(as2.id()));
-            x.wx().sweep();eq(f.get(RefundOrder.class,ref2.id()).state(),"SUCCEEDED");});
-        test("W032_sim_channel_state_survives_restart_and_sweep_commits",f->{var x=sim(f);var o=f.order(f.offer(1,1,10).id(),1);var p=simPayment(f,x,o);x.wx().prepare(BUYER,p.id());x.port().simulatePayment(p.merchantId(),p.payeeRef(),f.s.security.hash(p.id()).substring(0,32),"SUCCESS");
-            var restarted=sim(f,x.file());restarted.wx().sweep();var paid=f.get(PaymentOrder.class,p.id());eq(paid.state(),"SUCCEEDED");eq(paid.providerTradeNo(),x.port().query(p.merchantId(),p.payeeRef(),f.s.security.hash(p.id()).substring(0,32)).transactionId());eq(f.get(TradeOrder.class,o.id()).paymentState(),"PAID");});
-        test("W033_real_port_unchanged_login_required_and_no_sim_trigger",f->{var port=new FakePort();var pay=new PaymentCases(f.s,port);var wx=new WechatPaymentCases(f.s,pay,f.after,port);yes(!wx.simulator());var o=f.order(f.offer(1,1,10).id(),1);var p=pay.create(BUYER,f.key(),new Commands.PaymentCreate(o.id(),"WECHAT"));reject("WECHAT_LOGIN_REQUIRED",()->wx.prepare(BUYER,p.id()));reject("NOT_FOUND",()->wx.simulate(BUYER,p.id(),"SUCCESS"));});
-        test("W034_sim_channel_guards_paid_trade_and_refund_amount",f->{var x=sim(f);var o=f.order(f.offer(1,1,10).id(),1);var p=simPayment(f,x,o);x.wx().prepare(BUYER,p.id());String no=f.s.security.hash(p.id()).substring(0,32);
-            reject("WECHAT_TRADE_NOT_PAID",()->x.port().refund(new WechatPayPort.RefundRequest(p.merchantId(),p.payeeRef(),no,"R1",p.amountCents(),1,null)));x.wx().simulate(BUYER,p.id(),"SUCCESS");
-            reject("WECHAT_ORDER_PAID",()->x.port().close(p.merchantId(),p.payeeRef(),no));reject("ORDER_NOT_PAYABLE",()->x.wx().prepare(BUYER,p.id()));var tx=f.get(PaymentOrder.class,p.id()).providerTradeNo();
-            reject("WECHAT_REFUND_AMOUNT_EXCEEDED",()->x.port().refund(new WechatPayPort.RefundRequest(p.merchantId(),p.payeeRef(),no,"R2",p.amountCents(),p.amountCents()+1,tx)));reject("WECHAT_ACCOUNT_MISMATCH",()->x.port().query("other-merchant",p.payeeRef(),no));});
-        for(Path p:Files.list(tmp).toList())Files.delete(p);Files.delete(tmp);System.out.println("RESULT passed="+passed+" failed="+failed);if(failed>0)throw new AssertionError(failures.toString());
+    record Sim(Path file, WechatPaySimulator port, PaymentCases pay, WechatPaymentCases wx) {}
+    static Sim sim(Fixture f, Path file) {
+        var port = new WechatPaySimulator(file, JSON, f.time);
+        var pay = new PaymentCases(f.s, port);
+        return new Sim(file, port, pay, new WechatPaymentCases(f.s, pay, f.after, port));
+    }
+    static Sim sim(Fixture f) {
+        return sim(f, tmp.resolve("sim-" + UUID.randomUUID() + ".json"));
+    }
+    static PaymentOrder simPayment(Fixture f, Sim x, TradeOrder o) {
+        return x.pay().create(BUYER, f.key(), new Commands.PaymentCreate(o.id(), "WECHAT"));
+    }
+    static Map<String, String> runtimeEnv(Path dir, String... pairs) {
+        var env = new HashMap<String, String>(Map.of("STORE_BACKEND", "file", "DATA_DIR", dir.toString(),
+                "PICKUP_SECRET", "test-secret-only-not-a-production-credential-123456", "LIVE_MODE", "false"));
+        for (int i = 0; i < pairs.length; i += 2)
+            env.put(pairs[i], pairs[i + 1]);
+        return env;
+    }
+    static void refusesStartup(Map<String, String> env, String fragment) {
+        try {
+            new com.yifulu.market.app.RuntimeWiring(env).close();
+            throw new AssertionError("Expected startup refusal");
+        } catch (IllegalArgumentException e) {
+            yes(e.getMessage().contains(fragment));
+        }
+    }
+    static com.yifulu.market.api.Transport.Response call(com.yifulu.market.app.RuntimeWiring rt, String method,
+            String path, String body) {
+        return rt.router.handle(
+                new com.yifulu.market.api.Transport.Request(method, path, Map.of(), Map.of(), body, "127.0.0.1"));
+    }
+    static Map<?, ?> data(com.yifulu.market.api.Transport.Response r) {
+        return (Map<?, ?>) ((Map<?, ?>) JSON.parse(new String(r.body(), StandardCharsets.UTF_8))).get("data");
+    }
+    static void deleteTree(Path root) {
+        try (var walk = Files.walk(root)) {
+            walk.sorted(Comparator.reverseOrder()).forEach(p -> {
+                try {
+                    Files.delete(p);
+                } catch (java.io.IOException e) {
+                    throw new RuntimeException(e);
+                }
+            });
+        } catch (java.io.IOException e) {
+            throw new RuntimeException(e);
+        }
+    }
+    static void withRuntime(Map<String, String> extra,
+            java.util.function.Consumer<com.yifulu.market.app.RuntimeWiring> body) {
+        Path dir;
+        try {
+            dir = Files.createTempDirectory("wx-sim-runtime");
+        } catch (java.io.IOException e) {
+            throw new RuntimeException(e);
+        }
+        var pairs = extra.entrySet().stream().flatMap(e -> java.util.stream.Stream.of(e.getKey(), e.getValue()))
+                .toArray(String[]::new);
+        try (var rt = new com.yifulu.market.app.RuntimeWiring(runtimeEnv(dir, pairs))) {
+            body.accept(rt);
+        } finally {
+            deleteTree(dir);
+        }
+    }
+    public static void main(String[] args) throws Exception {
+        passed = 0;
+        failed = 0;
+        failures.clear();
+        var generator = KeyPairGenerator.getInstance("RSA");
+        generator.initialize(2048);
+        merchantKey = generator.generateKeyPair();
+        providerKey = generator.generateKeyPair();
+        tmp = Files.createTempDirectory("wx-crypto-test");
+        Files.writeString(tmp.resolve("merchant.pem"), pem("PRIVATE KEY", merchantKey.getPrivate().getEncoded()));
+        Files.writeString(tmp.resolve("provider.pem"), pem("PUBLIC KEY", providerKey.getPublic().getEncoded()));
+        check("W001_RSA_valid_raw_body", () -> WechatV3Crypto.verify(Map.of("PUB_KEY_ID_TEST", providerKey.getPublic()),
+                signed("{\"x\":1}"), "{\"x\":1}", CLOCK));
+        check("W002_RSA_tamper_rejected", () -> reject("WECHAT_SIGNATURE_INVALID", () -> WechatV3Crypto
+                .verify(Map.of("PUB_KEY_ID_TEST", providerKey.getPublic()), signed("{}"), "{ }", CLOCK)));
+        check("W003_untrusted_serial_rejected", () -> reject("WECHAT_SIGNATURE_INVALID",
+                () -> WechatV3Crypto.verify(Map.of("OTHER", providerKey.getPublic()), signed("{}"), "{}", CLOCK)));
+        check("W004_old_timestamp_rejected",
+                () -> reject("WECHAT_TIMESTAMP_INVALID",
+                        () -> WechatV3Crypto.verify(Map.of("PUB_KEY_ID_TEST", providerKey.getPublic()), signed("{}"),
+                                "{}", Clock.offset(CLOCK, Duration.ofMinutes(6)))));
+        check("W005_signature_probe_rejected", () -> {
+            var h = new HashMap<>(signed("{}"));
+            h.put("wechatpay-signature", "WECHATPAY/SIGNTEST/invalid");
+            reject("WECHAT_SIGNATURE_INVALID",
+                    () -> WechatV3Crypto.verify(Map.of("PUB_KEY_ID_TEST", providerKey.getPublic()), h, "{}", CLOCK));
+        });
+        check("W006_AES_GCM_roundtrip", () -> {
+            try {
+                eq(WechatV3Crypto.decrypt(APIKEY, "123456789012", "transaction", encrypt("中文支付事实")), "中文支付事实");
+            } catch (Exception e) {
+                throw new RuntimeException(e);
+            }
+        });
+        check("W007_AES_GCM_wrong_key_rejected", () -> {
+            try {
+                String c = encrypt("x");
+                reject("WECHAT_DECRYPTION_FAILED", () -> WechatV3Crypto.decrypt("11234567890123456789012345678901",
+                        "123456789012", "transaction", c));
+            } catch (Exception e) {
+                throw new RuntimeException(e);
+            }
+        });
+        check("W008_prepay_authorization_and_payload", () -> {
+            var g = gateway("DIRECT", (method, path, h, body) -> {
+                eq(method, "POST");
+                eq(path, "/v3/pay/transactions/jsapi");
+                var auth = h.get("Authorization");
+                yes(auth.contains("mchid=\"1900000001\""));
+                var parsed = (Map<?, ?>) JSON.parse(body);
+                eq(parsed.get("out_trade_no"), "TRADE1");
+                eq(parsed.get("appid"), "wx-new");
+                return response(Map.of("prepay_id", "p1"));
+            });
+            var p = g.prepay(new WechatPayPort.PayRequest("merchant", "payee", "TRADE1", 1000, "openid-test", "test",
+                    CLOCK.instant().plusSeconds(1000)));
+            eq(p.packageValue(), "prepay_id=p1");
+            try {
+                var verifier = Signature.getInstance("SHA256withRSA");
+                verifier.initVerify(merchantKey.getPublic());
+                verifier.update(("wx-new\n" + p.timeStamp() + "\n" + p.nonceStr() + "\n" + p.packageValue() + "\n")
+                        .getBytes(StandardCharsets.UTF_8));
+                yes(verifier.verify(Base64.getDecoder().decode(p.paySign())));
+            } catch (Exception e) {
+                throw new RuntimeException(e);
+            }
+        });
+        check("W009_partner_query_account_payer_mapping", () -> {
+            var g = gateway("PARTNER", (m, p, h, b) -> {
+                yes(p.contains("sp_mchid=1900000001&sub_mchid=1900000002"));
+                return response(payment("PARTNER"));
+            });
+            eq(g.query("merchant", "payee", "TRADE1").payerOpenId(), "openid-test");
+        });
+        check("W010_response_signature_required", () -> {
+            var g = gateway("DIRECT",
+                    (m, p, h, b) -> new WechatV3Gateway.WireResponse(200, Map.of(), "{\"prepay_id\":\"x\"}"));
+            reject("WECHAT_SIGNATURE_INVALID", () -> g.prepay(new WechatPayPort.PayRequest("merchant", "payee",
+                    "TRADE1", 1000, "x", "x", CLOCK.instant().plusSeconds(1000))));
+        });
+        check("W011_signed_encrypted_notification", () -> {
+            var g = gateway("DIRECT", (m, p, h, b) -> response(Map.of()));
+            String raw = envelope("TRANSACTION.SUCCESS", payment("DIRECT"));
+            eq(g.notification("a1", signed(raw), raw).payment().totalCents(), 1000L);
+        });
+        check("W012_notification_wrong_merchant_rejected", () -> {
+            var data = payment("DIRECT");
+            data.put("mchid", "1900000999");
+            String raw = envelope("TRANSACTION.SUCCESS", data);
+            var g = gateway("DIRECT", (m, p, h, b) -> response(Map.of()));
+            reject("WECHAT_ACCOUNT_MISMATCH", () -> g.notification("a1", signed(raw), raw));
+        });
+        check("W013_partner_refund_callback_no_currency_field", () -> {
+            var data = new LinkedHashMap<String, Object>();
+            data.put("sp_mchid", "1900000001");
+            data.put("sub_mchid", "1900000002");
+            data.put("out_trade_no", "TRADE1");
+            data.put("out_refund_no", "REF1");
+            data.put("transaction_id", "WXTX1");
+            data.put("refund_id", "WXREF1");
+            data.put("refund_status", "SUCCESS");
+            data.put("amount", Map.of("total", 1000, "refund", 500));
+            String raw = envelope("REFUND.SUCCESS", data);
+            eq(gateway("PARTNER", (m, p, h, b) -> response(Map.of())).notification("a1", signed(raw), raw).refund()
+                    .currency(), "CNY");
+        });
+        test("W014_prepay_does_not_mark_paid", f -> {
+            wechatUser(f);
+            var port = new FakePort();
+            var pay = new PaymentCases(f.s, port);
+            var wx = new WechatPaymentCases(f.s, pay, f.after, port);
+            var o = f.order(f.offer(1, 1, 10).id(), 1);
+            var p = pay.create(BUYER, f.key(), new Commands.PaymentCreate(o.id(), "WECHAT"));
+            wx.prepare(BUYER, p.id());
+            eq(f.get(TradeOrder.class, o.id()).state(), "PENDING_PAYMENT");
+        });
+        test("W015_verified_fact_replay_once", f -> {
+            wechatUser(f);
+            var port = new FakePort();
+            var pay = new PaymentCases(f.s, port);
+            var wx = new WechatPaymentCases(f.s, pay, f.after, port);
+            var o = f.order(f.offer(1, 1, 10).id(), 1);
+            var p = pay.create(BUYER, f.key(), new Commands.PaymentCreate(o.id(), "WECHAT"));
+            port.fact = fact(f, p);
+            wx.query(BUYER, p.id());
+            wx.query(BUYER, p.id());
+            eq(f.get(TradeOrder.class, o.id()).state(), "ACTIVE");
+            eq(f.get(TradeOrder.class, o.id()).paymentState(), "PAID");
+        });
+        test("W016_wrong_payer_rejected", f -> {
+            wechatUser(f);
+            var port = new FakePort();
+            var pay = new PaymentCases(f.s, port);
+            var wx = new WechatPaymentCases(f.s, pay, f.after, port);
+            var o = f.order(f.offer(1, 1, 10).id(), 1);
+            var p = pay.create(BUYER, f.key(), new Commands.PaymentCreate(o.id(), "WECHAT"));
+            var v = fact(f, p);
+            port.fact = new WechatPayPort.PaymentFact(v.merchantId(), v.payeeRef(), v.outTradeNo(), v.transactionId(),
+                    "attacker", v.totalCents(), "CNY", "SUCCESS", v.paidAt());
+            reject("PAYMENT_PAYER_MISMATCH", () -> wx.query(BUYER, p.id()));
+            eq(f.get(PaymentOrder.class, p.id()).state(), "PENDING");
+        });
+        test("W017_unknown_network_preserves_intent", f -> {
+            wechatUser(f);
+            var port = new FakePort();
+            port.unknown = true;
+            var pay = new PaymentCases(f.s, port);
+            var wx = new WechatPaymentCases(f.s, pay, f.after, port);
+            var o = f.order(f.offer(1, 1, 10).id(), 1);
+            var p = pay.create(BUYER, f.key(), new Commands.PaymentCreate(o.id(), "WECHAT"));
+            reject("WECHAT_RESULT_UNKNOWN", () -> wx.prepare(BUYER, p.id()));
+            eq(f.get(PaymentOrder.class, p.id()).state(), "PENDING");
+        });
+        test("W018_provider_close_before_stock_release", f -> {
+            wechatUser(f);
+            var port = new FakePort();
+            var pay = new PaymentCases(f.s, port);
+            var wx = new WechatPaymentCases(f.s, pay, f.after, port);
+            var o = f.order(f.offer(1, 1, 10).id(), 1);
+            var p = pay.create(BUYER, f.key(), new Commands.PaymentCreate(o.id(), "WECHAT"));
+            pay.cancel(BUYER, f.key(), new Commands.OrderId(o.id()));
+            port.fact = new WechatPayPort.PaymentFact(p.merchantId(), p.payeeRef(),
+                    f.s.security.hash(p.id()).substring(0, 32), null, null, p.amountCents(), "CNY", "NOTPAY", null);
+            wx.close(BUYER, p.id());
+            eq(f.get(TradeOrder.class, o.id()).state(), "CANCELLED");
+        });
+        test("W019_refund_processing_not_success_then_callback", f -> {
+            wechatUser(f);
+            var port = new FakePort();
+            var pay = new PaymentCases(f.s, port);
+            var wx = new WechatPaymentCases(f.s, pay, f.after, port);
+            var o = f.order(f.offer(1, 1, 10).id(), 1);
+            var p = pay.create(BUYER, f.key(), new Commands.PaymentCreate(o.id(), "WECHAT"));
+            port.fact = fact(f, p);
+            wx.query(BUYER, p.id());
+            var as = f.refund(o, 1);
+            f.after.review(SELLER, f.key(), new Commands.AfterSalesReview(as.id(), true, "已核实"));
+            var ref = f.after.requestRefund(FINANCE, f.key(), new Commands.AfterSalesId(as.id()));
+            eq(wx.executeRefund(FINANCE, ref.id()).state(), "REQUESTED");
+            port.refund = new WechatPayPort.RefundFact(p.merchantId(), p.payeeRef(),
+                    f.s.security.hash(p.id()).substring(0, 32), f.s.security.hash(ref.id()).substring(0, 32),
+                    port.fact.transactionId(), "wx-ref", p.amountCents(), ref.amountCents(), "CNY", "SUCCESS");
+            wx.notification("unused", Map.of(), "verified-in-adapter-suite");
+            wx.notification("unused", Map.of(), "verified-in-adapter-suite");
+            eq(f.get(RefundOrder.class, ref.id()).state(), "SUCCEEDED");
+            eq(f.get(PaymentOrder.class, p.id()).refundedCents(), ref.amountCents());
+        });
+        check("W020_simulator_off_by_default_health_and_trigger_404", () -> withRuntime(Map.of(), rt -> {
+            eq(rt.wechat, null);
+            var h = data(call(rt, "GET", "/api/health", ""));
+            eq(h.get("wechatPayMode"), "DISABLED");
+            eq(h.get("wechatPayments"), false);
+            eq(h.get("wechatPaySimulator"), false);
+            eq(call(rt, "POST", "/api/wechat/simulator/pay", "{\"paymentId\":\"x\",\"outcome\":\"SUCCESS\"}").status(),
+                    404);
+        }));
+        check("W021_startup_refuses_live_mode_with_simulator", () -> {
+            try {
+                var dir = Files.createTempDirectory("wx-sim-live");
+                try {
+                    refusesStartup(runtimeEnv(dir, "LIVE_MODE", "true", "STORE_BACKEND", "mysql",
+                            "WECHAT_PAY_SIMULATOR_ENABLED", "true"), "LIVE_MODE=true");
+                } finally {
+                    deleteTree(dir);
+                }
+            } catch (java.io.IOException e) {
+                throw new RuntimeException(e);
+            }
+        });
+        check("W022_startup_refuses_simulator_with_real_merchant_config", () -> {
+            try {
+                var dir = Files.createTempDirectory("wx-sim-real");
+                try {
+                    refusesStartup(
+                            runtimeEnv(dir, "WECHAT_PAY_SIMULATOR_ENABLED", "true", "WECHAT_PAY_ENABLED", "true"),
+                            "real WeChat merchant credentials");
+                    refusesStartup(runtimeEnv(dir, "WECHAT_PAY_SIMULATOR_ENABLED", "true", "WECHAT_PAY_ACCOUNTS_FILE",
+                            "accounts.json"), "real WeChat merchant credentials");
+                    refusesStartup(
+                            runtimeEnv(dir, "WECHAT_PAY_SIMULATOR_ENABLED", "true", "WECHAT_MCH_ID", "1900000001"),
+                            "real WeChat merchant credentials");
+                    refusesStartup(runtimeEnv(dir, "WECHAT_PAY_SIMULATOR_ENABLED", "true", "WECHAT_API_V3_KEY",
+                            "01234567890123456789012345678901"), "real WeChat merchant credentials");
+                    refusesStartup(
+                            runtimeEnv(dir, "WECHAT_PAY_SIMULATOR_ENABLED", "true", "FUNDS_APPROVAL_REF", "APPROVAL-1"),
+                            "real WeChat merchant credentials");
+                } finally {
+                    deleteTree(dir);
+                }
+            } catch (java.io.IOException e) {
+                throw new RuntimeException(e);
+            }
+        });
+        check("W023_simulator_enabled_reports_SIMULATOR_and_requires_session",
+                () -> withRuntime(Map.of("WECHAT_PAY_SIMULATOR_ENABLED", "true"), rt -> {
+                    yes(rt.wechat.simulator());
+                    var h = data(call(rt, "GET", "/api/health", ""));
+                    eq(h.get("wechatPayMode"), "SIMULATOR");
+                    eq(h.get("wechatPaySimulator"), true);
+                    eq(h.get("wechatPayments"), false);
+                    eq(h.get("liveMode"), false);
+                    eq(call(rt, "POST", "/api/wechat/simulator/pay", "{\"paymentId\":\"x\",\"outcome\":\"SUCCESS\"}")
+                            .status(), 401);
+                }));
+        test("W024_prepay_alone_does_not_mark_paid", f -> {
+            var x = sim(f);
+            var o = f.order(f.offer(1, 1, 10).id(), 1);
+            var p = simPayment(f, x, o);
+            var pre = x.wx().prepare(BUYER, p.id());
+            eq(pre.signType(), "SIMULATED");
+            eq(f.get(TradeOrder.class, o.id()).state(), "PENDING_PAYMENT");
+            eq(f.get(PaymentOrder.class, p.id()).state(), "PENDING");
+            x.wx().query(BUYER, p.id());
+            eq(f.get(TradeOrder.class, o.id()).state(), "PENDING_PAYMENT");
+        });
+        test("W025_sim_success_reconciles_via_cases_and_replay_idempotent", f -> {
+            var x = sim(f);
+            var o = f.order(f.offer(1, 1, 10).id(), 1);
+            var p = simPayment(f, x, o);
+            x.wx().prepare(BUYER, p.id());
+            var paid = x.wx().simulate(BUYER, p.id(), "SUCCESS");
+            eq(paid.state(), "SUCCEEDED");
+            yes(paid.providerTradeNo().startsWith(WechatPaySimulator.PREFIX));
+            var orderAfter = f.get(TradeOrder.class, o.id());
+            eq(orderAfter.paymentState(), "PAID");
+            eq(orderAfter.state(), "ACTIVE");
+            var replay = x.wx().simulate(BUYER, p.id(), "SUCCESS");
+            eq(replay.version(), paid.version());
+            eq(replay.providerTradeNo(), paid.providerTradeNo());
+            var queried = x.wx().query(BUYER, p.id());
+            eq(queried.version(), paid.version());
+            eq(f.get(TradeOrder.class, o.id()).version(), orderAfter.version());
+            var audits = f.db.readOnly(tx -> tx.query(com.yifulu.market.domain.operations.Records.AuditEntry.class,
+                    new Repository.Query(null, o.merchantId(), null, null, 50)));
+            yes(audits.stream().anyMatch(a -> a.command().equals("WechatPaymentVerified")
+                    && a.requestKey().equals("simulated-provider-fact-demo-only-not-real-funds")));
+        });
+        test("W026_sim_trigger_owner_only", f -> {
+            var x = sim(f);
+            var o = f.order(f.offer(1, 1, 10).id(), 1);
+            var p = simPayment(f, x, o);
+            x.wx().prepare(BUYER, p.id());
+            reject("NOT_FOUND", () -> x.wx().simulate(OTHER, p.id(), "SUCCESS"));
+            reject("NOT_FOUND", () -> x.wx().simulate(SELLER, p.id(), "SUCCESS"));
+            reject("NOT_FOUND", () -> x.wx().simulate(FINANCE, p.id(), "SUCCESS"));
+            eq(f.get(TradeOrder.class, o.id()).state(), "PENDING_PAYMENT");
+        });
+        test("W027_sim_trigger_requires_prepay_and_valid_outcome", f -> {
+            var x = sim(f);
+            var o = f.order(f.offer(1, 1, 10).id(), 1);
+            var p = simPayment(f, x, o);
+            reject("WECHAT_SIMULATOR_PREPAY_REQUIRED", () -> x.wx().simulate(BUYER, p.id(), "SUCCESS"));
+            x.wx().prepare(BUYER, p.id());
+            reject("INVALID_SIMULATED_OUTCOME", () -> x.wx().simulate(BUYER, p.id(), "PAID"));
+            reject("INVALID_SIMULATED_OUTCOME", () -> x.wx().simulate(BUYER, p.id(), null));
+            eq(f.get(PaymentOrder.class, p.id()).state(), "PENDING");
+            x.wx().simulate(BUYER, p.id(), "SUCCESS");
+            reject("WECHAT_ORDER_PAID", () -> x.wx().simulate(BUYER, p.id(), "CLOSED"));
+            reject("WECHAT_ORDER_PAID", () -> x.wx().simulate(BUYER, p.id(), "FAIL"));
+        });
+        test("W028_sim_fail_keeps_unpaid_then_retry_succeeds", f -> {
+            var x = sim(f);
+            var o = f.order(f.offer(1, 1, 10).id(), 1);
+            var p = simPayment(f, x, o);
+            x.wx().prepare(BUYER, p.id());
+            eq(x.wx().simulate(BUYER, p.id(), "FAIL").state(), "PENDING");
+            eq(f.get(TradeOrder.class, o.id()).state(), "PENDING_PAYMENT");
+            x.wx().prepare(BUYER, p.id());
+            eq(x.wx().simulate(BUYER, p.id(), "SUCCESS").state(), "SUCCEEDED");
+            eq(f.get(TradeOrder.class, o.id()).paymentState(), "PAID");
+        });
+        test("W029_sim_closed_cancelled_or_expired_order_cannot_be_paid", f -> {
+            var x = sim(f);
+            var o1 = f.order(f.offer(1, 1, 10).id(), 1);
+            var p1 = simPayment(f, x, o1);
+            x.wx().prepare(BUYER, p1.id());
+            f.pay.cancel(BUYER, f.key(), new Commands.OrderId(o1.id()));
+            eq(x.wx().simulate(BUYER, p1.id(), "CLOSED").state(), "CLOSED");
+            eq(f.get(TradeOrder.class, o1.id()).state(), "CANCELLED");
+            reject("ORDER_NOT_PAYABLE", () -> x.wx().simulate(BUYER, p1.id(), "SUCCESS"));
+            reject("WECHAT_SIMULATOR_TRADE_CLOSED", () -> x.port().simulatePayment(p1.merchantId(), p1.payeeRef(),
+                    f.s.security.hash(p1.id()).substring(0, 32), "SUCCESS"));
+            var o2 = f.order(f.offer(1, 1, 10).id(), 1);
+            var p2 = simPayment(f, x, o2);
+            x.wx().prepare(BUYER, p2.id());
+            x.wx().simulate(BUYER, p2.id(), "CLOSED");
+            reject("WECHAT_SIMULATOR_TRADE_CLOSED", () -> x.wx().simulate(BUYER, p2.id(), "SUCCESS"));
+            f.pay.cancel(BUYER, f.key(), new Commands.OrderId(o2.id()));
+            eq(x.wx().close(BUYER, p2.id()).state(), "CANCELLED");
+            var o3 = f.order(f.offer(1, 1, 10).id(), 1);
+            var p3 = simPayment(f, x, o3);
+            f.pay.cancel(BUYER, f.key(), new Commands.OrderId(o3.id()));
+            eq(x.wx().close(BUYER, p3.id()).state(), "CANCELLED");
+            var o4 = f.order(f.offer(1, 1, 10).id(), 1);
+            var p4 = simPayment(f, x, o4);
+            x.wx().prepare(BUYER, p4.id());
+            f.time.add(3600);
+            reject("ORDER_NOT_PAYABLE", () -> x.wx().simulate(BUYER, p4.id(), "SUCCESS"));
+            reject("ORDER_NOT_PAYABLE", () -> x.port().simulatePayment(p4.merchantId(), p4.payeeRef(),
+                    f.s.security.hash(p4.id()).substring(0, 32), "SUCCESS"));
+            eq(f.get(PaymentOrder.class, p4.id()).state(), "PENDING");
+        });
+        test("W030_sim_rejects_any_external_notification", f -> {
+            var x = sim(f);
+            var o = f.order(f.offer(1, 1, 10).id(), 1);
+            var p = simPayment(f, x, o);
+            x.wx().prepare(BUYER, p.id());
+            reject("WECHAT_SIMULATOR_NOTIFICATION_REJECTED",
+                    () -> x.wx().notification("any", Map.of(), "{\"event_type\":\"TRANSACTION.SUCCESS\"}"));
+            eq(f.get(TradeOrder.class, o.id()).state(), "PENDING_PAYMENT");
+        });
+        test("W031_sim_refund_loop_via_execute_and_sweep", f -> {
+            var x = sim(f);
+            var o = f.order(f.offer(1, 1, 10).id(), 1);
+            var p = simPayment(f, x, o);
+            x.wx().prepare(BUYER, p.id());
+            x.wx().simulate(BUYER, p.id(), "SUCCESS");
+            var as = f.refund(o, 1);
+            f.after.review(SELLER, f.key(), new Commands.AfterSalesReview(as.id(), true, "已核实"));
+            var ref = f.after.requestRefund(FINANCE, f.key(), new Commands.AfterSalesId(as.id()));
+            reject("REFUND_CHANNEL_ADAPTER_REQUIRED", () -> f.after.confirmRefund(FINANCE, f.key(),
+                    new Commands.RefundConfirm(ref.id(), "MANUAL-NOT-ALLOWED", ref.amountCents())));
+            eq(x.wx().executeRefund(FINANCE, ref.id()).state(), "SUCCEEDED");
+            eq(x.wx().executeRefund(FINANCE, ref.id()).state(), "SUCCEEDED");
+            var done = f.get(RefundOrder.class, ref.id());
+            yes(done.providerRefundNo().startsWith(WechatPaySimulator.PREFIX));
+            eq(f.get(PaymentOrder.class, p.id()).refundedCents(), ref.amountCents());
+            var o2 = f.order(f.offer(1, 1, 10).id(), 1);
+            var p2 = simPayment(f, x, o2);
+            x.wx().prepare(BUYER, p2.id());
+            x.wx().simulate(BUYER, p2.id(), "SUCCESS");
+            var as2 = f.refund(o2, 1);
+            f.after.review(SELLER, f.key(), new Commands.AfterSalesReview(as2.id(), true, "已核实"));
+            var ref2 = f.after.requestRefund(SELLER, f.key(), new Commands.AfterSalesId(as2.id()));
+            x.wx().sweep();
+            eq(f.get(RefundOrder.class, ref2.id()).state(), "SUCCEEDED");
+        });
+        test("W032_sim_channel_state_survives_restart_and_sweep_commits", f -> {
+            var x = sim(f);
+            var o = f.order(f.offer(1, 1, 10).id(), 1);
+            var p = simPayment(f, x, o);
+            x.wx().prepare(BUYER, p.id());
+            x.port().simulatePayment(p.merchantId(), p.payeeRef(), f.s.security.hash(p.id()).substring(0, 32),
+                    "SUCCESS");
+            var restarted = sim(f, x.file());
+            restarted.wx().sweep();
+            var paid = f.get(PaymentOrder.class, p.id());
+            eq(paid.state(), "SUCCEEDED");
+            eq(paid.providerTradeNo(), x.port()
+                    .query(p.merchantId(), p.payeeRef(), f.s.security.hash(p.id()).substring(0, 32)).transactionId());
+            eq(f.get(TradeOrder.class, o.id()).paymentState(), "PAID");
+        });
+        test("W033_real_port_unchanged_login_required_and_no_sim_trigger", f -> {
+            var port = new FakePort();
+            var pay = new PaymentCases(f.s, port);
+            var wx = new WechatPaymentCases(f.s, pay, f.after, port);
+            yes(!wx.simulator());
+            var o = f.order(f.offer(1, 1, 10).id(), 1);
+            var p = pay.create(BUYER, f.key(), new Commands.PaymentCreate(o.id(), "WECHAT"));
+            reject("WECHAT_LOGIN_REQUIRED", () -> wx.prepare(BUYER, p.id()));
+            reject("NOT_FOUND", () -> wx.simulate(BUYER, p.id(), "SUCCESS"));
+        });
+        test("W034_sim_channel_guards_paid_trade_and_refund_amount", f -> {
+            var x = sim(f);
+            var o = f.order(f.offer(1, 1, 10).id(), 1);
+            var p = simPayment(f, x, o);
+            x.wx().prepare(BUYER, p.id());
+            String no = f.s.security.hash(p.id()).substring(0, 32);
+            reject("WECHAT_TRADE_NOT_PAID", () -> x.port().refund(
+                    new WechatPayPort.RefundRequest(p.merchantId(), p.payeeRef(), no, "R1", p.amountCents(), 1, null)));
+            x.wx().simulate(BUYER, p.id(), "SUCCESS");
+            reject("WECHAT_ORDER_PAID", () -> x.port().close(p.merchantId(), p.payeeRef(), no));
+            reject("ORDER_NOT_PAYABLE", () -> x.wx().prepare(BUYER, p.id()));
+            var tx = f.get(PaymentOrder.class, p.id()).providerTradeNo();
+            reject("WECHAT_REFUND_AMOUNT_EXCEEDED",
+                    () -> x.port().refund(new WechatPayPort.RefundRequest(p.merchantId(), p.payeeRef(), no, "R2",
+                            p.amountCents(), p.amountCents() + 1, tx)));
+            reject("WECHAT_ACCOUNT_MISMATCH", () -> x.port().query("other-merchant", p.payeeRef(), no));
+        });
+        for (Path p : Files.list(tmp).toList())
+            Files.delete(p);
+        Files.delete(tmp);
+        System.out.println("RESULT passed=" + passed + " failed=" + failed);
+        if (failed > 0)
+            throw new AssertionError(failures.toString());
     }
 }

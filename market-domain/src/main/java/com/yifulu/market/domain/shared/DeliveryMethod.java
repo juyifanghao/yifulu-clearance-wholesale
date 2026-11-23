@@ -8,8 +8,7 @@ import java.util.Set;
 
 /** 订单与商品支持的物流交付方式：快递发货 vs 到店自提。 */
 public enum DeliveryMethod implements CodedEnum {
-    SHIP,
-    PICKUP;
+    SHIP, PICKUP;
 
     @Override
     public String invalidCode() {

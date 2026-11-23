@@ -76,86 +76,71 @@ public final class DashboardQueryService {
                     "ordersCreated", "统计窗口内创建的交易订单笔数",
                     "paidOrders", "统计窗口内已验证到账事实(PaymentOrder=SUCCEEDED)的支付单笔数",
                     "paidGmvCents", "统计窗口内已验证到账事实的实收总额(分)，不含未付意向单或仅上传水单",
-                    "refundedCents", "统计窗口内已确认外部回执(RefundOrder=SUCCEEDED)的退款总额(分)"
-            ));
+                    "refundedCents", "统计窗口内已确认外部回执(RefundOrder=SUCCEEDED)的退款总额(分)"));
             if (selectedScope.equals("platform")) {
                 var merchants = scanAll(tx, Merchant.class, null, null);
                 var vouchers = scanAll(tx, PaymentVoucher.class, null, "SUBMITTED");
                 var reconciliations = scanAll(tx, Reconciliation.class, null, null);
                 result.put(
                         "pendingMerchantReviews",
-                        merchants.stream().filter(merchant -> merchant.state().equals("APPLIED")).count()
-                );
+                        merchants.stream().filter(merchant -> merchant.state().equals("APPLIED")).count());
                 result.put(
                         "activeMerchants",
-                        merchants.stream().filter(merchant -> merchant.state().equals("ACTIVE")).count()
-                );
+                        merchants.stream().filter(merchant -> merchant.state().equals("ACTIVE")).count());
                 result.put(
                         "suspendedMerchants",
-                        merchants.stream().filter(merchant -> merchant.state().equals("SUSPENDED")).count()
-                );
+                        merchants.stream().filter(merchant -> merchant.state().equals("SUSPENDED")).count());
                 result.put(
                         "pendingListingReviews",
-                        listings.stream().filter(listing -> listing.state().equals("PENDING_REVIEW")).count()
-                );
+                        listings.stream().filter(listing -> listing.state().equals("PENDING_REVIEW")).count());
                 result.put(
                         "pendingClearanceReviews",
                         listings.stream()
                                 .filter(listing -> listing.state().equals("PENDING_REVIEW")
                                         && listing.scene().equals("CLEARANCE"))
-                                .count()
-                );
+                                .count());
                 result.put(
                         "pendingWholesaleReviews",
                         listings.stream()
                                 .filter(listing -> listing.state().equals("PENDING_REVIEW")
                                         && listing.scene().equals("WHOLESALE"))
-                                .count()
-                );
+                                .count());
                 result.put(
                         "publishedClearanceListings",
                         listings.stream()
                                 .filter(listing -> listing.state().equals("PUBLISHED")
                                         && listing.scene().equals("CLEARANCE"))
-                                .count()
-                );
+                                .count());
                 result.put(
                         "publishedWholesaleListings",
                         listings.stream()
                                 .filter(listing -> listing.state().equals("PUBLISHED")
                                         && listing.scene().equals("WHOLESALE"))
-                                .count()
-                );
+                                .count());
                 result.put(
                         "suspendedListings",
-                        listings.stream().filter(listing -> listing.state().equals("SUSPENDED")).count()
-                );
+                        listings.stream().filter(listing -> listing.state().equals("SUSPENDED")).count());
                 result.put("pendingBankVouchers", vouchers.size());
                 result.put(
                         "closingOrders",
-                        orders.stream().filter(order -> order.state().equals("CLOSING")).count()
-                );
+                        orders.stream().filter(order -> order.state().equals("CLOSING")).count());
                 result.put(
                         "paymentExceptions",
-                        orders.stream().filter(order -> order.state().equals("PAYMENT_EXCEPTION")).count()
-                );
+                        orders.stream().filter(order -> order.state().equals("PAYMENT_EXCEPTION")).count());
                 result.put(
                         "disputedAfterSales",
-                        afterSales.stream().filter(afterSale -> afterSale.state().equals("DISPUTED")).count()
-                );
+                        afterSales.stream().filter(afterSale -> afterSale.state().equals("DISPUTED")).count());
                 result.put(
                         "pendingRefunds",
                         refunds.stream()
                                 .filter(refund -> refund.state().equals("REQUESTED")
                                         || refund.state().equals("UNKNOWN"))
-                                .count()
-                );
+                                .count());
                 result.put(
                         "reconciliationMismatches",
                         reconciliations.stream()
                                 .filter(reconciliation -> !reconciliation.mismatches().isEmpty())
-                                .count()
-                );
+                                .count());
             } else {
                 var inventory = scanAll(tx, InventoryItem.class, filterMerchant, null);
                 var quotes = scanAll(tx, Quotation.class, filterMerchant, "REQUESTED");
@@ -163,28 +148,23 @@ public final class DashboardQueryService {
                         tx,
                         com.yifulu.market.domain.operations.Records.Appointment.class,
                         filterMerchant,
-                        "REQUESTED"
-                );
+                        "REQUESTED");
                 result.put(
                         "publishedListings",
-                        listings.stream().filter(listing -> listing.state().equals("PUBLISHED")).count()
-                );
+                        listings.stream().filter(listing -> listing.state().equals("PUBLISHED")).count());
                 result.put(
                         "pendingListings",
-                        listings.stream().filter(listing -> listing.state().equals("PENDING_REVIEW")).count()
-                );
+                        listings.stream().filter(listing -> listing.state().equals("PENDING_REVIEW")).count());
                 result.put(
                         "lowStockItems",
-                        inventory.stream().filter(item -> item.available() <= 5).count()
-                );
+                        inventory.stream().filter(item -> item.available() <= 5).count());
                 result.put(
                         "pendingShipments",
                         orders.stream()
                                 .filter(order -> order.state().equals("ACTIVE")
                                         && !order.fulfillmentState().equals("RECEIVED")
                                         && order.refundBudget().held() == 0)
-                                .count()
-                );
+                                .count());
                 result.put("pendingQuotes", quotes.size());
                 result.put("pendingAppointments", appointments.size());
                 result.put(
@@ -192,8 +172,7 @@ public final class DashboardQueryService {
                         afterSales.stream()
                                 .filter(afterSale -> afterSale.state().equals("APPLIED")
                                         || afterSale.state().equals("RETURN_IN_TRANSIT"))
-                                .count()
-                );
+                                .count());
             }
             return result;
         });
@@ -203,8 +182,7 @@ public final class DashboardQueryService {
             ReadRepository tx,
             Class<T> type,
             String merchantId,
-            String state
-    ) {
+            String state) {
         var all = new ArrayList<T>();
         String cursor = null;
         do {
@@ -215,4 +193,3 @@ public final class DashboardQueryService {
         return all;
     }
 }
-

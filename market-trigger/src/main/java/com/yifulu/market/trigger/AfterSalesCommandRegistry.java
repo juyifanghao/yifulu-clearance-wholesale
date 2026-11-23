@@ -5,7 +5,8 @@ import com.yifulu.market.cases.Commands;
 import java.util.List;
 
 public final class AfterSalesCommandRegistry {
-    private AfterSalesCommandRegistry() {}
+    private AfterSalesCommandRegistry() {
+    }
 
     public static List<CommandSpec<?>> commands(AfterSalesCases afterSales) {
         return List.of(
@@ -16,8 +17,6 @@ public final class AfterSalesCommandRegistry {
                 new CommandSpec<>("aftersales.return", Commands.ReturnGoods.class, afterSales::returnGoods),
                 new CommandSpec<>("aftersales.inspect", Commands.ReturnInspect.class, afterSales::inspect),
                 new CommandSpec<>("refund.request", Commands.AfterSalesId.class, afterSales::requestRefund),
-                new CommandSpec<>("refund.confirm", Commands.RefundConfirm.class, afterSales::confirmRefund)
-        );
+                new CommandSpec<>("refund.confirm", Commands.RefundConfirm.class, afterSales::confirmRefund));
     }
 }
-

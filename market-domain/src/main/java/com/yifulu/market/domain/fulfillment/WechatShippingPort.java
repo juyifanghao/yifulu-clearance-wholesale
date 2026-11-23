@@ -22,8 +22,7 @@ public interface WechatShippingPort {
             String itemDesc,
             String receiverContact,
             boolean allDelivered,
-            Instant uploadTime
-    ) {}
+            Instant uploadTime) {}
 
     record UploadResult(boolean accepted, int errCode, String errMsg, String providerTraceId) {}
 }

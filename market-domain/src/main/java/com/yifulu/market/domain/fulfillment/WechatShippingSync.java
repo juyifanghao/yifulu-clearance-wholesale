@@ -28,11 +28,9 @@ public record WechatShippingSync(
         String providerTraceId,
         Instant nextAttemptAt,
         Instant syncedAt,
-        Instant updatedAt
-) implements Aggregate {
+        Instant updatedAt) implements Aggregate {
     public static final Set<String> STATES = Set.of(
-            "PENDING", "SYNCED", "SKIPPED_NON_WECHAT", "SKIPPED_NOT_CONFIGURED", "FAILED", "DEAD"
-    );
+            "PENDING", "SYNCED", "SKIPPED_NON_WECHAT", "SKIPPED_NOT_CONFIGURED", "FAILED", "DEAD");
 
     public WechatShippingSync {
         Checks.text(id, "ID", 100);
@@ -62,8 +60,7 @@ public record WechatShippingSync(
         return new WechatShippingSync(
                 id, version + 1, buyerUserId, merchantId, orderId, shipmentId, paymentId, transactionId,
                 logisticsType, expressCompany, trackingNo, "SYNCED", attempts + 1, "",
-                traceId == null ? "" : traceId.strip(), now, now, now
-        );
+                traceId == null ? "" : traceId.strip(), now, now, now);
     }
 
     public WechatShippingSync markFailed(String error, Instant now) {
@@ -72,12 +69,12 @@ public record WechatShippingSync(
         String nextState = nextAttempts >= 8 ? "DEAD" : "FAILED";
         long delaySeconds = Math.min(3600L, 1L << Math.min(nextAttempts + 2, 12));
         String msg = error == null || error.isBlank() ? "WECHAT_SHIPPING_UPLOAD_FAILED" : error.strip();
-        if (msg.length() > 400) msg = msg.substring(0, 400);
+        if (msg.length() > 400)
+            msg = msg.substring(0, 400);
         return new WechatShippingSync(
                 id, version + 1, buyerUserId, merchantId, orderId, shipmentId, paymentId, transactionId,
                 logisticsType, expressCompany, trackingNo, nextState, nextAttempts, msg,
-                providerTraceId, now.plusSeconds(delaySeconds), syncedAt, now
-        );
+                providerTraceId, now.plusSeconds(delaySeconds), syncedAt, now);
     }
 
     public WechatShippingSync resetForRetry(Instant now) {
@@ -85,7 +82,6 @@ public record WechatShippingSync(
         return new WechatShippingSync(
                 id, version + 1, buyerUserId, merchantId, orderId, shipmentId, paymentId, transactionId,
                 logisticsType, expressCompany, trackingNo, "PENDING", 0, "",
-                providerTraceId, now, syncedAt, now
-        );
+                providerTraceId, now, syncedAt, now);
     }
 }

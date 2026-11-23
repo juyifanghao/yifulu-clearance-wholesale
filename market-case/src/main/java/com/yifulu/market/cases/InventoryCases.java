@@ -24,8 +24,7 @@ public final class InventoryCases {
                         tx,
                         actor,
                         tx.get(InventoryItem.class, command.stockId()).merchantId(),
-                        "merchant.inventory.adjust"
-                ),
+                        "merchant.inventory.adjust"),
                 tx -> {
                     Checks.text(command.reason(), "ADJUSTMENT_REASON", 500);
                     var item = tx.get(InventoryItem.class, command.stockId());
@@ -34,8 +33,6 @@ public final class InventoryCases {
                     tx.save(next, item.version());
                     s.emit(tx, actor, "StockAdjusted", next);
                     return next;
-                }
-        );
+                });
     }
 }
-

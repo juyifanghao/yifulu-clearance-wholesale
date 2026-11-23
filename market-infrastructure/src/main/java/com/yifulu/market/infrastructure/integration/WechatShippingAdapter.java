@@ -44,7 +44,8 @@ public final class WechatShippingAdapter implements WechatShippingPort {
 
     public static WechatShippingAdapter fromEnvironment(Map<String, String> env, Codec codec, Clock clock) {
         boolean enabled = Boolean.parseBoolean(env.getOrDefault("WECHAT_SHIPPING_UPLOAD_ENABLED", "false"));
-        return new WechatShippingAdapter(enabled, env.get("WECHAT_APP_ID"), env.get("WECHAT_APP_SECRET"), codec, clock, null);
+        return new WechatShippingAdapter(enabled, env.get("WECHAT_APP_ID"), env.get("WECHAT_APP_SECRET"), codec, clock,
+                null);
     }
 
     @Override
@@ -76,10 +77,12 @@ public final class WechatShippingAdapter implements WechatShippingPort {
         payload.put("delivery_mode", c.allDelivered() ? 1 : 2);
         payload.put("is_all_delivered", c.allDelivered());
         payload.put("shipping_list", List.of(item));
-        payload.put("upload_time", DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(c.uploadTime().atOffset(ZoneOffset.ofHours(8))));
+        payload.put("upload_time",
+                DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(c.uploadTime().atOffset(ZoneOffset.ofHours(8))));
         payload.put("payer", Map.of("openid", c.payerOpenId()));
 
-        var resp = wire.send("POST", UPLOAD_URL + accessToken, Map.of("Content-Type", "application/json"), codec.encode(payload));
+        var resp = wire.send("POST", UPLOAD_URL + accessToken, Map.of("Content-Type", "application/json"),
+                codec.encode(payload));
         BusinessException.require(resp.status() == 200, "WECHAT_SHIPPING_HTTP_" + resp.status());
         var parsed = (Map<String, Object>) codec.parse(resp.body());
         int errCode = parsed.get("errcode") instanceof Number n ? n.intValue() : -1;
@@ -98,8 +101,7 @@ public final class WechatShippingAdapter implements WechatShippingPort {
                 "grant_type", "client_credential",
                 "appid", appId,
                 "secret", appSecret,
-                "force_refresh", false
-        ));
+                "force_refresh", false));
         var resp = wire.send("POST", TOKEN_URL, Map.of("Content-Type", "application/json"), reqBody);
         BusinessException.require(resp.status() == 200, "WECHAT_TOKEN_HTTP_" + resp.status());
         var parsed = (Map<String, Object>) codec.parse(resp.body());

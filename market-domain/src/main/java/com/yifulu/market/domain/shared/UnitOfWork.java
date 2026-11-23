@@ -2,7 +2,10 @@ package com.yifulu.market.domain.shared;
 import java.util.function.Function;
 /** 一个命令的聚合、库存、回执、审计和 Outbox 必须原子提交。禁止事务内调用外部支付。 */
 public interface UnitOfWork extends AutoCloseable {
-    <T> T transact(Function<Repository,T> work);
-    default <T> T readOnly(Function<ReadRepository,T> work){return transact(work::apply);}
-    default void close(){}
+    <T> T transact(Function<Repository, T> work);
+    default <T> T readOnly(Function<ReadRepository, T> work) {
+        return transact(work::apply);
+    }
+    default void close() {
+    }
 }

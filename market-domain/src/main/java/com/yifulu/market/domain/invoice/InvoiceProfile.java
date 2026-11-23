@@ -21,8 +21,7 @@ public record InvoiceProfile(
         String registerAddress,
         String registerPhone,
         String state,
-        Instant updatedAt
-) implements Aggregate {
+        Instant updatedAt) implements Aggregate {
     public static final Set<String> INVOICE_TYPES = Set.of("NORMAL", "SPECIAL");
     public static final Set<String> BUYER_KINDS = Set.of("ENTERPRISE", "PERSONAL");
     public static final Set<String> STATES = Set.of("ACTIVE", "DELETED");
@@ -39,7 +38,8 @@ public record InvoiceProfile(
         bankAccount = norm(bankAccount);
         registerAddress = norm(registerAddress);
         registerPhone = norm(registerPhone);
-        validateHeader(invoiceType, buyerKind, title, taxId, email, bankName, bankAccount, registerAddress, registerPhone);
+        validateHeader(invoiceType, buyerKind, title, taxId, email, bankName, bankAccount, registerAddress,
+                registerPhone);
         require(STATES.contains(state), "INVALID_INVOICE_PROFILE_STATE");
         Checks.notNull(updatedAt, "UPDATED_AT");
     }
@@ -57,11 +57,11 @@ public record InvoiceProfile(
             String bankName,
             String bankAccount,
             String registerAddress,
-            String registerPhone
-    ) {
+            String registerPhone) {
         require(INVOICE_TYPES.contains(invoiceType), "INVALID_INVOICE_TYPE");
         require(BUYER_KINDS.contains(buyerKind), "INVALID_INVOICE_BUYER_KIND");
-        require(!(invoiceType.equals("SPECIAL") && buyerKind.equals("PERSONAL")), "SPECIAL_INVOICE_REQUIRES_ENTERPRISE");
+        require(!(invoiceType.equals("SPECIAL") && buyerKind.equals("PERSONAL")),
+                "SPECIAL_INVOICE_REQUIRES_ENTERPRISE");
         Checks.text(title, "INVOICE_TITLE", 120);
         if (buyerKind.equals("ENTERPRISE") || invoiceType.equals("SPECIAL")) {
             require(taxId.matches("^[0-9A-Za-z]{15,20}$"), "INVALID_TAX_ID");
@@ -69,7 +69,8 @@ public record InvoiceProfile(
             require(taxId.matches("^[0-9A-Za-z]{15,20}$"), "INVALID_TAX_ID");
         }
         if (!email.isEmpty()) {
-            require(email.length() <= 120 && email.contains("@") && email.contains(".") && !email.contains(" "), "INVALID_INVOICE_EMAIL");
+            require(email.length() <= 120 && email.contains("@") && email.contains(".") && !email.contains(" "),
+                    "INVALID_INVOICE_EMAIL");
         }
         require(bankName.length() <= 120, "INVALID_BANK_NAME");
         require(bankAccount.length() <= 60, "INVALID_BANK_ACCOUNT");
@@ -81,8 +82,7 @@ public record InvoiceProfile(
                             && !bankAccount.isEmpty()
                             && !registerAddress.isEmpty()
                             && !registerPhone.isEmpty(),
-                    "SPECIAL_INVOICE_FIELDS_REQUIRED"
-            );
+                    "SPECIAL_INVOICE_FIELDS_REQUIRED");
         }
     }
 
@@ -101,8 +101,7 @@ public record InvoiceProfile(
             String nextBankAccount,
             String nextRegisterAddress,
             String nextRegisterPhone,
-            Instant now
-    ) {
+            Instant now) {
         require(state.equals("ACTIVE"), "INVOICE_PROFILE_DELETED");
         return new InvoiceProfile(
                 id,
@@ -118,8 +117,7 @@ public record InvoiceProfile(
                 nextRegisterAddress,
                 nextRegisterPhone,
                 "ACTIVE",
-                now
-        );
+                now);
     }
 
     public InvoiceProfile delete(Instant now) {
@@ -138,7 +136,6 @@ public record InvoiceProfile(
                 registerAddress,
                 registerPhone,
                 "DELETED",
-                now
-        );
+                now);
     }
 }

@@ -5,7 +5,7 @@ package com.yifulu.market.domain.payment;
  */
 public interface WechatPaySimulatorPort extends WechatPayPort {
     /** 模拟渠道侧结果：SUCCESS | CLOSED | FAIL | PAYERROR（须先 prepay）。 */
-    void simulatePayment(String merchantId,String payeeRef,String outTradeNo,String outcome);
+    void simulatePayment(String merchantId, String payeeRef, String outTradeNo, String outcome);
     /** 订单尚未 prepay 即进入关单时，在模拟渠道侧封存为 CLOSED，防止后续并发 prepay。 */
-    void sealUncreatedClosed(String merchantId,String payeeRef,String outTradeNo,long amountCents);
+    void sealUncreatedClosed(String merchantId, String payeeRef, String outTradeNo, long amountCents);
 }

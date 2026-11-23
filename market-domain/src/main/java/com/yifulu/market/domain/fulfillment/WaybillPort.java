@@ -20,8 +20,8 @@ public interface WaybillPort {
             String receiverName,
             String receiverPhone,
             String receiverAddress,
-            String itemSummary
-    ) {}
+            String itemSummary) {}
 
-    record WaybillResult(String provider, String waybillId, String carrierCode, String trackingNo, String printPayload) {}
+    record WaybillResult(String provider, String waybillId, String carrierCode, String trackingNo,
+            String printPayload) {}
 }

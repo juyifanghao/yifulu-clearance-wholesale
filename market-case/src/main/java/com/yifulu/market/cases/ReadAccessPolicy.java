@@ -13,8 +13,8 @@ import static com.yifulu.market.types.BusinessException.require;
 public final class ReadAccessPolicy {
     public record ListScope(String ownerId, String merchantId) {}
 
-    private static final Set<String> BUYER_VIEWS =
-            Set.of("listings", "inventory", "offers", "lots", "mixed", "reviews", "storefronts", "pickupPoints", "categories", "suppliers", "dispatches", "wechatShipping");
+    private static final Set<String> BUYER_VIEWS = Set.of("listings", "inventory", "offers", "lots", "mixed", "reviews",
+            "storefronts", "pickupPoints", "categories", "suppliers", "dispatches", "wechatShipping");
     private final CaseSupport s;
 
     public ReadAccessPolicy(CaseSupport support) {
@@ -26,8 +26,7 @@ public final class ReadAccessPolicy {
             Actor actor,
             String view,
             String scope,
-            String merchantId
-    ) {
+            String merchantId) {
         return listScope(tx, actor, view, scope, merchantId, null);
     }
 
@@ -37,8 +36,7 @@ public final class ReadAccessPolicy {
             String view,
             String scope,
             String merchantId,
-            String supplierId
-    ) {
+            String supplierId) {
         s.user(tx, actor);
         String owner = null;
         String merchant = null;
@@ -85,7 +83,8 @@ public final class ReadAccessPolicy {
             if (supplierId != null && !supplierId.isBlank()) {
                 String sid = Checks.text(supplierId, "SUPPLIER_ID", 80);
                 s.supplier(tx, actor, sid);
-                if (view.equals("dispatches")) owner = sid;
+                if (view.equals("dispatches"))
+                    owner = sid;
             } else {
                 require(!s.activeSupplierIds(tx, actor).isEmpty(), "FORBIDDEN");
             }
@@ -126,9 +125,7 @@ public final class ReadAccessPolicy {
                                 "platform.merchant.review",
                                 "platform.clearance.review",
                                 "platform.wholesale.review",
-                                "platform.audit.read"
-                        )
-                )) {
+                                "platform.audit.read"))) {
             return;
         }
         if (kind.equals("storefronts") && s.hasPlatformPermission(tx, actor, "platform.merchant.review")) {
@@ -138,8 +135,7 @@ public final class ReadAccessPolicy {
                 && s.hasPlatformAny(
                         tx,
                         actor,
-                        Set.of("platform.merchant.review", "platform.order.read", "platform.catalog.manage")
-                )) {
+                        Set.of("platform.merchant.review", "platform.order.read", "platform.catalog.manage"))) {
             return;
         }
         if (kind.equals("merchants") && s.hasPlatformPermission(tx, actor, "platform.merchant.review")) {
@@ -149,16 +145,14 @@ public final class ReadAccessPolicy {
                 && s.hasPlatformAny(
                         tx,
                         actor,
-                        Set.of("platform.clearance.review", "platform.catalog.manage")
-                )) {
+                        Set.of("platform.clearance.review", "platform.catalog.manage"))) {
             return;
         }
         if (Set.of("offers", "mixed").contains(kind)
                 && s.hasPlatformAny(
                         tx,
                         actor,
-                        Set.of("platform.wholesale.review", "platform.catalog.manage")
-                )) {
+                        Set.of("platform.wholesale.review", "platform.catalog.manage"))) {
             return;
         }
         if (kind.equals("listings")) {
@@ -173,8 +167,7 @@ public final class ReadAccessPolicy {
                 && s.hasPlatformAny(
                         tx,
                         actor,
-                        Set.of("platform.payment.verify", "platform.reconciliation.read")
-                )) {
+                        Set.of("platform.payment.verify", "platform.reconciliation.read"))) {
             return;
         }
         if (kind.equals("reconciliation")
@@ -185,12 +178,12 @@ public final class ReadAccessPolicy {
                 && s.hasPlatformAny(
                         tx,
                         actor,
-                        Set.of("platform.order.read", "platform.aftersales.decide", "platform.payment.verify")
-                )) {
+                        Set.of("platform.order.read", "platform.aftersales.decide", "platform.payment.verify"))) {
             return;
         }
         if (kind.equals("shipments")) {
-            if (s.hasPlatformPermission(tx, actor, "platform.order.read")) return;
+            if (s.hasPlatformPermission(tx, actor, "platform.order.read"))
+                return;
             if (target instanceof Shipment sh
                     && sh.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP
                     && s.isActiveSupplierMember(tx, actor, sh.supplierId())) {
@@ -198,16 +191,19 @@ public final class ReadAccessPolicy {
             }
         }
         if (kind.equals("dispatches")) {
-            if (s.hasPlatformAny(tx, actor, Set.of("platform.order.read", "platform.reconciliation.read"))) return;
+            if (s.hasPlatformAny(tx, actor, Set.of("platform.order.read", "platform.reconciliation.read")))
+                return;
             if (target instanceof FulfillmentDispatch d && s.isActiveSupplierMember(tx, actor, d.supplierId())) {
                 return;
             }
         }
         if (kind.equals("suppliers")
-                && s.hasPlatformAny(tx, actor, Set.of("platform.merchant.review", "platform.order.read", "platform.reconciliation.read"))) {
+                && s.hasPlatformAny(tx, actor,
+                        Set.of("platform.merchant.review", "platform.order.read", "platform.reconciliation.read"))) {
             return;
         }
-        if (kind.equals("wechatShipping") && s.hasPlatformAny(tx, actor, Set.of("platform.payment.verify", "platform.order.read"))) {
+        if (kind.equals("wechatShipping")
+                && s.hasPlatformAny(tx, actor, Set.of("platform.payment.verify", "platform.order.read"))) {
             return;
         }
         if (kind.equals("aftersales")
@@ -226,8 +222,7 @@ public final class ReadAccessPolicy {
                         : Set.of(
                                 "merchant.wholesale.create",
                                 "merchant.wholesale.edit",
-                                "merchant.inventory.read"
-                        );
+                                "merchant.inventory.read");
                 if (s.hasMerchantAny(tx, actor, target.merchantId(), permissions)) {
                     return;
                 }
@@ -236,8 +231,7 @@ public final class ReadAccessPolicy {
                             tx,
                             actor,
                             target.merchantId(),
-                            merchantReadPermissions(kind)
-                    )) {
+                            merchantReadPermissions(kind))) {
                 return;
             }
         }
@@ -250,8 +244,7 @@ public final class ReadAccessPolicy {
             case "pickupPoints" -> s.platformAny(
                     tx,
                     actor,
-                    Set.of("platform.merchant.review", "platform.order.read", "platform.catalog.manage")
-            );
+                    Set.of("platform.merchant.review", "platform.order.read", "platform.catalog.manage"));
             case "reviews" -> s.platformAny(
                     tx,
                     actor,
@@ -259,51 +252,41 @@ public final class ReadAccessPolicy {
                             "platform.merchant.review",
                             "platform.clearance.review",
                             "platform.wholesale.review",
-                            "platform.audit.read"
-                    )
-            );
+                            "platform.audit.read"));
             case "lots" -> s.platformAny(
                     tx,
                     actor,
-                    Set.of("platform.clearance.review", "platform.catalog.manage")
-            );
+                    Set.of("platform.clearance.review", "platform.catalog.manage"));
             case "offers", "mixed" -> s.platformAny(
                     tx,
                     actor,
-                    Set.of("platform.wholesale.review", "platform.catalog.manage")
-            );
+                    Set.of("platform.wholesale.review", "platform.catalog.manage"));
             case "listings" -> s.platformAny(
                     tx,
                     actor,
                     Set.of(
                             "platform.clearance.review",
                             "platform.wholesale.review",
-                            "platform.catalog.manage"
-                    )
-            );
+                            "platform.catalog.manage"));
             case "wechatShipping" -> s.platformAny(tx, actor, Set.of("platform.payment.verify", "platform.order.read"));
             case "payments", "vouchers", "refunds", "invoices" -> s.platformAny(
                     tx,
                     actor,
-                    Set.of("platform.payment.verify", "platform.reconciliation.read")
-            );
+                    Set.of("platform.payment.verify", "platform.reconciliation.read"));
             case "reconciliation" -> s.platform(tx, actor, "platform.reconciliation.read");
             case "aftersales" -> s.platform(tx, actor, "platform.aftersales.decide");
             case "orders", "shipments" -> s.platformAny(
                     tx,
                     actor,
-                    Set.of("platform.order.read", "platform.aftersales.decide")
-            );
+                    Set.of("platform.order.read", "platform.aftersales.decide"));
             case "suppliers" -> s.platformAny(
                     tx,
                     actor,
-                    Set.of("platform.merchant.review", "platform.order.read", "platform.reconciliation.read")
-            );
+                    Set.of("platform.merchant.review", "platform.order.read", "platform.reconciliation.read"));
             case "dispatches" -> s.platformAny(
                     tx,
                     actor,
-                    Set.of("platform.order.read", "platform.reconciliation.read")
-            );
+                    Set.of("platform.order.read", "platform.reconciliation.read"));
             default -> throw new BusinessException("FORBIDDEN");
         }
     }
@@ -313,20 +296,17 @@ public final class ReadAccessPolicy {
             case "lots" -> Set.of(
                     "merchant.clearance.create",
                     "merchant.clearance.edit",
-                    "merchant.inventory.read"
-            );
+                    "merchant.inventory.read");
             case "offers", "mixed" -> Set.of(
                     "merchant.wholesale.create",
                     "merchant.wholesale.edit",
-                    "merchant.inventory.read"
-            );
+                    "merchant.inventory.read");
             case "listings" -> Set.of(
                     "merchant.clearance.create",
                     "merchant.clearance.edit",
                     "merchant.wholesale.create",
                     "merchant.wholesale.edit",
-                    "merchant.inventory.read"
-            );
+                    "merchant.inventory.read");
             case "inventory" -> Set.of("merchant.inventory.read", "merchant.inventory.adjust");
             case "quotes", "appointments" -> Set.of("merchant.quote.read", "merchant.quote.reply");
             case "roles", "roleBindings" -> Set.of("merchant.staff.manage");
@@ -336,28 +316,24 @@ public final class ReadAccessPolicy {
                     "merchant.order.read",
                     "merchant.order.ship",
                     "merchant.pickup.verify",
-                    "merchant.staff.manage"
-            );
+                    "merchant.staff.manage");
             case "reviews" -> Set.of(
                     "merchant.clearance.create",
                     "merchant.clearance.edit",
                     "merchant.wholesale.create",
                     "merchant.wholesale.edit",
                     "merchant.shop.edit",
-                    "merchant.staff.manage"
-            );
+                    "merchant.staff.manage");
             case "aftersales", "payments", "refunds" -> Set.of(
                     "merchant.aftersales.read",
                     "merchant.aftersales.review",
-                    "merchant.refund.request"
-            );
+                    "merchant.refund.request");
             case "invoices" -> Set.of("merchant.order.read");
             case "wechatShipping" -> Set.of("merchant.order.read", "merchant.order.ship");
             case "orders", "shipments" -> Set.of(
                     "merchant.order.read",
                     "merchant.order.ship",
-                    "merchant.pickup.verify"
-            );
+                    "merchant.pickup.verify");
             case "suppliers" -> Set.of(
                     "merchant.staff.manage",
                     "merchant.order.read",
@@ -365,14 +341,11 @@ public final class ReadAccessPolicy {
                     "merchant.wholesale.create",
                     "merchant.wholesale.edit",
                     "merchant.clearance.create",
-                    "merchant.clearance.edit"
-            );
+                    "merchant.clearance.edit");
             case "dispatches" -> Set.of(
                     "merchant.order.read",
-                    "merchant.order.ship"
-            );
+                    "merchant.order.ship");
             default -> throw new BusinessException("FORBIDDEN");
         };
     }
 }
-
