@@ -720,6 +720,24 @@ button:disabled {
   gap: 2px;
   min-width: 0;
 }
+.finance-invoices-table .data-tr > span:not(.row-actions) > b,
+.finance-invoices-table .data-tr > span:not(.row-actions) > small,
+.finance-wxship-table .data-tr > span:not(.row-actions) > b,
+.finance-wxship-table .data-tr > span:not(.row-actions) > small,
+.supplier-list-table .data-tr > span:not(.row-actions) > b,
+.supplier-list-table .data-tr > span:not(.row-actions) > small,
+.supplier-dispatch-table .data-tr > span:not(.row-actions) > b,
+.supplier-dispatch-table .data-tr > span:not(.row-actions) > small,
+.supplier-recon-table .data-tr > span:not(.row-actions) > b,
+.supplier-recon-table .data-tr > span:not(.row-actions) > small,
+.supplier-portal-dispatch-table .data-tr > span:not(.row-actions) > b,
+.supplier-portal-dispatch-table .data-tr > span:not(.row-actions) > small,
+.supplier-portal-shipment-table .data-tr > span:not(.row-actions) > b,
+.supplier-portal-shipment-table .data-tr > span:not(.row-actions) > small {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
 .supplier-recon-toolbar {
   padding: 12px 16px;
   border-bottom: 1px solid #eef1f5;

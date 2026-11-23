@@ -677,7 +677,7 @@ public final class CoreVerification {
             var off=f.listings.wholesale(SELLER,f.key(),new Commands.WholesaleCreate(
                     f.merchant.id(),"spu-drop","sku-drop-1","直发纸箱","GENERAL","箱",1,1,
                     List.of(new WholesaleOffer.Tier(1,1200)),"",Set.of("SHIP"),200,"说明",List.of(img.id()),20,Map.of(),
-                    "SUPPLIER_DROPSHIP",sup.id(),"SUP-SKU-01",850L));
+                    "SUPPLIER_DROPSHIP",sup.id(),"SUP-SKU-01",87654321L));
             f.listings.reviewListing(REVIEWER,f.key(),new Commands.ListingReview(off.id(),off.version(),true,"通过"));
             // 公开详情不暴露 supplierId / supplierSkuCode / supplierCostCents
             var detail=f.query.detail(off.id());
@@ -688,7 +688,7 @@ public final class CoreVerification {
             eq(order.lines().get(0).fulfillmentMode(),"SUPPLIER_DROPSHIP");
             eq(order.lines().get(0).supplierId(),sup.id());
             yes(!order.lines().get(0).disclosureSnapshot().contains("supplierCostCents"));
-            yes(!order.lines().get(0).disclosureSnapshot().contains("850"));
+            yes(!order.lines().get(0).disclosureSnapshot().contains("87654321")&&!order.lines().get(0).disclosureSnapshot().contains("SUP-SKU-01"));
             // 停用供应商后不能再新建关联直发商品
             f.suppliers.setState(SELLER,f.key(),new Commands.SupplierStateChange(sup.id(),"DISABLED","暂停合作"));
             reject("SUPPLIER_NOT_ACTIVE",()->f.listings.wholesale(SELLER,f.key(),new Commands.WholesaleCreate(

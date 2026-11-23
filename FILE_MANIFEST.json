@@ -189,8 +189,8 @@
     },
     {
       "path": "clients/admin-web/src/pages/merchant/MerchantDashboardPage.tsx",
-      "bytes": 24644,
-      "sha256": "b97e09ac9044c6a993c0b07c0e3da90074cc16e92c74029a9a2c7d3392a5afd8"
+      "bytes": 24640,
+      "sha256": "50b4fed8657b9f1c0c92e5f9af49806f8544c30bb0a4ce42101ebca44d197eae"
     },
     {
       "path": "clients/admin-web/src/pages/merchant/OffersPage.tsx",
@@ -294,8 +294,8 @@
     },
     {
       "path": "clients/admin-web/src/styles.css",
-      "bytes": 73154,
-      "sha256": "bb081a1571268a123665e5c3189ed3e6c5ea5c86acaed8c34c40f844443a11e8"
+      "bytes": 74156,
+      "sha256": "c8828b890c15d95005e9f0864b5843a8cda62228a4aad21fac2d64394a93ea7a"
     },
     {
       "path": "clients/admin-web/src/types.ts",
@@ -1849,8 +1849,8 @@
     },
     {
       "path": "verification/java/com/yifulu/market/verification/CoreVerification.java",
-      "bytes": 150482,
-      "sha256": "7183d1fef074ff5bdaa3dea6b4ad09fb83d58109b8ec3216506d768c64b084c7"
+      "bytes": 150559,
+      "sha256": "038f92c55ff4fc2ba39349938acd1afa6722567471a92975a6b1a39a09f71487"
     },
     {
       "path": "verification/java/com/yifulu/market/verification/MySqlVerification.java",
