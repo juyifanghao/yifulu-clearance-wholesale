@@ -5,6 +5,26 @@ const fs = require("fs"),
   assert = require("assert");
 const root = path.resolve(__dirname, "../..");
 const mini = path.join(root, "clients/mini-program");
+const webSrcRoot = path.join(root, "clients/admin-web/src");
+function listWebDirFiles(relDir) {
+  const fullDir = path.join(webSrcRoot, relDir);
+  if (!fs.existsSync(fullDir)) return [];
+  return fs
+    .readdirSync(fullDir)
+    .filter((f) => f.endsWith(".ts") || f.endsWith(".tsx"))
+    .sort()
+    .map((f) => [
+      `${relDir}/${f}`,
+      fs.readFileSync(path.join(fullDir, f), "utf8"),
+    ]);
+}
+function readWebBundle(entryRel, subDirRel) {
+  const parts = [fs.readFileSync(path.join(webSrcRoot, entryRel), "utf8")];
+  for (const [, text] of listWebDirFiles(subDirRel)) {
+    parts.push(text);
+  }
+  return parts.join("\n");
+}
 let pass = 0,
   fail = 0;
 const rows = [];
@@ -1662,17 +1682,17 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
     "C032",
     "管理端平台治理与财务工作台全部对接真实命令契约并明确标注模拟资金通道",
     () => {
-      const management = fs.readFileSync(
-        path.join(root, "clients/admin-web/src/pages/Management.tsx"),
-        "utf8",
+      const management = readWebBundle(
+        "pages/Management.tsx",
+        "pages/management",
       );
       const products = fs.readFileSync(
         path.join(root, "clients/admin-web/src/pages/Products.tsx"),
         "utf8",
       );
-      const finance = fs.readFileSync(
-        path.join(root, "clients/admin-web/src/pages/PlatformFinancePage.tsx"),
-        "utf8",
+      const finance = readWebBundle(
+        "pages/PlatformFinancePage.tsx",
+        "pages/finance",
       );
       const apiSrc = fs.readFileSync(
         path.join(root, "clients/admin-web/src/services/api.ts"),
@@ -1771,11 +1791,21 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
         "clients/admin-web/src/pages/Management.tsx",
         "clients/admin-web/src/pages/Products.tsx",
         "clients/admin-web/src/pages/PlatformFinancePage.tsx",
+        "clients/admin-web/src/constants/domainLabels.ts",
       ]) {
         const text = fs.readFileSync(path.join(root, rel), "utf8");
         assert(
           !text.includes("style={{"),
           `${rel} must not use inline style={{}} under strict style-src 'self' CSP`,
+        );
+      }
+      for (const [subRel, text] of [
+        ...listWebDirFiles("pages/management"),
+        ...listWebDirFiles("pages/finance"),
+      ]) {
+        assert(
+          !text.includes("style={{"),
+          `clients/admin-web/src/${subRel} must not use inline style={{}} under strict style-src 'self' CSP`,
         );
       }
     },
@@ -1784,9 +1814,9 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
     "C034",
     "管理端完整对接代发供应商、独立供应商门户、自营开票与微信发货同步真实契约且无CSP内联样式",
     () => {
-      const finance = fs.readFileSync(
-        path.join(root, "clients/admin-web/src/pages/PlatformFinancePage.tsx"),
-        "utf8",
+      const finance = readWebBundle(
+        "pages/PlatformFinancePage.tsx",
+        "pages/finance",
       );
       const suppliers = fs.readFileSync(
         path.join(root, "clients/admin-web/src/pages/merchant/SuppliersPage.tsx"),
@@ -2281,6 +2311,9 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
         ["InquiriesPage.tsx", inqSrc],
         ["MerchantAfterSalesPage.tsx", mAfSrc],
         ["SuppliersPage.tsx", supSrc],
+        ["constants/domainLabels.ts", readWeb("constants/domainLabels.ts")],
+        ...listWebDirFiles("pages/management"),
+        ...listWebDirFiles("pages/finance"),
       ];
       const forbiddenJargon = [
         "将在后续步骤提供",
@@ -2301,6 +2334,57 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
       }
     },
   );
+  await test(
+    "C038",
+    "管理端大页面已完成按领域子模块拆分与共享枚举字典收敛（单文件行数门禁）",
+    () => {
+      const mgmtLines = fs
+        .readFileSync(path.join(webSrcRoot, "pages/Management.tsx"), "utf8")
+        .split(/\r?\n/).length;
+      const finLines = fs
+        .readFileSync(
+          path.join(webSrcRoot, "pages/PlatformFinancePage.tsx"),
+          "utf8",
+        )
+        .split(/\r?\n/).length;
+      assert(
+        mgmtLines <= 50,
+        `Management.tsx barrel should be <=50 lines, got ${mgmtLines}`,
+      );
+      assert(
+        finLines <= 600,
+        `PlatformFinancePage.tsx coordinator should be <=600 lines, got ${finLines}`,
+      );
+      const mgmtSubFiles = listWebDirFiles("pages/management");
+      const finSubFiles = listWebDirFiles("pages/finance");
+      assert.strictEqual(mgmtSubFiles.length, 7, "expected 7 management sub-pages");
+      assert.strictEqual(finSubFiles.length, 5, "expected 5 finance sub-sections");
+      for (const [subRel, text] of [...mgmtSubFiles, ...finSubFiles]) {
+        const lineCount = text.split(/\r?\n/).length;
+        assert(
+          lineCount <= 1000,
+          `${subRel} should stay <=1000 lines for parallel Agent safety, got ${lineCount}`,
+        );
+      }
+      const labelsSrc = fs.readFileSync(
+        path.join(webSrcRoot, "constants/domainLabels.ts"),
+        "utf8",
+      );
+      for (const sym of [
+        "PAYMENT_STATE_LABEL",
+        "AFTERSALES_RAW_LABEL",
+        "ACTOR_ROLE_LABEL",
+        "ROLE_CODE_LABEL",
+        "INVOICE_STATE_LABEL",
+        "WECHAT_SHIPPING_SYNC_STATE_LABEL",
+      ]) {
+        assert(
+          labelsSrc.includes(`export const ${sym}`),
+          `domainLabels.ts must export ${sym}`,
+        );
+      }
+    },
+  );
   const result = {
     passed: pass,
     failed: fail,
@@ -2308,8 +2392,10 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
       "Node VM with actual client JS and Mock wx/API. NOT WeChat Developer Tools, NOT browser UI acceptance.",
     checks: rows,
   };
+  const resultsDir = path.join(root, "verification/results");
+  fs.mkdirSync(resultsDir, { recursive: true });
   fs.writeFileSync(
-    path.join(root, "verification/results/client-summary.json"),
+    path.join(resultsDir, "client-summary.json"),
     JSON.stringify(result, null, 2),
   );
   console.log("RESULT passed=" + pass + " failed=" + fail);

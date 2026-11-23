@@ -2,3 +2,6 @@
 # Enable locally via:
 #   git config blame.ignoreRevsFile .git-blame-ignore-revs
 # (GitHub web UI respects this file automatically.)
+
+# PR #27: Spotless Java formatting across market-* and verification/java
+5be3cf1105a593be37649fc6797132741b90c060
