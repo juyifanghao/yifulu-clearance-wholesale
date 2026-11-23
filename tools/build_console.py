@@ -20,15 +20,31 @@ def run(command: list[str], env: dict[str, str] | None = None) -> None:
     subprocess.run(command, cwd=WEB, env=env, check=True)
 
 
+def _node_modules_fresh() -> bool:
+    node_modules = WEB / "node_modules"
+    if not node_modules.is_dir():
+        return False
+    bin_suffix = ".cmd" if sys.platform == "win32" else ""
+    for tool in ("oxlint", "tsc", "vite"):
+        if not (node_modules / ".bin" / f"{tool}{bin_suffix}").is_file():
+            return False
+    pkg_lock = WEB / "package-lock.json"
+    installed_lock = node_modules / ".package-lock.json"
+    if pkg_lock.is_file() and installed_lock.is_file():
+        if pkg_lock.stat().st_mtime > installed_lock.stat().st_mtime:
+            return False
+    return True
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--skip-install", action="store_true", help="复用已有 node_modules")
+    parser.add_argument("--skip-install", action="store_true", help="当 node_modules 已齐全且未过期时复用")
     args = parser.parse_args()
 
     npm = shutil.which("npm")
     if not npm:
         raise SystemExit("npm not found")
-    if not args.skip_install:
+    if not args.skip_install or not _node_modules_fresh():
         run([npm, "ci"])
 
     run([npm, "run", "lint"])
@@ -48,4 +64,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-
