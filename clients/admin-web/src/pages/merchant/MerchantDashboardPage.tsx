@@ -290,8 +290,8 @@ export function MerchantDashboardPage({
               </div>
               <div className="dashboard-chart-wrap">
                 <div className="chart-y-labels">
-                  <span>{Math.ceil(Math.max(...series.map((p) => p.value), 1) / 4).toLocaleString()}</span>
-                  <span>{Math.ceil(Math.max(...series.map((p) => p.value), 1) / 8).toLocaleString()}</span>
+                  <span>{Math.ceil(Math.max(...series.map((p) => p.value), 1)).toLocaleString()}</span>
+                  <span>{Math.ceil(Math.max(...series.map((p) => p.value), 1) / 2).toLocaleString()}</span>
                   <span>0</span>
                 </div>
                 <div className="dashboard-line-chart">
