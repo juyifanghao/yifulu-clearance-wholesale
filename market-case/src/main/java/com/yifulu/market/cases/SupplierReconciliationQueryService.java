@@ -4,6 +4,7 @@ import com.yifulu.market.domain.fulfillment.FulfillmentDispatch;
 import com.yifulu.market.domain.fulfillment.Shipment;
 import com.yifulu.market.domain.merchant.Supplier;
 import com.yifulu.market.domain.shared.Actor;
+import com.yifulu.market.domain.shared.FulfillmentMode;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.trade.TradeOrder;
 import com.yifulu.market.types.Checks;
@@ -48,7 +49,7 @@ public final class SupplierReconciliationQueryService {
             do {
                 var page = tx.query(Shipment.class, new Repository.Query(null, resolvedMerchant, null, shCursor, 100));
                 for (var sh : page) {
-                    if ("SUPPLIER_DROPSHIP".equals(sh.fulfillmentMode())) {
+                    if (sh.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP) {
                         shipmentsByOrder.computeIfAbsent(sh.orderId(), k -> new ArrayList<>()).add(sh);
                     }
                 }

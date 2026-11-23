@@ -1,6 +1,7 @@
 package com.yifulu.market.domain.catalog;
 
 import com.yifulu.market.domain.shared.Aggregate;
+import com.yifulu.market.domain.shared.MarketScene;
 import com.yifulu.market.types.Checks;
 import java.util.*;
 import static com.yifulu.market.types.BusinessException.require;
@@ -12,7 +13,7 @@ public record Category(
         String code,
         String name,
         String parentCode,
-        Set<String> scenes,
+        Set<MarketScene> scenes,
         int sortOrder,
         boolean enabled
 ) implements Aggregate {
@@ -34,22 +35,31 @@ public record Category(
         if (!parentCode.isEmpty()) {
             require(parentCode.matches("[A-Z][A-Z0-9_]{1,39}") && !parentCode.equals(code), "INVALID_PARENT_CATEGORY");
         }
-        require(scenes != null && !scenes.isEmpty() && Set.of("CLEARANCE", "WHOLESALE").containsAll(scenes), "INVALID_CATEGORY_SCENE");
+        require(scenes != null && !scenes.isEmpty(), "INVALID_CATEGORY_SCENE");
         scenes = Set.copyOf(scenes);
         require(sortOrder >= 0 && sortOrder <= 100_000, "INVALID_SORT_ORDER");
     }
 
     @Override public String state() { return enabled ? "ACTIVE" : "DISABLED"; }
 
-    public boolean supportsScene(String scene) {
-        return enabled && scenes.contains(scene);
+    public boolean supportsScene(MarketScene scene) {
+        return enabled && scene != null && scenes.contains(scene);
     }
 
-    public Category update(String nextName, String nextParent, Set<String> nextScenes, int nextSort, boolean nextEnabled) {
+    public boolean supportsScene(String scene) {
+        if (!enabled || scene == null || scene.isBlank()) return false;
+        try {
+            return scenes.contains(MarketScene.parse(scene));
+        } catch (RuntimeException ignored) {
+            return false;
+        }
+    }
+
+    public Category update(String nextName, String nextParent, Set<MarketScene> nextScenes, int nextSort, boolean nextEnabled) {
         return new Category(id, version + 1, code, nextName, nextParent, nextScenes, nextSort, nextEnabled);
     }
 
     public static Category builtin(String code, int index) {
-        return new Category(code, 0, code, DEFAULT_LABELS.getOrDefault(code, code), "", Set.of("CLEARANCE", "WHOLESALE"), (index + 1) * 10, true);
+        return new Category(code, 0, code, DEFAULT_LABELS.getOrDefault(code, code), "", Set.of(MarketScene.CLEARANCE, MarketScene.WHOLESALE), (index + 1) * 10, true);
     }
 }

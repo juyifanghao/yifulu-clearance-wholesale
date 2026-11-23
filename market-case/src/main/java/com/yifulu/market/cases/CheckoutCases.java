@@ -50,7 +50,7 @@ public final class CheckoutCases {
         if(!deliveryPointId.isEmpty()&&!topPointId.isEmpty())require(deliveryPointId.equals(topPointId),"PICKUP_POINT_MISMATCH");
         String pointId=!deliveryPointId.isEmpty()?deliveryPointId:topPointId;
         Delivery resolvedDelivery;
-        if(c.delivery().method().equals("SHIP")){
+        if(c.delivery().method()==DeliveryMethod.SHIP){
             require(pointId.isEmpty(),"INVALID_DELIVERY");
             resolvedDelivery=c.delivery();
         }else if(!pointId.isEmpty()){
@@ -58,7 +58,7 @@ public final class CheckoutCases {
             require(point.merchantId().equals(merchantId),"PICKUP_POINT_MERCHANT_MISMATCH");
             require(point.enabled(),"PICKUP_POINT_DISABLED");
             versions.put("pickupPoint:"+point.id(),point.version());
-            resolvedDelivery=new Delivery("PICKUP",c.delivery().receiver(),c.delivery().phone(),point.address(),point.id(),point.name(),point.contactPhone(),point.businessHours());
+            resolvedDelivery=new Delivery(DeliveryMethod.PICKUP,c.delivery().receiver(),c.delivery().phone(),point.address(),point.id(),point.name(),point.contactPhone(),point.businessHours());
         }else{
             require(tx.query(PickupPoint.class,new Repository.Query(null,merchantId,null,null,1)).isEmpty(),"PICKUP_POINT_REQUIRED");
             String resolvedAddress=c.delivery().address();
@@ -70,16 +70,16 @@ public final class CheckoutCases {
                 }
             }
             Checks.text(resolvedAddress,"ADDRESS",500);
-            resolvedDelivery=new Delivery("PICKUP",c.delivery().receiver(),c.delivery().phone(),resolvedAddress);
+            resolvedDelivery=new Delivery(DeliveryMethod.PICKUP,c.delivery().receiver(),c.delivery().phone(),resolvedAddress);
         }
         long goods=lines.stream().mapToLong(OrderLine::goodsCents).reduce(0,Math::addExact);
         // 工程基线：同 SPU 多规格取一次最高固定运费，不同 SPU 相加；自提运费为零。无隐含包邮/促销。
-        long freight=resolvedDelivery.method().equals("PICKUP")?0:feeByProduct.values().stream().mapToLong(Long::longValue).reduce(0,Math::addExact);
+        long freight=resolvedDelivery.method()==DeliveryMethod.PICKUP?0:feeByProduct.values().stream().mapToLong(Long::longValue).reduce(0,Math::addExact);
         var quote=new CheckoutQuote(s.id("checkout"),0,a.userId(),merchantId,scene,lines,pricing,resolvedDelivery,goods,freight,Math.addExact(goods,freight),versions,merchant.payeeRef(),expiry);tx.save(quote,-1);s.emit(tx,a,"CheckoutPriceQuoted",quote);return quote;
     });}
     public TradeOrder place(Actor a,String key,Commands.PlaceOrder c){return s.write(a,"PlaceTradeOrder",key,c,TradeOrder.class,tx->s.owner(a,tx.get(CheckoutQuote.class,c.checkoutQuoteId())),tx->{
         var quote=tx.get(CheckoutQuote.class,c.checkoutQuoteId());require(s.now().isBefore(quote.expiresAt()),"CHECKOUT_QUOTE_EXPIRED");
-        if(quote.delivery().method().equals("PICKUP")&&!quote.delivery().pickupPointId().isBlank()){
+        if(quote.delivery().method()==DeliveryMethod.PICKUP&&!quote.delivery().pickupPointId().isBlank()){
             var point=tx.find(PickupPoint.class,quote.delivery().pickupPointId()).orElseThrow(()->new BusinessException("PICKUP_POINT_NOT_FOUND"));
             require(point.merchantId().equals(quote.merchantId()),"PICKUP_POINT_MERCHANT_MISMATCH");
             require(point.enabled(),"PICKUP_POINT_DISABLED");

@@ -90,7 +90,7 @@ public final class ResourceQueryService {
                             new Repository.Query(null, null, blank(state), blank(cursor), 100)
                     );
                     var filtered = rows.stream()
-                            .filter(sh -> "SUPPLIER_DROPSHIP".equals(sh.fulfillmentMode())
+                            .filter(sh -> sh.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP
                                     && allowedSuppliers.contains(sh.supplierId()))
                             .toList();
                     return new ReadPage(filtered, rows.size() == 100 ? rows.get(rows.size() - 1).id() : null);

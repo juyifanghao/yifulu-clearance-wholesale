@@ -192,7 +192,7 @@ public final class ReadAccessPolicy {
         if (kind.equals("shipments")) {
             if (s.hasPlatformPermission(tx, actor, "platform.order.read")) return;
             if (target instanceof Shipment sh
-                    && "SUPPLIER_DROPSHIP".equals(sh.fulfillmentMode())
+                    && sh.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP
                     && s.isActiveSupplierMember(tx, actor, sh.supplierId())) {
                 return;
             }

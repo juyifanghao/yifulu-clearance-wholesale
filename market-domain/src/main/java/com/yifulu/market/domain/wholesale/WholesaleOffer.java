@@ -6,20 +6,19 @@ import static com.yifulu.market.types.BusinessException.require;
 /** 一个可售 SKU 的供货政策；spuId 用于同商品多规格分组，offerId 是库存与订单引用。 */
 public record WholesaleOffer(String id,long version,String merchantId,String spuId,String skuCode,
                              String title,String category,String unit,int minOrderQty,int purchaseStep,
-                             List<Tier> tiers,String mixedGroupId,Set<String> deliveryMethods,long deliveryFeeCents,
+                             List<Tier> tiers,String mixedGroupId,Set<DeliveryMethod> deliveryMethods,long deliveryFeeCents,
                              String description,List<String> images,Map<String,String> specs,
-                             String fulfillmentMode,String supplierId,String supplierSkuCode,Long supplierCostCents) implements Aggregate {
-    public static final Set<String> FULFILLMENT_MODES=Set.of("COMPANY_WAREHOUSE","SUPPLIER_DROPSHIP");
+                             FulfillmentMode fulfillmentMode,String supplierId,String supplierSkuCode,Long supplierCostCents) implements Aggregate {
     public record Tier(int threshold,long unitPriceCents){public Tier{Checks.qty(threshold);Checks.amount(unitPriceCents);require(unitPriceCents>0,"PRICE_MUST_BE_POSITIVE");}}
     public WholesaleOffer{
         Checks.text(id,"ID",80);Checks.text(merchantId,"MERCHANT",80);Checks.text(spuId,"SPU",80);Checks.text(skuCode,"SKU",80);
         Checks.text(title,"TITLE",160);Checks.text(category,"CATEGORY",80);Checks.text(unit,"UNIT",30);Checks.qty(minOrderQty);Checks.qty(purchaseStep);
         tiers=List.copyOf(tiers);require(!tiers.isEmpty()&&tiers.size()<=30,"INVALID_TIERS");
-        // 基础档必须覆盖 1 件，保证显式混批豁免起批时仍有价格；起批规则另行执行。
         require(tiers.get(0).threshold()==1,"FIRST_TIER_MUST_START_AT_ONE");
         for(int i=1;i<tiers.size();i++){require(tiers.get(i).threshold()>tiers.get(i-1).threshold(),"TIERS_NOT_STRICTLY_INCREASING");require(tiers.get(i).unitPriceCents()<=tiers.get(i-1).unitPriceCents(),"TIER_PRICE_INCREASE");}
         mixedGroupId=mixedGroupId==null?"":mixedGroupId;
-        deliveryMethods=Set.copyOf(deliveryMethods);require(!deliveryMethods.isEmpty()&&Set.of("SHIP","PICKUP").containsAll(deliveryMethods),"INVALID_DELIVERY");
+        require(deliveryMethods!=null&&!deliveryMethods.isEmpty(),"INVALID_DELIVERY");
+        deliveryMethods=Set.copyOf(deliveryMethods);
         Checks.amount(deliveryFeeCents);Checks.text(description,"DESCRIPTION",3000);images=List.copyOf(images);require(!images.isEmpty()&&images.size()<=12,"IMAGES_REQUIRED");
         if(specs==null||specs.isEmpty())specs=Map.of();
         else{
@@ -28,14 +27,13 @@ public record WholesaleOffer(String id,long version,String merchantId,String spu
             specs.forEach((k,v)->normalized.put(Checks.text(k,"SPEC_NAME",40),Checks.text(v,"SPEC_VALUE",80)));
             specs=Collections.unmodifiableMap(normalized);
         }
-        fulfillmentMode=fulfillmentMode==null||fulfillmentMode.isBlank()?"COMPANY_WAREHOUSE":fulfillmentMode.strip();
-        require(FULFILLMENT_MODES.contains(fulfillmentMode),"INVALID_FULFILLMENT_MODE");
+        fulfillmentMode=fulfillmentMode==null?FulfillmentMode.COMPANY_WAREHOUSE:fulfillmentMode;
         supplierId=supplierId==null?"":supplierId.strip();
         supplierSkuCode=supplierSkuCode==null?"":supplierSkuCode.strip();
         if(!supplierSkuCode.isEmpty())Checks.text(supplierSkuCode,"SUPPLIER_SKU_CODE",80);
-        if(fulfillmentMode.equals("SUPPLIER_DROPSHIP")){
+        if(fulfillmentMode==FulfillmentMode.SUPPLIER_DROPSHIP){
             Checks.text(supplierId,"SUPPLIER_ID",80);
-            require(!deliveryMethods.contains("PICKUP"),"DROPSHIP_PICKUP_NOT_SUPPORTED");
+            require(!deliveryMethods.contains(DeliveryMethod.PICKUP),"DROPSHIP_PICKUP_NOT_SUPPORTED");
         }else{
             require(supplierId.isEmpty(),"WAREHOUSE_SUPPLIER_NOT_ALLOWED");
         }
@@ -43,15 +41,15 @@ public record WholesaleOffer(String id,long version,String merchantId,String spu
     }
     public WholesaleOffer(String id,long version,String merchantId,String spuId,String skuCode,
                           String title,String category,String unit,int minOrderQty,int purchaseStep,
-                          List<Tier> tiers,String mixedGroupId,Set<String> deliveryMethods,long deliveryFeeCents,
+                          List<Tier> tiers,String mixedGroupId,Set<DeliveryMethod> deliveryMethods,long deliveryFeeCents,
                           String description,List<String> images,Map<String,String> specs){
-        this(id,version,merchantId,spuId,skuCode,title,category,unit,minOrderQty,purchaseStep,tiers,mixedGroupId,deliveryMethods,deliveryFeeCents,description,images,specs,"COMPANY_WAREHOUSE","","",null);
+        this(id,version,merchantId,spuId,skuCode,title,category,unit,minOrderQty,purchaseStep,tiers,mixedGroupId,deliveryMethods,deliveryFeeCents,description,images,specs,FulfillmentMode.COMPANY_WAREHOUSE,"","",null);
     }
     public WholesaleOffer(String id,long version,String merchantId,String spuId,String skuCode,
                           String title,String category,String unit,int minOrderQty,int purchaseStep,
-                          List<Tier> tiers,String mixedGroupId,Set<String> deliveryMethods,long deliveryFeeCents,
+                          List<Tier> tiers,String mixedGroupId,Set<DeliveryMethod> deliveryMethods,long deliveryFeeCents,
                           String description,List<String> images){
-        this(id,version,merchantId,spuId,skuCode,title,category,unit,minOrderQty,purchaseStep,tiers,mixedGroupId,deliveryMethods,deliveryFeeCents,description,images,Map.of(),"COMPANY_WAREHOUSE","","",null);
+        this(id,version,merchantId,spuId,skuCode,title,category,unit,minOrderQty,purchaseStep,tiers,mixedGroupId,deliveryMethods,deliveryFeeCents,description,images,Map.of(),FulfillmentMode.COMPANY_WAREHOUSE,"","",null);
     }
     /** 供订单披露快照使用的脱敏视图：不向买家暴露内部供应商成本与货号。 */
     public Map<String,Object> publicDisclosureMap(){
@@ -71,13 +69,13 @@ public record WholesaleOffer(String id,long version,String merchantId,String spu
     public Tier matchedTier(int quantity){Checks.qty(quantity);Tier matched=tiers.get(0);for(var tier:tiers)if(quantity>=tier.threshold())matched=tier;return matched;}
     public long tierPrice(int quantity){return matchedTier(quantity).unitPriceCents();}
     public WholesaleOffer reprice(int minimum,int step,List<Tier> prices){return new WholesaleOffer(id,version+1,merchantId,spuId,skuCode,title,category,unit,minimum,step,prices,mixedGroupId,deliveryMethods,deliveryFeeCents,description,images,specs,fulfillmentMode,supplierId,supplierSkuCode,supplierCostCents);}
-    public WholesaleOffer revise(String newTitle,String newDescription,List<String> newImages,Set<String> methods,long feeCents,Map<String,String> newSpecs){
+    public WholesaleOffer revise(String newTitle,String newDescription,List<String> newImages,Set<DeliveryMethod> methods,long feeCents,Map<String,String> newSpecs){
         return revise(newTitle,newDescription,newImages,methods,feeCents,newSpecs,fulfillmentMode,supplierId,supplierSkuCode,supplierCostCents);
     }
-    public WholesaleOffer revise(String newTitle,String newDescription,List<String> newImages,Set<String> methods,long feeCents,Map<String,String> newSpecs,
-                                 String nextFulfillmentMode,String nextSupplierId,String nextSupplierSkuCode,Long nextSupplierCostCents){
-        String resolvedMode=nextFulfillmentMode==null||nextFulfillmentMode.isBlank()?fulfillmentMode:nextFulfillmentMode.strip();
-        String resolvedSupplier=nextSupplierId==null?(resolvedMode.equals("COMPANY_WAREHOUSE")?"":supplierId):nextSupplierId.strip();
+    public WholesaleOffer revise(String newTitle,String newDescription,List<String> newImages,Set<DeliveryMethod> methods,long feeCents,Map<String,String> newSpecs,
+                                 FulfillmentMode nextFulfillmentMode,String nextSupplierId,String nextSupplierSkuCode,Long nextSupplierCostCents){
+        FulfillmentMode resolvedMode=nextFulfillmentMode==null?fulfillmentMode:nextFulfillmentMode;
+        String resolvedSupplier=nextSupplierId==null?(resolvedMode==FulfillmentMode.COMPANY_WAREHOUSE?"":supplierId):nextSupplierId.strip();
         String resolvedSku=nextSupplierSkuCode==null?supplierSkuCode:nextSupplierSkuCode.strip();
         Long resolvedCost=nextSupplierCostCents==null?supplierCostCents:nextSupplierCostCents;
         return new WholesaleOffer(id,version+1,merchantId,spuId,skuCode,newTitle,category,unit,minOrderQty,purchaseStep,tiers,mixedGroupId,methods,feeCents,newDescription,newImages,newSpecs==null?specs:newSpecs,resolvedMode,resolvedSupplier,resolvedSku,resolvedCost);

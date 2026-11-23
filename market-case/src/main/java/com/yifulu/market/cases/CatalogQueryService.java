@@ -50,7 +50,7 @@ public final class CatalogQueryService {
             var storefront = tx.find(Storefront.class, merchant.id());
             var result = new LinkedHashMap<String, Object>();
             result.put("merchantId", merchant.id());
-            result.put("sellerType", merchant.sellerType());
+            result.put("sellerType", merchant.sellerType().name());
             result.put("shopName", storefront.map(Storefront::shopName).orElse(merchant.legalName()));
             result.put("logoRef", storefront.map(Storefront::logoRef).orElse(""));
             result.put("intro", storefront.map(Storefront::intro).orElse(""));
@@ -167,7 +167,7 @@ public final class CatalogQueryService {
                 .map(Storefront::shopName)
                 .orElse(merchant.legalName());
         result.put("merchantName", displayName);
-        result.put("sellerType", merchant.sellerType());
+        result.put("sellerType", merchant.sellerType().name());
         result.put("listingVersion", listing.version());
         result.put("available", stock.available());
         result.put(
@@ -195,9 +195,9 @@ public final class CatalogQueryService {
                             ))
                             .toList()
             );
-            result.put("deliveryMethods", lot.deliveryMethods());
+            result.put("deliveryMethods", lot.deliveryMethods().stream().map(Enum::name).sorted().toList());
             result.put("deliveryFeeCents", lot.deliveryFeeCents());
-            result.put("fulfillmentMode", lot.fulfillmentMode());
+            result.put("fulfillmentMode", lot.fulfillmentMode().name());
             result.put("contentVersion", lot.version());
             result.put("expiresAt", lot.expiresAt());
         } else {
@@ -221,9 +221,9 @@ public final class CatalogQueryService {
             }
             result.put("description", offer.description());
             result.put("images", offer.images());
-            result.put("deliveryMethods", offer.deliveryMethods());
+            result.put("deliveryMethods", offer.deliveryMethods().stream().map(Enum::name).sorted().toList());
             result.put("deliveryFeeCents", offer.deliveryFeeCents());
-            result.put("fulfillmentMode", offer.fulfillmentMode());
+            result.put("fulfillmentMode", offer.fulfillmentMode().name());
             result.put("contentVersion", offer.version());
         }
         return result;
@@ -398,7 +398,7 @@ public final class CatalogQueryService {
                 var group = new LinkedHashMap<String, Object>();
                 group.put("merchantId", merchantId);
                 group.put("merchantName", merchantName);
-                group.put("sellerType", merchant.map(Merchant::sellerType).orElse("MERCHANT"));
+                group.put("sellerType", merchant.map(m -> m.sellerType().name()).orElse(SellerType.MERCHANT.name()));
                 group.put("merchantActive", merchantActive);
                 group.put("lines", lines);
                 group.put("mixedProgress", mixedProgress);

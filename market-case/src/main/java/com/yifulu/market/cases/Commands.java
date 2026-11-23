@@ -1,5 +1,6 @@
 package com.yifulu.market.cases;
 import com.yifulu.market.domain.catalog.*;
+import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.domain.wholesale.*;
 import com.yifulu.market.domain.trade.*;
 import java.time.Instant;
@@ -8,10 +9,19 @@ import java.util.*;
 public final class Commands {
     private Commands(){}
     public record MerchantApply(String legalName,String qualificationRef,Set<String> categories){}
-    public record MerchantReview(String merchantId,boolean approve,String reason,String payeeRef,String sellerType){
-        public MerchantReview(String merchantId,boolean approve,String reason,String payeeRef){this(merchantId,approve,reason,payeeRef,null);}
+    public record MerchantReview(String merchantId,boolean approve,String reason,String payeeRef,SellerType sellerType){
+        public MerchantReview(String merchantId,boolean approve,String reason,String payeeRef,String rawSellerType){
+            this(merchantId,approve,reason,payeeRef,SellerType.fromNullable(rawSellerType));
+        }
+        public MerchantReview(String merchantId,boolean approve,String reason,String payeeRef){
+            this(merchantId,approve,reason,payeeRef,(SellerType)null);
+        }
     }
-    public record MerchantSellerTypeChange(String merchantId,String sellerType,String reason){}
+    public record MerchantSellerTypeChange(String merchantId,SellerType sellerType,String reason){
+        public MerchantSellerTypeChange(String merchantId,String rawSellerType,String reason){
+            this(merchantId,SellerType.parse(rawSellerType),reason);
+        }
+    }
     public record MerchantSuspend(String merchantId,String reason){}
     public record MerchantRestore(String merchantId,String reason){}
     public record StorefrontSave(String merchantId,String shopName,String logoRef,String intro,String servicePhone,String pickupAddress){}
@@ -23,32 +33,43 @@ public final class Commands {
             this(pickupPointId,name,address,contactPhone,businessHours,Boolean.valueOf(enabled));
         }
     }
-    public record CategorySave(String code,String name,String parentCode,Set<String> scenes,int sortOrder,boolean enabled){}
+    public record CategorySave(String code,String name,String parentCode,Set<MarketScene> scenes,int sortOrder,boolean enabled){}
     public record MemberChange(String merchantId,String userId,Set<String> roles){}
     public record MerchantResubmit(String merchantId,String qualificationRef,Set<String> categories){}
     public record ClearanceCreate(String merchantId,String title,String category,String saleMode,List<ClearanceLot.AssetLine> assets,
-                                  long priceCents,boolean negotiable,Disclosure disclosure,Set<String> deliveryMethods,long deliveryFeeCents,Instant expiresAt,
-                                  String fulfillmentMode,String supplierId,String supplierSkuCode,Long supplierCostCents){
+                                  long priceCents,boolean negotiable,Disclosure disclosure,Set<DeliveryMethod> deliveryMethods,long deliveryFeeCents,Instant expiresAt,
+                                  FulfillmentMode fulfillmentMode,String supplierId,String supplierSkuCode,Long supplierCostCents){
         public ClearanceCreate(String merchantId,String title,String category,String saleMode,List<ClearanceLot.AssetLine> assets,
-                               long priceCents,boolean negotiable,Disclosure disclosure,Set<String> deliveryMethods,long deliveryFeeCents,Instant expiresAt){
-            this(merchantId,title,category,saleMode,assets,priceCents,negotiable,disclosure,deliveryMethods,deliveryFeeCents,expiresAt,null,null,null,null);
+                               long priceCents,boolean negotiable,Disclosure disclosure,Set<DeliveryMethod> deliveryMethods,long deliveryFeeCents,Instant expiresAt,
+                               String rawFulfillmentMode,String supplierId,String supplierSkuCode,Long supplierCostCents){
+            this(merchantId,title,category,saleMode,assets,priceCents,negotiable,disclosure,deliveryMethods,deliveryFeeCents,expiresAt,FulfillmentMode.fromNullable(rawFulfillmentMode),supplierId,supplierSkuCode,supplierCostCents);
+        }
+        public ClearanceCreate(String merchantId,String title,String category,String saleMode,List<ClearanceLot.AssetLine> assets,
+                               long priceCents,boolean negotiable,Disclosure disclosure,Set<DeliveryMethod> deliveryMethods,long deliveryFeeCents,Instant expiresAt){
+            this(merchantId,title,category,saleMode,assets,priceCents,negotiable,disclosure,deliveryMethods,deliveryFeeCents,expiresAt,(FulfillmentMode)null,null,null,null);
         }
     }
     public record WholesaleCreate(String merchantId,String spuId,String skuCode,String title,String category,String unit,
                                   int minOrderQty,int purchaseStep,List<WholesaleOffer.Tier> tiers,String mixedGroupId,
-                                  Set<String> deliveryMethods,long deliveryFeeCents,String description,List<String> images,int stock,
+                                  Set<DeliveryMethod> deliveryMethods,long deliveryFeeCents,String description,List<String> images,int stock,
                                   Map<String,String> specs,
-                                  String fulfillmentMode,String supplierId,String supplierSkuCode,Long supplierCostCents){
+                                  FulfillmentMode fulfillmentMode,String supplierId,String supplierSkuCode,Long supplierCostCents){
         public WholesaleCreate(String merchantId,String spuId,String skuCode,String title,String category,String unit,
                                int minOrderQty,int purchaseStep,List<WholesaleOffer.Tier> tiers,String mixedGroupId,
-                               Set<String> deliveryMethods,long deliveryFeeCents,String description,List<String> images,int stock,
-                               Map<String,String> specs){
-            this(merchantId,spuId,skuCode,title,category,unit,minOrderQty,purchaseStep,tiers,mixedGroupId,deliveryMethods,deliveryFeeCents,description,images,stock,specs,null,null,null,null);
+                               Set<DeliveryMethod> deliveryMethods,long deliveryFeeCents,String description,List<String> images,int stock,
+                               Map<String,String> specs,String rawFulfillmentMode,String supplierId,String supplierSkuCode,Long supplierCostCents){
+            this(merchantId,spuId,skuCode,title,category,unit,minOrderQty,purchaseStep,tiers,mixedGroupId,deliveryMethods,deliveryFeeCents,description,images,stock,specs,FulfillmentMode.fromNullable(rawFulfillmentMode),supplierId,supplierSkuCode,supplierCostCents);
         }
         public WholesaleCreate(String merchantId,String spuId,String skuCode,String title,String category,String unit,
                                int minOrderQty,int purchaseStep,List<WholesaleOffer.Tier> tiers,String mixedGroupId,
-                               Set<String> deliveryMethods,long deliveryFeeCents,String description,List<String> images,int stock){
-            this(merchantId,spuId,skuCode,title,category,unit,minOrderQty,purchaseStep,tiers,mixedGroupId,deliveryMethods,deliveryFeeCents,description,images,stock,Map.of(),null,null,null,null);
+                               Set<DeliveryMethod> deliveryMethods,long deliveryFeeCents,String description,List<String> images,int stock,
+                               Map<String,String> specs){
+            this(merchantId,spuId,skuCode,title,category,unit,minOrderQty,purchaseStep,tiers,mixedGroupId,deliveryMethods,deliveryFeeCents,description,images,stock,specs,(FulfillmentMode)null,null,null,null);
+        }
+        public WholesaleCreate(String merchantId,String spuId,String skuCode,String title,String category,String unit,
+                               int minOrderQty,int purchaseStep,List<WholesaleOffer.Tier> tiers,String mixedGroupId,
+                               Set<DeliveryMethod> deliveryMethods,long deliveryFeeCents,String description,List<String> images,int stock){
+            this(merchantId,spuId,skuCode,title,category,unit,minOrderQty,purchaseStep,tiers,mixedGroupId,deliveryMethods,deliveryFeeCents,description,images,stock,Map.of(),(FulfillmentMode)null,null,null,null);
         }
     }
     public record MixedCreate(String merchantId,String thresholdType,long minimum,boolean waiveSkuMinimum,String quantityUnit){}
@@ -102,23 +123,33 @@ public final class Commands {
     public record RoleBindingChange(String userId,String roleId,String scopeType,String scopeId,boolean enabled){}
     /** 批次组成和销售模式不可在修订命令中变更。 */
     public record ClearanceRevise(String lotId,long expectedVersion,String title,long priceCents,boolean negotiable,
-        com.yifulu.market.domain.catalog.Disclosure disclosure,Set<String> deliveryMethods,long deliveryFeeCents,Instant expiresAt,
-        String fulfillmentMode,String supplierId,String supplierSkuCode,Long supplierCostCents){
+        com.yifulu.market.domain.catalog.Disclosure disclosure,Set<DeliveryMethod> deliveryMethods,long deliveryFeeCents,Instant expiresAt,
+        FulfillmentMode fulfillmentMode,String supplierId,String supplierSkuCode,Long supplierCostCents){
         public ClearanceRevise(String lotId,long expectedVersion,String title,long priceCents,boolean negotiable,
-                               com.yifulu.market.domain.catalog.Disclosure disclosure,Set<String> deliveryMethods,long deliveryFeeCents,Instant expiresAt){
-            this(lotId,expectedVersion,title,priceCents,negotiable,disclosure,deliveryMethods,deliveryFeeCents,expiresAt,null,null,null,null);
+                               com.yifulu.market.domain.catalog.Disclosure disclosure,Set<DeliveryMethod> deliveryMethods,long deliveryFeeCents,Instant expiresAt,
+                               String rawFulfillmentMode,String supplierId,String supplierSkuCode,Long supplierCostCents){
+            this(lotId,expectedVersion,title,priceCents,negotiable,disclosure,deliveryMethods,deliveryFeeCents,expiresAt,FulfillmentMode.fromNullable(rawFulfillmentMode),supplierId,supplierSkuCode,supplierCostCents);
+        }
+        public ClearanceRevise(String lotId,long expectedVersion,String title,long priceCents,boolean negotiable,
+                               com.yifulu.market.domain.catalog.Disclosure disclosure,Set<DeliveryMethod> deliveryMethods,long deliveryFeeCents,Instant expiresAt){
+            this(lotId,expectedVersion,title,priceCents,negotiable,disclosure,deliveryMethods,deliveryFeeCents,expiresAt,(FulfillmentMode)null,null,null,null);
         }
     }
     public record WholesaleRevise(String offerId,long expectedVersion,String title,String description,List<String> images,
-        Set<String> deliveryMethods,long deliveryFeeCents,Map<String,String> specs,
-        String fulfillmentMode,String supplierId,String supplierSkuCode,Long supplierCostCents){
+        Set<DeliveryMethod> deliveryMethods,long deliveryFeeCents,Map<String,String> specs,
+        FulfillmentMode fulfillmentMode,String supplierId,String supplierSkuCode,Long supplierCostCents){
         public WholesaleRevise(String offerId,long expectedVersion,String title,String description,List<String> images,
-                               Set<String> deliveryMethods,long deliveryFeeCents,Map<String,String> specs){
-            this(offerId,expectedVersion,title,description,images,deliveryMethods,deliveryFeeCents,specs,null,null,null,null);
+                               Set<DeliveryMethod> deliveryMethods,long deliveryFeeCents,Map<String,String> specs,
+                               String rawFulfillmentMode,String supplierId,String supplierSkuCode,Long supplierCostCents){
+            this(offerId,expectedVersion,title,description,images,deliveryMethods,deliveryFeeCents,specs,FulfillmentMode.fromNullable(rawFulfillmentMode),supplierId,supplierSkuCode,supplierCostCents);
         }
         public WholesaleRevise(String offerId,long expectedVersion,String title,String description,List<String> images,
-                               Set<String> deliveryMethods,long deliveryFeeCents){
-            this(offerId,expectedVersion,title,description,images,deliveryMethods,deliveryFeeCents,null,null,null,null,null);
+                               Set<DeliveryMethod> deliveryMethods,long deliveryFeeCents,Map<String,String> specs){
+            this(offerId,expectedVersion,title,description,images,deliveryMethods,deliveryFeeCents,specs,(FulfillmentMode)null,null,null,null);
+        }
+        public WholesaleRevise(String offerId,long expectedVersion,String title,String description,List<String> images,
+                               Set<DeliveryMethod> deliveryMethods,long deliveryFeeCents){
+            this(offerId,expectedVersion,title,description,images,deliveryMethods,deliveryFeeCents,null,(FulfillmentMode)null,null,null,null);
         }
     }
     public record SupplierCreate(String merchantId,String name,String contactName,String contactPhone,String note){}

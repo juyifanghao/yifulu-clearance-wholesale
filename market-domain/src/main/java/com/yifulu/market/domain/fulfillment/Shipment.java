@@ -4,18 +4,18 @@ import com.yifulu.market.types.*;
 import java.time.Instant;
 import java.util.*;
 import static com.yifulu.market.types.BusinessException.require;
-public record Shipment(String id,long version,String ownerId,String merchantId,String orderId,String method,
+public record Shipment(String id,long version,String ownerId,String merchantId,String orderId,DeliveryMethod method,
                         Map<String,Integer> quantities,Map<String,Integer> received,String carrier,String trackingNo,
                         String pickupLocation,Instant pickupExpiresAt,String pickupHash,String state,
-                        String fulfillmentMode,String supplierId,String dispatchId,String trackingSource,
+                        FulfillmentMode fulfillmentMode,String supplierId,String dispatchId,String trackingSource,
                         String carrierCode,String externalShipmentNo,Integer trackingCorrectionCount,
                         String previousCarrier,String previousTrackingNo) implements Aggregate {
     public static final Set<String> TRACKING_SOURCES=Set.of("OPS_MANUAL","SUPPLIER_PORTAL","SUPPLIER_API","E_WAYBILL");
     public record Receipt(Shipment shipment,Map<String,Integer> delta){}
     public Shipment{
+        require(method!=null,"INVALID_DELIVERY");
         quantities=Map.copyOf(quantities);received=Map.copyOf(received);require(!quantities.isEmpty(),"EMPTY_SHIPMENT");quantities.values().forEach(Checks::qty);
-        fulfillmentMode=fulfillmentMode==null||fulfillmentMode.isBlank()?"COMPANY_WAREHOUSE":fulfillmentMode.strip();
-        require(Set.of("COMPANY_WAREHOUSE","SUPPLIER_DROPSHIP").contains(fulfillmentMode),"INVALID_FULFILLMENT_MODE");
+        fulfillmentMode=fulfillmentMode==null?FulfillmentMode.COMPANY_WAREHOUSE:fulfillmentMode;
         supplierId=supplierId==null?"":supplierId.strip();
         dispatchId=dispatchId==null?"":dispatchId.strip();
         trackingSource=trackingSource==null||trackingSource.isBlank()?"OPS_MANUAL":trackingSource.strip();
@@ -29,15 +29,20 @@ public record Shipment(String id,long version,String ownerId,String merchantId,S
         previousCarrier=previousCarrier==null?"":previousCarrier.strip();
         previousTrackingNo=previousTrackingNo==null?"":previousTrackingNo.strip();
     }
-    public Shipment(String id,long version,String ownerId,String merchantId,String orderId,String method,
+    public Shipment(String id,long version,String ownerId,String merchantId,String orderId,DeliveryMethod method,
                     Map<String,Integer> quantities,Map<String,Integer> received,String carrier,String trackingNo,
                     String pickupLocation,Instant pickupExpiresAt,String pickupHash,String state){
         this(id,version,ownerId,merchantId,orderId,method,quantities,received,carrier,trackingNo,pickupLocation,pickupExpiresAt,pickupHash,state,
-                "COMPANY_WAREHOUSE","","","OPS_MANUAL","","",0,"","");
+                FulfillmentMode.COMPANY_WAREHOUSE,"","","OPS_MANUAL","","",0,"","");
+    }
+    public Shipment(String id,long version,String ownerId,String merchantId,String orderId,String rawMethod,
+                    Map<String,Integer> quantities,Map<String,Integer> received,String carrier,String trackingNo,
+                    String pickupLocation,Instant pickupExpiresAt,String pickupHash,String state){
+        this(id,version,ownerId,merchantId,orderId,DeliveryMethod.parse(rawMethod),quantities,received,carrier,trackingNo,pickupLocation,pickupExpiresAt,pickupHash,state);
     }
     /** 接口使用累计值而非增量。重复同值是无变化，减少累计值拒绝。 */
     public Receipt receive(Map<String,Integer> cumulative){
-        require(method.equals("SHIP"),"PICKUP_REQUIRES_HANDOVER");require(!cumulative.isEmpty(),"EMPTY_RECEIPT");var next=new TreeMap<>(received);var delta=new TreeMap<String,Integer>();
+        require(method==DeliveryMethod.SHIP,"PICKUP_REQUIRES_HANDOVER");require(!cumulative.isEmpty(),"EMPTY_RECEIPT");var next=new TreeMap<>(received);var delta=new TreeMap<String,Integer>();
         cumulative.forEach((line,qty)->{require(quantities.containsKey(line),"INVALID_SHIPMENT_LINE");int old=received.getOrDefault(line,0);require(qty>=old&&qty<=quantities.get(line),"INVALID_RECEIPT_QUANTITY");next.put(line,qty);delta.put(line,qty-old);});
         if(delta.values().stream().allMatch(x->x==0))return new Receipt(this,delta);
         boolean done=quantities.entrySet().stream().allMatch(e->next.getOrDefault(e.getKey(),0).equals(e.getValue()));
@@ -45,14 +50,14 @@ public record Shipment(String id,long version,String ownerId,String merchantId,S
                 fulfillmentMode,supplierId,dispatchId,trackingSource,carrierCode,externalShipmentNo,trackingCorrectionCount,previousCarrier,previousTrackingNo),delta);
     }
     public Shipment handover(String hash,Instant now){
-        require(method.equals("PICKUP")&&state.equals("READY"),"PICKUP_ALREADY_USED_OR_UNAVAILABLE");require(now.isBefore(pickupExpiresAt),"PICKUP_CODE_EXPIRED");
+        require(method==DeliveryMethod.PICKUP&&state.equals("READY"),"PICKUP_ALREADY_USED_OR_UNAVAILABLE");require(now.isBefore(pickupExpiresAt),"PICKUP_CODE_EXPIRED");
         require(java.security.MessageDigest.isEqual(pickupHash.getBytes(java.nio.charset.StandardCharsets.UTF_8),hash.getBytes(java.nio.charset.StandardCharsets.UTF_8)),"INVALID_PICKUP_CODE");
         return new Shipment(id,version+1,ownerId,merchantId,orderId,method,quantities,quantities,carrier,trackingNo,pickupLocation,pickupExpiresAt,pickupHash,"RECEIVED",
                 fulfillmentMode,supplierId,dispatchId,trackingSource,carrierCode,externalShipmentNo,trackingCorrectionCount,previousCarrier,previousTrackingNo);
     }
     /** 买家签收前最多允许更正一次物流单号并保留原单号快照。 */
     public Shipment correctTracking(String newCarrier,String newCarrierCode,String newTrackingNo){
-        require(method.equals("SHIP"),"PICKUP_NO_TRACKING");
+        require(method==DeliveryMethod.SHIP,"PICKUP_NO_TRACKING");
         require(state.equals("SHIPPED"),"SHIPMENT_TRACKING_LOCKED");
         require(trackingCorrectionCount<1,"TRACKING_CORRECTION_LIMIT_REACHED");
         String resolvedCarrier=Checks.text(newCarrier,"CARRIER",80);

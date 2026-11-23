@@ -41,7 +41,7 @@ public final class FulfillmentCases {
                     require(c.quantities() != null && !c.quantities().isEmpty(), "EMPTY_SHIPMENT");
                     for (String lineId : c.quantities().keySet()) dispatch.line(lineId);
                     var order = tx.get(TradeOrder.class, dispatch.orderId());
-                    require(order.delivery().method().equals("SHIP"), "DROPSHIP_PICKUP_NOT_SUPPORTED");
+                    require(order.delivery().method() == DeliveryMethod.SHIP, "DROPSHIP_PICKUP_NOT_SUPPORTED");
                     return createOrderShipment(tx, a, dispatch.orderId(), c.quantities(), c.carrier(), c.carrierCode(),
                             c.trackingNo(), null, null, "SUPPLIER_PORTAL", "");
                 });
@@ -81,7 +81,7 @@ public final class FulfillmentCases {
             require(c.quantities() != null && !c.quantities().isEmpty(), "EMPTY_SHIPMENT");
             for (String lineId : c.quantities().keySet()) dispatch.line(lineId);
             var order = tx.get(TradeOrder.class, dispatch.orderId());
-            require(order.delivery().method().equals("SHIP"), "DROPSHIP_PICKUP_NOT_SUPPORTED");
+            require(order.delivery().method() == DeliveryMethod.SHIP, "DROPSHIP_PICKUP_NOT_SUPPORTED");
             Actor apiActor = new Actor("supplier:" + supplier.id());
             var shipment = createOrderShipment(tx, apiActor, dispatch.orderId(), c.quantities(),
                     c.carrier(), c.carrierCode(), c.trackingNo(), null, null, "SUPPLIER_API", extNo);
@@ -100,7 +100,7 @@ public final class FulfillmentCases {
                 tx -> {
                     var shipment = tx.get(Shipment.class, c.shipmentId());
                     boolean ops = s.hasMerchantPermission(tx, a, shipment.merchantId(), "merchant.order.ship");
-                    boolean sup = "SUPPLIER_DROPSHIP".equals(shipment.fulfillmentMode())
+                    boolean sup = shipment.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP
                             && s.isActiveSupplierMember(tx, a, shipment.supplierId());
                     require(ops || sup, "FORBIDDEN");
                 },
@@ -131,7 +131,7 @@ public final class FulfillmentCases {
         var next = order.ship(quantities);
 
         // 校验同一包裹不可混装不同履约主体（公司仓与供应商，或供应商A与供应商B）
-        String fulfillmentMode = null;
+        FulfillmentMode fulfillmentMode = null;
         String supplierId = null;
         for (String lineId : quantities.keySet()) {
             OrderLine line = order.line(lineId);
@@ -139,12 +139,12 @@ public final class FulfillmentCases {
                 fulfillmentMode = line.fulfillmentMode();
                 supplierId = line.supplierId();
             } else {
-                require(fulfillmentMode.equals(line.fulfillmentMode()) && supplierId.equals(line.supplierId()),
+                require(fulfillmentMode == line.fulfillmentMode() && supplierId.equals(line.supplierId()),
                         "MIXED_FULFILLMENT_OWNER_IN_SHIPMENT");
             }
         }
         String dispatchId = "";
-        if ("SUPPLIER_DROPSHIP".equals(fulfillmentMode)) {
+        if (fulfillmentMode == FulfillmentMode.SUPPLIER_DROPSHIP) {
             var optDispatchId = tx.claimOwner("orderSupplierDispatch", order.id() + ":" + supplierId);
             if (optDispatchId.isPresent()) {
                 dispatchId = optDispatchId.get();
@@ -155,17 +155,17 @@ public final class FulfillmentCases {
         }
 
         String id = s.id("ship");
-        String method = order.delivery().method();
+        DeliveryMethod method = order.delivery().method();
         String hash = "";
         String carrier = rawCarrier;
         String trackingNo = rawTrackingNo;
         String pickupLocation = rawPickupLocation;
         String carrierCode = rawCarrierCode == null ? "" : rawCarrierCode.strip();
-        if (method.equals("SHIP")) {
+        if (method == DeliveryMethod.SHIP) {
             carrier = Checks.text(carrier, "CARRIER", 80);
             trackingNo = Checks.text(trackingNo, "TRACKING", 100);
         } else {
-            require(!"SUPPLIER_DROPSHIP".equals(fulfillmentMode), "DROPSHIP_PICKUP_NOT_SUPPORTED");
+            require(fulfillmentMode != FulfillmentMode.SUPPLIER_DROPSHIP, "DROPSHIP_PICKUP_NOT_SUPPORTED");
             String requestedLocation = pickupLocation == null ? "" : pickupLocation.strip();
             boolean useSnapped = requestedLocation.isEmpty()
                     || (requestedLocation.equals("默认仓 · 自提区") && !order.delivery().pickupPointId().isBlank());
@@ -182,12 +182,12 @@ public final class FulfillmentCases {
         }
         var shipment = new Shipment(id, 0, order.ownerId(), order.merchantId(), order.id(), method,
                 quantities, Map.of(), carrier, trackingNo, pickupLocation, pickupExpiresAt, hash,
-                method.equals("SHIP") ? "SHIPPED" : "READY",
+                method == DeliveryMethod.SHIP ? "SHIPPED" : "READY",
                 fulfillmentMode, supplierId, dispatchId, trackingSource, carrierCode, externalShipmentNo,
                 0, "", "");
         tx.save(shipment, -1);
         tx.save(next, order.version());
-        s.emit(tx, actor, method.equals("SHIP") ? "GoodsShipped" : "PickupPrepared", shipment);
+        s.emit(tx, actor, method == DeliveryMethod.SHIP ? "GoodsShipped" : "PickupPrepared", shipment);
         return shipment;
     }
 
@@ -212,7 +212,7 @@ public final class FulfillmentCases {
             s.user(tx, a);
             var shipment = tx.get(Shipment.class, shipmentId);
             s.owner(a, shipment);
-            require(shipment.method().equals("PICKUP")
+            require(shipment.method() == DeliveryMethod.PICKUP
                     && shipment.state().equals("READY")
                     && s.now().isBefore(shipment.pickupExpiresAt()), "PICKUP_CODE_UNAVAILABLE");
             return s.security.pickupCode(shipment.id());

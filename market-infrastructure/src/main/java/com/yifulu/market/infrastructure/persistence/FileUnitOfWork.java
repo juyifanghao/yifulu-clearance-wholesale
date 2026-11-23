@@ -18,7 +18,7 @@ public final class FileUnitOfWork extends MemoryUnitOfWork {
             Map<String,Object> root=(Map<String,Object>)codec.parse(Files.readString(this.file));
             int schemaVersion=Integer.parseInt(root.get("schemaVersion").toString());
             if(schemaVersion<1||schemaVersion>AggregateTypes.PAYLOAD_SCHEMA_VERSION)throw new IllegalStateException("Unsupported local schema");
-            for(Object row:(List<?>)root.get("aggregates")){Map<String,Object> record=(Map<String,Object>)row;Class<? extends Aggregate> type=AggregateTypes.type((String)record.get("type"));Aggregate a=codec.convert(record.get("value"),type);data.put(type.getSimpleName()+":"+a.id(),a);}
+            for(Object row:(List<?>)root.get("aggregates")){Map<String,Object> record=(Map<String,Object>)row;Class<? extends Aggregate> type=AggregateTypes.type((String)record.get("type"));Aggregate a=codec.convertSnapshot(record.get("value"),type);data.put(type.getSimpleName()+":"+a.id(),a);}
             ((Map<String,Object>)root.get("claims")).forEach((k,v)->claims.put(k,(String)v));
         }
     }catch(Exception e){try{if(lock!=null)lock.release();if(lockChannel!=null)lockChannel.close();}catch(Exception close){e.addSuppressed(close);}throw new IllegalStateException("Cannot open local database (never auto-reset corrupt data)",e);}}

@@ -34,14 +34,14 @@ public final class JdbcUnitOfWork implements UnitOfWork {
         private <T extends Aggregate>Optional<T> peek(Class<T>type,String id)throws SQLException{
             try(var p=c.prepareStatement("SELECT payload FROM aggregate_snapshot WHERE aggregate_type=? AND aggregate_id=?")){
                 p.setString(1,AggregateTypes.name(type));p.setString(2,id);
-                try(var r=p.executeQuery()){return r.next()?Optional.of(codec.decode(r.getString(1),type)):Optional.empty();}
+                try(var r=p.executeQuery()){return r.next()?Optional.of(codec.decodeSnapshot(r.getString(1),type)):Optional.empty();}
             }
         }
-        public <T extends Aggregate>Optional<T> find(Class<T>type,String id){String sql="SELECT payload FROM aggregate_snapshot WHERE aggregate_type=? AND aggregate_id=?"+(locking?" FOR UPDATE":"");try(var p=c.prepareStatement(sql)){p.setString(1,AggregateTypes.name(type));p.setString(2,id);try(var r=p.executeQuery()){return r.next()?Optional.of(codec.decode(r.getString(1),type)):Optional.empty();}}catch(SQLException e){throw sqlError(e);}}
+        public <T extends Aggregate>Optional<T> find(Class<T>type,String id){String sql="SELECT payload FROM aggregate_snapshot WHERE aggregate_type=? AND aggregate_id=?"+(locking?" FOR UPDATE":"");try(var p=c.prepareStatement(sql)){p.setString(1,AggregateTypes.name(type));p.setString(2,id);try(var r=p.executeQuery()){return r.next()?Optional.of(codec.decodeSnapshot(r.getString(1),type)):Optional.empty();}}catch(SQLException e){throw sqlError(e);}}
         public <T extends Aggregate>List<T> query(Class<T>type,Query q){
             StringBuilder sql=new StringBuilder("SELECT payload FROM aggregate_snapshot WHERE aggregate_type=?");var args=new ArrayList<String>();args.add(AggregateTypes.name(type));
             if(q.ownerId()!=null){sql.append(" AND owner_id=?");args.add(q.ownerId());}if(q.merchantId()!=null){sql.append(" AND merchant_id=?");args.add(q.merchantId());}if(q.state()!=null){sql.append(" AND aggregate_state=?");args.add(q.state());}if(q.afterId()!=null){sql.append(" AND aggregate_id>?");args.add(q.afterId());}sql.append(" ORDER BY aggregate_id LIMIT ?");if(locking)sql.append(" FOR UPDATE");
-            try(var p=c.prepareStatement(sql.toString())){for(int i=0;i<args.size();i++)p.setString(i+1,args.get(i));p.setInt(args.size()+1,q.limit());try(var r=p.executeQuery()){var out=new ArrayList<T>();while(r.next())out.add(codec.decode(r.getString(1),type));return out;}}catch(SQLException e){throw sqlError(e);}
+            try(var p=c.prepareStatement(sql.toString())){for(int i=0;i<args.size();i++)p.setString(i+1,args.get(i));p.setInt(args.size()+1,q.limit());try(var r=p.executeQuery()){var out=new ArrayList<T>();while(r.next())out.add(codec.decodeSnapshot(r.getString(1),type));return out;}}catch(SQLException e){throw sqlError(e);}
         }
         public List<String> searchCatalogIds(CatalogQuery q){
             StringBuilder sql=new StringBuilder("SELECT listing_id FROM catalog_projection WHERE listing_state='PUBLISHED' AND merchant_state='ACTIVE' AND (expires_at_ms IS NULL OR expires_at_ms>?)");
