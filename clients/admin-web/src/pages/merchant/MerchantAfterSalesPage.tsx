@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { CopyId, EmptyState, Icon, shortCode } from "../../components/ui";
+import { MERCHANT_ACTOR_ROLE_LABEL } from "../../constants/domainLabels";
 import { api } from "../../services/api";
 import type { AfterSalesItem, ToastMessage } from "../../types";
 import {
@@ -39,14 +40,6 @@ const STATE_META: Record<
   REFUNDING: { label: "退款处理中", tone: "blue", tab: "REFUND" },
   REFUNDED: { label: "已退款完结", tone: "green", tab: "DONE" },
   CLOSED: { label: "已撤回关闭", tone: "gray", tab: "DONE" },
-};
-
-const TIMELINE_ACTOR_LABEL: Record<string, string> = {
-  BUYER: "采购买家",
-  MERCHANT: "本店客服",
-  PLATFORM: "平台仲裁",
-  FINANCE: "平台财务",
-  SYSTEM: "系统",
 };
 
 const fallbackMockDetails = (
@@ -698,7 +691,7 @@ function AfterSalesCaseDrawer({
                 <div className="merchant-timeline-item" key={idx}>
                   <div>
                     <b>
-                      [{TIMELINE_ACTOR_LABEL[entry.actorRole] ?? entry.actorRole}]{" "}
+                      [{MERCHANT_ACTOR_ROLE_LABEL[entry.actorRole] ?? entry.actorRole}]{" "}
                       {STATE_META[entry.targetState]?.label ?? entry.targetState}
                     </b>
                     <small>
