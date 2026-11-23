@@ -39,7 +39,8 @@ public final class FulfillmentCases {
                 tx -> {
                     var dispatch = tx.get(FulfillmentDispatch.class, c.dispatchId());
                     require(c.quantities() != null && !c.quantities().isEmpty(), "EMPTY_SHIPMENT");
-                    for (String lineId : c.quantities().keySet()) dispatch.line(lineId);
+                    for (String lineId : c.quantities().keySet())
+                        dispatch.line(lineId);
                     var order = tx.get(TradeOrder.class, dispatch.orderId());
                     require(order.delivery().method() == DeliveryMethod.SHIP, "DROPSHIP_PICKUP_NOT_SUPPORTED");
                     return createOrderShipment(tx, a, dispatch.orderId(), c.quantities(), c.carrier(), c.carrierCode(),
@@ -79,7 +80,8 @@ public final class FulfillmentCases {
                     .orElseThrow(() -> new BusinessException("NOT_FOUND"));
             require(dispatch.supplierId().equals(supplier.id()), "NOT_FOUND");
             require(c.quantities() != null && !c.quantities().isEmpty(), "EMPTY_SHIPMENT");
-            for (String lineId : c.quantities().keySet()) dispatch.line(lineId);
+            for (String lineId : c.quantities().keySet())
+                dispatch.line(lineId);
             var order = tx.get(TradeOrder.class, dispatch.orderId());
             require(order.delivery().method() == DeliveryMethod.SHIP, "DROPSHIP_PICKUP_NOT_SUPPORTED");
             Actor apiActor = new Actor("supplier:" + supplier.id());
@@ -125,8 +127,7 @@ public final class FulfillmentCases {
             String rawPickupLocation,
             Instant pickupExpiresAt,
             String trackingSource,
-            String externalShipmentNo
-    ) {
+            String externalShipmentNo) {
         var order = tx.get(TradeOrder.class, orderId);
         var next = order.ship(quantities);
 
@@ -197,7 +198,8 @@ public final class FulfillmentCases {
                 tx -> {
                     var old = tx.get(Shipment.class, c.shipmentId());
                     var result = old.receive(c.cumulative());
-                    if (result.shipment() == old) return old;
+                    if (result.shipment() == old)
+                        return old;
                     var order = tx.get(TradeOrder.class, old.orderId());
                     var next = order.receiveDelta(result.delta());
                     tx.save(next, order.version());

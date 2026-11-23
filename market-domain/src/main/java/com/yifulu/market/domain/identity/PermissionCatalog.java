@@ -18,25 +18,31 @@ public final class PermissionCatalog {
             "merchant.wholesale.edit", "merchant.inventory.read", "merchant.inventory.adjust",
             "merchant.quote.read", "merchant.quote.reply", "merchant.order.read",
             "merchant.order.ship", "merchant.pickup.verify", "merchant.aftersales.read",
-            "merchant.aftersales.review", "merchant.refund.request", "merchant.staff.manage", "merchant.shop.edit"
-    );
+            "merchant.aftersales.review", "merchant.refund.request", "merchant.staff.manage", "merchant.shop.edit");
 
     private static final Map<String, Set<String>> PLATFORM = Map.of(
-            "REVIEWER", Set.of("platform.merchant.review", "platform.clearance.review", "platform.wholesale.review", "platform.catalog.manage"),
+            "REVIEWER",
+            Set.of("platform.merchant.review", "platform.clearance.review", "platform.wholesale.review",
+                    "platform.catalog.manage"),
             "FINANCE", Set.of("platform.payment.verify", "platform.reconciliation.read"),
-            "SUPPORT", Set.of("platform.order.read", "platform.aftersales.decide")
-    );
+            "SUPPORT", Set.of("platform.order.read", "platform.aftersales.decide"));
     private static final Map<String, Set<String>> MERCHANT = Map.of(
-            "CATALOG", Set.of("merchant.clearance.create", "merchant.clearance.edit", "merchant.wholesale.create", "merchant.wholesale.edit", "merchant.inventory.read", "merchant.inventory.adjust", "merchant.quote.read", "merchant.quote.reply", "merchant.shop.edit"),
-            "FULFILLMENT", Set.of("merchant.inventory.read", "merchant.order.read", "merchant.order.ship", "merchant.pickup.verify"),
-            "AFTERSALES", Set.of("merchant.order.read", "merchant.aftersales.read", "merchant.aftersales.review", "merchant.refund.request")
-    );
+            "CATALOG",
+            Set.of("merchant.clearance.create", "merchant.clearance.edit", "merchant.wholesale.create",
+                    "merchant.wholesale.edit", "merchant.inventory.read", "merchant.inventory.adjust",
+                    "merchant.quote.read", "merchant.quote.reply", "merchant.shop.edit"),
+            "FULFILLMENT",
+            Set.of("merchant.inventory.read", "merchant.order.read", "merchant.order.ship", "merchant.pickup.verify"),
+            "AFTERSALES", Set.of("merchant.order.read", "merchant.aftersales.read", "merchant.aftersales.review",
+                    "merchant.refund.request"));
 
-    private PermissionCatalog() {}
+    private PermissionCatalog() {
+    }
 
     public static Set<String> platformPreset(String code) {
         if (code.equals("ADMIN")) {
-            return ALL.stream().filter(x -> x.startsWith("platform.")).collect(java.util.stream.Collectors.toUnmodifiableSet());
+            return ALL.stream().filter(x -> x.startsWith("platform."))
+                    .collect(java.util.stream.Collectors.toUnmodifiableSet());
         }
         return PLATFORM.get(code);
     }
@@ -58,23 +64,29 @@ public final class PermissionCatalog {
     }
 
     public static Set<String> platform(Set<String> roles) {
-        if (roles.contains("ADMIN")) return ALL;
+        if (roles.contains("ADMIN"))
+            return ALL;
         var permissions = new TreeSet<String>();
         roles.forEach(role -> permissions.addAll(PLATFORM.getOrDefault(role, Set.of())));
         return Collections.unmodifiableSet(permissions);
     }
 
     public static Set<String> merchant(Set<String> roles, boolean owner) {
-        if (owner) return ALL.stream().filter(x -> x.startsWith("merchant.")).collect(java.util.stream.Collectors.toUnmodifiableSet());
+        if (owner)
+            return ALL.stream().filter(x -> x.startsWith("merchant."))
+                    .collect(java.util.stream.Collectors.toUnmodifiableSet());
         var permissions = new TreeSet<String>();
         roles.forEach(role -> {
-            if (MERCHANT.containsKey(role)) permissions.addAll(MERCHANT.get(role));
-            else if (ALL.contains(role)) permissions.add(role);
+            if (MERCHANT.containsKey(role))
+                permissions.addAll(MERCHANT.get(role));
+            else if (ALL.contains(role))
+                permissions.add(role);
         });
         return Collections.unmodifiableSet(permissions);
     }
 
     public static boolean merchantAllows(Set<String> roles, String permission) {
-        return roles.contains(permission) || roles.contains("OWNER") || roles.stream().anyMatch(role -> MERCHANT.getOrDefault(role, Set.of()).contains(permission));
+        return roles.contains(permission) || roles.contains("OWNER")
+                || roles.stream().anyMatch(role -> MERCHANT.getOrDefault(role, Set.of()).contains(permission));
     }
 }

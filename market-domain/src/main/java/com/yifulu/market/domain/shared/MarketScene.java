@@ -8,8 +8,7 @@ import java.util.Set;
 
 /** 平台双交易板块：企业尾货清仓 vs 线上日常批发。 */
 public enum MarketScene implements CodedEnum {
-    CLEARANCE,
-    WHOLESALE;
+    CLEARANCE, WHOLESALE;
 
     @Override
     public String invalidCode() {

@@ -13,4 +13,3 @@ public record CommandSpec<C>(String name, Class<C> type, Handler<C> handler) {
         return handler.apply(actor, idempotencyKey, type.cast(command));
     }
 }
-

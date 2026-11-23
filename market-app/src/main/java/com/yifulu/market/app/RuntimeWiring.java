@@ -12,58 +12,117 @@ import java.time.*;
 import java.util.*;
 import javax.sql.DataSource;
 public final class RuntimeWiring implements AutoCloseable {
-    public final CaseSupport support;public final IdentityCases identity;public final ApiRouter router;public final ReliabilityJobs jobs;public final WechatPaymentCases wechat;public final WechatShippingSyncCases wechatShipping;public final LogisticsQueryCases logistics;private final UnitOfWork uow;
-    public RuntimeWiring(Map<String,String> env){this(env,null);}
-    public RuntimeWiring(Map<String,String> env,DataSource mysqlPool){
-        boolean live=Boolean.parseBoolean(env.getOrDefault("LIVE_MODE","false"));String backend=env.getOrDefault("STORE_BACKEND","file");
-        boolean wechatSimulator=wechatPaySimulatorEnabled(env,live);
-        if(live&&!backend.equals("mysql"))throw new IllegalArgumentException("Production requires MySQL, not local snapshot storage");
-        String secret=env.get("PICKUP_SECRET");if(secret==null||secret.length()<32)throw new IllegalArgumentException("Set PICKUP_SECRET (32+ random characters)");
-        var codec=new RecordJsonCodec();var security=new SecurityAdapter(secret);Path dataDir=Path.of(env.getOrDefault("DATA_DIR","./runtime-data"));
-        if(backend.equals("mysql")){uow=mysqlPool!=null?new JdbcUnitOfWork(mysqlPool,codec):new JdbcUnitOfWork(required(env,"JDBC_URL"),required(env,"DB_USER"),required(env,"DB_PASSWORD"),codec);}else if(backend.equals("file")){uow=new FileUnitOfWork(dataDir.resolve("local-database.json"),codec);}else throw new IllegalArgumentException("Unknown STORE_BACKEND");
-        var categories=new HashSet<>(Arrays.asList(env.getOrDefault("ALLOWED_CATEGORIES","GENERAL,EQUIPMENT,PACKAGING").split(",")));
-        var settings=new Settings(live,categories,Boolean.parseBoolean(env.getOrDefault("BANK_TRANSFER_ENABLED","false")),Boolean.parseBoolean(env.getOrDefault("TEST_PAYMENTS_ENABLED",live?"false":"true")),env.get("FUNDS_APPROVAL_REF"),env.get("CATEGORY_APPROVAL_REF"),Duration.ofMinutes(Long.parseLong(env.getOrDefault("RESERVATION_MINUTES","30"))),Duration.ofMinutes(5),Duration.ofDays(7));
-        support=new CaseSupport(uow,codec,security,Clock.systemUTC(),settings);
-        var authorization=new AuthorizationCases(support);
-        identity=new IdentityCases(support,new WechatIdentityAdapter(env.get("WECHAT_APP_ID"),env.get("WECHAT_APP_SECRET"),codec),authorization);
-        if(env.containsKey("BOOTSTRAP_ADMIN_LOGIN"))identity.bootstrap(required(env,"BOOTSTRAP_ADMIN_LOGIN"),required(env,"BOOTSTRAP_ADMIN_PASSWORD"));
+    public final CaseSupport support;
+    public final IdentityCases identity;
+    public final ApiRouter router;
+    public final ReliabilityJobs jobs;
+    public final WechatPaymentCases wechat;
+    public final WechatShippingSyncCases wechatShipping;
+    public final LogisticsQueryCases logistics;
+    private final UnitOfWork uow;
+    public RuntimeWiring(Map<String, String> env) {
+        this(env, null);
+    }
+    public RuntimeWiring(Map<String, String> env, DataSource mysqlPool) {
+        boolean live = Boolean.parseBoolean(env.getOrDefault("LIVE_MODE", "false"));
+        String backend = env.getOrDefault("STORE_BACKEND", "file");
+        boolean wechatSimulator = wechatPaySimulatorEnabled(env, live);
+        if (live && !backend.equals("mysql"))
+            throw new IllegalArgumentException("Production requires MySQL, not local snapshot storage");
+        String secret = env.get("PICKUP_SECRET");
+        if (secret == null || secret.length() < 32)
+            throw new IllegalArgumentException("Set PICKUP_SECRET (32+ random characters)");
+        var codec = new RecordJsonCodec();
+        var security = new SecurityAdapter(secret);
+        Path dataDir = Path.of(env.getOrDefault("DATA_DIR", "./runtime-data"));
+        if (backend.equals("mysql")) {
+            uow = mysqlPool != null
+                    ? new JdbcUnitOfWork(mysqlPool, codec)
+                    : new JdbcUnitOfWork(required(env, "JDBC_URL"), required(env, "DB_USER"),
+                            required(env, "DB_PASSWORD"), codec);
+        } else if (backend.equals("file")) {
+            uow = new FileUnitOfWork(dataDir.resolve("local-database.json"), codec);
+        } else
+            throw new IllegalArgumentException("Unknown STORE_BACKEND");
+        var categories = new HashSet<>(
+                Arrays.asList(env.getOrDefault("ALLOWED_CATEGORIES", "GENERAL,EQUIPMENT,PACKAGING").split(",")));
+        var settings = new Settings(live, categories,
+                Boolean.parseBoolean(env.getOrDefault("BANK_TRANSFER_ENABLED", "false")),
+                Boolean.parseBoolean(env.getOrDefault("TEST_PAYMENTS_ENABLED", live ? "false" : "true")),
+                env.get("FUNDS_APPROVAL_REF"), env.get("CATEGORY_APPROVAL_REF"),
+                Duration.ofMinutes(Long.parseLong(env.getOrDefault("RESERVATION_MINUTES", "30"))),
+                Duration.ofMinutes(5), Duration.ofDays(7));
+        support = new CaseSupport(uow, codec, security, Clock.systemUTC(), settings);
+        var authorization = new AuthorizationCases(support);
+        identity = new IdentityCases(support,
+                new WechatIdentityAdapter(env.get("WECHAT_APP_ID"), env.get("WECHAT_APP_SECRET"), codec),
+                authorization);
+        if (env.containsKey("BOOTSTRAP_ADMIN_LOGIN"))
+            identity.bootstrap(required(env, "BOOTSTRAP_ADMIN_LOGIN"), required(env, "BOOTSTRAP_ADMIN_PASSWORD"));
         authorization.migrateLegacyRoles();
-        com.yifulu.market.domain.payment.WechatPayPort gateway=wechatSimulator?new WechatPaySimulator(dataDir.resolve("wechat-pay-simulator.json"),codec,Clock.systemUTC()):WechatV3Gateway.fromEnvironment(env,codec,Clock.systemUTC());
-        var merchant=new MerchantOnboardingCases(support,authorization);
-        var listing=new ListingLifecycleCases(support);
-        var inventory=new InventoryCases(support);
-        var cart=new CartCases(support);
-        var quotations=new QuotationCases(support);
-        var appointments=new AppointmentCases(support);
-        var checkout=new CheckoutCases(support);
-        var payments=new PaymentCases(support,gateway);
-        var suppliers=new SupplierCases(support);
-        var fulfillment=new FulfillmentCases(support);
-        var afterSales=new AfterSalesCases(support);
-        var operations=new OperationsCases(support,new LocalBlobStore(dataDir.resolve("private-evidence")));
-        var invoices=new InvoiceCases(support);
-        var queries=new QueryFacade(support);
-        wechatShipping=new WechatShippingSyncCases(support,WechatShippingAdapter.fromEnvironment(env,codec,Clock.systemUTC()));
-        logistics=new LogisticsQueryCases(support,LogisticsAdapterFactory.trackingFromEnvironment(env,live,codec,Clock.systemUTC(),null),LogisticsAdapterFactory.waybillFromEnvironment(env,live,codec,null));
-        jobs=new ReliabilityJobs(support,payments);
+        com.yifulu.market.domain.payment.WechatPayPort gateway = wechatSimulator
+                ? new WechatPaySimulator(dataDir.resolve("wechat-pay-simulator.json"), codec, Clock.systemUTC())
+                : WechatV3Gateway.fromEnvironment(env, codec, Clock.systemUTC());
+        var merchant = new MerchantOnboardingCases(support, authorization);
+        var listing = new ListingLifecycleCases(support);
+        var inventory = new InventoryCases(support);
+        var cart = new CartCases(support);
+        var quotations = new QuotationCases(support);
+        var appointments = new AppointmentCases(support);
+        var checkout = new CheckoutCases(support);
+        var payments = new PaymentCases(support, gateway);
+        var suppliers = new SupplierCases(support);
+        var fulfillment = new FulfillmentCases(support);
+        var afterSales = new AfterSalesCases(support);
+        var operations = new OperationsCases(support, new LocalBlobStore(dataDir.resolve("private-evidence")));
+        var invoices = new InvoiceCases(support);
+        var queries = new QueryFacade(support);
+        wechatShipping = new WechatShippingSyncCases(support,
+                WechatShippingAdapter.fromEnvironment(env, codec, Clock.systemUTC()));
+        logistics = new LogisticsQueryCases(support,
+                LogisticsAdapterFactory.trackingFromEnvironment(env, live, codec, Clock.systemUTC(), null),
+                LogisticsAdapterFactory.waybillFromEnvironment(env, live, codec, null));
+        jobs = new ReliabilityJobs(support, payments);
         jobs.attachWechatShipping(wechatShipping);
-        wechat=wechatSimulator||Boolean.parseBoolean(env.getOrDefault("WECHAT_PAY_ENABLED","false"))?new WechatPaymentCases(support,payments,afterSales,gateway):null;
-        var commandCatalog=CommandCatalog.standard(merchant,listing,inventory,cart,quotations,appointments,checkout,payments,fulfillment,afterSales,operations,identity,authorization,suppliers,invoices,wechatShipping);
-        router=new ApiRouter(support,identity,fulfillment,suppliers,operations,queries,jobs,commandCatalog);
-        if(wechat!=null)router.enableWechat(wechat);
+        wechat = wechatSimulator || Boolean.parseBoolean(env.getOrDefault("WECHAT_PAY_ENABLED", "false"))
+                ? new WechatPaymentCases(support, payments, afterSales, gateway)
+                : null;
+        var commandCatalog = CommandCatalog.standard(merchant, listing, inventory, cart, quotations, appointments,
+                checkout, payments, fulfillment, afterSales, operations, identity, authorization, suppliers, invoices,
+                wechatShipping);
+        router = new ApiRouter(support, identity, fulfillment, suppliers, operations, queries, jobs, commandCatalog);
+        if (wechat != null)
+            router.enableWechat(wechat);
         router.enableWechatShipping(wechatShipping);
         router.enableLogistics(logistics);
     }
-    private static String required(Map<String,String>env,String key){String v=env.get(key);if(v==null||v.isBlank())throw new IllegalArgumentException("Missing "+key);return v;}
+    private static String required(Map<String, String> env, String key) {
+        String v = env.get(key);
+        if (v == null || v.isBlank())
+            throw new IllegalArgumentException("Missing " + key);
+        return v;
+    }
     /** 演示模拟支付：只允许 LIVE_MODE=false 且未配置任何真实微信商户凭据；任一冲突直接拒绝启动。 */
-    static boolean wechatPaySimulatorEnabled(Map<String,String>env,boolean live){
-        if(!Boolean.parseBoolean(env.getOrDefault("WECHAT_PAY_SIMULATOR_ENABLED","false")))return false;
-        if(live)throw new IllegalArgumentException("WECHAT_PAY_SIMULATOR_ENABLED is a demo-only tool and cannot start with LIVE_MODE=true");
-        if(Boolean.parseBoolean(env.getOrDefault("WECHAT_PAY_ENABLED","false")))throw new IllegalArgumentException("WECHAT_PAY_SIMULATOR_ENABLED cannot be combined with real WeChat merchant credentials (WECHAT_PAY_ENABLED)");
-        for(String key:List.of("WECHAT_PAY_ACCOUNTS_FILE","WECHAT_MCH_ID","WECHAT_MERCHANT_SERIAL","WECHAT_PRIVATE_KEY_FILE","WECHAT_API_V3_KEY","WX_MERCHANT_API_V3_KEY","FUNDS_APPROVAL_REF")){
-            String v=env.get(key);if(v!=null&&!v.isBlank())throw new IllegalArgumentException("WECHAT_PAY_SIMULATOR_ENABLED cannot be combined with real WeChat merchant credentials ("+key+")");
+    static boolean wechatPaySimulatorEnabled(Map<String, String> env, boolean live) {
+        if (!Boolean.parseBoolean(env.getOrDefault("WECHAT_PAY_SIMULATOR_ENABLED", "false")))
+            return false;
+        if (live)
+            throw new IllegalArgumentException(
+                    "WECHAT_PAY_SIMULATOR_ENABLED is a demo-only tool and cannot start with LIVE_MODE=true");
+        if (Boolean.parseBoolean(env.getOrDefault("WECHAT_PAY_ENABLED", "false")))
+            throw new IllegalArgumentException(
+                    "WECHAT_PAY_SIMULATOR_ENABLED cannot be combined with real WeChat merchant credentials (WECHAT_PAY_ENABLED)");
+        for (String key : List.of("WECHAT_PAY_ACCOUNTS_FILE", "WECHAT_MCH_ID", "WECHAT_MERCHANT_SERIAL",
+                "WECHAT_PRIVATE_KEY_FILE", "WECHAT_API_V3_KEY", "WX_MERCHANT_API_V3_KEY", "FUNDS_APPROVAL_REF")) {
+            String v = env.get(key);
+            if (v != null && !v.isBlank())
+                throw new IllegalArgumentException(
+                        "WECHAT_PAY_SIMULATOR_ENABLED cannot be combined with real WeChat merchant credentials (" + key
+                                + ")");
         }
         return true;
     }
-    public void close(){uow.close();}
+    public void close() {
+        uow.close();
+    }
 }

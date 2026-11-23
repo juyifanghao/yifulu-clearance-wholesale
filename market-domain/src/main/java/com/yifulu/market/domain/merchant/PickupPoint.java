@@ -19,8 +19,7 @@ public record PickupPoint(
         String contactPhone,
         String businessHours,
         boolean enabled,
-        Instant updatedAt
-) implements Aggregate {
+        Instant updatedAt) implements Aggregate {
     public PickupPoint {
         Checks.text(id, "PICKUP_POINT_ID", 80);
         Checks.text(merchantId, "MERCHANT_ID", 80);
@@ -45,8 +44,7 @@ public record PickupPoint(
             String nextPhone,
             String nextHours,
             boolean nextEnabled,
-            Instant now
-    ) {
+            Instant now) {
         return new PickupPoint(
                 id,
                 version + 1,
@@ -56,7 +54,6 @@ public record PickupPoint(
                 nextPhone,
                 nextHours,
                 nextEnabled,
-                now
-        );
+                now);
     }
 }

@@ -122,7 +122,8 @@ public final class AccessPolicy {
         var old = tx.find(PermissionRevision.class, key);
         var next = old.isPresent()
                 ? old.get().next(clock.instant())
-                : new PermissionRevision(key, 0, scopeType, scopeType.equals("MERCHANT") ? scopeId : "", 1, clock.instant());
+                : new PermissionRevision(key, 0, scopeType, scopeType.equals("MERCHANT") ? scopeId : "", 1,
+                        clock.instant());
         tx.save(next, old.map(PermissionRevision::version).orElse(-1L));
         return next;
     }
@@ -145,8 +146,7 @@ public final class AccessPolicy {
                             owner,
                             roles,
                             merchantPermissions(tx, actor, merchant.id()),
-                            permissionRevision(tx, "MERCHANT", merchant.id())
-                    ));
+                            permissionRevision(tx, "MERCHANT", merchant.id())));
                 }
             }
             cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
@@ -161,8 +161,7 @@ public final class AccessPolicy {
                             supplier.id(),
                             supplier.merchantId(),
                             supplier.name(),
-                            supplier.state()
-                    ));
+                            supplier.state()));
                 }
             }
             supCursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
@@ -175,8 +174,7 @@ public final class AccessPolicy {
                 platformPermissions(tx, actor),
                 permissionRevision(tx, "PLATFORM", ""),
                 scopes,
-                supplierScopes
-        );
+                supplierScopes);
     }
 
     public Supplier supplier(ReadRepository tx, Actor actor, String supplierId) {
@@ -188,7 +186,8 @@ public final class AccessPolicy {
     }
 
     public boolean isActiveSupplierMember(ReadRepository tx, Actor actor, String supplierId) {
-        if (supplierId == null || supplierId.isBlank()) return false;
+        if (supplierId == null || supplierId.isBlank())
+            return false;
         user(tx, actor);
         return tx.find(Supplier.class, supplierId)
                 .map(s -> s.active() && s.hasMember(actor.userId()))
@@ -202,7 +201,8 @@ public final class AccessPolicy {
         do {
             var page = tx.query(Supplier.class, new Repository.Query(null, null, "ACTIVE", cursor, 100));
             for (var supplier : page) {
-                if (supplier.hasMember(actor.userId())) ids.add(supplier.id());
+                if (supplier.hasMember(actor.userId()))
+                    ids.add(supplier.id());
             }
             cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
         } while (cursor != null);
@@ -262,4 +262,3 @@ public final class AccessPolicy {
         return result;
     }
 }
-

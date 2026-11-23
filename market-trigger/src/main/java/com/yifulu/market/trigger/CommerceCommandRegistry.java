@@ -4,14 +4,14 @@ import com.yifulu.market.cases.*;
 import java.util.List;
 
 public final class CommerceCommandRegistry {
-    private CommerceCommandRegistry() {}
+    private CommerceCommandRegistry() {
+    }
 
     public static List<CommandSpec<?>> commands(
             CartCases cart,
             QuotationCases quotations,
             AppointmentCases appointments,
-            CheckoutCases checkout
-    ) {
+            CheckoutCases checkout) {
         return List.of(
                 new CommandSpec<>("cart.change", Commands.CartChange.class, cart::cart),
                 new CommandSpec<>("quotation.request", Commands.QuoteRequest.class, quotations::requestQuote),
@@ -21,8 +21,6 @@ public final class CommerceCommandRegistry {
                 new CommandSpec<>("appointment.request", Commands.AppointmentCreate.class, appointments::appointment),
                 new CommandSpec<>("appointment.reply", Commands.AppointmentReply.class, appointments::appointmentReply),
                 new CommandSpec<>("checkout.preview", Commands.Preview.class, checkout::preview),
-                new CommandSpec<>("order.place", Commands.PlaceOrder.class, checkout::place)
-        );
+                new CommandSpec<>("order.place", Commands.PlaceOrder.class, checkout::place));
     }
 }
-

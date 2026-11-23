@@ -42,14 +42,18 @@ public final class LogisticsQueryCases {
             s.user(tx, a);
             var shipment = tx.get(Shipment.class, Checks.text(shipmentId, "SHIPMENT", 80));
             boolean allowed = shipment.ownerId().equals(a.userId())
-                    || s.hasMerchantAny(tx, a, shipment.merchantId(), Set.of("merchant.order.read", "merchant.order.ship", "merchant.aftersales.read"))
-                    || s.hasPlatformAny(tx, a, Set.of("platform.order.read", "platform.aftersales.decide", "platform.payment.verify"));
+                    || s.hasMerchantAny(tx, a, shipment.merchantId(),
+                            Set.of("merchant.order.read", "merchant.order.ship", "merchant.aftersales.read"))
+                    || s.hasPlatformAny(tx, a,
+                            Set.of("platform.order.read", "platform.aftersales.decide", "platform.payment.verify"));
             require(allowed, "NOT_FOUND");
             require(shipment.method() == DeliveryMethod.SHIP, "PICKUP_HAS_NO_TRACKING");
             var order = tx.get(TradeOrder.class, shipment.orderId());
             String phone = order.delivery().phone();
             String tail = phone != null && phone.length() >= 4 ? phone.substring(phone.length() - 4) : "";
-            String carrierKey = shipment.carrierCode() != null && !shipment.carrierCode().isBlank() ? shipment.carrierCode() : shipment.carrier();
+            String carrierKey = shipment.carrierCode() != null && !shipment.carrierCode().isBlank()
+                    ? shipment.carrierCode()
+                    : shipment.carrier();
             return new QueryInput(carrierKey, shipment.trackingNo(), tail);
         });
         require(trackingConfigured(), "LOGISTICS_TRACKING_NOT_CONFIGURED");

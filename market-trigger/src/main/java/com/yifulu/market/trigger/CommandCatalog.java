@@ -27,8 +27,7 @@ public final class CommandCatalog {
             AuthorizationCases authorization,
             SupplierCases suppliers,
             InvoiceCases invoices,
-            WechatShippingSyncCases wechatShipping
-    ) {
+            WechatShippingSyncCases wechatShipping) {
         var result = new ArrayList<CommandSpec<?>>();
         result.addAll(MerchantCommandRegistry.commands(merchant));
         result.addAll(SupplierCommandRegistry.commands(suppliers));

@@ -18,15 +18,15 @@ public final class AppointmentCases {
     }
 
     public Appointment appointment(Actor actor, String key, Commands.AppointmentCreate command) {
-        return s.write(actor, "RequestViewingAppointment", key, command, Appointment.class, tx -> {}, tx -> {
+        return s.write(actor, "RequestViewingAppointment", key, command, Appointment.class, tx -> {
+        }, tx -> {
             var lot = tx.get(ClearanceLot.class, command.lotId());
             tx.get(Listing.class, lot.id()).purchasable();
             tx.get(Merchant.class, lot.merchantId()).sell(lot.category());
             require(s.now().isBefore(lot.expiresAt()), "LISTING_EXPIRED");
             require(
                     command.requestedAt().isAfter(s.now()) && command.requestedAt().isBefore(lot.expiresAt()),
-                    "INVALID_APPOINTMENT_TIME"
-            );
+                    "INVALID_APPOINTMENT_TIME");
             Checks.text(command.message(), "MESSAGE", 1000);
             var appointment = new Appointment(
                     s.id("apt"),
@@ -37,8 +37,7 @@ public final class AppointmentCases {
                     command.requestedAt(),
                     command.message(),
                     "REQUESTED",
-                    ""
-            );
+                    "");
             tx.save(appointment, -1);
             s.emit(tx, actor, "ViewingAppointmentRequested", appointment);
             return appointment;
@@ -56,8 +55,7 @@ public final class AppointmentCases {
                         tx,
                         actor,
                         tx.get(Appointment.class, command.appointmentId()).merchantId(),
-                        Set.of("merchant.quote.reply", "merchant.clearance.edit")
-                ),
+                        Set.of("merchant.quote.reply", "merchant.clearance.edit")),
                 tx -> {
                     var old = tx.get(Appointment.class, command.appointmentId());
                     require(old.state().equals("REQUESTED"), "APPOINTMENT_ALREADY_REPLIED");
@@ -71,13 +69,10 @@ public final class AppointmentCases {
                             old.requestedAt(),
                             old.message(),
                             command.accept() ? "ACCEPTED" : "DECLINED",
-                            command.reply()
-                    );
+                            command.reply());
                     tx.save(appointment, old.version());
                     s.emit(tx, actor, "ViewingAppointmentReplied", appointment);
                     return appointment;
-                }
-        );
+                });
     }
 }
-

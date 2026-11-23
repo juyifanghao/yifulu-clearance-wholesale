@@ -73,8 +73,7 @@ public final class CatalogQueryService {
             String spuId,
             String search,
             String merchant,
-            String cursor
-    ) {
+            String cursor) {
         return s.uow.readOnly(tx -> {
             var ids = tx.searchCatalogIds(new Repository.CatalogQuery(
                     blank(scene),
@@ -85,8 +84,7 @@ public final class CatalogQueryService {
                     blank(search),
                     s.now(),
                     blank(cursor),
-                    100
-            ));
+                    100));
             var rows = new ArrayList<Object>(ids.size());
             for (String id : ids) {
                 var view = publicView(tx, tx.get(Listing.class, id));
@@ -104,8 +102,7 @@ public final class CatalogQueryService {
             listing.purchasable();
             require(
                     tx.get(Merchant.class, listing.merchantId()).state().equals("ACTIVE"),
-                    "NOT_FOUND"
-            );
+                    "NOT_FOUND");
             var result = publicView(tx, listing);
             require(result != null, "NOT_FOUND");
             result.put("pickupPoints", enabledPickupPoints(tx, listing.merchantId()));
@@ -120,8 +117,7 @@ public final class CatalogQueryService {
                         null,
                         s.now(),
                         null,
-                        100
-                ));
+                        100));
                 var siblings = new ArrayList<Map<String, Object>>();
                 for (String siblingId : siblingIds) {
                     var siblingListing = tx.get(Listing.class, siblingId);
@@ -142,14 +138,12 @@ public final class CatalogQueryService {
                     row.put("available", stock.available());
                     row.put(
                             "availability",
-                            stock.available() > 0 ? "AVAILABLE" : stock.reserved() > 0 ? "RESERVED" : "SOLD_OUT"
-                    );
+                            stock.available() > 0 ? "AVAILABLE" : stock.reserved() > 0 ? "RESERVED" : "SOLD_OUT");
                     siblings.add(row);
                 }
                 siblings.sort(
                         Comparator.comparing((Map<String, Object> row) -> (String) row.get("skuCode"))
-                                .thenComparing(row -> (String) row.get("listingId"))
-                );
+                                .thenComparing(row -> (String) row.get("listingId")));
                 result.put("siblingSkus", siblings);
             }
             return result;
@@ -172,8 +166,7 @@ public final class CatalogQueryService {
         result.put("available", stock.available());
         result.put(
                 "availability",
-                stock.available() > 0 ? "AVAILABLE" : stock.reserved() > 0 ? "RESERVED" : "SOLD_OUT"
-        );
+                stock.available() > 0 ? "AVAILABLE" : stock.reserved() > 0 ? "RESERVED" : "SOLD_OUT");
         if (listing.scene().equals("CLEARANCE")) {
             var lot = tx.get(ClearanceLot.class, listing.targetId());
             if (!s.now().isBefore(lot.expiresAt())) {
@@ -191,10 +184,8 @@ public final class CatalogQueryService {
                             .map(asset -> Map.of(
                                     "name", asset.name(),
                                     "quantity", asset.quantity(),
-                                    "unit", asset.unit()
-                            ))
-                            .toList()
-            );
+                                    "unit", asset.unit()))
+                            .toList());
             result.put("deliveryMethods", lot.deliveryMethods().stream().map(Enum::name).sorted().toList());
             result.put("deliveryFeeCents", lot.deliveryFeeCents());
             result.put("fulfillmentMode", lot.fulfillmentMode().name());
@@ -216,8 +207,7 @@ public final class CatalogQueryService {
             if (!offer.mixedGroupId().isBlank()) {
                 result.put(
                         "mixedPolicy",
-                        tx.get(MixedBatchPolicy.class, offer.mixedGroupId())
-                );
+                        tx.get(MixedBatchPolicy.class, offer.mixedGroupId()));
             }
             result.put("description", offer.description());
             result.put("images", offer.images());
@@ -295,8 +285,7 @@ public final class CatalogQueryService {
                         } else {
                             current = Math.addExact(
                                     current,
-                                    Math.multiplyExact(offer.tierPrice(quantity), quantity)
-                            );
+                                    Math.multiplyExact(offer.tierPrice(quantity), quantity));
                         }
                     }
                     boolean satisfied = !unitConflict && current >= policy.minimum();
@@ -323,8 +312,7 @@ public final class CatalogQueryService {
                     var offerOptional = tx.find(WholesaleOffer.class, item.listingId());
                     var listingOptional = tx.find(Listing.class, item.listingId());
                     var stockOptional = listingOptional.flatMap(
-                            listing -> tx.find(InventoryItem.class, listing.stockId())
-                    );
+                            listing -> tx.find(InventoryItem.class, listing.stockId()));
                     var row = new LinkedHashMap<String, Object>();
                     row.put("listingId", item.listingId());
                     row.put("merchantId", merchantId);
@@ -366,9 +354,8 @@ public final class CatalogQueryService {
                     } else if (!waive && item.quantity() < offer.minOrderQty()) {
                         status = "BELOW_MINIMUM";
                     } else if ((waive
-                                    ? item.quantity() % offer.purchaseStep()
-                                    : (item.quantity() - offer.minOrderQty()) % offer.purchaseStep())
-                            != 0) {
+                            ? item.quantity() % offer.purchaseStep()
+                            : (item.quantity() - offer.minOrderQty()) % offer.purchaseStep()) != 0) {
                         status = "INVALID_PURCHASE_STEP";
                     }
                     row.put("title", offer.title());
@@ -444,4 +431,3 @@ public final class CatalogQueryService {
         return value == null || value.isBlank() ? null : value;
     }
 }
-

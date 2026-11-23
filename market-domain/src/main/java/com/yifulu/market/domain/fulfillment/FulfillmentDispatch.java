@@ -25,24 +25,24 @@ public record FulfillmentDispatch(
         String address,
         Map<String, Integer> shipped,
         String state,
-        Instant createdAt
-) implements Aggregate {
+        Instant createdAt) implements Aggregate {
     public record DispatchLine(
             String lineId,
             String listingId,
             String title,
             String supplierSkuCode,
             int quantity,
-            Long supplierCostCents
-    ) {
+            Long supplierCostCents) {
         public DispatchLine {
             Checks.text(lineId, "LINE", 80);
             Checks.text(listingId, "LISTING", 80);
             Checks.text(title, "TITLE", 160);
             supplierSkuCode = supplierSkuCode == null ? "" : supplierSkuCode.strip();
-            if (!supplierSkuCode.isEmpty()) Checks.text(supplierSkuCode, "SUPPLIER_SKU_CODE", 80);
+            if (!supplierSkuCode.isEmpty())
+                Checks.text(supplierSkuCode, "SUPPLIER_SKU_CODE", 80);
             Checks.qty(quantity);
-            if (supplierCostCents != null) Checks.amount(supplierCostCents);
+            if (supplierCostCents != null)
+                Checks.amount(supplierCostCents);
         }
 
         public DispatchLine withoutCost() {
@@ -63,7 +63,8 @@ public record FulfillmentDispatch(
         Checks.text(phone, "PHONE", 40);
         Checks.text(address, "ADDRESS", 500);
         shipped = shipped == null ? Map.of() : Map.copyOf(shipped);
-        require(Set.of("PENDING", "PARTIALLY_SHIPPED", "SHIPPED", "CANCELLED").contains(state), "INVALID_DISPATCH_STATE");
+        require(Set.of("PENDING", "PARTIALLY_SHIPPED", "SHIPPED", "CANCELLED").contains(state),
+                "INVALID_DISPATCH_STATE");
         for (var line : lines) {
             int s = shipped.getOrDefault(line.lineId(), 0);
             require(s >= 0 && s <= line.quantity(), "DISPATCH_FULFILLMENT_INVARIANT");
@@ -71,7 +72,10 @@ public record FulfillmentDispatch(
         Checks.notNull(createdAt, "CREATED_AT");
     }
 
-    @Override public String ownerId() { return supplierId; }
+    @Override
+    public String ownerId() {
+        return supplierId;
+    }
 
     public DispatchLine line(String lineId) {
         return lines.stream().filter(l -> l.lineId().equals(lineId)).findFirst()

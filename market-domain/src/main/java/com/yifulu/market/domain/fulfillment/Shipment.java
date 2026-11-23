@@ -4,67 +4,97 @@ import com.yifulu.market.types.*;
 import java.time.Instant;
 import java.util.*;
 import static com.yifulu.market.types.BusinessException.require;
-public record Shipment(String id,long version,String ownerId,String merchantId,String orderId,DeliveryMethod method,
-                        Map<String,Integer> quantities,Map<String,Integer> received,String carrier,String trackingNo,
-                        String pickupLocation,Instant pickupExpiresAt,String pickupHash,String state,
-                        FulfillmentMode fulfillmentMode,String supplierId,String dispatchId,String trackingSource,
-                        String carrierCode,String externalShipmentNo,Integer trackingCorrectionCount,
-                        String previousCarrier,String previousTrackingNo) implements Aggregate {
-    public static final Set<String> TRACKING_SOURCES=Set.of("OPS_MANUAL","SUPPLIER_PORTAL","SUPPLIER_API","E_WAYBILL");
-    public record Receipt(Shipment shipment,Map<String,Integer> delta){}
-    public Shipment{
-        require(method!=null,"INVALID_DELIVERY");
-        quantities=Map.copyOf(quantities);received=Map.copyOf(received);require(!quantities.isEmpty(),"EMPTY_SHIPMENT");quantities.values().forEach(Checks::qty);
-        fulfillmentMode=fulfillmentMode==null?FulfillmentMode.COMPANY_WAREHOUSE:fulfillmentMode;
-        supplierId=supplierId==null?"":supplierId.strip();
-        dispatchId=dispatchId==null?"":dispatchId.strip();
-        trackingSource=trackingSource==null||trackingSource.isBlank()?"OPS_MANUAL":trackingSource.strip();
-        require(TRACKING_SOURCES.contains(trackingSource),"INVALID_TRACKING_SOURCE");
-        carrierCode=carrierCode==null?"":carrierCode.strip();
-        if(!carrierCode.isEmpty())Checks.text(carrierCode,"CARRIER_CODE",40);
-        externalShipmentNo=externalShipmentNo==null?"":externalShipmentNo.strip();
-        if(!externalShipmentNo.isEmpty())Checks.text(externalShipmentNo,"EXTERNAL_SHIPMENT_NO",100);
-        trackingCorrectionCount=trackingCorrectionCount==null?0:trackingCorrectionCount;
-        require(trackingCorrectionCount>=0&&trackingCorrectionCount<=1,"INVALID_CORRECTION_COUNT");
-        previousCarrier=previousCarrier==null?"":previousCarrier.strip();
-        previousTrackingNo=previousTrackingNo==null?"":previousTrackingNo.strip();
+public record Shipment(String id, long version, String ownerId, String merchantId, String orderId,
+        DeliveryMethod method,
+        Map<String, Integer> quantities, Map<String, Integer> received, String carrier, String trackingNo,
+        String pickupLocation, Instant pickupExpiresAt, String pickupHash, String state,
+        FulfillmentMode fulfillmentMode, String supplierId, String dispatchId, String trackingSource,
+        String carrierCode, String externalShipmentNo, Integer trackingCorrectionCount,
+        String previousCarrier, String previousTrackingNo) implements Aggregate {
+    public static final Set<String> TRACKING_SOURCES = Set.of("OPS_MANUAL", "SUPPLIER_PORTAL", "SUPPLIER_API",
+            "E_WAYBILL");
+    public record Receipt(Shipment shipment, Map<String, Integer> delta) {}
+    public Shipment {
+        require(method != null, "INVALID_DELIVERY");
+        quantities = Map.copyOf(quantities);
+        received = Map.copyOf(received);
+        require(!quantities.isEmpty(), "EMPTY_SHIPMENT");
+        quantities.values().forEach(Checks::qty);
+        fulfillmentMode = fulfillmentMode == null ? FulfillmentMode.COMPANY_WAREHOUSE : fulfillmentMode;
+        supplierId = supplierId == null ? "" : supplierId.strip();
+        dispatchId = dispatchId == null ? "" : dispatchId.strip();
+        trackingSource = trackingSource == null || trackingSource.isBlank() ? "OPS_MANUAL" : trackingSource.strip();
+        require(TRACKING_SOURCES.contains(trackingSource), "INVALID_TRACKING_SOURCE");
+        carrierCode = carrierCode == null ? "" : carrierCode.strip();
+        if (!carrierCode.isEmpty())
+            Checks.text(carrierCode, "CARRIER_CODE", 40);
+        externalShipmentNo = externalShipmentNo == null ? "" : externalShipmentNo.strip();
+        if (!externalShipmentNo.isEmpty())
+            Checks.text(externalShipmentNo, "EXTERNAL_SHIPMENT_NO", 100);
+        trackingCorrectionCount = trackingCorrectionCount == null ? 0 : trackingCorrectionCount;
+        require(trackingCorrectionCount >= 0 && trackingCorrectionCount <= 1, "INVALID_CORRECTION_COUNT");
+        previousCarrier = previousCarrier == null ? "" : previousCarrier.strip();
+        previousTrackingNo = previousTrackingNo == null ? "" : previousTrackingNo.strip();
     }
-    public Shipment(String id,long version,String ownerId,String merchantId,String orderId,DeliveryMethod method,
-                    Map<String,Integer> quantities,Map<String,Integer> received,String carrier,String trackingNo,
-                    String pickupLocation,Instant pickupExpiresAt,String pickupHash,String state){
-        this(id,version,ownerId,merchantId,orderId,method,quantities,received,carrier,trackingNo,pickupLocation,pickupExpiresAt,pickupHash,state,
-                FulfillmentMode.COMPANY_WAREHOUSE,"","","OPS_MANUAL","","",0,"","");
+    public Shipment(String id, long version, String ownerId, String merchantId, String orderId, DeliveryMethod method,
+            Map<String, Integer> quantities, Map<String, Integer> received, String carrier, String trackingNo,
+            String pickupLocation, Instant pickupExpiresAt, String pickupHash, String state) {
+        this(id, version, ownerId, merchantId, orderId, method, quantities, received, carrier, trackingNo,
+                pickupLocation, pickupExpiresAt, pickupHash, state,
+                FulfillmentMode.COMPANY_WAREHOUSE, "", "", "OPS_MANUAL", "", "", 0, "", "");
     }
-    public Shipment(String id,long version,String ownerId,String merchantId,String orderId,String rawMethod,
-                    Map<String,Integer> quantities,Map<String,Integer> received,String carrier,String trackingNo,
-                    String pickupLocation,Instant pickupExpiresAt,String pickupHash,String state){
-        this(id,version,ownerId,merchantId,orderId,DeliveryMethod.parse(rawMethod),quantities,received,carrier,trackingNo,pickupLocation,pickupExpiresAt,pickupHash,state);
+    public Shipment(String id, long version, String ownerId, String merchantId, String orderId, String rawMethod,
+            Map<String, Integer> quantities, Map<String, Integer> received, String carrier, String trackingNo,
+            String pickupLocation, Instant pickupExpiresAt, String pickupHash, String state) {
+        this(id, version, ownerId, merchantId, orderId, DeliveryMethod.parse(rawMethod), quantities, received, carrier,
+                trackingNo, pickupLocation, pickupExpiresAt, pickupHash, state);
     }
     /** 接口使用累计值而非增量。重复同值是无变化，减少累计值拒绝。 */
-    public Receipt receive(Map<String,Integer> cumulative){
-        require(method==DeliveryMethod.SHIP,"PICKUP_REQUIRES_HANDOVER");require(!cumulative.isEmpty(),"EMPTY_RECEIPT");var next=new TreeMap<>(received);var delta=new TreeMap<String,Integer>();
-        cumulative.forEach((line,qty)->{require(quantities.containsKey(line),"INVALID_SHIPMENT_LINE");int old=received.getOrDefault(line,0);require(qty>=old&&qty<=quantities.get(line),"INVALID_RECEIPT_QUANTITY");next.put(line,qty);delta.put(line,qty-old);});
-        if(delta.values().stream().allMatch(x->x==0))return new Receipt(this,delta);
-        boolean done=quantities.entrySet().stream().allMatch(e->next.getOrDefault(e.getKey(),0).equals(e.getValue()));
-        return new Receipt(new Shipment(id,version+1,ownerId,merchantId,orderId,method,quantities,next,carrier,trackingNo,pickupLocation,pickupExpiresAt,pickupHash,done?"RECEIVED":"PARTIALLY_RECEIVED",
-                fulfillmentMode,supplierId,dispatchId,trackingSource,carrierCode,externalShipmentNo,trackingCorrectionCount,previousCarrier,previousTrackingNo),delta);
+    public Receipt receive(Map<String, Integer> cumulative) {
+        require(method == DeliveryMethod.SHIP, "PICKUP_REQUIRES_HANDOVER");
+        require(!cumulative.isEmpty(), "EMPTY_RECEIPT");
+        var next = new TreeMap<>(received);
+        var delta = new TreeMap<String, Integer>();
+        cumulative.forEach((line, qty) -> {
+            require(quantities.containsKey(line), "INVALID_SHIPMENT_LINE");
+            int old = received.getOrDefault(line, 0);
+            require(qty >= old && qty <= quantities.get(line), "INVALID_RECEIPT_QUANTITY");
+            next.put(line, qty);
+            delta.put(line, qty - old);
+        });
+        if (delta.values().stream().allMatch(x -> x == 0))
+            return new Receipt(this, delta);
+        boolean done = quantities.entrySet().stream()
+                .allMatch(e -> next.getOrDefault(e.getKey(), 0).equals(e.getValue()));
+        return new Receipt(new Shipment(id, version + 1, ownerId, merchantId, orderId, method, quantities, next,
+                carrier, trackingNo, pickupLocation, pickupExpiresAt, pickupHash,
+                done ? "RECEIVED" : "PARTIALLY_RECEIVED",
+                fulfillmentMode, supplierId, dispatchId, trackingSource, carrierCode, externalShipmentNo,
+                trackingCorrectionCount, previousCarrier, previousTrackingNo), delta);
     }
-    public Shipment handover(String hash,Instant now){
-        require(method==DeliveryMethod.PICKUP&&state.equals("READY"),"PICKUP_ALREADY_USED_OR_UNAVAILABLE");require(now.isBefore(pickupExpiresAt),"PICKUP_CODE_EXPIRED");
-        require(java.security.MessageDigest.isEqual(pickupHash.getBytes(java.nio.charset.StandardCharsets.UTF_8),hash.getBytes(java.nio.charset.StandardCharsets.UTF_8)),"INVALID_PICKUP_CODE");
-        return new Shipment(id,version+1,ownerId,merchantId,orderId,method,quantities,quantities,carrier,trackingNo,pickupLocation,pickupExpiresAt,pickupHash,"RECEIVED",
-                fulfillmentMode,supplierId,dispatchId,trackingSource,carrierCode,externalShipmentNo,trackingCorrectionCount,previousCarrier,previousTrackingNo);
+    public Shipment handover(String hash, Instant now) {
+        require(method == DeliveryMethod.PICKUP && state.equals("READY"), "PICKUP_ALREADY_USED_OR_UNAVAILABLE");
+        require(now.isBefore(pickupExpiresAt), "PICKUP_CODE_EXPIRED");
+        require(java.security.MessageDigest.isEqual(pickupHash.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                hash.getBytes(java.nio.charset.StandardCharsets.UTF_8)), "INVALID_PICKUP_CODE");
+        return new Shipment(id, version + 1, ownerId, merchantId, orderId, method, quantities, quantities, carrier,
+                trackingNo, pickupLocation, pickupExpiresAt, pickupHash, "RECEIVED",
+                fulfillmentMode, supplierId, dispatchId, trackingSource, carrierCode, externalShipmentNo,
+                trackingCorrectionCount, previousCarrier, previousTrackingNo);
     }
     /** 买家签收前最多允许更正一次物流单号并保留原单号快照。 */
-    public Shipment correctTracking(String newCarrier,String newCarrierCode,String newTrackingNo){
-        require(method==DeliveryMethod.SHIP,"PICKUP_NO_TRACKING");
-        require(state.equals("SHIPPED"),"SHIPMENT_TRACKING_LOCKED");
-        require(trackingCorrectionCount<1,"TRACKING_CORRECTION_LIMIT_REACHED");
-        String resolvedCarrier=Checks.text(newCarrier,"CARRIER",80);
-        String resolvedTracking=Checks.text(newTrackingNo,"TRACKING",100);
-        String resolvedCode=newCarrierCode==null?carrierCode:newCarrierCode.strip();
-        require(!resolvedCarrier.equals(carrier)||!resolvedTracking.equals(trackingNo)||!resolvedCode.equals(carrierCode),"TRACKING_UNCHANGED");
-        return new Shipment(id,version+1,ownerId,merchantId,orderId,method,quantities,received,resolvedCarrier,resolvedTracking,pickupLocation,pickupExpiresAt,pickupHash,state,
-                fulfillmentMode,supplierId,dispatchId,trackingSource,resolvedCode,externalShipmentNo,trackingCorrectionCount+1,carrier,trackingNo);
+    public Shipment correctTracking(String newCarrier, String newCarrierCode, String newTrackingNo) {
+        require(method == DeliveryMethod.SHIP, "PICKUP_NO_TRACKING");
+        require(state.equals("SHIPPED"), "SHIPMENT_TRACKING_LOCKED");
+        require(trackingCorrectionCount < 1, "TRACKING_CORRECTION_LIMIT_REACHED");
+        String resolvedCarrier = Checks.text(newCarrier, "CARRIER", 80);
+        String resolvedTracking = Checks.text(newTrackingNo, "TRACKING", 100);
+        String resolvedCode = newCarrierCode == null ? carrierCode : newCarrierCode.strip();
+        require(!resolvedCarrier.equals(carrier) || !resolvedTracking.equals(trackingNo)
+                || !resolvedCode.equals(carrierCode), "TRACKING_UNCHANGED");
+        return new Shipment(id, version + 1, ownerId, merchantId, orderId, method, quantities, received,
+                resolvedCarrier, resolvedTracking, pickupLocation, pickupExpiresAt, pickupHash, state,
+                fulfillmentMode, supplierId, dispatchId, trackingSource, resolvedCode, externalShipmentNo,
+                trackingCorrectionCount + 1, carrier, trackingNo);
     }
 }

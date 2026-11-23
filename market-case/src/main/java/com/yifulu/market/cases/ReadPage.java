@@ -8,4 +8,3 @@ public record ReadPage(List<?> items, String nextCursor) {
         items = List.copyOf(items);
     }
 }
-

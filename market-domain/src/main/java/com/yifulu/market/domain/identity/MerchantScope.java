@@ -13,8 +13,7 @@ public record MerchantScope(
         boolean owner,
         Set<String> roles,
         Set<String> permissions,
-        long revision
-) {
+        long revision) {
     public MerchantScope {
         Checks.text(merchantId, "MERCHANT_ID", 80);
         Checks.text(merchantName, "MERCHANT_NAME", 120);
@@ -32,9 +31,9 @@ public record MerchantScope(
             boolean owner,
             Set<String> roles,
             Set<String> permissions,
-            long revision
-    ) {
-        this(merchantId, merchantName, merchantState, SellerType.fromNullable(rawSellerType), owner, roles, permissions, revision);
+            long revision) {
+        this(merchantId, merchantName, merchantState, SellerType.fromNullable(rawSellerType), owner, roles, permissions,
+                revision);
     }
 
     public MerchantScope(
@@ -44,8 +43,7 @@ public record MerchantScope(
             boolean owner,
             Set<String> roles,
             Set<String> permissions,
-            long revision
-    ) {
+            long revision) {
         this(merchantId, merchantName, merchantState, SellerType.MERCHANT, owner, roles, permissions, revision);
     }
 

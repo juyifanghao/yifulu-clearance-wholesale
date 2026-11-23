@@ -10,55 +10,142 @@ import java.util.function.*;
 import static com.yifulu.market.types.BusinessException.require;
 /** 用例工作单元：授权复核 -> 幂等回执 -> 领域操作 -> 审计/事件 -> 一次提交。 */
 public final class CaseSupport {
-    public final UnitOfWork uow;public final Codec codec;public final SecurityPort security;public final Clock clock;public final Settings settings;
-    public final AccessPolicy access;public final CommandValidation validation;
-    public CaseSupport(UnitOfWork uow,Codec codec,SecurityPort security,Clock clock,Settings settings){this.uow=uow;this.codec=codec;this.security=security;this.clock=clock;this.settings=settings;this.access=new AccessPolicy(clock);this.validation=new CommandValidation(access,settings);}
-    public String id(String prefix){return prefix+"_"+UUID.randomUUID().toString().replace("-","");}
-    public Instant now(){return clock.instant();}
-    public UserAccount user(ReadRepository tx,Actor actor){return access.user(tx,actor);}
-    public void role(ReadRepository tx,Actor actor,String role){access.role(tx,actor,role);}
-    public void platform(ReadRepository tx,Actor actor,String permission){access.platform(tx,actor,permission);}
-    public void platformAny(ReadRepository tx,Actor actor,Set<String> permissions){access.platformAny(tx,actor,permissions);}
-    public boolean hasPlatformPermission(ReadRepository tx,Actor actor,String permission){return access.hasPlatformPermission(tx,actor,permission);}
-    public boolean hasPlatformAny(ReadRepository tx,Actor actor,Set<String> permissions){return access.hasPlatformAny(tx,actor,permissions);}
-    public Set<String> platformPermissions(ReadRepository tx,Actor actor){return access.platformPermissions(tx,actor);}
-    public Set<String> platformRoles(ReadRepository tx,Actor actor){return access.platformRoles(tx,actor);}
-    public Set<String> platformRolesForUser(ReadRepository tx,String userId){return access.platformRolesForUser(tx,userId);}
-    public Merchant merchant(ReadRepository tx,Actor actor,String id,String permission){return access.merchant(tx,actor,id,permission);}
-    public Merchant merchantAny(ReadRepository tx,Actor actor,String id,Set<String> permissions){return access.merchantAny(tx,actor,id,permissions);}
-    public boolean hasMerchantPermission(ReadRepository tx,Actor actor,String id,String permission){return access.hasMerchantPermission(tx,actor,id,permission);}
-    public boolean hasMerchantAny(ReadRepository tx,Actor actor,String id,Set<String> permissions){return access.hasMerchantAny(tx,actor,id,permissions);}
-    public Set<String> merchantPermissions(ReadRepository tx,Actor actor,String id){return access.merchantPermissions(tx,actor,id);}
-    public Set<String> merchantRoles(ReadRepository tx,Actor actor,String id){return access.merchantRoles(tx,actor,id);}
-    public boolean isMerchantMember(ReadRepository tx,Actor actor,String id){return access.isMerchantMember(tx,actor,id);}
-    public long permissionRevision(ReadRepository tx,String scopeType,String scopeId){return access.permissionRevision(tx,scopeType,scopeId);}
-    public PermissionRevision bumpPermissionRevision(Repository tx,String scopeType,String scopeId){return access.bumpPermissionRevision(tx,scopeType,scopeId);}
-    public AccessContext accessContext(ReadRepository tx,Actor actor){return access.accessContext(tx,actor);}
-    public com.yifulu.market.domain.merchant.Supplier supplier(ReadRepository tx,Actor actor,String supplierId){return access.supplier(tx,actor,supplierId);}
-    public boolean isActiveSupplierMember(ReadRepository tx,Actor actor,String supplierId){return access.isActiveSupplierMember(tx,actor,supplierId);}
-    public Set<String> activeSupplierIds(ReadRepository tx,Actor actor){return access.activeSupplierIds(tx,actor);}
-    public void owner(Actor actor,Aggregate value){access.owner(actor,value);}
-    public <T extends Aggregate>T write(Actor actor,String command,String key,Object payload,Class<T>type,Consumer<Repository>guard,Function<Repository,T>action){
-        Checks.text(key,"IDEMPOTENCY_KEY",100);String fingerprint=security.hash(codec.encode(payload));String receiptId=security.hash(actor.userId()+"\n"+command+"\n"+key);
-        return uow.transact(tx->{
-            user(tx,actor);guard.accept(tx);
-            var prior=tx.find(CommandReceipt.class,receiptId);
-            if(prior.isPresent()){require(prior.get().fingerprint().equals(fingerprint),"IDEMPOTENCY_CONFLICT");require(prior.get().resultType().equals(type.getSimpleName()),"IDEMPOTENCY_TYPE_CONFLICT");return codec.decodeSnapshot(prior.get().resultJson(),type);}
-            T result=action.apply(tx);
-            tx.save(new CommandReceipt(receiptId,0,actor.userId(),command,fingerprint,type.getSimpleName(),codec.encode(result),now()),-1);
-            tx.save(new AuditEntry(id("audit"),0,actor.userId(),result.merchantId(),command,type.getSimpleName(),result.id(),security.hash(key),now()),-1);
+    public final UnitOfWork uow;
+    public final Codec codec;
+    public final SecurityPort security;
+    public final Clock clock;
+    public final Settings settings;
+    public final AccessPolicy access;
+    public final CommandValidation validation;
+    public CaseSupport(UnitOfWork uow, Codec codec, SecurityPort security, Clock clock, Settings settings) {
+        this.uow = uow;
+        this.codec = codec;
+        this.security = security;
+        this.clock = clock;
+        this.settings = settings;
+        this.access = new AccessPolicy(clock);
+        this.validation = new CommandValidation(access, settings);
+    }
+    public String id(String prefix) {
+        return prefix + "_" + UUID.randomUUID().toString().replace("-", "");
+    }
+    public Instant now() {
+        return clock.instant();
+    }
+    public UserAccount user(ReadRepository tx, Actor actor) {
+        return access.user(tx, actor);
+    }
+    public void role(ReadRepository tx, Actor actor, String role) {
+        access.role(tx, actor, role);
+    }
+    public void platform(ReadRepository tx, Actor actor, String permission) {
+        access.platform(tx, actor, permission);
+    }
+    public void platformAny(ReadRepository tx, Actor actor, Set<String> permissions) {
+        access.platformAny(tx, actor, permissions);
+    }
+    public boolean hasPlatformPermission(ReadRepository tx, Actor actor, String permission) {
+        return access.hasPlatformPermission(tx, actor, permission);
+    }
+    public boolean hasPlatformAny(ReadRepository tx, Actor actor, Set<String> permissions) {
+        return access.hasPlatformAny(tx, actor, permissions);
+    }
+    public Set<String> platformPermissions(ReadRepository tx, Actor actor) {
+        return access.platformPermissions(tx, actor);
+    }
+    public Set<String> platformRoles(ReadRepository tx, Actor actor) {
+        return access.platformRoles(tx, actor);
+    }
+    public Set<String> platformRolesForUser(ReadRepository tx, String userId) {
+        return access.platformRolesForUser(tx, userId);
+    }
+    public Merchant merchant(ReadRepository tx, Actor actor, String id, String permission) {
+        return access.merchant(tx, actor, id, permission);
+    }
+    public Merchant merchantAny(ReadRepository tx, Actor actor, String id, Set<String> permissions) {
+        return access.merchantAny(tx, actor, id, permissions);
+    }
+    public boolean hasMerchantPermission(ReadRepository tx, Actor actor, String id, String permission) {
+        return access.hasMerchantPermission(tx, actor, id, permission);
+    }
+    public boolean hasMerchantAny(ReadRepository tx, Actor actor, String id, Set<String> permissions) {
+        return access.hasMerchantAny(tx, actor, id, permissions);
+    }
+    public Set<String> merchantPermissions(ReadRepository tx, Actor actor, String id) {
+        return access.merchantPermissions(tx, actor, id);
+    }
+    public Set<String> merchantRoles(ReadRepository tx, Actor actor, String id) {
+        return access.merchantRoles(tx, actor, id);
+    }
+    public boolean isMerchantMember(ReadRepository tx, Actor actor, String id) {
+        return access.isMerchantMember(tx, actor, id);
+    }
+    public long permissionRevision(ReadRepository tx, String scopeType, String scopeId) {
+        return access.permissionRevision(tx, scopeType, scopeId);
+    }
+    public PermissionRevision bumpPermissionRevision(Repository tx, String scopeType, String scopeId) {
+        return access.bumpPermissionRevision(tx, scopeType, scopeId);
+    }
+    public AccessContext accessContext(ReadRepository tx, Actor actor) {
+        return access.accessContext(tx, actor);
+    }
+    public com.yifulu.market.domain.merchant.Supplier supplier(ReadRepository tx, Actor actor, String supplierId) {
+        return access.supplier(tx, actor, supplierId);
+    }
+    public boolean isActiveSupplierMember(ReadRepository tx, Actor actor, String supplierId) {
+        return access.isActiveSupplierMember(tx, actor, supplierId);
+    }
+    public Set<String> activeSupplierIds(ReadRepository tx, Actor actor) {
+        return access.activeSupplierIds(tx, actor);
+    }
+    public void owner(Actor actor, Aggregate value) {
+        access.owner(actor, value);
+    }
+    public <T extends Aggregate> T write(Actor actor, String command, String key, Object payload, Class<T> type,
+            Consumer<Repository> guard, Function<Repository, T> action) {
+        Checks.text(key, "IDEMPOTENCY_KEY", 100);
+        String fingerprint = security.hash(codec.encode(payload));
+        String receiptId = security.hash(actor.userId() + "\n" + command + "\n" + key);
+        return uow.transact(tx -> {
+            user(tx, actor);
+            guard.accept(tx);
+            var prior = tx.find(CommandReceipt.class, receiptId);
+            if (prior.isPresent()) {
+                require(prior.get().fingerprint().equals(fingerprint), "IDEMPOTENCY_CONFLICT");
+                require(prior.get().resultType().equals(type.getSimpleName()), "IDEMPOTENCY_TYPE_CONFLICT");
+                return codec.decodeSnapshot(prior.get().resultJson(), type);
+            }
+            T result = action.apply(tx);
+            tx.save(new CommandReceipt(receiptId, 0, actor.userId(), command, fingerprint, type.getSimpleName(),
+                    codec.encode(result), now()), -1);
+            tx.save(new AuditEntry(id("audit"), 0, actor.userId(), result.merchantId(), command, type.getSimpleName(),
+                    result.id(), security.hash(key), now()), -1);
             return result;
         });
     }
-    public void emit(Repository tx,Actor actor,String eventType,Aggregate aggregate){
-        tx.save(new OutboxEvent(id("evt"),0,aggregate.merchantId(),eventType,aggregate.getClass().getSimpleName(),aggregate.id(),aggregate.version(),actor.userId(),now(),Map.of("ownerId",aggregate.ownerId()),"NEW",0,now()),-1);
+    public void emit(Repository tx, Actor actor, String eventType, Aggregate aggregate) {
+        tx.save(new OutboxEvent(id("evt"), 0, aggregate.merchantId(), eventType, aggregate.getClass().getSimpleName(),
+                aggregate.id(), aggregate.version(), actor.userId(), now(), Map.of("ownerId", aggregate.ownerId()),
+                "NEW", 0, now()), -1);
     }
-    public void recordReview(Repository tx,Actor reviewer,String merchantId,String targetType,String targetId,long targetVersion,String decision,String reason,Object snapshot){
-        tx.save(new ReviewRecord(id("rev"),0,reviewer.userId(),merchantId,targetType,targetId,targetVersion,decision,reason,codec.encode(snapshot),now()),-1);
+    public void recordReview(Repository tx, Actor reviewer, String merchantId, String targetType, String targetId,
+            long targetVersion, String decision, String reason, Object snapshot) {
+        tx.save(new ReviewRecord(id("rev"), 0, reviewer.userId(), merchantId, targetType, targetId, targetVersion,
+                decision, reason, codec.encode(snapshot), now()), -1);
     }
-    public boolean categoryAllowed(ReadRepository tx,String code,String scene){return validation.categoryAllowed(tx,code,scene);}
-    public void requireCategory(ReadRepository tx,String code,String scene){validation.requireCategory(tx,code,scene);}
-    public void evidence(ReadRepository tx,Actor actor,List<String> ids){validation.evidence(tx,actor,ids);}
-    public static Repository.Query owned(String id){return new Repository.Query(id,null,null,null,100);}
-    public static Repository.Query byMerchant(String id){return new Repository.Query(null,id,null,null,100);}
+    public boolean categoryAllowed(ReadRepository tx, String code, String scene) {
+        return validation.categoryAllowed(tx, code, scene);
+    }
+    public void requireCategory(ReadRepository tx, String code, String scene) {
+        validation.requireCategory(tx, code, scene);
+    }
+    public void evidence(ReadRepository tx, Actor actor, List<String> ids) {
+        validation.evidence(tx, actor, ids);
+    }
+    public static Repository.Query owned(String id) {
+        return new Repository.Query(id, null, null, null, 100);
+    }
+    public static Repository.Query byMerchant(String id) {
+        return new Repository.Query(null, id, null, null, 100);
+    }
 }

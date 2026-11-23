@@ -15,8 +15,7 @@ public record AccessContext(
         Set<String> platformPermissions,
         long platformRevision,
         Map<String, MerchantScope> merchants,
-        Map<String, SupplierScope> suppliers
-) {
+        Map<String, SupplierScope> suppliers) {
     public AccessContext {
         Checks.text(userId, "USER_ID", 80);
         Checks.text(login, "LOGIN", 100);
@@ -33,8 +32,7 @@ public record AccessContext(
             Set<String> platformRoles,
             Set<String> platformPermissions,
             long platformRevision,
-            Map<String, MerchantScope> merchants
-    ) {
+            Map<String, MerchantScope> merchants) {
         this(userId, login, admin, platformRoles, platformPermissions, platformRevision, merchants, Map.of());
     }
 
@@ -54,9 +52,12 @@ public record AccessContext(
 
     public Set<WorkspaceType> availableWorkspaces() {
         var set = EnumSet.of(WorkspaceType.BUYER);
-        if (admin || !platformPermissions.isEmpty()) set.add(WorkspaceType.PLATFORM);
-        if (!merchants.isEmpty()) set.add(WorkspaceType.MERCHANT);
-        if (suppliers.values().stream().anyMatch(s -> "ACTIVE".equals(s.state()))) set.add(WorkspaceType.SUPPLIER);
+        if (admin || !platformPermissions.isEmpty())
+            set.add(WorkspaceType.PLATFORM);
+        if (!merchants.isEmpty())
+            set.add(WorkspaceType.MERCHANT);
+        if (suppliers.values().stream().anyMatch(s -> "ACTIVE".equals(s.state())))
+            set.add(WorkspaceType.SUPPLIER);
         return Collections.unmodifiableSet(set);
     }
 }

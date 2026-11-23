@@ -3,17 +3,20 @@ import com.yifulu.market.domain.shared.*;
 import java.time.Instant;
 import java.util.*;
 /** 已持久化的短期结算快照。不是锁货，提交时必须复核所有绑定版本。 */
-public record CheckoutQuote(String id,long version,String ownerId,String merchantId,String scene,List<OrderLine> lines,
-                            List<LinePricing> pricingBreakdown,Delivery delivery,long goodsCents,long freightCents,long totalCents,
-                            Map<String,Long> boundVersions,String payeeRef,Instant expiresAt) implements Aggregate {
-    public CheckoutQuote{
-        lines=List.copyOf(lines);
-        pricingBreakdown=pricingBreakdown==null?List.of():List.copyOf(pricingBreakdown);
-        boundVersions=Collections.unmodifiableMap(new TreeMap<>(boundVersions));
+public record CheckoutQuote(String id, long version, String ownerId, String merchantId, String scene,
+        List<OrderLine> lines,
+        List<LinePricing> pricingBreakdown, Delivery delivery, long goodsCents, long freightCents, long totalCents,
+        Map<String, Long> boundVersions, String payeeRef, Instant expiresAt) implements Aggregate {
+    public CheckoutQuote {
+        lines = List.copyOf(lines);
+        pricingBreakdown = pricingBreakdown == null ? List.of() : List.copyOf(pricingBreakdown);
+        boundVersions = Collections.unmodifiableMap(new TreeMap<>(boundVersions));
     }
-    public CheckoutQuote(String id,long version,String ownerId,String merchantId,String scene,List<OrderLine> lines,
-                         Delivery delivery,long goodsCents,long freightCents,long totalCents,
-                         Map<String,Long> boundVersions,String payeeRef,Instant expiresAt){
-        this(id,version,ownerId,merchantId,scene,lines,List.of(),delivery,goodsCents,freightCents,totalCents,boundVersions,payeeRef,expiresAt);
+    public CheckoutQuote(String id, long version, String ownerId, String merchantId, String scene,
+            List<OrderLine> lines,
+            Delivery delivery, long goodsCents, long freightCents, long totalCents,
+            Map<String, Long> boundVersions, String payeeRef, Instant expiresAt) {
+        this(id, version, ownerId, merchantId, scene, lines, List.of(), delivery, goodsCents, freightCents, totalCents,
+                boundVersions, payeeRef, expiresAt);
     }
 }

@@ -6,10 +6,7 @@ import com.tngtech.archunit.junit.ArchTest;
 import com.tngtech.archunit.lang.ArchRule;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 
-@AnalyzeClasses(
-        packages = "com.yifulu.market",
-        importOptions = ImportOption.DoNotIncludeTests.class
-)
+@AnalyzeClasses(packages = "com.yifulu.market", importOptions = ImportOption.DoNotIncludeTests.class)
 class ArchitectureTest {
     @ArchTest
     static final ArchRule domain_is_framework_free = noClasses()
@@ -22,8 +19,7 @@ class ArchitectureTest {
                     "com.yifulu.market.cases..",
                     "com.yifulu.market.trigger..",
                     "com.yifulu.market.infrastructure..",
-                    "com.yifulu.market.app.."
-            );
+                    "com.yifulu.market.app..");
 
     @ArchTest
     static final ArchRule case_layer_does_not_depend_outward = noClasses()
@@ -34,8 +30,7 @@ class ArchitectureTest {
             .resideInAnyPackage(
                     "com.yifulu.market.trigger..",
                     "com.yifulu.market.infrastructure..",
-                    "com.yifulu.market.app.."
-            );
+                    "com.yifulu.market.app..");
 
     @ArchTest
     static final ArchRule trigger_does_not_own_persistence = noClasses()
@@ -45,8 +40,7 @@ class ArchitectureTest {
             .dependOnClassesThat()
             .resideInAnyPackage(
                     "com.yifulu.market.infrastructure..",
-                    "com.yifulu.market.app.."
-            );
+                    "com.yifulu.market.app..");
 
     @ArchTest
     static final ArchRule infrastructure_does_not_depend_inward_on_application = noClasses()
@@ -57,7 +51,5 @@ class ArchitectureTest {
             .resideInAnyPackage(
                     "com.yifulu.market.cases..",
                     "com.yifulu.market.trigger..",
-                    "com.yifulu.market.app.."
-            );
+                    "com.yifulu.market.app..");
 }
-

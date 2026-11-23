@@ -10,8 +10,8 @@ import static com.yifulu.market.types.BusinessException.require;
 
 /** 商家准入、卖家身份类型、店铺资料、自提网点、类目与成员管理。 */
 public final class MerchantOnboardingCases {
-    private static final Set<String> PICKUP_POINT_PERMISSIONS =
-            Set.of("merchant.shop.edit", "merchant.order.ship", "merchant.pickup.verify");
+    private static final Set<String> PICKUP_POINT_PERMISSIONS = Set.of("merchant.shop.edit", "merchant.order.ship",
+            "merchant.pickup.verify");
     private final CaseSupport s;
     private final AuthorizationCases authorization;
 
@@ -21,7 +21,8 @@ public final class MerchantOnboardingCases {
     }
 
     public Merchant apply(Actor actor, String key, Commands.MerchantApply command) {
-        return s.write(actor, "ApplyMerchant", key, command, Merchant.class, tx -> {}, tx -> {
+        return s.write(actor, "ApplyMerchant", key, command, Merchant.class, tx -> {
+        }, tx -> {
             require(command.categories() != null && !command.categories().isEmpty(), "CATEGORY_NOT_ALLOWED");
             for (String category : command.categories()) {
                 s.requireCategory(tx, category, null);
@@ -42,8 +43,7 @@ public final class MerchantOnboardingCases {
                     "APPLIED",
                     "",
                     "",
-                    false
-            );
+                    false);
             tx.save(merchant, -1);
             s.emit(tx, actor, "MerchantApplicationSubmitted", merchant);
             return merchant;
@@ -64,8 +64,7 @@ public final class MerchantOnboardingCases {
                     command.approve(),
                     command.reason(),
                     command.payeeRef() == null ? "" : command.payeeRef(),
-                    command.sellerType()
-            );
+                    command.sellerType());
             tx.save(next, merchant.version());
             if (command.approve() && tx.find(Storefront.class, merchant.id()).isEmpty()) {
                 tx.save(new Storefront(
@@ -78,8 +77,7 @@ public final class MerchantOnboardingCases {
                         "",
                         "",
                         "",
-                        s.now()
-                ), -1);
+                        s.now()), -1);
             }
             s.recordReview(
                     tx,
@@ -90,8 +88,7 @@ public final class MerchantOnboardingCases {
                     merchant.version(),
                     command.approve() ? "APPROVED" : "REJECTED",
                     command.reason(),
-                    merchant
-            );
+                    merchant);
             s.emit(tx, actor, command.approve() ? "MerchantApproved" : "MerchantRejected", next);
             return next;
         });
@@ -115,8 +112,7 @@ public final class MerchantOnboardingCases {
                     merchant.version(),
                     "SELLER_TYPE_" + next.sellerType(),
                     command.reason(),
-                    merchant
-            );
+                    merchant);
             s.emit(tx, actor, "MerchantSellerTypeChanged", next);
             return next;
         });
@@ -130,8 +126,7 @@ public final class MerchantOnboardingCases {
             s.evidence(tx, actor, List.of(command.qualificationRef()));
             require(
                     tx.get(Evidence.class, command.qualificationRef()).purpose().equals("QUALIFICATION"),
-                    "WRONG_EVIDENCE_PURPOSE"
-            );
+                    "WRONG_EVIDENCE_PURPOSE");
             require(command.categories() != null && !command.categories().isEmpty(), "CATEGORY_NOT_ALLOWED");
             for (String category : command.categories()) {
                 s.requireCategory(tx, category, null);
@@ -161,8 +156,7 @@ public final class MerchantOnboardingCases {
                     merchant.version(),
                     "SUSPENDED",
                     command.reason(),
-                    merchant
-            );
+                    merchant);
             s.emit(tx, actor, "MerchantSuspended", next);
             return next;
         });
@@ -186,8 +180,7 @@ public final class MerchantOnboardingCases {
                     merchant.version(),
                     "RESTORED",
                     command.reason(),
-                    merchant
-            );
+                    merchant);
             s.emit(tx, actor, "MerchantRestored", next);
             return next;
         });
@@ -217,8 +210,7 @@ public final class MerchantOnboardingCases {
                                     command.intro(),
                                     command.servicePhone(),
                                     command.pickupAddress(),
-                                    s.now()
-                            )
+                                    s.now())
                             : new Storefront(
                                     merchant.id(),
                                     0,
@@ -229,13 +221,11 @@ public final class MerchantOnboardingCases {
                                     command.intro(),
                                     command.servicePhone(),
                                     command.pickupAddress(),
-                                    s.now()
-                            );
+                                    s.now());
                     tx.save(next, existing.map(Storefront::version).orElse(-1L));
                     s.emit(tx, actor, "StorefrontUpdated", next);
                     return next;
-                }
-        );
+                });
     }
 
     public PickupPoint createPickupPoint(Actor actor, String key, Commands.PickupPointCreate command) {
@@ -249,8 +239,7 @@ public final class MerchantOnboardingCases {
                         tx,
                         actor,
                         Checks.text(command.merchantId(), "MERCHANT_ID", 80),
-                        PICKUP_POINT_PERMISSIONS
-                ),
+                        PICKUP_POINT_PERMISSIONS),
                 tx -> {
                     var merchant = tx.get(Merchant.class, command.merchantId());
                     require(merchant.state().equals("ACTIVE"), "MERCHANT_NOT_ACTIVE");
@@ -263,13 +252,11 @@ public final class MerchantOnboardingCases {
                             command.contactPhone(),
                             command.businessHours(),
                             true,
-                            s.now()
-                    );
+                            s.now());
                     tx.save(point, -1);
                     s.emit(tx, actor, "PickupPointCreated", point);
                     return point;
-                }
-        );
+                });
     }
 
     public PickupPoint updatePickupPoint(Actor actor, String key, Commands.PickupPointUpdate command) {
@@ -282,8 +269,7 @@ public final class MerchantOnboardingCases {
                 tx -> {
                     var existing = tx.get(
                             PickupPoint.class,
-                            Checks.text(command.pickupPointId(), "PICKUP_POINT_ID", 80)
-                    );
+                            Checks.text(command.pickupPointId(), "PICKUP_POINT_ID", 80));
                     s.merchantAny(tx, actor, existing.merchantId(), PICKUP_POINT_PERMISSIONS);
                 },
                 tx -> {
@@ -297,13 +283,11 @@ public final class MerchantOnboardingCases {
                             command.contactPhone(),
                             command.businessHours(),
                             nextEnabled,
-                            s.now()
-                    );
+                            s.now());
                     tx.save(next, existing.version());
                     s.emit(tx, actor, nextEnabled ? "PickupPointUpdated" : "PickupPointDisabled", next);
                     return next;
-                }
-        );
+                });
     }
 
     public Category saveCategory(Actor actor, String key, Commands.CategorySave command) {
@@ -325,8 +309,7 @@ public final class MerchantOnboardingCases {
                                     command.parentCode(),
                                     command.scenes(),
                                     command.sortOrder(),
-                                    command.enabled()
-                            )
+                                    command.enabled())
                             : new Category(
                                     command.code(),
                                     0,
@@ -335,13 +318,11 @@ public final class MerchantOnboardingCases {
                                     command.parentCode(),
                                     command.scenes(),
                                     command.sortOrder(),
-                                    command.enabled()
-                            );
+                                    command.enabled());
                     tx.save(next, existing.map(Category::version).orElse(-1L));
                     s.emit(tx, actor, "CategorySaved", next);
                     return next;
-                }
-        );
+                });
     }
 
     public Merchant member(Actor actor, String key, Commands.MemberChange command) {
@@ -361,12 +342,9 @@ public final class MerchantOnboardingCases {
                             command.userId(),
                             "MERCHANT",
                             command.merchantId(),
-                            command.roles()
-                    );
+                            command.roles());
                     s.emit(tx, actor, "MerchantMemberChanged", merchant);
                     return merchant;
-                }
-        );
+                });
     }
 }
-

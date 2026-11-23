@@ -18,7 +18,8 @@ public final class CartCases {
     }
 
     public Cart cart(Actor actor, String key, Commands.CartChange command) {
-        return s.write(actor, "ChangeCart", key, command, Cart.class, tx -> {}, tx -> {
+        return s.write(actor, "ChangeCart", key, command, Cart.class, tx -> {
+        }, tx -> {
             var old = tx.find(Cart.class, actor.userId()).orElse(null);
             long version = old == null ? -1 : old.version();
             require(version == command.expectedVersion(), "VERSION_CONFLICT");
@@ -45,17 +46,14 @@ public final class CartCases {
                                         offer.merchantId(),
                                         command.quantity(),
                                         listing.contentVersion(),
-                                        selected
-                                ))
-                );
+                                        selected)));
             } else {
                 next = old.change(
                         listing.id(),
                         offer.merchantId(),
                         command.quantity(),
                         listing.contentVersion(),
-                        command.selected()
-                );
+                        command.selected());
             }
             tx.save(next, version);
             s.emit(tx, actor, "CartUpdated", next);
@@ -63,4 +61,3 @@ public final class CartCases {
         });
     }
 }
-

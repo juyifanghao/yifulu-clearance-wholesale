@@ -5,9 +5,7 @@ import com.yifulu.market.types.CodedEnum;
 
 /** 卖家公开身份与经营主体类型（仅平台审核员可核定）。 */
 public enum SellerType implements CodedEnum {
-    SELF_OPERATED,
-    FACTORY,
-    MERCHANT;
+    SELF_OPERATED, FACTORY, MERCHANT;
 
     @Override
     public String invalidCode() {

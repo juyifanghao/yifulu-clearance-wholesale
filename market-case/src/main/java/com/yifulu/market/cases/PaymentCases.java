@@ -14,76 +14,204 @@ import java.util.*;
 import static com.yifulu.market.types.BusinessException.require;
 /** 真实微信渠道未核准时关闭；TEST 仅 local，BANK 确认必须财务核对真实银行事实。 */
 public final class PaymentCases {
-    private final CaseSupport s;private final WechatPayPort wechat;public PaymentCases(CaseSupport s){this(s,null);}public PaymentCases(CaseSupport s,WechatPayPort wechat){this.s=s;this.wechat=wechat;}
-    public PaymentOrder create(Actor a,String key,Commands.PaymentCreate c){return s.write(a,"CreatePaymentOrder",key,c,PaymentOrder.class,tx->s.owner(a,tx.get(TradeOrder.class,c.orderId())),tx->{
-        var order=tx.get(TradeOrder.class,c.orderId());require(order.state().equals("PENDING_PAYMENT")&&s.now().isBefore(order.expiresAt()),"ORDER_NOT_PAYABLE");
-        if(c.channel().equals("TEST"))require(!s.settings.liveMode()&&s.settings.testPaymentEnabled(),"TEST_CHANNEL_DISABLED");
-        else if(c.channel().equals("BANK"))require(s.settings.bankTransferEnabled(),"BANK_CHANNEL_DISABLED");
-        else if(c.channel().equals("WECHAT")){require(wechat!=null,"PAYMENT_CHANNEL_NOT_ENABLED");require(wechat.configured(order.merchantId(),order.payeeRef()),"WECHAT_PAY_NOT_CONFIGURED");}
-        else throw new BusinessException("PAYMENT_CHANNEL_NOT_ENABLED");
-        String id="pay_"+order.id();var old=tx.find(PaymentOrder.class,id);if(old.isPresent()){require(old.get().channel().equals(c.channel()),"PAYMENT_CHANNEL_ALREADY_SELECTED");return old.get();}
-        var p=new PaymentOrder(id,0,a.userId(),order.merchantId(),order.id(),c.channel(),order.payeeRef(),order.totalCents(),"PENDING",null,null,0);tx.save(p,-1);if(c.channel().equals("WECHAT"))tx.claim("wxPayment",s.security.hash(p.id()).substring(0,32),p.id());s.emit(tx,a,"PaymentOrderCreated",p);return p;
-    });}
-    public PaymentVoucher voucher(Actor a,String key,Commands.VoucherSubmit c){return s.write(a,"SubmitPaymentVoucher",key,c,PaymentVoucher.class,tx->s.owner(a,tx.get(PaymentOrder.class,c.paymentId())),tx->{var payment=tx.get(PaymentOrder.class,c.paymentId());require(payment.channel().equals("BANK")&&payment.state().equals("PENDING"),"BANK_PAYMENT_NOT_PENDING");var order=tx.get(TradeOrder.class,payment.orderId());require(order.state().equals("PENDING_PAYMENT")&&s.now().isBefore(order.expiresAt()),"ORDER_NOT_PAYABLE");s.evidence(tx,a,c.evidenceIds());for(String id:c.evidenceIds())require(tx.get(Evidence.class,id).purpose().equals("PAYMENT"),"WRONG_EVIDENCE_PURPOSE");var v=new PaymentVoucher(s.id("voucher"),0,a.userId(),payment.merchantId(),payment.id(),c.evidenceIds(),c.payerNote(),"SUBMITTED",null,null,s.now());tx.save(v,-1);s.emit(tx,a,"VoucherSubmitted",v);return v;});}
-    public PaymentVoucher verifyBank(Actor a,String key,Commands.BankVerify c){return s.write(a,"VerifyBankReceipt",key,c,PaymentVoucher.class,tx->s.platform(tx,a,"platform.payment.verify"),tx->{
-        var voucher=tx.get(PaymentVoucher.class,c.voucherId());var payment=tx.get(PaymentOrder.class,voucher.paymentId());require(payment.channel().equals("BANK"),"NOT_BANK_PAYMENT");
-        require(!payment.ownerId().equals(a.userId())&&!s.isMerchantMember(tx,a,payment.merchantId()),"MAKER_CHECKER_REQUIRED");
-        var next=voucher.review(a.userId(),c.bankReference(),c.approve());
-        if(c.approve()){require(c.receivedAt()!=null&&!c.receivedAt().isAfter(s.now().plusSeconds(300)),"INVALID_BANK_RECEIVED_TIME");applyFact(tx,a,payment,c.amountCents(),c.payeeRef(),c.bankReference(),c.receivedAt());}
-        tx.save(next,voucher.version());s.emit(tx,a,c.approve()?"VoucherVerified":"VoucherRejected",next);return next;
-    });}
-    public PaymentOrder testConfirm(Actor a,String key,Commands.TestPayment c){return s.write(a,"ConfirmTestPayment",key,c,PaymentOrder.class,tx->s.platform(tx,a,"platform.payment.verify"),tx->{require(!s.settings.liveMode()&&s.settings.testPaymentEnabled(),"TEST_CHANNEL_DISABLED");var p=tx.get(PaymentOrder.class,c.paymentId());require(p.channel().equals("TEST"),"NOT_TEST_PAYMENT");return applyFact(tx,a,p,c.amountCents(),c.payeeRef(),c.providerTradeNo(),s.now());});}
+    private final CaseSupport s;
+    private final WechatPayPort wechat;
+    public PaymentCases(CaseSupport s) {
+        this(s, null);
+    }
+    public PaymentCases(CaseSupport s, WechatPayPort wechat) {
+        this.s = s;
+        this.wechat = wechat;
+    }
+    public PaymentOrder create(Actor a, String key, Commands.PaymentCreate c) {
+        return s.write(a, "CreatePaymentOrder", key, c, PaymentOrder.class,
+                tx -> s.owner(a, tx.get(TradeOrder.class, c.orderId())), tx -> {
+                    var order = tx.get(TradeOrder.class, c.orderId());
+                    require(order.state().equals("PENDING_PAYMENT") && s.now().isBefore(order.expiresAt()),
+                            "ORDER_NOT_PAYABLE");
+                    if (c.channel().equals("TEST"))
+                        require(!s.settings.liveMode() && s.settings.testPaymentEnabled(), "TEST_CHANNEL_DISABLED");
+                    else if (c.channel().equals("BANK"))
+                        require(s.settings.bankTransferEnabled(), "BANK_CHANNEL_DISABLED");
+                    else if (c.channel().equals("WECHAT")) {
+                        require(wechat != null, "PAYMENT_CHANNEL_NOT_ENABLED");
+                        require(wechat.configured(order.merchantId(), order.payeeRef()), "WECHAT_PAY_NOT_CONFIGURED");
+                    } else
+                        throw new BusinessException("PAYMENT_CHANNEL_NOT_ENABLED");
+                    String id = "pay_" + order.id();
+                    var old = tx.find(PaymentOrder.class, id);
+                    if (old.isPresent()) {
+                        require(old.get().channel().equals(c.channel()), "PAYMENT_CHANNEL_ALREADY_SELECTED");
+                        return old.get();
+                    }
+                    var p = new PaymentOrder(id, 0, a.userId(), order.merchantId(), order.id(), c.channel(),
+                            order.payeeRef(), order.totalCents(), "PENDING", null, null, 0);
+                    tx.save(p, -1);
+                    if (c.channel().equals("WECHAT"))
+                        tx.claim("wxPayment", s.security.hash(p.id()).substring(0, 32), p.id());
+                    s.emit(tx, a, "PaymentOrderCreated", p);
+                    return p;
+                });
+    }
+    public PaymentVoucher voucher(Actor a, String key, Commands.VoucherSubmit c) {
+        return s.write(a, "SubmitPaymentVoucher", key, c, PaymentVoucher.class,
+                tx -> s.owner(a, tx.get(PaymentOrder.class, c.paymentId())), tx -> {
+                    var payment = tx.get(PaymentOrder.class, c.paymentId());
+                    require(payment.channel().equals("BANK") && payment.state().equals("PENDING"),
+                            "BANK_PAYMENT_NOT_PENDING");
+                    var order = tx.get(TradeOrder.class, payment.orderId());
+                    require(order.state().equals("PENDING_PAYMENT") && s.now().isBefore(order.expiresAt()),
+                            "ORDER_NOT_PAYABLE");
+                    s.evidence(tx, a, c.evidenceIds());
+                    for (String id : c.evidenceIds())
+                        require(tx.get(Evidence.class, id).purpose().equals("PAYMENT"), "WRONG_EVIDENCE_PURPOSE");
+                    var v = new PaymentVoucher(s.id("voucher"), 0, a.userId(), payment.merchantId(), payment.id(),
+                            c.evidenceIds(), c.payerNote(), "SUBMITTED", null, null, s.now());
+                    tx.save(v, -1);
+                    s.emit(tx, a, "VoucherSubmitted", v);
+                    return v;
+                });
+    }
+    public PaymentVoucher verifyBank(Actor a, String key, Commands.BankVerify c) {
+        return s.write(a, "VerifyBankReceipt", key, c, PaymentVoucher.class,
+                tx -> s.platform(tx, a, "platform.payment.verify"), tx -> {
+                    var voucher = tx.get(PaymentVoucher.class, c.voucherId());
+                    var payment = tx.get(PaymentOrder.class, voucher.paymentId());
+                    require(payment.channel().equals("BANK"), "NOT_BANK_PAYMENT");
+                    require(!payment.ownerId().equals(a.userId()) && !s.isMerchantMember(tx, a, payment.merchantId()),
+                            "MAKER_CHECKER_REQUIRED");
+                    var next = voucher.review(a.userId(), c.bankReference(), c.approve());
+                    if (c.approve()) {
+                        require(c.receivedAt() != null && !c.receivedAt().isAfter(s.now().plusSeconds(300)),
+                                "INVALID_BANK_RECEIVED_TIME");
+                        applyFact(tx, a, payment, c.amountCents(), c.payeeRef(), c.bankReference(), c.receivedAt());
+                    }
+                    tx.save(next, voucher.version());
+                    s.emit(tx, a, c.approve() ? "VoucherVerified" : "VoucherRejected", next);
+                    return next;
+                });
+    }
+    public PaymentOrder testConfirm(Actor a, String key, Commands.TestPayment c) {
+        return s.write(a, "ConfirmTestPayment", key, c, PaymentOrder.class,
+                tx -> s.platform(tx, a, "platform.payment.verify"), tx -> {
+                    require(!s.settings.liveMode() && s.settings.testPaymentEnabled(), "TEST_CHANNEL_DISABLED");
+                    var p = tx.get(PaymentOrder.class, c.paymentId());
+                    require(p.channel().equals("TEST"), "NOT_TEST_PAYMENT");
+                    return applyFact(tx, a, p, c.amountCents(), c.payeeRef(), c.providerTradeNo(), s.now());
+                });
+    }
     /** 仅接收已经由可信适配器验证的事实；不提供任意前端调用入口。 */
-    PaymentOrder applyFact(Repository tx,Actor a,PaymentOrder p,long amount,String payee,String external,Instant paidAt){
-        require(amount==p.amountCents()&&p.payeeRef().equals(payee),"PAYMENT_FACT_MISMATCH");Checks.text(external,"EXTERNAL_TRANSACTION",160);
-        tx.claim("paymentProvider",s.security.hash(p.channel()+":"+payee+":"+external),p.id());
-        if(p.state().equals("SUCCEEDED")){require(external.equals(p.providerTradeNo()),"SECOND_PAYMENT_NEEDS_RECONCILIATION");return p;}
-        var confirmed=p.confirm(amount,payee,external,paidAt);tx.save(confirmed,p.version());
-        var order=tx.get(TradeOrder.class,p.orderId());var hold=tx.get(StockReservation.class,order.id());
-        if(order.state().equals("PENDING_PAYMENT")&&hold.state().equals("RESERVED")&&!paidAt.isAfter(order.expiresAt())){
-            for(var e:new TreeMap<>(hold.quantities()).entrySet()){var item=tx.get(InventoryItem.class,e.getKey());tx.save(item.confirm(e.getValue()),item.version());}
-            tx.save(hold.confirm(),hold.version());var paid=order.paid();tx.save(paid,order.version());createSupplierDispatches(tx,a,paid);s.emit(tx,a,"OrderPaid",paid);
-        }else{
-            var conflict=order.paymentException();tx.save(conflict,order.version());s.emit(tx,a,"PaymentExceptionDetected",conflict);
+    PaymentOrder applyFact(Repository tx, Actor a, PaymentOrder p, long amount, String payee, String external,
+            Instant paidAt) {
+        require(amount == p.amountCents() && p.payeeRef().equals(payee), "PAYMENT_FACT_MISMATCH");
+        Checks.text(external, "EXTERNAL_TRANSACTION", 160);
+        tx.claim("paymentProvider", s.security.hash(p.channel() + ":" + payee + ":" + external), p.id());
+        if (p.state().equals("SUCCEEDED")) {
+            require(external.equals(p.providerTradeNo()), "SECOND_PAYMENT_NEEDS_RECONCILIATION");
+            return p;
         }
-        s.emit(tx,a,"PaymentConfirmed",confirmed);return confirmed;
+        var confirmed = p.confirm(amount, payee, external, paidAt);
+        tx.save(confirmed, p.version());
+        var order = tx.get(TradeOrder.class, p.orderId());
+        var hold = tx.get(StockReservation.class, order.id());
+        if (order.state().equals("PENDING_PAYMENT") && hold.state().equals("RESERVED")
+                && !paidAt.isAfter(order.expiresAt())) {
+            for (var e : new TreeMap<>(hold.quantities()).entrySet()) {
+                var item = tx.get(InventoryItem.class, e.getKey());
+                tx.save(item.confirm(e.getValue()), item.version());
+            }
+            tx.save(hold.confirm(), hold.version());
+            var paid = order.paid();
+            tx.save(paid, order.version());
+            createSupplierDispatches(tx, a, paid);
+            s.emit(tx, a, "OrderPaid", paid);
+        } else {
+            var conflict = order.paymentException();
+            tx.save(conflict, order.version());
+            s.emit(tx, a, "PaymentExceptionDetected", conflict);
+        }
+        s.emit(tx, a, "PaymentConfirmed", confirmed);
+        return confirmed;
     }
-    public TradeOrder cancel(Actor a,String key,Commands.OrderId c){return s.write(a,"CancelTradeOrder",key,c,TradeOrder.class,tx->s.owner(a,tx.get(TradeOrder.class,c.orderId())),tx->{var order=tx.get(TradeOrder.class,c.orderId());if(order.state().equals("CANCELLED")||order.state().equals("CLOSING"))return order;require(order.state().equals("PENDING_PAYMENT"),"ORDER_NOT_CANCELLABLE");var payment=tx.find(PaymentOrder.class,"pay_"+order.id());
-        if(payment.isPresent()&&!payment.get().state().equals("CLOSED")){require(payment.get().state().equals("PENDING"),"ORDER_NOT_CANCELLABLE");var closing=order.closing();tx.save(closing,order.version());s.emit(tx,a,"OrderCloseRequested",closing);return closing;}
-        return cancelAndRelease(tx,a,order);
-    });}
-    public TradeOrder confirmUnpaid(Actor a,String key,Commands.CloseUnpaid c){return s.write(a,"ConfirmUnpaidAndClose",key,c,TradeOrder.class,tx->s.platform(tx,a,"platform.payment.verify"),tx->{
-        Checks.text(c.bankCheckReference(),"CLOSE_EVIDENCE",200);var order=tx.get(TradeOrder.class,c.orderId());var payment=tx.get(PaymentOrder.class,c.paymentId());require(payment.orderId().equals(order.id()),"PAYMENT_ORDER_MISMATCH");require(!a.userId().equals(order.ownerId())&&!s.isMerchantMember(tx,a,order.merchantId()),"MAKER_CHECKER_REQUIRED");require(order.state().equals("CLOSING"),"ORDER_NOT_CLOSING");require(Set.of("BANK","TEST").contains(payment.channel()),"CHANNEL_CLOSE_ADAPTER_REQUIRED");
-        var closed=payment.close();tx.save(closed,payment.version());return cancelAndRelease(tx,a,order);
-    });}
-    private void createSupplierDispatches(Repository tx,Actor a,TradeOrder order){
-        var grouped=new TreeMap<String,List<OrderLine>>();
-        for(var line:order.lines()){
-            if(line.fulfillmentMode()==FulfillmentMode.SUPPLIER_DROPSHIP&&!line.supplierId().isBlank()){
-                grouped.computeIfAbsent(line.supplierId(),k->new ArrayList<>()).add(line);
+    public TradeOrder cancel(Actor a, String key, Commands.OrderId c) {
+        return s.write(a, "CancelTradeOrder", key, c, TradeOrder.class,
+                tx -> s.owner(a, tx.get(TradeOrder.class, c.orderId())), tx -> {
+                    var order = tx.get(TradeOrder.class, c.orderId());
+                    if (order.state().equals("CANCELLED") || order.state().equals("CLOSING"))
+                        return order;
+                    require(order.state().equals("PENDING_PAYMENT"), "ORDER_NOT_CANCELLABLE");
+                    var payment = tx.find(PaymentOrder.class, "pay_" + order.id());
+                    if (payment.isPresent() && !payment.get().state().equals("CLOSED")) {
+                        require(payment.get().state().equals("PENDING"), "ORDER_NOT_CANCELLABLE");
+                        var closing = order.closing();
+                        tx.save(closing, order.version());
+                        s.emit(tx, a, "OrderCloseRequested", closing);
+                        return closing;
+                    }
+                    return cancelAndRelease(tx, a, order);
+                });
+    }
+    public TradeOrder confirmUnpaid(Actor a, String key, Commands.CloseUnpaid c) {
+        return s.write(a, "ConfirmUnpaidAndClose", key, c, TradeOrder.class,
+                tx -> s.platform(tx, a, "platform.payment.verify"), tx -> {
+                    Checks.text(c.bankCheckReference(), "CLOSE_EVIDENCE", 200);
+                    var order = tx.get(TradeOrder.class, c.orderId());
+                    var payment = tx.get(PaymentOrder.class, c.paymentId());
+                    require(payment.orderId().equals(order.id()), "PAYMENT_ORDER_MISMATCH");
+                    require(!a.userId().equals(order.ownerId()) && !s.isMerchantMember(tx, a, order.merchantId()),
+                            "MAKER_CHECKER_REQUIRED");
+                    require(order.state().equals("CLOSING"), "ORDER_NOT_CLOSING");
+                    require(Set.of("BANK", "TEST").contains(payment.channel()), "CHANNEL_CLOSE_ADAPTER_REQUIRED");
+                    var closed = payment.close();
+                    tx.save(closed, payment.version());
+                    return cancelAndRelease(tx, a, order);
+                });
+    }
+    private void createSupplierDispatches(Repository tx, Actor a, TradeOrder order) {
+        var grouped = new TreeMap<String, List<OrderLine>>();
+        for (var line : order.lines()) {
+            if (line.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP && !line.supplierId().isBlank()) {
+                grouped.computeIfAbsent(line.supplierId(), k -> new ArrayList<>()).add(line);
             }
         }
-        if(grouped.isEmpty())return;
-        for(var entry:grouped.entrySet()){
-            String supplierId=entry.getKey();
-            String claimKey=order.id()+":"+supplierId;
-            if(tx.claimOwner("orderSupplierDispatch",claimKey).isPresent())continue;
-            String dispatchId=s.id("disp");
-            tx.claim("orderSupplierDispatch",claimKey,dispatchId);
-            var dispatchLines=new ArrayList<FulfillmentDispatch.DispatchLine>();
-            for(var line:entry.getValue()){
-                Long cost=order.scene().equals("CLEARANCE")
-                        ?tx.find(ClearanceLot.class,line.stockId()).map(ClearanceLot::supplierCostCents).orElse(null)
-                        :tx.find(WholesaleOffer.class,line.stockId()).map(WholesaleOffer::supplierCostCents).orElse(null);
+        if (grouped.isEmpty())
+            return;
+        for (var entry : grouped.entrySet()) {
+            String supplierId = entry.getKey();
+            String claimKey = order.id() + ":" + supplierId;
+            if (tx.claimOwner("orderSupplierDispatch", claimKey).isPresent())
+                continue;
+            String dispatchId = s.id("disp");
+            tx.claim("orderSupplierDispatch", claimKey, dispatchId);
+            var dispatchLines = new ArrayList<FulfillmentDispatch.DispatchLine>();
+            for (var line : entry.getValue()) {
+                Long cost = order.scene().equals("CLEARANCE")
+                        ? tx.find(ClearanceLot.class, line.stockId()).map(ClearanceLot::supplierCostCents).orElse(null)
+                        : tx.find(WholesaleOffer.class, line.stockId()).map(WholesaleOffer::supplierCostCents)
+                                .orElse(null);
                 dispatchLines.add(new FulfillmentDispatch.DispatchLine(
-                        line.lineId(),line.listingId(),line.title(),line.supplierSkuCode(),line.quantity(),cost));
+                        line.lineId(), line.listingId(), line.title(), line.supplierSkuCode(), line.quantity(), cost));
             }
-            var dispatch=new FulfillmentDispatch(dispatchId,0,order.merchantId(),order.id(),supplierId,order.scene(),
-                    dispatchLines,order.delivery().receiver(),order.delivery().phone(),order.delivery().address(),
-                    Map.of(),"PENDING",s.now());
-            tx.save(dispatch,-1);
-            s.emit(tx,a,"FulfillmentDispatchCreated",dispatch);
+            var dispatch = new FulfillmentDispatch(dispatchId, 0, order.merchantId(), order.id(), supplierId,
+                    order.scene(),
+                    dispatchLines, order.delivery().receiver(), order.delivery().phone(), order.delivery().address(),
+                    Map.of(), "PENDING", s.now());
+            tx.save(dispatch, -1);
+            s.emit(tx, a, "FulfillmentDispatchCreated", dispatch);
         }
     }
-    TradeOrder cancelAndRelease(Repository tx,Actor a,TradeOrder order){var hold=tx.get(StockReservation.class,order.id());require(hold.state().equals("RESERVED"),"RESERVATION_NOT_ACTIVE");for(var e:new TreeMap<>(hold.quantities()).entrySet()){var item=tx.get(InventoryItem.class,e.getKey());tx.save(item.release(e.getValue()),item.version());}tx.save(hold.release(),hold.version());var cancelled=order.cancel();tx.save(cancelled,order.version());s.emit(tx,a,"StockReleased",cancelled);s.emit(tx,a,"OrderCancelled",cancelled);return cancelled;}
+    TradeOrder cancelAndRelease(Repository tx, Actor a, TradeOrder order) {
+        var hold = tx.get(StockReservation.class, order.id());
+        require(hold.state().equals("RESERVED"), "RESERVATION_NOT_ACTIVE");
+        for (var e : new TreeMap<>(hold.quantities()).entrySet()) {
+            var item = tx.get(InventoryItem.class, e.getKey());
+            tx.save(item.release(e.getValue()), item.version());
+        }
+        tx.save(hold.release(), hold.version());
+        var cancelled = order.cancel();
+        tx.save(cancelled, order.version());
+        s.emit(tx, a, "StockReleased", cancelled);
+        s.emit(tx, a, "OrderCancelled", cancelled);
+        return cancelled;
+    }
 }

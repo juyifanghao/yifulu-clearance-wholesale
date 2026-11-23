@@ -13,8 +13,7 @@ public record Delivery(
         String pickupPointId,
         String pickupPointName,
         String pickupPointPhone,
-        String pickupPointHours
-) {
+        String pickupPointHours) {
     public Delivery {
         require(method != null, "INVALID_DELIVERY");
         receiver = Checks.text(receiver, "RECEIVER", 80);
@@ -32,8 +31,9 @@ public record Delivery(
     }
 
     public Delivery(String method, String receiver, String phone, String address,
-                    String pickupPointId, String pickupPointName, String pickupPointPhone, String pickupPointHours) {
-        this(DeliveryMethod.parse(method), receiver, phone, address, pickupPointId, pickupPointName, pickupPointPhone, pickupPointHours);
+            String pickupPointId, String pickupPointName, String pickupPointPhone, String pickupPointHours) {
+        this(DeliveryMethod.parse(method), receiver, phone, address, pickupPointId, pickupPointName, pickupPointPhone,
+                pickupPointHours);
     }
 
     public Delivery(DeliveryMethod method, String receiver, String phone, String address) {

@@ -5,8 +5,7 @@ import com.yifulu.market.types.CodedEnum;
 
 /** 商品与订单行的备货履约归属方式：公司仓直发 vs 合作供应商一件代发。 */
 public enum FulfillmentMode implements CodedEnum {
-    COMPANY_WAREHOUSE,
-    SUPPLIER_DROPSHIP;
+    COMPANY_WAREHOUSE, SUPPLIER_DROPSHIP;
 
     @Override
     public String invalidCode() {

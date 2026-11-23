@@ -20,16 +20,17 @@ public record Supplier(
         Set<String> memberUserIds,
         String apiKeyHash,
         String apiKeyPrefix,
-        String note
-) implements Aggregate {
+        String note) implements Aggregate {
     public Supplier {
         Checks.text(id, "SUPPLIER_ID", 80);
         Checks.text(merchantId, "MERCHANT", 80);
         Checks.text(name, "SUPPLIER_NAME", 120);
         contactName = contactName == null ? "" : contactName.strip();
-        if (!contactName.isEmpty()) Checks.text(contactName, "CONTACT_NAME", 80);
+        if (!contactName.isEmpty())
+            Checks.text(contactName, "CONTACT_NAME", 80);
         contactPhone = contactPhone == null ? "" : contactPhone.strip();
-        if (!contactPhone.isEmpty()) Checks.text(contactPhone, "CONTACT_PHONE", 40);
+        if (!contactPhone.isEmpty())
+            Checks.text(contactPhone, "CONTACT_PHONE", 40);
         state = state == null || state.isBlank() ? "ACTIVE" : state.strip();
         require(Set.of("ACTIVE", "DISABLED").contains(state), "INVALID_SUPPLIER_STATE");
         if (memberUserIds == null || memberUserIds.isEmpty()) {
@@ -37,17 +38,23 @@ public record Supplier(
         } else {
             require(memberUserIds.size() <= 50, "TOO_MANY_SUPPLIER_MEMBERS");
             var normalized = new TreeSet<String>();
-            for (String uid : memberUserIds) normalized.add(Checks.text(uid, "USER_ID", 80));
+            for (String uid : memberUserIds)
+                normalized.add(Checks.text(uid, "USER_ID", 80));
             memberUserIds = Collections.unmodifiableSet(normalized);
         }
         apiKeyHash = apiKeyHash == null ? "" : apiKeyHash.strip();
         apiKeyPrefix = apiKeyPrefix == null ? "" : apiKeyPrefix.strip();
         note = note == null ? "" : note.strip();
-        if (!note.isEmpty()) Checks.text(note, "SUPPLIER_NOTE", 500);
+        if (!note.isEmpty())
+            Checks.text(note, "SUPPLIER_NOTE", 500);
     }
 
-    public boolean active() { return state.equals("ACTIVE"); }
-    public boolean hasMember(String userId) { return userId != null && memberUserIds.contains(userId); }
+    public boolean active() {
+        return state.equals("ACTIVE");
+    }
+    public boolean hasMember(String userId) {
+        return userId != null && memberUserIds.contains(userId);
+    }
 
     public Supplier update(String newName, String newContactName, String newContactPhone, String newNote) {
         return new Supplier(id, version + 1, merchantId, newName, newContactName, newContactPhone,

@@ -22,14 +22,14 @@ public final class InvoiceCases {
     }
 
     public InvoiceProfile saveProfile(Actor a, String key, Commands.InvoiceProfileSave c) {
-        return s.write(a, "SaveInvoiceProfile", key, c, InvoiceProfile.class, tx -> {}, tx -> {
+        return s.write(a, "SaveInvoiceProfile", key, c, InvoiceProfile.class, tx -> {
+        }, tx -> {
             if (c.profileId() == null || c.profileId().isBlank()) {
                 var created = new InvoiceProfile(
                         s.id("invp"), 0, a.userId(),
                         c.invoiceType(), c.buyerKind(), c.title(), c.taxId(), c.email(),
                         c.bankName(), c.bankAccount(), c.registerAddress(), c.registerPhone(),
-                        "ACTIVE", s.now()
-                );
+                        "ACTIVE", s.now());
                 tx.save(created, -1);
                 return created;
             }
@@ -37,15 +37,15 @@ public final class InvoiceCases {
             s.owner(a, current);
             var updated = current.update(
                     c.invoiceType(), c.buyerKind(), c.title(), c.taxId(), c.email(),
-                    c.bankName(), c.bankAccount(), c.registerAddress(), c.registerPhone(), s.now()
-            );
+                    c.bankName(), c.bankAccount(), c.registerAddress(), c.registerPhone(), s.now());
             tx.save(updated, current.version());
             return updated;
         });
     }
 
     public InvoiceProfile deleteProfile(Actor a, String key, Commands.InvoiceProfileDelete c) {
-        return s.write(a, "DeleteInvoiceProfile", key, c, InvoiceProfile.class, tx -> {}, tx -> {
+        return s.write(a, "DeleteInvoiceProfile", key, c, InvoiceProfile.class, tx -> {
+        }, tx -> {
             var current = tx.get(InvoiceProfile.class, Checks.text(c.profileId(), "INVOICE_PROFILE", 80));
             s.owner(a, current);
             var deleted = current.delete(s.now());
@@ -55,13 +55,15 @@ public final class InvoiceCases {
     }
 
     public InvoiceRequest request(Actor a, String key, Commands.InvoiceRequestCreate c) {
-        return s.write(a, "RequestInvoice", key, c, InvoiceRequest.class, tx -> {}, tx -> {
+        return s.write(a, "RequestInvoice", key, c, InvoiceRequest.class, tx -> {
+        }, tx -> {
             var order = tx.get(TradeOrder.class, Checks.text(c.orderId(), "ORDER", 80));
             s.owner(a, order);
             var merchant = tx.get(Merchant.class, order.merchantId());
             require(merchant.selfOperated(), "INVOICE_SELF_OPERATED_ONLY");
             require(order.paymentState().equals("PAID"), "ORDER_NOT_PAID");
-            require(!order.state().equals("CANCELLED") && !order.state().equals("PAYMENT_EXCEPTION"), "ORDER_NOT_INVOICABLE");
+            require(!order.state().equals("CANCELLED") && !order.state().equals("PAYMENT_EXCEPTION"),
+                    "ORDER_NOT_INVOICABLE");
             require(order.refundBudget().held() == 0, "REFUND_IN_PROGRESS_BLOCKS_INVOICE");
             long invoicableCents = Math.subtractExact(order.totalCents(), order.refundBudget().refunded());
             require(invoicableCents > 0, "INVOICE_AMOUNT_INVALID");
@@ -106,17 +108,17 @@ public final class InvoiceCases {
             if (existing.isEmpty()) {
                 saved = InvoiceRequest.create(
                         invoiceId, a.userId(), order.merchantId(), order.id(), invoicableCents,
-                        invoiceType, buyerKind, title, taxId, email, bankName, bankAccount, registerAddress, registerPhone,
-                        s.now()
-                );
+                        invoiceType, buyerKind, title, taxId, email, bankName, bankAccount, registerAddress,
+                        registerPhone,
+                        s.now());
                 tx.save(saved, -1);
             } else {
                 var current = existing.get();
                 saved = current.resubmit(
                         invoicableCents,
-                        invoiceType, buyerKind, title, taxId, email, bankName, bankAccount, registerAddress, registerPhone,
-                        s.now()
-                );
+                        invoiceType, buyerKind, title, taxId, email, bankName, bankAccount, registerAddress,
+                        registerPhone,
+                        s.now());
                 tx.save(saved, current.version());
             }
             s.emit(tx, a, "InvoiceRequested", saved);
@@ -125,57 +127,63 @@ public final class InvoiceCases {
     }
 
     public InvoiceRequest issue(Actor a, String key, Commands.InvoiceIssue c) {
-        return s.write(a, "IssueInvoice", key, c, InvoiceRequest.class, tx -> s.platform(tx, a, "platform.payment.verify"), tx -> {
-            var current = tx.get(InvoiceRequest.class, Checks.text(c.invoiceId(), "INVOICE", 80));
-            require(!current.ownerId().equals(a.userId()) && !s.isMerchantMember(tx, a, current.merchantId()), "MAKER_CHECKER_REQUIRED");
-            require(current.state().equals("REQUESTED"), "INVOICE_NOT_REQUESTED");
-            var order = tx.get(TradeOrder.class, current.orderId());
-            require(order.paymentState().equals("PAID"), "ORDER_NOT_PAID");
-            require(order.refundBudget().held() == 0, "REFUND_IN_PROGRESS_BLOCKS_INVOICE");
-            long currentNet = Math.subtractExact(order.totalCents(), order.refundBudget().refunded());
-            require(currentNet == current.amountCents(), "INVOICE_AMOUNT_STALE");
+        return s.write(a, "IssueInvoice", key, c, InvoiceRequest.class,
+                tx -> s.platform(tx, a, "platform.payment.verify"), tx -> {
+                    var current = tx.get(InvoiceRequest.class, Checks.text(c.invoiceId(), "INVOICE", 80));
+                    require(!current.ownerId().equals(a.userId()) && !s.isMerchantMember(tx, a, current.merchantId()),
+                            "MAKER_CHECKER_REQUIRED");
+                    require(current.state().equals("REQUESTED"), "INVOICE_NOT_REQUESTED");
+                    var order = tx.get(TradeOrder.class, current.orderId());
+                    require(order.paymentState().equals("PAID"), "ORDER_NOT_PAID");
+                    require(order.refundBudget().held() == 0, "REFUND_IN_PROGRESS_BLOCKS_INVOICE");
+                    long currentNet = Math.subtractExact(order.totalCents(), order.refundBudget().refunded());
+                    require(currentNet == current.amountCents(), "INVOICE_AMOUNT_STALE");
 
-            String invoiceNo = Checks.text(c.invoiceNo(), "INVOICE_NO", 80);
-            var file = tx.get(Evidence.class, Checks.text(c.evidenceId(), "INVOICE_EVIDENCE", 80));
-            s.owner(a, file);
-            require(file.purpose().equals("INVOICE"), "WRONG_EVIDENCE_PURPOSE");
-            tx.claim("invoiceNo", invoiceNo, current.id());
+                    String invoiceNo = Checks.text(c.invoiceNo(), "INVOICE_NO", 80);
+                    var file = tx.get(Evidence.class, Checks.text(c.evidenceId(), "INVOICE_EVIDENCE", 80));
+                    s.owner(a, file);
+                    require(file.purpose().equals("INVOICE"), "WRONG_EVIDENCE_PURPOSE");
+                    tx.claim("invoiceNo", invoiceNo, current.id());
 
-            var issued = current.issue(invoiceNo, file.id(), a.userId(), s.now());
-            tx.save(issued, current.version());
-            s.emit(tx, a, "InvoiceIssued", issued);
-            return issued;
-        });
+                    var issued = current.issue(invoiceNo, file.id(), a.userId(), s.now());
+                    tx.save(issued, current.version());
+                    s.emit(tx, a, "InvoiceIssued", issued);
+                    return issued;
+                });
     }
 
     public InvoiceRequest reject(Actor a, String key, Commands.InvoiceReject c) {
-        return s.write(a, "RejectInvoice", key, c, InvoiceRequest.class, tx -> s.platform(tx, a, "platform.payment.verify"), tx -> {
-            var current = tx.get(InvoiceRequest.class, Checks.text(c.invoiceId(), "INVOICE", 80));
-            require(!current.ownerId().equals(a.userId()) && !s.isMerchantMember(tx, a, current.merchantId()), "MAKER_CHECKER_REQUIRED");
-            var rejected = current.reject(c.reason(), s.now());
-            tx.save(rejected, current.version());
-            s.emit(tx, a, "InvoiceRejected", rejected);
-            return rejected;
-        });
+        return s.write(a, "RejectInvoice", key, c, InvoiceRequest.class,
+                tx -> s.platform(tx, a, "platform.payment.verify"), tx -> {
+                    var current = tx.get(InvoiceRequest.class, Checks.text(c.invoiceId(), "INVOICE", 80));
+                    require(!current.ownerId().equals(a.userId()) && !s.isMerchantMember(tx, a, current.merchantId()),
+                            "MAKER_CHECKER_REQUIRED");
+                    var rejected = current.reject(c.reason(), s.now());
+                    tx.save(rejected, current.version());
+                    s.emit(tx, a, "InvoiceRejected", rejected);
+                    return rejected;
+                });
     }
 
     public InvoiceRequest markRedFlushed(Actor a, String key, Commands.InvoiceMarkRedFlushed c) {
-        return s.write(a, "MarkInvoiceRedFlushed", key, c, InvoiceRequest.class, tx -> s.platform(tx, a, "platform.payment.verify"), tx -> {
-            var current = tx.get(InvoiceRequest.class, Checks.text(c.invoiceId(), "INVOICE", 80));
-            require(!current.ownerId().equals(a.userId()) && !s.isMerchantMember(tx, a, current.merchantId()), "MAKER_CHECKER_REQUIRED");
-            String redNo = Checks.text(c.redFlushInvoiceNo(), "RED_FLUSH_INVOICE_NO", 80);
-            String redEvidenceId = "";
-            if (c.redFlushEvidenceId() != null && !c.redFlushEvidenceId().isBlank()) {
-                var file = tx.get(Evidence.class, c.redFlushEvidenceId().strip());
-                s.owner(a, file);
-                require(file.purpose().equals("INVOICE"), "WRONG_EVIDENCE_PURPOSE");
-                redEvidenceId = file.id();
-            }
-            tx.claim("redFlushInvoiceNo", redNo, current.id());
-            var flushed = current.markRedFlushed(redNo, redEvidenceId, a.userId(), s.now());
-            tx.save(flushed, current.version());
-            s.emit(tx, a, "InvoiceRedFlushed", flushed);
-            return flushed;
-        });
+        return s.write(a, "MarkInvoiceRedFlushed", key, c, InvoiceRequest.class,
+                tx -> s.platform(tx, a, "platform.payment.verify"), tx -> {
+                    var current = tx.get(InvoiceRequest.class, Checks.text(c.invoiceId(), "INVOICE", 80));
+                    require(!current.ownerId().equals(a.userId()) && !s.isMerchantMember(tx, a, current.merchantId()),
+                            "MAKER_CHECKER_REQUIRED");
+                    String redNo = Checks.text(c.redFlushInvoiceNo(), "RED_FLUSH_INVOICE_NO", 80);
+                    String redEvidenceId = "";
+                    if (c.redFlushEvidenceId() != null && !c.redFlushEvidenceId().isBlank()) {
+                        var file = tx.get(Evidence.class, c.redFlushEvidenceId().strip());
+                        s.owner(a, file);
+                        require(file.purpose().equals("INVOICE"), "WRONG_EVIDENCE_PURPOSE");
+                        redEvidenceId = file.id();
+                    }
+                    tx.claim("redFlushInvoiceNo", redNo, current.id());
+                    var flushed = current.markRedFlushed(redNo, redEvidenceId, a.userId(), s.now());
+                    tx.save(flushed, current.version());
+                    s.emit(tx, a, "InvoiceRedFlushed", flushed);
+                    return flushed;
+                });
     }
 }
