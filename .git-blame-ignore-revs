@@ -1,0 +1,4 @@
+# Bulk formatting revisions ignored by `git blame`.
+# Enable locally via:
+#   git config blame.ignoreRevsFile .git-blame-ignore-revs
+# (GitHub web UI respects this file automatically.)

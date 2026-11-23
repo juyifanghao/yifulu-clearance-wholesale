@@ -135,6 +135,13 @@ python tools/http_acceptance.py --spawn
 python tools/check_delivery.py --require-results
 ```
 
+涉及后端 Java 源码时，需确保通过 Spotless 统一代码格式（CI `mvn clean verify` 强制门禁校验）：
+
+```bash
+mvn spotless:apply
+mvn -B -ntp clean verify
+```
+
 涉及管理端源码时追加：
 
 ```bash
