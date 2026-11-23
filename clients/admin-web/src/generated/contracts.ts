@@ -88,7 +88,7 @@ export interface CommandsCategorySave {
   enabled: boolean;
   name: string;
   parentCode: string;
-  scenes: Array<string>;
+  scenes: Array<MarketScene>;
   sortOrder: number;
 }
 
@@ -96,10 +96,10 @@ export interface CommandsClearanceCreate {
   assets: Array<ClearanceLotAssetLine>;
   category: string;
   deliveryFeeCents: number;
-  deliveryMethods: Array<string>;
+  deliveryMethods: Array<DeliveryMethod>;
   disclosure: Disclosure;
   expiresAt: string;
-  fulfillmentMode?: string | null;
+  fulfillmentMode?: FulfillmentMode | null;
   merchantId: string;
   negotiable: boolean;
   priceCents: number;
@@ -112,11 +112,11 @@ export interface CommandsClearanceCreate {
 
 export interface CommandsClearanceRevise {
   deliveryFeeCents: number;
-  deliveryMethods: Array<string>;
+  deliveryMethods: Array<DeliveryMethod>;
   disclosure: Disclosure;
   expectedVersion: number;
   expiresAt: string;
-  fulfillmentMode?: string | null;
+  fulfillmentMode?: FulfillmentMode | null;
   lotId: string;
   negotiable: boolean;
   priceCents: number;
@@ -251,13 +251,13 @@ export interface CommandsMerchantReview {
   merchantId: string;
   payeeRef: string;
   reason: string;
-  sellerType?: string | null;
+  sellerType?: SellerType | null;
 }
 
 export interface CommandsMerchantSellerTypeChange {
   merchantId: string;
   reason: string;
-  sellerType: string;
+  sellerType: SellerType;
 }
 
 export interface CommandsMerchantSuspend {
@@ -498,9 +498,9 @@ export interface CommandsWechatShippingRetry {
 export interface CommandsWholesaleCreate {
   category: string;
   deliveryFeeCents: number;
-  deliveryMethods: Array<string>;
+  deliveryMethods: Array<DeliveryMethod>;
   description: string;
-  fulfillmentMode?: string | null;
+  fulfillmentMode?: FulfillmentMode | null;
   images: Array<string>;
   merchantId: string;
   minOrderQty: number;
@@ -520,10 +520,10 @@ export interface CommandsWholesaleCreate {
 
 export interface CommandsWholesaleRevise {
   deliveryFeeCents: number;
-  deliveryMethods: Array<string>;
+  deliveryMethods: Array<DeliveryMethod>;
   description: string;
   expectedVersion: number;
-  fulfillmentMode?: string | null;
+  fulfillmentMode?: FulfillmentMode | null;
   images: Array<string>;
   offerId: string;
   specs?: Record<string, string> | null;
@@ -535,7 +535,7 @@ export interface CommandsWholesaleRevise {
 
 export interface Delivery {
   address?: string | null;
-  method: string;
+  method: DeliveryMethod;
   phone: string;
   pickupPointHours?: string | null;
   pickupPointId?: string | null;
@@ -543,6 +543,8 @@ export interface Delivery {
   pickupPointPhone?: string | null;
   receiver: string;
 }
+
+export type DeliveryMethod = "SHIP" | "PICKUP";
 
 export interface Disclosure {
   afterSalesTerms: string;
@@ -555,6 +557,12 @@ export interface Disclosure {
   policyVersion: string;
   publicLocation: string;
 }
+
+export type FulfillmentMode = "COMPANY_WAREHOUSE" | "SUPPLIER_DROPSHIP";
+
+export type MarketScene = "CLEARANCE" | "WHOLESALE";
+
+export type SellerType = "SELF_OPERATED" | "FACTORY" | "MERCHANT";
 
 export interface WholesaleOfferTier {
   threshold: number;

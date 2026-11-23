@@ -19,7 +19,7 @@ public final class IdentityQueryService {
                     "id", merchant.merchantId(),
                     "name", merchant.merchantName(),
                     "state", merchant.merchantState(),
-                    "sellerType", merchant.sellerType(),
+                    "sellerType", merchant.sellerType().name(),
                     "owner", merchant.owner(),
                     "roles", merchant.roles(),
                     "permissions", merchant.permissions(),

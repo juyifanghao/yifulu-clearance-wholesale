@@ -3,6 +3,7 @@ import { productStatusLabel } from "../mock";
 import { api } from "../services/api";
 import type {
   CategoryOption,
+  MarketScene,
   PlatformSection,
   Product,
   ProductMode,
@@ -37,7 +38,7 @@ const formatConditionText = (code?: string) =>
 const DEMO_CATEGORY_PRESETS: Array<{
   code: string;
   name: string;
-  scenes: string[];
+  scenes: MarketScene[];
   sortOrder: number;
 }> = [
   {
@@ -788,7 +789,7 @@ function CategoryDictionaryModal({
   const [code, setCode] = useState("");
   const [name, setName] = useState("");
   const [parentCode, setParentCode] = useState("");
-  const [scenes, setScenes] = useState<string[]>(["CLEARANCE", "WHOLESALE"]);
+  const [scenes, setScenes] = useState<MarketScene[]>(["CLEARANCE", "WHOLESALE"]);
   const [sortOrder, setSortOrder] = useState("20");
   const [enabled, setEnabled] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -841,7 +842,7 @@ function CategoryDictionaryModal({
     void loadCategories();
   }, []);
 
-  const toggleScene = (scene: string) => {
+  const toggleScene = (scene: MarketScene) => {
     setScenes((prev) =>
       prev.includes(scene)
         ? prev.filter((item) => item !== scene)
@@ -852,7 +853,7 @@ function CategoryDictionaryModal({
   const applyPreset = (preset: {
     code: string;
     name: string;
-    scenes: string[];
+    scenes: MarketScene[];
     sortOrder: number;
   }) => {
     setError("");

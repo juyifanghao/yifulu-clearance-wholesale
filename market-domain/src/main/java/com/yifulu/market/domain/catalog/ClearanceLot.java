@@ -7,10 +7,9 @@ import static com.yifulu.market.types.BusinessException.require;
 /** 清仓批次只维护物理组成/销售定义；可售、预占、已售数量由 InventoryItem 唯一维护。 */
 public record ClearanceLot(String id,long version,String merchantId,String title,String category,
                            String saleMode,List<AssetLine> assets,long unitOrLotPriceCents,
-                           boolean negotiable,Disclosure disclosure,Set<String> deliveryMethods,
+                           boolean negotiable,Disclosure disclosure,Set<DeliveryMethod> deliveryMethods,
                            long deliveryFeeCents,Instant expiresAt,
-                           String fulfillmentMode,String supplierId,String supplierSkuCode,Long supplierCostCents) implements Aggregate {
-    public static final Set<String> FULFILLMENT_MODES=Set.of("COMPANY_WAREHOUSE","SUPPLIER_DROPSHIP");
+                           FulfillmentMode fulfillmentMode,String supplierId,String supplierSkuCode,Long supplierCostCents) implements Aggregate {
     public record AssetLine(String assetRef,String name,int quantity,String unit){
         public AssetLine{Checks.text(assetRef,"ASSET_REF",100);Checks.text(name,"ASSET_NAME",200);Checks.qty(quantity);Checks.text(unit,"UNIT",30);}
     }
@@ -19,20 +18,19 @@ public record ClearanceLot(String id,long version,String merchantId,String title
         require(Set.of("PIECE","TAKE_ALL").contains(saleMode),"INVALID_SALE_MODE");
         assets=List.copyOf(assets);require(!assets.isEmpty()&&assets.size()<=100,"INVALID_ASSET_LINES");
         require(assets.stream().map(AssetLine::assetRef).distinct().count()==assets.size(),"DUPLICATE_ASSET");
-        // 首期 PIECE 是一个同质资产行。异构拆售应新建明确的资产行发布，不能称模糊的一件。
         require(!saleMode.equals("PIECE")||assets.size()==1,"PIECE_REQUIRES_HOMOGENEOUS_ASSET");
         Checks.amount(unitOrLotPriceCents);require(unitOrLotPriceCents>0,"PRICE_MUST_BE_POSITIVE");
-        Checks.notNull(disclosure,"DISCLOSURE");deliveryMethods=Set.copyOf(deliveryMethods);
-        require(!deliveryMethods.isEmpty()&&Set.of("SHIP","PICKUP").containsAll(deliveryMethods),"INVALID_DELIVERY");
+        Checks.notNull(disclosure,"DISCLOSURE");
+        require(deliveryMethods!=null&&!deliveryMethods.isEmpty(),"INVALID_DELIVERY");
+        deliveryMethods=Set.copyOf(deliveryMethods);
         Checks.amount(deliveryFeeCents);Checks.notNull(expiresAt,"EXPIRY");
-        fulfillmentMode=fulfillmentMode==null||fulfillmentMode.isBlank()?"COMPANY_WAREHOUSE":fulfillmentMode.strip();
-        require(FULFILLMENT_MODES.contains(fulfillmentMode),"INVALID_FULFILLMENT_MODE");
+        fulfillmentMode=fulfillmentMode==null?FulfillmentMode.COMPANY_WAREHOUSE:fulfillmentMode;
         supplierId=supplierId==null?"":supplierId.strip();
         supplierSkuCode=supplierSkuCode==null?"":supplierSkuCode.strip();
         if(!supplierSkuCode.isEmpty())Checks.text(supplierSkuCode,"SUPPLIER_SKU_CODE",80);
-        if(fulfillmentMode.equals("SUPPLIER_DROPSHIP")){
+        if(fulfillmentMode==FulfillmentMode.SUPPLIER_DROPSHIP){
             Checks.text(supplierId,"SUPPLIER_ID",80);
-            require(!deliveryMethods.contains("PICKUP"),"DROPSHIP_PICKUP_NOT_SUPPORTED");
+            require(!deliveryMethods.contains(DeliveryMethod.PICKUP),"DROPSHIP_PICKUP_NOT_SUPPORTED");
         }else{
             require(supplierId.isEmpty(),"WAREHOUSE_SUPPLIER_NOT_ALLOWED");
         }
@@ -40,9 +38,9 @@ public record ClearanceLot(String id,long version,String merchantId,String title
     }
     public ClearanceLot(String id,long version,String merchantId,String title,String category,
                         String saleMode,List<AssetLine> assets,long unitOrLotPriceCents,
-                        boolean negotiable,Disclosure disclosure,Set<String> deliveryMethods,
+                        boolean negotiable,Disclosure disclosure,Set<DeliveryMethod> deliveryMethods,
                         long deliveryFeeCents,Instant expiresAt){
-        this(id,version,merchantId,title,category,saleMode,assets,unitOrLotPriceCents,negotiable,disclosure,deliveryMethods,deliveryFeeCents,expiresAt,"COMPANY_WAREHOUSE","","",null);
+        this(id,version,merchantId,title,category,saleMode,assets,unitOrLotPriceCents,negotiable,disclosure,deliveryMethods,deliveryFeeCents,expiresAt,FulfillmentMode.COMPANY_WAREHOUSE,"","",null);
     }
     /** 供订单披露快照使用的脱敏视图：不向买家暴露内部供应商成本与货号。 */
     public Map<String,Object> publicDisclosureMap(){

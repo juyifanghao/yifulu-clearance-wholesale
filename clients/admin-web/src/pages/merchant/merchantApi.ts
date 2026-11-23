@@ -1,13 +1,15 @@
 import type {
   ClearanceLotAssetLine,
   CommandPayloads,
+  DeliveryMethod,
   Disclosure,
+  SellerType,
 } from "../../generated/contracts";
 import { formatBuyerContact, shortCode } from "../../components/ui";
 import { api } from "../../services/api";
 import type { CategoryOption, ProductStatus } from "../../types";
 
-export type SellerType = "SELF_OPERATED" | "FACTORY" | "MERCHANT";
+export type { DeliveryMethod, SellerType };
 
 export const SELLER_TYPE_META: Record<
   SellerType,
@@ -180,7 +182,7 @@ export interface ClearanceLotRecord {
   unitOrLotPriceCents: number;
   negotiable: boolean;
   disclosure: Disclosure;
-  deliveryMethods: string[];
+  deliveryMethods: DeliveryMethod[];
   deliveryFeeCents: number;
   expiresAt: string;
   lotVersion: number;
@@ -414,7 +416,9 @@ export async function loadMerchantClearanceLots(
               : String(lot.disclosure.ownershipDeclaration),
         },
         deliveryMethods: Array.isArray(lot.deliveryMethods)
-          ? lot.deliveryMethods.map(String)
+          ? lot.deliveryMethods.filter(
+              (m: unknown): m is DeliveryMethod => m === "SHIP" || m === "PICKUP",
+            )
           : [],
         deliveryFeeCents: Number(lot.deliveryFeeCents ?? 0),
         expiresAt: String(lot.expiresAt ?? ""),

@@ -12,43 +12,50 @@ import static com.yifulu.market.types.BusinessException.require;
  */
 public record Merchant(String id,long version,String ownerId,String legalName,String qualificationRef,
                        Set<String> categories,Map<String,Set<String>> members,String state,String reason,
-                       String payeeRef,boolean selfOperated,String sellerType) implements Aggregate {
-    public static final Set<String> SELLER_TYPES=Set.of("SELF_OPERATED","FACTORY","MERCHANT");
+                       String payeeRef,boolean selfOperated,SellerType sellerType) implements Aggregate {
     public Merchant{
         Checks.text(id,"ID",80);Checks.text(ownerId,"OWNER",80);Checks.text(legalName,"NAME",120);
         Checks.text(qualificationRef,"QUALIFICATION",160);categories=Set.copyOf(categories);
         var copy=new TreeMap<String,Set<String>>();members.forEach((k,v)->copy.put(k,Set.copyOf(v)));members=Collections.unmodifiableMap(copy);
         require(Set.of("APPLIED","ACTIVE","REJECTED","SUSPENDED").contains(state),"INVALID_MERCHANT_STATE");
-        sellerType=sellerType==null||sellerType.isBlank()?(selfOperated?"SELF_OPERATED":"MERCHANT"):sellerType.strip();
-        require(SELLER_TYPES.contains(sellerType),"INVALID_SELLER_TYPE");
-        selfOperated="SELF_OPERATED".equals(sellerType);
+        sellerType=sellerType==null?(selfOperated?SellerType.SELF_OPERATED:SellerType.MERCHANT):sellerType;
+        selfOperated=sellerType==SellerType.SELF_OPERATED;
+    }
+    public Merchant(String id,long version,String ownerId,String legalName,String qualificationRef,
+                    Set<String> categories,Map<String,Set<String>> members,String state,String reason,
+                    String payeeRef,boolean selfOperated,String rawSellerType){
+        this(id,version,ownerId,legalName,qualificationRef,categories,members,state,reason,payeeRef,selfOperated,SellerType.fromNullable(rawSellerType));
     }
     public Merchant(String id,long version,String ownerId,String legalName,String qualificationRef,
                     Set<String> categories,Map<String,Set<String>> members,String state,String reason,
                     String payeeRef,boolean selfOperated){
-        this(id,version,ownerId,legalName,qualificationRef,categories,members,state,reason,payeeRef,selfOperated,null);
+        this(id,version,ownerId,legalName,qualificationRef,categories,members,state,reason,payeeRef,selfOperated,(SellerType)null);
     }
     @Override public String merchantId(){return id;}
     @Deprecated public boolean permitted(String userId,String permission){return ownerId.equals(userId)||PermissionCatalog.merchantAllows(members.getOrDefault(userId,Set.of()),permission);}
     @Deprecated public Set<String> permissions(String userId){return PermissionCatalog.merchant(members.getOrDefault(userId,Set.of()),ownerId.equals(userId));}
     public void sell(String category){require(state.equals("ACTIVE"),"MERCHANT_NOT_ACTIVE");require(categories.contains(category),"CATEGORY_NOT_ALLOWED");}
-    public Merchant review(boolean approved,String note,String receivingRef,String approvedSellerType){
+    public Merchant review(boolean approved,String note,String receivingRef,SellerType approvedSellerType){
         require(state.equals("APPLIED"),"INVALID_MERCHANT_STATE");Checks.text(note,"REVIEW_REASON",500);
-        if(approvedSellerType!=null&&!approvedSellerType.isBlank())require(SELLER_TYPES.contains(approvedSellerType.strip()),"INVALID_SELLER_TYPE");
-        String nextType=!approved?"MERCHANT":(approvedSellerType==null||approvedSellerType.isBlank()?"MERCHANT":approvedSellerType.strip());
-        return new Merchant(id,version+1,ownerId,legalName,qualificationRef,categories,members,approved?"ACTIVE":"REJECTED",note,receivingRef,"SELF_OPERATED".equals(nextType),nextType);
+        SellerType nextType=!approved?SellerType.MERCHANT:(approvedSellerType==null?SellerType.MERCHANT:approvedSellerType);
+        return new Merchant(id,version+1,ownerId,legalName,qualificationRef,categories,members,approved?"ACTIVE":"REJECTED",note,receivingRef,nextType==SellerType.SELF_OPERATED,nextType);
     }
-    public Merchant review(boolean approved,String note,String receivingRef){return review(approved,note,receivingRef,null);}
-    public Merchant changeSellerType(String nextSellerType,String note){
+    public Merchant review(boolean approved,String note,String receivingRef,String approvedSellerType){
+        return review(approved,note,receivingRef,SellerType.fromNullable(approvedSellerType));
+    }
+    public Merchant review(boolean approved,String note,String receivingRef){return review(approved,note,receivingRef,(SellerType)null);}
+    public Merchant changeSellerType(SellerType nextSellerType,String note){
         require(state.equals("ACTIVE"),"MERCHANT_NOT_ACTIVE");Checks.text(note,"REASON",500);
-        String normalized=Checks.text(nextSellerType,"SELLER_TYPE",40);
-        require(SELLER_TYPES.contains(normalized),"INVALID_SELLER_TYPE");
-        require(!normalized.equals(sellerType),"SELLER_TYPE_UNCHANGED");
-        return new Merchant(id,version+1,ownerId,legalName,qualificationRef,categories,members,state,note,payeeRef,"SELF_OPERATED".equals(normalized),normalized);
+        require(nextSellerType!=null,"INVALID_SELLER_TYPE");
+        require(nextSellerType!=sellerType,"SELLER_TYPE_UNCHANGED");
+        return new Merchant(id,version+1,ownerId,legalName,qualificationRef,categories,members,state,note,payeeRef,nextSellerType==SellerType.SELF_OPERATED,nextSellerType);
+    }
+    public Merchant changeSellerType(String nextSellerType,String note){
+        return changeSellerType(SellerType.parse(nextSellerType),note);
     }
     public Merchant resubmit(String qualifiedRef,Set<String> requestedCategories){
         require(state.equals("REJECTED"),"INVALID_MERCHANT_STATE");
-        return new Merchant(id,version+1,ownerId,legalName,qualifiedRef,requestedCategories,members,"APPLIED","",payeeRef,false,"MERCHANT");
+        return new Merchant(id,version+1,ownerId,legalName,qualifiedRef,requestedCategories,members,"APPLIED","",payeeRef,false,SellerType.MERCHANT);
     }
     public Merchant suspend(String note){require(state.equals("ACTIVE"),"INVALID_MERCHANT_STATE");Checks.text(note,"REASON",500);
         return new Merchant(id,version+1,ownerId,legalName,qualificationRef,categories,members,"SUSPENDED",note,payeeRef,selfOperated,sellerType);}

@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useMemo, useState, type ChangeEvent } from "react";
-import type { ClearanceLotAssetLine } from "../../generated/contracts";
+import type {
+  ClearanceLotAssetLine,
+  DeliveryMethod,
+} from "../../generated/contracts";
 import { MerchantProductVisual } from "../../components/MerchantProductVisual";
 import { CopyId, EmptyState, Icon, formatCategory } from "../../components/ui";
 import { api } from "../../services/api";
@@ -674,7 +677,7 @@ function ClearanceCreateDrawer({
     "商家承诺对处置物品享有合法完整处分权，无权属争议",
   );
   const [showMoreTerms, setShowMoreTerms] = useState(false);
-  const [deliveryMethods, setDeliveryMethods] = useState<Set<string>>(
+  const [deliveryMethods, setDeliveryMethods] = useState<Set<DeliveryMethod>>(
     () => new Set(["SHIP", "PICKUP"]),
   );
   const [deliveryFeeYuan, setDeliveryFeeYuan] = useState("0");
@@ -1304,7 +1307,7 @@ function ClearanceReviseDrawer({
   const [handoverTerms, setHandoverTerms] = useState(
     lot.disclosure.handoverTerms,
   );
-  const [deliveryMethods, setDeliveryMethods] = useState<Set<string>>(
+  const [deliveryMethods, setDeliveryMethods] = useState<Set<DeliveryMethod>>(
     () => new Set(lot.deliveryMethods),
   );
   const [deliveryFeeYuan, setDeliveryFeeYuan] = useState(

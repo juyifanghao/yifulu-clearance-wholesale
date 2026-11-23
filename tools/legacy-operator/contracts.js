@@ -646,7 +646,7 @@ window.MARKET_CONTRACTS = {
         },
         "scenes": {
           "items": {
-            "type": "string"
+            "$ref": "#/components/schemas/MarketScene"
           },
           "type": "array",
           "uniqueItems": true
@@ -685,7 +685,7 @@ window.MARKET_CONTRACTS = {
         },
         "deliveryMethods": {
           "items": {
-            "type": "string"
+            "$ref": "#/components/schemas/DeliveryMethod"
           },
           "type": "array",
           "uniqueItems": true
@@ -698,8 +698,8 @@ window.MARKET_CONTRACTS = {
           "type": "string"
         },
         "fulfillmentMode": {
-          "nullable": true,
-          "type": "string"
+          "$ref": "#/components/schemas/FulfillmentMode",
+          "nullable": true
         },
         "merchantId": {
           "type": "string"
@@ -755,7 +755,7 @@ window.MARKET_CONTRACTS = {
         },
         "deliveryMethods": {
           "items": {
-            "type": "string"
+            "$ref": "#/components/schemas/DeliveryMethod"
           },
           "type": "array",
           "uniqueItems": true
@@ -772,8 +772,8 @@ window.MARKET_CONTRACTS = {
           "type": "string"
         },
         "fulfillmentMode": {
-          "nullable": true,
-          "type": "string"
+          "$ref": "#/components/schemas/FulfillmentMode",
+          "nullable": true
         },
         "lotId": {
           "type": "string"
@@ -1256,8 +1256,8 @@ window.MARKET_CONTRACTS = {
           "type": "string"
         },
         "sellerType": {
-          "nullable": true,
-          "type": "string"
+          "$ref": "#/components/schemas/SellerType",
+          "nullable": true
         }
       },
       "required": [
@@ -1278,7 +1278,7 @@ window.MARKET_CONTRACTS = {
           "type": "string"
         },
         "sellerType": {
-          "type": "string"
+          "$ref": "#/components/schemas/SellerType"
         }
       },
       "required": [
@@ -2150,7 +2150,7 @@ window.MARKET_CONTRACTS = {
         },
         "deliveryMethods": {
           "items": {
-            "type": "string"
+            "$ref": "#/components/schemas/DeliveryMethod"
           },
           "type": "array",
           "uniqueItems": true
@@ -2159,8 +2159,8 @@ window.MARKET_CONTRACTS = {
           "type": "string"
         },
         "fulfillmentMode": {
-          "nullable": true,
-          "type": "string"
+          "$ref": "#/components/schemas/FulfillmentMode",
+          "nullable": true
         },
         "images": {
           "items": {
@@ -2255,7 +2255,7 @@ window.MARKET_CONTRACTS = {
         },
         "deliveryMethods": {
           "items": {
-            "type": "string"
+            "$ref": "#/components/schemas/DeliveryMethod"
           },
           "type": "array",
           "uniqueItems": true
@@ -2268,8 +2268,8 @@ window.MARKET_CONTRACTS = {
           "type": "integer"
         },
         "fulfillmentMode": {
-          "nullable": true,
-          "type": "string"
+          "$ref": "#/components/schemas/FulfillmentMode",
+          "nullable": true
         },
         "images": {
           "items": {
@@ -2324,7 +2324,7 @@ window.MARKET_CONTRACTS = {
           "type": "string"
         },
         "method": {
-          "type": "string"
+          "$ref": "#/components/schemas/DeliveryMethod"
         },
         "phone": {
           "type": "string"
@@ -2355,6 +2355,13 @@ window.MARKET_CONTRACTS = {
         "phone"
       ],
       "type": "object"
+    },
+    "DeliveryMethod": {
+      "enum": [
+        "SHIP",
+        "PICKUP"
+      ],
+      "type": "string"
     },
     "Disclosure": {
       "additionalProperties": false,
@@ -2404,6 +2411,28 @@ window.MARKET_CONTRACTS = {
         "policyVersion"
       ],
       "type": "object"
+    },
+    "FulfillmentMode": {
+      "enum": [
+        "COMPANY_WAREHOUSE",
+        "SUPPLIER_DROPSHIP"
+      ],
+      "type": "string"
+    },
+    "MarketScene": {
+      "enum": [
+        "CLEARANCE",
+        "WHOLESALE"
+      ],
+      "type": "string"
+    },
+    "SellerType": {
+      "enum": [
+        "SELF_OPERATED",
+        "FACTORY",
+        "MERCHANT"
+      ],
+      "type": "string"
     },
     "WholesaleOfferTier": {
       "additionalProperties": false,
