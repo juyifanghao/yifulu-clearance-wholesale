@@ -55,7 +55,7 @@ export const formatCategories = (
   const parts = Array.isArray(raw)
     ? raw
     : typeof raw === "string"
-      ? raw.split(/[\/,，·]+/)
+      ? raw.split(/[/,，·]+/)
       : [];
   const translated = Array.from(
     new Set(

@@ -31,6 +31,8 @@ def main() -> None:
     if not args.skip_install:
         run([npm, "ci"])
 
+    run([npm, "run", "lint"])
+
     env = os.environ.copy()
     env["VITE_LIVE_MODE"] = "true"
     run([npm, "run", "build"], env=env)

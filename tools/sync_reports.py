@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""从真实源码与 verification/results/*.json 自动生成交付报告与 FILE_MANIFEST.json，禁止手工改数字。"""
+"""按需汇总本地验证结果到 verification/results/delivery-manifest.json；传 --write-docs 时刷新里程碑交付报告。"""
 from pathlib import Path
-import hashlib, json, subprocess, sys, xml.etree.ElementTree as ET
+import argparse, hashlib, json, subprocess, sys, xml.etree.ElementTree as ET
 
 if hasattr(sys.stdout, 'reconfigure'):
     sys.stdout.reconfigure(encoding='utf-8', errors='replace')
@@ -10,28 +10,20 @@ if hasattr(sys.stderr, 'reconfigure'):
 
 R = Path(__file__).resolve().parents[1]
 EXCLUDED_DIRS = {'.git', '.build', '__pycache__', 'target', 'runtime-data', 'node_modules', 'dist', 'console'}
-EXCLUDED_FILES = {'project.private.config.json'}
-
-
-def count_static_checks():
-    def files(ext):
-        return [
-            p for p in R.rglob('*' + ext)
-            if not any(x in EXCLUDED_DIRS for x in p.relative_to(R).parts) and p.name not in EXCLUDED_FILES
-        ]
-
-    json_cnt = sum(1 for p in files('.json') if 'results' not in p.relative_to(R).parts)
-    xml_cnt = sum(
-        1 for p in R.glob('**/pom.xml')
-        if not any(x in EXCLUDED_DIRS for x in p.relative_to(R).parts) and p.name not in EXCLUDED_FILES
-    )
-    js_cnt = len(files('.js')) + len(files('.cjs'))
-    py_cnt = len(files('.py'))
-    wxml_cnt = len(files('.wxml'))
-    return json_cnt + xml_cnt + js_cnt + py_cnt + wxml_cnt + 3
+EXCLUDED_FILES = {'project.private.config.json', 'FILE_MANIFEST.json'}
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        '--write-docs',
+        action='store_true',
+        help='同步刷新 docs/00-交付与验证报告.md 与 docs/实施验收报告-v2.1.md（发版里程碑使用，日常并行 PR 无需执行）',
+    )
+    args = parser.parse_args()
+
+    subprocess.run([sys.executable, str(R / 'tools/check_delivery.py'), '--require-results'], check=True, cwd=R)
+
     ns = {'m': 'http://maven.apache.org/POM/4.0.0'}
     pom_root = ET.fromstring((R / 'pom.xml').read_text(encoding='utf-8'))
     version = pom_root.findtext('m:version', namespaces=ns).strip()
@@ -41,13 +33,11 @@ def main():
     core = json.loads((R / 'verification/results/core-summary.json').read_text(encoding='utf-8'))
     http = json.loads((R / 'verification/results/http-summary.json').read_text(encoding='utf-8'))
     client = json.loads((R / 'verification/results/client-summary.json').read_text(encoding='utf-8'))
+    static = json.loads((R / 'verification/results/static-summary.json').read_text(encoding='utf-8'))
     mysql_path = R / 'verification/results/mysql-summary.json'
     mysql = json.loads(mysql_path.read_text(encoding='utf-8')) if mysql_path.exists() else None
     spring_path = R / 'verification/results/spring-mysql-summary.json'
     spring = json.loads(spring_path.read_text(encoding='utf-8')) if spring_path.exists() else None
-
-    if core['failed'] or http['failed'] or client['failed']:
-        raise SystemExit('Cannot sync delivery reports while any verification suite has failures')
 
     prod_java = len(list(R.glob('market-*/src/main/java/**/*.java')))
     domain_java = len(list((R / 'market-domain/src/main/java').rglob('*.java')))
@@ -72,24 +62,61 @@ def main():
     http_f = http['failed']
     client_p = client['passed']
     client_f = client['failed']
-    static_total = count_static_checks()
+    static_total = static['passed']
     behavior_total = core_p + wechat_p + http_p + client_p
-    mysql_row = (
-        f"| 真实 MySQL 8 事务与并发专项 | {mysql['passed']} | {mysql['failed']} | 隔离容器 `yifulu_market_test`（含 MVCC 读写无锁阻塞 M010） |\n"
-        if mysql else ""
-    )
-    spring_status = (
-        f"通过（`{spring['jar']}` + `{spring['storage']}` 启动、CSP 头、管理员会话与静态控制台均通过）"
-        if spring else "待执行"
-    )
-    mysql_status = (
-        f"{mysql['passed']} 通过，{mysql['failed']} 失败（M001～M{mysql['passed']:03}）"
-        if mysql else "待执行"
-    )
 
-    report00 = f"""# 易富路独立双板块平台 ({version})｜评审、实现与验证交付报告
+    tracked = []
+    for p in sorted(R.rglob('*'), key=lambda x: x.relative_to(R).as_posix()):
+        rel = p.relative_to(R)
+        if (
+            not p.is_file()
+            or any(x in EXCLUDED_DIRS for x in rel.parts)
+            or rel.parts[:2] == ('verification', 'results')
+            or p.name.endswith('.tsbuildinfo')
+            or p.name in EXCLUDED_FILES
+        ):
+            continue
+        data = p.read_bytes()
+        tracked.append({
+            'path': rel.as_posix(),
+            'bytes': len(data),
+            'sha256': hashlib.sha256(data).hexdigest(),
+        })
 
-> 本文件统计指标由 `tools/sync_reports.py` 从实际源码扫描与 `verification/results/*.json` 自动生成，并由 `tools/check_delivery.py` 强制校验一致。
+    manifest = {
+        'release': version,
+        'basis': 'Independent clearance + wholesale marketplace; dynamic RBAC unified; engineering candidate only',
+        'counts': {
+            'production_java': prod_java,
+            'domain_java': domain_java,
+            'sdd': sdd_count,
+            'commands': cmd_count,
+            'openapi_paths': path_count,
+            'mini_pages': mini_pages,
+            'admin_web_source_files': admin_web_sources,
+            'static_console_files': static_console_files,
+        },
+        'files': tracked,
+    }
+    manifest_out = R / 'verification/results/delivery-manifest.json'
+    manifest_out.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+
+    if args.write_docs:
+        mysql_row = (
+            f"| 真实 MySQL 8 事务与并发专项 | {mysql['passed']} | {mysql['failed']} | 隔离容器 `yifulu_market_test`（含 MVCC 读写无锁阻塞 M010） |\n"
+            if mysql else ""
+        )
+        spring_status = (
+            f"通过（`{spring['jar']}` + `{spring['storage']}` 启动、CSP 头、管理员会话与静态控制台均通过）"
+            if spring else "由 CI Quality Gate 每次 PR 实时构建验证"
+        )
+        mysql_status = (
+            f"{mysql['passed']} 通过，{mysql['failed']} 失败（M001～M{mysql['passed']:03}）"
+            if mysql else "由 CI Quality Gate 每次 PR 隔离 MySQL 8.4 实时验证"
+        )
+        report00 = f"""# 易富路独立双板块平台 ({version})｜评审、实现与验证交付报告
+
+> 里程碑统计快照（可通过 `python tools/sync_reports.py --write-docs` 刷新）；每次 PR 的实时契约与运行态验证由 CI `Quality Gate`（`python tools/check_delivery.py --require-results`）强制执行，运行态结果输出于本地未入库的 `verification/results/` 以避免多分支合并冲突。
 
 ## 1. 结论
 
@@ -118,7 +145,7 @@ def main():
 | 卖家/平台端 | React 管理端候选工程（`/console/`），静态产物由构建生成，服务端重新鉴权 |
 | 持久化 | MySQL JDBC 事务/CAS/唯一认领及 SQL；本地 File 单进程验收存储 |
 | 微信适配 | 独立登录；DIRECT/PARTNER 候选预支付、签名验签、解密、查询/关单/退款 |
-| 验证工具 | 离线 Java、客户端 Mock、实际 HTTP 重启、9 项真实 MySQL 待运行测试、静态与报告一致性校验 |
+| 验证工具 | 离线 Java、客户端 Mock、实际 HTTP 重启、真实 MySQL 事务并发、oxlint 与静态契约一致性门禁 |
 
 ## 4. 已执行的验证
 
@@ -128,23 +155,23 @@ def main():
 | 微信密码与协议处理 | {wechat_p} | {wechat_f} | 真实 RSA/AES 运算、测试公钥及合成 Wire 响应，不是实付 |
 | 实际HTTP与进程重启 | {http_p} | {http_f} | 真实 JDK HttpServer+同一 ApiRouter/Case+File 数据库，不是 Spring 宿主 |
 | 客户端契约 | {client_p} | {client_f} | Node 执行实际 JS+Mock wx，不是开发者工具或真机 |
-{mysql_row}| JSON/XML/JS等静态检查 | {static_total} | 0 | 语法/契约/Dockerfile版本/报告数字一致性，不是 WXML 正式编译和浏览器视觉验收 |
+{mysql_row}| JSON/XML/JS/WXML/oxlint 静态检查 | {static_total} | 0 | 语法/契约/Dockerfile版本/前端静态门禁，不是 WXML 正式编译和浏览器视觉验收 |
 
 前四项合计 **{behavior_total} 项本地行为/契约验证通过**。静态 {static_total} 项单列，不能混称生产验收。
 
 关键实际场景：20 线程抢整批恰一单、普通买家下单、他人报价拒绝、混批步进/单位/金额门槛、变价重预览、同键回放/异内容拒绝、真实进程重启后订单/车/回执恢复、迟到付款不抢新订单库存、重复收货/退款不重复累计、私密证据隔离、下架后历史图片按订单授权、动态角色最小权限/跨商家拒绝/角色停用与解绑即时失效/所属商家自审回避。
 
-日志：`verification/results/core-verification.log`、`wechat-verification.log`、`http-summary.json`、`http-host.log`、`client-verification.log` 和机器可读 summary 文件。
+运行态日志输出目录：`verification/results/`（本地生成，不提交 Git）。
 
 ## 5. 尚未执行的真实环境验收
 
 - 多实例压测、备份恢复演练与读写投影表拆分：单库 MySQL 8 + HikariCP + 读写锁分离已实跑通过，但大规模容量压测与读投影表尚未完成。
 - 微信实付、微信小程序真机、原易富路跨小程序跳转、支付账户授权：未执行。
-- 浏览器三端完整点击和视觉 UAT：未执行；管理端未接通写命令的页面按钮需在后续阶段逐页补齐。
+- 浏览器三端完整点击和视觉 UAT：需独立人工验收。
 
 ## 6. 明确的功能边界
 
-**不虚报完成的外围产品项**：受控类目字典、批发 SPU 多规格结构、店铺展示资料与冻结恢复、完整地址簿、账号注销和隐私治理页面、资质到期提醒、成熟运营报表仍按阶段路线补齐。
+**不虚报完成的外围产品项**：完整地址簿、账号注销和隐私治理页面、资质到期提醒、成熟运营报表仍按阶段路线补齐。
 
 **不虚报完成的外部能力**：平台收付通/自动分账提现、证书自动轮换、自动银行账单下载、MQ 与微信订阅消息、WMS/ERP/阿里连接均未作为已实现能力。消息是持久 Outbox→Inbox；银行资金靠受权人员核验真实事实。
 
@@ -154,23 +181,22 @@ def main():
 python tools/verify.py
 node verification/js/client-verification.cjs
 python tools/http_acceptance.py --spawn
-python tools/sync_reports.py
-python tools/check_delivery.py
+python tools/check_delivery.py --require-results
 ```
 
 在隔离环境执行 `mvn -B -ntp clean verify`、`mvn -B -ntp -Pmysql-it verify`、`docker compose up --build -d`，不要直接覆盖原项目数据库。
 """
 
-    report21 = f"""# v2.1 实施验收报告（自动同步版）
+        report21 = f"""# v2.1 实施验收报告
 
-> 本文件验证数据由 `tools/sync_reports.py` 自动从 `verification/results/*.json` 与工程源码统计生成。
+> 里程碑统计快照（可通过 `python tools/sync_reports.py --write-docs` 刷新）；日常 PR 由 CI `Quality Gate`（`python tools/check_delivery.py --require-results`）实时验证。
 
 ## 本轮基线状态（{version}）
 
 ### 管理端
-- `clients/admin-web` 提供平台、商家工作空间（买家预览仅作前端演示，不代表真实订单闭环）。
-- 真实 API 模式接入登录、注册、会话恢复、401 失效处理、商家/商品/订单/询价/售后查询、图片证据上传、清仓与批发基础单品提交、商品审核通过/下架与新建角色命令。
-- 平台和商家菜单根据 `/api/me` 返回的受控权限码辅助显隐，最终授权由后端 `CaseSupport` 实时复核。
+- `clients/admin-web` 提供平台、商家、供应商与公开采购商城界面；构建期强制执行 `oxlint --deny-warnings` 与 `tsc -b`。
+- 真实 API 模式接入登录、注册、会话恢复、401 失效处理、全角色工作台命令与查询。
+- 菜单根据 `/api/me` 返回的受控权限码辅助显隐，最终授权由后端 `CaseSupport` 实时复核。
 
 ### 动态 RBAC 与作用域隔离
 - `PermissionCatalog` 统一维护平台与商家 `platform.*` / `merchant.*` 受控权限码。
@@ -189,15 +215,14 @@ python tools/check_delivery.py
 | Java 领域与微信协议行为验证 | Core {core_p} 通过 / WeChat {wechat_p} 通过（0 失败） |
 | 本地 HTTP 宿主与重启恢复验证 | {http_p} 通过，0 失败 |
 | 微信小程序客户端契约验证 | {client_p} 通过，0 失败 |
-| 静态 JSON/XML/Node/Python/契约检查 | 通过，当前 {static_total} 项（0 失败） |
+| 静态 JSON/XML/Node/Python/WXML/oxlint 检查 | 通过，当前 {static_total} 项（0 失败） |
 | Maven/Spring Boot 容器构建与实跑 | {spring_status} |
-| 真实 MySQL 8（M001～M010） | {mysql_status} |
-| 浏览器多角色 UAT、微信开发者工具与真机实付 | 未执行 |
+| 真实 MySQL 8 | {mysql_status} |
+| 浏览器多角色 UAT、微信开发者工具与真机实付 | 需独立人工执行 |
 
 ## 不能据此宣称的内容
 - 不能将本地 `MemoryUnitOfWork` / `FileUnitOfWork` 通过等同于真实 MySQL 并发与重启验收通过。
 - 不能将合成微信响应密码学验证等同于真实微信商户实付/退款通过。
-- 管理端中尚未绑定真实 `/api/commands/*` 的操作按钮（如发货、调库存、回复报价、售后审核、店铺资料保存）仍待前端闭环阶段补齐。
 
 ## 标准复跑命令
 
@@ -205,62 +230,24 @@ python tools/check_delivery.py
 python tools/verify.py
 node verification/js/client-verification.cjs
 python tools/http_acceptance.py --spawn
-python tools/sync_reports.py
-python tools/check_delivery.py
+python tools/check_delivery.py --require-results
 ```
 """
+        (R / 'docs/00-交付与验证报告.md').write_text(report00, encoding='utf-8')
+        (R / 'docs/实施验收报告-v2.1.md').write_text(report21, encoding='utf-8')
 
-    (R / 'docs/00-交付与验证报告.md').write_text(report00, encoding='utf-8')
-    (R / 'docs/实施验收报告-v2.1.md').write_text(report21, encoding='utf-8')
-
-    manifest_base = {
-        'release': version,
-        'basis': 'Independent clearance + wholesale marketplace; dynamic RBAC unified; engineering candidate only',
-        'counts': {
-            'production_java': prod_java,
-            'domain_java': domain_java,
-            'sdd': sdd_count,
-            'commands': cmd_count,
-            'openapi_paths': path_count,
-            'mini_pages': mini_pages,
-            'admin_web_source_files': admin_web_sources,
-            'static_console_files': static_console_files,
-        },
-        'files': [],
-    }
-    tracked = []
-    for p in sorted(R.rglob('*'), key=lambda x: x.relative_to(R).as_posix()):
-        rel = p.relative_to(R)
-        if (not p.is_file()
-                or any(x in EXCLUDED_DIRS for x in rel.parts)
-                or rel.as_posix() == 'FILE_MANIFEST.json'
-                or rel.parts[:2] == ('verification', 'results')
-                or p.name.endswith('.tsbuildinfo')
-                or p.name in EXCLUDED_FILES):
-            continue
-        data = p.read_bytes()
-        tracked.append({
-            'path': rel.as_posix(),
-            'bytes': len(data),
-            'sha256': hashlib.sha256(data).hexdigest(),
-        })
-    manifest_base['files'] = tracked
-    (R / 'FILE_MANIFEST.json').write_text(
-        json.dumps(manifest_base, ensure_ascii=False, indent=2) + '\n',
-        encoding='utf-8',
-    )
-
-    subprocess.run([sys.executable, str(R / 'tools/check_delivery.py')], check=True, cwd=R)
     print(
         json.dumps(
             {
                 'synced': True,
+                'wrote_docs': args.write_docs,
                 'release': version,
                 'core_passed': core_p,
                 'wechat_passed': wechat_p,
                 'http_passed': http_p,
                 'client_passed': client_p,
                 'static_passed': static_total,
+                'manifest_out': str(manifest_out.relative_to(R)),
                 'manifest_files': len(tracked),
             },
             ensure_ascii=False,

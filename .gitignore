@@ -15,4 +15,5 @@ market-app/src/main/resources/static/console/
 .DS_Store
 node_modules/
 clients/mini-program/project.private.config.json
-verification/results/http-state-private.json
+verification/results/
+FILE_MANIFEST.json

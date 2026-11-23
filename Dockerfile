@@ -3,7 +3,7 @@ WORKDIR /src/clients/admin-web
 COPY clients/admin-web/package.json clients/admin-web/package-lock.json ./
 RUN npm ci
 COPY clients/admin-web/ ./
-RUN VITE_LIVE_MODE=true npm run build
+RUN npm run lint && VITE_LIVE_MODE=true npm run build
 
 FROM maven:3.9.9-eclipse-temurin-17 AS build
 WORKDIR /src

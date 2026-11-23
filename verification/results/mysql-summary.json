@@ -1,6 +1,0 @@
-{
-    "schema_version":  2,
-    "storage":  "MySQL 8.0 (Docker isolated yifulu_market_test, schema V1+V2)",
-    "failed":  0,
-    "passed":  11
-}

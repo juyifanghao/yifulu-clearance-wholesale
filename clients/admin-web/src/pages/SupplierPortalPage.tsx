@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { api } from "../services/api";
 import type {
   FulfillmentDispatchItem,
@@ -50,7 +50,7 @@ export function SupplierPortalPage({
   onLogout?: () => void;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
 }) {
-  const suppliers = liveUser.suppliers ?? [];
+  const suppliers = useMemo(() => liveUser.suppliers ?? [], [liveUser.suppliers]);
   const [selectedSupplierId, setSelectedSupplierId] = useState(
     () => suppliers[0]?.id ?? "",
   );
