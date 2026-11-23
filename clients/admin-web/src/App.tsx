@@ -233,11 +233,15 @@ export default function App() {
     return () => window.removeEventListener("market-auth-expired", expired);
   }, [clearLiveDatasets, notify]);
 
-  const availableWorkspaces: Workspace[] = api.isLive()
-    ? liveUser
-      ? workspacesForUser(liveUser)
-      : ["buyer"]
-    : ["platform", "merchant", "buyer"];
+  const availableWorkspaces: Workspace[] = useMemo(
+    () =>
+      api.isLive()
+        ? liveUser
+          ? workspacesForUser(liveUser)
+          : ["buyer"]
+        : ["platform", "merchant", "buyer"],
+    [liveUser],
+  );
 
   useEffect(() => {
     if (!api.isLive() || !liveUser) return;
@@ -447,23 +451,26 @@ export default function App() {
     };
   }, [workspace, liveUser, dashboardWindow, clearLiveDatasets, notify]);
 
-  const changeWorkspace = (next: Workspace) => {
-    if (next === "buyer") {
-      setWorkspace("buyer");
-      return;
-    }
-    if (api.isLive() && !liveUser) {
+  const changeWorkspace = useCallback(
+    (next: Workspace) => {
+      if (next === "buyer") {
+        setWorkspace("buyer");
+        return;
+      }
+      if (api.isLive() && !liveUser) {
+        setWorkspace(next);
+        setSection("dashboard");
+        return;
+      }
+      if (!availableWorkspaces.includes(next)) {
+        notify("当前账号没有该工作空间权限", "warning");
+        return;
+      }
       setWorkspace(next);
       setSection("dashboard");
-      return;
-    }
-    if (!availableWorkspaces.includes(next)) {
-      notify("当前账号没有该工作空间权限", "warning");
-      return;
-    }
-    setWorkspace(next);
-    setSection("dashboard");
-  };
+    },
+    [availableWorkspaces, liveUser, notify],
+  );
 
   const handleLogout = useCallback(async () => {
     const logoutReq = api.logout();
@@ -475,42 +482,48 @@ export default function App() {
     await logoutReq;
   }, [clearLiveDatasets, notify]);
 
-  const saveProduct = (product: Product) => {
-    setProducts((items) => [product, ...items]);
-    notify(
-      api.isLive()
-        ? "商品已提交，等待平台审核"
-        : "商品已保存，提交后等待平台审核",
-      "success",
-    );
-  };
-  const updateStatus = async (product: Product, status: ProductStatus) => {
-    try {
-      const updated = await api.updateProductStatus(product, status);
-      setProducts((items) =>
-        items.map((item) => (item.id === product.id ? updated : item)),
-      );
+  const saveProduct = useCallback(
+    (product: Product) => {
+      setProducts((items) => [product, ...items]);
       notify(
-        status === "PUBLISHED" ? "审核通过，商品已上架" : "商品已下架",
+        api.isLive()
+          ? "商品已提交，等待平台审核"
+          : "商品已保存，提交后等待平台审核",
         "success",
       );
-    } catch (error) {
-      notify(
-        error instanceof Error ? error.message : "操作失败，请重试",
-        "warning",
-      );
-    }
-  };
-  const updateQuote = (quote: Quote) => {
+    },
+    [notify],
+  );
+  const updateStatus = useCallback(
+    async (product: Product, status: ProductStatus) => {
+      try {
+        const updated = await api.updateProductStatus(product, status);
+        setProducts((items) =>
+          items.map((item) => (item.id === product.id ? updated : item)),
+        );
+        notify(
+          status === "PUBLISHED" ? "审核通过，商品已上架" : "商品已下架",
+          "success",
+        );
+      } catch (error) {
+        notify(
+          error instanceof Error ? error.message : "操作失败，请重试",
+          "warning",
+        );
+      }
+    },
+    [notify],
+  );
+  const updateQuote = useCallback((quote: Quote) => {
     setQuoteList((items) =>
       items.map((item) => (item.id === quote.id ? quote : item)),
     );
-  };
-  const updateOrder = (order: Order) => {
+  }, []);
+  const updateOrder = useCallback((order: Order) => {
     setOrderList((items) =>
       items.map((item) => (item.id === order.id ? order : item)),
     );
-  };
+  }, []);
   const updateMerchant = useCallback((updated: Merchant) => {
     setMerchantList((items) =>
       items.map((item) => (item.id === updated.id ? updated : item)),
@@ -996,8 +1009,13 @@ export default function App() {
     shopInfo,
     liveUser,
     availableWorkspaces,
+    changeWorkspace,
     handleLogout,
     notify,
+    saveProduct,
+    updateStatus,
+    updateQuote,
+    updateOrder,
     updateMerchant,
     updateProduct,
     updateAfterSales,

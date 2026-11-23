@@ -39,7 +39,7 @@ refactor/query-facade-cleanup
 一次提交必须对应一个清晰、可解释的意图，并尽量保持仓库可编译：
 
 - 源码、测试、迁移、生成的 API/客户端契约放在同一提交，避免提交中间断裂状态。
-- 适用时同步 `FILE_MANIFEST.json`、交付报告和验证摘要。
+- `verification/results/` 为本地与 CI 运行态输出目录，不纳入 Git 追踪，避免多分支并行合并冲突；里程碑发版时可按需运行 `python tools/sync_reports.py --write-docs` 刷新报告快照。
 - 纯格式化、重命名和大范围机械替换单独提交。
 - 不把业务实现、无关重构、依赖升级和页面样式混在一个提交。
 - 不提交密码、令牌、私钥、真实个人信息或本地运行数据。
@@ -132,8 +132,7 @@ PR 必须包含：
 python tools/verify.py
 node verification/js/client-verification.cjs
 python tools/http_acceptance.py --spawn
-python tools/sync_reports.py
-python tools/check_delivery.py
+python tools/check_delivery.py --require-results
 ```
 
 涉及管理端源码时追加：
@@ -141,6 +140,7 @@ python tools/check_delivery.py
 ```bash
 cd clients/admin-web
 npm ci
+npm run lint
 npm run build
 ```
 

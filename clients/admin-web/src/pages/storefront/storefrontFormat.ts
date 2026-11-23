@@ -392,7 +392,6 @@ export function orderStatusInfo(order: BuyerOrder): {
   if (order.paymentState !== "PAID") {
     return { label: "待付款", bucket: "PENDING_PAY", tone: "orange" };
   }
-  const totalQty = (order.lines ?? []).reduce((s, l) => s + Number(l.quantity ?? 0), 0);
   const shippedQty = Object.values(order.shipped ?? {}).reduce(
     (s, n) => s + Number(n ?? 0),
     0,
