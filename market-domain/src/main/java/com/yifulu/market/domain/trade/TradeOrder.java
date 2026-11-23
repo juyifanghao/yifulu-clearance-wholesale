@@ -14,11 +14,12 @@ public record TradeOrder(String id,long version,String ownerId,String merchantId
         require(lines.stream().map(OrderLine::lineId).distinct().count()==lines.size(),"DUPLICATE_ORDER_LINE");
         require(lines.stream().mapToLong(OrderLine::goodsCents).reduce(0,Math::addExact)==goodsCents,"ORDER_AMOUNT_MISMATCH");
         require(Math.addExact(goodsCents,freightCents)==totalCents,"ORDER_AMOUNT_MISMATCH");Checks.amount(totalCents);
-        require(Set.of("CLEARANCE","WHOLESALE").contains(scene),"INVALID_SCENE");
+        MarketScene.parse(scene);
         shipped=Map.copyOf(shipped);received=Map.copyOf(received);Checks.notNull(refundBudget,"REFUND_BUDGET");
         for(var line:lines){int s=shipped.getOrDefault(line.lineId(),0),r=received.getOrDefault(line.lineId(),0);require(s>=0&&s<=line.quantity()&&r>=0&&r<=s,"FULFILLMENT_INVARIANT");}
         require(refundBudget.held()+refundBudget.refunded()<=totalCents,"REFUND_AMOUNT_EXCEEDED");
     }
+    public MarketScene sceneEnum(){return MarketScene.parse(scene);}
     public OrderLine line(String id){return lines.stream().filter(x->x.lineId().equals(id)).findFirst().orElseThrow(()->new BusinessException("INVALID_ORDER_LINE"));}
     private TradeOrder copy(String st,String pay,Map<String,Integer>s,Map<String,Integer>r,RefundBudget budget){return new TradeOrder(id,version+1,ownerId,merchantId,scene,lines,goodsCents,freightCents,totalCents,delivery,payeeRef,st,pay,s,r,budget,createdAt,expiresAt);}
     public TradeOrder paid(){require(state.equals("PENDING_PAYMENT")&&paymentState.equals("UNPAID"),"ORDER_NOT_PAYABLE");return copy("ACTIVE","PAID",shipped,received,refundBudget);}

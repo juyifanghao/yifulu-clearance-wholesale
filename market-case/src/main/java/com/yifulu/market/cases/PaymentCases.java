@@ -59,7 +59,7 @@ public final class PaymentCases {
     private void createSupplierDispatches(Repository tx,Actor a,TradeOrder order){
         var grouped=new TreeMap<String,List<OrderLine>>();
         for(var line:order.lines()){
-            if("SUPPLIER_DROPSHIP".equals(line.fulfillmentMode())&&!line.supplierId().isBlank()){
+            if(line.fulfillmentMode()==FulfillmentMode.SUPPLIER_DROPSHIP&&!line.supplierId().isBlank()){
                 grouped.computeIfAbsent(line.supplierId(),k->new ArrayList<>()).add(line);
             }
         }

@@ -8,9 +8,10 @@ public record Listing(String id,long version,String merchantId,String scene,Stri
                       String state,String reviewReason,Instant publishedAt,String stockId) implements Aggregate {
     public Listing{
         stockId=stockId==null||stockId.isBlank()?targetId:stockId;
-        require(java.util.Set.of("CLEARANCE","WHOLESALE").contains(scene),"INVALID_SCENE");
+        MarketScene.parse(scene);
         require(java.util.Set.of("PENDING_REVIEW","REJECTED","PUBLISHED","SUSPENDED").contains(state),"INVALID_LISTING_STATE");
     }
+    public MarketScene sceneEnum(){return MarketScene.parse(scene);}
     public Listing(String id,long version,String merchantId,String scene,String targetId,long contentVersion,
                    String state,String reviewReason,Instant publishedAt){
         this(id,version,merchantId,scene,targetId,contentVersion,state,reviewReason,publishedAt,targetId);

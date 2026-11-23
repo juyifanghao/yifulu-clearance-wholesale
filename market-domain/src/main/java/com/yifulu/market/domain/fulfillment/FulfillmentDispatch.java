@@ -1,6 +1,7 @@
 package com.yifulu.market.domain.fulfillment;
 
 import com.yifulu.market.domain.shared.Aggregate;
+import com.yifulu.market.domain.shared.MarketScene;
 import com.yifulu.market.types.Checks;
 import java.time.Instant;
 import java.util.*;
@@ -54,7 +55,7 @@ public record FulfillmentDispatch(
         Checks.text(merchantId, "MERCHANT", 80);
         Checks.text(orderId, "ORDER_ID", 80);
         Checks.text(supplierId, "SUPPLIER_ID", 80);
-        require(Set.of("CLEARANCE", "WHOLESALE").contains(scene), "INVALID_SCENE");
+        MarketScene.parse(scene);
         lines = List.copyOf(lines);
         require(!lines.isEmpty() && lines.size() <= 50, "INVALID_DISPATCH_LINES");
         require(lines.stream().map(DispatchLine::lineId).distinct().count() == lines.size(), "DUPLICATE_DISPATCH_LINE");

@@ -51,8 +51,8 @@ public final class MySqlVerification {
                 for(int i=0;i<102;i++)f.lot("PIECE",2);
                 var img=f.proof(SELLER,"PRODUCT");
                 String spu="spu_mysql_"+prefix;
-                var w1=f.listings.wholesale(SELLER,f.key(),new Commands.WholesaleCreate(f.merchant.id(),spu,"SKU_"+prefix+"_1","高强缠绕膜MySQL验证","PACKAGING","卷",2,2,List.of(new com.yifulu.market.domain.wholesale.WholesaleOffer.Tier(1,1900)),"",Set.of("SHIP"),0,"说明",List.of(img.id()),30,Map.of("规格","50cm")));
-                var w2=f.listings.wholesale(SELLER,f.key(),new Commands.WholesaleCreate(f.merchant.id(),spu,"SKU_"+prefix+"_2","高强缠绕膜MySQL验证","PACKAGING","卷",2,2,List.of(new com.yifulu.market.domain.wholesale.WholesaleOffer.Tier(1,2300)),"",Set.of("SHIP"),0,"说明",List.of(img.id()),25,Map.of("规格","60cm")));
+                var w1=f.listings.wholesale(SELLER,f.key(),new Commands.WholesaleCreate(f.merchant.id(),spu,"SKU_"+prefix+"_1","高强缠绕膜MySQL验证","PACKAGING","卷",2,2,List.of(new com.yifulu.market.domain.wholesale.WholesaleOffer.Tier(1,1900)),"",Set.of(com.yifulu.market.domain.shared.DeliveryMethod.SHIP),0,"说明",List.of(img.id()),30,Map.of("规格","50cm")));
+                var w2=f.listings.wholesale(SELLER,f.key(),new Commands.WholesaleCreate(f.merchant.id(),spu,"SKU_"+prefix+"_2","高强缠绕膜MySQL验证","PACKAGING","卷",2,2,List.of(new com.yifulu.market.domain.wholesale.WholesaleOffer.Tier(1,2300)),"",Set.of(com.yifulu.market.domain.shared.DeliveryMethod.SHIP),0,"说明",List.of(img.id()),25,Map.of("规格","60cm")));
                 f.listings.reviewListing(REVIEWER,f.key(),new Commands.ListingReview(w1.id(),w1.version(),true,"MySQL投影通过1"));
                 f.listings.reviewListing(REVIEWER,f.key(),new Commands.ListingReview(w2.id(),w2.version(),true,"MySQL投影通过2"));
                 var page1=f.query.catalog("WHOLESALE","PACKAGING",null,spu,null,f.merchant.id(),null);

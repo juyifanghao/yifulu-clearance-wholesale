@@ -42,7 +42,7 @@ public final class WechatShippingSyncCases {
         if (tx.find(WechatShippingSync.class, syncId).isPresent()) return;
 
         var paymentOpt = tx.find(PaymentOrder.class, "pay_" + shipment.orderId());
-        int logisticsType = shipment.method().equals("PICKUP") ? 4 : 1;
+        int logisticsType = shipment.method() == DeliveryMethod.PICKUP ? 4 : 1;
         String paymentId = paymentOpt.map(PaymentOrder::id).orElse("");
         String txId = paymentOpt.map(p -> p.providerTradeNo() == null ? "" : p.providerTradeNo()).orElse("");
 

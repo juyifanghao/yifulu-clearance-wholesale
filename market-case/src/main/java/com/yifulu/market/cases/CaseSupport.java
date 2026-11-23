@@ -43,7 +43,7 @@ public final class CaseSupport {
         return uow.transact(tx->{
             user(tx,actor);guard.accept(tx);
             var prior=tx.find(CommandReceipt.class,receiptId);
-            if(prior.isPresent()){require(prior.get().fingerprint().equals(fingerprint),"IDEMPOTENCY_CONFLICT");require(prior.get().resultType().equals(type.getSimpleName()),"IDEMPOTENCY_TYPE_CONFLICT");return codec.decode(prior.get().resultJson(),type);}
+            if(prior.isPresent()){require(prior.get().fingerprint().equals(fingerprint),"IDEMPOTENCY_CONFLICT");require(prior.get().resultType().equals(type.getSimpleName()),"IDEMPOTENCY_TYPE_CONFLICT");return codec.decodeSnapshot(prior.get().resultJson(),type);}
             T result=action.apply(tx);
             tx.save(new CommandReceipt(receiptId,0,actor.userId(),command,fingerprint,type.getSimpleName(),codec.encode(result),now()),-1);
             tx.save(new AuditEntry(id("audit"),0,actor.userId(),result.merchantId(),command,type.getSimpleName(),result.id(),security.hash(key),now()),-1);

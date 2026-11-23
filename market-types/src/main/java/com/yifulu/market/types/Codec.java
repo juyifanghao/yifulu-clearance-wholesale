@@ -1,8 +1,19 @@
 package com.yifulu.market.types;
+
 /** 传输/持久化边界，领域行为不调用 JSON。实现必须只实例化显式指定类型。 */
 public interface Codec {
     String encode(Object value);
-    <T> T decode(String json,Class<T> type);
+    <T> T decode(String json, Class<T> type);
     Object parse(String json);
-    <T> T convert(Object value,Class<T> type);
+    <T> T convert(Object value, Class<T> type);
+
+    /** 持久化快照解码入口：允许受控演进（忽略已废弃旧字段、执行 Upcaster、补齐新增原始类型默认值）。 */
+    default <T> T decodeSnapshot(String json, Class<T> type) {
+        return decode(json, type);
+    }
+
+    /** 持久化快照对象转换入口：用于从已解析的快照 Map 恢复领域聚合。 */
+    default <T> T convertSnapshot(Object value, Class<T> type) {
+        return convert(value, type);
+    }
 }

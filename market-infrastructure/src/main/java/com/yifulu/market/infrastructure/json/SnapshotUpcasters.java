@@ -1,0 +1,92 @@
+package com.yifulu.market.infrastructure.json;
+
+import com.yifulu.market.domain.cart.Cart;
+import java.util.*;
+import java.util.function.UnaryOperator;
+
+/**
+ * 领域聚合与嵌套值对象的历史快照演进注册表（Upcaster）。
+ * 替代在通用 JSON 解析器内散落硬编码 if-else，统一管理字段改名与结构升版。
+ */
+public final class SnapshotUpcasters {
+    private final Map<Class<?>, List<UnaryOperator<Map<String, Object>>>> rules;
+
+    private SnapshotUpcasters(Map<Class<?>, List<UnaryOperator<Map<String, Object>>>> rules) {
+        var copy = new LinkedHashMap<Class<?>, List<UnaryOperator<Map<String, Object>>>>();
+        rules.forEach((k, v) -> copy.put(k, List.copyOf(v)));
+        this.rules = Collections.unmodifiableMap(copy);
+    }
+
+    public static SnapshotUpcasters defaults() {
+        return builder()
+                .register(Cart.Item.class, renameField("offerId", "listingId"))
+                .build();
+    }
+
+    public static Builder builder() {
+        return new Builder();
+    }
+
+    public Builder toBuilder() {
+        var b = new Builder();
+        rules.forEach((type, list) -> list.forEach(op -> b.register(type, op)));
+        return b;
+    }
+
+    public Map<String, Object> apply(Class<?> targetType, Map<String, Object> raw) {
+        var ops = rules.get(targetType);
+        if (ops == null || ops.isEmpty()) {
+            return raw;
+        }
+        Map<String, Object> current = new LinkedHashMap<>(raw);
+        for (var op : ops) {
+            current = new LinkedHashMap<>(Objects.requireNonNull(op.apply(current), "upcaster result"));
+        }
+        return current;
+    }
+
+    public static UnaryOperator<Map<String, Object>> renameField(String oldName, String newName) {
+        return map -> {
+            if (!map.containsKey(oldName)) {
+                return map;
+            }
+            var migrated = new LinkedHashMap<String, Object>();
+            map.forEach((k, v) -> {
+                if (k.equals(oldName)) {
+                    if (!map.containsKey(newName)) {
+                        migrated.put(newName, v);
+                    }
+                } else {
+                    migrated.put(k, v);
+                }
+            });
+            return migrated;
+        };
+    }
+
+    public static UnaryOperator<Map<String, Object>> defaultField(String fieldName, Object defaultValue) {
+        return map -> {
+            if (map.containsKey(fieldName) && map.get(fieldName) != null) {
+                return map;
+            }
+            var migrated = new LinkedHashMap<>(map);
+            migrated.put(fieldName, defaultValue);
+            return migrated;
+        };
+    }
+
+    public static final class Builder {
+        private final Map<Class<?>, List<UnaryOperator<Map<String, Object>>>> rules = new LinkedHashMap<>();
+
+        public Builder register(Class<?> targetType, UnaryOperator<Map<String, Object>> upcaster) {
+            Objects.requireNonNull(targetType, "targetType");
+            Objects.requireNonNull(upcaster, "upcaster");
+            rules.computeIfAbsent(targetType, ignored -> new ArrayList<>()).add(upcaster);
+            return this;
+        }
+
+        public SnapshotUpcasters build() {
+            return new SnapshotUpcasters(rules);
+        }
+    }
+}

@@ -4,6 +4,7 @@ import { EmptyState, Icon, formatCategory } from "../../components/ui";
 import { api } from "../../services/api";
 import type {
   CategoryOption,
+  DeliveryMethod,
   PriceTier,
   Product,
   ProductStatus,
@@ -724,7 +725,7 @@ function WholesaleCreateDrawer({
   const [specs, setSpecs] = useState<Array<{ key: string; value: string }>>([
     { key: "", value: "" },
   ]);
-  const [deliveryMethods, setDeliveryMethods] = useState<Set<string>>(
+  const [deliveryMethods, setDeliveryMethods] = useState<Set<DeliveryMethod>>(
     () => new Set(["SHIP", "PICKUP"]),
   );
   const [deliveryFeeYuan, setDeliveryFeeYuan] = useState("15");

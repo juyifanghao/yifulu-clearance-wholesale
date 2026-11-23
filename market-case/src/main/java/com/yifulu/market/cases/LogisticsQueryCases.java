@@ -2,6 +2,7 @@ package com.yifulu.market.cases;
 
 import com.yifulu.market.domain.fulfillment.*;
 import com.yifulu.market.domain.shared.Actor;
+import com.yifulu.market.domain.shared.DeliveryMethod;
 import com.yifulu.market.domain.trade.TradeOrder;
 import com.yifulu.market.types.Checks;
 import java.util.Set;
@@ -44,7 +45,7 @@ public final class LogisticsQueryCases {
                     || s.hasMerchantAny(tx, a, shipment.merchantId(), Set.of("merchant.order.read", "merchant.order.ship", "merchant.aftersales.read"))
                     || s.hasPlatformAny(tx, a, Set.of("platform.order.read", "platform.aftersales.decide", "platform.payment.verify"));
             require(allowed, "NOT_FOUND");
-            require(shipment.method().equals("SHIP"), "PICKUP_HAS_NO_TRACKING");
+            require(shipment.method() == DeliveryMethod.SHIP, "PICKUP_HAS_NO_TRACKING");
             var order = tx.get(TradeOrder.class, shipment.orderId());
             String phone = order.delivery().phone();
             String tail = phone != null && phone.length() >= 4 ? phone.substring(phone.length() - 4) : "";

@@ -344,10 +344,10 @@ public final class ListingLifecycleCases {
                     require(!old.saleMode().equals("TAKE_ALL") || stock.sold() == 0, "LOT_ALREADY_SOLD");
                     require(command.expiresAt().isAfter(s.now()), "LISTING_EXPIRED");
                     s.validation.productImages(tx, actor, command.disclosure().images());
-                    String resolvedMode = command.fulfillmentMode() == null || command.fulfillmentMode().isBlank()
-                            ? old.fulfillmentMode() : command.fulfillmentMode().strip();
+                    FulfillmentMode resolvedMode = command.fulfillmentMode() == null
+                            ? old.fulfillmentMode() : command.fulfillmentMode();
                     String resolvedSupplier = command.supplierId() == null
-                            ? (resolvedMode.equals("COMPANY_WAREHOUSE") ? "" : old.supplierId()) : command.supplierId().strip();
+                            ? (resolvedMode == FulfillmentMode.COMPANY_WAREHOUSE ? "" : old.supplierId()) : command.supplierId().strip();
                     String resolvedSku = command.supplierSkuCode() == null ? old.supplierSkuCode() : command.supplierSkuCode().strip();
                     Long resolvedCost = command.supplierCostCents() == null ? old.supplierCostCents() : command.supplierCostCents();
                     validateSupplier(tx, old.merchantId(), resolvedMode, resolvedSupplier);
@@ -412,10 +412,10 @@ public final class ListingLifecycleCases {
                     var listing = tx.get(Listing.class, old.id());
                     require(!listing.state().equals("PUBLISHED"), "SUSPEND_BEFORE_REVISION");
                     s.validation.productImages(tx, actor, command.images());
-                    String resolvedMode = command.fulfillmentMode() == null || command.fulfillmentMode().isBlank()
-                            ? old.fulfillmentMode() : command.fulfillmentMode().strip();
+                    FulfillmentMode resolvedMode = command.fulfillmentMode() == null
+                            ? old.fulfillmentMode() : command.fulfillmentMode();
                     String resolvedSupplier = command.supplierId() == null
-                            ? (resolvedMode.equals("COMPANY_WAREHOUSE") ? "" : old.supplierId()) : command.supplierId().strip();
+                            ? (resolvedMode == FulfillmentMode.COMPANY_WAREHOUSE ? "" : old.supplierId()) : command.supplierId().strip();
                     validateSupplier(tx, old.merchantId(), resolvedMode, resolvedSupplier);
                     var next = old.revise(
                             command.title(),
@@ -451,9 +451,9 @@ public final class ListingLifecycleCases {
         );
     }
 
-    private void validateSupplier(Repository tx, String merchantId, String fulfillmentMode, String supplierId) {
-        String mode = fulfillmentMode == null || fulfillmentMode.isBlank() ? "COMPANY_WAREHOUSE" : fulfillmentMode.strip();
-        if ("SUPPLIER_DROPSHIP".equals(mode)) {
+    private void validateSupplier(Repository tx, String merchantId, FulfillmentMode fulfillmentMode, String supplierId) {
+        FulfillmentMode mode = fulfillmentMode == null ? FulfillmentMode.COMPANY_WAREHOUSE : fulfillmentMode;
+        if (mode == FulfillmentMode.SUPPLIER_DROPSHIP) {
             String sid = Checks.text(supplierId, "SUPPLIER_ID", 80);
             var supplier = tx.find(Supplier.class, sid)
                     .orElseThrow(() -> new BusinessException("SUPPLIER_NOT_FOUND"));

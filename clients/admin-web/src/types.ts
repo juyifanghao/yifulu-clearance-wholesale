@@ -1,3 +1,12 @@
+import type {
+  DeliveryMethod,
+  FulfillmentMode,
+  MarketScene,
+  SellerType,
+} from "./generated/contracts";
+
+export type { DeliveryMethod, FulfillmentMode, MarketScene, SellerType };
+
 export type Workspace = "platform" | "merchant" | "supplier" | "buyer";
 export type Section =
   | "dashboard"
@@ -14,8 +23,6 @@ export type Section =
   | "settings";
 
 export type PlatformSection = Section | "finance";
-
-export type SellerType = "SELF_OPERATED" | "FACTORY" | "MERCHANT";
 
 export type ProductMode = "clearance" | "wholesale";
 export type ProductStatus =
@@ -118,7 +125,7 @@ export interface CategoryOption {
   code: string;
   name: string;
   parentCode?: string;
-  scenes?: string[];
+  scenes?: MarketScene[];
   sortOrder?: number;
   enabled?: boolean;
   version?: number;
