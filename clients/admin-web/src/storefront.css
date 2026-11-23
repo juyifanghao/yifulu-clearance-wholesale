@@ -2348,7 +2348,7 @@
   cursor: pointer;
 }
 
-.sf-cart-shop-link span {
+.sf-cart-shop-link > span:not(.sf-seller-badge) {
   font-size: 12px;
   color: var(--sf-ink-muted);
 }

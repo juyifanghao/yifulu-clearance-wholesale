@@ -86,6 +86,23 @@ def _console_stale_reason(console_index: Path) -> str | None:
     return None
 
 
+def _node_modules_reusable() -> bool:
+    web = ROOT / "clients" / "admin-web"
+    node_modules = web / "node_modules"
+    if not node_modules.is_dir():
+        return False
+    bin_suffix = ".cmd" if sys.platform == "win32" else ""
+    for tool in ("oxlint", "tsc", "vite"):
+        if not (node_modules / ".bin" / f"{tool}{bin_suffix}").is_file():
+            return False
+    pkg_lock = web / "package-lock.json"
+    installed_lock = node_modules / ".package-lock.json"
+    if pkg_lock.is_file() and installed_lock.is_file():
+        if pkg_lock.stat().st_mtime > installed_lock.stat().st_mtime:
+            return False
+    return True
+
+
 def ensure_backend_compiled(force: bool = False) -> None:
     entry_class = ROOT / ".build" / "com" / "yifulu" / "market" / "app" / "LocalServer.class"
     reason = "已指定 --rebuild 强制重编" if force else _backend_stale_reason(entry_class)
@@ -102,7 +119,7 @@ def ensure_console_built(force: bool = False) -> None:
         return
     print(f"[2/4] {reason}，正在调用 tools/build_console.py 构建管理端...")
     cmd = [sys.executable, str(ROOT / "tools" / "build_console.py")]
-    if (ROOT / "clients" / "admin-web" / "node_modules").is_dir():
+    if _node_modules_reusable():
         cmd.append("--skip-install")
     subprocess.run(cmd, cwd=ROOT, check=True)
 
