@@ -1,16 +1,29 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.domain.aftersales.AfterSalesCase;
+import com.yifulu.market.domain.catalog.ClearanceLot;
 import com.yifulu.market.domain.catalog.Listing;
 import com.yifulu.market.domain.fulfillment.FulfillmentDispatch;
 import com.yifulu.market.domain.fulfillment.Shipment;
+import com.yifulu.market.domain.inventory.InventoryItem;
+import com.yifulu.market.domain.invoice.InvoiceRequest;
+import com.yifulu.market.domain.merchant.Merchant;
+import com.yifulu.market.domain.merchant.PickupPoint;
+import com.yifulu.market.domain.merchant.Storefront;
+import com.yifulu.market.domain.payment.PaymentOrder;
+import com.yifulu.market.domain.payment.RefundOrder;
+import com.yifulu.market.domain.quotation.Quotation;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.domain.trade.Delivery;
 import com.yifulu.market.domain.trade.TradeOrder;
 import com.yifulu.market.domain.wholesale.*;
 import java.util.*;
+import java.util.function.Function;
+import java.util.function.Predicate;
 
 /** 通用资源读取与分页；权限解析委托给 ReadAccessPolicy。 */
 public final class ResourceQueryService {
+    private static final int DEFAULT_PAGE_LIMIT = 100;
     private final CaseSupport s;
     private final ReadAccessPolicy access;
 
@@ -52,7 +65,7 @@ public final class ResourceQueryService {
             String merchantId,
             String cursor,
             String state) {
-        return list(actor, view, scope, merchantId, null, cursor, state);
+        return list(actor, view, scope, merchantId, null, cursor, state, null, false);
     }
 
     public ReadPage list(
@@ -63,61 +76,311 @@ public final class ResourceQueryService {
             String supplierId,
             String cursor,
             String state) {
+        return list(actor, view, scope, merchantId, supplierId, cursor, state, null, false);
+    }
+
+    public ReadPage list(
+            Actor actor,
+            String view,
+            String scope,
+            String merchantId,
+            String supplierId,
+            String cursor,
+            String state,
+            String orderId,
+            boolean enrich) {
         return s.uow.readOnly(tx -> {
             s.user(tx, actor);
             Class<? extends Aggregate> type = ReadView.of(view).type();
             var listScope = access.listScope(tx, actor, view, scope, merchantId, supplierId);
+            String filterOrderId = blank(orderId);
             if ("supplier".equals(scope)) {
                 Set<String> allowedSuppliers = (supplierId != null && !supplierId.isBlank())
                         ? Set.of(supplierId.strip())
                         : s.activeSupplierIds(tx, actor);
                 if (view.equals("dispatches")) {
-                    var rows = tx.query(
+                    return scanFiltered(
+                            tx,
                             FulfillmentDispatch.class,
-                            new Repository.Query(listScope.ownerId(), null, blank(state), blank(cursor), 100));
-                    var filtered = rows.stream()
-                            .filter(d -> allowedSuppliers.contains(d.supplierId()))
-                            .map(FulfillmentDispatch::forSupplierView)
-                            .toList();
-                    return new ReadPage(filtered, rows.size() == 100 ? rows.get(rows.size() - 1).id() : null);
+                            listScope.ownerId(),
+                            null,
+                            state,
+                            cursor,
+                            DEFAULT_PAGE_LIMIT,
+                            d -> allowedSuppliers.contains(d.supplierId())
+                                    && (filterOrderId == null || d.orderId().equals(filterOrderId)),
+                            FulfillmentDispatch::forSupplierView);
                 }
                 if (view.equals("shipments")) {
-                    var rows = tx.query(
+                    return scanFiltered(
+                            tx,
                             Shipment.class,
-                            new Repository.Query(null, null, blank(state), blank(cursor), 100));
-                    var filtered = rows.stream()
-                            .filter(sh -> sh.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP
-                                    && allowedSuppliers.contains(sh.supplierId()))
-                            .toList();
-                    return new ReadPage(filtered, rows.size() == 100 ? rows.get(rows.size() - 1).id() : null);
+                            null,
+                            null,
+                            state,
+                            cursor,
+                            DEFAULT_PAGE_LIMIT,
+                            sh -> sh.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP
+                                    && allowedSuppliers.contains(sh.supplierId())
+                                    && (filterOrderId == null || sh.orderId().equals(filterOrderId)),
+                            Function.identity());
                 }
             }
-            var rows = tx.query(
-                    type,
-                    new Repository.Query(
-                            listScope.ownerId(),
-                            listScope.merchantId(),
-                            blank(state),
-                            blank(cursor),
-                            100));
-            List<?> filtered = rows;
-            if (view.equals("listings")
+
+            boolean filterReviewerScene = view.equals("listings")
                     && "platform".equals(scope)
-                    && !s.hasPlatformPermission(tx, actor, "platform.catalog.manage")) {
-                boolean clearance = s.hasPlatformPermission(tx, actor, "platform.clearance.review");
-                boolean wholesale = s.hasPlatformPermission(tx, actor, "platform.wholesale.review");
-                filtered = rows.stream()
-                        .filter(row -> {
-                            var listing = (Listing) row;
-                            return listing.scene().equals("CLEARANCE") ? clearance : wholesale;
-                        })
-                        .toList();
+                    && !s.hasPlatformPermission(tx, actor, "platform.catalog.manage");
+            boolean clearanceAllowed = filterReviewerScene
+                    && s.hasPlatformPermission(tx, actor, "platform.clearance.review");
+            boolean wholesaleAllowed = filterReviewerScene
+                    && s.hasPlatformPermission(tx, actor, "platform.wholesale.review");
+            boolean maskPlatformOrder = view.equals("orders") && "platform".equals(scope);
+
+            Predicate<Aggregate> predicate = row -> {
+                if (filterReviewerScene) {
+                    var listing = (Listing) row;
+                    boolean ok = listing.scene().equals("CLEARANCE") ? clearanceAllowed : wholesaleAllowed;
+                    if (!ok)
+                        return false;
+                }
+                if (filterOrderId != null) {
+                    if (row instanceof PaymentOrder p)
+                        return p.orderId().equals(filterOrderId);
+                    if (row instanceof Shipment sh)
+                        return sh.orderId().equals(filterOrderId);
+                    if (row instanceof RefundOrder r)
+                        return r.orderId().equals(filterOrderId);
+                    if (row instanceof InvoiceRequest inv)
+                        return inv.orderId().equals(filterOrderId);
+                    if (row instanceof AfterSalesCase as)
+                        return as.orderId().equals(filterOrderId);
+                    if (row instanceof FulfillmentDispatch d)
+                        return d.orderId().equals(filterOrderId);
+                }
+                return true;
+            };
+
+            ReadPage page = scanFiltered(
+                    tx,
+                    type,
+                    listScope.ownerId(),
+                    listScope.merchantId(),
+                    state,
+                    cursor,
+                    DEFAULT_PAGE_LIMIT,
+                    predicate,
+                    row -> maskPlatformOrder ? maskOrder((TradeOrder) row) : row);
+            if (!enrich || page.items().isEmpty()) {
+                return page;
             }
-            if (view.equals("orders") && "platform".equals(scope)) {
-                filtered = filtered.stream().map(row -> maskOrder((TradeOrder) row)).toList();
-            }
-            return new ReadPage(filtered, rows.size() == 100 ? rows.get(rows.size() - 1).id() : null);
+            return switch (view) {
+                case "listings" -> enrichListings(tx, actor, page);
+                case "merchants" -> enrichMerchants(tx, page);
+                case "quotes" -> enrichQuotes(tx, scope, page);
+                case "aftersales" -> enrichAfterSales(tx, actor, page);
+                default -> page;
+            };
         });
+    }
+
+    private static <T extends Aggregate, R> ReadPage scanFiltered(
+            ReadRepository tx,
+            Class<T> type,
+            String ownerId,
+            String merchantId,
+            String state,
+            String cursor,
+            int limit,
+            Predicate<? super T> filter,
+            Function<? super T, ? extends R> mapper) {
+        var accepted = new ArrayList<Object>(limit);
+        String scanCursor = blank(cursor);
+        String nextCursor = null;
+        while (accepted.size() < limit) {
+            var batch = tx.query(type, new Repository.Query(ownerId, merchantId, blank(state), scanCursor, 100));
+            if (batch.isEmpty()) {
+                nextCursor = null;
+                break;
+            }
+            for (int i = 0; i < batch.size(); i++) {
+                T item = batch.get(i);
+                if (filter.test(item)) {
+                    accepted.add(mapper.apply(item));
+                    if (accepted.size() == limit) {
+                        boolean moreInBatch = (i + 1) < batch.size();
+                        boolean possiblyMoreInDb = batch.size() == 100;
+                        nextCursor = (moreInBatch || possiblyMoreInDb) ? item.id() : null;
+                        break;
+                    }
+                }
+            }
+            if (accepted.size() == limit)
+                break;
+            if (batch.size() < 100) {
+                nextCursor = null;
+                break;
+            }
+            scanCursor = batch.get(batch.size() - 1).id();
+        }
+        return new ReadPage(accepted, nextCursor);
+    }
+
+    private ReadPage enrichListings(ReadRepository tx, Actor actor, ReadPage page) {
+        var listings = new ArrayList<Listing>(page.items().size());
+        var wholesaleIds = new ArrayList<String>();
+        var clearanceIds = new ArrayList<String>();
+        var merchantIds = new LinkedHashSet<String>();
+        boolean isAdmin = s.platformRoles(tx, actor).contains("ADMIN");
+        var invPermByMerchant = new HashMap<String, Boolean>();
+        var allowedStockIds = new ArrayList<String>();
+        for (Object raw : page.items()) {
+            var listing = (Listing) raw;
+            listings.add(listing);
+            if (listing.scene().equals("WHOLESALE"))
+                wholesaleIds.add(listing.targetId());
+            else
+                clearanceIds.add(listing.targetId());
+            merchantIds.add(listing.merchantId());
+            boolean canReadInv = invPermByMerchant.computeIfAbsent(listing.merchantId(),
+                    mId -> isAdmin || s.hasMerchantAny(tx, actor, mId,
+                            Set.of("merchant.inventory.read", "merchant.inventory.adjust")));
+            if (canReadInv)
+                allowedStockIds.add(listing.stockId());
+        }
+        var offers = wholesaleIds.isEmpty()
+                ? Map.<String, WholesaleOffer>of()
+                : tx.findAll(WholesaleOffer.class, wholesaleIds);
+        var lots = clearanceIds.isEmpty()
+                ? Map.<String, ClearanceLot>of()
+                : tx.findAll(ClearanceLot.class, clearanceIds);
+        var inventories = allowedStockIds.isEmpty()
+                ? Map.<String, InventoryItem>of()
+                : tx.findAll(InventoryItem.class, allowedStockIds);
+        var merchants = tx.findAll(Merchant.class, merchantIds);
+        var storefronts = tx.findAll(Storefront.class, merchantIds);
+
+        var enriched = new ArrayList<Object>(listings.size());
+        for (var listing : listings) {
+            var row = recordToMap(listing);
+            Object detail = listing.scene().equals("WHOLESALE")
+                    ? offers.get(listing.targetId())
+                    : lots.get(listing.targetId());
+            boolean canReadInv = Boolean.TRUE.equals(invPermByMerchant.get(listing.merchantId()));
+            var merchant = merchants.get(listing.merchantId());
+            var storefront = storefronts.get(listing.merchantId());
+            String merchantName = storefront != null && !storefront.shopName().isBlank()
+                    ? storefront.shopName()
+                    : (merchant != null ? merchant.legalName() : "");
+            row.put("_detail", detail);
+            row.put("_inventory", canReadInv ? inventories.get(listing.stockId()) : null);
+            row.put("_merchantName", merchantName);
+            row.put("_sellerType", merchant != null ? merchant.sellerType().name() : null);
+            row.put("_merchantActive", merchant != null && merchant.state().equals("ACTIVE"));
+            enriched.add(row);
+        }
+        return new ReadPage(enriched, page.nextCursor());
+    }
+
+    private ReadPage enrichMerchants(ReadRepository tx, ReadPage page) {
+        var merchants = new ArrayList<Merchant>(page.items().size());
+        var merchantIds = new LinkedHashSet<String>();
+        for (Object raw : page.items()) {
+            var m = (Merchant) raw;
+            merchants.add(m);
+            merchantIds.add(m.id());
+        }
+        var storefronts = tx.findAll(Storefront.class, merchantIds);
+        var pickupCounts = new HashMap<String, Integer>();
+        String ppCursor = null;
+        do {
+            var ppPage = tx.query(PickupPoint.class, new Repository.Query(null, null, "ACTIVE", ppCursor, 100));
+            for (var pp : ppPage) {
+                if (pp.enabled() && merchantIds.contains(pp.merchantId()))
+                    pickupCounts.merge(pp.merchantId(), 1, Integer::sum);
+            }
+            ppCursor = ppPage.size() == 100 ? ppPage.get(ppPage.size() - 1).id() : null;
+        } while (ppCursor != null);
+
+        var enriched = new ArrayList<Object>(merchants.size());
+        for (var m : merchants) {
+            var row = recordToMap(m);
+            var sf = storefronts.get(m.id());
+            row.put("_storefront", sf);
+            row.put("_shopName", sf != null && !sf.shopName().isBlank() ? sf.shopName() : m.legalName());
+            row.put("_servicePhone", sf != null ? sf.servicePhone() : "");
+            row.put("_pickupAddress", sf != null ? sf.pickupAddress() : "");
+            row.put("_logoRef", sf != null ? sf.logoRef() : "");
+            row.put("_pickupPointCount", pickupCounts.getOrDefault(m.id(), 0));
+            enriched.add(row);
+        }
+        return new ReadPage(enriched, page.nextCursor());
+    }
+
+    private ReadPage enrichQuotes(ReadRepository tx, String scope, ReadPage page) {
+        var quotes = new ArrayList<Quotation>(page.items().size());
+        var lotIds = new LinkedHashSet<String>();
+        for (Object raw : page.items()) {
+            var q = (Quotation) raw;
+            quotes.add(q);
+            lotIds.add(q.lotId());
+        }
+        var lots = tx.findAll(ClearanceLot.class, lotIds);
+        boolean buyerScope = !"platform".equals(scope) && !"merchant".equals(scope);
+        var enriched = new ArrayList<Object>(quotes.size());
+        for (var q : quotes) {
+            var row = recordToMap(q);
+            var lot = lots.get(q.lotId());
+            String unit = lot != null && !lot.assets().isEmpty()
+                    ? (lot.saleMode().equals("TAKE_ALL") ? "批" : lot.assets().get(0).unit())
+                    : "批";
+            row.put("_lotTitle", lot != null ? lot.title() : "");
+            row.put("_lotUnit", unit);
+            row.put("_lot", lot == null ? null : (buyerScope ? lot.publicDisclosureMap() : lot));
+            enriched.add(row);
+        }
+        return new ReadPage(enriched, page.nextCursor());
+    }
+
+    private ReadPage enrichAfterSales(ReadRepository tx, Actor actor, ReadPage page) {
+        var cases = new ArrayList<AfterSalesCase>(page.items().size());
+        var orderIds = new LinkedHashSet<String>();
+        var refundIds = new LinkedHashSet<String>();
+        for (Object raw : page.items()) {
+            var as = (AfterSalesCase) raw;
+            cases.add(as);
+            orderIds.add(as.orderId());
+            refundIds.add("refund_" + as.id());
+        }
+        var orders = tx.findAll(TradeOrder.class, orderIds);
+        var refunds = tx.findAll(RefundOrder.class, refundIds);
+        var canSeeRawOrderByMerchant = new HashMap<String, Boolean>();
+        var enriched = new ArrayList<Object>(cases.size());
+        for (var as : cases) {
+            var row = recordToMap(as);
+            var order = orders.get(as.orderId());
+            if (order != null && !order.ownerId().equals(actor.userId())) {
+                boolean merchantReader = canSeeRawOrderByMerchant.computeIfAbsent(order.merchantId(),
+                        mId -> s.hasMerchantAny(tx, actor, mId,
+                                Set.of("merchant.order.read", "merchant.order.ship", "merchant.pickup.verify")));
+                if (!merchantReader)
+                    order = maskOrder(order);
+            }
+            row.put("_order", order);
+            row.put("_refund", refunds.get("refund_" + as.id()));
+            enriched.add(row);
+        }
+        return new ReadPage(enriched, page.nextCursor());
+    }
+
+    private static LinkedHashMap<String, Object> recordToMap(Record r) {
+        var map = new LinkedHashMap<String, Object>();
+        try {
+            for (var c : r.getClass().getRecordComponents())
+                map.put(c.getName(), c.getAccessor().invoke(r));
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+        return map;
     }
 
     private static String blank(String value) {

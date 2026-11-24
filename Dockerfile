@@ -12,6 +12,7 @@ COPY --from=web /src/clients/admin-web/dist ./market-app/src/main/resources/stat
 RUN mvn -B -ntp -s config/maven-mirror.xml clean verify && test -s /src/market-app/target/market-app-2.1.0-candidate.jar
 FROM eclipse-temurin:17-jre
 WORKDIR /app
+ENV LIVE_MODE=true STORE_BACKEND=mysql TEST_PAYMENTS_ENABLED=false WECHAT_PAY_SIMULATOR_ENABLED=false
 RUN mkdir -p /app/runtime-data && chown 10001:10001 /app/runtime-data
 COPY --from=build /src/market-app/target/market-app-2.1.0-candidate.jar /app/market.jar
 USER 10001:10001

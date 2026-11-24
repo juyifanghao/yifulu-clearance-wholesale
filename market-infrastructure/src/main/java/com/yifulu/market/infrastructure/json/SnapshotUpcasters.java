@@ -1,6 +1,7 @@
 package com.yifulu.market.infrastructure.json;
 
 import com.yifulu.market.domain.cart.Cart;
+import com.yifulu.market.domain.trade.CheckoutQuote;
 import java.util.*;
 import java.util.function.UnaryOperator;
 
@@ -20,6 +21,7 @@ public final class SnapshotUpcasters {
     public static SnapshotUpcasters defaults() {
         return builder()
                 .register(Cart.Item.class, renameField("offerId", "listingId"))
+                .register(CheckoutQuote.class, defaultField("fromCart", Boolean.FALSE))
                 .build();
     }
 

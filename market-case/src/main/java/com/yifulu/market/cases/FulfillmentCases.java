@@ -2,6 +2,7 @@ package com.yifulu.market.cases;
 
 import com.yifulu.market.domain.fulfillment.FulfillmentDispatch;
 import com.yifulu.market.domain.fulfillment.Shipment;
+import com.yifulu.market.domain.fulfillment.WechatShippingSync;
 import com.yifulu.market.domain.merchant.Supplier;
 import com.yifulu.market.domain.operations.Records.AuditEntry;
 import com.yifulu.market.domain.operations.Records.CommandReceipt;
@@ -12,11 +13,15 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 import static com.yifulu.market.types.BusinessException.require;
 
 /** 发货、自提、收货、供应商门户/API回传发货与单号更正；禁止跨履约主体混装同一包裹。 */
 public final class FulfillmentCases {
+    private static final long PICKUP_WINDOW_MS = 5 * 60 * 1000L;
+    private static final int MAX_PICKUP_FAILURES = 8;
     private final CaseSupport s;
+    private final ConcurrentHashMap<String, List<Long>> pickupFailures = new ConcurrentHashMap<>();
 
     public FulfillmentCases(CaseSupport support) {
         this.s = support;
@@ -111,6 +116,13 @@ public final class FulfillmentCases {
                     var old = tx.get(Shipment.class, c.shipmentId());
                     var next = old.correctTracking(c.carrier(), c.carrierCode(), c.trackingNo());
                     tx.save(next, old.version());
+                    String syncId = WechatShippingSync.idForShipment(next.id());
+                    tx.find(WechatShippingSync.class, syncId).ifPresent(existingSync -> {
+                        String expressCompany = WechatShippingSync.resolveExpressCompany(
+                                next.carrierCode(), next.carrier());
+                        var requeued = existingSync.updateCorrectedTracking(expressCompany, next.trackingNo(), s.now());
+                        tx.save(requeued, existingSync.version());
+                    });
                     s.emit(tx, a, "ShipmentTrackingCorrected", next);
                     return next;
                 });
@@ -150,7 +162,7 @@ public final class FulfillmentCases {
             if (optDispatchId.isPresent()) {
                 dispatchId = optDispatchId.get();
                 var dispatch = tx.get(FulfillmentDispatch.class, dispatchId);
-                var nextDispatch = dispatch.recordShipped(quantities);
+                var nextDispatch = dispatch.recordShipped(quantities, order.refundBudget().paidQty());
                 tx.save(nextDispatch, dispatch.version());
             }
         }
@@ -165,6 +177,8 @@ public final class FulfillmentCases {
         if (method == DeliveryMethod.SHIP) {
             carrier = Checks.text(carrier, "CARRIER", 80);
             trackingNo = Checks.text(trackingNo, "TRACKING", 100);
+            if (carrierCode.isEmpty())
+                carrierCode = Shipment.inferCarrierCode(carrier);
         } else {
             require(fulfillmentMode != FulfillmentMode.SUPPLIER_DROPSHIP, "DROPSHIP_PICKUP_NOT_SUPPORTED");
             String requestedLocation = pickupLocation == null ? "" : pickupLocation.strip();
@@ -221,15 +235,88 @@ public final class FulfillmentCases {
         });
     }
 
+    public Map<String, Object> lookupPickupByCode(Actor a, String rawMerchantId, String rawCode) {
+        String merchantId = Checks.text(rawMerchantId, "MERCHANT", 80);
+        return s.uow.readOnly(tx -> {
+            s.user(tx, a);
+            s.merchant(tx, a, merchantId, "merchant.pickup.verify");
+            checkPickupRateLimit(a.userId(), merchantId);
+            String code = rawCode == null ? "" : rawCode.strip();
+            if (!code.matches("\\d{8}")) {
+                recordPickupFailure(a.userId(), merchantId);
+                throw new BusinessException("INVALID_PICKUP_CODE");
+            }
+            byte[] targetHash = s.security.hash(code).getBytes(StandardCharsets.UTF_8);
+            Shipment matched = null;
+            String cursor = null;
+            do {
+                var page = tx.query(Shipment.class, new Repository.Query(null, merchantId, "READY", cursor, 100));
+                for (var sh : page) {
+                    if (sh.method() == DeliveryMethod.PICKUP
+                            && !sh.pickupHash().isEmpty()
+                            && MessageDigest.isEqual(sh.pickupHash().getBytes(StandardCharsets.UTF_8), targetHash)) {
+                        matched = sh;
+                        break;
+                    }
+                }
+                cursor = matched == null && page.size() == 100 ? page.get(page.size() - 1).id() : null;
+            } while (cursor != null);
+            if (matched == null) {
+                recordPickupFailure(a.userId(), merchantId);
+                throw new BusinessException("INVALID_PICKUP_CODE");
+            }
+            clearPickupFailures(a.userId(), merchantId);
+            require(s.now().isBefore(matched.pickupExpiresAt()), "PICKUP_CODE_EXPIRED");
+            var order = tx.get(TradeOrder.class, matched.orderId());
+            require(order.refundBudget().held() == 0, "AFTERSALES_BLOCKS_HANDOVER");
+            var lines = new ArrayList<Map<String, Object>>();
+            for (var line : order.lines()) {
+                Integer shipmentQty = matched.quantities().get(line.lineId());
+                if (shipmentQty == null)
+                    continue;
+                var row = new LinkedHashMap<String, Object>();
+                row.put("lineId", line.lineId());
+                row.put("title", line.title());
+                row.put("shipmentQty", shipmentQty);
+                row.put("orderedQty", line.quantity());
+                row.put("receivedQty", order.received().getOrDefault(line.lineId(), 0));
+                lines.add(row);
+            }
+            boolean willCompleteOrder = order.receiveDelta(matched.quantities()).state().equals("COMPLETED");
+            var out = new LinkedHashMap<String, Object>();
+            out.put("shipmentId", matched.id());
+            out.put("orderId", order.id());
+            out.put("merchantId", matched.merchantId());
+            out.put("receiver", order.delivery().receiver());
+            out.put("phone", order.delivery().phone());
+            out.put("pickupLocation", matched.pickupLocation());
+            out.put("pickupExpiresAt", matched.pickupExpiresAt());
+            out.put("lines", lines);
+            out.put("willCompleteOrder", willCompleteOrder);
+            return out;
+        });
+    }
+
     public Shipment pickup(Actor a, String key, Commands.Pickup c) {
-        return s.write(a, "VerifyPickupCode", key, new Commands.Pickup(c.shipmentId(), s.security.hash(c.code())),
+        String normalizedCode = c.code() == null ? "" : c.code().strip();
+        return s.write(a, "VerifyPickupCode", key,
+                new Commands.Pickup(c.shipmentId(), s.security.hash(normalizedCode)),
                 Shipment.class,
                 tx -> s.merchant(tx, a, tx.get(Shipment.class, c.shipmentId()).merchantId(), "merchant.pickup.verify"),
                 tx -> {
                     var old = tx.get(Shipment.class, c.shipmentId());
+                    checkPickupRateLimit(a.userId(), old.merchantId());
                     var order = tx.get(TradeOrder.class, old.orderId());
                     require(order.refundBudget().held() == 0, "AFTERSALES_BLOCKS_HANDOVER");
-                    var next = old.handover(s.security.hash(c.code()), s.now());
+                    Shipment next;
+                    try {
+                        next = old.handover(s.security.hash(normalizedCode), s.now());
+                    } catch (BusinessException ex) {
+                        if (ex.code().equals("INVALID_PICKUP_CODE"))
+                            recordPickupFailure(a.userId(), old.merchantId());
+                        throw ex;
+                    }
+                    clearPickupFailures(a.userId(), old.merchantId());
                     var completed = order.receiveDelta(old.quantities());
                     tx.save(next, old.version());
                     tx.save(completed, order.version());
@@ -237,5 +324,40 @@ public final class FulfillmentCases {
                     s.emit(tx, a, "GoodsReceived", next);
                     return next;
                 });
+    }
+
+    private void checkPickupRateLimit(String userId, String merchantId) {
+        long nowMs = s.now().toEpochMilli();
+        String key = userId + ":" + merchantId;
+        var list = pickupFailures.get(key);
+        if (list == null)
+            return;
+        synchronized (list) {
+            list.removeIf(ts -> nowMs - ts >= PICKUP_WINDOW_MS);
+            if (list.size() >= MAX_PICKUP_FAILURES)
+                throw new BusinessException("RATE_LIMITED");
+        }
+    }
+
+    private void recordPickupFailure(String userId, String merchantId) {
+        long nowMs = s.now().toEpochMilli();
+        if (pickupFailures.size() > 10_000) {
+            pickupFailures.entrySet().removeIf(e -> {
+                synchronized (e.getValue()) {
+                    e.getValue().removeIf(ts -> nowMs - ts >= PICKUP_WINDOW_MS);
+                    return e.getValue().isEmpty();
+                }
+            });
+        }
+        String key = userId + ":" + merchantId;
+        var list = pickupFailures.computeIfAbsent(key, ignored -> new ArrayList<>());
+        synchronized (list) {
+            list.removeIf(ts -> nowMs - ts >= PICKUP_WINDOW_MS);
+            list.add(nowMs);
+        }
+    }
+
+    private void clearPickupFailures(String userId, String merchantId) {
+        pickupFailures.remove(userId + ":" + merchantId);
     }
 }

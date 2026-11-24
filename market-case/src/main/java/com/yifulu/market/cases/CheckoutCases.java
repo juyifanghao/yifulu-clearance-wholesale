@@ -1,5 +1,6 @@
 package com.yifulu.market.cases;
 import com.yifulu.market.domain.shared.*;
+import com.yifulu.market.domain.cart.Cart;
 import com.yifulu.market.domain.merchant.*;
 import com.yifulu.market.domain.catalog.*;
 import com.yifulu.market.domain.wholesale.*;
@@ -158,13 +159,22 @@ public final class CheckoutCases {
                 resolvedDelivery = new Delivery(DeliveryMethod.PICKUP, c.delivery().receiver(), c.delivery().phone(),
                         point.address(), point.id(), point.name(), point.contactPhone(), point.businessHours());
             } else {
-                require(tx.query(PickupPoint.class, new Repository.Query(null, merchantId, null, null, 1)).isEmpty(),
-                        "PICKUP_POINT_REQUIRED");
-                String resolvedAddress = c.delivery().address();
-                if (resolvedAddress.isBlank()) {
-                    var storefront = tx.find(Storefront.class, merchantId);
-                    if (storefront.isPresent() && !storefront.get().pickupAddress().isBlank()) {
-                        resolvedAddress = storefront.get().pickupAddress();
+                boolean hasActivePoints = !tx
+                        .query(PickupPoint.class, new Repository.Query(null, merchantId, "ACTIVE", null, 1)).isEmpty();
+                require(!hasActivePoints, "PICKUP_POINT_REQUIRED");
+                boolean hasAnyPoints = !tx
+                        .query(PickupPoint.class, new Repository.Query(null, merchantId, null, null, 1)).isEmpty();
+                var storefront = tx.find(Storefront.class, merchantId);
+                String storefrontPickup = storefront.map(Storefront::pickupAddress).orElse("").strip();
+                String resolvedAddress;
+                if (hasAnyPoints) {
+                    require(!storefrontPickup.isEmpty(), "PICKUP_POINT_DISABLED");
+                    resolvedAddress = storefrontPickup;
+                    versions.put("storefront:" + merchantId, storefront.get().version());
+                } else {
+                    resolvedAddress = c.delivery().address();
+                    if (resolvedAddress.isBlank() && !storefrontPickup.isEmpty()) {
+                        resolvedAddress = storefrontPickup;
                         versions.put("storefront:" + merchantId, storefront.get().version());
                     }
                 }
@@ -179,7 +189,7 @@ public final class CheckoutCases {
                     : feeByProduct.values().stream().mapToLong(Long::longValue).reduce(0, Math::addExact);
             var quote = new CheckoutQuote(s.id("checkout"), 0, a.userId(), merchantId, scene, lines, pricing,
                     resolvedDelivery, goods, freight, Math.addExact(goods, freight), versions, merchant.payeeRef(),
-                    expiry);
+                    expiry, Boolean.TRUE.equals(c.fromCart()));
             tx.save(quote, -1);
             s.emit(tx, a, "CheckoutPriceQuoted", quote);
             return quote;
@@ -245,6 +255,21 @@ public final class CheckoutCases {
                     tx.save(new StockReservation(orderId, 0, a.userId(), merchant.id(), quantities, deadline,
                             "RESERVED"), -1);
                     tx.save(order, -1);
+                    if (quote.fromCart()) {
+                        var cartOpt = tx.find(Cart.class, a.userId());
+                        if (cartOpt.isPresent()) {
+                            var oldCart = cartOpt.get();
+                            var orderedByListing = new HashMap<String, Integer>();
+                            for (var line : quote.lines()) {
+                                orderedByListing.merge(line.listingId(), line.quantity(), Integer::sum);
+                            }
+                            var nextCart = oldCart.deductOrdered(orderedByListing);
+                            if (nextCart != oldCart) {
+                                tx.save(nextCart, oldCart.version());
+                                s.emit(tx, a, "CartUpdated", nextCart);
+                            }
+                        }
+                    }
                     s.emit(tx, a,
                             quote.scene().equals("CLEARANCE") ? "ClearanceStockReserved" : "WholesaleStockReserved",
                             order);

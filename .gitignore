@@ -17,3 +17,5 @@ node_modules/
 clients/mini-program/project.private.config.json
 verification/results/
 FILE_MANIFEST.json
+**/demo-accounts.json
+**/demo-bootstrap.json

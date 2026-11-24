@@ -6,5 +6,8 @@ public interface SecurityPort {
     String hashBytes(byte[] bytes);
     String hashPassword(String text);
     boolean matches(String text, String hash);
+    default boolean verifyPassword(String text, String hash) {
+        return matches(text, hash);
+    }
     String pickupCode(String shipmentId);
 }

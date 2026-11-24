@@ -6,7 +6,7 @@ import java.util.*;
 public record CheckoutQuote(String id, long version, String ownerId, String merchantId, String scene,
         List<OrderLine> lines,
         List<LinePricing> pricingBreakdown, Delivery delivery, long goodsCents, long freightCents, long totalCents,
-        Map<String, Long> boundVersions, String payeeRef, Instant expiresAt) implements Aggregate {
+        Map<String, Long> boundVersions, String payeeRef, Instant expiresAt, boolean fromCart) implements Aggregate {
     public CheckoutQuote {
         lines = List.copyOf(lines);
         pricingBreakdown = pricingBreakdown == null ? List.of() : List.copyOf(pricingBreakdown);
@@ -14,9 +14,16 @@ public record CheckoutQuote(String id, long version, String ownerId, String merc
     }
     public CheckoutQuote(String id, long version, String ownerId, String merchantId, String scene,
             List<OrderLine> lines,
+            List<LinePricing> pricingBreakdown, Delivery delivery, long goodsCents, long freightCents, long totalCents,
+            Map<String, Long> boundVersions, String payeeRef, Instant expiresAt) {
+        this(id, version, ownerId, merchantId, scene, lines, pricingBreakdown, delivery, goodsCents, freightCents,
+                totalCents, boundVersions, payeeRef, expiresAt, false);
+    }
+    public CheckoutQuote(String id, long version, String ownerId, String merchantId, String scene,
+            List<OrderLine> lines,
             Delivery delivery, long goodsCents, long freightCents, long totalCents,
             Map<String, Long> boundVersions, String payeeRef, Instant expiresAt) {
         this(id, version, ownerId, merchantId, scene, lines, List.of(), delivery, goodsCents, freightCents, totalCents,
-                boundVersions, payeeRef, expiresAt);
+                boundVersions, payeeRef, expiresAt, false);
     }
 }

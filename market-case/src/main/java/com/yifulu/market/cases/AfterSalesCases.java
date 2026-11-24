@@ -1,5 +1,6 @@
 package com.yifulu.market.cases;
 import com.yifulu.market.domain.shared.*;
+import com.yifulu.market.domain.fulfillment.FulfillmentDispatch;
 import com.yifulu.market.domain.merchant.*;
 import com.yifulu.market.domain.trade.*;
 import com.yifulu.market.domain.payment.*;
@@ -201,16 +202,19 @@ public final class AfterSalesCases {
         var next = refund.confirm(external, amount, s.now());
         var order = tx.get(TradeOrder.class, refund.orderId());
         tx.save(payment.refund(next.amountCents()), payment.version());
+        TradeOrder updatedOrder;
         if (refund.afterSalesId() != null) {
             var after = tx.get(AfterSalesCase.class, refund.afterSalesId());
-            tx.save(order.budget(order.refundBudget().confirm(after.allocation())), order.version());
+            updatedOrder = order.budget(order.refundBudget().confirm(after.allocation()));
+            tx.save(updatedOrder, order.version());
             var entry = new AfterSalesCase.TimelineEntry(s.now(), a.userId(),
                     a.userId().startsWith("system") ? "SYSTEM" : "PLATFORM", "REFUND_CONFIRMED", "REFUNDED", external);
             tx.save(after.refunded(entry), after.version());
         } else {
             var budget = order.refundBudget();
             var allocation = new RefundBudget.Allocation(budget.heldQty(), budget.heldCents(), budget.freightHeld());
-            tx.save(order.exceptionRefunded(budget.confirm(allocation)), order.version());
+            updatedOrder = order.exceptionRefunded(budget.confirm(allocation));
+            tx.save(updatedOrder, order.version());
             var hold = tx.get(com.yifulu.market.domain.inventory.StockReservation.class, order.id());
             if (hold.state().equals("RESERVED")) {
                 for (var e : new TreeMap<>(hold.quantities()).entrySet()) {
@@ -220,6 +224,7 @@ public final class AfterSalesCases {
                 tx.save(hold.release(), hold.version());
             }
         }
+        syncSupplierDispatchesOnRefund(tx, a, updatedOrder);
         tx.save(next, refund.version());
         tx.find(com.yifulu.market.domain.invoice.InvoiceRequest.class, InvoiceCases.invoiceIdForOrder(order.id()))
                 .ifPresent(inv -> {
@@ -236,5 +241,28 @@ public final class AfterSalesCases {
         // 退款不自动恢复库存，返仓/重新销售必须有独立验货与上架流程。
         s.emit(tx, a, "RefundConfirmed", next);
         return next;
+    }
+    private void syncSupplierDispatchesOnRefund(Repository tx, Actor a, TradeOrder updatedOrder) {
+        var supplierIds = new TreeSet<String>();
+        for (var line : updatedOrder.lines()) {
+            if (line.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP && !line.supplierId().isBlank())
+                supplierIds.add(line.supplierId());
+        }
+        for (String supplierId : supplierIds) {
+            var dispIdOpt = tx.claimOwner("orderSupplierDispatch", updatedOrder.id() + ":" + supplierId);
+            if (dispIdOpt.isEmpty())
+                continue;
+            var dispatchOpt = tx.find(FulfillmentDispatch.class, dispIdOpt.get());
+            if (dispatchOpt.isEmpty())
+                continue;
+            var dispatch = dispatchOpt.get();
+            var synced = dispatch.syncWithRefunded(updatedOrder.refundBudget().paidQty());
+            if (synced != dispatch) {
+                tx.save(synced, dispatch.version());
+                s.emit(tx, a, synced.state().equals("CANCELLED")
+                        ? "FulfillmentDispatchCancelled"
+                        : "FulfillmentDispatchCompleted", synced);
+            }
+        }
     }
 }

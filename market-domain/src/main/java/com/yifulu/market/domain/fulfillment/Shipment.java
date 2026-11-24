@@ -89,12 +89,50 @@ public record Shipment(String id, long version, String ownerId, String merchantI
         require(trackingCorrectionCount < 1, "TRACKING_CORRECTION_LIMIT_REACHED");
         String resolvedCarrier = Checks.text(newCarrier, "CARRIER", 80);
         String resolvedTracking = Checks.text(newTrackingNo, "TRACKING", 100);
-        String resolvedCode = newCarrierCode == null ? carrierCode : newCarrierCode.strip();
+        String resolvedCode;
+        if (newCarrierCode != null && !newCarrierCode.isBlank()) {
+            resolvedCode = newCarrierCode.strip();
+        } else if (!resolvedCarrier.equals(carrier)) {
+            resolvedCode = inferCarrierCode(resolvedCarrier);
+        } else {
+            resolvedCode = carrierCode.isEmpty() ? inferCarrierCode(resolvedCarrier) : carrierCode;
+        }
         require(!resolvedCarrier.equals(carrier) || !resolvedTracking.equals(trackingNo)
                 || !resolvedCode.equals(carrierCode), "TRACKING_UNCHANGED");
         return new Shipment(id, version + 1, ownerId, merchantId, orderId, method, quantities, received,
                 resolvedCarrier, resolvedTracking, pickupLocation, pickupExpiresAt, pickupHash, state,
                 fulfillmentMode, supplierId, dispatchId, trackingSource, resolvedCode, externalShipmentNo,
                 trackingCorrectionCount + 1, carrier, trackingNo);
+    }
+    public static String inferCarrierCode(String carrierName) {
+        if (carrierName == null || carrierName.isBlank())
+            return "";
+        String n = carrierName.strip();
+        String upper = n.toUpperCase(Locale.ROOT);
+        if (Set.of("SF", "ZTO", "YTO", "STO", "YD", "JTSD", "JD", "DBL", "EMS", "KYE", "ANE").contains(upper))
+            return upper;
+        if (n.contains("顺丰"))
+            return "SF";
+        if (n.contains("中通"))
+            return "ZTO";
+        if (n.contains("圆通"))
+            return "YTO";
+        if (n.contains("申通"))
+            return "STO";
+        if (n.contains("韵达"))
+            return "YD";
+        if (n.contains("极兔"))
+            return "JTSD";
+        if (n.contains("京东"))
+            return "JD";
+        if (n.contains("德邦"))
+            return "DBL";
+        if (n.contains("邮政") || upper.contains("EMS"))
+            return "EMS";
+        if (n.contains("跨越"))
+            return "KYE";
+        if (n.contains("安能"))
+            return "ANE";
+        return "";
     }
 }

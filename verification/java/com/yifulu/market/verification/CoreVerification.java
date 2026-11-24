@@ -640,6 +640,9 @@ public final class CoreVerification {
             f.pay.create(BUYER, f.key(), new Commands.PaymentCreate(o.id(), "BANK"));
             f.time.add(1801);
             f.jobs.expire();
+            eq(f.get(TradeOrder.class, o.id()).state(), "PENDING_PAYMENT");
+            f.time.add(f.s.settings.bankReservationTtl().toSeconds());
+            f.jobs.expire();
             eq(f.get(TradeOrder.class, o.id()).state(), "CLOSING");
             eq(f.get(InventoryItem.class, x.id()).reserved(), 1);
         });
@@ -2379,6 +2382,10 @@ public final class CoreVerification {
             var flagged = f.get(InvoiceRequest.class, req.id());
             eq(flagged.state(), "RED_FLUSH_REQUIRED");
             yes(flagged.redFlushReason().contains(r.id()));
+            // 待红冲阶段尚未完成红字核销，不可提前覆盖重提
+            reject("INVOICE_ALREADY_EXISTS",
+                    () -> f.invoices.request(BUYER, f.key(), new Commands.InvoiceRequestCreate(order.id(), null,
+                            "NORMAL", "ENTERPRISE", "红冲测试公司", "91330100MA27X44444", "", "", "", "", "")));
             // 红字发票号不可与蓝字相同
             var redPdf = f.invoicePdf(FINANCE);
             reject("RED_FLUSH_INVOICE_NO_DUPLICATE", () -> f.invoices.markRedFlushed(FINANCE, f.key(),
@@ -2391,10 +2398,6 @@ public final class CoreVerification {
             eq(flushed.redFlushEvidenceId(), redPdf.id());
             eq(f.ops.authorizedEvidence(BUYER, redPdf.id()).id(), redPdf.id());
             reject("NOT_FOUND", () -> f.ops.authorizedEvidence(OTHER, redPdf.id()));
-            // 已红冲记录保留审计链路不可覆盖重提
-            reject("INVOICE_ALREADY_EXISTS",
-                    () -> f.invoices.request(BUYER, f.key(), new Commands.InvoiceRequestCreate(order.id(), null,
-                            "NORMAL", "ENTERPRISE", "红冲测试公司", "91330100MA27X44444", "", "", "", "", "")));
         });
         test("T135_refund_on_requested_invoice_auto_rejects_stale_request", f -> {
             f.makeSelfOperated();
@@ -2828,6 +2831,473 @@ public final class CoreVerification {
                 }
             } catch (Exception e) {
                 throw new RuntimeException(e);
+            }
+        });
+        test("T147_cart_batch_change_atomic_rollback_delta_and_idempotency", f -> {
+            var sku1 = f.offer(2, 2, 50);
+            var sku2 = f.offer(2, 2, 50);
+            String idem = f.key();
+            var batchCmd = new Commands.CartBatchChange(List.of(
+                    new Commands.CartItemMutation(sku1.id(), null, 4, true),
+                    new Commands.CartItemMutation(sku2.id(), null, 6, false)), null);
+            var c1 = f.cart.batchCart(BUYER, idem, batchCmd);
+            eq(c1.version(), 0L);
+            eq(c1.items().size(), 2);
+            eq(c1.items().get(0).quantity(), 4);
+            eq(c1.items().get(0).selected(), true);
+            eq(c1.items().get(1).quantity(), 6);
+            eq(c1.items().get(1).selected(), false);
+            // 幂等重放不会将 delta 翻倍
+            var replay = f.cart.batchCart(BUYER, idem, batchCmd);
+            eq(replay.version(), 0L);
+            eq(replay.items().get(0).quantity(), 4);
+            eq(replay.items().get(1).quantity(), 6);
+            // 第2个SKU下架后，整批加购回滚，第1个SKU数量与版本号保持不变（0部分提交）
+            f.listings.suspendListing(SELLER, f.key(), new Commands.ListingSuspend(sku2.id(), "临时下架"));
+            reject("LISTING_NOT_PUBLISHED", () -> f.cart.batchCart(BUYER, f.key(),
+                    new Commands.CartBatchChange(List.of(
+                            new Commands.CartItemMutation(sku1.id(), null, 10, true),
+                            new Commands.CartItemMutation(sku2.id(), null, 2, true)), null)));
+            var afterRollback = f.query.cart(BUYER);
+            eq(afterRollback.version(), 0L);
+            eq(afterRollback.items().get(0).quantity(), 4);
+            eq(afterRollback.items().get(1).quantity(), 6);
+            // expectedVersion 校验冲突与下架商品移除（quantity=0）
+            reject("VERSION_CONFLICT", () -> f.cart.batchCart(BUYER, f.key(),
+                    new Commands.CartBatchChange(List.of(new Commands.CartItemMutation(sku1.id(), 8, null, true)),
+                            99L)));
+            var cleaned = f.cart.batchCart(BUYER, f.key(),
+                    new Commands.CartBatchChange(List.of(
+                            new Commands.CartItemMutation(sku1.id(), null, 2, true),
+                            new Commands.CartItemMutation(sku2.id(), 0, null, null)), 0L));
+            eq(cleaned.version(), 1L);
+            eq(cleaned.items().size(), 1);
+            eq(cleaned.items().get(0).listingId(), sku1.id());
+            eq(cleaned.items().get(0).quantity(), 6);
+        });
+        test("T148_checkout_from_cart_atomic_deduction_concurrent_edit_and_disabled_pickup_fallback", f -> {
+            var sku1 = f.offer(5, 5, 100);
+            var sku2 = f.offer(5, 5, 100);
+            var pOther = f.proof(OTHER, "QUALIFICATION");
+            var m2 = f.merchantCases.apply(OTHER, f.key(),
+                    new Commands.MerchantApply("第二批发商", pOther.id(), Set.of("GENERAL")));
+            m2 = f.merchantCases.reviewMerchant(REVIEWER, f.key(),
+                    new Commands.MerchantReview(m2.id(), true, "通过", "payee-m2", SellerType.FACTORY));
+            var img2 = f.proof(OTHER, "PRODUCT");
+            var otherSku = f.listings.wholesale(OTHER, f.key(), new Commands.WholesaleCreate(m2.id(), "spu-m2",
+                    "sku-m2", "异店商品", "GENERAL", "件", 1, 1,
+                    List.of(new WholesaleOffer.Tier(1, 800)), "", Set.of(DeliveryMethod.SHIP), 0, "说明",
+                    List.of(img2.id()), 30));
+            f.listings.reviewListing(REVIEWER, f.key(),
+                    new Commands.ListingReview(otherSku.id(), otherSku.version(), true, "通过"));
+
+            f.cart.batchCart(BUYER, f.key(), new Commands.CartBatchChange(List.of(
+                    new Commands.CartItemMutation(sku1.id(), 10, null, true),
+                    new Commands.CartItemMutation(sku2.id(), 10, null, false),
+                    new Commands.CartItemMutation(otherSku.id(), 5, null, true)), null));
+
+            // 1) fromCart=true 预览期间另一标签页将 sku1 从 10 调增至 25 -> 下单原子扣减后保留差额 15，不影响未勾选和异店商品
+            var quoteCart = f.checkout.preview(BUYER, f.key(),
+                    new Commands.Preview(List.of(new Commands.Selection(sku1.id(), 10, "")), delivery("SHIP"), null,
+                            true));
+            yes(quoteCart.fromCart());
+            f.cart.batchCart(BUYER, f.key(), new Commands.CartBatchChange(List.of(
+                    new Commands.CartItemMutation(sku1.id(), 25, null, true)), null));
+            f.checkout.place(BUYER, f.key(), new Commands.PlaceOrder(quoteCart.id()));
+            var cartAfterPartial = f.query.cart(BUYER);
+            eq(cartAfterPartial.items().size(), 3);
+            eq(cartAfterPartial.items().get(0).quantity(), 15);
+            eq(cartAfterPartial.items().get(1).quantity(), 10);
+            eq(cartAfterPartial.items().get(2).quantity(), 5);
+
+            // 2) 再将剩余15件从进货车结算 -> sku1 被彻底移除，其余2项完好
+            var quoteAll = f.checkout.preview(BUYER, f.key(),
+                    new Commands.Preview(List.of(new Commands.Selection(sku1.id(), 15, "")), delivery("SHIP"), null,
+                            true));
+            f.checkout.place(BUYER, f.key(), new Commands.PlaceOrder(quoteAll.id()));
+            var cartAfterFull = f.query.cart(BUYER);
+            eq(cartAfterFull.items().size(), 2);
+            eq(cartAfterFull.items().get(0).listingId(), sku2.id());
+            eq(cartAfterFull.items().get(1).listingId(), otherSku.id());
+
+            // 3) Direct Buy (fromCart=false) 不触碰进货车
+            var directQuote = f.checkout.preview(BUYER, f.key(),
+                    new Commands.Preview(List.of(new Commands.Selection(sku2.id(), 5, "")), delivery("SHIP"), null,
+                            false));
+            f.checkout.place(BUYER, f.key(), new Commands.PlaceOrder(directQuote.id()));
+            eq(f.query.cart(BUYER).items().get(0).quantity(), 10);
+
+            // 4) 停用全部 PickupPoint：无总仓自提地址时报 PICKUP_POINT_DISABLED，配置总仓地址后自动回退
+            var pp = f.merchantCases.createPickupPoint(SELLER, f.key(),
+                    new Commands.PickupPointCreate(f.merchant.id(), "临时自提点", "杭州滨江1号", "0571-88880000", "09:00-18:00"));
+            f.merchantCases.updatePickupPoint(SELLER, f.key(),
+                    new Commands.PickupPointUpdate(pp.id(), pp.name(), pp.address(), pp.contactPhone(),
+                            pp.businessHours(), false));
+            reject("PICKUP_POINT_DISABLED", () -> f.checkout.preview(BUYER, f.key(),
+                    new Commands.Preview(List.of(new Commands.Selection(sku1.id(), 5, "")),
+                            new Delivery(DeliveryMethod.PICKUP, "自提人", "13800000000", ""), null, false)));
+            f.merchantCases.saveStorefront(SELLER, f.key(),
+                    new Commands.StorefrontSave(f.merchant.id(), "测试旗舰店", "", "简介", "0571-88889999", "杭州余杭总仓自提台"));
+            var fallbackQuote = f.checkout.preview(BUYER, f.key(),
+                    new Commands.Preview(List.of(new Commands.Selection(sku1.id(), 5, "")),
+                            new Delivery(DeliveryMethod.PICKUP, "自提人", "13800000000", ""), null, false));
+            eq(fallbackQuote.delivery().address(), "杭州余杭总仓自提台");
+            eq(f.query.shop(f.merchant.id()).get("legalName"), "测试清仓商家");
+            @SuppressWarnings("unchecked")
+            var sibs = (List<Map<String, Object>>) f.query.detail(sku1.id()).get("siblingSkus");
+            eq(sibs.get(0).get("fulfillmentMode"), "COMPANY_WAREHOUSE");
+            eq(sibs.get(0).get("deliveryFeeCents"), 300L);
+        });
+        test("T149_pickup_code_lookup_partial_pickup_cross_merchant_and_rate_limit", f -> {
+            var offer = f.offer(1, 1, 20);
+            var q = f.previewPickup(offer.id(), 5);
+            var order = f.checkout.place(BUYER, f.key(), new Commands.PlaceOrder(q.id()));
+            f.paid(order);
+            String lineId = order.lines().get(0).lineId();
+            var sh1 = f.fulfill.ship(SELLER, f.key(),
+                    new Commands.Ship(order.id(), Map.of(lineId, 2), "", "", "1号自提台",
+                            f.time.instant().plusSeconds(3600)));
+            String code1 = f.fulfill.pickupCode(BUYER, sh1.id());
+
+            // 1) 门店按8位提货码反查包裹预览，分批自提不提前完结订单
+            var preview1 = f.fulfill.lookupPickupByCode(SELLER, f.merchant.id(), code1);
+            eq(preview1.get("shipmentId"), sh1.id());
+            eq(preview1.get("orderId"), order.id());
+            eq(preview1.get("willCompleteOrder"), false);
+            @SuppressWarnings("unchecked")
+            var previewLines = (List<Map<String, Object>>) preview1.get("lines");
+            eq(previewLines.get(0).get("shipmentQty"), 2);
+            eq(previewLines.get(0).get("orderedQty"), 5);
+            eq(previewLines.get(0).get("receivedQty"), 0);
+
+            // 2) 跨商家隔离
+            var pOther = f.proof(OTHER, "QUALIFICATION");
+            var m2 = f.merchantCases.apply(OTHER, f.key(),
+                    new Commands.MerchantApply("隔离商家", pOther.id(), Set.of("GENERAL")));
+            m2 = f.merchantCases.reviewMerchant(REVIEWER, f.key(),
+                    new Commands.MerchantReview(m2.id(), true, "通过", "payee-iso"));
+            final String m2Id = m2.id();
+            reject("FORBIDDEN", () -> f.fulfill.lookupPickupByCode(OTHER, f.merchant.id(), code1));
+            reject("INVALID_PICKUP_CODE", () -> f.fulfill.lookupPickupByCode(OTHER, m2Id, code1));
+
+            // 3) 核销第1批包裹后订单仍保持 ACTIVE
+            f.fulfill.pickup(SELLER, f.key(), new Commands.Pickup(sh1.id(), code1));
+            var afterFirst = f.get(TradeOrder.class, order.id());
+            eq(afterFirst.state(), "ACTIVE");
+            eq(afterFirst.received().get(lineId), 2);
+
+            // 4) 备妥第2批剩余3件，预览显示 willCompleteOrder=true；连续 >8 次错码触发 RATE_LIMITED
+            var sh2 = f.fulfill.ship(SELLER, f.key(),
+                    new Commands.Ship(order.id(), Map.of(lineId, 3), "", "", "1号自提台",
+                            f.time.instant().plusSeconds(3600)));
+            String code2 = f.fulfill.pickupCode(BUYER, sh2.id());
+            eq(f.fulfill.lookupPickupByCode(SELLER, f.merchant.id(), code2).get("willCompleteOrder"), true);
+            for (int i = 0; i < 8; i++) {
+                reject("INVALID_PICKUP_CODE",
+                        () -> f.fulfill.lookupPickupByCode(SELLER, f.merchant.id(), "00000000"));
+            }
+            reject("RATE_LIMITED", () -> f.fulfill.lookupPickupByCode(SELLER, f.merchant.id(), code2));
+            reject("RATE_LIMITED", () -> f.fulfill.pickup(SELLER, f.key(), new Commands.Pickup(sh2.id(), code2)));
+            // 5分钟滑动窗口过后自动恢复可核销
+            f.time.add(301);
+            f.fulfill.pickup(SELLER, f.key(), new Commands.Pickup(sh2.id(), code2));
+            eq(f.get(TradeOrder.class, order.id()).state(), "COMPLETED");
+        });
+        test("T150_dropship_dispatch_auto_cancel_on_refund_and_supplier_shipments_pagination_over_120", f -> {
+            var sup = f.suppliers.create(SELLER, f.key(),
+                    new Commands.SupplierCreate(f.merchant.id(), "代发测试厂", "周厂", "13900001111", ""));
+            f.suppliers.setMembers(SELLER, f.key(), new Commands.SupplierMembersSet(sup.id(), Set.of(OTHER.userId())));
+            var img = f.proof(SELLER, "PRODUCT");
+            var dropOffer = f.listings.wholesale(SELLER, f.key(), new Commands.WholesaleCreate(f.merchant.id(),
+                    "spu-drop-150", "sku-drop-150", "代发直邮纸箱", "GENERAL", "箱", 1, 1,
+                    List.of(new WholesaleOffer.Tier(1, 2000)), "", Set.of(DeliveryMethod.SHIP), 0, "代发",
+                    List.of(img.id()), 50, Map.of(), FulfillmentMode.SUPPLIER_DROPSHIP, sup.id(), "SUP-150", 1200L));
+            f.listings.reviewListing(REVIEWER, f.key(),
+                    new Commands.ListingReview(dropOffer.id(), dropOffer.version(), true, "通过"));
+
+            // 1) 代发订单全额退款确认后，PENDING FulfillmentDispatch 自动转为 CANCELLED
+            var order1 = f.order(dropOffer.id(), 3);
+            f.paid(order1);
+            var dispatches = f.query.list(OTHER, "dispatches", "supplier", null, null, null, null).items();
+            eq(dispatches.size(), 1);
+            String disp1Id = ((FulfillmentDispatch) dispatches.get(0)).id();
+            var as = f.after.open(BUYER, f.key(),
+                    new Commands.AfterSalesOpen(order1.id(), "REFUND_ONLY", Map.of(dropOffer.id(), 3), false,
+                            "买家取消代发订单", List.of(f.proof(BUYER, "AFTERSALES").id())));
+            reject("AFTERSALES_BLOCKS_NEW_SHIPMENT", () -> f.fulfill.dispatchShip(OTHER, f.key(),
+                    new Commands.DispatchShip(disp1Id, Map.of(dropOffer.id(), 3), "顺丰", "SF", "SF-BLOCKED")));
+            f.after.review(SELLER, f.key(), new Commands.AfterSalesReview(as.id(), true, "同意全退"));
+            var ref = f.after.requestRefund(SELLER, f.key(), new Commands.AfterSalesId(as.id()));
+            f.after.confirmRefund(FINANCE, f.key(),
+                    new Commands.RefundConfirm(ref.id(), "REF-DISP-150", ref.amountCents()));
+            eq(f.get(TradeOrder.class, order1.id()).state(), "CLOSED");
+            eq(f.get(FulfillmentDispatch.class, disp1Id).state(), "CANCELLED");
+
+            // 2) 超过 120 条自营仓包裹后，供应商 shipments 分页仍可在单页扫描内精确返回代发包裹
+            var whOffer = f.offer(1, 1, 200);
+            var whOrder = f.order(whOffer.id(), 125);
+            f.paid(whOrder);
+            String whLineId = whOrder.lines().get(0).lineId();
+            for (int i = 0; i < 125; i++) {
+                f.fulfill.ship(SELLER, f.key(),
+                        new Commands.Ship(whOrder.id(), Map.of(whLineId, 1), "顺丰", "WH-" + i, null, null));
+            }
+            var order2 = f.order(dropOffer.id(), 2);
+            f.paid(order2);
+            var disp2 = (FulfillmentDispatch) f.query
+                    .list(OTHER, "dispatches", "supplier", null, null, null, "PENDING").items().get(0);
+            var supShip = f.fulfill.dispatchShip(OTHER, f.key(),
+                    new Commands.DispatchShip(disp2.id(), Map.of(dropOffer.id(), 2), "中通", "ZTO", "ZTO-SUP-150"));
+            var supShipPage = f.query.list(OTHER, "shipments", "supplier", null, null, null, null);
+            eq(supShipPage.items().size(), 1);
+            eq(((Shipment) supShipPage.items().get(0)).id(), supShip.id());
+        });
+        test("T151_partial_refund_red_flushed_invoice_allows_net_balance_rerequest", f -> {
+            f.makeSelfOperated();
+            var offer = f.offer(1, 1, 20);
+            var order = f.order(offer.id(), 3); // 3000 + 300 freight = 3300
+            f.paid(order);
+            var req1 = f.invoices.request(BUYER, f.key(), new Commands.InvoiceRequestCreate(order.id(), null, "NORMAL",
+                    "ENTERPRISE", "红冲重开测试公司", "91330100MA27X77777", "fin@co.com", "", "", "", ""));
+            eq(req1.amountCents(), 3300L);
+            var bluePdf1 = f.invoicePdf(FINANCE);
+            f.invoices.issue(FINANCE, f.key(), new Commands.InvoiceIssue(req1.id(), "BLUE-151-001", bluePdf1.id()));
+
+            // 部分退款 1 件 (1000 分) -> RED_FLUSH_REQUIRED -> RED_FLUSHED
+            var as = f.refund(order, 1);
+            f.after.review(SELLER, f.key(), new Commands.AfterSalesReview(as.id(), true, "同意退1件"));
+            var ref = f.after.requestRefund(SELLER, f.key(), new Commands.AfterSalesId(as.id()));
+            f.after.confirmRefund(FINANCE, f.key(),
+                    new Commands.RefundConfirm(ref.id(), "REF-151-1", ref.amountCents()));
+            var redPdf = f.invoicePdf(FINANCE);
+            var flushed = f.invoices.markRedFlushed(FINANCE, f.key(),
+                    new Commands.InvoiceMarkRedFlushed(req1.id(), "RED-151-001", redPdf.id()));
+            eq(flushed.state(), "RED_FLUSHED");
+
+            // 净额 2300 > 0：允许重提开票申请并保留历史红冲审计字段
+            var req2 = f.invoices.request(BUYER, f.key(), new Commands.InvoiceRequestCreate(order.id(), null, "NORMAL",
+                    "ENTERPRISE", "红冲重开新抬头公司", "91330100MA27X77778", "new@co.com", "", "", "", ""));
+            eq(req2.state(), "REQUESTED");
+            eq(req2.amountCents(), 2300L);
+            eq(req2.title(), "红冲重开新抬头公司");
+            eq(req2.redFlushInvoiceNo(), "RED-151-001");
+            eq(req2.redFlushEvidenceId(), redPdf.id());
+            eq(f.ops.authorizedEvidence(BUYER, redPdf.id()).id(), redPdf.id());
+
+            var bluePdf2 = f.invoicePdf(FINANCE);
+            var reissued = f.invoices.issue(FINANCE, f.key(),
+                    new Commands.InvoiceIssue(req2.id(), "BLUE-151-002", bluePdf2.id()));
+            eq(reissued.state(), "ISSUED");
+            eq(reissued.amountCents(), 2300L);
+            eq(reissued.invoiceNo(), "BLUE-151-002");
+            eq(reissued.redFlushInvoiceNo(), "RED-151-001");
+            eq(f.ops.authorizedEvidence(BUYER, bluePdf2.id()).id(), bluePdf2.id());
+            eq(f.ops.authorizedEvidence(BUYER, redPdf.id()).id(), redPdf.id());
+        });
+        test("T152_corporate_bank_payment_extends_reservation_to_72h_without_premature_closing", f -> {
+            var offer = f.offer(1, 1, 10);
+            var order = f.order(offer.id(), 2);
+            Instant initialExpiry = order.expiresAt();
+            f.time.add(600); // 下单10分钟后选择对公转账
+            var bankPay = f.pay.create(BUYER, f.key(), new Commands.PaymentCreate(order.id(), "BANK"));
+            var extendedOrder = f.get(TradeOrder.class, order.id());
+            var extendedHold = f.get(StockReservation.class, order.id());
+            yes(extendedOrder.expiresAt().isAfter(initialExpiry));
+            eq(extendedOrder.expiresAt(), f.time.instant().plus(Duration.ofHours(72)));
+            eq(extendedHold.expiresAt(), extendedOrder.expiresAt());
+
+            // 超过原30m锁库窗口（推进2小时），跑批不得误判超时关单
+            f.time.add(7200);
+            f.jobs.expire();
+            eq(f.get(TradeOrder.class, order.id()).state(), "PENDING_PAYMENT");
+
+            // 上传水单再次顺延至当前时间 + 72h，24小时后财务审核入账正常成交而非 PAYMENT_EXCEPTION
+            var ev = f.proof(BUYER, "PAYMENT");
+            var voucher = f.pay.voucher(BUYER, f.key(),
+                    new Commands.VoucherSubmit(bankPay.id(), List.of(ev.id()), "对公电汇水单"));
+            f.time.add(24 * 3600);
+            f.jobs.expire();
+            eq(f.get(TradeOrder.class, order.id()).state(), "PENDING_PAYMENT");
+            f.pay.verifyBank(FINANCE, f.key(),
+                    new Commands.BankVerify(voucher.id(), true, "BANK-TX-72H-OK", bankPay.amountCents(),
+                            bankPay.payeeRef(), f.time.instant()));
+            var paidOrder = f.get(TradeOrder.class, order.id());
+            eq(paidOrder.state(), "ACTIVE");
+            eq(paidOrder.paymentState(), "PAID");
+            eq(f.get(StockReservation.class, order.id()).state(), "CONFIRMED");
+        });
+        test("T153_wechat_shipping_carrier_mapping_tracking_resync_live_login_guard_and_csv_sanitizer", f -> {
+            // 1) 中文快递名自动映射标准微信编码，显式 carrierCode 优先，且更正单号重入队 PENDING 重传
+            eq(WechatShippingSync.resolveExpressCompany("", "顺丰速运"), "SF");
+            eq(WechatShippingSync.resolveExpressCompany("", "中通快递"), "ZTO");
+            eq(WechatShippingSync.resolveExpressCompany("", "圆通速递"), "YTO");
+            eq(WechatShippingSync.resolveExpressCompany("", "申通"), "STO");
+            eq(WechatShippingSync.resolveExpressCompany("", "韵达"), "YD");
+            eq(WechatShippingSync.resolveExpressCompany("", "极兔速递"), "JTSD");
+            eq(WechatShippingSync.resolveExpressCompany("", "京东物流"), "JD");
+            eq(WechatShippingSync.resolveExpressCompany("", "德邦快递"), "DBL");
+            eq(WechatShippingSync.resolveExpressCompany("", "中国邮政EMS"), "EMS");
+            eq(WechatShippingSync.resolveExpressCompany("", "跨越速运"), "KYE");
+            eq(WechatShippingSync.resolveExpressCompany("", "安能物流"), "ANE");
+            eq(WechatShippingSync.resolveExpressCompany("CUSTOM_CODE", "顺丰速运"), "CUSTOM_CODE");
+
+            f.db.transact(tx -> {
+                var u = tx.get(UserAccount.class, BUYER.userId());
+                tx.save(new UserAccount(u.id(), u.version() + 1, u.login(), u.passwordHash(), "wx_openid_153",
+                        u.platformRoles(), u.enabled()), u.version());
+                return null;
+            });
+            var uploads = new ArrayList<WechatShippingPort.UploadCommand>();
+            var wxShip = new WechatShippingSyncCases(f.s, new WechatShippingPort() {
+                public boolean configured() {
+                    return true;
+                }
+                public UploadResult upload(UploadCommand c) {
+                    uploads.add(c);
+                    return new UploadResult(true, 0, "ok", "rid-" + uploads.size());
+                }
+            });
+            f.jobs.attachWechatShipping(wxShip);
+            var offer = f.offer(1, 1, 10);
+            var order = f.order(offer.id(), 1);
+            f.db.transact(tx -> {
+                var cur = tx.get(TradeOrder.class, order.id());
+                tx.save(new PaymentOrder("pay_" + order.id(), 0, BUYER.userId(), f.merchant.id(), order.id(), "WECHAT",
+                        cur.payeeRef(), order.totalCents(), "SUCCEEDED", "4200001530001", f.time.instant(), 0), -1);
+                tx.save(cur.paid(), cur.version());
+                return null;
+            });
+            var sh = f.fulfill.ship(SELLER, f.key(),
+                    new Commands.Ship(order.id(), Map.of(order.lines().get(0).lineId(), 1), "顺丰速运", "SF-OLD-1", null,
+                            null, null));
+            f.jobs.dispatch();
+            eq(wxShip.sweep().get("synced"), 1);
+            eq(uploads.get(0).expressCompany(), "SF");
+            eq(uploads.get(0).trackingNo(), "SF-OLD-1");
+
+            f.fulfill.correctTracking(SELLER, f.key(),
+                    new Commands.CorrectTracking(sh.id(), "中通快递", null, "ZTO-NEW-2", "录错快递更正"));
+            var requeued = f.get(WechatShippingSync.class, WechatShippingSync.idForShipment(sh.id()));
+            eq(requeued.state(), "PENDING");
+            eq(requeued.attempts(), 0);
+            eq(requeued.expressCompany(), "ZTO");
+            eq(requeued.trackingNo(), "ZTO-NEW-2");
+            f.jobs.dispatch();
+            eq(wxShip.sweep().get("synced"), 1);
+            eq(uploads.size(), 2);
+            eq(uploads.get(1).expressCompany(), "ZTO");
+            eq(uploads.get(1).trackingNo(), "ZTO-NEW-2");
+
+            // 2) bootstrap 防抢注提权 + LIVE_MODE 系统保留名拦截 + CSV 前导空白公式注入防御
+            f.identity.register("preexisting_buyer", "BuyerSecret12345!");
+            boolean blockedTakeover = false;
+            try {
+                f.identity.bootstrap("preexisting_buyer", "WrongBootstrapPass123!");
+            } catch (IllegalStateException expected) {
+                blockedTakeover = expected.getMessage().contains("preexisting_buyer");
+            }
+            yes(blockedTakeover);
+            var validBoot = f.identity.bootstrap("preexisting_buyer", "BuyerSecret12345!");
+            yes(f.s.uow.readOnly(tx -> f.s.platformRolesForUser(tx, validBoot.id())).contains("ADMIN"));
+
+            var liveSettings = new Settings(true, Set.of("GENERAL"), true, false, "APPROVAL-1", "CAT-1",
+                    Duration.ofMinutes(30), Duration.ofMinutes(5), Duration.ofDays(7));
+            var liveSupport = new CaseSupport(new MemoryUnitOfWork(), f.json, f.s.security, f.time, liveSettings);
+            var liveIdentity = new IdentityCases(liveSupport, c -> "", new AuthorizationCases(liveSupport));
+            for (String reserved : List.of("admin", "market_admin", "root", "system", "demo_shop", "buyer_demo_01")) {
+                reject("RESERVED_LOGIN", () -> liveIdentity.register(reserved, "ValidPassw0rd123!"));
+            }
+
+            eq(SupplierReconciliationQueryService.csvCell("  =cmd|'/C calc'!A0"), "'  =cmd|'/C calc'!A0");
+            eq(SupplierReconciliationQueryService.csvCell("\t@SUM(A1:A2)"), "\"'\t@SUM(A1:A2)\"");
+            eq(SupplierReconciliationQueryService.csvCell(" \n+1+2"), "\"' \n+1+2\"");
+        });
+        check("T154_batch_findall_and_enriched_query_views_single_read_transaction", () -> {
+            var readTxCount = new AtomicInteger();
+            var findAllCount = new AtomicInteger();
+            var countingDb = new MemoryUnitOfWork() {
+                @Override
+                public synchronized <T> T readOnly(Function<ReadRepository, T> work) {
+                    readTxCount.incrementAndGet();
+                    return super.readOnly(delegate -> work.apply(new ReadRepository() {
+                        public <A extends Aggregate> Optional<A> find(Class<A> type, String id) {
+                            return delegate.find(type, id);
+                        }
+                        public <A extends Aggregate> Map<String, A> findAll(Class<A> type, Collection<String> ids) {
+                            findAllCount.incrementAndGet();
+                            return delegate.findAll(type, ids);
+                        }
+                        public <A extends Aggregate> List<A> query(Class<A> type, Repository.Query q) {
+                            return delegate.query(type, q);
+                        }
+                        public List<String> searchCatalogIds(Repository.CatalogQuery q) {
+                            return delegate.searchCatalogIds(q);
+                        }
+                    }));
+                }
+            };
+            try (var f = new Fixture(countingDb)) {
+                f.makeSelfOperated();
+                f.merchantCases.saveStorefront(SELLER, f.key(),
+                        new Commands.StorefrontSave(f.merchant.id(), "自营严选总仓", "", "简介", "400-800-0001", "杭州总仓"));
+                f.merchantCases.createPickupPoint(SELLER, f.key(),
+                        new Commands.PickupPointCreate(f.merchant.id(), "城东自提点", "杭州九堡1号", "0571-11112222",
+                                "09:00-18:00"));
+                var off = f.offer(2, 2, 30);
+                var lot = f.lot("TAKE_ALL", 5);
+
+                readTxCount.set(0);
+                findAllCount.set(0);
+                var enrichedListings = f.query.list(SELLER, "listings", "merchant", f.merchant.id(), null, null, null,
+                        null, true);
+                eq(readTxCount.get(), 1);
+                yes(findAllCount.get() >= 4);
+                eq(enrichedListings.items().size(), 2);
+                @SuppressWarnings("unchecked")
+                var firstRow = (Map<String, Object>) enrichedListings.items().get(0);
+                yes(firstRow.get("_detail") != null);
+                yes(firstRow.get("_inventory") != null);
+                eq(firstRow.get("_merchantName"), "自营严选总仓");
+                eq(firstRow.get("_sellerType"), "SELF_OPERATED");
+                eq(firstRow.get("_merchantActive"), true);
+
+                // 未传 enrich=true 保持原聚合类型返回
+                var rawListings = f.query.list(SELLER, "listings", "merchant", f.merchant.id(), null, null, null);
+                yes(rawListings.items().get(0) instanceof Listing);
+
+                // merchants / quotes / aftersales enrich=true 与 orderId 精确过滤
+                var enrichedMerchants = f.query.list(REVIEWER, "merchants", "platform", null, null, null, null, null,
+                        true);
+                @SuppressWarnings("unchecked")
+                var mRow = (Map<String, Object>) enrichedMerchants.items().get(0);
+                eq(mRow.get("_shopName"), "自营严选总仓");
+                eq(mRow.get("_pickupPointCount"), 1);
+
+                f.quotations.requestQuote(BUYER, f.key(), new Commands.QuoteRequest(lot.id(), 1, "诚意包批"));
+                var enrichedQuotes = f.query.list(BUYER, "quotes", "buyer", null, null, null, null, null, true);
+                @SuppressWarnings("unchecked")
+                var qRow = (Map<String, Object>) enrichedQuotes.items().get(0);
+                eq(qRow.get("_lotTitle"), lot.title());
+                @SuppressWarnings("unchecked")
+                var qLot = (Map<String, Object>) qRow.get("_lot");
+                yes(!qLot.containsKey("supplierCostCents"));
+
+                var o1 = f.order(off.id(), 2);
+                f.paid(o1);
+                var o2 = f.order(off.id(), 2);
+                f.paid(o2);
+                var as1 = f.refund(o1, 2);
+                f.after.review(SELLER, f.key(), new Commands.AfterSalesReview(as1.id(), true, "同意"));
+                f.after.requestRefund(SELLER, f.key(), new Commands.AfterSalesId(as1.id()));
+                var enrichedAs = f.query.list(SUPPORT, "aftersales", "platform", null, null, null, null, null, true);
+                @SuppressWarnings("unchecked")
+                var asRow = (Map<String, Object>) enrichedAs.items().get(0);
+                yes(((TradeOrder) asRow.get("_order")).delivery().phone().contains("****"));
+                yes(asRow.get("_refund") != null);
+
+                eq(f.query.list(BUYER, "payments", "buyer", null, null, null, null, o1.id(), false).items().size(), 1);
+                eq(f.query.list(BUYER, "refunds", "buyer", null, null, null, null, o1.id(), false).items().size(), 1);
+                eq(f.query.list(BUYER, "refunds", "buyer", null, null, null, null, o2.id(), false).items().size(), 0);
             }
         });
         System.out.println("RESULT passed=" + passed + " failed=" + failed);

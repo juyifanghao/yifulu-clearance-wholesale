@@ -84,4 +84,23 @@ public record WechatShippingSync(
                 logisticsType, expressCompany, trackingNo, "PENDING", 0, "",
                 providerTraceId, now, syncedAt, now);
     }
+
+    public WechatShippingSync updateCorrectedTracking(String nextExpressCompany, String nextTrackingNo, Instant now) {
+        String resolvedCompany = nextExpressCompany == null ? "" : nextExpressCompany.strip();
+        String resolvedTracking = nextTrackingNo == null ? "" : nextTrackingNo.strip();
+        String nextState = state.equals("SKIPPED_NON_WECHAT") ? "SKIPPED_NON_WECHAT" : "PENDING";
+        return new WechatShippingSync(
+                id, version + 1, buyerUserId, merchantId, orderId, shipmentId, paymentId, transactionId,
+                logisticsType, resolvedCompany, resolvedTracking, nextState, 0, "",
+                providerTraceId, now, syncedAt, now);
+    }
+
+    public static String resolveExpressCompany(String carrierCode, String carrierName) {
+        if (carrierCode != null && !carrierCode.isBlank())
+            return carrierCode.strip();
+        String inferred = Shipment.inferCarrierCode(carrierName);
+        if (!inferred.isEmpty())
+            return inferred;
+        return carrierName == null ? "" : carrierName.strip();
+    }
 }

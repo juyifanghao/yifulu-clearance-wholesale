@@ -1,5 +1,6 @@
 package com.yifulu.market.app;
 import com.yifulu.market.cases.*;
+import com.yifulu.market.domain.fulfillment.WechatShippingPort;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.infrastructure.json.*;
 import com.yifulu.market.infrastructure.persistence.*;
@@ -21,9 +22,12 @@ public final class RuntimeWiring implements AutoCloseable {
     public final LogisticsQueryCases logistics;
     private final UnitOfWork uow;
     public RuntimeWiring(Map<String, String> env) {
-        this(env, null);
+        this(env, null, null);
     }
     public RuntimeWiring(Map<String, String> env, DataSource mysqlPool) {
+        this(env, mysqlPool, null);
+    }
+    public RuntimeWiring(Map<String, String> env, DataSource mysqlPool, WechatShippingPort shippingPortOverride) {
         boolean live = Boolean.parseBoolean(env.getOrDefault("LIVE_MODE", "false"));
         String backend = env.getOrDefault("STORE_BACKEND", "file");
         boolean wechatSimulator = wechatPaySimulatorEnabled(env, live);
@@ -51,14 +55,16 @@ public final class RuntimeWiring implements AutoCloseable {
                 Boolean.parseBoolean(env.getOrDefault("TEST_PAYMENTS_ENABLED", live ? "false" : "true")),
                 env.get("FUNDS_APPROVAL_REF"), env.get("CATEGORY_APPROVAL_REF"),
                 Duration.ofMinutes(Long.parseLong(env.getOrDefault("RESERVATION_MINUTES", "30"))),
-                Duration.ofMinutes(5), Duration.ofDays(7));
+                Duration.ofMinutes(5), Duration.ofDays(7),
+                Duration.ofMinutes(Long.parseLong(env.getOrDefault("BANK_RESERVATION_TTL_MINUTES", "4320"))));
         support = new CaseSupport(uow, codec, security, Clock.systemUTC(), settings);
         var authorization = new AuthorizationCases(support);
         identity = new IdentityCases(support,
                 new WechatIdentityAdapter(env.get("WECHAT_APP_ID"), env.get("WECHAT_APP_SECRET"), codec),
                 authorization);
-        if (env.containsKey("BOOTSTRAP_ADMIN_LOGIN"))
-            identity.bootstrap(required(env, "BOOTSTRAP_ADMIN_LOGIN"), required(env, "BOOTSTRAP_ADMIN_PASSWORD"));
+        String bootstrapLogin = env.get("BOOTSTRAP_ADMIN_LOGIN");
+        if (bootstrapLogin != null && !bootstrapLogin.isBlank())
+            identity.bootstrap(bootstrapLogin, required(env, "BOOTSTRAP_ADMIN_PASSWORD"));
         authorization.migrateLegacyRoles();
         com.yifulu.market.domain.payment.WechatPayPort gateway = wechatSimulator
                 ? new WechatPaySimulator(dataDir.resolve("wechat-pay-simulator.json"), codec, Clock.systemUTC())
@@ -78,7 +84,9 @@ public final class RuntimeWiring implements AutoCloseable {
         var invoices = new InvoiceCases(support);
         var queries = new QueryFacade(support);
         wechatShipping = new WechatShippingSyncCases(support,
-                WechatShippingAdapter.fromEnvironment(env, codec, Clock.systemUTC()));
+                shippingPortOverride != null
+                        ? shippingPortOverride
+                        : WechatShippingAdapter.fromEnvironment(env, codec, Clock.systemUTC()));
         logistics = new LogisticsQueryCases(support,
                 LogisticsAdapterFactory.trackingFromEnvironment(env, live, codec, Clock.systemUTC(), null),
                 LogisticsAdapterFactory.waybillFromEnvironment(env, live, codec, null));

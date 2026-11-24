@@ -56,4 +56,23 @@ public record Cart(String id, long version, String ownerId, List<Item> items) im
         }
         return new Cart(id, version + 1, ownerId, updated);
     }
+    public Cart deductOrdered(Map<String, Integer> orderedByListingId) {
+        if (orderedByListingId == null || orderedByListingId.isEmpty() || items.isEmpty())
+            return this;
+        var updated = new ArrayList<Item>(items.size());
+        boolean changed = false;
+        for (var existing : items) {
+            Integer ordered = orderedByListingId.get(existing.listingId());
+            if (ordered == null || ordered <= 0) {
+                updated.add(existing);
+            } else if (existing.quantity() <= ordered) {
+                changed = true;
+            } else {
+                changed = true;
+                updated.add(new Item(existing.listingId(), existing.merchantId(), existing.quantity() - ordered,
+                        existing.seenVersion(), existing.selected()));
+            }
+        }
+        return changed ? new Cart(id, version + 1, ownerId, updated) : this;
+    }
 }

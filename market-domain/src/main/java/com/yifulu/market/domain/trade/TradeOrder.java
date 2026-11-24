@@ -44,6 +44,15 @@ public record TradeOrder(String id, long version, String ownerId, String merchan
         require(state.equals("PENDING_PAYMENT") && paymentState.equals("UNPAID"), "ORDER_NOT_PAYABLE");
         return copy("ACTIVE", "PAID", shipped, received, refundBudget);
     }
+    public TradeOrder extendDeadline(Instant candidateExpiresAt) {
+        require(state.equals("PENDING_PAYMENT") && paymentState.equals("UNPAID"), "ORDER_NOT_PAYABLE");
+        Checks.notNull(candidateExpiresAt, "EXPIRES_AT");
+        if (!candidateExpiresAt.isAfter(expiresAt))
+            return this;
+        return new TradeOrder(id, version + 1, ownerId, merchantId, scene, lines, goodsCents, freightCents, totalCents,
+                delivery, payeeRef, state, paymentState, shipped, received, refundBudget, createdAt,
+                candidateExpiresAt);
+    }
     public TradeOrder paymentException() {
         require(!paymentState.equals("PAID"), "ORDER_ALREADY_PAID");
         return copy("PAYMENT_EXCEPTION", "CAPTURED_EXCEPTION", shipped, received, refundBudget);

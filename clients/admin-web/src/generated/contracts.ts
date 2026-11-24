@@ -76,10 +76,22 @@ export interface CommandsBankVerify {
   voucherId: string;
 }
 
+export interface CommandsCartBatchChange {
+  expectedVersion?: number | null;
+  items: Array<CommandsCartItemMutation>;
+}
+
 export interface CommandsCartChange {
   expectedVersion: number;
   listingId: string;
   quantity: number;
+  selected?: boolean | null;
+}
+
+export interface CommandsCartItemMutation {
+  delta?: number | null;
+  listingId: string;
+  quantity?: number | null;
   selected?: boolean | null;
 }
 
@@ -287,6 +299,11 @@ export interface CommandsPickup {
   shipmentId: string;
 }
 
+export interface CommandsPickupLookup {
+  code: string;
+  merchantId: string;
+}
+
 export interface CommandsPickupPointCreate {
   address: string;
   businessHours?: string | null;
@@ -310,6 +327,7 @@ export interface CommandsPlaceOrder {
 
 export interface CommandsPreview {
   delivery: Delivery;
+  fromCart?: boolean | null;
   pickupPointId?: string | null;
   selections: Array<CommandsSelection>;
 }
@@ -578,6 +596,7 @@ export const COMMAND_NAMES = [
   "aftersales.withdraw",
   "appointment.reply",
   "appointment.request",
+  "cart.batchChange",
   "cart.change",
   "category.save",
   "checkout.preview",
@@ -652,6 +671,7 @@ export interface CommandPayloads {
   "aftersales.withdraw": CommandsAfterSalesId;
   "appointment.reply": CommandsAppointmentReply;
   "appointment.request": CommandsAppointmentCreate;
+  "cart.batchChange": CommandsCartBatchChange;
   "cart.change": CommandsCartChange;
   "category.save": CommandsCategorySave;
   "checkout.preview": CommandsPreview;
