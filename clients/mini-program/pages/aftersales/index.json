@@ -1,3 +1,4 @@
 {
-  "navigationBarTitleText": "售后服务"
+  "navigationBarTitleText": "售后与退款",
+  "enablePullDownRefresh": true
 }

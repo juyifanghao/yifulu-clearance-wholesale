@@ -62,7 +62,7 @@ function request(path, method = "GET", data, headers = {}) {
         reject(error);
       },
       fail() {
-        const e = new Error("网络未确认结果。请重试原操作，不要重新创建交易。");
+        const e = new Error("网络响应超时，请直接点击重试（不会重复扣款或重下订单）");
         e.network = true;
         reject(e);
       },
@@ -101,7 +101,7 @@ function command(name, body, scope = name) {
   );
   if (!entry) {
     if (list.length >= 60)
-      return Promise.reject(new Error("待确认操作过多，请先核对订单记录"));
+      return Promise.reject(new Error("待确认操作较多，请先刷新核对订单记录"));
     entry = { scope, name, fingerprint, key: uid() };
     list.push(entry);
     wx.setStorageSync(storage, list);
@@ -148,7 +148,7 @@ async function all(view, extra = {}) {
     if (!page.nextCursor) return items;
     cursor = page.nextCursor;
   }
-  throw new Error("数据超过当前页面上限，请使用分页查询，不显示不完整汇总");
+  throw new Error("记录较多，请按状态筛选查看最近记录");
 }
 async function upload(purpose) {
   const chosen = await new Promise((resolve, reject) =>
@@ -161,18 +161,19 @@ async function upload(purpose) {
   );
   const file = chosen.tempFiles[0];
   if (file.size > 2 * 1024 * 1024)
-    throw new Error("图片不得超过 2MB，请先压缩为 JPEG 或 PNG");
+    throw new Error("单张图片不能超过 2MB，请压缩后上传");
   const bytes = wx.getFileSystemManager().readFileSync(file.tempFilePath);
   const data = new Uint8Array(bytes);
   let mediaType;
   if (data[0] === 0x89 && data[1] === 0x50) mediaType = "image/png";
   else if (data[0] === 0xff && data[1] === 0xd8) mediaType = "image/jpeg";
-  else throw new Error("仅支持 JPEG / PNG 图片");
-  return command(
+  else throw new Error("仅支持上传 JPG 或 PNG 格式图片");
+  const uploaded = await command(
     "evidence.upload",
     { mediaType, base64: wx.arrayBufferToBase64(bytes), purpose },
     "upload." + uid(),
   );
+  return Object.assign({}, uploaded, { tempFilePath: file.tempFilePath || "" });
 }
 function shipmentTracking(shipmentId) {
   return request("/api/shipments/" + encodeURIComponent(shipmentId) + "/tracking");
@@ -189,7 +190,7 @@ async function openEvidencePdf(evidenceId) {
     }),
   );
   if (downloaded.statusCode !== 200) {
-    throw new Error("电子发票文件下载失败（HTTP " + downloaded.statusCode + "）");
+    throw new Error("电子发票文件下载失败，请稍后重试");
   }
   await new Promise((resolve, reject) =>
     wx.openDocument({

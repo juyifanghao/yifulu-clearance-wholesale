@@ -19,10 +19,24 @@ function normalizePickupPoints(rawList, activeId) {
   return { list, chosenId, selected };
 }
 
+function persistContactDraft(receiver, phone, address) {
+  if (!receiver && !phone && !address) return;
+  try {
+    wx.setStorageSync("market.checkout.contact", {
+      receiver: receiver || "",
+      phone: phone || "",
+      address: address || "",
+    });
+  } catch (ignored) {}
+}
+
 Page({
   data: {
     selections: [],
     previewItems: [],
+    estGoodsText: "",
+    hasNegotiated: false,
+    canChooseAddress: typeof wx.chooseAddress === "function",
     shopName: "",
     shopMeta: null,
     shopPickupAddress: "",
@@ -46,7 +60,10 @@ Page({
   onLoad() {
     const selections = wx.getStorageSync("market.checkout.selections") || [];
     const savedContact = wx.getStorageSync("market.checkout.contact");
-    const init = { selections };
+    const init = {
+      selections,
+      canChooseAddress: typeof wx.chooseAddress === "function",
+    };
     if (savedContact && typeof savedContact === "object") {
       if (savedContact.receiver) init.receiver = savedContact.receiver;
       if (savedContact.phone) init.phone = savedContact.phone;
@@ -60,6 +77,12 @@ Page({
   onShow() {
     if (api && typeof api.requireLogin === "function") {
       api.requireLogin();
+    }
+  },
+  onUnload() {
+    if (this._previewTimer && typeof clearTimeout === "function") {
+      clearTimeout(this._previewTimer);
+      this._previewTimer = null;
     }
   },
   canAutoPreview() {
@@ -81,6 +104,18 @@ Page({
     }
     return Promise.resolve();
   },
+  schedulePreview() {
+    if (typeof setTimeout !== "function") return;
+    if (this._previewTimer && typeof clearTimeout === "function") {
+      clearTimeout(this._previewTimer);
+    }
+    this._previewTimer = setTimeout(() => {
+      this._previewTimer = null;
+      if (!this.data.quote && !this.data.busy && this.canAutoPreview()) {
+        this.preview();
+      }
+    }, 480);
+  },
   async loadContext(selections) {
     try {
       const details = await Promise.all(
@@ -91,6 +126,9 @@ Page({
         ),
       );
       const valid = details.filter(Boolean);
+      let estGoodsCents = 0;
+      let hasPriceEstimate = false;
+      let hasNegotiated = false;
       const previewItems = selections.map((s, idx) => {
         const d = details[idx];
         const unit = d
@@ -100,12 +138,31 @@ Page({
               : "件"
             : d.unit || "件"
           : "件";
+        const imgs = d ? ui.images(d) : [];
+        let lineEstText = "";
+        if (s.quotationId) {
+          hasNegotiated = true;
+        } else if (d && d.priceCents !== undefined && d.priceCents !== null) {
+          const hitTier =
+            d.scene === "WHOLESALE" ? ui.matchedTier(d.tiers, s.quantity) : null;
+          const unitCents = hitTier ? hitTier.unitPriceCents : Number(d.priceCents || 0);
+          const mult =
+            d.scene === "CLEARANCE" && d.saleMode === "TAKE_ALL"
+              ? 1
+              : Number(s.quantity || 1);
+          const sub = unitCents * mult;
+          estGoodsCents += sub;
+          hasPriceEstimate = true;
+          lineEstText = money(sub);
+        }
         return {
           listingId: s.listingId,
           title: (d && d.title) || "待结算商品",
+          thumb: imgs[0] || "",
           specSummary: d ? ui.specText(d.specs) : "",
           quantity: s.quantity,
           unit,
+          lineEstText,
           negotiated: !!s.quotationId,
         };
       });
@@ -153,6 +210,8 @@ Page({
       );
       this.setData({
         previewItems,
+        estGoodsText: hasPriceEstimate ? money(estGoodsCents) : "",
+        hasNegotiated,
         shopName,
         shopMeta: sellerType ? { sellerType } : null,
         shopPickupAddress,
@@ -177,7 +236,33 @@ Page({
     }
   },
   input(e) {
-    this.setData(Object.assign(form(e), { quote: null }));
+    const patch = Object.assign(form(e), { quote: null });
+    this.setData(patch);
+    persistContactDraft(this.data.receiver, this.data.phone, this.data.address);
+    this.schedulePreview();
+  },
+  importWechatAddress() {
+    if (typeof wx.chooseAddress !== "function") return;
+    wx.chooseAddress({
+      success: (res) => {
+        const receiver = res.userName || this.data.receiver || "";
+        const phone = res.telNumber || this.data.phone || "";
+        const fullAddr = [
+          res.provinceName,
+          res.cityName,
+          res.countyName,
+          res.detailInfo,
+        ]
+          .filter(Boolean)
+          .join("");
+        const address = fullAddr || this.data.address || "";
+        persistContactDraft(receiver, phone, address);
+        this.setData({ receiver, phone, address, quote: null });
+        if (this.canAutoPreview()) {
+          this.preview();
+        }
+      },
+    });
   },
   pickMethod(e) {
     const next = e.currentTarget.dataset.method;
@@ -234,6 +319,10 @@ Page({
     return Promise.resolve();
   },
   preview() {
+    if (this._previewTimer && typeof clearTimeout === "function") {
+      clearTimeout(this._previewTimer);
+      this._previewTimer = null;
+    }
     return run(this, async () => {
       let payload;
       if (this.data.method === "PICKUP") {
@@ -277,23 +366,20 @@ Page({
           },
         };
       }
-      if (this.data.receiver || this.data.phone || this.data.address) {
-        try {
-          wx.setStorageSync("market.checkout.contact", {
-            receiver: this.data.receiver || "",
-            phone: this.data.phone || "",
-            address: this.data.address || "",
-          });
-        } catch (ignored) {}
-      }
+      persistContactDraft(this.data.receiver, this.data.phone, this.data.address);
       const q = await api.command("checkout.preview", payload);
       const pricingMap = {};
       for (const p of q.pricingBreakdown || []) {
         pricingMap[p.lineId] = p;
       }
+      const thumbMap = {};
+      for (const p of this.data.previewItems || []) {
+        if (p.thumb) thumbMap[p.listingId] = p.thumb;
+      }
       const lines = (q.lines || []).map((x) => {
         const p = pricingMap[x.lineId] || null;
         return Object.assign({}, x, {
+          thumb: thumbMap[x.lineId] || "",
           goodsText: money(x.goodsCents),
           unitPriceText: p ? money(p.unitPriceCents) : "",
           explain: p ? ui.humanizeExplain(p.explain) : "",
@@ -323,17 +409,42 @@ Page({
       await this.preview();
       if (!this.data.quote || this.data.error) return;
     }
-    return run(this, async () => {
-      const result = await api.command(
-        "order.place",
-        { checkoutQuoteId: this.data.quote.id },
-        "place." + this.data.quote.id,
-      );
-      wx.removeStorageSync("market.checkout.selections");
-      ui.go("/pages/order/index?id=" + encodeURIComponent(result.id), {
-        redirect: true,
-      });
+    let staleQuote = false;
+    await run(this, async () => {
+      try {
+        const result = await api.command(
+          "order.place",
+          { checkoutQuoteId: this.data.quote.id },
+          "place." + this.data.quote.id,
+        );
+        wx.removeStorageSync("market.checkout.selections");
+        ui.go("/pages/order/index?id=" + encodeURIComponent(result.id), {
+          redirect: true,
+        });
+      } catch (e) {
+        if (
+          e &&
+          (e.code === "CHECKOUT_QUOTE_EXPIRED" ||
+            e.code === "CHECKOUT_CHANGED_REPREVIEW") &&
+          this.data.selections &&
+          this.data.selections.length
+        ) {
+          staleQuote = true;
+          return;
+        }
+        throw e;
+      }
     });
+    if (staleQuote) {
+      this.setData({ quote: null });
+      await this.preview();
+      if (!this.data.error && typeof wx.showToast === "function") {
+        wx.showToast({
+          title: "报价已刷新，请确认最新金额后再次提交",
+          icon: "none",
+        });
+      }
+    }
   },
   backCart() {
     ui.go("/pages/cart/index");

@@ -1,4 +1,4 @@
-<!-- 1688 双列商业级商品卡片：首页、清仓、批发、店铺共用。 -->
+<!-- 1688 / 快驴级双列商品卡片与骨架屏：首页、清仓、批发、店铺共用。 -->
 <template name="goodsCard">
   <view class="goods-card {{item.soldOut ? 'sold-out' : ''}}" bindtap="openDetail" data-id="{{item.id}}">
     <view class="goods-cover-wrap">
@@ -14,23 +14,45 @@
         <view class="goods-title">{{item.title}}</view>
         <view class="goods-pills">
           <text wx:if="{{item.moqBadge}}" class="moq-pill">{{item.moqBadge}}</text>
+          <text wx:if="{{item.specBadge}}" class="sub-pill">{{item.specBadge}}</text>
           <text wx:if="{{item.tierHint}}" class="sub-pill">{{item.tierHint}}</text>
           <text wx:if="{{item.conditionText}}" class="sub-pill">{{item.conditionText}}</text>
           <text wx:if="{{item.negotiable}}" class="sub-pill sub-pill-red">可议价</text>
         </view>
       </view>
       <view>
-        <view class="price-row">
-          <text class="price-symbol">¥</text>
-          <text class="price-int">{{item.priceInt || item.priceText}}</text>
-          <text wx:if="{{item.priceInt}}" class="price-dec">{{item.priceDec}}</text>
-          <text class="price-unit">/{{item.unitText}}</text>
+        <view class="goods-price-line">
+          <view class="price-row">
+            <text class="price-symbol">¥</text>
+            <text class="price-int">{{item.priceInt || item.priceText}}</text>
+            <text wx:if="{{item.priceInt}}" class="price-dec">{{item.priceDec}}</text>
+            <text class="price-unit">/{{item.unitText}}</text>
+          </view>
+          <view wx:if="{{!item.soldOut}}" class="goods-quick-btn {{item.scene === 'CLEARANCE' ? 'goods-quick-clearance' : ''}}" catchtap="quickAction" data-id="{{item.id}}">
+            {{item.scene === 'CLEARANCE' ? '抢' : '+'}}
+          </view>
         </view>
         <view class="goods-seller-row">
           <view class="seller-link" catchtap="openShop" data-merchant-id="{{item.merchantId}}">
             <text>{{item.merchantName}} ›</text>
           </view>
           <seller-badge source="{{item}}"/>
+        </view>
+      </view>
+    </view>
+  </view>
+</template>
+
+<template name="goodsSkeleton">
+  <view class="goods-grid">
+    <view wx:for="{{[1, 2, 3, 4]}}" wx:key="*this" class="goods-card skeleton-card">
+      <view class="sk-block sk-cover"></view>
+      <view class="goods-card-body">
+        <view class="sk-block sk-title"></view>
+        <view class="sk-block sk-sub"></view>
+        <view class="goods-price-line">
+          <view class="sk-block sk-price"></view>
+          <view class="sk-block sk-circle"></view>
         </view>
       </view>
     </view>

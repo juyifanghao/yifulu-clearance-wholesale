@@ -14,18 +14,24 @@ function formatMixedPolicy(policy, unitText) {
   if (policy.thresholdType === "QUANTITY") {
     const unit = policy.quantityUnit || unitText || "件";
     return (
-      "同店混批优惠：满 " +
+      "同店混批：满 " +
       policy.minimum +
       unit +
-      (policy.waiveSkuMinimum ? " 可免单款起批量" : " 起订")
+      (policy.waiveSkuMinimum ? " 不限单款起批" : " 起订")
     );
   }
   return (
-    "同店混批优惠：满 ¥" +
+    "同店混批：满 ¥" +
     money(policy.minimum) +
-    (policy.waiveSkuMinimum ? " 可免单款起批量" : " 起订")
+    (policy.waiveSkuMinimum ? " 不限单款起批" : " 起订")
   );
 }
+
+const CLEARANCE_NOTE_PILLS = [
+  "意向整批全收，请报底价",
+  "预约到仓当面验货",
+  "想确认成色与发货方式",
+];
 
 Page({
   data: {
@@ -33,6 +39,7 @@ Page({
     item: null,
     pickupPoints: [],
     images: [],
+    swiperIndex: 0,
     categoryNames: null,
     qty: "1",
     qtyHint: "",
@@ -41,11 +48,21 @@ Page({
     canSubmit: false,
     activeUnitPriceText: "",
     estSubtotalText: "",
+    unitText: "件",
+    nextTier: null,
+    tierDiff: 0,
+    nextTierPrice: "",
+    nextTierThreshold: 0,
+    atBestTier: false,
     specSummary: "",
     specGroups: [],
     siblingList: [],
     hasMultiSku: false,
     sheetOpen: false,
+    clearanceSheetOpen: false,
+    clearanceMode: "APPOINT",
+    notePills: CLEARANCE_NOTE_PILLS,
+    cartCount: 0,
     mixedText: "",
     expiresText: "",
     message: "",
@@ -58,9 +75,13 @@ Page({
     authState: "",
   },
   onLoad(o) {
-    this.setData({ id: (o && o.id) || "" });
+    this.setData({
+      id: (o && o.id) || "",
+      cartCount: ui.getCartBadgeCount(),
+    });
   },
   onShow() {
+    this.setData({ cartCount: ui.getCartBadgeCount() });
     if (this.data.id) this.load(this.data.id);
   },
   onPullDownRefresh() {
@@ -68,8 +89,15 @@ Page({
       if (typeof wx.stopPullDownRefresh === "function") wx.stopPullDownRefresh();
     });
   },
+  onSwiperChange(e) {
+    this.setData({ swiperIndex: Number(e.detail && e.detail.current) || 0 });
+  },
   input(e) {
     this.setData(form(e));
+  },
+  pickQuickNote(e) {
+    const note = e.currentTarget.dataset.note || "";
+    if (note) this.setData({ message: note });
   },
   pickDate(e) {
     this.setData({ visitDate: e.detail.value, visitAt: "" });
@@ -83,28 +111,64 @@ Page({
     const isTakeAll = x.scene === "CLEARANCE" && x.saleMode === "TAKE_ALL";
     const minQty = isTakeAll ? 1 : x.minOrderQty || 1;
     const stepQty = isTakeAll ? 1 : x.purchaseStep || 1;
+    const unitText = x.unitText || x.unit || "件";
     const qtyText = isTakeAll ? "1" : String(rawQty);
     const qtyNum = Number(qtyText);
     const hint = isTakeAll
       ? x.available > 0
         ? ""
-        : "该整批资产已售出或锁定"
-      : ui.quantityHint(qtyText, minQty, stepQty, x.available, x.unitText);
+        : "该整批资产已售罄或抢购中"
+      : ui.quantityHint(qtyText, minQty, stepQty, x.available, unitText);
     const hitTier =
       x.scene === "WHOLESALE" ? ui.matchedTier(x.rawTiers, qtyNum) : null;
     const unitCents = hitTier ? hitTier.unitPriceCents : x.priceCents;
-    const tiers = (x.rawTiers || []).map((t) => ({
+    const rawTiers = x.rawTiers || [];
+    const tiers = rawTiers.map((t) => ({
       threshold: t.threshold,
       unitPriceCents: t.unitPriceCents,
       priceText: money(t.unitPriceCents),
       active: !!hitTier && t.threshold === hitTier.threshold,
     }));
     const validQty = Number.isInteger(qtyNum) && qtyNum > 0 ? qtyNum : minQty;
+
+    let nextTier = null;
+    let tierDiff = 0;
+    let nextTierPrice = "";
+    let nextTierThreshold = 0;
+    let atBestTier = false;
+    if (x.scene === "WHOLESALE" && rawTiers.length > 1 && (x.available || 0) >= minQty) {
+      for (const t of rawTiers) {
+        if (t.threshold > validQty && t.unitPriceCents < unitCents) {
+          const aligned =
+            t.threshold <= minQty
+              ? minQty
+              : minQty + Math.ceil((t.threshold - minQty) / stepQty) * stepQty;
+          if (aligned <= (x.available || 0) && aligned > validQty) {
+            nextTier = t;
+            nextTierThreshold = aligned;
+            tierDiff = aligned - validQty;
+            nextTierPrice = money(t.unitPriceCents);
+          }
+          break;
+        }
+      }
+      const lowestTier = rawTiers[rawTiers.length - 1];
+      if (!nextTier && lowestTier && unitCents <= lowestTier.unitPriceCents) {
+        atBestTier = true;
+      }
+    }
+
     const nextItem = Object.assign({}, x, { tiers });
     this.setData({
       item: nextItem,
       qty: qtyText,
       qtyHint: hint,
+      unitText,
+      nextTier,
+      tierDiff,
+      nextTierPrice,
+      nextTierThreshold,
+      atBestTier,
       canMinus: !isTakeAll && qtyNum > minQty,
       canPlus:
         !isTakeAll &&
@@ -114,6 +178,12 @@ Page({
       activeUnitPriceText: money(unitCents),
       estSubtotalText: money(unitCents * (isTakeAll ? 1 : validQty)),
     });
+  },
+  applyNextTier() {
+    const target = Number(this.data.nextTierThreshold || 0);
+    if (target > 0) {
+      this.syncQuantity(target);
+    }
   },
   load(targetId) {
     const listingId = targetId || this.data.id;
@@ -163,12 +233,14 @@ Page({
         id: raw.id,
         pickupPoints,
         images: ui.images(raw),
+        swiperIndex: 0,
         specSummary: ui.specText(raw.specs) || raw.skuCode || "",
         specGroups,
         siblingList,
         hasMultiSku: siblings.length > 1,
         mixedText: formatMixedPolicy(raw.mixedPolicy, decorated.unitText),
         expiresText: ui.timeText(raw.expiresAt),
+        cartCount: ui.getCartBadgeCount(),
       });
       this.syncQuantity(defaultQty, decorated);
     });
@@ -179,6 +251,33 @@ Page({
   },
   closeSheet() {
     this.setData({ sheetOpen: false });
+  },
+  openAppointSheet() {
+    this.setData({
+      clearanceSheetOpen: true,
+      clearanceMode: "APPOINT",
+      error: "",
+      errorRef: "",
+    });
+  },
+  openInquireSheet() {
+    if (!this.data.item || !this.data.item.negotiable) {
+      this.openAppointSheet();
+      return;
+    }
+    this.setData({
+      clearanceSheetOpen: true,
+      clearanceMode: "INQUIRE",
+      error: "",
+      errorRef: "",
+    });
+  },
+  switchClearanceMode(e) {
+    const mode = e.currentTarget.dataset.mode || "APPOINT";
+    this.setData({ clearanceMode: mode });
+  },
+  closeClearanceSheet() {
+    this.setData({ clearanceSheetOpen: false });
   },
   noop() {},
   pickSpec(e) {
@@ -219,6 +318,12 @@ Page({
       wx.previewImage({ urls: this.data.images, current });
     }
   },
+  callStore(e) {
+    const phone = e.currentTarget.dataset.phone;
+    if (phone && typeof wx.makePhoneCall === "function") {
+      wx.makePhoneCall({ phoneNumber: phone });
+    }
+  },
   openShop() {
     if (!this.data.item) return;
     ui.go(
@@ -238,7 +343,7 @@ Page({
       });
       return;
     }
-    this.setData({ sheetOpen: false });
+    this.setData({ sheetOpen: false, clearanceSheetOpen: false });
     wx.setStorageSync("market.checkout.selections", [
       {
         listingId: this.data.id,
@@ -259,20 +364,23 @@ Page({
     }
     return run(this, async () => {
       const c = await api.request("/api/cart");
-      await api.command("cart.change", {
+      const nextCart = await api.command("cart.change", {
         listingId: this.data.id,
         quantity: Number(this.data.qty),
-        expectedVersion: c.version,
+        expectedVersion: c ? c.version : -1,
       });
-      this.setData({ sheetOpen: false });
-      wx.showToast({ title: "已加入进货车", icon: "success" });
+      const cartCount = ui.syncCartBadge(nextCart);
+      this.setData({ sheetOpen: false, cartCount });
+      if (typeof wx.showToast === "function") {
+        wx.showToast({ title: "已加入进货车", icon: "success" });
+      }
     });
   },
   inquire() {
     if (!api.requireLogin()) return Promise.resolve();
     if (!this.data.canSubmit) {
       this.setData({
-        error: this.data.qtyHint || "请先确认有效的询价数量",
+        error: this.data.qtyHint || "请先确认有效的采购数量",
         errorRef: "",
       });
       return Promise.resolve();
@@ -281,8 +389,9 @@ Page({
       await api.command("quotation.request", {
         lotId: this.data.id,
         quantity: Number(this.data.qty),
-        message: this.data.message || "申请议价采购",
+        message: this.data.message || "申请大宗议价采购",
       });
+      this.setData({ clearanceSheetOpen: false });
       ui.go("/pages/quotes/index");
     });
   },
@@ -306,7 +415,13 @@ Page({
         requestedAt: dt.toISOString(),
         message: this.data.message || "预约现场看货核验",
       });
-      wx.showToast({ title: "看货申请已提交（不锁货）", icon: "none" });
+      this.setData({ clearanceSheetOpen: false });
+      if (typeof wx.showToast === "function") {
+        wx.showToast({
+          title: "预约已提交，可在「议价与看货」查看回复",
+          icon: "none",
+        });
+      }
     });
   },
 });

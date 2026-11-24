@@ -1,19 +1,17 @@
-<!-- 页面通用状态：友好中文引导优先，服务参考号仅在次要弱化行显示。 -->
+<!-- 页面通用状态：友好中文引导优先，绝不向买家暴露内部错误码或请求流水号。 -->
 <template name="pageState">
   <view wx:if="{{authState === 'LOGIN_REQUIRED'}}" class="state-card">
-    <view class="state-title">欢迎登录易富路采购账号</view>
-    <view class="muted">登录后即可使用进货车、提交订单与查看交易进度</view>
+    <view class="state-title">登录采购账号</view>
+    <view class="muted">登录后即可使用进货车、享受阶梯批发价并查看订单与售后</view>
     <view class="state-action">
       <navigator url="/pages/login/index" class="btn btn-primary">立即登录</navigator>
     </view>
   </view>
   <view wx:elif="{{authState === 'FORBIDDEN'}}" class="state-card">
-    <view class="state-title">当前账号暂无此操作权限</view>
-    <view class="muted">{{error || '请切换对应权限账号后再试'}}</view>
-    <view wx:if="{{errorRef}}" class="error-ref">服务参考号：{{errorRef}}</view>
+    <view class="state-title">当前账号暂无此权限</view>
+    <view class="muted">{{error || '请切换对应采购账号后再试'}}</view>
   </view>
   <view wx:if="{{error && authState !== 'LOGIN_REQUIRED' && authState !== 'FORBIDDEN'}}" class="error">
     <view>{{error}}</view>
-    <view wx:if="{{errorRef}}" class="error-ref">服务参考号：{{errorRef}}</view>
   </view>
 </template>

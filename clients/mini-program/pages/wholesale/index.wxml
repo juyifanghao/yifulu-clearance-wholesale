@@ -1,18 +1,20 @@
 <import src="/templates/state.wxml"/>
 <import src="/templates/goods.wxml"/>
 <view class="page">
-  <view class="channel-banner">
-    <view>
-      <view class="channel-banner-title">源头好货批发</view>
-      <view class="muted">阶梯拿货价 · 同店混批 · 直营门店可自提</view>
-    </view>
-    <text class="tag tag-orange" style="margin:0">满量立减</text>
-  </view>
-
   <view class="search-bar">
     <input value="{{q}}" placeholder="搜批发商品、规格型号、包装耗材" confirm-type="search" bindinput="input" bindconfirm="search"/>
     <view wx:if="{{q}}" class="search-clear" bindtap="clearSearch">清空</view>
     <view class="search-btn" bindtap="search">搜索</view>
+  </view>
+
+  <view wx:if="{{searchHistory.length && !q}}" class="history-bar">
+    <view class="history-head">
+      <text>最近搜索</text>
+      <text bindtap="clearHistory">清空</text>
+    </view>
+    <view class="history-list">
+      <text wx:for="{{searchHistory}}" wx:key="*this" class="history-chip" data-q="{{item}}" bindtap="pickHistory">{{item}}</text>
+    </view>
   </view>
 
   <scroll-view scroll-x="{{true}}" class="chips">
@@ -20,9 +22,27 @@
     <view wx:for="{{categories}}" wx:key="code" class="chip {{category === item.code ? 'active' : ''}}" data-code="{{item.code}}" bindtap="pickCategory">{{item.name}}</view>
   </scroll-view>
 
+  <view class="sticky-filter-wrap">
+    <view class="filter-bar">
+      <view class="filter-group">
+        <view class="filter-item {{sortBy === 'DEFAULT' ? 'active' : ''}}" bindtap="resetSort">综合</view>
+        <view class="filter-item {{sortBy === 'PRICE_ASC' || sortBy === 'PRICE_DESC' ? 'active' : ''}}" bindtap="togglePriceSort">
+          <text>价格</text>
+          <text>{{sortBy === 'PRICE_ASC' ? '↑' : (sortBy === 'PRICE_DESC' ? '↓' : '↕')}}</text>
+        </view>
+        <view class="filter-toggle {{onlyInStock ? 'active' : ''}}" bindtap="toggleInStock">仅看现货</view>
+      </view>
+      <text class="muted">点「+」直加进货车</text>
+    </view>
+  </view>
+
   <template is="pageState" data="{{authState, error, errorRef}}"/>
   <view wx:if="{{error}}" class="load-more" bindtap="search">点击重试</view>
-  <view wx:if="{{loaded && !busy && !items.length}}" class="empty">暂无符合条件的批发商品</view>
+
+  <block wx:if="{{busy && !items.length}}">
+    <template is="goodsSkeleton"/>
+  </block>
+  <view wx:elif="{{loaded && !busy && !items.length}}" class="empty">暂无符合条件的批发商品</view>
 
   <view wx:if="{{items.length}}" class="goods-grid">
     <block wx:for="{{items}}" wx:key="id">
@@ -30,7 +50,7 @@
     </block>
   </view>
 
-  <view wx:if="{{busy}}" class="load-more">正在加载批发商品…</view>
+  <view wx:if="{{busy && items.length}}" class="load-more">正在加载更多批发商品…</view>
   <view wx:elif="{{cursor}}" class="load-more" bindtap="more">点击加载更多</view>
   <view wx:elif="{{items.length}}" class="load-more">— 已展示全部批发商品 —</view>
 </view>

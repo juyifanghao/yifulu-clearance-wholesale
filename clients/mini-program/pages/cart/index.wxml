@@ -4,7 +4,7 @@
 
   <view wx:if="{{loaded && !busy && !groups.length && authState !== 'LOGIN_REQUIRED'}}" class="state-card">
     <view class="state-title">进货车空空如也</view>
-    <view class="muted">将批发商品加入进货车，同店商品可一键凑单享混批价</view>
+    <view class="muted">将源头批发商品加入进货车，同店可一键凑单享混批价</view>
     <view class="state-action">
       <view class="btn btn-primary" bindtap="goBrowse">去源头批发选购</view>
     </view>
@@ -12,11 +12,14 @@
 
   <view wx:for="{{groups}}" wx:for-item="group" wx:key="merchantId" class="cart-group">
     <view class="group-head">
-      <view class="group-name" bindtap="openShop" data-merchant-id="{{group.merchantId}}">
-        <text>{{group.merchantName}} ›</text>
-        <seller-badge source="{{group}}"/>
+      <view class="group-head-left">
+        <view class="check-box {{group.allSelected ? 'on' : ''}}" data-id="{{group.merchantId}}" bindtap="toggleGroup">{{group.allSelected ? '✓' : ''}}</view>
+        <view class="group-name" bindtap="openShop" data-merchant-id="{{group.merchantId}}">
+          <text>{{group.merchantName}} ›</text>
+          <seller-badge source="{{group}}"/>
+        </view>
       </view>
-      <text class="tag {{group.merchantActive ? 'tag-green' : 'tag-gray'}}" style="margin:0">{{group.merchantActive ? '营业中' : '暂停接单'}}</text>
+      <text class="tag {{group.merchantActive ? 'tag-green' : 'tag-gray'}}">{{group.merchantActive ? '营业中' : '暂停接单'}}</text>
     </view>
 
     <view wx:for="{{group.mixedViews}}" wx:for-item="mix" wx:key="id" class="mixed {{mix.satisfied ? '' : 'short'}}">
@@ -33,11 +36,14 @@
           <text class="link-btn" data-id="{{item.listingId}}" bindtap="remove">删除</text>
         </view>
         <view wx:if="{{item.specSummary}}" style="margin-top:6rpx">
-          <text class="tag tag-gray" style="margin:0">{{item.specSummary}}</text>
+          <text class="tag tag-gray">{{item.specSummary}}</text>
         </view>
-        <view wx:if="{{item.ruleText}}" class="muted" style="margin-top:6rpx">{{item.ruleText}}</view>
-        <view wx:if="{{item.versionChanged}}" class="hint">商品价格已更新，已为您同步最新阶梯价</view>
-        <view wx:if="{{item.statusText}}" class="line-status">{{item.statusText}}</view>
+        <view wx:if="{{item.ruleText}}" class="muted" style="margin-top:4rpx">{{item.ruleText}}</view>
+        <view wx:if="{{item.versionChanged}}" class="hint">商品价格已更新，已同步最新阶梯价</view>
+        <view wx:if="{{item.statusText}}" class="quick-fix-row">
+          <text class="line-status" style="margin-top:0">{{item.statusText}}</text>
+          <text wx:if="{{item.fixQty}}" class="quick-fix-pill" data-id="{{item.listingId}}" data-qty="{{item.fixQty}}" bindtap="quickFix">{{item.fixLabel}}</text>
+        </view>
 
         <view class="line-foot">
           <view>
@@ -58,13 +64,12 @@
     </view>
 
     <view class="group-foot">
-      <view style="flex:1;min-width:0">
+      <view class="line-body">
         <view>
           <text class="muted">已选 {{group.selectedCount}} 款 · 合计 </text>
           <text class="price" style="font-size:34rpx">¥{{group.selectedGoodsText}}</text>
         </view>
         <view wx:if="{{group.checkoutHint}}" class="hint">{{group.checkoutHint}}</view>
-        <view wx:else="" class="muted">运费将在结算页自动计算</view>
       </view>
       <view class="btn {{group.canCheckout && !busy ? 'btn-primary' : 'btn-disabled'}}" data-id="{{group.merchantId}}" bindtap="checkout">
         去结算 ({{group.selectedCount}})

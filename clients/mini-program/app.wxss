@@ -420,45 +420,50 @@ navigator.link,
   font-size: 23rpx;
 }
 
-/* 首页渐变头部与双频道金刚区 */
+/* 首页渐变头部与紧凑双频道金刚区 */
 .home-hero {
-  background: linear-gradient(180deg, #ff5000 0%, #ff6a1a 72%, #f5f6f8 100%);
-  padding: 18rpx 20rpx 24rpx;
+  background: linear-gradient(180deg, #ff5000 0%, #ff6514 82%, #f5f6f8 100%);
+  padding: 14rpx 20rpx 18rpx;
 }
 
 .brand-bar {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 16rpx;
+  margin-bottom: 12rpx;
   color: #ffffff;
 }
 
 .brand-title {
-  font-size: 34rpx;
+  font-size: 32rpx;
   font-weight: 800;
   letter-spacing: 1rpx;
 }
 
 .brand-sub {
-  font-size: 21rpx;
-  color: rgba(255, 255, 255, 0.88);
+  font-size: 20rpx;
+  color: rgba(255, 255, 255, 0.9);
   margin-left: 10rpx;
 }
 
 .brand-links {
   display: flex;
   align-items: center;
-  gap: 12rpx;
+  gap: 10rpx;
 }
 
 .hero-pill {
-  padding: 6rpx 18rpx;
+  padding: 5rpx 16rpx;
   border-radius: 24rpx;
   background: rgba(255, 255, 255, 0.2);
   color: #ffffff;
-  font-size: 22rpx;
-  font-weight: 500;
+  font-size: 21rpx;
+  font-weight: 600;
+}
+
+.hero-pill-user {
+  background: rgba(255, 255, 255, 0.94);
+  color: #ff5000;
 }
 
 .trust-bar {
@@ -1420,4 +1425,810 @@ navigator.link,
   font-size: 24rpx;
   color: rgba(255, 255, 255, 0.9);
   margin-top: 6rpx;
+}
+
+/* ===== U4 1688 / 快驴进货 商业高密度交互组件 ===== */
+
+/* 首页首屏紧凑双频道入口（保证双列货盘露出首屏） */
+.entries-compact {
+  display: flex;
+  gap: 14rpx;
+  margin: 12rpx 0 14rpx;
+}
+
+.entry-compact {
+  flex: 1;
+  border-radius: 18rpx;
+  padding: 16rpx 18rpx;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10rpx;
+  box-shadow: 0 3rpx 12rpx rgba(15, 23, 42, 0.04);
+}
+
+.entry-compact-title {
+  font-size: 28rpx;
+  font-weight: 800;
+  color: #1f2329;
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
+}
+
+.entry-compact-sub {
+  font-size: 20rpx;
+  color: #6e737d;
+  margin-top: 2rpx;
+}
+
+.entry-arrow-pill {
+  width: 44rpx;
+  height: 44rpx;
+  border-radius: 50%;
+  background: #ff5000;
+  color: #ffffff;
+  font-size: 24rpx;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
+.entry-clearance .entry-arrow-pill {
+  background: #e02e24;
+}
+
+/* 最近搜索历史标签 */
+.history-bar {
+  margin: 4rpx 0 14rpx;
+}
+
+.history-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 21rpx;
+  color: #86909c;
+  margin-bottom: 8rpx;
+}
+
+.history-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10rpx;
+}
+
+.history-chip {
+  padding: 6rpx 20rpx;
+  border-radius: 24rpx;
+  background: #ffffff;
+  color: #4e5969;
+  font-size: 22rpx;
+  border: 1rpx solid #eceef2;
+  max-width: 260rpx;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 吸顶排序与现货筛选栏 */
+.sticky-filter-wrap {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  background: #f5f6f8;
+  padding: 6rpx 0 12rpx;
+}
+
+.filter-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: #ffffff;
+  border-radius: 16rpx;
+  padding: 12rpx 18rpx;
+  box-shadow: 0 2rpx 10rpx rgba(15, 23, 42, 0.03);
+}
+
+.filter-group {
+  display: flex;
+  align-items: center;
+  gap: 24rpx;
+}
+
+.filter-item {
+  font-size: 24rpx;
+  color: #4e5969;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 4rpx;
+}
+
+.filter-item.active {
+  color: #ff5000;
+  font-weight: 700;
+}
+
+.filter-toggle {
+  padding: 4rpx 18rpx;
+  border-radius: 24rpx;
+  font-size: 22rpx;
+  background: #f5f6f8;
+  color: #4e5969;
+  border: 1rpx solid transparent;
+}
+
+.filter-toggle.active {
+  background: #fff3eb;
+  color: #ff5000;
+  border-color: #ffb894;
+  font-weight: 600;
+}
+
+.sub-mode-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12rpx;
+  gap: 12rpx;
+}
+
+.chip-compact {
+  margin: 0;
+  padding: 6rpx 20rpx;
+  font-size: 22rpx;
+}
+
+/* 商品卡右下角极速加购按钮 */
+.goods-price-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8rpx;
+}
+
+.goods-quick-btn {
+  width: 50rpx;
+  height: 50rpx;
+  line-height: 48rpx;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #ff7300 0%, #ff5000 100%);
+  color: #ffffff;
+  font-size: 34rpx;
+  font-weight: 700;
+  text-align: center;
+  flex: none;
+  box-shadow: 0 4rpx 12rpx rgba(255, 80, 0, 0.25);
+}
+
+.goods-quick-clearance {
+  background: linear-gradient(135deg, #f53f3f 0%, #e02e24 100%);
+  font-size: 22rpx;
+  line-height: 50rpx;
+  box-shadow: 0 4rpx 12rpx rgba(224, 46, 36, 0.24);
+}
+
+/* 双列流光骨架屏 */
+@keyframes shimmerPulse {
+  0% { opacity: 0.55; }
+  50% { opacity: 1; }
+  100% { opacity: 0.55; }
+}
+
+.skeleton-card {
+  animation: shimmerPulse 1.3s ease-in-out infinite;
+}
+
+.sk-block {
+  background: linear-gradient(90deg, #eef0f3 0%, #f6f7f9 50%, #eef0f3 100%);
+  border-radius: 10rpx;
+}
+
+.sk-cover {
+  width: 100%;
+  height: 332rpx;
+  border-radius: 0;
+}
+
+.sk-title {
+  height: 28rpx;
+  width: 88%;
+  margin-bottom: 12rpx;
+}
+
+.sk-sub {
+  height: 24rpx;
+  width: 56%;
+  margin-bottom: 24rpx;
+}
+
+.sk-price {
+  height: 34rpx;
+  width: 120rpx;
+}
+
+.sk-circle {
+  width: 48rpx;
+  height: 48rpx;
+  border-radius: 50%;
+}
+
+/* 详情页：轮播计数器、1688 阶梯凑单横条、底部矢量级图标与清仓抽屉 */
+.gallery-counter {
+  position: absolute;
+  right: 20rpx;
+  bottom: 20rpx;
+  padding: 4rpx 18rpx;
+  border-radius: 24rpx;
+  background: rgba(15, 23, 42, 0.55);
+  color: #ffffff;
+  font-size: 22rpx;
+  font-weight: 600;
+}
+
+.tier-unlock-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+  background: linear-gradient(90deg, #fff3eb 0%, #ffefe3 100%);
+  border: 1rpx solid #ffd2b8;
+  border-radius: 14rpx;
+  padding: 14rpx 18rpx;
+  margin-top: 14rpx;
+}
+
+.tier-unlock-text {
+  font-size: 23rpx;
+  color: #9e3600;
+  font-weight: 600;
+  flex: 1;
+}
+
+.tier-unlock-cta {
+  padding: 6rpx 18rpx;
+  border-radius: 24rpx;
+  background: #ff5000;
+  color: #ffffff;
+  font-size: 22rpx;
+  font-weight: 700;
+  flex: none;
+}
+
+.tier-best-bar {
+  background: #e8ffea;
+  color: #009a29;
+  font-size: 22rpx;
+  font-weight: 600;
+  border-radius: 12rpx;
+  padding: 10rpx 16rpx;
+  margin-top: 12rpx;
+}
+
+.bar-icon {
+  position: relative;
+  width: 98rpx;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  font-size: 20rpx;
+  color: #4e5969;
+  font-weight: 500;
+  padding: 2rpx 0;
+}
+
+.bar-icon-box {
+  width: 40rpx;
+  height: 36rpx;
+  position: relative;
+  margin-bottom: 4rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.css-icon-shop {
+  width: 32rpx;
+  height: 26rpx;
+  border: 3rpx solid #1f2329;
+  border-radius: 4rpx;
+  position: relative;
+  box-sizing: border-box;
+}
+
+.css-icon-shop::before {
+  content: "";
+  position: absolute;
+  left: -5rpx;
+  right: -5rpx;
+  top: -8rpx;
+  height: 8rpx;
+  background: #1f2329;
+  border-radius: 4rpx 4rpx 0 0;
+}
+
+.css-icon-shop::after {
+  content: "";
+  position: absolute;
+  left: 9rpx;
+  bottom: 0;
+  width: 8rpx;
+  height: 10rpx;
+  border: 2rpx solid #ff5000;
+  border-bottom: 0;
+}
+
+.css-icon-cart {
+  width: 30rpx;
+  height: 20rpx;
+  border: 3rpx solid #1f2329;
+  border-radius: 4rpx;
+  position: relative;
+  box-sizing: border-box;
+}
+
+.css-icon-cart::before {
+  content: "";
+  position: absolute;
+  left: -9rpx;
+  top: -7rpx;
+  width: 9rpx;
+  height: 3rpx;
+  background: #1f2329;
+}
+
+.css-icon-cart::after {
+  content: "";
+  position: absolute;
+  left: 3rpx;
+  bottom: -9rpx;
+  width: 6rpx;
+  height: 6rpx;
+  border-radius: 50%;
+  background: #ff5000;
+  box-shadow: 14rpx 0 0 #ff5000;
+}
+
+.bar-badge {
+  position: absolute;
+  top: -4rpx;
+  right: 10rpx;
+  min-width: 30rpx;
+  height: 30rpx;
+  line-height: 30rpx;
+  padding: 0 8rpx;
+  border-radius: 16rpx;
+  background: #e02e24;
+  color: #ffffff;
+  font-size: 19rpx;
+  font-weight: 700;
+  text-align: center;
+  box-sizing: border-box;
+}
+
+/* 进货车：店铺全选与一键调量胶囊 */
+.group-head-left {
+  display: flex;
+  align-items: center;
+  gap: 14rpx;
+  flex: 1;
+  min-width: 0;
+}
+
+.quick-fix-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10rpx;
+  margin-top: 8rpx;
+}
+
+.quick-fix-pill {
+  display: inline-block;
+  padding: 4rpx 16rpx;
+  border-radius: 22rpx;
+  background: #fff3eb;
+  color: #ff5000;
+  border: 1rpx solid #ffb894;
+  font-size: 21rpx;
+  font-weight: 600;
+}
+
+/* 结算页：微信地址导入胶囊与商品缩略图 */
+.wx-import-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6rpx;
+  padding: 6rpx 20rpx;
+  border-radius: 24rpx;
+  background: #e8ffea;
+  color: #009a29;
+  border: 1rpx solid #b7eb8f;
+  font-size: 22rpx;
+  font-weight: 600;
+}
+
+.checkout-line {
+  display: flex;
+  align-items: center;
+  gap: 18rpx;
+  padding: 16rpx 0;
+  border-bottom: 1rpx solid #f5f6f8;
+}
+
+.checkout-line:last-child {
+  border-bottom: 0;
+}
+
+.checkout-thumb {
+  width: 112rpx;
+  height: 112rpx;
+  border-radius: 14rpx;
+  background: #f2f3f5;
+  flex: none;
+}
+
+.checkout-thumb-fallback {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #86909c;
+  font-size: 22rpx;
+  font-weight: 600;
+}
+
+.checkout-line-body {
+  flex: 1;
+  min-width: 0;
+}
+
+/* 订单列表：1688 买家服务中枢卡片 + 4 宫格快捷服务栏 */
+.buyer-hub {
+  background: linear-gradient(135deg, #ff5800 0%, #ff7a1a 100%);
+  border-radius: 22rpx;
+  padding: 24rpx 24rpx 20rpx;
+  margin-bottom: 16rpx;
+  color: #ffffff;
+  box-shadow: 0 6rpx 20rpx rgba(255, 80, 0, 0.18);
+}
+
+.buyer-hub-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 18rpx;
+  border-bottom: 1rpx solid rgba(255, 255, 255, 0.18);
+}
+
+.buyer-avatar {
+  width: 68rpx;
+  height: 68rpx;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.24);
+  color: #ffffff;
+  font-size: 28rpx;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-right: 16rpx;
+  flex: none;
+}
+
+.buyer-name {
+  font-size: 29rpx;
+  font-weight: 800;
+}
+
+.buyer-sub {
+  font-size: 21rpx;
+  color: rgba(255, 255, 255, 0.88);
+  margin-top: 2rpx;
+}
+
+.service-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10rpx;
+  padding-top: 16rpx;
+}
+
+.service-cell {
+  position: relative;
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 14rpx;
+  padding: 14rpx 6rpx;
+  text-align: center;
+  color: #ffffff;
+}
+
+.service-cell-icon {
+  font-size: 24rpx;
+  font-weight: 800;
+  margin-bottom: 4rpx;
+}
+
+.service-cell-label {
+  font-size: 22rpx;
+  font-weight: 600;
+}
+
+.service-badge {
+  position: absolute;
+  top: 4rpx;
+  right: 8rpx;
+  min-width: 28rpx;
+  height: 28rpx;
+  line-height: 28rpx;
+  padding: 0 6rpx;
+  border-radius: 14rpx;
+  background: #ffffff;
+  color: #e02e24;
+  font-size: 18rpx;
+  font-weight: 800;
+}
+
+.tab-count {
+  display: inline-block;
+  margin-left: 4rpx;
+  font-size: 20rpx;
+  color: #ff5000;
+  font-weight: 700;
+}
+
+.order-line-row {
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
+  padding: 10rpx 0;
+}
+
+.order-thumb {
+  width: 96rpx;
+  height: 96rpx;
+  border-radius: 12rpx;
+  background: #f2f3f5;
+  flex: none;
+}
+
+/* 订单详情：4 步履约进度条 */
+.step-progress {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 20rpx;
+  padding-top: 18rpx;
+  border-top: 1rpx solid rgba(255, 255, 255, 0.22);
+}
+
+.step-node {
+  flex: 1;
+  text-align: center;
+  position: relative;
+}
+
+.step-dot {
+  width: 20rpx;
+  height: 20rpx;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.35);
+  margin: 0 auto 6rpx;
+}
+
+.step-node.done .step-dot {
+  background: #ffffff;
+}
+
+.step-node.current .step-dot {
+  background: #ffffff;
+  box-shadow: 0 0 0 6rpx rgba(255, 255, 255, 0.32);
+}
+
+.step-label {
+  font-size: 20rpx;
+  color: rgba(255, 255, 255, 0.76);
+}
+
+.step-node.done .step-label,
+.step-node.current .step-label {
+  color: #ffffff;
+  font-weight: 700;
+}
+
+/* 售后页：9 宫格实拍凭证、快捷原因胶囊与垂直时间线 */
+.pill-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12rpx;
+  margin: 8rpx 0 12rpx;
+}
+
+.quick-pill {
+  padding: 8rpx 22rpx;
+  border-radius: 28rpx;
+  background: #f5f6f8;
+  color: #4e5969;
+  font-size: 23rpx;
+  border: 1rpx solid #e5e6eb;
+}
+
+.quick-pill.active {
+  background: #fff3eb;
+  color: #ff5000;
+  border-color: #ff5000;
+  font-weight: 600;
+}
+
+.chip.disabled {
+  opacity: 0.45;
+  background: #f2f3f5;
+  color: #a6adb4;
+}
+
+.evidence-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16rpx;
+  margin: 12rpx 0 18rpx;
+}
+
+.evidence-tile {
+  position: relative;
+  height: 196rpx;
+  border-radius: 16rpx;
+  overflow: hidden;
+  background: #f2f3f5;
+  border: 1rpx solid #e5e6eb;
+}
+
+.evidence-img {
+  width: 100%;
+  height: 196rpx;
+  border-radius: 0;
+  display: block;
+}
+
+.evidence-placeholder {
+  width: 100%;
+  height: 196rpx;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  color: #4e5969;
+  font-size: 22rpx;
+  font-weight: 600;
+}
+
+.evidence-del {
+  position: absolute;
+  top: 8rpx;
+  right: 8rpx;
+  width: 40rpx;
+  height: 40rpx;
+  line-height: 38rpx;
+  border-radius: 50%;
+  background: rgba(15, 23, 42, 0.65);
+  color: #ffffff;
+  text-align: center;
+  font-size: 26rpx;
+  font-weight: 700;
+}
+
+.evidence-add {
+  height: 196rpx;
+  border-radius: 16rpx;
+  border: 2rpx dashed #c9cdd4;
+  background: #fafbfc;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  color: #4e5969;
+  font-size: 23rpx;
+}
+
+.evidence-add-plus {
+  font-size: 46rpx;
+  line-height: 1;
+  color: #ff5000;
+  margin-bottom: 6rpx;
+}
+
+.af-timeline {
+  margin-top: 16rpx;
+  padding-top: 16rpx;
+  border-top: 1rpx solid #f2f3f5;
+}
+
+.af-tl-node {
+  display: flex;
+  align-items: flex-start;
+  gap: 16rpx;
+  padding-bottom: 20rpx;
+  position: relative;
+}
+
+.af-tl-dot {
+  width: 18rpx;
+  height: 18rpx;
+  border-radius: 50%;
+  background: #c9cdd4;
+  margin-top: 10rpx;
+  flex: none;
+}
+
+.af-tl-node.latest .af-tl-dot {
+  background: #ff5000;
+  box-shadow: 0 0 0 5rpx #fff3eb;
+}
+
+.af-tl-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.af-tl-title {
+  font-size: 25rpx;
+  font-weight: 600;
+  color: #1f2329;
+}
+
+/* 议价与看货双栏页 */
+.quote-media-row {
+  display: flex;
+  align-items: center;
+  gap: 18rpx;
+  padding: 8rpx 0 12rpx;
+}
+
+.quote-thumb {
+  width: 116rpx;
+  height: 116rpx;
+  border-radius: 14rpx;
+  background: #f2f3f5;
+  flex: none;
+}
+
+.reply-box {
+  background: #fff7f2;
+  border: 1rpx solid #ffd9c2;
+  border-radius: 14rpx;
+  padding: 14rpx 18rpx;
+  margin-top: 12rpx;
+  font-size: 24rpx;
+  color: #9e3600;
+}
+
+/* 通用分段选择控件（开票页与订单开票抽屉共用） */
+.seg-row {
+  display: flex;
+  gap: 12rpx;
+  margin: 8rpx 0 12rpx;
+}
+
+.seg-btn {
+  flex: 1;
+  text-align: center;
+  padding: 14rpx 12rpx;
+  border-radius: 12rpx;
+  background: #f7f8fa;
+  border: 2rpx solid #e5e6eb;
+  font-size: 24rpx;
+  color: #4e5969;
+}
+
+.seg-btn.active {
+  background: #fff3eb;
+  border-color: #ff5000;
+  color: #ff5000;
+  font-weight: 600;
+}
+
+.seg-btn.disabled {
+  opacity: 0.45;
 }
