@@ -1,4 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
 import { productStatusLabel } from "../mock";
 import type {
   Merchant,
@@ -13,6 +20,9 @@ import type {
   ToastMessage,
   Workspace,
 } from "../types";
+import { copyTextToClipboard } from "../utils/clipboard";
+import type { QueryErrorInfo } from "../utils/useRequestEpoch";
+import { hasOpenOverlay } from "./Overlays";
 
 export const money = (value: number) =>
   `¥${value.toLocaleString("zh-CN", {
@@ -157,30 +167,75 @@ export function CopyId({
   label,
   len = 8,
   className = "",
+  onCopied,
 }: {
   id?: string | null;
   label?: string;
   len?: number;
   className?: string;
+  onCopied?: (copiedValue: string) => void;
 }) {
   const [copied, setCopied] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
+  const timerRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+      }
+    };
+  }, []);
+
   if (!id) return <span className="muted-inline">—</span>;
   const display = label ?? shortId(id, len);
+  const stateClass = copied
+    ? "is-copied"
+    : copyFailed
+      ? "is-copy-failed"
+      : "";
+
+  const handleCopy = async (event: MouseEvent<HTMLButtonElement>) => {
+    event.stopPropagation();
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    const ok = await copyTextToClipboard(id);
+    if (!mountedRef.current) return;
+    if (ok) {
+      setCopyFailed(false);
+      setCopied(true);
+      onCopied?.(id);
+      timerRef.current = window.setTimeout(() => {
+        setCopied(false);
+        timerRef.current = null;
+      }, 1600);
+    } else {
+      setCopied(false);
+      setCopyFailed(true);
+      timerRef.current = window.setTimeout(() => {
+        setCopyFailed(false);
+        timerRef.current = null;
+      }, 2600);
+    }
+  };
+
   return (
     <button
       type="button"
-      className={`copy-id-pill ${copied ? "is-copied" : ""} ${className}`.trim()}
+      className={`copy-id-pill ${stateClass} ${className}`.trim()}
       title={`点击复制完整编号：${id}`}
       onClick={(event) => {
-        event.stopPropagation();
-        if (navigator.clipboard?.writeText) {
-          void navigator.clipboard.writeText(id);
-        }
-        setCopied(true);
-        window.setTimeout(() => setCopied(false), 1400);
+        void handleCopy(event);
       }}
     >
-      <span>{copied ? "已复制" : display}</span>
+      <span>
+        {copied ? "已复制" : copyFailed ? "复制受限，请选中复制" : display}
+      </span>
     </button>
   );
 }
@@ -733,7 +788,9 @@ export function QuickSearchBar({
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "/" && hasOpenOverlay()) return;
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+        if (hasOpenOverlay()) return;
         event.preventDefault();
         inputRef.current?.focus();
         inputRef.current?.select();
@@ -984,7 +1041,7 @@ export function Shell({
       }
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
+      if (event.key === "Escape" && !hasOpenOverlay()) {
         setAccountOpen(false);
       }
     };
@@ -1402,6 +1459,65 @@ export function EmptyState({
       </div>
       <b>{title}</b>
       <span>{desc}</span>
+    </div>
+  );
+}
+
+export function QueryErrorBanner({
+  error,
+  onRetry,
+  compact = false,
+  title,
+}: {
+  error: QueryErrorInfo | string | null | undefined;
+  onRetry?: () => void;
+  compact?: boolean;
+  title?: string;
+}) {
+  if (!error) return null;
+  if (typeof error === "string" && !error.trim()) return null;
+
+  const kind = typeof error === "string" ? "network" : error.kind;
+  const rawMessage =
+    typeof error === "string"
+      ? error.trim()
+      : error.message.trim() || "网络连接异常，请稍后重试";
+
+  const iconName =
+    kind === "unauthorized"
+      ? "user"
+      : kind === "forbidden"
+        ? "shield"
+        : "alert";
+
+  const bannerMessage =
+    kind === "unauthorized"
+      ? "登录会话已失效，请重新登录后继续操作"
+      : kind === "forbidden"
+        ? "当前账号暂无该模块访问权限，或所属主体已停用"
+        : `${title ?? "数据加载失败"}：${rawMessage}`;
+
+  return (
+    <div
+      className={`query-error-banner is-${kind} ${compact ? "is-compact" : ""}`.trim()}
+      role="alert"
+    >
+      <span className="query-error-banner-icon">
+        <Icon name={iconName} size={compact ? 15 : 17} />
+      </span>
+      <div className="query-error-banner-body">
+        <span>{bannerMessage}</span>
+      </div>
+      {kind === "network" && onRetry && (
+        <button
+          type="button"
+          className="btn btn-secondary btn-xs query-error-retry-btn"
+          onClick={onRetry}
+        >
+          <Icon name="refresh" size={13} />
+          <span>重新加载</span>
+        </button>
+      )}
     </div>
   );
 }

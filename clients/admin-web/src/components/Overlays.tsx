@@ -1,15 +1,233 @@
 import {
+  useCallback,
   useEffect,
   useRef,
   useState,
   type DragEvent,
+  type MouseEvent,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { api } from "../services/api";
 import type { SellerType } from "../types";
+import { copyTextToClipboard } from "../utils/clipboard";
 import { CopyId, Icon, PERMISSION_LABELS } from "./ui";
 
-let activeLightboxCount = 0;
+const activeOverlayStack: symbol[] = [];
+
+export function hasOpenOverlay(): boolean {
+  return activeOverlayStack.length > 0;
+}
+
+const FOCUSABLE_SELECTOR = [
+  "a[href]",
+  "button:not([disabled])",
+  "input:not([disabled]):not([type=\"hidden\"])",
+  "select:not([disabled])",
+  "textarea:not([disabled])",
+  "[tabindex]:not([tabindex=\"-1\"])",
+].join(", ");
+
+const INITIAL_AUTOFOCUS_SELECTOR = [
+  "[data-autofocus]:not([disabled])",
+  "[data-autofocus] input:not([disabled]):not([type=\"hidden\"])",
+  "[data-autofocus] select:not([disabled])",
+  "[data-autofocus] textarea:not([disabled])",
+  "[data-autofocus] button:not([disabled])",
+].join(", ");
+
+const INITIAL_FIELD_SELECTOR = [
+  "input:not([disabled]):not([type=\"hidden\"]):not(.sr-only-input)",
+  "select:not([disabled])",
+  "textarea:not([disabled])",
+].join(", ");
+
+function isElementVisible(el: HTMLElement): boolean {
+  if (el.hidden || el.getAttribute("aria-hidden") === "true") return false;
+  if (
+    typeof window !== "undefined" &&
+    typeof window.getComputedStyle === "function"
+  ) {
+    const computed = window.getComputedStyle(el);
+    if (computed.display === "none" || computed.visibility === "hidden") {
+      return false;
+    }
+  }
+  return true;
+}
+
+function getFocusableDescendants(container: HTMLElement): HTMLElement[] {
+  return Array.from(
+    container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
+  ).filter(
+    (el) =>
+      !el.hasAttribute("disabled") &&
+      el.getAttribute("aria-disabled") !== "true" &&
+      el.tabIndex >= 0 &&
+      isElementVisible(el),
+  );
+}
+
+function pickInitialFocusTarget(container: HTMLElement): HTMLElement {
+  const autoTargets = Array.from(
+    container.querySelectorAll<HTMLElement>(INITIAL_AUTOFOCUS_SELECTOR),
+  ).filter((el) => !el.hasAttribute("disabled") && isElementVisible(el));
+  if (autoTargets.length > 0) return autoTargets[0];
+
+  const fieldTargets = Array.from(
+    container.querySelectorAll<HTMLElement>(INITIAL_FIELD_SELECTOR),
+  ).filter((el) => !el.hasAttribute("disabled") && isElementVisible(el));
+  if (fieldTargets.length > 0) return fieldTargets[0];
+
+  const focusables = getFocusableDescendants(container);
+  if (focusables.length > 0) return focusables[0];
+
+  if (container.tabIndex < 0 && !container.hasAttribute("tabindex")) {
+    container.tabIndex = -1;
+  }
+  return container;
+}
+
+export function useOverlayLayer<T extends HTMLElement = HTMLElement>(
+  open: boolean,
+  options: {
+    onEscape?: () => void;
+    containerRef: RefObject<T | null>;
+    trapFocus?: boolean;
+  },
+): void {
+  const { containerRef } = options;
+  const onEscapeRef = useRef(options.onEscape);
+  const trapFocusRef = useRef(options.trapFocus);
+
+  useEffect(() => {
+    onEscapeRef.current = options.onEscape;
+    trapFocusRef.current = options.trapFocus;
+  }, [options.onEscape, options.trapFocus]);
+
+  useEffect(() => {
+    if (!open || typeof document === "undefined") return;
+
+    const layerId = Symbol("overlay-layer");
+    activeOverlayStack.push(layerId);
+    const previousFocus =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+
+    const container = containerRef.current;
+    if (container && !container.contains(document.activeElement)) {
+      const target = pickInitialFocusTarget(container);
+      target.focus({ preventScroll: true });
+    }
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (activeOverlayStack[activeOverlayStack.length - 1] !== layerId) {
+        return;
+      }
+
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        onEscapeRef.current?.();
+        return;
+      }
+
+      if (event.key === "Tab" && trapFocusRef.current !== false) {
+        const activeContainer = containerRef.current;
+        if (!activeContainer) return;
+        const focusables = getFocusableDescendants(activeContainer);
+        if (focusables.length === 0) {
+          event.preventDefault();
+          activeContainer.focus({ preventScroll: true });
+          return;
+        }
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        const activeEl =
+          document.activeElement instanceof HTMLElement
+            ? document.activeElement
+            : null;
+
+        if (event.shiftKey) {
+          if (
+            !activeEl ||
+            !activeContainer.contains(activeEl) ||
+            activeEl === activeContainer ||
+            activeEl === first
+          ) {
+            event.preventDefault();
+            last.focus();
+          }
+        } else if (
+          !activeEl ||
+          !activeContainer.contains(activeEl) ||
+          activeEl === activeContainer ||
+          activeEl === last
+        ) {
+          event.preventDefault();
+          first.focus();
+        }
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown, true);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown, true);
+      const idx = activeOverlayStack.lastIndexOf(layerId);
+      if (idx !== -1) {
+        activeOverlayStack.splice(idx, 1);
+      }
+      if (
+        previousFocus &&
+        document.body &&
+        document.body.contains(previousFocus) &&
+        typeof previousFocus.focus === "function"
+      ) {
+        previousFocus.focus({ preventScroll: true });
+      }
+    };
+  }, [open, containerRef]);
+}
+
+function DirtyCloseConfirmBar({
+  message,
+  busy,
+  onKeepEditing,
+  onDiscard,
+}: {
+  message: string;
+  busy: boolean;
+  onKeepEditing: () => void;
+  onDiscard: () => void;
+}) {
+  return (
+    <div className="overlay-dirty-confirm" role="alert">
+      <div className="overlay-dirty-confirm-text">
+        <Icon name="alert" size={16} />
+        <span>{message}</span>
+      </div>
+      <div className="overlay-dirty-confirm-actions">
+        <button
+          type="button"
+          className="btn btn-secondary btn-xs"
+          disabled={busy}
+          onClick={onKeepEditing}
+        >
+          继续编辑
+        </button>
+        <button
+          type="button"
+          className="btn btn-danger btn-xs"
+          disabled={busy}
+          onClick={onDiscard}
+        >
+          放弃修改
+        </button>
+      </div>
+    </div>
+  );
+}
 
 export function ImageLightbox({
   src,
@@ -22,22 +240,12 @@ export function ImageLightbox({
   caption?: string;
   onClose: () => void;
 }) {
-  useEffect(() => {
-    if (!src) return;
-    activeLightboxCount += 1;
-    const handleKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.stopImmediatePropagation();
-        event.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", handleKey, true);
-    return () => {
-      activeLightboxCount = Math.max(0, activeLightboxCount - 1);
-      window.removeEventListener("keydown", handleKey, true);
-    };
-  }, [src, onClose]);
+  const frameRef = useRef<HTMLDivElement | null>(null);
+  useOverlayLayer(Boolean(src), {
+    onEscape: onClose,
+    containerRef: frameRef,
+    trapFocus: true,
+  });
 
   if (!src) return null;
 
@@ -50,6 +258,8 @@ export function ImageLightbox({
       onClick={onClose}
     >
       <div
+        ref={frameRef}
+        tabIndex={-1}
         className="lightbox-frame"
         onClick={(event) => event.stopPropagation()}
       >
@@ -90,6 +300,9 @@ export function Drawer({
   subtitle,
   badge,
   width = "md",
+  dirty = false,
+  busy = false,
+  dirtyMessage,
   onClose,
   footer,
   children,
@@ -99,26 +312,44 @@ export function Drawer({
   subtitle?: ReactNode;
   badge?: ReactNode;
   width?: "md" | "lg";
+  dirty?: boolean;
+  busy?: boolean;
+  dirtyMessage?: string;
   onClose: () => void;
   footer?: ReactNode;
   children: ReactNode;
 }) {
+  const drawerRef = useRef<HTMLElement | null>(null);
+  const [dirtyConfirmOpen, setDirtyConfirmOpen] = useState(false);
+
   useEffect(() => {
-    if (!open) return;
-    const handleKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && activeLightboxCount === 0) {
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", handleKey);
-    return () => window.removeEventListener("keydown", handleKey);
-  }, [open, onClose]);
+    if (!open || !dirty) {
+      setDirtyConfirmOpen(false);
+    }
+  }, [open, dirty]);
+
+  const requestClose = useCallback(() => {
+    if (busy) return;
+    if (dirty) {
+      setDirtyConfirmOpen(true);
+      return;
+    }
+    onClose();
+  }, [busy, dirty, onClose]);
+
+  useOverlayLayer(open, {
+    onEscape: requestClose,
+    containerRef: drawerRef,
+    trapFocus: true,
+  });
 
   if (!open) return null;
 
   return (
-    <div className="drawer-backdrop" onClick={onClose}>
+    <div className="drawer-backdrop" onClick={requestClose}>
       <aside
+        ref={drawerRef}
+        tabIndex={-1}
         className={`feishu-drawer feishu-drawer-${width}`}
         role="dialog"
         aria-modal="true"
@@ -135,12 +366,27 @@ export function Drawer({
           <button
             type="button"
             className="icon-button"
-            onClick={onClose}
+            disabled={busy}
+            onClick={requestClose}
             aria-label="关闭抽屉面板"
           >
             <Icon name="close" size={20} />
           </button>
         </header>
+        {dirty && dirtyConfirmOpen && (
+          <DirtyCloseConfirmBar
+            message={
+              dirtyMessage ??
+              "当前填写的内容尚未提交保存，确认放弃已编辑内容吗？"
+            }
+            busy={busy}
+            onKeepEditing={() => setDirtyConfirmOpen(false)}
+            onDiscard={() => {
+              setDirtyConfirmOpen(false);
+              onClose();
+            }}
+          />
+        )}
         <div className="feishu-drawer-body">{children}</div>
         {footer && <footer className="feishu-drawer-footer">{footer}</footer>}
       </aside>
@@ -153,6 +399,9 @@ export function ModalDialog({
   title,
   subtitle,
   width = "md",
+  dirty = false,
+  busy = false,
+  dirtyMessage,
   onClose,
   footer,
   children,
@@ -161,26 +410,44 @@ export function ModalDialog({
   title: ReactNode;
   subtitle?: ReactNode;
   width?: "sm" | "md" | "lg";
+  dirty?: boolean;
+  busy?: boolean;
+  dirtyMessage?: string;
   onClose: () => void;
   footer?: ReactNode;
   children: ReactNode;
 }) {
+  const modalRef = useRef<HTMLDivElement | null>(null);
+  const [dirtyConfirmOpen, setDirtyConfirmOpen] = useState(false);
+
   useEffect(() => {
-    if (!open) return;
-    const handleKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && activeLightboxCount === 0) {
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", handleKey);
-    return () => window.removeEventListener("keydown", handleKey);
-  }, [open, onClose]);
+    if (!open || !dirty) {
+      setDirtyConfirmOpen(false);
+    }
+  }, [open, dirty]);
+
+  const requestClose = useCallback(() => {
+    if (busy) return;
+    if (dirty) {
+      setDirtyConfirmOpen(true);
+      return;
+    }
+    onClose();
+  }, [busy, dirty, onClose]);
+
+  useOverlayLayer(open, {
+    onEscape: requestClose,
+    containerRef: modalRef,
+    trapFocus: true,
+  });
 
   if (!open) return null;
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
+    <div className="modal-backdrop" onClick={requestClose}>
       <div
+        ref={modalRef}
+        tabIndex={-1}
         className={`editor-modal feishu-modal feishu-modal-${width}`}
         role="dialog"
         aria-modal="true"
@@ -194,12 +461,27 @@ export function ModalDialog({
           <button
             type="button"
             className="icon-button"
-            onClick={onClose}
+            disabled={busy}
+            onClick={requestClose}
             aria-label="关闭弹窗"
           >
             <Icon name="close" size={20} />
           </button>
         </div>
+        {dirty && dirtyConfirmOpen && (
+          <DirtyCloseConfirmBar
+            message={
+              dirtyMessage ??
+              "当前填写的内容尚未提交保存，确认放弃已编辑内容吗？"
+            }
+            busy={busy}
+            onKeepEditing={() => setDirtyConfirmOpen(false)}
+            onDiscard={() => {
+              setDirtyConfirmOpen(false);
+              onClose();
+            }}
+          />
+        )}
         <div className="editor-body feishu-modal-body">{children}</div>
         {footer && <div className="modal-footer">{footer}</div>}
       </div>
@@ -396,10 +678,24 @@ export function Popconfirm({
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const wrapRef = useRef<HTMLSpanElement | null>(null);
+  const cardRef = useRef<HTMLDivElement | null>(null);
+
+  const closeIfIdle = useCallback(() => {
+    if (!busy) {
+      setOpen(false);
+    }
+  }, [busy]);
+
+  useOverlayLayer(open, {
+    onEscape: closeIfIdle,
+    containerRef: cardRef,
+    trapFocus: true,
+  });
 
   useEffect(() => {
     if (!open) return;
     const onPointerDown = (event: PointerEvent) => {
+      if (busy) return;
       if (
         wrapRef.current &&
         event.target instanceof Node &&
@@ -408,18 +704,11 @@ export function Popconfirm({
         setOpen(false);
       }
     };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setOpen(false);
-      }
-    };
     document.addEventListener("pointerdown", onPointerDown);
-    window.addEventListener("keydown", onKeyDown);
     return () => {
       document.removeEventListener("pointerdown", onPointerDown);
-      window.removeEventListener("keydown", onKeyDown);
     };
-  }, [open]);
+  }, [open, busy]);
 
   const handleConfirm = async () => {
     setBusy(true);
@@ -444,8 +733,11 @@ export function Popconfirm({
       </button>
       {open && (
         <div
+          ref={cardRef}
+          tabIndex={-1}
           className="popconfirm-card"
           role="alertdialog"
+          aria-modal="true"
           aria-label={title}
           onClick={(event) => event.stopPropagation()}
         >
@@ -486,27 +778,72 @@ export function CopyTextButton({
   value,
   label = "复制",
   className = "",
+  onCopied,
 }: {
   value?: string | null;
   label?: string;
   className?: string;
+  onCopied?: (copiedValue: string) => void;
 }) {
   const [copied, setCopied] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
+  const timerRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+      }
+    };
+  }, []);
+
   if (!value || !value.trim()) return null;
+  const targetValue = value.trim();
+
+  const handleCopy = async (event: MouseEvent<HTMLButtonElement>) => {
+    event.stopPropagation();
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    const ok = await copyTextToClipboard(targetValue);
+    if (!mountedRef.current) return;
+    if (ok) {
+      setCopyFailed(false);
+      setCopied(true);
+      onCopied?.(targetValue);
+      timerRef.current = window.setTimeout(() => {
+        setCopied(false);
+        timerRef.current = null;
+      }, 1600);
+    } else {
+      setCopied(false);
+      setCopyFailed(true);
+      timerRef.current = window.setTimeout(() => {
+        setCopyFailed(false);
+        timerRef.current = null;
+      }, 2600);
+    }
+  };
+
+  const stateClass = copied
+    ? "is-copied"
+    : copyFailed
+      ? "is-copy-failed"
+      : "";
+
   return (
     <button
       type="button"
-      className={`copy-text-btn ${copied ? "is-copied" : ""} ${className}`.trim()}
+      className={`copy-text-btn ${stateClass} ${className}`.trim()}
       onClick={(event) => {
-        event.stopPropagation();
-        if (navigator.clipboard?.writeText) {
-          void navigator.clipboard.writeText(value.trim());
-        }
-        setCopied(true);
-        window.setTimeout(() => setCopied(false), 1400);
+        void handleCopy(event);
       }}
     >
-      {copied ? "已复制 ✓" : label}
+      {copied ? "已复制 ✓" : copyFailed ? "复制受限，请选中复制" : label}
     </button>
   );
 }
