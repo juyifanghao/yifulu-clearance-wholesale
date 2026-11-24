@@ -266,11 +266,19 @@
         <view wx:if="{{invoice.redFlushReason}}" class="note" style="margin-top:8rpx">
           红冲说明：{{invoice.redFlushReason}}{{invoice.redFlushInvoiceNo ? '（红字发票号：' + invoice.redFlushInvoiceNo + '）' : ''}}
         </view>
+        <view wx:if="{{invoice.isRedFlushedResubmit}}" class="kv" style="margin-top:6rpx">
+          <text class="k">剩余可开净额</text>
+          <text class="v price" style="font-size:28rpx">¥{{invoice.netPaidText}}</text>
+        </view>
         <view class="row" style="margin-top:10rpx">
           <button wx:if="{{invoice.evidenceId}}" class="primary" size="mini" bindtap="openInvoicePdf" disabled="{{busy}}">查看电子发票 PDF</button>
           <button wx:if="{{invoice.redFlushEvidenceId}}" class="secondary" size="mini" bindtap="openRedFlushPdf" disabled="{{busy}}">查看红冲凭证</button>
-          <button wx:if="{{invoice.canResubmit}}" class="secondary" size="mini" bindtap="openInvoiceForm" disabled="{{busy}}">重新申请开票</button>
+          <button wx:if="{{invoice.canResubmit}}" class="secondary" size="mini" bindtap="openInvoiceForm" disabled="{{busy}}">{{invoice.isRedFlushedResubmit ? '按剩余实付净额重申发票' : '重新申请开票'}}</button>
         </view>
+      </block>
+
+      <block wx:elif="{{invoiceLoadError}}">
+        <view class="note" bindtap="load">{{invoiceLoadError}} · 点击重新加载</view>
       </block>
 
       <block wx:else="">
@@ -325,7 +333,10 @@
       <view class="sheet-mask" bindtap="closeInvoiceForm"></view>
       <view class="sheet" catchtap="noop">
         <view class="sheet-close" bindtap="closeInvoiceForm">×</view>
-        <view class="card-title" style="font-size:30rpx;margin-bottom:16rpx">申请电子发票</view>
+        <view class="card-title" style="font-size:30rpx;margin-bottom:8rpx">{{invoice && invoice.isRedFlushedResubmit ? '按剩余实付净额重申发票' : '申请电子发票'}}</view>
+        <view class="muted" style="margin-bottom:14rpx">
+          本次可开票实付净额：¥{{order.netInvoiceableText}}{{order.refundedText ? '（原实付 ¥' + order.totalText + '，已退款冲减 ¥' + order.refundedText + '）' : ''}}
+        </view>
 
         <view wx:if="{{error}}" class="error">{{error}}</view>
 

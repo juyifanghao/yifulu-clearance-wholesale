@@ -16,6 +16,8 @@ Page({
     tab: "quotes",
     items: [],
     appointments: [],
+    quotesError: "",
+    appointmentsError: "",
     loaded: false,
     busy: false,
     error: "",
@@ -32,6 +34,8 @@ Page({
       this.setData({
         items: [],
         appointments: [],
+        quotesError: "",
+        appointmentsError: "",
         loaded: false,
         authState: "LOGIN_REQUIRED",
         error: "",
@@ -56,16 +60,44 @@ Page({
   },
   load() {
     return run(this, async () => {
-      const items = (await api.all("quotes")) || [];
-      let rawAppointments = [];
-      try {
-        const fetched = await api.all("appointments");
-        if (Array.isArray(fetched)) {
-          rawAppointments = fetched.filter(isAppointmentRecord);
-        }
-      } catch (ignored) {
-        rawAppointments = [];
+      const [quoRes, aptRes] = await Promise.allSettled([
+        api.all("quotes"),
+        api.all("appointments"),
+      ]);
+      if (
+        quoRes.status === "rejected" &&
+        quoRes.reason &&
+        (quoRes.reason.loginRequired || quoRes.reason.forbidden)
+      ) {
+        throw quoRes.reason;
       }
+      if (
+        aptRes.status === "rejected" &&
+        aptRes.reason &&
+        (aptRes.reason.loginRequired || aptRes.reason.forbidden)
+      ) {
+        throw aptRes.reason;
+      }
+
+      const items =
+        quoRes.status === "fulfilled" && Array.isArray(quoRes.value)
+          ? quoRes.value
+          : [];
+      const quotesError =
+        quoRes.status === "rejected"
+          ? (quoRes.reason && quoRes.reason.message) ||
+            "议价单加载失败，请点击重试"
+          : "";
+
+      const rawAppointments =
+        aptRes.status === "fulfilled" && Array.isArray(aptRes.value)
+          ? aptRes.value.filter(isAppointmentRecord)
+          : [];
+      const appointmentsError =
+        aptRes.status === "rejected"
+          ? (aptRes.reason && aptRes.reason.message) ||
+            "看货预约记录加载失败，请点击重试"
+          : "";
 
       const metaMap = {};
       if (api && typeof api.request === "function") {
@@ -104,6 +136,8 @@ Page({
 
       this.setData({
         loaded: true,
+        quotesError,
+        appointmentsError,
         items: items.map((x) => {
           const meta = (x.lotId && metaMap[x.lotId]) || null;
           const shortNo = "#" + ui.shortId(x.id);
@@ -123,6 +157,10 @@ Page({
             hasQuotePrice: Number(x.goodsTotalCents) > 0,
             stateText: state(x.state),
             expiresText: ui.timeText(x.expiresAt),
+            canWithdraw:
+              x.state === "REQUESTED" ||
+              x.state === "ISSUED" ||
+              x.state === "QUOTED",
           });
         }),
         appointments: rawAppointments.map((a) => {
@@ -154,12 +192,35 @@ Page({
       if (!this.data.error) return this.load();
     });
   },
+  withdraw(e) {
+    const id = e.currentTarget.dataset.id;
+    if (!id) return Promise.resolve();
+    return run(this, async () => {
+      if (typeof wx.showModal === "function") {
+        const confirm = await new Promise((resolve) =>
+          wx.showModal({
+            title: "确认撤回该询价单？",
+            content: "撤回后本条议价单将关闭，如需采购可重新发起询价。",
+            success: resolve,
+          }),
+        );
+        if (!confirm.confirm) return;
+      }
+      await api.command("quotation.withdraw", { quotationId: id });
+      if (typeof wx.showToast === "function") {
+        wx.showToast({ title: "已撤回询价单", icon: "none" });
+      }
+    }).then(() => {
+      if (!this.data.error) return this.load();
+    });
+  },
   acceptAndBuy(e) {
     const id = e.currentTarget.dataset.id;
     const q = this.data.items.find((x) => x.id === id);
     if (!q) return Promise.resolve();
     return run(this, async () => {
       await api.command("quotation.accept", { quotationId: id });
+      wx.setStorageSync("market.checkout.fromCart", false);
       wx.setStorageSync("market.checkout.selections", [
         { listingId: q.lotId, quantity: q.quantity, quotationId: q.id },
       ]);
@@ -169,6 +230,7 @@ Page({
   buy(e) {
     const q = this.data.items.find((x) => x.id === e.currentTarget.dataset.id);
     if (!q) return;
+    wx.setStorageSync("market.checkout.fromCart", false);
     wx.setStorageSync("market.checkout.selections", [
       { listingId: q.lotId, quantity: q.quantity, quotationId: q.id },
     ]);

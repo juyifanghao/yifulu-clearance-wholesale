@@ -68,6 +68,7 @@ const CART_STATUS_LABELS: Record<string, string> = {
 const QUOTE_STATE_LABELS: Record<string, string> = {
   REQUESTED: "待商家报价",
   ISSUED: "商家已报价",
+  QUOTED: "商家已报价",
   ACCEPTED: "已确认待下单",
   CONSUMED: "已生成订单",
   WITHDRAWN: "已撤回",
@@ -256,6 +257,35 @@ export function supportsPickup(item: { deliveryMethods?: string[] } | null | und
 export function supportsShipping(item: { deliveryMethods?: string[] } | null | undefined): boolean {
   if (!item?.deliveryMethods || item.deliveryMethods.length === 0) return true;
   return item.deliveryMethods.includes("SHIP");
+}
+
+export function fulfillmentModeInfo(
+  fulfillmentMode?: string | null,
+  deliveryMethod?: string | null,
+): {
+  badge: string;
+  detail: string;
+  isDropship: boolean;
+} {
+  if (deliveryMethod === "PICKUP") {
+    return {
+      badge: "门店自提",
+      detail: "买家到店凭 8 位提货码自提",
+      isDropship: false,
+    };
+  }
+  if (fulfillmentMode === "SUPPLIER_DROPSHIP") {
+    return {
+      badge: "厂家直发",
+      detail: "源头合作厂家直发",
+      isDropship: true,
+    };
+  }
+  return {
+    badge: "自有仓现货",
+    detail: "商家自有仓现货直发",
+    isDropship: false,
+  };
 }
 
 export function catalogImageIds(item: CatalogItem | null | undefined): string[] {
@@ -539,6 +569,17 @@ export function orderRefundedCents(order: BuyerOrder): number {
   return paidLines + Number(order.refundBudget?.freightPaid ?? 0);
 }
 
+export function orderHeldRefundCents(order: BuyerOrder): number {
+  if (typeof order.refundBudget?.held === "number") {
+    return order.refundBudget.held;
+  }
+  const heldLines = Object.values(order.refundBudget?.heldCents ?? {}).reduce(
+    (sum, n) => sum + Number(n ?? 0),
+    0,
+  );
+  return heldLines + Number(order.refundBudget?.freightHeld ?? 0);
+}
+
 export function shipmentStatusLabelOf(
   method: string | undefined,
   state: string | undefined,
@@ -556,7 +597,7 @@ export function quoteStateLabelOf(state: string | undefined | null): {
 } {
   if (!state) return { label: "处理中", tone: "blue" };
   const label = QUOTE_STATE_LABELS[state] ?? "处理中";
-  if (state === "ISSUED") return { label, tone: "orange" };
+  if (state === "ISSUED" || state === "QUOTED") return { label, tone: "orange" };
   if (state === "ACCEPTED") return { label, tone: "blue" };
   if (state === "CONSUMED") return { label, tone: "green" };
   if (state === "REQUESTED") return { label, tone: "blue" };

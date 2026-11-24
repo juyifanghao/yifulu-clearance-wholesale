@@ -579,14 +579,19 @@ export function CatalogGrid({
               </li>
             </ul>
 
-            {!user?.merchants?.length && (
+            {(!user?.merchants?.length ||
+              user.merchants[0]?.state === "REJECTED") && (
               <button
                 type="button"
                 className="sf-open-shop-banner"
                 onClick={onOpenShopApply}
               >
                 <SfIcon name="shop" size={15} />
-                <span>工厂/批发商免费入驻 &gt;</span>
+                <span>
+                  {user?.merchants?.[0]?.state === "REJECTED"
+                    ? "入驻申请已驳回 · 点击整改重提 >"
+                    : "工厂/批发商免费入驻 >"}
+                </span>
               </button>
             )}
           </aside>

@@ -236,21 +236,20 @@ Page({
     if (!targets.length) return Promise.resolve();
     let conflict = false;
     return run(this, async () => {
-      let ver = this.data.cart ? this.data.cart.version : -1;
-      for (const line of targets) {
-        try {
-          const nextCart = await api.command("cart.change", {
+      try {
+        const nextCart = await api.command("cart.batchChange", {
+          expectedVersion: this.data.cart ? this.data.cart.version : -1,
+          items: targets.map((line) => ({
             listingId: line.listingId,
             quantity: line.quantity,
-            expectedVersion: ver,
             selected: nextSelected,
-          });
-          ver = nextCart.version;
-          this.setData({ cart: nextCart });
-        } catch (err) {
-          if (err && err.code === "VERSION_CONFLICT") conflict = true;
-          throw err;
-        }
+          })),
+        });
+        ui.syncCartBadge(nextCart);
+        this.setData({ cart: nextCart });
+      } catch (err) {
+        if (err && err.code === "VERSION_CONFLICT") conflict = true;
+        throw err;
       }
     }).then(() => {
       if (!this.data.error || conflict) return this.load();
@@ -343,6 +342,7 @@ Page({
         quantity: x.quantity,
         quotationId: "",
       }));
+    wx.setStorageSync("market.checkout.fromCart", true);
     wx.setStorageSync("market.checkout.selections", selections);
     ui.go("/pages/checkout/index");
   },

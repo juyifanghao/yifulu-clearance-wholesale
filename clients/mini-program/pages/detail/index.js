@@ -344,6 +344,7 @@ Page({
       return;
     }
     this.setData({ sheetOpen: false, clearanceSheetOpen: false });
+    wx.setStorageSync("market.checkout.fromCart", false);
     wx.setStorageSync("market.checkout.selections", [
       {
         listingId: this.data.id,
@@ -363,11 +364,14 @@ Page({
       return Promise.resolve();
     }
     return run(this, async () => {
-      const c = await api.request("/api/cart");
-      const nextCart = await api.command("cart.change", {
-        listingId: this.data.id,
-        quantity: Number(this.data.qty),
-        expectedVersion: c ? c.version : -1,
+      const nextCart = await api.command("cart.batchChange", {
+        items: [
+          {
+            listingId: this.data.id,
+            delta: Number(this.data.qty),
+            selected: true,
+          },
+        ],
       });
       const cartCount = ui.syncCartBadge(nextCart);
       this.setData({ sheetOpen: false, cartCount });

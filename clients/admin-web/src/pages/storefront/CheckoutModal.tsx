@@ -11,12 +11,19 @@ import type {
   BuyerOrder,
   BuyerPayment,
   CatalogDetail,
+  CheckoutPriceDiffNotice,
+  CheckoutPriceSnapshot,
   CheckoutQuoteView,
   CheckoutSelection,
   PickupPointItem,
   SavedBuyerAddress,
   ShopDetail,
 } from "./storefrontTypes";
+import {
+  mergeOrdersIntoAddresses,
+  persistUserAddress,
+  readUserAddressBook,
+} from "./buyerAddressBook";
 import {
   catalogImageIds,
   formatCountdownText,
@@ -36,114 +43,6 @@ import {
   SfIcon,
 } from "./StorefrontIcons";
 import { SingleImageUploadCard } from "./StorefrontWidgets";
-
-function addressStorageKeyOf(userId: string): string {
-  return `yifulu.buyer.addresses.${userId}`;
-}
-
-function addressFingerprint(a: {
-  receiver: string;
-  phone: string;
-  address: string;
-}): string {
-  return `${a.receiver.trim()}|${a.phone.trim()}|${a.address.trim()}`;
-}
-
-function readUserAddressBook(userId: string | undefined): SavedBuyerAddress[] {
-  if (!userId) return [];
-  try {
-    const raw = localStorage.getItem(addressStorageKeyOf(userId));
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) return [];
-    return parsed
-      .filter(
-        (x): x is SavedBuyerAddress =>
-          Boolean(
-            x &&
-              typeof x === "object" &&
-              typeof (x as SavedBuyerAddress).receiver === "string" &&
-              typeof (x as SavedBuyerAddress).phone === "string" &&
-              typeof (x as SavedBuyerAddress).address === "string",
-          ),
-      )
-      .slice(0, 6);
-  } catch {
-    return [];
-  }
-}
-
-function persistUserAddress(
-  userId: string | undefined,
-  entry: { receiver: string; phone: string; address: string },
-  existingList: SavedBuyerAddress[],
-): SavedBuyerAddress[] {
-  if (!userId) return existingList;
-  const clean = {
-    receiver: entry.receiver.trim(),
-    phone: entry.phone.trim(),
-    address: entry.address.trim(),
-  };
-  if (!clean.receiver || !clean.phone || !clean.address) return existingList;
-  const fp = addressFingerprint(clean);
-  const deduped = existingList.filter((item) => addressFingerprint(item) !== fp);
-  const next: SavedBuyerAddress[] = [
-    {
-      id: `addr_${Date.now()}`,
-      receiver: clean.receiver,
-      phone: clean.phone,
-      address: clean.address,
-      isDefault: true,
-      source: "saved" as const,
-    },
-    ...deduped.map((item) => ({ ...item, isDefault: false })),
-  ].slice(0, 6);
-  try {
-    localStorage.setItem(addressStorageKeyOf(userId), JSON.stringify(next));
-  } catch {
-    // Ignore storage write failure
-  }
-  return next;
-}
-
-function mergeOrdersIntoAddresses(
-  localList: SavedBuyerAddress[],
-  orders: BuyerOrder[],
-): SavedBuyerAddress[] {
-  const seen = new Set(localList.map(addressFingerprint));
-  const merged = [...localList];
-  const sortedOrders = [...orders].sort((a, b) =>
-    String(b.createdAt ?? "").localeCompare(String(a.createdAt ?? "")),
-  );
-  for (const order of sortedOrders) {
-    const d = order.delivery;
-    if (
-      d &&
-      d.method === "SHIP" &&
-      d.receiver?.trim() &&
-      d.phone?.trim() &&
-      d.address?.trim()
-    ) {
-      const candidate = {
-        receiver: d.receiver.trim(),
-        phone: d.phone.trim(),
-        address: d.address.trim(),
-      };
-      const fp = addressFingerprint(candidate);
-      if (!seen.has(fp)) {
-        seen.add(fp);
-        merged.push({
-          id: `hist_${order.id}`,
-          ...candidate,
-          isDefault: merged.length === 0,
-          source: "history",
-        });
-      }
-    }
-    if (merged.length >= 6) break;
-  }
-  return merged;
-}
 
 export function CheckoutModal({
   user,
@@ -186,6 +85,8 @@ export function CheckoutModal({
 
   const [quote, setQuote] = useState<CheckoutQuoteView | null>(null);
   const [quotedSignature, setQuotedSignature] = useState("");
+  const [priceDiffNotice, setPriceDiffNotice] =
+    useState<CheckoutPriceDiffNotice | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
@@ -203,6 +104,7 @@ export function CheckoutModal({
 
   const previewSeqRef = useRef(0);
   const contactRef = useRef({ receiver: "", phone: "", address: "" });
+  const shownSnapshotRef = useRef<CheckoutPriceSnapshot | null>(null);
 
   useEffect(() => {
     contactRef.current = { receiver, phone, address };
@@ -211,7 +113,15 @@ export function CheckoutModal({
   useEffect(() => {
     storefrontApi
       .health()
-      .then(setHealth)
+      .then((h) => {
+        setHealth(h);
+        const sim =
+          h.liveMode !== true &&
+          Boolean(h.wechatPaySimulator || h.wechatPayMode === "SIMULATOR");
+        if (!sim && h.bankTransfer) {
+          setShowVoucherForm(true);
+        }
+      })
       .catch(() => undefined);
   }, []);
 
@@ -231,6 +141,12 @@ export function CheckoutModal({
         setExistingPayment(found);
       })
       .catch(() => undefined);
+    if (initialOrder.merchantId) {
+      storefrontApi
+        .loadShop(initialOrder.merchantId)
+        .then(setShop)
+        .catch(() => undefined);
+    }
   }, [initialOrder]);
 
   useEffect(() => {
@@ -240,6 +156,8 @@ export function CheckoutModal({
     setError("");
     setQuote(null);
     setQuotedSignature("");
+    setPriceDiffNotice(null);
+    shownSnapshotRef.current = null;
 
     const localSaved = readUserAddressBook(user?.id);
 
@@ -247,7 +165,9 @@ export function CheckoutModal({
       Promise.all(
         selections.map((sel) => storefrontApi.loadCatalogDetail(sel.listingId)),
       ),
-      user ? storefrontApi.loadBuyerOrders().catch(() => [] as BuyerOrder[]) : Promise.resolve([] as BuyerOrder[]),
+      user
+        ? storefrontApi.loadBuyerOrders().catch(() => [] as BuyerOrder[])
+        : Promise.resolve([] as BuyerOrder[]),
     ])
       .then(async ([loadedDetails, histOrders]) => {
         if (cancelled) return;
@@ -331,10 +251,9 @@ export function CheckoutModal({
     const selKey = (selections ?? [])
       .map((s) => `${s.listingId}:${s.quantity}:${s.quotationId || ""}`)
       .join(",");
-    return `${selKey}|${method}|${pickupPointId}|${receiver.trim()}|${phone.trim()}|${address.trim()}`;
-  }, [address, method, phone, pickupPointId, receiver, selections]);
+    return `${selKey}|${Boolean(fromCart)}|${method}|${pickupPointId}|${receiver.trim()}|${phone.trim()}|${address.trim()}`;
+  }, [address, fromCart, method, phone, pickupPointId, receiver, selections]);
 
-  // Client-side instant estimate when quote has not been fetched yet (e.g. brand-new user before filling address)
   const localEstimate = useMemo(() => {
     let goodsCents = 0;
     const feeBySpu = new Map<string, number>();
@@ -372,8 +291,14 @@ export function CheckoutModal({
     async (
       overrideContact?: { receiver: string; phone: string; address: string },
       silentIfIncomplete = false,
-    ): Promise<CheckoutQuoteView | null> => {
-      if (!selections || selections.length === 0) return null;
+      detectPriceDiff = false,
+    ): Promise<{
+      quote: CheckoutQuoteView | null;
+      priceChanged: boolean;
+    }> => {
+      if (!selections || selections.length === 0) {
+        return { quote: null, priceChanged: false };
+      }
       const c = overrideContact ?? contactRef.current;
       const cleanReceiver = c.receiver.trim();
       const cleanPhone = c.phone.trim();
@@ -383,22 +308,23 @@ export function CheckoutModal({
         if (!silentIfIncomplete) {
           setError("请填写收货或提货联系人姓名与联系电话");
         }
-        return null;
+        return { quote: null, priceChanged: false };
       }
       if (method === "SHIP" && !cleanAddress) {
         if (!silentIfIncomplete) {
           setError("请填写详细的快递收货地址");
         }
-        return null;
+        return { quote: null, priceChanged: false };
       }
       if (method === "PICKUP" && pickupPoints.length > 0 && !pickupPointId) {
         if (!silentIfIncomplete) {
           setError("请选择一家到店自提直营门店");
         }
-        return null;
+        return { quote: null, priceChanged: false };
       }
 
       const seq = ++previewSeqRef.current;
+      const prevShown = shownSnapshotRef.current;
       setPreviewLoading(true);
       setError("");
       try {
@@ -412,9 +338,10 @@ export function CheckoutModal({
         const selKey = selections
           .map((s) => `${s.listingId}:${s.quantity}:${s.quotationId || ""}`)
           .join(",");
-        const sig = `${selKey}|${method}|${pickupPointId}|${cleanReceiver}|${cleanPhone}|${cleanAddress}`;
+        const sig = `${selKey}|${Boolean(fromCart)}|${method}|${pickupPointId}|${cleanReceiver}|${cleanPhone}|${cleanAddress}`;
 
         const res = await storefrontApi.previewCheckout({
+          fromCart: Boolean(fromCart),
           selections: selections.map((s) => ({
             listingId: s.listingId,
             quantity: s.quantity,
@@ -429,31 +356,67 @@ export function CheckoutModal({
           },
           pickupPointId: selectedPointId || undefined,
         });
+
+        let changed = false;
         if (seq === previewSeqRef.current) {
+          if (
+            detectPriceDiff &&
+            prevShown &&
+            (res.goodsCents !== prevShown.goodsCents ||
+              res.freightCents !== prevShown.freightCents ||
+              res.totalCents !== prevShown.totalCents)
+          ) {
+            changed = true;
+            setPriceDiffNotice({
+              prevGoodsCents: prevShown.goodsCents,
+              prevFreightCents: prevShown.freightCents,
+              prevTotalCents: prevShown.totalCents,
+              nextGoodsCents: res.goodsCents,
+              nextFreightCents: res.freightCents,
+              nextTotalCents: res.totalCents,
+            });
+          } else if (!detectPriceDiff) {
+            setPriceDiffNotice(null);
+          }
+
           setQuote(res);
           setQuotedSignature(sig);
+          shownSnapshotRef.current = {
+            quoteId: res.id,
+            goodsCents: res.goodsCents,
+            freightCents: res.freightCents,
+            totalCents: res.totalCents,
+          };
         }
-        return res;
+        return { quote: res, priceChanged: changed };
       } catch (cause) {
         if (seq === previewSeqRef.current) {
           setQuote(null);
           setQuotedSignature("");
           setError(translateStorefrontError(cause, "结算价格核算失败"));
         }
-        return null;
+        return { quote: null, priceChanged: false };
       } finally {
         if (seq === previewSeqRef.current) {
           setPreviewLoading(false);
         }
       }
     },
-    [method, pickupPointId, pickupPoints.length, selections, shop?.pickupAddress],
+    [
+      fromCart,
+      method,
+      pickupPointId,
+      pickupPoints.length,
+      selections,
+      shop?.pickupAddress,
+    ],
   );
 
-  // Trigger preview ONLY when selections, method, pickupPointId, or initLoading changes (NEVER on keystrokes!)
+  // Trigger preview when selections, method, pickupPointId, or initLoading changes
   useEffect(() => {
     if (step !== "confirm" || initLoading) return;
-    void requestServerPreview(undefined, true);
+    const hadPreviousQuote = shownSnapshotRef.current !== null;
+    void requestServerPreview(undefined, true, hadPreviousQuote);
   }, [step, initLoading, method, pickupPointId, requestServerPreview]);
 
   const handleSelectSavedAddress = (item: SavedBuyerAddress) => {
@@ -469,12 +432,13 @@ export function CheckoutModal({
         address: item.address,
       },
       true,
+      shownSnapshotRef.current !== null,
     );
   };
 
   const handleFillDemoAddress = () => {
     const sample = {
-      receiver: user?.login || "张采购",
+      receiver: user?.login || "王采购",
       phone: "13957106688",
       address: "杭州市滨江区江南大道588号企业集采收货处",
     };
@@ -483,7 +447,11 @@ export function CheckoutModal({
     setPhone(sample.phone);
     setAddress(sample.address);
     setError("");
-    void requestServerPreview(sample, false);
+    void requestServerPreview(
+      sample,
+      false,
+      shownSnapshotRef.current !== null,
+    );
   };
 
   const handlePlaceOrder = async () => {
@@ -503,24 +471,49 @@ export function CheckoutModal({
       return;
     }
 
+    // S1 -> S2: If there is no server-verified quote rendered on screen yet,
+    // compute and display the quote FIRST — NEVER jump straight from no-quote to order.place!
+    if (!quote) {
+      await requestServerPreview(
+        {
+          receiver: cleanReceiver,
+          phone: cleanPhone,
+          address: cleanAddress,
+        },
+        false,
+        shownSnapshotRef.current !== null,
+      );
+      return;
+    }
+
     setSubmitting(true);
     setError("");
     try {
       let activeQuote = quote;
-      if (!activeQuote || quotedSignature !== currentSignature) {
-        activeQuote = await requestServerPreview(
+      const quoteExpired =
+        Boolean(activeQuote.expiresAt) &&
+        Date.parse(activeQuote.expiresAt) <= Date.now();
+
+      if (quotedSignature !== currentSignature || quoteExpired) {
+        const previewOut = await requestServerPreview(
           {
             receiver: cleanReceiver,
             phone: cleanPhone,
             address: cleanAddress,
           },
           false,
+          true,
         );
-      }
-      if (!activeQuote) {
-        return;
+        if (!previewOut.quote) {
+          return;
+        }
+        if (previewOut.priceChanged) {
+          return;
+        }
+        activeQuote = previewOut.quote;
       }
 
+      setPriceDiffNotice(null);
       const created = await storefrontApi.placeOrder(activeQuote.id);
       if (method === "SHIP") {
         setAddressBook((prev) =>
@@ -540,38 +533,39 @@ export function CheckoutModal({
       const removedIds = fromCart
         ? (selections ?? []).map((s) => s.listingId)
         : [];
-      if (fromCart && removedIds.length > 0) {
-        try {
-          await storefrontApi.changeCartBatch(
-            removedIds.map((lid) => ({ listingId: lid, quantity: 0 })),
-          );
-        } catch {
-          // Non-blocking cart cleanup after order created
-        }
-      }
+      // Backend order.place atomically deducts ordered items from Cart inside the same transaction when fromCart === true.
       onOrderCreated?.(created, removedIds);
       setStep("pay");
     } catch (cause) {
       const code = (cause as { code?: string })?.code;
-      setError(translateStorefrontError(cause, "提交订单失败"));
       if (
         code === "CHECKOUT_QUOTE_EXPIRED" ||
         code === "CHECKOUT_CHANGED_REPREVIEW"
       ) {
-        void requestServerPreview(undefined, true);
+        const refreshed = await requestServerPreview(undefined, true, true);
+        if (!refreshed.priceChanged) {
+          setError(translateStorefrontError(cause, "结算价格已更新，请核对后重新提交"));
+        }
+      } else {
+        setError(translateStorefrontError(cause, "提交订单失败"));
       }
     } finally {
       setSubmitting(false);
     }
   };
 
-  const simulatorEnabled = Boolean(
-    health?.wechatPaySimulator || health?.wechatPayMode === "SIMULATOR",
+  const simulatorAllowed = Boolean(
+    health &&
+      health.liveMode !== true &&
+      (health.wechatPaySimulator || health.wechatPayMode === "SIMULATOR"),
+  );
+  const liveWechatEnabled = Boolean(
+    health?.wechatPayments && !simulatorAllowed,
   );
   const bankEnabled = Boolean(health?.bankTransfer);
   const isDemoEnv = health?.liveMode === false;
 
-  const handleWechatPay = async () => {
+  const handleSimulatedWechatPay = async () => {
     if (!placedOrder) return;
     setSubmitting(true);
     setError("");
@@ -582,6 +576,32 @@ export function CheckoutModal({
       setStep("done");
     } catch (cause) {
       setError(translateStorefrontError(cause, "微信支付未能完成"));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleSyncLivePayment = async () => {
+    if (!placedOrder) return;
+    setSubmitting(true);
+    setError("");
+    try {
+      if (existingPayment && existingPayment.channel === "WECHAT") {
+        await storefrontApi
+          .queryWechatPayment(existingPayment.id)
+          .catch(() => undefined);
+      }
+      const latestOrder = await storefrontApi.loadOrderDetail(placedOrder.id);
+      setPlacedOrder(latestOrder);
+      if (latestOrder.paymentState === "PAID") {
+        onOrderPaid?.(latestOrder.id);
+        onNotify("已确认支付到账，订单进入备货流程", "success");
+        setStep("done");
+      } else {
+        onNotify("暂未查询到支付完成回执，完成支付后可再次点击同步", "info");
+      }
+    } catch (cause) {
+      setError(translateStorefrontError(cause, "同步支付状态失败"));
     } finally {
       setSubmitting(false);
     }
@@ -622,6 +642,89 @@ export function CheckoutModal({
   const countdownText = placedOrder?.expiresAt
     ? formatCountdownText(placedOrder.expiresAt, nowMs)
     : "";
+
+  // 4 Mandatory Commercial Disclosures
+  const commercialDisclosures = useMemo(() => {
+    const effectiveSellerType =
+      shop?.sellerType ?? details[0]?.sellerType ?? "MERCHANT";
+    const isSelfOperated = effectiveSellerType === "SELF_OPERATED";
+    const legalName =
+      shop?.legalName?.trim() ||
+      shop?.shopName?.trim() ||
+      details[0]?.merchantName?.trim() ||
+      "认证经营主体";
+
+    const sellerAndPayeeText = isSelfOperated
+      ? `平台自营主体「${legalName}」销售并收款`
+      : `认证入驻商家「${legalName}」销售，当前委托平台统一收款代付`;
+
+    let fulfillmentText: string;
+    let mixedFulfillment = false;
+    if (method === "PICKUP") {
+      const chosenStore = pickupPoints.find((p) => p.id === pickupPointId);
+      fulfillmentText = chosenStore
+        ? `买家到店凭 8 位提货码自提（${chosenStore.name}）`
+        : "买家到店凭 8 位提货码自提";
+    } else {
+      const sourceModes =
+        quote && quote.lines.length > 0
+          ? quote.lines.map((l) => l.fulfillmentMode || "COMPANY_WAREHOUSE")
+          : details.map((d) => d.fulfillmentMode || "COMPANY_WAREHOUSE");
+      const hasWarehouse = sourceModes.some((m) => m !== "SUPPLIER_DROPSHIP");
+      const hasDropship = sourceModes.some((m) => m === "SUPPLIER_DROPSHIP");
+      if (hasWarehouse && hasDropship) {
+        mixedFulfillment = true;
+        fulfillmentText =
+          "含自有仓现货与厂家直发商品，下单后将分包裹发出并分别回传单号";
+      } else if (hasDropship) {
+        fulfillmentText = "源头合作厂家直发";
+      } else {
+        fulfillmentText = "商家自有仓现货直发";
+      }
+    }
+
+    const freightRuleText =
+      displayFreightCents === 0
+        ? "¥0.00 包邮/免运费 · 按收货地区与商品运费规则实时核定，提交订单后锁价"
+        : `¥${formatYuan(displayFreightCents)} · 按收货地区与商品运费规则实时核定，提交订单后锁价`;
+
+    const invoiceRuleText = isSelfOperated
+      ? "支持在线申请电子普通发票 / 增值税专用发票（由自营主体开具）"
+      : `入驻商家订单由销售方「${legalName}」自行开票，平台不代开发票，请联系卖家索取`;
+
+    return {
+      effectiveSellerType,
+      isSelfOperated,
+      legalName,
+      sellerAndPayeeText,
+      fulfillmentText,
+      mixedFulfillment,
+      freightRuleText,
+      invoiceRuleText,
+    };
+  }, [
+    details,
+    displayFreightCents,
+    method,
+    pickupPointId,
+    pickupPoints,
+    quote,
+    shop?.legalName,
+    shop?.sellerType,
+    shop?.shopName,
+  ]);
+
+  const submitButtonLabel = submitting
+    ? "正在提交订单…"
+    : previewLoading
+      ? "正在核价…"
+      : !quote
+        ? error
+          ? "重新核算结算价"
+          : "核算最新结算价"
+        : priceDiffNotice
+          ? "确认最新价格并提交订单"
+          : "提交订单";
 
   return (
     <div className="sf-modal-backdrop" onClick={onClose}>
@@ -781,6 +884,13 @@ export function CheckoutModal({
                           type="text"
                           value={receiver}
                           onChange={(e) => setReceiver(e.target.value)}
+                          onBlur={() =>
+                            void requestServerPreview(
+                              undefined,
+                              true,
+                              shownSnapshotRef.current !== null,
+                            )
+                          }
                           placeholder="请输入提货人姓名"
                         />
                       </label>
@@ -790,6 +900,13 @@ export function CheckoutModal({
                           type="tel"
                           value={phone}
                           onChange={(e) => setPhone(e.target.value)}
+                          onBlur={() =>
+                            void requestServerPreview(
+                              undefined,
+                              true,
+                              shownSnapshotRef.current !== null,
+                            )
+                          }
                           placeholder="用于接收备货通知"
                         />
                       </label>
@@ -858,6 +975,13 @@ export function CheckoutModal({
                               type="text"
                               value={receiver}
                               onChange={(e) => setReceiver(e.target.value)}
+                              onBlur={() =>
+                                void requestServerPreview(
+                                  undefined,
+                                  true,
+                                  shownSnapshotRef.current !== null,
+                                )
+                              }
                               placeholder="请输入收货人姓名"
                             />
                           </label>
@@ -867,6 +991,13 @@ export function CheckoutModal({
                               type="tel"
                               value={phone}
                               onChange={(e) => setPhone(e.target.value)}
+                              onBlur={() =>
+                                void requestServerPreview(
+                                  undefined,
+                                  true,
+                                  shownSnapshotRef.current !== null,
+                                )
+                              }
                               placeholder="请输入手机或固话号码"
                             />
                           </label>
@@ -877,6 +1008,13 @@ export function CheckoutModal({
                             type="text"
                             value={address}
                             onChange={(e) => setAddress(e.target.value)}
+                            onBlur={() =>
+                              void requestServerPreview(
+                                undefined,
+                                true,
+                                shownSnapshotRef.current !== null,
+                              )
+                            }
                             placeholder="省 / 市 / 区 / 街道门牌号"
                           />
                         </label>
@@ -919,6 +1057,8 @@ export function CheckoutModal({
                         d?.scene === "CLEARANCE" && d.saleMode === "TAKE_ALL"
                           ? (d.priceCents ?? 0)
                           : fallbackUnit * sel.quantity;
+                      const lineFulfillMode =
+                        quotedLine?.fulfillmentMode ?? d?.fulfillmentMode;
 
                       return (
                         <div key={sel.listingId} className="sf-checkout-line">
@@ -942,6 +1082,11 @@ export function CheckoutModal({
                                   : fallbackUnit > 0
                                     ? ` · 单价 ¥${formatYuan(fallbackUnit)}`
                                     : ""}
+                              {method === "SHIP"
+                                ? lineFulfillMode === "SUPPLIER_DROPSHIP"
+                                  ? " · 厂家直发"
+                                  : " · 自有仓直发"
+                                : ""}
                             </small>
                           </div>
                           <div className="sf-checkout-line-amount">
@@ -960,19 +1105,88 @@ export function CheckoutModal({
                   </div>
                 </div>
 
+                <section
+                  className="sf-commercial-disclosure-card"
+                  aria-label="交易主体与履约开票说明"
+                >
+                  <div className="sf-commercial-disclosure-head">
+                    <SfIcon name="shield" size={15} />
+                    <b>交易主体与履约开票说明</b>
+                  </div>
+                  <dl className="sf-commercial-disclosure-list">
+                    <div>
+                      <dt>销售与收款主体</dt>
+                      <dd>
+                        <SellerBadge
+                          sellerType={commercialDisclosures.effectiveSellerType}
+                          short
+                        />
+                        <span>{commercialDisclosures.sellerAndPayeeText}</span>
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>履约发货方</dt>
+                      <dd
+                        className={
+                          commercialDisclosures.mixedFulfillment
+                            ? "is-mixed-warn"
+                            : ""
+                        }
+                      >
+                        {commercialDisclosures.fulfillmentText}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>运费计价规则</dt>
+                      <dd>{commercialDisclosures.freightRuleText}</dd>
+                    </div>
+                    <div>
+                      <dt>发票开具规则</dt>
+                      <dd>{commercialDisclosures.invoiceRuleText}</dd>
+                    </div>
+                  </dl>
+                </section>
+
+                {priceDiffNotice && (
+                  <div className="sf-price-diff-banner" role="alert">
+                    <div className="sf-price-diff-title">
+                      <SfIcon name="spark" size={16} />
+                      <strong>
+                        应付总额由 ¥{formatYuan(priceDiffNotice.prevTotalCents)}{" "}
+                        变更为 ¥{formatYuan(priceDiffNotice.nextTotalCents)}
+                        ，请核对后再次点击「确认最新价格并提交订单」
+                      </strong>
+                    </div>
+                    <div className="sf-price-diff-grid">
+                      <span>
+                        商品小计：¥{formatYuan(priceDiffNotice.prevGoodsCents)} →{" "}
+                        <b>¥{formatYuan(priceDiffNotice.nextGoodsCents)}</b>
+                      </span>
+                      <span>
+                        运费：¥{formatYuan(priceDiffNotice.prevFreightCents)} →{" "}
+                        <b>¥{formatYuan(priceDiffNotice.nextFreightCents)}</b>
+                      </span>
+                      <span>
+                        应付总额：¥{formatYuan(priceDiffNotice.prevTotalCents)} →{" "}
+                        <b>¥{formatYuan(priceDiffNotice.nextTotalCents)}</b>
+                      </span>
+                    </div>
+                  </div>
+                )}
+
                 {error && <div className="sf-inline-alert">{error}</div>}
 
                 <div className="sf-checkout-summary-bar">
                   <div className="sf-summary-breakdown">
                     <span>
-                      货款总额：
+                      {quote ? "货款总额：" : "预计货款："}
                       <b>¥{formatYuan(displayGoodsCents)}</b>
                     </span>
                     <span>
                       运费：
                       <b>
                         {displayFreightCents === 0
-                          ? "¥0.00（免运费）"
+                          ? "¥0.00（包邮/免运费）"
                           : `¥${formatYuan(displayFreightCents)}`}
                       </b>
                     </span>
@@ -980,7 +1194,7 @@ export function CheckoutModal({
 
                   <div className="sf-summary-submit">
                     <div className="sf-payable-box">
-                      <span>应付总额：</span>
+                      <span>{quote ? "应付总额：" : "预计总额："}</span>
                       <PriceDisplay cents={displayTotalCents} size="xl" />
                     </div>
                     <button
@@ -989,11 +1203,7 @@ export function CheckoutModal({
                       disabled={submitting || previewLoading}
                       onClick={() => void handlePlaceOrder()}
                     >
-                      {submitting
-                        ? "正在提交订单…"
-                        : previewLoading
-                          ? "正在核价…"
-                          : "提交订单"}
+                      {submitButtonLabel}
                     </button>
                   </div>
                 </div>
@@ -1018,7 +1228,7 @@ export function CheckoutModal({
                   {countdownText && (
                     <small className="sf-cashier-countdown">
                       <SfIcon name="clock" size={13} />
-                      支付剩余时间：<b>{countdownText}</b>
+                      库存锁定剩余时间：<b>{countdownText}</b>
                     </small>
                   )}
                 </div>
@@ -1049,7 +1259,7 @@ export function CheckoutModal({
             {error && <div className="sf-inline-alert">{error}</div>}
 
             <div className="sf-cashier-channels">
-              {simulatorEnabled ? (
+              {simulatorAllowed ? (
                 <div className="sf-wechat-pay-card">
                   <div className="sf-wechat-pay-head-row">
                     <h3>微信支付收银</h3>
@@ -1061,7 +1271,7 @@ export function CheckoutModal({
                     type="button"
                     className="sf-btn sf-btn-wechat-pay"
                     disabled={submitting}
-                    onClick={() => void handleWechatPay()}
+                    onClick={() => void handleSimulatedWechatPay()}
                   >
                     <SfIcon name="wechat" size={20} />
                     {submitting
@@ -1069,23 +1279,51 @@ export function CheckoutModal({
                       : `微信支付 ¥${formatYuan(placedOrder.totalCents)}（演示免扣款）`}
                   </button>
                 </div>
-              ) : (
-                <div className="sf-inline-notice">
-                  当前环境暂未开启在线快捷支付通道，可在“我的订单”查看单据状态。
+              ) : liveWechatEnabled ? (
+                <div className="sf-wechat-pay-card">
+                  <div className="sf-wechat-pay-info">
+                    <h3>微信支付收银</h3>
+                    <p>
+                      请使用微信扫码或打开「易富路」微信小程序进入“我的订单”完成支付，付款完成后点击下方按钮同步到账状态。
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    className="sf-btn sf-btn-wechat-pay"
+                    disabled={submitting}
+                    onClick={() => void handleSyncLivePayment()}
+                  >
+                    <SfIcon name="wechat" size={20} />
+                    {submitting ? "正在同步支付结果…" : "我已完成微信支付 · 同步状态"}
+                  </button>
                 </div>
-              )}
+              ) : !bankEnabled ? (
+                <div className="sf-inline-notice">
+                  当前环境暂未开启在线收款通道，请在“我的订单”查看最新付款指引。
+                </div>
+              ) : null}
 
               {bankEnabled && (
                 <div className="sf-bank-voucher-card">
-                  <button
-                    type="button"
-                    className="sf-link-btn"
-                    onClick={() => setShowVoucherForm((prev) => !prev)}
-                  >
-                    {showVoucherForm
-                      ? "收起对公转账水单上传"
-                      : "对公银行转账 · 上传回单凭证 >"}
-                  </button>
+                  <div className="sf-bank-guide-head">
+                    <div>
+                      <b>对公银行转账收款</b>
+                      <p>
+                        请按公对公收款账户转账后上传银行电子回单，库存将为您保留
+                        72 小时。
+                        {placedOrder.payeeRef
+                          ? `（收款账户引用：${placedOrder.payeeRef}）`
+                          : ""}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      className="sf-link-btn"
+                      onClick={() => setShowVoucherForm((prev) => !prev)}
+                    >
+                      {showVoucherForm ? "收起回单上传" : "上传电子回单 >"}
+                    </button>
+                  </div>
                   {showVoucherForm && (
                     <form
                       className="sf-voucher-form"
@@ -1110,15 +1348,15 @@ export function CheckoutModal({
                           type="text"
                           value={voucherNote}
                           onChange={(e) => setVoucherNote(e.target.value)}
-                          placeholder="如：杭州某某超市对公汇款"
+                          placeholder="如：杭州某某商贸有限公司对公汇款"
                         />
                       </label>
                       <button
                         type="submit"
-                        className="sf-btn sf-btn-outline"
+                        className="sf-btn sf-btn-primary"
                         disabled={submitting}
                       >
-                        {submitting ? "正在提交水单…" : "提交回单待财务核验"}
+                        {submitting ? "正在提交水单…" : "提交银行电子回单待财务核验"}
                       </button>
                     </form>
                   )}
