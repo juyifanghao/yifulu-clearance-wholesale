@@ -126,10 +126,12 @@ export function MerchantDashboardPage({
   const series = useMemo(() => dailySeries(orders, range), [orders, range]);
   const chart = chartPath(series);
   const lowStockThreshold = api.isLive() ? 5 : 1000;
-  const lowStockProducts = products
-    .filter((product) => product.stock <= lowStockThreshold)
-    .sort((left, right) => left.stock - right.stock)
-    .slice(0, 5);
+  const lowStockProducts = canInventory
+    ? products
+        .filter((product) => product.stock <= lowStockThreshold)
+        .sort((left, right) => left.stock - right.stock)
+        .slice(0, 5)
+    : [];
   const completed = orders.filter((order) => order.status === "已完成").length;
   const active = orders.filter((order) =>
     ["待发货", "部分发货", "已发货", "配送中", "待收货"].includes(

@@ -60,6 +60,14 @@ const merchantStateText: Record<string, string> = {
   REJECTED: "商家入驻申请未通过，请核对资料后重新提交。",
 };
 
+const merchantOptionSuffix = (state?: string): string => {
+  if (!state || state === "ACTIVE") return "";
+  if (state === "SUSPENDED") return "（已暂停）";
+  if (state === "APPLIED") return "（待审核）";
+  if (state === "REJECTED") return "（已驳回）";
+  return "";
+};
+
 function SupplierBrandMark() {
   return (
     <span className="supplier-brand-mark" aria-hidden="true">
@@ -81,6 +89,9 @@ export function SupplierShell({
   merchantName = "商家工作台",
   merchantState,
   sellerType,
+  merchants,
+  selectedMerchantId,
+  onSelectMerchant,
   userName = "商家账号",
   userRoleLabel = "商家成员",
   pendingOrderCount,
@@ -97,6 +108,9 @@ export function SupplierShell({
   merchantName?: string;
   merchantState?: string;
   sellerType?: string;
+  merchants?: Array<{ id: string; name: string; state?: string }>;
+  selectedMerchantId?: string;
+  onSelectMerchant?: (merchantId: string) => void;
   userName?: string;
   userRoleLabel?: string;
   pendingOrderCount?: number;
@@ -115,6 +129,11 @@ export function SupplierShell({
     merchantState && merchantState !== "ACTIVE"
       ? (merchantStateText[merchantState] ?? "当前店铺状态待核实")
       : "";
+  const showMerchantSwitcher =
+    Boolean(merchants && merchants.length > 1 && onSelectMerchant);
+  const activeMerchantValue =
+    selectedMerchantId ?? merchants?.[0]?.id ?? "";
+
   return (
     <div className={`supplier-shell ${mobileOpen ? "is-mobile-open" : ""}`}>
       <aside className="supplier-sidebar">
@@ -133,6 +152,26 @@ export function SupplierShell({
             <Icon name="close" size={18} />
           </button>
         </div>
+        {showMerchantSwitcher && merchants && onSelectMerchant && (
+          <div className="supplier-shop-switcher">
+            <label className="supplier-shop-switcher-box">
+              <Icon name="shop" size={15} />
+              <select
+                value={activeMerchantValue}
+                onChange={(event) => onSelectMerchant(event.target.value)}
+                aria-label="切换当前经营店铺"
+              >
+                {merchants.map((shop) => (
+                  <option key={shop.id} value={shop.id}>
+                    {shop.name}
+                    {merchantOptionSuffix(shop.state)}
+                  </option>
+                ))}
+              </select>
+              <Icon name="down" size={13} />
+            </label>
+          </div>
+        )}
         <nav className="supplier-nav" aria-label="商家工作台导航">
           {navGroups.map((group, groupIndex) => {
             const items = group.items.filter((item) =>

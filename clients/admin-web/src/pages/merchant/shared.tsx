@@ -1,6 +1,10 @@
-import { useEffect, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useOverlayLayer } from "../../components/Overlays";
 import { EmptyState, Icon } from "../../components/ui";
 import type { Product } from "../../types";
+import { copyTextToClipboard } from "../../utils/clipboard";
+
+export { copyTextToClipboard };
 
 export const price = (value: number) =>
   `¥${value.toLocaleString("zh-CN", {
@@ -17,31 +21,6 @@ export const priceRange = (product: Product) => {
     ? price(minVal)
     : `${price(minVal)} - ${price(maxVal)}`;
 };
-
-export async function copyTextToClipboard(value: string): Promise<boolean> {
-  if (!value) return false;
-  try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(value);
-      return true;
-    }
-  } catch {
-    // Fallback below
-  }
-  try {
-    const area = document.createElement("textarea");
-    area.value = value;
-    area.setAttribute("readonly", "true");
-    area.className = "sr-copy-buffer";
-    document.body.appendChild(area);
-    area.select();
-    const ok = document.execCommand("copy");
-    area.remove();
-    return ok;
-  } catch {
-    return false;
-  }
-}
 
 export function SupplierPageHeading({
   title,
@@ -138,40 +117,61 @@ export function SupplierTabs<T extends string>({
 export function SupplierDrawer({
   title,
   subtitle,
+  dirty = false,
+  busy = false,
+  dirtyConfirmMessage,
   onClose,
   children,
   className = "",
 }: {
   title: string;
   subtitle?: string;
+  dirty?: boolean;
+  busy?: boolean;
+  dirtyConfirmMessage?: string;
   onClose: () => void;
   children: ReactNode;
   className?: string;
 }) {
+  const drawerRef = useRef<HTMLElement | null>(null);
+  const [dirtyConfirmOpen, setDirtyConfirmOpen] = useState(false);
+
   useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown);
-    };
-  }, [onClose]);
+    if (!dirty) {
+      setDirtyConfirmOpen(false);
+    }
+  }, [dirty]);
+
+  const requestClose = useCallback(() => {
+    if (busy) return;
+    if (dirty) {
+      setDirtyConfirmOpen(true);
+      return;
+    }
+    onClose();
+  }, [busy, dirty, onClose]);
+
+  useOverlayLayer(true, {
+    onEscape: requestClose,
+    containerRef: drawerRef,
+    trapFocus: true,
+  });
 
   return (
     <>
       <div
         className="supplier-drawer-backdrop"
-        onClick={onClose}
+        onClick={requestClose}
         aria-hidden="true"
       />
       <aside
+        ref={drawerRef}
+        tabIndex={-1}
         className={`supplier-drawer ${className}`.trim()}
         role="dialog"
         aria-modal="true"
         aria-label={title}
+        onClick={(event) => event.stopPropagation()}
       >
         <div className="supplier-drawer-head">
           <div>
@@ -181,12 +181,45 @@ export function SupplierDrawer({
           <button
             type="button"
             className="supplier-drawer-close"
-            onClick={onClose}
+            disabled={busy}
+            onClick={requestClose}
             aria-label="关闭抽屉"
           >
             <Icon name="close" size={20} />
           </button>
         </div>
+        {dirty && dirtyConfirmOpen && (
+          <div className="overlay-dirty-confirm supplier-dirty-confirm" role="alert">
+            <div className="overlay-dirty-confirm-text">
+              <Icon name="alert" size={16} />
+              <span>
+                {dirtyConfirmMessage ??
+                  "当前填写的内容尚未提交保存，确认放弃已编辑内容吗？"}
+              </span>
+            </div>
+            <div className="overlay-dirty-confirm-actions">
+              <button
+                type="button"
+                className="supplier-outline-button supplier-btn-xs"
+                disabled={busy}
+                onClick={() => setDirtyConfirmOpen(false)}
+              >
+                继续编辑
+              </button>
+              <button
+                type="button"
+                className="supplier-outline-button is-danger-outline supplier-btn-xs"
+                disabled={busy}
+                onClick={() => {
+                  setDirtyConfirmOpen(false);
+                  onClose();
+                }}
+              >
+                放弃修改
+              </button>
+            </div>
+          </div>
+        )}
         {children}
       </aside>
     </>

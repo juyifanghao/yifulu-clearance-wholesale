@@ -5,7 +5,13 @@ import type {
   FulfillmentMode,
 } from "../../generated/contracts";
 import { MerchantProductVisual } from "../../components/MerchantProductVisual";
-import { CopyId, EmptyState, Icon, formatCategory } from "../../components/ui";
+import {
+  CopyId,
+  EmptyState,
+  Icon,
+  QueryErrorBanner,
+  formatCategory,
+} from "../../components/ui";
 import { api } from "../../services/api";
 import type {
   CategoryOption,
@@ -14,6 +20,11 @@ import type {
   SupplierItem,
   ToastMessage,
 } from "../../types";
+import {
+  classifyQueryError,
+  useRequestEpoch,
+  type QueryErrorInfo,
+} from "../../utils/useRequestEpoch";
 import { FulfillmentModeFields } from "./FulfillmentModeFields";
 import {
   ProductGalleryUploader,
@@ -22,7 +33,8 @@ import {
 import {
   createClearanceLot,
   formatMerchantError,
-  loadMerchantClearanceLots,
+  isAbortError,
+  loadMerchantClearanceLotsPage,
   loadMerchantStorefront,
   loadMerchantSuppliers,
   loadSceneCategories,
@@ -100,8 +112,8 @@ const lotVisualProduct = (lot: ClearanceLotRecord): Product => ({
   merchantName: "",
   merchantId: lot.merchantId,
   price: lot.unitOrLotPriceCents / 100,
-  stock: Math.max(0, lot.onHand - lot.reserved),
-  sold: lot.sold,
+  stock: lot.hasInventory ? Math.max(0, lot.onHand - lot.reserved) : 0,
+  sold: lot.hasInventory ? lot.sold : 0,
   updatedAt: "—",
   cover: "清",
   accent: "orange",
@@ -127,6 +139,7 @@ const statusLabel = (state: ProductStatus) => {
 const fallbackMockLots = (
   products: Product[],
   merchantId: string,
+  canReadInventory: boolean,
 ): ClearanceLotRecord[] =>
   products
     .filter((item) => item.mode === "clearance")
@@ -174,9 +187,10 @@ const fallbackMockLots = (
       listingVersion: item.listingVersion ?? 0,
       reviewReason: item.reason ?? "",
       publishedAt: null,
-      onHand: item.stock,
+      hasInventory: canReadInventory,
+      onHand: canReadInventory ? item.stock : 0,
       reserved: 0,
-      sold: item.sold ?? 0,
+      sold: canReadInventory ? (item.sold ?? 0) : 0,
       inventoryVersion: item.inventoryVersion ?? 0,
       imageUrl: item.imageUrl,
     }));
@@ -209,9 +223,14 @@ export function ClearanceLotsPage({
   const isMerchantActive = !merchantState || merchantState === "ACTIVE";
 
   const [lots, setLots] = useState<ClearanceLotRecord[]>(() =>
-    api.isLive() ? [] : fallbackMockLots(products, effectiveMerchantId),
+    api.isLive()
+      ? []
+      : fallbackMockLots(products, effectiveMerchantId, canReadInventory),
   );
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(() => api.isLive());
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [loadError, setLoadError] = useState<QueryErrorInfo | null>(null);
   const [tab, setTab] = useState<LotTab>("all");
   const [query, setQuery] = useState("");
   const [saleModeFilter, setSaleModeFilter] = useState("ALL");
@@ -222,51 +241,108 @@ export function ClearanceLotsPage({
   const [approvedCategories, setApprovedCategories] = useState<string[]>([]);
   const [suppliers, setSuppliers] = useState<SupplierItem[]>([]);
 
-  const reload = useCallback(async () => {
-    if (!api.isLive()) return;
-    try {
-      const data = await loadMerchantClearanceLots(
-        effectiveMerchantId,
-        canReadInventory,
-      );
-      setLots(data);
-    } catch (error) {
-      onNotify(formatMerchantError(error, "加载清仓批次列表失败"), "warning");
-    } finally {
-      setLoading(false);
-    }
-  }, [effectiveMerchantId, canReadInventory, onNotify]);
+  const { nextEpoch, isCurrent } = useRequestEpoch(effectiveMerchantId);
 
   useEffect(() => {
-    if (!api.isLive()) {
-      setLots(fallbackMockLots(products, effectiveMerchantId));
+    setCreating(false);
+    setEditingLot(null);
+    setNextCursor(null);
+    setLoadError(null);
+    setApprovedCategories([]);
+    setSuppliers([]);
+    if (api.isLive()) {
+      setLots([]);
+      setLoading(true);
+    } else {
+      setLots(fallbackMockLots(products, effectiveMerchantId, canReadInventory));
+      setLoading(false);
     }
-  }, [products, effectiveMerchantId]);
+  }, [effectiveMerchantId, canReadInventory, products]);
+
+  const reload = useCallback(async () => {
+    if (!api.isLive() || !effectiveMerchantId) {
+      setLoading(false);
+      return;
+    }
+    const { epoch, signal } = nextEpoch();
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const page = await loadMerchantClearanceLotsPage(effectiveMerchantId, {
+        canReadInventory,
+        signal,
+      });
+      if (!isCurrent(epoch)) return;
+      setLots(page.items);
+      setNextCursor(page.nextCursor);
+      setLoadError(null);
+    } catch (error) {
+      if (isAbortError(error) || !isCurrent(epoch)) return;
+      setLots([]);
+      setNextCursor(null);
+      setLoadError(
+        classifyQueryError(error, "加载清仓批次列表失败，请检查网络后重试"),
+      );
+    } finally {
+      if (isCurrent(epoch)) {
+        setLoading(false);
+      }
+    }
+  }, [effectiveMerchantId, canReadInventory, nextEpoch, isCurrent]);
 
   useEffect(() => {
     void reload();
   }, [reload]);
 
   useEffect(() => {
+    const controller = new AbortController();
     let cancelled = false;
     void Promise.all([
-      loadSceneCategories("CLEARANCE").catch(() => [] as CategoryOption[]),
+      loadSceneCategories("CLEARANCE", controller.signal).catch(
+        () => [] as CategoryOption[],
+      ),
       api.isLive() && effectiveMerchantId
-        ? loadMerchantStorefront(effectiveMerchantId).catch(() => null)
+        ? loadMerchantStorefront(effectiveMerchantId, undefined, undefined, {
+            merchantState,
+            signal: controller.signal,
+          }).catch(() => null)
         : Promise.resolve(null),
-      loadMerchantSuppliers(effectiveMerchantId).catch(() => [] as SupplierItem[]),
+      loadMerchantSuppliers(effectiveMerchantId, controller.signal).catch(
+        () => [] as SupplierItem[],
+      ),
     ]).then(([cats, shop, sups]) => {
       if (cancelled) return;
       setCategoryOptions(cats);
-      if (shop?.categories?.length) {
-        setApprovedCategories(shop.categories);
-      }
+      setApprovedCategories(shop?.categories?.length ? shop.categories : []);
       setSuppliers(sups);
     });
     return () => {
       cancelled = true;
+      controller.abort();
     };
-  }, [effectiveMerchantId]);
+  }, [effectiveMerchantId, merchantState]);
+
+  const handleLoadMore = async () => {
+    if (!nextCursor || loadingMore || !effectiveMerchantId) return;
+    const activeMerchant = effectiveMerchantId;
+    setLoadingMore(true);
+    try {
+      const more = await loadMerchantClearanceLotsPage(activeMerchant, {
+        canReadInventory,
+        cursor: nextCursor,
+      });
+      if (activeMerchant !== effectiveMerchantId) return;
+      setLots((prev) => {
+        const seen = new Set(prev.map((item) => item.lotId));
+        return [...prev, ...more.items.filter((item) => !seen.has(item.lotId))];
+      });
+      setNextCursor(more.nextCursor);
+    } catch (error) {
+      onNotify(formatMerchantError(error, "加载更多清仓批次失败"), "warning");
+    } finally {
+      setLoadingMore(false);
+    }
+  };
 
   const categoryNameMap = useMemo(
     () => new Map(categoryOptions.map((c) => [c.code, c.name])),
@@ -284,8 +360,12 @@ export function ClearanceLotsPage({
     suspended: lots.filter((l) => l.listingState === "SUSPENDED").length,
     rejected: lots.filter((l) => l.listingState === "REJECTED").length,
   };
+
+  const anyInventoryKnown =
+    canReadInventory && (lots.length === 0 || lots.some((l) => l.hasInventory));
   const totalAvailableUnits = lots.reduce(
-    (sum, item) => sum + Math.max(0, item.onHand - item.reserved),
+    (sum, item) =>
+      item.hasInventory ? sum + Math.max(0, item.onHand - item.reserved) : sum,
     0,
   );
 
@@ -386,6 +466,7 @@ export function ClearanceLotsPage({
             <button
               type="button"
               className="supplier-outline-button"
+              disabled={loading}
               onClick={() => void reload()}
             >
               <Icon name="refresh" size={15} />
@@ -418,27 +499,27 @@ export function ClearanceLotsPage({
         items={[
           {
             label: "全部清仓批次",
-            value: counts.all,
+            value: loadError ? "—" : counts.all,
             active: tab === "all",
             onClick: () => setTab("all"),
           },
           {
             label: "在售中",
-            value: counts.published,
+            value: loadError ? "—" : counts.published,
             dot: "green",
             active: tab === "published",
             onClick: () => setTab("published"),
           },
           {
             label: "待平台审核",
-            value: counts.pending,
+            value: loadError ? "—" : counts.pending,
             dot: "orange",
             active: tab === "pending",
             onClick: () => setTab("pending"),
           },
           {
             label: "已下架 / 已驳回",
-            value: counts.suspended + counts.rejected,
+            value: loadError ? "—" : counts.suspended + counts.rejected,
             dot: "red",
             active: tab === "suspended" || tab === "rejected",
             onClick: () =>
@@ -446,7 +527,8 @@ export function ClearanceLotsPage({
           },
           {
             label: "当前可售库存",
-            value: totalAvailableUnits,
+            value: loadError || !anyInventoryKnown ? "—" : totalAvailableUnits,
+            helper: !canReadInventory ? "无库存权限" : undefined,
             dot: "blue",
           },
         ]}
@@ -496,153 +578,200 @@ export function ClearanceLotsPage({
             { value: "rejected", label: "已驳回", count: counts.rejected },
           ]}
         />
+        {loadError && (
+          <div className="supplier-card-error-pad">
+            <QueryErrorBanner
+              error={loadError}
+              onRetry={() => void reload()}
+            />
+          </div>
+        )}
         {loading ? (
           <SupplierTableSkeleton rows={6} />
-        ) : (
-          <div className="supplier-table clearance-lots-table">
-            <div className="supplier-table-head">
-              <span>清仓商品与明细</span>
-              <span>售卖方式</span>
-              <span>价格</span>
-              <span>可售 / 锁定待发</span>
-              <span>成色与截止日</span>
-              <span>状态</span>
-              <span>操作</span>
-            </div>
-            {filtered.map((lot) => {
-              const available = Math.max(0, lot.onHand - lot.reserved);
-              const busy = busyLotId === lot.lotId;
-              const isDropship = lot.fulfillmentMode === "SUPPLIER_DROPSHIP";
-              const supplierName = lot.supplierId
-                ? (supplierNameMap.get(lot.supplierId) ?? "合作厂家")
-                : "合作厂家";
-              const canOneClickEdit =
-                lot.listingState === "PUBLISHED" &&
-                lot.reserved === 0 &&
-                !(lot.saleMode === "TAKE_ALL" && lot.sold > 0);
-              return (
-                <div
-                  className="supplier-table-row"
-                  key={lot.lotId}
-                  onClick={() => {
-                    setCreating(false);
-                    setEditingLot(lot);
-                  }}
-                >
-                  <span className="offer-product-cell clearance-lot-main">
-                    <MerchantProductVisual product={lotVisualProduct(lot)} />
+        ) : loadError ? null : (
+          <>
+            <div className="supplier-table clearance-lots-table">
+              <div className="supplier-table-head">
+                <span>清仓商品与明细</span>
+                <span>售卖方式</span>
+                <span>价格</span>
+                <span>可售 / 锁定待发</span>
+                <span>成色与截止日</span>
+                <span>状态</span>
+                <span>操作</span>
+              </div>
+              {filtered.map((lot) => {
+                const showStock = canReadInventory && lot.hasInventory;
+                const available = showStock
+                  ? Math.max(0, lot.onHand - lot.reserved)
+                  : 0;
+                const busy = busyLotId === lot.lotId;
+                const isDropship = lot.fulfillmentMode === "SUPPLIER_DROPSHIP";
+                const supplierName = lot.supplierId
+                  ? (supplierNameMap.get(lot.supplierId) ?? "合作厂家")
+                  : "合作厂家";
+                const canOneClickEdit =
+                  lot.listingState === "PUBLISHED" &&
+                  (!showStock ||
+                    (lot.reserved === 0 &&
+                      !(lot.saleMode === "TAKE_ALL" && lot.sold > 0)));
+                return (
+                  <div
+                    className="supplier-table-row"
+                    key={lot.lotId}
+                    onClick={() => {
+                      setCreating(false);
+                      setEditingLot(lot);
+                    }}
+                  >
+                    <span className="offer-product-cell clearance-lot-main">
+                      <MerchantProductVisual product={lotVisualProduct(lot)} />
+                      <span>
+                        <b>{lot.title}</b>
+                        <small className="offer-meta-line">
+                          <span>
+                            {categoryNameMap.get(lot.category) ??
+                              formatCategory(lot.category)}{" "}
+                            ·{" "}
+                            {lot.saleMode === "TAKE_ALL"
+                              ? `含 ${lot.assets.length} 项物品`
+                              : `按${lot.assets[0]?.unit ?? "件"}售卖`}
+                          </span>
+                          {isDropship && (
+                            <i className="supplier-source-tag is-orange">
+                              代发 · {supplierName}
+                            </i>
+                          )}
+                        </small>
+                      </span>
+                    </span>
                     <span>
-                      <b>{lot.title}</b>
-                      <small className="offer-meta-line">
-                        <span>
-                          {categoryNameMap.get(lot.category) ??
-                            formatCategory(lot.category)}{" "}
-                          ·{" "}
-                          {lot.saleMode === "TAKE_ALL"
-                            ? `含 ${lot.assets.length} 项物品`
-                            : `按${lot.assets[0]?.unit ?? "件"}售卖`}
-                        </span>
-                        {isDropship && (
-                          <i className="supplier-source-tag is-orange">
-                            代发 · {supplierName}
-                          </i>
-                        )}
+                      <i
+                        className={`supplier-source-tag ${
+                          lot.saleMode === "TAKE_ALL" ? "is-blue" : ""
+                        }`}
+                      >
+                        {lot.saleMode === "TAKE_ALL" ? "整批打包" : "按件销售"}
+                      </i>
+                      <small>{lot.negotiable ? "支持议价" : "一口价"}</small>
+                    </span>
+                    <span>
+                      <b>{price(lot.unitOrLotPriceCents / 100)}</b>
+                      <small>
+                        {lot.saleMode === "TAKE_ALL"
+                          ? "整批总价"
+                          : `每${lot.assets[0]?.unit ?? "件"}`}
                       </small>
                     </span>
-                  </span>
-                  <span>
-                    <i
-                      className={`supplier-source-tag ${
-                        lot.saleMode === "TAKE_ALL" ? "is-blue" : ""
-                      }`}
+                    <span>
+                      {showStock ? (
+                        <>
+                          <b>可售 {available}</b>
+                          <small>
+                            锁定 {lot.reserved} · 已售 {lot.sold}
+                          </small>
+                        </>
+                      ) : (
+                        <>
+                          <b className="is-muted">—</b>
+                          <small>
+                            {canReadInventory ? "库存待同步" : "无库存权限"}
+                          </small>
+                        </>
+                      )}
+                    </span>
+                    <span>
+                      <b>{conditionLabel(lot.disclosure.condition)}</b>
+                      <small>
+                        截止 {lot.expiresAt.replace("T", " ").slice(0, 10)}
+                      </small>
+                    </span>
+                    <span>
+                      <i
+                        className={`supplier-status-pill tone-${statusTone(
+                          lot.listingState,
+                        )}`}
+                      >
+                        {statusLabel(lot.listingState)}
+                      </i>
+                      {lot.reviewReason && <small>{lot.reviewReason}</small>}
+                    </span>
+                    <span
+                      className="offer-actions"
+                      onClick={(e) => e.stopPropagation()}
                     >
-                      {lot.saleMode === "TAKE_ALL" ? "整批打包" : "按件销售"}
-                    </i>
-                    <small>{lot.negotiable ? "支持议价" : "一口价"}</small>
-                  </span>
-                  <span>
-                    <b>{price(lot.unitOrLotPriceCents / 100)}</b>
-                    <small>
-                      {lot.saleMode === "TAKE_ALL"
-                        ? "整批总价"
-                        : `每${lot.assets[0]?.unit ?? "件"}`}
-                    </small>
-                  </span>
-                  <span>
-                    <b>可售 {available}</b>
-                    <small>
-                      锁定 {lot.reserved} · 已售 {lot.sold}
-                    </small>
-                  </span>
-                  <span>
-                    <b>{conditionLabel(lot.disclosure.condition)}</b>
-                    <small>
-                      截止 {lot.expiresAt.replace("T", " ").slice(0, 10)}
-                    </small>
-                  </span>
-                  <span>
-                    <i
-                      className={`supplier-status-pill tone-${statusTone(
-                        lot.listingState,
-                      )}`}
-                    >
-                      {statusLabel(lot.listingState)}
-                    </i>
-                    {lot.reviewReason && <small>{lot.reviewReason}</small>}
-                  </span>
-                  <span
-                    className="offer-actions"
-                    onClick={(e) => e.stopPropagation()}
-                  >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCreating(false);
+                          setEditingLot(lot);
+                        }}
+                      >
+                        {lot.listingState === "PUBLISHED"
+                          ? "查看 / 改价"
+                          : "编辑批次"}
+                      </button>
+                      {canOneClickEdit && (
+                        <button
+                          type="button"
+                          disabled={!canEdit || busy}
+                          onClick={() => void handleSuspend(lot, true)}
+                        >
+                          下架并修改
+                        </button>
+                      )}
+                      {lot.listingState === "PUBLISHED" && (
+                        <button
+                          type="button"
+                          className="is-danger"
+                          disabled={!canEdit || busy}
+                          onClick={() => void handleSuspend(lot, false)}
+                        >
+                          {busy ? "处理中…" : "下架"}
+                        </button>
+                      )}
+                      {(lot.listingState === "SUSPENDED" ||
+                        lot.listingState === "REJECTED") && (
+                        <button
+                          type="button"
+                          disabled={!canEdit || busy}
+                          onClick={() => void handleResubmit(lot)}
+                        >
+                          {busy ? "提审中…" : "重新提审"}
+                        </button>
+                      )}
+                    </span>
+                  </div>
+                );
+              })}
+              {filtered.length === 0 && (
+                <EmptyState
+                  title="暂无清仓批次记录"
+                  desc="点击右上角「发布清仓批次」可创建按件销售或整批打包清仓批次"
+                />
+              )}
+            </div>
+            {(lots.length > 0 || nextCursor) && (
+              <div className="supplier-table-footer">
+                <div>
+                  <span>已加载 {lots.length} 个清仓批次</span>
+                </div>
+                <div className="supplier-pagination">
+                  <span>当前筛选 {filtered.length} 条</span>
+                  {nextCursor && (
                     <button
                       type="button"
-                      onClick={() => {
-                        setCreating(false);
-                        setEditingLot(lot);
-                      }}
+                      className="supplier-outline-button"
+                      disabled={loadingMore}
+                      onClick={() => void handleLoadMore()}
                     >
-                      {lot.listingState === "PUBLISHED" ? "查看 / 改价" : "编辑批次"}
+                      {loadingMore ? "加载中…" : "加载更多"}
                     </button>
-                    {canOneClickEdit && (
-                      <button
-                        type="button"
-                        disabled={!canEdit || busy}
-                        onClick={() => void handleSuspend(lot, true)}
-                      >
-                        下架并修改
-                      </button>
-                    )}
-                    {lot.listingState === "PUBLISHED" && (
-                      <button
-                        type="button"
-                        className="is-danger"
-                        disabled={!canEdit || busy}
-                        onClick={() => void handleSuspend(lot, false)}
-                      >
-                        {busy ? "处理中…" : "下架"}
-                      </button>
-                    )}
-                    {(lot.listingState === "SUSPENDED" ||
-                      lot.listingState === "REJECTED") && (
-                      <button
-                        type="button"
-                        disabled={!canEdit || busy}
-                        onClick={() => void handleResubmit(lot)}
-                      >
-                        {busy ? "提审中…" : "重新提审"}
-                      </button>
-                    )}
-                  </span>
+                  )}
                 </div>
-              );
-            })}
-            {filtered.length === 0 && (
-              <EmptyState
-                title="暂无清仓批次记录"
-                desc="点击右上角「发布清仓批次」可创建按件销售或整批打包清仓批次"
-              />
+              </div>
             )}
-          </div>
+          </>
         )}
       </section>
 
@@ -668,6 +797,7 @@ export function ClearanceLotsPage({
           lot={editingLot}
           suppliers={suppliers}
           canEdit={canEdit}
+          canReadInventory={canReadInventory}
           onClose={() => setEditingLot(null)}
           onResubmit={async () => {
             await handleResubmit(editingLot);
@@ -776,6 +906,14 @@ function ClearanceCreateDrawer({
       setCategory(selectableCategories[0].code);
     }
   }, [selectableCategories, category]);
+
+  const dirty = Boolean(
+    title.trim() ||
+      images.length > 0 ||
+      supplierSkuCode.trim() ||
+      supplierCostYuan.trim() ||
+      bundleAssets.some((row) => row.name.trim()),
+  );
 
   const applyExpiryPreset = (days: number) => {
     setSelectedExpiryDays(days);
@@ -990,6 +1128,8 @@ function ClearanceCreateDrawer({
     <SupplierDrawer
       title="发布清仓批次"
       subtitle="极速填写成色与实拍图，审核通过后公开售卖或在线议价"
+      dirty={dirty}
+      busy={submitting || uploading}
       onClose={onClose}
       className="quote-editor-drawer clearance-drawer"
     >
@@ -1408,6 +1548,7 @@ function ClearanceCreateDrawer({
         <button
           type="button"
           className="supplier-outline-button"
+          disabled={submitting || uploading}
           onClick={onClose}
         >
           取消
@@ -1429,6 +1570,7 @@ function ClearanceReviseDrawer({
   lot,
   suppliers,
   canEdit,
+  canReadInventory,
   onClose,
   onResubmit,
   onRevised,
@@ -1436,14 +1578,19 @@ function ClearanceReviseDrawer({
   lot: ClearanceLotRecord;
   suppliers: SupplierItem[];
   canEdit: boolean;
+  canReadInventory: boolean;
   onClose: () => void;
   onResubmit: () => Promise<void>;
   onRevised: (autoSuspended: boolean) => Promise<void>;
 }) {
+  const initialPriceYuan = (lot.unitOrLotPriceCents / 100).toFixed(2);
+  const initialFeeYuan = (lot.deliveryFeeCents / 100).toFixed(2);
+  const initialCostYuan =
+    lot.supplierCostCents != null
+      ? (lot.supplierCostCents / 100).toFixed(2)
+      : "";
   const [title, setTitle] = useState(lot.title);
-  const [priceYuan, setPriceYuan] = useState(
-    (lot.unitOrLotPriceCents / 100).toFixed(2),
-  );
+  const [priceYuan, setPriceYuan] = useState(initialPriceYuan);
   const [negotiable, setNegotiable] = useState(lot.negotiable);
   const [condition, setCondition] = useState(lot.disclosure.condition);
   const [defects, setDefects] = useState(lot.disclosure.defects);
@@ -1464,20 +1611,14 @@ function ClearanceReviseDrawer({
       lot.supplierId || suppliers.find((s) => s.state === "ACTIVE")?.id || "",
   );
   const [supplierSkuCode, setSupplierSkuCode] = useState(lot.supplierSkuCode);
-  const [supplierCostYuan, setSupplierCostYuan] = useState(
-    lot.supplierCostCents != null
-      ? (lot.supplierCostCents / 100).toFixed(2)
-      : "",
-  );
+  const [supplierCostYuan, setSupplierCostYuan] = useState(initialCostYuan);
   const [deliveryMethods, setDeliveryMethods] = useState<Set<DeliveryMethod>>(
     () =>
       lot.fulfillmentMode === "SUPPLIER_DROPSHIP"
         ? new Set(["SHIP"])
         : new Set(lot.deliveryMethods),
   );
-  const [deliveryFeeYuan, setDeliveryFeeYuan] = useState(
-    (lot.deliveryFeeCents / 100).toFixed(2),
-  );
+  const [deliveryFeeYuan, setDeliveryFeeYuan] = useState(initialFeeYuan);
   const [selectedExpiryDays, setSelectedExpiryDays] = useState<number | null>(
     null,
   );
@@ -1499,12 +1640,30 @@ function ClearanceReviseDrawer({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
+  const showStock = canReadInventory && lot.hasInventory;
   const isPublished = lot.listingState === "PUBLISHED";
-  const isSoldTakeAll = lot.saleMode === "TAKE_ALL" && lot.sold > 0;
-  const hasReserved = lot.reserved > 0;
+  const isSoldTakeAll = showStock && lot.saleMode === "TAKE_ALL" && lot.sold > 0;
+  const hasReserved = showStock && lot.reserved > 0;
   const canEditFields = canEdit && !isSoldTakeAll && !hasReserved;
   const notExpired =
     !lot.expiresAt || new Date(lot.expiresAt).getTime() > Date.now();
+
+  const dirty =
+    canEditFields &&
+    (title !== lot.title ||
+      priceYuan !== initialPriceYuan ||
+      negotiable !== lot.negotiable ||
+      condition !== lot.disclosure.condition ||
+      defects !== lot.disclosure.defects ||
+      sourceLocation !== lot.disclosure.publicLocation ||
+      warrantyTerms !== lot.disclosure.afterSalesTerms ||
+      handoverTerms !== lot.disclosure.handoverTerms ||
+      fulfillmentMode !== lot.fulfillmentMode ||
+      supplierSkuCode !== lot.supplierSkuCode ||
+      supplierCostYuan !== initialCostYuan ||
+      deliveryFeeYuan !== initialFeeYuan ||
+      selectedExpiryDays !== null ||
+      images.map((i) => i.id).join(",") !== lot.disclosure.images.join(","));
 
   const applyExpiryPreset = (days: number) => {
     setSelectedExpiryDays(days);
@@ -1633,6 +1792,8 @@ function ClearanceReviseDrawer({
       subtitle={`${statusLabel(lot.listingState)} · ${
         lot.saleMode === "TAKE_ALL" ? "整批打包" : "按件销售"
       }`}
+      dirty={dirty}
+      busy={busy || uploading}
       onClose={onClose}
       className="quote-editor-drawer clearance-drawer"
     >
@@ -1650,21 +1811,36 @@ function ClearanceReviseDrawer({
         <div className="merchant-stat-boxes">
           <div>
             <span>当前可售</span>
-            <b className="is-accent">{Math.max(0, lot.onHand - lot.reserved)}</b>
+            <b className={showStock ? "is-accent" : "is-muted"}>
+              {showStock ? Math.max(0, lot.onHand - lot.reserved) : "—"}
+            </b>
           </div>
           <div>
             <span>锁定待发</span>
-            <b>{lot.reserved}</b>
+            <b className={showStock ? "" : "is-muted"}>
+              {showStock ? lot.reserved : "—"}
+            </b>
           </div>
           <div>
             <span>已售出</span>
-            <b>{lot.sold}</b>
+            <b className={showStock ? "" : "is-muted"}>
+              {showStock ? lot.sold : "—"}
+            </b>
           </div>
           <div>
             <span>实物总数</span>
-            <b>{lot.onHand}</b>
+            <b className={showStock ? "" : "is-muted"}>
+              {showStock ? lot.onHand : "—"}
+            </b>
           </div>
         </div>
+
+        {!canReadInventory && (
+          <div className="supplier-readonly-note mb-12">
+            <Icon name="shield" size={16} />
+            <span>当前岗位无库存查看权限，库存数量不予展示。</span>
+          </div>
+        )}
 
         {isPublished && canEditFields && (
           <div className="supplier-readonly-note mb-12">
@@ -1938,6 +2114,7 @@ function ClearanceReviseDrawer({
         <button
           type="button"
           className="supplier-outline-button"
+          disabled={busy || uploading}
           onClick={onClose}
         >
           关闭

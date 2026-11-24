@@ -1,12 +1,24 @@
 import { useCallback, useEffect, useState, type ChangeEvent } from "react";
-import { CopyId, EmptyState, Icon, formatCategories } from "../../components/ui";
+import {
+  CopyId,
+  EmptyState,
+  Icon,
+  QueryErrorBanner,
+  formatCategories,
+} from "../../components/ui";
 import { api } from "../../services/api";
 import type { LiveUser, ShopInfo, ToastMessage } from "../../types";
+import {
+  classifyQueryError,
+  useRequestEpoch,
+  type QueryErrorInfo,
+} from "../../utils/useRequestEpoch";
 import {
   SELLER_TYPE_META,
   createMerchantPickupPoint,
   fetchAuthorizedEvidenceUrl,
   formatMerchantError,
+  isAbortError,
   loadMerchantPickupPoints,
   loadMerchantStorefront,
   normalizeSellerType,
@@ -48,7 +60,9 @@ export function StoreSettingsPage({
   onShopSaved?: (next: ShopInfo) => void;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
 }) {
-  const currentMerchant = liveUser?.merchants[0] as
+  const currentMerchant = liveUser?.merchants.find(
+    (m) => !merchantId || m.id === merchantId,
+  ) as
     | (LiveUser["merchants"][number] & { sellerType?: string })
     | undefined;
   const effectiveMerchantId =
@@ -79,90 +93,152 @@ export function StoreSettingsPage({
     merchantState === "SUSPENDED";
   const isMerchantActive = !merchantState || merchantState === "ACTIVE";
 
+  const matchedShopInfo =
+    shopInfo && shopInfo.merchantId === effectiveMerchantId ? shopInfo : null;
+
   const [sellerType, setSellerType] = useState<SellerType>(initialSellerType);
-  const [shopName, setShopName] = useState(shopInfo?.shopName || merchantName);
-  const [intro, setIntro] = useState(shopInfo?.intro ?? "");
+  const [shopName, setShopName] = useState(
+    matchedShopInfo?.shopName || merchantName,
+  );
+  const [intro, setIntro] = useState(matchedShopInfo?.intro ?? "");
   const [servicePhone, setServicePhone] = useState(
-    shopInfo?.servicePhone ?? "",
+    matchedShopInfo?.servicePhone ?? "",
   );
   const [pickupAddress, setPickupAddress] = useState(
-    shopInfo?.pickupAddress ?? "",
+    matchedShopInfo?.pickupAddress ?? "",
   );
-  const [logoRef, setLogoRef] = useState(shopInfo?.logoRef ?? "");
+  const [logoRef, setLogoRef] = useState(matchedShopInfo?.logoRef ?? "");
   const [logoPreview, setLogoPreview] = useState<string | null>(() =>
-    shopInfo?.logoRef
-      ? (api.getCachedEvidenceUrl(shopInfo.logoRef) ?? null)
+    matchedShopInfo?.logoRef
+      ? (api.getCachedEvidenceUrl(matchedShopInfo.logoRef) ?? null)
       : null,
   );
   const [approvedCategories, setApprovedCategories] = useState<string[]>(
-    shopInfo?.categories ?? [],
+    matchedShopInfo?.categories ?? [],
   );
   const [loadingShop, setLoadingShop] = useState(() => api.isLive());
+  const [storefrontLoadError, setStorefrontLoadError] =
+    useState<QueryErrorInfo | null>(null);
   const [savingShop, setSavingShop] = useState(false);
   const [uploadingLogo, setUploadingLogo] = useState(false);
   const [shopError, setShopError] = useState("");
 
   const [pickupPoints, setPickupPoints] = useState<PickupPointItem[]>([]);
   const [loadingPoints, setLoadingPoints] = useState(() => api.isLive());
+  const [pointsLoadError, setPointsLoadError] =
+    useState<QueryErrorInfo | null>(null);
   const [pointDrawer, setPointDrawer] = useState<
     { mode: "create" } | { mode: "edit"; item: PickupPointItem } | null
   >(null);
   const [togglingPointId, setTogglingPointId] = useState<string | null>(null);
   const [copiedPointId, setCopiedPointId] = useState<string | null>(null);
 
-  const loadAll = useCallback(async () => {
-    setLoadingShop(true);
-    try {
-      const view = await loadMerchantStorefront(
-        effectiveMerchantId,
-        currentMerchant?.sellerType,
-        merchantName,
-      );
-      setSellerType(view.sellerType);
-      setShopName(view.shopName);
-      setIntro(view.intro);
-      setServicePhone(view.servicePhone);
-      setPickupAddress(view.pickupAddress);
-      setLogoRef(view.logoRef);
-      if (view.categories.length > 0) {
-        setApprovedCategories(view.categories);
-      }
-      if (view.logoRef) {
-        const cached = api.getCachedEvidenceUrl(view.logoRef);
-        if (cached) {
-          setLogoPreview(cached);
-        } else if (api.isLive()) {
-          const preview = await fetchAuthorizedEvidenceUrl(view.logoRef);
-          if (preview) {
-            setLogoPreview(preview);
-          }
-        }
-      }
-    } catch (error) {
-      onNotify(formatMerchantError(error, "读取店铺资料失败"), "warning");
-    } finally {
-      setLoadingShop(false);
-    }
+  const { nextEpoch, isCurrent } = useRequestEpoch(effectiveMerchantId);
 
+  // Immediately clear stale shop state when merchantId changes
+  useEffect(() => {
+    setSellerType(initialSellerType);
+    setShopName(merchantName);
+    setIntro("");
+    setServicePhone("");
+    setPickupAddress("");
+    setLogoRef("");
+    setLogoPreview(null);
+    setApprovedCategories([]);
+    setPickupPoints([]);
+    setPointDrawer(null);
+    setStorefrontLoadError(null);
+    setPointsLoadError(null);
+    setShopError("");
+  }, [effectiveMerchantId, initialSellerType, merchantName]);
+
+  const loadAll = useCallback(async () => {
+    const { epoch, signal } = nextEpoch();
+    setLoadingShop(true);
+    setStorefrontLoadError(null);
     if (canReadPickupPoints) {
       setLoadingPoints(true);
-      try {
-        const points = await loadMerchantPickupPoints(effectiveMerchantId);
-        setPickupPoints(points);
-      } catch (error) {
-        onNotify(formatMerchantError(error, "读取自提网点失败"), "warning");
-      } finally {
-        setLoadingPoints(false);
-      }
+      setPointsLoadError(null);
     } else {
       setLoadingPoints(false);
+      setPointsLoadError(null);
     }
+
+    const shopPromise = (async () => {
+      try {
+        const view = await loadMerchantStorefront(
+          effectiveMerchantId,
+          currentMerchant?.sellerType,
+          merchantName,
+          { merchantState, signal },
+        );
+        if (!isCurrent(epoch)) return;
+        setSellerType(view.sellerType);
+        setShopName(view.shopName);
+        setIntro(view.intro);
+        setServicePhone(view.servicePhone);
+        setPickupAddress(view.pickupAddress);
+        setLogoRef(view.logoRef);
+        setApprovedCategories(view.categories);
+        setStorefrontLoadError(null);
+        if (view.logoRef) {
+          const cached = api.getCachedEvidenceUrl(view.logoRef);
+          if (cached) {
+            setLogoPreview(cached);
+          } else if (api.isLive()) {
+            const preview = await fetchAuthorizedEvidenceUrl(view.logoRef);
+            if (isCurrent(epoch)) {
+              setLogoPreview(preview);
+            }
+          }
+        } else {
+          setLogoPreview(null);
+        }
+      } catch (error) {
+        if (isAbortError(error) || !isCurrent(epoch)) return;
+        setStorefrontLoadError(
+          classifyQueryError(error, "读取店铺公开资料失败，已禁止保存以防覆盖历史配置"),
+        );
+      } finally {
+        if (isCurrent(epoch)) {
+          setLoadingShop(false);
+        }
+      }
+    })();
+
+    const pointsPromise = canReadPickupPoints
+      ? (async () => {
+          try {
+            const points = await loadMerchantPickupPoints(
+              effectiveMerchantId,
+              signal,
+            );
+            if (!isCurrent(epoch)) return;
+            setPickupPoints(points);
+            setPointsLoadError(null);
+          } catch (error) {
+            if (isAbortError(error) || !isCurrent(epoch)) return;
+            setPickupPoints([]);
+            setPointsLoadError(
+              classifyQueryError(error, "读取自提门店网点失败，请稍后重试"),
+            );
+          } finally {
+            if (isCurrent(epoch)) {
+              setLoadingPoints(false);
+            }
+          }
+        })()
+      : Promise.resolve();
+
+    await Promise.all([shopPromise, pointsPromise]);
   }, [
     effectiveMerchantId,
     currentMerchant?.sellerType,
     merchantName,
+    merchantState,
     canReadPickupPoints,
-    onNotify,
+    nextEpoch,
+    isCurrent,
   ]);
 
   useEffect(() => {
@@ -173,6 +249,7 @@ export function StoreSettingsPage({
     const file = event.target.files?.[0];
     event.target.value = "";
     if (!file) return;
+    if (storefrontLoadError) return;
     setShopError("");
     setUploadingLogo(true);
     try {
@@ -192,6 +269,10 @@ export function StoreSettingsPage({
   };
 
   const handleSaveShop = async () => {
+    if (storefrontLoadError || loadingShop) {
+      setShopError("店铺原资料尚未成功加载，请点击重新加载后再修改保存");
+      return;
+    }
     if (!canEditShop) {
       setShopError("当前岗位无店铺资料编辑权限");
       return;
@@ -280,11 +361,18 @@ export function StoreSettingsPage({
       setCopiedPointId(pt.id);
       window.setTimeout(() => setCopiedPointId(null), 1500);
       onNotify(`已复制「${pt.name}」地址与电话`, "success");
+    } else {
+      onNotify("当前环境不支持自动复制，请手动复制", "warning");
     }
   };
 
   const badgeMeta = SELLER_TYPE_META[sellerType];
   const activePointCount = pickupPoints.filter((p) => p.enabled).length;
+  const shopFormReadOnly =
+    !canEditShop ||
+    !canSaveStorefrontState ||
+    loadingShop ||
+    Boolean(storefrontLoadError);
 
   return (
     <div className="supplier-list-page store-settings-page">
@@ -294,6 +382,7 @@ export function StoreSettingsPage({
           <button
             type="button"
             className="supplier-outline-button"
+            disabled={loadingShop || loadingPoints}
             onClick={() => void loadAll()}
           >
             <Icon name="refresh" size={15} />
@@ -330,8 +419,10 @@ export function StoreSettingsPage({
               <span className="store-live-preview-tag">买家端招牌实时预览</span>
             </div>
             <p>
-              {intro.trim() ||
-                "源头品质现货直供，支持线上下单物流直发及多门店凭码自提。"}
+              {storefrontLoadError
+                ? "店铺资料加载异常，请重新加载恢复"
+                : intro.trim() ||
+                  "源头品质现货直供，支持线上下单物流直发及多门店凭码自提。"}
             </p>
             <div className="store-live-chips">
               <span>
@@ -368,6 +459,14 @@ export function StoreSettingsPage({
             <div className="merchant-card-body">正在同步店铺资料…</div>
           ) : (
             <div className="merchant-card-body">
+              {storefrontLoadError && (
+                <QueryErrorBanner
+                  error={storefrontLoadError}
+                  onRetry={() => void loadAll()}
+                  title="店铺资料加载失败"
+                />
+              )}
+
               <div className="merchant-identity-strip">
                 <div>
                   <span>店铺编号</span>
@@ -390,7 +489,9 @@ export function StoreSettingsPage({
                   <b className="span-wide">
                     {approvedCategories.length > 0
                       ? formatCategories(approvedCategories)
-                      : "综合百货"}
+                      : storefrontLoadError
+                        ? "—"
+                        : "综合百货"}
                   </b>
                 </div>
               </div>
@@ -415,19 +516,21 @@ export function StoreSettingsPage({
                       : "建议上传正方形品牌标志，未上传时默认展示首字"}
                   </small>
                 </div>
-                {canEditShop && canSaveStorefrontState && (
-                  <label className="merchant-upload-trigger compact">
-                    <input
-                      type="file"
-                      accept="image/png,image/jpeg"
-                      disabled={uploadingLogo}
-                      onChange={(e) => void onUploadLogo(e)}
-                      aria-label="上传店铺标识"
-                    />
-                    <Icon name="plus" size={14} />
-                    <span>{uploadingLogo ? "上传中…" : "上传新标志"}</span>
-                  </label>
-                )}
+                {canEditShop &&
+                  canSaveStorefrontState &&
+                  !storefrontLoadError && (
+                    <label className="merchant-upload-trigger compact">
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg"
+                        disabled={uploadingLogo}
+                        onChange={(e) => void onUploadLogo(e)}
+                        aria-label="上传店铺标识"
+                      />
+                      <Icon name="plus" size={14} />
+                      <span>{uploadingLogo ? "上传中…" : "上传新标志"}</span>
+                    </label>
+                  )}
               </div>
 
               <div className="quote-field-grid">
@@ -437,7 +540,7 @@ export function StoreSettingsPage({
                   </span>
                   <input
                     value={shopName}
-                    readOnly={!canEditShop || !canSaveStorefrontState}
+                    readOnly={shopFormReadOnly}
                     onChange={(e) => setShopName(e.target.value)}
                     placeholder="例如：易富路官方自营旗舰店"
                     aria-label="店铺名称"
@@ -447,7 +550,7 @@ export function StoreSettingsPage({
                   <span>客服与退货联系电话</span>
                   <input
                     value={servicePhone}
-                    readOnly={!canEditShop || !canSaveStorefrontState}
+                    readOnly={shopFormReadOnly}
                     onChange={(e) => setServicePhone(e.target.value)}
                     placeholder="例如：0755-88886666 / 400-800-0001"
                     aria-label="客服电话"
@@ -457,7 +560,7 @@ export function StoreSettingsPage({
                   <span>主仓提货与售后退货地址</span>
                   <input
                     value={pickupAddress}
-                    readOnly={!canEditShop || !canSaveStorefrontState}
+                    readOnly={shopFormReadOnly}
                     onChange={(e) => setPickupAddress(e.target.value)}
                     placeholder="用于默认总仓自提与买家退货寄回地址"
                     aria-label="默认自提地址"
@@ -469,7 +572,7 @@ export function StoreSettingsPage({
                     className="merchant-textarea"
                     rows={3}
                     value={intro}
-                    readOnly={!canEditShop || !canSaveStorefrontState}
+                    readOnly={shopFormReadOnly}
                     onChange={(e) => setIntro(e.target.value)}
                     placeholder="介绍主营货源优势、起批政策与门店自提服务说明"
                     aria-label="店铺简介"
@@ -489,21 +592,25 @@ export function StoreSettingsPage({
                   type="button"
                   className="supplier-primary-button"
                   disabled={
+                    Boolean(storefrontLoadError) ||
+                    loadingShop ||
                     !canEditShop ||
                     !canSaveStorefrontState ||
                     savingShop ||
                     uploadingLogo
                   }
                   title={
-                    !canEditShop
-                      ? "当前岗位无店铺编辑权限"
-                      : !canSaveStorefrontState
-                        ? "商家通过审核后才可修改店铺资料"
-                        : undefined
+                    storefrontLoadError
+                      ? "店铺资料加载失败，请先重新加载以防覆盖已有配置"
+                      : !canEditShop
+                        ? "当前岗位无店铺编辑权限"
+                        : !canSaveStorefrontState
+                          ? "商家通过审核后才可修改店铺资料"
+                          : undefined
                   }
                   onClick={() => void handleSaveShop()}
                 >
-                  {savingShop ? "保存中…" : "保存店铺资料"}
+                  {savingShop ? "保存中…" : "保存店铺设置"}
                 </button>
               </div>
             </div>
@@ -513,7 +620,10 @@ export function StoreSettingsPage({
         <section className="supplier-table-card merchant-settings-card">
           <div className="merchant-card-head">
             <div>
-              <h2>直营门店与自提网点（{pickupPoints.length}）</h2>
+              <h2>
+                直营门店与自提网点（
+                {pointsLoadError ? "—" : pickupPoints.length}）
+              </h2>
               <p>买家结算选择「到店自提」时可自由选择任一启用中的门店提货</p>
             </div>
             <button
@@ -542,6 +652,12 @@ export function StoreSettingsPage({
               />
             ) : loadingPoints ? (
               <div>正在加载自提门店…</div>
+            ) : pointsLoadError ? (
+              <QueryErrorBanner
+                error={pointsLoadError}
+                onRetry={() => void loadAll()}
+                title="自提网点读取失败"
+              />
             ) : pickupPoints.length === 0 ? (
               <EmptyState
                 title="暂未配置自提门店"
@@ -664,6 +780,18 @@ function PickupPointDrawer({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
+  const dirty =
+    mode === "create"
+      ? Boolean(name.trim() || address.trim() || contactPhone.trim())
+      : Boolean(
+          initial &&
+            (name !== initial.name ||
+              address !== initial.address ||
+              contactPhone !== initial.contactPhone ||
+              businessHours !== initial.businessHours ||
+              enabled !== initial.enabled),
+        );
+
   const submit = async () => {
     if (!name.trim()) {
       setError("请填写门店或自提网点名称");
@@ -734,6 +862,8 @@ function PickupPointDrawer({
     <SupplierDrawer
       title={mode === "create" ? "新增自提门店网点" : "编辑自提门店网点"}
       subtitle="保存后实时同步至买家结算页自提网点列表"
+      dirty={dirty}
+      busy={busy}
       onClose={onClose}
       className="quote-editor-drawer pickup-point-drawer"
     >
@@ -745,7 +875,7 @@ function PickupPointDrawer({
             </span>
             <input
               value={name}
-              autoFocus
+              data-autofocus="true"
               onChange={(e) => setName(e.target.value)}
               placeholder="例如：深圳福田华强北一店 / 龙岗平湖二店"
               aria-label="自提网点名称"
@@ -820,6 +950,7 @@ function PickupPointDrawer({
         <button
           type="button"
           className="supplier-outline-button"
+          disabled={busy}
           onClick={onClose}
         >
           取消

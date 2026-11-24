@@ -1,4 +1,20 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
+import { useOverlayLayer } from "../../components/Overlays";
+import {
+  CopyId,
+  EmptyState,
+  Icon,
+  QueryErrorBanner,
+  formatBuyerContact,
+  money,
+} from "../../components/ui";
 import { api } from "../../services/api";
 import type {
   FulfillmentDispatchItem,
@@ -6,14 +22,18 @@ import type {
   SupplierReconciliationReport,
   ToastMessage,
 } from "../../types";
+import { downloadCsvFile } from "../../utils/csv";
 import {
-  CopyId,
-  EmptyState,
-  Icon,
-  formatBuyerContact,
-  money,
-} from "../../components/ui";
-import { formatMerchantError, loadMerchantSuppliers } from "./merchantApi";
+  classifyQueryError,
+  useRequestEpoch,
+  type QueryErrorInfo,
+} from "../../utils/useRequestEpoch";
+import {
+  formatMerchantError,
+  isAbortError,
+  loadMerchantDispatchesPage,
+  loadMerchantSuppliers,
+} from "./merchantApi";
 import {
   SupplierDrawer,
   SupplierKpiStrip,
@@ -30,13 +50,14 @@ const dispatchStateText: Record<string, string> = {
   PARTIALLY_SHIPPED: "部分发货",
   PARTIAL: "部分发货",
   SHIPPED: "已发完",
-  CANCELLED: "已取消",
+  CANCELLED: "已因退款取消",
 };
 
 const dispatchTone = (state: string) => {
   if (state === "PENDING") return "orange";
   if (state === "PARTIALLY_SHIPPED" || state === "PARTIAL") return "blue";
   if (state === "SHIPPED") return "green";
+  if (state === "CANCELLED") return "red";
   return "gray";
 };
 
@@ -50,6 +71,67 @@ const STATE_REASON_PRESETS_ENABLE = [
   "厂家库存恢复重新接单",
 ];
 
+const exportOfflineReconciliationCsv = (
+  report: SupplierReconciliationReport | null,
+  suppliers: SupplierItem[],
+) => {
+  const headers = [
+    "订单编号",
+    "派单编号",
+    "供应商名称",
+    "商品名称",
+    "厂家货号(SKU)",
+    "下单数量",
+    "已发数量",
+    "签收数量",
+    "派单状态",
+    "已发参考成本(元)",
+    "签收参考成本(元)",
+    "运单摘要",
+  ];
+  const rows: Array<Array<unknown>> = (report?.rows ?? []).map((row) => [
+    row.orderId,
+    row.dispatchId,
+    row.supplierName || "合作供应商",
+    row.title,
+    row.supplierSkuCode ?? "",
+    row.orderedQty,
+    row.shippedQty,
+    row.receivedQty,
+    dispatchStateText[row.dispatchState] ?? row.dispatchState,
+    row.shippedCostCents != null
+      ? (row.shippedCostCents / 100).toFixed(2)
+      : "",
+    row.receivedCostCents != null
+      ? (row.receivedCostCents / 100).toFixed(2)
+      : "",
+    row.trackingSummary ?? "",
+  ]);
+  if (rows.length === 0) {
+    for (const sup of suppliers) {
+      rows.push([
+        "—",
+        "—",
+        sup.name,
+        "当前暂无代发结算流水",
+        "",
+        0,
+        0,
+        0,
+        sup.state === "ACTIVE" ? "正常合作" : "已停用",
+        "0.00",
+        "0.00",
+        "",
+      ]);
+    }
+  }
+  downloadCsvFile(
+    `supplier-reconciliation-${new Date().toISOString().slice(0, 10)}.csv`,
+    headers,
+    rows,
+  );
+};
+
 export function SuppliersPage({
   merchantId,
   permissions,
@@ -61,9 +143,14 @@ export function SuppliersPage({
 }) {
   const [tab, setTab] = useState<SuppliersTab>("suppliers");
   const [query, setQuery] = useState("");
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(() => Boolean(api.isLive()));
+  const [loadError, setLoadError] = useState<QueryErrorInfo | null>(null);
   const [suppliers, setSuppliers] = useState<SupplierItem[]>([]);
   const [dispatches, setDispatches] = useState<FulfillmentDispatchItem[]>([]);
+  const [dispatchesNextCursor, setDispatchesNextCursor] = useState<
+    string | null
+  >(null);
+  const [loadingMoreDispatches, setLoadingMoreDispatches] = useState(false);
   const [report, setReport] = useState<SupplierReconciliationReport | null>(
     null,
   );
@@ -96,6 +183,7 @@ export function SuppliersPage({
     apiKey: string;
     apiKeyPrefix: string;
   } | null>(null);
+  const issuedKeyModalRef = useRef<HTMLDivElement | null>(null);
   const [copiedField, setCopiedField] = useState<string | null>(null);
 
   const [busy, setBusy] = useState(false);
@@ -109,25 +197,60 @@ export function SuppliersPage({
     permissions.includes("merchant.order.read") ||
     permissions.includes("merchant.order.ship");
 
+  const { nextEpoch, isCurrent } = useRequestEpoch(effectiveMerchantId);
+
+  useOverlayLayer(Boolean(issuedKeyModal), {
+    onEscape: () => setIssuedKeyModal(null),
+    containerRef: issuedKeyModalRef,
+    trapFocus: true,
+  });
+
+  useEffect(() => {
+    setSuppliers([]);
+    setDispatches([]);
+    setDispatchesNextCursor(null);
+    setReport(null);
+    setLoadError(null);
+    setFilterSupplierId("");
+    setEditDrawer(null);
+    setMembersDrawer(null);
+    setStateDrawer(null);
+    setIssuedKeyModal(null);
+    setConfirmRevokeId(null);
+  }, [effectiveMerchantId]);
+
   const supplierNames = useMemo(
     () => new Map(suppliers.map((item) => [item.id, item.name])),
     [suppliers],
   );
 
   const loadAll = useCallback(async () => {
+    const { epoch, signal } = nextEpoch();
     if (!api.isLive()) {
-      const mockSups = await loadMerchantSuppliers(effectiveMerchantId);
+      const mockSups = await loadMerchantSuppliers(effectiveMerchantId, signal);
+      if (!isCurrent(epoch)) return;
       setSuppliers(mockSups);
+      setLoading(false);
       return;
     }
-    if (!merchantId) return;
+    if (!merchantId) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
+    setLoadError(null);
     try {
-      const [supRes, dispRes, reconRes] = await Promise.allSettled([
-        api.query<SupplierItem>("suppliers", "merchant", merchantId),
+      const [supItems, dispPage, reconReport] = await Promise.all([
+        loadMerchantSuppliers(merchantId, signal),
         canReadDispatches
-          ? api.query<FulfillmentDispatchItem>("dispatches", "merchant", merchantId)
-          : Promise.resolve({ items: [] as FulfillmentDispatchItem[] }),
+          ? loadMerchantDispatchesPage(merchantId, {
+              supplierId: filterSupplierId || undefined,
+              signal,
+            })
+          : Promise.resolve({
+              items: [] as FulfillmentDispatchItem[],
+              nextCursor: null,
+            }),
         canReadDispatches
           ? api.loadSupplierReconciliation(
               merchantId,
@@ -135,17 +258,56 @@ export function SuppliersPage({
             )
           : Promise.resolve(null),
       ]);
-      setSuppliers(supRes.status === "fulfilled" ? supRes.value.items : []);
-      setDispatches(dispRes.status === "fulfilled" ? dispRes.value.items : []);
-      setReport(reconRes.status === "fulfilled" ? reconRes.value : null);
+      if (!isCurrent(epoch)) return;
+      setSuppliers(supItems);
+      setDispatches(dispPage.items);
+      setDispatchesNextCursor(dispPage.nextCursor);
+      setReport(reconReport);
+      setLoadError(null);
+    } catch (cause) {
+      if (isAbortError(cause) || !isCurrent(epoch)) return;
+      setLoadError(
+        classifyQueryError(cause, "读取代发供应商与对账数据失败，请重试"),
+      );
     } finally {
-      setLoading(false);
+      if (isCurrent(epoch)) {
+        setLoading(false);
+      }
     }
-  }, [canReadDispatches, effectiveMerchantId, filterSupplierId, merchantId]);
+  }, [
+    canReadDispatches,
+    effectiveMerchantId,
+    filterSupplierId,
+    merchantId,
+    nextEpoch,
+    isCurrent,
+  ]);
 
   useEffect(() => {
     void loadAll();
   }, [loadAll]);
+
+  const handleLoadMoreDispatches = async () => {
+    if (!dispatchesNextCursor || loadingMoreDispatches || !merchantId) return;
+    const activeMerchant = merchantId;
+    setLoadingMoreDispatches(true);
+    try {
+      const next = await loadMerchantDispatchesPage(activeMerchant, {
+        supplierId: filterSupplierId || undefined,
+        cursor: dispatchesNextCursor,
+      });
+      if (activeMerchant !== merchantId) return;
+      setDispatches((prev) => {
+        const seen = new Set(prev.map((d) => d.id));
+        return [...prev, ...next.items.filter((d) => !seen.has(d.id))];
+      });
+      setDispatchesNextCursor(next.nextCursor);
+    } catch (cause) {
+      onNotify(formatMerchantError(cause, "加载更多代发派单失败"), "warning");
+    } finally {
+      setLoadingMoreDispatches(false);
+    }
+  };
 
   const openCreateDrawer = () => {
     setModalError("");
@@ -395,6 +557,8 @@ export function SuppliersPage({
           merchantId,
           filterSupplierId || undefined,
         );
+      } else {
+        exportOfflineReconciliationCsv(report, suppliers);
       }
       onNotify("供应商代发对账单 CSV 已开始下载", "success");
     } catch (cause) {
@@ -410,8 +574,33 @@ export function SuppliersPage({
       setCopiedField(field);
       window.setTimeout(() => setCopiedField(null), 1600);
       onNotify("已复制到剪贴板", "success");
+    } else {
+      onNotify("当前环境不支持自动复制，请手动复制", "warning");
     }
   };
+
+  const editDirty = editDrawer
+    ? editDrawer.mode === "create"
+      ? Boolean(
+          formName.trim() ||
+            formContact.trim() ||
+            formPhone.trim() ||
+            formNote.trim(),
+        )
+      : Boolean(
+          editDrawer.item &&
+            (formName !== editDrawer.item.name ||
+              formContact !== (editDrawer.item.contactName ?? "") ||
+              formPhone !== (editDrawer.item.contactPhone ?? "") ||
+              formNote !== (editDrawer.item.note ?? "")),
+        )
+    : false;
+
+  const membersDirty = Boolean(
+    membersDrawer &&
+      (memberDraft.trim().length > 0 ||
+        memberTags.join(",") !== (membersDrawer.memberUserIds ?? []).join(",")),
+  );
 
   const pendingDispatchCount = dispatches.filter(
     (d) =>
@@ -466,28 +655,40 @@ export function SuppliersPage({
         }
       />
 
+      {loadError && (
+        <QueryErrorBanner
+          error={loadError}
+          onRetry={() => void loadAll()}
+          title="代发供应商与对账数据加载失败"
+        />
+      )}
+
       <SupplierKpiStrip
         className="suppliers-kpis"
         items={[
           {
             label: "合作代发供应商",
-            value: suppliers.length,
+            value: loadError ? "—" : suppliers.length,
             dot: "green",
-            helper: `启用中 ${suppliers.filter((s) => s.state === "ACTIVE").length} 家`,
+            helper: loadError
+              ? "数据读取异常"
+              : `启用中 ${suppliers.filter((s) => s.state === "ACTIVE").length} 家`,
             active: tab === "suppliers",
             onClick: () => setTab("suppliers"),
           },
           {
             label: "待发 / 部分发货派单",
-            value: pendingDispatchCount,
+            value: loadError ? "—" : pendingDispatchCount,
             dot: pendingDispatchCount > 0 ? "orange" : "gray",
-            helper: `累计派单 ${dispatches.length} 单`,
+            helper: loadError ? "请点击重试" : `累计派单 ${dispatches.length} 单`,
             active: tab === "dispatches",
             onClick: () => setTab("dispatches"),
           },
           {
             label: "已发参考结算额",
-            value: money((report?.summary.estimatedShippedCostCents ?? 0) / 100),
+            value: loadError
+              ? "—"
+              : money((report?.summary.estimatedShippedCostCents ?? 0) / 100),
             dot: "blue",
             helper: `累计已发 ${report?.summary.shippedQty ?? 0} 件`,
             active: tab === "reconciliation",
@@ -495,7 +696,9 @@ export function SuppliersPage({
           },
           {
             label: "签收参考结算额",
-            value: money((report?.summary.estimatedReceivedCostCents ?? 0) / 100),
+            value: loadError
+              ? "—"
+              : money((report?.summary.estimatedReceivedCostCents ?? 0) / 100),
             dot: "green",
             helper: `涉及退款订单 ${report?.summary.refundedOrderCount ?? 0} 单`,
             onClick: () => setTab("reconciliation"),
@@ -511,17 +714,17 @@ export function SuppliersPage({
             {
               value: "suppliers",
               label: "代发供应商档案",
-              count: suppliers.length,
+              count: loadError ? undefined : suppliers.length,
             },
             {
               value: "dispatches",
               label: "代发履约派单",
-              count: dispatches.length,
+              count: loadError ? undefined : dispatches.length,
             },
             {
               value: "reconciliation",
               label: "代发成本对账单",
-              count: report?.rows.length ?? 0,
+              count: loadError ? undefined : (report?.rows.length ?? 0),
             },
           ]}
         />
@@ -558,7 +761,7 @@ export function SuppliersPage({
             <button
               type="button"
               className="supplier-primary-button"
-              disabled={csvBusy || !canReadDispatches}
+              disabled={csvBusy || loading || Boolean(loadError) || !canReadDispatches}
               onClick={() => void handleDownloadCsv()}
             >
               <Icon name="download" size={15} />
@@ -569,6 +772,14 @@ export function SuppliersPage({
 
         {loading ? (
           <SupplierTableSkeleton rows={5} />
+        ) : loadError ? (
+          <div className="supplier-card-error-pad">
+            <QueryErrorBanner
+              error={loadError}
+              onRetry={() => void loadAll()}
+              title="列表数据加载失败"
+            />
+          </div>
         ) : tab === "suppliers" ? (
           <div className="supplier-table suppliers-manage-table">
             <div className="supplier-table-head">
@@ -696,69 +907,87 @@ export function SuppliersPage({
             )}
           </div>
         ) : tab === "dispatches" ? (
-          <div className="supplier-table suppliers-dispatch-table">
-            <div className="supplier-table-head">
-              <span>派单 / 关联订单</span>
-              <span>代发供应商</span>
-              <span>收件客户信息</span>
-              <span>商品明细与发货进度</span>
-              <span>履约状态</span>
+          <>
+            <div className="supplier-table suppliers-dispatch-table">
+              <div className="supplier-table-head">
+                <span>派单 / 关联订单</span>
+                <span>代发供应商</span>
+                <span>收件客户信息</span>
+                <span>商品明细与发货进度</span>
+                <span>履约状态</span>
+              </div>
+              {filteredDispatches.map((d) => {
+                const totalQty = d.lines.reduce(
+                  (sum, l) => sum + l.quantity,
+                  0,
+                );
+                const shippedQty = d.lines.reduce(
+                  (sum, l) => sum + (d.shipped?.[l.lineId] ?? 0),
+                  0,
+                );
+                return (
+                  <div className="supplier-table-row" key={d.id}>
+                    <span>
+                      <CopyId id={d.id} />
+                      <small>
+                        订单 <CopyId id={d.orderId} />
+                      </small>
+                    </span>
+                    <span>
+                      <b>{supplierNames.get(d.supplierId) ?? "合作供应商"}</b>
+                      <small>
+                        <CopyId id={d.supplierId} />
+                      </small>
+                    </span>
+                    <span>
+                      <b>
+                        {formatBuyerContact(d.receiver, d.phone, "收件客户")}
+                      </b>
+                      <small>{d.address || "—"}</small>
+                    </span>
+                    <span>
+                      <b>
+                        已发 {shippedQty} / 应发 {totalQty} 件
+                      </b>
+                      <small>
+                        {d.lines
+                          .map((l) => `${l.title} × ${l.quantity}`)
+                          .join("；")}
+                      </small>
+                    </span>
+                    <span>
+                      <i
+                        className={`supplier-status-pill tone-${dispatchTone(
+                          d.state,
+                        )}`}
+                      >
+                        {dispatchStateText[d.state] ?? d.state}
+                      </i>
+                    </span>
+                  </div>
+                );
+              })}
+              {filteredDispatches.length === 0 && (
+                <EmptyState
+                  title="暂无代发派单记录"
+                  desc="买家购买代发商品并完成付款后，系统将自动按供应商拆分生成派单"
+                />
+              )}
             </div>
-            {filteredDispatches.map((d) => {
-              const totalQty = d.lines.reduce((sum, l) => sum + l.quantity, 0);
-              const shippedQty = d.lines.reduce(
-                (sum, l) => sum + (d.shipped?.[l.lineId] ?? 0),
-                0,
-              );
-              return (
-                <div className="supplier-table-row" key={d.id}>
-                  <span>
-                    <CopyId id={d.id} />
-                    <small>
-                      订单 <CopyId id={d.orderId} />
-                    </small>
-                  </span>
-                  <span>
-                    <b>{supplierNames.get(d.supplierId) ?? "合作供应商"}</b>
-                    <small>
-                      <CopyId id={d.supplierId} />
-                    </small>
-                  </span>
-                  <span>
-                    <b>
-                      {formatBuyerContact(d.receiver, d.phone, "收件客户")}
-                    </b>
-                    <small>{d.address || "—"}</small>
-                  </span>
-                  <span>
-                    <b>
-                      已发 {shippedQty} / 应发 {totalQty} 件
-                    </b>
-                    <small>
-                      {d.lines
-                        .map((l) => `${l.title} × ${l.quantity}`)
-                        .join("；")}
-                    </small>
-                  </span>
-                  <span>
-                    <i
-                      className={`supplier-status-pill tone-${dispatchTone(
-                        d.state,
-                      )}`}
-                    >
-                      {dispatchStateText[d.state] ?? d.state}
-                    </i>
-                  </span>
-                </div>
-              );
-            })}
-            {filteredDispatches.length === 0 && (
-              <EmptyState
-                title="暂无代发派单记录"
-                desc="买家购买代发商品并完成付款后，系统将自动按供应商拆分生成派单"
-              />
+            {dispatchesNextCursor && (
+              <div className="supplier-table-footer">
+                <span>已加载 {dispatches.length} 单派单</span>
+                <button
+                  type="button"
+                  className="is-primary"
+                  disabled={loadingMoreDispatches}
+                  onClick={() => void handleLoadMoreDispatches()}
+                >
+                  {loadingMoreDispatches ? "加载中…" : "加载更多"}
+                </button>
+              </div>
             )}
-          </div>
+          </>
         ) : (
           <div className="supplier-table suppliers-recon-table">
             <div className="supplier-table-head">
@@ -838,7 +1067,9 @@ export function SuppliersPage({
               : "编辑代发供应商资料"
           }
           subtitle="建档后可在批发商品与清仓批次中绑定该供应商自动分单"
-          onClose={() => !busy && setEditDrawer(null)}
+          dirty={editDirty}
+          busy={busy}
+          onClose={() => setEditDrawer(null)}
           className="quote-editor-drawer"
         >
           <form className="supplier-drawer-form" onSubmit={submitSupplierForm}>
@@ -850,7 +1081,7 @@ export function SuppliersPage({
                   </span>
                   <input
                     value={formName}
-                    autoFocus
+                    data-autofocus="true"
                     onChange={(e) => setFormName(e.target.value)}
                     placeholder="例如：义乌源头日百直发一厂"
                     required
@@ -915,7 +1146,9 @@ export function SuppliersPage({
         <SupplierDrawer
           title="绑定代发门户账号"
           subtitle={`${membersDrawer.name} · 授权操作员登录代发门户录单发货`}
-          onClose={() => !busy && setMembersDrawer(null)}
+          dirty={membersDirty}
+          busy={busy}
+          onClose={() => setMembersDrawer(null)}
           className="quote-editor-drawer"
         >
           <form className="supplier-drawer-form" onSubmit={submitMembers}>
@@ -1015,7 +1248,9 @@ export function SuppliersPage({
               : "停用代发供应商"
           }
           subtitle={stateDrawer.item.name}
-          onClose={() => !busy && setStateDrawer(null)}
+          dirty={Boolean(stateReason.trim())}
+          busy={busy}
+          onClose={() => setStateDrawer(null)}
           className="quote-editor-drawer"
         >
           <form className="supplier-drawer-form" onSubmit={submitStateChange}>
@@ -1086,6 +1321,8 @@ export function SuppliersPage({
           aria-label="打单接口密钥已签发"
         >
           <div
+            ref={issuedKeyModalRef}
+            tabIndex={-1}
             className="qianniu-modal-card"
             onClick={(e) => e.stopPropagation()}
           >
