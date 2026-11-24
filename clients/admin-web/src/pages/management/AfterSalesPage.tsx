@@ -43,6 +43,9 @@ export function AfterSalesPage({
   permissions,
   liveUserId,
   memberMerchantIds = [],
+  hasMoreAfterSales = false,
+  loadingMoreAfterSales = false,
+  onLoadMoreAfterSales,
   onAfterSalesUpdated,
   onNavigate,
   onNotify,
@@ -52,6 +55,9 @@ export function AfterSalesPage({
   permissions?: string[];
   liveUserId?: string;
   memberMerchantIds?: string[];
+  hasMoreAfterSales?: boolean;
+  loadingMoreAfterSales?: boolean;
+  onLoadMoreAfterSales?: () => void;
   onAfterSalesUpdated?: (item: AfterSalesItem) => void;
   onNavigate?: (section: PlatformSection) => void;
   onNotify?: (text: string, tone?: ToastMessage["tone"]) => void;
@@ -416,12 +422,26 @@ export function AfterSalesPage({
             ))}
           </div>
         )}
+        {hasMoreAfterSales && onLoadMoreAfterSales && (
+          <div className="table-load-more-bar">
+            <button
+              type="button"
+              className="btn btn-secondary btn-xs"
+              disabled={loadingMoreAfterSales}
+              onClick={onLoadMoreAfterSales}
+            >
+              {loadingMoreAfterSales ? "正在加载…" : "加载更多售后工单"}
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Platform After-Sales Arbitration & Detail Drawer */}
       <Drawer
         open={Boolean(activeCase)}
         width="lg"
+        dirty={Boolean(decisionReason.trim())}
+        busy={caseBusy}
         title="售后工单详情与平台仲裁"
         badge={
           activeCase ? (

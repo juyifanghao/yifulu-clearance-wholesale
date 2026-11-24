@@ -12,8 +12,14 @@ import {
 
 export function QuotesPage({
   quotes,
+  hasMoreQuotes = false,
+  loadingMoreQuotes = false,
+  onLoadMoreQuotes,
 }: {
   quotes: Quote[];
+  hasMoreQuotes?: boolean;
+  loadingMoreQuotes?: boolean;
+  onLoadMoreQuotes?: () => void;
   onNotify?: (text: string, tone?: ToastMessage["tone"]) => void;
 }) {
   const [tab, setTab] = useState("全部询价");
@@ -111,6 +117,18 @@ export function QuotesPage({
                 <span className="muted-text">{quote.expires}</span>
               </div>
             ))}
+          </div>
+        )}
+        {hasMoreQuotes && onLoadMoreQuotes && (
+          <div className="table-load-more-bar">
+            <button
+              type="button"
+              className="btn btn-secondary btn-xs"
+              disabled={loadingMoreQuotes}
+              onClick={onLoadMoreQuotes}
+            >
+              {loadingMoreQuotes ? "正在加载…" : "加载更多询价"}
+            </button>
           </div>
         )}
       </div>

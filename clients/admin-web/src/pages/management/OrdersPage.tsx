@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { api } from "../../services/api";
 import type {
   Order,
   OrderLineItem,
@@ -22,45 +23,36 @@ import {
   ORDER_RAW_STATE_LABEL,
   PAYMENT_STATE_LABEL,
 } from "../../constants/domainLabels";
+import { downloadCsvFile } from "../../utils/csv";
 
 const exportOrderRows = (orders: Order[]) => {
-  const rows = [
-    [
-      "订单号",
-      "所属商家",
-      "买家",
-      "板块",
-      "商品",
-      "金额",
-      "交付方式",
-      "状态",
-      "下单时间",
-    ],
-    ...orders.map((order) => [
-      order.id,
-      order.merchant,
-      order.buyer,
-      modeLabel[order.mode],
-      order.item,
-      String(order.amount),
-      order.delivery,
-      order.status,
-      order.createdAt,
-    ]),
+  const headers = [
+    "订单号",
+    "所属商家",
+    "买家",
+    "板块",
+    "商品",
+    "金额",
+    "交付方式",
+    "状态",
+    "下单时间",
   ];
-  const csv = rows
-    .map((row) =>
-      row.map((cell) => `"${cell.replaceAll('"', '""')}"`).join(","),
-    )
-    .join("\r\n");
-  const url = URL.createObjectURL(
-    new Blob([`\uFEFF${csv}`], { type: "text/csv;charset=utf-8" }),
+  const rows = orders.map((order) => [
+    order.id,
+    order.merchant,
+    order.buyer,
+    modeLabel[order.mode],
+    order.item,
+    order.amount,
+    order.delivery,
+    order.status,
+    order.createdAt,
+  ]);
+  downloadCsvFile(
+    `订单列表-${new Date().toISOString().slice(0, 10)}.csv`,
+    headers,
+    rows,
   );
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = `订单列表-${new Date().toISOString().slice(0, 10)}.csv`;
-  link.click();
-  URL.revokeObjectURL(url);
 };
 
 const matchesOrderTab = (order: Order, tab: string): boolean => {
@@ -81,18 +73,31 @@ export function OrdersPage({
   products = [],
   isPlatform,
   searchSeed,
+  hasMoreOrders = false,
+  loadingMoreOrders = false,
+  onLoadMoreOrders,
+  onOrderRefreshed,
+  onNotify,
 }: {
   orders: Order[];
   products?: Product[];
   isPlatform: boolean;
   merchantName?: string;
   searchSeed?: SearchSeed | null;
+  hasMoreOrders?: boolean;
+  loadingMoreOrders?: boolean;
+  onLoadMoreOrders?: () => void;
+  onOrderRefreshed?: (order: Order) => void;
   onNotify?: (text: string, tone?: ToastMessage["tone"]) => void;
 }) {
   const [tab, setTab] = useState("全部订单");
   const [query, setQuery] = useState("");
   const [scene, setScene] = useState("全部场景");
   const [detailOrder, setDetailOrder] = useState<Order | null>(null);
+  const [refreshingDetail, setRefreshingDetail] = useState(false);
+  const [lazyMediaUrls, setLazyMediaUrls] = useState<Record<string, string>>(
+    {},
+  );
 
   useEffect(() => {
     if (searchSeed?.section === "orders") {
@@ -142,6 +147,15 @@ export function OrdersPage({
             p.id === targetLine.listingId,
         )
       : products.find((p) => order.item.includes(p.title));
+    const evId = targetLine?.evidenceId ?? order.evidenceId;
+    const lazyKey = evId ? `${order.id}:${evId}` : "";
+    const resolvedImg =
+      targetLine?.imageUrl ??
+      order.imageUrl ??
+      matched?.imageUrl ??
+      (lazyKey
+        ? (lazyMediaUrls[lazyKey] ?? api.getCachedOrderMediaUrl(order.id, evId))
+        : undefined);
     return {
       id: targetLine?.listingId ?? targetLine?.stockId ?? order.id,
       title: targetLine?.title ?? order.item,
@@ -157,8 +171,87 @@ export function OrdersPage({
       accent:
         matched?.accent ?? (order.mode === "clearance" ? "orange" : "blue"),
       status: "PUBLISHED",
-      imageUrl: targetLine?.imageUrl ?? order.imageUrl ?? matched?.imageUrl,
+      imageUrl: resolvedImg,
     };
+  };
+
+  useEffect(() => {
+    if (!api.isLive()) return;
+    let cancelled = false;
+    const queue: Array<{ orderId: string; evidenceId: string }> = [];
+    for (const order of visible.slice(0, 24)) {
+      if (!order.evidenceId || order.imageUrl) continue;
+      const firstLine = order.lines?.[0];
+      const matched = firstLine
+        ? products.find(
+            (p) =>
+              p.id === firstLine.stockId ||
+              p.listingId === firstLine.listingId ||
+              p.id === firstLine.listingId,
+          )
+        : undefined;
+      if (matched?.imageUrl) continue;
+      const key = `${order.id}:${order.evidenceId}`;
+      if (lazyMediaUrls[key] || api.getCachedOrderMediaUrl(order.id, order.evidenceId)) {
+        continue;
+      }
+      queue.push({ orderId: order.id, evidenceId: order.evidenceId });
+    }
+    if (detailOrder?.lines) {
+      for (const line of detailOrder.lines) {
+        if (!line.evidenceId || line.imageUrl) continue;
+        const key = `${detailOrder.id}:${line.evidenceId}`;
+        if (!lazyMediaUrls[key]) {
+          queue.push({ orderId: detailOrder.id, evidenceId: line.evidenceId });
+        }
+      }
+    }
+    if (queue.length === 0) return;
+
+    const runWorkers = async () => {
+      let cursor = 0;
+      const worker = async () => {
+        while (!cancelled && cursor < queue.length) {
+          const item = queue[cursor];
+          cursor += 1;
+          const url = await api.fetchOrderMediaObjectUrl(
+            item.orderId,
+            item.evidenceId,
+          );
+          if (!cancelled && url) {
+            const key = `${item.orderId}:${item.evidenceId}`;
+            setLazyMediaUrls((prev) =>
+              prev[key] === url ? prev : { ...prev, [key]: url },
+            );
+          }
+        }
+      };
+      await Promise.all(
+        Array.from({ length: Math.min(4, queue.length) }, () => worker()),
+      );
+    };
+    void runWorkers();
+    return () => {
+      cancelled = true;
+    };
+  }, [visible, detailOrder, products, lazyMediaUrls]);
+
+  const handleRefreshDetailOrder = async () => {
+    if (!detailOrder || !api.isLive() || refreshingDetail) return;
+    setRefreshingDetail(true);
+    try {
+      const fresh = await api.loadOrder(detailOrder.id, products);
+      setDetailOrder(fresh);
+      onOrderRefreshed?.(fresh);
+      onNotify?.("订单最新履约与资金状态已同步", "info");
+    } catch (cause) {
+      onNotify?.(
+        cause instanceof Error ? cause.message : "刷新订单状态失败",
+        "warning",
+      );
+    } finally {
+      setRefreshingDetail(false);
+    }
   };
 
   return (
@@ -331,6 +424,18 @@ export function OrdersPage({
         {visible.length === 0 && (
           <EmptyState title="没有匹配订单" desc="换个状态标签或关键词试试" />
         )}
+        {hasMoreOrders && onLoadMoreOrders && (
+          <div className="table-load-more-bar">
+            <button
+              type="button"
+              className="btn btn-secondary btn-xs"
+              disabled={loadingMoreOrders}
+              onClick={onLoadMoreOrders}
+            >
+              {loadingMoreOrders ? "正在加载…" : "加载更多订单"}
+            </button>
+          </div>
+        )}
       </div>
 
       <Drawer
@@ -349,7 +454,19 @@ export function OrdersPage({
         onClose={() => setDetailOrder(null)}
         footer={
           <>
-            <span />
+            {api.isLive() && detailOrder ? (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={refreshingDetail}
+                onClick={() => void handleRefreshDetailOrder()}
+              >
+                <Icon name="refresh" size={14} />
+                {refreshingDetail ? "同步中…" : "刷新最新状态"}
+              </button>
+            ) : (
+              <span />
+            )}
             <button
               type="button"
               className="btn btn-secondary"

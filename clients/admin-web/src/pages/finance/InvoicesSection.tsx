@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useMemo, useState, type FormEvent } from "react";
 import { api } from "../../services/api";
 import type { PlatformInvoiceItem, ToastMessage } from "../../types";
 import {
@@ -8,7 +8,10 @@ import {
   PresetReasonPills,
 } from "../../components/Overlays";
 import { CopyId, EmptyState, Icon, StatusBadge, money } from "../../components/ui";
-import { INVOICE_STATE_LABEL } from "../../constants/domainLabels";
+import {
+  INVOICE_STATE_LABEL,
+  isInvoiceRedFlushRequired,
+} from "../../constants/domainLabels";
 
 const isSpecialInvoice = (invoiceType?: string | null): boolean =>
   invoiceType === "SPECIAL" || invoiceType === "VAT_SPECIAL";
@@ -35,9 +38,13 @@ export function InvoicesSection({
   onMutated: () => Promise<void>;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
 }) {
+  const [stateFilter, setStateFilter] = useState<
+    "ALL" | "REQUESTED" | "RED_FLUSH_REQUIRED" | "ISSUED" | "RED_FLUSHED" | "REJECTED"
+  >("ALL");
   const [invoiceModal, setInvoiceModal] = useState<{
     mode: "issue" | "reject" | "redFlush" | "detail";
     item: PlatformInvoiceItem;
+    defaultNo: string;
   } | null>(null);
   const [invoiceNoInput, setInvoiceNoInput] = useState("");
   const [invoiceReasonInput, setInvoiceReasonInput] = useState("");
@@ -51,16 +58,49 @@ export function InvoicesSection({
   ) => {
     setModalError("");
     setInvoicePdfFile(null);
-    setInvoiceNoInput(
+    const defaultNo =
       mode === "issue"
         ? `INV-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}-${item.orderId.slice(-6)}`
         : mode === "redFlush"
           ? `RED-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}-${item.orderId.slice(-6)}`
-          : "",
-    );
+          : "";
+    setInvoiceNoInput(defaultNo);
     setInvoiceReasonInput("");
-    setInvoiceModal({ mode, item });
+    setInvoiceModal({ mode, item, defaultNo });
   };
+
+  const isDrawerDirty = useMemo(() => {
+    if (!invoiceModal || invoiceModal.mode === "detail") return false;
+    if (invoicePdfFile) return true;
+    if (invoiceReasonInput.trim().length > 0) return true;
+    return invoiceNoInput.trim() !== invoiceModal.defaultNo;
+  }, [invoiceModal, invoicePdfFile, invoiceReasonInput, invoiceNoInput]);
+
+  const filteredInvoices = useMemo(() => {
+    if (stateFilter === "ALL") return visibleInvoices;
+    if (stateFilter === "RED_FLUSH_REQUIRED") {
+      return visibleInvoices.filter((inv) =>
+        isInvoiceRedFlushRequired(inv.state),
+      );
+    }
+    return visibleInvoices.filter((inv) => inv.state === stateFilter);
+  }, [visibleInvoices, stateFilter]);
+
+  const countByState = useMemo(
+    () => ({
+      requested: visibleInvoices.filter((inv) => inv.state === "REQUESTED")
+        .length,
+      redFlushRequired: visibleInvoices.filter((inv) =>
+        isInvoiceRedFlushRequired(inv.state),
+      ).length,
+      issued: visibleInvoices.filter((inv) => inv.state === "ISSUED").length,
+      redFlushed: visibleInvoices.filter((inv) => inv.state === "RED_FLUSHED")
+        .length,
+      rejected: visibleInvoices.filter((inv) => inv.state === "REJECTED")
+        .length,
+    }),
+    [visibleInvoices],
+  );
 
   const openEvidencePdf = async (evidenceId: string, label: string) => {
     try {
@@ -155,6 +195,35 @@ export function InvoicesSection({
 
   return (
     <>
+      <div className="finance-subfilter-bar">
+        {(
+          [
+            { key: "ALL", label: "全部申请", count: visibleInvoices.length },
+            { key: "REQUESTED", label: "待开票", count: countByState.requested },
+            {
+              key: "RED_FLUSH_REQUIRED",
+              label: "待红冲",
+              count: countByState.redFlushRequired,
+            },
+            { key: "ISSUED", label: "已开票", count: countByState.issued },
+            {
+              key: "RED_FLUSHED",
+              label: "已红冲",
+              count: countByState.redFlushed,
+            },
+            { key: "REJECTED", label: "已驳回", count: countByState.rejected },
+          ] as const
+        ).map((pill) => (
+          <button
+            key={pill.key}
+            type="button"
+            className={`quick-pill ${stateFilter === pill.key ? "is-active" : ""}`}
+            onClick={() => setStateFilter(pill.key)}
+          >
+            {pill.label}（{pill.count}）
+          </button>
+        ))}
+      </div>
       <div className="data-table finance-invoices-table">
         <div className="data-thead">
           <span>开票申请 / 订单</span>
@@ -165,8 +234,9 @@ export function InvoicesSection({
           <span>状态</span>
           <span>操作</span>
         </div>
-        {visibleInvoices.map((inv) => {
+        {filteredInvoices.map((inv) => {
           const special = isSpecialInvoice(inv.invoiceType);
+          const needsRedFlush = isInvoiceRedFlushRequired(inv.state);
           const blocked = isMakerCheckerBlocked(inv.ownerId, inv.merchantId);
           const disabledReason = !canVerify
             ? "需财务核验权限"
@@ -204,14 +274,24 @@ export function InvoicesSection({
               <span>
                 <b>{inv.invoiceNo || "待开票"}</b>
                 {inv.redFlushInvoiceNo && (
-                  <small>红字号：{inv.redFlushInvoiceNo}</small>
+                  <small>
+                    {inv.state === "REQUESTED" || inv.state === "ISSUED"
+                      ? `历史红字号：${inv.redFlushInvoiceNo}`
+                      : `红字号：${inv.redFlushInvoiceNo}`}
+                  </small>
                 )}
                 {inv.rejectReason && (
                   <small className="warning-text">驳回：{inv.rejectReason}</small>
                 )}
-                {inv.redFlushReason && !inv.redFlushInvoiceNo && (
-                  <small className="warning-text">
-                    待红冲：{inv.redFlushReason}
+                {inv.redFlushReason && (
+                  <small
+                    className={
+                      needsRedFlush ? "warning-text" : "muted-text"
+                    }
+                  >
+                    {needsRedFlush
+                      ? `待红冲：${inv.redFlushReason}`
+                      : `红冲事由：${inv.redFlushReason}`}
                   </small>
                 )}
               </span>
@@ -250,7 +330,7 @@ export function InvoicesSection({
                     </button>
                   </>
                 )}
-                {inv.state === "RED_FLUSH_PENDING" && (
+                {needsRedFlush && (
                   <button
                     type="button"
                     className="link-button link-orange"
@@ -293,10 +373,10 @@ export function InvoicesSection({
             </div>
           );
         })}
-        {visibleInvoices.length === 0 && (
+        {filteredInvoices.length === 0 && (
           <EmptyState
-            title="暂无自营开票申请"
-            desc="买家对已付自营订单发起开票申请后将自动展示在此处"
+            title="暂无匹配的自营开票申请"
+            desc="买家对已付自营订单发起开票申请或退款触发红冲后将在此处展示"
           />
         )}
       </div>
@@ -304,6 +384,8 @@ export function InvoicesSection({
       <Drawer
         open={Boolean(invoiceModal)}
         width="lg"
+        dirty={isDrawerDirty}
+        busy={actionBusy}
         title={
           invoiceModal?.mode === "issue"
             ? "上传电子发票并完成开具"
@@ -450,6 +532,61 @@ export function InvoicesSection({
                       <CopyTextButton value={invoiceModal.item.registerPhone} />
                     </dd>
                   </div>
+                </dl>
+              </div>
+            )}
+
+            {(invoiceModal.item.invoiceNo ||
+              invoiceModal.item.redFlushInvoiceNo ||
+              invoiceModal.item.redFlushReason ||
+              invoiceModal.item.rejectReason) && (
+              <div className="drawer-sub-section mt-14">
+                <div className="form-section-title">
+                  开具与红冲归档记录
+                </div>
+                <dl className="detail-kv-grid">
+                  {invoiceModal.item.invoiceNo && (
+                    <div>
+                      <dt>当前蓝字发票号</dt>
+                      <dd className="copyable-field-row">
+                        <b>{invoiceModal.item.invoiceNo}</b>
+                        <CopyTextButton value={invoiceModal.item.invoiceNo} />
+                      </dd>
+                    </div>
+                  )}
+                  {invoiceModal.item.redFlushInvoiceNo && (
+                    <div>
+                      <dt>已归档红字发票号</dt>
+                      <dd className="copyable-field-row">
+                        <b>{invoiceModal.item.redFlushInvoiceNo}</b>
+                        <CopyTextButton
+                          value={invoiceModal.item.redFlushInvoiceNo}
+                        />
+                      </dd>
+                    </div>
+                  )}
+                  {invoiceModal.item.redFlushedAt && (
+                    <div>
+                      <dt>红冲登记时间</dt>
+                      <dd>
+                        {invoiceModal.item.redFlushedAt
+                          .replace("T", " ")
+                          .slice(0, 16)}
+                      </dd>
+                    </div>
+                  )}
+                  {invoiceModal.item.redFlushReason && (
+                    <div className="full">
+                      <dt>红冲触发原因</dt>
+                      <dd>{invoiceModal.item.redFlushReason}</dd>
+                    </div>
+                  )}
+                  {invoiceModal.item.rejectReason && (
+                    <div className="full">
+                      <dt>最近驳回原因</dt>
+                      <dd>{invoiceModal.item.rejectReason}</dd>
+                    </div>
+                  )}
                 </dl>
               </div>
             )}

@@ -134,6 +134,9 @@ export function RefundsSection({
                 <CopyId id={refund.id} />
                 <small>
                   订单 <CopyId id={refund.orderId} />
+                  {!refund.afterSalesId && refund.id.startsWith("late_")
+                    ? " · 迟到款冲正"
+                    : ""}
                 </small>
               </span>
               <span>
@@ -205,6 +208,12 @@ export function RefundsSection({
 
       <ModalDialog
         open={Boolean(refundModal)}
+        dirty={Boolean(
+          refundModal &&
+            refundExternalRef.trim() !==
+              `REF_FACT_${refundModal.refund.id.slice(-8)}`,
+        )}
+        busy={actionBusy}
         title={
           refundModal?.payment?.channel === "WECHAT"
             ? health?.wechatPaySimulator

@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import {
   initialProducts,
   merchants as merchantSeed,
@@ -25,7 +32,17 @@ import type {
   ToastMessage,
   Workspace,
 } from "./types";
-import { EmptyState, Shell, Toasts, canSeeSection } from "./components/ui";
+import {
+  EmptyState,
+  Icon,
+  QueryErrorBanner,
+  SellerTypeBadge,
+  Shell,
+  Toasts,
+  canSeeSection,
+} from "./components/ui";
+import { isInvoiceRedFlushRequired } from "./constants/domainLabels";
+import { classifyQueryError, type QueryErrorInfo } from "./utils/useRequestEpoch";
 import { PlatformDashboard } from "./pages/Dashboards";
 import { SupplierShell } from "./components/SupplierShell";
 import { MerchantDashboardPage } from "./pages/merchant/MerchantDashboardPage";
@@ -50,6 +67,19 @@ import {
 } from "./pages/Management";
 import { BuyerApp, LiveLogin, LiveOnboarding } from "./pages/Buyer";
 import { StorefrontApp } from "./pages/storefront/StorefrontApp";
+
+type PagedResourceKey =
+  | "merchants"
+  | "products"
+  | "orders"
+  | "quotes"
+  | "afterSales";
+
+const mergeById = <T extends { id: string }>(prev: T[], incoming: T[]): T[] => {
+  const map = new Map(prev.map((item) => [item.id, item]));
+  for (const item of incoming) map.set(item.id, item);
+  return Array.from(map.values());
+};
 
 const hasAnyPermission = (
   granted: string[] | undefined,
@@ -82,10 +112,64 @@ const defaultWorkspaceForUser = (user: LiveUser): Workspace => {
 };
 
 const workspaceFromHash = (rawHash: string): Workspace => {
-  if (rawHash === "#merchant") return "merchant";
-  if (rawHash === "#supplier") return "supplier";
-  if (rawHash === "#platform") return "platform";
+  if (rawHash === "#merchant" || rawHash.startsWith("#merchant/")) {
+    return "merchant";
+  }
+  if (rawHash === "#supplier" || rawHash.startsWith("#supplier/")) {
+    return "supplier";
+  }
+  if (rawHash === "#platform" || rawHash.startsWith("#platform/")) {
+    return "platform";
+  }
   return "buyer";
+};
+
+const VALID_SECTIONS = new Set<string>([
+  "dashboard",
+  "merchants",
+  "products",
+  "clearance",
+  "wholesale",
+  "orders",
+  "aftersales",
+  "quotes",
+  "inventory",
+  "suppliers",
+  "permissions",
+  "settings",
+  "finance",
+]);
+
+const sectionFromHash = (rawHash: string): PlatformSection | null => {
+  for (const prefix of ["#platform/", "#merchant/"]) {
+    if (rawHash.startsWith(prefix)) {
+      const candidate = rawHash.slice(prefix.length).split(/[/?#]/)[0];
+      if (VALID_SECTIONS.has(candidate)) {
+        return candidate as PlatformSection;
+      }
+    }
+  }
+  return null;
+};
+
+const syncHashForWorkspace = (targetWorkspace: Workspace) => {
+  const currentHash = window.location.hash;
+  if (targetWorkspace === "buyer") {
+    const baseBuyerHash = api.isLive() ? "#market" : "#buyer";
+    const validBuyerHash = api.isLive()
+      ? currentHash === "#market" || currentHash.startsWith("#market/")
+      : currentHash === "#buyer" || currentHash.startsWith("#buyer/");
+    if (!validBuyerHash) {
+      window.history.replaceState(null, "", baseBuyerHash);
+    }
+    return;
+  }
+  const baseHash = `#${targetWorkspace}`;
+  const validWorkspaceHash =
+    currentHash === baseHash || currentHash.startsWith(`${baseHash}/`);
+  if (!validWorkspaceHash) {
+    window.history.replaceState(null, "", baseHash);
+  }
 };
 
 const platformRoleNameMap: Record<string, string> = {
@@ -120,11 +204,22 @@ const formatMerchantRole = (
     .join(" / ");
 };
 
+const merchantStateText = (state?: string): string =>
+  state === "ACTIVE"
+    ? "营业中"
+    : state === "SUSPENDED"
+      ? "已暂停"
+      : state === "REJECTED"
+        ? "已驳回"
+        : "待审核";
+
 export default function App() {
   const [workspace, setWorkspace] = useState<Workspace>(() =>
     workspaceFromHash(window.location.hash),
   );
-  const [section, setSection] = useState<PlatformSection>("dashboard");
+  const [section, setSection] = useState<PlatformSection>(
+    () => sectionFromHash(window.location.hash) ?? "dashboard",
+  );
   const [dashboardWindow, setDashboardWindow] = useState<"7d" | "30d">("7d");
   const [products, setProducts] = useState<Product[]>(() =>
     api.isLive() ? [] : initialProducts,
@@ -144,12 +239,48 @@ export default function App() {
     useState<DashboardSummary | null>(null);
   const [shopInfo, setShopInfo] = useState<ShopInfo | null>(null);
   const [liveUser, setLiveUser] = useState<LiveUser | null>(null);
+  const [selectedMerchantId, setSelectedMerchantId] = useState<string>("");
   const [searchSeed, setSearchSeed] = useState<SearchSeed | null>(null);
   const [pendingFinanceCount, setPendingFinanceCount] = useState<number>(0);
+  const [nextCursors, setNextCursors] = useState<
+    Partial<Record<PagedResourceKey, string | null>>
+  >({});
+  const [loadingMoreKey, setLoadingMoreKey] = useState<PagedResourceKey | null>(
+    null,
+  );
+  const [workspaceLoadError, setWorkspaceLoadError] =
+    useState<QueryErrorInfo | null>(null);
+  const [reloadSeq, setReloadSeq] = useState(0);
   const [sessionChecking, setSessionChecking] = useState(() =>
     Boolean(api.isLive() && api.hasSession()),
   );
   const [liveLoading, setLiveLoading] = useState(false);
+
+  const workspaceEpochRef = useRef(0);
+
+  const currentMerchant = useMemo(() => {
+    if (!liveUser?.merchants?.length) return undefined;
+    return (
+      liveUser.merchants.find((m) => m.id === selectedMerchantId) ??
+      liveUser.merchants[0]
+    );
+  }, [liveUser, selectedMerchantId]);
+
+  useEffect(() => {
+    if (!liveUser?.merchants?.length) {
+      if (selectedMerchantId) setSelectedMerchantId("");
+      return;
+    }
+    if (!liveUser.merchants.some((m) => m.id === selectedMerchantId)) {
+      setSelectedMerchantId(liveUser.merchants[0].id);
+    }
+  }, [liveUser, selectedMerchantId]);
+
+  const workspaceScopeKey = `${liveUser?.id ?? "anon"}:${workspace}:${currentMerchant?.id ?? "none"}`;
+
+  useEffect(() => {
+    workspaceEpochRef.current += 1;
+  }, [workspaceScopeKey]);
 
   const notify = useCallback(
     (text: string, tone: ToastMessage["tone"] = "success") => {
@@ -176,24 +307,28 @@ export default function App() {
     setDashboardSummary(null);
     setShopInfo(null);
     setPendingFinanceCount(0);
+    setNextCursors({});
+    setLoadingMoreKey(null);
+    setWorkspaceLoadError(null);
+  }, []);
+
+  const retryWorkspaceLoad = useCallback(() => {
+    setReloadSeq((n) => n + 1);
   }, []);
 
   useEffect(() => {
-    const targetHash =
-      workspace === "buyer"
-        ? api.isLive()
-          ? "#market"
-          : "#buyer"
-        : `#${workspace}`;
-    if (window.location.hash !== targetHash) {
-      window.location.hash = targetHash;
-    }
+    syncHashForWorkspace(workspace);
   }, [workspace]);
 
   useEffect(() => {
     const onHashChange = () => {
-      const next = workspaceFromHash(window.location.hash);
+      const rawHash = window.location.hash;
+      const next = workspaceFromHash(rawHash);
       setWorkspace((prev) => (prev === next ? prev : next));
+      const hashSec = sectionFromHash(rawHash);
+      if (hashSec) {
+        setSection(hashSec);
+      }
     };
     window.addEventListener("hashchange", onHashChange);
     return () => window.removeEventListener("hashchange", onHashChange);
@@ -232,8 +367,10 @@ export default function App() {
 
   useEffect(() => {
     const expired = () => {
+      workspaceEpochRef.current += 1;
       clearLiveDatasets();
       setLiveUser(null);
+      setSelectedMerchantId("");
       setSection("dashboard");
       notify("登录会话已过期，请重新登录", "warning");
     };
@@ -264,6 +401,7 @@ export default function App() {
       return;
     }
     if (!allowedBackoffice.includes(workspace)) {
+      syncHashForWorkspace(allowedBackoffice[0]);
       setWorkspace(allowedBackoffice[0]);
       setSection("dashboard");
       return;
@@ -273,15 +411,16 @@ export default function App() {
       setLiveLoading(false);
       return;
     }
-    let cancelled = false;
     const isPlatform = workspace === "platform";
-    const currentMerchant = liveUser.merchants[0];
     const merchantId = isPlatform ? undefined : currentMerchant?.id;
     if (!isPlatform && !merchantId) {
       clearLiveDatasets();
       setLiveLoading(false);
       return;
     }
+
+    workspaceEpochRef.current += 1;
+    const reqEpoch = workspaceEpochRef.current;
 
     const platformPerms = liveUser.permissions ?? [];
     const merchantPerms = currentMerchant?.permissions ?? [];
@@ -355,11 +494,19 @@ export default function App() {
       const scope = isPlatform ? "platform" : "merchant";
 
       let merchants: Merchant[] = [];
+      let merchantsCursor: string | null = null;
+      let merchantLoadFailed: PromiseRejectedResult | undefined;
       if (isPlatform) {
         if (canReadMerchants) {
-          const mRes = await Promise.allSettled([api.loadMerchants("platform")]);
+          const mRes = await Promise.allSettled([
+            api.loadMerchantsPage("platform"),
+          ]);
+          if (workspaceEpochRef.current !== reqEpoch) return;
           if (mRes[0].status === "fulfilled") {
-            merchants = mRes[0].value;
+            merchants = mRes[0].value.items;
+            merchantsCursor = mRes[0].value.nextCursor ?? null;
+          } else {
+            merchantLoadFailed = mRes[0];
           }
         }
       } else {
@@ -376,6 +523,7 @@ export default function App() {
                   : item.state === "SUSPENDED"
                     ? "SUSPENDED"
                     : "PENDING",
+              sellerType: item.sellerType,
               products: 0,
               paidAmount: 0,
               joinedAt: "—",
@@ -383,6 +531,9 @@ export default function App() {
             }) as Merchant,
         );
       }
+
+      const emptyPage = <T,>() =>
+        Promise.resolve({ items: [] as T[], nextCursor: null });
 
       const [
         productsRes,
@@ -396,17 +547,17 @@ export default function App() {
         invoiceBadgeRes,
       ] = await Promise.allSettled([
         canReadProducts
-          ? api.loadProducts(scope, merchantId, merchants, canReadInventory)
-          : Promise.resolve([] as Product[]),
+          ? api.loadProductsPage(scope, merchantId, merchants, canReadInventory)
+          : emptyPage<Product>(),
         canReadOrders
-          ? api.loadOrders(scope, merchantId, merchants)
-          : Promise.resolve([] as Order[]),
+          ? api.loadOrdersPage(scope, merchantId, merchants)
+          : emptyPage<Order>(),
         canReadQuotes && merchantId
-          ? api.loadQuotes("merchant", merchantId)
-          : Promise.resolve([] as Quote[]),
+          ? api.loadQuotesPage("merchant", merchantId)
+          : emptyPage<Quote>(),
         canReadAfterSales
-          ? api.loadAfterSales(scope, merchantId)
-          : Promise.resolve([] as AfterSalesItem[]),
+          ? api.loadAfterSalesPage(scope, merchantId)
+          : emptyPage<AfterSalesItem>(),
         canReadDashboard
           ? api.loadDashboard(scope, merchantId, dashboardWindow)
           : Promise.resolve(null),
@@ -415,16 +566,16 @@ export default function App() {
           : Promise.resolve(null),
         canReadFinance
           ? api.query<PlatformPaymentItem>("payments", "platform")
-          : Promise.resolve({ items: [] as PlatformPaymentItem[] }),
+          : emptyPage<PlatformPaymentItem>(),
         canReadFinance
           ? api.query<PlatformRefundItem>("refunds", "platform")
-          : Promise.resolve({ items: [] as PlatformRefundItem[] }),
+          : emptyPage<PlatformRefundItem>(),
         canReadFinance
           ? api.query<PlatformInvoiceItem>("invoices", "platform")
-          : Promise.resolve({ items: [] as PlatformInvoiceItem[] }),
+          : emptyPage<PlatformInvoiceItem>(),
       ]);
 
-      if (cancelled) return;
+      if (workspaceEpochRef.current !== reqEpoch) return;
 
       const resolvedShop =
         shopRes.status === "fulfilled" ? shopRes.value : null;
@@ -454,59 +605,101 @@ export default function App() {
             ? invoiceBadgeRes.value.items.filter(
                 (inv) =>
                   inv.state === "REQUESTED" ||
-                  inv.state === "RED_FLUSH_PENDING",
+                  isInvoiceRedFlushRequired(inv.state),
               ).length
             : 0;
         setPendingFinanceCount(pCount + rCount + iCount);
       }
 
       setMerchantList(effectiveMerchants);
-      setProducts(productsRes.status === "fulfilled" ? productsRes.value : []);
-      setOrderList(ordersRes.status === "fulfilled" ? ordersRes.value : []);
-      setQuoteList(quotesRes.status === "fulfilled" ? quotesRes.value : []);
-      setAfterSalesList(
-        afterSalesRes.status === "fulfilled" ? afterSalesRes.value : [],
+      setProducts(
+        productsRes.status === "fulfilled" ? productsRes.value.items : [],
       );
+      setOrderList(
+        ordersRes.status === "fulfilled" ? ordersRes.value.items : [],
+      );
+      setQuoteList(
+        quotesRes.status === "fulfilled" ? quotesRes.value.items : [],
+      );
+      setAfterSalesList(
+        afterSalesRes.status === "fulfilled" ? afterSalesRes.value.items : [],
+      );
+      setNextCursors({
+        merchants: merchantsCursor,
+        products:
+          productsRes.status === "fulfilled"
+            ? (productsRes.value.nextCursor ?? null)
+            : null,
+        orders:
+          ordersRes.status === "fulfilled"
+            ? (ordersRes.value.nextCursor ?? null)
+            : null,
+        quotes:
+          quotesRes.status === "fulfilled"
+            ? (quotesRes.value.nextCursor ?? null)
+            : null,
+        afterSales:
+          afterSalesRes.status === "fulfilled"
+            ? (afterSalesRes.value.nextCursor ?? null)
+            : null,
+      });
       setDashboardSummary(
         dashboardRes.status === "fulfilled" ? dashboardRes.value : null,
       );
       setShopInfo(resolvedShop);
 
-      const unexpectedFailure = [
+      const candidateFailures = [
+        ...(merchantLoadFailed ? [merchantLoadFailed] : []),
         productsRes,
         ordersRes,
         quotesRes,
         afterSalesRes,
         dashboardRes,
-      ].find(
+        ...(canReadFinance
+          ? [payBadgeRes, refundBadgeRes, invoiceBadgeRes]
+          : []),
+      ];
+      const unexpectedFailure = candidateFailures.find(
         (result): result is PromiseRejectedResult =>
           result.status === "rejected" &&
-          (result.reason as { code?: string } | undefined)?.code !== "FORBIDDEN",
+          (result.reason as { code?: string; status?: number } | undefined)
+            ?.code !== "FORBIDDEN" &&
+          (result.reason as { status?: number } | undefined)?.status !== 403,
       );
       if (unexpectedFailure) {
-        notify(
-          unexpectedFailure.reason instanceof Error
-            ? unexpectedFailure.reason.message
-            : "部分工作台数据读取失败，请稍后刷新重试",
-          "warning",
+        const classified = classifyQueryError(
+          unexpectedFailure.reason,
+          "部分工作台数据读取失败，请检查网络或点击重新加载",
         );
+        setWorkspaceLoadError(classified);
+        notify(classified.message, "warning");
       }
       setLiveLoading(false);
     };
 
     void load();
     return () => {
-      cancelled = true;
+      workspaceEpochRef.current += 1;
     };
-  }, [workspace, liveUser, dashboardWindow, clearLiveDatasets, notify]);
+  }, [
+    workspace,
+    liveUser,
+    currentMerchant,
+    dashboardWindow,
+    reloadSeq,
+    clearLiveDatasets,
+    notify,
+  ]);
 
   const changeWorkspace = useCallback(
     (next: Workspace) => {
       if (next === "buyer") {
+        syncHashForWorkspace("buyer");
         setWorkspace("buyer");
         return;
       }
       if (api.isLive() && !liveUser) {
+        syncHashForWorkspace(next);
         setWorkspace(next);
         setSection("dashboard");
         return;
@@ -515,21 +708,131 @@ export default function App() {
         notify("当前账号没有该工作空间权限", "warning");
         return;
       }
+      syncHashForWorkspace(next);
       setWorkspace(next);
       setSection("dashboard");
     },
     [availableWorkspaces, liveUser, notify],
   );
 
+  const handleSelectMerchant = useCallback(
+    (nextMerchantId: string) => {
+      if (!nextMerchantId || nextMerchantId === currentMerchant?.id) return;
+      workspaceEpochRef.current += 1;
+      clearLiveDatasets();
+      setSelectedMerchantId(nextMerchantId);
+    },
+    [currentMerchant?.id, clearLiveDatasets],
+  );
+
   const handleLogout = useCallback(async () => {
+    workspaceEpochRef.current += 1;
     const logoutReq = api.logout();
     clearLiveDatasets();
     setLiveUser(null);
+    setSelectedMerchantId("");
     setSection("dashboard");
+    syncHashForWorkspace("buyer");
     setWorkspace("buyer");
     notify("已安全退出登录", "info");
     await logoutReq;
   }, [clearLiveDatasets, notify]);
+
+  const handleLoadMoreResource = useCallback(
+    async (key: PagedResourceKey) => {
+      const cursor = nextCursors[key];
+      if (!cursor || loadingMoreKey || !api.isLive() || !liveUser) return;
+      const reqEpoch = workspaceEpochRef.current;
+      const isPlatform = workspace === "platform";
+      const scope = isPlatform ? "platform" : "merchant";
+      const merchantId = isPlatform ? undefined : currentMerchant?.id;
+      const canReadInventory = isPlatform
+        ? Boolean(liveUser.platformRoles?.includes("ADMIN"))
+        : Boolean(
+            currentMerchant?.owner ||
+              hasAnyPermission(currentMerchant?.permissions, [
+                "merchant.inventory.read",
+                "merchant.inventory.adjust",
+              ]),
+          );
+      setLoadingMoreKey(key);
+      try {
+        if (key === "merchants") {
+          const page = await api.loadMerchantsPage("platform", undefined, {
+            cursor,
+          });
+          if (workspaceEpochRef.current !== reqEpoch) return;
+          setMerchantList((prev) => mergeById(prev, page.items));
+          setNextCursors((prev) => ({
+            ...prev,
+            merchants: page.nextCursor ?? null,
+          }));
+        } else if (key === "products") {
+          const page = await api.loadProductsPage(
+            scope,
+            merchantId,
+            merchantList,
+            canReadInventory,
+            { cursor },
+          );
+          if (workspaceEpochRef.current !== reqEpoch) return;
+          setProducts((prev) => mergeById(prev, page.items));
+          setNextCursors((prev) => ({
+            ...prev,
+            products: page.nextCursor ?? null,
+          }));
+        } else if (key === "orders") {
+          const page = await api.loadOrdersPage(scope, merchantId, merchantList, {
+            cursor,
+          });
+          if (workspaceEpochRef.current !== reqEpoch) return;
+          setOrderList((prev) => mergeById(prev, page.items));
+          setNextCursors((prev) => ({
+            ...prev,
+            orders: page.nextCursor ?? null,
+          }));
+        } else if (key === "quotes") {
+          const page = await api.loadQuotesPage(scope, merchantId, { cursor });
+          if (workspaceEpochRef.current !== reqEpoch) return;
+          setQuoteList((prev) => mergeById(prev, page.items));
+          setNextCursors((prev) => ({
+            ...prev,
+            quotes: page.nextCursor ?? null,
+          }));
+        } else {
+          const page = await api.loadAfterSalesPage(scope, merchantId, {
+            cursor,
+          });
+          if (workspaceEpochRef.current !== reqEpoch) return;
+          setAfterSalesList((prev) => mergeById(prev, page.items));
+          setNextCursors((prev) => ({
+            ...prev,
+            afterSales: page.nextCursor ?? null,
+          }));
+        }
+      } catch (cause) {
+        if (workspaceEpochRef.current === reqEpoch) {
+          notify(
+            cause instanceof Error ? cause.message : "加载更多数据失败",
+            "warning",
+          );
+        }
+      } finally {
+        if (workspaceEpochRef.current === reqEpoch) {
+          setLoadingMoreKey(null);
+        }
+      }
+    },
+    [
+      nextCursors,
+      loadingMoreKey,
+      liveUser,
+      workspace,
+      currentMerchant,
+      merchantList,
+      notify,
+    ],
+  );
 
   const saveProduct = useCallback(
     (product: Product) => {
@@ -545,8 +848,10 @@ export default function App() {
   );
   const updateStatus = useCallback(
     async (product: Product, status: ProductStatus) => {
+      const reqEpoch = workspaceEpochRef.current;
       try {
         const updated = await api.updateProductStatus(product, status);
+        if (workspaceEpochRef.current !== reqEpoch) return;
         setProducts((items) =>
           items.map((item) => (item.id === product.id ? updated : item)),
         );
@@ -555,10 +860,12 @@ export default function App() {
           "success",
         );
       } catch (error) {
-        notify(
-          error instanceof Error ? error.message : "操作失败，请重试",
-          "warning",
-        );
+        if (workspaceEpochRef.current === reqEpoch) {
+          notify(
+            error instanceof Error ? error.message : "操作失败，请重试",
+            "warning",
+          );
+        }
       }
     },
     [notify],
@@ -601,6 +908,7 @@ export default function App() {
   }, []);
   const syncAfterFinanceAction = useCallback(() => {
     if (!api.isLive() || !liveUser) return;
+    const reqEpoch = workspaceEpochRef.current;
     const perms = liveUser.permissions ?? [];
     if (
       hasAnyPermission(perms, [
@@ -609,14 +917,28 @@ export default function App() {
       ])
     ) {
       void api
-        .loadOrders("platform", undefined, merchantList)
-        .then(setOrderList)
+        .loadOrdersPage("platform", undefined, merchantList)
+        .then((page) => {
+          if (workspaceEpochRef.current !== reqEpoch) return;
+          setOrderList(page.items);
+          setNextCursors((prev) => ({
+            ...prev,
+            orders: page.nextCursor ?? null,
+          }));
+        })
         .catch(() => undefined);
     }
     if (hasAnyPermission(perms, ["platform.aftersales.decide"])) {
       void api
-        .loadAfterSales("platform")
-        .then(setAfterSalesList)
+        .loadAfterSalesPage("platform")
+        .then((page) => {
+          if (workspaceEpochRef.current !== reqEpoch) return;
+          setAfterSalesList(page.items);
+          setNextCursors((prev) => ({
+            ...prev,
+            afterSales: page.nextCursor ?? null,
+          }));
+        })
         .catch(() => undefined);
     }
     if (
@@ -630,6 +952,7 @@ export default function App() {
         api.query<PlatformRefundItem>("refunds", "platform"),
         api.query<PlatformInvoiceItem>("invoices", "platform"),
       ]).then(([pRes, rRes, iRes]) => {
+        if (workspaceEpochRef.current !== reqEpoch) return;
         const pCount =
           pRes.status === "fulfilled"
             ? pRes.value.items.filter((p) => p.state === "PENDING").length
@@ -645,7 +968,7 @@ export default function App() {
             ? iRes.value.items.filter(
                 (inv) =>
                   inv.state === "REQUESTED" ||
-                  inv.state === "RED_FLUSH_PENDING",
+                  isInvoiceRedFlushRequired(inv.state),
               ).length
             : 0;
         setPendingFinanceCount(pCount + rCount + iCount);
@@ -654,7 +977,10 @@ export default function App() {
     if (perms.length > 0) {
       void api
         .loadDashboard("platform", undefined, dashboardWindow)
-        .then(setDashboardSummary)
+        .then((summary) => {
+          if (workspaceEpochRef.current !== reqEpoch) return;
+          setDashboardSummary(summary);
+        })
         .catch(() => undefined);
     }
   }, [liveUser, merchantList, dashboardWindow]);
@@ -705,6 +1031,7 @@ export default function App() {
     if (workspace === "supplier" && liveUser)
       return (
         <SupplierPortalPage
+          key={workspaceScopeKey}
           liveUser={liveUser}
           availableWorkspaces={availableWorkspaces}
           onWorkspaceChange={changeWorkspace}
@@ -713,7 +1040,6 @@ export default function App() {
         />
       );
     const isPlatform = workspace === "platform";
-    const currentMerchant = liveUser?.merchants[0];
     const merchantId = currentMerchant?.id ?? "m-001";
     const merchantName = api.isLive()
       ? shopInfo?.shopName || currentMerchant?.name || "未命名商家"
@@ -765,37 +1091,55 @@ export default function App() {
       permissions,
     );
 
+    const canReadMerchantInv = Boolean(
+      currentMerchant?.owner ||
+        hasAnyPermission(currentMerchant?.permissions, [
+          "merchant.inventory.read",
+          "merchant.inventory.adjust",
+        ]),
+    );
+
     const refreshMerchantProducts = async () => {
       if (!api.isLive() || !currentMerchant?.id) return;
+      const reqEpoch = workspaceEpochRef.current;
+      const targetMerchantId = currentMerchant.id;
       try {
-        const refreshed = await api.loadProducts(
+        const refreshed = await api.loadProductsPage(
           "merchant",
-          currentMerchant.id,
+          targetMerchantId,
           merchantList,
-          true,
+          canReadMerchantInv,
         );
-        setProducts(refreshed);
+        if (workspaceEpochRef.current !== reqEpoch) return;
+        setProducts(refreshed.items);
+        setNextCursors((prev) => ({
+          ...prev,
+          products: refreshed.nextCursor ?? null,
+        }));
       } catch {
         // Keep current list on transient refresh failure
       }
     };
     const refreshMerchantAfterSales = async () => {
       if (!api.isLive() || !currentMerchant?.id) return;
+      const reqEpoch = workspaceEpochRef.current;
+      const targetMerchantId = currentMerchant.id;
       try {
-        const refreshed = await api.loadAfterSales(
+        const refreshed = await api.loadAfterSalesPage(
           "merchant",
-          currentMerchant.id,
+          targetMerchantId,
         );
-        setAfterSalesList(refreshed);
+        if (workspaceEpochRef.current !== reqEpoch) return;
+        setAfterSalesList(refreshed.items);
+        setNextCursors((prev) => ({
+          ...prev,
+          afterSales: refreshed.nextCursor ?? null,
+        }));
       } catch {
         // Keep current list on transient refresh failure
       }
     };
-    const currentSellerType = (
-      currentMerchant as
-        | (LiveUser["merchants"][number] & { sellerType?: string })
-        | undefined
-    )?.sellerType;
+    const currentSellerType = currentMerchant?.sellerType;
 
     let page: ReactNode;
     if (!sectionPermitted) {
@@ -843,6 +1187,9 @@ export default function App() {
           liveUserId={liveUser?.id}
           memberMerchantIds={memberMerchantIds}
           searchSeed={searchSeed}
+          hasMoreMerchants={Boolean(nextCursors.merchants)}
+          loadingMoreMerchants={loadingMoreKey === "merchants"}
+          onLoadMoreMerchants={() => void handleLoadMoreResource("merchants")}
           onMerchantUpdated={updateMerchant}
           onNotify={notify}
         />
@@ -857,6 +1204,9 @@ export default function App() {
           memberMerchantIds={memberMerchantIds}
           isPlatform={isPlatform}
           searchSeed={searchSeed}
+          hasMoreProducts={Boolean(nextCursors.products)}
+          loadingMoreProducts={loadingMoreKey === "products"}
+          onLoadMoreProducts={() => void handleLoadMoreResource("products")}
           onSave={saveProduct}
           onStatus={updateStatus}
           onProductUpdated={updateProduct}
@@ -882,6 +1232,9 @@ export default function App() {
           memberMerchantIds={memberMerchantIds}
           isPlatform
           searchSeed={searchSeed}
+          hasMoreProducts={Boolean(nextCursors.products)}
+          loadingMoreProducts={loadingMoreKey === "products"}
+          onLoadMoreProducts={() => void handleLoadMoreResource("products")}
           onSave={saveProduct}
           onStatus={updateStatus}
           onProductUpdated={updateProduct}
@@ -915,6 +1268,9 @@ export default function App() {
           memberMerchantIds={memberMerchantIds}
           isPlatform={isPlatform}
           searchSeed={searchSeed}
+          hasMoreProducts={Boolean(nextCursors.products)}
+          loadingMoreProducts={loadingMoreKey === "products"}
+          onLoadMoreProducts={() => void handleLoadMoreResource("products")}
           onSave={saveProduct}
           onStatus={updateStatus}
           onProductUpdated={updateProduct}
@@ -947,6 +1303,10 @@ export default function App() {
           merchantName={merchantName}
           isPlatform
           searchSeed={searchSeed}
+          hasMoreOrders={Boolean(nextCursors.orders)}
+          loadingMoreOrders={loadingMoreKey === "orders"}
+          onLoadMoreOrders={() => void handleLoadMoreResource("orders")}
+          onOrderRefreshed={updateOrder}
           onNotify={notify}
         />
       ) : (
@@ -963,7 +1323,13 @@ export default function App() {
       );
     else if (section === "quotes")
       page = isPlatform ? (
-        <QuotesPage quotes={quoteList} onNotify={notify} />
+        <QuotesPage
+          quotes={quoteList}
+          hasMoreQuotes={Boolean(nextCursors.quotes)}
+          loadingMoreQuotes={loadingMoreKey === "quotes"}
+          onLoadMoreQuotes={() => void handleLoadMoreResource("quotes")}
+          onNotify={notify}
+        />
       ) : (
         <InquiriesPage
           quotes={quoteList}
@@ -980,6 +1346,9 @@ export default function App() {
           products={merchantProducts}
           merchantId={currentMerchant?.id}
           permissions={permissions}
+          hasMoreProducts={Boolean(nextCursors.products)}
+          loadingMoreProducts={loadingMoreKey === "products"}
+          onLoadMoreProducts={() => void handleLoadMoreResource("products")}
           onProductUpdated={updateProduct}
           onNotify={notify}
         />
@@ -1000,6 +1369,9 @@ export default function App() {
           permissions={permissions}
           liveUserId={liveUser?.id}
           memberMerchantIds={memberMerchantIds}
+          hasMoreAfterSales={Boolean(nextCursors.afterSales)}
+          loadingMoreAfterSales={loadingMoreKey === "afterSales"}
+          onLoadMoreAfterSales={() => void handleLoadMoreResource("afterSales")}
           onAfterSalesUpdated={updateAfterSales}
           onNavigate={onNavigate}
           onNotify={notify}
@@ -1017,6 +1389,7 @@ export default function App() {
       page = (
         <PlatformFinancePage
           merchants={enrichedMerchants}
+          orders={orderList}
           permissions={permissions}
           liveUserId={liveUser?.id}
           memberMerchantIds={memberMerchantIds}
@@ -1029,6 +1402,7 @@ export default function App() {
         <PermissionsPage
           isPlatform={isPlatform}
           liveUser={liveUser}
+          merchantId={currentMerchant?.id}
           merchants={enrichedMerchants}
           onNotify={notify}
         />
@@ -1038,6 +1412,7 @@ export default function App() {
         <SettingsPage
           isPlatform={isPlatform}
           liveUser={liveUser}
+          merchantId={currentMerchant?.id}
           permissions={permissions}
           merchantName={merchantName}
           shopInfo={shopInfo}
@@ -1055,6 +1430,7 @@ export default function App() {
           onNotify={notify}
         />
       );
+
     if (isPlatform) {
       const pendingCounts: PlatformPendingCounts = {
         merchants:
@@ -1101,10 +1477,17 @@ export default function App() {
           onQuickSearchSelect={handleQuickSearchSelect}
           onLogout={api.isLive() ? () => void handleLogout() : undefined}
         >
-          {page}
+          <QueryErrorBanner
+            error={workspaceLoadError}
+            title="工作台数据加载异常"
+            onRetry={retryWorkspaceLoad}
+          />
+          <div key={workspaceScopeKey}>{page}</div>
         </Shell>
       );
     }
+
+    const multiMerchants = liveUser?.merchants ?? [];
     return (
       <SupplierShell
         section={section === "finance" ? "dashboard" : section}
@@ -1122,11 +1505,61 @@ export default function App() {
         onSectionChange={setSection}
         onLogout={api.isLive() ? () => void handleLogout() : undefined}
       >
-        {page}
+        {api.isLive() && multiMerchants.length > 1 && (
+          <div
+            className="merchant-switcher-bar"
+            role="region"
+            aria-label="切换经营店铺主体"
+          >
+            <div className="merchant-switcher-label">
+              <Icon name="shop" size={15} />
+              <span>当前经营店铺：</span>
+            </div>
+            {multiMerchants.length <= 4 ? (
+              <div className="merchant-switcher-pills">
+                {multiMerchants.map((item) => {
+                  const active = item.id === currentMerchant?.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      className={`merchant-switcher-pill ${active ? "is-active" : ""}`}
+                      onClick={() => handleSelectMerchant(item.id)}
+                    >
+                      <span>{item.name}</span>
+                      <SellerTypeBadge sellerType={item.sellerType} />
+                      <small>{merchantStateText(item.state)}</small>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <select
+                className="merchant-switcher-select"
+                value={currentMerchant?.id ?? ""}
+                onChange={(e) => handleSelectMerchant(e.target.value)}
+                aria-label="选择要管理的店铺主体"
+              >
+                {multiMerchants.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name}（{merchantStateText(item.state)}）
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+        )}
+        <QueryErrorBanner
+          error={workspaceLoadError}
+          title="店铺工作台数据加载异常"
+          onRetry={retryWorkspaceLoad}
+        />
+        <div key={workspaceScopeKey}>{page}</div>
       </SupplierShell>
     );
   }, [
     workspace,
+    workspaceScopeKey,
     section,
     dashboardWindow,
     products,
@@ -1138,12 +1571,19 @@ export default function App() {
     dashboardSummary,
     shopInfo,
     liveUser,
+    currentMerchant,
     searchSeed,
     pendingFinanceCount,
+    nextCursors,
+    loadingMoreKey,
+    workspaceLoadError,
     availableWorkspaces,
     changeWorkspace,
+    handleSelectMerchant,
+    handleLoadMoreResource,
     handleLogout,
     handleQuickSearchSelect,
+    retryWorkspaceLoad,
     notify,
     saveProduct,
     updateStatus,
@@ -1160,6 +1600,7 @@ export default function App() {
       <>
         <StorefrontApp
           user={liveUser}
+          sessionChecking={sessionChecking}
           onUserChange={setLiveUser}
           onSwitchWorkspace={changeWorkspace}
           onLogout={handleLogout}
@@ -1181,17 +1622,19 @@ export default function App() {
     return (
       <>
         <LiveLogin
-          onGoStorefront={() => setWorkspace("buyer")}
+          onGoStorefront={() => changeWorkspace("buyer")}
           onLoggedIn={(user, registered) => {
+            workspaceEpochRef.current += 1;
             clearLiveDatasets();
             setLiveUser(user);
+            setSelectedMerchantId(user.merchants?.[0]?.id ?? "");
             setSection("dashboard");
             const allowedBackoffice = backofficeWorkspacesForUser(user);
-            setWorkspace(
-              allowedBackoffice.includes(workspace)
-                ? workspace
-                : defaultWorkspaceForUser(user),
-            );
+            const nextWs = allowedBackoffice.includes(workspace)
+              ? workspace
+              : defaultWorkspaceForUser(user);
+            syncHashForWorkspace(nextWs);
+            setWorkspace(nextWs);
             if (registered) {
               notify("账号注册成功", "success");
             }
@@ -1210,12 +1653,15 @@ export default function App() {
       <>
         <LiveOnboarding
           user={liveUser}
-          onGoStorefront={() => setWorkspace("buyer")}
+          onGoStorefront={() => changeWorkspace("buyer")}
           onRefreshUser={(next) => {
+            workspaceEpochRef.current += 1;
             setLiveUser(next);
+            setSelectedMerchantId(next.merchants?.[0]?.id ?? "");
             const allowed = backofficeWorkspacesForUser(next);
             if (allowed.length > 0) {
               setSection("dashboard");
+              syncHashForWorkspace(allowed[0]);
               setWorkspace(allowed[0]);
             }
           }}
@@ -1236,7 +1682,9 @@ export default function App() {
   }
   return (
     <>
-      <div className="app-root">{content}</div>
+      <div className="app-root" key={workspaceScopeKey}>
+        {content}
+      </div>
       <Toasts messages={toastMessages} />
     </>
   );
