@@ -1,6 +1,9 @@
+import { useMemo, useState } from "react";
 import type { CategoryOption, LiveUser } from "../../types";
 import type {
   BuyerCenterTab,
+  BuyerLiveStats,
+  BuyerOrderBucket,
   CatalogItem,
   StorefrontScene,
   StorefrontSort,
@@ -14,6 +17,7 @@ import {
   itemUnitLabel,
   lowestUnitPriceCents,
   saleModeLabelOf,
+  sellerBadgeInfo,
   supportsPickup,
 } from "./storefrontFormat";
 import {
@@ -23,16 +27,43 @@ import {
   SfIcon,
   categoryIconName,
 } from "./StorefrontIcons";
+import { ProductGridSkeleton } from "./StorefrontWidgets";
+
+export function buildMultiSkuSpuSet(sourceItems: CatalogItem[]): Set<string> {
+  const counts = new Map<string, number>();
+  for (const item of sourceItems) {
+    if (item.scene === "WHOLESALE" && item.spuId) {
+      const key = `${item.merchantId}::${item.spuId}`;
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+  }
+  const result = new Set<string>();
+  for (const [key, cnt] of counts.entries()) {
+    if (cnt >= 2) result.add(key);
+  }
+  return result;
+}
 
 export function ProductCardGrid({
   items,
+  multiSkuKeys,
   onSelectProduct,
   onOpenShop,
+  onQuickAddToCart,
 }: {
   items: CatalogItem[];
-  onSelectProduct: (item: CatalogItem) => void;
-  onOpenShop: (merchantId: string) => void;
+  multiSkuKeys?: Set<string>;
+  onSelectProduct: (item: CatalogItem, initialAction?: "bid") => void;
+  onOpenShop?: (merchantId: string) => void;
+  onQuickAddToCart?: (item: CatalogItem) => Promise<void>;
 }) {
+  const [addingId, setAddingId] = useState("");
+
+  const resolvedMultiSet = useMemo(
+    () => multiSkuKeys ?? buildMultiSkuSpuSet(items),
+    [items, multiSkuKeys],
+  );
+
   return (
     <div className="sf-product-grid">
       {items.map((item) => {
@@ -46,6 +77,16 @@ export function ProductCardGrid({
             : [];
         const hasPickup = supportsPickup(item);
         const soldOut = item.availability !== "AVAILABLE" || item.available <= 0;
+        const isMultiSku =
+          !isClearance &&
+          Boolean(
+            item.spuId && resolvedMultiSet.has(`${item.merchantId}::${item.spuId}`),
+          );
+
+        const displayTiers =
+          tiers.length <= 2
+            ? tiers
+            : [tiers[0], tiers[tiers.length - 1]];
 
         return (
           <article
@@ -67,6 +108,55 @@ export function ProductCardGrid({
                 {isClearance ? saleModeLabelOf(item.saleMode) : "源头批发"}
               </span>
               {soldOut && <span className="sf-card-soldout-mask">已抢光</span>}
+
+              {!soldOut && (
+                <div className="sf-card-quick-overlay">
+                  {isClearance ? (
+                    <button
+                      type="button"
+                      className="sf-card-quick-btn is-clearance"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onSelectProduct(
+                          item,
+                          item.negotiable ? "bid" : undefined,
+                        );
+                      }}
+                    >
+                      {item.negotiable ? "去议价" : "立即抢购"}
+                    </button>
+                  ) : isMultiSku || !onQuickAddToCart ? (
+                    <button
+                      type="button"
+                      className="sf-card-quick-btn"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onSelectProduct(item);
+                      }}
+                    >
+                      选规格
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="sf-card-quick-btn"
+                      disabled={addingId === item.id}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        setAddingId(item.id);
+                        void onQuickAddToCart(item).finally(() =>
+                          setAddingId(""),
+                        );
+                      }}
+                    >
+                      <SfIcon name="plus" size={13} />
+                      <span>
+                        {addingId === item.id ? "加入中…" : "进货单"}
+                      </span>
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
 
             <div className="sf-card-body">
@@ -90,29 +180,32 @@ export function ProductCardGrid({
                   <div className="sf-card-moq-line">
                     <span>{conditionLabelOf(item.disclosure?.condition)}</span>
                     {Array.isArray(item.assets) && item.assets.length > 1 ? (
-                      <span>共 {item.assets.length} 项资产打包</span>
+                      <span>共 {item.assets.length} 项打包</span>
                     ) : (
-                      <span>现货 {item.available} {unit}</span>
+                      <span>
+                        现货 {item.available} {unit}
+                      </span>
                     )}
                   </div>
                 </div>
               ) : (
                 <div className="sf-card-price-block">
-                  {tiers.length >= 2 ? (
+                  {displayTiers.length >= 2 ? (
                     <div className="sf-card-tier-strip">
-                      <div className="sf-card-tier-col is-primary">
-                        <PriceDisplay
-                          cents={lowestUnitPriceCents(item)}
-                          suffix="起"
-                          size="md"
-                        />
-                        <small>{tiers[tiers.length - 1].rangeLabel}</small>
-                      </div>
                       <div className="sf-card-tier-col">
                         <b className="sf-card-tier-subprice">
-                          ¥{formatYuan(tiers[0].priceCents)}
+                          ¥{formatYuan(displayTiers[0].priceCents)}
                         </b>
-                        <small>{tiers[0].rangeLabel}</small>
+                        <small>{displayTiers[0].rangeLabel}</small>
+                      </div>
+                      <div className="sf-card-tier-col is-bulk">
+                        <PriceDisplay
+                          cents={displayTiers[displayTiers.length - 1].priceCents}
+                          size="md"
+                        />
+                        <small>
+                          {displayTiers[displayTiers.length - 1].rangeLabel}
+                        </small>
                       </div>
                     </div>
                   ) : (
@@ -133,12 +226,15 @@ export function ProductCardGrid({
 
               <div className="sf-card-tags">
                 {hasPickup && (
-                  <span className="sf-tag sf-tag-pickup">免费门店自提</span>
+                  <span className="sf-tag sf-tag-pickup">免费自提</span>
                 )}
                 {!isClearance && Boolean(item.mixedGroupId) && (
                   <span className="sf-tag sf-tag-mixed">同店混批</span>
                 )}
-                {!isClearance && (item.minOrderQty ?? 0) > 0 && (
+                {!isClearance && isMultiSku && (
+                  <span className="sf-tag sf-tag-neutral">多规格可选</span>
+                )}
+                {!isClearance && !isMultiSku && (item.minOrderQty ?? 0) > 0 && (
                   <span className="sf-tag sf-tag-neutral">
                     {item.minOrderQty}
                     {unit}起批
@@ -150,18 +246,27 @@ export function ProductCardGrid({
               </div>
 
               <div className="sf-card-footer">
-                <button
-                  type="button"
-                  className="sf-card-shop-btn"
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    onOpenShop(item.merchantId);
-                  }}
-                >
-                  <SfIcon name="shop" size={13} />
-                  <span className="sf-card-shop-name">{item.merchantName}</span>
-                  <span className="sf-card-shop-enter">进店 &gt;</span>
-                </button>
+                {onOpenShop ? (
+                  <button
+                    type="button"
+                    className="sf-card-shop-btn"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onOpenShop(item.merchantId);
+                    }}
+                  >
+                    <SfIcon name="shop" size={13} />
+                    <span className="sf-card-shop-name">{item.merchantName}</span>
+                    <span className="sf-card-shop-enter">进店 &gt;</span>
+                  </button>
+                ) : (
+                  <div className="sf-card-shop-static">
+                    <span>
+                      现货 {item.available} {unit}
+                    </span>
+                    <span>{hasPickup ? "支持自提/物流" : "现货速发"}</span>
+                  </div>
+                )}
               </div>
             </div>
           </article>
@@ -173,6 +278,7 @@ export function ProductCardGrid({
 
 export function CatalogGrid({
   user,
+  buyerStats,
   categories,
   allItems,
   filteredItems,
@@ -189,8 +295,10 @@ export function CatalogGrid({
   onSellerFilterChange,
   onPickupOnlyChange,
   onSortChange,
+  onClearKeyword,
   onResetFilters,
   onSelectProduct,
+  onQuickAddToCart,
   onOpenShop,
   onOpenAuth,
   onOpenShopApply,
@@ -198,6 +306,7 @@ export function CatalogGrid({
   onRetry,
 }: {
   user: LiveUser | null;
+  buyerStats: BuyerLiveStats;
   categories: CategoryOption[];
   allItems: CatalogItem[];
   filteredItems: CatalogItem[];
@@ -216,14 +325,34 @@ export function CatalogGrid({
   ) => void;
   onPickupOnlyChange: (next: boolean) => void;
   onSortChange: (next: StorefrontSort) => void;
+  onClearKeyword: () => void;
   onResetFilters: () => void;
-  onSelectProduct: (item: CatalogItem) => void;
+  onSelectProduct: (item: CatalogItem, initialAction?: "bid") => void;
+  onQuickAddToCart: (item: CatalogItem) => Promise<void>;
   onOpenShop: (merchantId: string) => void;
   onOpenAuth: (mode: "login" | "register") => void;
   onOpenShopApply: () => void;
-  onOpenBuyerCenter: (tab: BuyerCenterTab) => void;
+  onOpenBuyerCenter: (
+    tab: BuyerCenterTab,
+    orderBucket?: BuyerOrderBucket,
+  ) => void;
   onRetry: () => void;
 }) {
+  const enabledCategories = useMemo(
+    () => categories.filter((c) => c.enabled !== false),
+    [categories],
+  );
+
+  const countByCategory = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const item of allItems) {
+      map.set(item.category, (map.get(item.category) ?? 0) + 1);
+    }
+    return map;
+  }, [allItems]);
+
+  const multiSkuKeys = useMemo(() => buildMultiSkuSpuSet(allItems), [allItems]);
+
   const wholesaleHighlights = allItems
     .filter((item) => item.scene === "WHOLESALE")
     .slice(0, 2);
@@ -234,226 +363,371 @@ export function CatalogGrid({
   const wholesaleCount = allItems.filter((i) => i.scene === "WHOLESALE").length;
   const clearanceCount = allItems.filter((i) => i.scene === "CLEARANCE").length;
 
+  const heroCollapsed =
+    keyword.trim() !== "" || selectedCategory !== "ALL" || scene !== "ALL";
+
+  const hasAnyFilter =
+    heroCollapsed || sellerFilter !== "ALL" || pickupOnly;
+
   return (
     <div className="sf-market-body">
-      <section className="sf-container sf-hero-grid" aria-label="核心货源导览">
-        <aside className="sf-cat-nav">
-          <div className="sf-cat-nav-head">
-            <SfIcon name="all" size={16} />
-            <span>源头货源分类</span>
-          </div>
-          <ul className="sf-cat-nav-list">
-            <li>
-              <button
-                type="button"
-                className={selectedCategory === "ALL" ? "is-active" : ""}
-                onClick={() => onCategoryChange("ALL")}
-              >
-                <SfIcon name="all" size={16} />
-                <span className="sf-cat-name">全部源头分类</span>
-                <small>{allItems.length}款</small>
-              </button>
-            </li>
-            {categories.slice(0, 7).map((cat) => {
-              const label = categoryNameOf(cat.code, categories);
-              const scenes = cat.scenes ?? [];
-              const tag =
-                scenes.includes("WHOLESALE") && scenes.includes("CLEARANCE")
-                  ? "批·清"
-                  : scenes.includes("CLEARANCE")
-                    ? "清仓"
-                    : "批发";
-              return (
-                <li key={cat.code}>
-                  <button
-                    type="button"
-                    className={selectedCategory === cat.code ? "is-active" : ""}
-                    onClick={() => onCategoryChange(cat.code)}
-                  >
-                    <SfIcon name={categoryIconName(cat.code)} size={16} />
-                    <span className="sf-cat-name">{label}</span>
-                    <small>{tag}</small>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        </aside>
-
-        <div className="sf-hero-showcase">
-          <div className="sf-channel-banner sf-channel-wholesale">
-            <div className="sf-channel-copy">
-              <span className="sf-channel-kicker">源头直供 · 阶梯低价</span>
-              <h2>源头好货批发 · 阶梯低价直采</h2>
-              <p>工厂产线与自营总仓直发，整箱拿货享三档阶梯批价，支持同店混批免凑单烦恼</p>
-              <button
-                type="button"
-                className="sf-channel-cta"
-                onClick={() => onSceneChange("WHOLESALE")}
-              >
-                逛源头批发 ({wholesaleCount})
-                <SfIcon name="arrowRight" size={15} />
-              </button>
+      {!heroCollapsed && (
+        <section className="sf-container sf-hero-grid" aria-label="核心货源导览">
+          <aside className="sf-cat-nav">
+            <div className="sf-cat-nav-head">
+              <SfIcon name="all" size={16} />
+              <span>全部分类</span>
             </div>
-            {wholesaleHighlights.length > 0 && (
-              <div className="sf-channel-picks">
-                {wholesaleHighlights.map((item) => {
-                  const imgs = catalogImageIds(item);
-                  return (
+            <ul className="sf-cat-nav-list">
+              <li>
+                <button
+                  type="button"
+                  className={selectedCategory === "ALL" ? "is-active" : ""}
+                  onClick={() => onCategoryChange("ALL")}
+                >
+                  <SfIcon name="all" size={15} />
+                  <span className="sf-cat-name">全部货源</span>
+                  <small>{allItems.length}款</small>
+                </button>
+              </li>
+              {enabledCategories.map((cat) => {
+                const label = categoryNameOf(cat.code, enabledCategories);
+                const itemCount = countByCategory.get(cat.code) ?? 0;
+                return (
+                  <li key={cat.code}>
                     <button
-                      key={item.id}
                       type="button"
-                      className="sf-mini-pick"
-                      onClick={() => onSelectProduct(item)}
+                      className={selectedCategory === cat.code ? "is-active" : ""}
+                      onClick={() => onCategoryChange(cat.code)}
                     >
-                      <ProductPhoto
-                        listingId={item.id}
-                        imageId={imgs[0]}
-                        category={item.category}
-                        title={item.title}
-                        className="sf-mini-pick-photo"
-                      />
-                      <span>¥{formatYuan(lowestUnitPriceCents(item))}起</span>
+                      <SfIcon name={categoryIconName(cat.code)} size={15} />
+                      <span className="sf-cat-name">{label}</span>
+                      <small>{itemCount}款</small>
                     </button>
-                  );
-                })}
+                  </li>
+                );
+              })}
+            </ul>
+          </aside>
+
+          <div className="sf-hero-showcase">
+            <div className="sf-channel-banner sf-channel-wholesale">
+              <div className="sf-channel-copy">
+                <span className="sf-channel-kicker">源头厂货 · 阶梯批价</span>
+                <h2>工厂与自营仓直采</h2>
+                <p>多规格一键配货 · 整箱三档阶梯低价 · 同店混批免凑单</p>
+                <button
+                  type="button"
+                  className="sf-channel-cta"
+                  onClick={() => onSceneChange("WHOLESALE")}
+                >
+                  进入源头批发 ({wholesaleCount})
+                  <SfIcon name="arrowRight" size={15} />
+                </button>
+              </div>
+              {wholesaleHighlights.length > 0 && (
+                <div className="sf-channel-picks">
+                  {wholesaleHighlights.map((item) => {
+                    const imgs = catalogImageIds(item);
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        className="sf-mini-pick"
+                        onClick={() => onSelectProduct(item)}
+                      >
+                        <ProductPhoto
+                          listingId={item.id}
+                          imageId={imgs[0]}
+                          category={item.category}
+                          title={item.title}
+                          className="sf-mini-pick-photo"
+                        />
+                        <span>¥{formatYuan(lowestUnitPriceCents(item))}起</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <div className="sf-channel-banner sf-channel-clearance">
+              <div className="sf-channel-copy">
+                <span className="sf-channel-kicker">撤场设备 · 尾货特卖</span>
+                <h2>企业闲置与尾货清仓</h2>
+                <p>重型货架、商用操作台、外贸尾单逐项列明成色，支持议价与现场看货</p>
+                <button
+                  type="button"
+                  className="sf-channel-cta sf-channel-cta-clearance"
+                  onClick={() => onSceneChange("CLEARANCE")}
+                >
+                  进入清仓频道 ({clearanceCount})
+                  <SfIcon name="arrowRight" size={15} />
+                </button>
+              </div>
+              {clearanceHighlights.length > 0 && (
+                <div className="sf-channel-picks">
+                  {clearanceHighlights.map((item) => {
+                    const imgs = catalogImageIds(item);
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        className="sf-mini-pick"
+                        onClick={() => onSelectProduct(item)}
+                      >
+                        <ProductPhoto
+                          listingId={item.id}
+                          imageId={imgs[0]}
+                          category={item.category}
+                          title={item.title}
+                          className="sf-mini-pick-photo"
+                        />
+                        <span>¥{formatYuan(item.priceCents)}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+
+          <aside className="sf-service-card">
+            <div className="sf-buyer-greet">
+              <div className="sf-buyer-avatar">
+                {user ? user.login.slice(0, 1).toUpperCase() : "采"}
+              </div>
+              <div>
+                <strong>{user ? `Hi，${user.login}` : "采购商工作台"}</strong>
+                <small>源头厂货直采 · 门店现货自提</small>
+              </div>
+            </div>
+
+            {user ? (
+              <div className="sf-user-kpi-grid">
+                <button
+                  type="button"
+                  onClick={() => onOpenBuyerCenter("orders", "PENDING_PAY")}
+                >
+                  <b>{buyerStats.pendingPay}</b>
+                  <span>待付款</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenBuyerCenter("orders", "PENDING_RECEIVE")}
+                >
+                  <b>{buyerStats.pendingReceive}</b>
+                  <span>待收货</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenBuyerCenter("orders", "PENDING_RECEIVE")}
+                >
+                  <b>{buyerStats.pendingPickup}</b>
+                  <span>待自提</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenBuyerCenter("quotes")}
+                >
+                  <b>{buyerStats.activeInquiries}</b>
+                  <span>议价看货</span>
+                </button>
+              </div>
+            ) : (
+              <div className="sf-buyer-quick-btns">
+                <button
+                  type="button"
+                  className="sf-btn sf-btn-primary sf-btn-sm"
+                  onClick={() => onOpenAuth("login")}
+                >
+                  会员登录
+                </button>
+                <button
+                  type="button"
+                  className="sf-btn sf-btn-outline sf-btn-sm"
+                  onClick={() => onOpenAuth("register")}
+                >
+                  免费注册
+                </button>
               </div>
             )}
-          </div>
 
-          <div className="sf-channel-banner sf-channel-clearance">
-            <div className="sf-channel-copy">
-              <span className="sf-channel-kicker">撤场资产 · 尾货特卖</span>
-              <h2>企业撤场尾货清仓 · 整批捡漏直降</h2>
-              <p>商超重型货架、304不锈钢操作台、全新外贸尾单透明披露，支持在线议价与预约现场看货</p>
+            <div className="sf-pickup-promo">
+              <div className="sf-pickup-promo-head">
+                <SfIcon name="location" size={15} />
+                <b>3家直营店免运费自提</b>
+              </div>
+              <p>城中总店 · 九堡仓店 · 滨江门市，凭提货码到店取货。</p>
               <button
                 type="button"
-                className="sf-channel-cta sf-channel-cta-clearance"
-                onClick={() => onSceneChange("CLEARANCE")}
+                className="sf-pickup-filter-link"
+                onClick={() => onPickupOnlyChange(!pickupOnly)}
               >
-                去清仓捡漏 ({clearanceCount})
-                <SfIcon name="arrowRight" size={15} />
+                {pickupOnly ? "查看全部配送与自提商品" : "只看支持到店自提 >"}
               </button>
             </div>
-            {clearanceHighlights.length > 0 && (
-              <div className="sf-channel-picks">
-                {clearanceHighlights.map((item) => {
-                  const imgs = catalogImageIds(item);
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      className="sf-mini-pick"
-                      onClick={() => onSelectProduct(item)}
-                    >
-                      <ProductPhoto
-                        listingId={item.id}
-                        imageId={imgs[0]}
-                        category={item.category}
-                        title={item.title}
-                        className="sf-mini-pick-photo"
-                      />
-                      <span>¥{formatYuan(item.priceCents)}</span>
-                    </button>
-                  );
-                })}
-              </div>
+
+            <ul className="sf-trust-list">
+              <li>
+                <SfIcon name="shield" size={14} />
+                <span>实名核验源头工厂与商行</span>
+              </li>
+              <li>
+                <SfIcon name="invoice" size={14} />
+                <span>自营订单支持电子普票与专票</span>
+              </li>
+            </ul>
+
+            {!user?.merchants?.length && (
+              <button
+                type="button"
+                className="sf-open-shop-banner"
+                onClick={onOpenShopApply}
+              >
+                <SfIcon name="shop" size={15} />
+                <span>工厂/批发商免费入驻 &gt;</span>
+              </button>
             )}
+          </aside>
+        </section>
+      )}
+
+      <section
+        className={`sf-container sf-filter-panel ${heroCollapsed ? "is-compact-top" : ""}`}
+        aria-label="商品筛选与排序"
+      >
+        {hasAnyFilter && (
+          <div className="sf-active-crumb-bar">
+            <div className="sf-active-crumb-left">
+              <button
+                type="button"
+                className="sf-crumb-root"
+                onClick={onResetFilters}
+              >
+                全部货源
+              </button>
+              <span className="sf-crumb-arrow">&gt;</span>
+
+              {scene !== "ALL" && (
+                <button
+                  type="button"
+                  className="sf-active-filter-chip"
+                  onClick={() => onSceneChange("ALL")}
+                >
+                  <span>
+                    频道：{scene === "WHOLESALE" ? "源头批发" : "企业清仓"}
+                  </span>
+                  <SfIcon name="close" size={12} />
+                </button>
+              )}
+
+              {selectedCategory !== "ALL" && (
+                <button
+                  type="button"
+                  className="sf-active-filter-chip"
+                  onClick={() => onCategoryChange("ALL")}
+                >
+                  <span>
+                    类目：{categoryNameOf(selectedCategory, enabledCategories)}
+                  </span>
+                  <SfIcon name="close" size={12} />
+                </button>
+              )}
+
+              {sellerFilter !== "ALL" && (
+                <button
+                  type="button"
+                  className="sf-active-filter-chip"
+                  onClick={() => onSellerFilterChange("ALL")}
+                >
+                  <span>
+                    卖家：{sellerBadgeInfo(sellerFilter)?.label ?? "指定类型"}
+                  </span>
+                  <SfIcon name="close" size={12} />
+                </button>
+              )}
+
+              {pickupOnly && (
+                <button
+                  type="button"
+                  className="sf-active-filter-chip"
+                  onClick={() => onPickupOnlyChange(false)}
+                >
+                  <span>仅看到店自提</span>
+                  <SfIcon name="close" size={12} />
+                </button>
+              )}
+
+              {keyword.trim() !== "" && (
+                <button
+                  type="button"
+                  className="sf-active-filter-chip"
+                  onClick={onClearKeyword}
+                >
+                  <span>搜索：“{keyword.trim()}”</span>
+                  <SfIcon name="close" size={12} />
+                </button>
+              )}
+            </div>
+
+            <button
+              type="button"
+              className="sf-filter-reset"
+              onClick={onResetFilters}
+            >
+              清空筛选
+            </button>
+          </div>
+        )}
+
+        <div className="sf-filter-row">
+          <span className="sf-filter-label">货源类目：</span>
+          <div className="sf-filter-pills">
+            <button
+              type="button"
+              className={selectedCategory === "ALL" ? "is-active" : ""}
+              onClick={() => onCategoryChange("ALL")}
+            >
+              全部
+            </button>
+            {enabledCategories.map((cat) => (
+              <button
+                key={cat.code}
+                type="button"
+                className={selectedCategory === cat.code ? "is-active" : ""}
+                onClick={() => onCategoryChange(cat.code)}
+              >
+                {categoryNameOf(cat.code, enabledCategories)}
+              </button>
+            ))}
           </div>
         </div>
 
-        <aside className="sf-service-card">
-          <div className="sf-buyer-greet">
-            <div className="sf-buyer-avatar">
-              {user ? user.login.slice(0, 1).toUpperCase() : "易"}
-            </div>
-            <div>
-              <strong>{user ? `您好，${user.login}` : "欢迎光临易富路"}</strong>
-              <small>免登录逛全场 · 透明阶梯批发价</small>
-            </div>
+        <div className="sf-filter-row">
+          <span className="sf-filter-label">卖家类型：</span>
+          <div className="sf-filter-pills">
+            {(
+              [
+                ["ALL", "全部"],
+                ["SELF_OPERATED", "易富路自营"],
+                ["FACTORY", "源头工厂"],
+                ["MERCHANT", "实力商家"],
+              ] as const
+            ).map(([code, text]) => (
+              <button
+                key={code}
+                type="button"
+                className={sellerFilter === code ? "is-active" : ""}
+                onClick={() => onSellerFilterChange(code)}
+              >
+                {text}
+              </button>
+            ))}
           </div>
+        </div>
 
-          {user ? (
-            <div className="sf-buyer-quick-btns">
-              <button
-                type="button"
-                className="sf-btn sf-btn-primary sf-btn-sm"
-                onClick={() => onOpenBuyerCenter("orders")}
-              >
-                我的订单与提货码
-              </button>
-              <button
-                type="button"
-                className="sf-btn sf-btn-outline sf-btn-sm"
-                onClick={() => onOpenBuyerCenter("quotes")}
-              >
-                我的议价单
-              </button>
-            </div>
-          ) : (
-            <div className="sf-buyer-quick-btns">
-              <button
-                type="button"
-                className="sf-btn sf-btn-primary sf-btn-sm"
-                onClick={() => onOpenAuth("login")}
-              >
-                会员登录
-              </button>
-              <button
-                type="button"
-                className="sf-btn sf-btn-outline sf-btn-sm"
-                onClick={() => onOpenAuth("register")}
-              >
-                免费注册采购
-              </button>
-            </div>
-          )}
-
-          <div className="sf-pickup-promo">
-            <div className="sf-pickup-promo-head">
-              <SfIcon name="location" size={16} />
-              <b>3家直营门店支持免费自提</b>
-            </div>
-            <p>杭州城中总店 · 九堡城东仓店 · 滨江高新门市，线上下单免运费，凭码当面点货交接。</p>
-            <button
-              type="button"
-              className="sf-pickup-filter-link"
-              onClick={() => onPickupOnlyChange(!pickupOnly)}
-            >
-              {pickupOnly ? "查看全部配送与自提商品" : "只看支持免费自提商品 >"}
-            </button>
-          </div>
-
-          <ul className="sf-trust-list">
-            <li>
-              <SfIcon name="shield" size={15} />
-              <span>源头工厂直供 · 平台实名核验</span>
-            </li>
-            <li>
-              <SfIcon name="check" size={15} />
-              <span>整批资产透明验货 · 成色如实披露</span>
-            </li>
-            <li>
-              <SfIcon name="invoice" size={15} />
-              <span>易富路自营订单支持在线电子发票</span>
-            </li>
-          </ul>
-
-          {!user?.merchants?.length && (
-            <button
-              type="button"
-              className="sf-open-shop-banner"
-              onClick={onOpenShopApply}
-            >
-              <SfIcon name="shop" size={15} />
-              <span>工厂/批发商免费入驻开店 &gt;</span>
-            </button>
-          )}
-        </aside>
-      </section>
-
-      <section className="sf-container sf-filter-panel" aria-label="商品筛选与排序">
-        <div className="sf-filter-tabs-row">
+        <div className="sf-filter-tabs-row sf-sort-row-bottom">
           <div className="sf-channel-tabs" role="tablist">
             <button
               type="button"
@@ -462,7 +736,7 @@ export function CatalogGrid({
               className={scene === "ALL" ? "is-active" : ""}
               onClick={() => onSceneChange("ALL")}
             >
-              全部推荐 <em>{allItems.length}</em>
+              全部 <em>{allItems.length}</em>
             </button>
             <button
               type="button"
@@ -485,14 +759,6 @@ export function CatalogGrid({
           </div>
 
           <div className="sf-sort-group">
-            <label className="sf-pickup-check">
-              <input
-                type="checkbox"
-                checked={pickupOnly}
-                onChange={(e) => onPickupOnlyChange(e.target.checked)}
-              />
-              <span>支持到店自提</span>
-            </label>
             <div className="sf-sort-pills" role="group" aria-label="排序方式">
               <button
                 type="button"
@@ -510,81 +776,37 @@ export function CatalogGrid({
               </button>
               <button
                 type="button"
+                className={sortBy === "PRICE_DESC" ? "is-active" : ""}
+                onClick={() => onSortChange("PRICE_DESC")}
+              >
+                高价优先
+              </button>
+              <button
+                type="button"
                 className={sortBy === "MOQ_ASC" ? "is-active" : ""}
                 onClick={() => onSortChange("MOQ_ASC")}
               >
                 起批量低
               </button>
             </div>
-          </div>
-        </div>
 
-        <div className="sf-filter-row">
-          <span className="sf-filter-label">货源类目：</span>
-          <div className="sf-filter-pills">
-            <button
-              type="button"
-              className={selectedCategory === "ALL" ? "is-active" : ""}
-              onClick={() => onCategoryChange("ALL")}
-            >
-              全部
-            </button>
-            {categories.map((cat) => (
-              <button
-                key={cat.code}
-                type="button"
-                className={selectedCategory === cat.code ? "is-active" : ""}
-                onClick={() => onCategoryChange(cat.code)}
-              >
-                {categoryNameOf(cat.code, categories)}
-              </button>
-            ))}
-          </div>
-        </div>
+            <label className="sf-pickup-check">
+              <input
+                type="checkbox"
+                checked={pickupOnly}
+                onChange={(e) => onPickupOnlyChange(e.target.checked)}
+              />
+              <span>支持到店自提</span>
+            </label>
 
-        <div className="sf-filter-row">
-          <span className="sf-filter-label">卖家身份：</span>
-          <div className="sf-filter-pills">
-            {(
-              [
-                ["ALL", "全部"],
-                ["SELF_OPERATED", "易富路自营"],
-                ["FACTORY", "源头工厂"],
-                ["MERCHANT", "实力商家"],
-              ] as const
-            ).map(([code, text]) => (
-              <button
-                key={code}
-                type="button"
-                className={sellerFilter === code ? "is-active" : ""}
-                onClick={() => onSellerFilterChange(code)}
-              >
-                {text}
-              </button>
-            ))}
+            <span className="sf-result-count">共 {filteredItems.length} 款</span>
           </div>
-          {(selectedCategory !== "ALL" ||
-            sellerFilter !== "ALL" ||
-            pickupOnly ||
-            keyword.trim() !== "" ||
-            scene !== "ALL") && (
-            <button
-              type="button"
-              className="sf-filter-reset"
-              onClick={onResetFilters}
-            >
-              清空筛选条件
-            </button>
-          )}
         </div>
       </section>
 
       <section className="sf-container sf-catalog-section" aria-label="在售货源列表">
         {loading ? (
-          <div className="sf-state-box">
-            <div className="sf-spinner" />
-            <p>正在加载源头货源与实时库存…</p>
-          </div>
+          <ProductGridSkeleton count={10} />
         ) : error ? (
           <div className="sf-state-box sf-state-error">
             <h3>货源目录暂时未能加载</h3>
@@ -594,26 +816,28 @@ export function CatalogGrid({
               className="sf-btn sf-btn-primary"
               onClick={onRetry}
             >
-              重新加载货源
+              重新加载
             </button>
           </div>
         ) : filteredItems.length === 0 ? (
           <div className="sf-state-box">
-            <h3>没有找到符合当前筛选条件的商品</h3>
-            <p>试试切换其他类目、取消门店自提筛选，或清空搜索词查看全部源头好货</p>
+            <h3>未找到符合筛选条件的货源</h3>
+            <p>建议尝试放宽类目、切换交易频道或清空搜索关键词</p>
             <button
               type="button"
               className="sf-btn sf-btn-outline"
               onClick={onResetFilters}
             >
-              查看全部货源
+              清空筛选查看全部
             </button>
           </div>
         ) : (
           <ProductCardGrid
             items={filteredItems}
+            multiSkuKeys={multiSkuKeys}
             onSelectProduct={onSelectProduct}
             onOpenShop={onOpenShop}
+            onQuickAddToCart={onQuickAddToCart}
           />
         )}
       </section>

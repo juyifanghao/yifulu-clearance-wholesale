@@ -1,9 +1,32 @@
 import type { SellerType } from "../../types";
 
 export type StorefrontScene = "ALL" | "WHOLESALE" | "CLEARANCE";
-export type StorefrontSort = "RECOMMENDED" | "PRICE_ASC" | "MOQ_ASC";
-export type StorefrontPageView = "market" | "shop" | "buyer-center";
+export type StorefrontSort = "RECOMMENDED" | "PRICE_ASC" | "PRICE_DESC" | "MOQ_ASC";
+export type StorefrontPageView = "market" | "product" | "shop" | "buyer-center";
 export type BuyerCenterTab = "orders" | "quotes" | "aftersales" | "invoices";
+export type BuyerOrderBucket =
+  | "ALL"
+  | "PENDING_PAY"
+  | "PENDING_SHIP"
+  | "PENDING_RECEIVE"
+  | "DONE";
+export type BuyerInquirySubTab = "quotes" | "appointments";
+
+export interface BuyerLiveStats {
+  pendingPay: number;
+  pendingReceive: number;
+  pendingPickup: number;
+  activeInquiries: number;
+}
+
+export interface SavedBuyerAddress {
+  id: string;
+  receiver: string;
+  phone: string;
+  address: string;
+  isDefault?: boolean;
+  source?: "saved" | "history";
+}
 
 export interface PickupPointItem {
   id: string;
@@ -252,9 +275,14 @@ export interface BuyerOrder {
   shipped?: Record<string, number>;
   received?: Record<string, number>;
   refundBudget?: {
-    held: number;
-    refunded: number;
+    held?: number;
+    refunded?: number;
+    heldQty?: Record<string, number>;
     paidQty?: Record<string, number>;
+    heldCents?: Record<string, number>;
+    paidCents?: Record<string, number>;
+    freightHeld?: number;
+    freightPaid?: number;
   };
   createdAt?: string;
   expiresAt?: string;
@@ -290,6 +318,20 @@ export interface BuyerPayment {
   refundedCents?: number;
 }
 
+export interface BuyerVoucher {
+  id: string;
+  version: number;
+  ownerId: string;
+  merchantId: string;
+  paymentId: string;
+  evidenceIds: string[];
+  payerNote: string;
+  state: "SUBMITTED" | "VERIFIED" | "REJECTED" | string;
+  reviewedBy?: string | null;
+  bankReference?: string | null;
+  submittedAt?: string;
+}
+
 export interface BuyerQuote {
   id: string;
   version: number;
@@ -300,8 +342,36 @@ export interface BuyerQuote {
   quantity: number;
   goodsTotalCents: number;
   message?: string;
-  state: "REQUESTED" | "ISSUED" | "ACCEPTED" | "CONSUMED" | "WITHDRAWN" | "EXPIRED" | string;
+  state:
+    | "REQUESTED"
+    | "ISSUED"
+    | "ACCEPTED"
+    | "CONSUMED"
+    | "WITHDRAWN"
+    | "EXPIRED"
+    | string;
   expiresAt?: string;
+}
+
+export interface BuyerAppointment {
+  id: string;
+  version: number;
+  ownerId: string;
+  merchantId: string;
+  lotId: string;
+  requestedAt: string;
+  message?: string;
+  state: "REQUESTED" | "ACCEPTED" | "DECLINED" | string;
+  reply?: string;
+}
+
+export interface BuyerAfterSalesTimelineItem {
+  occurredAt: string;
+  actorId: string;
+  actorRole: "BUYER" | "MERCHANT" | "PLATFORM" | "SYSTEM" | string;
+  action: string;
+  targetState: string;
+  note?: string;
 }
 
 export interface BuyerAfterSales {
@@ -313,6 +383,7 @@ export interface BuyerAfterSales {
   type: "REFUND_ONLY" | "RETURN_REFUND" | string;
   quantities?: Record<string, number>;
   allocation?: {
+    quantities?: Record<string, number>;
     cents?: Record<string, number>;
     freightCents?: number;
   };
@@ -323,6 +394,8 @@ export interface BuyerAfterSales {
   returnCarrier?: string;
   returnTracking?: string;
   createdAt?: string;
+  reviewDeadline?: string;
+  timeline?: BuyerAfterSalesTimelineItem[];
 }
 
 export interface InvoiceProfileItem {

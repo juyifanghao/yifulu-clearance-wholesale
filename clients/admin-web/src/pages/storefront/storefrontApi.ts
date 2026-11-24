@@ -3,10 +3,12 @@ import type { CategoryOption, HealthStatus } from "../../types";
 import type { CommandName, CommandPayloads } from "../../generated/contracts";
 import type {
   BuyerAfterSales,
+  BuyerAppointment,
   BuyerOrder,
   BuyerPayment,
   BuyerQuote,
   BuyerShipment,
+  BuyerVoucher,
   CartView,
   CatalogDetail,
   CatalogItem,
@@ -31,10 +33,14 @@ const BUYER_ERROR_MESSAGES: Record<string, string> = {
   INVALID_LOGIN: "用户名需为 3~80 位字母、数字或下划线",
   PASSWORD_TOO_SHORT: "为了账号安全，密码长度至少需要 12 位",
   RATE_LIMITED: "操作过于频繁，请稍候几秒再试",
+  DUPLICATE_KEY: "请求正在处理或已提交，请勿重复操作",
+  IDEMPOTENCY_CONFLICT: "操作提交冲突，请刷新后重试",
+  VERSION_CONFLICT: "数据刚刚更新，已自动同步最新状态，请重试",
   BELOW_MINIMUM: "采购数量未达到最低起批量，请增加数量后再试",
   INVALID_PURCHASE_STEP: "采购数量需按加购倍数的整数倍增减",
   MIXED_THRESHOLD_NOT_MET: "尚未达到该店铺同店混批门槛，请继续凑单",
   OUT_OF_STOCK: "当前商品可售现货不足，请调低数量或刷新库存",
+  CLEARANCE_DIRECT_BUY_ONLY: "清仓商品仅支持立即订购，不可加入批发进货单",
   ONE_MERCHANT_PER_ORDER: "单笔订单仅限结算同一家店铺的商品，请分店铺提交",
   ONE_SCENE_PER_ORDER: "批发商品与清仓商品需分开提交订单",
   ONE_CLEARANCE_LOT_PER_ORDER: "清仓批次需按单批独立下单结算",
@@ -47,9 +53,11 @@ const BUYER_ERROR_MESSAGES: Record<string, string> = {
   INVALID_PHONE: "请填写有效的联系手机或固话号码",
   INVALID_ADDRESS: "请填写详细的收货地址",
   INVALID_DELIVERY: "请完善收货或门店自提信息",
-  CHECKOUT_QUOTE_EXPIRED: "结算锁价已超时，系统已为您自动刷新最新价格，请重新提交",
+  CHECKOUT_QUOTE_EXPIRED: "结算锁价已超时，系统已自动刷新最新价格，请重新提交",
   CHECKOUT_CHANGED_REPREVIEW: "商品库存或价格刚刚更新，请确认最新金额后重新提交",
   LISTING_EXPIRED: "该清仓批次已超过截止时间，暂不可下单",
+  INVALID_APPOINTMENT_TIME: "预约看货时间需晚于当前时间且在清仓截止日期之前",
+  APPOINTMENT_ALREADY_REPLIED: "商家已回复该看货预约，可在预约记录查看",
   MERCHANT_NOT_ACTIVE: "该店铺当前暂停接单，请选购其他店铺好货",
   CONTENT_VERSION_CONFLICT: "商品信息已更新，请刷新页面后重试",
   ORDER_NOT_PAYABLE: "该订单当前状态无需重复付款",
@@ -72,6 +80,23 @@ const BUYER_ERROR_MESSAGES: Record<string, string> = {
   INVALID_INVOICE_TITLE: "请填写有效的发票抬头名称",
   INVALID_TAX_ID: "请填写 15~20 位纳税人识别号（统一社会信用代码）",
   INVALID_INVOICE_EMAIL: "请填写格式正确的收票电子邮箱",
+  EVIDENCE_REQUIRED: "请上传清晰的现场问题实拍照片（最多 8 张）",
+  WRONG_EVIDENCE_PURPOSE: "上传凭证用途不匹配，请重新选择图片上传",
+  RETURN_QUANTITY_EXCEEDS_RECEIPT: "申请退货数量不能超过已签收的商品数量",
+  REFUND_QUANTITY_EXCEEDED: "申请数量超出当前订单剩余可退数量",
+  REFUND_AMOUNT_EXCEEDED: "申请退款金额超出订单剩余可退额度",
+  EMPTY_REFUND: "请至少选择一项需要退款的商品并填写数量",
+  FREIGHT_REFUND_REQUIRES_FULL_UNSHIPPED_ORDER: "仅整单未发货且全量退款时可退还运费",
+  FREIGHT_ALREADY_REFUNDED: "该订单无待退运费或运费已退还",
+  MISSING_AFTERSALES_REASON: "请填写申请退款或售后的具体原因",
+  INVALID_AFTERSALES_REASON: "请填写有效的售后原因说明",
+  MISSING_DISPUTE_REASON: "请填写申请平台客服介入的补充说明",
+  INVALID_DISPUTE_REASON: "请填写有效的申诉说明",
+  DISPUTE_WINDOW_EXPIRED: "已超过售后申诉有效期",
+  MISSING_CARRIER: "请填写退货快递承运公司",
+  MISSING_TRACKING: "请填写退货快递运单号",
+  INVALID_TRACKING: "请填写有效的退货运单号",
+  AFTERSALES_CANNOT_WITHDRAW: "当前售后单进度已不可撤回",
   AFTERSALES_BLOCKS_NEW_SHIPMENT: "订单正在处理售后服务中",
   INVALID_AFTERSALES_STATE: "当前售后单状态不支持该操作",
   UNIQUE_CLAIM_CONFLICT: "您已提交过相关申请，请勿重复提交",
@@ -79,7 +104,10 @@ const BUYER_ERROR_MESSAGES: Record<string, string> = {
 };
 
 const listingImageCache = new Map<string, string>();
-const catalogTitleCache = new Map<string, { title: string; merchantName: string; sellerType?: string }>();
+const catalogTitleCache = new Map<
+  string,
+  { title: string; merchantName: string; sellerType?: string }
+>();
 
 export function rememberCatalogItems(items: CatalogItem[]): void {
   for (const item of items) {
@@ -109,7 +137,10 @@ export function mediaUrlOf(listingId: string, imageId: string): string {
   return `${configuredBase}/api/media/${encodeURIComponent(listingId)}/${encodeURIComponent(imageId)}`;
 }
 
-export function translateStorefrontError(cause: unknown, fallback = "操作未能完成，请稍后重试"): string {
+export function translateStorefrontError(
+  cause: unknown,
+  fallback = "操作未能完成，请稍后重试",
+): string {
   if (!cause) return fallback;
   const err = cause as { code?: string; message?: string };
   if (err.code && BUYER_ERROR_MESSAGES[err.code]) {
@@ -191,27 +222,31 @@ export const storefrontApi = {
   loadCategories: (scene?: string): Promise<CategoryOption[]> =>
     api.loadCategories(scene),
 
-  async loadCatalog(params: {
-    scene?: string;
-    category?: string;
-    q?: string;
-    merchantId?: string;
-    saleMode?: string;
-  } = {}): Promise<CatalogItem[]> {
+  async loadCatalog(
+    params: {
+      scene?: string;
+      category?: string;
+      q?: string;
+      merchantId?: string;
+      saleMode?: string;
+    } = {},
+  ): Promise<CatalogItem[]> {
     const items: CatalogItem[] = [];
     let cursor = "";
     for (let pageIdx = 0; pageIdx < 5; pageIdx += 1) {
       const qs = new URLSearchParams();
       if (params.scene && params.scene !== "ALL") qs.set("scene", params.scene);
-      if (params.category && params.category !== "ALL") qs.set("category", params.category);
+      if (params.category && params.category !== "ALL")
+        qs.set("category", params.category);
       if (params.q && params.q.trim()) qs.set("q", params.q.trim());
       if (params.merchantId) qs.set("merchantId", params.merchantId);
       if (params.saleMode) qs.set("saleMode", params.saleMode);
       if (cursor) qs.set("cursor", cursor);
       const queryStr = qs.toString();
-      const page = await rawRequest<{ items: CatalogItem[]; nextCursor?: string | null }>(
-        `/api/catalog${queryStr ? `?${queryStr}` : ""}`,
-      );
+      const page = await rawRequest<{
+        items: CatalogItem[];
+        nextCursor?: string | null;
+      }>(`/api/catalog${queryStr ? `?${queryStr}` : ""}`);
       const batch = Array.isArray(page?.items) ? page.items : [];
       items.push(...batch);
       if (!page?.nextCursor) break;
@@ -234,9 +269,7 @@ export const storefrontApi = {
       (id) => id && !listingImageCache.has(id),
     );
     if (missing.length > 0) {
-      await Promise.allSettled(
-        missing.map((id) => this.loadCatalogDetail(id)),
-      );
+      await Promise.allSettled(missing.map((id) => this.loadCatalogDetail(id)));
     }
     const map: Record<string, string> = {};
     for (const id of listingIds) {
@@ -259,6 +292,65 @@ export const storefrontApi = {
     return this.loadCart();
   },
 
+  async changeCartBatch(
+    mutations: Array<{
+      listingId: string;
+      quantity: number;
+      selected?: boolean | null;
+    }>,
+    initialVersion?: number,
+  ): Promise<CartView> {
+    if (mutations.length === 0) {
+      return this.loadCart();
+    }
+    let currentVersion =
+      typeof initialVersion === "number"
+        ? initialVersion
+        : (await this.loadCart()).version;
+    for (const m of mutations) {
+      const res = await runBuyerCommand<"cart.change", { version?: number }>(
+        "cart.change",
+        {
+          listingId: m.listingId,
+          quantity: m.quantity,
+          expectedVersion: currentVersion,
+          selected: m.selected ?? null,
+        },
+      );
+      currentVersion =
+        typeof res?.version === "number" ? res.version : currentVersion + 1;
+    }
+    return this.loadCart();
+  },
+
+  async addItemsToCart(
+    entries: Array<{ listingId: string; quantity: number }>,
+  ): Promise<CartView> {
+    const baseCart = await this.loadCart();
+    let currentVersion = baseCart.version;
+    const existingQtyById = new Map<string, number>();
+    for (const item of baseCart.items) {
+      existingQtyById.set(item.listingId, item.quantity);
+    }
+    for (const entry of entries) {
+      if (entry.quantity <= 0) continue;
+      const nextQty = (existingQtyById.get(entry.listingId) ?? 0) + entry.quantity;
+      existingQtyById.set(entry.listingId, nextQty);
+      const res = await runBuyerCommand<"cart.change", { version?: number }>(
+        "cart.change",
+        {
+          listingId: entry.listingId,
+          quantity: nextQty,
+          expectedVersion: currentVersion,
+          selected: true,
+        },
+      );
+      currentVersion =
+        typeof res?.version === "number" ? res.version : currentVersion + 1;
+    }
+    return this.loadCart();
+  },
+
   async previewCheckout(
     payload: CommandPayloads["checkout.preview"],
   ): Promise<CheckoutQuoteView> {
@@ -274,14 +366,20 @@ export const storefrontApi = {
     });
   },
 
-  async createPayment(orderId: string, channel: "WECHAT" | "BANK"): Promise<BuyerPayment> {
+  async createPayment(
+    orderId: string,
+    channel: "WECHAT" | "BANK",
+  ): Promise<BuyerPayment> {
     return runBuyerCommand<"payment.create", BuyerPayment>("payment.create", {
       orderId,
       channel,
     });
   },
 
-  async payBySimulatedWechat(orderId: string, existingPayment?: BuyerPayment | null): Promise<void> {
+  async payBySimulatedWechat(
+    orderId: string,
+    existingPayment?: BuyerPayment | null,
+  ): Promise<void> {
     const payment =
       existingPayment && existingPayment.channel === "WECHAT"
         ? existingPayment
@@ -317,17 +415,22 @@ export const storefrontApi = {
   },
 
   async cancelOrder(orderId: string): Promise<BuyerOrder> {
-    return runBuyerCommand<"order.cancel", BuyerOrder>("order.cancel", { orderId });
+    return runBuyerCommand<"order.cancel", BuyerOrder>("order.cancel", {
+      orderId,
+    });
   },
 
   async receiveShipment(
     shipmentId: string,
     cumulative: Record<string, number>,
   ): Promise<BuyerShipment> {
-    return runBuyerCommand<"shipment.receive", BuyerShipment>("shipment.receive", {
-      shipmentId,
-      cumulative,
-    });
+    return runBuyerCommand<"shipment.receive", BuyerShipment>(
+      "shipment.receive",
+      {
+        shipmentId,
+        cumulative,
+      },
+    );
   },
 
   async requestQuotation(
@@ -335,11 +438,14 @@ export const storefrontApi = {
     quantity: number,
     message: string,
   ): Promise<BuyerQuote> {
-    return runBuyerCommand<"quotation.request", BuyerQuote>("quotation.request", {
-      lotId,
-      quantity,
-      message,
-    });
+    return runBuyerCommand<"quotation.request", BuyerQuote>(
+      "quotation.request",
+      {
+        lotId,
+        quantity,
+        message,
+      },
+    );
   },
 
   async acceptQuotation(quotationId: string): Promise<BuyerQuote> {
@@ -352,16 +458,24 @@ export const storefrontApi = {
     lotId: string,
     requestedAt: string,
     message: string,
-  ): Promise<unknown> {
-    return runBuyerCommand("appointment.request", {
-      lotId,
-      requestedAt,
-      message,
-    });
+  ): Promise<BuyerAppointment> {
+    return runBuyerCommand<"appointment.request", BuyerAppointment>(
+      "appointment.request",
+      {
+        lotId,
+        requestedAt,
+        message,
+      },
+    );
   },
 
-  async openAfterSales(payload: CommandPayloads["aftersales.open"]): Promise<BuyerAfterSales> {
-    return runBuyerCommand<"aftersales.open", BuyerAfterSales>("aftersales.open", payload);
+  async openAfterSales(
+    payload: CommandPayloads["aftersales.open"],
+  ): Promise<BuyerAfterSales> {
+    return runBuyerCommand<"aftersales.open", BuyerAfterSales>(
+      "aftersales.open",
+      payload,
+    );
   },
 
   async returnAfterSales(
@@ -369,27 +483,36 @@ export const storefrontApi = {
     carrier: string,
     trackingNo: string,
   ): Promise<BuyerAfterSales> {
-    return runBuyerCommand<"aftersales.return", BuyerAfterSales>("aftersales.return", {
-      afterSalesId,
-      carrier,
-      trackingNo,
-    });
+    return runBuyerCommand<"aftersales.return", BuyerAfterSales>(
+      "aftersales.return",
+      {
+        afterSalesId,
+        carrier,
+        trackingNo,
+      },
+    );
   },
 
   async disputeAfterSales(
     afterSalesId: string,
     reason: string,
   ): Promise<BuyerAfterSales> {
-    return runBuyerCommand<"aftersales.dispute", BuyerAfterSales>("aftersales.dispute", {
-      afterSalesId,
-      reason,
-    });
+    return runBuyerCommand<"aftersales.dispute", BuyerAfterSales>(
+      "aftersales.dispute",
+      {
+        afterSalesId,
+        reason,
+      },
+    );
   },
 
   async withdrawAfterSales(afterSalesId: string): Promise<BuyerAfterSales> {
-    return runBuyerCommand<"aftersales.withdraw", BuyerAfterSales>("aftersales.withdraw", {
-      afterSalesId,
-    });
+    return runBuyerCommand<"aftersales.withdraw", BuyerAfterSales>(
+      "aftersales.withdraw",
+      {
+        afterSalesId,
+      },
+    );
   },
 
   async saveInvoiceProfile(
@@ -417,7 +540,10 @@ export const storefrontApi = {
     );
   },
 
-  async uploadBuyerEvidence(file: File, purpose: string): Promise<{ id: string }> {
+  async uploadBuyerEvidence(
+    file: File,
+    purpose: string,
+  ): Promise<{ id: string }> {
     return api.uploadEvidence(file, purpose);
   },
 
@@ -444,7 +570,9 @@ export const storefrontApi = {
   },
 
   async loadOrderDetail(orderId: string): Promise<BuyerOrder> {
-    return rawRequest<BuyerOrder>(`/api/resources/orders/${encodeURIComponent(orderId)}`);
+    return rawRequest<BuyerOrder>(
+      `/api/resources/orders/${encodeURIComponent(orderId)}`,
+    );
   },
 
   async loadBuyerShipments(): Promise<BuyerShipment[]> {
@@ -455,8 +583,16 @@ export const storefrontApi = {
     return this.loadBuyerView<BuyerPayment>("payments");
   },
 
+  async loadBuyerVouchers(): Promise<BuyerVoucher[]> {
+    return this.loadBuyerView<BuyerVoucher>("vouchers");
+  },
+
   async loadBuyerQuotes(): Promise<BuyerQuote[]> {
     return this.loadBuyerView<BuyerQuote>("quotes");
+  },
+
+  async loadBuyerAppointments(): Promise<BuyerAppointment[]> {
+    return this.loadBuyerView<BuyerAppointment>("appointments");
   },
 
   async loadBuyerAfterSales(): Promise<BuyerAfterSales[]> {
@@ -485,7 +621,10 @@ export const storefrontApi = {
     );
   },
 
-  async fetchOrderMediaObjectUrl(orderId: string, imageId: string): Promise<string> {
+  async fetchOrderMediaObjectUrl(
+    orderId: string,
+    imageId: string,
+  ): Promise<string> {
     const currentToken = sessionStorage.getItem(tokenKey) ?? "";
     const headers = new Headers();
     if (currentToken) headers.set("Authorization", `Bearer ${currentToken}`);
@@ -500,7 +639,10 @@ export const storefrontApi = {
     return URL.createObjectURL(blob);
   },
 
-  async downloadEvidenceFile(evidenceId: string, filename: string): Promise<void> {
+  async downloadEvidenceFile(
+    evidenceId: string,
+    filename: string,
+  ): Promise<void> {
     const url = await api.fetchEvidenceObjectUrl(evidenceId);
     const link = document.createElement("a");
     link.href = url;

@@ -35,12 +35,18 @@ export type SfIconName =
   | "clock"
   | "user"
   | "arrowRight"
+  | "arrowUp"
   | "chevronLeft"
   | "trash"
   | "refresh"
   | "gavel"
   | "calendar"
-  | "wechat";
+  | "wechat"
+  | "eye"
+  | "eyeOff"
+  | "upload"
+  | "plus"
+  | "history";
 
 const ICON_PATHS: Record<SfIconName, ReactNode> = {
   all: (
@@ -76,8 +82,8 @@ const ICON_PATHS: Record<SfIconName, ReactNode> = {
   ),
   packaging: (
     <>
-      <path d="m12 2.8 8.2 4.6v9.2L12 21.2l-8.2-4.6V7.4L12 2.8Z" />
-      <path d="m3.8 7.4 8.2 4.6 8.2-4.6M12 12v9.2M7.8 5.1l8.2 4.6" />
+      <path d="m12 2.8 8.2 4.6v9.2L12 12 3.8 7.4V7.4L12 2.8Z" />
+      <path d="m3.8 7.4 8.2 4.6 8.2-4.6M12 12v9.2M3.8 7.4v9.2l8.2 4.6 8.2-4.6V7.4" />
     </>
   ),
   equipment: (
@@ -172,6 +178,7 @@ const ICON_PATHS: Record<SfIconName, ReactNode> = {
     </>
   ),
   arrowRight: <path d="M5 12h14M13 6l6 6-6 6" />,
+  arrowUp: <path d="M12 19V5M6 11l6-6 6 6" />,
   chevronLeft: <path d="m15 18-6-6 6-6" />,
   trash: (
     <>
@@ -199,6 +206,32 @@ const ICON_PATHS: Record<SfIconName, ReactNode> = {
     <>
       <path d="M9.5 4.5C5.6 4.5 2.5 7.1 2.5 10.3c0 1.8 1 3.4 2.6 4.5L4.5 17l2.5-1.3c.8.2 1.6.3 2.5.3 3.9 0 7-2.6 7-5.7s-3.1-5.8-7-5.8Z" />
       <path d="M15.8 10.8c3.2 0 5.7 2.1 5.7 4.7 0 1.5-.8 2.8-2.2 3.7l.5 1.8-2.1-1.1c-.6.2-1.2.3-1.9.3-3.2 0-5.7-2.1-5.7-4.7s2.5-4.7 5.7-4.7Z" />
+    </>
+  ),
+  eye: (
+    <>
+      <path d="M2.2 12s3.6-6.5 9.8-6.5 9.8 6.5 9.8 6.5-3.6 6.5-9.8 6.5S2.2 12 2.2 12Z" />
+      <circle cx="12" cy="12" r="2.8" />
+    </>
+  ),
+  eyeOff: (
+    <>
+      <path d="M3 3l18 18" />
+      <path d="M10.6 5.7A9.8 9.8 0 0 1 12 5.5c6.2 0 9.8 6.5 9.8 6.5a17.2 17.2 0 0 1-3.4 4.2M6.4 8.2A17.6 17.6 0 0 0 2.2 12s3.6 6.5 9.8 6.5c1.5 0 2.9-.4 4.1-1" />
+      <path d="M9.9 9.9a3 3 0 0 0 4.2 4.2" />
+    </>
+  ),
+  upload: (
+    <>
+      <path d="M12 16V4M7.5 8.5 12 4l4.5 4.5" />
+      <path d="M4 16.5v2a1.5 1.5 0 0 0 1.5 1.5h13a1.5 1.5 0 0 0 1.5-1.5v-2" />
+    </>
+  ),
+  plus: <path d="M12 5v14M5 12h14" />,
+  history: (
+    <>
+      <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+      <path d="M3 3v5h5M12 7.5v4.8l3.2 1.9" />
     </>
   ),
 };
@@ -295,7 +328,9 @@ function IllustrationFallback({
   title: string;
 }) {
   const iconName = categoryIconName(category);
-  const toneClass = category ? `sf-illus-${category.toLowerCase()}` : "sf-illus-general";
+  const toneClass = category
+    ? `sf-illus-${category.toLowerCase()}`
+    : "sf-illus-general";
   return (
     <div className={`sf-photo-fallback ${toneClass}`} aria-label={title}>
       <SfIcon name={iconName} size={36} />
@@ -356,7 +391,8 @@ export function OrderPhoto({
   title: string;
 }) {
   const snapshotImageId =
-    extractSnapshotFirstImage(disclosureSnapshot) || getCachedListingImage(listingId);
+    extractSnapshotFirstImage(disclosureSnapshot) ||
+    getCachedListingImage(listingId);
   const publicSrc =
     listingId && snapshotImageId ? mediaUrlOf(listingId, snapshotImageId) : "";
   const [publicFailed, setPublicFailed] = useState(false);
