@@ -136,9 +136,7 @@ export function MerchantDashboardPage({
       order.status,
     ),
   ).length;
-  const pending = orders.filter(
-    (order) => order.status === "待付款" || order.status === "发货异常",
-  ).length;
+  const pending = orders.filter((order) => order.status === "待付款").length;
   const other = Math.max(0, orders.length - completed - active - pending);
   const distributionTotal = orders.length;
   const segments = [
@@ -150,21 +148,21 @@ export function MerchantDashboardPage({
       count: completed,
     },
     {
-      label: "进行中（售后以外）",
+      label: "履约进行中",
       value: active,
       color: "#3f83f8",
       tone: "blue",
       count: active,
     },
     {
-      label: "待处理（付款/异常）",
+      label: "待买家付款",
       value: pending,
       color: "#f4bc32",
       tone: "yellow",
       count: pending,
     },
     {
-      label: "其他",
+      label: "其他状态",
       value: other,
       color: "#d9dee7",
       tone: "gray",
@@ -205,6 +203,7 @@ export function MerchantDashboardPage({
               minute: "2-digit",
             })}
             <button
+              type="button"
               className="dashboard-refresh"
               onClick={() => window.location.reload()}
               aria-label="刷新工作台"
@@ -259,12 +258,12 @@ export function MerchantDashboardPage({
                   <Icon name="coins" size={25} />
                 </span>
                 <span>
-                  <small>今日销售额</small>
+                  <small>今日成交额</small>
                   <b>{price(todaySales)}</b>
                 </span>
               </div>
               <em>
-                <Icon name="chart" size={13} />
+                <Icon name="chart" size={14} />
                 {range === 7 ? "近 7 天" : "近 30 天"} {price(windowSales)}
               </em>
             </div>
@@ -272,15 +271,17 @@ export function MerchantDashboardPage({
           <div className="dashboard-main-grid">
             <section className="supplier-dashboard-panel sales-trend-panel">
               <div className="dashboard-panel-head">
-                <h2>销售额趋势</h2>
+                <h2>成交额趋势</h2>
                 <div className="dashboard-range-toggle">
                   <button
+                    type="button"
                     className={range === 7 ? "is-active" : ""}
                     onClick={() => setRange(7)}
                   >
                     近7天
                   </button>
                   <button
+                    type="button"
                     className={range === 30 ? "is-active" : ""}
                     onClick={() => setRange(30)}
                   >
@@ -299,7 +300,7 @@ export function MerchantDashboardPage({
                     viewBox="0 0 620 210"
                     preserveAspectRatio="none"
                     role="img"
-                    aria-label={`近${range}天销售额趋势`}
+                    aria-label={`近${range}天成交额趋势`}
                   >
                     <defs>
                       <linearGradient
@@ -356,7 +357,7 @@ export function MerchantDashboardPage({
                           y={Math.max(point.y - 19, 21)}
                           textAnchor="middle"
                           fill="#fff"
-                          fontSize="11"
+                          fontSize="12"
                           fontWeight="700"
                         >
                           {price(series[series.length - 1]?.value ?? 0)}
@@ -381,7 +382,7 @@ export function MerchantDashboardPage({
             </section>
             <section className="supplier-dashboard-panel distribution-panel">
               <div className="dashboard-panel-head">
-                <h2>订单状态分布</h2>
+                <h2>订单履约分布</h2>
               </div>
               <div className="order-distribution">
                 <div className="order-donut">
@@ -414,7 +415,7 @@ export function MerchantDashboardPage({
                     ))}
                   </svg>
                   <div>
-                    <span>近{range}天订单</span>
+                    <span>全部订单</span>
                     <b>{distributionTotal}</b>
                     <small>单</small>
                   </div>
@@ -443,11 +444,12 @@ export function MerchantDashboardPage({
               <div className="dashboard-panel-head">
                 <h2>最近订单</h2>
                 <button
+                  type="button"
                   disabled={!canOrders}
                   title={canOrders ? undefined : "当前岗位无订单访问权限"}
                   onClick={() => onNavigate("orders")}
                 >
-                  更多 <Icon name="chevron" size={13} />
+                  全部订单 <Icon name="chevron" size={14} />
                 </button>
               </div>
               <div className="dashboard-mini-table">
@@ -517,6 +519,7 @@ export function MerchantDashboardPage({
                         </i>
                       </span>
                       <button
+                        type="button"
                         disabled={!canOrders}
                         onClick={() => onNavigate("orders")}
                       >
@@ -543,16 +546,18 @@ export function MerchantDashboardPage({
                   待处理询价 <em>({pendingQuoteCount})</em>
                 </h2>
                 <button
+                  type="button"
                   disabled={!canQuotes}
                   title={canQuotes ? undefined : "当前岗位无询盘访问权限"}
                   onClick={() => onNavigate("quotes")}
                 >
-                  更多 <Icon name="chevron" size={13} />
+                  全部询盘 <Icon name="chevron" size={14} />
                 </button>
               </div>
               <div className="dashboard-quote-list">
                 {pendingQuotes.slice(0, 4).map((quote) => (
                   <button
+                    type="button"
                     key={quote.id}
                     disabled={!canQuotes}
                     onClick={() => onNavigate("quotes")}
@@ -584,16 +589,18 @@ export function MerchantDashboardPage({
               <div className="dashboard-panel-head">
                 <h2>库存预警 ({lowStockProducts.length})</h2>
                 <button
+                  type="button"
                   disabled={!canInventory}
                   title={canInventory ? undefined : "当前岗位无库存访问权限"}
                   onClick={() => onNavigate("inventory")}
                 >
-                  更多 <Icon name="chevron" size={13} />
+                  库存明细 <Icon name="chevron" size={14} />
                 </button>
               </div>
               <div className="dashboard-stock-list">
                 {lowStockProducts.map((product) => (
                   <button
+                    type="button"
                     key={product.id}
                     disabled={!canInventory}
                     onClick={() => onNavigate("inventory")}
@@ -602,12 +609,12 @@ export function MerchantDashboardPage({
                     <span>
                       <b>{product.title}</b>
                       <small>
-                        当前库存{" "}
+                        当前可售{" "}
                         <em>{product.stock.toLocaleString()}</em>{" "}
                         {product.unit ?? "件"}
                       </small>
                     </span>
-                    <strong>查看</strong>
+                    <strong>补货</strong>
                   </button>
                 ))}
                 {lowStockProducts.length === 0 && (
@@ -663,6 +670,7 @@ function ActionStat({
         </b>
       </div>
       <button
+        type="button"
         className="is-primary"
         disabled={disabled}
         title={disabled ? disabledHint : undefined}

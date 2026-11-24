@@ -16,7 +16,18 @@ import {
   type PickupPointItem,
   type SellerType,
 } from "./merchantApi";
-import { SupplierDrawer, SupplierPageHeading } from "./shared";
+import {
+  SupplierDrawer,
+  SupplierPageHeading,
+  copyTextToClipboard,
+} from "./shared";
+
+const BUSINESS_HOURS_PILLS = [
+  "09:00-21:00",
+  "08:30-18:00",
+  "09:00-19:00",
+  "全天 24 小时",
+];
 
 export function StoreSettingsPage({
   merchantId,
@@ -78,7 +89,11 @@ export function StoreSettingsPage({
     shopInfo?.pickupAddress ?? "",
   );
   const [logoRef, setLogoRef] = useState(shopInfo?.logoRef ?? "");
-  const [logoPreview, setLogoPreview] = useState<string | null>(null);
+  const [logoPreview, setLogoPreview] = useState<string | null>(() =>
+    shopInfo?.logoRef
+      ? (api.getCachedEvidenceUrl(shopInfo.logoRef) ?? null)
+      : null,
+  );
   const [approvedCategories, setApprovedCategories] = useState<string[]>(
     shopInfo?.categories ?? [],
   );
@@ -93,6 +108,7 @@ export function StoreSettingsPage({
     { mode: "create" } | { mode: "edit"; item: PickupPointItem } | null
   >(null);
   const [togglingPointId, setTogglingPointId] = useState<string | null>(null);
+  const [copiedPointId, setCopiedPointId] = useState<string | null>(null);
 
   const loadAll = useCallback(async () => {
     setLoadingShop(true);
@@ -111,15 +127,15 @@ export function StoreSettingsPage({
       if (view.categories.length > 0) {
         setApprovedCategories(view.categories);
       }
-      if (api.isLive() && view.logoRef && Boolean(currentMerchant?.owner)) {
-        const preview = await fetchAuthorizedEvidenceUrl(view.logoRef).catch(
-          () => "",
-        );
-        if (preview) {
-          setLogoPreview((prev) => {
-            if (prev && prev !== preview) URL.revokeObjectURL(prev);
-            return preview;
-          });
+      if (view.logoRef) {
+        const cached = api.getCachedEvidenceUrl(view.logoRef);
+        if (cached) {
+          setLogoPreview(cached);
+        } else if (api.isLive()) {
+          const preview = await fetchAuthorizedEvidenceUrl(view.logoRef);
+          if (preview) {
+            setLogoPreview(preview);
+          }
         }
       }
     } catch (error) {
@@ -144,7 +160,6 @@ export function StoreSettingsPage({
   }, [
     effectiveMerchantId,
     currentMerchant?.sellerType,
-    currentMerchant?.owner,
     merchantName,
     canReadPickupPoints,
     onNotify,
@@ -153,12 +168,6 @@ export function StoreSettingsPage({
   useEffect(() => {
     void loadAll();
   }, [loadAll]);
-
-  useEffect(() => {
-    return () => {
-      if (logoPreview) URL.revokeObjectURL(logoPreview);
-    };
-  }, [logoPreview]);
 
   const onUploadLogo = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -170,12 +179,13 @@ export function StoreSettingsPage({
       const id = api.isLive()
         ? await uploadProductImage(file)
         : `mock_logo_${Date.now()}`;
-      if (logoPreview) URL.revokeObjectURL(logoPreview);
-      setLogoPreview(URL.createObjectURL(file));
+      const localUrl = URL.createObjectURL(file);
+      api.cacheEvidenceUrl(id, localUrl);
+      setLogoPreview(localUrl);
       setLogoRef(id);
-      onNotify("店铺标识图片上传成功，点击保存后生效", "info");
+      onNotify("店铺标志图片上传成功，点击保存后正式生效", "info");
     } catch (error) {
-      setShopError(formatMerchantError(error, "上传店铺标识图片失败"));
+      setShopError(formatMerchantError(error, "上传店铺标志图片失败"));
     } finally {
       setUploadingLogo(false);
     }
@@ -187,7 +197,7 @@ export function StoreSettingsPage({
       return;
     }
     if (!canSaveStorefrontState) {
-      setShopError("商家尚未通过准入审核，暂不可保存公开店铺档案");
+      setShopError("商家尚未通过准入审核，暂不可保存公开店铺资料");
       return;
     }
     if (!shopName.trim()) {
@@ -244,7 +254,9 @@ export function StoreSettingsPage({
         prev.map((p) => (p.id === item.id ? updated : p)),
       );
       onNotify(
-        nextEnabled ? `网点「${item.name}」已启用` : `网点「${item.name}」已停用`,
+        nextEnabled
+          ? `网点「${item.name}」已启用`
+          : `网点「${item.name}」已停用`,
         "success",
       );
     } catch (error) {
@@ -254,18 +266,33 @@ export function StoreSettingsPage({
     }
   };
 
+  const handleCopyPoint = async (pt: PickupPointItem) => {
+    const text = [
+      pt.name,
+      pt.address,
+      `电话：${pt.contactPhone}`,
+      pt.businessHours ? `营业时间：${pt.businessHours}` : "",
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    const ok = await copyTextToClipboard(text);
+    if (ok) {
+      setCopiedPointId(pt.id);
+      window.setTimeout(() => setCopiedPointId(null), 1500);
+      onNotify(`已复制「${pt.name}」地址与电话`, "success");
+    }
+  };
+
   const badgeMeta = SELLER_TYPE_META[sellerType];
+  const activePointCount = pickupPoints.filter((p) => p.enabled).length;
 
   return (
-    <div
-      className={`supplier-list-page store-settings-page ${
-        pointDrawer ? "has-supplier-drawer" : ""
-      }`}
-    >
+    <div className="supplier-list-page store-settings-page">
       <SupplierPageHeading
         title="店铺与自提网点"
         action={
           <button
+            type="button"
             className="supplier-outline-button"
             onClick={() => void loadAll()}
           >
@@ -275,25 +302,70 @@ export function StoreSettingsPage({
         }
       />
 
-      <div className="merchant-settings-grid">
-        <section className="supplier-table-card merchant-settings-card">
-          <div className="merchant-card-head">
-            <div>
-              <h2>店铺公开资料</h2>
-              <p>展示在采购商城店铺页、商品详情及订单信息中</p>
-            </div>
-            <div className="merchant-seller-badge-wrap">
+      <section
+        className="store-live-preview-banner"
+        aria-label="采购商城店铺招牌实时预览"
+      >
+        <div className="store-live-preview-left">
+          {logoPreview ? (
+            <img
+              src={logoPreview}
+              alt="店铺标志预览"
+              className="store-live-logo"
+            />
+          ) : (
+            <span className="store-live-logo-fallback">
+              {(shopName || merchantName || "店").trim().slice(0, 1)}
+            </span>
+          )}
+          <div className="store-live-meta">
+            <div className="store-live-title-row">
+              <b>{shopName.trim() || merchantName || "未命名店铺"}</b>
               <span
                 className={`supplier-status-pill tone-${badgeMeta.tone}`}
                 data-testid="merchant-seller-type-badge"
               >
                 {badgeMeta.label}
               </span>
+              <span className="store-live-preview-tag">买家端招牌实时预览</span>
             </div>
+            <p>
+              {intro.trim() ||
+                "源头品质现货直供，支持线上下单物流直发及多门店凭码自提。"}
+            </p>
+            <div className="store-live-chips">
+              <span>
+                <Icon name="shop" size={14} />
+                {activePointCount > 0
+                  ? `已开通 ${activePointCount} 家自提门店`
+                  : pickupAddress.trim() || "支持快递物流直发"}
+              </span>
+              {servicePhone.trim() && (
+                <span>客服热线：{servicePhone.trim()}</span>
+              )}
+            </div>
+          </div>
+        </div>
+        <a href="#market" className="supplier-outline-button">
+          <Icon name="external" size={14} />
+          去商城查看
+        </a>
+      </section>
+
+      <div className="merchant-settings-grid">
+        <section className="supplier-table-card merchant-settings-card">
+          <div className="merchant-card-head">
+            <div>
+              <h2>店铺公开资料</h2>
+              <p>展示在采购商城店铺主页、商品详情及售后退货指引中</p>
+            </div>
+            <span className={`supplier-status-pill tone-${badgeMeta.tone}`}>
+              {badgeMeta.desc}
+            </span>
           </div>
 
           {loadingShop ? (
-            <div className="merchant-card-body">正在加载店铺资料…</div>
+            <div className="merchant-card-body">正在同步店铺资料…</div>
           ) : (
             <div className="merchant-card-body">
               <div className="merchant-identity-strip">
@@ -304,27 +376,58 @@ export function StoreSettingsPage({
                   </b>
                 </div>
                 <div>
-                  <span>经营状态</span>
+                  <span>营业状态</span>
                   <b>
                     {merchantState === "SUSPENDED"
                       ? "已暂停"
                       : merchantState === "APPLIED"
                         ? "待审核"
-                        : "营业中"}
+                        : "正常营业"}
                   </b>
                 </div>
                 <div>
-                  <span>卖家身份</span>
-                  <b>{badgeMeta.label}</b>
-                </div>
-                <div>
-                  <span>已核准经营类目</span>
-                  <b>
+                  <span>核准经营类目</span>
+                  <b className="span-wide">
                     {approvedCategories.length > 0
                       ? formatCategories(approvedCategories)
-                      : "以平台准入记录为准"}
+                      : "综合百货"}
                   </b>
                 </div>
+              </div>
+
+              <div className="merchant-logo-row">
+                {logoPreview ? (
+                  <img
+                    src={logoPreview}
+                    alt="店铺标志预览"
+                    className="merchant-logo-preview"
+                  />
+                ) : (
+                  <span className="merchant-logo-placeholder">
+                    {(shopName || merchantName || "店").slice(0, 1)}
+                  </span>
+                )}
+                <div>
+                  <span>店铺品牌标志</span>
+                  <small>
+                    {logoRef
+                      ? "已设置自定义品牌标志（支持 PNG / JPG）"
+                      : "建议上传正方形品牌标志，未上传时默认展示首字"}
+                  </small>
+                </div>
+                {canEditShop && canSaveStorefrontState && (
+                  <label className="merchant-upload-trigger compact">
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg"
+                      disabled={uploadingLogo}
+                      onChange={(e) => void onUploadLogo(e)}
+                      aria-label="上传店铺标识"
+                    />
+                    <Icon name="plus" size={14} />
+                    <span>{uploadingLogo ? "上传中…" : "上传新标志"}</span>
+                  </label>
+                )}
               </div>
 
               <div className="quote-field-grid">
@@ -341,7 +444,7 @@ export function StoreSettingsPage({
                   />
                 </label>
                 <label className="supplier-form-field">
-                  <span>客服联系电话</span>
+                  <span>客服与退货联系电话</span>
                   <input
                     value={servicePhone}
                     readOnly={!canEditShop || !canSaveStorefrontState}
@@ -351,60 +454,27 @@ export function StoreSettingsPage({
                   />
                 </label>
                 <label className="supplier-form-field supplier-field-span-2">
-                  <span>默认主仓自提地址</span>
+                  <span>主仓提货与售后退货地址</span>
                   <input
                     value={pickupAddress}
                     readOnly={!canEditShop || !canSaveStorefrontState}
                     onChange={(e) => setPickupAddress(e.target.value)}
-                    placeholder="未单独指定门店网点时的默认提货地址"
+                    placeholder="用于默认总仓自提与买家退货寄回地址"
                     aria-label="默认自提地址"
                   />
                 </label>
                 <label className="supplier-form-field supplier-field-span-2">
-                  <span>店铺简介</span>
+                  <span>店铺主营优势简介</span>
                   <textarea
                     className="merchant-textarea"
                     rows={3}
                     value={intro}
                     readOnly={!canEditShop || !canSaveStorefrontState}
                     onChange={(e) => setIntro(e.target.value)}
-                    placeholder="介绍主营货源优势、起批政策与多店自提服务说明"
+                    placeholder="介绍主营货源优势、起批政策与门店自提服务说明"
                     aria-label="店铺简介"
                   />
                 </label>
-              </div>
-
-              <div className="merchant-logo-row">
-                {logoPreview ? (
-                  <img
-                    src={logoPreview}
-                    alt="店铺标志预览"
-                    className="merchant-logo-preview"
-                  />
-                ) : (
-                  <span className="merchant-logo-placeholder">
-                    {(shopName || merchantName || "店").slice(0, 1)}
-                  </span>
-                )}
-                <div>
-                  <span>店铺标志</span>
-                  <small>
-                    {logoRef ? "已上传标志图片" : "暂未上传自定义标志"}
-                  </small>
-                </div>
-                {canEditShop && canSaveStorefrontState && (
-                  <label className="merchant-upload-trigger compact">
-                    <input
-                      type="file"
-                      accept="image/png,image/jpeg"
-                      disabled={uploadingLogo}
-                      onChange={(e) => void onUploadLogo(e)}
-                      aria-label="上传店铺标识"
-                    />
-                    <Icon name="plus" size={14} />
-                    <span>{uploadingLogo ? "上传中…" : "更换标志图片"}</span>
-                  </label>
-                )}
               </div>
 
               {shopError && (
@@ -416,6 +486,7 @@ export function StoreSettingsPage({
 
               <div className="merchant-card-actions">
                 <button
+                  type="button"
                   className="supplier-primary-button"
                   disabled={
                     !canEditShop ||
@@ -442,12 +513,11 @@ export function StoreSettingsPage({
         <section className="supplier-table-card merchant-settings-card">
           <div className="merchant-card-head">
             <div>
-              <h2>门店与自提网点（{pickupPoints.length}）</h2>
-              <p>
-                支持配置多家直营门店或仓库自提点，买家下单时可自行选择就近网点自提。
-              </p>
+              <h2>直营门店与自提网点（{pickupPoints.length}）</h2>
+              <p>买家结算选择「到店自提」时可自由选择任一启用中的门店提货</p>
             </div>
             <button
+              type="button"
               className="supplier-primary-button"
               disabled={!canManagePickupPoints || !isMerchantActive}
               title={
@@ -460,7 +530,7 @@ export function StoreSettingsPage({
               onClick={() => setPointDrawer({ mode: "create" })}
             >
               <Icon name="plus" size={15} />
-              新增自提网点
+              新增自提门店
             </button>
           </div>
 
@@ -471,16 +541,19 @@ export function StoreSettingsPage({
                 desc="当前岗位未授权读取自提网点列表"
               />
             ) : loadingPoints ? (
-              <div>正在加载自提网点…</div>
+              <div>正在加载自提门店…</div>
             ) : pickupPoints.length === 0 ? (
               <EmptyState
-                title="暂未配置自提门店网点"
-                desc="点击右上角「新增自提网点」可添加直营门店或分仓提货点（如一店、二店、三店）"
+                title="暂未配置自提门店"
+                desc="点击右上角「新增自提门店」可添加直营门店或分仓提货点"
               />
             ) : (
               <div className="merchant-pickup-list">
-                {pickupPoints.map((pt) => (
+                {pickupPoints.map((pt, index) => (
                   <div className="merchant-pickup-card" key={pt.id}>
+                    <span className="pickup-store-index">
+                      {String(index + 1).padStart(2, "0")}
+                    </span>
                     <div className="merchant-pickup-main">
                       <div>
                         <b>{pt.name}</b>
@@ -489,17 +562,26 @@ export function StoreSettingsPage({
                             pt.enabled ? "tone-green" : "tone-gray"
                           }`}
                         >
-                          {pt.enabled ? "启用中" : "已停用"}
+                          {pt.enabled ? "营业自提中" : "已暂停"}
                         </i>
                       </div>
                       <p>{pt.address}</p>
                       <small>
-                        联系电话：{pt.contactPhone}
-                        {pt.businessHours ? ` · 营业时间：${pt.businessHours}` : ""}
+                        电话：{pt.contactPhone}
+                        {pt.businessHours
+                          ? ` · 提货时间：${pt.businessHours}`
+                          : ""}
                       </small>
                     </div>
                     <div className="offer-actions">
                       <button
+                        type="button"
+                        onClick={() => void handleCopyPoint(pt)}
+                      >
+                        {copiedPointId === pt.id ? "已复制" : "复制"}
+                      </button>
+                      <button
+                        type="button"
                         disabled={!canManagePickupPoints || !isMerchantActive}
                         onClick={() =>
                           setPointDrawer({ mode: "edit", item: pt })
@@ -508,6 +590,7 @@ export function StoreSettingsPage({
                         编辑
                       </button>
                       <button
+                        type="button"
                         className={pt.enabled ? "is-danger" : ""}
                         disabled={
                           !canManagePickupPoints ||
@@ -547,8 +630,8 @@ export function StoreSettingsPage({
             setPointDrawer(null);
             onNotify(
               pointDrawer.mode === "create"
-                ? `自提网点「${saved.name}」已创建`
-                : `自提网点「${saved.name}」已更新`,
+                ? `自提门店「${saved.name}」已创建`
+                : `自提门店「${saved.name}」已更新`,
               "success",
             );
           }}
@@ -575,7 +658,7 @@ function PickupPointDrawer({
   const [address, setAddress] = useState(initial?.address ?? "");
   const [contactPhone, setContactPhone] = useState(initial?.contactPhone ?? "");
   const [businessHours, setBusinessHours] = useState(
-    initial?.businessHours ?? "09:00-20:30",
+    initial?.businessHours ?? "09:00-21:00",
   );
   const [enabled, setEnabled] = useState(initial?.enabled ?? true);
   const [busy, setBusy] = useState(false);
@@ -583,7 +666,7 @@ function PickupPointDrawer({
 
   const submit = async () => {
     if (!name.trim()) {
-      setError("请填写门店/自提网点名称");
+      setError("请填写门店或自提网点名称");
       return;
     }
     if (!address.trim()) {
@@ -650,11 +733,7 @@ function PickupPointDrawer({
   return (
     <SupplierDrawer
       title={mode === "create" ? "新增自提门店网点" : "编辑自提门店网点"}
-      subtitle={
-        mode === "create"
-          ? "启用后买方在结算自提时可直接选择该门店"
-          : `${initial?.id} · 版本 v${initial?.version ?? 0}`
-      }
+      subtitle="保存后实时同步至买家结算页自提网点列表"
       onClose={onClose}
       className="quote-editor-drawer pickup-point-drawer"
     >
@@ -666,6 +745,7 @@ function PickupPointDrawer({
             </span>
             <input
               value={name}
+              autoFocus
               onChange={(e) => setName(e.target.value)}
               placeholder="例如：深圳福田华强北一店 / 龙岗平湖二店"
               aria-label="自提网点名称"
@@ -682,9 +762,9 @@ function PickupPointDrawer({
               aria-label="自提网点地址"
             />
           </label>
-          <label className="supplier-form-field">
+          <label className="supplier-form-field supplier-field-span-2">
             <span>
-              网点联系电话 <em>*</em>
+              门店联系电话 <em>*</em>
             </span>
             <input
               value={contactPhone}
@@ -693,15 +773,29 @@ function PickupPointDrawer({
               aria-label="自提网点电话"
             />
           </label>
-          <label className="supplier-form-field">
+          <div className="supplier-form-field supplier-field-span-2">
             <span>营业与提货时间</span>
+            <div className="quick-pill-bar">
+              {BUSINESS_HOURS_PILLS.map((pill) => (
+                <button
+                  type="button"
+                  key={pill}
+                  className={`quick-pill ${
+                    businessHours === pill ? "is-active" : ""
+                  }`}
+                  onClick={() => setBusinessHours(pill)}
+                >
+                  {pill}
+                </button>
+              ))}
+            </div>
             <input
               value={businessHours}
               onChange={(e) => setBusinessHours(e.target.value)}
-              placeholder="例如：周一至周日 09:00-21:00"
+              placeholder="例如：09:00-21:00"
               aria-label="营业时间"
             />
-          </label>
+          </div>
         </div>
 
         {mode === "edit" && (
@@ -711,7 +805,7 @@ function PickupPointDrawer({
               checked={enabled}
               onChange={(e) => setEnabled(e.target.checked)}
             />
-            <span>启用该自提网点（停用后仅新订单不可选，不影响已有订单）</span>
+            <span>启用该自提门店（停用后新订单不可选，不影响已生成订单）</span>
           </label>
         )}
 
@@ -723,15 +817,20 @@ function PickupPointDrawer({
         )}
       </div>
       <div className="supplier-drawer-footer">
-        <button className="supplier-outline-button" onClick={onClose}>
+        <button
+          type="button"
+          className="supplier-outline-button"
+          onClick={onClose}
+        >
           取消
         </button>
         <button
+          type="button"
           className="supplier-primary-button"
           disabled={busy}
           onClick={() => void submit()}
         >
-          {busy ? "保存中…" : mode === "create" ? "确认创建网点" : "保存网点修改"}
+          {busy ? "保存中…" : mode === "create" ? "确认创建门店" : "保存门店修改"}
         </button>
       </div>
     </SupplierDrawer>

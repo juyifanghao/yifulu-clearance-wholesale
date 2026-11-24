@@ -125,6 +125,7 @@ export function SupplierShell({
             <small>商家工作台</small>
           </span>
           <button
+            type="button"
             className="supplier-side-close"
             onClick={() => setMobileOpen(false)}
             aria-label="关闭导航"
@@ -143,6 +144,7 @@ export function SupplierShell({
                 {group.label && <span>{group.label}</span>}
                 {items.map((item) => (
                   <button
+                    type="button"
                     key={item.section}
                     className={item.section === section ? "is-active" : ""}
                     onClick={() => {
@@ -168,23 +170,13 @@ export function SupplierShell({
               <b>{merchantName}</b>
               <small>{userRoleLabel}</small>
             </span>
-            {onLogout && (
-              <button
-                type="button"
-                className="supplier-side-logout"
-                onClick={onLogout}
-                title="退出登录"
-                aria-label="退出登录"
-              >
-                <Icon name="logout" size={16} />
-              </button>
-            )}
           </div>
         </div>
       </aside>
       <div className="supplier-body">
         <header className="supplier-topbar">
           <button
+            type="button"
             className="supplier-mobile-menu"
             onClick={() => setMobileOpen(true)}
             aria-label="打开导航"
@@ -236,7 +228,7 @@ export function SupplierShell({
                   <option value="supplier">代发供应商门户</option>
                 )}
                 {availableWorkspaces.includes("buyer") && (
-                  <option value="buyer">买家端预览</option>
+                  <option value="buyer">采购商城</option>
                 )}
               </select>
               <Icon name="down" size={13} />
@@ -265,6 +257,7 @@ export function SupplierShell({
       </div>
       {mobileOpen && (
         <button
+          type="button"
           className="supplier-mobile-scrim"
           onClick={() => setMobileOpen(false)}
           aria-label="关闭导航遮罩"
