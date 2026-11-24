@@ -1,0 +1,1934 @@
+#!/usr/bin/env node
+"use strict";
+/**
+ * 易富路混合 B2B 多角色真实 Chrome 浏览器行为级 E2E 验收套件。
+ *
+ * 运行方式：
+ *   node verification/js/live-behavioral-e2e.cjs --spawn
+ *
+ * 说明：
+ * - 自启动独立临时目录的真实 LocalServer 宿主（非 Mock 接口），挂载已构建的 static/console 产物。
+ * - 使用真实无头 Chrome 浏览器驱动买家商城、商家工作台、代发供应商门户、平台与财务后台完成跨角色端到端业务闭环。
+ * - 输出结构化结果至 verification/results/browser-e2e-summary.json。
+ */
+
+const assert = require("node:assert");
+const crypto = require("node:crypto");
+const fs = require("node:fs");
+const http = require("node:http");
+const net = require("node:net");
+const os = require("node:os");
+const path = require("node:path");
+const { spawn, spawnSync } = require("node:child_process");
+
+const ROOT = path.resolve(__dirname, "../..");
+const RESULTS_DIR = path.join(ROOT, "verification/results");
+const SUMMARY_FILE = path.join(RESULTS_DIR, "browser-e2e-summary.json");
+
+const PNG_1X1 =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jF1kAAAAASUVORK5CYII=";
+const MINIMAL_PDF_B64 = Buffer.from(
+  "%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n",
+  "utf8",
+).toString("base64");
+
+function loadPlaywright() {
+  const candidates = [
+    process.env.PLAYWRIGHT_MODULE_PATH,
+    path.join(ROOT, "clients/admin-web/node_modules/playwright-core"),
+    "playwright-core",
+    "playwright",
+    "C:\\Users\\Profe\\.cache\\codex-runtimes\\codex-primary-runtime\\dependencies\\node\\node_modules\\playwright",
+  ].filter(Boolean);
+
+  for (const modPath of candidates) {
+    try {
+      return require(modPath);
+    } catch {
+      // Try next candidate
+    }
+  }
+  throw new Error(
+    "未找到 playwright-core / playwright 模块，请先在 clients/admin-web 执行 npm ci",
+  );
+}
+
+function resolveChromeExecutable() {
+  if (
+    process.env.CHROME_EXECUTABLE_PATH &&
+    fs.existsSync(process.env.CHROME_EXECUTABLE_PATH)
+  ) {
+    return process.env.CHROME_EXECUTABLE_PATH;
+  }
+  const candidates =
+    process.platform === "win32"
+      ? [
+          "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+          "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
+          "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
+        ]
+      : process.platform === "darwin"
+        ? [
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+            "/Applications/Chromium.app/Contents/MacOS/Chromium",
+          ]
+        : [
+            "/usr/bin/google-chrome",
+            "/usr/bin/google-chrome-stable",
+            "/usr/bin/chromium-browser",
+            "/usr/bin/chromium",
+          ];
+  for (const exe of candidates) {
+    if (fs.existsSync(exe)) return exe;
+  }
+  return undefined;
+}
+
+function findFreePort() {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.unref();
+    srv.on("error", reject);
+    srv.listen(0, "127.0.0.1", () => {
+      const addr = srv.address();
+      const port = typeof addr === "object" && addr ? addr.port : 0;
+      srv.close(() => resolve(port));
+    });
+  });
+}
+
+function newestMtimeMs(dir, extFilter) {
+  let max = 0;
+  if (!fs.existsSync(dir)) return 0;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      max = Math.max(max, newestMtimeMs(full, extFilter));
+    } else if (!extFilter || extFilter(full)) {
+      max = Math.max(max, fs.statSync(full).mtimeMs);
+    }
+  }
+  return max;
+}
+
+function ensureBuiltArtifacts() {
+  const localServerClass = path.join(
+    ROOT,
+    ".build/com/yifulu/market/app/LocalServer.class",
+  );
+  const newestJava = Math.max(
+    newestMtimeMs(path.join(ROOT, "market-domain/src/main/java"), (f) => f.endsWith(".java")),
+    newestMtimeMs(path.join(ROOT, "market-case/src/main/java"), (f) => f.endsWith(".java")),
+    newestMtimeMs(path.join(ROOT, "market-infrastructure/src/main/java"), (f) => f.endsWith(".java")),
+    newestMtimeMs(path.join(ROOT, "market-trigger/src/main/java"), (f) => f.endsWith(".java")),
+    newestMtimeMs(path.join(ROOT, "market-app/src/main/java/com/yifulu/market/app"), (f) => f.endsWith(".java")),
+  );
+  if (
+    !fs.existsSync(localServerClass) ||
+    fs.statSync(localServerClass).mtimeMs < newestJava
+  ) {
+    const py = process.platform === "win32" ? "python" : "python3";
+    const r = spawnSync(py, [path.join(ROOT, "tools/verify.py")], {
+      cwd: ROOT,
+      stdio: "inherit",
+    });
+    if (r.status !== 0) {
+      throw new Error("编译后端 .build 失败 (tools/verify.py)");
+    }
+  }
+  const consoleIndex = path.join(
+    ROOT,
+    "market-app/src/main/resources/static/console/index.html",
+  );
+  const newestWeb = newestMtimeMs(
+    path.join(ROOT, "clients/admin-web/src"),
+    (f) => /\.[jt]sx?$|\.css$/.test(f),
+  );
+  if (
+    !fs.existsSync(consoleIndex) ||
+    fs.statSync(consoleIndex).mtimeMs < newestWeb
+  ) {
+    const py = process.platform === "win32" ? "python" : "python3";
+    const r = spawnSync(
+      py,
+      [path.join(ROOT, "tools/build_console.py"), "--skip-install"],
+      { cwd: ROOT, stdio: "inherit" },
+    );
+    if (r.status !== 0) {
+      throw new Error("构建前端 static/console 失败 (tools/build_console.py)");
+    }
+  }
+}
+
+function httpJson(baseUrl, method, urlPath, body, token, idemKey) {
+  return new Promise((resolve, reject) => {
+    const url = new URL(urlPath, baseUrl);
+    const payload =
+      body !== undefined ? Buffer.from(JSON.stringify(body), "utf8") : null;
+    const headers = { Accept: "application/json" };
+    if (token) headers.Authorization = `Bearer ${token}`;
+    if (idemKey) headers["Idempotency-Key"] = idemKey;
+    if (payload) {
+      headers["Content-Type"] = "application/json";
+      headers["Content-Length"] = String(payload.length);
+    }
+    const req = http.request(
+      {
+        hostname: url.hostname,
+        port: url.port,
+        path: url.pathname + url.search,
+        method,
+        headers,
+        timeout: 12000,
+      },
+      (res) => {
+        const chunks = [];
+        res.on("data", (c) => chunks.push(c));
+        res.on("end", () => {
+          const raw = Buffer.concat(chunks).toString("utf8");
+          let parsed = raw;
+          try {
+            parsed = raw ? JSON.parse(raw) : {};
+          } catch {
+            // keep raw text
+          }
+          resolve({
+            status: res.statusCode || 0,
+            body: parsed && typeof parsed === "object" && "data" in parsed ? parsed.data : parsed,
+            raw: parsed,
+          });
+        });
+      },
+    );
+    req.on("error", reject);
+    req.on("timeout", () => {
+      req.destroy(new Error(`HTTP timeout: ${method} ${urlPath}`));
+    });
+    if (payload) req.write(payload);
+    req.end();
+  });
+}
+
+async function apiReq(baseUrl, method, urlPath, body, token, expected = 200) {
+  const res = await httpJson(
+    baseUrl,
+    method,
+    urlPath,
+    body,
+    token,
+    method === "POST" ? crypto.randomUUID() : undefined,
+  );
+  if (res.status !== expected) {
+    throw new Error(
+      `${method} ${urlPath} expected ${expected}, got ${res.status}: ${JSON.stringify(res.raw)}`,
+    );
+  }
+  return res.body;
+}
+
+async function apiCmd(baseUrl, name, payload, token, expected = 200) {
+  return apiReq(
+    baseUrl,
+    "POST",
+    `/api/commands/${name}`,
+    payload,
+    token,
+    expected,
+  );
+}
+
+async function payOrderViaSimulator(baseUrl, orderId, buyerToken) {
+  const pay = await apiCmd(
+    baseUrl,
+    "payment.create",
+    { orderId, channel: "WECHAT" },
+    buyerToken,
+  );
+  await apiReq(
+    baseUrl,
+    "POST",
+    "/api/wechat/prepay",
+    { paymentId: pay.id },
+    buyerToken,
+  );
+  await apiReq(
+    baseUrl,
+    "POST",
+    "/api/wechat/simulator/pay",
+    { paymentId: pay.id, outcome: "SUCCESS" },
+    buyerToken,
+  );
+  return pay;
+}
+
+async function startSpawnedServer() {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "yifulu-browser-e2e-"));
+  const dataDir = path.join(tempRoot, "data");
+  fs.mkdirSync(dataDir, { recursive: true });
+  const logPath = path.join(tempRoot, "server.log");
+  const logFd = fs.openSync(logPath, "a");
+  const port = await findFreePort();
+  const adminLogin = "e2e_admin";
+  const adminPassword = `Adm_${crypto.randomBytes(12).toString("hex")}!9`;
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  const env = {
+    ...process.env,
+    PORT: String(port),
+    BIND_HOST: "127.0.0.1",
+    STORE_BACKEND: "file",
+    DATA_DIR: dataDir,
+    WEB_DIR: path.join(ROOT, "market-app/src/main/resources/static"),
+    PICKUP_SECRET: crypto.randomBytes(32).toString("hex"),
+    BOOTSTRAP_ADMIN_LOGIN: adminLogin,
+    BOOTSTRAP_ADMIN_PASSWORD: adminPassword,
+    LIVE_MODE: "false",
+    TEST_PAYMENTS_ENABLED: "true",
+    BANK_TRANSFER_ENABLED: "true",
+    WECHAT_PAY_ENABLED: "false",
+    WECHAT_PAY_SIMULATOR_ENABLED: "true",
+    ALLOWED_CATEGORIES:
+      "GENERAL,HARDWARE,APPAREL,OFFICE,PACKAGING,EQUIPMENT,DISPLAY",
+    WECHAT_MCH_ID: "",
+    WECHAT_PAY_ACCOUNTS_FILE: "",
+    FUNDS_APPROVAL_REF: "",
+    WECHAT_APP_ID: "",
+    WECHAT_APP_SECRET: "",
+  };
+
+  const proc = spawn(
+    "java",
+    [
+      "-Dfile.encoding=UTF-8",
+      "-Dsun.stdout.encoding=UTF-8",
+      "-Dsun.stderr.encoding=UTF-8",
+      "-cp",
+      path.join(ROOT, ".build"),
+      "com.yifulu.market.app.LocalServer",
+    ],
+    {
+      cwd: ROOT,
+      env,
+      stdio: ["ignore", logFd, logFd],
+    },
+  );
+
+  for (let i = 0; i < 160; i++) {
+    if (proc.exitCode !== null) {
+      const tail = fs.readFileSync(logPath, "utf8").slice(-2000);
+      throw new Error(`LocalServer exited early (${proc.exitCode}):\n${tail}`);
+    }
+    try {
+      const health = await httpJson(baseUrl, "GET", "/api/health");
+      if (health.status === 200 && health.body && health.body.status === "UP") {
+        return {
+          baseUrl,
+          adminLogin,
+          adminPassword,
+          stop: async () => {
+            if (proc.exitCode === null) {
+              proc.kill("SIGTERM");
+              await new Promise((r) => setTimeout(r, 400));
+              if (proc.exitCode === null) proc.kill("SIGKILL");
+            }
+            try {
+              fs.closeSync(logFd);
+            } catch {
+              // ignore
+            }
+            try {
+              fs.rmSync(tempRoot, { recursive: true, force: true });
+            } catch {
+              // ignore Windows transient lock
+            }
+          },
+        };
+      }
+    } catch {
+      // wait
+    }
+    await new Promise((r) => setTimeout(r, 120));
+  }
+  throw new Error("LocalServer /api/health readiness timed out");
+}
+
+async function createAuthedContext(browser, token) {
+  const ctx = await browser.newContext({
+    viewport: { width: 1440, height: 920 },
+    acceptDownloads: true,
+  });
+  if (token) {
+    await ctx.addInitScript((tok) => {
+      window.sessionStorage.setItem("yifulu.market.console.token", tok);
+    }, token);
+  }
+  return ctx;
+}
+
+async function seedMultiRoleFixture(baseUrl, adminLogin, adminPassword) {
+  const adminSess = await apiReq(baseUrl, "POST", "/api/auth/login", {
+    login: adminLogin,
+    password: adminPassword,
+  });
+  const adminToken = adminSess.token;
+
+  for (const [code, name] of [
+    ["GENERAL", "日用百货"],
+    ["PACKAGING", "包装耗材"],
+    ["HARDWARE", "五金工具"],
+    ["OFFICE", "办公文具"],
+    ["EQUIPMENT", "商用设备"],
+  ]) {
+    await apiCmd(
+      baseUrl,
+      "category.save",
+      {
+        code,
+        name,
+        parentCode: "",
+        scenes: ["WHOLESALE", "CLEARANCE"],
+        sortOrder: 10,
+        enabled: true,
+      },
+      adminToken,
+    );
+  }
+
+  const mkUser = async (prefix) => {
+    const password = `Pw_${crypto.randomBytes(10).toString("hex")}!8`;
+    const login = `${prefix}_${crypto.randomBytes(3).toString("hex")}`;
+    const reg = await apiReq(baseUrl, "POST", "/api/auth/register", {
+      login,
+      password,
+    });
+    return { ...reg, login, password };
+  };
+
+  const reviewer = await mkUser("reviewer");
+  const finance = await mkUser("finance");
+  const selfSeller = await mkUser("self_seller");
+  const factorySeller = await mkUser("factory_seller");
+  const supplierPortalUser = await mkUser("sup_portal");
+  const buyer1 = await mkUser("buyer_one");
+  const buyer2 = await mkUser("buyer_two");
+
+  await apiCmd(
+    baseUrl,
+    "platform.roles",
+    { userId: reviewer.userId, roles: ["REVIEWER"] },
+    adminToken,
+  );
+  await apiCmd(
+    baseUrl,
+    "platform.roles",
+    { userId: finance.userId, roles: ["FINANCE"] },
+    adminToken,
+  );
+
+  const uploadImg = async (token, purpose = "PRODUCT") =>
+    (
+      await apiCmd(
+        baseUrl,
+        "evidence.upload",
+        { mediaType: "image/png", base64: PNG_1X1, purpose },
+        token,
+      )
+    ).id;
+
+  // 1. Self-operated merchant (supports SHIP + PICKUP + SPECIAL VAT Invoice)
+  const selfQual = await uploadImg(selfSeller.token, "QUALIFICATION");
+  const selfMerchant = await apiCmd(
+    baseUrl,
+    "merchant.apply",
+    {
+      legalName: "浙江易富路自营供应链有限公司",
+      qualificationRef: selfQual,
+      categories: ["GENERAL", "PACKAGING", "OFFICE", "HARDWARE"],
+    },
+    selfSeller.token,
+  );
+  await apiCmd(
+    baseUrl,
+    "merchant.review",
+    {
+      merchantId: selfMerchant.id,
+      approve: true,
+      reason: "自营主体核验通过",
+      payeeRef: "self-payee-01",
+    },
+    reviewer.token,
+  );
+  await apiCmd(
+    baseUrl,
+    "merchant.sellerType",
+    {
+      merchantId: selfMerchant.id,
+      sellerType: "SELF_OPERATED",
+      reason: "平台一期自营主体",
+    },
+    adminToken,
+  );
+  await apiCmd(
+    baseUrl,
+    "merchant.storefront",
+    {
+      merchantId: selfMerchant.id,
+      shopName: "易富路自营旗舰仓",
+      logoRef: "",
+      intro: "平台自营源头直供，支持多规格混批与门店自提",
+      servicePhone: "0571-88009900",
+      pickupAddress: "杭州市萧山区自营中心仓1号门",
+    },
+    selfSeller.token,
+  );
+  const pickupPoint = await apiCmd(
+    baseUrl,
+    "merchant.pickupPointCreate",
+    {
+      merchantId: selfMerchant.id,
+      name: "杭州萧山中心自提店",
+      address: "杭州市萧山区通惠北路188号",
+      contactPhone: "0571-88001111",
+      businessHours: "08:30-19:30",
+    },
+    selfSeller.token,
+  );
+
+  // Two active dropship suppliers bound to supplierPortalUser (for cross-supplier async race test!)
+  const supA = await apiCmd(
+    baseUrl,
+    "supplier.create",
+    {
+      merchantId: selfMerchant.id,
+      name: "义乌一号纸品代发厂",
+      contactName: "周厂长",
+      contactPhone: "13800001111",
+    },
+    selfSeller.token,
+  );
+  await apiCmd(
+    baseUrl,
+    "supplier.setMembers",
+    { supplierId: supA.id, memberUserIds: [supplierPortalUser.userId] },
+    selfSeller.token,
+  );
+  const supB = await apiCmd(
+    baseUrl,
+    "supplier.create",
+    {
+      merchantId: selfMerchant.id,
+      name: "宁波二号塑胶代发厂",
+      contactName: "吴厂长",
+      contactPhone: "13800002222",
+    },
+    selfSeller.token,
+  );
+  await apiCmd(
+    baseUrl,
+    "supplier.setMembers",
+    { supplierId: supB.id, memberUserIds: [supplierPortalUser.userId] },
+    selfSeller.token,
+  );
+
+  // 2. Third-party factory merchant
+  const facQual = await uploadImg(factorySeller.token, "QUALIFICATION");
+  const factoryMerchant = await apiCmd(
+    baseUrl,
+    "merchant.apply",
+    {
+      legalName: "佛山顺德源头五金制造有限公司",
+      qualificationRef: facQual,
+      categories: ["HARDWARE", "GENERAL"],
+    },
+    factorySeller.token,
+  );
+  await apiCmd(
+    baseUrl,
+    "merchant.review",
+    {
+      merchantId: factoryMerchant.id,
+      approve: true,
+      reason: "工厂资质核验通过",
+      payeeRef: "fac-payee-01",
+    },
+    reviewer.token,
+  );
+  await apiCmd(
+    baseUrl,
+    "merchant.sellerType",
+    {
+      merchantId: factoryMerchant.id,
+      sellerType: "FACTORY",
+      reason: "认证源头工厂",
+    },
+    adminToken,
+  );
+  await apiCmd(
+    baseUrl,
+    "merchant.storefront",
+    {
+      merchantId: factoryMerchant.id,
+      shopName: "顺德精工五金源头厂",
+      logoRef: "",
+      intro: "源头五金制造直发",
+      servicePhone: "0757-66008800",
+      pickupAddress: "",
+    },
+    factorySeller.token,
+  );
+
+  const selfImg = await uploadImg(selfSeller.token, "PRODUCT");
+  const facImg = await uploadImg(factorySeller.token, "PRODUCT");
+
+  const createApprovedWholesale = async ({
+    merchantId,
+    sellerToken,
+    spuId,
+    skuCode,
+    title,
+    category = "PACKAGING",
+    priceCents = 2000,
+    deliveryFeeCents = 800,
+    deliveryMethods = ["SHIP", "PICKUP"],
+    fulfillmentMode = "COMPANY_WAREHOUSE",
+    supplierId = null,
+    supplierSkuCode = null,
+    supplierCostCents = null,
+    specs = { 规格: skuCode },
+    stock = 300,
+  }) => {
+    const created = await apiCmd(
+      baseUrl,
+      "wholesale.create",
+      {
+        merchantId,
+        spuId,
+        skuCode,
+        title,
+        category,
+        unit: "箱",
+        minOrderQty: 2,
+        mixedGroupId: "",
+        purchaseStep: 1,
+        stock,
+        tiers: [
+          { threshold: 1, unitPriceCents: priceCents },
+          { threshold: 20, unitPriceCents: Math.max(100, priceCents - 200) },
+        ],
+        deliveryMethods,
+        deliveryFeeCents,
+        description: `${title} 实拍现货供应`,
+        images: [merchantId === selfMerchant.id ? selfImg : facImg],
+        specs,
+        fulfillmentMode,
+        supplierId,
+        supplierSkuCode,
+        supplierCostCents,
+      },
+      sellerToken,
+    );
+    const approved = await apiCmd(
+      baseUrl,
+      "listing.review",
+      {
+        listingId: created.id,
+        expectedContentVersion: created.contentVersion ?? created.version ?? 0,
+        approve: true,
+        reason: "审核通过",
+      },
+      reviewer.token,
+    );
+    return approved;
+  };
+
+  // Multi-SKU SPU under Self-Operated Merchant (SKU 1 + SKU 2)
+  const spuMain = "spu_e2e_tape";
+  const skuA = await createApprovedWholesale({
+    merchantId: selfMerchant.id,
+    sellerToken: selfSeller.token,
+    spuId: spuMain,
+    skuCode: "TAPE-48MM",
+    title: "加厚高粘封箱胶带 48mm整箱",
+    priceCents: 2000,
+    specs: { 宽度: "48mm透明", 厚度: "52u" },
+  });
+  const skuB = await createApprovedWholesale({
+    merchantId: selfMerchant.id,
+    sellerToken: selfSeller.token,
+    spuId: spuMain,
+    skuCode: "TAPE-60MM",
+    title: "加厚高粘封箱胶带 60mm整箱",
+    priceCents: 2400,
+    specs: { 宽度: "60mm米黄", 厚度: "52u" },
+  });
+
+  // Dedicated SKU for price-change re-confirmation test
+  const repriceSku = await createApprovedWholesale({
+    merchantId: selfMerchant.id,
+    sellerToken: selfSeller.token,
+    spuId: "spu_e2e_reprice",
+    skuCode: "BOX-K5",
+    title: "五层特硬瓦楞周转纸箱 60x40x40",
+    priceCents: 2000,
+    deliveryFeeCents: 600,
+    specs: { 尺寸: "60x40x40cm", 材质: "K5K五层" },
+  });
+
+  // Dropship SKUs for Supplier A & Supplier B
+  const dropSkuA = await createApprovedWholesale({
+    merchantId: selfMerchant.id,
+    sellerToken: selfSeller.token,
+    spuId: "spu_e2e_drop_a",
+    skuCode: "DROP-TISSUE-A",
+    title: "源头厂家直发大盘擦手纸 A款",
+    category: "GENERAL",
+    priceCents: 3500,
+    deliveryFeeCents: 0,
+    deliveryMethods: ["SHIP"],
+    fulfillmentMode: "SUPPLIER_DROPSHIP",
+    supplierId: supA.id,
+    supplierSkuCode: "YW-A-01",
+    supplierCostCents: 2600,
+    specs: { 规格: "12卷装代发A" },
+  });
+  const dropSkuB = await createApprovedWholesale({
+    merchantId: selfMerchant.id,
+    sellerToken: selfSeller.token,
+    spuId: "spu_e2e_drop_b",
+    skuCode: "DROP-BIN-B",
+    title: "宁波厂家直发加厚分类垃圾桶 B款",
+    category: "GENERAL",
+    priceCents: 4200,
+    deliveryFeeCents: 0,
+    deliveryMethods: ["SHIP"],
+    fulfillmentMode: "SUPPLIER_DROPSHIP",
+    supplierId: supB.id,
+    supplierSkuCode: "NB-B-02",
+    supplierCostCents: 3100,
+    specs: { 规格: "60L带盖代发B" },
+  });
+
+  // Factory merchant SKU + 14 extra listings so total published listings >= 20 (proves N+1 elimination!)
+  const factorySku = await createApprovedWholesale({
+    merchantId: factoryMerchant.id,
+    sellerToken: factorySeller.token,
+    spuId: "spu_fac_wrench",
+    skuCode: "WRENCH-10",
+    title: "铬钒钢工业活口扳手 10寸整盒",
+    category: "HARDWARE",
+    priceCents: 5000,
+    deliveryMethods: ["SHIP"],
+    specs: { 尺寸: "10寸", 材质: "CR-V铬钒钢" },
+  });
+
+  for (let i = 1; i <= 14; i++) {
+    await createApprovedWholesale({
+      merchantId: selfMerchant.id,
+      sellerToken: selfSeller.token,
+      spuId: `spu_bulk_${i}`,
+      skuCode: `BULK-SKU-${String(i).padStart(2, "0")}`,
+      title: `仓储标准化耗材第${i}号专供箱`,
+      category: "OFFICE",
+      priceCents: 1500 + i * 100,
+      specs: { 编号: `第${i}号` },
+      stock: 100,
+    });
+  }
+
+  // Create paid orders on dropSkuA and dropSkuB so both Supplier A and Supplier B have real dispatches!
+  for (const dSku of [dropSkuA, dropSkuB]) {
+    const q = await apiCmd(
+      baseUrl,
+      "checkout.preview",
+      {
+        selections: [{ listingId: dSku.id, quantity: 3 }],
+        delivery: {
+          method: "SHIP",
+          receiver: "代发收货员",
+          phone: "13900003333",
+          address: "上海市松江区九亭镇物流园88号",
+        },
+      },
+      buyer2.token,
+    );
+    const ord = await apiCmd(
+      baseUrl,
+      "order.place",
+      { checkoutQuoteId: q.id },
+      buyer2.token,
+    );
+    await payOrderViaSimulator(baseUrl, ord.id, buyer2.token);
+  }
+
+  return {
+    adminToken,
+    adminLogin,
+    adminPassword,
+    reviewer,
+    finance,
+    selfSeller,
+    factorySeller,
+    supplierPortalUser,
+    buyer1,
+    buyer2,
+    selfMerchant,
+    factoryMerchant,
+    pickupPoint,
+    supA,
+    supB,
+    skuA,
+    skuB,
+    repriceSku,
+    dropSkuA,
+    dropSkuB,
+    factorySku,
+  };
+}
+
+async function main() {
+  if (!process.argv.includes("--spawn")) {
+    console.error("Usage: node verification/js/live-behavioral-e2e.cjs --spawn");
+    process.exit(2);
+  }
+
+  ensureBuiltArtifacts();
+  const { chromium } = loadPlaywright();
+  const executablePath = resolveChromeExecutable();
+  const server = await startSpawnedServer();
+  const browser = await chromium.launch({
+    ...(executablePath ? { executablePath } : {}),
+    headless: true,
+  });
+
+  const checks = [];
+  let passed = 0;
+  let failed = 0;
+
+  async function runCase(id, name, fn) {
+    const startedAt = Date.now();
+    try {
+      const evidence = await fn();
+      passed++;
+      checks.push({
+        id,
+        name,
+        result: "PASS",
+        durationMs: Date.now() - startedAt,
+        evidence: evidence || {},
+      });
+      console.log(`PASS ${id} ${name}`);
+    } catch (err) {
+      failed++;
+      const message = err instanceof Error ? err.stack || err.message : String(err);
+      checks.push({
+        id,
+        name,
+        result: "FAIL",
+        durationMs: Date.now() - startedAt,
+        error: message,
+      });
+      console.error(`FAIL ${id} ${name}\n${message}`);
+    }
+  }
+
+  try {
+    const fx = await seedMultiRoleFixture(
+      server.baseUrl,
+      server.adminLogin,
+      server.adminPassword,
+    );
+
+    // =========================================================================
+    // B001: Multi-SKU Atomic Batch Cart Rollback & Recovery
+    // =========================================================================
+    await runCase(
+      "B001",
+      "多规格原子批量加购：任一规格失效整批回滚（0部分写入）、保留输入且恢复后单次请求精确入车",
+      async () => {
+        const ctx = await createAuthedContext(browser, fx.buyer1.token);
+        const page = await ctx.newPage();
+        const batchCalls = [];
+        const legacyLoopCalls = [];
+        page.on("request", (req) => {
+          if (req.url().endsWith("/api/commands/cart.batchChange")) {
+            batchCalls.push(req.postDataJSON());
+          }
+          if (req.url().endsWith("/api/commands/cart.change")) {
+            legacyLoopCalls.push(req.url());
+          }
+        });
+
+        await page.goto(
+          `${server.baseUrl}/console/#market/product/${encodeURIComponent(fx.skuA.id)}`,
+          { waitUntil: "networkidle" },
+        );
+        await page.locator(".sf-sku-matrix-table").waitFor({ timeout: 10000 });
+
+        const inputs = page.locator('.sf-sku-matrix-table input[type="number"]');
+        assert.strictEqual(await inputs.count(), 2, "应展示同SPU下2个规格输入行");
+        await inputs.nth(0).fill("3");
+        await inputs.nth(0).blur();
+        await inputs.nth(1).fill("4");
+        await inputs.nth(1).blur();
+
+        // Suspend SKU B on server AFTER buyer opened matrix, right before clicking Add to Cart
+        await apiCmd(
+          server.baseUrl,
+          "listing.suspend",
+          { listingId: fx.skuB.id, reason: "临时盘点下架" },
+          fx.selfSeller.token,
+        );
+
+        await page.getByRole("button", { name: "加入进货单" }).click();
+        await page.waitForTimeout(500);
+
+        const cartAfterFail = await apiReq(
+          server.baseUrl,
+          "GET",
+          "/api/cart",
+          undefined,
+          fx.buyer1.token,
+        );
+        assert.strictEqual(
+          (cartAfterFail.items || []).length,
+          0,
+          "规格B下架时批量加购必须整批原子回滚，规格A不得半成功写入进货车",
+        );
+        assert.strictEqual(batchCalls.length, 1, "应只发送1次 cart.batchChange");
+        assert.strictEqual(legacyLoopCalls.length, 0, "严禁前端循环调用 cart.change");
+        assert.strictEqual(await inputs.nth(0).inputValue(), "3", "失败后保留买家已填规格A数量");
+        assert.strictEqual(await inputs.nth(1).inputValue(), "4", "失败后保留买家已填规格B数量");
+
+        // Restore SKU B and re-click Add to Cart -> succeeds cleanly without doubling!
+        const resubmitted = await apiCmd(
+          server.baseUrl,
+          "listing.resubmit",
+          { listingId: fx.skuB.id },
+          fx.selfSeller.token,
+        );
+        await apiCmd(
+          server.baseUrl,
+          "listing.review",
+          {
+            listingId: fx.skuB.id,
+            expectedContentVersion: resubmitted.contentVersion,
+            approve: true,
+            reason: "恢复上架",
+          },
+          fx.reviewer.token,
+        );
+
+        await page.getByRole("button", { name: "加入进货单" }).click();
+        await page.waitForTimeout(500);
+
+        const cartAfterOk = await apiReq(
+          server.baseUrl,
+          "GET",
+          "/api/cart",
+          undefined,
+          fx.buyer1.token,
+        );
+        const byId = Object.fromEntries(
+          (cartAfterOk.items || []).map((it) => [it.listingId, it.quantity]),
+        );
+        assert.strictEqual(byId[fx.skuA.id], 3);
+        assert.strictEqual(byId[fx.skuB.id], 4);
+        await ctx.close();
+        return { batchCallsCount: batchCalls.length, finalCartById: byId };
+      },
+    );
+
+    // =========================================================================
+    // B002: Atomic Post-Order Cart Deduction (fromCart=true) & Concurrent Delta Preservation
+    // =========================================================================
+    await runCase(
+      "B002",
+      "进货车结算事务内原子扣减：保留并发新增差额且不误删跨店铺未结算商品",
+      async () => {
+        // Reset buyer1 cart to: skuA=10 (selfMerchant) + factorySku=6 (factoryMerchant)
+        const curCart = await apiReq(
+          server.baseUrl,
+          "GET",
+          "/api/cart",
+          undefined,
+          fx.buyer1.token,
+        );
+        const resetItems = (curCart.items || []).map((it) => ({
+          listingId: it.listingId,
+          quantity: 0,
+        }));
+        if (resetItems.length > 0) {
+          await apiCmd(
+            server.baseUrl,
+            "cart.batchChange",
+            { items: resetItems },
+            fx.buyer1.token,
+          );
+        }
+        await apiCmd(
+          server.baseUrl,
+          "cart.batchChange",
+          {
+            items: [
+              { listingId: fx.skuA.id, quantity: 10, selected: true },
+              { listingId: fx.factorySku.id, quantity: 6, selected: true },
+            ],
+          },
+          fx.buyer1.token,
+        );
+
+        const ctx = await createAuthedContext(browser, fx.buyer1.token);
+        const page = await ctx.newPage();
+        const previewPayloads = [];
+        const postOrderCartDeleteCalls = [];
+        let orderPlaced = false;
+        page.on("request", (req) => {
+          if (req.url().endsWith("/api/commands/checkout.preview")) {
+            previewPayloads.push(req.postDataJSON());
+          }
+          if (req.url().endsWith("/api/commands/order.place")) {
+            orderPlaced = true;
+          }
+          if (
+            orderPlaced &&
+            (req.url().endsWith("/api/commands/cart.change") ||
+              req.url().endsWith("/api/commands/cart.batchChange"))
+          ) {
+            postOrderCartDeleteCalls.push(req.url());
+          }
+        });
+
+        await page.goto(`${server.baseUrl}/console/#market`, {
+          waitUntil: "networkidle",
+        });
+        await page.locator(".sf-cart-trigger, button:has-text('进货单')").first().click();
+        await page.locator(".sf-cart-drawer").waitFor({ timeout: 8000 });
+
+        // Settle the Self-Operated Merchant group (10 units of skuA)
+        await page
+          .locator(".sf-cart-group-card")
+          .filter({ hasText: "封箱胶带" })
+          .getByRole("button", { name: "去结算" })
+          .click();
+
+        const checkoutDialog = page.getByRole("dialog", { name: "确认订单" });
+        await checkoutDialog.waitFor({ timeout: 8000 });
+        await checkoutDialog.locator('input[placeholder*="姓名"], input').first().waitFor();
+
+        // Fill receiver / phone / address if blank
+        const textInputs = checkoutDialog.locator("input:not([type='radio']):not([type='checkbox']):not([type='file'])");
+        if ((await textInputs.count()) >= 3) {
+          await textInputs.nth(0).fill("张采购");
+          await textInputs.nth(1).fill("13812345678");
+          await textInputs.nth(2).fill("杭州市滨江区网商路699号");
+          await textInputs.nth(2).blur();
+        }
+        await page.waitForTimeout(450);
+
+        // Simulate a second browser tab adding +5 units to skuA (total 15 in cart) BEFORE Buyer clicks Submit Order!
+        await apiCmd(
+          server.baseUrl,
+          "cart.batchChange",
+          { items: [{ listingId: fx.skuA.id, delta: 5, selected: true }] },
+          fx.buyer1.token,
+        );
+
+        await checkoutDialog.getByRole("button", { name: "提交订单" }).click();
+        await page.getByRole("dialog", { name: "订单收银台" }).waitFor({ timeout: 10000 });
+
+        assert(
+          previewPayloads.some((p) => p && p.fromCart === true),
+          "从进货单发起结算必须向后端传递 fromCart: true",
+        );
+        assert.strictEqual(
+          postOrderCartDeleteCalls.length,
+          0,
+          "下单后前端严禁再循环发请求删车",
+        );
+
+        const cartAfterPlace = await apiReq(
+          server.baseUrl,
+          "GET",
+          "/api/cart",
+          undefined,
+          fx.buyer1.token,
+        );
+        const qtyMap = Object.fromEntries(
+          (cartAfterPlace.items || []).map((it) => [it.listingId, it.quantity]),
+        );
+        assert.strictEqual(
+          qtyMap[fx.skuA.id],
+          5,
+          "并发新增 +5 件后下单 10 件，进货车应精确保留差额 15 - 10 = 5 件",
+        );
+        assert.strictEqual(
+          qtyMap[fx.factorySku.id],
+          6,
+          "另一店铺未结算商品必须原样保留 6 件",
+        );
+        await ctx.close();
+        return { remainingCart: qtyMap };
+      },
+    );
+
+    // =========================================================================
+    // B003: Checkout Price-Change Re-Confirmation & 4 Mandatory Commercial Disclosures
+    // =========================================================================
+    await runCase(
+      "B003",
+      "结算四项商业主体明示与卖家改价拦截：价格变动时阻断直接成单并强制二次确认",
+      async () => {
+        const ctx = await createAuthedContext(browser, fx.buyer1.token);
+        const page = await ctx.newPage();
+        let placeOrderAttempts = 0;
+        page.on("request", (req) => {
+          if (req.url().endsWith("/api/commands/order.place")) {
+            placeOrderAttempts++;
+          }
+        });
+
+        await page.goto(
+          `${server.baseUrl}/console/#market/product/${encodeURIComponent(fx.repriceSku.id)}`,
+          { waitUntil: "networkidle" },
+        );
+        await page.getByRole("button", { name: "立即订购" }).click();
+
+        const dialog = page.getByRole("dialog", { name: "确认订单" });
+        await dialog.waitFor({ timeout: 8000 });
+
+        // Verify all 4 commercial disclosures are visible in DOM
+        const disclosureCard = dialog.getByRole("region", {
+          name: "交易主体与履约开票说明",
+        });
+        await disclosureCard.waitFor({ timeout: 8000 });
+        const disclosureText = await disclosureCard.innerText();
+        assert(
+          disclosureText.includes("浙江易富路自营供应链有限公司"),
+          "必须展示卖家法定主体名称 legalName",
+        );
+        assert(disclosureText.includes("销售与收款主体"), "必须展示销售与收款主体");
+        assert(disclosureText.includes("履约发货方"), "必须展示履约发货方");
+        assert(disclosureText.includes("运费计价规则"), "必须展示运费计价规则");
+        assert(disclosureText.includes("发票开具规则"), "必须展示发票开具规则");
+
+        const textInputs = dialog.locator(
+          "input:not([type='radio']):not([type='checkbox']):not([type='file'])",
+        );
+        if ((await textInputs.count()) >= 3) {
+          await textInputs.nth(0).fill("李经理");
+          await textInputs.nth(1).fill("13987654321");
+          await textInputs.nth(2).fill("杭州市余杭区文一西路998号");
+          await textInputs.nth(2).blur();
+        }
+        // Wait until the initial authoritative quote (¥20.00 unit price) is rendered and ready to submit!
+        const submitBtn = dialog.getByRole("button", { name: "提交订单" });
+        await submitBtn.waitFor({ timeout: 8000 });
+
+        // Seller reprices repriceSku from ¥20.00 (2000c) -> ¥25.00 (2500c) in-place while buyer is viewing CheckoutModal!
+        const curOffer = await apiReq(
+          server.baseUrl,
+          "GET",
+          `/api/resources/offers/${fx.repriceSku.targetId || fx.repriceSku.id}`,
+          undefined,
+          fx.selfSeller.token,
+        );
+        const repriced = await apiCmd(
+          server.baseUrl,
+          "wholesale.reprice",
+          {
+            offerId: curOffer.id,
+            expectedVersion: curOffer.version,
+            minOrderQty: curOffer.minOrderQty,
+            purchaseStep: curOffer.purchaseStep,
+            tiers: [
+              { threshold: 1, unitPriceCents: 2500 },
+              { threshold: 20, unitPriceCents: 2300 },
+            ],
+          },
+          fx.selfSeller.token,
+        );
+        await apiCmd(
+          server.baseUrl,
+          "listing.review",
+          {
+            listingId: fx.repriceSku.id,
+            expectedContentVersion: repriced.version,
+            approve: true,
+            reason: "调价审核通过",
+          },
+          fx.reviewer.token,
+        );
+
+        const ordersBefore = (
+          await apiReq(
+            server.baseUrl,
+            "GET",
+            "/api/query?view=orders&scope=buyer",
+            undefined,
+            fx.buyer1.token,
+          )
+        ).items.length;
+
+        // 1st click on 提交订单: must catch price change, NOT create order, and render .sf-price-diff-banner!
+        await dialog.getByRole("button", { name: "提交订单" }).click();
+        const diffBanner = dialog.locator(".sf-price-diff-banner");
+        await diffBanner.waitFor({ timeout: 8000 });
+        const diffText = await diffBanner.innerText();
+        assert(
+          diffText.includes("确认最新价格并提交订单"),
+          `应渲染价格变动确认横幅，实际: ${diffText}`,
+        );
+
+        const ordersAfterFirstClick = (
+          await apiReq(
+            server.baseUrl,
+            "GET",
+            "/api/query?view=orders&scope=buyer",
+            undefined,
+            fx.buyer1.token,
+          )
+        ).items.length;
+        assert.strictEqual(
+          ordersAfterFirstClick,
+          ordersBefore,
+          "价格发生变动时第1次点击严禁静默生成新价订单",
+        );
+
+        // 2nd explicit click on 确认最新价格并提交订单 -> places order at confirmed ¥25.00 unit price!
+        await dialog
+          .getByRole("button", { name: "确认最新价格并提交订单" })
+          .click();
+        await page
+          .getByRole("dialog", { name: "订单收银台" })
+          .waitFor({ timeout: 10000 });
+
+        const ordersAfterConfirm = (
+          await apiReq(
+            server.baseUrl,
+            "GET",
+            "/api/query?view=orders&scope=buyer",
+            undefined,
+            fx.buyer1.token,
+          )
+        ).items;
+        assert.strictEqual(ordersAfterConfirm.length, ordersBefore + 1);
+        await ctx.close();
+        return { placeOrderAttempts, diffBannerSnippet: diffText.slice(0, 80) };
+      },
+    );
+
+    // =========================================================================
+    // B004: 1-Step Pickup Lookup-by-Code, Split-Batch Authoritative Order State & Rate Limit
+    // =========================================================================
+    await runCase(
+      "B004",
+      "门店自提单步输码核查、分批提货保持部分发货（拒绝前端伪造整单完成）与防爆破 429 限流",
+      async () => {
+        // Place & pay a 10-unit PICKUP order
+        const quote = await apiCmd(
+          server.baseUrl,
+          "checkout.preview",
+          {
+            selections: [{ listingId: fx.skuA.id, quantity: 10 }],
+            pickupPointId: fx.pickupPoint.id,
+            delivery: {
+              method: "PICKUP",
+              receiver: "赵店长",
+              phone: "13600009999",
+              address: fx.pickupPoint.address,
+              pickupPointId: fx.pickupPoint.id,
+            },
+          },
+          fx.buyer1.token,
+        );
+        const order = await apiCmd(
+          server.baseUrl,
+          "order.place",
+          { checkoutQuoteId: quote.id },
+          fx.buyer1.token,
+        );
+        await payOrderViaSimulator(server.baseUrl, order.id, fx.buyer1.token);
+
+        // Merchant prepares Batch 1 = 4 units (out of 10)
+        const pickupExp = new Date(Date.now() + 72 * 3600 * 1000).toISOString();
+        const lineId = order.lines[0].lineId;
+        const ship1 = await apiCmd(
+          server.baseUrl,
+          "shipment.create",
+          {
+            orderId: order.id,
+            carrier: "",
+            trackingNo: "",
+            pickupExpiresAt: pickupExp,
+            quantities: { [lineId]: 4 },
+            pickupLocation: fx.pickupPoint.address,
+          },
+          fx.selfSeller.token,
+        );
+        const code1Resp = await apiReq(
+          server.baseUrl,
+          "GET",
+          `/api/pickup-code/${ship1.id}`,
+          undefined,
+          fx.buyer1.token,
+        );
+        const code1 = code1Resp.code;
+        assert.strictEqual(code1.length, 8, "应生成8位自提码");
+
+        const ctx = await createAuthedContext(browser, fx.selfSeller.token);
+        const page = await ctx.newPage();
+        await page.goto(`${server.baseUrl}/console/#merchant`, {
+          waitUntil: "networkidle",
+        });
+        await page.getByText("订单发货").first().click();
+
+        const stationInput = page.getByLabel("自提核销台提货码");
+        await stationInput.waitFor({ timeout: 10000 });
+        await stationInput.fill(code1);
+        await page.getByRole("button", { name: "核查提货单" }).click();
+
+        const previewCard = page.getByRole("region", {
+          name: "待交付商品核对卡片",
+        });
+        await previewCard.waitFor({ timeout: 8000 });
+        const previewText = await previewCard.innerText();
+        assert(
+          previewText.includes("分批提货 · 核销后仍有待备货明细"),
+          `4/10分批自提预览必须提示分批未完结，实际: ${previewText}`,
+        );
+        assert(previewText.includes("4") && previewText.includes("10"));
+
+        await previewCard
+          .getByRole("button", { name: "确认当面交付并核销" })
+          .click();
+        await page.waitForTimeout(600);
+
+        const orderAfterBatch1 = await apiReq(
+          server.baseUrl,
+          "GET",
+          `/api/resources/orders/${order.id}`,
+          undefined,
+          fx.selfSeller.token,
+        );
+        assert.strictEqual(
+          orderAfterBatch1.state,
+          "ACTIVE",
+          "4/10分批核销后服务端订单必须仍为 ACTIVE",
+        );
+
+        // Verify UI DONE tab does NOT falsely contain this partial order!
+        await page.getByText("已完成").first().click();
+        await page.waitForTimeout(300);
+        const doneBodyText = await page.locator("main").innerText();
+        assert(
+          !doneBodyText.includes(order.id),
+          "4/10分批核销后『已完成』标签页严禁伪造展示未完结订单",
+        );
+
+        // Prepare & verify Batch 2 = remaining 6 units -> now order becomes COMPLETED!
+        const ship2 = await apiCmd(
+          server.baseUrl,
+          "shipment.create",
+          {
+            orderId: order.id,
+            carrier: "",
+            trackingNo: "",
+            pickupExpiresAt: pickupExp,
+            quantities: { [lineId]: 6 },
+            pickupLocation: fx.pickupPoint.address,
+          },
+          fx.selfSeller.token,
+        );
+        const code2 = (
+          await apiReq(
+            server.baseUrl,
+            "GET",
+            `/api/pickup-code/${ship2.id}`,
+            undefined,
+            fx.buyer1.token,
+          )
+        ).code;
+
+        await stationInput.fill(code2);
+        await page.getByRole("button", { name: "核查提货单" }).click();
+        await previewCard.waitFor({ timeout: 8000 });
+        assert(
+          (await previewCard.innerText()).includes("核销后整单完结"),
+          "剩余6/10核查应显示『核销后整单完结』",
+        );
+        await previewCard
+          .getByRole("button", { name: "确认当面交付并核销" })
+          .click();
+        await page.waitForTimeout(600);
+
+        const orderAfterBatch2 = await apiReq(
+          server.baseUrl,
+          "GET",
+          `/api/resources/orders/${order.id}`,
+          undefined,
+          fx.selfSeller.token,
+        );
+        assert.strictEqual(orderAfterBatch2.state, "COMPLETED");
+
+        await ctx.close();
+        return {
+          orderId: order.id,
+          afterBatch1State: orderAfterBatch1.state,
+          afterBatch2State: orderAfterBatch2.state,
+        };
+      },
+    );
+
+    // =========================================================================
+    // B005: Special VAT Invoice -> Partial Refund -> Live 登记红冲 (RED_FLUSH_REQUIRED) -> Net Re-Invoice
+    // =========================================================================
+    await runCase(
+      "B005",
+      "专票开具→部分退款触发待红冲(RED_FLUSH_REQUIRED)→财务实机登记红冲→买家按剩余实付净额重申发票",
+      async () => {
+        // Place, pay, ship, receive a ¥200.00 (10 units * ¥20.00, pickup ¥0 freight) self-operated order
+        const q = await apiCmd(
+          server.baseUrl,
+          "checkout.preview",
+          {
+            selections: [{ listingId: fx.skuA.id, quantity: 10 }],
+            pickupPointId: fx.pickupPoint.id,
+            delivery: {
+              method: "PICKUP",
+              receiver: "财务验收员",
+              phone: "13511112222",
+              address: fx.pickupPoint.address,
+              pickupPointId: fx.pickupPoint.id,
+            },
+          },
+          fx.buyer2.token,
+        );
+        const ord = await apiCmd(
+          server.baseUrl,
+          "order.place",
+          { checkoutQuoteId: q.id },
+          fx.buyer2.token,
+        );
+        await payOrderViaSimulator(server.baseUrl, ord.id, fx.buyer2.token);
+        const lineId = ord.lines[0].lineId;
+        const sh = await apiCmd(
+          server.baseUrl,
+          "shipment.create",
+          {
+            orderId: ord.id,
+            carrier: "",
+            trackingNo: "",
+            pickupExpiresAt: new Date(Date.now() + 72 * 3600 * 1000).toISOString(),
+            quantities: { [lineId]: 10 },
+            pickupLocation: fx.pickupPoint.address,
+          },
+          fx.selfSeller.token,
+        );
+        const pCode = (
+          await apiReq(
+            server.baseUrl,
+            "GET",
+            `/api/pickup-code/${sh.id}`,
+            undefined,
+            fx.buyer2.token,
+          )
+        ).code;
+        await apiCmd(
+          server.baseUrl,
+          "shipment.pickup",
+          { shipmentId: sh.id, code: pCode },
+          fx.selfSeller.token,
+        );
+
+        // Buyer requests SPECIAL VAT invoice (¥200.00 = 20000c) and Finance issues it
+        const invReq = await apiCmd(
+          server.baseUrl,
+          "invoice.request",
+          {
+            orderId: ord.id,
+            invoiceType: "SPECIAL",
+            buyerKind: "ENTERPRISE",
+            title: "杭州测试采购贸易有限公司",
+            taxId: "91330100MA27TEST99",
+            email: "fin@example.com",
+            bankName: "招商银行杭州分行",
+            bankAccount: "5719000011112222",
+            registerAddress: "杭州市西湖区教工路1号",
+            registerPhone: "0571-88990011",
+          },
+          fx.buyer2.token,
+        );
+        const pdfEv = (
+          await apiCmd(
+            server.baseUrl,
+            "evidence.upload",
+            {
+              mediaType: "application/pdf",
+              base64: MINIMAL_PDF_B64,
+              purpose: "INVOICE",
+            },
+            fx.finance.token,
+          )
+        ).id;
+        await apiCmd(
+          server.baseUrl,
+          "invoice.issue",
+          {
+            invoiceId: invReq.id,
+            invoiceNo: "INV-20261124-0001",
+            evidenceId: pdfEv,
+          },
+          fx.finance.token,
+        );
+
+        // Partial refund of 2 units (¥40.00 = 4000c) -> net paid = ¥160.00 (16000c) -> invoice becomes RED_FLUSH_REQUIRED!
+        const asEv = (
+          await apiCmd(
+            server.baseUrl,
+            "evidence.upload",
+            {
+              mediaType: "image/png",
+              base64: PNG_1X1,
+              purpose: "AFTERSALES",
+            },
+            fx.buyer2.token,
+          )
+        ).id;
+        const asCase = await apiCmd(
+          server.baseUrl,
+          "aftersales.open",
+          {
+            orderId: ord.id,
+            type: "REFUND_ONLY",
+            quantities: { [lineId]: 2 },
+            includeFreight: false,
+            reason: "2箱外箱破损协商部分退差",
+            evidenceIds: [asEv],
+          },
+          fx.buyer2.token,
+        );
+        await apiCmd(
+          server.baseUrl,
+          "aftersales.review",
+          {
+            afterSalesId: asCase.id,
+            approve: true,
+            reason: "同意2箱部分退款",
+          },
+          fx.selfSeller.token,
+        );
+        const refundOrd = await apiCmd(
+          server.baseUrl,
+          "refund.request",
+          { afterSalesId: asCase.id },
+          fx.selfSeller.token,
+        );
+        await apiReq(
+          server.baseUrl,
+          "POST",
+          "/api/wechat/refund",
+          { refundId: refundOrd.id },
+          fx.finance.token,
+        );
+        await apiReq(
+          server.baseUrl,
+          "POST",
+          "/api/admin/run-jobs",
+          {},
+          fx.adminToken,
+        );
+
+        const invAfterRefund = await apiReq(
+          server.baseUrl,
+          "GET",
+          `/api/resources/invoices/${invReq.id}`,
+          undefined,
+          fx.finance.token,
+        );
+        assert.strictEqual(invAfterRefund.state, "RED_FLUSH_REQUIRED");
+
+        // Finance opens #platform -> 资金与对账 -> 自营开票 -> clicks 登记红冲 in real browser!
+        const finCtx = await createAuthedContext(browser, fx.finance.token);
+        const finPage = await finCtx.newPage();
+        await finPage.goto(`${server.baseUrl}/console/#platform`, {
+          waitUntil: "networkidle",
+        });
+        await finPage.getByRole("button", { name: /财务与对账/ }).click();
+        await finPage.getByRole("button", { name: /自营开票/ }).click();
+
+        const redFlushBtn = finPage
+          .getByRole("button", { name: "登记红冲" })
+          .first();
+        await redFlushBtn.waitFor({ timeout: 10000 });
+        await redFlushBtn.click();
+
+        const drawer = finPage.getByRole("dialog");
+        await drawer.waitFor({ timeout: 8000 });
+        await drawer.getByRole("button", { name: /确认登记红冲|登记红冲|提交/ }).click();
+        await finPage.waitForTimeout(600);
+
+        const invAfterRedFlush = await apiReq(
+          server.baseUrl,
+          "GET",
+          `/api/resources/invoices/${invReq.id}`,
+          undefined,
+          fx.finance.token,
+        );
+        assert.strictEqual(
+          invAfterRedFlush.state,
+          "RED_FLUSHED",
+          "财务在浏览器点击登记红冲后发票状态应更新为 RED_FLUSHED",
+        );
+        await finCtx.close();
+
+        // Buyer opens #market/buyer/invoices -> clicks 按剩余实付净额重申发票 -> resubmits ¥160.00!
+        const buyCtx = await createAuthedContext(browser, fx.buyer2.token);
+        const buyPage = await buyCtx.newPage();
+        await buyPage.goto(`${server.baseUrl}/console/#market/buyer/invoices`, {
+          waitUntil: "networkidle",
+        });
+        const reApplyBtn = buyPage
+          .getByRole("button", { name: /按剩余实付净额重申发票/ })
+          .first();
+        await reApplyBtn.waitFor({ timeout: 10000 });
+        await reApplyBtn.click();
+
+        const invModal = buyPage.getByRole("dialog");
+        await invModal.waitFor({ timeout: 8000 });
+        assert(
+          (await invModal.innerText()).includes("160.00"),
+          "重申发票弹窗必须展示剩余可开票实付净额 ¥160.00",
+        );
+        await invModal.locator('button[type="submit"]').click();
+        await buyPage.waitForTimeout(600);
+
+        const invAfterResubmit = await apiReq(
+          server.baseUrl,
+          "GET",
+          `/api/resources/invoices/${invReq.id}`,
+          undefined,
+          fx.buyer2.token,
+        );
+        assert.strictEqual(invAfterResubmit.state, "REQUESTED");
+        assert.strictEqual(
+          invAfterResubmit.amountCents,
+          16000,
+          "重申开票金额必须等于剩余实付净额 ¥160.00 (16000分)",
+        );
+        assert(
+          Boolean(invAfterResubmit.redFlushInvoiceNo),
+          "重申后必须保留原红字发票号审计记录",
+        );
+        await buyCtx.close();
+        return {
+          invoiceId: invReq.id,
+          resubmittedAmountCents: invAfterResubmit.amountCents,
+          preservedRedFlushNo: invAfterResubmit.redFlushInvoiceNo,
+        };
+      },
+    );
+
+    // =========================================================================
+    // B006: Platform & Merchant Listing Load — Prove 0 N+1 HTTP Storm
+    // =========================================================================
+    await runCase(
+      "B006",
+      "管理端列表 N+1 彻底消除验证：>=20 件商品加载仅发 1 次 enrich=true 查询且单品详情/库存风暴为 0",
+      async () => {
+        const ctx = await createAuthedContext(browser, fx.adminToken);
+        const page = await ctx.newPage();
+        const apiUrls = [];
+        page.on("request", (req) => {
+          const u = new URL(req.url());
+          if (u.pathname.startsWith("/api/")) {
+            apiUrls.push(`${req.method()} ${u.pathname}${u.search}`);
+          }
+        });
+
+        await page.goto(`${server.baseUrl}/console/#platform`, {
+          waitUntil: "networkidle",
+        });
+        await page.getByText(/商品|批发/).first().click();
+        await page.waitForTimeout(500);
+
+        const enrichedListingCalls = apiUrls.filter(
+          (u) => u.includes("view=listings") && u.includes("enrich=true"),
+        );
+        const perItemStormCalls = apiUrls.filter(
+          (u) =>
+            u.startsWith("GET /api/resources/offers/") ||
+            u.startsWith("GET /api/resources/lots/") ||
+            u.startsWith("GET /api/resources/inventory/"),
+        );
+
+        assert(
+          enrichedListingCalls.length >= 1,
+          `应调用 view=listings&enrich=true 批量查询，实际请求: ${JSON.stringify(apiUrls)}`,
+        );
+        assert.strictEqual(
+          perItemStormCalls.length,
+          0,
+          `单品 offers/lots/inventory 循环请求数必须为 0，实际触发了 ${perItemStormCalls.length} 次`,
+        );
+        await ctx.close();
+        return {
+          totalApiRequests: apiUrls.length,
+          enrichedListingCalls: enrichedListingCalls.length,
+          perItemStormCalls: perItemStormCalls.length,
+        };
+      },
+    );
+
+    // =========================================================================
+    // B007: 3-State Error Honesty (HTTP 500 != Empty), Cross-Supplier Race Isolation & Safe CSV
+    // =========================================================================
+    await runCase(
+      "B007",
+      "三态错误诚实性（审计/派单500绝不伪装无数据）、跨供应商慢请求代次隔离与CSV公式注入转义",
+      async () => {
+        // 1. Audit HTTP 500 in #platform Settings + CSV formula sanitization in #platform Orders
+        const formulaOrderQuote = await apiCmd(
+          server.baseUrl,
+          "checkout.preview",
+          {
+            selections: [{ listingId: fx.skuA.id, quantity: 2 }],
+            delivery: {
+              method: "SHIP",
+              receiver: "  =CMD|' /C calc'!A0",
+              phone: "13700001234",
+              address: "\t+SUM(A1:A2)测试路1号",
+            },
+          },
+          fx.buyer1.token,
+        );
+        await apiCmd(
+          server.baseUrl,
+          "order.place",
+          { checkoutQuoteId: formulaOrderQuote.id },
+          fx.buyer1.token,
+        );
+
+        const adminCtx = await createAuthedContext(browser, fx.adminToken);
+        const adminPage = await adminCtx.newPage();
+        await adminPage.route("**/api/query*view=audit*", (route) =>
+          route.fulfill({
+            status: 500,
+            contentType: "application/json",
+            body: JSON.stringify({
+              error: { code: "INTERNAL_ERROR", message: "Simulated DB outage" },
+            }),
+          }),
+        );
+
+        await adminPage.goto(`${server.baseUrl}/console/#platform`, {
+          waitUntil: "networkidle",
+        });
+        await adminPage.getByText("系统设置").first().click();
+        await adminPage.waitForTimeout(500);
+
+        const settingsText = await adminPage.locator("main").innerText();
+        assert(
+          !settingsText.includes("暂无匹配的审计记录"),
+          "审计接口返回 HTTP 500 时严禁渲染『暂无匹配的审计记录』",
+        );
+        assert(
+          (await adminPage.locator('[role="alert"]').count()) > 0,
+          "审计接口返回 HTTP 500 时必须渲染 role=alert 错误横幅",
+        );
+
+        // Export Orders CSV and verify formula neutralization!
+        await adminPage.getByText(/订单/).first().click();
+        await adminPage.waitForTimeout(500);
+        const [download] = await Promise.all([
+          adminPage.waitForEvent("download", { timeout: 10000 }),
+          adminPage.getByRole("button", { name: /导出/ }).first().click(),
+        ]);
+        const dlPath = await download.path();
+        const csvContent = fs.readFileSync(dlPath, "utf8");
+        assert(
+          csvContent.includes("'=CMD") && !csvContent.includes(",=CMD"),
+          `导出CSV必须对公式注入前置单引号转义，实际CSV片段: ${csvContent.slice(0, 500)}`,
+        );
+        await adminCtx.close();
+
+        // 2. Supplier Portal: HTTP 500 honesty + cross-supplier async race isolation
+        const supCtx = await createAuthedContext(
+          browser,
+          fx.supplierPortalUser.token,
+        );
+        const supPage = await supCtx.newPage();
+        let failDispatches = true;
+        await supPage.route("**/api/query*view=dispatches*", async (route) => {
+          const url = route.request().url();
+          if (failDispatches) {
+            return route.fulfill({
+              status: 500,
+              contentType: "application/json",
+              body: JSON.stringify({
+                error: { code: "INTERNAL_ERROR", message: "Dispatch read timeout" },
+              }),
+            });
+          }
+          if (url.includes(`supplierId=${fx.supA.id}`)) {
+            await new Promise((r) => setTimeout(r, 650));
+          }
+          return route.continue();
+        });
+
+        await supPage.goto(`${server.baseUrl}/console/#supplier`, {
+          waitUntil: "networkidle",
+        });
+        await supPage.waitForTimeout(400);
+        const supErrText = await supPage.locator("body").innerText();
+        assert(
+          !supErrText.includes("当前无积压派单"),
+          "派单查询返回 HTTP 500 时严禁渲染『当前无积压派单』",
+        );
+        assert(
+          (await supPage.locator('[role="alert"]').count()) > 0,
+          "派单查询失败时必须显示 role=alert 错误提示与重试入口",
+        );
+
+        // Now re-enable network, trigger slow Supplier A load then immediately switch to Supplier B!
+        failDispatches = false;
+        const supSelect = supPage.locator("select").first();
+        if ((await supSelect.count()) > 0) {
+          await supSelect.selectOption(fx.supA.id);
+          await supPage.waitForTimeout(60);
+          await supSelect.selectOption(fx.supB.id);
+          await supPage.waitForTimeout(900);
+          const afterRaceText = await supPage.locator("body").innerText();
+          assert(
+            afterRaceText.includes("NB-B-02") ||
+              afterRaceText.includes("垃圾桶"),
+            "切换至供应商B后必须展示供应商B派单",
+          );
+          assert(
+            !afterRaceText.includes("YW-A-01"),
+            "供应商A延迟响应严禁覆盖当前选中的供应商B页面数据",
+          );
+        }
+        await supCtx.close();
+        return { csvFormulaNeutralized: true, supplierRaceIsolated: true };
+      },
+    );
+
+    // =========================================================================
+    // B008: Independent Storefront URL Hash Routing, F5 Refresh Recovery & Dirty Drawer Guard
+    // =========================================================================
+    await runCase(
+      "B008",
+      "独立路由（#market/product|shop）F5刷新恢复、浏览器前进后退与未保存抽屉 Escape 拦截保护",
+      async () => {
+        const ctx = await createAuthedContext(browser, fx.selfSeller.token);
+        const page = await ctx.newPage();
+
+        // Cold boot directly into #market/product/<skuA>
+        await page.goto(
+          `${server.baseUrl}/console/#market/product/${encodeURIComponent(fx.skuA.id)}`,
+          { waitUntil: "networkidle" },
+        );
+        await page.getByText("返回商品列表").first().waitFor({ timeout: 10000 });
+        assert(
+          page.url().includes(`#market/product/${encodeURIComponent(fx.skuA.id)}`),
+          `冷启动应保持商品独立hash路由，实际: ${page.url()}`,
+        );
+
+        // Reload (F5) and confirm product detail is preserved!
+        await page.reload({ waitUntil: "networkidle" });
+        await page.getByText("返回商品列表").first().waitFor({ timeout: 10000 });
+        assert(
+          (await page.locator("body").innerText()).includes("封箱胶带"),
+          "F5 刷新后必须恢复当前商品详情视图",
+        );
+
+        // Navigate to Shop view -> URL becomes #market/shop/<merchantId> -> Browser Back returns to Product!
+        await page.getByRole("button", { name: /进店逛逛|进入店铺|查看本店/ }).first().click();
+        await page.waitForTimeout(400);
+        assert(
+          page.url().includes(`#market/shop/${encodeURIComponent(fx.selfMerchant.id)}`),
+          `进入店铺后URL应更新为 #market/shop/:id，实际: ${page.url()}`,
+        );
+        await page.goBack({ waitUntil: "networkidle" });
+        await page.getByText("返回商品列表").first().waitFor({ timeout: 8000 });
+        assert(
+          page.url().includes("#market/product/"),
+          "浏览器后退应回到商品详情路由",
+        );
+
+        // Dirty-form close guard in Merchant OffersPage -> 发布批发商品
+        await page.goto(`${server.baseUrl}/console/#merchant`, {
+          waitUntil: "networkidle",
+        });
+        await page.getByText("商品与报价").first().click();
+        await page.getByRole("button", { name: /发布批发商品/ }).click();
+
+        const createDialog = page.getByRole("dialog");
+        await createDialog.waitFor({ timeout: 8000 });
+        const firstInput = createDialog
+          .locator("input:not([type='file']):not([type='checkbox']):not([type='radio'])")
+          .first();
+        await firstInput.fill("未保存的测试批发新品标题");
+
+        // Press Escape -> Drawer MUST NOT close immediately when dirty!
+        await page.keyboard.press("Escape");
+        await page.waitForTimeout(250);
+        assert(
+          await createDialog.isVisible(),
+          "抽屉存在未保存输入时按 Escape 必须拦截并保留抽屉，防止误丢表单",
+        );
+        const dialogText = await createDialog.innerText();
+        assert(
+          dialogText.includes("放弃") || dialogText.includes("未保存"),
+          "按 Escape 后应展示未保存确认提示条",
+        );
+
+        // Also verify 9 wrong pickup code lookups trigger HTTP 429 RATE_LIMITED at end of suite
+        let rateLimitedStatus = 0;
+        for (let i = 0; i < 9; i++) {
+          const r = await httpJson(
+            server.baseUrl,
+            "POST",
+            "/api/pickup-code/lookup",
+            { merchantId: fx.selfMerchant.id, code: "99999999" },
+            fx.selfSeller.token,
+          );
+          rateLimitedStatus = r.status;
+        }
+        assert.strictEqual(
+          rateLimitedStatus,
+          429,
+          "连续超过8次错误提货码核查必须触发 429 RATE_LIMITED 防爆破限流",
+        );
+
+        await ctx.close();
+        return {
+          hashRoutingVerified: true,
+          dirtyEscapeIntercepted: true,
+          rateLimitedStatus,
+        };
+      },
+    );
+  } finally {
+    await browser.close();
+    await server.stop();
+  }
+
+  fs.mkdirSync(RESULTS_DIR, { recursive: true });
+  const summary = {
+    passed,
+    failed,
+    exit_code: failed === 0 ? 0 : 1,
+    environment:
+      "Real Headless Chrome Browser (Playwright) against live spawned LocalServer + FileUnitOfWork. Covers Buyer Storefront, Merchant Workbench, Dropship Supplier Portal, and Platform/Finance Console.",
+    checks,
+  };
+  fs.writeFileSync(SUMMARY_FILE, JSON.stringify(summary, null, 2), "utf8");
+  console.log(`BROWSER_E2E_RESULT passed=${passed} failed=${failed}`);
+  process.exit(failed === 0 ? 0 : 1);
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

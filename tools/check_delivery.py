@@ -116,15 +116,27 @@ def check_web_package_hygiene():
         )
 
 
-def check_runtime_summaries(require_results: bool):
+def check_runtime_summaries(require_results: bool, require_browser: bool = False):
+    browser_summary = R / 'verification/results/browser-e2e-summary.json'
+    if (require_browser or os.environ.get('CI', '').lower() == 'true') and not browser_summary.is_file():
+        subprocess.run(
+            ['node', str(R / 'verification/js/live-behavioral-e2e.cjs'), '--spawn'],
+            cwd=R,
+            check=True,
+            capture_output=True,
+            text=True,
+            encoding='utf-8',
+            errors='replace',
+        )
     summaries = {
-        'core': R / 'verification/results/core-summary.json',
-        'http': R / 'verification/results/http-summary.json',
-        'client': R / 'verification/results/client-summary.json',
+        'core': (R / 'verification/results/core-summary.json', require_results),
+        'http': (R / 'verification/results/http-summary.json', require_results),
+        'client': (R / 'verification/results/client-summary.json', require_results),
+        'browser': (browser_summary, require_browser or os.environ.get('CI', '').lower() == 'true'),
     }
-    for name, path in summaries.items():
+    for name, (path, must_exist) in summaries.items():
         if not path.is_file():
-            if require_results:
+            if must_exist:
                 raise AssertionError(f'Missing required verification summary: {path.relative_to(R)}')
             continue
         data = json.loads(path.read_text(encoding='utf-8'))
@@ -140,8 +152,14 @@ def main() -> int:
         action='store_true',
         help='要求 verification/results/{core,http,client}-summary.json 均已生成且 0 失败（CI 环境自动开启）',
     )
+    parser.add_argument(
+        '--require-browser',
+        action='store_true',
+        help='要求 verification/results/browser-e2e-summary.json 已生成且 0 失败（CI 环境自动执行）',
+    )
     args = parser.parse_args()
     require_results = args.require_results or os.environ.get('CI', '').lower() == 'true'
+    require_browser = args.require_browser or os.environ.get('CI', '').lower() == 'true'
 
     for p in files('.json'):
         check('JSON ' + str(p.relative_to(R)), lambda p=p: json.loads(p.read_text(encoding='utf-8')))
@@ -178,7 +196,7 @@ def main() -> int:
     check('OpenAPI commands / paths / SDD registry sync', check_contracts_and_sdd)
     check('Dockerfile jar matches POM version', check_dockerfile_version)
     check('Admin-web pinned versions and oxlint gate', check_web_package_hygiene)
-    check('Verification runtime summaries clean', lambda: check_runtime_summaries(require_results))
+    check('Verification runtime summaries clean', lambda: check_runtime_summaries(require_results, require_browser))
 
     fail = sum(x['result'] == 'FAIL' for x in results)
     result = {

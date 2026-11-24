@@ -2455,6 +2455,159 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
       assert(mpQuotes.includes("appointments"), "mini-program quotes page must wire viewing appointments");
     },
   );
+  await test(
+    "C040",
+    "双向命令全量覆盖门禁与小程序原子加购/事务清车/改价二次确认行为校验",
+    async () => {
+      // 1. 双向命令覆盖门禁：后端注册表 70 个命令除历史兼容别名 merchant.member（已被 role.binding 替代）外，必须在四端手写业务源码中真实接入
+      const cmdRegistry = JSON.parse(
+        fs.readFileSync(path.join(root, "docs/api/command-registry.json"), "utf8"),
+      );
+      const walkHandwritten = (dir, exts) =>
+        fs
+          .readdirSync(dir, { withFileTypes: true })
+          .flatMap((entry) => {
+            if (entry.name === "generated" || entry.name === "node_modules" || entry.name === "dist") {
+              return [];
+            }
+            const full = path.join(dir, entry.name);
+            if (entry.isDirectory()) return walkHandwritten(full, exts);
+            return exts.some((ext) => entry.name.endsWith(ext)) ? [full] : [];
+          });
+      const allClientSrc = [
+        ...walkHandwritten(webSrcRoot, [".ts", ".tsx"]),
+        ...walkHandwritten(mini, [".js"]),
+      ]
+        .map((f) => fs.readFileSync(f, "utf8"))
+        .join("\n");
+      const documentedLegacyAliases = new Set(["merchant.member"]);
+      const unwired = Object.keys(cmdRegistry).filter(
+        (cmd) =>
+          !documentedLegacyAliases.has(cmd) &&
+          !allClientSrc.includes(`"${cmd}"`) &&
+          !allClientSrc.includes(`'${cmd}'`),
+      );
+      assert.deepStrictEqual(
+        unwired,
+        [],
+        `后端命令注册表存在未接入前端UI的孤儿命令: ${unwired.join(", ")}`,
+      );
+
+      // 2. 小程序详情页加购走 cart.batchChange 增量 delta（不覆盖原车内件数）
+      const batchCalls = [];
+      const detailPage = mockPage("detail", {
+        request: async (url) => {
+          if (url === "/api/catalog/lst_mp_1") {
+            return {
+              id: "lst_mp_1",
+              scene: "WHOLESALE",
+              title: "加厚封箱胶带",
+              merchantId: "mer_1",
+              merchantName: "自营仓",
+              sellerType: "SELF_OPERATED",
+              unit: "箱",
+              minOrderQty: 2,
+              purchaseStep: 1,
+              priceCents: 2000,
+              available: 50,
+              tiers: [{ threshold: 1, unitPriceCents: 2000 }],
+              deliveryMethods: ["SHIP"],
+              images: [],
+            };
+          }
+          return { items: [] };
+        },
+        command: async (name, body) => {
+          if (name === "cart.batchChange") {
+            batchCalls.push(JSON.parse(JSON.stringify(body)));
+            return { version: 2, items: [{ listingId: "lst_mp_1", quantity: 8, selected: true }] };
+          }
+          return {};
+        },
+      });
+      detailPage.onLoad({ id: "lst_mp_1" });
+      await detailPage.load("lst_mp_1");
+      detailPage.setData({ qty: 3 });
+      await detailPage.add();
+      assert.strictEqual(batchCalls.length, 1);
+      assert.strictEqual(batchCalls[0].items[0].delta, 3);
+
+      // 3. 小程序结算页携带 fromCart 并在重核价金额变化时阻断自动提交、要求买家二次确认
+      let previewSeq = 0;
+      let placeCount = 0;
+      const mpCheckoutPage = mockPage("checkout", {
+        request: async (url) => {
+          if (url === "/api/catalog/lst_mp_1") {
+            return {
+              id: "lst_mp_1",
+              scene: "WHOLESALE",
+              title: "加厚封箱胶带",
+              merchantId: "mer_1",
+              merchantName: "自营仓",
+              sellerType: "SELF_OPERATED",
+              deliveryMethods: ["SHIP"],
+              tiers: [{ threshold: 1, unitPriceCents: 2000 }],
+              priceCents: 2000,
+            };
+          }
+          if (url === "/api/shops/mer_1" || url === "/api/catalog/shops/mer_1") {
+            return {
+              merchantId: "mer_1",
+              legalName: "浙江易富路自营供应链有限公司",
+              shopName: "自营仓",
+              sellerType: "SELF_OPERATED",
+              pickupPoints: [],
+            };
+          }
+          return { items: [] };
+        },
+        command: async (name, body) => {
+          if (name === "checkout.preview") {
+            assert.strictEqual(body.fromCart, true, "购物车进入结算须携带 fromCart: true");
+            previewSeq += 1;
+            const goods = previewSeq === 1 ? 4000 : 5000;
+            return {
+              id: `quo_${previewSeq}`,
+              goodsCents: goods,
+              freightCents: 600,
+              totalCents: goods + 600,
+              expiresAt: "2027-02-01T12:00:00Z",
+              lines: [{ listingId: "lst_mp_1", title: "加厚封箱胶带", quantity: 2, goodsCents: goods }],
+              pricingBreakdown: [],
+            };
+          }
+          if (name === "order.place") {
+            if (previewSeq === 1) {
+              const err = new Error("CHECKOUT_CHANGED_REPREVIEW");
+              err.code = "CHECKOUT_CHANGED_REPREVIEW";
+              throw err;
+            }
+            placeCount += 1;
+            return { id: "ord_mp_ok" };
+          }
+          return {};
+        },
+      });
+      mpCheckoutPage._storage.set("market.checkout.selections", [
+        { listingId: "lst_mp_1", quantity: 2, quotationId: "" },
+      ]);
+      mpCheckoutPage._storage.set("market.checkout.fromCart", true);
+      mpCheckoutPage.onLoad({});
+      await new Promise((r) => setTimeout(r, 20));
+      mpCheckoutPage.setData({
+        receiver: "林采购",
+        phone: "13800001111",
+        address: "杭州市萧山区1号",
+      });
+      await mpCheckoutPage.preview();
+      assert.strictEqual(mpCheckoutPage.data.quote.totalCents, 4600);
+      await mpCheckoutPage.submit();
+      assert.strictEqual(placeCount, 0, "价格变动时第1次点击不得直接创建订单");
+      assert(Boolean(mpCheckoutPage.data.priceDiffNotice), "必须设置 priceDiffNotice 提示买家确认新价");
+      await mpCheckoutPage.submit();
+      assert.strictEqual(placeCount, 1, "买家二次点击确认后方可提交新价格订单");
+    },
+  );
   const result = {
     passed: pass,
     failed: fail,
