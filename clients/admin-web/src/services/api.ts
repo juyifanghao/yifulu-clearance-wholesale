@@ -28,10 +28,52 @@ import {
   shortId,
 } from "../components/ui";
 
-type Page<T> = { items: T[]; nextCursor?: string | null };
+export type Page<T> = { items: T[]; nextCursor?: string | null };
 
+export interface QueryOptions {
+  cursor?: string;
+  orderId?: string;
+  enrich?: boolean;
+}
+
+const MAX_BLOB_CACHE_ENTRIES = 160;
 const evidenceUrlCache = new Map<string, string>();
 const orderMediaCache = new Map<string, string>();
+const orderMediaInflight = new Map<string, Promise<string | undefined>>();
+const pendingCommandKeys = new Map<string, string>();
+
+const putBoundedBlobCache = (
+  cache: Map<string, string>,
+  key: string,
+  objectUrl: string,
+) => {
+  const existing = cache.get(key);
+  if (existing && existing !== objectUrl) {
+    URL.revokeObjectURL(existing);
+  }
+  cache.delete(key);
+  cache.set(key, objectUrl);
+  while (cache.size > MAX_BLOB_CACHE_ENTRIES) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey === undefined) break;
+    const oldestUrl = cache.get(oldestKey);
+    cache.delete(oldestKey);
+    if (oldestUrl) URL.revokeObjectURL(oldestUrl);
+  }
+};
+
+const clearSessionCaches = () => {
+  pendingCommandKeys.clear();
+  orderMediaInflight.clear();
+  for (const url of evidenceUrlCache.values()) {
+    URL.revokeObjectURL(url);
+  }
+  evidenceUrlCache.clear();
+  for (const url of orderMediaCache.values()) {
+    URL.revokeObjectURL(url);
+  }
+  orderMediaCache.clear();
+};
 
 const extractSnapshotFirstImage = (
   scene: string,
@@ -127,9 +169,20 @@ const errorMessages: Record<string, string> = {
   AFTERSALES_NOT_APPROVED: "售后单尚未审核通过，暂不可生成退款单",
   INVALID_PLATFORM_ROLES: "仅支持授予审核员、财务核验员或客服专员角色",
   ADMIN_CANNOT_BE_CHANGED_HERE: "系统管理员角色受保护，不可在此处变更",
+  SELF_DISABLE_FORBIDDEN: "不能停用当前正在登录的管理员账号",
   ROLE_CODE_CONFLICT: "该角色编码在当前作用域下已存在",
   ROLE_SCOPE_MISMATCH: "角色作用域与绑定目标不匹配",
   ROLE_DISABLED: "目标角色已停用，无法新增启用绑定",
+  ORDER_NOT_CLOSING: "当前订单未处于待核实关单状态，请刷新查看最新状态",
+  CHANNEL_CLOSE_ADAPTER_REQUIRED:
+    "微信支付订单由渠道自动关单核对，无需人工确认未付",
+  PAYMENT_ORDER_MISMATCH: "收款单与关联订单不匹配，请刷新后重试",
+  RESERVATION_NOT_ACTIVE: "订单库存锁定已释放或已变更，请刷新后核实",
+  ORDER_NOT_PAYMENT_EXCEPTION: "当前订单未处于异常收款状态，请刷新后核实",
+  PAYMENT_NOT_CONFIRMED: "关联收款单尚未确认入账，无法登记异常退款",
+  INVOICE_NOT_RED_FLUSH_REQUIRED: "当前发票记录无需红冲或已完成红冲登记",
+  RED_FLUSH_INVOICE_NO_DUPLICATE: "红字发票号码不能与原蓝字发票号码相同",
+  INVOICE_ALREADY_EXISTS: "该订单已存在有效开票记录，不可重复提交",
 };
 
 const unwrap = async <T>(response: Response): Promise<T> => {
@@ -138,6 +191,7 @@ const unwrap = async <T>(response: Response): Promise<T> => {
     if (response.status === 401) {
       token = "";
       sessionStorage.removeItem(tokenKey);
+      clearSessionCaches();
       window.dispatchEvent(new CustomEvent("market-auth-expired"));
     }
     const code = typeof body?.code === "string" ? body.code : "";
@@ -173,13 +227,35 @@ const request = async <T>(path: string, init: RequestInit = {}): Promise<T> => {
 const command = async <N extends CommandName, T = unknown>(
   name: N,
   payload: CommandPayloads[N],
-  key = crypto.randomUUID(),
-): Promise<T> =>
-  request<T>(`/api/commands/${name}`, {
-    method: "POST",
-    headers: { "Idempotency-Key": key },
-    body: JSON.stringify(payload),
-  });
+  explicitKey?: string,
+): Promise<T> => {
+  const serialized = JSON.stringify(payload);
+  const fingerprint = `${name}:${serialized}`;
+  const idempotencyKey =
+    explicitKey ?? pendingCommandKeys.get(fingerprint) ?? crypto.randomUUID();
+  if (!explicitKey) {
+    pendingCommandKeys.set(fingerprint, idempotencyKey);
+  }
+  try {
+    const result = await request<T>(`/api/commands/${name}`, {
+      method: "POST",
+      headers: { "Idempotency-Key": idempotencyKey },
+      body: serialized,
+    });
+    if (!explicitKey) {
+      pendingCommandKeys.delete(fingerprint);
+    }
+    return result;
+  } catch (err) {
+    if (!explicitKey) {
+      const status = (err as { status?: number } | undefined)?.status;
+      if (typeof status === "number" && status >= 400 && status < 500) {
+        pendingCommandKeys.delete(fingerprint);
+      }
+    }
+    throw err;
+  }
+};
 
 const text = (value: unknown, fallback = "") =>
   value == null ? fallback : String(value);
@@ -227,9 +303,19 @@ const mapMerchant = (raw: any): Merchant => {
   const rawCats = Array.isArray(raw.categories)
     ? raw.categories.map((c: unknown) => text(c)).filter(Boolean)
     : [];
+  const enrichedShopName = text(raw._shopName).trim();
+  const displayName =
+    enrichedShopName || text(raw.legalName, "未命名商家");
+  const enrichedPhone = text(raw._servicePhone || raw.servicePhone).trim();
+  const pickupCount =
+    raw._pickupPointCount != null
+      ? Number(raw._pickupPointCount)
+      : raw.pickupPointCount != null
+        ? Number(raw.pickupPointCount)
+        : undefined;
   return {
     id: text(raw.id),
-    name: text(raw.legalName, "未命名商家"),
+    name: displayName,
     owner: ownerId ? `账号 ${shortId(ownerId, 6)}` : "主账号",
     ownerId,
     categories: rawCats,
@@ -242,8 +328,10 @@ const mapMerchant = (raw: any): Merchant => {
     reason: text(raw.reason),
     products: Number(raw.products ?? 0),
     paidAmount: Number(raw.paidAmount ?? 0),
+    servicePhone: enrichedPhone || undefined,
+    pickupPointCount: pickupCount,
     joinedAt: raw.createdAt ? text(raw.createdAt).slice(0, 10) : "已核准",
-    logo: firstChar(text(raw.legalName, "商")),
+    logo: firstChar(displayName || "商"),
   };
 };
 
@@ -255,6 +343,7 @@ const mapProduct = (
   index: number,
   sellerType?: SellerType,
   merchantActive = true,
+  stockRestricted = false,
 ): Product => {
   const scene = text(listing.scene, "CLEARANCE").toUpperCase();
   const mode: ProductMode = scene === "WHOLESALE" ? "wholesale" : "clearance";
@@ -276,9 +365,12 @@ const mapProduct = (
     saleMode === "TAKE_ALL"
       ? 1
       : Number(detail?.assets?.[0]?.quantity ?? 0);
-  const onHand =
-    inventory != null ? Number(inventory.onHand ?? 0) : fallbackOnHand;
-  const reserved = Number(inventory?.reserved ?? 0);
+  const onHand = stockRestricted
+    ? 0
+    : inventory != null
+      ? Number(inventory.onHand ?? 0)
+      : fallbackOnHand;
+  const reserved = stockRestricted ? 0 : Number(inventory?.reserved ?? 0);
   const specs = detail?.specs && typeof detail.specs === "object"
     ? Object.entries(detail.specs)
         .map(([key, value]) => `${key}：${text(value)}`)
@@ -318,7 +410,8 @@ const mapProduct = (
     sellerType,
     category: text(detail?.category, "GENERAL"),
     price: centsToYuan(priceCents),
-    stock: Math.max(0, onHand - reserved),
+    stock: stockRestricted ? 0 : Math.max(0, onHand - reserved),
+    stockRestricted: stockRestricted || undefined,
     sold: Number(inventory?.sold ?? 0),
     updatedAt: rawUpdated
       ? rawUpdated.replace("T", " ").slice(0, 16)
@@ -453,8 +546,16 @@ const mapOrder = (raw: any, merchantNames: Map<string, string>): Order => {
   const firstEvidenceId =
     orderLines.find((line: { evidenceId?: string }) => Boolean(line.evidenceId))
       ?.evidenceId ?? "";
+  const orderId = text(raw.id);
+  const cachedThumb =
+    firstEvidenceId && orderId
+      ? orderMediaCache.get(`${orderId}:${firstEvidenceId}`)
+      : undefined;
+  if (cachedThumb && orderLines[0] && !orderLines[0].imageUrl) {
+    orderLines[0].imageUrl = cachedThumb;
+  }
   return {
-    id: text(raw.id),
+    id: orderId,
     buyer: formatBuyerContact(receiver, phone, "采购客户"),
     buyerId: text(raw.ownerId),
     merchant:
@@ -474,6 +575,7 @@ const mapOrder = (raw: any, merchantNames: Map<string, string>): Order => {
     state,
     paymentState,
     version: Number(raw.version ?? 0),
+    imageUrl: cachedThumb,
     evidenceId: firstEvidenceId || undefined,
     lines: orderLines,
     deliveryInfo: {
@@ -493,13 +595,17 @@ const mapOrder = (raw: any, merchantNames: Map<string, string>): Order => {
 };
 
 const mapQuote = (raw: any, lot?: any): Quote => {
+  const resolvedLot = lot ?? raw?._lot;
   const quantity = Number(raw.quantity ?? 0);
   const ownerId = text(raw.ownerId);
+  const enrichedTitle = text(raw?._lotTitle).trim();
+  const enrichedUnit = text(raw?._lotUnit).trim();
   return {
     id: text(raw.id),
     buyer: ownerId ? `采购商 #${shortCode(ownerId, 6)}` : "采购客户",
     buyerId: ownerId,
-    product: text(lot?.title, "清仓商品批次"),
+    product:
+      enrichedTitle || text(resolvedLot?.title, "清仓商品批次"),
     quantity,
     target:
       quantity > 0 ? centsToYuan(raw.goodsTotalCents) / quantity : 0,
@@ -517,8 +623,11 @@ const mapQuote = (raw: any, lot?: any): Quote => {
     version: Number(raw.version ?? 0),
     saleMode: text(raw.saleMode),
     message: text(raw.message),
-    unit: text(lot?.assets?.[0]?.unit, "件"),
-    region: text(lot?.disclosure?.publicLocation, "仓配直发 / 门店自提"),
+    unit: enrichedUnit || text(resolvedLot?.assets?.[0]?.unit, "件"),
+    region: text(
+      resolvedLot?.disclosure?.publicLocation ?? resolvedLot?.publicLocation,
+      "仓配直发 / 门店自提",
+    ),
     createdAt: text(raw.createdAt, "").replace("T", " ").slice(0, 16) || "近期提交",
     expectedDelivery: "报价确认后安排交接",
   };
@@ -537,6 +646,7 @@ const allocationTotalCents = (allocation: any): number => {
 };
 
 const mapAfterSales = (raw: any, order?: any): AfterSalesItem => {
+  const resolvedOrder = order ?? raw?._order;
   const state = text(raw.state);
   const status: AfterSalesItem["status"] =
     state === "APPLIED"
@@ -546,7 +656,7 @@ const mapAfterSales = (raw: any, order?: any): AfterSalesItem => {
         : ["REFUNDED", "CLOSED"].includes(state)
           ? "已处理"
           : "处理中";
-  const lines = Array.isArray(order?.lines) ? order.lines : [];
+  const lines = Array.isArray(resolvedOrder?.lines) ? resolvedOrder.lines : [];
   const totalCents = allocationTotalCents(raw.allocation);
   const timeline = Array.isArray(raw.timeline)
     ? raw.timeline.map((entry: any) => ({
@@ -560,10 +670,10 @@ const mapAfterSales = (raw: any, order?: any): AfterSalesItem => {
     : [];
   const ownerId = text(raw.ownerId);
   const fallbackBuyer = ownerId ? `采购商 #${shortCode(ownerId, 6)}` : "采购客户";
-  const buyerLabel = order?.delivery
+  const buyerLabel = resolvedOrder?.delivery
     ? formatBuyerContact(
-        text(order.delivery.receiver),
-        text(order.delivery.phone),
+        text(resolvedOrder.delivery.receiver),
+        text(resolvedOrder.delivery.phone),
         fallbackBuyer,
       )
     : fallbackBuyer;
@@ -596,18 +706,49 @@ const mapAfterSales = (raw: any, order?: any): AfterSalesItem => {
   };
 };
 
+const mapAuditLogItem = (item: any): AuditLogItem => ({
+  id: text(item.id),
+  version: Number(item.version ?? 0),
+  ownerId: text(item.ownerId),
+  merchantId: text(item.merchantId),
+  command: text(item.command),
+  targetType: text(item.targetType),
+  targetId: text(item.targetId),
+  requestKey: text(item.requestKey),
+  occurredAt: text(item.occurredAt, "—").replace("T", " ").slice(0, 19),
+});
+
+const buildMerchantNameMap = (
+  items?: Array<Merchant | Product>,
+): Map<string, string> => {
+  const map = new Map<string, string>();
+  if (!items) return map;
+  for (const item of items) {
+    if ("merchantName" in item) {
+      if (item.merchantId && item.merchantName) {
+        map.set(item.merchantId, item.merchantName);
+      }
+    } else if (item.id && item.name) {
+      map.set(item.id, item.name);
+    }
+  }
+  return map;
+};
+
 export const api = {
   isLive: () => liveMode,
   hasSession: () => Boolean(token),
   clearSession: () => {
     token = "";
     sessionStorage.removeItem(tokenKey);
+    clearSessionCaches();
   },
   async login(login: string, password: string): Promise<LiveSession> {
     const result = await request<LiveSession>("/api/auth/login", {
       method: "POST",
       body: JSON.stringify({ login, password }),
     });
+    clearSessionCaches();
     token = result.token;
     sessionStorage.setItem(tokenKey, token);
     return result;
@@ -617,6 +758,7 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ login, password }),
     });
+    clearSessionCaches();
     token = result.token;
     sessionStorage.setItem(tokenKey, token);
     return result;
@@ -640,11 +782,15 @@ export const api = {
     merchantId?: string,
     state?: string,
     supplierId?: string,
+    options?: QueryOptions,
   ): Promise<Page<T>> {
     const params = new URLSearchParams({ view, scope });
     if (merchantId) params.set("merchantId", merchantId);
     if (supplierId) params.set("supplierId", supplierId);
     if (state) params.set("state", state);
+    if (options?.cursor) params.set("cursor", options.cursor);
+    if (options?.orderId) params.set("orderId", options.orderId);
+    if (options?.enrich) params.set("enrich", "true");
     return request<Page<T>>(`/api/query?${params.toString()}`);
   },
   async loadDashboard(
@@ -675,7 +821,16 @@ export const api = {
     return evidenceId ? evidenceUrlCache.get(evidenceId) : undefined;
   },
   cacheEvidenceUrl(evidenceId: string, objectUrl: string) {
-    if (evidenceId && objectUrl) evidenceUrlCache.set(evidenceId, objectUrl);
+    if (evidenceId && objectUrl) {
+      putBoundedBlobCache(evidenceUrlCache, evidenceId, objectUrl);
+    }
+  },
+  getCachedOrderMediaUrl(
+    orderId?: string | null,
+    evidenceId?: string | null,
+  ): string | undefined {
+    if (!orderId || !evidenceId) return undefined;
+    return orderMediaCache.get(`${orderId}:${evidenceId}`);
   },
   async fetchOrderMediaObjectUrl(
     orderId: string,
@@ -685,53 +840,92 @@ export const api = {
     const cacheKey = `${orderId}:${evidenceId}`;
     const hit = orderMediaCache.get(cacheKey);
     if (hit) return hit;
-    const headers = new Headers();
-    if (token) headers.set("Authorization", `Bearer ${token}`);
-    try {
-      const response = await fetch(
-        `${configuredBase}/api/order-media/${encodeURIComponent(orderId)}/${encodeURIComponent(evidenceId)}`,
-        { headers, credentials: "include" },
+    const pending = orderMediaInflight.get(cacheKey);
+    if (pending) return pending;
+    const reqToken = token;
+    const task = (async () => {
+      const headers = new Headers();
+      if (reqToken) headers.set("Authorization", `Bearer ${reqToken}`);
+      try {
+        const response = await fetch(
+          `${configuredBase}/api/order-media/${encodeURIComponent(orderId)}/${encodeURIComponent(evidenceId)}`,
+          { headers, credentials: "include" },
+        );
+        if (!response.ok) return undefined;
+        const blob = await response.blob();
+        if (token !== reqToken) return undefined;
+        const url = URL.createObjectURL(blob);
+        putBoundedBlobCache(orderMediaCache, cacheKey, url);
+        return url;
+      } catch {
+        return undefined;
+      } finally {
+        orderMediaInflight.delete(cacheKey);
+      }
+    })();
+    orderMediaInflight.set(cacheKey, task);
+    return task;
+  },
+  async loadMerchantsPage(
+    scope: "platform" | "merchant" = "platform",
+    merchantId?: string,
+    options?: { cursor?: string },
+  ): Promise<Page<Merchant>> {
+    const page = await this.query<any>(
+      "merchants",
+      scope,
+      merchantId,
+      undefined,
+      undefined,
+      { enrich: true, cursor: options?.cursor },
+    );
+    const items = page.items.map(mapMerchant);
+    const needsFallbackShop =
+      liveMode &&
+      scope === "platform" &&
+      page.items.some((raw) => !("_shopName" in raw) && !("_storefront" in raw));
+    if (needsFallbackShop) {
+      await Promise.all(
+        items.map(async (m) => {
+          if (m.status !== "ACTIVE") return;
+          const shop = await this.loadShop(m.id);
+          if (!shop) return;
+          if (shop.shopName) {
+            m.name = shop.shopName;
+            m.logo = firstChar(shop.shopName);
+          }
+          if (shop.servicePhone) m.servicePhone = shop.servicePhone;
+          const pts = (shop as ShopInfo & { pickupPoints?: unknown[] })
+            .pickupPoints;
+          if (Array.isArray(pts)) m.pickupPointCount = pts.length;
+        }),
       );
-      if (!response.ok) return undefined;
-      const blob = await response.blob();
-      const url = URL.createObjectURL(blob);
-      orderMediaCache.set(cacheKey, url);
-      return url;
-    } catch {
-      return undefined;
     }
+    return { items, nextCursor: page.nextCursor ?? null };
   },
   async loadMerchants(
     scope: "platform" | "merchant" = "platform",
     merchantId?: string,
+    options?: { cursor?: string },
   ): Promise<Merchant[]> {
-    const page = await this.query("merchants", scope, merchantId);
-    const items = page.items.map(mapMerchant);
-    if (!liveMode || scope !== "platform") return items;
-    await Promise.all(
-      items.map(async (m) => {
-        if (m.status !== "ACTIVE") return;
-        const shop = await this.loadShop(m.id);
-        if (!shop) return;
-        if (shop.shopName) {
-          m.name = shop.shopName;
-          m.logo = firstChar(shop.shopName);
-        }
-        if (shop.servicePhone) m.servicePhone = shop.servicePhone;
-        const pts = (shop as ShopInfo & { pickupPoints?: unknown[] })
-          .pickupPoints;
-        if (Array.isArray(pts)) m.pickupPointCount = pts.length;
-      }),
-    );
-    return items;
+    const page = await this.loadMerchantsPage(scope, merchantId, options);
+    return page.items;
   },
-  async loadProducts(
+  async loadProductsPage(
     scope: "platform" | "merchant",
     merchantId: string | undefined,
     merchants: Merchant[],
-    includeInventory = true,
-  ): Promise<Product[]> {
-    const page = await this.query<any>("listings", scope, merchantId);
+    canReadInventory = true,
+    options?: { cursor?: string },
+  ): Promise<Page<Product>> {
+    const page = await this.query<any>(
+      "listings",
+      scope,
+      merchantId,
+      undefined,
+      undefined,
+      { enrich: true, cursor: options?.cursor },
+    );
     const names = new Map(merchants.map((m) => [m.id, m.name]));
     const activeFlags = new Map(
       merchants.map((m) => [m.id, m.status === "ACTIVE"]),
@@ -742,11 +936,12 @@ export const api = {
     const missingMerchantIds = Array.from(
       new Set(
         page.items
+          .filter((item) => !("_merchantName" in item) || !text(item._merchantName))
           .map((item) => text(item.merchantId))
           .filter((id) => id && !names.has(id)),
       ),
     );
-    if (missingMerchantIds.length > 0) {
+    if (liveMode && missingMerchantIds.length > 0) {
       await Promise.all(
         missingMerchantIds.map(async (id) => {
           const shop = await this.loadShop(id);
@@ -762,17 +957,45 @@ export const api = {
     }
     const mapped = await Promise.all(
       page.items.map(async (listing, index) => {
+        const hasEnriched = "_detail" in listing;
+        const mId = text(listing.merchantId);
+        if (hasEnriched) {
+          const detail = listing._detail;
+          if (!detail) return null;
+          const inventory = canReadInventory ? listing._inventory : null;
+          const stockRestricted =
+            !canReadInventory || listing._inventory == null;
+          const resolvedName =
+            text(listing._merchantName).trim() ||
+            names.get(mId) ||
+            "入驻商家";
+          const resolvedSellerType =
+            normalizeSellerType(listing._sellerType) ?? sellerTypes.get(mId);
+          const resolvedActive =
+            typeof listing._merchantActive === "boolean"
+              ? listing._merchantActive
+              : (activeFlags.get(mId) ?? true);
+          return mapProduct(
+            listing,
+            detail,
+            inventory,
+            resolvedName,
+            index,
+            resolvedSellerType,
+            resolvedActive,
+            stockRestricted,
+          );
+        }
         const kind = text(listing.scene) === "WHOLESALE" ? "offers" : "lots";
         const targetId = text(listing.targetId);
         const stockId = text(listing.stockId, targetId);
         const [detail, inventory] = await Promise.all([
           this.resource(kind, targetId).catch(() => undefined),
-          includeInventory
+          canReadInventory
             ? this.resource("inventory", stockId).catch(() => undefined)
             : Promise.resolve(undefined),
         ]);
         if (!detail) return null;
-        const mId = text(listing.merchantId);
         return mapProduct(
           listing,
           detail,
@@ -781,17 +1004,45 @@ export const api = {
           index,
           sellerTypes.get(mId),
           activeFlags.get(mId) ?? true,
+          !canReadInventory || inventory == null,
         );
       }),
     );
-    return mapped.filter((item): item is Product => item !== null);
+    return {
+      items: mapped.filter((item): item is Product => item !== null),
+      nextCursor: page.nextCursor ?? null,
+    };
   },
-  async loadOrders(
+  async loadProducts(
     scope: "platform" | "merchant",
     merchantId: string | undefined,
     merchants: Merchant[],
-  ): Promise<Order[]> {
-    const page = await this.query<any>("orders", scope, merchantId);
+    canReadInventory = true,
+    options?: { cursor?: string },
+  ): Promise<Product[]> {
+    const page = await this.loadProductsPage(
+      scope,
+      merchantId,
+      merchants,
+      canReadInventory,
+      options,
+    );
+    return page.items;
+  },
+  async loadOrdersPage(
+    scope: "platform" | "merchant",
+    merchantId: string | undefined,
+    merchants: Merchant[],
+    options?: { cursor?: string; state?: string },
+  ): Promise<Page<Order>> {
+    const page = await this.query<any>(
+      "orders",
+      scope,
+      merchantId,
+      options?.state,
+      undefined,
+      { cursor: options?.cursor },
+    );
     const nameMap = new Map(merchants.map((m) => [m.id, m.name]));
     const missingIds = Array.from(
       new Set(
@@ -808,47 +1059,83 @@ export const api = {
         }),
       );
     }
-    const mapped = page.items.map((row) => mapOrder(row, nameMap));
-    if (liveMode) {
-      await Promise.all(
-        mapped.map(async (order) => {
-          if (!order.evidenceId) return;
-          const url = await this.fetchOrderMediaObjectUrl(
-            order.id,
-            order.evidenceId,
-          );
-          if (url) {
-            order.imageUrl = url;
-            if (order.lines && order.lines[0]) {
-              order.lines[0].imageUrl = url;
-            }
-          }
-        }),
-      );
-    }
-    return mapped;
+    const items = page.items.map((row) => mapOrder(row, nameMap));
+    return { items, nextCursor: page.nextCursor ?? null };
   },
-  async loadQuotes(
+  async loadOrders(
+    scope: "platform" | "merchant",
+    merchantId: string | undefined,
+    merchants: Merchant[],
+    options?: { cursor?: string; state?: string },
+  ): Promise<Order[]> {
+    const page = await this.loadOrdersPage(scope, merchantId, merchants, options);
+    return page.items;
+  },
+  async loadOrder(
+    orderId: string,
+    contextItems?: Array<Merchant | Product>,
+  ): Promise<Order> {
+    const raw = await this.resource<any>("orders", orderId);
+    const nameMap = buildMerchantNameMap(contextItems);
+    const mId = text(raw?.merchantId);
+    if (liveMode && mId && !nameMap.has(mId)) {
+      const shop = await this.loadShop(mId);
+      if (shop?.shopName) nameMap.set(mId, shop.shopName);
+    }
+    return mapOrder(raw, nameMap);
+  },
+  async loadQuotesPage(
     scope: "platform" | "merchant",
     merchantId?: string,
-  ): Promise<Quote[]> {
-    const page = await this.query<any>("quotes", scope, merchantId);
-    return Promise.all(
+    options?: { cursor?: string },
+  ): Promise<Page<Quote>> {
+    const page = await this.query<any>(
+      "quotes",
+      scope,
+      merchantId,
+      undefined,
+      undefined,
+      { enrich: true, cursor: options?.cursor },
+    );
+    const items = await Promise.all(
       page.items.map(async (row) => {
+        if ("_lot" in row || "_lotTitle" in row) {
+          return mapQuote(row, row._lot);
+        }
         const lot = await this.resource<any>("lots", text(row.lotId)).catch(
           () => undefined,
         );
         return mapQuote(row, lot);
       }),
     );
+    return { items, nextCursor: page.nextCursor ?? null };
   },
-  async loadAfterSales(
+  async loadQuotes(
     scope: "platform" | "merchant",
     merchantId?: string,
-  ): Promise<AfterSalesItem[]> {
-    const page = await this.query<any>("aftersales", scope, merchantId);
-    return Promise.all(
+    options?: { cursor?: string },
+  ): Promise<Quote[]> {
+    const page = await this.loadQuotesPage(scope, merchantId, options);
+    return page.items;
+  },
+  async loadAfterSalesPage(
+    scope: "platform" | "merchant",
+    merchantId?: string,
+    options?: { cursor?: string },
+  ): Promise<Page<AfterSalesItem>> {
+    const page = await this.query<any>(
+      "aftersales",
+      scope,
+      merchantId,
+      undefined,
+      undefined,
+      { enrich: true, cursor: options?.cursor },
+    );
+    const items = await Promise.all(
       page.items.map(async (row) => {
+        if ("_order" in row) {
+          return mapAfterSales(row, row._order);
+        }
         const order = await this.resource<any>(
           "orders",
           text(row.orderId),
@@ -856,6 +1143,15 @@ export const api = {
         return mapAfterSales(row, order);
       }),
     );
+    return { items, nextCursor: page.nextCursor ?? null };
+  },
+  async loadAfterSales(
+    scope: "platform" | "merchant",
+    merchantId?: string,
+    options?: { cursor?: string },
+  ): Promise<AfterSalesItem[]> {
+    const page = await this.loadAfterSalesPage(scope, merchantId, options);
+    return page.items;
   },
   async uploadEvidence(
     file: File,
@@ -881,7 +1177,7 @@ export const api = {
       },
     );
     if (purpose === "PRODUCT" && mediaType.startsWith("image/") && uploaded?.id) {
-      evidenceUrlCache.set(uploaded.id, URL.createObjectURL(file));
+      putBoundedBlobCache(evidenceUrlCache, uploaded.id, URL.createObjectURL(file));
     }
     return uploaded;
   },
@@ -1275,19 +1571,43 @@ export const api = {
       updatedAt: "刚刚",
     };
   },
-  async loadAuditLogs(): Promise<AuditLogItem[]> {
-    const page = await this.query<any>("audit", "platform");
-    return page.items.map((item: any) => ({
-      id: text(item.id),
-      version: Number(item.version ?? 0),
-      ownerId: text(item.ownerId),
-      merchantId: text(item.merchantId),
-      command: text(item.command),
-      targetType: text(item.targetType),
-      targetId: text(item.targetId),
-      requestKey: text(item.requestKey),
-      occurredAt: text(item.occurredAt, "—").replace("T", " ").slice(0, 19),
-    }));
+  async loadFinanceViewPage<T = any>(
+    view:
+      | "payments"
+      | "vouchers"
+      | "refunds"
+      | "reconciliation"
+      | "invoices"
+      | "wechatShipping",
+    options?: { cursor?: string; state?: string; orderId?: string },
+  ): Promise<Page<T>> {
+    const page = await this.query<T>(
+      view,
+      "platform",
+      undefined,
+      options?.state,
+      undefined,
+      { cursor: options?.cursor, orderId: options?.orderId },
+    );
+    return { items: page.items, nextCursor: page.nextCursor ?? null };
+  },
+  async loadAuditLogsPage(cursor?: string): Promise<Page<AuditLogItem>> {
+    const page = await this.query<any>(
+      "audit",
+      "platform",
+      undefined,
+      undefined,
+      undefined,
+      { cursor },
+    );
+    return {
+      items: page.items.map(mapAuditLogItem),
+      nextCursor: page.nextCursor ?? null,
+    };
+  },
+  async loadAuditLogs(cursor?: string): Promise<AuditLogItem[]> {
+    const page = await this.loadAuditLogsPage(cursor);
+    return page.items;
   },
   async runSystemJobs(): Promise<SystemJobsResult> {
     return request<SystemJobsResult>("/api/admin/run-jobs", {

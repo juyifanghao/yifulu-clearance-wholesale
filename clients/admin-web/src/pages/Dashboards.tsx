@@ -1,4 +1,5 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { api } from "../services/api";
 import type {
   AfterSalesItem,
   DashboardSummary,
@@ -575,7 +576,9 @@ export function MerchantDashboard({
   const pendingShipments = merchantOrders.filter(
     (item) => item.status === "待发货",
   ).length;
-  const lowStock = merchantProducts.filter((item) => item.stock < 10).length;
+  const lowStock = merchantProducts.filter(
+    (item) => !item.stockRestricted && item.stock < 10,
+  ).length;
   const pendingAfterSales = afterSales.filter(
     (item) => item.status === "待处理" || item.status === "处理中",
   ).length;
@@ -724,6 +727,35 @@ export function OrderMiniTable({
   orders: Order[];
   products?: Product[];
 }) {
+  const [lazyThumbs, setLazyThumbs] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    if (!api.isLive() || orders.length === 0) return;
+    let cancelled = false;
+    for (const order of orders.slice(0, 5)) {
+      if (!order.evidenceId || order.imageUrl) continue;
+      const firstLine = order.lines?.[0];
+      const matched = products.find(
+        (p) =>
+          (firstLine?.listingId && p.listingId === firstLine.listingId) ||
+          (firstLine?.stockId && p.id === firstLine.stockId) ||
+          (firstLine?.title && p.title === firstLine.title),
+      );
+      if (matched?.imageUrl) continue;
+      if (lazyThumbs[order.id]) continue;
+      void api
+        .fetchOrderMediaObjectUrl(order.id, order.evidenceId)
+        .then((url) => {
+          if (!cancelled && url) {
+            setLazyThumbs((prev) => ({ ...prev, [order.id]: url }));
+          }
+        });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [orders, products, lazyThumbs]);
+
   return (
     <div className="mini-order-table">
       <div className="table-head">
@@ -733,7 +765,10 @@ export function OrderMiniTable({
         <span>状态</span>
       </div>
       {orders.map((order) => {
-        const thumbProduct = resolveOrderThumbProduct(order, products);
+        const orderWithLazy = lazyThumbs[order.id]
+          ? { ...order, imageUrl: order.imageUrl ?? lazyThumbs[order.id] }
+          : order;
+        const thumbProduct = resolveOrderThumbProduct(orderWithLazy, products);
         return (
           <div className="table-row" key={order.id}>
             <span className="mini-order-product">

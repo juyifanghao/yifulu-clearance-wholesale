@@ -1,11 +1,11 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { api } from "../../services/api";
 import type {
   PlatformPaymentItem,
   PlatformReconciliationItem,
   ToastMessage,
 } from "../../types";
-import { Drawer } from "../../components/Overlays";
+import { Drawer, ModalDialog } from "../../components/Overlays";
 import {
   CopyId,
   EmptyState,
@@ -239,14 +239,9 @@ export function ReconcileStatementModal({
   >([{ providerTradeNo: "", paidYuan: "", refundedYuan: "0" }]);
   const [actionBusy, setActionBusy] = useState(false);
   const [modalError, setModalError] = useState("");
-
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !actionBusy) onClose();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [actionBusy, onClose]);
+  const isDirty = reconRows.some(
+    (r) => Boolean(r.providerTradeNo.trim() || r.paidYuan.trim()),
+  );
 
   const prefillReconcileFromSucceeded = () => {
     if (!reconMerchantId) return;
@@ -332,22 +327,15 @@ export function ReconcileStatementModal({
   };
 
   return (
-    <div className="modal-backdrop" onClick={() => !actionBusy && onClose()}>
-      <div className="editor-modal" onClick={(e) => e.stopPropagation()}>
-        <div className="modal-header">
-          <div>
-            <h2>发起渠道账单核对</h2>
-          </div>
-          <button
-            type="button"
-            className="icon-button"
-            onClick={() => !actionBusy && onClose()}
-            aria-label="关闭对账弹窗"
-          >
-            <Icon name="close" size={20} />
-          </button>
-        </div>
-        <form className="editor-body" onSubmit={submitReconcile}>
+    <ModalDialog
+      open
+      width="lg"
+      title="发起渠道账单核对"
+      dirty={isDirty}
+      busy={actionBusy}
+      onClose={onClose}
+    >
+      <form onSubmit={submitReconcile}>
           <div className="form-grid">
             <label className="form-field">
               <span>
@@ -486,7 +474,7 @@ export function ReconcileStatementModal({
               <span>{modalError}</span>
             </div>
           )}
-          <div className="modal-footer modal-form-footer">
+          <div className="modal-form-actions">
             <button
               type="button"
               className="btn btn-secondary"
@@ -504,7 +492,6 @@ export function ReconcileStatementModal({
             </button>
           </div>
         </form>
-      </div>
-    </div>
+    </ModalDialog>
   );
 }

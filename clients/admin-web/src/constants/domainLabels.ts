@@ -87,9 +87,13 @@ export const INVOICE_STATE_LABEL: Record<string, string> = {
   REQUESTED: "待开票",
   ISSUED: "已开票",
   REJECTED: "已驳回",
+  RED_FLUSH_REQUIRED: "待红冲",
   RED_FLUSH_PENDING: "待红冲",
   RED_FLUSHED: "已红冲",
 };
+
+export const isInvoiceRedFlushRequired = (state?: string | null): boolean =>
+  state === "RED_FLUSH_REQUIRED" || state === "RED_FLUSH_PENDING";
 
 export const WECHAT_SHIPPING_SYNC_STATE_LABEL: Record<string, string> = {
   PENDING: "待同步",
@@ -437,3 +441,27 @@ export const MERCHANT_GOV_PRESETS: Record<
     "已补交最新有效营业资质文件，准予恢复营业",
   ],
 };
+
+export const USER_STATUS_PRESETS: Record<"disable" | "enable", string[]> = {
+  disable: [
+    "账号存在异常登录或违规操作风险，临时冻结配合安全核查",
+    "人员离职或岗位调整交接完成，停用平台账号登录权限",
+    "违反平台账号安全与操作合规要求，执行停用处置",
+  ],
+  enable: [
+    "安全复核与身份核验无误，恢复账号正常登录权限",
+    "已完成岗位合规整改与授权复核，准予恢复启用",
+  ],
+};
+
+export const CLOSE_UNPAID_PRESETS = [
+  "网银流水核查无此笔汇款到账，确认未付并关闭订单释放库存",
+  "买家申请取消且核实银行结算户未入账，确认关闭未付单",
+  "逾付款锁定期核实无实际入账记录，执行未付关单",
+];
+
+export const REVERSE_LATE_PRESETS = [
+  "订单关闭或库存释放后迟到款入账，登记全额原路冲正退回",
+  "超过付款时限汇款导致订单进入付款异常，发起原路退款冲正",
+  "重复或逾期转账入账，按财务异常处理规范登记退回",
+];

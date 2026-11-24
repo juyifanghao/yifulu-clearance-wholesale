@@ -102,6 +102,9 @@ export function ProductPage({
   permissions,
   memberMerchantIds = [],
   searchSeed,
+  hasMoreProducts = false,
+  loadingMoreProducts = false,
+  onLoadMoreProducts,
   onSave,
   onStatus,
   onProductUpdated,
@@ -115,6 +118,9 @@ export function ProductPage({
   permissions?: string[];
   memberMerchantIds?: string[];
   searchSeed?: SearchSeed | null;
+  hasMoreProducts?: boolean;
+  loadingMoreProducts?: boolean;
+  onLoadMoreProducts?: () => void;
   onSave: (product: Product) => void;
   onStatus: (product: Product, status: ProductStatus) => void;
   onProductUpdated?: (product: Product) => void;
@@ -654,8 +660,17 @@ export function ProductPage({
                   )}
                 </span>
                 <span>
-                  <b>{product.stock.toLocaleString()}</b>
-                  <small>已售 {product.sold.toLocaleString()}</small>
+                  {product.stockRestricted ? (
+                    <>
+                      <b className="muted-text">—</b>
+                      <small>无库存权限</small>
+                    </>
+                  ) : (
+                    <>
+                      <b>{product.stock.toLocaleString()}</b>
+                      <small>已售 {product.sold.toLocaleString()}</small>
+                    </>
+                  )}
                 </span>
                 <span>
                   <StatusBadge status={product.status} />
@@ -747,6 +762,18 @@ export function ProductPage({
         </div>
         {filtered.length === 0 && (
           <EmptyState title="没有找到匹配商品" desc="试试切换状态标签或修改关键词" />
+        )}
+        {hasMoreProducts && onLoadMoreProducts && (
+          <div className="table-load-more-bar">
+            <button
+              type="button"
+              className="btn btn-secondary btn-xs"
+              disabled={loadingMoreProducts}
+              onClick={onLoadMoreProducts}
+            >
+              {loadingMoreProducts ? "正在加载…" : "加载更多商品"}
+            </button>
+          </div>
         )}
       </div>
 
@@ -890,9 +917,9 @@ export function ProductPage({
               <div>
                 <dt>可售库存 / 累计已售</dt>
                 <dd>
-                  {detailProduct.stock.toLocaleString()} /{" "}
-                  {detailProduct.sold.toLocaleString()}{" "}
-                  {detailProduct.unit ?? "件"}
+                  {detailProduct.stockRestricted
+                    ? "无库存读取权限"
+                    : `${detailProduct.stock.toLocaleString()} / ${detailProduct.sold.toLocaleString()} ${detailProduct.unit ?? "件"}`}
                 </dd>
               </div>
               <div>
@@ -1059,6 +1086,8 @@ export function ProductPage({
             ? `${rejectTarget.merchantName} · ${modeLabel[rejectTarget.mode]} · ${formatCategory(rejectTarget.category)}`
             : undefined
         }
+        dirty={Boolean(rejectReason.trim())}
+        busy={rejectBusy}
         onClose={() => setRejectTarget(null)}
       >
         {rejectTarget && (
@@ -1111,6 +1140,8 @@ export function ProductPage({
         open={Boolean(suspendTarget)}
         title={suspendTarget ? `强制下架商品 · ${suspendTarget.title}` : "下架商品"}
         subtitle={suspendTarget?.merchantName}
+        dirty={Boolean(suspendReason.trim())}
+        busy={suspendBusy}
         onClose={() => setSuspendTarget(null)}
       >
         {suspendTarget && (
@@ -1162,6 +1193,8 @@ export function ProductPage({
       <ModalDialog
         open={batchSuspendOpen}
         title={`批量下架已选商品（${batchSuspendable.length} 款）`}
+        dirty={Boolean(batchSuspendReason.trim())}
+        busy={batchBusy}
         onClose={() => !batchBusy && setBatchSuspendOpen(false)}
       >
         <form onSubmit={submitBatchSuspend}>
@@ -1254,14 +1287,7 @@ function CategoryDictionaryModal({
   const [enabled, setEnabled] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onClose]);
+  const isCategoryDirty = Boolean(code.trim() || name.trim());
 
   const loadCategories = async () => {
     if (!api.isLive()) {
@@ -1417,25 +1443,28 @@ function CategoryDictionaryModal({
   };
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div
-        className="editor-modal category-dict-modal"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="modal-header">
-          <div>
-            <h2>平台商品类目管理</h2>
-          </div>
+    <ModalDialog
+      open
+      width="lg"
+      title="平台商品类目管理"
+      dirty={isCategoryDirty}
+      busy={saving}
+      onClose={onClose}
+      footer={
+        <>
+          <span />
           <button
             type="button"
-            className="icon-button"
+            className="btn btn-secondary"
+            disabled={saving}
             onClick={onClose}
-            aria-label="关闭类目管理"
           >
-            <Icon name="close" size={20} />
+            关闭
           </button>
-        </div>
-        <div className="editor-body">
+        </>
+      }
+    >
+      <div>
           <div className="preset-bar">
             <span>常用类目快捷填入：</span>
             {DEMO_CATEGORY_PRESETS.map((preset) => (
@@ -1620,15 +1649,8 @@ function CategoryDictionaryModal({
               <div className="empty-inline compact-empty">暂无类目记录</div>
             )}
           </div>
-        </div>
-        <div className="modal-footer">
-          <span />
-          <button type="button" className="btn btn-secondary" onClick={onClose}>
-            关闭
-          </button>
-        </div>
       </div>
-    </div>
+    </ModalDialog>
   );
 }
 
@@ -1809,17 +1831,57 @@ export function ProductEditor({
     };
     onSave(product);
   };
+  const isEditorDirty = Boolean(
+    title.trim() || assetRef.trim() || defects.trim() || imageFile,
+  );
   return (
-    <div className="modal-backdrop">
-      <div className="editor-modal">
-        <div className="modal-header">
-          <div>
-            <h2>{mode === "clearance" ? "发布清仓商品" : "发布批发商品"}</h2>
-          </div>
-          <button type="button" className="icon-button" onClick={onClose}>
-            <Icon name="close" size={20} />
+    <ModalDialog
+      open
+      width="lg"
+      title={mode === "clearance" ? "发布清仓商品" : "发布批发商品"}
+      dirty={isEditorDirty && !saved}
+      busy={busy}
+      onClose={onClose}
+      footer={
+        <>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            disabled={busy}
+            onClick={step === 1 ? onClose : () => setStep(step - 1)}
+          >
+            {step === 1 ? "取消" : "上一步"}
           </button>
-        </div>
+          <div className="footer-right">
+            {step < 3 ? (
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => setStep(step + 1)}
+              >
+                下一步 <Icon name="arrow" size={15} />
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => void submit()}
+                disabled={!!fieldError || busy}
+              >
+                {api.isLive()
+                  ? busy
+                    ? "提交中…"
+                    : "提交审核"
+                  : saved
+                    ? "已提交"
+                    : "提交审核"}
+              </button>
+            )}
+          </div>
+        </>
+      }
+    >
+      <div>
         <div className="stepper">
           <div className={step >= 1 ? "step active" : "step"}>
             <i>1</i>
@@ -2224,39 +2286,7 @@ export function ProductEditor({
             </div>
           )}
         </div>
-        <div className="modal-footer">
-          <button
-            className="btn btn-secondary"
-            onClick={step === 1 ? onClose : () => setStep(step - 1)}
-          >
-            {step === 1 ? "取消" : "上一步"}
-          </button>
-          <div className="footer-right">
-            {step < 3 ? (
-              <button
-                className="btn btn-primary"
-                onClick={() => setStep(step + 1)}
-              >
-                下一步 <Icon name="arrow" size={15} />
-              </button>
-            ) : (
-              <button
-                className="btn btn-primary"
-                onClick={submit}
-                disabled={!!fieldError || busy}
-              >
-                {api.isLive()
-                  ? busy
-                    ? "提交中…"
-                    : "提交审核"
-                  : saved
-                    ? "已提交"
-                    : "提交审核"}
-              </button>
-            )}
-          </div>
-        </div>
       </div>
-    </div>
+    </ModalDialog>
   );
 }

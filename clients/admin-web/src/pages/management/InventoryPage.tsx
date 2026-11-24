@@ -24,12 +24,18 @@ const STOCK_REASON_PRESETS = [
 export function InventoryPage({
   products,
   permissions,
+  hasMoreProducts = false,
+  loadingMoreProducts = false,
+  onLoadMoreProducts,
   onProductUpdated,
   onNotify,
 }: {
   products: Product[];
   merchantId?: string;
   permissions?: string[];
+  hasMoreProducts?: boolean;
+  loadingMoreProducts?: boolean;
+  onLoadMoreProducts?: () => void;
   onProductUpdated?: (product: Product) => void;
   onNotify?: (text: string, tone?: ToastMessage["tone"]) => void;
 }) {
@@ -62,22 +68,33 @@ export function InventoryPage({
     ) {
       return false;
     }
-    if (stockFilter === "库存预警" && product.stock > warningLine) return false;
-    if (stockFilter === "库存充足" && product.stock <= warningLine) {
+    if (
+      stockFilter === "库存预警" &&
+      (product.stockRestricted || product.stock > warningLine)
+    ) {
+      return false;
+    }
+    if (
+      stockFilter === "库存充足" &&
+      (product.stockRestricted || product.stock <= warningLine)
+    ) {
       return false;
     }
     return true;
   });
 
-  const available = scopedProducts.reduce(
+  const readableProducts = scopedProducts.filter((p) => !p.stockRestricted);
+  const allRestricted =
+    scopedProducts.length > 0 && readableProducts.length === 0;
+  const available = readableProducts.reduce(
     (sum, product) => sum + product.stock,
     0,
   );
-  const totalSold = scopedProducts.reduce(
+  const totalSold = readableProducts.reduce(
     (sum, product) => sum + product.sold,
     0,
   );
-  const warnings = scopedProducts.filter(
+  const warnings = readableProducts.filter(
     (product) => product.stock <= warningLine,
   ).length;
 
@@ -139,8 +156,8 @@ export function InventoryPage({
       <div className="inventory-cards">
         <div>
           <span>可售库存总量</span>
-          <b>{available.toLocaleString()}</b>
-          <small>当前筛选范围现货</small>
+          <b>{allRestricted ? "—" : available.toLocaleString()}</b>
+          <small>{allRestricted ? "无库存查看权限" : "当前筛选范围现货"}</small>
         </div>
         <div>
           <span>低库存预警</span>
@@ -232,13 +249,15 @@ export function InventoryPage({
             const isDropship = product.stockSource === "DROPSHIP";
             const isTakeAll =
               product.mode === "clearance" && product.saleMode === "TAKE_ALL";
-            const disableReason = !canAdjust
-              ? "当前账号无库存盘点调整权限"
-              : isDropship
-                ? "供应商代发商品由合作供应商库存管控"
-                : isTakeAll
-                  ? "整批买断清仓批次固定为 1 批，不支持增减件数"
-                  : undefined;
+            const disableReason = product.stockRestricted
+              ? "当前账号无库存读取与盘点权限"
+              : !canAdjust
+                ? "当前账号无库存盘点调整权限"
+                : isDropship
+                  ? "供应商代发商品由合作供应商库存管控"
+                  : isTakeAll
+                    ? "整批买断清仓批次固定为 1 批，不支持增减件数"
+                    : undefined;
             return (
               <div className="data-tr" key={product.id}>
                 <span className="product-info-cell">
@@ -269,14 +288,23 @@ export function InventoryPage({
                   <small>{isDropship ? "合作供应商代发" : "商家自营仓"}</small>
                 </span>
                 <span>
-                  <b
-                    className={
-                      product.stock <= warningLine ? "warning-text" : ""
-                    }
-                  >
-                    {product.stock.toLocaleString()}
-                  </b>
-                  <small>已售 {product.sold.toLocaleString()}</small>
+                  {product.stockRestricted ? (
+                    <>
+                      <b className="muted-text">—</b>
+                      <small>无库存权限</small>
+                    </>
+                  ) : (
+                    <>
+                      <b
+                        className={
+                          product.stock <= warningLine ? "warning-text" : ""
+                        }
+                      >
+                        {product.stock.toLocaleString()}
+                      </b>
+                      <small>已售 {product.sold.toLocaleString()}</small>
+                    </>
+                  )}
                 </span>
                 <span>{warningLine}</span>
                 <span>
@@ -303,10 +331,28 @@ export function InventoryPage({
             desc="调整板块标签、关键词或库存筛选条件试试"
           />
         )}
+        {hasMoreProducts && onLoadMoreProducts && (
+          <div className="table-load-more-bar">
+            <button
+              type="button"
+              className="btn btn-secondary btn-xs"
+              disabled={loadingMoreProducts}
+              onClick={onLoadMoreProducts}
+            >
+              {loadingMoreProducts ? "正在加载…" : "加载更多商品"}
+            </button>
+          </div>
+        )}
       </div>
 
       <ModalDialog
         open={Boolean(adjustTarget)}
+        dirty={Boolean(
+          adjustTarget &&
+            (adjustQty !== (adjustTarget.mode === "clearance" ? "1" : "10") ||
+              adjustReason.trim() !== STOCK_REASON_PRESETS[0]),
+        )}
+        busy={adjustBusy}
         title={
           adjustTarget ? `调整商品库存 · ${adjustTarget.title}` : "调整库存"
         }

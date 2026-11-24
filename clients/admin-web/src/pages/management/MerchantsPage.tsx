@@ -1,37 +1,18 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { api } from "../../services/api";
-import type {
-  Merchant,
-  SearchSeed,
-  SellerType,
-  ToastMessage,
-} from "../../types";
+import type { Merchant, SearchSeed, SellerType, ToastMessage } from "../../types";
 import {
-  Drawer,
-  EvidenceImage,
-  PresetReasonPills,
-  SellerTypeRadioGroup,
+  Drawer, EvidenceImage, PresetReasonPills, SellerTypeRadioGroup,
 } from "../../components/Overlays";
 import {
-  Avatar,
-  CopyId,
-  EmptyState,
-  Icon,
-  PageTitle,
-  SellerTypeBadge,
-  StatusBadge,
-  compactMoney,
-  formatCategories,
-  money,
-  sellerTypeFullLabel,
+  Avatar, CopyId, EmptyState, Icon, PageTitle, SellerTypeBadge,
+  StatusBadge, compactMoney, formatCategories, money, sellerTypeFullLabel,
 } from "../../components/ui";
 import {
   MERCHANT_APPROVE_PRESETS as APPROVE_PRESETS,
   MERCHANT_GOV_PRESETS as GOV_PRESETS,
   MERCHANT_REJECT_PRESETS as REJECT_PRESETS,
-  formatPayeeAccount,
-  humanizeMerchantReason,
-  merchantStatusLabel,
+  formatPayeeAccount, humanizeMerchantReason, merchantStatusLabel,
 } from "../../constants/domainLabels";
 
 export function MerchantsPage({
@@ -40,6 +21,9 @@ export function MerchantsPage({
   liveUserId,
   memberMerchantIds = [],
   searchSeed,
+  hasMoreMerchants = false,
+  loadingMoreMerchants = false,
+  onLoadMoreMerchants,
   onMerchantUpdated,
   onNotify,
 }: {
@@ -48,6 +32,9 @@ export function MerchantsPage({
   liveUserId?: string;
   memberMerchantIds?: string[];
   searchSeed?: SearchSeed | null;
+  hasMoreMerchants?: boolean;
+  loadingMoreMerchants?: boolean;
+  onLoadMoreMerchants?: () => void;
   onMerchantUpdated?: (merchant: Merchant) => void;
   onNotify?: (text: string, tone?: ToastMessage["tone"]) => void;
 }) {
@@ -507,6 +494,18 @@ export function MerchantsPage({
           })}
         </div>
         {visible.length === 0 && <EmptyState title="没有找到匹配的商家主体" />}
+        {hasMoreMerchants && onLoadMoreMerchants && (
+          <div className="table-load-more-bar">
+            <button
+              type="button"
+              className="btn btn-secondary btn-xs"
+              disabled={loadingMoreMerchants}
+              onClick={onLoadMoreMerchants}
+            >
+              {loadingMoreMerchants ? "正在加载…" : "加载更多商家"}
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Merchant Detail Drawer */}
@@ -678,6 +677,13 @@ export function MerchantsPage({
       <Drawer
         open={Boolean(reviewTarget)}
         width="lg"
+        dirty={Boolean(
+          reviewTarget &&
+            (!reviewApprove ||
+              showCustomPayee ||
+              reviewReason.trim() !== APPROVE_PRESETS[0]),
+        )}
+        busy={busy}
         title={
           reviewTarget ? `商家准入审核 · ${reviewTarget.name}` : "商家准入审核"
         }
@@ -875,6 +881,8 @@ export function MerchantsPage({
       <Drawer
         open={Boolean(govModal)}
         width="md"
+        dirty={Boolean(govReason.trim())}
+        busy={busy}
         title={
           govModal
             ? govModal.action === "sellerType"
