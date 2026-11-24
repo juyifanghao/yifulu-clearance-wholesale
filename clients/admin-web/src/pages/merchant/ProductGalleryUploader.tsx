@@ -4,6 +4,7 @@ import {
   type ChangeEvent,
   type DragEvent,
 } from "react";
+import { ImageLightbox } from "../../components/Overlays";
 import { Icon } from "../../components/ui";
 import { api } from "../../services/api";
 import { fetchAuthorizedEvidenceUrl } from "./merchantApi";
@@ -75,20 +76,6 @@ export function ProductGalleryUploader({
       cancelled = true;
     };
   }, [images, listingId, isPublished, notExpired, resolvedUrls]);
-
-  useEffect(() => {
-    if (!zoomSrc) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.stopPropagation();
-        setZoomSrc(null);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown, true);
-    };
-  }, [zoomSrc]);
 
   const getThumbSrc = (item: GalleryImageItem): string => {
     if (failedIds[item.id]) return "";
@@ -232,30 +219,12 @@ export function ProductGalleryUploader({
         </div>
       )}
 
-      {zoomSrc && (
-        <div
-          className="gallery-lightbox-backdrop"
-          onClick={() => setZoomSrc(null)}
-          role="dialog"
-          aria-modal="true"
-          aria-label="商品图片放大预览"
-        >
-          <div
-            className="gallery-lightbox-body"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <img src={zoomSrc} alt="商品实拍大图预览" />
-            <button
-              type="button"
-              className="gallery-lightbox-close"
-              onClick={() => setZoomSrc(null)}
-              aria-label="关闭大图预览"
-            >
-              <Icon name="close" size={18} />
-            </button>
-          </div>
-        </div>
-      )}
+      <ImageLightbox
+        src={zoomSrc}
+        alt="商品实拍大图预览"
+        caption="商品实拍高清预览"
+        onClose={() => setZoomSrc(null)}
+      />
     </div>
   );
 }

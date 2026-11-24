@@ -4190,3 +4190,516 @@
     align-items: flex-start;
   }
 }
+
+/* =========================================================
+   13. F2 Reliability, 1-Step Pickup, Batch SKU Matrix & Appointments
+   ========================================================= */
+/* Sidebar Multi-Merchant Shop Switcher */
+.supplier-shop-switcher {
+  padding: 0 12px 10px;
+}
+
+.supplier-shop-switcher-box {
+  height: 36px;
+  padding: 0 10px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.08);
+  color: #f8fafc;
+  cursor: pointer;
+}
+
+.supplier-shop-switcher-box:hover {
+  border-color: rgba(255, 136, 77, 0.65);
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.supplier-shop-switcher-box select {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 650;
+  appearance: none;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.supplier-shop-switcher-box select option {
+  color: #0f172a;
+  background: #ffffff;
+}
+
+/* Dirty-Form Guard Confirmation Bar & Compact Buttons */
+.supplier-dirty-confirm {
+  padding: 10px 18px;
+  border-bottom: 1px solid #fed7aa;
+  background: #fff7ed;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.supplier-dirty-confirm .overlay-dirty-confirm-text {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #9a3412;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.supplier-dirty-confirm .overlay-dirty-confirm-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.supplier-btn-xs {
+  min-height: 30px !important;
+  height: 30px;
+  padding: 0 11px !important;
+  font-size: 12px !important;
+}
+
+.supplier-card-error-pad {
+  padding: 14px 16px;
+}
+
+.is-muted {
+  color: #94a3b8 !important;
+  font-weight: 600;
+}
+
+.link-action-btn {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--supplier-orange);
+  font-size: 12px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.link-action-btn:hover:not(:disabled) {
+  text-decoration: underline;
+}
+
+.link-action-btn:disabled {
+  color: #94a3b8;
+  cursor: not-allowed;
+}
+
+/* Fix Load-More Button Inside Pagination Container */
+.supplier-pagination .supplier-outline-button {
+  min-width: auto;
+  width: auto;
+  height: 30px;
+  padding: 0 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+/* True 1-Step Pickup Verification Station */
+.pickup-station-banner {
+  display: grid;
+  align-items: stretch;
+  justify-content: stretch;
+  gap: 12px;
+}
+
+.pickup-station-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+
+.pickup-station-controls input {
+  width: 248px;
+}
+
+.pickup-station-error {
+  margin: 0;
+}
+
+.pickup-preview-card {
+  padding: 14px 16px;
+  border-radius: 10px;
+  border: 1px solid #fed7aa;
+  background: #ffffff;
+  display: grid;
+  gap: 12px;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.04);
+}
+
+.pickup-preview-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid #f1f5f9;
+}
+
+.pickup-preview-meta {
+  display: grid;
+  gap: 4px;
+}
+
+.pickup-preview-meta span {
+  color: #64748b;
+  font-size: 12px;
+}
+
+.pickup-preview-meta b {
+  color: #0f172a;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.pickup-preview-meta small {
+  color: #475569;
+  font-size: 12px;
+}
+
+.pickup-preview-lines {
+  display: grid;
+  gap: 8px;
+}
+
+.pickup-preview-line {
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid #e6ebf2;
+  background: #f8fafc;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 13px;
+}
+
+.pickup-preview-line b {
+  color: #0f172a;
+  font-weight: 650;
+}
+
+.pickup-preview-line span {
+  color: #334155;
+}
+
+.pickup-preview-line strong {
+  color: var(--supplier-orange);
+  font-size: 15px;
+  font-weight: 800;
+}
+
+.pickup-preview-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.merchant-shipment-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Wholesale Draft Banner, Mode Switch, Mixed Policy & Batch SKU Matrix */
+.wholesale-draft-banner {
+  margin-bottom: 14px;
+  padding: 11px 14px;
+  border-radius: 10px;
+  border: 1px solid #fed7aa;
+  background: #fffaf5;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.wholesale-draft-banner > div:first-child {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #9a3412;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.wholesale-draft-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.wholesale-mode-switch {
+  margin-bottom: 14px;
+  padding: 4px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  border-radius: 10px;
+  border: 1px solid #dbe2ec;
+  background: #f1f5f9;
+}
+
+.wholesale-mode-switch button {
+  min-height: 36px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #475569;
+  font-size: 13px;
+  font-weight: 650;
+  transition:
+    background 0.14s ease,
+    color 0.14s ease;
+}
+
+.wholesale-mode-switch button.is-active {
+  background: #ffffff;
+  color: var(--supplier-orange);
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.07);
+}
+
+.wholesale-mode-switch button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.mixed-select-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mixed-policy-list {
+  display: grid;
+  gap: 10px;
+}
+
+.mixed-policy-card {
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid #e6ebf2;
+  background: #f8fafc;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.mixed-policy-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.mixed-policy-title b {
+  color: #0f172a;
+  font-size: 14px;
+}
+
+.mixed-policy-card small {
+  display: block;
+  margin-top: 4px;
+  color: #64748b;
+  font-size: 12px;
+}
+
+.batch-dim-bar {
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1px solid #e6ebf2;
+  background: #f8fafc;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.batch-dim-add {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.batch-dim-add input {
+  width: 185px;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid #dbe2ec;
+  border-radius: 6px;
+  background: #fff;
+  font-size: 12px;
+  color: #0f172a;
+}
+
+.batch-sku-matrix {
+  display: grid;
+  gap: 10px;
+}
+
+.batch-sku-row {
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid #dbe2ec;
+  background: #ffffff;
+  display: grid;
+  gap: 10px;
+}
+
+.batch-sku-row.is-success {
+  border-color: #86efac;
+  background: #f0fdf4;
+}
+
+.batch-sku-row.is-failed {
+  border-color: #fca5a5;
+  background: #fef2f2;
+}
+
+.batch-sku-row.is-submitting {
+  border-color: #93c5fd;
+  background: #eff6ff;
+}
+
+.batch-sku-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px dashed #e2e8f0;
+}
+
+.batch-sku-index {
+  color: #0f172a;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.batch-sku-status {
+  flex: 1;
+  min-width: 0;
+}
+
+.batch-sku-status .supplier-status-pill {
+  white-space: normal;
+  line-height: 1.35;
+  padding-top: 3px;
+  padding-bottom: 3px;
+}
+
+.batch-sku-row-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.batch-sku-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.batch-matrix-actions {
+  margin-top: 10px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+/* Inquiries Dual-Tab Scene Switch & Viewing Appointments Table */
+.inquiries-scene-switch {
+  margin-bottom: 16px;
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 4px;
+  border-radius: 10px;
+  border: 1px solid #dbe2ec;
+  background: #ffffff;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.03);
+}
+
+.inquiries-scene-switch button {
+  min-height: 38px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #475569;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.inquiries-scene-switch button.is-active {
+  background: var(--supplier-orange-soft);
+  color: var(--supplier-orange);
+  font-weight: 750;
+}
+
+.scene-pending-badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--supplier-orange);
+  color: #ffffff;
+  font-size: 11px;
+  font-style: normal;
+  font-weight: 700;
+}
+
+.appointments-table .supplier-table-head,
+.appointments-table .supplier-table-row {
+  grid-template-columns:
+    minmax(135px, 1.05fr)
+    minmax(210px, 1.85fr)
+    minmax(135px, 1.1fr)
+    136px
+    102px
+    minmax(150px, 1.3fr)
+    96px;
+}
+
+@media (max-width: 760px) {
+  .batch-sku-fields {
+    grid-template-columns: 1fr;
+  }
+
+  .pickup-station-controls input {
+    width: 100%;
+  }
+}
+

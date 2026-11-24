@@ -2,9 +2,19 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type FormEvent,
 } from "react";
+import { useOverlayLayer } from "../components/Overlays";
+import {
+  CopyId,
+  EmptyState,
+  Icon,
+  QueryErrorBanner,
+  formatBuyerContact,
+  shortCode,
+} from "../components/ui";
 import { api } from "../services/api";
 import type {
   FulfillmentDispatchItem,
@@ -13,35 +23,44 @@ import type {
   ToastMessage,
   Workspace,
 } from "../types";
+import { downloadCsvFile } from "../utils/csv";
 import {
-  CopyId,
-  EmptyState,
-  Icon,
-  formatBuyerContact,
-  shortCode,
-} from "../components/ui";
+  classifyQueryError,
+  useRequestEpoch,
+  type QueryErrorInfo,
+} from "../utils/useRequestEpoch";
+import {
+  EXPRESS_CARRIER_OPTIONS,
+  formatMerchantError,
+  isAbortError,
+  loadSupplierDispatchesPage,
+  loadSupplierShipmentsPage,
+  resolveCarrierCode,
+} from "./merchant/merchantApi";
 import {
   SupplierKpiStrip,
   SupplierPageHeading,
+  SupplierTableSkeleton,
   SupplierTabs,
   copyTextToClipboard,
 } from "./merchant/shared";
 
 type PortalTab = "dispatches" | "shipments";
-type DispatchFilter = "ALL" | "PENDING" | "PARTIAL" | "SHIPPED";
+type DispatchFilter = "ALL" | "PENDING" | "PARTIAL" | "SHIPPED" | "CANCELLED";
 
 const dispatchStateText: Record<string, string> = {
   PENDING: "待发货",
   PARTIALLY_SHIPPED: "部分发货",
   PARTIAL: "部分发货",
   SHIPPED: "已发完",
-  CANCELLED: "已取消",
+  CANCELLED: "已因退款取消",
 };
 
 const dispatchTone = (state: string) => {
   if (state === "PENDING") return "orange";
   if (state === "PARTIALLY_SHIPPED" || state === "PARTIAL") return "blue";
   if (state === "SHIPPED") return "green";
+  if (state === "CANCELLED") return "red";
   return "gray";
 };
 
@@ -51,15 +70,7 @@ const trackingSourceText: Record<string, string> = {
   OPS_MANUAL: "运营补录",
 };
 
-const CARRIER_PRESETS = [
-  "顺丰速运",
-  "中通快递",
-  "圆通速递",
-  "韵达快递",
-  "德邦快递",
-  "安能物流",
-  "京东物流",
-];
+const CARRIER_PRESETS = EXPRESS_CARRIER_OPTIONS.map((item) => item.name);
 
 const formatDispatchReceiverText = (d: FulfillmentDispatchItem): string =>
   [d.receiver ?? "", d.phone ?? "", d.address ?? ""]
@@ -80,20 +91,19 @@ const exportPortalStatementCsv = (
     shipmentsByDispatch.set(sh.dispatchId, list);
   }
 
-  const rows: string[][] = [
-    [
-      "派单编号",
-      "关联订单号",
-      "派单状态",
-      "收件人",
-      "商品名称",
-      "厂家货号(SKU)",
-      "应发数量",
-      "已发数量",
-      "关联物流单号",
-      "派单时间",
-    ],
+  const headers = [
+    "派单编号",
+    "关联订单号",
+    "派单状态",
+    "收件人",
+    "商品名称",
+    "厂家货号(SKU)",
+    "应发数量",
+    "已发数量",
+    "关联物流单号",
+    "派单时间",
   ];
+  const rows: Array<Array<unknown>> = [];
 
   for (const d of dispatches) {
     const linkedTracking = (shipmentsByDispatch.get(d.id) ?? [])
@@ -108,29 +118,21 @@ const exportPortalStatementCsv = (
         formatBuyerContact(d.receiver, d.phone, "收件客户"),
         line.title,
         line.supplierSkuCode ?? "",
-        String(line.quantity),
-        String(shippedQty),
+        line.quantity,
+        shippedQty,
         linkedTracking,
         (d.createdAt ?? "").replace("T", " ").slice(0, 19),
       ]);
     }
   }
 
-  const csv = rows
-    .map((row) =>
-      row.map((cell) => `"${cell.replaceAll('"', '""')}"`).join(","),
-    )
-    .join("\r\n");
-  const url = URL.createObjectURL(
-    new Blob([`\uFEFF${csv}`], { type: "text/csv;charset=utf-8" }),
+  downloadCsvFile(
+    `${supplierName || "供应商"}-发货对账单-${new Date()
+      .toISOString()
+      .slice(0, 10)}.csv`,
+    headers,
+    rows,
   );
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = `${supplierName || "供应商"}-发货对账单-${new Date()
-    .toISOString()
-    .slice(0, 10)}.csv`;
-  link.click();
-  URL.revokeObjectURL(url);
 };
 
 export function SupplierPortalPage({
@@ -156,9 +158,17 @@ export function SupplierPortalPage({
   const [tab, setTab] = useState<PortalTab>("dispatches");
   const [dispatchFilter, setDispatchFilter] = useState<DispatchFilter>("ALL");
   const [query, setQuery] = useState("");
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(() => Boolean(api.isLive()));
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [loadError, setLoadError] = useState<QueryErrorInfo | null>(null);
   const [dispatches, setDispatches] = useState<FulfillmentDispatchItem[]>([]);
   const [shipments, setShipments] = useState<SupplierShipmentItem[]>([]);
+  const [dispatchesNextCursor, setDispatchesNextCursor] = useState<
+    string | null
+  >(null);
+  const [shipmentsNextCursor, setShipmentsNextCursor] = useState<string | null>(
+    null,
+  );
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const [shipModal, setShipModal] = useState<FulfillmentDispatchItem | null>(
@@ -168,6 +178,8 @@ export function SupplierPortalPage({
   const [trackingNo, setTrackingNo] = useState("");
   const [splitLines, setSplitLines] = useState(false);
   const [lineQtys, setLineQtys] = useState<Record<string, string>>({});
+  const [shipDirtyConfirm, setShipDirtyConfirm] = useState(false);
+  const shipModalRef = useRef<HTMLDivElement | null>(null);
 
   const [correctModal, setCorrectModal] = useState<SupplierShipmentItem | null>(
     null,
@@ -175,9 +187,13 @@ export function SupplierPortalPage({
   const [correctCarrier, setCorrectCarrier] = useState("");
   const [correctTrackingNo, setCorrectTrackingNo] = useState("");
   const [correctReason, setCorrectReason] = useState("");
+  const [correctDirtyConfirm, setCorrectDirtyConfirm] = useState(false);
+  const correctModalRef = useRef<HTMLDivElement | null>(null);
 
   const [busy, setBusy] = useState(false);
   const [modalError, setModalError] = useState("");
+
+  const { nextEpoch, isCurrent } = useRequestEpoch(selectedSupplierId);
 
   useEffect(() => {
     if (
@@ -188,50 +204,140 @@ export function SupplierPortalPage({
     }
   }, [selectedSupplierId, suppliers]);
 
+  // Immediately clear cross-tenant state and close modals on supplier switch
   useEffect(() => {
-    if (!shipModal && !correctModal) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !busy) {
-        setShipModal(null);
-        setCorrectModal(null);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown);
-    };
-  }, [shipModal, correctModal, busy]);
+    setDispatches([]);
+    setShipments([]);
+    setDispatchesNextCursor(null);
+    setShipmentsNextCursor(null);
+    setLoadError(null);
+    setShipModal(null);
+    setCorrectModal(null);
+    setShipDirtyConfirm(false);
+    setCorrectDirtyConfirm(false);
+    setModalError("");
+  }, [selectedSupplierId]);
+
+  const shipDirty = Boolean(shipModal && trackingNo.trim().length > 0);
+  const correctDirty = Boolean(
+    correctModal &&
+      (correctReason.trim().length > 0 ||
+        correctTrackingNo.trim() !== correctModal.trackingNo ||
+        correctCarrier.trim() !== correctModal.carrier),
+  );
+
+  const requestCloseShipModal = useCallback(() => {
+    if (busy) return;
+    if (shipDirty) {
+      setShipDirtyConfirm(true);
+      return;
+    }
+    setShipModal(null);
+    setShipDirtyConfirm(false);
+  }, [busy, shipDirty]);
+
+  const requestCloseCorrectModal = useCallback(() => {
+    if (busy) return;
+    if (correctDirty) {
+      setCorrectDirtyConfirm(true);
+      return;
+    }
+    setCorrectModal(null);
+    setCorrectDirtyConfirm(false);
+  }, [busy, correctDirty]);
+
+  useOverlayLayer(Boolean(shipModal), {
+    onEscape: requestCloseShipModal,
+    containerRef: shipModalRef,
+    trapFocus: true,
+  });
+
+  useOverlayLayer(Boolean(correctModal), {
+    onEscape: requestCloseCorrectModal,
+    containerRef: correctModalRef,
+    trapFocus: true,
+  });
 
   const loadPortalData = useCallback(async () => {
-    if (!api.isLive() || !selectedSupplierId) return;
-    setLoading(true);
-    try {
-      const [dispRes, shipRes] = await Promise.allSettled([
-        api.query<FulfillmentDispatchItem>(
-          "dispatches",
-          "supplier",
-          undefined,
-          undefined,
-          selectedSupplierId,
-        ),
-        api.query<SupplierShipmentItem>(
-          "shipments",
-          "supplier",
-          undefined,
-          undefined,
-          selectedSupplierId,
-        ),
-      ]);
-      setDispatches(dispRes.status === "fulfilled" ? dispRes.value.items : []);
-      setShipments(shipRes.status === "fulfilled" ? shipRes.value.items : []);
-    } finally {
+    if (!api.isLive() || !selectedSupplierId) {
       setLoading(false);
+      return;
     }
-  }, [selectedSupplierId]);
+    const { epoch, signal } = nextEpoch();
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const [dispPage, shipPage] = await Promise.all([
+        loadSupplierDispatchesPage(selectedSupplierId, { signal }),
+        loadSupplierShipmentsPage(selectedSupplierId, { signal }),
+      ]);
+      if (!isCurrent(epoch)) return;
+      setDispatches(dispPage.items);
+      setDispatchesNextCursor(dispPage.nextCursor);
+      setShipments(shipPage.items);
+      setShipmentsNextCursor(shipPage.nextCursor);
+      setLoadError(null);
+    } catch (cause) {
+      if (isAbortError(cause) || !isCurrent(epoch)) return;
+      setDispatches([]);
+      setShipments([]);
+      setDispatchesNextCursor(null);
+      setShipmentsNextCursor(null);
+      setLoadError(
+        classifyQueryError(cause, "读取代发派单与包裹记录失败，请稍后重试"),
+      );
+    } finally {
+      if (isCurrent(epoch)) {
+        setLoading(false);
+      }
+    }
+  }, [selectedSupplierId, nextEpoch, isCurrent]);
 
   useEffect(() => {
     void loadPortalData();
   }, [loadPortalData]);
+
+  const handleLoadMoreDispatches = async () => {
+    if (!dispatchesNextCursor || loadingMore || !selectedSupplierId) return;
+    const activeId = selectedSupplierId;
+    setLoadingMore(true);
+    try {
+      const next = await loadSupplierDispatchesPage(activeId, {
+        cursor: dispatchesNextCursor,
+      });
+      if (activeId !== selectedSupplierId) return;
+      setDispatches((prev) => {
+        const seen = new Set(prev.map((item) => item.id));
+        return [...prev, ...next.items.filter((item) => !seen.has(item.id))];
+      });
+      setDispatchesNextCursor(next.nextCursor);
+    } catch (cause) {
+      onNotify(formatMerchantError(cause, "加载更多代发派单失败"), "warning");
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
+  const handleLoadMoreShipments = async () => {
+    if (!shipmentsNextCursor || loadingMore || !selectedSupplierId) return;
+    const activeId = selectedSupplierId;
+    setLoadingMore(true);
+    try {
+      const next = await loadSupplierShipmentsPage(activeId, {
+        cursor: shipmentsNextCursor,
+      });
+      if (activeId !== selectedSupplierId) return;
+      setShipments((prev) => {
+        const seen = new Set(prev.map((item) => item.id));
+        return [...prev, ...next.items.filter((item) => !seen.has(item.id))];
+      });
+      setShipmentsNextCursor(next.nextCursor);
+    } catch (cause) {
+      onNotify(formatMerchantError(cause, "加载更多包裹记录失败"), "warning");
+    } finally {
+      setLoadingMore(false);
+    }
+  };
 
   const handleCopyAddress = async (d: FulfillmentDispatchItem) => {
     const ok = await copyTextToClipboard(formatDispatchReceiverText(d));
@@ -239,11 +345,14 @@ export function SupplierPortalPage({
       setCopiedId(d.id);
       window.setTimeout(() => setCopiedId(null), 1500);
       onNotify("收件人地址与电话已复制", "success");
+    } else {
+      onNotify("当前环境不支持自动复制，请手动复制", "warning");
     }
   };
 
   const openShipModal = (item: FulfillmentDispatchItem) => {
     setModalError("");
+    setShipDirtyConfirm(false);
     setCarrier("顺丰速运");
     setTrackingNo("");
     setSplitLines(false);
@@ -275,22 +384,24 @@ export function SupplierPortalPage({
       setModalError("请至少填写一条大于 0 的发货数量");
       return;
     }
+    const resolvedCarrier = carrier.trim();
+    const resolvedCode = resolveCarrierCode(resolvedCarrier);
     setBusy(true);
     setModalError("");
     try {
       await api.runCommand("dispatch.ship", {
         dispatchId: shipModal.id,
-        carrier: carrier.trim(),
+        carrier: resolvedCarrier,
+        carrierCode: resolvedCode || null,
         trackingNo: trackingNo.trim(),
         quantities,
       });
       onNotify("代发包裹已成功录入并发货", "success");
       setShipModal(null);
+      setShipDirtyConfirm(false);
       await loadPortalData();
     } catch (cause) {
-      setModalError(
-        cause instanceof Error ? cause.message : "代发录单发货失败",
-      );
+      setModalError(formatMerchantError(cause, "代发录单发货失败"));
     } finally {
       setBusy(false);
     }
@@ -298,6 +409,7 @@ export function SupplierPortalPage({
 
   const openCorrectModal = (item: SupplierShipmentItem) => {
     setModalError("");
+    setCorrectDirtyConfirm(false);
     setCorrectCarrier(item.carrier);
     setCorrectTrackingNo(item.trackingNo);
     setCorrectReason("");
@@ -315,28 +427,31 @@ export function SupplierPortalPage({
       setModalError("请填写快递公司、新运单号及更正原因");
       return;
     }
+    const resolvedCarrier = correctCarrier.trim();
+    const resolvedCode = resolveCarrierCode(resolvedCarrier);
     setBusy(true);
     setModalError("");
     try {
       await api.runCommand("shipment.correctTracking", {
         shipmentId: correctModal.id,
-        carrier: correctCarrier.trim(),
+        carrier: resolvedCarrier,
+        carrierCode: resolvedCode || null,
         trackingNo: correctTrackingNo.trim(),
         reason: correctReason.trim(),
       });
       onNotify("物流单号更正成功", "success");
       setCorrectModal(null);
+      setCorrectDirtyConfirm(false);
       await loadPortalData();
     } catch (cause) {
-      setModalError(
-        cause instanceof Error ? cause.message : "更正物流单号失败",
-      );
+      setModalError(formatMerchantError(cause, "更正物流单号失败"));
     } finally {
       setBusy(false);
     }
   };
 
   const currentSupplier = suppliers.find((s) => s.id === selectedSupplierId);
+  const unavailableMetrics = Boolean(loadError) || (loading && dispatches.length === 0);
 
   const pendingCount = dispatches.filter((d) => d.state === "PENDING").length;
   const partialCount = dispatches.filter(
@@ -356,6 +471,7 @@ export function SupplierPortalPage({
       return false;
     }
     if (dispatchFilter === "SHIPPED" && d.state !== "SHIPPED") return false;
+    if (dispatchFilter === "CANCELLED" && d.state !== "CANCELLED") return false;
     if (query) {
       const hay = `${d.id}${d.orderId}${d.receiver ?? ""}${d.phone ?? ""}${d.address ?? ""}${d.lines
         .map((l) => `${l.title}${l.supplierSkuCode ?? ""}`)
@@ -449,7 +565,9 @@ export function SupplierPortalPage({
               <button
                 type="button"
                 className="supplier-outline-button"
-                disabled={dispatches.length === 0}
+                disabled={
+                  loading || Boolean(loadError) || dispatches.length === 0
+                }
                 onClick={() => {
                   exportPortalStatementCsv(
                     currentSupplier?.name ?? "供应商",
@@ -475,14 +593,32 @@ export function SupplierPortalPage({
           }
         />
 
+        {loadError && (
+          <QueryErrorBanner
+            error={loadError}
+            onRetry={() => void loadPortalData()}
+            title="代发门户数据加载失败"
+          />
+        )}
+
         <SupplierKpiStrip
           className="portal-kpis"
           items={[
             {
               label: "待发货派单",
-              value: pendingCount,
-              dot: pendingCount > 0 ? "orange" : "gray",
-              helper: pendingCount > 0 ? "点击筛选待打单" : "当前无积压派单",
+              value: unavailableMetrics ? "—" : pendingCount,
+              dot: loadError
+                ? "red"
+                : !unavailableMetrics && pendingCount > 0
+                  ? "orange"
+                  : "gray",
+              helper: loadError
+                ? "暂无法读取实时派单"
+                : loading && dispatches.length === 0
+                  ? "正在同步最新派单…"
+                  : pendingCount > 0
+                    ? "点击筛选待打单"
+                    : "当前无积压派单",
               active: tab === "dispatches" && dispatchFilter === "PENDING",
               onClick: () => {
                 setTab("dispatches");
@@ -493,9 +629,9 @@ export function SupplierPortalPage({
             },
             {
               label: "部分发货",
-              value: partialCount,
+              value: unavailableMetrics ? "—" : partialCount,
               dot: "blue",
-              helper: "拆单待补发余量",
+              helper: loadError ? "请重试同步" : "拆单待补发余量",
               active: tab === "dispatches" && dispatchFilter === "PARTIAL",
               onClick: () => {
                 setTab("dispatches");
@@ -506,9 +642,9 @@ export function SupplierPortalPage({
             },
             {
               label: "已发完派单",
-              value: shippedDispatchCount,
+              value: unavailableMetrics ? "—" : shippedDispatchCount,
               dot: "green",
-              helper: "全部行项已录单",
+              helper: loadError ? "请重试同步" : "全部行项已录单",
               active: tab === "dispatches" && dispatchFilter === "SHIPPED",
               onClick: () => {
                 setTab("dispatches");
@@ -519,7 +655,7 @@ export function SupplierPortalPage({
             },
             {
               label: "累计包裹数",
-              value: shipments.length,
+              value: unavailableMetrics ? "—" : shipments.length,
               dot: "blue",
               helper: "支持签收前更正单号",
               active: tab === "shipments",
@@ -536,12 +672,12 @@ export function SupplierPortalPage({
               {
                 value: "dispatches",
                 label: "代发派单",
-                count: dispatches.length,
+                count: loadError ? undefined : dispatches.length,
               },
               {
                 value: "shipments",
                 label: "已发包裹",
-                count: shipments.length,
+                count: loadError ? undefined : shipments.length,
               },
             ]}
           />
@@ -572,6 +708,7 @@ export function SupplierPortalPage({
                 <option value="PENDING">待发货</option>
                 <option value="PARTIAL">部分发货</option>
                 <option value="SHIPPED">已发完</option>
+                <option value="CANCELLED">已因退款取消</option>
               </select>
             )}
             {(query || dispatchFilter !== "ALL") && (
@@ -588,165 +725,211 @@ export function SupplierPortalPage({
             )}
           </div>
 
-          {tab === "dispatches" && (
-            <div className="supplier-table supplier-portal-dispatch-table">
-              <div className="supplier-table-head">
-                <span>派单 / 订单</span>
-                <span>收件信息</span>
-                <span>待发商品明细</span>
-                <span>状态</span>
-                <span>操作</span>
-              </div>
-              {filteredDispatches.map((d) => {
-                const isPartial =
-                  d.state === "PARTIALLY_SHIPPED" || d.state === "PARTIAL";
-                const canShip = d.state === "PENDING" || isPartial;
-                return (
-                  <div className="supplier-table-row" key={d.id}>
-                    <span>
-                      <CopyId id={d.id} />
-                      <small>
-                        订单 <CopyId id={d.orderId} />
-                      </small>
-                    </span>
-                    <span>
-                      <b>
-                        {formatBuyerContact(d.receiver, d.phone, "收件客户")}
-                      </b>
-                      <small>{d.address || "—"}</small>
-                    </span>
-                    <span className="portal-lines-cell">
-                      {d.lines.map((l) => {
-                        const shipped = d.shipped?.[l.lineId] ?? 0;
-                        return (
-                          <div key={l.lineId} className="portal-line-row">
-                            <b>{l.title}</b>
-                            {l.supplierSkuCode && (
-                              <i className="supplier-source-tag">
-                                货号 {l.supplierSkuCode}
-                              </i>
-                            )}
-                            <small>
-                              已发 {shipped} / 应发 {l.quantity}
-                            </small>
-                          </div>
-                        );
-                      })}
-                    </span>
-                    <span>
-                      <i
-                        className={`supplier-status-pill tone-${dispatchTone(
-                          d.state,
-                        )}`}
-                      >
-                        {dispatchStateText[d.state] ?? d.state}
-                      </i>
-                    </span>
-                    <span className="shipping-row-actions">
-                      <button
-                        type="button"
-                        onClick={() => void handleCopyAddress(d)}
-                      >
-                        {copiedId === d.id ? "已复制" : "复制收件信息"}
-                      </button>
-                      {canShip ? (
+          {loading ? (
+            <SupplierTableSkeleton rows={5} />
+          ) : loadError ? (
+            <div className="supplier-card-error-pad">
+              <QueryErrorBanner
+                error={loadError}
+                onRetry={() => void loadPortalData()}
+                title="无法读取当前供应商数据"
+              />
+            </div>
+          ) : tab === "dispatches" ? (
+            <>
+              <div className="supplier-table supplier-portal-dispatch-table">
+                <div className="supplier-table-head">
+                  <span>派单 / 订单</span>
+                  <span>收件信息</span>
+                  <span>待发商品明细</span>
+                  <span>状态</span>
+                  <span>操作</span>
+                </div>
+                {filteredDispatches.map((d) => {
+                  const isPartial =
+                    d.state === "PARTIALLY_SHIPPED" || d.state === "PARTIAL";
+                  const isCancelled = d.state === "CANCELLED";
+                  const canShip =
+                    !isCancelled && (d.state === "PENDING" || isPartial);
+                  return (
+                    <div className="supplier-table-row" key={d.id}>
+                      <span>
+                        <CopyId id={d.id} />
+                        <small>
+                          订单 <CopyId id={d.orderId} />
+                        </small>
+                      </span>
+                      <span>
+                        <b>
+                          {formatBuyerContact(d.receiver, d.phone, "收件客户")}
+                        </b>
+                        <small>{d.address || "—"}</small>
+                      </span>
+                      <span className="portal-lines-cell">
+                        {d.lines.map((l) => {
+                          const shipped = d.shipped?.[l.lineId] ?? 0;
+                          return (
+                            <div key={l.lineId} className="portal-line-row">
+                              <b>{l.title}</b>
+                              {l.supplierSkuCode && (
+                                <i className="supplier-source-tag">
+                                  货号 {l.supplierSkuCode}
+                                </i>
+                              )}
+                              <small>
+                                已发 {shipped} / 应发 {l.quantity}
+                              </small>
+                            </div>
+                          );
+                        })}
+                      </span>
+                      <span>
+                        <i
+                          className={`supplier-status-pill tone-${dispatchTone(
+                            d.state,
+                          )}`}
+                        >
+                          {dispatchStateText[d.state] ?? d.state}
+                        </i>
+                      </span>
+                      <span className="shipping-row-actions">
                         <button
                           type="button"
-                          className="is-primary"
-                          onClick={() => openShipModal(d)}
+                          onClick={() => void handleCopyAddress(d)}
                         >
-                          {isPartial ? "继续发货" : "录单发货"}
+                          {copiedId === d.id ? "已复制" : "复制收件信息"}
                         </button>
-                      ) : (
-                        <span className="portal-done-tag">
-                          {d.state === "CANCELLED" ? "已取消" : "已发完"}
-                        </span>
-                      )}
-                    </span>
-                  </div>
-                );
-              })}
-              {filteredDispatches.length === 0 && (
-                <EmptyState
-                  title="暂无匹配的代发派单"
-                  desc="分配到当前供应商的订单付款后会自动推送至此"
-                />
-              )}
-            </div>
-          )}
-
-          {tab === "shipments" && (
-            <div className="supplier-table supplier-portal-shipment-table">
-              <div className="supplier-table-head">
-                <span>包裹 / 订单</span>
-                <span>快递公司与运单号</span>
-                <span>录入来源</span>
-                <span>发货 / 签收件数</span>
-                <span>操作</span>
+                        {canShip ? (
+                          <button
+                            type="button"
+                            className="is-primary"
+                            onClick={() => openShipModal(d)}
+                          >
+                            {isPartial ? "继续发货" : "录单发货"}
+                          </button>
+                        ) : isCancelled ? (
+                          <button
+                            type="button"
+                            disabled
+                            title="关联订单已全额退款，无需再发货"
+                          >
+                            已因退款取消
+                          </button>
+                        ) : (
+                          <span className="portal-done-tag">已发完</span>
+                        )}
+                      </span>
+                    </div>
+                  );
+                })}
+                {filteredDispatches.length === 0 && (
+                  <EmptyState
+                    title="暂无匹配的代发派单"
+                    desc="分配到当前供应商的订单付款后会自动推送至此"
+                  />
+                )}
               </div>
-              {filteredShipments.map((sh) => {
-                const totalShipped = Object.values(sh.quantities ?? {}).reduce(
-                  (a, b) => a + b,
-                  0,
-                );
-                const totalReceived = Object.values(sh.received ?? {}).reduce(
-                  (a, b) => a + b,
-                  0,
-                );
-                const alreadyCorrected = (sh.trackingCorrectionCount ?? 0) >= 1;
-                const canCorrect = totalReceived === 0 && !alreadyCorrected;
-                return (
-                  <div className="supplier-table-row" key={sh.id}>
-                    <span>
-                      <CopyId id={sh.id} />
-                      <small>
-                        订单 <CopyId id={sh.orderId} />
-                      </small>
-                    </span>
-                    <span>
-                      <b>
-                        {sh.carrier} · {sh.trackingNo}
-                      </b>
-                      {sh.previousTrackingNo && (
-                        <small>更正前原单号：{sh.previousTrackingNo}</small>
-                      )}
-                    </span>
-                    <span>
-                      <i className="supplier-source-tag">
-                        {trackingSourceText[sh.trackingSource ?? ""] ??
-                          sh.trackingSource ??
-                          "门户录单"}
-                      </i>
-                    </span>
-                    <span>
-                      <b>
-                        已发 {totalShipped} 件 / 签收 {totalReceived} 件
-                      </b>
-                    </span>
-                    <span className="shipping-row-actions">
-                      {canCorrect ? (
-                        <button
-                          type="button"
-                          onClick={() => openCorrectModal(sh)}
-                        >
-                          更正单号
-                        </button>
-                      ) : (
-                        <span className="portal-done-tag">
-                          {totalReceived > 0 ? "买家已签收" : "已更正过单号"}
-                        </span>
-                      )}
-                    </span>
-                  </div>
-                );
-              })}
-              {filteredShipments.length === 0 && (
-                <EmptyState
-                  title="暂无已发包裹记录"
-                  desc="录入快递单号后将在此显示物流包裹与签收状态"
-                />
+              {dispatchesNextCursor && (
+                <div className="supplier-table-footer">
+                  <span>已加载 {dispatches.length} 单派单</span>
+                  <button
+                    type="button"
+                    className="is-primary"
+                    disabled={loadingMore}
+                    onClick={() => void handleLoadMoreDispatches()}
+                  >
+                    {loadingMore ? "加载中…" : "加载更多"}
+                  </button>
+                </div>
               )}
-            </div>
+            </>
+          ) : (
+            <>
+              <div className="supplier-table supplier-portal-shipment-table">
+                <div className="supplier-table-head">
+                  <span>包裹 / 订单</span>
+                  <span>快递公司与运单号</span>
+                  <span>录入来源</span>
+                  <span>发货 / 签收件数</span>
+                  <span>操作</span>
+                </div>
+                {filteredShipments.map((sh) => {
+                  const totalShipped = Object.values(
+                    sh.quantities ?? {},
+                  ).reduce((a, b) => a + b, 0);
+                  const totalReceived = Object.values(sh.received ?? {}).reduce(
+                    (a, b) => a + b,
+                    0,
+                  );
+                  const alreadyCorrected =
+                    (sh.trackingCorrectionCount ?? 0) >= 1;
+                  const canCorrect = totalReceived === 0 && !alreadyCorrected;
+                  return (
+                    <div className="supplier-table-row" key={sh.id}>
+                      <span>
+                        <CopyId id={sh.id} />
+                        <small>
+                          订单 <CopyId id={sh.orderId} />
+                        </small>
+                      </span>
+                      <span>
+                        <b>
+                          {sh.carrier} · {sh.trackingNo}
+                        </b>
+                        {sh.previousTrackingNo && (
+                          <small>更正前原单号：{sh.previousTrackingNo}</small>
+                        )}
+                      </span>
+                      <span>
+                        <i className="supplier-source-tag">
+                          {trackingSourceText[sh.trackingSource ?? ""] ??
+                            sh.trackingSource ??
+                            "门户录单"}
+                        </i>
+                      </span>
+                      <span>
+                        <b>
+                          已发 {totalShipped} 件 / 签收 {totalReceived} 件
+                        </b>
+                      </span>
+                      <span className="shipping-row-actions">
+                        {canCorrect ? (
+                          <button
+                            type="button"
+                            onClick={() => openCorrectModal(sh)}
+                          >
+                            更正单号
+                          </button>
+                        ) : (
+                          <span className="portal-done-tag">
+                            {totalReceived > 0 ? "买家已签收" : "已更正过单号"}
+                          </span>
+                        )}
+                      </span>
+                    </div>
+                  );
+                })}
+                {filteredShipments.length === 0 && (
+                  <EmptyState
+                    title="暂无已发包裹记录"
+                    desc="录入快递单号后将在此显示物流包裹与签收状态"
+                  />
+                )}
+              </div>
+              {shipmentsNextCursor && (
+                <div className="supplier-table-footer">
+                  <span>已加载 {shipments.length} 个包裹</span>
+                  <button
+                    type="button"
+                    className="is-primary"
+                    disabled={loadingMore}
+                    onClick={() => void handleLoadMoreShipments()}
+                  >
+                    {loadingMore ? "加载中…" : "加载更多"}
+                  </button>
+                </div>
+              )}
+            </>
           )}
         </section>
       </main>
@@ -754,12 +937,14 @@ export function SupplierPortalPage({
       {shipModal && (
         <div
           className="qianniu-modal-backdrop"
-          onClick={() => !busy && setShipModal(null)}
+          onClick={requestCloseShipModal}
           role="dialog"
           aria-modal="true"
           aria-label="代发录单发货"
         >
           <div
+            ref={shipModalRef}
+            tabIndex={-1}
             className="qianniu-modal-card"
             onClick={(e) => e.stopPropagation()}
           >
@@ -778,12 +963,43 @@ export function SupplierPortalPage({
               <button
                 type="button"
                 className="supplier-drawer-close"
-                onClick={() => !busy && setShipModal(null)}
+                disabled={busy}
+                onClick={requestCloseShipModal}
                 aria-label="关闭弹窗"
               >
                 <Icon name="close" size={18} />
               </button>
             </div>
+            {shipDirty && shipDirtyConfirm && (
+              <div
+                className="overlay-dirty-confirm supplier-dirty-confirm"
+                role="alert"
+              >
+                <div className="overlay-dirty-confirm-text">
+                  <Icon name="alert" size={16} />
+                  <span>运单号尚未提交发货，确认关闭并放弃填写内容吗？</span>
+                </div>
+                <div className="overlay-dirty-confirm-actions">
+                  <button
+                    type="button"
+                    className="supplier-outline-button supplier-btn-xs"
+                    onClick={() => setShipDirtyConfirm(false)}
+                  >
+                    继续填写
+                  </button>
+                  <button
+                    type="button"
+                    className="supplier-outline-button is-danger-outline supplier-btn-xs"
+                    onClick={() => {
+                      setShipDirtyConfirm(false);
+                      setShipModal(null);
+                    }}
+                  >
+                    放弃关闭
+                  </button>
+                </div>
+              </div>
+            )}
             <form onSubmit={submitShip}>
               <div className="qianniu-modal-body">
                 <div className="portal-receiver-strip">
@@ -833,7 +1049,7 @@ export function SupplierPortalPage({
                     </span>
                     <input
                       value={trackingNo}
-                      autoFocus
+                      data-autofocus="true"
                       onChange={(e) => setTrackingNo(e.target.value)}
                       placeholder="粘贴或扫码录入运单号"
                       required
@@ -904,7 +1120,7 @@ export function SupplierPortalPage({
                   type="button"
                   className="supplier-outline-button"
                   disabled={busy}
-                  onClick={() => setShipModal(null)}
+                  onClick={requestCloseShipModal}
                 >
                   取消
                 </button>
@@ -924,12 +1140,14 @@ export function SupplierPortalPage({
       {correctModal && (
         <div
           className="qianniu-modal-backdrop"
-          onClick={() => !busy && setCorrectModal(null)}
+          onClick={requestCloseCorrectModal}
           role="dialog"
           aria-modal="true"
           aria-label="更正物流单号"
         >
           <div
+            ref={correctModalRef}
+            tabIndex={-1}
             className="qianniu-modal-card"
             onClick={(e) => e.stopPropagation()}
           >
@@ -941,12 +1159,43 @@ export function SupplierPortalPage({
               <button
                 type="button"
                 className="supplier-drawer-close"
-                onClick={() => !busy && setCorrectModal(null)}
+                disabled={busy}
+                onClick={requestCloseCorrectModal}
                 aria-label="关闭弹窗"
               >
                 <Icon name="close" size={18} />
               </button>
             </div>
+            {correctDirty && correctDirtyConfirm && (
+              <div
+                className="overlay-dirty-confirm supplier-dirty-confirm"
+                role="alert"
+              >
+                <div className="overlay-dirty-confirm-text">
+                  <Icon name="alert" size={16} />
+                  <span>单号更正信息尚未保存，确认放弃已填写内容吗？</span>
+                </div>
+                <div className="overlay-dirty-confirm-actions">
+                  <button
+                    type="button"
+                    className="supplier-outline-button supplier-btn-xs"
+                    onClick={() => setCorrectDirtyConfirm(false)}
+                  >
+                    继续填写
+                  </button>
+                  <button
+                    type="button"
+                    className="supplier-outline-button is-danger-outline supplier-btn-xs"
+                    onClick={() => {
+                      setCorrectDirtyConfirm(false);
+                      setCorrectModal(null);
+                    }}
+                  >
+                    放弃关闭
+                  </button>
+                </div>
+              </div>
+            )}
             <form onSubmit={submitCorrectTracking}>
               <div className="qianniu-modal-body">
                 <div className="quick-pill-bar">
@@ -980,7 +1229,7 @@ export function SupplierPortalPage({
                     </span>
                     <input
                       value={correctTrackingNo}
-                      autoFocus
+                      data-autofocus="true"
                       onChange={(e) => setCorrectTrackingNo(e.target.value)}
                       required
                     />
@@ -1011,7 +1260,7 @@ export function SupplierPortalPage({
                   type="button"
                   className="supplier-outline-button"
                   disabled={busy}
-                  onClick={() => setCorrectModal(null)}
+                  onClick={requestCloseCorrectModal}
                 >
                   取消
                 </button>

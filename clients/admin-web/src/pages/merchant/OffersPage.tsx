@@ -1,6 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { MerchantProductVisual } from "../../components/MerchantProductVisual";
-import { EmptyState, Icon, formatCategory } from "../../components/ui";
+import {
+  CopyId,
+  EmptyState,
+  Icon,
+  QueryErrorBanner,
+  formatCategory,
+  shortCode,
+} from "../../components/ui";
 import { api } from "../../services/api";
 import type {
   CategoryOption,
@@ -12,6 +19,11 @@ import type {
   SupplierItem,
   ToastMessage,
 } from "../../types";
+import {
+  classifyQueryError,
+  useRequestEpoch,
+  type QueryErrorInfo,
+} from "../../utils/useRequestEpoch";
 import { FulfillmentModeFields } from "./FulfillmentModeFields";
 import {
   ProductGalleryUploader,
@@ -19,19 +31,25 @@ import {
 } from "./ProductGalleryUploader";
 import {
   adjustMerchantStock,
+  createMerchantMixedPolicy,
   createWholesaleOffer,
+  createWholesaleOfferWithKey,
+  fetchAuthorizedEvidenceUrl,
   formatMerchantError,
+  isAbortError,
   loadInventoryItem,
+  loadMerchantMixedPolicies,
   loadMerchantOfferDetail,
-  loadMerchantOffersMap,
   loadMerchantStorefront,
   loadMerchantSuppliers,
+  loadMerchantWholesaleCatalog,
   loadSceneCategories,
   resubmitMerchantListing,
   reviseMerchantWholesale,
   suspendMerchantListing,
   uploadProductImage,
   type InventorySnapshot,
+  type MerchantMixedPolicy,
   type MerchantWholesaleDetail,
 } from "./merchantApi";
 import {
@@ -46,6 +64,7 @@ import {
 
 type QuoteTab = "all" | "published" | "suspended" | "pending" | "abnormal";
 type EditorTab = "pricing" | "profile";
+type PublishMode = "SINGLE" | "BATCH";
 
 interface WholesaleCloneSeed {
   spuId: string;
@@ -55,6 +74,8 @@ interface WholesaleCloneSeed {
   minOrderQty: number;
   purchaseStep: number;
   tiers: PriceTier[];
+  specKeys: string[];
+  mixedGroupId: string;
   deliveryMethods: DeliveryMethod[];
   deliveryFeeYuan: string;
   description: string;
@@ -65,18 +86,118 @@ interface WholesaleCloneSeed {
   supplierCostYuan: string;
 }
 
+interface BatchSkuRow {
+  rowId: string;
+  idempotencyKey: string;
+  specValues: Record<string, string>;
+  skuCode: string;
+  overrideBasePriceYuan: string;
+  stock: string;
+  supplierSkuCode: string;
+  status: "IDLE" | "SUBMITTING" | "SUCCESS" | "FAILED";
+  errorMsg: string;
+  createdOfferId?: string;
+}
+
+interface WholesaleSavedDraft {
+  savedAt: string;
+  publishMode: PublishMode;
+  category: string;
+  title: string;
+  appendSpecToTitle: boolean;
+  spuId: string;
+  skuCode: string;
+  unit: string;
+  minOrderQty: string;
+  purchaseStep: string;
+  tiers: Array<{ threshold: string; unitPrice: string }>;
+  specs: Array<{ key: string; value: string }>;
+  batchSpecKeys: string[];
+  batchRows: Array<{
+    specValues: Record<string, string>;
+    skuCode: string;
+    overrideBasePriceYuan: string;
+    stock: string;
+    supplierSkuCode: string;
+  }>;
+  mixedGroupId: string;
+  fulfillmentMode: FulfillmentMode;
+  supplierId: string;
+  supplierSkuCode: string;
+  supplierCostYuan: string;
+  deliveryMethods: DeliveryMethod[];
+  deliveryFeeYuan: string;
+  initialStock: string;
+  description: string;
+  images: Array<{ id: string; name: string }>;
+}
+
 const WHOLESALE_UNIT_PILLS = ["箱", "件", "包", "套", "卷", "个"];
 const STOCK_DELTA_PILLS = [10, 50, 100, 500];
-const STOCK_REASON_PILLS: Array<{ label: string; dir: "ADD" | "SUB"; text: string }> = [
+const STOCK_REASON_PILLS: Array<{
+  label: string;
+  dir: "ADD" | "SUB";
+  text: string;
+}> = [
   { label: "到货入库", dir: "ADD", text: "新批次到货入库" },
   { label: "日常补货", dir: "ADD", text: "仓库日常补货上架" },
   { label: "盘点核减", dir: "SUB", text: "仓库定期盘点核减" },
   { label: "破损损耗", dir: "SUB", text: "包装破损损耗核减" },
 ];
 
+const makeIdempotencyKey = (): string => {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `idem_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+};
+
+const makeDraftStorageKey = (merchantId: string) =>
+  `yifulu.draft.wholesale.${merchantId}`;
+
+const readSavedWholesaleDraft = (
+  merchantId: string,
+): WholesaleSavedDraft | null => {
+  if (!merchantId || typeof localStorage === "undefined") return null;
+  try {
+    const raw = localStorage.getItem(makeDraftStorageKey(merchantId));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as WholesaleSavedDraft;
+    if (!parsed || typeof parsed !== "object") return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+};
+
+const writeSavedWholesaleDraft = (
+  merchantId: string,
+  draft: WholesaleSavedDraft,
+): void => {
+  if (!merchantId || typeof localStorage === "undefined") return;
+  try {
+    localStorage.setItem(makeDraftStorageKey(merchantId), JSON.stringify(draft));
+  } catch {
+    // Ignore storage quota errors
+  }
+};
+
+const clearSavedWholesaleDraft = (merchantId: string): void => {
+  if (!merchantId || typeof localStorage === "undefined") return;
+  try {
+    localStorage.removeItem(makeDraftStorageKey(merchantId));
+  } catch {
+    // Ignore storage errors
+  }
+};
+
 const formatDiscountTag = (basePrice: number, tierPrice: number): string => {
   if (!Number.isFinite(basePrice) || basePrice <= 0) return "";
-  if (!Number.isFinite(tierPrice) || tierPrice <= 0 || tierPrice >= basePrice) {
+  if (
+    !Number.isFinite(tierPrice) ||
+    tierPrice <= 0 ||
+    tierPrice >= basePrice
+  ) {
     return "";
   }
   const fold = (tierPrice / basePrice) * 10;
@@ -84,7 +205,9 @@ const formatDiscountTag = (basePrice: number, tierPrice: number): string => {
   return `${fold.toFixed(1).replace(/\.0$/, "")}折`;
 };
 
-const parseSpecsText = (specs?: string): Array<{ key: string; value: string }> => {
+const parseSpecsText = (
+  specs?: string,
+): Array<{ key: string; value: string }> => {
   if (!specs) return [{ key: "", value: "" }];
   const pairs = specs
     .split("·")
@@ -101,6 +224,15 @@ const parseSpecsText = (specs?: string): Array<{ key: string; value: string }> =
       return { key: "规格", value: chunk };
     });
   return pairs.length > 0 ? pairs : [{ key: "", value: "" }];
+};
+
+const formatMixedPolicySummary = (policy: MerchantMixedPolicy): string => {
+  const threshold =
+    policy.thresholdType === "AMOUNT"
+      ? `满 ${price(policy.minimum / 100)}`
+      : `满 ${policy.minimum} ${policy.quantityUnit || "件"}`;
+  const waive = policy.waiveSkuMinimum ? "免单款起批量" : "保留单款起批量";
+  return `${threshold} · ${waive}`;
 };
 
 const productTone = (product: Product) => {
@@ -151,16 +283,32 @@ export function OffersPage({
   const [creating, setCreating] = useState<{
     open: boolean;
     seed?: WholesaleCloneSeed;
+    initialMode?: PublishMode;
+    defaultMixedGroupId?: string;
   }>({ open: false });
+  const [mixedDrawerOpen, setMixedDrawerOpen] = useState(false);
   const [stockTarget, setStockTarget] = useState<Product | null>(null);
   const [resubmittingId, setResubmittingId] = useState<string | null>(null);
   const [batchBusy, setBatchBusy] = useState(false);
+
   const [categoryOptions, setCategoryOptions] = useState<CategoryOption[]>([]);
   const [approvedCategories, setApprovedCategories] = useState<string[]>([]);
   const [suppliers, setSuppliers] = useState<SupplierItem[]>([]);
+  const [mixedPolicies, setMixedPolicies] = useState<MerchantMixedPolicy[]>([]);
+
+  const [liveItems, setLiveItems] = useState<Product[]>([]);
+  const [catalogLoaded, setCatalogLoaded] = useState(false);
+  const [catalogLoading, setCatalogLoading] = useState(() => api.isLive());
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<QueryErrorInfo | null>(null);
   const [offerDetails, setOfferDetails] = useState<
     Map<string, MerchantWholesaleDetail>
   >(() => new Map());
+  const [inventoryKnownIds, setInventoryKnownIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+
   const [page, setPage] = useState(1);
   const pageSize = 8;
 
@@ -172,36 +320,147 @@ export function OffersPage({
     !permissions || permissions.includes("merchant.wholesale.edit");
   const canAdjustStock =
     !permissions || permissions.includes("merchant.inventory.adjust");
+  const canReadInventory =
+    !permissions ||
+    permissions.includes("merchant.inventory.read") ||
+    permissions.includes("merchant.inventory.adjust");
   const isMerchantActive = !merchantState || merchantState === "ACTIVE";
 
-  const reloadMeta = useCallback(async () => {
-    const [cats, shop, sups, detailsMap] = await Promise.all([
-      loadSceneCategories("WHOLESALE").catch(() => [] as CategoryOption[]),
-      api.isLive() && effectiveMerchantId
-        ? loadMerchantStorefront(effectiveMerchantId).catch(() => null)
-        : Promise.resolve(null),
-      loadMerchantSuppliers(effectiveMerchantId).catch(() => [] as SupplierItem[]),
-      loadMerchantOffersMap(effectiveMerchantId),
-    ]);
-    setCategoryOptions(cats);
-    if (shop?.categories?.length) {
-      setApprovedCategories(shop.categories);
+  const { nextEpoch, isCurrent } = useRequestEpoch(effectiveMerchantId);
+
+  useEffect(() => {
+    setSelected(new Set());
+    setEditor(null);
+    setCreating({ open: false });
+    setMixedDrawerOpen(false);
+    setStockTarget(null);
+    setLiveItems([]);
+    setCatalogLoaded(false);
+    setCatalogLoading(api.isLive());
+    setNextCursor(null);
+    setLoadError(null);
+    setOfferDetails(new Map());
+    setInventoryKnownIds(new Set());
+    setApprovedCategories([]);
+    setSuppliers([]);
+    setMixedPolicies([]);
+    setPage(1);
+  }, [effectiveMerchantId]);
+
+  const reloadCatalog = useCallback(async () => {
+    if (!api.isLive() || !effectiveMerchantId) {
+      setCatalogLoading(false);
+      return;
     }
-    setSuppliers(sups);
-    if (detailsMap.size > 0) {
+    const { epoch, signal } = nextEpoch();
+    setCatalogLoading(true);
+    setLoadError(null);
+    try {
+      const catalog = await loadMerchantWholesaleCatalog(effectiveMerchantId, {
+        canReadInventory,
+        fallbackMerchantName: merchantName,
+        signal,
+      });
+      if (!isCurrent(epoch)) return;
+      setLiveItems(catalog.items);
+      setOfferDetails(catalog.details);
+      setInventoryKnownIds(catalog.inventoryKnownIds);
+      setNextCursor(catalog.nextCursor);
+      setCatalogLoaded(true);
+      setLoadError(null);
+    } catch (cause) {
+      if (isAbortError(cause) || !isCurrent(epoch)) return;
+      setLiveItems([]);
+      setNextCursor(null);
+      setCatalogLoaded(false);
+      setLoadError(
+        classifyQueryError(cause, "加载批发商品与库存数据失败，请检查网络后重试"),
+      );
+    } finally {
+      if (isCurrent(epoch)) {
+        setCatalogLoading(false);
+      }
+    }
+  }, [
+    effectiveMerchantId,
+    canReadInventory,
+    merchantName,
+    nextEpoch,
+    isCurrent,
+  ]);
+
+  useEffect(() => {
+    void reloadCatalog();
+  }, [reloadCatalog]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let cancelled = false;
+    void Promise.all([
+      loadSceneCategories("WHOLESALE", controller.signal).catch(
+        () => [] as CategoryOption[],
+      ),
+      api.isLive() && effectiveMerchantId
+        ? loadMerchantStorefront(effectiveMerchantId, undefined, merchantName, {
+            merchantState,
+            signal: controller.signal,
+          }).catch(() => null)
+        : Promise.resolve(null),
+      loadMerchantSuppliers(effectiveMerchantId, controller.signal).catch(
+        () => [] as SupplierItem[],
+      ),
+      loadMerchantMixedPolicies(effectiveMerchantId, controller.signal).catch(
+        () => [] as MerchantMixedPolicy[],
+      ),
+    ]).then(([cats, shop, sups, policies]) => {
+      if (cancelled) return;
+      setCategoryOptions(cats);
+      setApprovedCategories(shop?.categories?.length ? shop.categories : []);
+      setSuppliers(sups);
+      setMixedPolicies(policies);
+    });
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [effectiveMerchantId, merchantName, merchantState]);
+
+  const handleLoadMore = async () => {
+    if (!nextCursor || loadingMore || !effectiveMerchantId) return;
+    const activeMerchant = effectiveMerchantId;
+    setLoadingMore(true);
+    try {
+      const more = await loadMerchantWholesaleCatalog(activeMerchant, {
+        canReadInventory,
+        cursor: nextCursor,
+        fallbackMerchantName: merchantName,
+      });
+      if (activeMerchant !== effectiveMerchantId) return;
+      setLiveItems((prev) => {
+        const seen = new Set(prev.map((item) => item.id));
+        return [...prev, ...more.items.filter((item) => !seen.has(item.id))];
+      });
       setOfferDetails((prev) => {
         const merged = new Map(prev);
-        for (const [k, v] of detailsMap.entries()) {
+        for (const [k, v] of more.details.entries()) {
           merged.set(k, v);
         }
         return merged;
       });
+      setInventoryKnownIds((prev) => {
+        const merged = new Set(prev);
+        for (const id of more.inventoryKnownIds) {
+          merged.add(id);
+        }
+        return merged;
+      });
+      setNextCursor(more.nextCursor);
+    } catch (cause) {
+      onNotify(formatMerchantError(cause, "加载更多批发商品失败"), "warning");
+    } finally {
+      setLoadingMore(false);
     }
-  }, [effectiveMerchantId]);
-
-  useEffect(() => {
-    void reloadMeta();
-  }, [reloadMeta, products.length]);
+  };
 
   const categoryLabelMap = useMemo(
     () => new Map(categoryOptions.map((item) => [item.code, item.name])),
@@ -212,16 +471,44 @@ export function OffersPage({
     [suppliers],
   );
 
-  const wholesale = useMemo(
-    () => products.filter((product) => product.mode === "wholesale"),
-    [products],
-  );
+  const wholesale = useMemo(() => {
+    if (!api.isLive()) {
+      return products.filter((product) => product.mode === "wholesale");
+    }
+    if (catalogLoaded) {
+      const propById = new Map(
+        products
+          .filter((product) => product.mode === "wholesale")
+          .map((p) => [p.id, p]),
+      );
+      return liveItems.map((item) => {
+        const fromProp = propById.get(item.id);
+        if (fromProp && fromProp.imageUrl && !item.imageUrl) {
+          return { ...item, imageUrl: fromProp.imageUrl };
+        }
+        return item;
+      });
+    }
+    return [];
+  }, [products, catalogLoaded, liveItems]);
 
   const resolveDetail = useCallback(
     (product: Product): MerchantWholesaleDetail | undefined =>
       offerDetails.get(product.offerId || product.id) ??
       offerDetails.get(product.id),
     [offerDetails],
+  );
+
+  const hasProductInventoryAccess = useCallback(
+    (product: Product): boolean => {
+      if (!canReadInventory) return false;
+      if (!api.isLive()) return true;
+      return (
+        inventoryKnownIds.has(product.id) ||
+        Boolean(product.offerId && inventoryKnownIds.has(product.offerId))
+      );
+    },
+    [canReadInventory, inventoryKnownIds],
   );
 
   const isDropshipProduct = useCallback(
@@ -316,13 +603,57 @@ export function OffersPage({
       return next;
     });
   };
-  const updateProduct = (updated: Product) => {
-    onProductsChange(
-      products.map((product) =>
-        product.id === updated.id ? updated : product,
-      ),
-    );
-  };
+
+  const updateProduct = useCallback(
+    (updated: Product) => {
+      setLiveItems((prev) =>
+        prev.map((item) => (item.id === updated.id ? updated : item)),
+      );
+      onProductsChange(
+        products.map((product) =>
+          product.id === updated.id ? updated : product,
+        ),
+      );
+    },
+    [products, onProductsChange],
+  );
+
+  const appendCreatedOffers = useCallback(
+    (createdPairs: Array<{ product: Product; detail: MerchantWholesaleDetail }>) => {
+      if (createdPairs.length === 0) return;
+      const newProducts = createdPairs.map((pair) => pair.product);
+      setOfferDetails((prev) => {
+        const next = new Map(prev);
+        for (const { detail } of createdPairs) {
+          next.set(detail.id, detail);
+        }
+        return next;
+      });
+      if (canReadInventory) {
+        setInventoryKnownIds((prev) => {
+          const next = new Set(prev);
+          for (const { product, detail } of createdPairs) {
+            next.add(product.id);
+            next.add(detail.id);
+          }
+          return next;
+        });
+      }
+      setLiveItems((prev) => {
+        const seen = new Set(prev.map((item) => item.id));
+        const uniqueNew = newProducts.filter((item) => !seen.has(item.id));
+        return [...uniqueNew, ...prev];
+      });
+      const existingIds = new Set(products.map((item) => item.id));
+      const uniqueForParent = newProducts.filter(
+        (item) => !existingIds.has(item.id),
+      );
+      if (uniqueForParent.length > 0) {
+        onProductsChange([...uniqueForParent, ...products]);
+      }
+    },
+    [canReadInventory, onProductsChange, products],
+  );
 
   const buildCloneSeed = (product: Product): WholesaleCloneSeed => {
     const detail = resolveDetail(product);
@@ -341,8 +672,14 @@ export function OffersPage({
             },
           ]
         : [];
+    const parentSpecKeys =
+      detail && Object.keys(detail.specs).length > 0
+        ? Object.keys(detail.specs)
+        : parseSpecsText(product.specs)
+            .map((pair) => pair.key.trim())
+            .filter(Boolean);
     return {
-      spuId: detail?.spuId || `SPU-${product.id.toUpperCase()}`,
+      spuId: detail?.spuId || product.offerId || product.id,
       title: product.title,
       category: product.category,
       unit: product.unit ?? detail?.unit ?? "件",
@@ -351,6 +688,8 @@ export function OffersPage({
       tiers: product.tiers?.length
         ? product.tiers
         : [{ threshold: 1, unitPrice: product.price }],
+      specKeys: parentSpecKeys,
+      mixedGroupId: detail?.mixedGroupId ?? "",
       deliveryMethods: detail?.deliveryMethods ?? ["SHIP", "PICKUP"],
       deliveryFeeYuan:
         detail != null ? String(detail.deliveryFeeCents / 100) : "0",
@@ -364,6 +703,30 @@ export function OffersPage({
           ? (detail.supplierCostCents / 100).toFixed(2)
           : "",
     };
+  };
+
+  const handleStatusChange = async (
+    product: Product,
+    nextStatus: ProductStatus,
+  ) => {
+    await onStatus(product, nextStatus);
+    setLiveItems((prev) =>
+      prev.map((item) =>
+        item.id === product.id
+          ? {
+              ...item,
+              status: nextStatus,
+              quoteStatus:
+                nextStatus === "SUSPENDED" || nextStatus === "REJECTED"
+                  ? "ABNORMAL"
+                  : nextStatus === "PENDING_REVIEW"
+                    ? "PENDING"
+                    : "NORMAL",
+              updatedAt: "刚刚",
+            }
+          : item,
+      ),
+    );
   };
 
   const handleResubmit = async (product: Product) => {
@@ -408,7 +771,9 @@ export function OffersPage({
     }
     setBatchBusy(true);
     try {
-      for (const product of targets) await onStatus(product, "SUSPENDED");
+      for (const product of targets) {
+        await handleStatusChange(product, "SUSPENDED");
+      }
       setSelected(new Set());
       onNotify(`已完成 ${targets.length} 个商品下架`, "success");
     } finally {
@@ -438,19 +803,18 @@ export function OffersPage({
         }
       }
       const targetIds = new Set(targets.map((t) => t.id));
-      onProductsChange(
-        products.map((item) =>
-          targetIds.has(item.id)
-            ? {
-                ...item,
-                status: "PENDING_REVIEW",
-                quoteStatus: "PENDING",
-                reason: undefined,
-                updatedAt: "刚刚",
-              }
-            : item,
-        ),
-      );
+      const patch = (item: Product): Product =>
+        targetIds.has(item.id)
+          ? {
+              ...item,
+              status: "PENDING_REVIEW",
+              quoteStatus: "PENDING",
+              reason: undefined,
+              updatedAt: "刚刚",
+            }
+          : item;
+      setLiveItems((prev) => prev.map(patch));
+      onProductsChange(products.map(patch));
       setSelected(new Set());
       await onRefreshProducts?.();
       onNotify(`已批量提交 ${targets.length} 个商品重新审核`, "success");
@@ -461,31 +825,59 @@ export function OffersPage({
     }
   };
 
+  const isTableLoading = api.isLive() ? catalogLoading : loading;
+
   return (
     <div className="supplier-list-page offers-page">
       <SupplierPageHeading
         title="商品与报价"
         action={
-          <button
-            type="button"
-            className="supplier-primary-button"
-            disabled={!canCreate || !isMerchantActive}
-            title={
-              !canCreate
-                ? "当前岗位无发布批发商品权限"
-                : !isMerchantActive
-                  ? "店铺审核通过后即可发布商品"
-                  : undefined
-            }
-            onClick={() => {
-              setEditor(null);
-              setStockTarget(null);
-              setCreating({ open: true });
-            }}
-          >
-            <Icon name="plus" size={16} />
-            发布批发商品
-          </button>
+          <>
+            <button
+              type="button"
+              className="supplier-outline-button"
+              disabled={isTableLoading}
+              onClick={() => void reloadCatalog()}
+            >
+              <Icon name="refresh" size={15} />
+              刷新
+            </button>
+            <button
+              type="button"
+              className="supplier-outline-button"
+              onClick={() => {
+                setEditor(null);
+                setStockTarget(null);
+                setCreating({ open: false });
+                setMixedDrawerOpen(true);
+              }}
+            >
+              <Icon name="grid" size={15} />
+              混批规则设置
+              {mixedPolicies.length > 0 && ` (${mixedPolicies.length})`}
+            </button>
+            <button
+              type="button"
+              className="supplier-primary-button"
+              disabled={!canCreate || !isMerchantActive}
+              title={
+                !canCreate
+                  ? "当前岗位无发布批发商品权限"
+                  : !isMerchantActive
+                    ? "店铺审核通过后即可发布商品"
+                    : undefined
+              }
+              onClick={() => {
+                setEditor(null);
+                setStockTarget(null);
+                setMixedDrawerOpen(false);
+                setCreating({ open: true });
+              }}
+            >
+              <Icon name="plus" size={16} />
+              发布批发商品
+            </button>
+          </>
         }
       />
       <SupplierKpiStrip
@@ -493,7 +885,7 @@ export function OffersPage({
         items={[
           {
             label: "全部商品",
-            value: counts.all,
+            value: loadError ? "—" : counts.all,
             active: tab === "all",
             onClick: () => {
               setTab("all");
@@ -502,7 +894,7 @@ export function OffersPage({
           },
           {
             label: "在售中",
-            value: counts.published,
+            value: loadError ? "—" : counts.published,
             dot: "green",
             active: tab === "published",
             onClick: () => {
@@ -512,7 +904,7 @@ export function OffersPage({
           },
           {
             label: "已下架",
-            value: counts.suspended,
+            value: loadError ? "—" : counts.suspended,
             dot: "gray",
             active: tab === "suspended",
             onClick: () => {
@@ -522,7 +914,7 @@ export function OffersPage({
           },
           {
             label: "待审核",
-            value: counts.pending,
+            value: loadError ? "—" : counts.pending,
             dot: "orange",
             active: tab === "pending",
             onClick: () => {
@@ -532,7 +924,7 @@ export function OffersPage({
           },
           {
             label: "驳回 / 需处理",
-            value: counts.abnormal,
+            value: loadError ? "—" : counts.abnormal,
             dot: "red",
             active: tab === "abnormal",
             onClick: () => {
@@ -614,279 +1006,360 @@ export function OffersPage({
             { value: "abnormal", label: "需修改", count: counts.abnormal },
           ]}
         />
-        {loading ? (
+        {loadError && (
+          <div className="supplier-card-error-pad">
+            <QueryErrorBanner
+              error={loadError}
+              onRetry={() => void reloadCatalog()}
+            />
+          </div>
+        )}
+        {isTableLoading ? (
           <SupplierTableSkeleton rows={7} />
-        ) : (
-          <div className="supplier-table offers-table">
-            <div className="supplier-table-head">
-              <label className="supplier-checkbox">
-                <input
-                  type="checkbox"
-                  checked={allVisibleSelected}
-                  onChange={toggleAll}
-                  aria-label="全选当前页"
-                />
-                <i />
-              </label>
-              <span>商品信息与货源</span>
-              <span>货号 / 规格</span>
-              <span>阶梯批发价</span>
-              <span>起批规则</span>
-              <span>可售库存</span>
-              <span>状态</span>
-              <span>操作</span>
-            </div>
-            {pageRows.map((product) => {
-              const detail = resolveDetail(product);
-              const dropship = isDropshipProduct(product);
-              const supplierName = detail?.supplierId
-                ? (supplierNameMap.get(detail.supplierId) ?? "合作厂家")
-                : "合作厂家";
-              return (
-                <div className="supplier-table-row" key={product.id}>
-                  <label className="supplier-checkbox">
-                    <input
-                      type="checkbox"
-                      checked={selected.has(product.id)}
-                      onChange={() => toggleOne(product.id)}
-                      aria-label={`选择${product.title}`}
-                    />
-                    <i />
-                  </label>
-                  <button
-                    type="button"
-                    className="offer-product-cell"
-                    onClick={() => {
-                      setCreating({ open: false });
-                      setStockTarget(null);
-                      setEditor({ product, initialTab: "pricing" });
-                    }}
-                  >
-                    <MerchantProductVisual product={product} />
-                    <span>
-                      <b>{product.title}</b>
-                      <small className="offer-meta-line">
-                        <span>
-                          {categoryLabelMap.get(product.category) ??
-                            formatCategory(product.category)}
-                        </span>
-                        {dropship ? (
-                          <i className="supplier-source-tag is-orange">
-                            代发 · {supplierName}
-                          </i>
-                        ) : (
-                          <i className="supplier-source-tag">自有仓</i>
-                        )}
-                      </small>
-                    </span>
-                  </button>
-                  <span className="offer-sku-cell">
-                    <b>{product.skuCode || "标准款"}</b>
-                    <small>
-                      {product.specs ||
-                        (categoryLabelMap.get(product.category) ??
-                          formatCategory(product.category))}
-                    </small>
-                  </span>
-                  <span className="offer-price-cell">
-                    <b>{priceRange(product)}</b>
-                    <small>
-                      {(product.tiers?.length ?? 0) > 1
-                        ? `${product.tiers?.length} 档阶梯价`
-                        : "基准批发价"}
-                    </small>
-                    {product.originalPrice && (
-                      <del>{price(product.originalPrice)}</del>
-                    )}
-                  </span>
-                  <span className="offer-moq-cell">
-                    <b>
-                      {product.minOrderQty ?? 1} {product.unit ?? "件"}起批
-                    </b>
-                    <small>加购步长 {product.purchaseStep ?? 1}</small>
-                  </span>
-                  <span className="offer-stock-cell">
-                    <b>
-                      {product.stock.toLocaleString()} {product.unit ?? "件"}
-                    </b>
-                    <small>已售 {(product.sold ?? 0).toLocaleString()}</small>
-                  </span>
-                  <span>
-                    <i
-                      className={`supplier-status-pill tone-${productTone(product)}`}
-                    >
-                      {product.status === "PUBLISHED"
-                        ? "在售"
-                        : product.status === "SUSPENDED"
-                          ? "已下架"
-                          : product.status === "PENDING_REVIEW"
-                            ? "待审核"
-                            : "已驳回"}
-                    </i>
-                    {product.reason && <small>{product.reason}</small>}
-                  </span>
-                  <span className="offer-actions">
+        ) : loadError ? null : (
+          <>
+            <div className="supplier-table offers-table">
+              <div className="supplier-table-head">
+                <label className="supplier-checkbox">
+                  <input
+                    type="checkbox"
+                    checked={allVisibleSelected}
+                    onChange={toggleAll}
+                    aria-label="全选当前页"
+                  />
+                  <i />
+                </label>
+                <span>商品信息与货源</span>
+                <span>货号 / 规格</span>
+                <span>阶梯批发价</span>
+                <span>起批规则</span>
+                <span>可售库存</span>
+                <span>状态</span>
+                <span>操作</span>
+              </div>
+              {pageRows.map((product) => {
+                const detail = resolveDetail(product);
+                const dropship = isDropshipProduct(product);
+                const showStock = hasProductInventoryAccess(product);
+                const supplierName = detail?.supplierId
+                  ? (supplierNameMap.get(detail.supplierId) ?? "合作厂家")
+                  : "合作厂家";
+                return (
+                  <div className="supplier-table-row" key={product.id}>
+                    <label className="supplier-checkbox">
+                      <input
+                        type="checkbox"
+                        checked={selected.has(product.id)}
+                        onChange={() => toggleOne(product.id)}
+                        aria-label={`选择${product.title}`}
+                      />
+                      <i />
+                    </label>
                     <button
                       type="button"
+                      className="offer-product-cell"
                       onClick={() => {
                         setCreating({ open: false });
+                        setMixedDrawerOpen(false);
                         setStockTarget(null);
                         setEditor({ product, initialTab: "pricing" });
                       }}
                     >
-                      编辑报价
+                      <MerchantProductVisual product={product} />
+                      <span>
+                        <b>{product.title}</b>
+                        <small className="offer-meta-line">
+                          <span>
+                            {categoryLabelMap.get(product.category) ??
+                              formatCategory(product.category)}
+                          </span>
+                          {dropship ? (
+                            <i className="supplier-source-tag is-orange">
+                              代发 · {supplierName}
+                            </i>
+                          ) : (
+                            <i className="supplier-source-tag">自有仓</i>
+                          )}
+                          {detail?.mixedGroupId && (
+                            <i className="supplier-source-tag is-blue">
+                              支持混批
+                            </i>
+                          )}
+                        </small>
+                      </span>
                     </button>
-                    <button
-                      type="button"
-                      disabled={!canAdjustStock}
-                      title={
-                        canAdjustStock ? undefined : "当前岗位无库存调整权限"
-                      }
-                      onClick={() => {
-                        setCreating({ open: false });
-                        setEditor(null);
-                        setStockTarget(product);
-                      }}
-                    >
-                      调库存
-                    </button>
-                    {canCreate && isMerchantActive && (
+                    <span className="offer-sku-cell">
+                      <b>{product.skuCode || "标准款"}</b>
+                      <small>
+                        {product.specs ||
+                          (categoryLabelMap.get(product.category) ??
+                            formatCategory(product.category))}
+                      </small>
+                    </span>
+                    <span className="offer-price-cell">
+                      <b>{priceRange(product)}</b>
+                      <small>
+                        {(product.tiers?.length ?? 0) > 1
+                          ? `${product.tiers?.length} 档阶梯价`
+                          : "基准批发价"}
+                      </small>
+                      {product.originalPrice && (
+                        <del>{price(product.originalPrice)}</del>
+                      )}
+                    </span>
+                    <span className="offer-moq-cell">
+                      <b>
+                        {product.minOrderQty ?? 1} {product.unit ?? "件"}起批
+                      </b>
+                      <small>加购步长 {product.purchaseStep ?? 1}</small>
+                    </span>
+                    <span className="offer-stock-cell">
+                      {showStock ? (
+                        <>
+                          <b>
+                            {product.stock.toLocaleString()}{" "}
+                            {product.unit ?? "件"}
+                          </b>
+                          <small>
+                            已售 {(product.sold ?? 0).toLocaleString()}
+                          </small>
+                        </>
+                      ) : (
+                        <>
+                          <b className="is-muted">—</b>
+                          <small>
+                            {canReadInventory ? "库存待同步" : "无库存权限"}
+                          </small>
+                        </>
+                      )}
+                    </span>
+                    <span>
+                      <i
+                        className={`supplier-status-pill tone-${productTone(
+                          product,
+                        )}`}
+                      >
+                        {product.status === "PUBLISHED"
+                          ? "在售"
+                          : product.status === "SUSPENDED"
+                            ? "已下架"
+                            : product.status === "PENDING_REVIEW"
+                              ? "待审核"
+                              : "已驳回"}
+                      </i>
+                      {product.reason && <small>{product.reason}</small>}
+                    </span>
+                    <span className="offer-actions">
                       <button
                         type="button"
                         onClick={() => {
-                          setEditor(null);
+                          setCreating({ open: false });
+                          setMixedDrawerOpen(false);
                           setStockTarget(null);
-                          setCreating({
-                            open: true,
-                            seed: buildCloneSeed(product),
-                          });
+                          setEditor({ product, initialTab: "pricing" });
                         }}
                       >
-                        发同款新规格
+                        编辑报价
                       </button>
-                    )}
-                    {product.status === "PUBLISHED" && (
                       <button
                         type="button"
-                        className="is-danger"
-                        disabled={!canEdit}
-                        onClick={() => void onStatus(product, "SUSPENDED")}
+                        disabled={!canAdjustStock}
+                        title={
+                          canAdjustStock ? undefined : "当前岗位无库存调整权限"
+                        }
+                        onClick={() => {
+                          setCreating({ open: false });
+                          setMixedDrawerOpen(false);
+                          setEditor(null);
+                          setStockTarget(product);
+                        }}
                       >
-                        下架
+                        调库存
                       </button>
-                    )}
-                    {(product.status === "REJECTED" ||
-                      product.status === "SUSPENDED") && (
-                      <button
-                        type="button"
-                        disabled={!canEdit || resubmittingId === product.id}
-                        title={canEdit ? undefined : "当前岗位无商品提审权限"}
-                        onClick={() => void handleResubmit(product)}
-                      >
-                        {resubmittingId === product.id ? "提审中…" : "重新提审"}
-                      </button>
-                    )}
-                  </span>
-                </div>
-              );
-            })}
-            {pageRows.length === 0 && (
-              <EmptyState
-                title="没有匹配的批发商品"
-                desc="可点击右上角「发布批发商品」创建新商品，或切换筛选条件"
-              />
-            )}
-          </div>
-        )}
-        <div className="supplier-table-footer">
-          <div>
-            <label className="supplier-checkbox compact">
-              <input
-                type="checkbox"
-                checked={allVisibleSelected}
-                onChange={toggleAll}
-                aria-label="底部全选"
-              />
-              <i />
-            </label>
-            <span>已选 {selected.size} 项</span>
-            <button
-              type="button"
-              className={selected.size ? "is-primary" : ""}
-              disabled={!selected.size || !canEdit || batchBusy}
-              onClick={() => void batchResubmit()}
-            >
-              批量重新提审
-            </button>
-            <button
-              type="button"
-              disabled={!selected.size || !canEdit || batchBusy}
-              onClick={() => void batchSuspend()}
-            >
-              批量下架
-            </button>
-          </div>
-          <div className="supplier-pagination">
-            <span>共 {filtered.length} 条</span>
-            <button
-              type="button"
-              disabled={currentPage <= 1}
-              onClick={() => setPage(currentPage - 1)}
-              aria-label="上一页"
-            >
-              <Icon name="back" size={14} />
-            </button>
-            {Array.from({ length: pages }, (_, index) => index + 1)
-              .slice(0, 5)
-              .map((number) => (
+                      {canCreate && isMerchantActive && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditor(null);
+                            setMixedDrawerOpen(false);
+                            setStockTarget(null);
+                            setCreating({
+                              open: true,
+                              seed: buildCloneSeed(product),
+                            });
+                          }}
+                        >
+                          发同款新规格
+                        </button>
+                      )}
+                      {product.status === "PUBLISHED" && (
+                        <button
+                          type="button"
+                          className="is-danger"
+                          disabled={!canEdit}
+                          onClick={() =>
+                            void handleStatusChange(product, "SUSPENDED")
+                          }
+                        >
+                          下架
+                        </button>
+                      )}
+                      {(product.status === "REJECTED" ||
+                        product.status === "SUSPENDED") && (
+                        <button
+                          type="button"
+                          disabled={!canEdit || resubmittingId === product.id}
+                          title={canEdit ? undefined : "当前岗位无商品提审权限"}
+                          onClick={() => void handleResubmit(product)}
+                        >
+                          {resubmittingId === product.id
+                            ? "提审中…"
+                            : "重新提审"}
+                        </button>
+                      )}
+                    </span>
+                  </div>
+                );
+              })}
+              {pageRows.length === 0 && (
+                <EmptyState
+                  title="没有匹配的批发商品"
+                  desc="可点击右上角「发布批发商品」创建单规格或同款多规格商品，或切换筛选条件"
+                />
+              )}
+            </div>
+            <div className="supplier-table-footer">
+              <div>
+                <label className="supplier-checkbox compact">
+                  <input
+                    type="checkbox"
+                    checked={allVisibleSelected}
+                    onChange={toggleAll}
+                    aria-label="底部全选"
+                  />
+                  <i />
+                </label>
+                <span>已选 {selected.size} 项</span>
                 <button
                   type="button"
-                  key={number}
-                  className={number === currentPage ? "is-active" : ""}
-                  onClick={() => setPage(number)}
+                  className={selected.size ? "is-primary" : ""}
+                  disabled={!selected.size || !canEdit || batchBusy}
+                  onClick={() => void batchResubmit()}
                 >
-                  {number}
+                  批量重新提审
                 </button>
-              ))}
-            <button
-              type="button"
-              disabled={currentPage >= pages}
-              onClick={() => setPage(currentPage + 1)}
-              aria-label="下一页"
-            >
-              <Icon name="chevron" size={14} />
-            </button>
-          </div>
-        </div>
+                <button
+                  type="button"
+                  disabled={!selected.size || !canEdit || batchBusy}
+                  onClick={() => void batchSuspend()}
+                >
+                  批量下架
+                </button>
+              </div>
+              <div className="supplier-pagination">
+                <span>共 {filtered.length} 条</span>
+                {nextCursor && (
+                  <button
+                    type="button"
+                    className="supplier-outline-button"
+                    disabled={loadingMore}
+                    onClick={() => void handleLoadMore()}
+                  >
+                    {loadingMore ? "加载中…" : "加载更多"}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={currentPage <= 1}
+                  onClick={() => setPage(currentPage - 1)}
+                  aria-label="上一页"
+                >
+                  <Icon name="back" size={14} />
+                </button>
+                {Array.from({ length: pages }, (_, index) => index + 1)
+                  .slice(0, 5)
+                  .map((number) => (
+                    <button
+                      type="button"
+                      key={number}
+                      className={number === currentPage ? "is-active" : ""}
+                      onClick={() => setPage(number)}
+                    >
+                      {number}
+                    </button>
+                  ))}
+                <button
+                  type="button"
+                  disabled={currentPage >= pages}
+                  onClick={() => setPage(currentPage + 1)}
+                  aria-label="下一页"
+                >
+                  <Icon name="chevron" size={14} />
+                </button>
+              </div>
+            </div>
+          </>
+        )}
       </section>
 
       {creating.open && (
         <WholesaleCreateDrawer
           merchantId={effectiveMerchantId}
-          merchantName={merchantName || products[0]?.merchantName || "当前商家"}
+          merchantName={
+            merchantName || products[0]?.merchantName || "当前商家"
+          }
           categoryOptions={categoryOptions}
           approvedCategories={approvedCategories}
           suppliers={suppliers}
+          mixedPolicies={mixedPolicies}
           seed={creating.seed}
+          initialMode={creating.initialMode}
+          defaultMixedGroupId={creating.defaultMixedGroupId}
           canCreate={canCreate && isMerchantActive}
+          onOpenMixedSettings={() => {
+            setCreating({ open: false });
+            setMixedDrawerOpen(true);
+          }}
           onClose={() => setCreating({ open: false })}
-          onCreated={async (created, createdDetail) => {
-            setOfferDetails((prev) => {
-              const next = new Map(prev);
-              next.set(createdDetail.id, createdDetail);
-              return next;
-            });
-            onProductsChange([created, ...products]);
+          onBatchItemCreated={(created, createdDetail) => {
+            appendCreatedOffers([{ product: created, detail: createdDetail }]);
+          }}
+          onCompleted={async (count, usedBatchMode) => {
             setCreating({ open: false });
             setTab("all");
+            await reloadCatalog();
             await onRefreshProducts?.();
             onNotify(
-              creating.seed
-                ? "同款新规格已发布并提交审核"
-                : "批发商品已创建并提交平台审核",
+              usedBatchMode
+                ? `已批量发布 ${count} 个同款多规格商品并提交平台审核`
+                : creating.seed
+                  ? "同款新规格已发布并提交审核"
+                  : "批发商品已创建并提交平台审核",
               "success",
             );
           }}
+        />
+      )}
+
+      {mixedDrawerOpen && (
+        <MixedBatchPolicyDrawer
+          merchantId={effectiveMerchantId}
+          policies={mixedPolicies}
+          offerDetails={offerDetails}
+          canCreate={canCreate && isMerchantActive}
+          onPolicyCreated={(createdPolicy) => {
+            setMixedPolicies((prev) => [createdPolicy, ...prev]);
+            onNotify("同店混批规则已创建生效", "success");
+          }}
+          onPublishWithPolicy={(policyId) => {
+            setMixedDrawerOpen(false);
+            setCreating({
+              open: true,
+              initialMode: "BATCH",
+              defaultMixedGroupId: policyId,
+            });
+          }}
+          onClose={() => setMixedDrawerOpen(false)}
         />
       )}
 
@@ -896,6 +1369,7 @@ export function OffersPage({
           canAdjust={canAdjustStock}
           onClose={() => setStockTarget(null)}
           onAdjusted={async (snap) => {
+            setInventoryKnownIds((prev) => new Set(prev).add(stockTarget.id));
             updateProduct({
               ...stockTarget,
               stock: Math.max(0, snap.onHand - snap.reserved),
@@ -915,6 +1389,8 @@ export function OffersPage({
           product={editor.product}
           initialTab={editor.initialTab}
           initialDetail={resolveDetail(editor.product)}
+          hasStockAccess={hasProductInventoryAccess(editor.product)}
+          canReadInventory={canReadInventory}
           suppliers={suppliers}
           categoryLabel={
             categoryLabelMap.get(editor.product.category) ??
@@ -947,6 +1423,7 @@ export function OffersPage({
             }
             updateProduct(updated);
             setEditor(null);
+            void reloadCatalog();
             void onRefreshProducts?.();
           }}
           onNotify={onNotify}
@@ -956,28 +1433,370 @@ export function OffersPage({
   );
 }
 
+function MixedBatchPolicyDrawer({
+  merchantId,
+  policies,
+  offerDetails,
+  canCreate,
+  onPolicyCreated,
+  onPublishWithPolicy,
+  onClose,
+}: {
+  merchantId: string;
+  policies: MerchantMixedPolicy[];
+  offerDetails: Map<string, MerchantWholesaleDetail>;
+  canCreate: boolean;
+  onPolicyCreated: (policy: MerchantMixedPolicy) => void;
+  onPublishWithPolicy: (policyId: string) => void;
+  onClose: () => void;
+}) {
+  const [thresholdType, setThresholdType] = useState<"QUANTITY" | "AMOUNT">(
+    "QUANTITY",
+  );
+  const [minimumInput, setMinimumInput] = useState("20");
+  const [quantityUnit, setQuantityUnit] = useState("箱");
+  const [waiveSkuMinimum, setWaiveSkuMinimum] = useState(true);
+  const [creating, setCreating] = useState(false);
+  const [error, setError] = useState("");
+
+  const dirty =
+    thresholdType !== "QUANTITY" ||
+    minimumInput !== "20" ||
+    quantityUnit !== "箱" ||
+    !waiveSkuMinimum;
+
+  const boundCountMap = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const detail of offerDetails.values()) {
+      if (detail.mixedGroupId) {
+        counts.set(
+          detail.mixedGroupId,
+          (counts.get(detail.mixedGroupId) ?? 0) + 1,
+        );
+      }
+    }
+    return counts;
+  }, [offerDetails]);
+
+  const handleSubmit = async () => {
+    if (!canCreate) {
+      setError("当前岗位无创建混批规则权限或店铺尚未激活");
+      return;
+    }
+    let minimumValue = 0;
+    if (thresholdType === "QUANTITY") {
+      const parsed = Number(minimumInput);
+      if (!Number.isInteger(parsed) || parsed < 2) {
+        setError("按件数混批的最低总数量须为大于等于 2 的整数");
+        return;
+      }
+      if (!quantityUnit.trim()) {
+        setError("请选择或填写混批统一计价单位（如：箱、件）");
+        return;
+      }
+      minimumValue = parsed;
+    } else {
+      const yuan = Number.parseFloat(minimumInput);
+      const cents = Math.round(yuan * 100);
+      if (!Number.isFinite(yuan) || cents <= 0) {
+        setError("按金额混批的最低货款金额须大于 0 元");
+        return;
+      }
+      minimumValue = cents;
+    }
+
+    setError("");
+    setCreating(true);
+    try {
+      const created = api.isLive()
+        ? await createMerchantMixedPolicy({
+            merchantId,
+            thresholdType,
+            minimum: minimumValue,
+            waiveSkuMinimum,
+            quantityUnit:
+              thresholdType === "QUANTITY" ? quantityUnit.trim() : "",
+          })
+        : {
+            id: `mix_${Date.now().toString(36)}`,
+            version: 0,
+            merchantId,
+            thresholdType,
+            minimum: minimumValue,
+            waiveSkuMinimum,
+            quantityUnit:
+              thresholdType === "QUANTITY" ? quantityUnit.trim() : "",
+            enabled: true,
+          };
+      onPolicyCreated(created);
+      setMinimumInput(thresholdType === "QUANTITY" ? "20" : "1000");
+    } catch (cause) {
+      setError(formatMerchantError(cause, "创建同店混批规则失败"));
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  return (
+    <SupplierDrawer
+      title="同店混批规则设置"
+      subtitle="支持采购商跨多规格、多单品拼单满足整店起批门槛"
+      dirty={dirty}
+      busy={creating}
+      onClose={onClose}
+      className="quote-editor-drawer mixed-policy-drawer"
+    >
+      <div className="quote-editor-scroll">
+        <div className="quote-editor-section">
+          <div className="quote-tier-heading">
+            <b>新建混批规则组</b>
+            <small>创建后可在发布单品或多规格矩阵时一键关联</small>
+          </div>
+
+          <div className="quote-mode-options">
+            <label>
+              <input
+                type="radio"
+                checked={thresholdType === "QUANTITY"}
+                onChange={() => {
+                  setThresholdType("QUANTITY");
+                  setMinimumInput("20");
+                }}
+              />
+              <i />
+              <span>按混批最低总件数</span>
+            </label>
+            <label>
+              <input
+                type="radio"
+                checked={thresholdType === "AMOUNT"}
+                onChange={() => {
+                  setThresholdType("AMOUNT");
+                  setMinimumInput("1000");
+                }}
+              />
+              <i />
+              <span>按混批最低总金额</span>
+            </label>
+          </div>
+
+          <div className="quote-field-grid">
+            {thresholdType === "QUANTITY" ? (
+              <>
+                <label className="supplier-form-field">
+                  <span>
+                    混批最低总数量 <em>*</em>
+                  </span>
+                  <div className="supplier-suffix-input">
+                    <input
+                      value={minimumInput}
+                      inputMode="numeric"
+                      onChange={(e) => setMinimumInput(e.target.value)}
+                      aria-label="混批最低总数量"
+                    />
+                    <i>{quantityUnit || "件"}</i>
+                  </div>
+                </label>
+                <div className="supplier-form-field">
+                  <span>
+                    统一计价单位 <em>*</em>
+                  </span>
+                  <input
+                    value={quantityUnit}
+                    onChange={(e) => setQuantityUnit(e.target.value)}
+                    placeholder="如：箱、件、包"
+                    aria-label="混批计价单位"
+                  />
+                  <div className="quick-pill-bar">
+                    {WHOLESALE_UNIT_PILLS.map((pill) => (
+                      <button
+                        type="button"
+                        key={pill}
+                        className={`quick-pill ${
+                          quantityUnit === pill ? "is-active" : ""
+                        }`}
+                        onClick={() => setQuantityUnit(pill)}
+                      >
+                        {pill}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </>
+            ) : (
+              <label className="supplier-form-field supplier-field-span-2">
+                <span>
+                  混批最低货款总金额（元，不含运费） <em>*</em>
+                </span>
+                <div className="supplier-prefix-input">
+                  <i>¥</i>
+                  <input
+                    value={minimumInput}
+                    inputMode="decimal"
+                    onChange={(e) => setMinimumInput(e.target.value)}
+                    placeholder="例如：1000"
+                    aria-label="混批最低总金额"
+                  />
+                </div>
+              </label>
+            )}
+          </div>
+
+          <label className="merchant-check-chip merchant-inline-toggle">
+            <input
+              type="checkbox"
+              checked={waiveSkuMinimum}
+              onChange={(e) => setWaiveSkuMinimum(e.target.checked)}
+            />
+            <span>满足混批总门槛后，免除组内单款各自最小起批量限制</span>
+          </label>
+
+          <div className="merchant-action-pair">
+            <button
+              type="button"
+              className="supplier-primary-button"
+              disabled={!canCreate || creating}
+              onClick={() => void handleSubmit()}
+            >
+              {creating ? "保存中…" : "保存新增混批规则"}
+            </button>
+          </div>
+        </div>
+
+        <div className="quote-editor-section">
+          <div className="quote-tier-heading">
+            <b>本店已启用混批规则 ({policies.length})</b>
+            <small>组内商品在采购商进货车中自动合并校验起批门槛</small>
+          </div>
+          {policies.length === 0 ? (
+            <EmptyState
+              title="暂未配置同店混批规则"
+              desc="在上方创建按总件数或按总金额混批规则后，发布同款多规格商品时可直接选用"
+            />
+          ) : (
+            <div className="mixed-policy-list">
+              {policies.map((policy) => {
+                const boundCount = boundCountMap.get(policy.id) ?? 0;
+                return (
+                  <div className="mixed-policy-card" key={policy.id}>
+                    <div>
+                      <div className="mixed-policy-title">
+                        <b>{formatMixedPolicySummary(policy)}</b>
+                        <i
+                          className={`supplier-status-pill tone-${
+                            policy.enabled ? "green" : "gray"
+                          }`}
+                        >
+                          {policy.enabled ? "生效中" : "已停用"}
+                        </i>
+                      </div>
+                      <small>
+                        规则编号 <CopyId id={policy.id} /> · 当前已关联{" "}
+                        {boundCount} 款商品
+                      </small>
+                    </div>
+                    {canCreate && policy.enabled && (
+                      <button
+                        type="button"
+                        className="supplier-outline-button supplier-btn-xs"
+                        onClick={() => onPublishWithPolicy(policy.id)}
+                      >
+                        用此规则批量发品
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {error && (
+          <div className="supplier-inline-error">
+            <Icon name="alert" size={15} />
+            {error}
+          </div>
+        )}
+      </div>
+
+      <div className="supplier-drawer-footer">
+        <button
+          type="button"
+          className="supplier-outline-button"
+          disabled={creating}
+          onClick={onClose}
+        >
+          关闭
+        </button>
+      </div>
+    </SupplierDrawer>
+  );
+}
+
+const makeBatchRow = (
+  baseSkuPrefix: string,
+  index: number,
+  specKeys: string[],
+  defaults?: Partial<
+    Pick<
+      BatchSkuRow,
+      "specValues" | "overrideBasePriceYuan" | "stock" | "supplierSkuCode"
+    >
+  >,
+): BatchSkuRow => {
+  const specValues: Record<string, string> = {};
+  for (const key of specKeys) {
+    specValues[key] = defaults?.specValues?.[key] ?? "";
+  }
+  const seq = String(index + 1).padStart(2, "0");
+  return {
+    rowId: `row_${Date.now()}_${index}_${Math.random().toString(36).slice(2, 6)}`,
+    idempotencyKey: makeIdempotencyKey(),
+    specValues,
+    skuCode: `${baseSkuPrefix}-${seq}`,
+    overrideBasePriceYuan: defaults?.overrideBasePriceYuan ?? "",
+    stock: defaults?.stock ?? "200",
+    supplierSkuCode: defaults?.supplierSkuCode ?? "",
+    status: "IDLE",
+    errorMsg: "",
+  };
+};
+
 function WholesaleCreateDrawer({
   merchantId,
   merchantName,
   categoryOptions,
   approvedCategories,
   suppliers,
+  mixedPolicies,
   seed,
+  initialMode = "SINGLE",
+  defaultMixedGroupId = "",
   canCreate,
+  onOpenMixedSettings,
   onClose,
-  onCreated,
+  onBatchItemCreated,
+  onCompleted,
 }: {
   merchantId: string;
   merchantName: string;
   categoryOptions: CategoryOption[];
   approvedCategories: string[];
   suppliers: SupplierItem[];
+  mixedPolicies: MerchantMixedPolicy[];
   seed?: WholesaleCloneSeed;
+  initialMode?: PublishMode;
+  defaultMixedGroupId?: string;
   canCreate: boolean;
+  onOpenMixedSettings: () => void;
   onClose: () => void;
-  onCreated: (
+  onBatchItemCreated: (
     product: Product,
     detail: MerchantWholesaleDetail,
+  ) => void;
+  onCompleted: (
+    publishedCount: number,
+    usedBatchMode: boolean,
   ) => Promise<void> | void;
 }) {
   const selectableCategories = useMemo(() => {
@@ -988,18 +1807,37 @@ function WholesaleCreateDrawer({
     return matched.length > 0 ? matched : categoryOptions;
   }, [categoryOptions, approvedCategories]);
 
+  const baseCodeSeed = useMemo(
+    () => Date.now().toString(36).toUpperCase(),
+    [],
+  );
+
+  const [publishMode, setPublishMode] = useState<PublishMode>(initialMode);
+  const [appendSpecToTitle, setAppendSpecToTitle] = useState(true);
   const [category, setCategory] = useState(
     () => seed?.category || selectableCategories[0]?.code || "GENERAL",
   );
   const [title, setTitle] = useState(() => seed?.title ?? "");
   const [spuId, setSpuId] = useState(
-    () => seed?.spuId || `SPU-${Date.now().toString(36).toUpperCase()}`,
+    () => seed?.spuId || `SPU-${baseCodeSeed}`,
   );
-  const [skuCode, setSkuCode] = useState(
-    () => `SKU-${Date.now().toString(36).toUpperCase()}`,
-  );
+  const [skuCode, setSkuCode] = useState(() => `SKU-${baseCodeSeed}`);
   const [showCustomCodes, setShowCustomCodes] = useState(() => Boolean(seed));
-  const [unit, setUnit] = useState(() => seed?.unit ?? "箱");
+  const [mixedGroupId, setMixedGroupId] = useState(
+    () => seed?.mixedGroupId || defaultMixedGroupId || "",
+  );
+  const [unit, setUnit] = useState(() => {
+    const preselectedPolicy = mixedPolicies.find(
+      (p) => p.id === (seed?.mixedGroupId || defaultMixedGroupId),
+    );
+    if (
+      preselectedPolicy?.thresholdType === "QUANTITY" &&
+      preselectedPolicy.quantityUnit
+    ) {
+      return preselectedPolicy.quantityUnit;
+    }
+    return seed?.unit ?? "箱";
+  });
   const [minOrderQty, setMinOrderQty] = useState(() =>
     String(seed?.minOrderQty ?? 10),
   );
@@ -1019,9 +1857,27 @@ function WholesaleCreateDrawer({
           { threshold: "50", unitPrice: "28.50" },
         ],
   );
-  const [specs, setSpecs] = useState<Array<{ key: string; value: string }>>([
-    { key: seed ? "规格" : "", value: "" },
-  ]);
+  const [specs, setSpecs] = useState<Array<{ key: string; value: string }>>(() =>
+    seed?.specKeys && seed.specKeys.length > 0
+      ? seed.specKeys.map((key) => ({ key, value: "" }))
+      : [{ key: seed ? "规格" : "", value: "" }],
+  );
+
+  // Batch Variant Matrix state
+  const [batchSpecKeys, setBatchSpecKeys] = useState<string[]>(() =>
+    seed?.specKeys && seed.specKeys.length > 0 ? seed.specKeys : ["规格"],
+  );
+  const [newSpecDimInput, setNewSpecDimInput] = useState("");
+  const [batchRows, setBatchRows] = useState<BatchSkuRow[]>(() => {
+    const keys =
+      seed?.specKeys && seed.specKeys.length > 0 ? seed.specKeys : ["规格"];
+    const prefix = `SKU-${baseCodeSeed}`;
+    return [
+      makeBatchRow(prefix, 0, keys),
+      makeBatchRow(prefix, 1, keys),
+    ];
+  });
+
   const [fulfillmentMode, setFulfillmentMode] = useState<FulfillmentMode>(
     () => seed?.fulfillmentMode ?? "COMPANY_WAREHOUSE",
   );
@@ -1057,6 +1913,13 @@ function WholesaleCreateDrawer({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
 
+  // localStorage Draft Auto-Save & Restore Banner
+  const [recoverableDraft, setRecoverableDraft] =
+    useState<WholesaleSavedDraft | null>(() =>
+      seed ? null : readSavedWholesaleDraft(merchantId),
+    );
+  const [userEdited, setUserEdited] = useState(false);
+
   useEffect(() => {
     if (
       !seed &&
@@ -1067,7 +1930,161 @@ function WholesaleCreateDrawer({
     }
   }, [selectableCategories, category, seed]);
 
+  // Keep unit synced when a QUANTITY MixedBatchPolicy is selected
+  const selectedMixedPolicy = useMemo(
+    () => mixedPolicies.find((p) => p.id === mixedGroupId) ?? null,
+    [mixedPolicies, mixedGroupId],
+  );
+
+  useEffect(() => {
+    if (
+      selectedMixedPolicy?.thresholdType === "QUANTITY" &&
+      selectedMixedPolicy.quantityUnit
+    ) {
+      setUnit(selectedMixedPolicy.quantityUnit);
+    }
+  }, [selectedMixedPolicy]);
+
+  // Auto-save draft to localStorage whenever user edits fields
+  useEffect(() => {
+    if (!userEdited || !merchantId) return;
+    const timer = window.setTimeout(() => {
+      writeSavedWholesaleDraft(merchantId, {
+        savedAt: new Date().toISOString(),
+        publishMode,
+        category,
+        title,
+        appendSpecToTitle,
+        spuId,
+        skuCode,
+        unit,
+        minOrderQty,
+        purchaseStep,
+        tiers,
+        specs,
+        batchSpecKeys,
+        batchRows: batchRows
+          .filter((r) => r.status !== "SUCCESS")
+          .map((r) => ({
+            specValues: r.specValues,
+            skuCode: r.skuCode,
+            overrideBasePriceYuan: r.overrideBasePriceYuan,
+            stock: r.stock,
+            supplierSkuCode: r.supplierSkuCode,
+          })),
+        mixedGroupId,
+        fulfillmentMode,
+        supplierId,
+        supplierSkuCode,
+        supplierCostYuan,
+        deliveryMethods: Array.from(deliveryMethods),
+        deliveryFeeYuan,
+        initialStock,
+        description,
+        images: images.map((img) => ({ id: img.id, name: img.name ?? "" })),
+      });
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [
+    userEdited,
+    merchantId,
+    publishMode,
+    category,
+    title,
+    appendSpecToTitle,
+    spuId,
+    skuCode,
+    unit,
+    minOrderQty,
+    purchaseStep,
+    tiers,
+    specs,
+    batchSpecKeys,
+    batchRows,
+    mixedGroupId,
+    fulfillmentMode,
+    supplierId,
+    supplierSkuCode,
+    supplierCostYuan,
+    deliveryMethods,
+    deliveryFeeYuan,
+    initialStock,
+    description,
+    images,
+  ]);
+
+  const handleRestoreDraft = async () => {
+    if (!recoverableDraft) return;
+    const d = recoverableDraft;
+    setPublishMode(d.publishMode || "SINGLE");
+    if (d.category) setCategory(d.category);
+    setTitle(d.title ?? "");
+    setAppendSpecToTitle(d.appendSpecToTitle !== false);
+    if (d.spuId) setSpuId(d.spuId);
+    if (d.skuCode) setSkuCode(d.skuCode);
+    if (d.unit) setUnit(d.unit);
+    if (d.minOrderQty) setMinOrderQty(d.minOrderQty);
+    if (d.purchaseStep) setPurchaseStep(d.purchaseStep);
+    if (d.tiers?.length) setTiers(d.tiers);
+    if (d.specs?.length) setSpecs(d.specs);
+    if (d.batchSpecKeys?.length) setBatchSpecKeys(d.batchSpecKeys);
+    if (d.batchRows?.length) {
+      const keys = d.batchSpecKeys?.length ? d.batchSpecKeys : ["规格"];
+      setBatchRows(
+        d.batchRows.map((row, idx) => ({
+          ...makeBatchRow(`SKU-${baseCodeSeed}`, idx, keys, row),
+          skuCode: row.skuCode || `SKU-${baseCodeSeed}-0${idx + 1}`,
+        })),
+      );
+    }
+    setMixedGroupId(d.mixedGroupId ?? "");
+    setFulfillmentMode(d.fulfillmentMode ?? "COMPANY_WAREHOUSE");
+    setSupplierId(d.supplierId ?? "");
+    setSupplierSkuCode(d.supplierSkuCode ?? "");
+    setSupplierCostYuan(d.supplierCostYuan ?? "");
+    setDeliveryMethods(
+      new Set(d.deliveryMethods?.length ? d.deliveryMethods : ["SHIP"]),
+    );
+    setDeliveryFeeYuan(d.deliveryFeeYuan ?? "15");
+    setInitialStock(d.initialStock ?? "200");
+    setDescription(d.description ?? "");
+    if (d.images?.length) {
+      const hydrated: GalleryImageItem[] = await Promise.all(
+        d.images.map(async (item) => {
+          const url = api.isLive()
+            ? await fetchAuthorizedEvidenceUrl(item.id)
+            : null;
+          return {
+            id: item.id,
+            name: item.name,
+            previewUrl: url ?? undefined,
+          };
+        }),
+      );
+      setImages(hydrated);
+    }
+    setRecoverableDraft(null);
+    setUserEdited(true);
+  };
+
+  const handleDiscardDraft = () => {
+    clearSavedWholesaleDraft(merchantId);
+    setRecoverableDraft(null);
+  };
+
+  const markEdited = () => {
+    if (!userEdited) setUserEdited(true);
+  };
+
+  const dirty = Boolean(
+    userEdited ||
+      (!seed && title.trim()) ||
+      (!seed && images.length > 0) ||
+      batchRows.some((r) => r.status === "SUCCESS" || r.status === "FAILED"),
+  );
+
   const handleFulfillmentModeChange = (nextMode: FulfillmentMode) => {
+    markEdited();
     setFulfillmentMode(nextMode);
     if (nextMode === "SUPPLIER_DROPSHIP") {
       setDeliveryMethods(new Set(["SHIP"]));
@@ -1097,6 +2114,7 @@ function WholesaleCreateDrawer({
           previewUrl: URL.createObjectURL(file),
         });
       }
+      markEdited();
       setImages((prev) => [...prev, ...uploaded]);
     } catch (cause) {
       setError(formatMerchantError(cause, "商品图片上传失败"));
@@ -1106,6 +2124,7 @@ function WholesaleCreateDrawer({
   };
 
   const setPrimaryImage = (id: string) => {
+    markEdited();
     setImages((prev) => {
       const hit = prev.find((img) => img.id === id);
       if (!hit) return prev;
@@ -1114,11 +2133,13 @@ function WholesaleCreateDrawer({
   };
 
   const removeImage = (id: string) => {
+    markEdited();
     setImages((prev) => prev.filter((item) => item.id !== id));
   };
 
   const toggleDelivery = (method: DeliveryMethod) => {
     if (fulfillmentMode === "SUPPLIER_DROPSHIP" && method === "PICKUP") return;
+    markEdited();
     setDeliveryMethods((prev) => {
       const next = new Set(prev);
       if (next.has(method)) next.delete(method);
@@ -1128,6 +2149,7 @@ function WholesaleCreateDrawer({
   };
 
   const addTier = () => {
+    markEdited();
     setTiers((prev) => {
       const last = prev[prev.length - 1];
       const nextThreshold = Math.max(10, (Number(last?.threshold) || 1) * 2);
@@ -1142,56 +2164,175 @@ function WholesaleCreateDrawer({
     });
   };
 
+  // Batch Matrix Row Helpers
+  const addBatchSpecDimension = () => {
+    const trimmed = newSpecDimInput.trim();
+    if (!trimmed) return;
+    if (batchSpecKeys.includes(trimmed)) {
+      setError(`规格维度「${trimmed}」已存在`);
+      return;
+    }
+    if (batchSpecKeys.length >= 4) {
+      setError("批量矩阵最多设置 4 个规格维度");
+      return;
+    }
+    markEdited();
+    setError("");
+    const nextKeys = [...batchSpecKeys, trimmed];
+    setBatchSpecKeys(nextKeys);
+    setBatchRows((prev) =>
+      prev.map((row) =>
+        row.status === "SUCCESS"
+          ? row
+          : {
+              ...row,
+              idempotencyKey: makeIdempotencyKey(),
+              specValues: { ...row.specValues, [trimmed]: "" },
+            },
+      ),
+    );
+    setNewSpecDimInput("");
+  };
+
+  const removeBatchSpecDimension = (dimKey: string) => {
+    if (batchSpecKeys.length <= 1) return;
+    if (batchRows.some((r) => r.status === "SUCCESS")) return;
+    markEdited();
+    const nextKeys = batchSpecKeys.filter((k) => k !== dimKey);
+    setBatchSpecKeys(nextKeys);
+    setBatchRows((prev) =>
+      prev.map((row) => {
+        const copy = { ...row.specValues };
+        delete copy[dimKey];
+        return {
+          ...row,
+          idempotencyKey: makeIdempotencyKey(),
+          specValues: copy,
+        };
+      }),
+    );
+  };
+
+  const updateBatchRow = (
+    rowId: string,
+    updater: (row: BatchSkuRow) => Partial<BatchSkuRow>,
+  ) => {
+    markEdited();
+    setBatchRows((prev) =>
+      prev.map((row) => {
+        if (row.rowId !== rowId || row.status === "SUCCESS") return row;
+        return {
+          ...row,
+          ...updater(row),
+          idempotencyKey: makeIdempotencyKey(),
+          status: "IDLE",
+          errorMsg: "",
+        };
+      }),
+    );
+  };
+
+  const handleAddEmptyBatchRow = () => {
+    markEdited();
+    setBatchRows((prev) => [
+      ...prev,
+      makeBatchRow(`SKU-${baseCodeSeed}`, prev.length, batchSpecKeys),
+    ]);
+  };
+
+  const handleCopyPreviousBatchRow = (sourceIndex?: number) => {
+    markEdited();
+    setBatchRows((prev) => {
+      const idx =
+        typeof sourceIndex === "number" ? sourceIndex : prev.length - 1;
+      const source = prev[idx];
+      if (!source) {
+        return [
+          ...prev,
+          makeBatchRow(`SKU-${baseCodeSeed}`, prev.length, batchSpecKeys),
+        ];
+      }
+      return [
+        ...prev,
+        makeBatchRow(`SKU-${baseCodeSeed}`, prev.length, batchSpecKeys, {
+          specValues: { ...source.specValues },
+          overrideBasePriceYuan: source.overrideBasePriceYuan,
+          stock: source.stock,
+          supplierSkuCode: source.supplierSkuCode,
+        }),
+      ];
+    });
+  };
+
+  const handleRemoveBatchRow = (rowId: string) => {
+    markEdited();
+    setBatchRows((prev) =>
+      prev.length <= 1 ? prev : prev.filter((row) => row.rowId !== rowId),
+    );
+  };
+
   const basePriceNum = Number.parseFloat(tiers[0]?.unitPrice ?? "0");
 
-  const submit = async () => {
+  const validateSharedFields = (): {
+    moq: number;
+    step: number;
+    feeCents: number;
+    resolvedCostCents: number | null;
+    activeMethods: DeliveryMethod[];
+    parsedTiers: Array<{
+      threshold: number;
+      unitPriceCents: number;
+      unitPrice: number;
+    }>;
+  } | null => {
     if (!canCreate) {
       setError("当前账号无权发布批发商品或商家未处于营业状态");
-      return;
+      return null;
     }
     if (!category || /[\u4e00-\u9fa5]/.test(category)) {
       setError("请选择有效的商品分类");
-      return;
+      return null;
     }
     if (!title.trim()) {
       setError("请填写批发商品标题");
-      return;
+      return null;
     }
     if (!spuId.trim()) {
       setError("请填写同款款号");
-      return;
-    }
-    if (!skuCode.trim()) {
-      setError("请填写唯一的规格货号");
-      return;
+      return null;
     }
     if (!unit.trim()) {
       setError("请填写计价单位（如：件、箱、包）");
-      return;
+      return null;
+    }
+    if (
+      selectedMixedPolicy?.thresholdType === "QUANTITY" &&
+      selectedMixedPolicy.quantityUnit &&
+      unit.trim() !== selectedMixedPolicy.quantityUnit
+    ) {
+      setError(
+        `所选混批规则要求计价单位统一为「${selectedMixedPolicy.quantityUnit}」`,
+      );
+      return null;
     }
     const moq = Number(minOrderQty);
     const step = Number(purchaseStep);
-    const stock = Number(initialStock);
     const feeYuan = Number(deliveryFeeYuan);
     if (!Number.isInteger(moq) || moq < 1) {
       setError("最小起批量必须为大于等于 1 的整数");
-      return;
+      return null;
     }
     if (!Number.isInteger(step) || step < 1) {
       setError("加购步长必须为大于等于 1 的整数");
-      return;
-    }
-    if (!Number.isInteger(stock) || stock < 0 || stock > 1_000_000) {
-      setError("初始库存必须为 0 - 1,000,000 之间的整数");
-      return;
+      return null;
     }
     if (!Number.isFinite(feeYuan) || feeYuan < 0) {
       setError("运费金额不能为负数");
-      return;
+      return null;
     }
     if (fulfillmentMode === "SUPPLIER_DROPSHIP" && !supplierId.trim()) {
       setError("请选择合作代发供应商");
-      return;
+      return null;
     }
     const resolvedCostCents =
       fulfillmentMode === "SUPPLIER_DROPSHIP" && supplierCostYuan.trim()
@@ -1202,7 +2343,7 @@ function WholesaleCreateDrawer({
       (!Number.isFinite(resolvedCostCents) || resolvedCostCents < 0)
     ) {
       setError("请填写有效的代发结算底价");
-      return;
+      return null;
     }
     const activeMethods: DeliveryMethod[] =
       fulfillmentMode === "SUPPLIER_DROPSHIP"
@@ -1210,11 +2351,11 @@ function WholesaleCreateDrawer({
         : Array.from(deliveryMethods);
     if (activeMethods.length === 0) {
       setError("请至少选择一种交付方式（快递发货 / 到店自提）");
-      return;
+      return null;
     }
     if (images.length === 0) {
       setError("请至少上传 1 张商品实拍图");
-      return;
+      return null;
     }
 
     const parsedTiers: Array<{
@@ -1228,19 +2369,19 @@ function WholesaleCreateDrawer({
       const cents = Math.round(up * 100);
       if (!Number.isInteger(th) || th < 1) {
         setError(`第 ${i + 1} 档起订数量必须为正整数`);
-        return;
+        return null;
       }
       if (!Number.isFinite(up) || cents <= 0) {
         setError(`第 ${i + 1} 档单价必须大于 0`);
-        return;
+        return null;
       }
       if (i > 0 && th <= parsedTiers[i - 1].threshold) {
         setError("阶梯起订数量必须严格递增");
-        return;
+        return null;
       }
       if (i > 0 && cents > parsedTiers[i - 1].unitPriceCents) {
         setError("阶梯单价不能高于前一档");
-        return;
+        return null;
       }
       parsedTiers.push({
         threshold: th,
@@ -1249,6 +2390,123 @@ function WholesaleCreateDrawer({
       });
     }
 
+    return {
+      moq,
+      step,
+      feeCents: Math.round(feeYuan * 100),
+      resolvedCostCents,
+      activeMethods,
+      parsedTiers,
+    };
+  };
+
+  const buildCreatedPair = (params: {
+    createdId: string;
+    effectiveSpuId: string;
+    effectiveSkuCode: string;
+    effectiveTitle: string;
+    effectiveDesc: string;
+    specsRecord: Record<string, string>;
+    rowTiers: Array<{
+      threshold: number;
+      unitPriceCents: number;
+      unitPrice: number;
+    }>;
+    moq: number;
+    step: number;
+    stock: number;
+    feeCents: number;
+    activeMethods: DeliveryMethod[];
+    effectiveSupplierSku: string;
+    resolvedCostCents: number | null;
+  }): { product: Product; detail: MerchantWholesaleDetail } => {
+    const specsText = Object.entries(params.specsRecord)
+      .map(([k, v]) => `${k}：${v}`)
+      .join(" · ");
+    const detail: MerchantWholesaleDetail = {
+      id: params.createdId,
+      version: 0,
+      merchantId,
+      spuId: params.effectiveSpuId,
+      skuCode: params.effectiveSkuCode,
+      title: params.effectiveTitle,
+      category,
+      unit: unit.trim(),
+      minOrderQty: params.moq,
+      purchaseStep: params.step,
+      tiers: params.rowTiers.map((t) => ({
+        threshold: t.threshold,
+        unitPriceCents: t.unitPriceCents,
+      })),
+      mixedGroupId: mixedGroupId.trim(),
+      deliveryMethods: params.activeMethods,
+      deliveryFeeCents: params.feeCents,
+      description: params.effectiveDesc,
+      images: images.map((img) => img.id),
+      specs: params.specsRecord,
+      fulfillmentMode,
+      supplierId:
+        fulfillmentMode === "SUPPLIER_DROPSHIP" ? supplierId.trim() : "",
+      supplierSkuCode:
+        fulfillmentMode === "SUPPLIER_DROPSHIP"
+          ? params.effectiveSupplierSku
+          : "",
+      supplierCostCents: params.resolvedCostCents,
+    };
+    const product: Product = {
+      id: params.createdId,
+      listingId: params.createdId,
+      stockId: params.createdId,
+      offerId: params.createdId,
+      offerVersion: 0,
+      listingVersion: 0,
+      contentVersion: 0,
+      inventoryVersion: 0,
+      title: params.effectiveTitle,
+      mode: "wholesale",
+      status: "PENDING_REVIEW",
+      merchantId,
+      merchantName,
+      category,
+      price:
+        params.rowTiers[params.rowTiers.length - 1]?.unitPrice ??
+        params.rowTiers[0].unitPrice,
+      stock: params.stock,
+      sold: 0,
+      updatedAt: "刚刚",
+      cover: params.effectiveTitle.slice(0, 1) || "品",
+      accent: "mint",
+      minOrderQty: params.moq,
+      purchaseStep: params.step,
+      skuCount: 1,
+      skuCode: params.effectiveSkuCode,
+      specs: specsText,
+      unit: unit.trim(),
+      tiers: params.rowTiers.map((t) => ({
+        threshold: t.threshold,
+        unitPrice: t.unitPrice,
+      })),
+      quoteStatus: "PENDING",
+      stockSource:
+        fulfillmentMode === "SUPPLIER_DROPSHIP" ? "DROPSHIP" : "SELF",
+      evidenceId: images[0]?.id,
+      imageUrl: images[0]?.previewUrl,
+    };
+    return { product, detail };
+  };
+
+  const submitSingle = async () => {
+    const shared = validateSharedFields();
+    if (!shared) return;
+    if (!skuCode.trim()) {
+      setError("请填写唯一的规格货号");
+      return;
+    }
+    const stock = Number(initialStock);
+    if (!Number.isInteger(stock) || stock < 0 || stock > 1_000_000) {
+      setError("初始库存必须为 0 - 1,000,000 之间的整数");
+      return;
+    }
     const specsRecord: Record<string, string> = {};
     for (const pair of specs) {
       const k = pair.key.trim();
@@ -1263,8 +2521,10 @@ function WholesaleCreateDrawer({
 
     const effectiveSpuId = spuId.trim();
     const effectiveSkuCode = skuCode.trim();
+    const effectiveTitle = title.trim();
     const effectiveDesc =
-      description.trim() || `${title.trim()}，${moq}${unit.trim()}起批，品质直供`;
+      description.trim() ||
+      `${effectiveTitle}，${shared.moq}${unit.trim()}起批，品质直供`;
 
     setError("");
     setSubmitting(true);
@@ -1275,19 +2535,19 @@ function WholesaleCreateDrawer({
           merchantId,
           spuId: effectiveSpuId,
           skuCode: effectiveSkuCode,
-          title: title.trim(),
+          title: effectiveTitle,
           category,
           unit: unit.trim(),
-          minOrderQty: moq,
-          purchaseStep: step,
-          tiers: parsedTiers.map((t) => ({
+          minOrderQty: shared.moq,
+          purchaseStep: shared.step,
+          tiers: shared.parsedTiers.map((t) => ({
             threshold: t.threshold,
             unitPriceCents: t.unitPriceCents,
           })),
-          mixedGroupId: "",
+          mixedGroupId: mixedGroupId.trim(),
           specs: specsRecord,
-          deliveryMethods: activeMethods,
-          deliveryFeeCents: Math.round(feeYuan * 100),
+          deliveryMethods: shared.activeMethods,
+          deliveryFeeCents: shared.feeCents,
           stock,
           description: effectiveDesc,
           images: images.map((img) => img.id),
@@ -1298,87 +2558,32 @@ function WholesaleCreateDrawer({
             fulfillmentMode === "SUPPLIER_DROPSHIP"
               ? supplierSkuCode.trim()
               : "",
-          supplierCostCents: resolvedCostCents,
+          supplierCostCents: shared.resolvedCostCents,
         });
         if (res && typeof (res as { id?: string }).id === "string") {
           createdId = (res as { id: string }).id;
         }
       }
-      const specsText = Object.entries(specsRecord)
-        .map(([k, v]) => `${k}：${v}`)
-        .join(" · ");
-      const createdDetail: MerchantWholesaleDetail = {
-        id: createdId,
-        version: 0,
-        merchantId,
-        spuId: effectiveSpuId,
-        skuCode: effectiveSkuCode,
-        title: title.trim(),
-        category,
-        unit: unit.trim(),
-        minOrderQty: moq,
-        purchaseStep: step,
-        tiers: parsedTiers.map((t) => ({
-          threshold: t.threshold,
-          unitPriceCents: t.unitPriceCents,
-        })),
-        mixedGroupId: "",
-        deliveryMethods: activeMethods,
-        deliveryFeeCents: Math.round(feeYuan * 100),
-        description: effectiveDesc,
-        images: images.map((img) => img.id),
-        specs: specsRecord,
-        fulfillmentMode,
-        supplierId:
-          fulfillmentMode === "SUPPLIER_DROPSHIP" ? supplierId.trim() : "",
-        supplierSkuCode:
-          fulfillmentMode === "SUPPLIER_DROPSHIP"
-            ? supplierSkuCode.trim()
-            : "",
-        supplierCostCents: resolvedCostCents,
-      };
-      await onCreated(
-        {
-          id: createdId,
-          listingId: createdId,
-          stockId: createdId,
-          offerId: createdId,
-          offerVersion: 0,
-          listingVersion: 0,
-          contentVersion: 0,
-          inventoryVersion: 0,
-          title: title.trim(),
-          mode: "wholesale",
-          status: "PENDING_REVIEW",
-          merchantId,
-          merchantName,
-          category,
-          price:
-            parsedTiers[parsedTiers.length - 1]?.unitPrice ??
-            parsedTiers[0].unitPrice,
-          stock,
-          sold: 0,
-          updatedAt: "刚刚",
-          cover: title.trim().slice(0, 1) || "品",
-          accent: "mint",
-          minOrderQty: moq,
-          purchaseStep: step,
-          skuCount: 1,
-          skuCode: effectiveSkuCode,
-          specs: specsText,
-          unit: unit.trim(),
-          tiers: parsedTiers.map((t) => ({
-            threshold: t.threshold,
-            unitPrice: t.unitPrice,
-          })),
-          quoteStatus: "PENDING",
-          stockSource:
-            fulfillmentMode === "SUPPLIER_DROPSHIP" ? "DROPSHIP" : "SELF",
-          evidenceId: images[0]?.id,
-          imageUrl: images[0]?.previewUrl,
-        },
-        createdDetail,
-      );
+
+      const pair = buildCreatedPair({
+        createdId,
+        effectiveSpuId,
+        effectiveSkuCode,
+        effectiveTitle,
+        effectiveDesc,
+        specsRecord,
+        rowTiers: shared.parsedTiers,
+        moq: shared.moq,
+        step: shared.step,
+        stock,
+        feeCents: shared.feeCents,
+        activeMethods: shared.activeMethods,
+        effectiveSupplierSku: supplierSkuCode.trim(),
+        resolvedCostCents: shared.resolvedCostCents,
+      });
+      onBatchItemCreated(pair.product, pair.detail);
+      clearSavedWholesaleDraft(merchantId);
+      await onCompleted(1, false);
     } catch (cause) {
       setError(formatMerchantError(cause, "发布批发商品失败"));
     } finally {
@@ -1386,18 +2591,303 @@ function WholesaleCreateDrawer({
     }
   };
 
+  const submitBatch = async () => {
+    const shared = validateSharedFields();
+    if (!shared) return;
+
+    const pendingRows = batchRows.filter((row) => row.status !== "SUCCESS");
+    if (pendingRows.length === 0) {
+      clearSavedWholesaleDraft(merchantId);
+      await onCompleted(batchRows.length, true);
+      return;
+    }
+
+    // Pre-validate every pending row before firing network calls
+    const seenSkuCodes = new Set<string>(
+      batchRows
+        .filter((r) => r.status === "SUCCESS")
+        .map((r) => r.skuCode.trim().toUpperCase()),
+    );
+    for (let idx = 0; idx < batchRows.length; idx += 1) {
+      const row = batchRows[idx];
+      if (row.status === "SUCCESS") continue;
+      const rowLabel = `第 ${idx + 1} 行规格`;
+      const code = row.skuCode.trim();
+      if (!code) {
+        setError(`${rowLabel}：请填写店内规格货号`);
+        return;
+      }
+      if (seenSkuCodes.has(code.toUpperCase())) {
+        setError(`${rowLabel}：规格货号「${code}」与同批其他行重复`);
+        return;
+      }
+      seenSkuCodes.add(code.toUpperCase());
+
+      const hasAnySpec = batchSpecKeys.some(
+        (k) => (row.specValues[k] ?? "").trim().length > 0,
+      );
+      if (!hasAnySpec) {
+        setError(`${rowLabel}：请至少填写一项规格属性值`);
+        return;
+      }
+      const stockNum = Number(row.stock);
+      if (!Number.isInteger(stockNum) || stockNum < 0 || stockNum > 1_000_000) {
+        setError(`${rowLabel}：初始库存必须为 0 - 1,000,000 的整数`);
+        return;
+      }
+      if (row.overrideBasePriceYuan.trim()) {
+        const overPrice = Number.parseFloat(row.overrideBasePriceYuan);
+        if (!Number.isFinite(overPrice) || Math.round(overPrice * 100) <= 0) {
+          setError(`${rowLabel}：独立首档价必须大于 0 元`);
+          return;
+        }
+      }
+    }
+
+    setError("");
+    setSubmitting(true);
+    const effectiveSpuId = spuId.trim();
+    let newlySucceeded = 0;
+    let failedCount = 0;
+
+    try {
+      for (const row of batchRows) {
+        if (row.status === "SUCCESS") continue;
+
+        setBatchRows((prev) =>
+          prev.map((item) =>
+            item.rowId === row.rowId
+              ? { ...item, status: "SUBMITTING", errorMsg: "" }
+              : item,
+          ),
+        );
+
+        const specsRecord: Record<string, string> = {};
+        const specParts: string[] = [];
+        for (const dimKey of batchSpecKeys) {
+          const val = (row.specValues[dimKey] ?? "").trim();
+          if (dimKey.trim() && val) {
+            specsRecord[dimKey.trim()] = val;
+            specParts.push(val);
+          }
+        }
+
+        const effectiveTitle =
+          appendSpecToTitle && specParts.length > 0
+            ? `${title.trim()} ${specParts.join(" ")}`
+            : title.trim();
+        const effectiveDesc =
+          description.trim() ||
+          `${effectiveTitle}，${shared.moq}${unit.trim()}起批，品质直供`;
+        const effectiveSkuCode = row.skuCode.trim();
+        const stockNum = Number(row.stock);
+
+        let rowTiers = shared.parsedTiers;
+        if (row.overrideBasePriceYuan.trim()) {
+          const overCents = Math.round(
+            Number.parseFloat(row.overrideBasePriceYuan) * 100,
+          );
+          rowTiers = shared.parsedTiers.map((t, tIdx) => {
+            const nextCents =
+              tIdx === 0 ? overCents : Math.min(t.unitPriceCents, overCents);
+            return {
+              threshold: t.threshold,
+              unitPriceCents: nextCents,
+              unitPrice: nextCents / 100,
+            };
+          });
+        }
+
+        const rowSupplierSku =
+          row.supplierSkuCode.trim() || supplierSkuCode.trim();
+
+        try {
+          let createdId = `off_${Date.now()}_${Math.random()
+            .toString(36)
+            .slice(2, 6)}`;
+          if (api.isLive()) {
+            const res = await createWholesaleOfferWithKey(
+              {
+                merchantId,
+                spuId: effectiveSpuId,
+                skuCode: effectiveSkuCode,
+                title: effectiveTitle,
+                category,
+                unit: unit.trim(),
+                minOrderQty: shared.moq,
+                purchaseStep: shared.step,
+                tiers: rowTiers.map((t) => ({
+                  threshold: t.threshold,
+                  unitPriceCents: t.unitPriceCents,
+                })),
+                mixedGroupId: mixedGroupId.trim(),
+                specs: specsRecord,
+                deliveryMethods: shared.activeMethods,
+                deliveryFeeCents: shared.feeCents,
+                stock: stockNum,
+                description: effectiveDesc,
+                images: images.map((img) => img.id),
+                fulfillmentMode,
+                supplierId:
+                  fulfillmentMode === "SUPPLIER_DROPSHIP"
+                    ? supplierId.trim()
+                    : "",
+                supplierSkuCode:
+                  fulfillmentMode === "SUPPLIER_DROPSHIP" ? rowSupplierSku : "",
+                supplierCostCents: shared.resolvedCostCents,
+              },
+              row.idempotencyKey,
+            );
+            if (res && typeof (res as { id?: string }).id === "string") {
+              createdId = (res as { id: string }).id;
+            }
+          }
+
+          const pair = buildCreatedPair({
+            createdId,
+            effectiveSpuId,
+            effectiveSkuCode,
+            effectiveTitle,
+            effectiveDesc,
+            specsRecord,
+            rowTiers,
+            moq: shared.moq,
+            step: shared.step,
+            stock: stockNum,
+            feeCents: shared.feeCents,
+            activeMethods: shared.activeMethods,
+            effectiveSupplierSku: rowSupplierSku,
+            resolvedCostCents: shared.resolvedCostCents,
+          });
+          onBatchItemCreated(pair.product, pair.detail);
+          newlySucceeded += 1;
+          setBatchRows((prev) =>
+            prev.map((item) =>
+              item.rowId === row.rowId
+                ? {
+                    ...item,
+                    status: "SUCCESS",
+                    errorMsg: "",
+                    createdOfferId: createdId,
+                  }
+                : item,
+            ),
+          );
+        } catch (rowCause) {
+          failedCount += 1;
+          const msg = formatMerchantError(rowCause, "该规格提交未成功");
+          setBatchRows((prev) =>
+            prev.map((item) =>
+              item.rowId === row.rowId
+                ? { ...item, status: "FAILED", errorMsg: msg }
+                : item,
+            ),
+          );
+        }
+      }
+
+      if (failedCount === 0) {
+        const totalPublished =
+          batchRows.filter((r) => r.status === "SUCCESS").length +
+          newlySucceeded;
+        clearSavedWholesaleDraft(merchantId);
+        await onCompleted(totalPublished, true);
+      } else {
+        setError(
+          `已成功发布 ${
+            batchRows.filter((r) => r.status === "SUCCESS").length +
+            newlySucceeded
+          } 个规格，仍有 ${failedCount} 个规格提交未通过。已成功规格已锁定，修正失败行后点击底部按钮仅重试失败项。`,
+        );
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const succeededBatchCount = batchRows.filter(
+    (r) => r.status === "SUCCESS",
+  ).length;
+  const failedBatchCount = batchRows.filter(
+    (r) => r.status === "FAILED",
+  ).length;
+  const pendingBatchCount = batchRows.length - succeededBatchCount;
+
   return (
     <SupplierDrawer
       title={seed ? "发布同款新规格" : "发布批发商品"}
       subtitle={
         seed
-          ? `复用同款款号 ${spuId}，补充新规格与价格即可上架`
-          : "支持自有仓现货或合作厂家一件代发，提交审核通过即可开售"
+          ? `继承同款款号 ${spuId}，支持单规格补充或多规格批量连发`
+          : "支持单规格发布与同款多规格矩阵批量发布，审核通过即可开售"
       }
+      dirty={dirty}
+      busy={submitting || uploading}
       onClose={onClose}
       className="quote-editor-drawer wholesale-create-drawer"
     >
       <div className="quote-editor-scroll">
+        {recoverableDraft && (
+          <div className="wholesale-draft-banner" role="region" aria-label="未提交草稿提示">
+            <div>
+              <Icon name="clock" size={16} />
+              <span>
+                检测到未提交的批发商品草稿
+                {recoverableDraft.title
+                  ? `「${recoverableDraft.title}」`
+                  : ""}
+              </span>
+            </div>
+            <div className="wholesale-draft-actions">
+              <button
+                type="button"
+                className="supplier-outline-button supplier-btn-xs"
+                onClick={handleDiscardDraft}
+              >
+                清空草稿
+              </button>
+              <button
+                type="button"
+                className="supplier-primary-button supplier-btn-xs"
+                onClick={() => void handleRestoreDraft()}
+              >
+                恢复未提交草稿
+              </button>
+            </div>
+          </div>
+        )}
+
+        <div className="wholesale-mode-switch" role="tablist" aria-label="发布模式切换">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={publishMode === "SINGLE"}
+            disabled={submitting || succeededBatchCount > 0}
+            className={publishMode === "SINGLE" ? "is-active" : ""}
+            onClick={() => {
+              markEdited();
+              setError("");
+              setPublishMode("SINGLE");
+            }}
+          >
+            单规格发布
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={publishMode === "BATCH"}
+            disabled={submitting}
+            className={publishMode === "BATCH" ? "is-active" : ""}
+            onClick={() => {
+              markEdited();
+              setError("");
+              setPublishMode("BATCH");
+            }}
+          >
+            多规格批量发布（同款矩阵）
+          </button>
+        </div>
+
         <div className="quote-editor-section">
           <FulfillmentModeFields
             mode={fulfillmentMode}
@@ -1406,31 +2896,60 @@ function WholesaleCreateDrawer({
             supplierCostYuan={supplierCostYuan}
             suppliers={suppliers}
             onModeChange={handleFulfillmentModeChange}
-            onSupplierIdChange={setSupplierId}
-            onSupplierSkuCodeChange={setSupplierSkuCode}
-            onSupplierCostYuanChange={setSupplierCostYuan}
+            onSupplierIdChange={(val) => {
+              markEdited();
+              setSupplierId(val);
+            }}
+            onSupplierSkuCodeChange={(val) => {
+              markEdited();
+              setSupplierSkuCode(val);
+            }}
+            onSupplierCostYuanChange={(val) => {
+              markEdited();
+              setSupplierCostYuan(val);
+            }}
           />
         </div>
 
         <div className="quote-editor-section quote-field-grid">
           <label className="supplier-form-field supplier-field-span-2">
             <span>
-              商品标题 <em>*</em>
+              {publishMode === "BATCH" ? "同款商品标题前缀" : "商品标题"}{" "}
+              <em>*</em>
             </span>
             <input
               value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder="例如：加厚五层瓦楞快递打包纸箱 60×40×50cm"
+              onChange={(e) => {
+                markEdited();
+                setTitle(e.target.value);
+              }}
+              placeholder="例如：加厚五层瓦楞快递打包纸箱"
               aria-label="批发商品标题"
             />
           </label>
+          {publishMode === "BATCH" && (
+            <label className="merchant-check-chip supplier-field-span-2">
+              <input
+                type="checkbox"
+                checked={appendSpecToTitle}
+                onChange={(e) => {
+                  markEdited();
+                  setAppendSpecToTitle(e.target.checked);
+                }}
+              />
+              <span>自动在标题后拼接各行规格值（便于采购商检索区分）</span>
+            </label>
+          )}
           <label className="supplier-form-field">
             <span>
               商品分类 <em>*</em>
             </span>
             <select
               value={category}
-              onChange={(e) => setCategory(e.target.value)}
+              onChange={(e) => {
+                markEdited();
+                setCategory(e.target.value);
+              }}
               aria-label="批发商品分类"
             >
               {selectableCategories.map((item) => (
@@ -1446,7 +2965,14 @@ function WholesaleCreateDrawer({
             </span>
             <input
               value={unit}
-              onChange={(e) => setUnit(e.target.value)}
+              readOnly={
+                selectedMixedPolicy?.thresholdType === "QUANTITY" &&
+                Boolean(selectedMixedPolicy.quantityUnit)
+              }
+              onChange={(e) => {
+                markEdited();
+                setUnit(e.target.value);
+              }}
               placeholder="如：箱、件、包"
               aria-label="计价单位"
             />
@@ -1455,8 +2981,16 @@ function WholesaleCreateDrawer({
                 <button
                   type="button"
                   key={pill}
+                  disabled={
+                    selectedMixedPolicy?.thresholdType === "QUANTITY" &&
+                    Boolean(selectedMixedPolicy.quantityUnit) &&
+                    selectedMixedPolicy.quantityUnit !== pill
+                  }
                   className={`quick-pill ${unit === pill ? "is-active" : ""}`}
-                  onClick={() => setUnit(pill)}
+                  onClick={() => {
+                    markEdited();
+                    setUnit(pill);
+                  }}
                 >
                   {pill}
                 </button>
@@ -1471,7 +3005,10 @@ function WholesaleCreateDrawer({
               <input
                 value={minOrderQty}
                 inputMode="numeric"
-                onChange={(e) => setMinOrderQty(e.target.value)}
+                onChange={(e) => {
+                  markEdited();
+                  setMinOrderQty(e.target.value);
+                }}
                 aria-label="最小起订量"
               />
               <i>{unit || "件"}</i>
@@ -1485,26 +3022,34 @@ function WholesaleCreateDrawer({
               <input
                 value={purchaseStep}
                 inputMode="numeric"
-                onChange={(e) => setPurchaseStep(e.target.value)}
+                onChange={(e) => {
+                  markEdited();
+                  setPurchaseStep(e.target.value);
+                }}
                 aria-label="加购步长"
               />
               <i>{unit || "件"}</i>
             </div>
           </label>
-          <label className="supplier-form-field">
-            <span>
-              初始可售库存 <em>*</em>
-            </span>
-            <div className="supplier-suffix-input">
-              <input
-                value={initialStock}
-                inputMode="numeric"
-                onChange={(e) => setInitialStock(e.target.value)}
-                aria-label="初始库存"
-              />
-              <i>{unit || "件"}</i>
-            </div>
-          </label>
+          {publishMode === "SINGLE" && (
+            <label className="supplier-form-field">
+              <span>
+                初始可售库存 <em>*</em>
+              </span>
+              <div className="supplier-suffix-input">
+                <input
+                  value={initialStock}
+                  inputMode="numeric"
+                  onChange={(e) => {
+                    markEdited();
+                    setInitialStock(e.target.value);
+                  }}
+                  aria-label="初始库存"
+                />
+                <i>{unit || "件"}</i>
+              </div>
+            </label>
+          )}
           <label className="supplier-form-field">
             <span>
               单笔运费（元） <em>*</em>
@@ -1514,11 +3059,44 @@ function WholesaleCreateDrawer({
               <input
                 value={deliveryFeeYuan}
                 inputMode="decimal"
-                onChange={(e) => setDeliveryFeeYuan(e.target.value)}
+                onChange={(e) => {
+                  markEdited();
+                  setDeliveryFeeYuan(e.target.value);
+                }}
                 aria-label="单笔运费"
               />
             </div>
           </label>
+
+          <div className="supplier-form-field supplier-field-span-2">
+            <div className="mixed-select-label-row">
+              <span>同店混批规则组（选填）</span>
+              <button
+                type="button"
+                className="link-action-btn"
+                onClick={onOpenMixedSettings}
+              >
+                管理混批规则
+              </button>
+            </div>
+            <select
+              value={mixedGroupId}
+              onChange={(e) => {
+                markEdited();
+                setMixedGroupId(e.target.value);
+              }}
+              aria-label="同店混批规则组"
+            >
+              <option value="">不参与混批（按单款最小起批量独立校验）</option>
+              {mixedPolicies
+                .filter((p) => p.enabled)
+                .map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {formatMixedPolicySummary(p)}
+                  </option>
+                ))}
+            </select>
+          </div>
 
           <div className="supplier-field-span-2">
             <button
@@ -1526,7 +3104,11 @@ function WholesaleCreateDrawer({
               className="optional-toggle-btn"
               onClick={() => setShowCustomCodes((prev) => !prev)}
             >
-              <span>款号与店内货号（自动生成 {skuCode}）</span>
+              <span>
+                {publishMode === "BATCH"
+                  ? `同款共用款号（${spuId}）`
+                  : `款号与店内货号（自动生成 ${skuCode}）`}
+              </span>
               <Icon name="chevron" size={14} />
             </button>
             {showCustomCodes && (
@@ -1535,20 +3117,29 @@ function WholesaleCreateDrawer({
                   <span>同款款号</span>
                   <input
                     value={spuId}
-                    onChange={(e) => setSpuId(e.target.value)}
+                    readOnly={succeededBatchCount > 0}
+                    onChange={(e) => {
+                      markEdited();
+                      setSpuId(e.target.value);
+                    }}
                     placeholder="同款多规格共用款号"
                     aria-label="SPU编码"
                   />
                 </label>
-                <label className="supplier-form-field">
-                  <span>店内规格货号</span>
-                  <input
-                    value={skuCode}
-                    onChange={(e) => setSkuCode(e.target.value)}
-                    placeholder="店内唯一的规格货号"
-                    aria-label="SKU编码"
-                  />
-                </label>
+                {publishMode === "SINGLE" && (
+                  <label className="supplier-form-field">
+                    <span>店内规格货号</span>
+                    <input
+                      value={skuCode}
+                      onChange={(e) => {
+                        markEdited();
+                        setSkuCode(e.target.value);
+                      }}
+                      placeholder="店内唯一的规格货号"
+                      aria-label="SKU编码"
+                    />
+                  </label>
+                )}
               </div>
             )}
           </div>
@@ -1556,8 +3147,14 @@ function WholesaleCreateDrawer({
 
         <div className="quote-editor-section">
           <div className="quote-tier-heading">
-            <b>阶梯批发价设置</b>
-            <small>设置多档批发折扣，鼓励采购商整箱大批量拿货</small>
+            <b>
+              {publishMode === "BATCH" ? "默认阶梯批发价设置" : "阶梯批发价设置"}
+            </b>
+            <small>
+              {publishMode === "BATCH"
+                ? "各规格默认继承此阶梯价，也可在下表中单独覆盖首档价"
+                : "设置多档批发折扣，鼓励采购商整箱大批量拿货"}
+            </small>
           </div>
           <div className="quote-tier-editor">
             <div className="quote-tier-row is-head">
@@ -1584,15 +3181,16 @@ function WholesaleCreateDrawer({
                         value={tier.threshold}
                         inputMode="numeric"
                         aria-label={`新建第${index + 1}档数量`}
-                        onChange={(e) =>
+                        onChange={(e) => {
+                          markEdited();
                           setTiers((prev) =>
                             prev.map((row, idx) =>
                               idx === index
                                 ? { ...row, threshold: e.target.value }
                                 : row,
                             ),
-                          )
-                        }
+                          );
+                        }}
                       />
                     </label>
                   )}
@@ -1602,15 +3200,16 @@ function WholesaleCreateDrawer({
                       value={tier.unitPrice}
                       inputMode="decimal"
                       aria-label={`新建第${index + 1}档单价`}
-                      onChange={(e) =>
+                      onChange={(e) => {
+                        markEdited();
                         setTiers((prev) =>
                           prev.map((row, idx) =>
                             idx === index
                               ? { ...row, unitPrice: e.target.value }
                               : row,
                           ),
-                        )
-                      }
+                        );
+                      }}
                     />
                     {disc && <em className="tier-discount-tag">{disc}</em>}
                   </label>
@@ -1619,9 +3218,10 @@ function WholesaleCreateDrawer({
                     className="quote-tier-delete"
                     disabled={index === 0}
                     aria-label={`移除第${index + 1}档`}
-                    onClick={() =>
-                      setTiers((prev) => prev.filter((_, idx) => idx !== index))
-                    }
+                    onClick={() => {
+                      markEdited();
+                      setTiers((prev) => prev.filter((_, idx) => idx !== index));
+                    }}
                   >
                     <Icon name="close" size={15} />
                   </button>
@@ -1640,68 +3240,293 @@ function WholesaleCreateDrawer({
           </button>
         </div>
 
-        <div className="quote-editor-section">
-          <div className="quote-tier-heading">
-            <b>规格参数（选填，最多 10 项）</b>
-            <small>同款不同规格在买家端详情页自动聚合展示</small>
+        {publishMode === "SINGLE" ? (
+          <div className="quote-editor-section">
+            <div className="quote-tier-heading">
+              <b>规格参数（选填，最多 10 项）</b>
+              <small>同款不同规格在买家端详情页自动聚合展示</small>
+            </div>
+            <div className="merchant-kv-list">
+              {specs.map((pair, idx) => (
+                <div className="merchant-kv-row" key={idx}>
+                  <input
+                    value={pair.key}
+                    onChange={(e) => {
+                      markEdited();
+                      setSpecs((prev) =>
+                        prev.map((item, i) =>
+                          i === idx ? { ...item, key: e.target.value } : item,
+                        ),
+                      );
+                    }}
+                    placeholder="规格名（如：容量 / 尺码）"
+                    aria-label={`规格名${idx + 1}`}
+                  />
+                  <input
+                    value={pair.value}
+                    onChange={(e) => {
+                      markEdited();
+                      setSpecs((prev) =>
+                        prev.map((item, i) =>
+                          i === idx ? { ...item, value: e.target.value } : item,
+                        ),
+                      );
+                    }}
+                    placeholder="规格值（如：500ml / 特硬五层）"
+                    aria-label={`规格值${idx + 1}`}
+                  />
+                  <button
+                    type="button"
+                    className="quote-tier-delete"
+                    onClick={() => {
+                      markEdited();
+                      setSpecs((prev) =>
+                        prev.length === 1
+                          ? [{ key: "", value: "" }]
+                          : prev.filter((_, i) => i !== idx),
+                      );
+                    }}
+                    aria-label={`删除规格${idx + 1}`}
+                  >
+                    <Icon name="close" size={14} />
+                  </button>
+                </div>
+              ))}
+            </div>
+            {specs.length < 10 && (
+              <button
+                type="button"
+                className="quote-add-tier"
+                onClick={() => {
+                  markEdited();
+                  setSpecs((prev) => [...prev, { key: "", value: "" }]);
+                }}
+              >
+                <Icon name="plus" size={15} />
+                添加规格属性
+              </button>
+            )}
           </div>
-          <div className="merchant-kv-list">
-            {specs.map((pair, idx) => (
-              <div className="merchant-kv-row" key={idx}>
-                <input
-                  value={pair.key}
-                  onChange={(e) =>
-                    setSpecs((prev) =>
-                      prev.map((item, i) =>
-                        i === idx ? { ...item, key: e.target.value } : item,
-                      ),
-                    )
-                  }
-                  placeholder="规格名（如：容量 / 尺码）"
-                  aria-label={`规格名${idx + 1}`}
-                />
-                <input
-                  value={pair.value}
-                  onChange={(e) =>
-                    setSpecs((prev) =>
-                      prev.map((item, i) =>
-                        i === idx ? { ...item, value: e.target.value } : item,
-                      ),
-                    )
-                  }
-                  placeholder="规格值（如：500ml / 特硬五层）"
-                  aria-label={`规格值${idx + 1}`}
-                />
-                <button
-                  type="button"
-                  className="quote-tier-delete"
-                  onClick={() =>
-                    setSpecs((prev) =>
-                      prev.length === 1
-                        ? [{ key: "", value: "" }]
-                        : prev.filter((_, i) => i !== idx),
-                    )
-                  }
-                  aria-label={`删除规格${idx + 1}`}
-                >
-                  <Icon name="close" size={14} />
-                </button>
+        ) : (
+          <div className="quote-editor-section">
+            <div className="quote-tier-heading">
+              <b>多规格 SKU 变体矩阵 ({batchRows.length} 行)</b>
+              <small>
+                共用款号 {spuId}，每行独立幂等提交；支持部分失败单独修正重试
+              </small>
+            </div>
+
+            <div className="batch-dim-bar">
+              <div className="member-tag-list">
+                {batchSpecKeys.map((dim) => (
+                  <span className="member-tag-chip" key={dim}>
+                    <b>{dim}</b>
+                    {batchSpecKeys.length > 1 && succeededBatchCount === 0 && (
+                      <button
+                        type="button"
+                        onClick={() => removeBatchSpecDimension(dim)}
+                        aria-label={`移除维度${dim}`}
+                      >
+                        <Icon name="close" size={12} />
+                      </button>
+                    )}
+                  </span>
+                ))}
               </div>
-            ))}
+              {batchSpecKeys.length < 4 && succeededBatchCount === 0 && (
+                <div className="batch-dim-add">
+                  <input
+                    value={newSpecDimInput}
+                    onChange={(e) => setNewSpecDimInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        addBatchSpecDimension();
+                      }
+                    }}
+                    placeholder="新增规格维度（如：层数 / 颜色）"
+                    aria-label="新增规格维度名称"
+                  />
+                  <button
+                    type="button"
+                    className="supplier-outline-button supplier-btn-xs"
+                    onClick={addBatchSpecDimension}
+                  >
+                    + 添加维度
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div className="batch-sku-matrix">
+              {batchRows.map((row, rowIdx) => {
+                const locked =
+                  row.status === "SUCCESS" || row.status === "SUBMITTING";
+                return (
+                  <div
+                    className={`batch-sku-row is-${row.status.toLowerCase()}`}
+                    key={row.rowId}
+                  >
+                    <div className="batch-sku-row-head">
+                      <span className="batch-sku-index">
+                        规格 #{rowIdx + 1}
+                      </span>
+                      <span className="batch-sku-status">
+                        {row.status === "SUCCESS" && (
+                          <i className="supplier-status-pill tone-green">
+                            ✅ 已发布{" "}
+                            {row.createdOfferId
+                              ? `#${shortCode(row.createdOfferId, 6)}`
+                              : ""}
+                          </i>
+                        )}
+                        {row.status === "SUBMITTING" && (
+                          <i className="supplier-status-pill tone-blue">
+                            提交中…
+                          </i>
+                        )}
+                        {row.status === "FAILED" && (
+                          <i className="supplier-status-pill tone-red">
+                            ❌ {row.errorMsg || "提交失败"}
+                          </i>
+                        )}
+                        {row.status === "IDLE" && (
+                          <i className="supplier-status-pill tone-gray">
+                            待提交
+                          </i>
+                        )}
+                      </span>
+                      <div className="batch-sku-row-tools">
+                        <button
+                          type="button"
+                          className="link-action-btn"
+                          disabled={submitting}
+                          onClick={() => handleCopyPreviousBatchRow(rowIdx)}
+                        >
+                          复制本行
+                        </button>
+                        <button
+                          type="button"
+                          className="quote-tier-delete"
+                          disabled={locked || batchRows.length <= 1 || submitting}
+                          onClick={() => handleRemoveBatchRow(row.rowId)}
+                          aria-label={`删除第${rowIdx + 1}行规格`}
+                        >
+                          <Icon name="close" size={14} />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="batch-sku-fields">
+                      {batchSpecKeys.map((dimKey) => (
+                        <label className="supplier-form-field" key={dimKey}>
+                          <span>
+                            {dimKey} <em>*</em>
+                          </span>
+                          <input
+                            value={row.specValues[dimKey] ?? ""}
+                            readOnly={locked}
+                            onChange={(e) =>
+                              updateBatchRow(row.rowId, (curr) => ({
+                                specValues: {
+                                  ...curr.specValues,
+                                  [dimKey]: e.target.value,
+                                },
+                              }))
+                            }
+                            placeholder={`填写${dimKey}`}
+                          />
+                        </label>
+                      ))}
+                      <label className="supplier-form-field">
+                        <span>
+                          SKU 货号 <em>*</em>
+                        </span>
+                        <input
+                          value={row.skuCode}
+                          readOnly={locked}
+                          onChange={(e) =>
+                            updateBatchRow(row.rowId, () => ({
+                              skuCode: e.target.value,
+                            }))
+                          }
+                          placeholder="店内唯一货号"
+                        />
+                      </label>
+                      <label className="supplier-form-field">
+                        <span>独立首档价（选填）</span>
+                        <div className="supplier-prefix-input">
+                          <i>¥</i>
+                          <input
+                            value={row.overrideBasePriceYuan}
+                            readOnly={locked}
+                            inputMode="decimal"
+                            onChange={(e) =>
+                              updateBatchRow(row.rowId, () => ({
+                                overrideBasePriceYuan: e.target.value,
+                              }))
+                            }
+                            placeholder={`默认 ${tiers[0]?.unitPrice || "—"}`}
+                          />
+                        </div>
+                      </label>
+                      <label className="supplier-form-field">
+                        <span>
+                          初始库存（{unit || "件"}） <em>*</em>
+                        </span>
+                        <input
+                          value={row.stock}
+                          readOnly={locked}
+                          inputMode="numeric"
+                          onChange={(e) =>
+                            updateBatchRow(row.rowId, () => ({
+                              stock: e.target.value,
+                            }))
+                          }
+                        />
+                      </label>
+                      {fulfillmentMode === "SUPPLIER_DROPSHIP" && (
+                        <label className="supplier-form-field">
+                          <span>厂家货号（选填）</span>
+                          <input
+                            value={row.supplierSkuCode}
+                            readOnly={locked}
+                            onChange={(e) =>
+                              updateBatchRow(row.rowId, () => ({
+                                supplierSkuCode: e.target.value,
+                              }))
+                            }
+                            placeholder={supplierSkuCode || "对应厂家SKU"}
+                          />
+                        </label>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="batch-matrix-actions">
+              <button
+                type="button"
+                className="quote-add-tier"
+                disabled={submitting || batchRows.length >= 30}
+                onClick={handleAddEmptyBatchRow}
+              >
+                <Icon name="plus" size={15} />
+                新增空白规格行
+              </button>
+              <button
+                type="button"
+                className="supplier-outline-button"
+                disabled={submitting || batchRows.length >= 30}
+                onClick={() => handleCopyPreviousBatchRow()}
+              >
+                复制上一行
+              </button>
+            </div>
           </div>
-          {specs.length < 10 && (
-            <button
-              type="button"
-              className="quote-add-tier"
-              onClick={() =>
-                setSpecs((prev) => [...prev, { key: "", value: "" }])
-              }
-            >
-              <Icon name="plus" size={15} />
-              添加规格属性
-            </button>
-          )}
-        </div>
+        )}
 
         <div className="quote-editor-section">
           <div className="quote-tier-heading">
@@ -1749,7 +3574,10 @@ function WholesaleCreateDrawer({
               className="merchant-textarea"
               rows={2}
               value={description}
-              onChange={(e) => setDescription(e.target.value)}
+              onChange={(e) => {
+                markEdited();
+                setDescription(e.target.value);
+              }}
               placeholder="如整箱装箱数、发货截单时效与开票说明"
               aria-label="商品详情描述"
             />
@@ -1767,18 +3595,39 @@ function WholesaleCreateDrawer({
         <button
           type="button"
           className="supplier-outline-button"
+          disabled={submitting || uploading}
           onClick={onClose}
         >
-          取消
+          {succeededBatchCount > 0 ? "完成并关闭" : "取消"}
         </button>
-        <button
-          type="button"
-          className="supplier-primary-button"
-          disabled={!canCreate || uploading || submitting}
-          onClick={() => void submit()}
-        >
-          {submitting ? "提交中…" : "确认发布并送审"}
-        </button>
+        {publishMode === "SINGLE" ? (
+          <button
+            type="button"
+            className="supplier-primary-button"
+            disabled={!canCreate || uploading || submitting}
+            onClick={() => void submitSingle()}
+          >
+            {submitting ? "提交中…" : "确认发布并送审"}
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="supplier-primary-button"
+            disabled={
+              !canCreate ||
+              uploading ||
+              submitting ||
+              pendingBatchCount === 0
+            }
+            onClick={() => void submitBatch()}
+          >
+            {submitting
+              ? "逐行提交中…"
+              : failedBatchCount > 0
+                ? `仅重试失败/未发规格 (${pendingBatchCount} 项)`
+                : `批量发布 ${pendingBatchCount} 个规格并送审`}
+          </button>
+        )}
       </div>
     </SupplierDrawer>
   );
@@ -1811,6 +3660,9 @@ function StockAdjustDrawer({
   const [reason, setReason] = useState("新批次到货入库");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+
+  const dirty =
+    direction !== "ADD" || quantity !== "50" || reason !== "新批次到货入库";
 
   useEffect(() => {
     if (!api.isLive()) return;
@@ -1896,6 +3748,8 @@ function StockAdjustDrawer({
     <SupplierDrawer
       title="快捷调整库存"
       subtitle={product.title}
+      dirty={dirty}
+      busy={busy}
       onClose={onClose}
       className="quote-editor-drawer stock-adjust-drawer"
     >
@@ -1971,7 +3825,8 @@ function StockAdjustDrawer({
           <div className="quote-field-grid">
             <div className="supplier-form-field supplier-field-span-2">
               <span>
-                本次{direction === "ADD" ? "入库补货" : "盘亏核减"}数量 <em>*</em>
+                本次{direction === "ADD" ? "入库补货" : "盘亏核减"}数量{" "}
+                <em>*</em>
               </span>
               <div className="supplier-suffix-input">
                 <input
@@ -2023,6 +3878,7 @@ function StockAdjustDrawer({
         <button
           type="button"
           className="supplier-outline-button"
+          disabled={busy}
           onClick={onClose}
         >
           取消
@@ -2044,6 +3900,8 @@ function QuoteEditor({
   product,
   initialTab = "pricing",
   initialDetail,
+  hasStockAccess,
+  canReadInventory,
   suppliers,
   categoryLabel,
   canEdit,
@@ -2057,6 +3915,8 @@ function QuoteEditor({
   product: Product;
   initialTab?: EditorTab;
   initialDetail?: MerchantWholesaleDetail;
+  hasStockAccess: boolean;
+  canReadInventory: boolean;
   suppliers: SupplierItem[];
   categoryLabel: string;
   canEdit: boolean;
@@ -2073,6 +3933,12 @@ function QuoteEditor({
   const seedTiers = product.tiers?.length
     ? product.tiers
     : [{ threshold: 1, unitPrice: product.price }];
+  const initialTierSignature = seedTiers
+    .map((t, idx) => `${idx === 0 ? "1" : String(t.threshold)}:${t.unitPrice}`)
+    .join("|");
+  const initialMoqStr = String(product.minOrderQty ?? 1);
+  const initialStepStr = String(product.purchaseStep ?? 1);
+
   const [mode, setMode] = useState<"SINGLE" | "TIER">(
     seedTiers.length > 1 ? "TIER" : "SINGLE",
   );
@@ -2084,19 +3950,18 @@ function QuoteEditor({
       unitPrice: String(t.unitPrice),
     })),
   );
-  const [minOrderQty, setMinOrderQty] = useState(
-    String(product.minOrderQty ?? 1),
-  );
-  const [purchaseStep, setPurchaseStep] = useState(
-    String(product.purchaseStep ?? 1),
-  );
+  const [minOrderQty, setMinOrderQty] = useState(initialMoqStr);
+  const [purchaseStep, setPurchaseStep] = useState(initialStepStr);
 
   // Tab 2: Profile & Dropship (`wholesale.revise`)
   const [offerVersion, setOfferVersion] = useState<number>(
-    initialDetail?.version ?? product.offerVersion ?? product.contentVersion ?? 0,
+    initialDetail?.version ??
+      product.offerVersion ??
+      product.contentVersion ??
+      0,
   );
   const [spuId, setSpuId] = useState(
-    initialDetail?.spuId || `SPU-${product.id.toUpperCase()}`,
+    initialDetail?.spuId || product.offerId || product.id,
   );
   const [revTitle, setRevTitle] = useState(
     initialDetail?.title || product.title,
@@ -2166,6 +4031,7 @@ function QuoteEditor({
       ? (initialDetail.supplierCostCents / 100).toFixed(2)
       : "",
   );
+  const [profileEdited, setProfileEdited] = useState(false);
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -2173,7 +4039,7 @@ function QuoteEditor({
 
   useEffect(() => {
     const offerId = product.offerId || product.id;
-    if (!api.isLive() || !offerId) return;
+    if (!api.isLive() || !offerId || initialDetail) return;
     let cancelled = false;
     setLoadingDetail(true);
     loadMerchantOfferDetail(offerId)
@@ -2219,7 +4085,7 @@ function QuoteEditor({
     return () => {
       cancelled = true;
     };
-  }, [product.id, product.offerId, product.imageUrl, suppliers]);
+  }, [product.id, product.offerId, product.imageUrl, initialDetail, suppliers]);
 
   const visibleDrafts =
     mode === "SINGLE"
@@ -2230,6 +4096,16 @@ function QuoteEditor({
           },
         ]
       : tierDrafts;
+
+  const currentTierSig = visibleDrafts
+    .map((t, idx) => `${idx === 0 ? "1" : t.threshold}:${t.unitPrice}`)
+    .join("|");
+  const pricingDirty =
+    minOrderQty !== initialMoqStr ||
+    purchaseStep !== initialStepStr ||
+    currentTierSig !== initialTierSignature;
+
+  const dirty = canEdit && (pricingDirty || profileEdited);
 
   const basePriceNum = Number.parseFloat(visibleDrafts[0]?.unitPrice ?? "0");
 
@@ -2257,7 +4133,10 @@ function QuoteEditor({
         ...previous,
         {
           threshold: String(Math.max(lastTh + 10, lastTh * 2)),
-          unitPrice: Math.max(0.01, Number((lastUp * 0.96).toFixed(2))).toFixed(2),
+          unitPrice: Math.max(
+            0.01,
+            Number((lastUp * 0.96).toFixed(2)),
+          ).toFixed(2),
         },
       ];
     });
@@ -2338,6 +4217,7 @@ function QuoteEditor({
           previewUrl: URL.createObjectURL(file),
         });
       }
+      setProfileEdited(true);
       setRevImages((prev) => [...prev, ...uploaded]);
     } catch (cause) {
       setError(formatMerchantError(cause, "上传实拍图片失败"));
@@ -2450,7 +4330,7 @@ function QuoteEditor({
             threshold: t.threshold,
             unitPriceCents: Math.round(t.unitPrice * 100),
           })),
-          mixedGroupId: "",
+          mixedGroupId: initialDetail?.mixedGroupId ?? "",
           deliveryMethods: activeMethods,
           deliveryFeeCents: Math.round(feeNum * 100),
           description: effectiveDesc,
@@ -2505,10 +4385,18 @@ function QuoteEditor({
     }
   };
 
+  const stockSubtitle = hasStockAccess
+    ? `可售库存 ${product.stock.toLocaleString()} ${product.unit ?? "件"}`
+    : canReadInventory
+      ? "库存待同步"
+      : "无库存权限";
+
   return (
     <SupplierDrawer
       title="编辑商品与报价"
-      subtitle={`货号 ${product.skuCode || product.id} · 可售库存 ${product.stock.toLocaleString()} ${product.unit ?? "件"}`}
+      subtitle={`货号 ${product.skuCode || product.id} · ${stockSubtitle}`}
+      dirty={dirty}
+      busy={busy || uploading}
       onClose={onClose}
       className="quote-editor-drawer"
     >
@@ -2727,6 +4615,7 @@ function QuoteEditor({
                 suppliers={suppliers}
                 disabled={!canEdit}
                 onModeChange={(nextMode) => {
+                  setProfileEdited(true);
                   setRevFulfillmentMode(nextMode);
                   if (nextMode === "SUPPLIER_DROPSHIP") {
                     setRevDeliveryMethods(new Set(["SHIP"]));
@@ -2736,9 +4625,18 @@ function QuoteEditor({
                     }
                   }
                 }}
-                onSupplierIdChange={setRevSupplierId}
-                onSupplierSkuCodeChange={setRevSupplierSkuCode}
-                onSupplierCostYuanChange={setRevSupplierCostYuan}
+                onSupplierIdChange={(val) => {
+                  setProfileEdited(true);
+                  setRevSupplierId(val);
+                }}
+                onSupplierSkuCodeChange={(val) => {
+                  setProfileEdited(true);
+                  setRevSupplierSkuCode(val);
+                }}
+                onSupplierCostYuanChange={(val) => {
+                  setProfileEdited(true);
+                  setRevSupplierCostYuan(val);
+                }}
               />
             </div>
 
@@ -2750,7 +4648,10 @@ function QuoteEditor({
                 <input
                   value={revTitle}
                   readOnly={!canEdit}
-                  onChange={(e) => setRevTitle(e.target.value)}
+                  onChange={(e) => {
+                    setProfileEdited(true);
+                    setRevTitle(e.target.value);
+                  }}
                 />
               </label>
               <div className="supplier-form-field">
@@ -2784,40 +4685,43 @@ function QuoteEditor({
                     <input
                       value={pair.key}
                       readOnly={!canEdit}
-                      onChange={(e) =>
+                      onChange={(e) => {
+                        setProfileEdited(true);
                         setRevSpecs((prev) =>
                           prev.map((item, i) =>
                             i === idx ? { ...item, key: e.target.value } : item,
                           ),
-                        )
-                      }
+                        );
+                      }}
                       placeholder="规格名"
                     />
                     <input
                       value={pair.value}
                       readOnly={!canEdit}
-                      onChange={(e) =>
+                      onChange={(e) => {
+                        setProfileEdited(true);
                         setRevSpecs((prev) =>
                           prev.map((item, i) =>
                             i === idx
                               ? { ...item, value: e.target.value }
                               : item,
                           ),
-                        )
-                      }
+                        );
+                      }}
                       placeholder="规格值"
                     />
                     <button
                       type="button"
                       className="quote-tier-delete"
                       disabled={!canEdit}
-                      onClick={() =>
+                      onClick={() => {
+                        setProfileEdited(true);
                         setRevSpecs((prev) =>
                           prev.length === 1
                             ? [{ key: "", value: "" }]
                             : prev.filter((_, i) => i !== idx),
-                        )
-                      }
+                        );
+                      }}
                       aria-label="移除规格行"
                     >
                       <Icon name="close" size={14} />
@@ -2829,9 +4733,10 @@ function QuoteEditor({
                 <button
                   type="button"
                   className="quote-add-tier"
-                  onClick={() =>
-                    setRevSpecs((prev) => [...prev, { key: "", value: "" }])
-                  }
+                  onClick={() => {
+                    setProfileEdited(true);
+                    setRevSpecs((prev) => [...prev, { key: "", value: "" }]);
+                  }}
                 >
                   <Icon name="plus" size={14} />
                   添加规格属性
@@ -2850,14 +4755,15 @@ function QuoteEditor({
                     type="checkbox"
                     disabled={!canEdit}
                     checked={revDeliveryMethods.has("SHIP")}
-                    onChange={() =>
+                    onChange={() => {
+                      setProfileEdited(true);
                       setRevDeliveryMethods((prev) => {
                         const next = new Set(prev);
                         if (next.has("SHIP")) next.delete("SHIP");
                         else next.add("SHIP");
                         return next;
-                      })
-                    }
+                      });
+                    }}
                   />
                   <span>快递物流发货</span>
                 </label>
@@ -2877,14 +4783,15 @@ function QuoteEditor({
                       revFulfillmentMode !== "SUPPLIER_DROPSHIP" &&
                       revDeliveryMethods.has("PICKUP")
                     }
-                    onChange={() =>
+                    onChange={() => {
+                      setProfileEdited(true);
                       setRevDeliveryMethods((prev) => {
                         const next = new Set(prev);
                         if (next.has("PICKUP")) next.delete("PICKUP");
                         else next.add("PICKUP");
                         return next;
-                      })
-                    }
+                      });
+                    }}
                   />
                   <span>支持到店自提</span>
                 </label>
@@ -2894,7 +4801,10 @@ function QuoteEditor({
                     value={revDeliveryFeeYuan}
                     readOnly={!canEdit}
                     inputMode="decimal"
-                    onChange={(e) => setRevDeliveryFeeYuan(e.target.value)}
+                    onChange={(e) => {
+                      setProfileEdited(true);
+                      setRevDeliveryFeeYuan(e.target.value);
+                    }}
                   />
                 </label>
               </div>
@@ -2906,16 +4816,18 @@ function QuoteEditor({
                 disabled={!canEdit}
                 uploading={uploading}
                 onAddFiles={addRevFiles}
-                onSetPrimary={(id) =>
+                onSetPrimary={(id) => {
+                  setProfileEdited(true);
                   setRevImages((prev) => {
                     const hit = prev.find((img) => img.id === id);
                     if (!hit) return prev;
                     return [hit, ...prev.filter((img) => img.id !== id)];
-                  })
-                }
-                onRemove={(id) =>
-                  setRevImages((prev) => prev.filter((img) => img.id !== id))
-                }
+                  });
+                }}
+                onRemove={(id) => {
+                  setProfileEdited(true);
+                  setRevImages((prev) => prev.filter((img) => img.id !== id));
+                }}
               />
 
               <label className="supplier-form-field">
@@ -2925,7 +4837,10 @@ function QuoteEditor({
                   rows={2}
                   value={revDesc}
                   readOnly={!canEdit}
-                  onChange={(e) => setRevDesc(e.target.value)}
+                  onChange={(e) => {
+                    setProfileEdited(true);
+                    setRevDesc(e.target.value);
+                  }}
                   placeholder="补充整箱包装规格、发货时效与开票说明"
                 />
               </label>
@@ -2945,6 +4860,7 @@ function QuoteEditor({
         <button
           type="button"
           className="supplier-outline-button"
+          disabled={busy || uploading}
           onClick={onClose}
         >
           取消
