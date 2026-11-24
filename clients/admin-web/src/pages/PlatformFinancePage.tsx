@@ -229,6 +229,9 @@ export function PlatformFinancePage({
   const pendingRefundsCount = refunds.filter(
     (r) => r.state === "REQUESTED" || r.state === "UNKNOWN",
   ).length;
+  const pendingInvoicesCount = invoices.filter(
+    (inv) => inv.state === "REQUESTED" || inv.state === "RED_FLUSH_PENDING",
+  ).length;
   const confirmedPaidYuan =
     payments
       .filter((p) => p.state === "SUCCEEDED")
@@ -243,9 +246,9 @@ export function PlatformFinancePage({
       return false;
     if (!query) return true;
     const mName = merchantNames.get(p.merchantId) ?? "";
-    return `${p.id}${p.orderId}${p.merchantId}${mName}${p.payeeRef}${p.providerTradeNo ?? ""}`.includes(
-      query.trim(),
-    );
+    return `${p.id}${p.orderId}${p.merchantId}${mName}${p.payeeRef}${p.providerTradeNo ?? ""}`
+      .toLowerCase()
+      .includes(query.trim().toLowerCase());
   });
 
   const visibleRefunds = refunds.filter((r) => {
@@ -253,9 +256,9 @@ export function PlatformFinancePage({
     if (channelFilter !== "全部渠道" && ch !== channelFilter) return false;
     if (!query) return true;
     const mName = merchantNames.get(r.merchantId) ?? "";
-    return `${r.id}${r.orderId}${r.paymentId}${r.afterSalesId ?? ""}${r.merchantId}${mName}${r.providerRefundNo ?? ""}`.includes(
-      query.trim(),
-    );
+    return `${r.id}${r.orderId}${r.paymentId}${r.afterSalesId ?? ""}${r.merchantId}${mName}${r.providerRefundNo ?? ""}`
+      .toLowerCase()
+      .includes(query.trim().toLowerCase());
   });
 
   const knownMerchantIds = useMemo(() => {
@@ -305,20 +308,24 @@ export function PlatformFinancePage({
     );
   }, [query, wechatShippings]);
 
+  const isSimulatedMode =
+    health?.wechatPayMode === "SIMULATOR" || Boolean(health?.wechatPaySimulator);
+
   return (
     <div className="list-page">
       <PageTitle
-        title="财务与对账"
+        title="财务与对账工作台"
         action={
           <div className="page-title-actions">
             {health && !health.liveMode && (
               <span
                 className="sim-tag"
                 role="status"
-                title="演示模拟环境，不发生真实资金划拨"
+                title="当前为沙箱模拟环境，所有收退款操作不发生真实资金划拨"
               >
-                演示环境（{health.wechatPaySimulator ? "SIMULATOR" : "模拟"} ·
-                非真实资金）
+                {isSimulatedMode
+                  ? "模拟资金通道 · 非真实资金"
+                  : "演示沙箱环境 · 非真实资金"}
               </span>
             )}
             <button
@@ -338,7 +345,7 @@ export function PlatformFinancePage({
               onClick={() => setReconcileOpen(true)}
             >
               <Icon name="coins" size={16} />
-              发起对账核对
+              发起渠道对账
             </button>
           </div>
         }
@@ -353,16 +360,22 @@ export function PlatformFinancePage({
           </em>
         </div>
         <div>
-          <span>待执行退款</span>
-          <b>{pendingRefundsCount}</b>
-          <em className={pendingRefundsCount > 0 ? "danger" : undefined}>
-            {pendingRefundsCount > 0 ? "待财务退款" : "全部已处理"}
+          <span>待执行退款 / 开票</span>
+          <b>{pendingRefundsCount + pendingInvoicesCount}</b>
+          <em
+            className={
+              pendingRefundsCount + pendingInvoicesCount > 0
+                ? "danger"
+                : undefined
+            }
+          >
+            退款 {pendingRefundsCount} · 开票 {pendingInvoicesCount}
           </em>
         </div>
         <div>
           <span>已到账总额</span>
           <b>{money(confirmedPaidYuan)}</b>
-          <em>已确认收款累计</em>
+          <em>已确认入账累计</em>
         </div>
         <div>
           <span>已退款总额</span>
@@ -377,8 +390,18 @@ export function PlatformFinancePage({
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="搜索单号、流水号或商家名称"
+            placeholder="搜索单号、渠道流水号、发票抬头或商家名称"
           />
+          {query && (
+            <button
+              type="button"
+              className="quick-search-clear"
+              onClick={() => setQuery("")}
+              aria-label="清空搜索"
+            >
+              <Icon name="close" size={13} />
+            </button>
+          )}
         </div>
         <select
           value={channelFilter}
@@ -387,8 +410,8 @@ export function PlatformFinancePage({
         >
           <option value="全部渠道">全部收款渠道</option>
           <option value="WECHAT">微信支付</option>
-          <option value="TEST">测试收款</option>
-          <option value="BANK">对公银行转账</option>
+          <option value="BANK">银行对公转账</option>
+          <option value="TEST">测试收款通道</option>
         </select>
       </div>
 

@@ -78,6 +78,24 @@ export interface Product {
   tiers?: PriceTier[];
   quoteStatus?: "NORMAL" | "PENDING" | "ABNORMAL";
   stockSource?: "SELF" | "DROPSHIP";
+  fulfillmentMode?: FulfillmentMode;
+  supplierId?: string;
+  supplierSkuCode?: string;
+  supplierCostCents?: number;
+  deliveryMethods?: DeliveryMethod[];
+  deliveryFeeCents?: number;
+  description?: string;
+  images?: string[];
+  assets?: Array<{
+    assetRef?: string;
+    name: string;
+    quantity: number;
+    unit: string;
+  }>;
+  defects?: string;
+  publicLocation?: string;
+  handoverTerms?: string;
+  expiresAt?: string;
   reason?: string;
 }
 
@@ -171,6 +189,7 @@ export interface Order {
     | "配送中"
     | "待收货"
     | "已完成"
+    | "已关闭"
     | "售后中"
     | "发货异常";
   createdAt: string;
@@ -264,6 +283,52 @@ export interface HealthStatus {
   wechatPayments?: boolean;
   wechatPaySimulator?: boolean;
   wechatPayMode?: string;
+  wechatShippingUpload?: boolean;
+  logisticsTrackingProvider?: string;
+  logisticsTrackingConfigured?: boolean;
+  waybillProvider?: string;
+  waybillConfigured?: boolean;
+}
+
+export interface AuditLogItem {
+  id: string;
+  version: number;
+  ownerId: string;
+  merchantId: string;
+  command: string;
+  targetType: string;
+  targetId: string;
+  requestKey: string;
+  occurredAt: string;
+}
+
+export interface SystemJobsResult {
+  expiredOrders: number;
+  deliveredEvents: number;
+  wechatSweep?: {
+    checked?: number;
+    failures?: number;
+  };
+  wechatShippingSweep?: {
+    synced?: number;
+    failed?: number;
+    skipped?: number;
+  };
+}
+
+export interface SearchSeed {
+  section: PlatformSection;
+  keyword: string;
+  seq: number;
+}
+
+export interface PlatformPendingCounts {
+  merchants?: number;
+  clearance?: number;
+  wholesale?: number;
+  orders?: number;
+  aftersales?: number;
+  finance?: number;
 }
 
 export interface PlatformPaymentItem {

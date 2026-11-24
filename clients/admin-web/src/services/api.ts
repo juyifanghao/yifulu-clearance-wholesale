@@ -1,7 +1,10 @@
 import type {
   AfterSalesItem,
+  AuditLogItem,
   CategoryOption,
   DashboardSummary,
+  DeliveryMethod,
+  FulfillmentMode,
   HealthStatus,
   LiveSession,
   LiveUser,
@@ -10,6 +13,7 @@ import type {
   PlatformRefundItem,
   Product,
   SupplierReconciliationReport,
+  SystemJobsResult,
   ProductMode,
   ProductStatus,
   Quote,
@@ -344,7 +348,56 @@ const mapProduct = (
         : text(listing.state) === "PENDING_REVIEW"
           ? "PENDING"
           : "NORMAL",
-    stockSource: "SELF",
+    stockSource:
+      detail?.fulfillmentMode === "SUPPLIER_DROPSHIP" ? "DROPSHIP" : "SELF",
+    fulfillmentMode: (detail?.fulfillmentMode === "SUPPLIER_DROPSHIP"
+      ? "SUPPLIER_DROPSHIP"
+      : "COMPANY_WAREHOUSE") as FulfillmentMode,
+    supplierId: text(detail?.supplierId) || undefined,
+    supplierSkuCode: text(detail?.supplierSkuCode) || undefined,
+    supplierCostCents:
+      detail?.supplierCostCents != null
+        ? Number(detail.supplierCostCents)
+        : undefined,
+    deliveryMethods: Array.isArray(detail?.deliveryMethods)
+      ? (detail.deliveryMethods.filter(
+          (m: unknown) => m === "SHIP" || m === "PICKUP",
+        ) as DeliveryMethod[])
+      : undefined,
+    deliveryFeeCents:
+      detail?.deliveryFeeCents != null
+        ? Number(detail.deliveryFeeCents)
+        : undefined,
+    description:
+      mode === "wholesale" ? text(detail?.description) || undefined : undefined,
+    images: Array.isArray(rawImages)
+      ? rawImages.map((img: unknown) => text(img)).filter(Boolean)
+      : undefined,
+    assets:
+      mode === "clearance" && Array.isArray(detail?.assets)
+        ? detail.assets.map((asset: any) => ({
+            assetRef: text(asset?.assetRef) || undefined,
+            name: text(asset?.name, "清仓物资"),
+            quantity: Number(asset?.quantity ?? 0),
+            unit: text(asset?.unit, "件"),
+          }))
+        : undefined,
+    defects:
+      mode === "clearance"
+        ? text(detail?.disclosure?.defects) || undefined
+        : undefined,
+    publicLocation:
+      mode === "clearance"
+        ? text(detail?.disclosure?.publicLocation) || undefined
+        : undefined,
+    handoverTerms:
+      mode === "clearance"
+        ? text(detail?.disclosure?.handoverTerms) || undefined
+        : undefined,
+    expiresAt:
+      mode === "clearance" && detail?.expiresAt
+        ? text(detail.expiresAt).replace("T", " ").slice(0, 16)
+        : undefined,
     reason: text(listing.reviewReason, "") || undefined,
   };
 };
@@ -379,18 +432,20 @@ const mapOrder = (raw: any, merchantNames: Map<string, string>): Order => {
     0,
   );
   const paymentState = text(raw.paymentState);
-  const status =
-    state === "COMPLETED" || state === "CLOSED"
-      ? "已完成"
-      : paymentState !== "PAID"
-        ? "待付款"
-        : state === "CANCELLED"
-          ? "已完成"
-          : shippedQuantity === 0
-            ? "待发货"
-            : shippedQuantity >= totalQuantity
-              ? "已发货"
-              : "部分发货";
+  const status: Order["status"] =
+    state === "CANCELLED" || (state === "CLOSED" && paymentState !== "PAID")
+      ? "已关闭"
+      : state === "COMPLETED" || (state === "CLOSED" && paymentState === "PAID")
+        ? "已完成"
+        : state === "PAYMENT_EXCEPTION"
+          ? "发货异常"
+          : paymentState !== "PAID"
+            ? "待付款"
+            : shippedQuantity === 0
+              ? "待发货"
+              : shippedQuantity >= totalQuantity
+                ? "已发货"
+                : "部分发货";
   const receiver = text(raw.delivery?.receiver, "");
   const phone = text(raw.delivery?.phone, "");
   const isPickup = text(raw.delivery?.method) === "PICKUP";
@@ -1183,6 +1238,62 @@ export const api = {
     return request<any>(
       `/api/shipments/${encodeURIComponent(shipmentId)}/tracking`,
     );
+  },
+  async adjustInventory(
+    product: Product,
+    delta: number,
+    reason: string,
+  ): Promise<Product> {
+    const trimmed = reason.trim();
+    if (!trimmed) throw new Error("请填写库存盘点或调整原因");
+    if (!Number.isInteger(delta) || delta === 0) {
+      throw new Error("调整数量需为非零整数");
+    }
+    if (!liveMode) {
+      const nextStock = Math.max(0, product.stock + delta);
+      return {
+        ...product,
+        stock: nextStock,
+        inventoryVersion: (product.inventoryVersion ?? 0) + 1,
+        updatedAt: "刚刚",
+      };
+    }
+    const stockId = product.stockId ?? product.id;
+    const raw = await command<"inventory.adjust", any>("inventory.adjust", {
+      stockId,
+      delta,
+      expectedVersion: product.inventoryVersion ?? 0,
+      reason: trimmed,
+    });
+    const onHand = Number(raw?.onHand ?? product.stock + delta);
+    const reserved = Number(raw?.reserved ?? 0);
+    return {
+      ...product,
+      stock: Math.max(0, onHand - reserved),
+      sold: Number(raw?.sold ?? product.sold),
+      inventoryVersion: Number(raw?.version ?? (product.inventoryVersion ?? 0) + 1),
+      updatedAt: "刚刚",
+    };
+  },
+  async loadAuditLogs(): Promise<AuditLogItem[]> {
+    const page = await this.query<any>("audit", "platform");
+    return page.items.map((item: any) => ({
+      id: text(item.id),
+      version: Number(item.version ?? 0),
+      ownerId: text(item.ownerId),
+      merchantId: text(item.merchantId),
+      command: text(item.command),
+      targetType: text(item.targetType),
+      targetId: text(item.targetId),
+      requestKey: text(item.requestKey),
+      occurredAt: text(item.occurredAt, "—").replace("T", " ").slice(0, 19),
+    }));
+  },
+  async runSystemJobs(): Promise<SystemJobsResult> {
+    return request<SystemJobsResult>("/api/admin/run-jobs", {
+      method: "POST",
+      body: "{}",
+    });
   },
   mapAfterSalesRecord: mapAfterSales,
 };
