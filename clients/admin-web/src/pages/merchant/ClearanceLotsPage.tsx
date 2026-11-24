@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useState, type ChangeEvent } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type {
   ClearanceLotAssetLine,
   DeliveryMethod,
+  FulfillmentMode,
 } from "../../generated/contracts";
 import { MerchantProductVisual } from "../../components/MerchantProductVisual";
 import { CopyId, EmptyState, Icon, formatCategory } from "../../components/ui";
@@ -10,13 +11,20 @@ import type {
   CategoryOption,
   Product,
   ProductStatus,
+  SupplierItem,
   ToastMessage,
 } from "../../types";
+import { FulfillmentModeFields } from "./FulfillmentModeFields";
+import {
+  ProductGalleryUploader,
+  type GalleryImageItem,
+} from "./ProductGalleryUploader";
 import {
   createClearanceLot,
   formatMerchantError,
   loadMerchantClearanceLots,
   loadMerchantStorefront,
+  loadMerchantSuppliers,
   loadSceneCategories,
   resubmitMerchantListing,
   reviseClearanceLot,
@@ -69,12 +77,15 @@ const CONDITION_OPTIONS: Array<{
   {
     code: "MIXED_ASSETS",
     label: "整店撤场打包",
-    pill: "整店撤场",
+    pill: "整店撤场打包",
     defaultDefects: "整店撤场打包物资，按清单现场清点交接",
   },
 ];
 
 const CLEARANCE_UNIT_PILLS = ["台", "件", "组", "套", "箱"];
+const EXPIRY_DAY_PILLS = [7, 15, 30, 60];
+const STANDARD_OWNERSHIP_DECLARATION =
+  "商家承诺对处置物品享有合法完整处分权，无权属争议";
 
 const conditionLabel = (code: string) =>
   CONDITION_OPTIONS.find((item) => item.code === code)?.label ?? code;
@@ -146,11 +157,18 @@ const fallbackMockLots = (
         handoverTerms: "支持现场验机点交或物流直发",
         afterSalesTerms: "按披露现状交接，签收前可核验清单",
         policyVersion: "vNext-D-2026",
-        ownershipDeclaration: "商家承诺对处置资产享有合法处分权且无权属争议",
+        ownershipDeclaration: STANDARD_OWNERSHIP_DECLARATION,
       },
       deliveryMethods: ["SHIP", "PICKUP"],
       deliveryFeeCents: 0,
       expiresAt: new Date(Date.now() + 14 * 86400_000).toISOString(),
+      fulfillmentMode:
+        item.stockSource === "DROPSHIP"
+          ? "SUPPLIER_DROPSHIP"
+          : "COMPANY_WAREHOUSE",
+      supplierId: item.stockSource === "DROPSHIP" ? "sup-demo-1" : "",
+      supplierSkuCode: "",
+      supplierCostCents: null,
       lotVersion: item.contentVersion ?? 0,
       listingState: item.status,
       listingVersion: item.listingVersion ?? 0,
@@ -202,10 +220,10 @@ export function ClearanceLotsPage({
   const [busyLotId, setBusyLotId] = useState<string | null>(null);
   const [categoryOptions, setCategoryOptions] = useState<CategoryOption[]>([]);
   const [approvedCategories, setApprovedCategories] = useState<string[]>([]);
+  const [suppliers, setSuppliers] = useState<SupplierItem[]>([]);
 
   const reload = useCallback(async () => {
     if (!api.isLive()) return;
-    setLoading((prev) => prev);
     try {
       const data = await loadMerchantClearanceLots(
         effectiveMerchantId,
@@ -236,12 +254,14 @@ export function ClearanceLotsPage({
       api.isLive() && effectiveMerchantId
         ? loadMerchantStorefront(effectiveMerchantId).catch(() => null)
         : Promise.resolve(null),
-    ]).then(([cats, shop]) => {
+      loadMerchantSuppliers(effectiveMerchantId).catch(() => [] as SupplierItem[]),
+    ]).then(([cats, shop, sups]) => {
       if (cancelled) return;
       setCategoryOptions(cats);
       if (shop?.categories?.length) {
         setApprovedCategories(shop.categories);
       }
+      setSuppliers(sups);
     });
     return () => {
       cancelled = true;
@@ -251,6 +271,10 @@ export function ClearanceLotsPage({
   const categoryNameMap = useMemo(
     () => new Map(categoryOptions.map((c) => [c.code, c.name])),
     [categoryOptions],
+  );
+  const supplierNameMap = useMemo(
+    () => new Map(suppliers.map((s) => [s.id, s.name])),
+    [suppliers],
   );
 
   const counts = {
@@ -270,18 +294,25 @@ export function ClearanceLotsPage({
     if (tab === "pending" && lot.listingState !== "PENDING_REVIEW") return false;
     if (tab === "suspended" && lot.listingState !== "SUSPENDED") return false;
     if (tab === "rejected" && lot.listingState !== "REJECTED") return false;
-    if (saleModeFilter !== "ALL" && lot.saleMode !== saleModeFilter)
+    if (saleModeFilter !== "ALL" && lot.saleMode !== saleModeFilter) {
       return false;
+    }
     if (query) {
+      const supName = lot.supplierId
+        ? (supplierNameMap.get(lot.supplierId) ?? "")
+        : "";
       const hay = `${lot.title}${lot.lotId}${lot.category}${
         categoryNameMap.get(lot.category) ?? ""
-      }${lot.assets.map((a) => `${a.assetRef}${a.name}`).join("")}`;
+      }${supName}${lot.assets.map((a) => a.name).join("")}`;
       if (!hay.toLowerCase().includes(query.trim().toLowerCase())) return false;
     }
     return true;
   });
 
-  const handleSuspend = async (lot: ClearanceLotRecord) => {
+  const handleSuspend = async (
+    lot: ClearanceLotRecord,
+    openEditorAfter = false,
+  ) => {
     if (!canEdit) {
       onNotify("当前岗位无清仓批次下架权限", "warning");
       return;
@@ -289,22 +320,25 @@ export function ClearanceLotsPage({
     setBusyLotId(lot.lotId);
     try {
       if (api.isLive()) {
-        await suspendMerchantListing(lot.listingId, "商家主动下架维护");
+        await suspendMerchantListing(lot.listingId, "商家下架调整清仓信息");
       }
+      const nextLot: ClearanceLotRecord = {
+        ...lot,
+        listingState: "SUSPENDED",
+        listingVersion: lot.listingVersion + 1,
+        reviewReason: "商家下架调整清仓信息",
+      };
       setLots((prev) =>
-        prev.map((item) =>
-          item.lotId === lot.lotId
-            ? {
-                ...item,
-                listingState: "SUSPENDED",
-                listingVersion: item.listingVersion + 1,
-                reviewReason: "商家主动下架维护",
-              }
-            : item,
-        ),
+        prev.map((item) => (item.lotId === lot.lotId ? nextLot : item)),
       );
       await onRefreshProducts?.();
-      onNotify("清仓批次已下架，现在可执行内容或价格修订", "success");
+      if (openEditorAfter) {
+        setCreating(false);
+        setEditingLot(nextLot);
+        onNotify("批次已下架，现在可直接修改价格、图片与说明", "info");
+      } else {
+        onNotify("清仓批次已下架", "success");
+      }
     } catch (error) {
       onNotify(formatMerchantError(error, "下架清仓批次失败"), "warning");
     } finally {
@@ -344,16 +378,13 @@ export function ClearanceLotsPage({
   };
 
   return (
-    <div
-      className={`supplier-list-page clearance-lots-page ${
-        creating || editingLot ? "has-supplier-drawer" : ""
-      }`}
-    >
+    <div className="supplier-list-page clearance-lots-page">
       <SupplierPageHeading
         title="清仓批次管理"
         action={
           <>
             <button
+              type="button"
               className="supplier-outline-button"
               onClick={() => void reload()}
             >
@@ -361,6 +392,7 @@ export function ClearanceLotsPage({
               刷新
             </button>
             <button
+              type="button"
               className="supplier-primary-button"
               disabled={!canCreate || !isMerchantActive}
               title={
@@ -387,24 +419,28 @@ export function ClearanceLotsPage({
           {
             label: "全部清仓批次",
             value: counts.all,
+            active: tab === "all",
             onClick: () => setTab("all"),
           },
           {
             label: "在售中",
             value: counts.published,
             dot: "green",
+            active: tab === "published",
             onClick: () => setTab("published"),
           },
           {
             label: "待平台审核",
             value: counts.pending,
             dot: "orange",
+            active: tab === "pending",
             onClick: () => setTab("pending"),
           },
           {
             label: "已下架 / 已驳回",
             value: counts.suspended + counts.rejected,
             dot: "red",
+            active: tab === "suspended" || tab === "rejected",
             onClick: () =>
               setTab(counts.rejected > 0 ? "rejected" : "suspended"),
           },
@@ -421,7 +457,7 @@ export function ClearanceLotsPage({
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="搜索清仓商品标题 / 物品名称"
+            placeholder="搜索清仓标题 / 物品名称 / 代发厂家"
             aria-label="搜索清仓批次"
           />
         </label>
@@ -434,7 +470,18 @@ export function ClearanceLotsPage({
           <option value="PIECE">按件销售</option>
           <option value="TAKE_ALL">整批打包</option>
         </select>
-        <span className="supplier-filter-spacer" />
+        {(query || saleModeFilter !== "ALL") && (
+          <button
+            type="button"
+            className="supplier-outline-button"
+            onClick={() => {
+              setQuery("");
+              setSaleModeFilter("ALL");
+            }}
+          >
+            重置筛选
+          </button>
+        )}
       </div>
 
       <section className="supplier-table-card">
@@ -457,14 +504,22 @@ export function ClearanceLotsPage({
               <span>清仓商品与明细</span>
               <span>售卖方式</span>
               <span>价格</span>
-              <span>可售库存 / 锁定待发</span>
-              <span>成色与截止时间</span>
+              <span>可售 / 锁定待发</span>
+              <span>成色与截止日</span>
               <span>状态</span>
               <span>操作</span>
             </div>
             {filtered.map((lot) => {
               const available = Math.max(0, lot.onHand - lot.reserved);
               const busy = busyLotId === lot.lotId;
+              const isDropship = lot.fulfillmentMode === "SUPPLIER_DROPSHIP";
+              const supplierName = lot.supplierId
+                ? (supplierNameMap.get(lot.supplierId) ?? "合作厂家")
+                : "合作厂家";
+              const canOneClickEdit =
+                lot.listingState === "PUBLISHED" &&
+                lot.reserved === 0 &&
+                !(lot.saleMode === "TAKE_ALL" && lot.sold > 0);
               return (
                 <div
                   className="supplier-table-row"
@@ -478,13 +533,20 @@ export function ClearanceLotsPage({
                     <MerchantProductVisual product={lotVisualProduct(lot)} />
                     <span>
                       <b>{lot.title}</b>
-                      <small>
-                        {categoryNameMap.get(lot.category) ??
-                          formatCategory(lot.category)}{" "}
-                        ·{" "}
-                        {lot.saleMode === "TAKE_ALL"
-                          ? `含 ${lot.assets.length} 项打包物品`
-                          : `单品按${lot.assets[0]?.unit ?? "件"}售卖`}
+                      <small className="offer-meta-line">
+                        <span>
+                          {categoryNameMap.get(lot.category) ??
+                            formatCategory(lot.category)}{" "}
+                          ·{" "}
+                          {lot.saleMode === "TAKE_ALL"
+                            ? `含 ${lot.assets.length} 项物品`
+                            : `按${lot.assets[0]?.unit ?? "件"}售卖`}
+                        </span>
+                        {isDropship && (
+                          <i className="supplier-source-tag is-orange">
+                            代发 · {supplierName}
+                          </i>
+                        )}
                       </small>
                     </span>
                   </span>
@@ -509,7 +571,7 @@ export function ClearanceLotsPage({
                   <span>
                     <b>可售 {available}</b>
                     <small>
-                      锁定待发 {lot.reserved} · 已售 {lot.sold}
+                      锁定 {lot.reserved} · 已售 {lot.sold}
                     </small>
                   </span>
                   <span>
@@ -533,18 +595,29 @@ export function ClearanceLotsPage({
                     onClick={(e) => e.stopPropagation()}
                   >
                     <button
+                      type="button"
                       onClick={() => {
                         setCreating(false);
                         setEditingLot(lot);
                       }}
                     >
-                      {lot.listingState === "PUBLISHED" ? "查看详情" : "编辑批次"}
+                      {lot.listingState === "PUBLISHED" ? "查看 / 改价" : "编辑批次"}
                     </button>
+                    {canOneClickEdit && (
+                      <button
+                        type="button"
+                        disabled={!canEdit || busy}
+                        onClick={() => void handleSuspend(lot, true)}
+                      >
+                        下架并修改
+                      </button>
+                    )}
                     {lot.listingState === "PUBLISHED" && (
                       <button
+                        type="button"
                         className="is-danger"
                         disabled={!canEdit || busy}
-                        onClick={() => void handleSuspend(lot)}
+                        onClick={() => void handleSuspend(lot, false)}
                       >
                         {busy ? "处理中…" : "下架"}
                       </button>
@@ -552,6 +625,7 @@ export function ClearanceLotsPage({
                     {(lot.listingState === "SUSPENDED" ||
                       lot.listingState === "REJECTED") && (
                       <button
+                        type="button"
                         disabled={!canEdit || busy}
                         onClick={() => void handleResubmit(lot)}
                       >
@@ -565,7 +639,7 @@ export function ClearanceLotsPage({
             {filtered.length === 0 && (
               <EmptyState
                 title="暂无清仓批次记录"
-                desc="点击右上角「发布清仓批次」可创建按件清仓或整批买断批次"
+                desc="点击右上角「发布清仓批次」可创建按件销售或整批打包清仓批次"
               />
             )}
           </div>
@@ -577,6 +651,7 @@ export function ClearanceLotsPage({
           merchantId={effectiveMerchantId}
           categoryOptions={categoryOptions}
           approvedCategories={approvedCategories}
+          suppliers={suppliers}
           canCreate={canCreate && isMerchantActive}
           onClose={() => setCreating(false)}
           onCreated={async () => {
@@ -591,23 +666,23 @@ export function ClearanceLotsPage({
       {editingLot && (
         <ClearanceReviseDrawer
           lot={editingLot}
+          suppliers={suppliers}
           canEdit={canEdit}
           onClose={() => setEditingLot(null)}
-          onSuspendFirst={async () => {
-            await handleSuspend(editingLot);
-            setEditingLot((prev) =>
-              prev ? { ...prev, listingState: "SUSPENDED" } : null,
-            );
-          }}
           onResubmit={async () => {
             await handleResubmit(editingLot);
             setEditingLot(null);
           }}
-          onRevised={async () => {
+          onRevised={async (autoSuspended) => {
             setEditingLot(null);
             await reload();
             await onRefreshProducts?.();
-            onNotify("清仓批次已修订并重新提交平台审核", "success");
+            onNotify(
+              autoSuspended
+                ? "已自动下架并保存清仓批次修改，重新进入平台审核"
+                : "清仓批次已修订并重新提交平台审核",
+              "success",
+            );
           }}
         />
       )}
@@ -615,16 +690,11 @@ export function ClearanceLotsPage({
   );
 }
 
-interface UploadedImage {
-  id: string;
-  name: string;
-  previewUrl?: string;
-}
-
 function ClearanceCreateDrawer({
   merchantId,
   categoryOptions,
   approvedCategories,
+  suppliers,
   canCreate,
   onClose,
   onCreated,
@@ -632,6 +702,7 @@ function ClearanceCreateDrawer({
   merchantId: string;
   categoryOptions: CategoryOption[];
   approvedCategories: string[];
+  suppliers: SupplierItem[];
   canCreate: boolean;
   onClose: () => void;
   onCreated: () => Promise<void> | void;
@@ -646,6 +717,13 @@ function ClearanceCreateDrawer({
 
   const seedSuffix = useMemo(() => Date.now().toString(36).toUpperCase(), []);
   const [saleMode, setSaleMode] = useState<"PIECE" | "TAKE_ALL">("PIECE");
+  const [fulfillmentMode, setFulfillmentMode] =
+    useState<FulfillmentMode>("COMPANY_WAREHOUSE");
+  const [supplierId, setSupplierId] = useState(
+    () => suppliers.find((s) => s.state === "ACTIVE")?.id ?? "",
+  );
+  const [supplierSkuCode, setSupplierSkuCode] = useState("");
+  const [supplierCostYuan, setSupplierCostYuan] = useState("");
   const [category, setCategory] = useState(
     () => selectableCategories[0]?.code ?? "EQUIPMENT",
   );
@@ -673,18 +751,19 @@ function ClearanceCreateDrawer({
     "支持预约现场看货自提或快递物流直发",
   );
   const [manufactureYear, setManufactureYear] = useState("2024");
-  const [ownershipDeclaration, setOwnershipDeclaration] = useState(
-    "商家承诺对处置物品享有合法完整处分权，无权属争议",
-  );
+  const [ownershipAgreed, setOwnershipAgreed] = useState(true);
   const [showMoreTerms, setShowMoreTerms] = useState(false);
   const [deliveryMethods, setDeliveryMethods] = useState<Set<DeliveryMethod>>(
     () => new Set(["SHIP", "PICKUP"]),
   );
   const [deliveryFeeYuan, setDeliveryFeeYuan] = useState("0");
+  const [selectedExpiryDays, setSelectedExpiryDays] = useState<number | null>(
+    30,
+  );
   const [expiresAt, setExpiresAt] = useState(() =>
     formatDateTimeInput(new Date(Date.now() + 30 * 86400_000)),
   );
-  const [images, setImages] = useState<UploadedImage[]>([]);
+  const [images, setImages] = useState<GalleryImageItem[]>([]);
   const [uploading, setUploading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
@@ -698,31 +777,24 @@ function ClearanceCreateDrawer({
     }
   }, [selectableCategories, category]);
 
-  useEffect(() => {
-    return () => {
-      images.forEach((img) => {
-        if (img.previewUrl) URL.revokeObjectURL(img.previewUrl);
-      });
-    };
-  }, [images]);
+  const applyExpiryPreset = (days: number) => {
+    setSelectedExpiryDays(days);
+    setExpiresAt(formatDateTimeInput(new Date(Date.now() + days * 86400_000)));
+  };
 
-  const onSelectFiles = async (event: ChangeEvent<HTMLInputElement>) => {
-    const fileList = event.target.files;
-    if (!fileList || fileList.length === 0) return;
-    const files = Array.from(fileList);
-    event.target.value = "";
-    if (images.length + files.length > 12) {
-      setError("最多可上传 12 张清仓实拍凭证图");
+  const addFiles = async (files: File[]) => {
+    if (images.length + files.length > 8) {
+      setError("最多可上传 8 张清仓实拍图片");
       return;
     }
     setError("");
     setUploading(true);
     try {
-      const next: UploadedImage[] = [];
+      const next: GalleryImageItem[] = [];
       for (const file of files) {
         const id = api.isLive()
           ? await uploadProductImage(file)
-          : `mock_lot_img_${Date.now()}`;
+          : `mock_lot_img_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
         next.push({
           id,
           name: file.name,
@@ -737,7 +809,8 @@ function ClearanceCreateDrawer({
     }
   };
 
-  const toggleDelivery = (method: "SHIP" | "PICKUP") => {
+  const toggleDelivery = (method: DeliveryMethod) => {
+    if (fulfillmentMode === "SUPPLIER_DROPSHIP" && method === "PICKUP") return;
     setDeliveryMethods((prev) => {
       const next = new Set(prev);
       if (next.has(method)) next.delete(method);
@@ -751,8 +824,12 @@ function ClearanceCreateDrawer({
       setError("当前账号无清仓发布权限或商家尚未激活");
       return;
     }
+    if (!ownershipAgreed) {
+      setError("请勾选确认对处置物资享有合法完整处分权");
+      return;
+    }
     if (!category || /[\u4e00-\u9fa5]/.test(category)) {
-      setError("请选择合法的清仓类目编码");
+      setError("请选择有效的清仓分类");
       return;
     }
     if (!title.trim()) {
@@ -770,17 +847,44 @@ function ClearanceCreateDrawer({
       setError("运费不能为负数");
       return;
     }
-    if (deliveryMethods.size === 0) {
-      setError("请至少选择一种交付方式（物流发货 / 到店自提）");
+    if (fulfillmentMode === "SUPPLIER_DROPSHIP" && !supplierId.trim()) {
+      setError("请选择合作代发供应商");
+      return;
+    }
+    const resolvedCostCents =
+      fulfillmentMode === "SUPPLIER_DROPSHIP" && supplierCostYuan.trim()
+        ? Math.round(Number.parseFloat(supplierCostYuan) * 100)
+        : null;
+    if (
+      resolvedCostCents !== null &&
+      (!Number.isFinite(resolvedCostCents) || resolvedCostCents < 0)
+    ) {
+      setError("请填写有效的代发结算底价");
+      return;
+    }
+    const activeMethods: DeliveryMethod[] =
+      fulfillmentMode === "SUPPLIER_DROPSHIP"
+        ? ["SHIP"]
+        : Array.from(deliveryMethods);
+    if (activeMethods.length === 0) {
+      setError("请至少选择一种交付方式（快递发货 / 到店自提）");
       return;
     }
     const expiryDate = new Date(expiresAt);
-    if (Number.isNaN(expiryDate.getTime()) || expiryDate.getTime() <= Date.now()) {
+    if (
+      Number.isNaN(expiryDate.getTime()) ||
+      expiryDate.getTime() <= Date.now()
+    ) {
       setError("批次截止有效期必须晚于当前时间");
       return;
     }
-    if (!defects.trim() || !sourceLocation.trim() || !warrantyTerms.trim() || !handoverTerms.trim()) {
-      setError("请完整填写瑕疵说明、货源所在地、质保条款与交接说明");
+    if (
+      !defects.trim() ||
+      !sourceLocation.trim() ||
+      !warrantyTerms.trim() ||
+      !handoverTerms.trim()
+    ) {
+      setError("请完整填写成色瑕疵、存放地、交接与售后说明");
       return;
     }
     const yearNum = manufactureYear.trim() ? Number(manufactureYear) : null;
@@ -792,7 +896,7 @@ function ClearanceCreateDrawer({
       return;
     }
     if (images.length === 0) {
-      setError("请至少上传 1 张清仓实物图片（PNG/JPEG）");
+      setError("请至少上传 1 张清仓实物照片");
       return;
     }
 
@@ -859,11 +963,19 @@ function ClearanceCreateDrawer({
             handoverTerms: handoverTerms.trim(),
             afterSalesTerms: warrantyTerms.trim(),
             policyVersion: "vNext-D-2026",
-            ownershipDeclaration: ownershipDeclaration.trim() || null,
+            ownershipDeclaration: STANDARD_OWNERSHIP_DECLARATION,
           },
-          deliveryMethods: Array.from(deliveryMethods),
+          deliveryMethods: activeMethods,
           deliveryFeeCents: Math.round(feeNum * 100),
           expiresAt: expiryDate.toISOString(),
+          fulfillmentMode,
+          supplierId:
+            fulfillmentMode === "SUPPLIER_DROPSHIP" ? supplierId.trim() : "",
+          supplierSkuCode:
+            fulfillmentMode === "SUPPLIER_DROPSHIP"
+              ? supplierSkuCode.trim()
+              : "",
+          supplierCostCents: resolvedCostCents,
         });
       }
       await onCreated();
@@ -877,11 +989,34 @@ function ClearanceCreateDrawer({
   return (
     <SupplierDrawer
       title="发布清仓批次"
-      subtitle="极速填写物品与实拍图，默认 30 天有效，审核通过后公开售卖"
+      subtitle="极速填写成色与实拍图，审核通过后公开售卖或在线议价"
       onClose={onClose}
       className="quote-editor-drawer clearance-drawer"
     >
       <div className="quote-editor-scroll">
+        <div className="quote-editor-section">
+          <FulfillmentModeFields
+            mode={fulfillmentMode}
+            supplierId={supplierId}
+            supplierSkuCode={supplierSkuCode}
+            supplierCostYuan={supplierCostYuan}
+            suppliers={suppliers}
+            onModeChange={(nextMode) => {
+              setFulfillmentMode(nextMode);
+              if (nextMode === "SUPPLIER_DROPSHIP") {
+                setDeliveryMethods(new Set(["SHIP"]));
+                if (!supplierId) {
+                  const first = suppliers.find((s) => s.state === "ACTIVE");
+                  if (first) setSupplierId(first.id);
+                }
+              }
+            }}
+            onSupplierIdChange={setSupplierId}
+            onSupplierSkuCodeChange={setSupplierSkuCode}
+            onSupplierCostYuanChange={setSupplierCostYuan}
+          />
+        </div>
+
         <div className="quote-editor-section">
           <h3>售卖方式</h3>
           <div className="quote-mode-options">
@@ -892,7 +1027,7 @@ function ClearanceCreateDrawer({
                 onChange={() => setSaleMode("PIECE")}
               />
               <i />
-              <span>按件销售（同款物品逐件购买）</span>
+              <span>按件销售（同款逐件购买）</span>
             </label>
             <label>
               <input
@@ -901,7 +1036,7 @@ function ClearanceCreateDrawer({
                 onChange={() => setSaleMode("TAKE_ALL")}
               />
               <i />
-              <span>整批打包（多件物品一单打包买断）</span>
+              <span>整批打包（一单打包买断）</span>
             </label>
           </div>
 
@@ -939,7 +1074,9 @@ function ClearanceCreateDrawer({
             </label>
             <label className="supplier-form-field">
               <span>
-                {saleMode === "TAKE_ALL" ? "整批打包总价（元）" : "单件清仓价（元）"}{" "}
+                {saleMode === "TAKE_ALL"
+                  ? "整批打包总价（元）"
+                  : "单件清仓价（元）"}{" "}
                 <em>*</em>
               </span>
               <div className="supplier-prefix-input">
@@ -1088,11 +1225,11 @@ function ClearanceCreateDrawer({
 
         <div className="quote-editor-section">
           <div className="quote-tier-heading">
-            <b>成色与实物照片</b>
-            <small>点选成色自动填充说明，也可按实际微调</small>
+            <b>成色等级与实物照片</b>
+            <small>点选成色自动填充说明，可按实况微调</small>
           </div>
           <div className="quick-pill-bar mb-10">
-            {CONDITION_OPTIONS.slice(0, 4).map((opt) => (
+            {CONDITION_OPTIONS.map((opt) => (
               <button
                 type="button"
                 key={opt.code}
@@ -1121,7 +1258,7 @@ function ClearanceCreateDrawer({
             />
           </label>
 
-          <div className="merchant-check-group">
+          <div className="merchant-check-group mt-10">
             <label className="merchant-check-chip">
               <input
                 type="checkbox"
@@ -1130,10 +1267,18 @@ function ClearanceCreateDrawer({
               />
               <span>快递发货</span>
             </label>
-            <label className="merchant-check-chip">
+            <label
+              className={`merchant-check-chip ${
+                fulfillmentMode === "SUPPLIER_DROPSHIP" ? "is-disabled" : ""
+              }`}
+            >
               <input
                 type="checkbox"
-                checked={deliveryMethods.has("PICKUP")}
+                disabled={fulfillmentMode === "SUPPLIER_DROPSHIP"}
+                checked={
+                  fulfillmentMode !== "SUPPLIER_DROPSHIP" &&
+                  deliveryMethods.has("PICKUP")
+                }
                 onChange={() => toggleDelivery("PICKUP")}
               />
               <span>到店自提</span>
@@ -1149,62 +1294,66 @@ function ClearanceCreateDrawer({
             </label>
           </div>
 
-          <div className="merchant-upload-box">
-            <label className="merchant-upload-trigger">
-              <input
-                type="file"
-                accept="image/png,image/jpeg"
-                multiple
-                disabled={uploading || images.length >= 12}
-                onChange={(e) => void onSelectFiles(e)}
-                aria-label="上传清仓实拍图"
-              />
-              <Icon name="plus" size={16} />
-              <span>
-                {uploading
-                  ? "正在上传实拍图…"
-                  : `上传实物照片（已传 ${images.length}/12 张）`}
-              </span>
-            </label>
-            {images.length > 0 && (
-              <div className="merchant-upload-grid">
-                {images.map((img) => (
-                  <div className="merchant-upload-thumb" key={img.id}>
-                    {img.previewUrl && <img src={img.previewUrl} alt={img.name} />}
-                    <span>{img.name}</span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setImages((prev) =>
-                          prev.filter((item) => item.id !== img.id),
-                        )
-                      }
-                    >
-                      <Icon name="close" size={12} />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
+          <ProductGalleryUploader
+            images={images}
+            uploading={uploading}
+            label="上传清仓实物实拍图（支持拖拽或多选）"
+            onAddFiles={addFiles}
+            onSetPrimary={(id) =>
+              setImages((prev) => {
+                const hit = prev.find((img) => img.id === id);
+                if (!hit) return prev;
+                return [hit, ...prev.filter((img) => img.id !== id)];
+              })
+            }
+            onRemove={(id) =>
+              setImages((prev) => prev.filter((item) => item.id !== id))
+            }
+          />
+
+          <div className="supplier-form-field mt-10">
+            <span>清仓截止有效期</span>
+            <div className="quick-pill-bar">
+              {EXPIRY_DAY_PILLS.map((days) => (
+                <button
+                  type="button"
+                  key={days}
+                  className={`quick-pill ${
+                    selectedExpiryDays === days ? "is-active" : ""
+                  }`}
+                  onClick={() => applyExpiryPreset(days)}
+                >
+                  {days} 天有效
+                </button>
+              ))}
+            </div>
+            <input
+              type="datetime-local"
+              value={expiresAt}
+              onChange={(e) => {
+                setSelectedExpiryDays(null);
+                setExpiresAt(e.target.value);
+              }}
+              aria-label="批次有效期"
+            />
           </div>
 
           <button
             type="button"
-            className="optional-toggle-btn"
+            className="optional-toggle-btn mt-10"
             onClick={() => setShowMoreTerms((prev) => !prev)}
           >
-            <span>更多交接与有效期设置（默认 30 天有效）</span>
+            <span>存放地点与交接售后说明（已填默认条款）</span>
             <Icon name="chevron" size={14} />
           </button>
           {showMoreTerms && (
             <div className="quote-field-grid mt-10">
               <label className="supplier-form-field">
-                <span>截止有效期</span>
+                <span>货源存放地点</span>
                 <input
-                  type="datetime-local"
-                  value={expiresAt}
-                  onChange={(e) => setExpiresAt(e.target.value)}
-                  aria-label="批次有效期"
+                  value={sourceLocation}
+                  onChange={(e) => setSourceLocation(e.target.value)}
+                  aria-label="货源与存放地"
                 />
               </label>
               <label className="supplier-form-field">
@@ -1215,14 +1364,6 @@ function ClearanceCreateDrawer({
                   onChange={(e) => setManufactureYear(e.target.value)}
                   placeholder="如：2024"
                   aria-label="出厂年份"
-                />
-              </label>
-              <label className="supplier-form-field supplier-field-span-2">
-                <span>货源存放地点</span>
-                <input
-                  value={sourceLocation}
-                  onChange={(e) => setSourceLocation(e.target.value)}
-                  aria-label="货源与存放地"
                 />
               </label>
               <label className="supplier-form-field supplier-field-span-2">
@@ -1241,16 +1382,19 @@ function ClearanceCreateDrawer({
                   aria-label="质保与售后条款"
                 />
               </label>
-              <label className="supplier-form-field supplier-field-span-2">
-                <span>权属承诺</span>
-                <input
-                  value={ownershipDeclaration}
-                  onChange={(e) => setOwnershipDeclaration(e.target.value)}
-                  aria-label="权属声明"
-                />
-              </label>
             </div>
           )}
+
+          <label className="merchant-agreement-line">
+            <input
+              type="checkbox"
+              checked={ownershipAgreed}
+              onChange={(e) => setOwnershipAgreed(e.target.checked)}
+            />
+            <span>
+              我确认本店对所发布清仓物资享有合法完整处分权，无任何权属争议
+            </span>
+          </label>
         </div>
 
         {error && (
@@ -1261,10 +1405,15 @@ function ClearanceCreateDrawer({
         )}
       </div>
       <div className="supplier-drawer-footer">
-        <button className="supplier-outline-button" onClick={onClose}>
+        <button
+          type="button"
+          className="supplier-outline-button"
+          onClick={onClose}
+        >
           取消
         </button>
         <button
+          type="button"
           className="supplier-primary-button"
           disabled={!canCreate || uploading || submitting}
           onClick={() => void submit()}
@@ -1278,18 +1427,18 @@ function ClearanceCreateDrawer({
 
 function ClearanceReviseDrawer({
   lot,
+  suppliers,
   canEdit,
   onClose,
-  onSuspendFirst,
   onResubmit,
   onRevised,
 }: {
   lot: ClearanceLotRecord;
+  suppliers: SupplierItem[];
   canEdit: boolean;
   onClose: () => void;
-  onSuspendFirst: () => Promise<void>;
   onResubmit: () => Promise<void>;
-  onRevised: () => Promise<void>;
+  onRevised: (autoSuspended: boolean) => Promise<void>;
 }) {
   const [title, setTitle] = useState(lot.title);
   const [priceYuan, setPriceYuan] = useState(
@@ -1307,20 +1456,45 @@ function ClearanceReviseDrawer({
   const [handoverTerms, setHandoverTerms] = useState(
     lot.disclosure.handoverTerms,
   );
+  const [fulfillmentMode, setFulfillmentMode] = useState<FulfillmentMode>(
+    lot.fulfillmentMode,
+  );
+  const [supplierId, setSupplierId] = useState(
+    () =>
+      lot.supplierId || suppliers.find((s) => s.state === "ACTIVE")?.id || "",
+  );
+  const [supplierSkuCode, setSupplierSkuCode] = useState(lot.supplierSkuCode);
+  const [supplierCostYuan, setSupplierCostYuan] = useState(
+    lot.supplierCostCents != null
+      ? (lot.supplierCostCents / 100).toFixed(2)
+      : "",
+  );
   const [deliveryMethods, setDeliveryMethods] = useState<Set<DeliveryMethod>>(
-    () => new Set(lot.deliveryMethods),
+    () =>
+      lot.fulfillmentMode === "SUPPLIER_DROPSHIP"
+        ? new Set(["SHIP"])
+        : new Set(lot.deliveryMethods),
   );
   const [deliveryFeeYuan, setDeliveryFeeYuan] = useState(
     (lot.deliveryFeeCents / 100).toFixed(2),
+  );
+  const [selectedExpiryDays, setSelectedExpiryDays] = useState<number | null>(
+    null,
   );
   const [expiresAt, setExpiresAt] = useState(() => {
     const parsed = new Date(lot.expiresAt);
     if (!Number.isNaN(parsed.getTime()) && parsed.getTime() > Date.now()) {
       return formatDateTimeInput(parsed);
     }
-    return formatDateTimeInput(new Date(Date.now() + 14 * 86400_000));
+    return formatDateTimeInput(new Date(Date.now() + 15 * 86400_000));
   });
-  const [imageIds, setImageIds] = useState<string[]>(lot.disclosure.images);
+  const [images, setImages] = useState<GalleryImageItem[]>(() =>
+    lot.disclosure.images.map((id, idx) => ({
+      id,
+      name: `实拍图 ${idx + 1}`,
+      previewUrl: idx === 0 ? lot.imageUrl : undefined,
+    })),
+  );
   const [uploading, setUploading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -1328,28 +1502,35 @@ function ClearanceReviseDrawer({
   const isPublished = lot.listingState === "PUBLISHED";
   const isSoldTakeAll = lot.saleMode === "TAKE_ALL" && lot.sold > 0;
   const hasReserved = lot.reserved > 0;
-  const canReviseNow =
-    canEdit && !isPublished && !isSoldTakeAll && !hasReserved;
+  const canEditFields = canEdit && !isSoldTakeAll && !hasReserved;
+  const notExpired =
+    !lot.expiresAt || new Date(lot.expiresAt).getTime() > Date.now();
 
-  const onUploadMore = async (event: ChangeEvent<HTMLInputElement>) => {
-    const files = event.target.files ? Array.from(event.target.files) : [];
-    event.target.value = "";
-    if (!files.length) return;
-    if (imageIds.length + files.length > 12) {
-      setError("最多保留 12 张披露图片");
+  const applyExpiryPreset = (days: number) => {
+    setSelectedExpiryDays(days);
+    setExpiresAt(formatDateTimeInput(new Date(Date.now() + days * 86400_000)));
+  };
+
+  const addFiles = async (files: File[]) => {
+    if (images.length + files.length > 8) {
+      setError("最多保留 8 张实拍图片");
       return;
     }
     setUploading(true);
     setError("");
     try {
-      const added: string[] = [];
+      const added: GalleryImageItem[] = [];
       for (const f of files) {
         const id = api.isLive()
           ? await uploadProductImage(f)
-          : `mock_rev_${Date.now()}`;
-        added.push(id);
+          : `mock_rev_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
+        added.push({
+          id,
+          name: f.name,
+          previewUrl: URL.createObjectURL(f),
+        });
       }
-      setImageIds((prev) => [...prev, ...added]);
+      setImages((prev) => [...prev, ...added]);
     } catch (cause) {
       setError(formatMerchantError(cause, "图片上传失败"));
     } finally {
@@ -1358,11 +1539,11 @@ function ClearanceReviseDrawer({
   };
 
   const submitRevise = async () => {
-    if (!canReviseNow) return;
+    if (!canEditFields) return;
     const priceNum = Number.parseFloat(priceYuan);
     const priceCents = Math.round(priceNum * 100);
     if (!title.trim() || !Number.isFinite(priceNum) || priceCents <= 0) {
-      setError("请填写有效标题与正数价格");
+      setError("请填写有效标题与大于 0 的价格");
       return;
     }
     const expiry = new Date(expiresAt);
@@ -1370,18 +1551,40 @@ function ClearanceReviseDrawer({
       setError("截止有效期必须晚于当前时间");
       return;
     }
-    if (deliveryMethods.size === 0) {
+    if (fulfillmentMode === "SUPPLIER_DROPSHIP" && !supplierId.trim()) {
+      setError("请选择合作代发供应商");
+      return;
+    }
+    const resolvedCostCents =
+      fulfillmentMode === "SUPPLIER_DROPSHIP" && supplierCostYuan.trim()
+        ? Math.round(Number.parseFloat(supplierCostYuan) * 100)
+        : null;
+    if (
+      resolvedCostCents !== null &&
+      (!Number.isFinite(resolvedCostCents) || resolvedCostCents < 0)
+    ) {
+      setError("请填写有效的代发结算底价");
+      return;
+    }
+    const activeMethods: DeliveryMethod[] =
+      fulfillmentMode === "SUPPLIER_DROPSHIP"
+        ? ["SHIP"]
+        : Array.from(deliveryMethods);
+    if (activeMethods.length === 0) {
       setError("请至少保留一种交付方式");
       return;
     }
-    if (imageIds.length === 0) {
-      setError("至少保留 1 张实拍凭证图片");
+    if (images.length === 0) {
+      setError("请至少保留 1 张实拍图片");
       return;
     }
     setError("");
     setBusy(true);
     try {
       if (api.isLive()) {
+        if (isPublished) {
+          await suspendMerchantListing(lot.listingId, "商家下架调整清仓信息");
+        }
         await reviseClearanceLot({
           lotId: lot.lotId,
           expectedVersion: lot.lotVersion,
@@ -1393,20 +1596,30 @@ function ClearanceReviseDrawer({
             defects: defects.trim(),
             manufactureYear: lot.disclosure.manufactureYear ?? null,
             publicLocation: sourceLocation.trim(),
-            images: imageIds,
+            images: images.map((img) => img.id),
             handoverTerms: handoverTerms.trim(),
             afterSalesTerms: warrantyTerms.trim(),
             policyVersion: lot.disclosure.policyVersion || "vNext-D-2026",
-            ownershipDeclaration: lot.disclosure.ownershipDeclaration ?? null,
+            ownershipDeclaration:
+              lot.disclosure.ownershipDeclaration ??
+              STANDARD_OWNERSHIP_DECLARATION,
           },
-          deliveryMethods: Array.from(deliveryMethods),
+          deliveryMethods: activeMethods,
           deliveryFeeCents: Math.round(
             (Number.parseFloat(deliveryFeeYuan) || 0) * 100,
           ),
           expiresAt: expiry.toISOString(),
+          fulfillmentMode,
+          supplierId:
+            fulfillmentMode === "SUPPLIER_DROPSHIP" ? supplierId.trim() : "",
+          supplierSkuCode:
+            fulfillmentMode === "SUPPLIER_DROPSHIP"
+              ? supplierSkuCode.trim()
+              : "",
+          supplierCostCents: resolvedCostCents,
         });
       }
-      await onRevised();
+      await onRevised(isPublished);
     } catch (cause) {
       setError(formatMerchantError(cause, "修订清仓批次失败"));
     } finally {
@@ -1416,7 +1629,7 @@ function ClearanceReviseDrawer({
 
   return (
     <SupplierDrawer
-      title={isPublished ? "清仓批次详情" : "编辑清仓批次"}
+      title="编辑清仓批次"
       subtitle={`${statusLabel(lot.listingState)} · ${
         lot.saleMode === "TAKE_ALL" ? "整批打包" : "按件销售"
       }`}
@@ -1453,11 +1666,11 @@ function ClearanceReviseDrawer({
           </div>
         </div>
 
-        {isPublished && (
-          <div className="supplier-readonly-note">
-            <Icon name="alert" size={16} />
+        {isPublished && canEditFields && (
+          <div className="supplier-readonly-note mb-12">
+            <Icon name="shield" size={16} />
             <span>
-              在售商品不可直接修改价格与说明。如需调整，请先点击下方「先下架此批次」，修改后重新提审。
+              可直接修改下方价格、图片与说明，点击底部「下架并保存修改」将自动下架并提交复核。
             </span>
           </div>
         )}
@@ -1475,6 +1688,30 @@ function ClearanceReviseDrawer({
             审核说明：{lot.reviewReason}
           </div>
         )}
+
+        <div className="quote-editor-section">
+          <FulfillmentModeFields
+            mode={fulfillmentMode}
+            supplierId={supplierId}
+            supplierSkuCode={supplierSkuCode}
+            supplierCostYuan={supplierCostYuan}
+            suppliers={suppliers}
+            disabled={!canEditFields}
+            onModeChange={(nextMode) => {
+              setFulfillmentMode(nextMode);
+              if (nextMode === "SUPPLIER_DROPSHIP") {
+                setDeliveryMethods(new Set(["SHIP"]));
+                if (!supplierId) {
+                  const first = suppliers.find((s) => s.state === "ACTIVE");
+                  if (first) setSupplierId(first.id);
+                }
+              }
+            }}
+            onSupplierIdChange={setSupplierId}
+            onSupplierSkuCodeChange={setSupplierSkuCode}
+            onSupplierCostYuanChange={setSupplierCostYuan}
+          />
+        </div>
 
         <div className="quote-editor-section">
           <h3>包含物品明细</h3>
@@ -1497,7 +1734,7 @@ function ClearanceReviseDrawer({
             <span>批次标题</span>
             <input
               value={title}
-              readOnly={!canReviseNow}
+              readOnly={!canEditFields}
               onChange={(e) => setTitle(e.target.value)}
             />
           </label>
@@ -1509,77 +1746,107 @@ function ClearanceReviseDrawer({
               <i>¥</i>
               <input
                 value={priceYuan}
-                readOnly={!canReviseNow}
+                readOnly={!canEditFields}
                 inputMode="decimal"
                 onChange={(e) => setPriceYuan(e.target.value)}
               />
             </div>
           </label>
           <label className="supplier-form-field">
+            <span>单笔运费（元）</span>
+            <div className="supplier-prefix-input">
+              <i>¥</i>
+              <input
+                value={deliveryFeeYuan}
+                readOnly={!canEditFields}
+                inputMode="decimal"
+                onChange={(e) => setDeliveryFeeYuan(e.target.value)}
+              />
+            </div>
+          </label>
+
+          <div className="supplier-form-field supplier-field-span-2">
+            <span>成色等级</span>
+            <div className="quick-pill-bar">
+              {CONDITION_OPTIONS.map((opt) => (
+                <button
+                  type="button"
+                  key={opt.code}
+                  disabled={!canEditFields}
+                  className={`quick-pill ${
+                    condition === opt.code ? "is-active" : ""
+                  }`}
+                  onClick={() => setCondition(opt.code)}
+                >
+                  {opt.pill}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="supplier-form-field supplier-field-span-2">
             <span>截止有效期</span>
+            {canEditFields && (
+              <div className="quick-pill-bar">
+                {EXPIRY_DAY_PILLS.map((days) => (
+                  <button
+                    type="button"
+                    key={days}
+                    className={`quick-pill ${
+                      selectedExpiryDays === days ? "is-active" : ""
+                    }`}
+                    onClick={() => applyExpiryPreset(days)}
+                  >
+                    顺延 {days} 天
+                  </button>
+                ))}
+              </div>
+            )}
             <input
               type="datetime-local"
               value={expiresAt}
-              readOnly={!canReviseNow}
-              onChange={(e) => setExpiresAt(e.target.value)}
+              readOnly={!canEditFields}
+              onChange={(e) => {
+                setSelectedExpiryDays(null);
+                setExpiresAt(e.target.value);
+              }}
             />
-          </label>
-          <label className="supplier-form-field">
-            <span>成色等级</span>
-            <select
-              value={condition}
-              disabled={!canReviseNow}
-              onChange={(e) => setCondition(e.target.value)}
-            >
-              {CONDITION_OPTIONS.map((opt) => (
-                <option key={opt.code} value={opt.code}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="supplier-form-field">
-            <span>固定运费（元）</span>
-            <input
-              value={deliveryFeeYuan}
-              readOnly={!canReviseNow}
-              onChange={(e) => setDeliveryFeeYuan(e.target.value)}
-            />
-          </label>
+          </div>
+
           <label className="supplier-form-field supplier-field-span-2">
-            <span>货源与存放地</span>
-            <input
-              value={sourceLocation}
-              readOnly={!canReviseNow}
-              onChange={(e) => setSourceLocation(e.target.value)}
-            />
-          </label>
-          <label className="supplier-form-field supplier-field-span-2">
-            <span>瑕疵说明</span>
+            <span>成色与瑕疵说明</span>
             <textarea
               className="merchant-textarea"
               rows={2}
               value={defects}
-              readOnly={!canReviseNow}
+              readOnly={!canEditFields}
               onChange={(e) => setDefects(e.target.value)}
             />
           </label>
           <label className="supplier-form-field supplier-field-span-2">
-            <span>质保与售后说明</span>
-            <textarea
-              className="merchant-textarea"
-              rows={2}
-              value={warrantyTerms}
-              readOnly={!canReviseNow}
-              onChange={(e) => setWarrantyTerms(e.target.value)}
+            <span>货源存放地点</span>
+            <input
+              value={sourceLocation}
+              readOnly={!canEditFields}
+              onChange={(e) => setSourceLocation(e.target.value)}
             />
           </label>
           <label className="supplier-form-field supplier-field-span-2">
             <span>交接说明</span>
             <input
               value={handoverTerms}
-              readOnly={!canReviseNow}
+              readOnly={!canEditFields}
               onChange={(e) => setHandoverTerms(e.target.value)}
+            />
+          </label>
+          <label className="supplier-form-field supplier-field-span-2">
+            <span>售后说明</span>
+            <textarea
+              className="merchant-textarea"
+              rows={2}
+              value={warrantyTerms}
+              readOnly={!canEditFields}
+              onChange={(e) => setWarrantyTerms(e.target.value)}
             />
           </label>
         </div>
@@ -1588,17 +1855,17 @@ function ClearanceReviseDrawer({
           <label className="merchant-check-chip merchant-inline-toggle">
             <input
               type="checkbox"
-              disabled={!canReviseNow}
+              disabled={!canEditFields}
               checked={negotiable}
               onChange={(e) => setNegotiable(e.target.checked)}
             />
-            <span>支持买方议价</span>
+            <span>支持买家在线议价</span>
           </label>
-          <div className="merchant-check-group">
+          <div className="merchant-check-group mt-10">
             <label className="merchant-check-chip">
               <input
                 type="checkbox"
-                disabled={!canReviseNow}
+                disabled={!canEditFields}
                 checked={deliveryMethods.has("SHIP")}
                 onChange={() =>
                   setDeliveryMethods((prev) => {
@@ -1609,13 +1876,22 @@ function ClearanceReviseDrawer({
                   })
                 }
               />
-              <span>物流发货</span>
+              <span>快递发货</span>
             </label>
-            <label className="merchant-check-chip">
+            <label
+              className={`merchant-check-chip ${
+                fulfillmentMode === "SUPPLIER_DROPSHIP" ? "is-disabled" : ""
+              }`}
+            >
               <input
                 type="checkbox"
-                disabled={!canReviseNow}
-                checked={deliveryMethods.has("PICKUP")}
+                disabled={
+                  !canEditFields || fulfillmentMode === "SUPPLIER_DROPSHIP"
+                }
+                checked={
+                  fulfillmentMode !== "SUPPLIER_DROPSHIP" &&
+                  deliveryMethods.has("PICKUP")
+                }
                 onChange={() =>
                   setDeliveryMethods((prev) => {
                     const next = new Set(prev);
@@ -1628,36 +1904,27 @@ function ClearanceReviseDrawer({
               <span>到店自提</span>
             </label>
           </div>
-          <div className="merchant-chip-row">
-            {imageIds.map((id, idx) => (
-              <span className="merchant-evidence-chip" key={id}>
-                已传实拍图 {idx + 1}
-                {canReviseNow && imageIds.length > 1 && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setImageIds((prev) => prev.filter((item) => item !== id))
-                    }
-                  >
-                    ×
-                  </button>
-                )}
-              </span>
-            ))}
-          </div>
-          {canReviseNow && imageIds.length < 12 && (
-            <label className="merchant-upload-trigger compact">
-              <input
-                type="file"
-                accept="image/png,image/jpeg"
-                multiple
-                disabled={uploading}
-                onChange={(e) => void onUploadMore(e)}
-              />
-              <Icon name="plus" size={14} />
-              <span>{uploading ? "上传中…" : "补充上传实拍图"}</span>
-            </label>
-          )}
+
+          <ProductGalleryUploader
+            images={images}
+            listingId={lot.listingId}
+            isPublished={isPublished}
+            notExpired={notExpired}
+            disabled={!canEditFields}
+            uploading={uploading}
+            label="补充上传实拍照片（支持拖拽或多选）"
+            onAddFiles={addFiles}
+            onSetPrimary={(id) =>
+              setImages((prev) => {
+                const hit = prev.find((img) => img.id === id);
+                if (!hit) return prev;
+                return [hit, ...prev.filter((img) => img.id !== id)];
+              })
+            }
+            onRemove={(id) =>
+              setImages((prev) => prev.filter((img) => img.id !== id))
+            }
+          />
         </div>
 
         {error && (
@@ -1668,22 +1935,18 @@ function ClearanceReviseDrawer({
         )}
       </div>
       <div className="supplier-drawer-footer">
-        <button className="supplier-outline-button" onClick={onClose}>
+        <button
+          type="button"
+          className="supplier-outline-button"
+          onClick={onClose}
+        >
           关闭
         </button>
-        {isPublished && canEdit && (
-          <button
-            className="supplier-outline-button"
-            disabled={busy}
-            onClick={() => void onSuspendFirst()}
-          >
-            先下架此批次
-          </button>
-        )}
         {(lot.listingState === "SUSPENDED" ||
           lot.listingState === "REJECTED") &&
           canEdit && (
             <button
+              type="button"
               className="supplier-outline-button"
               disabled={busy}
               onClick={() => void onResubmit()}
@@ -1691,13 +1954,18 @@ function ClearanceReviseDrawer({
               直接重新提审
             </button>
           )}
-        {canReviseNow && (
+        {canEditFields && (
           <button
+            type="button"
             className="supplier-primary-button"
             disabled={busy || uploading}
             onClick={() => void submitRevise()}
           >
-            {busy ? "提交中…" : "保存修订并重新送审"}
+            {busy
+              ? "提交中…"
+              : isPublished
+                ? "下架并保存修改"
+                : "保存修订并重新送审"}
           </button>
         )}
       </div>

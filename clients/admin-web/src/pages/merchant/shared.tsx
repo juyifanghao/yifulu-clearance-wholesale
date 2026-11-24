@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import { EmptyState, Icon } from "../../components/ui";
 import type { Product } from "../../types";
 
@@ -11,8 +11,37 @@ export const price = (value: number) =>
 export const priceRange = (product: Product) => {
   if (!product.tiers?.length) return price(product.price);
   const values = product.tiers.map((tier) => tier.unitPrice);
-  return `${price(Math.min(...values))} - ${price(Math.max(...values))}`;
+  const minVal = Math.min(...values);
+  const maxVal = Math.max(...values);
+  return minVal === maxVal
+    ? price(minVal)
+    : `${price(minVal)} - ${price(maxVal)}`;
 };
+
+export async function copyTextToClipboard(value: string): Promise<boolean> {
+  if (!value) return false;
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(value);
+      return true;
+    }
+  } catch {
+    // Fallback below
+  }
+  try {
+    const area = document.createElement("textarea");
+    area.value = value;
+    area.setAttribute("readonly", "true");
+    area.className = "sr-copy-buffer";
+    document.body.appendChild(area);
+    area.select();
+    const ok = document.execCommand("copy");
+    area.remove();
+    return ok;
+  } catch {
+    return false;
+  }
+}
 
 export function SupplierPageHeading({
   title,
@@ -43,28 +72,37 @@ export function SupplierKpiStrip({
     value: string | number;
     helper?: string;
     dot?: "green" | "gray" | "orange" | "red" | "blue";
+    active?: boolean;
     onClick?: () => void;
   }>;
   className?: string;
 }) {
   return (
     <div className={`supplier-kpi-strip ${className}`.trim()}>
-      {items.map((item) => (
-        <button
-          type="button"
-          key={item.label}
-          className={item.onClick ? "is-clickable" : ""}
-          onClick={item.onClick}
-          disabled={!item.onClick}
-        >
-          <span className="supplier-kpi-label">
-            {item.dot && <i className={`kpi-dot kpi-dot-${item.dot}`} />}
-            {item.label}
-          </span>
-          <b>{item.value}</b>
-          {item.helper && <small>{item.helper}</small>}
-        </button>
-      ))}
+      {items.map((item) => {
+        const classes = [
+          item.onClick ? "is-clickable" : "",
+          item.active ? "is-active" : "",
+        ]
+          .filter(Boolean)
+          .join(" ");
+        return (
+          <button
+            type="button"
+            key={item.label}
+            className={classes}
+            onClick={item.onClick}
+            disabled={!item.onClick}
+          >
+            <span className="supplier-kpi-label">
+              {item.dot && <i className={`kpi-dot kpi-dot-${item.dot}`} />}
+              {item.label}
+            </span>
+            <b>{item.value}</b>
+            {item.helper && <small>{item.helper}</small>}
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -110,23 +148,48 @@ export function SupplierDrawer({
   children: ReactNode;
   className?: string;
 }) {
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [onClose]);
+
   return (
-    <aside className={`supplier-drawer ${className}`.trim()}>
-      <div className="supplier-drawer-head">
-        <div>
-          <h2>{title}</h2>
-          {subtitle && <p>{subtitle}</p>}
+    <>
+      <div
+        className="supplier-drawer-backdrop"
+        onClick={onClose}
+        aria-hidden="true"
+      />
+      <aside
+        className={`supplier-drawer ${className}`.trim()}
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+      >
+        <div className="supplier-drawer-head">
+          <div>
+            <h2>{title}</h2>
+            {subtitle && <p>{subtitle}</p>}
+          </div>
+          <button
+            type="button"
+            className="supplier-drawer-close"
+            onClick={onClose}
+            aria-label="关闭抽屉"
+          >
+            <Icon name="close" size={20} />
+          </button>
         </div>
-        <button
-          className="supplier-drawer-close"
-          onClick={onClose}
-          aria-label="关闭侧栏"
-        >
-          <Icon name="close" size={21} />
-        </button>
-      </div>
-      {children}
-    </aside>
+        {children}
+      </aside>
+    </>
   );
 }
 

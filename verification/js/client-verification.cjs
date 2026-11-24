@@ -2385,6 +2385,76 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
       }
     },
   );
+  await test(
+    "C039",
+    "四端商业化深度体验门禁：全页面多规格矩阵、代发发布修订闭环、专票/关单口径修正、全站零内联样式与小程序微信原生地址抬头导入",
+    () => {
+      const readWeb = (rel) =>
+        fs.readFileSync(path.join(webSrcRoot, rel), "utf8");
+
+      // 1. 扫描整个 clients/admin-web/src 下全部源码（除 generated 外），强制 0 处内联 style={{ 与 0 处 window.confirm/prompt/alert
+      const walkWeb = (dir) =>
+        fs
+          .readdirSync(dir, { withFileTypes: true })
+          .flatMap((entry) =>
+            entry.isDirectory()
+              ? walkWeb(path.join(dir, entry.name))
+              : [path.join(dir, entry.name)],
+          );
+      for (const file of walkWeb(webSrcRoot).filter(
+        (f) => /\.[jt]sx?$/.test(f) && !f.includes("generated"),
+      )) {
+        const rel = path.relative(webSrcRoot, file);
+        const src = fs.readFileSync(file, "utf8");
+        assert(!src.includes("style={{"), `${rel} must not use inline style={{}}`);
+        assert(!/\bwindow\.(?:confirm|prompt|alert)\s*\(/.test(src), `${rel} must not use native browser confirm/prompt/alert`);
+      }
+
+      // 2. U1 PC 商城：全页面详情、多规格批量采购矩阵、用户隔离地址簿、看货预约闭环
+      const sfApp = readWeb("pages/storefront/StorefrontApp.tsx");
+      const sfDetail = readWeb("pages/storefront/ProductDetailModal.tsx");
+      const sfCheckout = readWeb("pages/storefront/CheckoutModal.tsx");
+      const sfCenter = readWeb("pages/storefront/BuyerCenterView.tsx");
+      assert(sfApp.includes('"product"'), "StorefrontApp must support full-page product view");
+      assert(sfDetail.includes("siblingSkus"), "ProductDetailModal must wire multi-SKU sibling matrix");
+      assert(!sfCheckout.includes("13857108800") || sfCheckout.includes("liveMode"), "CheckoutModal must not hardcode global phone into real user sessions");
+      assert(sfCenter.includes("appointments"), "BuyerCenterView must wire buyer viewing appointments");
+
+      // 3. U2 商家与代发工作台：PARTIALLY_SHIPPED 解锁、wholesale.revise 与代发履约选择器、多图上传预览
+      const mApi = readWeb("pages/merchant/merchantApi.ts");
+      const portal = readWeb("pages/SupplierPortalPage.tsx");
+      const suppliers = readWeb("pages/merchant/SuppliersPage.tsx");
+      assert(mApi.includes('"wholesale.revise"'), "merchantApi.ts must wire wholesale.revise");
+      assert(portal.includes("PARTIALLY_SHIPPED") && suppliers.includes("PARTIALLY_SHIPPED"), "SupplierPortalPage and SuppliersPage must handle PARTIALLY_SHIPPED");
+      assert(
+        fs.existsSync(path.join(webSrcRoot, "pages/merchant/FulfillmentModeFields.tsx")) &&
+          fs.existsSync(path.join(webSrcRoot, "pages/merchant/ProductGalleryUploader.tsx")),
+        "Merchant pages must include FulfillmentModeFields and ProductGalleryUploader",
+      );
+
+      // 4. U3 平台与财务中台：增值税专票 SPECIAL 识别、未付关单「已关闭」口径、证照水单全屏灯箱与审计运行中心
+      const apiSrc = readWeb("services/api.ts");
+      const invSec = readWeb("pages/finance/InvoicesSection.tsx");
+      const settingsSrc = readWeb("pages/management/SettingsPage.tsx");
+      assert(apiSrc.includes('"已关闭"'), "api.ts mapOrder must map unpaid cancelled/closed orders to 已关闭");
+      assert(invSec.includes('"SPECIAL"'), "InvoicesSection must recognize backend SPECIAL VAT invoices");
+      assert(
+        fs.existsSync(path.join(webSrcRoot, "components/Overlays.tsx")),
+        "Shared Overlays.tsx (Drawer/ImageLightbox/EvidenceImage/Popconfirm) must exist",
+      );
+      assert(settingsSrc.includes("loadAuditLogs") && settingsSrc.includes("runSystemJobs"), "SettingsPage must wire platform audit logs and job scheduler");
+
+      // 5. U4 微信小程序：隐藏常规校验英文追踪号、接入微信收货地址与发票抬头、补齐看货预约视图
+      const stateWxml = fs.readFileSync(path.join(mini, "templates/state.wxml"), "utf8");
+      const mpCheckout = fs.readFileSync(path.join(mini, "pages/checkout/index.js"), "utf8");
+      const mpInvoices = fs.readFileSync(path.join(mini, "pages/invoices/index.js"), "utf8");
+      const mpQuotes = fs.readFileSync(path.join(mini, "pages/quotes/index.js"), "utf8");
+      assert(!stateWxml.includes("服务参考号："), "templates/state.wxml must not expose raw errorRef trace codes to buyers");
+      assert(mpCheckout.includes("chooseAddress"), "mini-program checkout must support wx.chooseAddress");
+      assert(mpInvoices.includes("chooseInvoiceTitle"), "mini-program invoices must support wx.chooseInvoiceTitle");
+      assert(mpQuotes.includes("appointments"), "mini-program quotes page must wire viewing appointments");
+    },
+  );
   const result = {
     passed: pass,
     failed: fail,

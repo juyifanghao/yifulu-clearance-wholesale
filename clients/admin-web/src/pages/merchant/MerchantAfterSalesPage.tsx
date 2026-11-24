@@ -8,9 +8,11 @@ import {
   formatMerchantError,
   inspectMerchantReturn,
   loadMerchantAfterSalesDetails,
+  loadMerchantStorefront,
   requestMerchantRefund,
   reviewMerchantAfterSales,
   type MerchantAfterSalesDetail,
+  type MerchantStorefrontView,
 } from "./merchantApi";
 import {
   SupplierDrawer,
@@ -18,10 +20,17 @@ import {
   SupplierPageHeading,
   SupplierTableSkeleton,
   SupplierTabs,
+  copyTextToClipboard,
   price,
 } from "./shared";
 
-type AfterSalesTab = "ALL" | "PENDING" | "RETURN" | "APPROVED" | "REFUND" | "DONE";
+type AfterSalesTab =
+  | "ALL"
+  | "PENDING"
+  | "RETURN"
+  | "APPROVED"
+  | "REFUND"
+  | "DONE";
 
 const STATE_META: Record<
   string,
@@ -31,7 +40,7 @@ const STATE_META: Record<
     tab: Exclude<AfterSalesTab, "ALL">;
   }
 > = {
-  APPLIED: { label: "待商家审核", tone: "orange", tab: "PENDING" },
+  APPLIED: { label: "待商家初审", tone: "orange", tab: "PENDING" },
   RETURN_REQUIRED: { label: "待买家退货", tone: "blue", tab: "RETURN" },
   RETURN_IN_TRANSIT: { label: "退货待验货", tone: "orange", tab: "RETURN" },
   APPROVED: { label: "待发起退款", tone: "blue", tab: "APPROVED" },
@@ -42,21 +51,132 @@ const STATE_META: Record<
   CLOSED: { label: "已撤回关闭", tone: "gray", tab: "DONE" },
 };
 
+const TIMELINE_ACTION_LABEL: Record<string, string> = {
+  OPENED: "提交售后申请",
+  MERCHANT_APPROVED: "初审同意处理",
+  MERCHANT_REJECTED: "驳回售后申请",
+  PLATFORM_ARBITRATED_APPROVE: "平台裁决支持买家",
+  PLATFORM_ARBITRATED_REJECT: "平台裁决维持驳回",
+  BUYER_DISPUTED: "申请平台介入",
+  BUYER_WITHDREW: "主动撤回申请",
+  RETURN_SHIPPED: "寄出退货包裹",
+  RETURN_INSPECTED: "确认退货验货通过",
+  REFUND_REQUESTED: "生成正式退款单",
+  REFUND_CONFIRMED: "确认退款到账",
+};
+
+const APPROVE_PRESETS_REFUND = [
+  "核实属实，同意处理",
+  "协商一致，同意按申请金额退款",
+];
+const APPROVE_PRESETS_RETURN = [
+  "同意退货，请寄回并填写单号",
+  "核实属实，请包装完好寄回仓库",
+];
+const REJECT_PRESETS = [
+  "商品完好无质量问题",
+  "清仓已明示瑕疵不支持退换",
+  "签收超期不符售后条件",
+];
+const INSPECT_PRESETS = [
+  "退货包裹已拆箱核验无误，同意退款",
+  "退回商品数量与成色核对一致",
+];
+
+const formatTimelineNote = (note: string): string => {
+  if (!note) return "";
+  if (note.startsWith("refund_")) {
+    return `关联退款单 #${shortCode(note, 8)}`;
+  }
+  return note;
+};
+
 const fallbackMockDetails = (
   items: AfterSalesItem[],
   merchantId: string,
-): MerchantAfterSalesDetail[] =>
-  items.map((item) => ({
+): MerchantAfterSalesDetail[] => {
+  if (items.length === 0) {
+    return [
+      {
+        id: "as_261124_01",
+        version: 0,
+        ownerId: "buyer_01",
+        buyerDisplay: "南昌恒远机电设备部",
+        merchantId,
+        orderId: "ORD20261120001",
+        type: "REFUND_ONLY",
+        quantities: { line_1: 2 },
+        lineCents: { line_1: 17800 },
+        freightCents: 0,
+        totalRefundCents: 17800,
+        reason: "临时调整工地采购数量，未拆封部分协商退回货款",
+        evidenceIds: [],
+        state: "APPLIED",
+        decisionReason: "",
+        returnCarrier: "",
+        returnTracking: "",
+        createdAt: "今天 10:15",
+        reviewDeadline: "2026-11-26 10:15",
+        timeline: [
+          {
+            occurredAt: "今天 10:15",
+            actorId: "buyer_01",
+            actorRole: "BUYER",
+            action: "OPENED",
+            targetState: "APPLIED",
+            note: "提交仅退款申请",
+          },
+        ],
+        orderLinesSummary: "电动车头盔 男女通用 × 2",
+        orderTotalCents: 35600,
+      },
+      {
+        id: "as_261123_02",
+        version: 0,
+        ownerId: "buyer_02",
+        buyerDisplay: "赣州万象商贸有限公司",
+        merchantId,
+        orderId: "ORD20261119008",
+        type: "RETURN_REFUND",
+        quantities: { line_1: 20 },
+        lineCents: { line_1: 27000 },
+        freightCents: 0,
+        totalRefundCents: 27000,
+        reason: "尺码选错需寄回仓库退换",
+        evidenceIds: [],
+        state: "APPLIED",
+        decisionReason: "",
+        returnCarrier: "",
+        returnTracking: "",
+        createdAt: "昨天 16:40",
+        reviewDeadline: "2026-11-25 16:40",
+        timeline: [
+          {
+            occurredAt: "昨天 16:40",
+            actorId: "buyer_02",
+            actorRole: "BUYER",
+            action: "OPENED",
+            targetState: "APPLIED",
+            note: "提交退货退款申请",
+          },
+        ],
+        orderLinesSummary: "大码冰丝无痕背心 × 20",
+        orderTotalCents: 27000,
+      },
+    ];
+  }
+  return items.map((item) => ({
     id: item.id,
     version: 0,
     ownerId: item.buyer,
+    buyerDisplay: item.buyer,
     merchantId,
     orderId: item.order,
     type: "REFUND_ONLY",
     quantities: { line_1: 1 },
     lineCents: { line_1: 15000 },
     freightCents: 0,
-    totalRefundCents: 15000,
+    totalRefundCents: Math.round((item.amount ?? 150) * 100),
     reason: item.reason,
     evidenceIds: [],
     state:
@@ -74,8 +194,9 @@ const fallbackMockDetails = (
     reviewDeadline: "",
     timeline: [],
     orderLinesSummary: item.item,
-    orderTotalCents: 15000,
+    orderTotalCents: Math.round((item.amount ?? 150) * 100),
   }));
+};
 
 export function MerchantAfterSalesPage({
   merchantId,
@@ -99,6 +220,9 @@ export function MerchantAfterSalesPage({
   const [cases, setCases] = useState<MerchantAfterSalesDetail[]>(() =>
     api.isLive() ? [] : fallbackMockDetails(fallbackItems, effectiveMerchantId),
   );
+  const [storefront, setStorefront] = useState<MerchantStorefrontView | null>(
+    null,
+  );
   const [loading, setLoading] = useState(() => api.isLive());
   const [tab, setTab] = useState<AfterSalesTab>("ALL");
   const [query, setQuery] = useState("");
@@ -109,11 +233,6 @@ export function MerchantAfterSalesPage({
     try {
       const list = await loadMerchantAfterSalesDetails(effectiveMerchantId);
       setCases(list);
-      setSelectedId((prev) =>
-        prev && list.some((item) => item.id === prev)
-          ? prev
-          : (list[0]?.id ?? null),
-      );
     } catch (error) {
       onNotify(formatMerchantError(error, "读取售后工单失败"), "warning");
     } finally {
@@ -130,6 +249,18 @@ export function MerchantAfterSalesPage({
   useEffect(() => {
     void reload();
   }, [reload]);
+
+  useEffect(() => {
+    let cancelled = false;
+    loadMerchantStorefront(effectiveMerchantId)
+      .then((view) => {
+        if (!cancelled) setStorefront(view);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [effectiveMerchantId]);
 
   const counts = useMemo(() => {
     const result = {
@@ -151,14 +282,15 @@ export function MerchantAfterSalesPage({
     const meta = STATE_META[item.state] ?? STATE_META.APPLIED;
     if (tab !== "ALL" && meta.tab !== tab) return false;
     if (query) {
-      const hay = `${item.id}${item.orderId}${item.ownerId}${item.orderLinesSummary}${item.reason}`;
+      const hay = `${item.id}${item.orderId}${item.buyerDisplay ?? ""}${item.orderLinesSummary}${item.reason}`;
       if (!hay.toLowerCase().includes(query.trim().toLowerCase())) return false;
     }
     return true;
   });
 
-  const selectedCase =
-    cases.find((item) => item.id === selectedId) ?? filtered[0] ?? null;
+  const selectedCase = selectedId
+    ? (cases.find((item) => item.id === selectedId) ?? null)
+    : null;
 
   return (
     <div className="supplier-list-page merchant-aftersales-page">
@@ -166,6 +298,7 @@ export function MerchantAfterSalesPage({
         title="售后服务处理"
         action={
           <button
+            type="button"
             className="supplier-outline-button"
             onClick={() => void reload()}
           >
@@ -181,32 +314,36 @@ export function MerchantAfterSalesPage({
           {
             label: "全部售后单",
             value: counts.ALL,
+            active: tab === "ALL",
             onClick: () => setTab("ALL"),
           },
           {
-            label: "待审核 / 仲裁",
+            label: "待初审 / 仲裁",
             value: counts.PENDING,
-            dot: "orange",
+            dot: counts.PENDING > 0 ? "orange" : "gray",
+            active: tab === "PENDING",
             onClick: () => setTab("PENDING"),
           },
           {
             label: "退货待验货",
             value: counts.RETURN,
             dot: "blue",
+            active: tab === "RETURN",
             onClick: () => setTab("RETURN"),
           },
           {
             label: "待发起退款",
             value: counts.APPROVED,
-            dot: "red",
+            dot: counts.APPROVED > 0 ? "red" : "gray",
+            active: tab === "APPROVED",
             onClick: () => setTab("APPROVED"),
           },
           {
             label: "退款中 / 已完结",
             value: counts.REFUND + counts.DONE,
             dot: "green",
-            onClick: () =>
-              setTab(counts.REFUND > 0 ? "REFUND" : "DONE"),
+            active: tab === "REFUND" || tab === "DONE",
+            onClick: () => setTab(counts.REFUND > 0 ? "REFUND" : "DONE"),
           },
         ]}
       />
@@ -218,7 +355,7 @@ export function MerchantAfterSalesPage({
             onChange={setTab}
             items={[
               { value: "ALL", label: "全部", count: counts.ALL },
-              { value: "PENDING", label: "待审核", count: counts.PENDING },
+              { value: "PENDING", label: "待初审", count: counts.PENDING },
               { value: "RETURN", label: "退货验货", count: counts.RETURN },
               { value: "APPROVED", label: "待发起退款", count: counts.APPROVED },
               { value: "REFUND", label: "退款中", count: counts.REFUND },
@@ -231,10 +368,19 @@ export function MerchantAfterSalesPage({
               <input
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="搜索售后单号 / 订单号 / 商品 / 原因"
+                placeholder="搜索售后单号 / 订单号 / 买家 / 商品 / 原因"
                 aria-label="搜索售后单"
               />
             </label>
+            {query && (
+              <button
+                type="button"
+                className="supplier-outline-button"
+                onClick={() => setQuery("")}
+              >
+                清空
+              </button>
+            )}
           </div>
           {loading ? (
             <SupplierTableSkeleton rows={5} />
@@ -291,6 +437,7 @@ export function MerchantAfterSalesPage({
                     </span>
                     <span className="shipping-row-actions">
                       <button
+                        type="button"
                         className={
                           ["APPLIED", "RETURN_IN_TRANSIT", "APPROVED"].includes(
                             item.state,
@@ -304,7 +451,7 @@ export function MerchantAfterSalesPage({
                         }}
                       >
                         {item.state === "APPLIED"
-                          ? "审核售后"
+                          ? "处理售后"
                           : item.state === "RETURN_IN_TRANSIT"
                             ? "退货验货"
                             : item.state === "APPROVED"
@@ -318,19 +465,35 @@ export function MerchantAfterSalesPage({
               {filtered.length === 0 && (
                 <EmptyState
                   title="当前没有匹配的售后工单"
-                  desc="买方提交售后申请后会实时展示在此列表中"
+                  desc="买家提交退款或退货申请后会实时展示在此列表中"
                 />
               )}
             </div>
           )}
         </section>
 
-        {selectedCase ? (
+        {selectedCase && (
           <AfterSalesCaseDrawer
             key={`${selectedCase.id}-${selectedCase.state}-${selectedCase.version}`}
             detail={selectedCase}
+            storefront={storefront}
             canReview={canReview}
             canRefundRequest={canRefundRequest}
+            onMockMutate={(nextState, reasonText) => {
+              if (api.isLive()) return;
+              setCases((prev) =>
+                prev.map((item) =>
+                  item.id === selectedCase.id
+                    ? {
+                        ...item,
+                        state: nextState,
+                        decisionReason: reasonText || item.decisionReason,
+                        version: item.version + 1,
+                      }
+                    : item,
+                ),
+              );
+            }}
             onChanged={async () => {
               await reload();
               await onRefreshAfterSales?.();
@@ -338,13 +501,6 @@ export function MerchantAfterSalesPage({
             onNotify={onNotify}
             onClose={() => setSelectedId(null)}
           />
-        ) : (
-          <aside className="supplier-drawer shipping-empty-drawer">
-            <EmptyState
-              title="选择一条售后单"
-              desc="在左侧选择售后工单后查看详情并执行审核、验货或退款申请"
-            />
-          </aside>
         )}
       </div>
     </div>
@@ -353,67 +509,133 @@ export function MerchantAfterSalesPage({
 
 function AfterSalesCaseDrawer({
   detail,
+  storefront,
   canReview,
   canRefundRequest,
+  onMockMutate,
   onChanged,
   onNotify,
   onClose,
 }: {
   detail: MerchantAfterSalesDetail;
+  storefront: MerchantStorefrontView | null;
   canReview: boolean;
   canRefundRequest: boolean;
+  onMockMutate: (nextState: string, reasonText?: string) => void;
   onChanged: () => Promise<void>;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
   onClose: () => void;
 }) {
-  const [reviewNote, setReviewNote] = useState("核实买方反馈属实，同意按申请金额处理");
-  const [inspectNote, setInspectNote] = useState("退货包裹已拆箱核验无误，同意退款");
+  // Start EMPTY to eliminate accidental pre-filled approve text on reject!
+  const [reviewNote, setReviewNote] = useState("");
+  const [inspectNote, setInspectNote] = useState(
+    "退货包裹已拆箱核验无误，同意退款",
+  );
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [evidenceUrls, setEvidenceUrls] = useState<Record<string, string>>({});
+  const [zoomUrl, setZoomUrl] = useState<string | null>(null);
+  const [copiedReturnAddr, setCopiedReturnAddr] = useState(false);
 
+  // Auto-load buyer evidence thumbnails on drawer open
   useEffect(() => {
+    if (!api.isLive() || detail.evidenceIds.length === 0) return;
+    let cancelled = false;
+    void Promise.all(
+      detail.evidenceIds.map(async (evId) => {
+        const url = await fetchAuthorizedEvidenceUrl(evId);
+        return [evId, url] as const;
+      }),
+    ).then((entries) => {
+      if (cancelled) return;
+      const loaded: Record<string, string> = {};
+      for (const [id, url] of entries) {
+        if (url) loaded[id] = url;
+      }
+      if (Object.keys(loaded).length > 0) {
+        setEvidenceUrls((prev) => ({ ...prev, ...loaded }));
+      }
+    });
     return () => {
-      Object.values(evidenceUrls).forEach((url) => URL.revokeObjectURL(url));
+      cancelled = true;
     };
-  }, [evidenceUrls]);
+  }, [detail.evidenceIds]);
 
-  const previewEvidence = async (evidenceId: string) => {
-    if (evidenceUrls[evidenceId]) return;
-    const url = await fetchAuthorizedEvidenceUrl(evidenceId);
-    if (url) {
-      setEvidenceUrls((prev) => ({ ...prev, [evidenceId]: url }));
-    } else {
-      onNotify("暂无法加载该凭证图片预览", "warning");
+  const approvePresets =
+    detail.type === "RETURN_REFUND"
+      ? APPROVE_PRESETS_RETURN
+      : APPROVE_PRESETS_REFUND;
+
+  const returnAddressSummary = useMemo(() => {
+    if (!storefront) return "";
+    const parts = [
+      storefront.shopName,
+      storefront.servicePhone,
+      storefront.pickupAddress,
+    ].filter(Boolean);
+    return parts.join(" · ");
+  }, [storefront]);
+
+  const handleCopyReturnAddress = async () => {
+    if (!returnAddressSummary) return;
+    const ok = await copyTextToClipboard(returnAddressSummary);
+    if (ok) {
+      setCopiedReturnAddr(true);
+      window.setTimeout(() => setCopiedReturnAddr(false), 1500);
+      onNotify("本店退货收件地址已复制", "success");
     }
   };
 
-  const handleReview = async (approve: boolean) => {
+  const handleReview = async (approve: boolean, alsoRequestRefund = false) => {
     if (!canReview) {
       setError("当前岗位无售后审核权限");
       return;
     }
-    if (!reviewNote.trim()) {
-      setError(approve ? "请填写审核处理意见" : "驳回售后必须填写明确驳回原因");
+    if (!approve && !reviewNote.trim()) {
+      setError("驳回售后申请必须选择或填写明确的驳回原因");
       return;
     }
+    const effectiveReason =
+      reviewNote.trim() ||
+      (detail.type === "RETURN_REFUND"
+        ? "同意退货，请包装完好寄回并填写单号"
+        : "核实属实，同意处理");
+
     setError("");
-    setBusyAction(approve ? "approve" : "reject");
+    setBusyAction(
+      alsoRequestRefund ? "approve-refund" : approve ? "approve" : "reject",
+    );
     try {
       if (api.isLive()) {
         await reviewMerchantAfterSales({
           afterSalesId: detail.id,
           approve,
-          reason: reviewNote.trim(),
+          reason: effectiveReason,
         });
+        if (approve && alsoRequestRefund && canRefundRequest) {
+          await requestMerchantRefund(detail.id);
+        }
+      } else {
+        onMockMutate(
+          !approve
+            ? "REJECTED"
+            : detail.type === "RETURN_REFUND"
+              ? "RETURN_REQUIRED"
+              : alsoRequestRefund
+                ? "REFUNDING"
+                : "APPROVED",
+          effectiveReason,
+        );
       }
       await onChanged();
       onNotify(
-        approve
-          ? detail.type === "RETURN_REFUND"
+        !approve
+          ? "已驳回该售后申请"
+          : detail.type === "RETURN_REFUND"
             ? "已同意退货申请，等待买家寄回商品"
-            : "售后审核已通过，请继续点击发起退款申请"
-          : "已驳回该售后申请",
+            : alsoRequestRefund
+              ? "已同意售后并生成正式退款单，移交财务打款"
+              : "售后初审已通过，可继续发起退款申请",
         "success",
       );
     } catch (cause) {
@@ -423,26 +645,36 @@ function AfterSalesCaseDrawer({
     }
   };
 
-  const handleInspect = async () => {
+  const handleInspect = async (alsoRequestRefund = false) => {
     if (!canReview) {
       setError("当前岗位无退货验货权限");
       return;
     }
     if (!inspectNote.trim()) {
-      setError("请填写退货实物验收记录说明");
+      setError("请填写退货实物验收记录");
       return;
     }
     setError("");
-    setBusyAction("inspect");
+    setBusyAction(alsoRequestRefund ? "inspect-refund" : "inspect");
     try {
       if (api.isLive()) {
         await inspectMerchantReturn({
           afterSalesId: detail.id,
           note: inspectNote.trim(),
         });
+        if (alsoRequestRefund && canRefundRequest) {
+          await requestMerchantRefund(detail.id);
+        }
+      } else {
+        onMockMutate(alsoRequestRefund ? "REFUNDING" : "APPROVED", inspectNote);
       }
       await onChanged();
-      onNotify("退货验货已完成，现在可发起退款申请", "success");
+      onNotify(
+        alsoRequestRefund
+          ? "验货通过并已生成正式退款单"
+          : "退货验货已完成，现在可发起退款申请",
+        "success",
+      );
     } catch (cause) {
       setError(formatMerchantError(cause, "退货验货提交失败"));
     } finally {
@@ -460,9 +692,11 @@ function AfterSalesCaseDrawer({
     try {
       if (api.isLive()) {
         await requestMerchantRefund(detail.id);
+      } else {
+        onMockMutate("REFUNDING");
       }
       await onChanged();
-      onNotify("退款申请已提交，等待平台财务核验执行退款", "success");
+      onNotify("退款申请已提交，等待平台财务执行退回", "success");
     } catch (cause) {
       setError(formatMerchantError(cause, "发起退款申请失败"));
     } finally {
@@ -475,7 +709,7 @@ function AfterSalesCaseDrawer({
   return (
     <SupplierDrawer
       title="售后工单详情"
-      subtitle={`${shortCode(detail.id)} · ${meta.label}`}
+      subtitle={`#${shortCode(detail.id)} · ${meta.label}`}
       onClose={onClose}
       className="order-drawer aftersales-drawer"
     >
@@ -488,23 +722,19 @@ function AfterSalesCaseDrawer({
             </dd>
           </div>
           <div>
-            <dt>收货买家</dt>
+            <dt>申请买家</dt>
             <dd>{detail.buyerDisplay || <CopyId id={detail.ownerId} />}</dd>
           </div>
           <div>
             <dt>售后类型</dt>
-            <dd>
-              {detail.type === "RETURN_REFUND"
-                ? "退货退款"
-                : "仅退款"}
-            </dd>
+            <dd>{detail.type === "RETURN_REFUND" ? "退货退款" : "仅退款"}</dd>
           </div>
           <div>
             <dt>涉及商品</dt>
             <dd>{detail.orderLinesSummary}</dd>
           </div>
           <div>
-            <dt>冻结退款总额</dt>
+            <dt>申请退款金额</dt>
             <dd className="is-price">
               {price(detail.totalRefundCents / 100)}
               {detail.freightCents > 0
@@ -522,37 +752,56 @@ function AfterSalesCaseDrawer({
           </div>
         </dl>
 
-        <div className="order-section-title">买方申请原因与举证</div>
+        <div className="order-section-title">买家申请原因与举证图片</div>
         <div className="merchant-reason-box">
           <p>{detail.reason}</p>
           {detail.evidenceIds.length > 0 && (
-            <div className="merchant-chip-row">
+            <div className="aftersales-evidence-grid">
               {detail.evidenceIds.map((evId, idx) => (
-                <span key={evId} className="merchant-evidence-item">
+                <button
+                  type="button"
+                  key={evId}
+                  className="aftersales-evidence-thumb"
+                  onClick={() => {
+                    if (evidenceUrls[evId]) {
+                      setZoomUrl(evidenceUrls[evId]);
+                    }
+                  }}
+                  title="点击放大查看买家举证"
+                >
                   {evidenceUrls[evId] ? (
                     <img
                       src={evidenceUrls[evId]}
-                      alt={`售后举证 ${idx + 1}`}
-                      className="merchant-evidence-preview"
+                      alt={`买家举证 ${idx + 1}`}
                     />
                   ) : (
-                    <button
-                      type="button"
-                      className="supplier-outline-button"
-                      onClick={() => void previewEvidence(evId)}
-                    >
-                      查看举证图 {idx + 1}
-                    </button>
+                    <span>举证图 {idx + 1}</span>
                   )}
-                </span>
+                </button>
               ))}
             </div>
           )}
         </div>
 
+        {detail.type === "RETURN_REFUND" && returnAddressSummary && (
+          <div className="return-address-helper">
+            <div>
+              <span>本店默认退货收件地址</span>
+              <b>{returnAddressSummary}</b>
+            </div>
+            <button
+              type="button"
+              className="copy-action-btn"
+              onClick={() => void handleCopyReturnAddress()}
+            >
+              {copiedReturnAddr ? "已复制地址" : "复制退货地址"}
+            </button>
+          </div>
+        )}
+
         {(detail.returnCarrier || detail.returnTracking) && (
           <>
-            <div className="order-section-title">买方退货物流信息</div>
+            <div className="order-section-title">买家退货物流单号</div>
             <div className="merchant-reason-box">
               <b>
                 {detail.returnCarrier} · {detail.returnTracking}
@@ -563,41 +812,102 @@ function AfterSalesCaseDrawer({
 
         {detail.state === "APPLIED" && (
           <div className="quote-editor-section">
-            <div className="order-section-title">商家初审裁决</div>
-            <label className="supplier-form-field">
+            <div className="order-section-title">商家初审处理</div>
+
+            <div className="preset-chip-section">
+              <small>同意常用语：</small>
+              <div className="quick-pill-bar">
+                {approvePresets.map((preset) => (
+                  <button
+                    type="button"
+                    key={preset}
+                    className={`quick-pill ${
+                      reviewNote === preset ? "is-active" : ""
+                    }`}
+                    onClick={() => {
+                      setError("");
+                      setReviewNote(preset);
+                    }}
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="preset-chip-section mt-8">
+              <small>驳回常用原因：</small>
+              <div className="quick-pill-bar">
+                {REJECT_PRESETS.map((preset) => (
+                  <button
+                    type="button"
+                    key={preset}
+                    className={`quick-pill is-reject-pill ${
+                      reviewNote === preset ? "is-active" : ""
+                    }`}
+                    onClick={() => {
+                      setError("");
+                      setReviewNote(preset);
+                    }}
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <label className="supplier-form-field mt-10">
               <span>
-                审核意见 / 驳回原因 <em>*</em>
+                处理说明 / 驳回原因（驳回必填，买家可见）
               </span>
               <textarea
                 className="merchant-textarea"
                 rows={3}
                 value={reviewNote}
-                onChange={(e) => setReviewNote(e.target.value)}
-                placeholder="请填写明确的处理说明，驳回时买方可见并可在窗口期内发起平台仲裁"
+                onChange={(e) => {
+                  setError("");
+                  setReviewNote(e.target.value);
+                }}
+                placeholder="点选上方快捷原因，或手动填写处理说明（驳回时必须填写原因）"
                 aria-label="售后审核意见"
               />
             </label>
+
             <div className="merchant-action-pair">
               <button
                 type="button"
-                className="supplier-outline-button"
+                className="supplier-outline-button is-danger-outline"
                 disabled={!canReview || busyAction !== null}
-                onClick={() => void handleReview(false)}
+                onClick={() => void handleReview(false, false)}
               >
                 {busyAction === "reject" ? "提交中…" : "驳回售后申请"}
               </button>
-              <button
-                type="button"
-                className="supplier-primary-button"
-                disabled={!canReview || busyAction !== null}
-                onClick={() => void handleReview(true)}
-              >
-                {busyAction === "approve"
-                  ? "提交中…"
-                  : detail.type === "RETURN_REFUND"
-                    ? "同意退货"
-                    : "同意退款"}
-              </button>
+
+              {detail.type === "REFUND_ONLY" && canRefundRequest ? (
+                <button
+                  type="button"
+                  className="supplier-primary-button"
+                  disabled={!canReview || busyAction !== null}
+                  onClick={() => void handleReview(true, true)}
+                >
+                  {busyAction === "approve-refund"
+                    ? "处理中…"
+                    : "同意并立即退款"}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="supplier-primary-button"
+                  disabled={!canReview || busyAction !== null}
+                  onClick={() => void handleReview(true, false)}
+                >
+                  {busyAction === "approve"
+                    ? "提交中…"
+                    : detail.type === "RETURN_REFUND"
+                      ? "同意退货申请"
+                      : "同意退款"}
+                </button>
+              )}
             </div>
           </div>
         )}
@@ -606,14 +916,28 @@ function AfterSalesCaseDrawer({
           <div className="supplier-readonly-note">
             <Icon name="truck" size={16} />
             <span>
-              已同意退货申请，正在等待买方在小程序端回填退货物流公司与运单号。
+              已同意退货申请，正在等待买家寄回商品并回填退货物流单号。
             </span>
           </div>
         )}
 
         {detail.state === "RETURN_IN_TRANSIT" && (
           <div className="quote-editor-section">
-            <div className="order-section-title">退货收货验货</div>
+            <div className="order-section-title">退货拆箱验货</div>
+            <div className="quick-pill-bar mb-10">
+              {INSPECT_PRESETS.map((preset) => (
+                <button
+                  type="button"
+                  key={preset}
+                  className={`quick-pill ${
+                    inspectNote === preset ? "is-active" : ""
+                  }`}
+                  onClick={() => setInspectNote(preset)}
+                >
+                  {preset}
+                </button>
+              ))}
+            </div>
             <label className="supplier-form-field">
               <span>
                 实物验收记录 <em>*</em>
@@ -623,29 +947,44 @@ function AfterSalesCaseDrawer({
                 rows={2}
                 value={inspectNote}
                 onChange={(e) => setInspectNote(e.target.value)}
-                placeholder="请记录退回商品数量、外观与包装完好情况"
+                placeholder="记录退回商品数量、外观与包装完好情况"
                 aria-label="退货验货记录"
               />
             </label>
-            <button
-              type="button"
-              className="supplier-primary-button"
-              disabled={!canReview || busyAction !== null}
-              onClick={() => void handleInspect()}
-            >
-              {busyAction === "inspect" ? "验货确认中…" : "确认验货通过"}
-            </button>
+            <div className="merchant-action-pair">
+              <button
+                type="button"
+                className="supplier-outline-button"
+                disabled={!canReview || busyAction !== null}
+                onClick={() => void handleInspect(false)}
+              >
+                {busyAction === "inspect" ? "提交中…" : "仅确认验货通过"}
+              </button>
+              {canRefundRequest && (
+                <button
+                  type="button"
+                  className="supplier-primary-button"
+                  disabled={!canReview || busyAction !== null}
+                  onClick={() => void handleInspect(true)}
+                >
+                  {busyAction === "inspect-refund"
+                    ? "处理中…"
+                    : "验货通过并立即退款"}
+                </button>
+              )}
+            </div>
           </div>
         )}
 
         {detail.state === "APPROVED" && (
           <div className="quote-editor-section">
-            <div className="order-section-title">发起退款申请</div>
-            <div className="supplier-readonly-note">
+            <div className="order-section-title">发起退款单</div>
+            <div className="supplier-readonly-note mb-12">
               <Icon name="coins" size={16} />
               <span>
-                售后已批准，应退总额{" "}
-                <b>{price(detail.totalRefundCents / 100)}</b>。点击下方按钮将生成正式退款单并移交平台财务/支付渠道执行退回。
+                售后审核已通过，应退金额{" "}
+                <b>{price(detail.totalRefundCents / 100)}</b>
+                。点击下方按钮生成正式退款单并移交财务执行退回。
               </span>
             </div>
             <button
@@ -657,7 +996,7 @@ function AfterSalesCaseDrawer({
               }
               onClick={() => void handleRefundRequest()}
             >
-              {busyAction === "refund" ? "提交退款申请中…" : "发起退款申请"}
+              {busyAction === "refund" ? "提交中…" : "立即发起退款"}
             </button>
           </div>
         )}
@@ -666,7 +1005,7 @@ function AfterSalesCaseDrawer({
           <div className="supplier-readonly-note">
             <Icon name="shield" size={16} />
             <span>
-              买家已申请平台介入，平台客服正在核查处理，请耐心等待结果。
+              买家已申请平台介入，平台客服正在核查双方凭证并做出裁决。
             </span>
           </div>
         )}
@@ -675,30 +1014,32 @@ function AfterSalesCaseDrawer({
           <div className="supplier-readonly-note">
             <Icon name="check" size={16} />
             <span>
-              {detail.refundId ? `退款单号：${detail.refundId} · ` : ""}
+              {detail.refundId ? `退款单 #${shortCode(detail.refundId)} · ` : ""}
               {detail.state === "REFUNDED"
-                ? "退款已由支付渠道/平台财务确认退回买方。"
-                : "退款申请已提交，等待平台财务核验打款。"}
+                ? "款项已退回买家原支付账户，本售后工单已完结。"
+                : "正式退款单已提交，正在由平台财务核验执行退款。"}
             </span>
           </div>
         )}
 
         {detail.timeline.length > 0 && (
           <>
-            <div className="order-section-title">处理时间线</div>
+            <div className="order-section-title">处理进度时间线</div>
             <div className="merchant-timeline">
               {detail.timeline.map((entry, idx) => (
                 <div className="merchant-timeline-item" key={idx}>
                   <div>
                     <b>
                       [{MERCHANT_ACTOR_ROLE_LABEL[entry.actorRole] ?? entry.actorRole}]{" "}
-                      {STATE_META[entry.targetState]?.label ?? entry.targetState}
+                      {TIMELINE_ACTION_LABEL[entry.action] ??
+                        STATE_META[entry.targetState]?.label ??
+                        "状态更新"}
                     </b>
                     <small>
-                      {entry.occurredAt.replace("T", " ").slice(0, 19)}
+                      {(entry.occurredAt ?? "").replace("T", " ").slice(0, 19)}
                     </small>
                   </div>
-                  {entry.note && <p>{entry.note}</p>}
+                  {entry.note && <p>{formatTimelineNote(entry.note)}</p>}
                 </div>
               ))}
             </div>
@@ -712,11 +1053,41 @@ function AfterSalesCaseDrawer({
           </div>
         )}
       </div>
+
       <div className="supplier-drawer-footer">
-        <button className="supplier-outline-button" onClick={onClose}>
+        <button
+          type="button"
+          className="supplier-outline-button"
+          onClick={onClose}
+        >
           关闭
         </button>
       </div>
+
+      {zoomUrl && (
+        <div
+          className="gallery-lightbox-backdrop"
+          onClick={() => setZoomUrl(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="买家举证大图预览"
+        >
+          <div
+            className="gallery-lightbox-body"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <img src={zoomUrl} alt="买家售后举证大图" />
+            <button
+              type="button"
+              className="gallery-lightbox-close"
+              onClick={() => setZoomUrl(null)}
+              aria-label="关闭大图"
+            >
+              <Icon name="close" size={18} />
+            </button>
+          </div>
+        </div>
+      )}
     </SupplierDrawer>
   );
 }

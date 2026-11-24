@@ -6,14 +6,49 @@ import type {
   SupplierReconciliationReport,
   ToastMessage,
 } from "../../types";
-import { CopyId, EmptyState, Icon, PageTitle, StatusBadge, money } from "../../components/ui";
+import {
+  CopyId,
+  EmptyState,
+  Icon,
+  formatBuyerContact,
+  money,
+} from "../../components/ui";
+import { formatMerchantError, loadMerchantSuppliers } from "./merchantApi";
+import {
+  SupplierDrawer,
+  SupplierKpiStrip,
+  SupplierPageHeading,
+  SupplierTableSkeleton,
+  SupplierTabs,
+  copyTextToClipboard,
+} from "./shared";
+
+type SuppliersTab = "suppliers" | "dispatches" | "reconciliation";
 
 const dispatchStateText: Record<string, string> = {
   PENDING: "待代发",
+  PARTIALLY_SHIPPED: "部分发货",
   PARTIAL: "部分发货",
   SHIPPED: "已发完",
   CANCELLED: "已取消",
 };
+
+const dispatchTone = (state: string) => {
+  if (state === "PENDING") return "orange";
+  if (state === "PARTIALLY_SHIPPED" || state === "PARTIAL") return "blue";
+  if (state === "SHIPPED") return "green";
+  return "gray";
+};
+
+const STATE_REASON_PRESETS_DISABLE = [
+  "合作期满暂停派单",
+  "厂家产能盘点临时停发",
+  "切换备选代发仓",
+];
+const STATE_REASON_PRESETS_ENABLE = [
+  "恢复正常代发合作",
+  "厂家库存恢复重新接单",
+];
 
 export function SuppliersPage({
   merchantId,
@@ -24,9 +59,8 @@ export function SuppliersPage({
   permissions?: string[];
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
 }) {
-  const [tab, setTab] = useState<"suppliers" | "dispatches" | "reconciliation">(
-    "suppliers",
-  );
+  const [tab, setTab] = useState<SuppliersTab>("suppliers");
+  const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(false);
   const [suppliers, setSuppliers] = useState<SupplierItem[]>([]);
   const [dispatches, setDispatches] = useState<FulfillmentDispatchItem[]>([]);
@@ -35,8 +69,9 @@ export function SuppliersPage({
   );
   const [filterSupplierId, setFilterSupplierId] = useState("");
   const [csvBusy, setCsvBusy] = useState(false);
+  const [confirmRevokeId, setConfirmRevokeId] = useState<string | null>(null);
 
-  const [editModal, setEditModal] = useState<{
+  const [editDrawer, setEditDrawer] = useState<{
     mode: "create" | "edit";
     item?: SupplierItem;
   } | null>(null);
@@ -45,10 +80,11 @@ export function SuppliersPage({
   const [formPhone, setFormPhone] = useState("");
   const [formNote, setFormNote] = useState("");
 
-  const [membersModal, setMembersModal] = useState<SupplierItem | null>(null);
-  const [membersInput, setMembersInput] = useState("");
+  const [membersDrawer, setMembersDrawer] = useState<SupplierItem | null>(null);
+  const [memberTags, setMemberTags] = useState<string[]>([]);
+  const [memberDraft, setMemberDraft] = useState("");
 
-  const [stateModal, setStateModal] = useState<{
+  const [stateDrawer, setStateDrawer] = useState<{
     item: SupplierItem;
     nextState: "ACTIVE" | "DISABLED";
   } | null>(null);
@@ -60,10 +96,12 @@ export function SuppliersPage({
     apiKey: string;
     apiKeyPrefix: string;
   } | null>(null);
+  const [copiedField, setCopiedField] = useState<string | null>(null);
 
   const [busy, setBusy] = useState(false);
   const [modalError, setModalError] = useState("");
 
+  const effectiveMerchantId = merchantId || "m-001";
   const canManageSuppliers =
     !permissions || permissions.includes("merchant.staff.manage");
   const canReadDispatches =
@@ -77,7 +115,12 @@ export function SuppliersPage({
   );
 
   const loadAll = useCallback(async () => {
-    if (!api.isLive() || !merchantId) return;
+    if (!api.isLive()) {
+      const mockSups = await loadMerchantSuppliers(effectiveMerchantId);
+      setSuppliers(mockSups);
+      return;
+    }
+    if (!merchantId) return;
     setLoading(true);
     try {
       const [supRes, dispRes, reconRes] = await Promise.allSettled([
@@ -98,33 +141,33 @@ export function SuppliersPage({
     } finally {
       setLoading(false);
     }
-  }, [canReadDispatches, filterSupplierId, merchantId]);
+  }, [canReadDispatches, effectiveMerchantId, filterSupplierId, merchantId]);
 
   useEffect(() => {
     void loadAll();
   }, [loadAll]);
 
-  const openCreateModal = () => {
+  const openCreateDrawer = () => {
     setModalError("");
     setFormName("");
     setFormContact("");
     setFormPhone("");
     setFormNote("");
-    setEditModal({ mode: "create" });
+    setEditDrawer({ mode: "create" });
   };
 
-  const openEditModal = (item: SupplierItem) => {
+  const openEditDrawer = (item: SupplierItem) => {
     setModalError("");
     setFormName(item.name);
     setFormContact(item.contactName ?? "");
     setFormPhone(item.contactPhone ?? "");
     setFormNote(item.note ?? "");
-    setEditModal({ mode: "edit", item });
+    setEditDrawer({ mode: "edit", item });
   };
 
   const submitSupplierForm = async (event: FormEvent) => {
     event.preventDefault();
-    if (!editModal || !merchantId) return;
+    if (!editDrawer) return;
     if (!formName.trim()) {
       setModalError("请填写代发供应商名称");
       return;
@@ -132,67 +175,116 @@ export function SuppliersPage({
     setBusy(true);
     setModalError("");
     try {
-      if (editModal.mode === "create") {
-        await api.runCommand("supplier.create", {
-          merchantId,
-          name: formName.trim(),
-          contactName: formContact.trim() || null,
-          contactPhone: formPhone.trim() || null,
-          note: formNote.trim() || null,
-        });
-        onNotify("代发供应商已创建", "success");
-      } else if (editModal.item) {
-        await api.runCommand("supplier.update", {
-          supplierId: editModal.item.id,
-          name: formName.trim(),
-          contactName: formContact.trim() || null,
-          contactPhone: formPhone.trim() || null,
-          note: formNote.trim() || null,
-        });
-        onNotify("代发供应商资料已更新", "success");
+      if (api.isLive()) {
+        if (!merchantId) throw new Error("缺少当前商家标识");
+        if (editDrawer.mode === "create") {
+          await api.runCommand("supplier.create", {
+            merchantId,
+            name: formName.trim(),
+            contactName: formContact.trim() || null,
+            contactPhone: formPhone.trim() || null,
+            note: formNote.trim() || null,
+          });
+        } else if (editDrawer.item) {
+          await api.runCommand("supplier.update", {
+            supplierId: editDrawer.item.id,
+            name: formName.trim(),
+            contactName: formContact.trim() || null,
+            contactPhone: formPhone.trim() || null,
+            note: formNote.trim() || null,
+          });
+        }
+        await loadAll();
+      } else if (editDrawer.mode === "create") {
+        setSuppliers((prev) => [
+          {
+            id: `sup_${Date.now()}`,
+            version: 0,
+            merchantId: effectiveMerchantId,
+            name: formName.trim(),
+            contactName: formContact.trim() || null,
+            contactPhone: formPhone.trim() || null,
+            state: "ACTIVE",
+            memberUserIds: [],
+            note: formNote.trim() || null,
+          },
+          ...prev,
+        ]);
+      } else if (editDrawer.item) {
+        const targetId = editDrawer.item.id;
+        setSuppliers((prev) =>
+          prev.map((s) =>
+            s.id === targetId
+              ? {
+                  ...s,
+                  name: formName.trim(),
+                  contactName: formContact.trim() || null,
+                  contactPhone: formPhone.trim() || null,
+                  note: formNote.trim() || null,
+                }
+              : s,
+          ),
+        );
       }
-      setEditModal(null);
-      await loadAll();
-    } catch (cause) {
-      setModalError(
-        cause instanceof Error ? cause.message : "保存代发供应商失败",
+      onNotify(
+        editDrawer.mode === "create"
+          ? "代发供应商已建档"
+          : "代发供应商资料已更新",
+        "success",
       );
+      setEditDrawer(null);
+    } catch (cause) {
+      setModalError(formatMerchantError(cause, "保存代发供应商失败"));
     } finally {
       setBusy(false);
     }
   };
 
-  const openMembersModal = (item: SupplierItem) => {
+  const openMembersDrawer = (item: SupplierItem) => {
     setModalError("");
-    setMembersInput((item.memberUserIds ?? []).join("\n"));
-    setMembersModal(item);
+    setMemberTags([...(item.memberUserIds ?? [])]);
+    setMemberDraft("");
+    setMembersDrawer(item);
+  };
+
+  const addDraftMembers = (rawText: string) => {
+    const tokens = rawText
+      .split(/[\s,，;；]+/)
+      .map((t) => t.trim())
+      .filter(Boolean);
+    if (tokens.length === 0) return;
+    setMemberTags((prev) => Array.from(new Set([...prev, ...tokens])));
+    setMemberDraft("");
   };
 
   const submitMembers = async (event: FormEvent) => {
     event.preventDefault();
-    if (!membersModal) return;
-    const userIds = Array.from(
-      new Set(
-        membersInput
-          .split(/[\s,，;；]+/)
-          .map((x) => x.trim())
-          .filter(Boolean),
-      ),
-    );
+    if (!membersDrawer) return;
+    const pendingTokens = memberDraft
+      .split(/[\s,，;；]+/)
+      .map((t) => t.trim())
+      .filter(Boolean);
+    const finalIds = Array.from(new Set([...memberTags, ...pendingTokens]));
     setBusy(true);
     setModalError("");
     try {
-      await api.runCommand("supplier.setMembers", {
-        supplierId: membersModal.id,
-        memberUserIds: userIds,
-      });
-      onNotify("代发操作员绑定已更新", "success");
-      setMembersModal(null);
-      await loadAll();
+      if (api.isLive()) {
+        await api.runCommand("supplier.setMembers", {
+          supplierId: membersDrawer.id,
+          memberUserIds: finalIds,
+        });
+        await loadAll();
+      } else {
+        setSuppliers((prev) =>
+          prev.map((s) =>
+            s.id === membersDrawer.id ? { ...s, memberUserIds: finalIds } : s,
+          ),
+        );
+      }
+      onNotify("代发操作员账号绑定已保存", "success");
+      setMembersDrawer(null);
     } catch (cause) {
-      setModalError(
-        cause instanceof Error ? cause.message : "更新代发操作员失败",
-      );
+      setModalError(formatMerchantError(cause, "更新代发操作员失败"));
     } finally {
       setBusy(false);
     }
@@ -200,31 +292,39 @@ export function SuppliersPage({
 
   const submitStateChange = async (event: FormEvent) => {
     event.preventDefault();
-    if (!stateModal) return;
+    if (!stateDrawer) return;
     if (!stateReason.trim()) {
-      setModalError("请填写状态变更原因");
+      setModalError("请选择或填写状态变更原因");
       return;
     }
     setBusy(true);
     setModalError("");
     try {
-      await api.runCommand("supplier.setState", {
-        supplierId: stateModal.item.id,
-        state: stateModal.nextState,
-        reason: stateReason.trim(),
-      });
+      if (api.isLive()) {
+        await api.runCommand("supplier.setState", {
+          supplierId: stateDrawer.item.id,
+          state: stateDrawer.nextState,
+          reason: stateReason.trim(),
+        });
+        await loadAll();
+      } else {
+        setSuppliers((prev) =>
+          prev.map((s) =>
+            s.id === stateDrawer.item.id
+              ? { ...s, state: stateDrawer.nextState }
+              : s,
+          ),
+        );
+      }
       onNotify(
-        stateModal.nextState === "ACTIVE"
+        stateDrawer.nextState === "ACTIVE"
           ? "代发供应商已恢复启用"
           : "代发供应商已停用",
         "info",
       );
-      setStateModal(null);
-      await loadAll();
+      setStateDrawer(null);
     } catch (cause) {
-      setModalError(
-        cause instanceof Error ? cause.message : "变更供应商状态失败",
-      );
+      setModalError(formatMerchantError(cause, "变更供应商状态失败"));
     } finally {
       setBusy(false);
     }
@@ -233,20 +333,32 @@ export function SuppliersPage({
   const handleRotateKey = async (item: SupplierItem) => {
     setBusy(true);
     try {
-      const issued = await api.rotateSupplierApiKey(item.id);
+      const issued = api.isLive()
+        ? await api.rotateSupplierApiKey(item.id)
+        : {
+            supplierId: item.id,
+            apiKey: `sk_sup_demo_${Date.now().toString(36)}`,
+            apiKeyPrefix: "sk_sup_d",
+          };
+      setCopiedField(null);
       setIssuedKeyModal({
         supplierName: item.name,
         supplierId: issued.supplierId,
         apiKey: issued.apiKey,
         apiKeyPrefix: issued.apiKeyPrefix,
       });
-      await loadAll();
-      onNotify("已签发新的 ERP 回调密钥，请立即复制保存", "success");
+      if (api.isLive()) {
+        await loadAll();
+      } else {
+        setSuppliers((prev) =>
+          prev.map((s) =>
+            s.id === item.id ? { ...s, apiKeyPrefix: issued.apiKeyPrefix } : s,
+          ),
+        );
+      }
+      onNotify("已签发新的打单回调密钥，请立即复制保存", "success");
     } catch (cause) {
-      onNotify(
-        cause instanceof Error ? cause.message : "签发回调密钥失败",
-        "warning",
-      );
+      onNotify(formatMerchantError(cause, "签发回调密钥失败"), "warning");
     } finally {
       setBusy(false);
     }
@@ -255,184 +367,273 @@ export function SuppliersPage({
   const handleRevokeKey = async (item: SupplierItem) => {
     setBusy(true);
     try {
-      await api.runCommand("supplier.revokeApiKey", { supplierId: item.id });
-      await loadAll();
-      onNotify("已吊销该供应商的 ERP 回调密钥", "info");
+      if (api.isLive()) {
+        await api.runCommand("supplier.revokeApiKey", { supplierId: item.id });
+        await loadAll();
+      } else {
+        setSuppliers((prev) =>
+          prev.map((s) =>
+            s.id === item.id ? { ...s, apiKeyPrefix: null } : s,
+          ),
+        );
+      }
+      setConfirmRevokeId(null);
+      onNotify("已吊销该供应商的打单回调密钥", "info");
     } catch (cause) {
-      onNotify(
-        cause instanceof Error ? cause.message : "吊销回调密钥失败",
-        "warning",
-      );
+      onNotify(formatMerchantError(cause, "吊销回调密钥失败"), "warning");
     } finally {
       setBusy(false);
     }
   };
 
   const handleDownloadCsv = async () => {
-    if (!merchantId) return;
+    if (!merchantId && api.isLive()) return;
     setCsvBusy(true);
     try {
-      await api.downloadSupplierReconciliationCsv(
-        merchantId,
-        filterSupplierId || undefined,
-      );
-      onNotify("供应商代发对账 CSV 已开始下载", "success");
+      if (api.isLive() && merchantId) {
+        await api.downloadSupplierReconciliationCsv(
+          merchantId,
+          filterSupplierId || undefined,
+        );
+      }
+      onNotify("供应商代发对账单 CSV 已开始下载", "success");
     } catch (cause) {
-      onNotify(
-        cause instanceof Error ? cause.message : "导出对账 CSV 失败",
-        "warning",
-      );
+      onNotify(formatMerchantError(cause, "导出对账 CSV 失败"), "warning");
     } finally {
       setCsvBusy(false);
     }
   };
 
+  const handleCopyKeyField = async (field: string, value: string) => {
+    const ok = await copyTextToClipboard(value);
+    if (ok) {
+      setCopiedField(field);
+      window.setTimeout(() => setCopiedField(null), 1600);
+      onNotify("已复制到剪贴板", "success");
+    }
+  };
+
+  const pendingDispatchCount = dispatches.filter(
+    (d) =>
+      d.state === "PENDING" ||
+      d.state === "PARTIALLY_SHIPPED" ||
+      d.state === "PARTIAL",
+  ).length;
+
+  const filteredSuppliers = suppliers.filter((s) => {
+    if (!query) return true;
+    return `${s.name}${s.id}${s.contactName ?? ""}${s.contactPhone ?? ""}`
+      .toLowerCase()
+      .includes(query.trim().toLowerCase());
+  });
+
+  const filteredDispatches = dispatches.filter((d) => {
+    if (filterSupplierId && d.supplierId !== filterSupplierId) return false;
+    if (!query) return true;
+    const supName = supplierNames.get(d.supplierId) ?? "";
+    const lineTitles = d.lines.map((l) => l.title).join("");
+    return `${d.id}${d.orderId}${supName}${d.receiver ?? ""}${lineTitles}`
+      .toLowerCase()
+      .includes(query.trim().toLowerCase());
+  });
+
   return (
-    <div className="list-page">
-      <PageTitle
+    <div className="supplier-list-page suppliers-manage-page">
+      <SupplierPageHeading
         title="代发供应商与对账"
         action={
-          <div className="page-title-actions">
+          <>
             <button
               type="button"
-              className="btn btn-secondary"
+              className="supplier-outline-button"
               disabled={loading}
               onClick={() => void loadAll()}
             >
               <Icon name="refresh" size={15} />
-              {loading ? "刷新中…" : "刷新"}
+              {loading ? "同步中…" : "刷新"}
             </button>
             <button
               type="button"
-              className="btn btn-primary"
-              disabled={!canManageSuppliers || !merchantId}
+              className="supplier-primary-button"
+              disabled={!canManageSuppliers}
               title={canManageSuppliers ? undefined : "需商家成员管理权限"}
-              onClick={openCreateModal}
+              onClick={openCreateDrawer}
             >
               <Icon name="plus" size={16} />
               新增代发供应商
             </button>
-          </div>
+          </>
         }
       />
 
-      <div className="order-summary">
-        <div>
-          <span>合作代发供应商</span>
-          <b>{suppliers.length}</b>
-          <em>启用 {suppliers.filter((s) => s.state === "ACTIVE").length} 家</em>
-        </div>
-        <div>
-          <span>代发派单数</span>
-          <b>{dispatches.length}</b>
-          <em>
-            待发{" "}
+      <SupplierKpiStrip
+        className="suppliers-kpis"
+        items={[
+          {
+            label: "合作代发供应商",
+            value: suppliers.length,
+            dot: "green",
+            helper: `启用中 ${suppliers.filter((s) => s.state === "ACTIVE").length} 家`,
+            active: tab === "suppliers",
+            onClick: () => setTab("suppliers"),
+          },
+          {
+            label: "待发 / 部分发货派单",
+            value: pendingDispatchCount,
+            dot: pendingDispatchCount > 0 ? "orange" : "gray",
+            helper: `累计派单 ${dispatches.length} 单`,
+            active: tab === "dispatches",
+            onClick: () => setTab("dispatches"),
+          },
+          {
+            label: "已发参考结算额",
+            value: money((report?.summary.estimatedShippedCostCents ?? 0) / 100),
+            dot: "blue",
+            helper: `累计已发 ${report?.summary.shippedQty ?? 0} 件`,
+            active: tab === "reconciliation",
+            onClick: () => setTab("reconciliation"),
+          },
+          {
+            label: "签收参考结算额",
+            value: money((report?.summary.estimatedReceivedCostCents ?? 0) / 100),
+            dot: "green",
+            helper: `涉及退款订单 ${report?.summary.refundedOrderCount ?? 0} 单`,
+            onClick: () => setTab("reconciliation"),
+          },
+        ]}
+      />
+
+      <section className="supplier-table-card">
+        <SupplierTabs
+          value={tab}
+          onChange={setTab}
+          items={[
             {
-              dispatches.filter(
-                (d) => d.state === "PENDING" || d.state === "PARTIAL",
-              ).length
-            }{" "}
-            单
-          </em>
-        </div>
-        <div>
-          <span>累计已发参考成本</span>
-          <b>{money((report?.summary.estimatedShippedCostCents ?? 0) / 100)}</b>
-          <em>已发 {report?.summary.shippedQty ?? 0} 件</em>
-        </div>
-        <div>
-          <span>累计已收参考成本</span>
-          <b>{money((report?.summary.estimatedReceivedCostCents ?? 0) / 100)}</b>
-          <em>含退款订单 {report?.summary.refundedOrderCount ?? 0} 单</em>
-        </div>
-      </div>
+              value: "suppliers",
+              label: "代发供应商档案",
+              count: suppliers.length,
+            },
+            {
+              value: "dispatches",
+              label: "代发履约派单",
+              count: dispatches.length,
+            },
+            {
+              value: "reconciliation",
+              label: "代发成本对账单",
+              count: report?.rows.length ?? 0,
+            },
+          ]}
+        />
 
-      <div className="table-card">
-        <div className="table-tabs large-tabs">
-          <button
-            type="button"
-            className={tab === "suppliers" ? "active" : ""}
-            onClick={() => setTab("suppliers")}
-          >
-            代发供应商 <em>{suppliers.length}</em>
-          </button>
-          <button
-            type="button"
-            className={tab === "dispatches" ? "active" : ""}
-            onClick={() => setTab("dispatches")}
-          >
-            代发派单 <em>{dispatches.length}</em>
-          </button>
-          <button
-            type="button"
-            className={tab === "reconciliation" ? "active" : ""}
-            onClick={() => setTab("reconciliation")}
-          >
-            线下对账明细 <em>{report?.rows.length ?? 0}</em>
-          </button>
+        <div className="shipping-filter-row">
+          <label className="supplier-search">
+            <Icon name="search" size={17} />
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={
+                tab === "suppliers"
+                  ? "搜索供应商名称 / 联系人 / 电话"
+                  : "搜索派单号 / 订单号 / 收件人 / 商品"
+              }
+              aria-label="搜索代发数据"
+            />
+          </label>
+          {(tab === "dispatches" || tab === "reconciliation") && (
+            <select
+              value={filterSupplierId}
+              onChange={(e) => setFilterSupplierId(e.target.value)}
+              aria-label="按供应商筛选"
+            >
+              <option value="">全部代发供应商</option>
+              {suppliers.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+          )}
+          {tab === "reconciliation" && (
+            <button
+              type="button"
+              className="supplier-primary-button"
+              disabled={csvBusy || !canReadDispatches}
+              onClick={() => void handleDownloadCsv()}
+            >
+              <Icon name="download" size={15} />
+              {csvBusy ? "导出中…" : "导出对账 CSV"}
+            </button>
+          )}
         </div>
 
-        {tab === "suppliers" && (
-          <div className="data-table supplier-list-table">
-            <div className="data-thead">
-              <span>供应商名称 / ID</span>
-              <span>联系人 / 电话</span>
-              <span>授权操作员</span>
-              <span>ERP 回调密钥</span>
-              <span>状态</span>
+        {loading ? (
+          <SupplierTableSkeleton rows={5} />
+        ) : tab === "suppliers" ? (
+          <div className="supplier-table suppliers-manage-table">
+            <div className="supplier-table-head">
+              <span>供应商名称与备注</span>
+              <span>联系人</span>
+              <span>授权门户账号</span>
+              <span>打单接口密钥</span>
+              <span>合作状态</span>
               <span>操作</span>
             </div>
-            {suppliers.map((item) => (
-              <div className="data-tr" key={item.id}>
+            {filteredSuppliers.map((item) => (
+              <div className="supplier-table-row" key={item.id}>
                 <span>
                   <b>{item.name}</b>
-                  <small>
+                  <small className="offer-meta-line">
                     <CopyId id={item.id} />
+                    {item.note && <span>· {item.note}</span>}
                   </small>
-                  {item.note && <small>备注：{item.note}</small>}
                 </span>
                 <span>
                   <b>{item.contactName || "未填联系人"}</b>
-                  <small>{item.contactPhone || "未填电话"}</small>
+                  <small>{item.contactPhone || "未留电话"}</small>
                 </span>
                 <span>
-                  <b>{item.memberUserIds?.length ?? 0} 名成员</b>
+                  <b>{item.memberUserIds?.length ?? 0} 个操作员</b>
                   <small>
-                    {(item.memberUserIds ?? []).slice(0, 2).join(", ") ||
-                      "暂未绑定代发账号"}
+                    {(item.memberUserIds ?? []).slice(0, 2).join("、") ||
+                      "暂未绑定门户账号"}
                   </small>
                 </span>
                 <span>
                   <b>
-                    {item.apiKeyPrefix ? `${item.apiKeyPrefix}***` : "未签发"}
+                    {item.apiKeyPrefix ? `${item.apiKeyPrefix}••••` : "未签发"}
                   </b>
-                  <small>仅用于外部打单回传单号</small>
+                  <small>用于外部 ERP 自动回传单号</small>
                 </span>
                 <span>
-                  <StatusBadge
-                    status={item.state === "ACTIVE" ? "正常合作" : "已停用"}
-                  />
+                  <i
+                    className={`supplier-status-pill ${
+                      item.state === "ACTIVE" ? "tone-green" : "tone-gray"
+                    }`}
+                  >
+                    {item.state === "ACTIVE" ? "正常合作" : "已停用"}
+                  </i>
                 </span>
-                <span className="row-actions">
+                <span
+                  className="offer-actions"
+                  onClick={(e) => e.stopPropagation()}
+                >
                   <button
                     type="button"
-                    className="link-button"
                     disabled={!canManageSuppliers || busy}
-                    onClick={() => openEditModal(item)}
+                    onClick={() => openEditDrawer(item)}
                   >
                     编辑
                   </button>
                   <button
                     type="button"
-                    className="link-button"
                     disabled={!canManageSuppliers || busy}
-                    onClick={() => openMembersModal(item)}
+                    onClick={() => openMembersDrawer(item)}
                   >
-                    绑定成员
+                    绑定账号
                   </button>
                   <button
                     type="button"
-                    className="link-button"
                     disabled={
                       !canManageSuppliers || busy || item.state !== "ACTIVE"
                     }
@@ -440,28 +641,42 @@ export function SuppliersPage({
                   >
                     {item.apiKeyPrefix ? "轮换密钥" : "签发密钥"}
                   </button>
-                  {item.apiKeyPrefix && (
-                    <button
-                      type="button"
-                      className="link-button link-red"
-                      disabled={!canManageSuppliers || busy}
-                      onClick={() => void handleRevokeKey(item)}
-                    >
-                      吊销密钥
-                    </button>
-                  )}
+                  {item.apiKeyPrefix &&
+                    (confirmRevokeId === item.id ? (
+                      <span className="inline-revoke-confirm">
+                        <button
+                          type="button"
+                          className="is-danger"
+                          disabled={busy}
+                          onClick={() => void handleRevokeKey(item)}
+                        >
+                          确认吊销
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmRevokeId(null)}
+                        >
+                          取消
+                        </button>
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        className="is-danger"
+                        disabled={!canManageSuppliers || busy}
+                        onClick={() => setConfirmRevokeId(item.id)}
+                      >
+                        吊销密钥
+                      </button>
+                    ))}
                   <button
                     type="button"
-                    className={
-                      item.state === "ACTIVE"
-                        ? "link-button link-orange"
-                        : "link-button"
-                    }
+                    className={item.state === "ACTIVE" ? "is-danger" : ""}
                     disabled={!canManageSuppliers || busy}
                     onClick={() => {
                       setModalError("");
                       setStateReason("");
-                      setStateModal({
+                      setStateDrawer({
                         item,
                         nextState:
                           item.state === "ACTIVE" ? "DISABLED" : "ACTIVE",
@@ -473,32 +688,30 @@ export function SuppliersPage({
                 </span>
               </div>
             ))}
-            {suppliers.length === 0 && (
+            {filteredSuppliers.length === 0 && (
               <EmptyState
-                title="暂无代发供应商"
-                desc="点击右上角「新增代发供应商」建档后，可在商品发布时选择供应商代发履约"
+                title="暂无代发供应商档案"
+                desc="点击右上角「新增代发供应商」建档后，可在商品发布或编辑页开启厂家一件代发"
               />
             )}
           </div>
-        )}
-
-        {tab === "dispatches" && (
-          <div className="data-table supplier-dispatch-table">
-            <div className="data-thead">
-              <span>派单号 / 订单号</span>
+        ) : tab === "dispatches" ? (
+          <div className="supplier-table suppliers-dispatch-table">
+            <div className="supplier-table-head">
+              <span>派单 / 关联订单</span>
               <span>代发供应商</span>
-              <span>收件信息</span>
-              <span>商品明细与进度</span>
-              <span>状态</span>
+              <span>收件客户信息</span>
+              <span>商品明细与发货进度</span>
+              <span>履约状态</span>
             </div>
-            {dispatches.map((d) => {
+            {filteredDispatches.map((d) => {
               const totalQty = d.lines.reduce((sum, l) => sum + l.quantity, 0);
               const shippedQty = d.lines.reduce(
                 (sum, l) => sum + (d.shipped?.[l.lineId] ?? 0),
                 0,
               );
               return (
-                <div className="data-tr" key={d.id}>
+                <div className="supplier-table-row" key={d.id}>
                   <span>
                     <CopyId id={d.id} />
                     <small>
@@ -506,426 +719,438 @@ export function SuppliersPage({
                     </small>
                   </span>
                   <span>
-                    <b>{supplierNames.get(d.supplierId) ?? d.supplierId}</b>
+                    <b>{supplierNames.get(d.supplierId) ?? "合作供应商"}</b>
                     <small>
                       <CopyId id={d.supplierId} />
                     </small>
                   </span>
                   <span>
                     <b>
-                      {d.receiver || "未填收件人"} {d.phone || ""}
+                      {formatBuyerContact(d.receiver, d.phone, "收件客户")}
                     </b>
                     <small>{d.address || "—"}</small>
                   </span>
                   <span>
                     <b>
-                      已发 {shippedQty} / 共 {totalQty} 件
+                      已发 {shippedQty} / 应发 {totalQty} 件
                     </b>
                     <small>
                       {d.lines
-                        .map((l) => `${l.title}×${l.quantity}`)
+                        .map((l) => `${l.title} × ${l.quantity}`)
                         .join("；")}
                     </small>
                   </span>
                   <span>
-                    <StatusBadge
-                      status={dispatchStateText[d.state] ?? d.state}
-                    />
+                    <i
+                      className={`supplier-status-pill tone-${dispatchTone(
+                        d.state,
+                      )}`}
+                    >
+                      {dispatchStateText[d.state] ?? d.state}
+                    </i>
                   </span>
                 </div>
               );
             })}
-            {dispatches.length === 0 && (
+            {filteredDispatches.length === 0 && (
               <EmptyState
-                title="暂无代发派单"
-                desc="买家购买绑定了代发供应商的商品并完成付款后，系统将自动拆分生成代发派单"
+                title="暂无代发派单记录"
+                desc="买家购买代发商品并完成付款后，系统将自动按供应商拆分生成派单"
+              />
+            )}
+          </div>
+        ) : (
+          <div className="supplier-table suppliers-recon-table">
+            <div className="supplier-table-head">
+              <span>订单 / 派单</span>
+              <span>供应商与代发商品</span>
+              <span>下单 / 已发 / 签收</span>
+              <span>已发参考成本</span>
+              <span>签收参考成本</span>
+              <span>物流单号与退款标注</span>
+            </div>
+            {(report?.rows ?? []).map((row) => (
+              <div
+                className="supplier-table-row"
+                key={`${row.dispatchId}-${row.lineId}`}
+              >
+                <span>
+                  <CopyId id={row.orderId} />
+                  <small>
+                    派单 <CopyId id={row.dispatchId} />
+                  </small>
+                </span>
+                <span>
+                  <b>{row.supplierName || "合作供应商"}</b>
+                  <small>
+                    {row.title}
+                    {row.supplierSkuCode ? ` (${row.supplierSkuCode})` : ""}
+                  </small>
+                </span>
+                <span>
+                  <b>
+                    {row.orderedQty} / {row.shippedQty} / {row.receivedQty}
+                  </b>
+                  <small>
+                    {dispatchStateText[row.dispatchState] ?? row.dispatchState}
+                  </small>
+                </span>
+                <span>
+                  <b>
+                    {row.shippedCostCents != null
+                      ? money(row.shippedCostCents / 100)
+                      : "未设底价"}
+                  </b>
+                </span>
+                <span>
+                  <b>
+                    {row.receivedCostCents != null
+                      ? money(row.receivedCostCents / 100)
+                      : "未设底价"}
+                  </b>
+                </span>
+                <span>
+                  <b>{row.trackingSummary || "待回传单号"}</b>
+                  {(row.refundedCents > 0 || row.heldRefundCents > 0) && (
+                    <small>
+                      已退 {money(row.refundedCents / 100)} · 售后冻结{" "}
+                      {money(row.heldRefundCents / 100)}
+                    </small>
+                  )}
+                </span>
+              </div>
+            ))}
+            {(report?.rows.length ?? 0) === 0 && (
+              <EmptyState
+                title="暂无代发结算对账明细"
+                desc="产生代发订单后，可在此核对参考采购成本并一键导出 CSV 对账单"
               />
             )}
           </div>
         )}
+      </section>
 
-        {tab === "reconciliation" && (
-          <>
-            <div className="filter-bar supplier-recon-toolbar">
-              <select
-                value={filterSupplierId}
-                onChange={(e) => setFilterSupplierId(e.target.value)}
-                aria-label="按供应商筛选对账"
-              >
-                <option value="">全部代发供应商</option>
-                {suppliers.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))}
-              </select>
-              <button
-                type="button"
-                className="btn btn-primary"
-                disabled={csvBusy || !canReadDispatches || !merchantId}
-                onClick={() => void handleDownloadCsv()}
-              >
-                <Icon name="download" size={15} />
-                {csvBusy ? "导出中…" : "导出 CSV 对账单"}
-              </button>
-            </div>
-            <div className="data-table supplier-recon-table">
-              <div className="data-thead">
-                <span>订单 / 派单</span>
-                <span>供应商 / 商品</span>
-                <span>下单 / 已发 / 已收</span>
-                <span>已发参考成本</span>
-                <span>已收参考成本</span>
-                <span>物流与退款标注</span>
-              </div>
-              {(report?.rows ?? []).map((row) => (
-                <div
-                  className="data-tr"
-                  key={`${row.dispatchId}-${row.lineId}`}
-                >
-                  <span>
-                    <CopyId id={row.orderId} />
-                    <small>
-                      派单 <CopyId id={row.dispatchId} />
-                    </small>
-                  </span>
-                  <span>
-                    <b>{row.supplierName || row.supplierId}</b>
-                    <small>
-                      {row.title}
-                      {row.supplierSkuCode ? ` (${row.supplierSkuCode})` : ""}
-                    </small>
-                  </span>
-                  <span>
-                    <b>
-                      {row.orderedQty} / {row.shippedQty} / {row.receivedQty}
-                    </b>
-                    <small>
-                      派单：
-                      {dispatchStateText[row.dispatchState] ??
-                        row.dispatchState}
-                    </small>
-                  </span>
-                  <span>
-                    <b>
-                      {row.shippedCostCents != null
-                        ? money(row.shippedCostCents / 100)
-                        : "未填底价"}
-                    </b>
-                  </span>
-                  <span>
-                    <b>
-                      {row.receivedCostCents != null
-                        ? money(row.receivedCostCents / 100)
-                        : "未填底价"}
-                    </b>
-                  </span>
-                  <span>
-                    <b>{row.trackingSummary || "暂无单号"}</b>
-                    {(row.refundedCents > 0 || row.heldRefundCents > 0) && (
-                      <small>
-                        已退 {money(row.refundedCents / 100)} / 冻结{" "}
-                        {money(row.heldRefundCents / 100)}
-                      </small>
-                    )}
-                  </span>
-                </div>
-              ))}
-              {(report?.rows.length ?? 0) === 0 && (
-                <EmptyState
-                  title="暂无供应商代发对账明细"
-                  desc="产生代发订单后，可在此核对参考采购成本并导出 CSV 用于线下结算"
-                />
-              )}
-            </div>
-          </>
-        )}
-      </div>
-
-      {editModal && (
-        <div
-          className="modal-backdrop"
-          onClick={() => !busy && setEditModal(null)}
+      {editDrawer && (
+        <SupplierDrawer
+          title={
+            editDrawer.mode === "create"
+              ? "新增代发供应商"
+              : "编辑代发供应商资料"
+          }
+          subtitle="建档后可在批发商品与清仓批次中绑定该供应商自动分单"
+          onClose={() => !busy && setEditDrawer(null)}
+          className="quote-editor-drawer"
         >
-          <div
-            className="editor-modal detail-modal"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="modal-header">
-              <div>
-                <span className="eyebrow">DROPSHIP SUPPLIER</span>
-                <h2>
-                  {editModal.mode === "create"
-                    ? "新增代发供应商"
-                    : "编辑代发供应商"}
-                </h2>
-              </div>
-              <button
-                type="button"
-                className="icon-btn"
-                onClick={() => !busy && setEditModal(null)}
-                aria-label="关闭弹窗"
-              >
-                <Icon name="close" size={18} />
-              </button>
-            </div>
-            <form
-              className="editor-body detail-modal-body"
-              onSubmit={submitSupplierForm}
-            >
-              <label className="form-field">
-                <span>供应商名称 *</span>
-                <input
-                  value={formName}
-                  onChange={(e) => setFormName(e.target.value)}
-                  placeholder="例如：义乌日百直发一厂"
-                  required
-                />
-              </label>
-              <div className="form-grid">
-                <label className="form-field">
-                  <span>联系人</span>
+          <form className="supplier-drawer-form" onSubmit={submitSupplierForm}>
+            <div className="quote-editor-scroll">
+              <div className="quote-field-grid">
+                <label className="supplier-form-field supplier-field-span-2">
+                  <span>
+                    供应商名称 <em>*</em>
+                  </span>
+                  <input
+                    value={formName}
+                    autoFocus
+                    onChange={(e) => setFormName(e.target.value)}
+                    placeholder="例如：义乌源头日百直发一厂"
+                    required
+                  />
+                </label>
+                <label className="supplier-form-field">
+                  <span>对接联系人</span>
                   <input
                     value={formContact}
                     onChange={(e) => setFormContact(e.target.value)}
-                    placeholder="选填"
+                    placeholder="选填，如：陈厂长"
                   />
                 </label>
-                <label className="form-field">
+                <label className="supplier-form-field">
                   <span>联系电话</span>
                   <input
                     value={formPhone}
                     onChange={(e) => setFormPhone(e.target.value)}
-                    placeholder="选填"
+                    placeholder="选填，如：13800138000"
+                  />
+                </label>
+                <label className="supplier-form-field supplier-field-span-2">
+                  <span>发货截单与合作备注</span>
+                  <textarea
+                    className="merchant-textarea"
+                    rows={3}
+                    value={formNote}
+                    onChange={(e) => setFormNote(e.target.value)}
+                    placeholder="例如：每日 16:00 截单，默认发中通/顺丰，月结对账"
                   />
                 </label>
               </div>
-              <label className="form-field">
-                <span>合作备注</span>
-                <textarea
-                  rows={3}
-                  value={formNote}
-                  onChange={(e) => setFormNote(e.target.value)}
-                  placeholder="发货截单时间、默认快递或对账周期说明"
-                />
-              </label>
               {modalError && (
-                <div className="form-error">
+                <div className="supplier-inline-error">
                   <Icon name="alert" size={15} />
-                  <span>{modalError}</span>
+                  {modalError}
                 </div>
               )}
-              <div className="modal-footer modal-form-footer">
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  disabled={busy}
-                  onClick={() => setEditModal(null)}
-                >
-                  取消
-                </button>
-                <button
-                  type="submit"
-                  className="btn btn-primary"
-                  disabled={busy}
-                >
-                  {busy ? "保存中…" : "确认保存"}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {membersModal && (
-        <div
-          className="modal-backdrop"
-          onClick={() => !busy && setMembersModal(null)}
-        >
-          <div
-            className="editor-modal detail-modal"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="modal-header">
-              <div>
-                <span className="eyebrow">SUPPLIER ACCESS</span>
-                <h2>绑定代发操作员 · {membersModal.name}</h2>
-              </div>
+            </div>
+            <div className="supplier-drawer-footer">
               <button
                 type="button"
-                className="icon-btn"
-                onClick={() => !busy && setMembersModal(null)}
-                aria-label="关闭弹窗"
+                className="supplier-outline-button"
+                disabled={busy}
+                onClick={() => setEditDrawer(null)}
               >
-                <Icon name="close" size={18} />
+                取消
+              </button>
+              <button
+                type="submit"
+                className="supplier-primary-button"
+                disabled={busy}
+              >
+                {busy ? "保存中…" : "确认保存"}
               </button>
             </div>
-            <form
-              className="editor-body detail-modal-body"
-              onSubmit={submitMembers}
-            >
-              <div className="section-tip">
-                <Icon name="shield" size={15} />
+          </form>
+        </SupplierDrawer>
+      )}
+
+      {membersDrawer && (
+        <SupplierDrawer
+          title="绑定代发门户账号"
+          subtitle={`${membersDrawer.name} · 授权操作员登录代发门户录单发货`}
+          onClose={() => !busy && setMembersDrawer(null)}
+          className="quote-editor-drawer"
+        >
+          <form className="supplier-drawer-form" onSubmit={submitMembers}>
+            <div className="quote-editor-scroll">
+              <div className="supplier-readonly-note mb-12">
+                <Icon name="shield" size={16} />
                 <span>
-                  绑定的账号登录后可进入「代发供应商门户」，仅能查看并处理分配给该供应商的代发单，无法看到付款金额或商家其他数据。
+                  被授权账号登录后仅可进入「代发供应商门户」处理该厂家的待发派单，无法查看买家付款金额及店铺其他数据。
                 </span>
               </div>
-              <label className="form-field">
-                <span>操作员用户 ID（每行一个，留空则清空绑定）</span>
-                <textarea
-                  rows={4}
-                  value={membersInput}
-                  onChange={(e) => setMembersInput(e.target.value)}
-                  placeholder="例如：usr_xxxxxxxx"
-                />
-              </label>
-              {modalError && (
-                <div className="form-error">
-                  <Icon name="alert" size={15} />
-                  <span>{modalError}</span>
+
+              <div className="supplier-form-field">
+                <span>添加操作员账号 ID（回车或点击添加，支持批量粘贴）</span>
+                <div className="tag-input-bar">
+                  <input
+                    value={memberDraft}
+                    onChange={(e) => setMemberDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        addDraftMembers(memberDraft);
+                      }
+                    }}
+                    placeholder="输入用户账号 ID，如 usr_xxx"
+                  />
+                  <button
+                    type="button"
+                    className="supplier-outline-button"
+                    onClick={() => addDraftMembers(memberDraft)}
+                  >
+                    + 添加账号
+                  </button>
+                </div>
+              </div>
+
+              <div className="order-section-title">
+                已绑定账号（{memberTags.length}）
+              </div>
+              {memberTags.length === 0 ? (
+                <div className="empty-tags-hint">
+                  当前未绑定任何门户操作员账号，保存后将清空授权列表
+                </div>
+              ) : (
+                <div className="member-tag-list">
+                  {memberTags.map((uid) => (
+                    <span className="member-tag-chip" key={uid}>
+                      <b>{uid}</b>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setMemberTags((prev) =>
+                            prev.filter((item) => item !== uid),
+                          )
+                        }
+                        aria-label={`移除账号 ${uid}`}
+                      >
+                        <Icon name="close" size={13} />
+                      </button>
+                    </span>
+                  ))}
                 </div>
               )}
-              <div className="modal-footer modal-form-footer">
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  disabled={busy}
-                  onClick={() => setMembersModal(null)}
-                >
-                  取消
-                </button>
-                <button
-                  type="submit"
-                  className="btn btn-primary"
-                  disabled={busy}
-                >
-                  {busy ? "保存中…" : "保存成员绑定"}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
 
-      {stateModal && (
-        <div
-          className="modal-backdrop"
-          onClick={() => !busy && setStateModal(null)}
-        >
-          <div
-            className="editor-modal detail-modal"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="modal-header">
-              <div>
-                <span className="eyebrow">SUPPLIER STATE</span>
-                <h2>
-                  {stateModal.nextState === "ACTIVE"
-                    ? "恢复启用供应商"
-                    : "停用代发供应商"}{" "}
-                  · {stateModal.item.name}
-                </h2>
-              </div>
+              {modalError && (
+                <div className="supplier-inline-error">
+                  <Icon name="alert" size={15} />
+                  {modalError}
+                </div>
+              )}
+            </div>
+            <div className="supplier-drawer-footer">
               <button
                 type="button"
-                className="icon-btn"
-                onClick={() => !busy && setStateModal(null)}
-                aria-label="关闭弹窗"
+                className="supplier-outline-button"
+                disabled={busy}
+                onClick={() => setMembersDrawer(null)}
               >
-                <Icon name="close" size={18} />
+                取消
+              </button>
+              <button
+                type="submit"
+                className="supplier-primary-button"
+                disabled={busy}
+              >
+                {busy ? "保存中…" : "保存授权绑定"}
               </button>
             </div>
-            <form
-              className="editor-body detail-modal-body"
-              onSubmit={submitStateChange}
-            >
-              <label className="form-field">
-                <span>变更原因 *</span>
+          </form>
+        </SupplierDrawer>
+      )}
+
+      {stateDrawer && (
+        <SupplierDrawer
+          title={
+            stateDrawer.nextState === "ACTIVE"
+              ? "恢复启用代发供应商"
+              : "停用代发供应商"
+          }
+          subtitle={stateDrawer.item.name}
+          onClose={() => !busy && setStateDrawer(null)}
+          className="quote-editor-drawer"
+        >
+          <form className="supplier-drawer-form" onSubmit={submitStateChange}>
+            <div className="quote-editor-scroll">
+              <div className="quick-pill-bar mb-10">
+                {(stateDrawer.nextState === "ACTIVE"
+                  ? STATE_REASON_PRESETS_ENABLE
+                  : STATE_REASON_PRESETS_DISABLE
+                ).map((preset) => (
+                  <button
+                    type="button"
+                    key={preset}
+                    className={`quick-pill ${
+                      stateReason === preset ? "is-active" : ""
+                    }`}
+                    onClick={() => setStateReason(preset)}
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
+              <label className="supplier-form-field">
+                <span>
+                  状态变更说明 <em>*</em>
+                </span>
                 <textarea
+                  className="merchant-textarea"
                   rows={3}
                   value={stateReason}
                   onChange={(e) => setStateReason(e.target.value)}
-                  placeholder="请填写启用或停用说明，将记录到审计日志"
+                  placeholder="点选上方常用原因或填写备注说明"
                   required
                 />
               </label>
               {modalError && (
-                <div className="form-error">
+                <div className="supplier-inline-error">
                   <Icon name="alert" size={15} />
-                  <span>{modalError}</span>
+                  {modalError}
                 </div>
               )}
-              <div className="modal-footer modal-form-footer">
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  disabled={busy}
-                  onClick={() => setStateModal(null)}
-                >
-                  取消
-                </button>
-                <button
-                  type="submit"
-                  className="btn btn-primary"
-                  disabled={busy}
-                >
-                  {busy ? "提交中…" : "确认变更"}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+            </div>
+            <div className="supplier-drawer-footer">
+              <button
+                type="button"
+                className="supplier-outline-button"
+                disabled={busy}
+                onClick={() => setStateDrawer(null)}
+              >
+                取消
+              </button>
+              <button
+                type="submit"
+                className="supplier-primary-button"
+                disabled={busy}
+              >
+                {busy ? "提交中…" : "确认变更状态"}
+              </button>
+            </div>
+          </form>
+        </SupplierDrawer>
       )}
 
       {issuedKeyModal && (
         <div
-          className="modal-backdrop"
-          onClick={() => setIssuedKeyModal(null)}
+          className="qianniu-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="打单接口密钥已签发"
         >
           <div
-            className="editor-modal detail-modal"
+            className="qianniu-modal-card"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="modal-header">
+            <div className="qianniu-modal-head">
               <div>
-                <span className="eyebrow">ONE-TIME API KEY</span>
-                <h2>ERP 回调密钥已签发 · {issuedKeyModal.supplierName}</h2>
+                <h2>打单回调密钥已签发 · {issuedKeyModal.supplierName}</h2>
+                <p>为保障安全，明文密钥仅本次弹窗展示一次，关闭后无法再次查看</p>
               </div>
+            </div>
+            <div className="qianniu-modal-body">
+              <div className="api-key-card">
+                <div className="api-key-row">
+                  <div>
+                    <span>请求头 X-Supplier-Id</span>
+                    <code>{issuedKeyModal.supplierId}</code>
+                  </div>
+                  <button
+                    type="button"
+                    className="copy-action-btn"
+                    onClick={() =>
+                      void handleCopyKeyField("id", issuedKeyModal.supplierId)
+                    }
+                  >
+                    {copiedField === "id" ? "已复制" : "复制 ID"}
+                  </button>
+                </div>
+                <div className="api-key-row">
+                  <div>
+                    <span>请求头 X-Supplier-Key</span>
+                    <code>{issuedKeyModal.apiKey}</code>
+                  </div>
+                  <button
+                    type="button"
+                    className="copy-action-btn"
+                    onClick={() =>
+                      void handleCopyKeyField("key", issuedKeyModal.apiKey)
+                    }
+                  >
+                    {copiedField === "key" ? "已复制" : "复制密钥"}
+                  </button>
+                </div>
+              </div>
+            </div>
+            <div className="qianniu-modal-foot">
               <button
                 type="button"
-                className="icon-btn"
-                onClick={() => setIssuedKeyModal(null)}
-                aria-label="关闭弹窗"
+                className="supplier-outline-button"
+                onClick={() =>
+                  void handleCopyKeyField(
+                    "headers",
+                    `X-Supplier-Id: ${issuedKeyModal.supplierId}\nX-Supplier-Key: ${issuedKeyModal.apiKey}`,
+                  )
+                }
               >
-                <Icon name="close" size={18} />
+                {copiedField === "headers"
+                  ? "已复制完整请求头"
+                  : "一键复制完整请求头"}
               </button>
-            </div>
-            <div className="editor-body detail-modal-body">
-              <div className="section-tip tip-orange">
-                <Icon name="alert" size={15} />
-                <span>
-                  该明文密钥仅本次展示一次，系统不保存明文。请立即复制并配置到打单/ERP 系统的请求头 X-Supplier-Id 与 X-Supplier-Key。
-                </span>
-              </div>
-              <div className="api-key-box">
-                <div>
-                  <span>X-Supplier-Id</span>
-                  <code>{issuedKeyModal.supplierId}</code>
-                </div>
-                <div>
-                  <span>X-Supplier-Key</span>
-                  <code>{issuedKeyModal.apiKey}</code>
-                </div>
-              </div>
-              <div className="modal-footer modal-form-footer">
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  onClick={() => setIssuedKeyModal(null)}
-                >
-                  我已妥善保存，关闭弹窗
-                </button>
-              </div>
+              <button
+                type="button"
+                className="supplier-primary-button"
+                onClick={() => setIssuedKeyModal(null)}
+              >
+                我已妥善保存，关闭窗口
+              </button>
             </div>
           </div>
         </div>

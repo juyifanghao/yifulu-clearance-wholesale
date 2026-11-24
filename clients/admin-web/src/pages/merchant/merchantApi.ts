@@ -3,13 +3,14 @@ import type {
   CommandPayloads,
   DeliveryMethod,
   Disclosure,
+  FulfillmentMode,
   SellerType,
 } from "../../generated/contracts";
 import { formatBuyerContact, shortCode } from "../../components/ui";
 import { api } from "../../services/api";
-import type { CategoryOption, ProductStatus } from "../../types";
+import type { CategoryOption, ProductStatus, SupplierItem } from "../../types";
 
-export type { DeliveryMethod, SellerType };
+export type { DeliveryMethod, FulfillmentMode, SellerType };
 
 export const SELLER_TYPE_META: Record<
   SellerType,
@@ -41,44 +42,56 @@ export function normalizeSellerType(value: unknown): SellerType {
 
 const MERCHANT_ERROR_MESSAGES: Record<string, string> = {
   FORBIDDEN: "当前岗位没有执行该操作的权限",
-  SELF_APPROVAL_FORBIDDEN: "不能自行审核本人或所属商家记录，请由平台审核员处理",
+  SELF_APPROVAL_FORBIDDEN: "不能审核本人或所属店铺记录，请由平台审核员处理",
   MAKER_CHECKER_REQUIRED: "需由独立平台财务人员核验确认",
-  MERCHANT_NOT_ACTIVE: "当前店铺尚未处于正常营业状态，暂不可执行该操作",
-  CATEGORY_NOT_ALLOWED: "所选类目未启用或不在当前商家已核准的经营类目范围内",
-  UNIQUE_CLAIM_CONFLICT: "编码已被占用（SKU 编码或实物资产编号在当前商家下必须唯一）",
-  VERSION_CONFLICT: "数据版本已变更，请刷新列表后重新提交",
-  SUSPEND_BEFORE_REVISION: "在售商品请先下架，再修改商品内容或说明",
-  RESERVED_LOT_CANNOT_CHANGE: "当前清仓批次存在未完结的买方库存预占，暂不可修改",
-  LOT_ALREADY_SOLD: "整批买断清仓批次已售出，不可再次修订",
-  LISTING_EXPIRED: "批次截止有效期必须晚于当前时间",
-  IMAGES_REQUIRED: "请至少上传 1 张（最多 12 张）真实商品实拍图",
-  UNSUPPORTED_FILE_TYPE: "仅支持标准 PNG 或 JPEG 格式图片文件",
+  MERCHANT_NOT_ACTIVE: "当前店铺未处于营业状态，暂不可执行该操作",
+  CATEGORY_NOT_ALLOWED: "所选分类不在当前店铺已核准的经营范围内",
+  UNIQUE_CLAIM_CONFLICT: "店内规格货号已被占用，请更换货号后重试",
+  VERSION_CONFLICT: "商品或单据刚刚已更新，请刷新列表后重新提交",
+  SUSPEND_BEFORE_REVISION: "在售商品请先下架后再保存资料修改",
+  RESERVED_LOT_CANNOT_CHANGE: "当前清仓批次存在买家待发锁定库存，暂不可修改",
+  LOT_ALREADY_SOLD: "整批打包清仓批次已售出，不可再次修改",
+  LISTING_EXPIRED: "截止有效期必须晚于当前时间",
+  IMAGES_REQUIRED: "请至少上传 1 张（最多 8 张）清晰商品实拍图",
+  EVIDENCE_REQUIRED: "请至少上传 1 张（最多 8 张）本人上传的商品实拍图",
+  TOO_MANY_SPECS: "规格参数最多支持添加 10 项",
+  UNSUPPORTED_FILE_TYPE: "仅支持 PNG 或 JPG 格式图片文件",
   FILE_SIZE_LIMIT: "单张图片大小需在 2MB 以内且文件不能为空",
-  INVALID_FILE_ENCODING: "图片编码异常，请重新选择本地 PNG/JPEG 图片",
-  FIRST_TIER_MUST_START_AT_ONE: "基础阶梯档必须从 1 开始",
+  INVALID_FILE_ENCODING: "图片文件无法解析，请重新选择本地 PNG/JPG 图片",
+  FIRST_TIER_MUST_START_AT_ONE: "基准批发价起订数量必须从 1 开始",
   TIERS_NOT_STRICTLY_INCREASING: "阶梯起订数量必须严格递增",
-  TIER_PRICE_INCREASE: "高数量阶梯单价不能高于前一档单价",
-  PRICE_MUST_BE_POSITIVE: "价格必须大于 0",
-  INVALID_DELIVERY: "请至少选择一种交付方式（物流发货 / 到店自提）",
-  PIECE_REQUIRES_HOMOGENEOUS_ASSET: "按件清仓仅支持单一品类商品，多件打包请选择整批买断",
-  DUPLICATE_ASSET: "同一清仓批次内的资产编号不能重复",
-  ZERO_ADJUSTMENT: "库存调整变动量不能为 0",
-  CLEARANCE_CANNOT_REPLENISH: "清仓批次为非补货库存，不支持增加库存",
-  CANNOT_REMOVE_RESERVED_STOCK: "扣减后实物在库不能低于当前买方已预占数量",
+  TIER_PRICE_INCREASE: "阶梯单价不能高于前一档",
+  PRICE_MUST_BE_POSITIVE: "商品价格必须大于 0",
+  INVALID_DELIVERY: "请至少选择一种交付方式（快递发货 / 到店自提）",
+  DROPSHIP_PICKUP_NOT_SUPPORTED: "厂家一件代发商品仅支持快递发货，不支持到店自提",
+  WAREHOUSE_SUPPLIER_NOT_ALLOWED: "自有仓现货模式无需绑定代发供应商",
+  SUPPLIER_NOT_FOUND: "所选代发供应商不存在，请刷新后重新选择",
+  SUPPLIER_MERCHANT_MISMATCH: "所选代发供应商不属于当前店铺",
+  SUPPLIER_NOT_ACTIVE: "所选代发供应商已停用，请先启用或更换其他供应商",
+  SUPPLIER_DISABLED: "该代发供应商已停用，无法执行当前操作",
+  DISPATCH_NOT_SHIPPABLE: "该代发派单当前状态不支持继续录单发货",
+  SHIP_EXCEEDS_DISPATCH: "本次发货数量超出待发剩余数量",
+  TRACKING_CORRECTION_LIMIT_REACHED: "每个包裹最多仅可更正一次物流单号",
+  SHIPMENT_ALREADY_RECEIVED: "买家已确认收货，不能再修改物流单号",
+  PIECE_REQUIRES_HOMOGENEOUS_ASSET: "按件销售仅支持单品，多件组合请选择整批打包",
+  DUPLICATE_ASSET: "同一批次内的物品明细不能重复",
+  ZERO_ADJUSTMENT: "库存调整数量不能为 0",
+  CLEARANCE_CANNOT_REPLENISH: "清仓批次不支持补货增加库存",
+  CANNOT_REMOVE_RESERVED_STOCK: "核减后实物在库不能低于买家已锁定的待发数量",
   STOCK_LIMIT: "库存总量不能超过 1,000,000",
-  INVALID_PICKUP_CODE: "提货码核验未通过：请核对买方出示的最新自提核销码",
+  INVALID_PICKUP_CODE: "提货码核验未通过，请核对买家出示的 8 位提货码",
   PICKUP_CODE_EXPIRED: "自提有效期已过，当前提货码已失效",
-  PICKUP_ALREADY_USED_OR_UNAVAILABLE: "该自提发货单已核销完成或当前状态不可核销",
-  AFTERSALES_BLOCKS_HANDOVER: "当前订单存在处理中的售后冻结，暂不可执行自提核销",
-  INVALID_AFTERSALES_STATE: "当前售后单状态不允许执行此操作，请刷新后查看最新进度",
-  AFTERSALES_NOT_APPROVED: "售后单需在审核通过或退货验货通过后才可发起退款",
-  PAYMENT_NOT_CONFIRMED: "关联订单尚未完成有效支付入账，无法发起退款",
-  INVALID_LISTING_STATE: "当前商品审核状态不允许执行此操作",
+  PICKUP_ALREADY_USED_OR_UNAVAILABLE: "该自提单已核销完成或当前不可核销",
+  AFTERSALES_BLOCKS_HANDOVER: "当前订单存在处理中的售后申请，暂不可核销提货",
+  INVALID_AFTERSALES_STATE: "售后单状态已更新，请刷新后查看最新进度",
+  AFTERSALES_NOT_APPROVED: "售后单审核通过或验货完成后方可发起退款",
+  PAYMENT_NOT_CONFIRMED: "关联订单尚未确认付款到账，无法发起退款",
+  INVALID_LISTING_STATE: "当前商品状态已变更，请刷新列表后重试",
 };
 
 export function formatMerchantError(
   error: unknown,
-  fallback = "提交失败，请检查输入后重试",
+  fallback = "提交未成功，请核对信息后重试",
 ): string {
   const typed = error as (Error & { code?: string }) | undefined;
   if (typed?.code && MERCHANT_ERROR_MESSAGES[typed.code]) {
@@ -107,10 +120,10 @@ async function withMerchantError<T>(fn: () => Promise<T>): Promise<T> {
 
 export async function uploadProductImage(file: File): Promise<string> {
   if (!file || file.size <= 8) {
-    throw new Error("图片文件为空或已损坏，请选择有效 PNG/JPEG 图片");
+    throw new Error("图片文件为空或已损坏，请选择有效 PNG/JPG 图片");
   }
   if (file.size > 2 * 1024 * 1024) {
-    throw new Error("单张图片不能超过 2MB");
+    throw new Error("单张图片不能超过 2MB，请压缩后上传");
   }
   const lower = file.name.toLowerCase();
   let mediaType = file.type;
@@ -120,7 +133,7 @@ export async function uploadProductImage(file: File): Promise<string> {
     mediaType = "image/png";
   }
   if (mediaType !== "image/png" && mediaType !== "image/jpeg") {
-    throw new Error("仅支持 PNG 或 JPEG 格式图片（最大 2MB）");
+    throw new Error("仅支持 PNG 或 JPG 格式图片（单张最大 2MB）");
   }
   const normalizedFile =
     file.type === mediaType
@@ -134,28 +147,22 @@ export async function uploadProductImage(file: File): Promise<string> {
   }
 }
 
+const unavailableEvidenceIds = new Set<string>();
+
 export async function fetchAuthorizedEvidenceUrl(
   evidenceId: string,
 ): Promise<string | null> {
-  if (!api.isLive() || !evidenceId) return null;
-  const configuredBase = (
-    (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? ""
-  ).replace(/\/$/, "");
-  const sessionToken =
-    sessionStorage.getItem("yifulu.market.console.token") ?? "";
-  if (!sessionToken) return null;
+  if (!evidenceId) return null;
+  const cached = api.getCachedEvidenceUrl(evidenceId);
+  if (cached) return cached;
+  if (!api.isLive() || unavailableEvidenceIds.has(evidenceId)) return null;
+  if (!api.hasSession()) return null;
   try {
-    const res = await fetch(
-      `${configuredBase}/api/evidence/${encodeURIComponent(evidenceId)}`,
-      {
-        headers: { Authorization: `Bearer ${sessionToken}` },
-        credentials: "include",
-      },
-    );
-    if (!res.ok) return null;
-    const blob = await res.blob();
-    return URL.createObjectURL(blob);
+    const objectUrl = await api.fetchEvidenceObjectUrl(evidenceId);
+    api.cacheEvidenceUrl(evidenceId, objectUrl);
+    return objectUrl;
   } catch {
+    unavailableEvidenceIds.add(evidenceId);
     return null;
   }
 }
@@ -168,6 +175,30 @@ export interface InventorySnapshot {
   reserved: number;
   sold: number;
   replenishable: boolean;
+}
+
+export interface MerchantWholesaleDetail {
+  id: string;
+  version: number;
+  merchantId: string;
+  spuId: string;
+  skuCode: string;
+  title: string;
+  category: string;
+  unit: string;
+  minOrderQty: number;
+  purchaseStep: number;
+  tiers: Array<{ threshold: number; unitPriceCents: number }>;
+  mixedGroupId: string;
+  deliveryMethods: DeliveryMethod[];
+  deliveryFeeCents: number;
+  description: string;
+  images: string[];
+  specs: Record<string, string>;
+  fulfillmentMode: FulfillmentMode;
+  supplierId: string;
+  supplierSkuCode: string;
+  supplierCostCents: number | null;
 }
 
 export interface ClearanceLotRecord {
@@ -185,6 +216,10 @@ export interface ClearanceLotRecord {
   deliveryMethods: DeliveryMethod[];
   deliveryFeeCents: number;
   expiresAt: string;
+  fulfillmentMode: FulfillmentMode;
+  supplierId: string;
+  supplierSkuCode: string;
+  supplierCostCents: number | null;
   lotVersion: number;
   listingState: ProductStatus;
   listingVersion: number;
@@ -279,6 +314,119 @@ const mapListingStatus = (rawState: unknown): ProductStatus => {
   if (value === "SUSPENDED") return "SUSPENDED";
   return "PENDING_REVIEW";
 };
+
+const normalizeWholesaleDetail = (raw: any): MerchantWholesaleDetail => {
+  const specs: Record<string, string> = {};
+  if (raw?.specs && typeof raw.specs === "object") {
+    for (const [key, val] of Object.entries(raw.specs)) {
+      if (key) specs[String(key)] = String(val ?? "");
+    }
+  }
+  const deliveryMethods: DeliveryMethod[] = Array.isArray(raw?.deliveryMethods)
+    ? raw.deliveryMethods.filter(
+        (m: unknown): m is DeliveryMethod => m === "SHIP" || m === "PICKUP",
+      )
+    : ["SHIP"];
+  const fulfillmentMode: FulfillmentMode =
+    raw?.fulfillmentMode === "SUPPLIER_DROPSHIP"
+      ? "SUPPLIER_DROPSHIP"
+      : "COMPANY_WAREHOUSE";
+  return {
+    id: String(raw?.id ?? ""),
+    version: Number(raw?.version ?? 0),
+    merchantId: String(raw?.merchantId ?? ""),
+    spuId: String(raw?.spuId ?? ""),
+    skuCode: String(raw?.skuCode ?? ""),
+    title: String(raw?.title ?? ""),
+    category: String(raw?.category ?? "GENERAL"),
+    unit: String(raw?.unit ?? "件"),
+    minOrderQty: Number(raw?.minOrderQty ?? 1),
+    purchaseStep: Number(raw?.purchaseStep ?? 1),
+    tiers: Array.isArray(raw?.tiers)
+      ? raw.tiers.map((tier: any) => ({
+          threshold: Number(tier.threshold ?? 1),
+          unitPriceCents: Number(tier.unitPriceCents ?? 0),
+        }))
+      : [],
+    mixedGroupId: String(raw?.mixedGroupId ?? ""),
+    deliveryMethods: deliveryMethods.length > 0 ? deliveryMethods : ["SHIP"],
+    deliveryFeeCents: Number(raw?.deliveryFeeCents ?? 0),
+    description: String(raw?.description ?? ""),
+    images: Array.isArray(raw?.images) ? raw.images.map(String) : [],
+    specs,
+    fulfillmentMode,
+    supplierId: String(raw?.supplierId ?? ""),
+    supplierSkuCode: String(raw?.supplierSkuCode ?? ""),
+    supplierCostCents:
+      raw?.supplierCostCents == null ? null : Number(raw.supplierCostCents),
+  };
+};
+
+export async function loadMerchantSuppliers(
+  merchantId: string,
+): Promise<SupplierItem[]> {
+  if (!api.isLive()) {
+    return [
+      {
+        id: "sup-demo-1",
+        version: 0,
+        merchantId,
+        name: "义乌源头日百直发一厂",
+        contactName: "陈厂长",
+        contactPhone: "13800138101",
+        state: "ACTIVE",
+        memberUserIds: [],
+        note: "16:00 前截单当日揽收",
+      },
+      {
+        id: "sup-demo-2",
+        version: 0,
+        merchantId,
+        name: "佛山精工五金代发云仓",
+        contactName: "周主管",
+        contactPhone: "13900139202",
+        state: "ACTIVE",
+        memberUserIds: [],
+        note: "默认发顺丰/中通快运",
+      },
+    ];
+  }
+  if (!merchantId) return [];
+  const page = await api.query<SupplierItem>("suppliers", "merchant", merchantId);
+  return page.items;
+}
+
+export async function loadMerchantOfferDetail(
+  offerId: string,
+): Promise<MerchantWholesaleDetail | null> {
+  if (!api.isLive() || !offerId) return null;
+  const raw = await api.resource<any>("offers", offerId).catch(() => null);
+  return raw ? normalizeWholesaleDetail(raw) : null;
+}
+
+export async function loadMerchantOffersMap(
+  merchantId: string,
+): Promise<Map<string, MerchantWholesaleDetail>> {
+  const map = new Map<string, MerchantWholesaleDetail>();
+  if (!api.isLive() || !merchantId) return map;
+  const page = await api
+    .query<any>("offers", "merchant", merchantId)
+    .catch(() => ({ items: [] as any[] }));
+  for (const raw of page.items) {
+    const detail = normalizeWholesaleDetail(raw);
+    if (detail.id) map.set(detail.id, detail);
+  }
+  return map;
+}
+
+export async function reviseMerchantWholesale(
+  payload: CommandPayloads["wholesale.revise"],
+): Promise<MerchantWholesaleDetail> {
+  const raw = await withMerchantError(() =>
+    api.runCommand<"wholesale.revise", any>("wholesale.revise", payload),
+  );
+  return normalizeWholesaleDetail(raw);
+}
 
 export async function loadSceneCategories(
   scene: "WHOLESALE" | "CLEARANCE",
@@ -385,6 +533,10 @@ export async function loadMerchantClearanceLots(
         : [];
       const fallbackOnHand =
         saleMode === "TAKE_ALL" ? 1 : Number(assets[0]?.quantity ?? 0);
+      const fulfillmentMode: FulfillmentMode =
+        lot.fulfillmentMode === "SUPPLIER_DROPSHIP"
+          ? "SUPPLIER_DROPSHIP"
+          : "COMPANY_WAREHOUSE";
       return {
         lotId: String(lot.id ?? targetId),
         listingId: String(listing.id),
@@ -422,6 +574,11 @@ export async function loadMerchantClearanceLots(
           : [],
         deliveryFeeCents: Number(lot.deliveryFeeCents ?? 0),
         expiresAt: String(lot.expiresAt ?? ""),
+        fulfillmentMode,
+        supplierId: String(lot.supplierId ?? ""),
+        supplierSkuCode: String(lot.supplierSkuCode ?? ""),
+        supplierCostCents:
+          lot.supplierCostCents == null ? null : Number(lot.supplierCostCents),
         lotVersion: Number(lot.version ?? 0),
         listingState: mapListingStatus(listing.state),
         listingVersion: Number(listing.version ?? 0),
@@ -535,6 +692,17 @@ export async function loadMerchantPickupPoints(
         address: "深圳市福田区华强北路 101 号",
         contactPhone: "0755-88880001",
         businessHours: "09:00-21:00",
+        enabled: true,
+        updatedAt: new Date().toISOString(),
+      },
+      {
+        id: "pp-demo-2",
+        version: 0,
+        merchantId,
+        name: "龙岗平湖仓储二店",
+        address: "深圳市龙岗区平湖华南城二号仓",
+        contactPhone: "0755-88880002",
+        businessHours: "08:30-18:00",
         enabled: true,
         updatedAt: new Date().toISOString(),
       },
