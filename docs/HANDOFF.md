@@ -80,9 +80,9 @@ python tools/run_demo.py
 
 ### 批发进货车
 
-`cart.change` → `GET /api/cart` → `checkout.preview` → `order.place`
+`cart.batchChange`（或单品 `cart.change`）→ `GET /api/cart` → `checkout.preview(fromCart=true)` → `order.place`
 
-混合批次门槛由 `MixedBatchPolicy` 校验，最终价格由服务端重新计算。
+多规格批量加购通过 `cart.batchChange` 在单事务内原子校验与写入；从进货车发起结算时 `order.place` 在同一事务内按成交件数原子扣减进货车（保留并发新增差额）；混合批次门槛由 `MixedBatchPolicy` 校验，最终价格由服务端重新计算，价格变动需买家二次确认。
 
 ### 付款与退款
 
@@ -144,18 +144,20 @@ Idempotency-Key: <uuid>
 鉴权 → 幂等回执检查 → 领域修改 → 审计 → Outbox → 原子提交
 ```
 
-查询视图使用 `/api/query?view=...` 和 `/api/resources/{kind}/{id}`。
+查询视图使用 `/api/query?view=...`（支持 `enrich=true` 批量聚合读取与 `cursor` 游标分页）和 `/api/resources/{kind}/{id}`；门店 8 位提货码单步核查使用 `POST /api/pickup-code/lookup`（内置防爆破限流）。
 新增视图时必须在 `ReadView`、对应查询服务、OpenAPI 生成和客户端类型中同步声明。
 命令路由由 `CommandCatalog` 组合 `Merchant/Listing/Commerce/Payment/Fulfillment/AfterSales/Governance` 注册表；不要在 `ApiRouter` 中重新堆叠路由。
 
 ## 7. 验证顺序
 
 ```bash
-python tools/check_delivery.py
+python tools/build_console.py --skip-install
 python tools/verify.py
 node verification/js/client-verification.cjs
 python tools/http_acceptance.py --spawn
+node verification/js/live-behavioral-e2e.cjs --spawn
 mvn -B -ntp clean verify
+python tools/check_delivery.py --require-results
 ```
 
 MySQL 和多实例验证需要单独提供 `*_test` 数据库。Mock 微信只验证密码协议和状态机，不代表实付。

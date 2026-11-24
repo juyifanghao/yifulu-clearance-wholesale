@@ -151,13 +151,24 @@ export function InvoiceRequestModal({
             p.invoiceType === existingInvoice.invoiceType,
         )
       : undefined;
-    setSelectedProfileId(
-      matchedProfile
-        ? matchedProfile.id
-        : profiles.length > 0
-          ? profiles[0].id
-          : "NEW",
-    );
+    if (matchedProfile) {
+      setSelectedProfileId(matchedProfile.id);
+    } else if (existingInvoice) {
+      setSelectedProfileId("NEW");
+      setInvType(existingInvoice.invoiceType === "SPECIAL" ? "SPECIAL" : "NORMAL");
+      setInvBuyerKind(
+        existingInvoice.buyerKind === "PERSONAL" ? "PERSONAL" : "ENTERPRISE",
+      );
+      setInvTitle(existingInvoice.title || "");
+      setInvTaxId(existingInvoice.taxId || "");
+      setInvEmail(existingInvoice.email || "");
+      setInvBankName(existingInvoice.bankName || "");
+      setInvBankAccount(existingInvoice.bankAccount || "");
+      setInvRegAddress(existingInvoice.registerAddress || "");
+      setInvRegPhone(existingInvoice.registerPhone || "");
+    } else {
+      setSelectedProfileId(profiles.length > 0 ? profiles[0].id : "NEW");
+    }
   }, [order, existingInvoice, profiles]);
 
   useEffect(() => {

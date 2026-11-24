@@ -452,6 +452,10 @@ export interface InvoiceRequestItem {
   title: string;
   taxId?: string;
   email?: string;
+  bankName?: string;
+  bankAccount?: string;
+  registerAddress?: string;
+  registerPhone?: string;
   state: string;
   invoiceNo?: string;
   evidenceId?: string;
