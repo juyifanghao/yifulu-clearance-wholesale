@@ -5,11 +5,11 @@
     <view class="brand-bar">
       <view>
         <text class="brand-title">易富路批采</text>
-        <text class="brand-sub">源头好货 · 尾货清仓</text>
+        <text class="brand-sub">源头批发 · 尾货清仓</text>
       </view>
       <view class="brand-links">
-        <navigator class="hero-pill" url="/pages/quotes/index">我的议价</navigator>
-        <navigator class="hero-pill" url="/pages/login/index">{{loggedIn ? '已登录' : '去登录'}}</navigator>
+        <navigator class="hero-pill" url="/pages/quotes/index">议价/看货</navigator>
+        <navigator class="hero-pill {{loggedIn ? 'hero-pill-user' : ''}}" url="/pages/login/index">{{loggedIn ? (accountText || '采购账号') : '登录'}}</navigator>
       </view>
     </view>
     <view class="search-bar">
@@ -17,30 +17,39 @@
       <view wx:if="{{q}}" class="search-clear" bindtap="clearSearch">清空</view>
       <view class="search-btn" bindtap="search">搜索</view>
     </view>
-    <view class="trust-bar">
-      <text>源头直供</text>
-      <text>·</text>
-      <text>阶梯低价</text>
-      <text>·</text>
-      <text>门店自提免邮</text>
-      <text>·</text>
-      <text>实拍披露</text>
-    </view>
   </view>
 
   <view class="container">
-    <view class="entries">
-      <view class="entry entry-wholesale" bindtap="openWholesale">
-        <view class="entry-badge">拿货必逛</view>
-        <view class="entry-title">源头好货批发</view>
-        <view class="entry-desc">多买多省 · 支持同店混批</view>
-        <view class="entry-go">进入批发频道 ›</view>
+    <view wx:if="{{searchHistory.length && !q}}" class="history-bar">
+      <view class="history-head">
+        <text>最近搜索</text>
+        <text bindtap="clearHistory">清空</text>
       </view>
-      <view class="entry entry-clearance" bindtap="openClearance">
-        <view class="entry-badge">超值捡漏</view>
-        <view class="entry-title">企业尾货清仓</view>
-        <view class="entry-desc">整批买断 · 看货在线议价</view>
-        <view class="entry-go">进入清仓频道 ›</view>
+      <view class="history-list">
+        <text wx:for="{{searchHistory}}" wx:key="*this" class="history-chip" data-q="{{item}}" bindtap="pickHistory">{{item}}</text>
+      </view>
+    </view>
+
+    <view class="entries-compact">
+      <view class="entry-compact entry-wholesale" bindtap="openWholesale">
+        <view>
+          <view class="entry-compact-title">
+            <text>源头批发</text>
+            <text class="moq-pill">混批阶梯价</text>
+          </view>
+          <view class="entry-compact-sub">一键加进货车 · 满量立减</view>
+        </view>
+        <view class="entry-arrow-pill">›</view>
+      </view>
+      <view class="entry-compact entry-clearance" bindtap="openClearance">
+        <view>
+          <view class="entry-compact-title">
+            <text>尾货清仓</text>
+            <text class="sub-pill sub-pill-red">可议价</text>
+          </view>
+          <view class="entry-compact-sub">实拍披露 · 约看货买断</view>
+        </view>
+        <view class="entry-arrow-pill">›</view>
       </view>
     </view>
 
@@ -49,18 +58,31 @@
       <view wx:for="{{categories}}" wx:key="code" class="chip {{category === item.code ? 'active' : ''}}" data-code="{{item.code}}" bindtap="pickCategory">{{item.name}}</view>
     </scroll-view>
 
-    <view class="section-head">
-      <view class="section-title">{{q ? '「' + q + '」优选货源' : '精选源头货盘'}}</view>
-      <view class="row-inline">
-        <text class="chip {{scene === '' ? 'active' : ''}}" style="margin:0;padding:6rpx 20rpx;font-size:22rpx" data-scene="" bindtap="pickScene">全部</text>
-        <text class="chip {{scene === 'WHOLESALE' ? 'active' : ''}}" style="margin:0;padding:6rpx 20rpx;font-size:22rpx" data-scene="WHOLESALE" bindtap="pickScene">批发</text>
-        <text class="chip {{scene === 'CLEARANCE' ? 'active' : ''}}" style="margin:0;padding:6rpx 20rpx;font-size:22rpx" data-scene="CLEARANCE" bindtap="pickScene">清仓</text>
+    <view class="sticky-filter-wrap">
+      <view class="filter-bar">
+        <view class="filter-group">
+          <view class="filter-item {{sortBy === 'DEFAULT' ? 'active' : ''}}" bindtap="resetSort">综合</view>
+          <view class="filter-item {{sortBy === 'PRICE_ASC' || sortBy === 'PRICE_DESC' ? 'active' : ''}}" bindtap="togglePriceSort">
+            <text>价格</text>
+            <text>{{sortBy === 'PRICE_ASC' ? '↑' : (sortBy === 'PRICE_DESC' ? '↓' : '↕')}}</text>
+          </view>
+          <view class="filter-toggle {{onlyInStock ? 'active' : ''}}" bindtap="toggleInStock">仅看现货</view>
+        </view>
+        <view class="row-inline">
+          <text class="chip chip-compact {{scene === '' ? 'active' : ''}}" data-scene="" bindtap="pickScene">全部</text>
+          <text class="chip chip-compact {{scene === 'WHOLESALE' ? 'active' : ''}}" data-scene="WHOLESALE" bindtap="pickScene">批发</text>
+          <text class="chip chip-compact {{scene === 'CLEARANCE' ? 'active' : ''}}" data-scene="CLEARANCE" bindtap="pickScene">清仓</text>
+        </view>
       </view>
     </view>
 
     <template is="pageState" data="{{authState, error, errorRef}}"/>
     <view wx:if="{{error}}" class="load-more" bindtap="search">点击重新加载</view>
-    <view wx:if="{{loaded && !busy && !items.length}}" class="empty">暂无符合筛选条件的在售货源</view>
+
+    <block wx:if="{{busy && !items.length}}">
+      <template is="goodsSkeleton"/>
+    </block>
+    <view wx:elif="{{loaded && !busy && !items.length}}" class="empty">暂无符合筛选条件的在售货源</view>
 
     <view wx:if="{{items.length}}" class="goods-grid">
       <block wx:for="{{items}}" wx:key="id">
@@ -68,8 +90,8 @@
       </block>
     </view>
 
-    <view wx:if="{{busy}}" class="load-more">正在加载优选货源…</view>
+    <view wx:if="{{busy && items.length}}" class="load-more">正在加载更多货源…</view>
     <view wx:elif="{{cursor}}" class="load-more" bindtap="more">上滑或点击加载更多</view>
-    <view wx:elif="{{items.length}}" class="load-more">— 已展示全部精选货源 —</view>
+    <view wx:elif="{{items.length}}" class="load-more">— 已展示全部货源 —</view>
   </view>
 </view>

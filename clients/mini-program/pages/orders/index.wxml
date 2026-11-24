@@ -1,19 +1,44 @@
 <import src="/templates/state.wxml"/>
 <view class="page">
-  <view wx:if="{{userId}}" class="account">
-    <view>
-      <view style="font-weight:700;font-size:27rpx">已登录买家 · {{accountText}}</view>
-      <view class="muted" style="margin-top:2rpx">可随时查看订单物流、提货码与议价单</view>
+  <view wx:if="{{userId}}" class="buyer-hub">
+    <view class="buyer-hub-top">
+      <view class="group-head-left">
+        <view class="buyer-avatar">{{accountInitial || '采'}}</view>
+        <view>
+          <view class="buyer-name">采购中心 · {{accountText}}</view>
+          <view class="buyer-sub">源头批发 · 清仓直购 · 门店自提</view>
+        </view>
+      </view>
+      <text class="hero-pill">已认证</text>
     </view>
-    <view class="row-inline">
-      <navigator class="btn btn-sm btn-ghost" url="/pages/invoices/index">我的发票</navigator>
-      <navigator class="btn btn-sm btn-ghost" url="/pages/quotes/index">议价单</navigator>
-      <navigator class="btn btn-sm btn-outline" url="/pages/login/index">切换账号</navigator>
+
+    <view class="service-grid">
+      <navigator class="service-cell" url="/pages/quotes/index">
+        <view class="service-cell-icon">议</view>
+        <view class="service-cell-label">议价/看货</view>
+        <view wx:if="{{quoteBadge > 0}}" class="service-badge">{{quoteBadge}}</view>
+      </navigator>
+      <navigator class="service-cell" url="/pages/aftersales/index">
+        <view class="service-cell-icon">退</view>
+        <view class="service-cell-label">售后/退款</view>
+        <view wx:if="{{aftersalesBadge > 0}}" class="service-badge">{{aftersalesBadge}}</view>
+      </navigator>
+      <navigator class="service-cell" url="/pages/invoices/index">
+        <view class="service-cell-icon">票</view>
+        <view class="service-cell-label">发票抬头</view>
+      </navigator>
+      <navigator class="service-cell" url="/pages/login/index">
+        <view class="service-cell-icon">号</view>
+        <view class="service-cell-label">切换账号</view>
+      </navigator>
     </view>
   </view>
 
   <view wx:if="{{authState !== 'LOGIN_REQUIRED'}}" class="tabs">
-    <view wx:for="{{tabs}}" wx:key="code" class="tab {{stateFilter === item.code ? 'active' : ''}}" data-code="{{item.code}}" bindtap="pickTab">{{item.name}}</view>
+    <view wx:for="{{tabs}}" wx:key="code" class="tab {{stateFilter === item.code ? 'active' : ''}}" data-code="{{item.code}}" bindtap="pickTab">
+      <text>{{item.name}}</text>
+      <text wx:if="{{item.code && tabCounts[item.code] > 0}}" class="tab-count">{{tabCounts[item.code]}}</text>
+    </view>
   </view>
 
   <template is="pageState" data="{{authState, error, errorRef}}"/>
@@ -26,22 +51,28 @@
   <view wx:for="{{items}}" wx:key="id" class="order-card" data-id="{{item.id}}" bindtap="openOrder">
     <view class="order-head">
       <view class="row-inline">
-        <text class="tag {{item.scene === 'CLEARANCE' ? 'tag-red' : 'tag-orange'}}" style="margin:0">{{item.sceneText}}</text>
-        <text wx:if="{{item.deliveryText}}" class="tag {{item.isPickup ? 'tag-blue' : 'tag-gray'}}" style="margin:0">{{item.deliveryText}}</text>
+        <text class="tag {{item.scene === 'CLEARANCE' ? 'tag-red' : 'tag-orange'}}">{{item.sceneText}}</text>
+        <text wx:if="{{item.deliveryText}}" class="tag {{item.isPickup ? 'tag-blue' : 'tag-gray'}}">{{item.deliveryText}}</text>
         <text class="ref-no">订单号 {{item.shortNo}}</text>
       </view>
       <text class="state-pill {{item.stateTone === 'done' ? 'state-pill-done' : (item.stateTone === 'muted' ? 'state-pill-muted' : '')}}">
-        {{item.subStatusText || item.stateText}}
+        {{item.stateText}}
       </text>
     </view>
 
     <view wx:if="{{item.isPickup && item.pickupPointSummary}}" class="pickup-brief" style="margin:0 0 12rpx">
-      <text style="font-size:23rpx;color:#4e5969">自提门店：{{item.pickupPointSummary}}</text>
+      <text class="subtext">自提门店：{{item.pickupPointSummary}}</text>
     </view>
 
-    <view wx:for="{{item.previewLines}}" wx:for-item="line" wx:key="lineId" class="row-between" style="padding:10rpx 0">
-      <view class="goods-title" style="flex:1;font-size:26rpx">{{line.title}}</view>
-      <view class="subtext" style="font-weight:600">×{{line.quantity}} · ¥{{line.goodsText}}</view>
+    <view wx:for="{{item.previewLines}}" wx:for-item="line" wx:key="lineId" class="order-line-row">
+      <image wx:if="{{line.thumb}}" class="order-thumb" src="{{line.thumb}}" mode="aspectFill"/>
+      <view class="line-body">
+        <view class="goods-title">{{line.title}}</view>
+        <view class="row-between" style="margin-top:6rpx">
+          <text class="muted">数量 ×{{line.quantity}}</text>
+          <text class="subtext" style="font-weight:700">¥{{line.goodsText}}</text>
+        </view>
+      </view>
     </view>
     <view wx:if="{{item.moreLineCount}}" class="muted">等共 {{item.lines.length}} 款商品</view>
 

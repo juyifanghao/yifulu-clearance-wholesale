@@ -24,6 +24,7 @@ function invoiceStateClass(st) {
 
 function decorateInvoice(x) {
   return Object.assign({}, x, {
+    orderShortNo: "#" + ui.shortId(x.orderId),
     amountText: money(x.amountCents),
     stateText: ui.label("invoiceState", x.state),
     stateClass: invoiceStateClass(x.state),
@@ -80,6 +81,7 @@ Page({
     records: [],
     profiles: [],
     formOpen: false,
+    canChooseInvoiceTitle: typeof wx.chooseInvoiceTitle === "function",
     editingId: "",
     form: emptyForm(),
     loaded: false,
@@ -89,9 +91,13 @@ Page({
     authState: "",
   },
   onLoad(options) {
+    const init = {
+      canChooseInvoiceTitle: typeof wx.chooseInvoiceTitle === "function",
+    };
     if (options && options.tab === "profiles") {
-      this.setData({ tab: "profiles" });
+      init.tab = "profiles";
     }
+    this.setData(init);
   },
   onShow() {
     if (api.requireLogin()) this.load();
@@ -105,6 +111,7 @@ Page({
       if (typeof wx.stopPullDownRefresh === "function") wx.stopPullDownRefresh();
     });
   },
+  noop() {},
   switchTab(e) {
     const tab = e.currentTarget.dataset.tab || "records";
     this.setData({ tab, error: "", errorRef: "" });
@@ -128,10 +135,49 @@ Page({
     this.setData({
       tab: "profiles",
       formOpen: true,
+      canChooseInvoiceTitle: typeof wx.chooseInvoiceTitle === "function",
       editingId: "",
       form: emptyForm(),
       error: "",
       errorRef: "",
+    });
+  },
+  importWechatInvoice() {
+    if (typeof wx.chooseInvoiceTitle !== "function") return;
+    wx.chooseInvoiceTitle({
+      success: (res) => {
+        const isEnterprise =
+          String(res.type) === "0" || Boolean(res.taxNumber);
+        const curForm = this.data.formOpen ? this.data.form : emptyForm();
+        const hasSpecial = Boolean(
+          res.bankName &&
+            res.bankAccount &&
+            res.companyAddress &&
+            res.telephone,
+        );
+        const invoiceType =
+          curForm.invoiceType === "SPECIAL" && isEnterprise
+            ? "SPECIAL"
+            : hasSpecial && isEnterprise && !this.data.formOpen
+              ? "SPECIAL"
+              : "NORMAL";
+        this.setData({
+          tab: "profiles",
+          formOpen: true,
+          form: Object.assign({}, curForm, {
+            invoiceType,
+            buyerKind: isEnterprise ? "ENTERPRISE" : "PERSONAL",
+            title: res.title || "",
+            taxId: res.taxNumber || "",
+            bankName: res.bankName || "",
+            bankAccount: res.bankAccount || "",
+            registerAddress: res.companyAddress || "",
+            registerPhone: res.telephone || "",
+          }),
+          error: "",
+          errorRef: "",
+        });
+      },
     });
   },
   openEdit(e) {
@@ -158,13 +204,20 @@ Page({
     });
   },
   cancelForm() {
-    this.setData({ formOpen: false, editingId: "", form: emptyForm(), error: "", errorRef: "" });
+    this.setData({
+      formOpen: false,
+      editingId: "",
+      form: emptyForm(),
+      error: "",
+      errorRef: "",
+    });
   },
   pickInvoiceType(e) {
     const invoiceType = e.currentTarget.dataset.value || "NORMAL";
     const form = Object.assign({}, this.data.form, {
       invoiceType,
-      buyerKind: invoiceType === "SPECIAL" ? "ENTERPRISE" : this.data.form.buyerKind,
+      buyerKind:
+        invoiceType === "SPECIAL" ? "ENTERPRISE" : this.data.form.buyerKind,
     });
     this.setData({ form });
   },
@@ -210,7 +263,10 @@ Page({
       );
       this.setData({ formOpen: false, editingId: "", form: emptyForm() });
       if (typeof wx.showToast === "function") {
-        wx.showToast({ title: editingId ? "抬头已更新" : "抬头已保存", icon: "none" });
+        wx.showToast({
+          title: editingId ? "抬头已更新" : "抬头已保存",
+          icon: "none",
+        });
       }
     }).then(() => {
       if (!this.data.error) return this.load();
@@ -238,6 +294,11 @@ Page({
     }).then(() => {
       if (!this.data.error) return this.load();
     });
+  },
+  copyText(e) {
+    const text = e.currentTarget.dataset.text;
+    const label = e.currentTarget.dataset.label || "已复制";
+    if (text) ui.copyText(text, label);
   },
   openPdf(e) {
     const evidenceId = e.currentTarget.dataset.evidenceId;

@@ -5,11 +5,15 @@ const SCENE = "WHOLESALE";
 Page({
   data: {
     scene: SCENE,
+    rawItems: [],
     items: [],
     categories: [],
     names: {},
     category: "",
     q: "",
+    sortBy: "DEFAULT",
+    onlyInStock: false,
+    searchHistory: [],
     cursor: "",
     loaded: false,
     busy: false,
@@ -18,10 +22,14 @@ Page({
     authState: "",
   },
   onLoad(o) {
-    if (o && o.q) this.setData({ q: o.q });
+    const init = { searchHistory: ui.getSearchHistory() };
+    if (o && o.q) init.q = o.q;
+    this.setData(init);
     this.search();
   },
   onShow() {
+    this.setData({ searchHistory: ui.getSearchHistory() });
+    ui.refreshCartBadge();
     const pending = wx.getStorageSync("market.pending.search");
     if (pending && pending.scene === SCENE) {
       wx.removeStorageSync("market.pending.search");
@@ -37,6 +45,13 @@ Page({
   onReachBottom() {
     if (this.data.cursor) this.more();
   },
+  applyView(rawList, extra) {
+    const items = ui.filterAndSortListings(rawList, {
+      sortBy: this.data.sortBy,
+      onlyInStock: this.data.onlyInStock,
+    });
+    this.setData(Object.assign({ rawItems: rawList, items }, extra || {}));
+  },
   input(e) {
     this.setData({ q: e.detail.value });
   },
@@ -44,12 +59,44 @@ Page({
     this.setData({ q: "" });
     return this.search();
   },
+  pickHistory(e) {
+    const kw = e.currentTarget.dataset.q || "";
+    if (!kw) return Promise.resolve();
+    this.setData({ q: kw });
+    return this.search();
+  },
+  clearHistory() {
+    this.setData({ searchHistory: ui.clearSearchHistory() });
+  },
   pickCategory(e) {
     this.setData({ category: e.currentTarget.dataset.code || "" });
     return this.search();
   },
+  resetSort() {
+    if (this.data.sortBy === "DEFAULT") return;
+    this.setData({ sortBy: "DEFAULT" });
+    this.applyView(this.data.rawItems);
+  },
+  togglePriceSort() {
+    const next =
+      this.data.sortBy === "PRICE_ASC" ? "PRICE_DESC" : "PRICE_ASC";
+    this.setData({ sortBy: next });
+    this.applyView(this.data.rawItems);
+  },
+  toggleInStock() {
+    const next = !this.data.onlyInStock;
+    this.setData({ onlyInStock: next });
+    const items = ui.filterAndSortListings(this.data.rawItems, {
+      sortBy: this.data.sortBy,
+      onlyInStock: next,
+    });
+    this.setData({ items });
+  },
   search() {
-    this.setData({ items: [], cursor: "" });
+    if (this.data.q && String(this.data.q).trim()) {
+      this.setData({ searchHistory: ui.saveSearchHistory(this.data.q) });
+    }
+    this.setData({ rawItems: [], items: [], cursor: "" });
     return this.load("");
   },
   more() {
@@ -70,14 +117,17 @@ Page({
             cursor,
           }),
       );
-      this.setData({
-        items: (cursor ? this.data.items : []).concat(
-          (p.items || []).map((x) => ui.decorateListing(x, this.data.names)),
-        ),
+      const nextRaw = (cursor ? this.data.rawItems : []).concat(
+        (p.items || []).map((x) => ui.decorateListing(x, this.data.names)),
+      );
+      this.applyView(nextRaw, {
         cursor: p.nextCursor || "",
         loaded: true,
       });
     });
+  },
+  quickAction(e) {
+    return ui.quickAddToCart(this, e);
   },
   openDetail(e) {
     ui.go(

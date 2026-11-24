@@ -120,7 +120,54 @@ function decorateShipment(s) {
   });
 }
 
-function decorateOrderDetail(o) {
+function buildProgressSteps(o, orderShipments) {
+  if (
+    o.state === "CANCELLED" ||
+    o.state === "CLOSED" ||
+    o.state === "CLOSING" ||
+    o.state === "PAYMENT_EXCEPTION"
+  ) {
+    return [];
+  }
+  const isPickup = o.delivery && o.delivery.method === "PICKUP";
+  const paid = o.paymentState === "PAID";
+  const completed = o.state === "COMPLETED";
+  const shippedMap = o.shipped || {};
+  const hasShippedQty = Object.keys(shippedMap).some(
+    (k) => Number(shippedMap[k] || 0) > 0,
+  );
+  const hasShipmentRecord = Array.isArray(orderShipments) && orderShipments.length > 0;
+  const fulfilled = hasShippedQty || hasShipmentRecord || completed;
+
+  return [
+    {
+      label: "提交订单",
+      status: paid || fulfilled || completed ? "done" : "current",
+    },
+    {
+      label: "付款确认",
+      status: paid ? "done" : "current",
+    },
+    {
+      label: isPickup ? "门店备妥" : "商家发货",
+      status: fulfilled
+        ? "done"
+        : paid
+          ? "current"
+          : "",
+    },
+    {
+      label: "签收完结",
+      status: completed
+        ? "done"
+        : fulfilled
+          ? "current"
+          : "",
+    },
+  ];
+}
+
+function decorateOrderDetail(o, orderShipments) {
   const d = o.delivery || {};
   const isPickup = d.method === "PICKUP";
   const deliveryBadge = isPickup
@@ -129,16 +176,21 @@ function decorateOrderDetail(o) {
       ? "快递物流"
       : "";
   const lines = (o.lines || []).map((x) =>
-    Object.assign({}, x, { goodsText: money(x.goodsCents) }),
+    Object.assign({}, x, {
+      goodsText: money(x.goodsCents),
+      thumb: ui.snapshotThumb(x),
+    }),
   );
   const goodsCents =
     o.goodsCents !== undefined && o.goodsCents !== null
       ? o.goodsCents
       : o.totalCents;
   const freightCents = o.freightCents || 0;
+  const displayState =
+    o.state === "ACTIVE" ? ui.orderStateText(o) : state(o.state);
   return Object.assign({}, o, {
     shortNo: "#" + ui.shortId(o.id),
-    stateText: state(o.state),
+    stateText: displayState,
     paymentStateText: state(o.paymentState),
     sceneText: o.scene ? ui.label("sceneShort", o.scene) : "",
     goodsCents,
@@ -147,15 +199,31 @@ function decorateOrderDetail(o) {
     freightText: money(freightCents),
     totalText: money(o.totalCents),
     createdText: ui.timeText(o.createdAt),
-    payDeadlineText: ui.timeText(o.payDeadline),
+    payDeadlineText: ui.timeText(o.payDeadline || o.expiresAt),
     isPickup,
     deliveryBadge,
     pickupPointName: isPickup ? d.pickupPointName || "" : "",
     pickupAddress: d.address || "",
     pickupPointPhone: isPickup ? d.pickupPointPhone || "" : "",
     pickupPointHours: isPickup ? d.pickupPointHours || "" : "",
+    progressSteps: buildProgressSteps(o, orderShipments),
     lines,
   });
+}
+
+function calcAfterSalesAmountText(x) {
+  if (!x) return "";
+  if (x.amountCents !== undefined && x.amountCents !== null) {
+    return money(x.amountCents);
+  }
+  if (x.allocation && typeof x.allocation === "object") {
+    const centsMap = x.allocation.cents || {};
+    const sum =
+      Object.keys(centsMap).reduce((acc, k) => acc + Number(centsMap[k] || 0), 0) +
+      Number(x.allocation.freightCents || 0);
+    return money(sum);
+  }
+  return "";
 }
 
 function buildSnapshotView(line) {
@@ -242,7 +310,9 @@ Page({
     invoice: null,
     invoiceProfiles: [],
     merchantSellerType: "",
+    shopServicePhone: "",
     invoiceFormOpen: false,
+    canChooseInvoiceTitle: typeof wx.chooseInvoiceTitle === "function",
     selectedProfileId: "__INLINE__",
     invoiceForm: emptyInvoiceForm(),
     trackingByShipment: {},
@@ -258,7 +328,10 @@ Page({
     pickup: "",
   },
   onLoad(o) {
-    this.setData({ id: (o && o.id) || "" });
+    this.setData({
+      id: (o && o.id) || "",
+      canChooseInvoiceTitle: typeof wx.chooseInvoiceTitle === "function",
+    });
   },
   onShow() {
     if (api.requireLogin()) this.load();
@@ -272,6 +345,7 @@ Page({
       if (typeof wx.stopPullDownRefresh === "function") wx.stopPullDownRefresh();
     });
   },
+  noop() {},
   load() {
     return run(this, async () => {
       const [o, h, sh, pa, af, invs, profs] = await Promise.all([
@@ -288,13 +362,15 @@ Page({
           .catch(() => []),
       ]);
       let merchantSellerType = "";
+      let shopServicePhone = "";
       if (o && o.merchantId) {
         try {
           const shop = await api.request(
             "/api/shops/" + encodeURIComponent(o.merchantId),
           );
-          if (shop && shop.sellerType) {
-            merchantSellerType = shop.sellerType;
+          if (shop) {
+            merchantSellerType = shop.sellerType || "";
+            shopServicePhone = shop.servicePhone || "";
           }
         } catch (ignored) {
           merchantSellerType = "";
@@ -303,27 +379,32 @@ Page({
       const simulator = Boolean(
         h.wechatPaySimulator || h.wechatPayMode === "SIMULATOR",
       );
-      const rawPayment = pa.find((x) => x.orderId === o.id) || null;
+      const orderShipments = (sh || [])
+        .filter((x) => x.orderId === o.id)
+        .map(decorateShipment);
+      const rawPayment = (pa || []).find((x) => x.orderId === o.id) || null;
       const rawInvoice = (invs || []).find((x) => x.orderId === o.id) || null;
       const activeProfiles = (profs || [])
         .filter((x) => x.state === "ACTIVE")
         .map(decorateProfile);
       this.setData({
-        order: decorateOrderDetail(o),
-        shipments: sh.filter((x) => x.orderId === o.id).map(decorateShipment),
+        order: decorateOrderDetail(o, orderShipments),
+        shipments: orderShipments,
         payment: decoratePayment(rawPayment),
-        refunds: af
+        refunds: (af || [])
           .filter((x) => x.orderId === o.id)
           .map((x) =>
             Object.assign({}, x, {
               shortNo: "#" + ui.shortId(x.id),
               stateText: state(x.state),
               typeText: x.type ? ui.label("aftersalesType", x.type) : "",
+              amountText: calcAfterSalesAmountText(x),
             }),
           ),
         invoice: decorateInvoice(rawInvoice),
         invoiceProfiles: activeProfiles,
         merchantSellerType,
+        shopServicePhone,
         logisticsTrackingConfigured: Boolean(h.logisticsTrackingConfigured),
         bank: Boolean(h.bankTransfer),
         // 演示模拟通道独立展示，绝不触发 wx.requestPayment，也不冒充真实微信收银台。
@@ -374,7 +455,7 @@ Page({
           events: [],
           error:
             err && err.code === "LOGISTICS_TRACKING_NOT_CONFIGURED"
-              ? "当前环境暂未开通实时物流轨迹查询，请凭运单号前往快递公司查询"
+              ? "当前环境暂未开通实时物流轨迹查询，请复制运单号前往快递官网查询"
               : (err && err.message) || "暂无法获取物流轨迹，请稍后重试",
         };
         this.setData({ trackingByShipment: next });
@@ -384,6 +465,7 @@ Page({
     const profiles = this.data.invoiceProfiles || [];
     this.setData({
       invoiceFormOpen: true,
+      canChooseInvoiceTitle: typeof wx.chooseInvoiceTitle === "function",
       selectedProfileId: profiles.length ? profiles[0].id : "__INLINE__",
       invoiceForm: emptyInvoiceForm(),
       error: "",
@@ -392,6 +474,33 @@ Page({
   },
   closeInvoiceForm() {
     this.setData({ invoiceFormOpen: false, error: "", errorRef: "" });
+  },
+  importWechatInvoice() {
+    if (typeof wx.chooseInvoiceTitle !== "function") return;
+    wx.chooseInvoiceTitle({
+      success: (res) => {
+        const isEnterprise =
+          String(res.type) === "0" || Boolean(res.taxNumber);
+        const curType = this.data.invoiceForm.invoiceType || "NORMAL";
+        const invoiceType =
+          curType === "SPECIAL" && isEnterprise ? "SPECIAL" : "NORMAL";
+        this.setData({
+          selectedProfileId: "__INLINE__",
+          invoiceForm: Object.assign({}, this.data.invoiceForm, {
+            invoiceType,
+            buyerKind: isEnterprise ? "ENTERPRISE" : "PERSONAL",
+            title: res.title || "",
+            taxId: res.taxNumber || "",
+            bankName: res.bankName || "",
+            bankAccount: res.bankAccount || "",
+            registerAddress: res.companyAddress || "",
+            registerPhone: res.telephone || "",
+          }),
+          error: "",
+          errorRef: "",
+        });
+      },
+    });
   },
   pickInvoiceProfile(e) {
     const id = e.currentTarget.dataset.id || "__INLINE__";
@@ -481,12 +590,28 @@ Page({
     ui.go("/pages/invoices/index?tab=profiles");
   },
   copyOrderNo() {
-    if (
-      this.data.order &&
-      this.data.order.id &&
-      typeof wx.setClipboardData === "function"
-    ) {
-      wx.setClipboardData({ data: this.data.order.id });
+    if (this.data.order && this.data.order.id) {
+      ui.copyText(this.data.order.id, "订单号已复制");
+    }
+  },
+  copyTrackingNo(e) {
+    const no = e.currentTarget.dataset.no;
+    if (no) ui.copyText(no, "快递单号已复制");
+  },
+  copyPickupCode() {
+    if (this.data.pickup) {
+      ui.copyText(this.data.pickup, "提货核销码已复制");
+    }
+  },
+  copyText(e) {
+    const text = e.currentTarget.dataset.text;
+    const label = e.currentTarget.dataset.label || "内容已复制";
+    if (text) ui.copyText(text, label);
+  },
+  callPhone(e) {
+    const phone = e.currentTarget.dataset.phone;
+    if (phone && typeof wx.makePhoneCall === "function") {
+      wx.makePhoneCall({ phoneNumber: phone });
     }
   },
   simulatePay() {
@@ -572,7 +697,9 @@ Page({
         evidenceIds: [e.id],
         payerNote: "买家上传银行转账回单",
       });
-      wx.showToast({ title: "回单已提交，等待财务核实", icon: "none" });
+      if (typeof wx.showToast === "function") {
+        wx.showToast({ title: "回单已提交，等待财务核实", icon: "none" });
+      }
     }).then(() => {
       if (!this.data.error) return this.load();
     });
@@ -641,10 +768,12 @@ Page({
       );
       if (result.statusCode !== 200)
         throw new Error("无法加载留档图片（状态 " + result.statusCode + "）");
-      wx.previewImage({
-        urls: [result.tempFilePath],
-        current: result.tempFilePath,
-      });
+      if (typeof wx.previewImage === "function") {
+        wx.previewImage({
+          urls: [result.tempFilePath],
+          current: result.tempFilePath,
+        });
+      }
     });
   },
   aftersales() {

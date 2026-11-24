@@ -5,10 +5,14 @@ Page({
   data: {
     merchantId: "",
     shop: null,
+    shopInitial: "",
     pickupPoints: [],
     shopCategories: [],
     names: {},
     scene: "",
+    sortBy: "DEFAULT",
+    onlyInStock: false,
+    rawItems: [],
     items: [],
     cursor: "",
     loaded: false,
@@ -22,6 +26,9 @@ Page({
     this.setData({ merchantId });
     this.reload();
   },
+  onShow() {
+    ui.refreshCartBadge();
+  },
   onPullDownRefresh() {
     this.reload().then(() => {
       if (typeof wx.stopPullDownRefresh === "function") wx.stopPullDownRefresh();
@@ -30,16 +37,50 @@ Page({
   onReachBottom() {
     if (this.data.cursor) this.more();
   },
+  applyView(rawList, extra) {
+    const items = ui.filterAndSortListings(rawList, {
+      sortBy: this.data.sortBy,
+      onlyInStock: this.data.onlyInStock,
+    });
+    this.setData(Object.assign({ rawItems: rawList, items }, extra || {}));
+  },
   pickScene(e) {
     this.setData({
       scene: e.currentTarget.dataset.scene || "",
+      rawItems: [],
       items: [],
       cursor: "",
     });
     return this.load("");
   },
+  resetSort() {
+    if (this.data.sortBy === "DEFAULT") return;
+    this.setData({ sortBy: "DEFAULT" });
+    this.applyView(this.data.rawItems);
+  },
+  togglePriceSort() {
+    const next =
+      this.data.sortBy === "PRICE_ASC" ? "PRICE_DESC" : "PRICE_ASC";
+    this.setData({ sortBy: next });
+    this.applyView(this.data.rawItems);
+  },
+  toggleInStock() {
+    const next = !this.data.onlyInStock;
+    this.setData({ onlyInStock: next });
+    const items = ui.filterAndSortListings(this.data.rawItems, {
+      sortBy: this.data.sortBy,
+      onlyInStock: next,
+    });
+    this.setData({ items });
+  },
   reload() {
-    this.setData({ shop: null, items: [], cursor: "", loaded: false });
+    this.setData({
+      shop: null,
+      rawItems: [],
+      items: [],
+      cursor: "",
+      loaded: false,
+    });
     return this.load("");
   },
   more() {
@@ -80,17 +121,26 @@ Page({
             cursor,
           }),
       );
-      this.setData({
-        items: (cursor ? this.data.items : []).concat(
-          (p.items || []).map((x) => ui.decorateListing(x, this.data.names)),
-        ),
+      const nextRaw = (cursor ? this.data.rawItems : []).concat(
+        (p.items || []).map((x) => ui.decorateListing(x, this.data.names)),
+      );
+      this.applyView(nextRaw, {
         cursor: p.nextCursor || "",
         loaded: true,
       });
     });
   },
+  quickAction(e) {
+    return ui.quickAddToCart(this, e);
+  },
   call() {
     const phone = this.data.shop && this.data.shop.servicePhone;
+    if (phone && typeof wx.makePhoneCall === "function") {
+      wx.makePhoneCall({ phoneNumber: phone });
+    }
+  },
+  callStore(e) {
+    const phone = e.currentTarget.dataset.phone;
     if (phone && typeof wx.makePhoneCall === "function") {
       wx.makePhoneCall({ phoneNumber: phone });
     }

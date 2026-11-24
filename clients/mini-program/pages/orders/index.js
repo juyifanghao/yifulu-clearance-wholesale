@@ -4,40 +4,20 @@ const { api, run, money, state } = ui;
 const STATUS_TABS = [
   { code: "", name: "全部" },
   { code: "PENDING_PAYMENT", name: "待付款" },
-  { code: "ACTIVE", name: "待履约" },
+  { code: "ACTIVE", name: "待收货" },
   { code: "COMPLETED", name: "已完成" },
   { code: "CANCELLED", name: "已取消" },
 ];
-
-function fulfillmentLabel(order) {
-  if (order.state !== "ACTIVE") return "";
-  const lines = order.lines || [];
-  const totalQty = lines.reduce((sum, l) => sum + (l.quantity || 0), 0);
-  const shippedMap = order.shipped || {};
-  const receivedMap = order.received || {};
-  const shippedQty = Object.keys(shippedMap).reduce(
-    (sum, k) => sum + (shippedMap[k] || 0),
-    0,
-  );
-  const receivedQty = Object.keys(receivedMap).reduce(
-    (sum, k) => sum + (receivedMap[k] || 0),
-    0,
-  );
-  const isPickup = order.delivery && order.delivery.method === "PICKUP";
-  if (shippedQty === 0) return isPickup ? "待备货" : "待发货";
-  if (receivedQty < shippedQty) return isPickup ? "待到店自提" : "已发货待收货";
-  if (shippedQty < totalQty) return "部分发货";
-  return "";
-}
 
 function decorateOrder(x) {
   const lines = (x.lines || []).map((l) =>
     Object.assign({}, l, {
       goodsText: money(l.goodsCents),
+      thumb: ui.snapshotThumb(l),
     }),
   );
   const totalPieces = lines.reduce((sum, l) => sum + (l.quantity || 0), 0);
-  const subStatus = fulfillmentLabel(x);
+  const refinedActive = x.state === "ACTIVE" ? ui.orderStateText(x) : "";
   const d = x.delivery || {};
   const isPickup = d.method === "PICKUP";
   const pickupPointSummary = isPickup
@@ -50,12 +30,12 @@ function decorateOrder(x) {
       ? "去支付"
       : x.state === "ACTIVE" && isPickup
         ? "查看提货码"
-        : x.state === "ACTIVE" && subStatus === "已发货待收货"
+        : x.state === "ACTIVE" && refinedActive === "待收货"
           ? "确认收货"
           : "查看详情";
   const isPrimaryHighlight =
     x.state === "PENDING_PAYMENT" ||
-    (x.state === "ACTIVE" && (isPickup || subStatus === "已发货待收货"));
+    (x.state === "ACTIVE" && (isPickup || refinedActive === "待收货"));
   const stateTone =
     x.state === "COMPLETED"
       ? "done"
@@ -71,8 +51,8 @@ function decorateOrder(x) {
     goodsText: money(x.goodsCents),
     freightText: money(x.freightCents),
     totalText: money(x.totalCents),
-    stateText: state(x.state),
-    subStatusText: subStatus,
+    stateText: x.state === "ACTIVE" ? refinedActive : state(x.state),
+    subStatusText: refinedActive,
     stateTone,
     primaryAction,
     isPrimaryHighlight,
@@ -92,12 +72,16 @@ function decorateOrder(x) {
 Page({
   data: {
     tabs: STATUS_TABS,
+    tabCounts: {},
+    quoteBadge: 0,
+    aftersalesBadge: 0,
     stateFilter: "",
     items: [],
     cursor: "",
     loaded: false,
     userId: "",
     accountText: "",
+    accountInitial: "采",
     busy: false,
     error: "",
     errorRef: "",
@@ -106,6 +90,7 @@ Page({
   onShow() {
     const s = api.session();
     if (!s) {
+      ui.refreshCartBadge();
       this.setData({
         userId: "",
         accountText: "",
@@ -119,14 +104,45 @@ Page({
       return;
     }
     const uid = s.userId || "";
-    this.setData({ userId: uid, accountText: ui.accountLabel(uid) });
+    const label = ui.accountLabel(uid);
+    this.setData({
+      userId: uid,
+      accountText: label,
+      accountInitial: String(label || "采").slice(0, 1),
+    });
+    ui.refreshCartBadge();
+    this.loadHubBadges();
     this.load(false);
+  },
+  loadHubBadges() {
+    if (!api || typeof api.all !== "function") return;
+    Promise.all([
+      Promise.resolve()
+        .then(() => api.all("quotes"))
+        .catch(() => []),
+      Promise.resolve()
+        .then(() => api.all("aftersales"))
+        .catch(() => []),
+    ]).then(([quotes, aftersales]) => {
+      const quoteBadge = (quotes || []).filter(
+        (q) => q && (q.state === "ISSUED" || q.state === "ACCEPTED"),
+      ).length;
+      const aftersalesBadge = (aftersales || []).filter(
+        (a) =>
+          a &&
+          a.state !== "REFUNDED" &&
+          a.state !== "CLOSED" &&
+          a.state !== "WITHDRAWN",
+      ).length;
+      this.setData({ quoteBadge, aftersalesBadge });
+    });
   },
   onPullDownRefresh() {
     if (!api.session()) {
       if (typeof wx.stopPullDownRefresh === "function") wx.stopPullDownRefresh();
       return;
     }
+    this.loadHubBadges();
     this.load(false).then(() => {
       if (typeof wx.stopPullDownRefresh === "function") wx.stopPullDownRefresh();
     });
@@ -151,13 +167,27 @@ Page({
             cursor: more ? this.data.cursor : "",
           }),
       );
-      this.setData({
-        items: (more ? this.data.items : []).concat(
-          (p.items || []).map(decorateOrder),
-        ),
+      const rawList = p.items || [];
+      const nextItems = (more ? this.data.items : []).concat(
+        rawList.map(decorateOrder),
+      );
+      const patch = {
+        items: nextItems,
         cursor: p.nextCursor || "",
         loaded: true,
-      });
+      };
+      if (!more && !this.data.stateFilter) {
+        const counts = {
+          PENDING_PAYMENT: 0,
+          ACTIVE: 0,
+        };
+        for (const o of nextItems) {
+          if (o.state === "PENDING_PAYMENT") counts.PENDING_PAYMENT += 1;
+          else if (o.state === "ACTIVE") counts.ACTIVE += 1;
+        }
+        patch.tabCounts = counts;
+      }
+      this.setData(patch);
     });
   },
   refresh() {

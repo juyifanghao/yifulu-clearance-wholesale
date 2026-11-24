@@ -21,11 +21,11 @@ function formatMixed(p) {
           p.minimum +
           unit +
           "）" +
-          (p.waiveSkuMinimum ? " · 已豁免单规格起批量" : "")
-        : "混批门槛：满 " +
+          (p.waiveSkuMinimum ? " · 已享混批（不限单款起批）" : "")
+        : "混批凑单：满 " +
           p.minimum +
           unit +
-          " 起订，当前已选 " +
+          " 起订，已选 " +
           p.current +
           unit +
           "，还差 " +
@@ -42,12 +42,36 @@ function formatMixed(p) {
         " / 满 ¥" +
         ui.money(p.minimum) +
         "）" +
-        (p.waiveSkuMinimum ? " · 已豁免单规格起批量" : "")
-      : "混批门槛：满 ¥" +
+        (p.waiveSkuMinimum ? " · 已享混批（不限单款起批）" : "")
+      : "混批凑单：满 ¥" +
         ui.money(p.minimum) +
         " 起订，还差 ¥" +
         ui.money(p.shortfall),
   };
+}
+
+function computeQuickFix(line, minQty, stepQty, unit) {
+  const code = line.statusCode || "OK";
+  const avail = line.available;
+  if (code === "BELOW_MINIMUM") {
+    const target = line.minOrderQty || minQty || 1;
+    if (avail === undefined || avail === null || avail >= target) {
+      return { fixQty: target, fixLabel: "调整至 " + target + unit };
+    }
+  }
+  if (code === "INVALID_PURCHASE_STEP") {
+    const target = ui.stepQuantity(line.quantity, 1, minQty, stepQty, avail);
+    if (target > 0 && target !== line.quantity) {
+      return { fixQty: target, fixLabel: "调整至 " + target + unit };
+    }
+  }
+  if (code === "OUT_OF_STOCK" && avail !== undefined && avail >= minQty) {
+    const target = minQty + Math.floor((avail - minQty) / stepQty) * stepQty;
+    if (target > 0 && target !== line.quantity) {
+      return { fixQty: target, fixLabel: "调整至最大可售 " + target + unit };
+    }
+  }
+  return { fixQty: 0, fixLabel: "" };
 }
 
 function decorateGroup(group) {
@@ -62,6 +86,7 @@ function decorateGroup(group) {
       ? line.purchaseStep || 1
       : line.minOrderQty || 1;
     const stepQty = line.purchaseStep || 1;
+    const fix = computeQuickFix(line, minQty, stepQty, unit);
     return Object.assign({}, line, {
       listingId: line.listingId,
       title: line.title || "已失效商品",
@@ -81,11 +106,13 @@ function decorateGroup(group) {
         ? line.minOrderQty +
           unit +
           "起批" +
-          (stepQty > 1 ? " · 步长" + stepQty + unit : "") +
-          (line.available !== undefined ? " · 库存" + line.available + unit : "")
+          (stepQty > 1 ? " · +" + stepQty + unit : "") +
+          (line.available !== undefined ? " · 现货" + line.available + unit : "")
         : "",
       statusCode,
       statusText: ui.label("cartStatus", statusCode),
+      fixQty: fix.fixQty,
+      fixLabel: fix.fixLabel,
       canMinus: line.quantity > minQty,
       canPlus:
         line.available === undefined ||
@@ -94,6 +121,7 @@ function decorateGroup(group) {
       openable: statusCode !== "UNPUBLISHED",
     });
   });
+  const allSelected = lines.length > 0 && lines.every((l) => l.selected);
   let checkoutHint = "";
   if (!group.canCheckout) {
     if (!group.selectedCount) {
@@ -109,6 +137,7 @@ function decorateGroup(group) {
     merchantName: group.merchantName || group.merchantId,
     sellerType: group.sellerType || "",
     merchantActive: group.merchantActive !== false,
+    allSelected,
     lines,
     mixedViews: mixedList,
     waiveSkuMinimum,
@@ -131,6 +160,7 @@ Page({
   },
   onShow() {
     if (!api.session()) {
+      ui.refreshCartBadge();
       this.setData({
         groups: [],
         cart: null,
@@ -155,6 +185,7 @@ Page({
   load() {
     return run(this, async () => {
       const cart = await api.request("/api/cart");
+      ui.syncCartBadge(cart);
       const groups = (cart.merchantGroups || []).map(decorateGroup);
       this.setData({
         cart,
@@ -186,10 +217,40 @@ Page({
     return run(this, async () => {
       try {
         const nextCart = await api.command("cart.change", body);
+        ui.syncCartBadge(nextCart);
         this.setData({ cart: nextCart });
       } catch (e) {
         if (e && e.code === "VERSION_CONFLICT") conflict = true;
         throw e;
+      }
+    }).then(() => {
+      if (!this.data.error || conflict) return this.load();
+    });
+  },
+  toggleGroup(e) {
+    const merchantId = e.currentTarget.dataset.id;
+    const group = this.data.groups.find((g) => g.merchantId === merchantId);
+    if (!group || !group.lines.length) return Promise.resolve();
+    const nextSelected = !group.allSelected;
+    const targets = group.lines.filter((l) => l.selected !== nextSelected);
+    if (!targets.length) return Promise.resolve();
+    let conflict = false;
+    return run(this, async () => {
+      let ver = this.data.cart ? this.data.cart.version : -1;
+      for (const line of targets) {
+        try {
+          const nextCart = await api.command("cart.change", {
+            listingId: line.listingId,
+            quantity: line.quantity,
+            expectedVersion: ver,
+            selected: nextSelected,
+          });
+          ver = nextCart.version;
+          this.setData({ cart: nextCart });
+        } catch (err) {
+          if (err && err.code === "VERSION_CONFLICT") conflict = true;
+          throw err;
+        }
       }
     }).then(() => {
       if (!this.data.error || conflict) return this.load();
@@ -200,6 +261,12 @@ Page({
     const found = this.findContext(id);
     if (!found) return;
     return this.changeLine(id, found.line.quantity, !found.line.selected);
+  },
+  quickFix(e) {
+    const id = e.currentTarget.dataset.id;
+    const targetQty = Number(e.currentTarget.dataset.qty);
+    if (!id || !targetQty) return Promise.resolve();
+    return this.changeLine(id, targetQty, true);
   },
   step(e) {
     const id = e.currentTarget.dataset.id;

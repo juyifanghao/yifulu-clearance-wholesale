@@ -1,19 +1,37 @@
 const ui = require("../../utils/ui");
 const { api, run, money, state } = ui;
 
+function isAppointmentRecord(x) {
+  if (!x || typeof x !== "object") return false;
+  if (x.goodsTotalCents !== undefined) return false;
+  return (
+    x.requestedAt !== undefined ||
+    x.reply !== undefined ||
+    String(x.id || "").startsWith("apt")
+  );
+}
+
 Page({
   data: {
+    tab: "quotes",
     items: [],
+    appointments: [],
     loaded: false,
     busy: false,
     error: "",
     errorRef: "",
     authState: "",
   },
+  onLoad(options) {
+    if (options && options.tab === "appointments") {
+      this.setData({ tab: "appointments" });
+    }
+  },
   onShow() {
     if (!api.session()) {
       this.setData({
         items: [],
+        appointments: [],
         loaded: false,
         authState: "LOGIN_REQUIRED",
         error: "",
@@ -32,14 +50,31 @@ Page({
       if (typeof wx.stopPullDownRefresh === "function") wx.stopPullDownRefresh();
     });
   },
+  switchTab(e) {
+    const tab = e.currentTarget.dataset.tab || "quotes";
+    this.setData({ tab, error: "", errorRef: "" });
+  },
   load() {
     return run(this, async () => {
-      const items = await api.all("quotes");
-      const titles = {};
+      const items = (await api.all("quotes")) || [];
+      let rawAppointments = [];
+      try {
+        const fetched = await api.all("appointments");
+        if (Array.isArray(fetched)) {
+          rawAppointments = fetched.filter(isAppointmentRecord);
+        }
+      } catch (ignored) {
+        rawAppointments = [];
+      }
+
+      const metaMap = {};
       if (api && typeof api.request === "function") {
         const lotIds = [];
         for (const q of items) {
-          if (q.lotId && !lotIds.includes(q.lotId)) lotIds.push(q.lotId);
+          if (q && q.lotId && !lotIds.includes(q.lotId)) lotIds.push(q.lotId);
+        }
+        for (const a of rawAppointments) {
+          if (a && a.lotId && !lotIds.includes(a.lotId)) lotIds.push(a.lotId);
         }
         await Promise.all(
           lotIds.map((lotId) =>
@@ -47,9 +82,18 @@ Page({
               .request("/api/catalog/" + encodeURIComponent(lotId))
               .then((detail) => {
                 if (detail) {
-                  titles[lotId] = {
+                  const imgs = ui.images(detail);
+                  const unitText =
+                    detail.scene === "CLEARANCE"
+                      ? detail.saleMode === "TAKE_ALL"
+                        ? "整批"
+                        : "件"
+                      : detail.unit || "件";
+                  metaMap[lotId] = {
                     title: detail.title,
                     merchantName: detail.merchantName,
+                    thumb: imgs[0] || "",
+                    unitText,
                   };
                 }
               })
@@ -57,19 +101,45 @@ Page({
           ),
         );
       }
+
       this.setData({
         loaded: true,
         items: items.map((x) => {
-          const meta = (x.lotId && titles[x.lotId]) || null;
+          const meta = (x.lotId && metaMap[x.lotId]) || null;
           const shortNo = "#" + ui.shortId(x.id);
+          const fallbackUnit =
+            x.saleMode === "TAKE_ALL"
+              ? "整批"
+              : x.saleMode === "PIECE"
+                ? "件"
+                : "批";
           return Object.assign({}, x, {
             shortNo,
             lotTitle: (meta && meta.title) || "清仓议价商品",
             merchantName: (meta && meta.merchantName) || "",
+            thumb: (meta && meta.thumb) || "",
+            unitText: (meta && meta.unitText) || fallbackUnit,
             goodsText: money(x.goodsTotalCents),
             hasQuotePrice: Number(x.goodsTotalCents) > 0,
             stateText: state(x.state),
             expiresText: ui.timeText(x.expiresAt),
+          });
+        }),
+        appointments: rawAppointments.map((a) => {
+          const meta = (a.lotId && metaMap[a.lotId]) || null;
+          return Object.assign({}, a, {
+            shortNo: "#" + ui.shortId(a.id),
+            lotTitle: (meta && meta.title) || "清仓看货商品",
+            merchantName: (meta && meta.merchantName) || "",
+            thumb: (meta && meta.thumb) || "",
+            requestedText: ui.timeText(a.requestedAt),
+            stateText: ui.label("appointmentState", a.state) || state(a.state),
+            stateTone:
+              a.state === "ACCEPTED"
+                ? "done"
+                : a.state === "DECLINED"
+                  ? "muted"
+                  : "active",
           });
         }),
       });
@@ -103,6 +173,11 @@ Page({
       { listingId: q.lotId, quantity: q.quantity, quotationId: q.id },
     ]);
     ui.go("/pages/checkout/index");
+  },
+  openOrder(e) {
+    const orderId = e.currentTarget.dataset.orderId;
+    if (!orderId) return;
+    ui.go("/pages/order/index?id=" + encodeURIComponent(orderId));
   },
   openDetail(e) {
     const lotId = e.currentTarget.dataset.lotId;

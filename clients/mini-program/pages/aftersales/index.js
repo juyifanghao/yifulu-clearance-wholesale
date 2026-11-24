@@ -1,20 +1,154 @@
 const ui = require("../../utils/ui");
 const { api, run, form, state, money } = ui;
 
+const REASON_PILLS = [
+  "少件/漏发",
+  "包装破损",
+  "规格不符",
+  "协商一致退款",
+];
+
+const CARRIER_PILLS = ["顺丰速运", "德邦快递", "中通快递", "圆通速递"];
+
+const TIMELINE_ACTION_LABELS = {
+  OPENED: "发起售后申请",
+  MERCHANT_APPROVED: "商家审核通过",
+  MERCHANT_REJECTED: "商家驳回申请",
+  BUYER_DISPUTED: "申请平台客服介入",
+  PLATFORM_ARBITRATED_APPROVE: "平台裁决支持退款/退货",
+  PLATFORM_ARBITRATED_REJECT: "平台裁决维持驳回",
+  RETURN_SHIPPED: "寄出退货包裹",
+  RETURN_INSPECTED: "商家验货确认无误",
+  REFUND_REQUESTED: "发起原路退款",
+  REFUND_CONFIRMED: "退款已原路退回",
+  BUYER_WITHDREW: "买家撤回申请",
+};
+
+const ROLE_LABELS = {
+  BUYER: "买家",
+  MERCHANT: "商家",
+  PLATFORM: "平台客服",
+  SYSTEM: "系统",
+};
+
+function calcRefundCents(x) {
+  if (!x) return null;
+  if (x.amountCents !== undefined && x.amountCents !== null) {
+    return Number(x.amountCents);
+  }
+  if (x.allocation && typeof x.allocation === "object") {
+    const centsMap = x.allocation.cents || {};
+    const goodsSum = Object.keys(centsMap).reduce(
+      (sum, k) => sum + Number(centsMap[k] || 0),
+      0,
+    );
+    return goodsSum + Number(x.allocation.freightCents || 0);
+  }
+  return null;
+}
+
+function cleanTimelineNote(entry) {
+  const raw = String((entry && entry.note) || "").trim();
+  if (!raw) return "";
+  if (entry.action === "REFUND_REQUESTED" && raw.startsWith("refund_")) {
+    return "退款指令已提交至原支付渠道";
+  }
+  if (entry.action === "RETURN_SHIPPED" && raw.includes(":")) {
+    return "退货物流：" + raw.replace(":", " ");
+  }
+  return raw;
+}
+
+function decorateCase(x) {
+  const totalCents = calcRefundCents(x);
+  const freightCents =
+    x && x.allocation && x.allocation.freightCents
+      ? Number(x.allocation.freightCents)
+      : 0;
+  const qtyMap = (x && x.allocation && x.allocation.quantities) || {};
+  const totalPieces = Object.keys(qtyMap).reduce(
+    (sum, k) => sum + Number(qtyMap[k] || 0),
+    0,
+  );
+  const rawTimeline = Array.isArray(x && x.timeline) ? x.timeline : [];
+  const withdrew =
+    x.state === "CLOSED" &&
+    rawTimeline.some((t) => t && t.action === "BUYER_WITHDREW");
+  const timelineView = rawTimeline
+    .slice()
+    .reverse()
+    .map((t, idx) => ({
+      index: idx,
+      latest: idx === 0,
+      roleText: ROLE_LABELS[t.actorRole] || "服务节点",
+      actionText:
+        TIMELINE_ACTION_LABELS[t.action] || state(t.targetState) || "进度更新",
+      noteText: cleanTimelineNote(t),
+      timeText: ui.timeText(t.occurredAt),
+    }));
+  const decisionLabel = x.state === "DISPUTED" ? "介入说明" : "处理意见";
+  return Object.assign({}, x, {
+    shortNo: "#" + ui.shortId(x.id),
+    orderShortNo: "#" + ui.shortId(x.orderId),
+    stateText: withdrew ? "已撤回" : state(x.state),
+    stateTone:
+      x.state === "REFUNDED"
+        ? "done"
+        : x.state === "WITHDRAWN" || x.state === "CLOSED"
+          ? "muted"
+          : "active",
+    typeText: ui.label("aftersalesType", x.type),
+    amountText: totalCents !== null ? money(totalCents) : "",
+    freightText: freightCents > 0 ? money(freightCents) : "",
+    totalPieces,
+    createdText: ui.timeText(x.createdAt),
+    timelineView,
+    evidenceList: Array.isArray(x.evidenceIds) ? x.evidenceIds : [],
+    decisionLabel,
+    canWithdraw:
+      x.state === "APPLIED" ||
+      x.state === "REJECTED" ||
+      x.state === "DISPUTED",
+  });
+}
+
+function decorateRowsForType(rawRows, type) {
+  return (rawRows || []).map((r) => {
+    const cap =
+      type === "RETURN_REFUND"
+        ? Math.min(r.maximum, r.receivedQty)
+        : r.maximum;
+    const nextQty = Math.min(Number(r.quantity || 0), cap);
+    return Object.assign({}, r, {
+      currentMax: cap,
+      quantity: nextQty,
+      canMinus: nextQty > 0,
+      canPlus: nextQty < cap,
+    });
+  });
+}
+
 Page({
   data: {
     id: "",
     orderId: "",
+    cases: [],
     order: null,
     item: null,
     types: ["REFUND_ONLY", "RETURN_REFUND"],
     type: "REFUND_ONLY",
+    canReturnRefund: false,
+    canRefundFreight: false,
     rows: [],
+    reasonPills: REASON_PILLS,
+    carrierPills: CARRIER_PILLS,
     reason: "",
     evidenceIds: [],
+    evidenceItems: [],
     includeFreight: false,
     carrier: "",
     trackingNo: "",
+    loaded: false,
     busy: false,
     error: "",
     errorRef: "",
@@ -29,109 +163,284 @@ Page({
   onShow() {
     if (api.requireLogin()) this.load();
   },
+  onPullDownRefresh() {
+    if (!api.session || !api.session()) {
+      if (typeof wx.stopPullDownRefresh === "function") wx.stopPullDownRefresh();
+      return;
+    }
+    this.load().then(() => {
+      if (typeof wx.stopPullDownRefresh === "function") wx.stopPullDownRefresh();
+    });
+  },
   load() {
     return run(this, async () => {
       if (this.data.id) {
         const x = await api.request(
           "/api/resources/aftersales/" + encodeURIComponent(this.data.id),
         );
-        const decisionLabel =
-          x.state === "DISPUTED" ? "申诉说明" : "处理说明";
         this.setData({
-          item: Object.assign({}, x, {
-            shortNo: "#" + ui.shortId(x.id),
-            orderShortNo: "#" + ui.shortId(x.orderId),
-            stateText: state(x.state),
-            typeText: ui.label("aftersalesType", x.type),
-            amountText:
-              x.amountCents !== undefined ? money(x.amountCents) : "",
-            decisionLabel,
-            canWithdraw:
-              x.state === "APPLIED" ||
-              x.state === "REJECTED" ||
-              x.state === "DISPUTED",
-          }),
+          item: decorateCase(x),
           orderId: x.orderId,
+          loaded: true,
         });
       } else if (this.data.orderId) {
         const o = await api.request(
           "/api/resources/orders/" + encodeURIComponent(this.data.orderId),
         );
+        const shippedMap = o.shipped || {};
+        const receivedMap = o.received || {};
+        const budget = o.refundBudget || {};
+        const heldQty = budget.heldQty || {};
+        const paidQty = budget.paidQty || {};
+        const hasShippedAny = Object.keys(shippedMap).some(
+          (k) => Number(shippedMap[k] || 0) > 0,
+        );
+        const baseRows = (o.lines || []).map((line) => {
+          const remaining = Math.max(
+            0,
+            Number(line.quantity || 0) -
+              Number(heldQty[line.lineId] || 0) -
+              Number(paidQty[line.lineId] || 0),
+          );
+          const receivedQty = Number(receivedMap[line.lineId] || 0);
+          return {
+            id: line.lineId,
+            title: line.title,
+            thumb: ui.snapshotThumb(line),
+            maximum: remaining,
+            receivedQty,
+            currentMax: remaining,
+            quantity: remaining,
+            canMinus: remaining > 0,
+            canPlus: false,
+          };
+        });
+        const canReturnRefund = baseRows.some(
+          (r) => r.receivedQty > 0 && r.maximum > 0,
+        );
+        const activeType =
+          this.data.type === "RETURN_REFUND" && canReturnRefund
+            ? "RETURN_REFUND"
+            : "REFUND_ONLY";
+        const canRefundFreight =
+          !hasShippedAny &&
+          Number(o.freightCents || 0) -
+            Number(budget.freightHeld || 0) -
+            Number(budget.freightPaid || 0) >
+            0;
         this.setData({
           order: Object.assign({}, o, {
             shortNo: "#" + ui.shortId(o.id),
+            freightText: money(o.freightCents || 0),
           }),
-          rows: (o.lines || []).map((x) => ({
-            id: x.lineId,
-            title: x.title,
-            maximum: x.quantity,
-            quantity: x.quantity,
-          })),
+          type: activeType,
+          canReturnRefund,
+          canRefundFreight,
+          includeFreight: canRefundFreight ? this.data.includeFreight : false,
+          rows: decorateRowsForType(baseRows, activeType),
+          loaded: true,
+        });
+      } else {
+        const list = (await api.all("aftersales")) || [];
+        this.setData({
+          cases: list.map(decorateCase),
+          loaded: true,
         });
       }
     });
   },
+  openCase(e) {
+    const id = e.currentTarget.dataset.id;
+    if (!id) return;
+    ui.go("/pages/aftersales/index?id=" + encodeURIComponent(id));
+  },
+  openOrder(e) {
+    const orderId =
+      (e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.orderId) ||
+      this.data.orderId;
+    if (!orderId) return;
+    ui.go("/pages/order/index?id=" + encodeURIComponent(orderId));
+  },
   copyCaseNo() {
-    if (
-      this.data.item &&
-      this.data.item.id &&
-      typeof wx.setClipboardData === "function"
-    ) {
-      wx.setClipboardData({ data: this.data.item.id });
+    if (this.data.item && this.data.item.id) {
+      ui.copyText(this.data.item.id, "服务单号已复制");
     }
   },
   input(e) {
     this.setData(form(e));
   },
+  pickReason(e) {
+    const val = e.currentTarget.dataset.reason || "";
+    if (!val) return;
+    this.setData({ reason: val, error: "", errorRef: "" });
+  },
+  pickCarrier(e) {
+    const val = e.currentTarget.dataset.carrier || "";
+    if (!val) return;
+    this.setData({ carrier: val, error: "", errorRef: "" });
+  },
+  stepRowQty(e) {
+    const id = e.currentTarget.dataset.id;
+    const delta = Number(e.currentTarget.dataset.delta || 0);
+    const rows = this.data.rows.map((r) => {
+      if (r.id !== id) return r;
+      const cap = r.currentMax !== undefined ? r.currentMax : r.maximum;
+      const next = Math.max(0, Math.min(cap, Number(r.quantity || 0) + delta));
+      return Object.assign({}, r, {
+        quantity: next,
+        canMinus: next > 0,
+        canPlus: next < cap,
+      });
+    });
+    this.setData({ rows });
+  },
   qty(e) {
-    const rows = this.data.rows.map((x) =>
-      x.id === e.currentTarget.dataset.id
-        ? Object.assign({}, x, { quantity: Number(e.detail.value) })
-        : x,
-    );
+    const rows = this.data.rows.map((x) => {
+      if (x.id !== e.currentTarget.dataset.id) return x;
+      const raw = Math.max(0, Math.floor(Number(e.detail.value) || 0));
+      const cap = x.currentMax !== undefined ? x.currentMax : x.maximum;
+      const clamped = cap !== undefined ? Math.min(cap, raw) : raw;
+      return Object.assign({}, x, {
+        quantity: clamped,
+        canMinus: clamped > 0,
+        canPlus: cap !== undefined ? clamped < cap : true,
+      });
+    });
     this.setData({ rows });
   },
   pickType(e) {
     const next = e.currentTarget.dataset.type;
-    if (next) this.setData({ type: next });
+    if (!next) return;
+    if (next === "RETURN_REFUND" && !this.data.canReturnRefund) {
+      if (typeof wx.showToast === "function") {
+        wx.showToast({
+          title: "商品签收后可申请退货退款，未收货请选择「仅退款」",
+          icon: "none",
+        });
+      }
+      return;
+    }
+    this.setData({
+      type: next,
+      rows: decorateRowsForType(this.data.rows, next),
+      error: "",
+      errorRef: "",
+    });
   },
   type(e) {
-    this.setData({ type: this.data.types[Number(e.detail.value)] });
+    const next = this.data.types[Number(e.detail.value)];
+    if (next) this.pickType({ currentTarget: { dataset: { type: next } } });
   },
   freight(e) {
-    this.setData({ includeFreight: e.detail.value });
+    this.setData({ includeFreight: Boolean(e.detail.value) });
   },
   upload() {
+    if ((this.data.evidenceIds || []).length >= 8) {
+      this.setData({ error: "实拍凭证最多上传 8 张", errorRef: "" });
+      return Promise.resolve();
+    }
     return run(this, async () => {
       const x = await api.upload("AFTERSALES");
-      this.setData({ evidenceIds: this.data.evidenceIds.concat(x.id) });
+      const nextIds = this.data.evidenceIds.concat(x.id);
+      const nextItems = (this.data.evidenceItems || []).concat({
+        id: x.id,
+        url: x.tempFilePath || "",
+      });
+      this.setData({ evidenceIds: nextIds, evidenceItems: nextItems });
+    });
+  },
+  removeEvidence(e) {
+    const targetId = e.currentTarget.dataset.id;
+    const nextIds = (this.data.evidenceIds || []).filter((id) => id !== targetId);
+    const nextItems = (this.data.evidenceItems || []).filter(
+      (it) => it.id !== targetId,
+    );
+    this.setData({ evidenceIds: nextIds, evidenceItems: nextItems });
+  },
+  previewLocalEvidence(e) {
+    const current = e.currentTarget.dataset.url;
+    if (!current || typeof wx.previewImage !== "function") return;
+    const urls = (this.data.evidenceItems || [])
+      .map((it) => it.url)
+      .filter(Boolean);
+    wx.previewImage({ urls: urls.length ? urls : [current], current });
+  },
+  previewRemoteEvidence(e) {
+    const evidenceId = e.currentTarget.dataset.id;
+    if (
+      !evidenceId ||
+      typeof wx.downloadFile !== "function" ||
+      typeof wx.previewImage !== "function"
+    ) {
+      return Promise.resolve();
+    }
+    return run(this, async () => {
+      const s = api.session();
+      if (!s) return;
+      const downloaded = await new Promise((resolve, reject) =>
+        wx.downloadFile({
+          url: api.url("/api/evidence/" + encodeURIComponent(evidenceId)),
+          header: { Authorization: "Bearer " + s.token },
+          success: resolve,
+          fail: reject,
+        }),
+      );
+      if (downloaded.statusCode !== 200) {
+        throw new Error("凭证图片加载失败，请稍后重试");
+      }
+      wx.previewImage({
+        urls: [downloaded.tempFilePath],
+        current: downloaded.tempFilePath,
+      });
     });
   },
   submit() {
+    const quantities = {};
+    this.data.rows
+      .filter((x) => x.quantity > 0)
+      .forEach((x) => (quantities[x.id] = x.quantity));
+    if (!Object.keys(quantities).length) {
+      this.setData({ error: "请至少选择 1 件需要申请售后的商品", errorRef: "" });
+      return Promise.resolve();
+    }
+    if (!String(this.data.reason || "").trim()) {
+      this.setData({ error: "请选择或填写问题说明", errorRef: "" });
+      return Promise.resolve();
+    }
+    if (!this.data.evidenceIds || !this.data.evidenceIds.length) {
+      this.setData({ error: "请上传至少 1 张问题实拍凭证图片", errorRef: "" });
+      return Promise.resolve();
+    }
     return run(this, async () => {
-      const quantities = {};
-      this.data.rows
-        .filter((x) => x.quantity > 0)
-        .forEach((x) => (quantities[x.id] = x.quantity));
       const result = await api.command("aftersales.open", {
         orderId: this.data.orderId,
         type: this.data.type,
         quantities,
         includeFreight: this.data.includeFreight,
-        reason: this.data.reason,
+        reason: String(this.data.reason).trim(),
         evidenceIds: this.data.evidenceIds,
       });
-      this.setData({ id: result.id, reason: "" });
+      this.setData({
+        id: result.id,
+        reason: "",
+        evidenceIds: [],
+        evidenceItems: [],
+      });
     }).then(() => {
       if (!this.data.error) return this.load();
     });
   },
   dispute() {
+    if (!String(this.data.reason || "").trim()) {
+      this.setData({ error: "请填写申请平台客服介入的具体说明", errorRef: "" });
+      return Promise.resolve();
+    }
     return run(this, async () => {
       await api.command("aftersales.dispute", {
         afterSalesId: this.data.id,
-        reason: this.data.reason,
+        reason: String(this.data.reason).trim(),
       });
+      this.setData({ reason: "" });
     }).then(() => {
       if (!this.data.error) return this.load();
     });
@@ -144,11 +453,19 @@ Page({
     });
   },
   sendBack() {
+    if (!String(this.data.carrier || "").trim()) {
+      this.setData({ error: "请选择或填写退货快递公司", errorRef: "" });
+      return Promise.resolve();
+    }
+    if (!String(this.data.trackingNo || "").trim()) {
+      this.setData({ error: "请填写退货快递运单号", errorRef: "" });
+      return Promise.resolve();
+    }
     return run(this, async () => {
       await api.command("aftersales.return", {
         afterSalesId: this.data.id,
-        carrier: this.data.carrier,
-        trackingNo: this.data.trackingNo,
+        carrier: String(this.data.carrier).trim(),
+        trackingNo: String(this.data.trackingNo).trim(),
       });
     }).then(() => {
       if (!this.data.error) return this.load();

@@ -1,5 +1,9 @@
 const api = require("./api");
 
+const CART_BADGE_KEY = "market.cart.badge";
+const SEARCH_HISTORY_KEY = "market.search.history";
+const CART_TAB_INDEX = 3;
+
 function money(n) {
   return (Number(n || 0) / 100).toFixed(2);
 }
@@ -16,7 +20,7 @@ function shortId(raw) {
   if (!raw) return "";
   const s = String(raw).trim();
   const stripped = s.replace(
-    /^(?:ord|quo|quotation|afs|aftersales|shp|ship|pay|checkout|usr|user|lot|off|mer)_/i,
+    /^(?:ord|quo|quote|quotation|afs|as|aftersales|apt|shp|ship|pay|inv|invp|checkout|usr|user|lot|off|mer)_/i,
     "",
   );
   if (stripped.length <= 10) return stripped.toUpperCase();
@@ -47,12 +51,13 @@ function humanizeExplain(explain) {
     .replace(/步进\s*/g, "每次加减 ")
     .replace(/混批组\s*[A-Za-z0-9_-]+\s*/g, "店铺混批")
     .replace(/议价单\s*[A-Za-z0-9_-]+\s*/g, "议价单")
+    .replace(/豁免单规格起批量/g, "已享混批（不限单款起批）")
     .replace(/，不按资产件数相乘/g, "");
 }
 function form(e) {
   return { [e.currentTarget.dataset.field]: e.detail.value };
 }
-/* 统一处理忙碌态与错误态。主文案为可读中文，错误码与 requestId 放在 errorRef 次要展示。 */
+/* 统一处理忙碌态与错误态。主文案为可读中文，errorRef 保留在数据态供自动化契约断言。 */
 async function run(page, work) {
   if (page.data.busy) return;
   page.setData({ busy: true, error: "", errorRef: "", authState: "" });
@@ -75,7 +80,7 @@ async function run(page, work) {
 
 const labels = {
   PENDING_PAYMENT: "待付款",
-  ACTIVE: "已付款待履约",
+  ACTIVE: "待收货",
   CLOSING: "关单核对中",
   CANCELLED: "已取消",
   COMPLETED: "已完成",
@@ -86,19 +91,19 @@ const labels = {
   CAPTURED_EXCEPTION: "异常入账待退",
   REFUNDED_EXCEPTION: "异常付款已退回",
   APPLIED: "待商家审核",
-  APPROVED: "已批准待退",
+  APPROVED: "已批准待退款",
   REJECTED: "商家已驳回",
-  DISPUTED: "平台仲裁中",
-  REFUNDING: "退款处理中",
+  DISPUTED: "平台客服介入中",
+  REFUNDING: "原路退款中",
   REFUNDED: "已退款",
   WITHDRAWN: "已撤回",
-  RETURN_REQUIRED: "待买家退货",
+  RETURN_REQUIRED: "待寄回退货",
   RETURN_IN_TRANSIT: "退货寄回途中",
   PUBLISHED: "在售",
   SUSPENDED: "已下架",
-  CONSUMED: "已转订单",
+  CONSUMED: "已下单",
   ISSUED: "商家已报价",
-  ACCEPTED: "已接受待下单",
+  ACCEPTED: "已确认报价",
   REQUESTED: "待商家报价",
   EXPIRED: "已过期",
 };
@@ -106,16 +111,35 @@ function state(x) {
   return labels[x] || x;
 }
 
+function orderStateText(order) {
+  if (!order) return "";
+  if (order.state !== "ACTIVE") return state(order.state);
+  const shippedMap = order.shipped || {};
+  const receivedMap = order.received || {};
+  const shippedQty = Object.keys(shippedMap).reduce(
+    (sum, k) => sum + Number(shippedMap[k] || 0),
+    0,
+  );
+  const receivedQty = Object.keys(receivedMap).reduce(
+    (sum, k) => sum + Number(receivedMap[k] || 0),
+    0,
+  );
+  const isPickup = order.delivery && order.delivery.method === "PICKUP";
+  if (shippedQty === 0) return isPickup ? "待备货" : "待发货";
+  if (receivedQty < shippedQty) return isPickup ? "待自提" : "待收货";
+  return isPickup ? "待自提" : "待收货";
+}
+
 const enums = {
   availability: {
     AVAILABLE: "有货",
-    RESERVED: "暂被锁定",
+    RESERVED: "抢购中",
     SOLD_OUT: "已售罄",
   },
   scene: { CLEARANCE: "企业清仓", WHOLESALE: "批发采购" },
   sceneShort: { CLEARANCE: "清仓", WHOLESALE: "批发" },
-  saleMode: { TAKE_ALL: "整批打包", PIECE: "按件清仓" },
-  delivery: { SHIP: "快递物流", PICKUP: "到店自提" },
+  saleMode: { TAKE_ALL: "整批买断", PIECE: "按件清仓" },
+  delivery: { SHIP: "快递物流", PICKUP: "门店自提" },
   condition: {
     NEW_OVERSTOCK: "全新尾货",
     DISPLAY_SAMPLE: "展示样品",
@@ -125,19 +149,24 @@ const enums = {
   },
   threshold: { QUANTITY: "按总数量", AMOUNT: "按总金额" },
   aftersalesType: { REFUND_ONLY: "仅退款", RETURN_REFUND: "退货退款" },
+  appointmentState: {
+    REQUESTED: "待商家确认",
+    ACCEPTED: "已确认接待",
+    DECLINED: "已婉拒",
+  },
   cartStatus: {
     OK: "",
     UNPUBLISHED: "商品已下架或失效",
     MERCHANT_INACTIVE: "店铺暂停接单",
-    OUT_OF_STOCK: "当前可售库存不足",
+    OUT_OF_STOCK: "超过当前可售库存",
     MIXED_THRESHOLD_NOT_MET: "尚未达到店铺混批门槛",
-    BELOW_MINIMUM: "未达到单规格起批量",
+    BELOW_MINIMUM: "未达到起批量",
     INVALID_PURCHASE_STEP: "数量需符合起批量与加购步长",
   },
   invoiceState: {
-    REQUESTED: "待平台财务开票",
+    REQUESTED: "待财务开票",
     ISSUED: "已开具电子发票",
-    REJECTED: "开票申请已驳回",
+    REJECTED: "开票已驳回",
     RED_FLUSH_REQUIRED: "退款待红冲",
     RED_FLUSHED: "已红冲（可按净额重申）",
   },
@@ -197,6 +226,21 @@ function images(item) {
   const list = item.disclosure ? item.disclosure.images : item.images;
   return (list || []).map((id) => mediaUrl(item.id, id));
 }
+function snapshotThumb(line) {
+  if (!line || !line.listingId || !line.disclosureSnapshot) return "";
+  try {
+    const snap = JSON.parse(line.disclosureSnapshot);
+    const imgs =
+      snap && snap.disclosure && Array.isArray(snap.disclosure.images)
+        ? snap.disclosure.images
+        : snap && Array.isArray(snap.images)
+          ? snap.images
+          : [];
+    return imgs.length ? mediaUrl(line.listingId, imgs[0]) : "";
+  } catch (ignored) {
+    return "";
+  }
+}
 function specText(specs) {
   const keys = Object.keys(specs || {});
   return keys.map((k) => k + "：" + specs[k]).join("；");
@@ -213,11 +257,11 @@ function stockText(x) {
     return label("availability", x.availability);
   }
   if (x.scene === "WHOLESALE") {
-    return "可售 " + x.available + (x.unit || "件");
+    return "现货 " + x.available + (x.unit || "件");
   }
   return x.saleMode === "TAKE_ALL"
-    ? "1 整批在售"
-    : "可售 " + x.available + " 件";
+    ? "1 整批现货"
+    : "现货 " + x.available + " 件";
 }
 function decorateListing(x, categoryMap) {
   const tiers = x.tiers || [];
@@ -238,11 +282,13 @@ function decorateListing(x, categoryMap) {
       : x.minOrderQty
         ? x.minOrderQty + unitText + "起批"
         : "现货批发";
+  const specValues = Object.keys(x.specs || {}).map((k) => x.specs[k]);
   return Object.assign({}, x, {
     priceText: parts.text,
     priceInt: parts.int,
     priceDec: parts.dec,
     moqBadge,
+    specBadge: specValues.join(" / "),
     thumb: imgs[0] || "",
     sceneText: label("sceneShort", x.scene),
     availabilityText: label("availability", x.availability),
@@ -273,6 +319,18 @@ function decorateListing(x, categoryMap) {
       .map((m) => label("delivery", m))
       .join(" / "),
   });
+}
+function filterAndSortListings(rawItems, opts) {
+  const list = Array.isArray(rawItems) ? rawItems.slice() : [];
+  const onlyInStock = Boolean(opts && opts.onlyInStock);
+  const sortBy = (opts && opts.sortBy) || "DEFAULT";
+  const filtered = onlyInStock ? list.filter((x) => !x.soldOut) : list;
+  if (sortBy === "PRICE_ASC") {
+    filtered.sort((a, b) => Number(a.priceCents || 0) - Number(b.priceCents || 0));
+  } else if (sortBy === "PRICE_DESC") {
+    filtered.sort((a, b) => Number(b.priceCents || 0) - Number(a.priceCents || 0));
+  }
+  return filtered;
 }
 function categoryNames(list) {
   const map = {};
@@ -364,6 +422,189 @@ function timeText(iso) {
   return s;
 }
 
+/* TabBar 进货车角标与缓存计数 */
+function applyTabBarBadge(count) {
+  const n = Number(count || 0);
+  if (n > 0) {
+    if (typeof wx.setTabBarBadge === "function") {
+      try {
+        wx.setTabBarBadge({
+          index: CART_TAB_INDEX,
+          text: n > 99 ? "99+" : String(n),
+        });
+      } catch (ignored) {}
+    }
+  } else if (typeof wx.removeTabBarBadge === "function") {
+    try {
+      wx.removeTabBarBadge({ index: CART_TAB_INDEX });
+    } catch (ignored) {}
+  }
+}
+function getCartBadgeCount() {
+  if (api && typeof api.session === "function" && !api.session()) {
+    return 0;
+  }
+  try {
+    const val = wx.getStorageSync(CART_BADGE_KEY);
+    return Number(val || 0) || 0;
+  } catch (ignored) {
+    return 0;
+  }
+}
+function syncCartBadge(cartOrCount) {
+  let count = 0;
+  if (typeof cartOrCount === "number") {
+    count = Math.max(0, Math.floor(cartOrCount));
+  } else if (cartOrCount && Array.isArray(cartOrCount.items)) {
+    count = cartOrCount.items.length;
+  } else if (cartOrCount && Array.isArray(cartOrCount.merchantGroups)) {
+    count = cartOrCount.merchantGroups.reduce(
+      (sum, g) => sum + ((g && g.lines && g.lines.length) || 0),
+      0,
+    );
+  }
+  try {
+    wx.setStorageSync(CART_BADGE_KEY, count);
+  } catch (ignored) {}
+  applyTabBarBadge(count);
+  return count;
+}
+function refreshCartBadge() {
+  if (api && typeof api.session === "function" && !api.session()) {
+    try {
+      wx.removeStorageSync(CART_BADGE_KEY);
+    } catch (ignored) {}
+    applyTabBarBadge(0);
+    return 0;
+  }
+  let cached = null;
+  try {
+    cached = wx.getStorageSync(CART_BADGE_KEY);
+  } catch (ignored) {}
+  if (cached !== null && cached !== undefined && cached !== "") {
+    const count = Number(cached) || 0;
+    applyTabBarBadge(count);
+    return count;
+  }
+  if (api && typeof api.request === "function") {
+    Promise.resolve()
+      .then(() => api.request("/api/cart"))
+      .then((c) => {
+        if (c) syncCartBadge(c);
+      })
+      .catch(() => {});
+  }
+  return 0;
+}
+
+/* 商品卡片一键加购（快驴 / 1688 极速进货交互） */
+function quickAddToCart(page, e) {
+  const id =
+    e && e.currentTarget && e.currentTarget.dataset
+      ? e.currentTarget.dataset.id
+      : "";
+  if (!id) return Promise.resolve();
+  const list = (page && page.data && page.data.items) || [];
+  const item = list.find((x) => x.id === id);
+  if (!item) {
+    go("/pages/detail/index?id=" + encodeURIComponent(id));
+    return Promise.resolve();
+  }
+  const minQty = Math.max(1, Number(item.minOrderQty) || 1);
+  const stepQty = Math.max(1, Number(item.purchaseStep) || 1);
+  const multiSku = Array.isArray(item.siblingSkus) && item.siblingSkus.length > 1;
+  if (
+    item.scene !== "WHOLESALE" ||
+    item.soldOut ||
+    multiSku ||
+    (item.available !== undefined && item.available !== null && item.available < minQty)
+  ) {
+    go("/pages/detail/index?id=" + encodeURIComponent(id));
+    return Promise.resolve();
+  }
+  if (api && typeof api.requireLogin === "function" && !api.requireLogin()) {
+    return Promise.resolve();
+  }
+  return run(page, async () => {
+    const cart = await api.request("/api/cart");
+    const existing = ((cart && cart.items) || []).find(
+      (it) => it.listingId === id,
+    );
+    let nextQty = minQty;
+    if (existing) {
+      nextQty = stepQuantity(
+        existing.quantity,
+        1,
+        minQty,
+        stepQty,
+        item.available,
+      );
+      if (nextQty <= existing.quantity) {
+        if (typeof wx.showToast === "function") {
+          wx.showToast({ title: "已达最大可售库存", icon: "none" });
+        }
+        return;
+      }
+    }
+    const nextCart = await api.command("cart.change", {
+      listingId: id,
+      quantity: nextQty,
+      expectedVersion: cart ? cart.version : -1,
+      selected: true,
+    });
+    syncCartBadge(nextCart);
+    const delta = existing ? nextQty - existing.quantity : nextQty;
+    if (typeof wx.showToast === "function") {
+      wx.showToast({
+        title: "已加购 +" + delta + (item.unitText || item.unit || "件"),
+        icon: "success",
+      });
+    }
+  });
+}
+
+/* 最近搜索历史（最多 8 条） */
+function getSearchHistory() {
+  try {
+    const list = wx.getStorageSync(SEARCH_HISTORY_KEY);
+    return Array.isArray(list) ? list.filter(Boolean).slice(0, 8) : [];
+  } catch (ignored) {
+    return [];
+  }
+}
+function saveSearchHistory(raw) {
+  const kw = String(raw || "").trim();
+  if (!kw) return getSearchHistory();
+  const prev = getSearchHistory().filter((x) => x !== kw);
+  const next = [kw].concat(prev).slice(0, 8);
+  try {
+    wx.setStorageSync(SEARCH_HISTORY_KEY, next);
+  } catch (ignored) {}
+  return next;
+}
+function clearSearchHistory() {
+  try {
+    wx.removeStorageSync(SEARCH_HISTORY_KEY);
+  } catch (ignored) {}
+  return [];
+}
+
+/* 剪贴板一键复制（沙箱安全守护） */
+function copyText(value, toastTitle) {
+  const str = String(value || "").trim();
+  if (!str) return;
+  if (typeof wx.setClipboardData === "function") {
+    wx.setClipboardData({
+      data: str,
+      success() {
+        if (toastTitle && typeof wx.showToast === "function") {
+          wx.showToast({ title: toastTitle, icon: "none" });
+        }
+      },
+    });
+  }
+}
+
 module.exports = {
   money,
   priceParts,
@@ -373,18 +614,29 @@ module.exports = {
   form,
   run,
   state,
+  orderStateText,
   api,
   go,
   label,
   mediaUrl,
   images,
+  snapshotThumb,
   specText,
   matchedTier,
   decorateListing,
+  filterAndSortListings,
   categoryNames,
   query,
   specModel,
   stepQuantity,
   quantityHint,
   timeText,
+  getCartBadgeCount,
+  syncCartBadge,
+  refreshCartBadge,
+  quickAddToCart,
+  getSearchHistory,
+  saveSearchHistory,
+  clearSearchHistory,
+  copyText,
 };

@@ -35,6 +35,7 @@ Page({
       );
       const result = await api.request("/api/auth/wechat", "POST", { code });
       api.setSession(result);
+      ui.refreshCartBadge();
       this.setData({
         current: result,
         accountText: result && result.userId ? ui.accountLabel(result.userId) : "",
@@ -52,6 +53,7 @@ Page({
         password: this.data.password,
       });
       api.setSession(result);
+      ui.refreshCartBadge();
       this.setData({
         current: result,
         accountText: result && result.userId ? ui.accountLabel(result.userId) : "",
@@ -68,6 +70,7 @@ Page({
         await api.request("/api/auth/logout", "POST", {});
       } finally {
         api.clearSession();
+        ui.refreshCartBadge();
         this.setData({ current: null, accountText: "" });
       }
     });

@@ -15,9 +15,14 @@
       <view class="card-head">
         <text class="card-title">配送与收货信息</text>
         <view class="row-inline">
-          <view wx:if="{{allowShip}}" class="chip {{method === 'SHIP' ? 'active' : ''}}" style="margin:0;padding:6rpx 22rpx" data-method="SHIP" bindtap="pickMethod">快递物流</view>
-          <view wx:if="{{allowPickup}}" class="chip {{method === 'PICKUP' ? 'active' : ''}}" style="margin:0;padding:6rpx 22rpx" data-method="PICKUP" bindtap="pickMethod">门店自提免邮</view>
+          <view wx:if="{{allowShip}}" class="chip chip-compact {{method === 'SHIP' ? 'active' : ''}}" data-method="SHIP" bindtap="pickMethod">快递物流</view>
+          <view wx:if="{{allowPickup}}" class="chip chip-compact {{method === 'PICKUP' ? 'active' : ''}}" data-method="PICKUP" bindtap="pickMethod">门店自提免邮</view>
         </view>
+      </view>
+
+      <view wx:if="{{canChooseAddress}}" class="row-between" style="margin-bottom:8rpx">
+        <text class="muted">自动带入微信收货联系人与地址</text>
+        <view class="wx-import-btn" bindtap="importWechatAddress">一键获取微信地址</view>
       </view>
 
       <block wx:if="{{method === 'PICKUP'}}">
@@ -27,7 +32,7 @@
             <view wx:for="{{pickupPoints}}" wx:key="id" class="pickup-card {{item.id === pickupPointId ? 'active' : ''}}" data-id="{{item.id}}" bindtap="selectPickupPoint">
               <view class="row-between">
                 <text style="font-weight:700;font-size:27rpx">{{item.name}}</text>
-                <text class="tag {{item.id === pickupPointId ? 'tag-orange' : 'tag-gray'}}" style="margin:0">{{item.id === pickupPointId ? '当前已选' : '切换门店'}}</text>
+                <text class="tag {{item.id === pickupPointId ? 'tag-orange' : 'tag-gray'}}">{{item.id === pickupPointId ? '已选' : '切换'}}</text>
               </view>
               <view class="pickup-meta">地址：{{item.address}}</view>
               <view class="pickup-meta">
@@ -38,8 +43,8 @@
             </view>
           </view>
         </block>
-        <view wx:else="" class="note" style="margin:6rpx 0 12rpx">
-          自提地点：{{shopPickupAddress || '到店自提（以店铺公布地址为准）'}}{{shopPhone ? ' · 电话 ' + shopPhone : ''}}
+        <view wx:else="" class="pickup-brief" style="margin:6rpx 0 12rpx">
+          自提地点：{{shopPickupAddress || '到店自提（以店铺公布地址为准）'}}{{shopPhone ? ' · ' + shopPhone : ''}}
         </view>
       </block>
 
@@ -60,20 +65,28 @@
         <view class="card-title">{{shopName || '商品清单'}}<seller-badge source="{{shopMeta}}"/></view>
         <text class="muted">共 {{previewItems.length}} 款</text>
       </view>
-      <view wx:for="{{previewItems}}" wx:key="listingId" class="line">
-        <view class="row-between">
-          <text style="flex:1;font-weight:600">{{item.title}}</text>
-          <text style="font-weight:700">×{{item.quantity}} {{item.unit}}</text>
+      <view wx:for="{{previewItems}}" wx:key="listingId" class="checkout-line">
+        <image wx:if="{{item.thumb}}" class="checkout-thumb" src="{{item.thumb}}" mode="aspectFill"/>
+        <view wx:else="" class="checkout-thumb checkout-thumb-fallback">货品</view>
+        <view class="checkout-line-body">
+          <view class="row-between">
+            <text class="goods-title" style="flex:1">{{item.title}}</text>
+            <text style="font-weight:700">×{{item.quantity}} {{item.unit}}</text>
+          </view>
+          <view wx:if="{{item.specSummary}}" class="muted" style="margin-top:4rpx">{{item.specSummary}}</view>
+          <view class="row-between" style="margin-top:6rpx">
+            <text wx:if="{{item.negotiated}}" class="tag tag-orange">已锁定议价</text>
+            <text wx:else="" class="muted">源头直供</text>
+            <text wx:if="{{item.lineEstText}}" class="price" style="font-size:28rpx">¥{{item.lineEstText}}</text>
+          </view>
         </view>
-        <view wx:if="{{item.specSummary}}" class="muted" style="margin-top:4rpx">{{item.specSummary}}</view>
-        <text wx:if="{{item.negotiated}}" class="tag tag-orange" style="margin-top:6rpx">已锁定议价</text>
       </view>
     </view>
 
     <view class="card">
       <view class="card-head">
         <text class="card-title">费用明细</text>
-        <text class="text-link" style="margin:0" bindtap="preview">{{quote ? '重新核算' : '立即核算金额'}}</text>
+        <text class="text-link" style="margin:0" bindtap="preview">{{quote ? '重新核算' : '立即核算'}}</text>
       </view>
 
       <block wx:if="{{quote}}">
@@ -107,24 +120,39 @@
         </view>
       </block>
 
-      <view wx:else="" class="muted" style="padding:12rpx 0">
-        填写收货信息后自动计算阶梯价与运费，也可直接点击下方「提交订单」一键下单。
-      </view>
+      <block wx:else="">
+        <view wx:if="{{estGoodsText}}" class="summary-row">
+          <text class="muted">预计货款</text>
+          <text style="font-weight:700">¥{{estGoodsText}}</text>
+        </view>
+        <view class="summary-row">
+          <text class="muted">配送方式</text>
+          <text>{{method === 'PICKUP' ? '门店自提（免运费）' : '快递物流（填妥收货信息后核算）'}}</text>
+        </view>
+      </block>
     </view>
 
     <view class="checkout-bar">
-      <view style="flex:1;min-width:0">
+      <view class="line-body">
         <block wx:if="{{quote}}">
           <view class="price-row">
-            <text class="subtext" style="margin-right:8rpx">实付</text>
+            <text class="subtext" style="margin-right:8rpx">应付</text>
             <text class="price-symbol">¥</text>
             <text class="price-int">{{quote.totalText}}</text>
           </view>
           <view class="muted">{{method === 'PICKUP' ? '门店自提免运费' : '含运费 ¥' + quote.freightText}}</view>
         </block>
+        <block wx:elif="{{estGoodsText}}">
+          <view class="price-row">
+            <text class="subtext" style="margin-right:8rpx">预计</text>
+            <text class="price-symbol">¥</text>
+            <text class="price-int">{{estGoodsText}}</text>
+          </view>
+          <view class="muted">{{method === 'PICKUP' ? '门店自提免运费' : '点击提交自动核算最终运费与阶梯价'}}</view>
+        </block>
         <block wx:else="">
-          <view style="font-weight:600;font-size:26rpx;color:#1f2329">提交时自动核算阶梯优惠</view>
-          <view class="muted">{{method === 'PICKUP' ? '已选门店自提（免运费）' : '已选快递物流配送'}}</view>
+          <view style="font-weight:700;font-size:26rpx;color:#1f2329">{{hasNegotiated ? '按锁定议价结算' : '提交自动核算优惠'}}</view>
+          <view class="muted">{{method === 'PICKUP' ? '门店自提免运费' : '快递物流配送'}}</view>
         </block>
       </view>
       <button class="primary checkout-submit-btn" bindtap="submit" loading="{{busy}}" disabled="{{busy}}">提交订单</button>
