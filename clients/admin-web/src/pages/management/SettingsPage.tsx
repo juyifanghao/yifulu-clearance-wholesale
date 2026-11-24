@@ -1,30 +1,202 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { api } from "../../services/api";
 import type {
+  AuditLogItem,
+  HealthStatus,
   LiveUser,
   ShopInfo,
+  SystemJobsResult,
   ToastMessage,
 } from "../../types";
 import {
   CopyId,
+  EmptyState,
+  Icon,
   PERMISSION_LABELS,
   PageTitle,
   Panel,
+  StatusBadge,
 } from "../../components/ui";
 import {
   ROLE_CODE_LABEL,
+  humanizeAuditCommand,
+  humanizeAuditTarget,
 } from "../../constants/domainLabels";
+
+const classifyAuditGroup = (cmd: string): string => {
+  if (/Merchant|Storefront|PickupPoint|Supplier/.test(cmd)) return "商家与准入";
+  if (/Listing|Clearance|Wholesale|Mixed|Category|Stock/.test(cmd)) {
+    return "商品与类目";
+  }
+  if (/Payment|Voucher|Refund|Reconcile|Invoice|WechatShipping/.test(cmd)) {
+    return "财务与开票";
+  }
+  if (/Role|GrantRoles|UserStatus/.test(cmd)) return "权限与治理";
+  return "交易与履约";
+};
+
+const DEMO_AUDIT_LOGS: AuditLogItem[] = [
+  {
+    id: "aud_demo_01",
+    version: 0,
+    ownerId: "usr_platform_admin",
+    merchantId: "mer_self_01",
+    command: "ReviewMerchant",
+    targetType: "Merchant",
+    targetId: "mer_self_01",
+    requestKey: "req_demo_01",
+    occurredAt: "2026-11-24 10:15:08",
+  },
+  {
+    id: "aud_demo_02",
+    version: 0,
+    ownerId: "usr_platform_reviewer",
+    merchantId: "mer_factory_01",
+    command: "ReviewListing",
+    targetType: "Listing",
+    targetId: "lst_demo_201",
+    requestKey: "req_demo_02",
+    occurredAt: "2026-11-24 09:42:31",
+  },
+  {
+    id: "aud_demo_03",
+    version: 0,
+    ownerId: "usr_platform_finance",
+    merchantId: "mer_self_01",
+    command: "VerifyBankReceipt",
+    targetType: "PaymentVoucher",
+    targetId: "voc_demo_088",
+    requestKey: "req_demo_03",
+    occurredAt: "2026-11-24 09:18:12",
+  },
+];
 
 export function SettingsPage({
   isPlatform = false,
   liveUser,
+  permissions,
   merchantName,
   shopInfo,
+  onNotify,
 }: {
   isPlatform?: boolean;
   liveUser?: LiveUser | null;
+  permissions?: string[];
   merchantName?: string;
   shopInfo?: ShopInfo | null;
   onNotify?: (text: string, tone?: ToastMessage["tone"]) => void;
 }) {
+  const [health, setHealth] = useState<HealthStatus | null>(null);
+  const [healthLoading, setHealthLoading] = useState(false);
+
+  const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>(() =>
+    api.isLive() ? [] : DEMO_AUDIT_LOGS,
+  );
+  const [auditLoading, setAuditLoading] = useState(false);
+  const [auditQuery, setAuditQuery] = useState("");
+  const [auditGroup, setAuditGroup] = useState("全部操作");
+
+  const [jobsRunning, setJobsRunning] = useState(false);
+  const [lastJobsResult, setLastJobsResult] =
+    useState<SystemJobsResult | null>(null);
+  const [lastJobsAt, setLastJobsAt] = useState("");
+
+  const canReadAudit =
+    !permissions || permissions.includes("platform.audit.read");
+  const isAdmin = !api.isLive()
+    ? true
+    : Boolean(liveUser?.platformRoles?.includes("ADMIN"));
+
+  const loadHealthStatus = useCallback(async () => {
+    if (!isPlatform) return;
+    if (!api.isLive()) {
+      setHealth({
+        status: "UP",
+        liveMode: false,
+        testPayments: true,
+        bankTransfer: true,
+        wechatPayments: false,
+        wechatPaySimulator: true,
+        wechatPayMode: "SIMULATOR",
+        wechatShippingUpload: false,
+        logisticsTrackingConfigured: false,
+      });
+      return;
+    }
+    setHealthLoading(true);
+    try {
+      const h = await api.health();
+      setHealth(h);
+    } catch {
+      // Keep last known health snapshot
+    } finally {
+      setHealthLoading(false);
+    }
+  }, [isPlatform]);
+
+  const loadAudit = useCallback(async () => {
+    if (!isPlatform || !canReadAudit || !api.isLive()) return;
+    setAuditLoading(true);
+    try {
+      const list = await api.loadAuditLogs();
+      setAuditLogs(list);
+    } catch {
+      setAuditLogs([]);
+    } finally {
+      setAuditLoading(false);
+    }
+  }, [isPlatform, canReadAudit]);
+
+  useEffect(() => {
+    void loadHealthStatus();
+    void loadAudit();
+  }, [loadHealthStatus, loadAudit]);
+
+  const handleRunSystemJobs = async () => {
+    if (!isAdmin) return;
+    setJobsRunning(true);
+    try {
+      const res: SystemJobsResult = api.isLive()
+        ? await api.runSystemJobs()
+        : {
+            expiredOrders: 0,
+            deliveredEvents: 2,
+            wechatSweep: { checked: 1, failures: 0 },
+            wechatShippingSweep: { synced: 0, failed: 0, skipped: 0 },
+          };
+      setLastJobsResult(res);
+      setLastJobsAt(new Date().toTimeString().slice(0, 8));
+      onNotify?.(
+        `巡检完成：超时关单 ${res.expiredOrders} 笔 · 消息投递 ${res.deliveredEvents} 条`,
+        "success",
+      );
+      if (canReadAudit && api.isLive()) {
+        void loadAudit();
+      }
+    } catch (cause) {
+      onNotify?.(
+        cause instanceof Error ? cause.message : "执行系统巡检失败",
+        "warning",
+      );
+    } finally {
+      setJobsRunning(false);
+    }
+  };
+
+  const visibleAuditLogs = useMemo(() => {
+    const q = auditQuery.trim().toLowerCase();
+    return auditLogs.filter((entry) => {
+      const group = classifyAuditGroup(entry.command);
+      if (auditGroup !== "全部操作" && group !== auditGroup) return false;
+      if (!q) return true;
+      const humanCmd = humanizeAuditCommand(entry.command);
+      const humanTarget = humanizeAuditTarget(entry.targetType);
+      return `${humanCmd} ${entry.command} ${humanTarget} ${entry.targetId} ${entry.ownerId} ${entry.merchantId}`
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [auditLogs, auditGroup, auditQuery]);
+
   const displayShopName = isPlatform
     ? "易富路双板块交易平台"
     : shopInfo?.shopName || merchantName || "当前商家";
@@ -37,9 +209,267 @@ export function SettingsPage({
 
   return (
     <div className="list-page">
-      <PageTitle title={isPlatform ? "账号与系统信息" : "账号与店铺摘要"} />
+      <PageTitle
+        title={isPlatform ? "系统运行与审计中心" : "账号与店铺摘要"}
+        action={
+          isPlatform ? (
+            <div className="page-title-actions">
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={healthLoading || auditLoading}
+                onClick={() => {
+                  void loadHealthStatus();
+                  void loadAudit();
+                }}
+              >
+                <Icon name="refresh" size={15} />
+                刷新运行状态
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={!isAdmin || jobsRunning}
+                title={
+                  isAdmin
+                    ? "立即执行超时未付关单、领域消息投递与支付发货同步巡检"
+                    : "仅系统管理员可执行后台巡检调度"
+                }
+                onClick={() => void handleRunSystemJobs()}
+              >
+                <Icon name="shield" size={16} />
+                {jobsRunning ? "正在执行巡检…" : "立即执行系统巡检"}
+              </button>
+            </div>
+          ) : undefined
+        }
+      />
+
+      {isPlatform && (
+        <div className="settings-grid mb-18">
+          <Panel
+            title="服务与外部通道运行状态"
+            action={
+              health ? (
+                <StatusBadge
+                  status={health.status === "UP" ? "正常运行" : "状态待核实"}
+                />
+              ) : undefined
+            }
+          >
+            <div className="channel-matrix-grid">
+              <div className="channel-matrix-item">
+                <span>资金运行模式</span>
+                <b>
+                  {health?.liveMode
+                    ? "正式生产结算"
+                    : "演示沙箱（非真实资金）"}
+                </b>
+                <StatusBadge
+                  status={health?.liveMode ? "正式启用" : "待切换生产"}
+                  tone={health?.liveMode ? "green" : "orange"}
+                />
+              </div>
+              <div className="channel-matrix-item">
+                <span>微信支付通道</span>
+                <b>
+                  {health?.wechatPayMode === "WECHAT_V3"
+                    ? "微信支付直连"
+                    : health?.wechatPaySimulator
+                      ? "模拟微信支付（演示）"
+                      : "未开通"}
+                </b>
+                <StatusBadge
+                  status={
+                    health?.wechatPayments
+                      ? "直连已启用"
+                      : health?.wechatPaySimulator
+                        ? "模拟启用中"
+                        : "已关闭"
+                  }
+                  tone={
+                    health?.wechatPayments
+                      ? "green"
+                      : health?.wechatPaySimulator
+                        ? "blue"
+                        : "gray"
+                  }
+                />
+              </div>
+              <div className="channel-matrix-item">
+                <span>银行对公水单核验</span>
+                <b>{health?.bankTransfer ? "人工回单核验已启用" : "未启用"}</b>
+                <StatusBadge
+                  status={health?.bankTransfer ? "正常启用" : "已关闭"}
+                  tone={health?.bankTransfer ? "green" : "gray"}
+                />
+              </div>
+              <div className="channel-matrix-item">
+                <span>发货上报与物流轨迹</span>
+                <b>
+                  {health?.wechatShippingUpload
+                    ? "微信发货自动上报"
+                    : "发货上报未开通"}
+                  {" · "}
+                  {health?.logisticsTrackingConfigured
+                    ? "实时轨迹已连通"
+                    : "轨迹查询未配置"}
+                </b>
+                <StatusBadge
+                  status={
+                    health?.wechatShippingUpload ||
+                    health?.logisticsTrackingConfigured
+                      ? "部分或全部连通"
+                      : "按需降级运行"
+                  }
+                  tone={
+                    health?.wechatShippingUpload &&
+                    health?.logisticsTrackingConfigured
+                      ? "green"
+                      : "gray"
+                  }
+                />
+              </div>
+            </div>
+          </Panel>
+
+          <Panel
+            title="定时巡检与可靠性任务调度"
+            action={
+              lastJobsAt ? (
+                <span className="muted-text">上次执行 {lastJobsAt}</span>
+              ) : undefined
+            }
+          >
+            <p className="muted-paragraph">
+              手动触发后台巡检将立即扫描并关闭超时未付款订单、投递待发领域事件通知、向支付与发货渠道执行状态对账补偿。
+            </p>
+            {lastJobsResult ? (
+              <div className="jobs-result-grid">
+                <div>
+                  <span>超时未付自动关单</span>
+                  <b>{lastJobsResult.expiredOrders} 笔</b>
+                </div>
+                <div>
+                  <span>站内事件通知投递</span>
+                  <b>{lastJobsResult.deliveredEvents} 条</b>
+                </div>
+                <div>
+                  <span>微信支付状态核查</span>
+                  <b>{lastJobsResult.wechatSweep?.checked ?? 0} 笔</b>
+                </div>
+                <div>
+                  <span>发货信息上报同步</span>
+                  <b>{lastJobsResult.wechatShippingSweep?.synced ?? 0} 笔</b>
+                </div>
+              </div>
+            ) : (
+              <div className="jobs-idle-box">
+                <Icon name="calendar" size={18} />
+                <span>
+                  {isAdmin
+                    ? "点击右上角「立即执行系统巡检」可实时运行一轮全量后台核查。"
+                    : "当前账号非系统管理员，后台巡检由系统自动按周期调度。"}
+                </span>
+              </div>
+            )}
+          </Panel>
+        </div>
+      )}
+
+      {isPlatform && (
+        <div className="table-card mb-18">
+          <div className="table-toolbar">
+            <div className="audit-toolbar-title">
+              <b>平台操作审计日志</b>
+              <span>不可篡改记录关键准入、商品、资金与权限变更（共 {visibleAuditLogs.length} 条）</span>
+            </div>
+            {canReadAudit && (
+              <div className="audit-toolbar-filters">
+                <div className="filter-search compact-search">
+                  <Icon name="search" size={15} />
+                  <input
+                    value={auditQuery}
+                    onChange={(e) => setAuditQuery(e.target.value)}
+                    placeholder="搜索事项、目标单号或执行人"
+                  />
+                </div>
+                <select
+                  value={auditGroup}
+                  onChange={(e) => setAuditGroup(e.target.value)}
+                  aria-label="按操作领域筛选"
+                >
+                  <option value="全部操作">全部操作领域</option>
+                  <option value="商家与准入">商家与准入</option>
+                  <option value="商品与类目">商品与类目</option>
+                  <option value="财务与开票">财务与开票</option>
+                  <option value="权限与治理">权限与治理</option>
+                  <option value="交易与履约">交易与履约</option>
+                </select>
+              </div>
+            )}
+          </div>
+          {!canReadAudit ? (
+            <EmptyState
+              title="暂无审计日志查阅权限"
+              desc="需平台操作日志查阅权限（platform.audit.read）方可查看"
+            />
+          ) : visibleAuditLogs.length === 0 ? (
+            <EmptyState
+              title={auditLoading ? "正在读取审计日志…" : "暂无匹配的审计记录"}
+              desc="执行业务写操作后将自动生成不可篡改审计流水"
+            />
+          ) : (
+            <div className="data-table audit-log-table">
+              <div className="data-thead">
+                <span>操作事项</span>
+                <span>业务领域</span>
+                <span>作用对象</span>
+                <span>所属商家范围</span>
+                <span>执行账号</span>
+                <span>记录时间</span>
+              </div>
+              {visibleAuditLogs.slice(0, 50).map((entry) => (
+                <div className="data-tr" key={entry.id}>
+                  <span>
+                    <b>{humanizeAuditCommand(entry.command)}</b>
+                    <small>
+                      流水 <CopyId id={entry.id} />
+                    </small>
+                  </span>
+                  <span>
+                    <span className="tag tag-soft">
+                      {classifyAuditGroup(entry.command)}
+                    </span>
+                  </span>
+                  <span>
+                    <b>{humanizeAuditTarget(entry.targetType)}</b>
+                    {entry.targetId && (
+                      <small>
+                        <CopyId id={entry.targetId} />
+                      </small>
+                    )}
+                  </span>
+                  <span>
+                    {entry.merchantId ? (
+                      <CopyId id={entry.merchantId} />
+                    ) : (
+                      <span className="muted-text">平台全局</span>
+                    )}
+                  </span>
+                  <span>
+                    <CopyId id={entry.ownerId} />
+                  </span>
+                  <span className="muted-text">{entry.occurredAt}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       <div className="settings-grid">
-        <Panel title={isPlatform ? "当前登录账号" : "当前店铺主体"}>
+        <Panel title={isPlatform ? "当前登录会话" : "当前店铺主体"}>
           <dl className="detail-kv-grid">
             <div>
               <dt>{isPlatform ? "工作台主体" : "店铺名称"}</dt>
@@ -47,7 +477,7 @@ export function SettingsPage({
             </div>
             <div>
               <dt>登录账号</dt>
-              <dd>{liveUser?.login || "当前会话"}</dd>
+              <dd>{liveUser?.login || "当前演示会话"}</dd>
             </div>
             {liveUser?.id && (
               <div>
@@ -75,10 +505,10 @@ export function SettingsPage({
             )}
           </dl>
         </Panel>
-        <Panel title={`当前会话已开通权限（${activePermissions.length} 项）`}>
+        <Panel title={`当前会话已授权权限（${activePermissions.length} 项）`}>
           {activePermissions.length === 0 ? (
             <div className="empty-inline">
-              演示模式默认开放当前角色可见操作。
+              演示模式默认开放当前工作空间可见操作。
             </div>
           ) : (
             <div className="permission-pill-wrap">

@@ -1,9 +1,12 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type {
   Order,
+  OrderLineItem,
   Product,
+  SearchSeed,
   ToastMessage,
 } from "../../types";
+import { Drawer } from "../../components/Overlays";
 import {
   Avatar,
   CopyId,
@@ -16,12 +19,23 @@ import {
 } from "../../components/ui";
 import { ProductThumb } from "../../components/ProductThumb";
 import {
+  ORDER_RAW_STATE_LABEL,
   PAYMENT_STATE_LABEL,
 } from "../../constants/domainLabels";
 
 const exportOrderRows = (orders: Order[]) => {
   const rows = [
-    ["订单号", "所属商家", "买家", "板块", "商品", "金额", "交付方式", "状态", "下单时间"],
+    [
+      "订单号",
+      "所属商家",
+      "买家",
+      "板块",
+      "商品",
+      "金额",
+      "交付方式",
+      "状态",
+      "下单时间",
+    ],
     ...orders.map((order) => [
       order.id,
       order.merchant,
@@ -49,73 +63,111 @@ const exportOrderRows = (orders: Order[]) => {
   URL.revokeObjectURL(url);
 };
 
+const matchesOrderTab = (order: Order, tab: string): boolean => {
+  if (tab === "全部订单") return true;
+  if (tab === "已发货") {
+    return (
+      order.status === "已发货" ||
+      order.status === "部分发货" ||
+      order.status === "配送中" ||
+      order.status === "待收货"
+    );
+  }
+  return order.status === tab;
+};
+
 export function OrdersPage({
   orders,
   products = [],
   isPlatform,
+  searchSeed,
 }: {
   orders: Order[];
   products?: Product[];
   isPlatform: boolean;
   merchantName?: string;
+  searchSeed?: SearchSeed | null;
   onNotify?: (text: string, tone?: ToastMessage["tone"]) => void;
 }) {
   const [tab, setTab] = useState("全部订单");
   const [query, setQuery] = useState("");
   const [scene, setScene] = useState("全部场景");
   const [detailOrder, setDetailOrder] = useState<Order | null>(null);
-  const tabs = ["全部订单", "待付款", "待发货", "配送中", "售后中", "已完成"];
+
+  useEffect(() => {
+    if (searchSeed?.section === "orders") {
+      setQuery(searchSeed.keyword);
+      setTab("全部订单");
+    }
+  }, [searchSeed]);
+
+  const tabs = ["全部订单", "待付款", "待发货", "已发货", "已完成", "已关闭"];
   const visible = orders.filter(
     (order) =>
-      (tab === "全部订单" || order.status === tab) &&
+      matchesOrderTab(order, tab) &&
       (scene === "全部场景" || modeLabel[order.mode] === scene) &&
       (!query ||
         `${order.id}${order.buyer}${order.merchant}${order.item}`
           .toLowerCase()
           .includes(query.trim().toLowerCase())),
   );
+
   const pendingShipments = orders.filter(
-    (order) => order.status === "待发货",
+    (order) => order.status === "待发货" || order.status === "部分发货",
   ).length;
-  const afterSales = orders.filter((order) => order.status === "售后中").length;
+  const closedOrException = orders.filter(
+    (order) =>
+      order.status === "已关闭" ||
+      order.status === "发货异常" ||
+      order.status === "售后中",
+  ).length;
   const paidAmount = orders
-    .filter((order) => order.status !== "待付款")
+    .filter((order) =>
+      order.paymentState
+        ? order.paymentState === "PAID"
+        : order.status !== "待付款" && order.status !== "已关闭",
+    )
     .reduce((sum, order) => sum + order.amount, 0);
 
-  const buildOrderThumbProduct = (order: Order): Product => {
-    const firstLine = order.lines?.[0];
-    const matched = firstLine
+  const buildOrderThumbProduct = (
+    order: Order,
+    line?: OrderLineItem,
+  ): Product => {
+    const targetLine = line ?? order.lines?.[0];
+    const matched = targetLine
       ? products.find(
           (p) =>
-            p.id === firstLine.stockId ||
-            p.listingId === firstLine.listingId ||
-            p.id === firstLine.listingId,
+            p.id === targetLine.stockId ||
+            p.listingId === targetLine.listingId ||
+            p.id === targetLine.listingId,
         )
       : products.find((p) => order.item.includes(p.title));
     return {
-      id: firstLine?.listingId ?? firstLine?.stockId ?? order.id,
-      title: firstLine?.title ?? order.item,
+      id: targetLine?.listingId ?? targetLine?.stockId ?? order.id,
+      title: targetLine?.title ?? order.item,
       mode: order.mode,
       category: matched?.category ?? "日用百货",
       merchantName: order.merchant,
       merchantId: order.merchantId ?? "m-001",
-      price: order.amount,
+      price: targetLine?.amount ?? order.amount,
       stock: 1,
       sold: 1,
       updatedAt: order.createdAt,
       cover: "品",
-      accent: matched?.accent ?? (order.mode === "clearance" ? "orange" : "blue"),
+      accent:
+        matched?.accent ?? (order.mode === "clearance" ? "orange" : "blue"),
       status: "PUBLISHED",
-      imageUrl: order.imageUrl ?? firstLine?.imageUrl ?? matched?.imageUrl,
+      imageUrl: targetLine?.imageUrl ?? order.imageUrl ?? matched?.imageUrl,
     };
   };
 
   return (
     <div className="list-page">
       <PageTitle
-        title={isPlatform ? "订单管理" : "交易订单"}
+        title={isPlatform ? "订单监管" : "交易订单"}
         action={
           <button
+            type="button"
             className="btn btn-secondary"
             disabled={visible.length === 0}
             title={visible.length === 0 ? "当前没有可导出的订单" : undefined}
@@ -130,22 +182,26 @@ export function OrdersPage({
         <div>
           <span>订单总数</span>
           <b>{orders.length}</b>
-          <em>全部板块</em>
+          <em>全部交易板块</em>
         </div>
         <div>
           <span>待商家发货</span>
           <b>{pendingShipments}</b>
-          <em className="warn">履约跟进</em>
+          <em className={pendingShipments > 0 ? "warn" : undefined}>
+            {pendingShipments > 0 ? "履约跟进中" : "全部已发出"}
+          </em>
         </div>
         <div>
-          <span>售后处理中</span>
-          <b>{afterSales}</b>
-          <em className="danger">争议关注</em>
+          <span>已关闭 / 异常</span>
+          <b>{closedOrException}</b>
+          <em className={closedOrException > 0 ? "danger" : undefined}>
+            取消与异常核查
+          </em>
         </div>
         <div>
-          <span>累计成交额</span>
+          <span>累计已付成交额</span>
           <b>{money(paidAmount)}</b>
-          <em>已付订单合计</em>
+          <em>仅统计已付订单</em>
         </div>
       </div>
       <div className="filter-bar">
@@ -156,17 +212,32 @@ export function OrdersPage({
             onChange={(e) => setQuery(e.target.value)}
             placeholder="搜索订单编号、店铺、收货人或商品名称"
           />
+          {query && (
+            <button
+              type="button"
+              className="quick-search-clear"
+              onClick={() => setQuery("")}
+              aria-label="清空搜索"
+            >
+              <Icon name="close" size={13} />
+            </button>
+          )}
         </div>
-        <select value={scene} onChange={(e) => setScene(e.target.value)}>
-          <option>全部场景</option>
-          <option>企业清仓</option>
-          <option>批发市场</option>
+        <select
+          value={scene}
+          onChange={(e) => setScene(e.target.value)}
+          aria-label="按板块筛选"
+        >
+          <option value="全部场景">全部场景</option>
+          <option value="企业清仓">企业清仓</option>
+          <option value="批发市场">批发市场</option>
         </select>
       </div>
       <div className="table-card">
         <div className="table-tabs large-tabs">
           {tabs.map((item) => (
             <button
+              type="button"
               key={item}
               className={tab === item ? "active" : ""}
               onClick={() => setTab(item)}
@@ -174,8 +245,9 @@ export function OrdersPage({
               {item}
               <em>
                 {item === "全部订单"
-                  ? visible.length
-                  : orders.filter((order) => order.status === item).length}
+                  ? orders.length
+                  : orders.filter((order) => matchesOrderTab(order, item))
+                      .length}
               </em>
             </button>
           ))}
@@ -245,6 +317,7 @@ export function OrdersPage({
                 <span className="muted-text">{order.createdAt}</span>
                 <span className="row-actions">
                   <button
+                    type="button"
                     className="link-button"
                     onClick={() => setDetailOrder(order)}
                   >
@@ -256,115 +329,174 @@ export function OrdersPage({
           })}
         </div>
         {visible.length === 0 && (
-          <EmptyState title="没有匹配订单" desc="换个状态或关键词试试" />
+          <EmptyState title="没有匹配订单" desc="换个状态标签或关键词试试" />
         )}
       </div>
-      {detailOrder && (
-        <div className="modal-backdrop" onClick={() => setDetailOrder(null)}>
-          <div
-            className="editor-modal detail-modal"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <div className="modal-header">
+
+      <Drawer
+        open={Boolean(detailOrder)}
+        width="lg"
+        title="订单详情与履约核对"
+        badge={detailOrder ? <StatusBadge status={detailOrder.status} /> : null}
+        subtitle={
+          detailOrder ? (
+            <span>
+              {modeLabel[detailOrder.mode]} · 所属店铺：{detailOrder.merchant} ·
+              下单于 {detailOrder.createdAt}
+            </span>
+          ) : null
+        }
+        onClose={() => setDetailOrder(null)}
+        footer={
+          <>
+            <span />
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => setDetailOrder(null)}
+            >
+              关闭
+            </button>
+          </>
+        }
+      >
+        {detailOrder && (
+          <>
+            <dl className="detail-kv-grid">
               <div>
-                <h2>订单详情</h2>
+                <dt>订单编号</dt>
+                <dd>
+                  <CopyId id={detailOrder.id} />
+                </dd>
               </div>
-              <button
-                className="icon-button"
-                onClick={() => setDetailOrder(null)}
-                aria-label="关闭订单详情"
-              >
-                <Icon name="close" size={20} />
-              </button>
-            </div>
-            <div className="editor-body detail-modal-body">
-              <dl className="detail-kv-grid">
-                <div>
-                  <dt>订单编号</dt>
-                  <dd>
-                    <CopyId id={detailOrder.id} />
-                  </dd>
-                </div>
-                <div>
-                  <dt>所属店铺</dt>
-                  <dd>{detailOrder.merchant}</dd>
-                </div>
-                <div>
-                  <dt>收货人</dt>
-                  <dd>{detailOrder.buyer}</dd>
-                </div>
-                <div>
-                  <dt>交易板块</dt>
-                  <dd>{modeLabel[detailOrder.mode]}</dd>
-                </div>
-                <div>
-                  <dt>订单状态</dt>
-                  <dd>
-                    <StatusBadge status={detailOrder.status} />
-                  </dd>
-                </div>
-                <div>
-                  <dt>付款状态</dt>
-                  <dd>
-                    {detailOrder.paymentState
-                      ? (PAYMENT_STATE_LABEL[detailOrder.paymentState] ??
-                        detailOrder.paymentState)
-                      : "—"}
-                  </dd>
-                </div>
-                <div>
-                  <dt>订单总额</dt>
-                  <dd>{money(detailOrder.amount)}</dd>
-                </div>
-                <div>
-                  <dt>交付方式</dt>
-                  <dd>
-                    {detailOrder.delivery === "自提" ? "到店自提" : "快递发货"}
-                  </dd>
-                </div>
-                <div>
-                  <dt>联系人与电话</dt>
-                  <dd>
-                    {detailOrder.deliveryInfo?.receiver || "—"} ·{" "}
-                    {detailOrder.deliveryInfo?.phone || "—"}
-                  </dd>
-                </div>
-                <div>
-                  <dt>收货或自提门店</dt>
-                  <dd>
-                    {detailOrder.deliveryInfo?.pickupPointName
-                      ? `${detailOrder.deliveryInfo.pickupPointName} · ${detailOrder.deliveryInfo.address}`
-                      : detailOrder.deliveryInfo?.address || "—"}
-                  </dd>
-                </div>
+              <div>
+                <dt>所属店铺</dt>
+                <dd>{detailOrder.merchant}</dd>
+              </div>
+              <div>
+                <dt>订单阶段</dt>
+                <dd>
+                  {detailOrder.state
+                    ? (ORDER_RAW_STATE_LABEL[detailOrder.state] ??
+                      detailOrder.status)
+                    : detailOrder.status}
+                </dd>
+              </div>
+              <div>
+                <dt>资金状态</dt>
+                <dd>
+                  {detailOrder.paymentState
+                    ? (PAYMENT_STATE_LABEL[detailOrder.paymentState] ??
+                      detailOrder.paymentState)
+                    : detailOrder.status === "待付款"
+                      ? "待支付"
+                      : "已支付"}
+                </dd>
+              </div>
+              <div>
+                <dt>应付总额</dt>
+                <dd>
+                  <strong className="price-text">
+                    {money(detailOrder.amount)}
+                  </strong>
+                </dd>
+              </div>
+              <div>
+                <dt>交付方式</dt>
+                <dd>
+                  {detailOrder.delivery === "自提" ? "门店自提" : "快递物流配送"}
+                </dd>
+              </div>
+              <div>
+                <dt>收货人与联系电话</dt>
+                <dd>
+                  {detailOrder.deliveryInfo?.receiver || detailOrder.buyer}
+                  {detailOrder.deliveryInfo?.phone &&
+                  detailOrder.deliveryInfo.phone !== "—"
+                    ? ` · ${detailOrder.deliveryInfo.phone}`
+                    : ""}
+                </dd>
+              </div>
+              <div>
+                <dt>
+                  {detailOrder.delivery === "自提"
+                    ? "自提门店与地址"
+                    : "收货详细地址"}
+                </dt>
+                <dd>
+                  {detailOrder.deliveryInfo?.pickupPointName
+                    ? `${detailOrder.deliveryInfo.pickupPointName} · ${detailOrder.deliveryInfo.address}`
+                    : detailOrder.deliveryInfo?.address || "—"}
+                </dd>
+              </div>
+              {detailOrder.deliveryInfo?.pickupPointHours && (
                 <div className="full">
-                  <dt>商品明细</dt>
+                  <dt>门店营业时间与电话</dt>
                   <dd>
-                    {detailOrder.lines?.length
-                      ? detailOrder.lines
-                          .map(
-                            (line) =>
-                              `${line.title} × ${line.quantity}（已发 ${line.shipped} / 已收 ${line.received}，${money(line.amount)}）`,
-                          )
-                          .join("；")
-                      : detailOrder.item}
+                    {detailOrder.deliveryInfo.pickupPointHours}
+                    {detailOrder.deliveryInfo.pickupPointPhone
+                      ? ` · ${detailOrder.deliveryInfo.pickupPointPhone}`
+                      : ""}
                   </dd>
                 </div>
-              </dl>
+              )}
+            </dl>
+
+            <div className="drawer-sub-section">
+              <div className="form-section-title">
+                订单商品明细（{detailOrder.lines?.length ?? 1} 项）
+              </div>
+              {detailOrder.lines && detailOrder.lines.length > 0 ? (
+                <div className="drawer-line-table">
+                  <div className="drawer-line-head">
+                    <span>商品信息</span>
+                    <span>下单数</span>
+                    <span>已发 / 已收</span>
+                    <span>行小计</span>
+                  </div>
+                  {detailOrder.lines.map((line) => (
+                    <div className="drawer-line-row" key={line.id}>
+                      <span className="product-info-cell">
+                        <ProductThumb
+                          product={buildOrderThumbProduct(detailOrder, line)}
+                        />
+                        <span>
+                          <b>{line.title}</b>
+                          {line.listingId && (
+                            <small>
+                              <CopyId id={line.listingId} />
+                            </small>
+                          )}
+                        </span>
+                      </span>
+                      <span>
+                        <b>{line.quantity}</b>
+                      </span>
+                      <span>
+                        已发 <b>{line.shipped}</b> / 已收 <b>{line.received}</b>
+                      </span>
+                      <strong className="price-text">
+                        {money(line.amount)}
+                      </strong>
+                    </div>
+                  ))}
+                  <div className="drawer-line-foot">
+                    <span>订单实付/应付合计</span>
+                    <strong>{money(detailOrder.amount)}</strong>
+                  </div>
+                </div>
+              ) : (
+                <div className="detail-kv-grid">
+                  <div className="full">
+                    <dt>采购商品</dt>
+                    <dd>{detailOrder.item}</dd>
+                  </div>
+                </div>
+              )}
             </div>
-            <div className="modal-footer">
-              <span />
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={() => setDetailOrder(null)}
-              >
-                关闭
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </Drawer>
     </div>
   );
 }

@@ -6,7 +6,21 @@ export const PAYMENT_STATE_LABEL: Record<string, string> = {
   UNPAID: "待支付",
   REFUNDED: "已全额退款",
   PARTIAL_REFUNDED: "部分退款",
+  CAPTURED_EXCEPTION: "异常待退回",
+  REFUNDED_EXCEPTION: "异常已退回",
+  CLOSING: "关闭核对中",
+  PAYMENT_EXCEPTION: "付款异常",
   CLOSED: "已关闭",
+};
+
+export const ORDER_RAW_STATE_LABEL: Record<string, string> = {
+  PENDING_PAYMENT: "待付款",
+  ACTIVE: "履约进行中",
+  COMPLETED: "已完成",
+  CANCELLED: "已取消关闭",
+  CLOSED: "已关闭",
+  CLOSING: "关闭核对中",
+  PAYMENT_EXCEPTION: "付款异常",
 };
 
 export const AFTERSALES_RAW_LABEL: Record<string, string> = {
@@ -54,6 +68,9 @@ export const ROLE_CODE_LABEL: Record<string, string> = {
   FINANCE: "财务核验员",
   SUPPORT: "售后与客服专员",
   OWNER: "店铺主账号",
+  CATALOG: "商品与报价专员",
+  FULFILLMENT: "仓储履约专员",
+  AFTERSALES: "售后服务专员",
 };
 
 export const MERCHANT_STATUS_LABEL: Record<Merchant["status"], string> = {
@@ -83,12 +100,36 @@ export const WECHAT_SHIPPING_SYNC_STATE_LABEL: Record<string, string> = {
   DEAD: "重试耗尽",
 };
 
+const shortTail = (raw: string, len = 6): string => {
+  const clean = raw
+    .replace(
+      /^(mch_payee_|payee_|pay_ord_|refund_ord_|ord_|pay_|refund_|mer_|usr_|lst_|lot_|off_|quo_|as_|disp_|ship_|sup_|inv_|wxs_|recon_|role_|rb_|file_|SIMULATED_TX_|SIMULATED_REFUND_)/i,
+      "",
+    )
+    .replace(/[^a-zA-Z0-9]/g, "")
+    .toUpperCase();
+  return (clean || raw).slice(-len);
+};
+
 export const formatPayeeAccount = (payeeRef?: string | null): string => {
-  if (!payeeRef) return "默认结算户";
+  if (!payeeRef) return "默认企业结算户";
   if (payeeRef.includes("yifulu-self")) return "易富路自营结算户";
-  if (payeeRef.includes("jinggong-factory")) return "精工五金工厂户";
-  if (payeeRef.includes("huanan-merchant")) return "华南百货商行户";
+  if (payeeRef.includes("jinggong-factory")) return "精工五金工厂结算户";
+  if (payeeRef.includes("huanan-merchant")) return "华南百货商行结算户";
+  if (/^(mch_|payee_)/i.test(payeeRef)) {
+    return `企业结算户 #${shortTail(payeeRef, 6)}`;
+  }
   return payeeRef;
+};
+
+export const humanizeMerchantReason = (reason?: string | null): string => {
+  if (!reason || !reason.trim()) return "";
+  return reason
+    .trim()
+    .replace(/\bSELF_OPERATED\b/g, "平台自营")
+    .replace(/\bFACTORY\b/g, "源头工厂")
+    .replace(/\bMERCHANT\b/g, "认证商家")
+    .replace(/核验资质通过，核定卖家类型为\s*/g, "资质核验通过 · 核定为");
 };
 
 export const paymentChannelDisplay = (
@@ -98,7 +139,7 @@ export const paymentChannelDisplay = (
   if (channel === "WECHAT") {
     return wechatPaySimulator ? "模拟微信支付（演示）" : "微信支付";
   }
-  if (channel === "TEST") return "TEST 支付（演示）";
+  if (channel === "TEST") return "测试收款通道（演示）";
   if (channel === "BANK") return "银行对公转账";
   return channel || "未知渠道";
 };
@@ -120,3 +161,279 @@ export const financeRefundStateDisplay = (state: string): string =>
       : state === "UNKNOWN"
         ? "待查证重试"
         : state;
+
+export const humanizeReconciliationMismatch = (raw: string): {
+  tag: string;
+  tone: "red" | "orange";
+  detail: string;
+} => {
+  const trimmed = raw.trim();
+  if (trimmed.startsWith("EXTERNAL_MISSING:")) {
+    const id = trimmed.slice("EXTERNAL_MISSING:".length);
+    return {
+      tag: "外部账单缺失",
+      tone: "orange",
+      detail: `本地收款单 #${shortTail(id, 8)} 已确认入账，但未出现在渠道对账单中`,
+    };
+  }
+  if (trimmed.startsWith("AMOUNT_MISMATCH:")) {
+    const id = trimmed.slice("AMOUNT_MISMATCH:".length);
+    return {
+      tag: "金额不符",
+      tone: "red",
+      detail: `收款单 #${shortTail(id, 8)} 的实收或已退金额与外部渠道对账单不一致`,
+    };
+  }
+  if (trimmed.startsWith("PAYMENT_EXCEPTION:")) {
+    const id = trimmed.slice("PAYMENT_EXCEPTION:".length);
+    return {
+      tag: "付款异常",
+      tone: "red",
+      detail: `关联订单 #${shortTail(id, 8)} 处于异常收款状态，需跟进原路退回`,
+    };
+  }
+  if (trimmed.startsWith("UNKNOWN_EXTERNAL:")) {
+    const ref = trimmed.slice("UNKNOWN_EXTERNAL:".length);
+    return {
+      tag: "渠道多出流水",
+      tone: "orange",
+      detail: `外部流水号 ${ref} 在本地未匹配到对应的已到账收款记录`,
+    };
+  }
+  return {
+    tag: "对账差异",
+    tone: "orange",
+    detail: trimmed,
+  };
+};
+
+export const humanizeWechatShippingError = (err?: string | null): string => {
+  if (!err || !err.trim()) return "";
+  return err
+    .trim()
+    .replace(/[（(]WECHAT_SHIPPING_UPLOAD_ENABLED[)）]/g, "")
+    .replace(/未配置小程序发货上报凭证/g, "当前环境未开通小程序发货信息上报")
+    .trim();
+};
+
+export const AUDIT_COMMAND_LABEL: Record<string, string> = {
+  ApplyMerchant: "提交商家入驻申请",
+  ReviewMerchant: "商家准入审核",
+  ResubmitMerchant: "重新提交商家资质",
+  ChangeMerchantSellerType: "变更卖家身份类型",
+  SuspendMerchant: "暂停商家经营",
+  RestoreMerchant: "恢复商家经营",
+  SaveStorefront: "更新店铺资料",
+  CreatePickupPoint: "新增门店自提点",
+  UpdatePickupPoint: "更新门店自提点",
+  ChangeMerchantMember: "调整店铺成员角色",
+  CreateClearanceLot: "发布企业清仓批次",
+  ReviseClearance: "修订清仓批次信息",
+  CreateWholesaleOffer: "发布批发商品",
+  ReviseWholesale: "修订批发商品信息",
+  RepriceWholesaleOffer: "调整批发阶梯价规",
+  CreateMixedBatchPolicy: "设置全店混批门槛",
+  ReviewListing: "商品上架审核",
+  SuspendListing: "商品强制下架",
+  ResubmitListing: "商品修改重新提审",
+  SaveCategory: "维护平台商品类目",
+  AdjustStock: "库存盘点调整",
+  ChangeCart: "更新采购进货单",
+  PreviewCheckout: "生成结算预览单",
+  PlaceTradeOrder: "提交采购订单",
+  CancelTradeOrder: "取消未付款订单",
+  ConfirmUnpaidAndClose: "核实未付并关闭订单",
+  CreatePaymentOrder: "发起订单付款单",
+  SubmitPaymentVoucher: "提交银行转账水单",
+  VerifyBankReceipt: "核验银行转账水单",
+  ConfirmTestPayment: "确认测试收款入账",
+  ReverseLatePayment: "登记逾期异常收款退回",
+  CreateShipment: "订单发货/自提备货",
+  SupplierPortalShip: "代发供应商回传发货",
+  CorrectShipmentTracking: "更正包裹物流单号",
+  VerifyPickupCode: "核销门店自提码",
+  ConfirmGoodsReceipt: "买家确认收货",
+  RetryWechatShippingSync: "重试微信发货同步",
+  RequestClearanceQuote: "发起清仓议价申请",
+  IssueClearanceQuote: "回复清仓专项报价",
+  AcceptClearanceQuote: "确认接受清仓报价",
+  WithdrawClearanceQuote: "撤回清仓询价单",
+  RequestViewingAppointment: "发起现场看货预约",
+  ReplyViewingAppointment: "回复看货预约申请",
+  OpenAfterSalesCase: "发起售后申请",
+  ReviewAfterSales: "售后审核与平台裁决",
+  DisputeAfterSales: "申请平台介入仲裁",
+  WithdrawAfterSales: "买家撤回售后申请",
+  SubmitReturnShipment: "回填买家退货单号",
+  InspectReturnedGoods: "退货签收与验货确认",
+  RequestRefund: "生成售后退款单",
+  ConfirmRefundFact: "确认退款执行完成",
+  ReconcilePaymentStatement: "发起渠道账单核对",
+  SaveInvoiceProfile: "保存发票抬头档案",
+  DeleteInvoiceProfile: "删除发票抬头档案",
+  RequestInvoice: "提交订单开票申请",
+  IssueInvoice: "开具电子发票",
+  RejectInvoice: "驳回开票申请",
+  MarkInvoiceRedFlushed: "登记红冲发票",
+  CreateSupplier: "新增代发供应商",
+  UpdateSupplier: "更新代发供应商档案",
+  ChangeSupplierState: "变更代发供应商状态",
+  SetSupplierMembers: "维护供应商协同账号",
+  RevokeSupplierApiKey: "吊销供应商接口密钥",
+  GrantRoles: "分配平台预置岗位",
+  ChangeUserStatus: "变更账号启用状态",
+  CreateRole: "新建自定义角色",
+  UpdateRole: "更新自定义角色权限",
+  ChangeRoleBinding: "变更成员角色绑定",
+  UploadEvidence: "上传业务资质或凭证",
+};
+
+export const AUDIT_TARGET_LABEL: Record<string, string> = {
+  Merchant: "入驻商家",
+  Storefront: "店铺主页",
+  PickupPoint: "自提门店",
+  Listing: "目录商品",
+  ClearanceLot: "清仓批次",
+  WholesaleOffer: "批发商品",
+  MixedBatchPolicy: "混批规则",
+  Category: "商品类目",
+  InventoryItem: "商品库存",
+  Cart: "进货单",
+  CheckoutQuote: "结算报价",
+  TradeOrder: "交易订单",
+  PaymentOrder: "收款单",
+  PaymentVoucher: "银行水单",
+  Shipment: "物流包裹",
+  WechatShippingSync: "微信发货同步",
+  Quotation: "议价单",
+  Appointment: "看货预约",
+  AfterSalesCase: "售后工单",
+  RefundOrder: "退款单",
+  Reconciliation: "对账批次",
+  InvoiceProfile: "发票抬头",
+  InvoiceRequest: "开票申请",
+  Supplier: "代发供应商",
+  UserAccount: "平台账号",
+  RoleDefinition: "权限角色",
+  RoleBinding: "角色绑定",
+  Evidence: "附件凭证",
+};
+
+export const humanizeAuditCommand = (cmd: string): string =>
+  AUDIT_COMMAND_LABEL[cmd] ?? cmd;
+
+export const humanizeAuditTarget = (targetType: string): string =>
+  AUDIT_TARGET_LABEL[targetType] ?? (targetType || "业务对象");
+
+export const PLATFORM_PERM_GROUPS: Array<{ title: string; codes: string[] }> = [
+  {
+    title: "准入与商品治理",
+    codes: [
+      "platform.merchant.review",
+      "platform.clearance.review",
+      "platform.wholesale.review",
+      "platform.catalog.manage",
+    ],
+  },
+  {
+    title: "订单与售后仲裁",
+    codes: ["platform.order.read", "platform.aftersales.decide"],
+  },
+  {
+    title: "财务核验与对账",
+    codes: ["platform.payment.verify", "platform.reconciliation.read"],
+  },
+  {
+    title: "系统与权限治理",
+    codes: ["platform.role.manage", "platform.audit.read"],
+  },
+];
+
+export const MERCHANT_PERM_GROUPS: Array<{ title: string; codes: string[] }> = [
+  {
+    title: "商品与清仓发布",
+    codes: [
+      "merchant.clearance.create",
+      "merchant.clearance.edit",
+      "merchant.wholesale.create",
+      "merchant.wholesale.edit",
+    ],
+  },
+  {
+    title: "库存与询盘报价",
+    codes: [
+      "merchant.inventory.read",
+      "merchant.inventory.adjust",
+      "merchant.quote.read",
+      "merchant.quote.reply",
+    ],
+  },
+  {
+    title: "订单发货与核销",
+    codes: [
+      "merchant.order.read",
+      "merchant.order.ship",
+      "merchant.pickup.verify",
+    ],
+  },
+  {
+    title: "售后与店铺管理",
+    codes: [
+      "merchant.aftersales.read",
+      "merchant.aftersales.review",
+      "merchant.refund.request",
+      "merchant.staff.manage",
+      "merchant.shop.edit",
+    ],
+  },
+];
+
+export const PLATFORM_PRESET_ROLE_OPTIONS = [
+  {
+    code: "REVIEWER",
+    label: "准入与商品审核员",
+    desc: "负责商家准入审核、清仓与批发商品上架审核及类目维护",
+  },
+  {
+    code: "FINANCE",
+    label: "财务核验员",
+    desc: "负责收款水单核验、售后退款执行、自营开票与渠道对账",
+  },
+  {
+    code: "SUPPORT",
+    label: "售后与客服专员",
+    desc: "负责全平台订单查阅跟进与买家争议售后仲裁裁决",
+  },
+];
+
+export const MERCHANT_APPROVE_PRESETS = [
+  "营业资质与经营类目核验一致，准予入驻开通",
+  "源头生产资质及实名主体核查无误，准予开通",
+  "平台自营直属主体档案核定通过",
+];
+
+export const MERCHANT_REJECT_PRESETS = [
+  "营业执照影印件模糊，请重新上传清晰正本照片",
+  "申请经营类目超出营业执照核准范围，请调整后重提",
+  "企业名称与资质证照主体不一致，请核实后重新提交",
+];
+
+export const MERCHANT_GOV_PRESETS: Record<
+  "sellerType" | "suspend" | "restore",
+  string[]
+> = {
+  sellerType: [
+    "补齐工厂产线证明材料，升级为源头工厂身份",
+    "经营主体属性复核调整，更新卖家身份标识",
+    "纳入平台自营供应链直管体系",
+  ],
+  suspend: [
+    "近期订单履约异常率偏高，暂停营业限期整改",
+    "营业资质临期未及时更新，临时冻结发品与接单",
+    "违反平台商品信息披露规范，暂停经营配合核查",
+  ],
+  restore: [
+    "已完成问题整改并通过复核，恢复正常经营权限",
+    "已补交最新有效营业资质文件，准予恢复营业",
+  ],
+};

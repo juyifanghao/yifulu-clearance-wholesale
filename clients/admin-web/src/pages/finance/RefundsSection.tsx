@@ -6,6 +6,7 @@ import type {
   PlatformRefundItem,
   ToastMessage,
 } from "../../types";
+import { ModalDialog } from "../../components/Overlays";
 import { CopyId, EmptyState, Icon, StatusBadge, money } from "../../components/ui";
 import {
   financeRefundStateDisplay,
@@ -54,7 +55,7 @@ export function RefundsSection({
     const { refund, payment } = refundModal;
     const isWechat = payment?.channel === "WECHAT";
     if (!isWechat && !refundExternalRef.trim()) {
-      setModalError("请填写退款回执单号");
+      setModalError("请填写银行或渠道退款回执单号");
       return;
     }
     setActionBusy(true);
@@ -80,9 +81,9 @@ export function RefundsSection({
       onNotify(
         isWechat
           ? health?.wechatPaySimulator
-            ? "模拟微信退款已执行成功（演示渠道，未发生真实扣退）"
-            : "微信原路退款已执行成功"
-          : "退款到账事实已确认",
+            ? "模拟微信退款已执行完成（演示通道，未发生真实扣退）"
+            : "微信原路退款已执行完成"
+          : "退款打款回执已核验确认",
         "success",
       );
       setRefundModal(null);
@@ -99,8 +100,8 @@ export function RefundsSection({
         <div className="data-thead">
           <span>退款单 / 关联订单</span>
           <span>所属商家</span>
-          <span>退款渠道</span>
-          <span>退款金额</span>
+          <span>原付款渠道</span>
+          <span>应退金额</span>
           <span>退款回执单号</span>
           <span>状态</span>
           <span>操作</span>
@@ -188,7 +189,7 @@ export function RefundsSection({
                       : "确认退款完成"}
                   </button>
                 ) : (
-                  <span className="muted-text">已完成</span>
+                  <span className="muted-text">已闭环</span>
                 )}
               </span>
             </div>
@@ -198,127 +199,119 @@ export function RefundsSection({
       {visibleRefunds.length === 0 && (
         <EmptyState
           title="暂无退款单记录"
-          desc="售后批准并提交退款申请后将展示在此处"
+          desc="售后审核通过并生成退款申请单后将在此展示"
         />
       )}
 
-      {refundModal && (
-        <div className="modal-backdrop" onClick={() => setRefundModal(null)}>
-          <div
-            className="editor-modal detail-modal"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="modal-header">
-              <div>
-                <span className="eyebrow">REFUND EXECUTION</span>
-                <h2>
-                  {refundModal.payment?.channel === "WECHAT"
-                    ? health?.wechatPaySimulator
-                      ? "执行模拟微信原路退款（演示）"
-                      : "执行微信支付原路退款"
-                    : "确认退款到账事实"}
-                </h2>
+      <ModalDialog
+        open={Boolean(refundModal)}
+        title={
+          refundModal?.payment?.channel === "WECHAT"
+            ? health?.wechatPaySimulator
+              ? "执行模拟微信原路退款"
+              : "执行微信支付原路退款"
+            : "确认退款打款完成"
+        }
+        subtitle={
+          refundModal
+            ? `所属商家：${merchantNames.get(refundModal.refund.merchantId) ?? "入驻商家"}`
+            : undefined
+        }
+        onClose={() => !actionBusy && setRefundModal(null)}
+      >
+        {refundModal && (
+          <form onSubmit={submitRefundAction}>
+            {(refundModal.payment?.channel === "TEST" ||
+              (refundModal.payment?.channel === "WECHAT" &&
+                health?.wechatPaySimulator)) && (
+              <div className="section-tip tip-orange">
+                <Icon name="alert" size={17} />
+                <span>
+                  当前通过模拟资金通道执行退款，系统将校验退款额度并推进订单与售后状态，不发生真实资金划拨。
+                </span>
               </div>
-              <button
-                type="button"
-                className="icon-button"
-                onClick={() => setRefundModal(null)}
-                aria-label="关闭弹窗"
-              >
-                <Icon name="close" size={20} />
-              </button>
-            </div>
-            <form
-              className="editor-body detail-modal-body"
-              onSubmit={submitRefundAction}
-            >
-              {(refundModal.payment?.channel === "TEST" ||
-                (refundModal.payment?.channel === "WECHAT" &&
-                  health?.wechatPaySimulator)) && (
-                <div className="section-tip tip-orange">
-                  <Icon name="alert" size={17} />
+            )}
+            <dl className="detail-kv-grid">
+              <div>
+                <dt>退款单编号</dt>
+                <dd>
+                  <CopyId id={refundModal.refund.id} />
+                </dd>
+              </div>
+              <div>
+                <dt>关联订单</dt>
+                <dd className="inline-badge-dd">
+                  <CopyId id={refundModal.refund.orderId} />
+                  {refundModal.refund.afterSalesId && (
+                    <CopyId id={refundModal.refund.afterSalesId} />
+                  )}
+                </dd>
+              </div>
+              <div>
+                <dt>原收款单与渠道</dt>
+                <dd className="inline-badge-dd">
+                  <CopyId id={refundModal.refund.paymentId} />
                   <span>
-                    演示/模拟说明：当前通过模拟渠道执行退款，将按真实状态机校验单号与额度并更新订单/售后状态，但不发生真实资金划拨。
-                  </span>
-                </div>
-              )}
-              <dl className="detail-kv-grid">
-                <div>
-                  <dt>退款单号</dt>
-                  <dd>{refundModal.refund.id}</dd>
-                </div>
-                <div>
-                  <dt>关联订单 / 售后单</dt>
-                  <dd>
-                    {refundModal.refund.orderId}
-                    {refundModal.refund.afterSalesId
-                      ? ` / ${refundModal.refund.afterSalesId}`
-                      : ""}
-                  </dd>
-                </div>
-                <div>
-                  <dt>原支付单 / 渠道</dt>
-                  <dd>
-                    {refundModal.refund.paymentId}（
                     {paymentChannelDisplay(
                       refundModal.payment?.channel,
                       health?.wechatPaySimulator,
                     )}
-                    ）
-                  </dd>
-                </div>
-                <div>
-                  <dt>应退金额（权威额度）</dt>
-                  <dd>
-                    {money(refundModal.refund.amountCents / 100)}（
-                    {refundModal.refund.amountCents} 分）
-                  </dd>
-                </div>
-              </dl>
-              {refundModal.payment?.channel !== "WECHAT" && (
-                <label className="form-field mt-16">
-                  <span>
-                    退款回执单号 <em>*</em>
                   </span>
-                  <input
-                    value={refundExternalRef}
-                    onChange={(e) => setRefundExternalRef(e.target.value)}
-                    placeholder="例如：REF_FACT_20261122_01"
-                  />
-                </label>
-              )}
-              {modalError && (
-                <div className="form-error">
-                  <Icon name="alert" size={15} />
-                  <span>{modalError}</span>
-                </div>
-              )}
-              <div className="modal-footer modal-form-footer">
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  onClick={() => setRefundModal(null)}
-                >
-                  取消
-                </button>
-                <button
-                  type="submit"
-                  className="btn btn-primary"
-                  disabled={actionBusy}
-                >
-                  {actionBusy
-                    ? "执行中…"
-                    : refundModal.payment?.channel === "WECHAT"
-                      ? health?.wechatPaySimulator
-                        ? "确认执行模拟微信退款"
-                        : "确认执行微信退款"
-                      : "确认退款完成"}
-                </button>
+                </dd>
               </div>
-            </form>
-          </div>
-        </div>
-      )}
+              <div>
+                <dt>核定应退金额</dt>
+                <dd>
+                  <strong className="price-text">
+                    {money(refundModal.refund.amountCents / 100)}
+                  </strong>
+                </dd>
+              </div>
+            </dl>
+            {refundModal.payment?.channel !== "WECHAT" && (
+              <label className="form-field mt-14">
+                <span>
+                  退款回执流水号 <em>*</em>
+                </span>
+                <input
+                  value={refundExternalRef}
+                  onChange={(e) => setRefundExternalRef(e.target.value)}
+                  placeholder="例如：REF_FACT_20261124_01"
+                />
+              </label>
+            )}
+            {modalError && (
+              <div className="form-error">
+                <Icon name="alert" size={15} />
+                <span>{modalError}</span>
+              </div>
+            )}
+            <div className="modal-form-actions">
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={actionBusy}
+                onClick={() => setRefundModal(null)}
+              >
+                取消
+              </button>
+              <button
+                type="submit"
+                className="btn btn-primary"
+                disabled={actionBusy}
+              >
+                {actionBusy
+                  ? "执行中…"
+                  : refundModal.payment?.channel === "WECHAT"
+                    ? health?.wechatPaySimulator
+                      ? "确认执行模拟微信退款"
+                      : "确认执行微信退款"
+                    : "确认退款完成"}
+              </button>
+            </div>
+          </form>
+        )}
+      </ModalDialog>
     </>
   );
 }

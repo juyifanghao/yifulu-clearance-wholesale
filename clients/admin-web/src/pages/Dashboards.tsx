@@ -41,6 +41,11 @@ interface DailyBucket {
   count: number;
 }
 
+const isPaidOrder = (order: Order): boolean =>
+  order.paymentState
+    ? order.paymentState === "PAID"
+    : order.status !== "待付款" && order.status !== "已关闭";
+
 const buildPlatformSeries = (orders: Order[], days: number): DailyBucket[] => {
   const today = new Date();
   const buckets = Array.from({ length: days }, (_, idx) => {
@@ -57,7 +62,7 @@ const buildPlatformSeries = (orders: Order[], days: number): DailyBucket[] => {
     };
   });
   for (const order of orders) {
-    if (order.status === "待付款") continue;
+    if (!isPaidOrder(order)) continue;
     const dt = parseOrderDate(order.createdAt);
     if (!dt) continue;
     const hit = buckets.find((b) => sameDay(b.date, dt));
@@ -223,7 +228,7 @@ export function PlatformDashboard({
   const pendingProductsCount = summary
     ? Number(summary.pendingListingReviews ?? 0)
     : products.filter((item) => item.status === "PENDING_REVIEW").length;
-  const paidOrders = orders.filter((item) => item.status !== "待付款");
+  const paidOrders = orders.filter(isPaidOrder);
   const paidOrdersCount = summary
     ? Number(summary.paidOrders ?? 0)
     : paidOrders.length;
@@ -565,7 +570,7 @@ export function MerchantDashboard({
     (item) => item.merchant === merchantName,
   );
   const pendingQuotes = quotes.filter((item) => item.status === "待回复");
-  const paidOrders = merchantOrders.filter((item) => item.status !== "待付款");
+  const paidOrders = merchantOrders.filter(isPaidOrder);
   const paidAmount = paidOrders.reduce((sum, item) => sum + item.amount, 0);
   const pendingShipments = merchantOrders.filter(
     (item) => item.status === "待发货",

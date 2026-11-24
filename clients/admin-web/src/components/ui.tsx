@@ -1,8 +1,9 @@
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { productStatusLabel } from "../mock";
 import type {
   Merchant,
   Order,
+  PlatformPendingCounts,
   PlatformSection,
   Product,
   ProductMode,
@@ -539,39 +540,76 @@ export function Toasts({ messages }: { messages: ToastMessage[] }) {
   );
 }
 
-const platformMenu: {
-  section: PlatformSection;
-  label: string;
-  icon: string;
-  divider?: boolean;
-}[] = [
-  { section: "dashboard", label: "经营概览", icon: "grid" },
-  { section: "merchants", label: "商家与店铺", icon: "shop", divider: true },
-  { section: "clearance", label: "企业清仓审核", icon: "box" },
-  { section: "wholesale", label: "批发商品审核", icon: "box" },
-  { section: "products", label: "类目与商品", icon: "clipboard" },
-  { section: "orders", label: "订单监管", icon: "truck" },
-  { section: "aftersales", label: "售后与纠纷", icon: "shield" },
-  { section: "finance", label: "财务与对账", icon: "coins" },
-  { section: "permissions", label: "角色与权限", icon: "users", divider: true },
-  { section: "settings", label: "系统设置", icon: "settings" },
+const platformMenuGroups: Array<{
+  group: string;
+  items: Array<{
+    section: PlatformSection;
+    label: string;
+    icon: string;
+  }>;
+}> = [
+  {
+    group: "经营概览",
+    items: [{ section: "dashboard", label: "经营概览", icon: "grid" }],
+  },
+  {
+    group: "准入与商品",
+    items: [
+      { section: "merchants", label: "商家准入与治理", icon: "shop" },
+      { section: "clearance", label: "企业清仓审核", icon: "box" },
+      { section: "wholesale", label: "批发商品审核", icon: "box" },
+      { section: "products", label: "类目与商品", icon: "clipboard" },
+    ],
+  },
+  {
+    group: "履约与财务",
+    items: [
+      { section: "orders", label: "订单监管", icon: "truck" },
+      { section: "aftersales", label: "售后与纠纷", icon: "shield" },
+      { section: "finance", label: "财务与对账", icon: "coins" },
+    ],
+  },
+  {
+    group: "系统治理",
+    items: [
+      { section: "permissions", label: "角色与权限", icon: "users" },
+      { section: "settings", label: "系统设置与审计", icon: "settings" },
+    ],
+  },
 ];
 
-const merchantMenu: {
-  section: Section;
-  label: string;
-  icon: string;
-  divider?: boolean;
-}[] = [
-  { section: "dashboard", label: "经营概览", icon: "grid" },
-  { section: "clearance", label: "企业清仓", icon: "box" },
-  { section: "wholesale", label: "批发商品", icon: "box" },
-  { section: "inventory", label: "库存与价格", icon: "chart", divider: true },
-  { section: "quotes", label: "询价与报价", icon: "clipboard" },
-  { section: "orders", label: "交易订单", icon: "truck" },
-  { section: "aftersales", label: "售后服务", icon: "shield" },
-  { section: "permissions", label: "员工与权限", icon: "users", divider: true },
-  { section: "settings", label: "店铺设置", icon: "shop" },
+const merchantMenuGroups: Array<{
+  group: string;
+  items: Array<{
+    section: Section;
+    label: string;
+    icon: string;
+  }>;
+}> = [
+  {
+    group: "经营概览",
+    items: [
+      { section: "dashboard", label: "经营概览", icon: "grid" },
+      { section: "clearance", label: "企业清仓", icon: "box" },
+      { section: "wholesale", label: "批发商品", icon: "box" },
+    ],
+  },
+  {
+    group: "交易与履约",
+    items: [
+      { section: "inventory", label: "库存与价格", icon: "chart" },
+      { section: "quotes", label: "询价与报价", icon: "clipboard" },
+      { section: "orders", label: "交易订单", icon: "truck" },
+      { section: "aftersales", label: "售后服务", icon: "shield" },
+    ],
+  },
+  {
+    group: "店铺治理",
+    items: [
+      { section: "permissions", label: "员工与权限", icon: "users" },
+      { section: "settings", label: "店铺设置", icon: "shop" },
+    ],
+  },
 ];
 
 export function canSeeSection(
@@ -647,7 +685,26 @@ interface SearchHit {
   title: string;
   sub: string;
   target: PlatformSection;
+  filterKeyword: string;
 }
+
+const isEditableElement = (target: EventTarget | null): boolean => {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  return (
+    tag === "INPUT" ||
+    tag === "TEXTAREA" ||
+    tag === "SELECT" ||
+    target.isContentEditable
+  );
+};
+
+const WORKSPACE_NAME_LABEL: Record<Workspace, string> = {
+  platform: "平台管理端",
+  merchant: "商家工作台",
+  supplier: "代发供应商门户",
+  buyer: "采购商城",
+};
 
 export function QuickSearchBar({
   workspace,
@@ -656,6 +713,7 @@ export function QuickSearchBar({
   orders = [],
   merchants = [],
   onNavigate,
+  onSelectSearch,
   className = "",
 }: {
   workspace: "platform" | "merchant";
@@ -664,11 +722,52 @@ export function QuickSearchBar({
   orders?: Order[];
   merchants?: Merchant[];
   onNavigate: (section: PlatformSection) => void;
+  onSelectSearch?: (section: PlatformSection, keyword: string) => void;
   className?: string;
 }) {
   const [q, setQ] = useState("");
   const [focused, setFocused] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(0);
   const wrapRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        inputRef.current?.focus();
+        inputRef.current?.select();
+        setFocused(true);
+        return;
+      }
+      if (
+        event.key === "/" &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.altKey &&
+        !isEditableElement(event.target)
+      ) {
+        event.preventDefault();
+        inputRef.current?.focus();
+        setFocused(true);
+      }
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      if (
+        wrapRef.current &&
+        event.target instanceof Node &&
+        !wrapRef.current.contains(event.target)
+      ) {
+        setFocused(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("pointerdown", onPointerDown);
+    };
+  }, []);
 
   const hits = useMemo(() => {
     const keyword = q.trim().toLowerCase();
@@ -689,10 +788,11 @@ export function QuickSearchBar({
             key: `p-${p.id}`,
             kind: "商品",
             title: p.title,
-            sub: `${formatCategory(p.category)} · ${money(p.price)}`,
+            sub: `${p.merchantName} · ${formatCategory(p.category)} · ${money(p.price)}`,
             target,
+            filterKeyword: p.title,
           });
-          if (result.length >= 6) break;
+          if (result.length >= 4) break;
         }
       }
     }
@@ -707,8 +807,9 @@ export function QuickSearchBar({
             title: `${shortId(o.id)} · ${o.item}`,
             sub: `${o.buyer} · ${money(o.amount)} · ${o.status}`,
             target: "orders",
+            filterKeyword: o.id,
           });
-          if (result.length >= 8) break;
+          if (result.length >= 7) break;
         }
       }
     }
@@ -723,19 +824,26 @@ export function QuickSearchBar({
             title: m.name,
             sub: `${formatCategories(m.category)} · ${m.products} 款商品`,
             target: "merchants",
+            filterKeyword: m.name,
           });
-          if (result.length >= 10) break;
+          if (result.length >= 9) break;
         }
       }
     }
 
-    return result.slice(0, 7);
+    return result.slice(0, 8);
   }, [q, workspace, permissions, products, orders, merchants]);
 
+  useEffect(() => {
+    setActiveIndex(0);
+  }, [q]);
+
   const selectHit = (hit: SearchHit) => {
+    onSelectSearch?.(hit.target, hit.filterKeyword);
     onNavigate(hit.target);
     setQ("");
     setFocused(false);
+    inputRef.current?.blur();
   };
 
   return (
@@ -743,33 +851,45 @@ export function QuickSearchBar({
       <div className={`global-search ${focused ? "is-focused" : ""}`}>
         <Icon name="search" size={15} />
         <input
+          ref={inputRef}
           value={q}
           onFocus={() => setFocused(true)}
-          onBlur={() => window.setTimeout(() => setFocused(false), 160)}
           onChange={(e) => {
             setQ(e.target.value);
             setFocused(true);
           }}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && hits[0]) {
-              selectHit(hits[0]);
+            if (e.key === "ArrowDown" && hits.length > 0) {
+              e.preventDefault();
+              setActiveIndex((prev) => (prev + 1) % hits.length);
+            } else if (e.key === "ArrowUp" && hits.length > 0) {
+              e.preventDefault();
+              setActiveIndex((prev) => (prev - 1 + hits.length) % hits.length);
+            } else if (e.key === "Enter" && hits[activeIndex]) {
+              e.preventDefault();
+              selectHit(hits[activeIndex]);
             } else if (e.key === "Escape") {
               setQ("");
               setFocused(false);
+              inputRef.current?.blur();
             }
           }}
           placeholder={
             workspace === "platform"
-              ? "快速搜索商品、订单或商家…"
-              : "快速搜索商品、订单或收货人…"
+              ? "搜索商品、订单或商家…"
+              : "搜索商品、订单或收货人…"
           }
-          aria-label="快捷搜索跳转"
+          aria-label="全局快捷搜索"
         />
+        {!q && !focused && <kbd className="search-kbd">Ctrl K</kbd>}
         {q && (
           <button
             type="button"
             className="quick-search-clear"
-            onClick={() => setQ("")}
+            onClick={() => {
+              setQ("");
+              inputRef.current?.focus();
+            }}
             aria-label="清空搜索"
           >
             <Icon name="close" size={13} />
@@ -779,24 +899,29 @@ export function QuickSearchBar({
       {focused && q.trim().length > 0 && (
         <div className="quick-search-dropdown" role="listbox">
           {hits.length > 0 ? (
-            hits.map((hit) => (
-              <button
-                type="button"
-                key={hit.key}
-                className="quick-search-item"
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  selectHit(hit);
-                }}
-              >
-                <span className="quick-search-tag">{hit.kind}</span>
-                <span className="quick-search-main">
-                  <b>{hit.title}</b>
-                  <small>{hit.sub}</small>
-                </span>
-                <Icon name="chevron" size={14} />
-              </button>
-            ))
+            <>
+              {hits.map((hit, idx) => (
+                <button
+                  type="button"
+                  key={hit.key}
+                  role="option"
+                  aria-selected={idx === activeIndex}
+                  className={`quick-search-item ${idx === activeIndex ? "is-highlighted" : ""}`}
+                  onMouseEnter={() => setActiveIndex(idx)}
+                  onClick={() => selectHit(hit)}
+                >
+                  <span className="quick-search-tag">{hit.kind}</span>
+                  <span className="quick-search-main">
+                    <b>{hit.title}</b>
+                    <small>{hit.sub}</small>
+                  </span>
+                  <Icon name="chevron" size={14} />
+                </button>
+              ))}
+              <div className="quick-search-foot">
+                <span>↑↓ 选择 · Enter 直达筛选 · Esc 关闭</span>
+              </div>
+            </>
           ) : (
             <div className="quick-search-empty">未找到匹配项，试试其他关键词</div>
           )}
@@ -814,12 +939,14 @@ export function Shell({
   userName,
   userRoleLabel,
   pendingOrderCount,
+  pendingCounts,
   products,
   orders,
   merchants,
   availableWorkspaces = ["platform"],
   onWorkspaceChange,
   onSectionChange,
+  onQuickSearchSelect,
   onLogout,
   children,
 }: {
@@ -830,24 +957,82 @@ export function Shell({
   userName?: string;
   userRoleLabel?: string;
   pendingOrderCount?: number;
+  pendingCounts?: PlatformPendingCounts;
   products?: Product[];
   orders?: Order[];
   merchants?: Merchant[];
   availableWorkspaces?: Workspace[];
   onWorkspaceChange: (workspace: Workspace) => void;
   onSectionChange: (section: PlatformSection) => void;
+  onQuickSearchSelect?: (section: PlatformSection, keyword: string) => void;
   onLogout?: () => void;
   children: ReactNode;
 }) {
   const [mobileOpen, setMobileOpen] = useState(false);
-  const menu = (workspace === "platform" ? platformMenu : merchantMenu).filter(
-    (item) => canSeeSection(workspace, item.section, permissions),
-  );
+  const [accountOpen, setAccountOpen] = useState(false);
+  const accountRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!accountOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (
+        accountRef.current &&
+        event.target instanceof Node &&
+        !accountRef.current.contains(event.target)
+      ) {
+        setAccountOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setAccountOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [accountOpen]);
+
+  const rawGroups =
+    workspace === "platform" ? platformMenuGroups : merchantMenuGroups;
+  const visibleGroups = rawGroups
+    .map((group) => ({
+      group: group.group,
+      items: group.items.filter((item) =>
+        canSeeSection(workspace, item.section, permissions),
+      ),
+    }))
+    .filter((group) => group.items.length > 0);
+  const flatMenu = visibleGroups.flatMap((g) => g.items);
+
   const title = workspace === "platform" ? "平台管理" : "商家工作台";
   const displayUser =
     userName || (workspace === "platform" ? "平台账号" : merchantName);
   const displayRole =
     userRoleLabel || (workspace === "platform" ? "平台岗位" : "商家成员");
+  const roleChips = displayRole
+    .split(" / ")
+    .map((item) => item.trim())
+    .filter(Boolean);
+
+  const badgeForSection = (sec: PlatformSection): number => {
+    if (workspace === "platform") {
+      if (sec === "merchants") return pendingCounts?.merchants ?? 0;
+      if (sec === "clearance") return pendingCounts?.clearance ?? 0;
+      if (sec === "wholesale") return pendingCounts?.wholesale ?? 0;
+      if (sec === "aftersales") return pendingCounts?.aftersales ?? 0;
+      if (sec === "finance") return pendingCounts?.finance ?? 0;
+      if (sec === "orders") {
+        return pendingCounts?.orders ?? pendingOrderCount ?? 0;
+      }
+    }
+    if (sec === "orders") return pendingOrderCount ?? 0;
+    return 0;
+  };
+
   return (
     <div className={`console-shell ${mobileOpen ? "sidebar-open" : ""}`}>
       <aside className="sidebar">
@@ -858,8 +1043,10 @@ export function Shell({
             <div className="brand-caption">清仓与批发运营中心</div>
           </div>
           <button
+            type="button"
             className="sidebar-close"
             onClick={() => setMobileOpen(false)}
+            aria-label="收起侧栏"
           >
             <Icon name="close" size={18} />
           </button>
@@ -886,31 +1073,33 @@ export function Shell({
               <option value="supplier">代发供应商门户</option>
             )}
             {availableWorkspaces.includes("buyer") && (
-              <option value="buyer">买家小程序预览</option>
+              <option value="buyer">采购商城</option>
             )}
           </select>
           <Icon name="down" size={14} />
         </div>
-        <div className="sidebar-label">核心导航</div>
-        <nav className="side-nav">
-          {menu.map((item) => (
-            <div key={item.section}>
-              {item.divider && <div className="menu-divider" />}
-              <button
-                className={`side-link ${section === item.section ? "active" : ""}`}
-                onClick={() => {
-                  onSectionChange(item.section);
-                  setMobileOpen(false);
-                }}
-              >
-                <Icon name={item.icon} size={17} />
-                <span>{item.label}</span>
-                {item.section === "orders" &&
-                  typeof pendingOrderCount === "number" &&
-                  pendingOrderCount > 0 && (
-                    <span className="menu-count">{pendingOrderCount}</span>
-                  )}
-              </button>
+        <nav className="side-nav" aria-label="主导航">
+          {visibleGroups.map((group) => (
+            <div className="side-nav-group" key={group.group}>
+              <div className="sidebar-label">{group.group}</div>
+              {group.items.map((item) => {
+                const count = badgeForSection(item.section);
+                return (
+                  <button
+                    type="button"
+                    key={item.section}
+                    className={`side-link ${section === item.section ? "active" : ""}`}
+                    onClick={() => {
+                      onSectionChange(item.section);
+                      setMobileOpen(false);
+                    }}
+                  >
+                    <Icon name={item.icon} size={17} />
+                    <span>{item.label}</span>
+                    {count > 0 && <span className="menu-count">{count}</span>}
+                  </button>
+                );
+              })}
             </div>
           ))}
         </nav>
@@ -937,14 +1126,19 @@ export function Shell({
       </aside>
       <div className="shell-body">
         <header className="topbar">
-          <button className="mobile-menu" onClick={() => setMobileOpen(true)}>
+          <button
+            type="button"
+            className="mobile-menu"
+            onClick={() => setMobileOpen(true)}
+            aria-label="展开菜单"
+          >
             <Icon name="grid" size={20} />
           </button>
           <div className="breadcrumb">
             <span>{title}</span>
             <Icon name="chevron" size={14} />
             <strong>
-              {menu.find((item) => item.section === section)?.label ||
+              {flatMenu.find((item) => item.section === section)?.label ||
                 "经营概览"}
             </strong>
           </div>
@@ -956,25 +1150,104 @@ export function Shell({
               orders={orders}
               merchants={merchants}
               onNavigate={onSectionChange}
+              onSelectSearch={onQuickSearchSelect}
             />
             <a href="#market" className="storefront-jump-link">
               <Icon name="cart" size={15} />
               <span>逛采购商城</span>
             </a>
-            <div className="top-avatar" aria-label="当前登录账号">
-              <Avatar text={displayUser} />
-              <span>{displayUser}</span>
-            </div>
-            {onLogout && (
+            <div className="account-popover-wrap" ref={accountRef}>
               <button
                 type="button"
-                className="btn btn-secondary btn-logout"
-                onClick={onLogout}
+                className={`top-avatar-btn ${accountOpen ? "is-open" : ""}`}
+                onClick={() => setAccountOpen((prev) => !prev)}
+                aria-expanded={accountOpen}
+                aria-label="账号与工作台菜单"
               >
-                <Icon name="logout" size={15} />
-                退出登录
+                <Avatar text={displayUser} />
+                <span className="top-avatar-meta">
+                  <b>{displayUser}</b>
+                  <small>{roleChips[0] ?? displayRole}</small>
+                </span>
+                <Icon name="down" size={13} />
               </button>
-            )}
+              {accountOpen && (
+                <div className="account-popover" role="menu">
+                  <div className="account-popover-head">
+                    <Avatar text={displayUser} className="avatar-lg" />
+                    <div>
+                      <b>{displayUser}</b>
+                      <div className="account-role-pills">
+                        {roleChips.map((chip) => (
+                          <span key={chip} className="account-role-pill">
+                            {chip}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                  {availableWorkspaces.length > 1 && (
+                    <div className="account-popover-group">
+                      <span className="account-popover-label">切换工作台</span>
+                      {availableWorkspaces.map((ws) => (
+                        <button
+                          key={ws}
+                          type="button"
+                          className={`account-popover-item ${ws === workspace ? "is-current" : ""}`}
+                          onClick={() => {
+                            setAccountOpen(false);
+                            onWorkspaceChange(ws);
+                          }}
+                        >
+                          <Icon
+                            name={
+                              ws === "platform"
+                                ? "shield"
+                                : ws === "buyer"
+                                  ? "cart"
+                                  : "shop"
+                            }
+                            size={15}
+                          />
+                          <span>{WORKSPACE_NAME_LABEL[ws]}</span>
+                          {ws === workspace && <em>当前</em>}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  <div className="account-popover-group">
+                    <button
+                      type="button"
+                      className="account-popover-item"
+                      onClick={() => {
+                        setAccountOpen(false);
+                        onSectionChange("settings");
+                      }}
+                    >
+                      <Icon name="settings" size={15} />
+                      <span>
+                        {workspace === "platform"
+                          ? "系统运行与审计日志"
+                          : "店铺设置"}
+                      </span>
+                    </button>
+                    {onLogout && (
+                      <button
+                        type="button"
+                        className="account-popover-item is-danger"
+                        onClick={() => {
+                          setAccountOpen(false);
+                          onLogout();
+                        }}
+                      >
+                        <Icon name="logout" size={15} />
+                        <span>退出当前账号</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         </header>
         <main className="main-content">{children}</main>

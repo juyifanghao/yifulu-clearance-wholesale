@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { api } from "../../services/api";
 import type {
   HealthStatus,
@@ -6,12 +6,25 @@ import type {
   PlatformVoucherItem,
   ToastMessage,
 } from "../../types";
+import {
+  Drawer,
+  EvidenceImage,
+  ModalDialog,
+  PresetReasonPills,
+} from "../../components/Overlays";
 import { CopyId, EmptyState, Icon, StatusBadge, money } from "../../components/ui";
 import {
   financePaymentStateDisplay,
   formatPayeeAccount,
   paymentChannelDisplay,
 } from "../../constants/domainLabels";
+
+const BANK_REJECT_PRESETS = [
+  "企业网银暂未查到对应到账流水，请核实转账状态后重新提交",
+  "上传的转账回单截图模糊，无法识别银行流水号与金额",
+  "水单实付金额与订单应付金额不一致，请核对后联系客服",
+  "收款户名或收款账号填写有误，请核实后重新提交有效回单",
+];
 
 export function PaymentsSection({
   visiblePayments,
@@ -43,32 +56,8 @@ export function PaymentsSection({
   const [bankApprove, setBankApprove] = useState(true);
   const [bankReference, setBankReference] = useState("");
   const [bankNote, setBankNote] = useState("");
-  const [voucherPreviewUrls, setVoucherPreviewUrls] = useState<string[]>([]);
   const [actionBusy, setActionBusy] = useState(false);
   const [modalError, setModalError] = useState("");
-
-  useEffect(() => {
-    if (!bankModal || !api.isLive()) {
-      setVoucherPreviewUrls([]);
-      return;
-    }
-    let cancelled = false;
-    const createdUrls: string[] = [];
-    Promise.all(
-      bankModal.voucher.evidenceIds.map((id) =>
-        api.fetchEvidenceObjectUrl(id).catch(() => ""),
-      ),
-    ).then((urls) => {
-      const valid = urls.filter(Boolean);
-      createdUrls.push(...valid);
-      if (!cancelled) setVoucherPreviewUrls(valid);
-      else valid.forEach((u) => URL.revokeObjectURL(u));
-    });
-    return () => {
-      cancelled = true;
-      createdUrls.forEach((u) => URL.revokeObjectURL(u));
-    };
-  }, [bankModal]);
 
   const openTestConfirm = (payment: PlatformPaymentItem) => {
     setModalError("");
@@ -98,7 +87,7 @@ export function PaymentsSection({
       } else {
         onDemoPaymentConfirmed(testModal.id, providerTradeNo);
       }
-      onNotify("TEST 演示支付事实已确认，关联订单已入账", "success");
+      onNotify("测试收款已确认入账（模拟通道，非真实资金）", "success");
       setTestModal(null);
     } catch (cause) {
       setModalError(
@@ -127,12 +116,14 @@ export function PaymentsSection({
     const rawNote = bankNote.trim();
     const effectiveReference = bankApprove
       ? rawRef
-      : rawRef || (rawNote ? `REJECT:${rawNote}` : "");
+      : rawNote
+        ? `REJECT:${rawNote}`
+        : rawRef;
     if (!effectiveReference) {
       setModalError(
         bankApprove
-          ? "审核通过请填写银行回单流水号"
-          : "驳回凭证请填写核验回执或驳回说明",
+          ? "核验通过请填写企业网银到账回单流水号"
+          : "驳回水单请选择或填写明确的驳回原因",
       );
       return;
     }
@@ -152,8 +143,8 @@ export function PaymentsSection({
       }
       onNotify(
         bankApprove
-          ? "银行转账到账核验通过，订单已入账"
-          : "银行转账凭证已驳回",
+          ? "银行对公转账核验通过，关联订单已入账放行"
+          : "银行转账水单已驳回，已通知买家核实重传",
         bankApprove ? "success" : "info",
       );
       setBankModal(null);
@@ -173,8 +164,8 @@ export function PaymentsSection({
           <span>收款单 / 订单</span>
           <span>收款商家与账户</span>
           <span>收款渠道</span>
-          <span>实收金额</span>
-          <span>渠道流水 / 凭证</span>
+          <span>应收/实收金额</span>
+          <span>渠道流水 / 水单</span>
           <span>状态</span>
           <span>操作</span>
         </div>
@@ -196,7 +187,7 @@ export function PaymentsSection({
             : blocked
               ? "不能核验本人或所属商家的转账凭证"
               : !voucher || voucher.state !== "SUBMITTED"
-                ? "买家尚未上传转账凭证"
+                ? "买家尚未提交转账水单"
                 : undefined;
           return (
             <div className="data-tr" key={payment.id}>
@@ -266,7 +257,7 @@ export function PaymentsSection({
                     title={testDisabledReason}
                     onClick={() => openTestConfirm(payment)}
                   >
-                    确认测试入账
+                    确认模拟入账
                   </button>
                 )}
                 {payment.channel === "BANK" && payment.state === "PENDING" && (
@@ -277,7 +268,7 @@ export function PaymentsSection({
                     title={bankDisabledReason}
                     onClick={() => voucher && openBankVerify(payment, voucher)}
                   >
-                    核验凭证
+                    核验水单
                   </button>
                 )}
                 {payment.channel === "WECHAT" &&
@@ -285,7 +276,7 @@ export function PaymentsSection({
                     <span className="muted-text">待买家付款</span>
                   )}
                 {payment.state !== "PENDING" && (
-                  <span className="muted-text">已完成</span>
+                  <span className="muted-text">已闭环</span>
                 )}
               </span>
             </div>
@@ -295,238 +286,254 @@ export function PaymentsSection({
       {visiblePayments.length === 0 && (
         <EmptyState
           title="暂无收款单记录"
-          desc="买家发起付款后将自动在此展示"
+          desc="买家发起订单付款后将自动在此展示"
         />
       )}
 
-      {testModal && (
-        <div className="modal-backdrop" onClick={() => setTestModal(null)}>
-          <div
-            className="editor-modal detail-modal"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="modal-header">
+      {/* Test Payment Confirm Modal */}
+      <ModalDialog
+        open={Boolean(testModal)}
+        title="确认测试收款入账"
+        subtitle="仅限沙箱演示流程使用，不代表真实银行或微信资金入账（非真实资金）"
+        onClose={() => !actionBusy && setTestModal(null)}
+      >
+        {testModal && (
+          <form onSubmit={submitTestConfirm}>
+            <dl className="detail-kv-grid">
               <div>
-                <span className="eyebrow">DEMO TEST PAYMENT</span>
-                <h2>确认演示测试收款</h2>
+                <dt>收款单编号</dt>
+                <dd>
+                  <CopyId id={testModal.id} />
+                </dd>
               </div>
+              <div>
+                <dt>关联订单</dt>
+                <dd>
+                  <CopyId id={testModal.orderId} />
+                </dd>
+              </div>
+              <div>
+                <dt>核验入账金额</dt>
+                <dd>
+                  <strong className="price-text">
+                    {money(testModal.amountCents / 100)}
+                  </strong>
+                </dd>
+              </div>
+              <div>
+                <dt>目标结算账户</dt>
+                <dd>{formatPayeeAccount(testModal.payeeRef)}</dd>
+              </div>
+            </dl>
+            <label className="form-field mt-14">
+              <span>
+                模拟渠道流水号 <em>*</em>
+              </span>
+              <input
+                value={testTradeNo}
+                onChange={(e) => setTestTradeNo(e.target.value)}
+                placeholder="例如：TEST_FACT_20261124_01"
+              />
+            </label>
+            {modalError && (
+              <div className="form-error">
+                <Icon name="alert" size={15} />
+                <span>{modalError}</span>
+              </div>
+            )}
+            <div className="modal-form-actions">
               <button
                 type="button"
-                className="icon-button"
+                className="btn btn-secondary"
+                disabled={actionBusy}
                 onClick={() => setTestModal(null)}
-                aria-label="关闭弹窗"
               >
-                <Icon name="close" size={20} />
+                取消
+              </button>
+              <button
+                type="submit"
+                className="btn btn-primary"
+                disabled={actionBusy}
+              >
+                {actionBusy ? "提交中…" : "确认模拟入账"}
               </button>
             </div>
-            <form
-              className="editor-body detail-modal-body"
-              onSubmit={submitTestConfirm}
-            >
-              <div className="section-tip tip-orange">
-                <Icon name="alert" size={17} />
-                <span>
-                  演示说明：测试通道仅用于体验流程，不代表真实银行或微信到账（非真实资金）。
-                </span>
-              </div>
-              <dl className="detail-kv-grid">
-                <div>
-                  <dt>支付单号</dt>
-                  <dd>{testModal.id}</dd>
-                </div>
-                <div>
-                  <dt>关联订单</dt>
-                  <dd>{testModal.orderId}</dd>
-                </div>
-                <div>
-                  <dt>核验金额（分/元）</dt>
-                  <dd>
-                    {money(testModal.amountCents / 100)}（{testModal.amountCents}{" "}
-                    分）
-                  </dd>
-                </div>
-                <div>
-                  <dt>收款账户</dt>
-                  <dd>{testModal.payeeRef}</dd>
-                </div>
-              </dl>
-              <label className="form-field mt-16">
-                <span>
-                  测试交易流水号 <em>*</em>
-                </span>
-                <input
-                  value={testTradeNo}
-                  onChange={(e) => setTestTradeNo(e.target.value)}
-                  placeholder="例如：TEST_FACT_20261122_01"
-                />
-              </label>
-              {modalError && (
-                <div className="form-error">
-                  <Icon name="alert" size={15} />
-                  <span>{modalError}</span>
-                </div>
-              )}
-              <div className="modal-footer modal-form-footer">
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  onClick={() => setTestModal(null)}
-                >
-                  取消
-                </button>
-                <button
-                  type="submit"
-                  className="btn btn-primary"
-                  disabled={actionBusy}
-                >
-                  {actionBusy ? "提交中…" : "确认模拟入账"}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+          </form>
+        )}
+      </ModalDialog>
 
-      {bankModal && (
-        <div className="modal-backdrop" onClick={() => setBankModal(null)}>
-          <div
-            className="editor-modal detail-modal"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="modal-header">
-              <div>
-                <span className="eyebrow">BANK VOUCHER VERIFICATION</span>
-                <h2>核验银行对公转账凭证</h2>
-              </div>
+      {/* Bank Voucher Verification Right Drawer */}
+      <Drawer
+        open={Boolean(bankModal)}
+        width="lg"
+        title="核验银行对公转账水单"
+        subtitle={
+          bankModal
+            ? `收款商家：${merchantNames.get(bankModal.payment.merchantId) ?? "入驻商家"} · 应到账 ${money(bankModal.payment.amountCents / 100)}`
+            : undefined
+        }
+        onClose={() => !actionBusy && setBankModal(null)}
+        footer={
+          bankModal ? (
+            <>
               <button
                 type="button"
-                className="icon-button"
+                className="btn btn-secondary"
+                disabled={actionBusy}
                 onClick={() => setBankModal(null)}
-                aria-label="关闭弹窗"
               >
-                <Icon name="close" size={20} />
+                取消
+              </button>
+              <button
+                type="submit"
+                form="bank-verify-form"
+                className={`btn ${bankApprove ? "btn-primary" : "btn-danger"}`}
+                disabled={actionBusy}
+              >
+                {actionBusy
+                  ? "提交核验中…"
+                  : bankApprove
+                    ? "确认到账并放行订单"
+                    : "确认驳回转账水单"}
+              </button>
+            </>
+          ) : null
+        }
+      >
+        {bankModal && (
+          <form id="bank-verify-form" onSubmit={submitBankVerify}>
+            <div className="section-tip">
+              <Icon name="shield" size={17} />
+              <span>
+                买家水单截图仅作核对线索，请务必核实企业网银实际入账金额与收款账户一致后再放行。
+              </span>
+            </div>
+
+            {bankModal.voucher.evidenceIds.length > 0 && (
+              <div className="mb-14">
+                {bankModal.voucher.evidenceIds.map((evId, idx) => (
+                  <EvidenceImage
+                    key={evId}
+                    evidenceId={evId}
+                    alt={`银行转账水单 ${idx + 1}`}
+                    label={`买家上传的银行回单凭证 ${bankModal.voucher.evidenceIds.length > 1 ? `#${idx + 1}` : ""}（点击放大核对）`}
+                    className="mb-10"
+                  />
+                ))}
+              </div>
+            )}
+
+            <dl className="detail-kv-grid mb-14">
+              <div>
+                <dt>水单凭证编号</dt>
+                <dd>
+                  <CopyId id={bankModal.voucher.id} />
+                </dd>
+              </div>
+              <div>
+                <dt>收款单 / 关联订单</dt>
+                <dd className="inline-badge-dd">
+                  <CopyId id={bankModal.payment.id} />
+                  <span>/</span>
+                  <CopyId id={bankModal.payment.orderId} />
+                </dd>
+              </div>
+              <div>
+                <dt>应到账金额</dt>
+                <dd>
+                  <strong className="price-text">
+                    {money(bankModal.payment.amountCents / 100)}
+                  </strong>
+                </dd>
+              </div>
+              <div>
+                <dt>收款结算户</dt>
+                <dd className="inline-badge-dd">
+                  <span>{formatPayeeAccount(bankModal.payment.payeeRef)}</span>
+                  <CopyId id={bankModal.payment.payeeRef} />
+                </dd>
+              </div>
+              <div className="full">
+                <dt>买家汇款附言 / 备注</dt>
+                <dd>{bankModal.voucher.payerNote || "未填写附言"}</dd>
+              </div>
+            </dl>
+
+            <div className="segmented modal-segmented">
+              <button
+                type="button"
+                className={bankApprove ? "selected" : ""}
+                onClick={() => {
+                  setBankApprove(true);
+                  setModalError("");
+                }}
+              >
+                核验到账通过
+              </button>
+              <button
+                type="button"
+                className={!bankApprove ? "selected" : ""}
+                onClick={() => {
+                  setBankApprove(false);
+                  setModalError("");
+                }}
+              >
+                驳回转账水单
               </button>
             </div>
-            <form
-              className="editor-body detail-modal-body"
-              onSubmit={submitBankVerify}
-            >
-              <div className="section-tip">
-                <Icon name="shield" size={17} />
-                <span>
-                  转账截图仅作参考，请核对企业网银实际到账金额、收款户名及银行回单号一致后再通过。
-                </span>
-              </div>
-              <dl className="detail-kv-grid">
-                <div>
-                  <dt>凭证编号</dt>
-                  <dd>{bankModal.voucher.id}</dd>
-                </div>
-                <div>
-                  <dt>支付单 / 订单</dt>
-                  <dd>
-                    {bankModal.payment.id} / {bankModal.payment.orderId}
-                  </dd>
-                </div>
-                <div>
-                  <dt>应到账金额</dt>
-                  <dd>{money(bankModal.payment.amountCents / 100)}</dd>
-                </div>
-                <div>
-                  <dt>收款账户引用</dt>
-                  <dd>{bankModal.payment.payeeRef}</dd>
-                </div>
-                <div className="full">
-                  <dt>买家付款备注</dt>
-                  <dd>{bankModal.voucher.payerNote || "—"}</dd>
-                </div>
-                {voucherPreviewUrls.length > 0 && (
-                  <div className="full">
-                    <dt>买家上传的转账凭证</dt>
-                    <dd className="voucher-preview-row">
-                      {voucherPreviewUrls.map((url, idx) => (
-                        <img
-                          key={url}
-                          src={url}
-                          alt={`转账凭证 ${idx + 1}`}
-                          className="voucher-preview-img"
-                        />
-                      ))}
-                    </dd>
-                  </div>
-                )}
-              </dl>
-              <div className="segmented modal-segmented mt-16">
-                <button
-                  type="button"
-                  className={bankApprove ? "selected" : ""}
-                  onClick={() => setBankApprove(true)}
-                >
-                  核验到账通过
-                </button>
-                <button
-                  type="button"
-                  className={!bankApprove ? "selected" : ""}
-                  onClick={() => setBankApprove(false)}
-                >
-                  驳回凭证
-                </button>
-              </div>
+
+            {bankApprove ? (
               <div className="form-grid mt-14">
                 <label className="form-field">
                   <span>
-                    {bankApprove ? "银行回单流水号" : "核验回执 / 驳回编号"}{" "}
-                    <em>*</em>
+                    企业网银回单流水号 <em>*</em>
                   </span>
                   <input
                     value={bankReference}
                     onChange={(e) => setBankReference(e.target.value)}
-                    placeholder={
-                      bankApprove
-                        ? "例如：BANK_20261122_88901"
-                        : "例如：VOUCHER_UNMATCHED"
-                    }
+                    placeholder="请输入银行实际入账流水号"
                   />
                 </label>
                 <label className="form-field">
-                  <span>核验备注说明</span>
+                  <span>财务核对备注（选填）</span>
                   <input
                     value={bankNote}
                     onChange={(e) => setBankNote(e.target.value)}
-                    placeholder="选填，记录网银核对情况"
+                    placeholder="记录到账银行或核对摘要"
                   />
                 </label>
               </div>
-              {modalError && (
-                <div className="form-error">
-                  <Icon name="alert" size={15} />
-                  <span>{modalError}</span>
-                </div>
-              )}
-              <div className="modal-footer modal-form-footer">
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  onClick={() => setBankModal(null)}
-                >
-                  取消
-                </button>
-                <button
-                  type="submit"
-                  className="btn btn-primary"
-                  disabled={actionBusy}
-                >
-                  {actionBusy
-                    ? "提交中…"
-                    : bankApprove
-                      ? "确认到账并放行订单"
-                      : "确认驳回凭证"}
-                </button>
+            ) : (
+              <div className="mt-14">
+                <PresetReasonPills
+                  options={BANK_REJECT_PRESETS}
+                  value={bankNote}
+                  onSelect={setBankNote}
+                  label="常见驳回原因："
+                />
+                <label className="form-field mt-10">
+                  <span>
+                    水单驳回说明 <em>*</em>
+                  </span>
+                  <textarea
+                    rows={3}
+                    value={bankNote}
+                    onChange={(e) => setBankNote(e.target.value)}
+                    placeholder="请说明未到账、金额不符或回单不清晰等具体原因，便于买家重传"
+                  />
+                </label>
               </div>
-            </form>
-          </div>
-        </div>
-      )}
+            )}
+
+            {modalError && (
+              <div className="form-error">
+                <Icon name="alert" size={15} />
+                <span>{modalError}</span>
+              </div>
+            )}
+          </form>
+        )}
+      </Drawer>
     </>
   );
 }

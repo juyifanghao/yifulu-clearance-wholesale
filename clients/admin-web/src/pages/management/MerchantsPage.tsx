@@ -1,10 +1,17 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { api } from "../../services/api";
 import type {
   Merchant,
+  SearchSeed,
   SellerType,
   ToastMessage,
 } from "../../types";
+import {
+  Drawer,
+  EvidenceImage,
+  PresetReasonPills,
+  SellerTypeRadioGroup,
+} from "../../components/Overlays";
 import {
   Avatar,
   CopyId,
@@ -19,6 +26,11 @@ import {
   sellerTypeFullLabel,
 } from "../../components/ui";
 import {
+  MERCHANT_APPROVE_PRESETS as APPROVE_PRESETS,
+  MERCHANT_GOV_PRESETS as GOV_PRESETS,
+  MERCHANT_REJECT_PRESETS as REJECT_PRESETS,
+  formatPayeeAccount,
+  humanizeMerchantReason,
   merchantStatusLabel,
 } from "../../constants/domainLabels";
 
@@ -27,6 +39,7 @@ export function MerchantsPage({
   permissions,
   liveUserId,
   memberMerchantIds = [],
+  searchSeed,
   onMerchantUpdated,
   onNotify,
 }: {
@@ -34,6 +47,7 @@ export function MerchantsPage({
   permissions?: string[];
   liveUserId?: string;
   memberMerchantIds?: string[];
+  searchSeed?: SearchSeed | null;
   onMerchantUpdated?: (merchant: Merchant) => void;
   onNotify?: (text: string, tone?: ToastMessage["tone"]) => void;
 }) {
@@ -42,15 +56,16 @@ export function MerchantsPage({
   const [categoryFilter, setCategoryFilter] = useState("全部类目");
   const [detailMerchant, setDetailMerchant] = useState<Merchant | null>(null);
 
-  // Review modal for APPLIED merchants
+  // Review Drawer for APPLIED merchants
   const [reviewTarget, setReviewTarget] = useState<Merchant | null>(null);
   const [reviewApprove, setReviewApprove] = useState(true);
   const [reviewSellerType, setReviewSellerType] =
     useState<SellerType>("MERCHANT");
   const [reviewPayeeRef, setReviewPayeeRef] = useState("");
+  const [showCustomPayee, setShowCustomPayee] = useState(false);
   const [reviewReason, setReviewReason] = useState("");
 
-  // Governance modal for ACTIVE / SUSPENDED merchants
+  // Governance Drawer for ACTIVE / SUSPENDED merchants
   const [govModal, setGovModal] = useState<{
     merchant: Merchant;
     action: "sellerType" | "suspend" | "restore";
@@ -60,6 +75,13 @@ export function MerchantsPage({
 
   const [busy, setBusy] = useState(false);
   const [modalError, setModalError] = useState("");
+
+  useEffect(() => {
+    if (searchSeed?.section === "merchants") {
+      setQuery(searchSeed.keyword);
+      setTab("全部商家");
+    }
+  }, [searchSeed]);
 
   const canReviewMerchant =
     !permissions || permissions.includes("platform.merchant.review");
@@ -74,7 +96,7 @@ export function MerchantsPage({
   const categories = Array.from(
     new Set(
       merchants
-        .flatMap((merchant) => formatCategories(merchant.category).split(" / "))
+        .flatMap((merchant) => formatCategories(merchant.category).split(" · "))
         .map((item) => item.trim())
         .filter((item) => Boolean(item) && item !== "—"),
     ),
@@ -106,7 +128,8 @@ export function MerchantsPage({
     setReviewPayeeRef(
       merchant.payeeRef || `mch_payee_${merchant.id.slice(-8)}`,
     );
-    setReviewReason("");
+    setShowCustomPayee(false);
+    setReviewReason(APPROVE_PRESETS[0]);
     setReviewTarget(merchant);
   };
 
@@ -114,13 +137,11 @@ export function MerchantsPage({
     event.preventDefault();
     if (!reviewTarget) return;
     if (!reviewReason.trim()) {
-      setModalError("请填写审核意见与原因说明");
+      setModalError("请填写审核意见说明");
       return;
     }
-    if (reviewApprove && !reviewPayeeRef.trim()) {
-      setModalError("审核通过时请填写收款账户信息");
-      return;
-    }
+    const effectivePayee =
+      reviewPayeeRef.trim() || `mch_payee_${reviewTarget.id.slice(-8)}`;
     setBusy(true);
     setModalError("");
     try {
@@ -130,7 +151,7 @@ export function MerchantsPage({
           merchantId: reviewTarget.id,
           approve: reviewApprove,
           sellerType: reviewApprove ? reviewSellerType : null,
-          payeeRef: reviewApprove ? reviewPayeeRef.trim() : "",
+          payeeRef: reviewApprove ? effectivePayee : "",
           reason: reviewReason.trim(),
         });
       } else {
@@ -139,15 +160,15 @@ export function MerchantsPage({
           status: reviewApprove ? "ACTIVE" : "REJECTED",
           rawState: reviewApprove ? "ACTIVE" : "REJECTED",
           sellerType: reviewApprove ? reviewSellerType : "MERCHANT",
-          payeeRef: reviewApprove ? reviewPayeeRef.trim() : "",
+          payeeRef: reviewApprove ? effectivePayee : "",
           reason: reviewReason.trim(),
         };
       }
       onMerchantUpdated?.(updated);
       onNotify?.(
         reviewApprove
-          ? `商家「${updated.name}」已准入通过（${sellerTypeFullLabel[updated.sellerType ?? "MERCHANT"]}）`
-          : `商家「${updated.name}」申请已驳回`,
+          ? `商家「${updated.name}」已准入开通（${sellerTypeFullLabel[updated.sellerType ?? "MERCHANT"]}）`
+          : `商家「${updated.name}」入驻申请已驳回`,
         reviewApprove ? "success" : "info",
       );
       setReviewTarget(null);
@@ -189,7 +210,7 @@ export function MerchantsPage({
       action === "sellerType" &&
       govSellerType === (merchant.sellerType ?? "MERCHANT")
     ) {
-      setModalError("新卖家类型与当前类型一致，请选择需要变更的目标类型");
+      setModalError("所选身份与当前类型一致，请选择需要变更的目标类型");
       return;
     }
     setBusy(true);
@@ -266,7 +287,7 @@ export function MerchantsPage({
         <div>
           <span>入驻商家数</span>
           <b>{merchants.length}</b>
-          <small>全平台主体</small>
+          <small>全平台登记主体</small>
         </div>
         <div>
           <span>营业中</span>
@@ -283,7 +304,7 @@ export function MerchantsPage({
         <div>
           <span>待准入审核</span>
           <b>{pending}</b>
-          <small className="warn-text">等待核验资质</small>
+          <small className="warn-text">等待核验营业资质</small>
         </div>
         <div>
           <span>已暂停 / 已驳回</span>
@@ -301,14 +322,27 @@ export function MerchantsPage({
             onChange={(e) => setQuery(e.target.value)}
             placeholder="搜索店铺名称、商家编号、联系电话或经营类目"
           />
+          {query && (
+            <button
+              type="button"
+              className="quick-search-clear"
+              onClick={() => setQuery("")}
+              aria-label="清空搜索"
+            >
+              <Icon name="close" size={13} />
+            </button>
+          )}
         </div>
         <select
           value={categoryFilter}
           onChange={(e) => setCategoryFilter(e.target.value)}
+          aria-label="按经营类目筛选"
         >
-          <option>全部类目</option>
+          <option value="全部类目">全部类目</option>
           {categories.map((cat) => (
-            <option key={cat}>{cat}</option>
+            <option key={cat} value={cat}>
+              {cat}
+            </option>
           ))}
         </select>
       </div>
@@ -339,7 +373,7 @@ export function MerchantsPage({
         <div className="data-table merchants-table">
           <div className="data-thead">
             <span>店铺与身份</span>
-            <span>客服与账号</span>
+            <span>联系与主账号</span>
             <span>核准类目</span>
             <span>商品规模</span>
             <span>累计成交</span>
@@ -349,6 +383,7 @@ export function MerchantsPage({
           </div>
           {visible.map((merchant) => {
             const selfOwned = isSelfMerchant(merchant);
+            const cleanReason = humanizeMerchantReason(merchant.reason);
             return (
               <div className="data-tr" key={merchant.id}>
                 <span className="merchant-cell">
@@ -387,13 +422,15 @@ export function MerchantsPage({
                   <strong className="price-text">
                     {compactMoney(merchant.paidAmount)}
                   </strong>
-                  <small>{merchant.paidOrderCount ?? 0} 笔成交</small>
+                  <small>{merchant.paidOrderCount ?? 0} 笔已付</small>
                 </span>
                 <span>
                   <StatusBadge status={merchantStatusLabel(merchant.status)} />
-                  {merchant.reason && (
-                    <small className="muted-text">{merchant.reason}</small>
-                  )}
+                  {(merchant.status === "REJECTED" ||
+                    merchant.status === "SUSPENDED") &&
+                    cleanReason && (
+                      <small className="warning-text">{cleanReason}</small>
+                    )}
                 </span>
                 <span className="muted-text">
                   {merchant.pickupPointCount && merchant.pickupPointCount > 0
@@ -408,7 +445,7 @@ export function MerchantsPage({
                     className="link-button"
                     onClick={() => setDetailMerchant(merchant)}
                   >
-                    查看
+                    档案详情
                   </button>
                   {merchant.status === "PENDING" && (
                     <button
@@ -424,7 +461,7 @@ export function MerchantsPage({
                       }
                       onClick={() => openReviewModal(merchant)}
                     >
-                      审核
+                      审核准入
                     </button>
                   )}
                   {merchant.status === "ACTIVE" && (
@@ -458,9 +495,7 @@ export function MerchantsPage({
                       type="button"
                       className="link-button link-green"
                       disabled={!canReviewMerchant}
-                      title={
-                        canReviewMerchant ? undefined : "需商家审核权限"
-                      }
+                      title={canReviewMerchant ? undefined : "需商家审核权限"}
                       onClick={() => openGovModal(merchant, "restore")}
                     >
                       恢复经营
@@ -471,121 +506,33 @@ export function MerchantsPage({
             );
           })}
         </div>
-        {visible.length === 0 && <EmptyState title="没有找到商家" />}
+        {visible.length === 0 && <EmptyState title="没有找到匹配的商家主体" />}
       </div>
 
-      {/* Merchant Detail Modal */}
-      {detailMerchant && (
-        <div
-          className="modal-backdrop"
-          onClick={() => setDetailMerchant(null)}
-        >
-          <div
-            className="editor-modal detail-modal"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <div className="modal-header">
-              <div>
-                <h2>{detailMerchant.name}</h2>
-              </div>
-              <button
-                type="button"
-                className="icon-button"
-                onClick={() => setDetailMerchant(null)}
-                aria-label="关闭商家详情"
-              >
-                <Icon name="close" size={20} />
-              </button>
-            </div>
-            <div className="editor-body detail-modal-body">
-              <dl className="detail-kv-grid">
-                <div>
-                  <dt>商家编号</dt>
-                  <dd>
-                    <CopyId id={detailMerchant.id} />
-                  </dd>
-                </div>
-                <div>
-                  <dt>主账号</dt>
-                  <dd>
-                    {detailMerchant.ownerId ? (
-                      <CopyId id={detailMerchant.ownerId} />
-                    ) : (
-                      detailMerchant.owner
-                    )}
-                  </dd>
-                </div>
-                <div>
-                  <dt>卖家身份类型</dt>
-                  <dd className="inline-badge-dd">
-                    <SellerTypeBadge sellerType={detailMerchant.sellerType} />
-                    <span>
-                      {detailMerchant.sellerType
-                        ? sellerTypeFullLabel[detailMerchant.sellerType]
-                        : "待准入核定"}
-                    </span>
-                  </dd>
-                </div>
-                <div>
-                  <dt>当前准入状态</dt>
-                  <dd>
-                    <StatusBadge
-                      status={merchantStatusLabel(detailMerchant.status)}
-                    />
-                  </dd>
-                </div>
-                <div>
-                  <dt>核准经营类目</dt>
-                  <dd>{formatCategories(detailMerchant.category)}</dd>
-                </div>
-                <div>
-                  <dt>客服电话</dt>
-                  <dd>{detailMerchant.servicePhone || "未登记"}</dd>
-                </div>
-                <div>
-                  <dt>结算账户标识</dt>
-                  <dd>
-                    {detailMerchant.payeeRef ? (
-                      <CopyId id={detailMerchant.payeeRef} />
-                    ) : (
-                      "待准入核定"
-                    )}
-                  </dd>
-                </div>
-                <div>
-                  <dt>营业资质文件</dt>
-                  <dd>
-                    {detailMerchant.qualificationRef ? (
-                      <CopyId id={detailMerchant.qualificationRef} />
-                    ) : (
-                      "—"
-                    )}
-                  </dd>
-                </div>
-                <div>
-                  <dt>在售商品 / 累计成交</dt>
-                  <dd>
-                    {detailMerchant.products} 款商品 ·{" "}
-                    {money(detailMerchant.paidAmount)}
-                  </dd>
-                </div>
-                <div>
-                  <dt>自提网点</dt>
-                  <dd>
-                    {detailMerchant.pickupPointCount
-                      ? `${detailMerchant.pickupPointCount} 家门店支持自提`
-                      : "全国快递直发"}
-                  </dd>
-                </div>
-                {detailMerchant.reason && (
-                  <div className="full">
-                    <dt>最近审核 / 治理备注</dt>
-                    <dd>{detailMerchant.reason}</dd>
-                  </div>
-                )}
-              </dl>
-            </div>
-            <div className="modal-footer">
+      {/* Merchant Detail Drawer */}
+      <Drawer
+        open={Boolean(detailMerchant)}
+        width="lg"
+        title={detailMerchant?.name ?? "商家详情"}
+        badge={
+          detailMerchant ? (
+            <StatusBadge status={merchantStatusLabel(detailMerchant.status)} />
+          ) : null
+        }
+        subtitle={
+          detailMerchant ? (
+            <span>
+              {detailMerchant.sellerType
+                ? sellerTypeFullLabel[detailMerchant.sellerType]
+                : "待准入核定身份"}{" "}
+              · 核准类目：{formatCategories(detailMerchant.category)}
+            </span>
+          ) : null
+        }
+        onClose={() => setDetailMerchant(null)}
+        footer={
+          detailMerchant ? (
+            <>
               <div className="row-actions">
                 {detailMerchant.status === "PENDING" && canReviewMerchant && (
                   <button
@@ -597,20 +544,46 @@ export function MerchantsPage({
                       openReviewModal(target);
                     }}
                   >
-                    前往审核
+                    前往准入审核
                   </button>
                 )}
                 {detailMerchant.status === "ACTIVE" && canReviewMerchant && (
+                  <>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      onClick={() => {
+                        const target = detailMerchant;
+                        setDetailMerchant(null);
+                        openGovModal(target, "sellerType");
+                      }}
+                    >
+                      变更卖家身份
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-danger"
+                      onClick={() => {
+                        const target = detailMerchant;
+                        setDetailMerchant(null);
+                        openGovModal(target, "suspend");
+                      }}
+                    >
+                      暂停经营
+                    </button>
+                  </>
+                )}
+                {detailMerchant.status === "SUSPENDED" && canReviewMerchant && (
                   <button
                     type="button"
-                    className="btn btn-secondary"
+                    className="btn btn-primary"
                     onClick={() => {
                       const target = detailMerchant;
                       setDetailMerchant(null);
-                      openGovModal(target, "sellerType");
+                      openGovModal(target, "restore");
                     }}
                   >
-                    变更卖家类型
+                    恢复正常经营
                   </button>
                 )}
               </div>
@@ -621,126 +594,259 @@ export function MerchantsPage({
               >
                 关闭
               </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Merchant Review Modal (merchant.review) */}
-      {reviewTarget && (
-        <div className="modal-backdrop" onClick={() => setReviewTarget(null)}>
-          <div
-            className="editor-modal detail-modal"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <div className="modal-header">
+            </>
+          ) : null
+        }
+      >
+        {detailMerchant && (
+          <>
+            <EvidenceImage
+              evidenceId={detailMerchant.qualificationRef}
+              alt={`${detailMerchant.name} 营业资质证照`}
+              label="企业营业执照与准入资质影印件"
+              className="mb-14"
+            />
+            <dl className="detail-kv-grid">
               <div>
-                <h2>商家准入审核 · {reviewTarget.name}</h2>
+                <dt>商家主体编号</dt>
+                <dd><CopyId id={detailMerchant.id} /></dd>
               </div>
+              <div>
+                <dt>企业主账号</dt>
+                <dd>
+                  {detailMerchant.ownerId ? (
+                    <CopyId id={detailMerchant.ownerId} />
+                  ) : (
+                    detailMerchant.owner
+                  )}
+                </dd>
+              </div>
+              <div>
+                <dt>卖家身份类型</dt>
+                <dd className="inline-badge-dd">
+                  <SellerTypeBadge sellerType={detailMerchant.sellerType} />
+                  <span>
+                    {detailMerchant.sellerType
+                      ? sellerTypeFullLabel[detailMerchant.sellerType]
+                      : "待准入核定"}
+                  </span>
+                </dd>
+              </div>
+              <div>
+                <dt>客服联系电话</dt>
+                <dd>{detailMerchant.servicePhone || "暂未登记"}</dd>
+              </div>
+              <div>
+                <dt>核准经营类目</dt>
+                <dd>{formatCategories(detailMerchant.category)}</dd>
+              </div>
+              <div>
+                <dt>收款结算账户</dt>
+                <dd className="inline-badge-dd">
+                  <span>{formatPayeeAccount(detailMerchant.payeeRef)}</span>
+                  {detailMerchant.payeeRef && <CopyId id={detailMerchant.payeeRef} />}
+                </dd>
+              </div>
+              <div>
+                <dt>商品规模与已付成交</dt>
+                <dd>
+                  在售 {detailMerchant.publishedProducts ?? detailMerchant.products} / 共{" "}
+                  {detailMerchant.products} 款 · {money(detailMerchant.paidAmount)}（
+                  {detailMerchant.paidOrderCount ?? 0} 笔）
+                </dd>
+              </div>
+              <div>
+                <dt>履约与自提网点</dt>
+                <dd>
+                  {detailMerchant.pickupPointCount
+                    ? `${detailMerchant.pickupPointCount} 家直营/合作门店支持自提`
+                    : "全国快递物流直发"}
+                </dd>
+              </div>
+              {detailMerchant.reason && (
+                <div className="full">
+                  <dt>最近准入 / 治理记录</dt>
+                  <dd>{humanizeMerchantReason(detailMerchant.reason)}</dd>
+                </div>
+              )}
+            </dl>
+          </>
+        )}
+      </Drawer>
+
+      {/* Merchant Review Drawer (merchant.review) */}
+      <Drawer
+        open={Boolean(reviewTarget)}
+        width="lg"
+        title={
+          reviewTarget ? `商家准入审核 · ${reviewTarget.name}` : "商家准入审核"
+        }
+        subtitle={
+          reviewTarget
+            ? `申请经营类目：${formatCategories(reviewTarget.category)}`
+            : undefined
+        }
+        onClose={() => !busy && setReviewTarget(null)}
+        footer={
+          reviewTarget ? (
+            <>
               <button
                 type="button"
-                className="icon-button"
+                className="btn btn-secondary"
+                disabled={busy}
                 onClick={() => setReviewTarget(null)}
-                aria-label="关闭准入审核弹窗"
               >
-                <Icon name="close" size={20} />
+                取消
+              </button>
+              <button
+                type="submit"
+                form="merchant-review-form"
+                className={`btn ${reviewApprove ? "btn-primary" : "btn-danger"}`}
+                disabled={busy}
+              >
+                {busy
+                  ? "提交中…"
+                  : reviewApprove
+                    ? "确认准入通过并生效"
+                    : "确认驳回入驻申请"}
+              </button>
+            </>
+          ) : null
+        }
+      >
+        {reviewTarget && (
+          <form id="merchant-review-form" onSubmit={submitMerchantReview}>
+            {isSelfMerchant(reviewTarget) && (
+              <div className="section-tip tip-orange">
+                <Icon name="alert" size={17} />
+                <span>
+                  职责分离限制：当前登录账号与申请商家为同一主体，不能自行审核，请由其他审核员处理。
+                </span>
+              </div>
+            )}
+
+            <EvidenceImage
+              evidenceId={reviewTarget.qualificationRef}
+              alt={`${reviewTarget.name} 申请入驻营业资质`}
+              label="申请人提交的营业执照与资质原件（点击放大核对）"
+              className="mb-14"
+            />
+
+            <dl className="detail-kv-grid mb-14">
+              <div>
+                <dt>申请主体名称</dt>
+                <dd>{reviewTarget.name}</dd>
+              </div>
+              <div>
+                <dt>申请人账号</dt>
+                <dd>
+                  {reviewTarget.ownerId ? (
+                    <CopyId id={reviewTarget.ownerId} />
+                  ) : (
+                    reviewTarget.owner
+                  )}
+                </dd>
+              </div>
+              <div className="full">
+                <dt>申请经营类目</dt>
+                <dd>{formatCategories(reviewTarget.category)}</dd>
+              </div>
+            </dl>
+
+            <div className="segmented modal-segmented">
+              <button
+                type="button"
+                className={reviewApprove ? "selected" : ""}
+                onClick={() => {
+                  setReviewApprove(true);
+                  if (!reviewReason || REJECT_PRESETS.includes(reviewReason)) {
+                    setReviewReason(APPROVE_PRESETS[0]);
+                  }
+                }}
+              >
+                核验通过（准予入驻）
+              </button>
+              <button
+                type="button"
+                className={!reviewApprove ? "selected" : ""}
+                onClick={() => {
+                  setReviewApprove(false);
+                  if (APPROVE_PRESETS.includes(reviewReason)) {
+                    setReviewReason("");
+                  }
+                }}
+              >
+                驳回补充材料
               </button>
             </div>
-            <form
-              className="editor-body detail-modal-body"
-              onSubmit={submitMerchantReview}
-            >
-              {isSelfMerchant(reviewTarget) && (
-                <div className="section-tip tip-orange">
-                  <Icon name="alert" size={17} />
+
+            {reviewApprove && (
+              <>
+                <div className="form-field mt-14">
                   <span>
-                    提示：当前登录账号属于该申请商家主体，不能自行审核，请由其他平台审核员处理。
+                    核定卖家身份类型 <em>*</em>
                   </span>
+                  <SellerTypeRadioGroup
+                    value={reviewSellerType}
+                    onChange={setReviewSellerType}
+                  />
                 </div>
-              )}
-              <dl className="detail-kv-grid">
-                <div>
-                  <dt>商家编号</dt>
-                  <dd>
-                    <CopyId id={reviewTarget.id} />
-                  </dd>
-                </div>
-                <div>
-                  <dt>申请人账号</dt>
-                  <dd>
-                    {reviewTarget.ownerId ? (
-                      <CopyId id={reviewTarget.ownerId} />
-                    ) : (
-                      reviewTarget.owner
-                    )}
-                  </dd>
-                </div>
-                <div>
-                  <dt>申请经营类目</dt>
-                  <dd>{formatCategories(reviewTarget.category)}</dd>
-                </div>
-                <div>
-                  <dt>营业资质凭证</dt>
-                  <dd>
-                    {reviewTarget.qualificationRef ? (
-                      <CopyId id={reviewTarget.qualificationRef} />
-                    ) : (
-                      "—"
-                    )}
-                  </dd>
-                </div>
-              </dl>
 
-              <div className="segmented modal-segmented mt-18">
-                <button
-                  type="button"
-                  className={reviewApprove ? "selected" : ""}
-                  onClick={() => setReviewApprove(true)}
-                >
-                  审核通过
-                </button>
-                <button
-                  type="button"
-                  className={!reviewApprove ? "selected" : ""}
-                  onClick={() => setReviewApprove(false)}
-                >
-                  驳回申请
-                </button>
-              </div>
-
-              {reviewApprove && (
-                <div className="form-grid mt-14">
-                  <label className="form-field">
-                    <span>
-                      卖家身份类型 <em>*</em>
-                    </span>
-                    <select
-                      value={reviewSellerType}
-                      onChange={(e) =>
-                        setReviewSellerType(e.target.value as SellerType)
-                      }
-                    >
-                      <option value="SELF_OPERATED">平台自营</option>
-                      <option value="FACTORY">源头工厂</option>
-                      <option value="MERCHANT">认证商家</option>
-                    </select>
-                  </label>
-                  <label className="form-field">
-                    <span>
-                      结算收款账户 <em>*</em>
-                    </span>
-                    <input
-                      value={reviewPayeeRef}
-                      onChange={(e) => setReviewPayeeRef(e.target.value)}
-                      placeholder="例如：mch_self_001"
-                    />
-                  </label>
+                <div className="payee-collapse-box mt-12">
+                  {!showCustomPayee ? (
+                    <div className="payee-collapse-summary">
+                      <span>
+                        收款结算户：默认自动分配企业专属结算户标识
+                      </span>
+                      <button
+                        type="button"
+                        className="link-button"
+                        onClick={() => setShowCustomPayee(true)}
+                      >
+                        自定义结算户标识
+                      </button>
+                    </div>
+                  ) : (
+                    <label className="form-field">
+                      <span className="row-title">
+                        <span>自定义收款结算户标识</span>
+                        <button
+                          type="button"
+                          className="link-button"
+                          onClick={() => {
+                            setReviewPayeeRef(
+                              reviewTarget.payeeRef ||
+                                `mch_payee_${reviewTarget.id.slice(-8)}`,
+                            );
+                            setShowCustomPayee(false);
+                          }}
+                        >
+                          恢复自动生成
+                        </button>
+                      </span>
+                      <input
+                        value={reviewPayeeRef}
+                        onChange={(e) => setReviewPayeeRef(e.target.value)}
+                        placeholder="例如：mch_payee_001"
+                      />
+                    </label>
+                  )}
                 </div>
-              )}
+              </>
+            )}
 
-              <label className="form-field mt-14">
+            <div className="mt-14">
+              <PresetReasonPills
+                options={reviewApprove ? APPROVE_PRESETS : REJECT_PRESETS}
+                value={reviewReason}
+                onSelect={setReviewReason}
+                label={
+                  reviewApprove ? "常用核准备注：" : "常用驳回原因："
+                }
+              />
+              <label className="form-field mt-10">
                 <span>
-                  {reviewApprove ? "审核通过备注" : "驳回原因说明"} <em>*</em>
+                  {reviewApprove ? "准入核定备注" : "驳回修改说明"} <em>*</em>
                 </span>
                 <textarea
                   rows={3}
@@ -748,140 +854,120 @@ export function MerchantsPage({
                   onChange={(e) => setReviewReason(e.target.value)}
                   placeholder={
                     reviewApprove
-                      ? "例如：营业执照与经营类目核验一致，准予开通"
-                      : "请明确说明需补充或修正的准入材料"
+                      ? "记录营业执照与类目核验结论"
+                      : "请明确说明需重新上传或补充的资质材料"
                   }
                 />
               </label>
+            </div>
 
-              {modalError && (
-                <div className="form-error">
-                  <Icon name="alert" size={15} />
-                  <span>{modalError}</span>
-                </div>
-              )}
-
-              <div className="modal-footer modal-form-footer">
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  onClick={() => setReviewTarget(null)}
-                >
-                  取消
-                </button>
-                <button
-                  type="submit"
-                  className="btn btn-primary"
-                  disabled={busy}
-                >
-                  {busy
-                    ? "提交中…"
-                    : reviewApprove
-                      ? "确认通过并生效"
-                      : "确认驳回申请"}
-                </button>
+            {modalError && (
+              <div className="form-error">
+                <Icon name="alert" size={15} />
+                <span>{modalError}</span>
               </div>
-            </form>
-          </div>
-        </div>
-      )}
+            )}
+          </form>
+        )}
+      </Drawer>
 
-      {/* Merchant Governance Modal (sellerType / suspend / restore) */}
-      {govModal && (
-        <div className="modal-backdrop" onClick={() => setGovModal(null)}>
-          <div
-            className="editor-modal detail-modal"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <div className="modal-header">
-              <div>
-                <h2>
-                  {govModal.action === "sellerType"
-                    ? `变更卖家身份类型 · ${govModal.merchant.name}`
-                    : govModal.action === "suspend"
-                      ? `暂停商家经营 · ${govModal.merchant.name}`
-                      : `恢复商家经营 · ${govModal.merchant.name}`}
-                </h2>
-              </div>
+      {/* Merchant Governance Drawer (sellerType / suspend / restore) */}
+      <Drawer
+        open={Boolean(govModal)}
+        width="md"
+        title={
+          govModal
+            ? govModal.action === "sellerType"
+              ? `变更卖家身份 · ${govModal.merchant.name}`
+              : govModal.action === "suspend"
+                ? `暂停商家经营 · ${govModal.merchant.name}`
+                : `恢复商家经营 · ${govModal.merchant.name}`
+            : "商家治理"
+        }
+        subtitle={
+          govModal
+            ? `当前身份：${sellerTypeFullLabel[govModal.merchant.sellerType ?? "MERCHANT"]}`
+            : undefined
+        }
+        onClose={() => !busy && setGovModal(null)}
+        footer={
+          govModal ? (
+            <>
               <button
                 type="button"
-                className="icon-button"
+                className="btn btn-secondary"
+                disabled={busy}
                 onClick={() => setGovModal(null)}
-                aria-label="关闭治理弹窗"
               >
-                <Icon name="close" size={20} />
+                取消
               </button>
-            </div>
-            <form
-              className="editor-body detail-modal-body"
-              onSubmit={submitGovAction}
-            >
-              {isSelfMerchant(govModal.merchant) && (
-                <div className="section-tip tip-orange">
-                  <Icon name="alert" size={17} />
-                  <span>
-                    提示：不能对本人或所属商家执行该操作，请由其他审核员处理。
-                  </span>
-                </div>
-              )}
-              {govModal.action === "sellerType" && (
-                <label className="form-field mb-14">
-                  <span>
-                    目标卖家身份类型（当前：
-                    {sellerTypeFullLabel[
-                      govModal.merchant.sellerType ?? "MERCHANT"
-                    ]}
-                    ） <em>*</em>
-                  </span>
-                  <select
-                    value={govSellerType}
-                    onChange={(e) =>
-                      setGovSellerType(e.target.value as SellerType)
-                    }
-                  >
-                    <option value="SELF_OPERATED">平台自营</option>
-                    <option value="FACTORY">源头工厂</option>
-                    <option value="MERCHANT">认证商家</option>
-                  </select>
-                </label>
-              )}
-              <label className="form-field">
+              <button
+                type="submit"
+                form="merchant-gov-form"
+                className={`btn ${govModal.action === "suspend" ? "btn-danger" : "btn-primary"}`}
+                disabled={busy}
+              >
+                {busy
+                  ? "提交中…"
+                  : govModal.action === "suspend"
+                    ? "确认暂停经营"
+                    : "确认提交变更"}
+              </button>
+            </>
+          ) : null
+        }
+      >
+        {govModal && (
+          <form id="merchant-gov-form" onSubmit={submitGovAction}>
+            {isSelfMerchant(govModal.merchant) && (
+              <div className="section-tip tip-orange">
+                <Icon name="alert" size={17} />
                 <span>
-                  变更原因 <em>*</em>
+                  职责分离限制：不能对本人或所属商家执行该治理操作，请由其他审核员处理。
                 </span>
-                <textarea
-                  rows={3}
-                  value={govReason}
-                  onChange={(e) => setGovReason(e.target.value)}
-                  placeholder="请填写本次状态或身份变更的原因说明"
-                />
-              </label>
-              {modalError && (
-                <div className="form-error">
-                  <Icon name="alert" size={15} />
-                  <span>{modalError}</span>
-                </div>
-              )}
-              <div className="modal-footer modal-form-footer">
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  onClick={() => setGovModal(null)}
-                >
-                  取消
-                </button>
-                <button
-                  type="submit"
-                  className="btn btn-primary"
-                  disabled={busy}
-                >
-                  {busy ? "提交中…" : "确认执行"}
-                </button>
               </div>
-            </form>
-          </div>
-        </div>
-      )}
+            )}
+
+            {govModal.action === "sellerType" && (
+              <div className="form-field mb-14">
+                <span>
+                  选择变更后的卖家身份 <em>*</em>
+                </span>
+                <SellerTypeRadioGroup
+                  value={govSellerType}
+                  currentValue={govModal.merchant.sellerType ?? "MERCHANT"}
+                  onChange={setGovSellerType}
+                />
+              </div>
+            )}
+
+            <PresetReasonPills
+              options={GOV_PRESETS[govModal.action]}
+              value={govReason}
+              onSelect={setGovReason}
+              label="常用治理说明："
+            />
+            <label className="form-field mt-10">
+              <span>
+                变更原因说明 <em>*</em>
+              </span>
+              <textarea
+                rows={3}
+                value={govReason}
+                onChange={(e) => setGovReason(e.target.value)}
+                placeholder="请填写本次身份或经营状态变更的核查依据"
+              />
+            </label>
+
+            {modalError && (
+              <div className="form-error">
+                <Icon name="alert" size={15} />
+                <span>{modalError}</span>
+              </div>
+            )}
+          </form>
+        )}
+      </Drawer>
     </div>
   );
 }

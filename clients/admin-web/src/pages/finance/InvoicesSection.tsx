@@ -1,8 +1,24 @@
 import { useState, type FormEvent } from "react";
 import { api } from "../../services/api";
 import type { PlatformInvoiceItem, ToastMessage } from "../../types";
+import {
+  CopyTextButton,
+  Drawer,
+  PdfUploadCard,
+  PresetReasonPills,
+} from "../../components/Overlays";
 import { CopyId, EmptyState, Icon, StatusBadge, money } from "../../components/ui";
 import { INVOICE_STATE_LABEL } from "../../constants/domainLabels";
+
+const isSpecialInvoice = (invoiceType?: string | null): boolean =>
+  invoiceType === "SPECIAL" || invoiceType === "VAT_SPECIAL";
+
+const INVOICE_REJECT_PRESETS = [
+  "纳税人识别号与企业营业执照抬头不匹配，请核对后重新提交",
+  "订单已发生部分退款，可开票金额已更新，请重新发起申请",
+  "增值税专票缺少完整的开户行、账号或注册地址电话，请补齐后重提",
+  "个人抬头仅支持开具增值税普通发票，请修改票种后重提",
+];
 
 export function InvoicesSection({
   visibleInvoices,
@@ -20,7 +36,7 @@ export function InvoicesSection({
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
 }) {
   const [invoiceModal, setInvoiceModal] = useState<{
-    mode: "issue" | "reject" | "redFlush";
+    mode: "issue" | "reject" | "redFlush" | "detail";
     item: PlatformInvoiceItem;
   } | null>(null);
   const [invoiceNoInput, setInvoiceNoInput] = useState("");
@@ -30,7 +46,7 @@ export function InvoicesSection({
   const [modalError, setModalError] = useState("");
 
   const openInvoiceAction = (
-    mode: "issue" | "reject" | "redFlush",
+    mode: "issue" | "reject" | "redFlush" | "detail",
     item: PlatformInvoiceItem,
   ) => {
     setModalError("");
@@ -69,18 +85,18 @@ export function InvoicesSection({
 
   const submitInvoiceAction = async (event: FormEvent) => {
     event.preventDefault();
-    if (!invoiceModal) return;
+    if (!invoiceModal || invoiceModal.mode === "detail") return;
     const { mode, item } = invoiceModal;
     setActionBusy(true);
     setModalError("");
     try {
       if (mode === "issue") {
         if (!invoiceNoInput.trim()) {
-          setModalError("请填写电子发票号码");
+          setModalError("请填写税局开具的电子发票号码");
           return;
         }
         if (!invoicePdfFile) {
-          setModalError("请先选择电子发票 PDF 文件（不超过 2MB）");
+          setModalError("请先上传电子发票 PDF 文件（不超过 2MB）");
           return;
         }
         const uploaded = await api.uploadEvidence(invoicePdfFile, "INVOICE");
@@ -89,7 +105,7 @@ export function InvoicesSection({
           invoiceNo: invoiceNoInput.trim(),
           evidenceId: uploaded.id,
         });
-        onNotify("电子发票已开具并同步给买家下载", "success");
+        onNotify("电子发票已开具完成并同步至买家下载中心", "success");
       } else if (mode === "reject") {
         if (!invoiceReasonInput.trim()) {
           setModalError("请填写开票驳回原因");
@@ -99,10 +115,10 @@ export function InvoicesSection({
           invoiceId: item.id,
           reason: invoiceReasonInput.trim(),
         });
-        onNotify("开票申请已驳回", "info");
+        onNotify("开票申请已驳回，已通知买家修改后重提", "info");
       } else {
         if (!invoiceNoInput.trim()) {
-          setModalError("请填写红字发票号码");
+          setModalError("请填写红字电子发票号码");
           return;
         }
         let redEvidenceId: string | undefined;
@@ -115,7 +131,7 @@ export function InvoicesSection({
           redFlushInvoiceNo: invoiceNoInput.trim(),
           redFlushEvidenceId: redEvidenceId ?? null,
         });
-        onNotify("退款红冲发票已登记完成", "success");
+        onNotify("退款红冲发票已登记归档", "success");
       }
       await onMutated();
       setInvoiceModal(null);
@@ -143,13 +159,14 @@ export function InvoicesSection({
         <div className="data-thead">
           <span>开票申请 / 订单</span>
           <span>发票抬头 / 税号</span>
-          <span>票种 / 邮箱</span>
+          <span>发票票种 / 邮箱</span>
           <span>开票金额</span>
-          <span>发票号码</span>
+          <span>发票号码与备注</span>
           <span>状态</span>
           <span>操作</span>
         </div>
         {visibleInvoices.map((inv) => {
+          const special = isSpecialInvoice(inv.invoiceType);
           const blocked = isMakerCheckerBlocked(inv.ownerId, inv.merchantId);
           const disabledReason = !canVerify
             ? "需财务核验权限"
@@ -172,24 +189,30 @@ export function InvoicesSection({
                 </small>
               </span>
               <span>
-                <b>
-                  {inv.invoiceType === "VAT_SPECIAL"
-                    ? "增值税专票"
-                    : "增值税普票"}
-                </b>
-                <small>{inv.email || "未填邮箱"}</small>
+                <span
+                  className={`invoice-type-pill ${special ? "is-special" : ""}`}
+                >
+                  {special ? "增值税专票" : "增值税普票"}
+                </span>
+                <small>{inv.email || "未留接收邮箱"}</small>
               </span>
               <span>
-                <b>{money(inv.amountCents / 100)}</b>
+                <strong className="price-text">
+                  {money(inv.amountCents / 100)}
+                </strong>
               </span>
               <span>
                 <b>{inv.invoiceNo || "待开票"}</b>
                 {inv.redFlushInvoiceNo && (
                   <small>红字号：{inv.redFlushInvoiceNo}</small>
                 )}
-                {inv.rejectReason && <small>驳回：{inv.rejectReason}</small>}
+                {inv.rejectReason && (
+                  <small className="warning-text">驳回：{inv.rejectReason}</small>
+                )}
                 {inv.redFlushReason && !inv.redFlushInvoiceNo && (
-                  <small>红冲事由：{inv.redFlushReason}</small>
+                  <small className="warning-text">
+                    待红冲：{inv.redFlushReason}
+                  </small>
                 )}
               </span>
               <span>
@@ -198,11 +221,18 @@ export function InvoicesSection({
                 />
               </span>
               <span className="row-actions">
+                <button
+                  type="button"
+                  className="link-button"
+                  onClick={() => openInvoiceAction("detail", inv)}
+                >
+                  抬头详情
+                </button>
                 {inv.state === "REQUESTED" && (
                   <>
                     <button
                       type="button"
-                      className="link-button"
+                      className="link-button link-green"
                       disabled={Boolean(disabledReason)}
                       title={disabledReason}
                       onClick={() => openInvoiceAction("issue", inv)}
@@ -266,146 +296,232 @@ export function InvoicesSection({
         {visibleInvoices.length === 0 && (
           <EmptyState
             title="暂无自营开票申请"
-            desc="买家对已付自营订单提交开票申请后将展示在此处"
+            desc="买家对已付自营订单发起开票申请后将自动展示在此处"
           />
         )}
       </div>
 
-      {invoiceModal && (
-        <div
-          className="modal-backdrop"
-          onClick={() => !actionBusy && setInvoiceModal(null)}
-        >
-          <div
-            className="editor-modal detail-modal"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="modal-header">
-              <div>
-                <span className="eyebrow">SELF-OPERATED INVOICE</span>
-                <h2>
-                  {invoiceModal.mode === "issue"
-                    ? "上传电子发票 PDF 并开具"
-                    : invoiceModal.mode === "reject"
-                      ? "驳回开票申请"
-                      : "登记退款红冲发票"}
-                </h2>
-              </div>
+      <Drawer
+        open={Boolean(invoiceModal)}
+        width="lg"
+        title={
+          invoiceModal?.mode === "issue"
+            ? "上传电子发票并完成开具"
+            : invoiceModal?.mode === "reject"
+              ? "驳回买家开票申请"
+              : invoiceModal?.mode === "redFlush"
+                ? "登记退款红冲发票"
+                : "开票抬头与税务资质详情"
+        }
+        badge={
+          invoiceModal ? (
+            <StatusBadge
+              status={
+                INVOICE_STATE_LABEL[invoiceModal.item.state] ??
+                invoiceModal.item.state
+              }
+            />
+          ) : null
+        }
+        subtitle={
+          invoiceModal
+            ? `${isSpecialInvoice(invoiceModal.item.invoiceType) ? "增值税专用发票" : "增值税普通发票"} · 开票金额 ${money(invoiceModal.item.amountCents / 100)}`
+            : undefined
+        }
+        onClose={() => !actionBusy && setInvoiceModal(null)}
+        footer={
+          invoiceModal ? (
+            <>
               <button
                 type="button"
-                className="icon-btn"
-                onClick={() => !actionBusy && setInvoiceModal(null)}
-                aria-label="关闭弹窗"
+                className="btn btn-secondary"
+                disabled={actionBusy}
+                onClick={() => setInvoiceModal(null)}
               >
-                <Icon name="close" size={18} />
+                {invoiceModal.mode === "detail" ? "关闭" : "取消"}
               </button>
-            </div>
-            <form
-              className="editor-body detail-modal-body"
-              onSubmit={submitInvoiceAction}
-            >
-              <div className="detail-kv-grid">
-                <div>
-                  <span>订单编号</span>
-                  <b>{invoiceModal.item.orderId}</b>
-                </div>
-                <div>
-                  <span>可开票金额</span>
-                  <b>{money(invoiceModal.item.amountCents / 100)}</b>
-                </div>
-                <div>
-                  <span>开票抬头</span>
-                  <b>{invoiceModal.item.title}</b>
-                </div>
-                <div>
-                  <span>纳税人识别号</span>
-                  <b>{invoiceModal.item.taxId || "个人抬头无税号"}</b>
-                </div>
-              </div>
-
-              {invoiceModal.mode !== "reject" ? (
-                <>
-                  <label className="form-field">
-                    <span>
-                      {invoiceModal.mode === "issue"
-                        ? "蓝字电子发票号码 *"
-                        : "红字电子发票号码 *"}
-                    </span>
-                    <input
-                      value={invoiceNoInput}
-                      onChange={(e) => setInvoiceNoInput(e.target.value)}
-                      placeholder="请输入税局开出的电子发票号码"
-                      required
-                    />
-                  </label>
-                  <label className="form-field">
-                    <span>
-                      {invoiceModal.mode === "issue"
-                        ? "电子发票 PDF 文件 *（不超过 2MB）"
-                        : "红字发票 PDF 文件（可选，不超过 2MB）"}
-                    </span>
-                    <input
-                      type="file"
-                      accept="application/pdf,.pdf"
-                      onChange={(e) =>
-                        setInvoicePdfFile(e.target.files?.[0] ?? null)
-                      }
-                    />
-                    {invoicePdfFile && (
-                      <small>
-                        已选择：{invoicePdfFile.name}（
-                        {(invoicePdfFile.size / 1024).toFixed(1)} KB）
-                      </small>
-                    )}
-                  </label>
-                </>
-              ) : (
-                <label className="form-field">
-                  <span>驳回原因 *</span>
-                  <textarea
-                    rows={3}
-                    value={invoiceReasonInput}
-                    onChange={(e) => setInvoiceReasonInput(e.target.value)}
-                    placeholder="请说明抬头、税号或订单退款变动原因，便于买家修正后重提"
-                    required
-                  />
-                </label>
-              )}
-
-              {modalError && (
-                <div className="form-error">
-                  <Icon name="alert" size={15} />
-                  <span>{modalError}</span>
-                </div>
-              )}
-
-              <div className="modal-footer modal-form-footer">
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  disabled={actionBusy}
-                  onClick={() => setInvoiceModal(null)}
-                >
-                  取消
-                </button>
+              {invoiceModal.mode !== "detail" && (
                 <button
                   type="submit"
-                  className="btn btn-primary"
+                  form="invoice-action-form"
+                  className={`btn ${invoiceModal.mode === "reject" ? "btn-danger" : "btn-primary"}`}
                   disabled={actionBusy}
                 >
                   {actionBusy
                     ? "提交中…"
                     : invoiceModal.mode === "issue"
-                      ? "确认上传并开票"
+                      ? "确认上传并开具发票"
                       : invoiceModal.mode === "reject"
-                        ? "确认驳回"
-                        : "确认登记红冲"}
+                        ? "确认驳回开票申请"
+                        : "确认登记红冲发票"}
                 </button>
+              )}
+            </>
+          ) : null
+        }
+      >
+        {invoiceModal && (
+          <form id="invoice-action-form" onSubmit={submitInvoiceAction}>
+            <dl className="detail-kv-grid">
+              <div>
+                <dt>关联自营订单</dt>
+                <dd>
+                  <CopyId id={invoiceModal.item.orderId} />
+                </dd>
               </div>
-            </form>
-          </div>
-        </div>
-      )}
+              <div>
+                <dt>可开票金额</dt>
+                <dd>
+                  <strong className="price-text">
+                    {money(invoiceModal.item.amountCents / 100)}
+                  </strong>
+                </dd>
+              </div>
+              <div>
+                <dt>发票票种</dt>
+                <dd>
+                  <span
+                    className={`invoice-type-pill ${isSpecialInvoice(invoiceModal.item.invoiceType) ? "is-special" : ""}`}
+                  >
+                    {isSpecialInvoice(invoiceModal.item.invoiceType)
+                      ? "增值税专用发票"
+                      : "增值税普通发票"}
+                  </span>
+                </dd>
+              </div>
+              <div>
+                <dt>接收电子邮箱</dt>
+                <dd className="copyable-field-row">
+                  <span>{invoiceModal.item.email || "未填写邮箱"}</span>
+                  <CopyTextButton value={invoiceModal.item.email} />
+                </dd>
+              </div>
+              <div className="full">
+                <dt>发票抬头名称</dt>
+                <dd className="copyable-field-row">
+                  <b>{invoiceModal.item.title}</b>
+                  <CopyTextButton value={invoiceModal.item.title} label="复制抬头" />
+                </dd>
+              </div>
+              <div className="full">
+                <dt>纳税人识别号（税号）</dt>
+                <dd className="copyable-field-row">
+                  <b>{invoiceModal.item.taxId || "个人抬头无税号"}</b>
+                  <CopyTextButton value={invoiceModal.item.taxId} label="复制税号" />
+                </dd>
+              </div>
+            </dl>
+
+            {(isSpecialInvoice(invoiceModal.item.invoiceType) ||
+              invoiceModal.item.bankName ||
+              invoiceModal.item.bankAccount ||
+              invoiceModal.item.registerAddress ||
+              invoiceModal.item.registerPhone) && (
+              <div className="special-vat-box mt-14">
+                <div className="special-vat-head">
+                  <b>增值税专票资质四要素（一键复制至开票系统）</b>
+                </div>
+                <dl className="detail-kv-grid">
+                  <div>
+                    <dt>开户银行</dt>
+                    <dd className="copyable-field-row">
+                      <span>{invoiceModal.item.bankName || "—"}</span>
+                      <CopyTextButton value={invoiceModal.item.bankName} />
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>银行账号</dt>
+                    <dd className="copyable-field-row">
+                      <span>{invoiceModal.item.bankAccount || "—"}</span>
+                      <CopyTextButton value={invoiceModal.item.bankAccount} />
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>企业注册地址</dt>
+                    <dd className="copyable-field-row">
+                      <span>{invoiceModal.item.registerAddress || "—"}</span>
+                      <CopyTextButton value={invoiceModal.item.registerAddress} />
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>企业注册电话</dt>
+                    <dd className="copyable-field-row">
+                      <span>{invoiceModal.item.registerPhone || "—"}</span>
+                      <CopyTextButton value={invoiceModal.item.registerPhone} />
+                    </dd>
+                  </div>
+                </dl>
+              </div>
+            )}
+
+            {(invoiceModal.mode === "issue" ||
+              invoiceModal.mode === "redFlush") && (
+              <div className="mt-16">
+                <label className="form-field">
+                  <span>
+                    {invoiceModal.mode === "issue"
+                      ? "蓝字电子发票号码"
+                      : "红字电子发票号码"}{" "}
+                    <em>*</em>
+                  </span>
+                  <input
+                    value={invoiceNoInput}
+                    onChange={(e) => setInvoiceNoInput(e.target.value)}
+                    placeholder="请输入税局开具的 20 位电子发票号码"
+                    required
+                  />
+                </label>
+                <div className="form-field mt-12">
+                  <span>
+                    {invoiceModal.mode === "issue" ? (
+                      <>
+                        电子发票 PDF 原件 <em>*</em>
+                      </>
+                    ) : (
+                      "红字发票 PDF 原件（选填）"
+                    )}
+                  </span>
+                  <PdfUploadCard
+                    file={invoicePdfFile}
+                    required={invoiceModal.mode === "issue"}
+                    onSelect={setInvoicePdfFile}
+                  />
+                </div>
+              </div>
+            )}
+
+            {invoiceModal.mode === "reject" && (
+              <div className="mt-16">
+                <PresetReasonPills
+                  options={INVOICE_REJECT_PRESETS}
+                  value={invoiceReasonInput}
+                  onSelect={setInvoiceReasonInput}
+                  label="常见驳回原因："
+                />
+                <label className="form-field mt-10">
+                  <span>
+                    驳回原因说明 <em>*</em>
+                  </span>
+                  <textarea
+                    rows={3}
+                    value={invoiceReasonInput}
+                    onChange={(e) => setInvoiceReasonInput(e.target.value)}
+                    placeholder="请说明抬头、税号、专票四要素或订单退款变动原因"
+                    required
+                  />
+                </label>
+              </div>
+            )}
+
+            {modalError && (
+              <div className="form-error">
+                <Icon name="alert" size={15} />
+                <span>{modalError}</span>
+              </div>
+            )}
+          </form>
+        )}
+      </Drawer>
     </>
   );
 }

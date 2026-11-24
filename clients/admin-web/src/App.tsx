@@ -12,10 +12,15 @@ import type {
   LiveUser,
   Merchant,
   Order,
+  PlatformInvoiceItem,
+  PlatformPaymentItem,
+  PlatformPendingCounts,
+  PlatformRefundItem,
   PlatformSection,
   Product,
   ProductStatus,
   Quote,
+  SearchSeed,
   ShopInfo,
   ToastMessage,
   Workspace,
@@ -139,6 +144,8 @@ export default function App() {
     useState<DashboardSummary | null>(null);
   const [shopInfo, setShopInfo] = useState<ShopInfo | null>(null);
   const [liveUser, setLiveUser] = useState<LiveUser | null>(null);
+  const [searchSeed, setSearchSeed] = useState<SearchSeed | null>(null);
+  const [pendingFinanceCount, setPendingFinanceCount] = useState<number>(0);
   const [sessionChecking, setSessionChecking] = useState(() =>
     Boolean(api.isLive() && api.hasSession()),
   );
@@ -168,6 +175,7 @@ export default function App() {
     setAfterSalesList([]);
     setDashboardSummary(null);
     setShopInfo(null);
+    setPendingFinanceCount(0);
   }, []);
 
   useEffect(() => {
@@ -332,6 +340,12 @@ export default function App() {
     const canReadDashboard = isPlatform
       ? platformPerms.length > 0
       : isOwner || merchantPerms.length > 0;
+    const canReadFinance = isPlatform
+      ? hasAnyPermission(platformPerms, [
+          "platform.payment.verify",
+          "platform.reconciliation.read",
+        ])
+      : false;
     const canLoadShop =
       !isPlatform && Boolean(merchantId) && currentMerchant?.state === "ACTIVE";
 
@@ -377,6 +391,9 @@ export default function App() {
         afterSalesRes,
         dashboardRes,
         shopRes,
+        payBadgeRes,
+        refundBadgeRes,
+        invoiceBadgeRes,
       ] = await Promise.allSettled([
         canReadProducts
           ? api.loadProducts(scope, merchantId, merchants, canReadInventory)
@@ -396,6 +413,15 @@ export default function App() {
         canLoadShop && merchantId
           ? api.loadShop(merchantId)
           : Promise.resolve(null),
+        canReadFinance
+          ? api.query<PlatformPaymentItem>("payments", "platform")
+          : Promise.resolve({ items: [] as PlatformPaymentItem[] }),
+        canReadFinance
+          ? api.query<PlatformRefundItem>("refunds", "platform")
+          : Promise.resolve({ items: [] as PlatformRefundItem[] }),
+        canReadFinance
+          ? api.query<PlatformInvoiceItem>("invoices", "platform")
+          : Promise.resolve({ items: [] as PlatformInvoiceItem[] }),
       ]);
 
       if (cancelled) return;
@@ -410,6 +436,29 @@ export default function App() {
                 : m,
             )
           : merchants;
+
+      if (canReadFinance) {
+        const pCount =
+          payBadgeRes.status === "fulfilled"
+            ? payBadgeRes.value.items.filter((p) => p.state === "PENDING")
+                .length
+            : 0;
+        const rCount =
+          refundBadgeRes.status === "fulfilled"
+            ? refundBadgeRes.value.items.filter(
+                (r) => r.state === "REQUESTED" || r.state === "UNKNOWN",
+              ).length
+            : 0;
+        const iCount =
+          invoiceBadgeRes.status === "fulfilled"
+            ? invoiceBadgeRes.value.items.filter(
+                (inv) =>
+                  inv.state === "REQUESTED" ||
+                  inv.state === "RED_FLUSH_PENDING",
+              ).length
+            : 0;
+        setPendingFinanceCount(pCount + rCount + iCount);
+      }
 
       setMerchantList(effectiveMerchants);
       setProducts(productsRes.status === "fulfilled" ? productsRes.value : []);
@@ -570,6 +619,38 @@ export default function App() {
         .then(setAfterSalesList)
         .catch(() => undefined);
     }
+    if (
+      hasAnyPermission(perms, [
+        "platform.payment.verify",
+        "platform.reconciliation.read",
+      ])
+    ) {
+      void Promise.allSettled([
+        api.query<PlatformPaymentItem>("payments", "platform"),
+        api.query<PlatformRefundItem>("refunds", "platform"),
+        api.query<PlatformInvoiceItem>("invoices", "platform"),
+      ]).then(([pRes, rRes, iRes]) => {
+        const pCount =
+          pRes.status === "fulfilled"
+            ? pRes.value.items.filter((p) => p.state === "PENDING").length
+            : 0;
+        const rCount =
+          rRes.status === "fulfilled"
+            ? rRes.value.items.filter(
+                (r) => r.state === "REQUESTED" || r.state === "UNKNOWN",
+              ).length
+            : 0;
+        const iCount =
+          iRes.status === "fulfilled"
+            ? iRes.value.items.filter(
+                (inv) =>
+                  inv.state === "REQUESTED" ||
+                  inv.state === "RED_FLUSH_PENDING",
+              ).length
+            : 0;
+        setPendingFinanceCount(pCount + rCount + iCount);
+      });
+    }
     if (perms.length > 0) {
       void api
         .loadDashboard("platform", undefined, dashboardWindow)
@@ -577,6 +658,13 @@ export default function App() {
         .catch(() => undefined);
     }
   }, [liveUser, merchantList, dashboardWindow]);
+
+  const handleQuickSearchSelect = useCallback(
+    (target: PlatformSection, keyword: string) => {
+      setSearchSeed({ section: target, keyword, seq: Date.now() });
+    },
+    [],
+  );
 
   const enrichedMerchants = useMemo(() => {
     if (!api.isLive()) return merchantList;
@@ -589,7 +677,10 @@ export default function App() {
       ).length;
       const mPaidOrders = orderList.filter(
         (order) =>
-          order.merchantId === merchant.id && order.status !== "待付款",
+          order.merchantId === merchant.id &&
+          (order.paymentState
+            ? order.paymentState === "PAID"
+            : order.status !== "待付款" && order.status !== "已关闭"),
       );
       const paidSum = mPaidOrders.reduce((sum, order) => sum + order.amount, 0);
       return {
@@ -751,6 +842,7 @@ export default function App() {
           permissions={permissions}
           liveUserId={liveUser?.id}
           memberMerchantIds={memberMerchantIds}
+          searchSeed={searchSeed}
           onMerchantUpdated={updateMerchant}
           onNotify={notify}
         />
@@ -764,6 +856,7 @@ export default function App() {
           permissions={permissions}
           memberMerchantIds={memberMerchantIds}
           isPlatform={isPlatform}
+          searchSeed={searchSeed}
           onSave={saveProduct}
           onStatus={updateStatus}
           onProductUpdated={updateProduct}
@@ -788,6 +881,7 @@ export default function App() {
           permissions={permissions}
           memberMerchantIds={memberMerchantIds}
           isPlatform
+          searchSeed={searchSeed}
           onSave={saveProduct}
           onStatus={updateStatus}
           onProductUpdated={updateProduct}
@@ -820,6 +914,7 @@ export default function App() {
           permissions={permissions}
           memberMerchantIds={memberMerchantIds}
           isPlatform={isPlatform}
+          searchSeed={searchSeed}
           onSave={saveProduct}
           onStatus={updateStatus}
           onProductUpdated={updateProduct}
@@ -851,11 +946,14 @@ export default function App() {
           products={products}
           merchantName={merchantName}
           isPlatform
+          searchSeed={searchSeed}
           onNotify={notify}
         />
       ) : (
         <ShippingPage
-          orders={orderList}
+          orders={orderList.filter(
+            (item) => item.status !== "待付款" && item.status !== "已关闭",
+          )}
           products={products}
           merchantId={currentMerchant?.id}
           permissions={permissions}
@@ -881,6 +979,8 @@ export default function App() {
         <InventoryPage
           products={merchantProducts}
           merchantId={currentMerchant?.id}
+          permissions={permissions}
+          onProductUpdated={updateProduct}
           onNotify={notify}
         />
       );
@@ -929,6 +1029,7 @@ export default function App() {
         <PermissionsPage
           isPlatform={isPlatform}
           liveUser={liveUser}
+          merchants={enrichedMerchants}
           onNotify={notify}
         />
       );
@@ -937,6 +1038,7 @@ export default function App() {
         <SettingsPage
           isPlatform={isPlatform}
           liveUser={liveUser}
+          permissions={permissions}
           merchantName={merchantName}
           shopInfo={shopInfo}
           onNotify={notify}
@@ -954,6 +1056,32 @@ export default function App() {
         />
       );
     if (isPlatform) {
+      const pendingCounts: PlatformPendingCounts = {
+        merchants:
+          dashboardSummary?.pendingMerchantReviews != null
+            ? Number(dashboardSummary.pendingMerchantReviews)
+            : enrichedMerchants.filter((m) => m.status === "PENDING").length,
+        clearance:
+          dashboardSummary?.pendingClearanceReviews != null
+            ? Number(dashboardSummary.pendingClearanceReviews)
+            : products.filter(
+                (p) => p.mode === "clearance" && p.status === "PENDING_REVIEW",
+              ).length,
+        wholesale:
+          dashboardSummary?.pendingWholesaleReviews != null
+            ? Number(dashboardSummary.pendingWholesaleReviews)
+            : products.filter(
+                (p) => p.mode === "wholesale" && p.status === "PENDING_REVIEW",
+              ).length,
+        orders: pendingOrderCount,
+        aftersales:
+          dashboardSummary?.disputedAfterSales != null
+            ? Number(dashboardSummary.disputedAfterSales)
+            : afterSalesList.filter(
+                (a) => a.status === "平台介入" || a.rawState === "DISPUTED",
+              ).length,
+        finance: api.isLive() ? pendingFinanceCount : 2,
+      };
       return (
         <Shell
           workspace={workspace}
@@ -963,12 +1091,14 @@ export default function App() {
           userName={userName}
           userRoleLabel={userRoleLabel}
           pendingOrderCount={pendingOrderCount}
+          pendingCounts={pendingCounts}
           products={products}
           orders={orderList}
           merchants={enrichedMerchants}
           availableWorkspaces={availableWorkspaces}
           onWorkspaceChange={changeWorkspace}
           onSectionChange={setSection}
+          onQuickSearchSelect={handleQuickSearchSelect}
           onLogout={api.isLive() ? () => void handleLogout() : undefined}
         >
           {page}
@@ -1008,9 +1138,12 @@ export default function App() {
     dashboardSummary,
     shopInfo,
     liveUser,
+    searchSeed,
+    pendingFinanceCount,
     availableWorkspaces,
     changeWorkspace,
     handleLogout,
+    handleQuickSearchSelect,
     notify,
     saveProduct,
     updateStatus,
