@@ -1,4 +1,4 @@
-import { type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { LiveUser, Workspace } from "../../types";
 import type {
   BuyerCenterTab,
@@ -16,6 +16,53 @@ const HOT_KEYWORDS = [
   "复印纸",
 ];
 
+const SEARCH_HISTORY_KEY = "yifulu.search.history.v1";
+
+export function loadSearchHistory(): string[] {
+  try {
+    const raw = localStorage.getItem(SEARCH_HISTORY_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+      .slice(0, 8);
+  } catch {
+    return [];
+  }
+}
+
+export function saveSearchHistoryTerm(term: string): string[] {
+  const clean = term.trim();
+  if (!clean) return loadSearchHistory();
+  const prev = loadSearchHistory().filter((item) => item !== clean);
+  const next = [clean, ...prev].slice(0, 8);
+  try {
+    localStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage quota errors
+  }
+  return next;
+}
+
+function removeSearchHistoryTerm(term: string): string[] {
+  const next = loadSearchHistory().filter((item) => item !== term);
+  try {
+    localStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage errors
+  }
+  return next;
+}
+
+function clearSearchHistoryAll(): void {
+  try {
+    localStorage.removeItem(SEARCH_HISTORY_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export function StorefrontHeader({
   user,
   pageView,
@@ -24,6 +71,7 @@ export function StorefrontHeader({
   cartCount,
   onSceneChange,
   onKeywordChange,
+  onClearKeyword,
   onSearchSubmit,
   onHotKeyword,
   onGoHome,
@@ -41,6 +89,7 @@ export function StorefrontHeader({
   cartCount: number;
   onSceneChange: (next: StorefrontScene) => void;
   onKeywordChange: (next: string) => void;
+  onClearKeyword: () => void;
   onSearchSubmit: () => void;
   onHotKeyword: (kw: string) => void;
   onGoHome: () => void;
@@ -51,6 +100,10 @@ export function StorefrontHeader({
   onSwitchWorkspace: (workspace: Workspace) => void;
   onLogout: () => void;
 }) {
+  const [historyItems, setHistoryItems] = useState<string[]>(loadSearchHistory);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const searchWrapRef = useRef<HTMLDivElement | null>(null);
+
   const hasMerchant = Boolean(user && (user.merchants?.length ?? 0) > 0);
   const merchantPending = Boolean(
     hasMerchant && user?.merchants[0]?.state !== "ACTIVE",
@@ -62,9 +115,40 @@ export function StorefrontHeader({
         (user.permissions?.length ?? 0) > 0),
   );
 
+  useEffect(() => {
+    if (!historyOpen) return;
+    const onDocMouseDown = (e: MouseEvent) => {
+      if (
+        searchWrapRef.current &&
+        !searchWrapRef.current.contains(e.target as Node)
+      ) {
+        setHistoryOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setHistoryOpen(false);
+    };
+    document.addEventListener("mousedown", onDocMouseDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDocMouseDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [historyOpen]);
+
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
+    if (keyword.trim()) {
+      setHistoryItems(saveSearchHistoryTerm(keyword));
+    }
+    setHistoryOpen(false);
     onSearchSubmit();
+  };
+
+  const handlePickKeyword = (kw: string) => {
+    setHistoryItems(saveSearchHistoryTerm(kw));
+    setHistoryOpen(false);
+    onHotKeyword(kw);
   };
 
   return (
@@ -72,7 +156,7 @@ export function StorefrontHeader({
       <div className="sf-util-bar">
         <div className="sf-container sf-util-inner">
           <div className="sf-util-left">
-            <span className="sf-util-welcome">欢迎来到易富路批发清仓网</span>
+            <span className="sf-util-welcome">易富路 · B2B源头批发与企业清仓</span>
             {user ? (
               <div className="sf-util-account">
                 <span className="sf-util-user">
@@ -109,15 +193,14 @@ export function StorefrontHeader({
           </div>
 
           <nav className="sf-util-right" aria-label="买家快捷导航">
-            {pageView !== "market" && (
-              <button
-                type="button"
-                className="sf-util-link sf-util-highlight"
-                onClick={onGoHome}
-              >
-                采购商城首页
-              </button>
-            )}
+            <button
+              type="button"
+              className={`sf-util-link ${pageView === "market" ? "sf-util-highlight" : ""}`}
+              onClick={onGoHome}
+            >
+              商城首页
+            </button>
+            <span className="sf-util-sep">|</span>
             <button
               type="button"
               className="sf-util-link"
@@ -125,26 +208,21 @@ export function StorefrontHeader({
             >
               我的订单
             </button>
-            <button
-              type="button"
-              className="sf-util-link"
-              onClick={onOpenCart}
-            >
-              进货单 ({cartCount})
-            </button>
+            <span className="sf-util-sep">|</span>
             <button
               type="button"
               className="sf-util-link"
               onClick={() => onOpenBuyerCenter("quotes")}
             >
-              我的议价
+              议价与看货
             </button>
+            <span className="sf-util-sep">|</span>
             <button
               type="button"
               className="sf-util-link"
               onClick={() => onOpenBuyerCenter("invoices")}
             >
-              开票抬头
+              我的发票
             </button>
             <span className="sf-util-sep">|</span>
             {hasMerchant ? (
@@ -204,7 +282,7 @@ export function StorefrontHeader({
             </span>
           </button>
 
-          <div className="sf-search-zone">
+          <div className="sf-search-zone" ref={searchWrapRef}>
             <div className="sf-search-tabs" role="tablist" aria-label="搜索频道">
               <button
                 type="button"
@@ -235,38 +313,93 @@ export function StorefrontHeader({
               </button>
             </div>
 
-            <form className="sf-search-box" onSubmit={handleSubmit}>
-              <SfIcon name="search" size={18} className="sf-search-icon" />
-              <input
-                type="search"
-                value={keyword}
-                onChange={(e) => onKeywordChange(e.target.value)}
-                placeholder={
-                  scene === "CLEARANCE"
-                    ? "搜门店撤场货架、不锈钢设备、断码尾货…"
-                    : scene === "WHOLESALE"
-                      ? "搜源头工厂奶茶杯、胶带、五金工具、办公耗材…"
-                      : "搜源头批发好货、企业撤场设备、门店高频耗材…"
-                }
-                aria-label="搜索商品关键词"
-              />
-              {keyword && (
-                <button
-                  type="button"
-                  className="sf-search-clear"
-                  onClick={() => {
-                    onKeywordChange("");
-                    onHotKeyword("");
+            <div className="sf-search-box-rel">
+              <form className="sf-search-box" onSubmit={handleSubmit}>
+                <SfIcon name="search" size={18} className="sf-search-icon" />
+                <input
+                  type="text"
+                  value={keyword}
+                  onFocus={() => {
+                    setHistoryItems(loadSearchHistory());
+                    setHistoryOpen(true);
                   }}
-                  aria-label="清空搜索词"
-                >
-                  <SfIcon name="close" size={15} />
+                  onChange={(e) => onKeywordChange(e.target.value)}
+                  placeholder={
+                    scene === "CLEARANCE"
+                      ? "搜撤场货架、不锈钢设备、断码尾货…"
+                      : scene === "WHOLESALE"
+                        ? "搜奶茶杯、胶带、五金工具、办公耗材…"
+                        : "搜源头批发好货、企业撤场设备、门店耗材…"
+                  }
+                  aria-label="搜索商品关键词"
+                />
+                {keyword && (
+                  <button
+                    type="button"
+                    className="sf-search-clear"
+                    onClick={() => {
+                      onClearKeyword();
+                    }}
+                    aria-label="清空搜索词"
+                  >
+                    <SfIcon name="close" size={15} />
+                  </button>
+                )}
+                <button type="submit" className="sf-search-btn">
+                  搜索
                 </button>
+              </form>
+
+              {historyOpen && historyItems.length > 0 && (
+                <div
+                  className="sf-search-history-pop"
+                  role="listbox"
+                  aria-label="最近搜索历史"
+                >
+                  <div className="sf-search-history-head">
+                    <span>
+                      <SfIcon name="history" size={13} /> 最近搜索
+                    </span>
+                    <button
+                      type="button"
+                      className="sf-history-clear-all"
+                      onClick={() => {
+                        clearSearchHistoryAll();
+                        setHistoryItems([]);
+                        setHistoryOpen(false);
+                      }}
+                    >
+                      清空历史
+                    </button>
+                  </div>
+                  <div className="sf-search-history-list">
+                    {historyItems.map((term) => (
+                      <div key={term} className="sf-search-history-chip">
+                        <button
+                          type="button"
+                          className="sf-history-term-btn"
+                          onClick={() => handlePickKeyword(term)}
+                        >
+                          {term}
+                        </button>
+                        <button
+                          type="button"
+                          className="sf-history-del-btn"
+                          aria-label={`删除历史词 ${term}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            const next = removeSearchHistoryTerm(term);
+                            setHistoryItems(next);
+                          }}
+                        >
+                          <SfIcon name="close" size={12} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
               )}
-              <button type="submit" className="sf-search-btn">
-                搜索
-              </button>
-            </form>
+            </div>
 
             <div className="sf-hot-pills">
               <span>热搜：</span>
@@ -275,7 +408,7 @@ export function StorefrontHeader({
                   key={kw}
                   type="button"
                   className={keyword === kw ? "is-active" : ""}
-                  onClick={() => onHotKeyword(kw)}
+                  onClick={() => handlePickKeyword(kw)}
                 >
                   {kw}
                 </button>
@@ -291,15 +424,7 @@ export function StorefrontHeader({
             >
               <SfIcon name="cart" size={20} />
               <span>进货单</span>
-              <em className="sf-cart-badge">{cartCount}</em>
-            </button>
-            <button
-              type="button"
-              className="sf-orders-trigger"
-              onClick={() => onOpenBuyerCenter("orders")}
-            >
-              <SfIcon name="invoice" size={18} />
-              <span>我的订单</span>
+              {cartCount > 0 && <em className="sf-cart-badge">{cartCount}</em>}
             </button>
           </div>
         </div>

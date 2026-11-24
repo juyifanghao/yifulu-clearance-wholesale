@@ -1,6 +1,7 @@
 import type { CategoryOption } from "../../types";
 import type {
   BuyerOrder,
+  BuyerOrderBucket,
   CatalogItem,
   MixedPolicyView,
   PickupPointItem,
@@ -75,15 +76,16 @@ const QUOTE_STATE_LABELS: Record<string, string> = {
 
 const AFTERSALES_STATE_LABELS: Record<string, string> = {
   APPLIED: "待商家处理",
-  APPROVED: "已同意待退款",
+  APPROVED: "商家已同意 · 待退款",
+  SELLER_APPROVED: "商家已同意 · 待退款",
   REJECTED: "商家已驳回",
   DISPUTED: "平台客服介入中",
   RETURN_REQUIRED: "待寄回退货",
   RETURN_IN_TRANSIT: "退货寄回途中",
-  REFUNDING: "退款处理中",
-  REFUNDED: "退款已完成",
-  WITHDRAWN: "已撤回申请",
-  CLOSED: "服务已完成",
+  REFUNDING: "退款入账中",
+  REFUNDED: "已退款完结",
+  WITHDRAWN: "已撤回关闭",
+  CLOSED: "已撤回关闭",
 };
 
 const INVOICE_STATE_LABELS: Record<string, string> = {
@@ -92,6 +94,27 @@ const INVOICE_STATE_LABELS: Record<string, string> = {
   REJECTED: "开票申请已驳回",
   RED_FLUSH_REQUIRED: "退款待红冲",
   RED_FLUSHED: "已完成红冲",
+};
+
+const TIMELINE_ACTOR_LABELS: Record<string, string> = {
+  BUYER: "采购方",
+  MERCHANT: "卖家店铺",
+  PLATFORM: "平台客服",
+  SYSTEM: "平台系统",
+};
+
+const TIMELINE_ACTION_LABELS: Record<string, string> = {
+  OPENED: "提交售后申请",
+  MERCHANT_APPROVED: "商家审核同意",
+  MERCHANT_REJECTED: "商家驳回申请",
+  BUYER_DISPUTED: "申请平台客服介入",
+  PLATFORM_ARBITRATED_APPROVE: "平台仲裁支持退款",
+  PLATFORM_ARBITRATED_REJECT: "平台仲裁维持原判",
+  RETURN_SHIPPED: "寄出退货包裹",
+  RETURN_INSPECTED: "商家签收验货通过",
+  REFUND_REQUESTED: "发起原路退款",
+  REFUND_CONFIRMED: "退款到账完结",
+  BUYER_WITHDREW: "主动撤回申请",
 };
 
 export function formatYuan(cents: number | undefined | null): string {
@@ -112,10 +135,10 @@ export function splitPriceParts(cents: number | undefined | null): {
 }
 
 export function shortDocNo(rawId: string | undefined | null): string {
-  if (!rawId) return "#--------";
+  if (!rawId) return "--------";
   const cleaned = rawId.replace(/^[a-zA-Z]+[_-]/, "").replace(/[^a-zA-Z0-9]/g, "");
   const slice = (cleaned || rawId).slice(0, 8).toUpperCase();
-  return `#${slice}`;
+  return slice || "--------";
 }
 
 export function formatDateTime(iso: string | undefined | null): string {
@@ -125,6 +148,57 @@ export function formatDateTime(iso: string | undefined | null): string {
     return str.slice(0, 16).replace("T", " ");
   }
   return str.slice(0, 16);
+}
+
+export function formatClearanceDeadline(expiresAt: string | undefined | null): {
+  dateText: string;
+  remainText: string;
+  urgent: boolean;
+} | null {
+  if (!expiresAt) return null;
+  const endMs = new Date(expiresAt).getTime();
+  if (!Number.isFinite(endMs)) {
+    return {
+      dateText: String(expiresAt).slice(0, 10),
+      remainText: "",
+      urgent: false,
+    };
+  }
+  const dateText = new Date(endMs).toISOString().slice(0, 10);
+  const diffMs = endMs - Date.now();
+  if (diffMs <= 0) {
+    return { dateText, remainText: "即将截止", urgent: true };
+  }
+  const diffHours = Math.floor(diffMs / 3600_000);
+  if (diffHours < 24) {
+    return {
+      dateText,
+      remainText: `剩余 ${Math.max(1, diffHours)} 小时`,
+      urgent: true,
+    };
+  }
+  const diffDays = Math.ceil(diffMs / 86400_000);
+  return {
+    dateText,
+    remainText: `剩余 ${diffDays} 天`,
+    urgent: diffDays <= 5,
+  };
+}
+
+export function formatCountdownText(expiresAt: string | undefined | null, nowMs: number): string {
+  if (!expiresAt) return "";
+  const endMs = new Date(expiresAt).getTime();
+  if (!Number.isFinite(endMs)) return "";
+  const remainSec = Math.floor((endMs - nowMs) / 1000);
+  if (remainSec <= 0) return "支付时效已截止";
+  const hours = Math.floor(remainSec / 3600);
+  const mins = Math.floor((remainSec % 3600) / 60);
+  const secs = remainSec % 60;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  if (hours > 0) {
+    return `${hours}小时${pad(mins)}分${pad(secs)}秒`;
+  }
+  return `${pad(mins)}分${pad(secs)}秒`;
 }
 
 export function categoryNameOf(
@@ -233,7 +307,7 @@ export function formatTierColumns(
     return {
       rangeLabel,
       priceCents: tier.unitPriceCents,
-      threshold: tier.threshold,
+      threshold: start,
     };
   });
 }
@@ -251,6 +325,47 @@ export function matchWholesaleTier(
     }
   }
   return hit;
+}
+
+export function computeNextTierHint(
+  tiers: WholesaleTierItem[] | undefined,
+  currentQty: number,
+  minOrderQty: number,
+  purchaseStep: number,
+  available: number,
+): {
+  addQty: number;
+  targetQty: number;
+  nextUnitCents: number;
+  saveTotalCents: number;
+} | null {
+  const sorted = [...(tiers ?? [])].sort((a, b) => a.threshold - b.threshold);
+  if (sorted.length < 2 || available <= 0) return null;
+  const currentTier = matchWholesaleTier(sorted, currentQty);
+  if (!currentTier) return null;
+  const min = Math.max(1, Math.floor(minOrderQty || 1));
+  const step = Math.max(1, Math.floor(purchaseStep || 1));
+
+  const nextTier = sorted.find(
+    (t) => t.threshold > currentQty && t.unitPriceCents < currentTier.unitPriceCents,
+  );
+  if (!nextTier) return null;
+
+  const rawTarget = Math.max(min, nextTier.threshold);
+  const rem = (rawTarget - min) % step;
+  const targetQty = rem === 0 ? rawTarget : rawTarget + (step - rem);
+  if (targetQty <= currentQty || targetQty > available) return null;
+
+  const addQty = targetQty - currentQty;
+  const saveTotalCents = (currentTier.unitPriceCents - nextTier.unitPriceCents) * targetQty;
+  if (saveTotalCents <= 0) return null;
+
+  return {
+    addQty,
+    targetQty,
+    nextUnitCents: nextTier.unitPriceCents,
+    saveTotalCents,
+  };
 }
 
 export function formatMixedPolicyBanner(
@@ -377,20 +492,21 @@ export function cartStatusLabelOf(code: string | undefined | null): string {
 
 export function orderStatusInfo(order: BuyerOrder): {
   label: string;
-  bucket: "ALL" | "PENDING_PAY" | "PENDING_SHIP" | "PENDING_RECEIVE" | "DONE";
+  bucket: BuyerOrderBucket;
   tone: "orange" | "blue" | "teal" | "green" | "muted";
+  stepIndex: 0 | 1 | 2 | 3;
 } {
   if (order.state === "CANCELLED") {
-    return { label: "已取消", bucket: "DONE", tone: "muted" };
+    return { label: "已取消", bucket: "DONE", tone: "muted", stepIndex: 0 };
   }
   if (order.state === "CLOSED") {
-    return { label: "已退款关闭", bucket: "DONE", tone: "muted" };
+    return { label: "已退款关闭", bucket: "DONE", tone: "muted", stepIndex: 1 };
   }
   if (order.state === "COMPLETED") {
-    return { label: "交易完成", bucket: "DONE", tone: "green" };
+    return { label: "交易完成", bucket: "DONE", tone: "green", stepIndex: 3 };
   }
   if (order.paymentState !== "PAID") {
-    return { label: "待付款", bucket: "PENDING_PAY", tone: "orange" };
+    return { label: "待付款", bucket: "PENDING_PAY", tone: "orange", stepIndex: 0 };
   }
   const shippedQty = Object.values(order.shipped ?? {}).reduce(
     (s, n) => s + Number(n ?? 0),
@@ -401,13 +517,26 @@ export function orderStatusInfo(order: BuyerOrder): {
       label: order.delivery?.method === "PICKUP" ? "待门店备货" : "待卖家发货",
       bucket: "PENDING_SHIP",
       tone: "blue",
+      stepIndex: 1,
     };
   }
   return {
     label: order.delivery?.method === "PICKUP" ? "已备妥待自提" : "已发货待收货",
     bucket: "PENDING_RECEIVE",
     tone: "teal",
+    stepIndex: 2,
   };
+}
+
+export function orderRefundedCents(order: BuyerOrder): number {
+  if (typeof order.refundBudget?.refunded === "number") {
+    return order.refundBudget.refunded;
+  }
+  const paidLines = Object.values(order.refundBudget?.paidCents ?? {}).reduce(
+    (sum, n) => sum + Number(n ?? 0),
+    0,
+  );
+  return paidLines + Number(order.refundBudget?.freightPaid ?? 0);
 }
 
 export function shipmentStatusLabelOf(
@@ -434,14 +563,51 @@ export function quoteStateLabelOf(state: string | undefined | null): {
   return { label, tone: "muted" };
 }
 
+export function appointmentStateInfo(state: string | undefined | null): {
+  label: string;
+  tone: "orange" | "green" | "muted";
+} {
+  if (state === "ACCEPTED") return { label: "已确认接待", tone: "green" };
+  if (state === "DECLINED") return { label: "已婉拒", tone: "muted" };
+  return { label: "待商家确认", tone: "orange" };
+}
+
 export function afterSalesStateLabelOf(state: string | undefined | null): string {
   if (!state) return "处理中";
   return AFTERSALES_STATE_LABELS[state] ?? "售后处理中";
 }
 
+export function afterSalesStateInfo(state: string | undefined | null): {
+  label: string;
+  tone: "orange" | "blue" | "green" | "crimson" | "muted";
+} {
+  const label = afterSalesStateLabelOf(state);
+  if (state === "REFUNDED") return { label, tone: "green" };
+  if (state === "DISPUTED" || state === "REJECTED") return { label, tone: "crimson" };
+  if (
+    state === "APPROVED" ||
+    state === "SELLER_APPROVED" ||
+    state === "RETURN_IN_TRANSIT" ||
+    state === "REFUNDING"
+  ) {
+    return { label, tone: "blue" };
+  }
+  if (state === "WITHDRAWN" || state === "CLOSED") return { label, tone: "muted" };
+  return { label, tone: "orange" };
+}
+
 export function afterSalesTypeLabelOf(type: string | undefined | null): string {
   if (type === "RETURN_REFUND") return "退货退款";
   return "仅退款";
+}
+
+export function afterSalesTimelineLabel(
+  actorRole: string | undefined,
+  action: string | undefined,
+): { actorLabel: string; actionLabel: string } {
+  const actorLabel = (actorRole && TIMELINE_ACTOR_LABELS[actorRole]) || "参与方";
+  const actionLabel = (action && TIMELINE_ACTION_LABELS[action]) || "进度更新";
+  return { actorLabel, actionLabel };
 }
 
 export function invoiceStateLabelOf(state: string | undefined | null): {
