@@ -119,18 +119,32 @@ public final class Commands {
             this(listingId, quantity, expectedVersion, null);
         }
     }
+    public record CartItemMutation(String listingId, Integer quantity, Integer delta, Boolean selected) {
+        public CartItemMutation(String listingId, Integer quantity, Integer delta) {
+            this(listingId, quantity, delta, null);
+        }
+    }
+    public record CartBatchChange(List<CartItemMutation> items, Long expectedVersion) {
+        public CartBatchChange(List<CartItemMutation> items) {
+            this(items, null);
+        }
+    }
     public record QuoteRequest(String lotId, int quantity, String message) {}
     public record QuoteIssue(String quotationId, long goodsCents, Instant expiresAt) {}
     public record QuoteId(String quotationId) {}
     public record AppointmentCreate(String lotId, Instant requestedAt, String message) {}
     public record AppointmentReply(String appointmentId, String reply, boolean accept) {}
     public record Selection(String listingId, int quantity, String quotationId) {}
-    public record Preview(List<Selection> selections, Delivery delivery, String pickupPointId) {
+    public record Preview(List<Selection> selections, Delivery delivery, String pickupPointId, Boolean fromCart) {
+        public Preview(List<Selection> selections, Delivery delivery, String pickupPointId) {
+            this(selections, delivery, pickupPointId, false);
+        }
         public Preview(List<Selection> selections, Delivery delivery) {
-            this(selections, delivery, null);
+            this(selections, delivery, null, false);
         }
     }
     public record PlaceOrder(String checkoutQuoteId) {}
+    public record PickupLookup(String merchantId, String code) {}
     public record OrderId(String orderId) {}
     public record PaymentCreate(String orderId, String channel) {}
     public record VoucherSubmit(String paymentId, List<String> evidenceIds, String payerNote) {}

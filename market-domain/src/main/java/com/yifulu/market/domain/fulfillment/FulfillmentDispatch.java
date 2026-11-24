@@ -83,19 +83,40 @@ public record FulfillmentDispatch(
     }
 
     public FulfillmentDispatch recordShipped(Map<String, Integer> delta) {
+        return recordShipped(delta, Map.of());
+    }
+
+    public FulfillmentDispatch recordShipped(Map<String, Integer> delta, Map<String, Integer> refundedQty) {
         require(state.equals("PENDING") || state.equals("PARTIALLY_SHIPPED"), "DISPATCH_NOT_SHIPPABLE");
         require(delta != null && !delta.isEmpty(), "EMPTY_SHIPMENT");
+        Map<String, Integer> refunded = refundedQty == null ? Map.of() : refundedQty;
         var next = new TreeMap<>(shipped);
         for (var e : delta.entrySet()) {
             var line = line(e.getKey());
             Checks.qty(e.getValue());
             int total = next.getOrDefault(line.lineId(), 0) + e.getValue();
-            require(total <= line.quantity(), "SHIP_EXCEEDS_DISPATCH");
+            require(total <= line.quantity() - refunded.getOrDefault(line.lineId(), 0), "SHIP_EXCEEDS_DISPATCH");
             next.put(line.lineId(), total);
         }
-        boolean done = lines.stream().allMatch(l -> next.getOrDefault(l.lineId(), 0) == l.quantity());
+        boolean done = lines.stream()
+                .allMatch(l -> next.getOrDefault(l.lineId(), 0) + refunded.getOrDefault(l.lineId(), 0) >= l.quantity());
         return new FulfillmentDispatch(id, version + 1, merchantId, orderId, supplierId, scene,
                 lines, receiver, phone, address, next, done ? "SHIPPED" : "PARTIALLY_SHIPPED", createdAt);
+    }
+
+    /** 当订单退款确认导致该派单剩余待发数量归零时，未发货派单转为 CANCELLED，已部分发货派单转为 SHIPPED。 */
+    public FulfillmentDispatch syncWithRefunded(Map<String, Integer> refundedQty) {
+        if (!state.equals("PENDING") && !state.equals("PARTIALLY_SHIPPED"))
+            return this;
+        Map<String, Integer> refunded = refundedQty == null ? Map.of() : refundedQty;
+        boolean noRemaining = lines.stream()
+                .allMatch(l -> shipped.getOrDefault(l.lineId(), 0) + refunded.getOrDefault(l.lineId(), 0) >= l
+                        .quantity());
+        if (!noRemaining)
+            return this;
+        boolean anyShipped = shipped.values().stream().anyMatch(q -> q > 0);
+        return new FulfillmentDispatch(id, version + 1, merchantId, orderId, supplierId, scene,
+                lines, receiver, phone, address, shipped, anyShipped ? "SHIPPED" : "CANCELLED", createdAt);
     }
 
     /** 供应商视图脱敏：隐藏内部采购结算成本，保留商品明细与收货信息。 */

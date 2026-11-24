@@ -30,9 +30,9 @@ public final class WechatShippingSyncCases {
         return port != null && port.configured();
     }
 
-    /** 由 ReliabilityJobs.dispatch() 在事务内调用：仅为 GoodsShipped / GoodsHandedOver 幂等入队，绝不发起外呼。 */
+    /** 由 ReliabilityJobs.dispatch() 在事务内调用：仅为 GoodsShipped / GoodsHandedOver / ShipmentTrackingCorrected 幂等入队，绝不发起外呼。 */
     public void enqueueFromOutbox(Repository tx, OutboxEvent event) {
-        if (!event.eventType().equals("GoodsShipped") && !event.eventType().equals("GoodsHandedOver")) {
+        if (!Set.of("GoodsShipped", "GoodsHandedOver", "ShipmentTrackingCorrected").contains(event.eventType())) {
             return;
         }
         var shipmentOpt = tx.find(Shipment.class, event.aggregateId());
@@ -40,8 +40,21 @@ public final class WechatShippingSyncCases {
             return;
         var shipment = shipmentOpt.get();
         String syncId = WechatShippingSync.idForShipment(shipment.id());
-        if (tx.find(WechatShippingSync.class, syncId).isPresent())
+        String expressCompany = shipment.method() == DeliveryMethod.PICKUP
+                ? ""
+                : WechatShippingSync.resolveExpressCompany(shipment.carrierCode(), shipment.carrier());
+        var existingOpt = tx.find(WechatShippingSync.class, syncId);
+        if (existingOpt.isPresent()) {
+            if (event.eventType().equals("ShipmentTrackingCorrected")) {
+                var existing = existingOpt.get();
+                if (!existing.expressCompany().equals(expressCompany)
+                        || !existing.trackingNo().equals(shipment.trackingNo())) {
+                    var updated = existing.updateCorrectedTracking(expressCompany, shipment.trackingNo(), s.now());
+                    tx.save(updated, existing.version());
+                }
+            }
             return;
+        }
 
         var paymentOpt = tx.find(PaymentOrder.class, "pay_" + shipment.orderId());
         int logisticsType = shipment.method() == DeliveryMethod.PICKUP ? 4 : 1;
@@ -66,7 +79,7 @@ public final class WechatShippingSyncCases {
 
         var sync = new WechatShippingSync(
                 syncId, 0, shipment.ownerId(), shipment.merchantId(), shipment.orderId(), shipment.id(),
-                paymentId, txId, logisticsType, shipment.carrier(), shipment.trackingNo(),
+                paymentId, txId, logisticsType, expressCompany, shipment.trackingNo(),
                 initialState, 0, note, "", s.now(), null, s.now());
         tx.save(sync, -1);
     }

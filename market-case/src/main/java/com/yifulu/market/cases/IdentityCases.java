@@ -21,9 +21,17 @@ public final class IdentityCases {
         return s.uow.transact(tx -> {
             var old = tx.claimOwner("login", normalized);
             if (old.isPresent()) {
-                var user = tx.get(UserAccount.class, old.get());
-                authorization.replacePresetRoles(tx, user.id(), "PLATFORM", "", Set.of("ADMIN"));
-                return user;
+                var existing = tx.get(UserAccount.class, old.get());
+                boolean alreadyAdmin = s.platformRolesForUser(tx, existing.id()).contains("ADMIN")
+                        || existing.platformRoles().contains("ADMIN");
+                boolean passwordMatches = !existing.passwordHash().isBlank()
+                        && s.security.verifyPassword(password, existing.passwordHash());
+                if (!alreadyAdmin && !passwordMatches)
+                    throw new IllegalStateException(
+                            "Refusing to grant ADMIN to pre-existing non-admin account with mismatched password: "
+                                    + normalized);
+                authorization.replacePresetRoles(tx, existing.id(), "PLATFORM", "", Set.of("ADMIN"));
+                return existing;
             }
             var user = new UserAccount(s.id("usr"), 0, normalized, hash, "", Set.of(), true);
             tx.claim("login", normalized, user.id());
@@ -34,6 +42,8 @@ public final class IdentityCases {
     }
     public LoginResult register(String login, String password) {
         String normalized = normalize(login);
+        if (s.settings.liveMode() && isReservedLogin(normalized))
+            throw new BusinessException("RESERVED_LOGIN");
         String hash = s.security.hashPassword(password);
         UserAccount user = s.uow.transact(tx -> {
             require(tx.claimOwner("login", normalized).isEmpty(), "LOGIN_ALREADY_EXISTS");
@@ -129,5 +139,10 @@ public final class IdentityCases {
         String value = Checks.text(login, "LOGIN", 80).toLowerCase(Locale.ROOT);
         require(value.matches("[a-z0-9][a-z0-9_.-]{2,79}") && !value.startsWith("wx_"), "INVALID_LOGIN");
         return value;
+    }
+    private static boolean isReservedLogin(String normalized) {
+        return Set.of("admin", "market_admin", "root", "system").contains(normalized)
+                || normalized.startsWith("demo_")
+                || normalized.startsWith("buyer_demo_");
     }
 }

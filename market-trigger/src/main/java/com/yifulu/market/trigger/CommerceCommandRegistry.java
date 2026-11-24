@@ -14,6 +14,7 @@ public final class CommerceCommandRegistry {
             CheckoutCases checkout) {
         return List.of(
                 new CommandSpec<>("cart.change", Commands.CartChange.class, cart::cart),
+                new CommandSpec<>("cart.batchChange", Commands.CartBatchChange.class, cart::batchCart),
                 new CommandSpec<>("quotation.request", Commands.QuoteRequest.class, quotations::requestQuote),
                 new CommandSpec<>("quotation.issue", Commands.QuoteIssue.class, quotations::issueQuote),
                 new CommandSpec<>("quotation.accept", Commands.QuoteId.class, quotations::acceptQuote),

@@ -120,6 +120,48 @@ public final class JdbcUnitOfWork implements UnitOfWork {
                 throw sqlError(e);
             }
         }
+        @Override
+        public <T extends Aggregate> Map<String, T> findAll(Class<T> type, Collection<String> ids) {
+            String typeName = AggregateTypes.name(type);
+            if (ids == null || ids.isEmpty())
+                return Map.of();
+            var uniqueIds = new ArrayList<String>();
+            var seen = new HashSet<String>();
+            for (String id : ids) {
+                if (id != null && !id.isBlank() && seen.add(id))
+                    uniqueIds.add(id);
+            }
+            if (uniqueIds.isEmpty())
+                return Map.of();
+            var queryIds = new ArrayList<>(uniqueIds);
+            if (locking)
+                Collections.sort(queryIds);
+            var fetched = new HashMap<String, T>(queryIds.size());
+            for (int start = 0; start < queryIds.size(); start += 200) {
+                List<String> chunk = queryIds.subList(start, Math.min(start + 200, queryIds.size()));
+                String placeholders = String.join(",", Collections.nCopies(chunk.size(), "?"));
+                String sql = "SELECT aggregate_id, payload FROM aggregate_snapshot WHERE aggregate_type=? AND aggregate_id IN ("
+                        + placeholders + ")" + (locking ? " FOR UPDATE" : "");
+                try (var p = c.prepareStatement(sql)) {
+                    p.setString(1, typeName);
+                    for (int i = 0; i < chunk.size(); i++)
+                        p.setString(i + 2, chunk.get(i));
+                    try (var r = p.executeQuery()) {
+                        while (r.next())
+                            fetched.put(r.getString(1), codec.decodeSnapshot(r.getString(2), type));
+                    }
+                } catch (SQLException e) {
+                    throw sqlError(e);
+                }
+            }
+            var ordered = new LinkedHashMap<String, T>(fetched.size());
+            for (String id : uniqueIds) {
+                T val = fetched.get(id);
+                if (val != null)
+                    ordered.put(id, val);
+            }
+            return Collections.unmodifiableMap(ordered);
+        }
         public <T extends Aggregate> List<T> query(Class<T> type, Query q) {
             StringBuilder sql = new StringBuilder("SELECT payload FROM aggregate_snapshot WHERE aggregate_type=?");
             var args = new ArrayList<String>();

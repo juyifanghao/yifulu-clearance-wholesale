@@ -32,8 +32,11 @@ public final class ApiRouter {
     public record RefundReference(String refundId) {}
     /** 仅演示：outcome=SUCCESS|CLOSED|FAIL|PAYERROR。 */
     public record SimulatedPayment(String paymentId, String outcome) {}
+    private static final long PICKUP_WINDOW_MS = 5 * 60 * 1000L;
+    private static final int MAX_PICKUP_FAILURES = 8;
     private final Map<String, CommandSpec<?>> handlers = new LinkedHashMap<>();
     private final ConcurrentHashMap<String, Window> authLimits = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, List<Long>> pickupIpFailures = new ConcurrentHashMap<>();
     private record Window(long minute, int count) {}
     public record Credentials(String login, String password) {}
     public record WechatCode(String code) {}
@@ -166,7 +169,8 @@ public final class ApiRouter {
                 return ok(
                         queries.list(actor, r.query().getOrDefault("view", "orders"),
                                 r.query().getOrDefault("scope", "buyer"), r.query().get("merchantId"),
-                                r.query().get("supplierId"), r.query().get("cursor"), r.query().get("state")),
+                                r.query().get("supplierId"), r.query().get("cursor"), r.query().get("state"),
+                                r.query().get("orderId"), "true".equalsIgnoreCase(r.query().get("enrich"))),
                         requestId);
             if (r.method().equals("POST") && r.path().startsWith("/api/suppliers/") && r.path().endsWith("/api-key")) {
                 String supplierId = r.path().substring("/api/suppliers/".length(),
@@ -193,6 +197,19 @@ public final class ApiRouter {
                 if (parts.length != 2)
                     throw new BusinessException("NOT_FOUND");
                 return ok(queries.resource(actor, parts[0], parts[1]), requestId);
+            }
+            if (r.method().equals("POST") && r.path().equals("/api/pickup-code/lookup")) {
+                checkPickupIpLimit(r.remoteAddress());
+                var payload = s.codec.decode(r.body(), Commands.PickupLookup.class);
+                try {
+                    var preview = fulfillment.lookupPickupByCode(actor, payload.merchantId(), payload.code());
+                    clearPickupIpFailures(r.remoteAddress());
+                    return ok(preview, requestId);
+                } catch (BusinessException ex) {
+                    if (ex.code().equals("INVALID_PICKUP_CODE"))
+                        recordPickupIpFailure(r.remoteAddress());
+                    throw ex;
+                }
             }
             if (r.method().equals("GET") && r.path().startsWith("/api/pickup-code/"))
                 return ok(Map.of("code", fulfillment.pickupCode(actor, r.path().substring(17))), requestId);
@@ -222,11 +239,24 @@ public final class ApiRouter {
                 return new Response(200, evidence.mediaType(), operations.readBlob(evidence), headers);
             }
             if (r.method().equals("POST") && r.path().startsWith("/api/commands/")) {
-                var handler = handlers.get(r.path().substring(14));
+                String cmdName = r.path().substring(14);
+                var handler = handlers.get(cmdName);
                 if (handler == null)
                     throw new BusinessException("NOT_FOUND");
+                boolean isPickupCmd = cmdName.equals("shipment.pickup");
+                if (isPickupCmd)
+                    checkPickupIpLimit(r.remoteAddress());
                 Object payload = s.codec.decode(r.body(), handler.type());
-                return ok(handler.invoke(actor, r.headers().get("idempotency-key"), payload), requestId);
+                try {
+                    Object out = handler.invoke(actor, r.headers().get("idempotency-key"), payload);
+                    if (isPickupCmd)
+                        clearPickupIpFailures(r.remoteAddress());
+                    return ok(out, requestId);
+                } catch (BusinessException ex) {
+                    if (isPickupCmd && ex.code().equals("INVALID_PICKUP_CODE"))
+                        recordPickupIpFailure(r.remoteAddress());
+                    throw ex;
+                }
             }
             if (r.method().equals("POST") && r.path().equals("/api/admin/run-jobs")) {
                 s.uow.transact(tx -> {
@@ -264,6 +294,38 @@ public final class ApiRouter {
                 v) -> v == null || v.minute() != minute ? new Window(minute, 1) : new Window(minute, v.count() + 1));
         if (limit.count() > 60)
             throw new BusinessException("RATE_LIMITED");
+    }
+    private void checkPickupIpLimit(String remote) {
+        String key = remote == null ? "unknown" : remote;
+        long nowMs = s.clock.instant().toEpochMilli();
+        var list = pickupIpFailures.get(key);
+        if (list == null)
+            return;
+        synchronized (list) {
+            list.removeIf(ts -> nowMs - ts >= PICKUP_WINDOW_MS);
+            if (list.size() >= MAX_PICKUP_FAILURES)
+                throw new BusinessException("RATE_LIMITED");
+        }
+    }
+    private void recordPickupIpFailure(String remote) {
+        String key = remote == null ? "unknown" : remote;
+        long nowMs = s.clock.instant().toEpochMilli();
+        if (pickupIpFailures.size() > 10000) {
+            pickupIpFailures.entrySet().removeIf(e -> {
+                synchronized (e.getValue()) {
+                    e.getValue().removeIf(ts -> nowMs - ts >= PICKUP_WINDOW_MS);
+                    return e.getValue().isEmpty();
+                }
+            });
+        }
+        var list = pickupIpFailures.computeIfAbsent(key, ignored -> new ArrayList<>());
+        synchronized (list) {
+            list.removeIf(ts -> nowMs - ts >= PICKUP_WINDOW_MS);
+            list.add(nowMs);
+        }
+    }
+    private void clearPickupIpFailures(String remote) {
+        pickupIpFailures.remove(remote == null ? "unknown" : remote);
     }
     private Response ok(Object value, String id) {
         return json(200, Map.of("requestId", id, "data", sanitize(s.codec.parse(s.codec.encode(value)))));

@@ -88,7 +88,20 @@ public final class QueryFacade {
             String supplierId,
             String cursor,
             String state) {
-        return resources.list(actor, view, scope, merchantId, supplierId, cursor, state);
+        return resources.list(actor, view, scope, merchantId, supplierId, cursor, state, null, false);
+    }
+
+    public ReadPage list(
+            Actor actor,
+            String view,
+            String scope,
+            String merchantId,
+            String supplierId,
+            String cursor,
+            String state,
+            String orderId,
+            boolean enrich) {
+        return resources.list(actor, view, scope, merchantId, supplierId, cursor, state, orderId, enrich);
     }
 
     public Map<String, Object> supplierReconciliation(

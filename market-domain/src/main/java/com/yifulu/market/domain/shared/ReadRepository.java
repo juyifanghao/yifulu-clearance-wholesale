@@ -10,6 +10,17 @@ public interface ReadRepository {
         return find(type, id).orElseThrow(() -> new com.yifulu.market.types.BusinessException("NOT_FOUND"));
     }
 
+    default <T extends Aggregate> Map<String, T> findAll(Class<T> type, Collection<String> ids) {
+        if (ids == null || ids.isEmpty())
+            return Map.of();
+        var out = new LinkedHashMap<String, T>();
+        for (String id : ids) {
+            if (id != null && !id.isBlank() && !out.containsKey(id))
+                find(type, id).ifPresent(val -> out.put(id, val));
+        }
+        return Collections.unmodifiableMap(out);
+    }
+
     <T extends Aggregate> List<T> query(Class<T> type, Repository.Query query);
 
     default List<String> searchCatalogIds(Repository.CatalogQuery query) {

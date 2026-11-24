@@ -19,4 +19,11 @@ public record StockReservation(String id, long version, String ownerId, String m
         require(state.equals("RESERVED"), "RESERVATION_NOT_ACTIVE");
         return new StockReservation(id, version + 1, ownerId, merchantId, quantities, expiresAt, "RELEASED");
     }
+    public StockReservation extendDeadline(Instant candidateExpiresAt) {
+        require(state.equals("RESERVED"), "RESERVATION_NOT_ACTIVE");
+        com.yifulu.market.types.Checks.notNull(candidateExpiresAt, "EXPIRES_AT");
+        if (!candidateExpiresAt.isAfter(expiresAt))
+            return this;
+        return new StockReservation(id, version + 1, ownerId, merchantId, quantities, candidateExpiresAt, state);
+    }
 }

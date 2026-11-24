@@ -67,7 +67,9 @@ public final class ApiSchemaExporter {
             case "CommandsMerchantReview" -> field.equals("sellerType");
             case "CommandsPickupPointCreate" -> field.equals("businessHours");
             case "CommandsPickupPointUpdate" -> field.equals("businessHours") || field.equals("enabled");
-            case "CommandsPreview" -> field.equals("pickupPointId");
+            case "CommandsCartItemMutation" -> Set.of("quantity", "delta", "selected").contains(field);
+            case "CommandsCartBatchChange" -> field.equals("expectedVersion");
+            case "CommandsPreview" -> field.equals("pickupPointId") || field.equals("fromCart");
             case "CommandsShip" -> Set.of("pickupLocation", "carrierCode").contains(field);
             case "CommandsClearanceCreate", "CommandsClearanceRevise", "CommandsWholesaleCreate",
                     "CommandsWholesaleRevise" ->
@@ -145,7 +147,8 @@ public final class ApiSchemaExporter {
                                     : path.endsWith("catalog")
                                             ? List.of("scene", "category", "saleMode", "spuId", "q", "merchantId",
                                                     "cursor")
-                                            : List.of("view", "scope", "merchantId", "supplierId", "cursor", "state");
+                                            : List.of("view", "scope", "merchantId", "supplierId", "cursor", "state",
+                                                    "orderId", "enrich");
                     for (String q : keys)
                         params.add(Map.of("name", q, "in", "query", "required", false, "schema",
                                 Map.of("type", "string")));
@@ -192,6 +195,9 @@ public final class ApiSchemaExporter {
                     "仅在LIVE_MODE=false且WECHAT_PAY_SIMULATOR_ENABLED=true时存在，否则404。仅限订单买家本人；更新模拟渠道状态并经WechatPaymentCases查单与事实校验入账，绝不直接改写TradeOrder。模拟结果不是真实资金凭证。");
             paths.put("/api/wechat/simulator/pay", Map.of("post", simulated));
             paths.put("/api/admin/run-jobs", Map.of("post", operation(null, false)));
+            var pickupLookup = operation(schema(com.yifulu.market.cases.Commands.PickupLookup.class), false);
+            pickupLookup.put("summary", "门店按8位提货码查询待核销自提包裹预览");
+            paths.put("/api/pickup-code/lookup", Map.of("post", pickupLookup));
             var rotateKey = operation(null, false);
             rotateKey.put("parameters", List.of(
                     Map.of("name", "supplierId", "in", "path", "required", true, "schema", Map.of("type", "string"))));

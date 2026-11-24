@@ -171,13 +171,18 @@ public final class SupplierReconciliationQueryService {
         return sb.toString();
     }
 
-    private static String csvCell(Object val) {
+    public static String csvCell(Object val) {
         if (val == null)
             return "";
         String s = val.toString();
-        if (!s.isEmpty() && "=+-@\t\r".indexOf(s.charAt(0)) >= 0)
-            s = "'" + s;
-        if (s.contains(",") || s.contains("\"") || s.contains("\n") || s.contains("\r")) {
+        if (!s.isEmpty()) {
+            String trimmed = s.stripLeading();
+            boolean dangerousFirst = "=+-@\t\r\n".indexOf(s.charAt(0)) >= 0;
+            boolean dangerousTrimmed = !trimmed.isEmpty() && "=+-@\t\r\n".indexOf(trimmed.charAt(0)) >= 0;
+            if (dangerousFirst || dangerousTrimmed)
+                s = "'" + s;
+        }
+        if (s.contains(",") || s.contains("\"") || s.contains("\n") || s.contains("\r") || s.contains("\t")) {
             return "\"" + s.replace("\"", "\"\"") + "\"";
         }
         return s;

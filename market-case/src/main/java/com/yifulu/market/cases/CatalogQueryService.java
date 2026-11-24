@@ -51,6 +51,7 @@ public final class CatalogQueryService {
             var result = new LinkedHashMap<String, Object>();
             result.put("merchantId", merchant.id());
             result.put("sellerType", merchant.sellerType().name());
+            result.put("legalName", merchant.legalName());
             result.put("shopName", storefront.map(Storefront::shopName).orElse(merchant.legalName()));
             result.put("logoRef", storefront.map(Storefront::logoRef).orElse(""));
             result.put("intro", storefront.map(Storefront::intro).orElse(""));
@@ -108,21 +109,39 @@ public final class CatalogQueryService {
             result.put("pickupPoints", enabledPickupPoints(tx, listing.merchantId()));
             if (listing.scene().equals("WHOLESALE")) {
                 String spuId = (String) result.get("spuId");
-                var siblingIds = tx.searchCatalogIds(new Repository.CatalogQuery(
-                        "WHOLESALE",
-                        null,
-                        listing.merchantId(),
-                        spuId,
-                        null,
-                        null,
-                        s.now(),
-                        null,
-                        100));
+                var siblingIds = new ArrayList<String>();
+                String sibCursor = null;
+                while (siblingIds.size() < 500) {
+                    int batchLimit = Math.min(100, 500 - siblingIds.size());
+                    var pageIds = tx.searchCatalogIds(new Repository.CatalogQuery(
+                            "WHOLESALE",
+                            null,
+                            listing.merchantId(),
+                            spuId,
+                            null,
+                            null,
+                            s.now(),
+                            sibCursor,
+                            batchLimit));
+                    siblingIds.addAll(pageIds);
+                    if (pageIds.size() < batchLimit)
+                        break;
+                    sibCursor = pageIds.get(pageIds.size() - 1);
+                }
+                var siblingListings = tx.findAll(Listing.class, siblingIds);
+                var targetIds = siblingListings.values().stream().map(Listing::targetId).toList();
+                var stockIds = siblingListings.values().stream().map(Listing::stockId).toList();
+                var offers = tx.findAll(WholesaleOffer.class, targetIds);
+                var stocks = tx.findAll(InventoryItem.class, stockIds);
                 var siblings = new ArrayList<Map<String, Object>>();
                 for (String siblingId : siblingIds) {
-                    var siblingListing = tx.get(Listing.class, siblingId);
-                    var offer = tx.get(WholesaleOffer.class, siblingListing.targetId());
-                    var stock = tx.get(InventoryItem.class, siblingListing.stockId());
+                    var siblingListing = siblingListings.get(siblingId);
+                    if (siblingListing == null)
+                        continue;
+                    var offer = offers.get(siblingListing.targetId());
+                    var stock = stocks.get(siblingListing.stockId());
+                    if (offer == null || stock == null)
+                        continue;
                     var row = new LinkedHashMap<String, Object>();
                     row.put("listingId", siblingListing.id());
                     row.put("offerId", offer.id());
@@ -135,6 +154,8 @@ public final class CatalogQueryService {
                     row.put("tiers", offer.tiers());
                     row.put("priceCents", offer.tiers().get(0).unitPriceCents());
                     row.put("mixedGroupId", offer.mixedGroupId());
+                    row.put("fulfillmentMode", offer.fulfillmentMode().name());
+                    row.put("deliveryFeeCents", offer.deliveryFeeCents());
                     row.put("available", stock.available());
                     row.put(
                             "availability",

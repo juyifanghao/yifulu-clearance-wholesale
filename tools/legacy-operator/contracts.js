@@ -40,6 +40,11 @@ window.MARKET_CONTRACTS = {
         "$ref": "#/components/schemas/CommandsAppointmentCreate"
       }
     },
+    "cart.batchChange": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsCartBatchChange"
+      }
+    },
     "cart.change": {
       "schema": {
         "$ref": "#/components/schemas/CommandsCartChange"
@@ -603,6 +608,27 @@ window.MARKET_CONTRACTS = {
       ],
       "type": "object"
     },
+    "CommandsCartBatchChange": {
+      "additionalProperties": false,
+      "properties": {
+        "expectedVersion": {
+          "format": "int64",
+          "nullable": true,
+          "type": "integer"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/components/schemas/CommandsCartItemMutation"
+          },
+          "type": "array",
+          "uniqueItems": false
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
+    },
     "CommandsCartChange": {
       "additionalProperties": false,
       "properties": {
@@ -626,6 +652,32 @@ window.MARKET_CONTRACTS = {
         "listingId",
         "quantity",
         "expectedVersion"
+      ],
+      "type": "object"
+    },
+    "CommandsCartItemMutation": {
+      "additionalProperties": false,
+      "properties": {
+        "delta": {
+          "format": "int32",
+          "nullable": true,
+          "type": "integer"
+        },
+        "listingId": {
+          "type": "string"
+        },
+        "quantity": {
+          "format": "int32",
+          "nullable": true,
+          "type": "integer"
+        },
+        "selected": {
+          "nullable": true,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "listingId"
       ],
       "type": "object"
     },
@@ -1377,6 +1429,22 @@ window.MARKET_CONTRACTS = {
       ],
       "type": "object"
     },
+    "CommandsPickupLookup": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "merchantId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "merchantId",
+        "code"
+      ],
+      "type": "object"
+    },
     "CommandsPickupPointCreate": {
       "additionalProperties": false,
       "properties": {
@@ -1454,6 +1522,10 @@ window.MARKET_CONTRACTS = {
       "properties": {
         "delivery": {
           "$ref": "#/components/schemas/Delivery"
+        },
+        "fromCart": {
+          "nullable": true,
+          "type": "boolean"
         },
         "pickupPointId": {
           "nullable": true,

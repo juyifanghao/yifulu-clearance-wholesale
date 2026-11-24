@@ -121,12 +121,20 @@ public record InvoiceRequest(
             String nextRegisterAddress,
             String nextRegisterPhone,
             Instant now) {
-        require(state.equals("REJECTED"), "INVOICE_ALREADY_EXISTS");
+        require(state.equals("REJECTED") || (state.equals("RED_FLUSHED") && nextAmountCents > 0),
+                "INVOICE_ALREADY_EXISTS");
+        boolean fromRedFlushed = state.equals("RED_FLUSHED");
         return new InvoiceRequest(
                 id, version + 1, ownerId, merchantId, orderId, nextAmountCents,
                 nextType, nextBuyerKind, nextTitle, nextTaxId, nextEmail, nextBankName, nextBankAccount,
                 nextRegisterAddress, nextRegisterPhone,
-                "REQUESTED", "", "", "", null, "", "", "", "", "", null, createdAt, now);
+                "REQUESTED", "", "", "", null, "",
+                fromRedFlushed ? redFlushReason : "",
+                fromRedFlushed ? redFlushInvoiceNo : "",
+                fromRedFlushed ? redFlushEvidenceId : "",
+                fromRedFlushed ? redFlushedBy : "",
+                fromRedFlushed ? redFlushedAt : null,
+                createdAt, now);
     }
 
     public InvoiceRequest issue(String number, String fileId, String financeUserId, Instant now) {
@@ -134,10 +142,13 @@ public record InvoiceRequest(
         Checks.text(number, "INVOICE_NO", 80);
         Checks.text(fileId, "INVOICE_EVIDENCE", 80);
         Checks.text(financeUserId, "ISSUED_BY", 80);
+        require(redFlushInvoiceNo.isEmpty() || !redFlushInvoiceNo.equals(number.strip()),
+                "RED_FLUSH_INVOICE_NO_DUPLICATE");
         return new InvoiceRequest(
                 id, version + 1, ownerId, merchantId, orderId, amountCents,
                 invoiceType, buyerKind, title, taxId, email, bankName, bankAccount, registerAddress, registerPhone,
-                "ISSUED", number.strip(), fileId.strip(), financeUserId, now, "", "", "", "", "", null, createdAt, now);
+                "ISSUED", number.strip(), fileId.strip(), financeUserId, now, "",
+                redFlushReason, redFlushInvoiceNo, redFlushEvidenceId, redFlushedBy, redFlushedAt, createdAt, now);
     }
 
     public InvoiceRequest reject(String reason, Instant now) {
@@ -146,7 +157,8 @@ public record InvoiceRequest(
         return new InvoiceRequest(
                 id, version + 1, ownerId, merchantId, orderId, amountCents,
                 invoiceType, buyerKind, title, taxId, email, bankName, bankAccount, registerAddress, registerPhone,
-                "REJECTED", "", "", "", null, reason.strip(), "", "", "", "", null, createdAt, now);
+                "REJECTED", "", "", "", null, reason.strip(),
+                redFlushReason, redFlushInvoiceNo, redFlushEvidenceId, redFlushedBy, redFlushedAt, createdAt, now);
     }
 
     public InvoiceRequest requireRedFlush(String reason, Instant now) {
