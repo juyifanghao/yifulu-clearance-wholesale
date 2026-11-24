@@ -8,6 +8,7 @@ import type {
   ToastMessage,
   Workspace,
 } from "../types";
+import { copyTextToClipboard } from "../utils/clipboard";
 import { categoryNameOf } from "./storefront/storefrontFormat";
 import { translateStorefrontError } from "./storefront/storefrontApi";
 import { SfIcon } from "./storefront/StorefrontIcons";
@@ -371,18 +372,34 @@ export function StorefrontAuthModal({
   );
 }
 
+interface RejectedMerchantDraft {
+  id: string;
+  legalName: string;
+  categories: string[];
+  qualificationRef: string;
+  reason: string;
+}
+
 function MerchantApplyFormCore({
+  rejectedMerchantId,
+  initialMerchantName = "",
   onApplied,
   onNotify,
 }: {
+  rejectedMerchantId?: string;
+  initialMerchantName?: string;
   onApplied: (updatedUser: LiveUser) => void;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
 }) {
+  const isResubmit = Boolean(rejectedMerchantId);
   const [categories, setCategories] = useState<CategoryOption[]>([]);
-  const [legalName, setLegalName] = useState("");
+  const [legalName, setLegalName] = useState(initialMerchantName);
   const [selectedCategories, setSelectedCategories] = useState<string[]>([
     "GENERAL",
   ]);
+  const [existingQualificationRef, setExistingQualificationRef] = useState("");
+  const [rejectReason, setRejectReason] = useState("");
+  const [loadingRejected, setLoadingRejected] = useState(isResubmit);
   const [qualificationFile, setQualificationFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -393,11 +410,50 @@ function MerchantApplyFormCore({
       .then((items) => {
         if (items.length > 0) {
           setCategories(items);
-          setSelectedCategories([items[0].code]);
+          setSelectedCategories((prev) =>
+            prev.length > 0 ? prev : [items[0].code],
+          );
         }
       })
       .catch(() => undefined);
   }, []);
+
+  useEffect(() => {
+    if (!rejectedMerchantId) {
+      setLoadingRejected(false);
+      setExistingQualificationRef("");
+      setRejectReason("");
+      return;
+    }
+    let cancelled = false;
+    setLoadingRejected(true);
+    api
+      .resource<Partial<RejectedMerchantDraft>>("merchants", rejectedMerchantId)
+      .then((raw) => {
+        if (cancelled || !raw) return;
+        if (typeof raw.legalName === "string" && raw.legalName.trim()) {
+          setLegalName(raw.legalName.trim());
+        }
+        if (Array.isArray(raw.categories) && raw.categories.length > 0) {
+          setSelectedCategories(
+            raw.categories.filter((c): c is string => typeof c === "string"),
+          );
+        }
+        if (typeof raw.qualificationRef === "string") {
+          setExistingQualificationRef(raw.qualificationRef);
+        }
+        if (typeof raw.reason === "string") {
+          setRejectReason(raw.reason);
+        }
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (!cancelled) setLoadingRejected(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [rejectedMerchantId]);
 
   const availableCategories =
     categories.length > 0
@@ -420,7 +476,7 @@ function MerchantApplyFormCore({
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
-    if (!legalName.trim()) {
+    if (!isResubmit && !legalName.trim()) {
       setError("请填写营业执照上的企业或个体工商户名称");
       return;
     }
@@ -428,27 +484,48 @@ function MerchantApplyFormCore({
       setError("请至少选择一个主营商品类目");
       return;
     }
-    if (!qualificationFile) {
+    if (!qualificationFile && !existingQualificationRef) {
       setError("请上传清晰的营业执照照片");
       return;
     }
     setError("");
     setBusy(true);
     try {
-      const proof = await api.uploadEvidence(
-        qualificationFile,
-        "QUALIFICATION",
-      );
-      await api.runCommand("merchant.apply", {
-        legalName: legalName.trim(),
-        qualificationRef: proof.id,
-        categories: selectedCategories,
-      });
-      const updatedUser = await api.me();
-      onNotify("开店入驻申请已提交，审核通过后即可发布商品", "success");
-      onApplied(updatedUser);
+      let qualificationRef = existingQualificationRef;
+      if (qualificationFile) {
+        const proof = await api.uploadEvidence(
+          qualificationFile,
+          "QUALIFICATION",
+        );
+        qualificationRef = proof.id;
+      }
+
+      if (isResubmit && rejectedMerchantId) {
+        await api.runCommand("merchant.resubmit", {
+          merchantId: rejectedMerchantId,
+          qualificationRef,
+          categories: selectedCategories,
+        });
+        const updatedUser = await api.me();
+        onNotify("入驻资料已重新提交审核，请留意审核结果", "success");
+        onApplied(updatedUser);
+      } else {
+        await api.runCommand("merchant.apply", {
+          legalName: legalName.trim(),
+          qualificationRef,
+          categories: selectedCategories,
+        });
+        const updatedUser = await api.me();
+        onNotify("开店入驻申请已提交，审核通过后即可发布商品", "success");
+        onApplied(updatedUser);
+      }
     } catch (cause) {
-      setError(translateStorefrontError(cause, "提交开店申请失败，请稍后重试"));
+      setError(
+        translateStorefrontError(
+          cause,
+          isResubmit ? "重新提交入驻资料失败，请稍后重试" : "提交开店申请失败，请稍后重试",
+        ),
+      );
     } finally {
       setBusy(false);
     }
@@ -456,14 +533,30 @@ function MerchantApplyFormCore({
 
   return (
     <form className="sf-apply-form" onSubmit={handleSubmit}>
+      {isResubmit && (
+        <div className="sf-resubmit-banner" role="status">
+          <b>上次入驻申请未通过审核，请核对修改后重新提交</b>
+          <p>
+            {loadingRejected
+              ? "正在同步审核意见…"
+              : rejectReason
+                ? `审核意见：${rejectReason}`
+                : "请补充或更换清晰的营业执照资质并确认经营类目。"}
+          </p>
+        </div>
+      )}
+
       <label className="sf-auth-field">
-        <span>企业或个体工商户名称 *</span>
+        <span>
+          企业或个体工商户名称 {isResubmit ? "（已登记主体）" : "*"}
+        </span>
         <input
           type="text"
           value={legalName}
+          disabled={isResubmit}
           onChange={(e) => setLegalName(e.target.value)}
           placeholder="例如：金华精工塑料包装制品厂"
-          required
+          required={!isResubmit}
         />
       </label>
 
@@ -490,12 +583,24 @@ function MerchantApplyFormCore({
       </div>
 
       <div className="sf-auth-field">
-        <span>营业执照或主体资质照片 *</span>
+        <span>
+          {isResubmit
+            ? "更新营业执照或主体资质照片（不重传则沿用原凭证）"
+            : "营业执照或主体资质照片 *"}
+        </span>
         <SingleImageUploadCard
           file={qualificationFile}
           cardClassName="sf-upload-card"
-          title="点击或拖拽上传营业执照原件照片"
-          hint="支持 JPG / PNG / WebP，文件大小不超过 2MB"
+          title={
+            isResubmit
+              ? "点击或拖拽上传更新后的营业执照原件照片"
+              : "点击或拖拽上传营业执照原件照片"
+          }
+          hint={
+            isResubmit && existingQualificationRef
+              ? "支持 JPG / PNG / WebP（不超过 2MB）；已保留原资质凭证，可直接重申或上传新件替换"
+              : "支持 JPG / PNG / WebP，文件大小不超过 2MB"
+          }
           onFileChange={(f) => {
             setQualificationFile(f);
             setError("");
@@ -508,9 +613,15 @@ function MerchantApplyFormCore({
       <button
         type="submit"
         className="sf-btn sf-btn-primary sf-btn-block"
-        disabled={busy}
+        disabled={busy || loadingRejected}
       >
-        {busy ? "正在提交入驻申请…" : "提交免费开店申请"}
+        {busy
+          ? isResubmit
+            ? "正在重新提交…"
+            : "正在提交入驻申请…"
+          : isResubmit
+            ? "重新提交开店审核"
+            : "提交免费开店申请"}
       </button>
     </form>
   );
@@ -518,27 +629,37 @@ function MerchantApplyFormCore({
 
 export function StorefrontOpenShopModal({
   open,
+  user = null,
   onClose,
   onApplied,
   onNotify,
 }: {
   open: boolean;
+  user?: LiveUser | null;
   onClose: () => void;
   onApplied: (updatedUser: LiveUser) => void;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
 }) {
   if (!open) return null;
+  const rejectedMerchant =
+    user?.merchants?.find((m) => m.state === "REJECTED" && m.owner) ??
+    user?.merchants?.find((m) => m.state === "REJECTED");
+
   return (
     <div className="sf-modal-backdrop" onClick={onClose}>
       <div
         className="sf-compact-modal"
         role="dialog"
         aria-modal="true"
-        aria-label="免费申请开店"
+        aria-label={rejectedMerchant ? "重新提交开店审核" : "免费申请开店"}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="sf-compact-modal-head">
-          <h3>源头工厂 / 批发商家免费入驻</h3>
+          <h3>
+            {rejectedMerchant
+              ? "整改并重新提交开店申请"
+              : "源头工厂 / 批发商家免费入驻"}
+          </h3>
           <button
             type="button"
             className="sf-modal-close"
@@ -549,7 +670,12 @@ export function StorefrontOpenShopModal({
           </button>
         </div>
         <div className="sf-compact-modal-body">
-          <MerchantApplyFormCore onApplied={onApplied} onNotify={onNotify} />
+          <MerchantApplyFormCore
+            rejectedMerchantId={rejectedMerchant?.id}
+            initialMerchantName={rejectedMerchant?.name}
+            onApplied={onApplied}
+            onNotify={onNotify}
+          />
         </div>
       </div>
     </div>
@@ -613,11 +739,19 @@ export function LiveOnboarding({
     }
   };
 
-  const copyAccountId = () => {
-    if (navigator.clipboard?.writeText) {
-      void navigator.clipboard.writeText(user.id);
-    }
-    onNotify("员工授权识别码已复制，请发送给企业管理员", "success");
+  const rejectedMerchant =
+    user.merchants?.find((m) => m.state === "REJECTED" && m.owner) ??
+    user.merchants?.find((m) => m.state === "REJECTED");
+  const pendingMerchant = user.merchants?.find((m) => m.state === "APPLIED");
+
+  const copyAccountId = async () => {
+    const ok = await copyTextToClipboard(user.id);
+    onNotify(
+      ok
+        ? "已复制员工授权识别码，请发送给企业管理员"
+        : "当前浏览器限制自动复制，请手动选中复制",
+      ok ? "success" : "warning",
+    );
   };
 
   return (
@@ -660,8 +794,25 @@ export function LiveOnboarding({
         </div>
 
         <div className="sf-onboarding-apply-section">
-          <h2>免费入驻成为供货商家</h2>
-          <MerchantApplyFormCore onApplied={onRefreshUser} onNotify={onNotify} />
+          <h2>
+            {rejectedMerchant
+              ? "重新提交供货商家入驻审核"
+              : pendingMerchant
+                ? "商家入驻审核处理中"
+                : "免费入驻成为供货商家"}
+          </h2>
+          {pendingMerchant ? (
+            <div className="sf-inline-notice">
+              主体「{pendingMerchant.name}」的入驻申请正在等待平台审核，点击下方“刷新岗位状态”可同步最新审核进度。
+            </div>
+          ) : (
+            <MerchantApplyFormCore
+              rejectedMerchantId={rejectedMerchant?.id}
+              initialMerchantName={rejectedMerchant?.name}
+              onApplied={onRefreshUser}
+              onNotify={onNotify}
+            />
+          )}
         </div>
 
         <div className="sf-onboarding-staff-collapse">
@@ -674,12 +825,14 @@ export function LiveOnboarding({
           </button>
           {staffExpanded && (
             <div className="sf-onboarding-staff-bar">
-              <span>复制授权码发给店铺或平台管理员分配角色：</span>
+              <span>
+                员工授权码：<code className="sf-staff-id-code">{user.id}</code>
+              </span>
               <div className="sf-onboarding-staff-btns">
                 <button
                   type="button"
                   className="sf-btn sf-btn-outline sf-btn-sm"
-                  onClick={copyAccountId}
+                  onClick={() => void copyAccountId()}
                 >
                   <SfIcon name="copy" size={14} />
                   复制员工授权码

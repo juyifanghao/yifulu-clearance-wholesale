@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type { CategoryOption } from "../../types";
 import type {
   BuyerInquirySubTab,
@@ -18,6 +18,7 @@ import {
   formatSpecSummary,
   formatTierColumns,
   formatYuan,
+  fulfillmentModeInfo,
   itemUnitLabel,
   matchWholesaleTier,
   saleModeLabelOf,
@@ -62,6 +63,7 @@ export function ProductDetailModal({
   onOpenShop,
   onBuyNow,
   onAddBatchToCart,
+  onActiveListingChange,
   onRequireLogin,
   onOpenMyQuotes,
   onNotify,
@@ -77,12 +79,24 @@ export function ProductDetailModal({
   onBuyNow: (selections: CheckoutSelection[]) => void;
   onAddBatchToCart: (
     entries: Array<{ listingId: string; quantity: number }>,
+    idempotencyKey?: string,
   ) => Promise<void>;
+  onActiveListingChange?: (nextItem: CatalogItem) => void;
   onRequireLogin: (afterLogin: () => void) => void;
   onOpenMyQuotes: (subTab?: BuyerInquirySubTab) => void;
   onNotify: (text: string, tone?: "success" | "info" | "warning") => void;
 }) {
   const [activeId, setActiveId] = useState(initialItem.id);
+  const activeIdRef = useRef(initialItem.id);
+  const onActiveListingChangeRef = useRef(onActiveListingChange);
+  const pendingBatchIdemKeyRef = useRef<{
+    signature: string;
+    key: string;
+  } | null>(null);
+
+  useEffect(() => {
+    onActiveListingChangeRef.current = onActiveListingChange;
+  }, [onActiveListingChange]);
   const [detail, setDetail] = useState<CatalogDetail>(initialItem);
   const [loading, setLoading] = useState(true);
   const [activeImageIdx, setActiveImageIdx] = useState(0);
@@ -123,6 +137,11 @@ export function ProductDetailModal({
   const [drawerError, setDrawerError] = useState("");
 
   useEffect(() => {
+    if (initialItem.id === activeIdRef.current) {
+      return;
+    }
+    activeIdRef.current = initialItem.id;
+    pendingBatchIdemKeyRef.current = null;
     setActiveId(initialItem.id);
     setDetail(initialItem);
     setClearanceTab("manifest");
@@ -155,6 +174,7 @@ export function ProductDetailModal({
       .loadCatalogDetail(activeId)
       .then((loaded) => {
         if (cancelled) return;
+        activeIdRef.current = loaded.id;
         setDetail(loaded);
         setActiveImageIdx(0);
         const defaultQty =
@@ -166,6 +186,7 @@ export function ProductDetailModal({
           if (Object.keys(prev).length > 0) return prev;
           return { [loaded.id]: String(defaultQty) };
         });
+        onActiveListingChangeRef.current?.(loaded);
       })
       .catch((err) => {
         if (!cancelled) {
@@ -485,13 +506,28 @@ export function ProductDetailModal({
       entriesToAdd = [{ listingId: detail.id, quantity: finalQty }];
     }
 
+    const signature = entriesToAdd
+      .map((e) => `${e.listingId}:${e.quantity}`)
+      .join(",");
+    if (pendingBatchIdemKeyRef.current?.signature !== signature) {
+      const nextKey =
+        typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+          ? crypto.randomUUID()
+          : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+      pendingBatchIdemKeyRef.current = { signature, key: nextKey };
+    }
+    const idemKey = pendingBatchIdemKeyRef.current.key;
+
     const execute = async () => {
       setCartBusy(true);
       setInlineError("");
       try {
-        await onAddBatchToCart(entriesToAdd);
+        await onAddBatchToCart(entriesToAdd, idemKey);
+        pendingBatchIdemKeyRef.current = null;
       } catch (cause) {
-        setInlineError(translateStorefrontError(cause, "加入进货单失败"));
+        const msg = translateStorefrontError(cause, "加入进货单失败");
+        setInlineError(msg);
+        onNotify(msg, "warning");
       } finally {
         setCartBusy(false);
       }
@@ -755,6 +791,13 @@ export function ProductDetailModal({
                 <span className="sf-meta-label">交付方式</span>
                 <div className="sf-meta-val">
                   {supportsShipping(detail) && (
+                    <span
+                      className={`sf-fulfill-pill ${detail.fulfillmentMode === "SUPPLIER_DROPSHIP" ? "is-dropship" : "is-warehouse"}`}
+                    >
+                      {fulfillmentModeInfo(detail.fulfillmentMode).badge}
+                    </span>
+                  )}
+                  {supportsShipping(detail) && (
                     <span>
                       快递物流（
                       {(detail.deliveryFeeCents ?? 0) > 0
@@ -823,6 +866,7 @@ export function ProductDetailModal({
                                   className="sf-sku-row-name"
                                   onClick={() => {
                                     if (sku.listingId !== activeId) {
+                                      activeIdRef.current = sku.listingId;
                                       setActiveId(sku.listingId);
                                     }
                                   }}
@@ -832,6 +876,25 @@ export function ProductDetailModal({
                                     <em>当前</em>
                                   )}
                                 </button>
+                                <div className="sf-sku-fulfill-row">
+                                  <span
+                                    className={`sf-sku-fulfill-badge ${sku.fulfillmentMode === "SUPPLIER_DROPSHIP" ? "is-dropship" : "is-warehouse"}`}
+                                  >
+                                    {
+                                      fulfillmentModeInfo(
+                                        sku.fulfillmentMode ??
+                                          detail.fulfillmentMode,
+                                      ).badge
+                                    }
+                                  </span>
+                                  <small className="sf-sku-fee-note">
+                                    {(sku.deliveryFeeCents ??
+                                      detail.deliveryFeeCents ??
+                                      0) > 0
+                                      ? `运费 ¥${formatYuan(sku.deliveryFeeCents ?? detail.deliveryFeeCents)}`
+                                      : "包邮"}
+                                  </small>
+                                </div>
                               </td>
                               <td>
                                 <div className="sf-sku-row-tiers">

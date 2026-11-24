@@ -20,6 +20,21 @@ import {
   SfIcon,
 } from "./StorefrontIcons";
 
+import { InlinePopconfirm } from "./StorefrontWidgets";
+
+function isVersionConflictError(cause: unknown): boolean {
+  if (!cause || typeof cause !== "object") return false;
+  const candidate = cause as { code?: unknown; message?: unknown };
+  if (candidate.code === "VERSION_CONFLICT") return true;
+  if (typeof candidate.message === "string") {
+    return (
+      candidate.message.includes("VERSION_CONFLICT") ||
+      candidate.message.includes("数据刚刚更新")
+    );
+  }
+  return false;
+}
+
 function formatMixProgressText(progress: CartMixedProgress): string {
   if (progress.thresholdType === "QUANTITY") {
     const u = progress.quantityUnit || "件";
@@ -67,6 +82,7 @@ export function CartDrawer({
   loading,
   onClose,
   onCartUpdated,
+  onReloadCart,
   onOpenShop,
   onOpenProductById,
   onCheckoutGroup,
@@ -79,6 +95,7 @@ export function CartDrawer({
   loading: boolean;
   onClose: () => void;
   onCartUpdated: (next: CartView) => void;
+  onReloadCart: () => Promise<void>;
   onOpenShop: (merchantId: string) => void;
   onOpenProductById: (listingId: string) => void;
   onCheckoutGroup: (merchantId: string, selections: CheckoutSelection[]) => void;
@@ -165,7 +182,13 @@ export function CartDrawer({
         onNotify("已从进货单移除", "info");
       }
     } catch (cause) {
-      setDrawerError(translateStorefrontError(cause, "更新进货单数量失败"));
+      if (isVersionConflictError(cause)) {
+        await onReloadCart();
+        onNotify("进货单已在其他窗口更新，已为您同步最新状态", "info");
+        setDrawerError("");
+      } else {
+        setDrawerError(translateStorefrontError(cause, "更新进货单数量失败"));
+      }
     } finally {
       setBusyListingId("");
     }
@@ -238,7 +261,42 @@ export function CartDrawer({
       );
       onCartUpdated(updated);
     } catch (cause) {
-      setDrawerError(translateStorefrontError(cause, "批量勾选失败"));
+      if (isVersionConflictError(cause)) {
+        await onReloadCart();
+        onNotify("进货单已在其他窗口更新，已为您同步最新状态", "info");
+        setDrawerError("");
+      } else {
+        setDrawerError(translateStorefrontError(cause, "批量勾选失败"));
+      }
+    } finally {
+      setBatchBusy(false);
+    }
+  };
+
+  const handleRemoveSelectedInShop = async (group: CartMerchantGroup) => {
+    if (!cart || batchBusy) return;
+    const selectedLines = group.lines.filter((l) => Boolean(l.selected));
+    if (selectedLines.length === 0) return;
+    setBatchBusy(true);
+    setDrawerError("");
+    try {
+      const updated = await storefrontApi.changeCartBatch(
+        selectedLines.map((l) => ({
+          listingId: l.listingId,
+          quantity: 0,
+        })),
+        cart.version,
+      );
+      onCartUpdated(updated);
+      onNotify(`已从进货单移除 ${selectedLines.length} 款商品`, "info");
+    } catch (cause) {
+      if (isVersionConflictError(cause)) {
+        await onReloadCart();
+        onNotify("进货单已在其他窗口更新，已为您同步最新状态", "info");
+        setDrawerError("");
+      } else {
+        setDrawerError(translateStorefrontError(cause, "批量移除失败"));
+      }
     } finally {
       setBatchBusy(false);
     }
@@ -259,7 +317,13 @@ export function CartDrawer({
       onCartUpdated(updated);
       onNotify(`已清理 ${invalidLines.length} 款失效商品`, "info");
     } catch (cause) {
-      setDrawerError(translateStorefrontError(cause, "清理失效商品失败"));
+      if (isVersionConflictError(cause)) {
+        await onReloadCart();
+        onNotify("进货单已在其他窗口更新，已为您同步最新状态", "info");
+        setDrawerError("");
+      } else {
+        setDrawerError(translateStorefrontError(cause, "清理失效商品失败"));
+      }
     } finally {
       setBatchBusy(false);
     }
@@ -397,6 +461,18 @@ export function CartDrawer({
                         <b>{group.merchantName}</b>
                         <span>进店 &gt;</span>
                       </button>
+                      {group.selectedCount > 1 && (
+                        <InlinePopconfirm
+                          prompt={`移除已选 ${group.selectedCount} 款？`}
+                          disabled={batchBusy}
+                          triggerClassName="sf-cart-del-btn"
+                          onConfirm={() =>
+                            void handleRemoveSelectedInShop(group)
+                          }
+                        >
+                          批量移除
+                        </InlinePopconfirm>
+                      )}
                     </div>
 
                     {group.mixedProgress.map((prog) => (

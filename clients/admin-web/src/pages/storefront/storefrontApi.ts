@@ -24,18 +24,35 @@ const configuredBase = (
   (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? ""
 ).replace(/\/$/, "");
 const tokenKey = "yifulu.market.console.token";
+const altTokenKey = "market.console.token";
+
+function readStoredSessionToken(): string {
+  if (typeof sessionStorage === "undefined") return "";
+  try {
+    return (
+      sessionStorage.getItem(tokenKey) ??
+      sessionStorage.getItem(altTokenKey) ??
+      ""
+    ).trim();
+  } catch {
+    return "";
+  }
+}
 
 const BUYER_ERROR_MESSAGES: Record<string, string> = {
   UNAUTHORIZED: "请先登录账号后再继续操作",
   FORBIDDEN: "当前账号暂无执行该操作的权限",
   INVALID_CREDENTIALS: "账号或密码不正确，请核对后重试",
   LOGIN_ALREADY_EXISTS: "该账号已被注册，请直接登录或更换用户名",
+  RESERVED_LOGIN: "该账号名为系统保留名称，请更换其他用户名注册",
   INVALID_LOGIN: "用户名需为 3~80 位字母、数字或下划线",
   PASSWORD_TOO_SHORT: "为了账号安全，密码长度至少需要 12 位",
   RATE_LIMITED: "操作过于频繁，请稍候几秒再试",
   DUPLICATE_KEY: "请求正在处理或已提交，请勿重复操作",
   IDEMPOTENCY_CONFLICT: "操作提交冲突，请刷新后重试",
   VERSION_CONFLICT: "数据刚刚更新，已自动同步最新状态，请重试",
+  INVALID_CART_BATCH: "批量加购商品明细有误或超出单次 100 款上限，请分批操作",
+  INVALID_CART_MUTATION: "进货单商品数量变更指令无效，请刷新页面后重试",
   BELOW_MINIMUM: "采购数量未达到最低起批量，请增加数量后再试",
   INVALID_PURCHASE_STEP: "采购数量需按加购倍数的整数倍增减",
   MIXED_THRESHOLD_NOT_MET: "尚未达到该店铺同店混批门槛，请继续凑单",
@@ -71,7 +88,10 @@ const BUYER_ERROR_MESSAGES: Record<string, string> = {
   PICKUP_HAS_NO_TRACKING: "门店自提订单凭自提码当面交接，无需快递运单",
   LOGISTICS_TRACKING_NOT_CONFIGURED: "包裹已由快递承运发出，请凭运单号核查配送进度",
   INVOICE_SELF_OPERATED_ONLY: "仅易富路自营订单支持在线申请电子发票，商家订单请联系店铺开具",
+  INVOICE_ALREADY_EXISTS: "该订单已存在有效开票记录，请刷新查看最新状态",
   INVOICE_AMOUNT_INVALID: "当前订单无可开票金额",
+  RED_FLUSH_INVOICE_NO_DUPLICATE: "红冲发票号码不能与原蓝字发票号码重复",
+  INVALID_QUOTE_STATE: "当前议价单状态不支持此操作",
   REFUND_IN_PROGRESS_BLOCKS_INVOICE: "订单存在处理中的退款单，待退款完结后即可申请开票",
   INVALID_INVOICE_TYPE: "请选择发票类型（普通发票或增值税专用发票）",
   INVALID_INVOICE_BUYER_KIND: "请选择抬头类型（企业单位或个人）",
@@ -165,7 +185,7 @@ async function rawRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (init.body && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
-  const currentToken = sessionStorage.getItem(tokenKey) ?? "";
+  const currentToken = readStoredSessionToken();
   if (currentToken) {
     headers.set("Authorization", `Bearer ${currentToken}`);
   }
@@ -178,6 +198,11 @@ async function rawRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (!response.ok) {
     if (response.status === 401 && currentToken) {
       api.clearSession();
+      try {
+        sessionStorage.removeItem(altTokenKey);
+      } catch {
+        // Ignore storage errors
+      }
       window.dispatchEvent(new CustomEvent("market-auth-expired"));
     }
     const code = typeof body?.code === "string" ? body.code : "";
@@ -195,12 +220,25 @@ async function rawRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
   return (body?.data ?? body) as T;
 }
 
-async function runBuyerCommand<N extends CommandName, T = unknown>(
+function generateIdemKey(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+}
+
+async function runCommand<N extends CommandName, T = unknown>(
   name: N,
   payload: CommandPayloads[N],
+  idempotencyKey?: string,
 ): Promise<T> {
+  const key = idempotencyKey?.trim() || generateIdemKey();
   try {
-    return await api.runCommand<N, T>(name, payload);
+    return await rawRequest<T>(`/api/commands/${name}`, {
+      method: "POST",
+      headers: { "Idempotency-Key": key },
+      body: JSON.stringify(payload),
+    });
   } catch (cause) {
     const wrapped = new Error(translateStorefrontError(cause)) as Error & {
       code?: string;
@@ -214,6 +252,9 @@ async function runBuyerCommand<N extends CommandName, T = unknown>(
 
 export const storefrontApi = {
   hasSession: () => api.hasSession(),
+  hasSessionToken: (): boolean =>
+    Boolean(api.hasSession() || readStoredSessionToken()),
+  runCommand,
   login: (login: string, password: string) => api.login(login, password),
   register: (login: string, password: string) => api.register(login, password),
   logout: () => api.logout(),
@@ -287,92 +328,110 @@ export const storefrontApi = {
     return rawRequest<CartView>("/api/cart");
   },
 
-  async changeCart(payload: CommandPayloads["cart.change"]): Promise<CartView> {
-    await runBuyerCommand("cart.change", payload);
+  async changeCart(
+    payload: CommandPayloads["cart.change"],
+    idempotencyKey?: string,
+  ): Promise<CartView> {
+    await runCommand("cart.change", payload, idempotencyKey);
     return this.loadCart();
   },
 
   async changeCartBatch(
     mutations: Array<{
       listingId: string;
-      quantity: number;
+      quantity?: number | null;
+      delta?: number | null;
       selected?: boolean | null;
     }>,
-    initialVersion?: number,
+    expectedVersion?: number | null,
+    idempotencyKey?: string,
   ): Promise<CartView> {
     if (mutations.length === 0) {
       return this.loadCart();
     }
-    let currentVersion =
-      typeof initialVersion === "number"
-        ? initialVersion
-        : (await this.loadCart()).version;
-    for (const m of mutations) {
-      const res = await runBuyerCommand<"cart.change", { version?: number }>(
-        "cart.change",
-        {
+    await runCommand(
+      "cart.batchChange",
+      {
+        expectedVersion:
+          typeof expectedVersion === "number" ? expectedVersion : null,
+        items: mutations.map((m) => ({
           listingId: m.listingId,
-          quantity: m.quantity,
-          expectedVersion: currentVersion,
-          selected: m.selected ?? null,
-        },
-      );
-      currentVersion =
-        typeof res?.version === "number" ? res.version : currentVersion + 1;
-    }
+          ...(typeof m.delta === "number"
+            ? { delta: m.delta }
+            : { quantity: m.quantity ?? 0 }),
+          ...(m.selected !== undefined ? { selected: m.selected } : {}),
+        })),
+      },
+      idempotencyKey,
+    );
     return this.loadCart();
   },
 
   async addItemsToCart(
     entries: Array<{ listingId: string; quantity: number }>,
+    idempotencyKey?: string,
   ): Promise<CartView> {
-    const baseCart = await this.loadCart();
-    let currentVersion = baseCart.version;
-    const existingQtyById = new Map<string, number>();
-    for (const item of baseCart.items) {
-      existingQtyById.set(item.listingId, item.quantity);
+    const validEntries = entries.filter((entry) => entry.quantity > 0);
+    if (validEntries.length === 0) {
+      return this.loadCart();
     }
-    for (const entry of entries) {
-      if (entry.quantity <= 0) continue;
-      const nextQty = (existingQtyById.get(entry.listingId) ?? 0) + entry.quantity;
-      existingQtyById.set(entry.listingId, nextQty);
-      const res = await runBuyerCommand<"cart.change", { version?: number }>(
-        "cart.change",
-        {
+    await runCommand(
+      "cart.batchChange",
+      {
+        items: validEntries.map((entry) => ({
           listingId: entry.listingId,
-          quantity: nextQty,
-          expectedVersion: currentVersion,
+          delta: entry.quantity,
           selected: true,
-        },
-      );
-      currentVersion =
-        typeof res?.version === "number" ? res.version : currentVersion + 1;
-    }
+        })),
+      },
+      idempotencyKey,
+    );
     return this.loadCart();
   },
 
   async previewCheckout(
     payload: CommandPayloads["checkout.preview"],
+    idempotencyKey?: string,
   ): Promise<CheckoutQuoteView> {
-    return runBuyerCommand<"checkout.preview", CheckoutQuoteView>(
+    return runCommand<"checkout.preview", CheckoutQuoteView>(
       "checkout.preview",
       payload,
+      idempotencyKey,
     );
   },
 
-  async placeOrder(checkoutQuoteId: string): Promise<BuyerOrder> {
-    return runBuyerCommand<"order.place", BuyerOrder>("order.place", {
-      checkoutQuoteId,
-    });
+  async placeOrder(
+    checkoutQuoteId: string,
+    idempotencyKey?: string,
+  ): Promise<BuyerOrder> {
+    return runCommand<"order.place", BuyerOrder>(
+      "order.place",
+      {
+        checkoutQuoteId,
+      },
+      idempotencyKey,
+    );
   },
 
   async createPayment(
     orderId: string,
     channel: "WECHAT" | "BANK",
+    idempotencyKey?: string,
   ): Promise<BuyerPayment> {
-    return runBuyerCommand<"payment.create", BuyerPayment>("payment.create", {
-      orderId,
-      channel,
+    return runCommand<"payment.create", BuyerPayment>(
+      "payment.create",
+      {
+        orderId,
+        channel,
+      },
+      idempotencyKey,
+    );
+  },
+
+  async queryWechatPayment(paymentId: string): Promise<void> {
+    await rawRequest("/api/wechat/query", {
+      method: "POST",
+      body: JSON.stringify({ paymentId }),
     });
   },
 
@@ -407,7 +466,7 @@ export const storefrontApi = {
         ? existingPayment
         : await this.createPayment(orderId, "BANK");
     const uploaded = await api.uploadEvidence(file, "PAYMENT");
-    await runBuyerCommand("payment.voucher", {
+    await runCommand("payment.voucher", {
       paymentId: payment.id,
       evidenceIds: [uploaded.id],
       payerNote: payerNote.trim() || "采购方已汇款并提交回单凭证",
@@ -415,7 +474,7 @@ export const storefrontApi = {
   },
 
   async cancelOrder(orderId: string): Promise<BuyerOrder> {
-    return runBuyerCommand<"order.cancel", BuyerOrder>("order.cancel", {
+    return runCommand<"order.cancel", BuyerOrder>("order.cancel", {
       orderId,
     });
   },
@@ -424,7 +483,7 @@ export const storefrontApi = {
     shipmentId: string,
     cumulative: Record<string, number>,
   ): Promise<BuyerShipment> {
-    return runBuyerCommand<"shipment.receive", BuyerShipment>(
+    return runCommand<"shipment.receive", BuyerShipment>(
       "shipment.receive",
       {
         shipmentId,
@@ -438,7 +497,7 @@ export const storefrontApi = {
     quantity: number,
     message: string,
   ): Promise<BuyerQuote> {
-    return runBuyerCommand<"quotation.request", BuyerQuote>(
+    return runCommand<"quotation.request", BuyerQuote>(
       "quotation.request",
       {
         lotId,
@@ -449,9 +508,20 @@ export const storefrontApi = {
   },
 
   async acceptQuotation(quotationId: string): Promise<BuyerQuote> {
-    return runBuyerCommand<"quotation.accept", BuyerQuote>("quotation.accept", {
+    return runCommand<"quotation.accept", BuyerQuote>("quotation.accept", {
       quotationId,
     });
+  },
+
+  async withdrawQuote(
+    quotationId: string,
+    idempotencyKey?: string,
+  ): Promise<BuyerQuote> {
+    return runCommand<"quotation.withdraw", BuyerQuote>(
+      "quotation.withdraw",
+      { quotationId },
+      idempotencyKey,
+    );
   },
 
   async requestAppointment(
@@ -459,7 +529,7 @@ export const storefrontApi = {
     requestedAt: string,
     message: string,
   ): Promise<BuyerAppointment> {
-    return runBuyerCommand<"appointment.request", BuyerAppointment>(
+    return runCommand<"appointment.request", BuyerAppointment>(
       "appointment.request",
       {
         lotId,
@@ -472,7 +542,7 @@ export const storefrontApi = {
   async openAfterSales(
     payload: CommandPayloads["aftersales.open"],
   ): Promise<BuyerAfterSales> {
-    return runBuyerCommand<"aftersales.open", BuyerAfterSales>(
+    return runCommand<"aftersales.open", BuyerAfterSales>(
       "aftersales.open",
       payload,
     );
@@ -483,7 +553,7 @@ export const storefrontApi = {
     carrier: string,
     trackingNo: string,
   ): Promise<BuyerAfterSales> {
-    return runBuyerCommand<"aftersales.return", BuyerAfterSales>(
+    return runCommand<"aftersales.return", BuyerAfterSales>(
       "aftersales.return",
       {
         afterSalesId,
@@ -497,7 +567,7 @@ export const storefrontApi = {
     afterSalesId: string,
     reason: string,
   ): Promise<BuyerAfterSales> {
-    return runBuyerCommand<"aftersales.dispute", BuyerAfterSales>(
+    return runCommand<"aftersales.dispute", BuyerAfterSales>(
       "aftersales.dispute",
       {
         afterSalesId,
@@ -507,7 +577,7 @@ export const storefrontApi = {
   },
 
   async withdrawAfterSales(afterSalesId: string): Promise<BuyerAfterSales> {
-    return runBuyerCommand<"aftersales.withdraw", BuyerAfterSales>(
+    return runCommand<"aftersales.withdraw", BuyerAfterSales>(
       "aftersales.withdraw",
       {
         afterSalesId,
@@ -518,14 +588,14 @@ export const storefrontApi = {
   async saveInvoiceProfile(
     payload: CommandPayloads["invoice.profileSave"],
   ): Promise<InvoiceProfileItem> {
-    return runBuyerCommand<"invoice.profileSave", InvoiceProfileItem>(
+    return runCommand<"invoice.profileSave", InvoiceProfileItem>(
       "invoice.profileSave",
       payload,
     );
   },
 
   async deleteInvoiceProfile(profileId: string): Promise<InvoiceProfileItem> {
-    return runBuyerCommand<"invoice.profileDelete", InvoiceProfileItem>(
+    return runCommand<"invoice.profileDelete", InvoiceProfileItem>(
       "invoice.profileDelete",
       { profileId },
     );
@@ -534,7 +604,7 @@ export const storefrontApi = {
   async requestInvoice(
     payload: CommandPayloads["invoice.request"],
   ): Promise<InvoiceRequestItem> {
-    return runBuyerCommand<"invoice.request", InvoiceRequestItem>(
+    return runCommand<"invoice.request", InvoiceRequestItem>(
       "invoice.request",
       payload,
     );
@@ -625,7 +695,7 @@ export const storefrontApi = {
     orderId: string,
     imageId: string,
   ): Promise<string> {
-    const currentToken = sessionStorage.getItem(tokenKey) ?? "";
+    const currentToken = readStoredSessionToken();
     const headers = new Headers();
     if (currentToken) headers.set("Authorization", `Bearer ${currentToken}`);
     const response = await fetch(

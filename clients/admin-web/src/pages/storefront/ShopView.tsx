@@ -155,6 +155,11 @@ export function ShopView({
                 </div>
                 {shop.intro && <p className="sf-shop-intro">{shop.intro}</p>}
                 <div className="sf-shop-meta-tags">
+                  {shop.legalName && (
+                    <span className="sf-shop-cat-chip">
+                      认证经营主体：{shop.legalName}
+                    </span>
+                  )}
                   {(shop.categories ?? []).map((code) => (
                     <span key={code} className="sf-shop-cat-chip">
                       主营：{categoryNameOf(code, categories)}

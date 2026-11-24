@@ -22,17 +22,60 @@ function invoiceStateClass(st) {
   return "tag-orange";
 }
 
-function decorateInvoice(x) {
+function calcOrderRefundedCents(o) {
+  const rb = (o && o.refundBudget) || {};
+  if (typeof rb.refunded === "number") return rb.refunded;
+  const paidMap = rb.paidCents || {};
+  const paidLines = Object.keys(paidMap).reduce(
+    (sum, k) => sum + Number(paidMap[k] || 0),
+    0,
+  );
+  return paidLines + Number(rb.freightPaid || 0);
+}
+
+function calcOrderHeldRefundCents(o) {
+  const rb = (o && o.refundBudget) || {};
+  if (typeof rb.held === "number") return rb.held;
+  const heldMap = rb.heldCents || {};
+  const heldLines = Object.keys(heldMap).reduce(
+    (sum, k) => sum + Number(heldMap[k] || 0),
+    0,
+  );
+  return heldLines + Number(rb.freightHeld || 0);
+}
+
+function decorateInvoice(x, order) {
   if (!x) return null;
+  const refundedCents = calcOrderRefundedCents(order);
+  const heldRefundCents = calcOrderHeldRefundCents(order);
+  const totalCents = Number((order && order.totalCents) || 0);
+  const netPaidCents = Math.max(0, totalCents - refundedCents);
+  const canResubmitRedFlushed =
+    x.state === "RED_FLUSHED" && netPaidCents > 0 && heldRefundCents === 0;
+  let stateText = ui.label("invoiceState", x.state);
+  let stateClass = invoiceStateClass(x.state);
+  if (x.state === "RED_FLUSHED") {
+    if (canResubmitRedFlushed) {
+      stateText = "原发票已红冲 · 可按剩余实付净额重开";
+      stateClass = "tag-orange";
+    } else if (netPaidCents > 0 && heldRefundCents > 0) {
+      stateText = "原发票已红冲 · 售后完结后可重开";
+    } else {
+      stateText = "已完成红冲（全额退款）";
+    }
+  }
   return Object.assign({}, x, {
     amountText: money(x.amountCents),
-    stateText: ui.label("invoiceState", x.state),
-    stateClass: invoiceStateClass(x.state),
+    stateText,
+    stateClass,
     invoiceTypeText: ui.label("invoiceType", x.invoiceType),
     buyerKindText: ui.label("buyerKind", x.buyerKind),
     issuedText: ui.timeText(x.issuedAt),
     redFlushedText: ui.timeText(x.redFlushedAt),
-    canResubmit: x.state === "REJECTED" || x.state === "RED_FLUSHED",
+    canResubmit: x.state === "REJECTED" || canResubmitRedFlushed,
+    isRedFlushedResubmit: canResubmitRedFlushed,
+    netPaidText: money(netPaidCents),
+    refundedText: refundedCents > 0 ? money(refundedCents) : "",
   });
 }
 
@@ -186,6 +229,8 @@ function decorateOrderDetail(o, orderShipments) {
       ? o.goodsCents
       : o.totalCents;
   const freightCents = o.freightCents || 0;
+  const refundedCents = calcOrderRefundedCents(o);
+  const netInvoiceableCents = Math.max(0, Number(o.totalCents || 0) - refundedCents);
   const displayState =
     o.state === "ACTIVE" ? ui.orderStateText(o) : state(o.state);
   return Object.assign({}, o, {
@@ -198,6 +243,10 @@ function decorateOrderDetail(o, orderShipments) {
     goodsText: money(goodsCents),
     freightText: money(freightCents),
     totalText: money(o.totalCents),
+    refundedCents,
+    refundedText: refundedCents > 0 ? money(refundedCents) : "",
+    netInvoiceableCents,
+    netInvoiceableText: money(netInvoiceableCents),
     createdText: ui.timeText(o.createdAt),
     payDeadlineText: ui.timeText(o.payDeadline || o.expiresAt),
     isPickup,
@@ -309,6 +358,7 @@ Page({
     refunds: [],
     invoice: null,
     invoiceProfiles: [],
+    invoiceLoadError: "",
     merchantSellerType: "",
     shopServicePhone: "",
     invoiceFormOpen: false,
@@ -348,19 +398,32 @@ Page({
   noop() {},
   load() {
     return run(this, async () => {
-      const [o, h, sh, pa, af, invs, profs] = await Promise.all([
+      const [o, h, sh, pa, af, invSettled, profSettled] = await Promise.all([
         api.request("/api/resources/orders/" + this.data.id),
         api.request("/api/health"),
         api.all("shipments"),
         api.all("payments"),
         api.all("aftersales"),
-        Promise.resolve()
-          .then(() => api.all("invoices"))
-          .catch(() => []),
-        Promise.resolve()
-          .then(() => api.all("invoiceProfiles"))
-          .catch(() => []),
+        Promise.allSettled([Promise.resolve().then(() => api.all("invoices"))]),
+        Promise.allSettled([
+          Promise.resolve().then(() => api.all("invoiceProfiles")),
+        ]),
       ]);
+      const invEntry = invSettled[0];
+      const profEntry = profSettled[0];
+      const invs =
+        invEntry.status === "fulfilled" && Array.isArray(invEntry.value)
+          ? invEntry.value
+          : [];
+      const profs =
+        profEntry.status === "fulfilled" && Array.isArray(profEntry.value)
+          ? profEntry.value
+          : [];
+      const invoiceLoadError =
+        invEntry.status === "rejected"
+          ? (invEntry.reason && invEntry.reason.message) ||
+            "电子发票状态加载失败，请点击重试"
+          : "";
       let merchantSellerType = "";
       let shopServicePhone = "";
       if (o && o.merchantId) {
@@ -401,8 +464,9 @@ Page({
               amountText: calcAfterSalesAmountText(x),
             }),
           ),
-        invoice: decorateInvoice(rawInvoice),
+        invoice: decorateInvoice(rawInvoice, o),
         invoiceProfiles: activeProfiles,
+        invoiceLoadError,
         merchantSellerType,
         shopServicePhone,
         logisticsTrackingConfigured: Boolean(h.logisticsTrackingConfigured),

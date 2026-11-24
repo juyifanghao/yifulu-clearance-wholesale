@@ -3,7 +3,12 @@ import type { SellerType } from "../../types";
 export type StorefrontScene = "ALL" | "WHOLESALE" | "CLEARANCE";
 export type StorefrontSort = "RECOMMENDED" | "PRICE_ASC" | "PRICE_DESC" | "MOQ_ASC";
 export type StorefrontPageView = "market" | "product" | "shop" | "buyer-center";
-export type BuyerCenterTab = "orders" | "quotes" | "aftersales" | "invoices";
+export type BuyerCenterTab =
+  | "orders"
+  | "quotes"
+  | "aftersales"
+  | "invoices"
+  | "addresses";
 export type BuyerOrderBucket =
   | "ALL"
   | "PENDING_PAY"
@@ -79,6 +84,8 @@ export interface SiblingSkuItem {
   tiers: WholesaleTierItem[];
   priceCents: number;
   mixedGroupId?: string;
+  fulfillmentMode?: string;
+  deliveryFeeCents?: number;
   available: number;
   availability: string;
 }
@@ -127,6 +134,7 @@ export interface CatalogDetail extends CatalogItem {
 export interface ShopDetail {
   merchantId: string;
   sellerType?: SellerType | string;
+  legalName?: string;
   shopName: string;
   logoRef?: string;
   intro?: string;
@@ -256,6 +264,23 @@ export interface CheckoutQuoteView {
   freightCents: number;
   totalCents: number;
   expiresAt: string;
+  fromCart?: boolean;
+}
+
+export interface CheckoutPriceSnapshot {
+  quoteId: string;
+  goodsCents: number;
+  freightCents: number;
+  totalCents: number;
+}
+
+export interface CheckoutPriceDiffNotice {
+  prevGoodsCents: number;
+  prevFreightCents: number;
+  prevTotalCents: number;
+  nextGoodsCents: number;
+  nextFreightCents: number;
+  nextTotalCents: number;
 }
 
 export interface BuyerOrder {
@@ -431,7 +456,10 @@ export interface InvoiceRequestItem {
   invoiceNo?: string;
   evidenceId?: string;
   rejectReason?: string;
+  redFlushReason?: string;
   redFlushInvoiceNo?: string;
+  redFlushEvidenceId?: string;
+  redFlushedAt?: string;
   issuedAt?: string;
   createdAt?: string;
 }

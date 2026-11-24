@@ -103,6 +103,7 @@ const labels = {
   SUSPENDED: "已下架",
   CONSUMED: "已下单",
   ISSUED: "商家已报价",
+  QUOTED: "商家已报价",
   ACCEPTED: "已确认报价",
   REQUESTED: "待商家报价",
   EXPIRED: "已过期",

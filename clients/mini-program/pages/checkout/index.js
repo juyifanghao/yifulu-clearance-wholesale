@@ -30,14 +30,80 @@ function persistContactDraft(receiver, phone, address) {
   } catch (ignored) {}
 }
 
+function buildDisclosureView(opts) {
+  const sellerType = (opts && opts.sellerType) || "";
+  const legalName = (opts && opts.shopLegalName) || "";
+  const shopName = (opts && opts.shopName) || "";
+  const modes = Array.isArray(opts && opts.fulfillmentModes)
+    ? opts.fulfillmentModes
+    : [];
+  const method = (opts && opts.method) || "SHIP";
+  const quote = (opts && opts.quote) || null;
+  const displayEntity = legalName || shopName || "认证入驻商家";
+
+  const sellerSubject =
+    sellerType === "SELF_OPERATED"
+      ? (legalName ? "平台自营主体「" + legalName + "」" : "平台自营主体") +
+        "销售并收款"
+      : "认证入驻商家「" +
+        displayEntity +
+        "」销售，当前委托平台统一收款代付";
+
+  const hasDropship = modes.includes("SUPPLIER_DROPSHIP");
+  const hasWarehouse =
+    modes.includes("COMPANY_WAREHOUSE") ||
+    modes.some((m) => m && m !== "SUPPLIER_DROPSHIP" && m !== "PICKUP");
+  let fulfillmentSubject = "商家自有仓现货直发";
+  if (method === "PICKUP") {
+    fulfillmentSubject = "买家到店凭 8 位提货码自提";
+  } else if (hasWarehouse && hasDropship) {
+    fulfillmentSubject =
+      "含自有仓现货与厂家直发商品，下单后将分包裹发出并分别回传单号";
+  } else if (hasDropship) {
+    fulfillmentSubject = "源头合作厂家直发";
+  }
+
+  let freightRule = "按收货地区与商品运费规则实时核定，提交订单后锁价";
+  if (quote) {
+    const fText =
+      Number(quote.freightCents || 0) === 0
+        ? "¥0.00 包邮/免运费"
+        : "¥" + money(quote.freightCents);
+    freightRule =
+      fText + "（按收货地区与商品运费规则实时核定，提交订单后锁价）";
+  } else if (method === "PICKUP") {
+    freightRule = "¥0.00 门店自提免运费（提交订单后锁价）";
+  }
+
+  const invoiceRule =
+    sellerType === "SELF_OPERATED"
+      ? "支持在线申请电子普通发票 / 增值税专用发票（由自营主体开具）"
+      : "入驻商家订单由销售方「" +
+        displayEntity +
+        "」自行开票，平台不代开发票，请联系卖家索取";
+
+  return {
+    sellerSubject,
+    fulfillmentSubject,
+    freightRule,
+    invoiceRule,
+  };
+}
+
 Page({
   data: {
     selections: [],
+    fromCart: false,
     previewItems: [],
     estGoodsText: "",
     hasNegotiated: false,
     canChooseAddress: typeof wx.chooseAddress === "function",
     shopName: "",
+    shopLegalName: "",
+    sellerType: "",
+    fulfillmentModes: [],
+    disclosureView: null,
+    detailLoadError: "",
     shopMeta: null,
     shopPickupAddress: "",
     shopPhone: "",
@@ -52,6 +118,9 @@ Page({
     phone: "",
     address: "",
     quote: null,
+    lastShownQuote: null,
+    quoteDirty: false,
+    priceDiffNotice: null,
     busy: false,
     error: "",
     errorRef: "",
@@ -59,9 +128,11 @@ Page({
   },
   onLoad() {
     const selections = wx.getStorageSync("market.checkout.selections") || [];
+    const fromCart = Boolean(wx.getStorageSync("market.checkout.fromCart"));
     const savedContact = wx.getStorageSync("market.checkout.contact");
     const init = {
       selections,
+      fromCart,
       canChooseAddress: typeof wx.chooseAddress === "function",
     };
     if (savedContact && typeof savedContact === "object") {
@@ -116,21 +187,41 @@ Page({
       }
     }, 480);
   },
+  retryLoadContext() {
+    if (this.data.selections && this.data.selections.length) {
+      return this.loadContext(this.data.selections);
+    }
+    return Promise.resolve();
+  },
   async loadContext(selections) {
     try {
-      const details = await Promise.all(
+      const settled = await Promise.allSettled(
         selections.map((s) =>
-          api
-            .request("/api/catalog/" + encodeURIComponent(s.listingId))
-            .catch(() => null),
+          api.request("/api/catalog/" + encodeURIComponent(s.listingId)),
         ),
       );
+      let failedCount = 0;
+      const details = settled.map((entry) => {
+        if (entry.status === "fulfilled" && entry.value) {
+          return entry.value;
+        }
+        failedCount++;
+        return null;
+      });
       const valid = details.filter(Boolean);
+      const detailLoadError =
+        failedCount > 0
+          ? "商品详情或自提网点加载异常，请点击重新加载"
+          : "";
       let estGoodsCents = 0;
       let hasPriceEstimate = false;
       let hasNegotiated = false;
+      const fulfillmentModes = [];
       const previewItems = selections.map((s, idx) => {
         const d = details[idx];
+        if (d && d.fulfillmentMode && !fulfillmentModes.includes(d.fulfillmentMode)) {
+          fulfillmentModes.push(d.fulfillmentMode);
+        }
         const unit = d
           ? d.scene === "CLEARANCE"
             ? d.saleMode === "TAKE_ALL"
@@ -168,11 +259,13 @@ Page({
       });
       let allowShip = true;
       let allowPickup = true;
-      for (const d of valid) {
-        const methods = d.deliveryMethods || [];
-        if (methods.length) {
-          if (!methods.includes("SHIP")) allowShip = false;
-          if (!methods.includes("PICKUP")) allowPickup = false;
+      if (valid.length > 0 && failedCount === 0) {
+        for (const d of valid) {
+          const methods = d.deliveryMethods || [];
+          if (methods.length) {
+            if (!methods.includes("SHIP")) allowShip = false;
+            if (!methods.includes("PICKUP")) allowPickup = false;
+          }
         }
       }
       const deliveryMethods = [];
@@ -183,6 +276,7 @@ Page({
       if (!deliveryMethods.includes(method)) method = deliveryMethods[0];
 
       let shopName = (valid[0] && valid[0].merchantName) || "";
+      let shopLegalName = "";
       let sellerType = (valid[0] && valid[0].sellerType) || "";
       let shopPickupAddress = "";
       let shopPhone = "";
@@ -196,6 +290,7 @@ Page({
           .catch(() => null);
         if (shop) {
           shopName = shop.shopName || shopName;
+          shopLegalName = shop.legalName || "";
           sellerType = shop.sellerType || sellerType;
           shopPickupAddress = shop.pickupAddress || "";
           shopPhone = shop.servicePhone || "";
@@ -208,11 +303,24 @@ Page({
         rawPoints,
         this.data.pickupPointId,
       );
+      const disclosureView = buildDisclosureView({
+        sellerType,
+        shopLegalName,
+        shopName,
+        fulfillmentModes,
+        method,
+        quote: this.data.quote,
+      });
       this.setData({
         previewItems,
+        detailLoadError,
         estGoodsText: hasPriceEstimate ? money(estGoodsCents) : "",
         hasNegotiated,
         shopName,
+        shopLegalName,
+        sellerType,
+        fulfillmentModes,
+        disclosureView,
         shopMeta: sellerType ? { sellerType } : null,
         shopPickupAddress,
         shopPhone,
@@ -231,12 +339,20 @@ Page({
       ) {
         await this.preview();
       }
-    } catch (ignored) {
-      /* 摘要辅助查询失败不阻断服务端 checkout.preview 主链路。 */
+    } catch (err) {
+      this.setData({
+        detailLoadError:
+          (err && err.message) || "结算上下文加载失败，请点击重新加载",
+      });
     }
   },
   input(e) {
-    const patch = Object.assign(form(e), { quote: null });
+    const patch = Object.assign(form(e), {
+      quote: null,
+      lastShownQuote: null,
+      quoteDirty: false,
+      priceDiffNotice: null,
+    });
     this.setData(patch);
     persistContactDraft(this.data.receiver, this.data.phone, this.data.address);
     this.schedulePreview();
@@ -257,7 +373,15 @@ Page({
           .join("");
         const address = fullAddr || this.data.address || "";
         persistContactDraft(receiver, phone, address);
-        this.setData({ receiver, phone, address, quote: null });
+        this.setData({
+          receiver,
+          phone,
+          address,
+          quote: null,
+          lastShownQuote: null,
+          quoteDirty: false,
+          priceDiffNotice: null,
+        });
         if (this.canAutoPreview()) {
           this.preview();
         }
@@ -273,12 +397,24 @@ Page({
       this.data.pickupPoints,
       this.data.pickupPointId,
     );
+    const disclosureView = buildDisclosureView({
+      sellerType: this.data.sellerType,
+      shopLegalName: this.data.shopLegalName,
+      shopName: this.data.shopName,
+      fulfillmentModes: this.data.fulfillmentModes,
+      method: next,
+      quote: null,
+    });
     this.setData({
       method: next,
       pickupPoints: list,
       pickupPointId: chosenId,
       selectedPickupPoint: selected,
+      disclosureView,
       quote: null,
+      lastShownQuote: null,
+      quoteDirty: false,
+      priceDiffNotice: null,
     });
     if (this.canAutoPreview()) {
       return this.preview();
@@ -312,6 +448,9 @@ Page({
       pickupPointId: chosenId,
       selectedPickupPoint: selected,
       quote: null,
+      lastShownQuote: null,
+      quoteDirty: false,
+      priceDiffNotice: null,
     });
     if (this.data.method === "PICKUP" && (hadQuote || hasContact)) {
       return this.preview();
@@ -323,6 +462,7 @@ Page({
       clearTimeout(this._previewTimer);
       this._previewTimer = null;
     }
+    const prevShown = this.data.lastShownQuote;
     return run(this, async () => {
       let payload;
       if (this.data.method === "PICKUP") {
@@ -331,6 +471,7 @@ Page({
           const pointId = this.data.pickupPointId || points[0].id;
           payload = {
             selections: this.data.selections,
+            fromCart: Boolean(this.data.fromCart),
             pickupPointId: pointId,
             delivery: {
               method: "PICKUP",
@@ -347,6 +488,7 @@ Page({
             "到店自提";
           payload = {
             selections: this.data.selections,
+            fromCart: Boolean(this.data.fromCart),
             delivery: {
               method: "PICKUP",
               receiver: this.data.receiver,
@@ -358,6 +500,7 @@ Page({
       } else {
         payload = {
           selections: this.data.selections,
+          fromCart: Boolean(this.data.fromCart),
           delivery: {
             method: "SHIP",
             receiver: this.data.receiver,
@@ -386,19 +529,53 @@ Page({
         });
       });
       const qDelivery = q.delivery || payload.delivery;
+      let priceDiffNotice = null;
+      if (
+        prevShown &&
+        (Number(q.goodsCents) !== Number(prevShown.goodsCents) ||
+          Number(q.freightCents) !== Number(prevShown.freightCents) ||
+          Number(q.totalCents) !== Number(prevShown.totalCents))
+      ) {
+        priceDiffNotice = {
+          prevGoodsText: money(prevShown.goodsCents),
+          prevFreightText: money(prevShown.freightCents),
+          prevTotalText: money(prevShown.totalCents),
+          nextGoodsText: money(q.goodsCents),
+          nextFreightText: money(q.freightCents),
+          nextTotalText: money(q.totalCents),
+        };
+      }
+      const decoratedQuote = Object.assign({}, q, {
+        delivery: qDelivery,
+        goodsText: money(q.goodsCents),
+        freightText: money(q.freightCents),
+        totalText: money(q.totalCents),
+        expiresText: ui.timeText(q.expiresAt),
+        deliveryText:
+          qDelivery.method === "PICKUP"
+            ? "门店自提"
+            : ui.label("delivery", qDelivery.method || this.data.method),
+        lines,
+      });
+      const disclosureView = buildDisclosureView({
+        sellerType: this.data.sellerType,
+        shopLegalName: this.data.shopLegalName,
+        shopName: this.data.shopName,
+        fulfillmentModes: this.data.fulfillmentModes,
+        method: qDelivery.method || this.data.method,
+        quote: decoratedQuote,
+      });
       this.setData({
-        quote: Object.assign({}, q, {
-          delivery: qDelivery,
-          goodsText: money(q.goodsCents),
-          freightText: money(q.freightCents),
-          totalText: money(q.totalCents),
-          expiresText: ui.timeText(q.expiresAt),
-          deliveryText:
-            qDelivery.method === "PICKUP"
-              ? "门店自提"
-              : ui.label("delivery", qDelivery.method || this.data.method),
-          lines,
-        }),
+        quote: decoratedQuote,
+        lastShownQuote: {
+          id: q.id,
+          goodsCents: q.goodsCents,
+          freightCents: q.freightCents,
+          totalCents: q.totalCents,
+        },
+        quoteDirty: false,
+        priceDiffNotice,
+        disclosureView,
       });
     });
   },
@@ -407,8 +584,20 @@ Page({
     if (!this.data.quote) {
       if (!this.data.selections || !this.data.selections.length) return;
       await this.preview();
-      if (!this.data.quote || this.data.error) return;
+      return;
     }
+    if (this.data.quoteDirty) {
+      await this.preview();
+      if (this.data.error || !this.data.quote || this.data.priceDiffNotice) {
+        return;
+      }
+    }
+    const shownBeforePlace = this.data.lastShownQuote || {
+      id: this.data.quote.id,
+      goodsCents: Number(this.data.quote.goodsCents || 0),
+      freightCents: Number(this.data.quote.freightCents || 0),
+      totalCents: Number(this.data.quote.totalCents || 0),
+    };
     let staleQuote = false;
     await run(this, async () => {
       try {
@@ -417,7 +606,18 @@ Page({
           { checkoutQuoteId: this.data.quote.id },
           "place." + this.data.quote.id,
         );
+        const placedFromCart = Boolean(this.data.fromCart);
         wx.removeStorageSync("market.checkout.selections");
+        wx.removeStorageSync("market.checkout.fromCart");
+        if (placedFromCart && api && typeof api.request === "function") {
+          Promise.resolve()
+            .then(() => api.request("/api/cart"))
+            .then((c) => {
+              if (c) ui.syncCartBadge(c);
+            })
+            .catch(() => {});
+        }
+        this.setData({ priceDiffNotice: null });
         ui.go("/pages/order/index?id=" + encodeURIComponent(result.id), {
           redirect: true,
         });
@@ -436,11 +636,13 @@ Page({
       }
     });
     if (staleQuote) {
-      this.setData({ quote: null });
+      this.setData({ quote: null, lastShownQuote: shownBeforePlace });
       await this.preview();
       if (!this.data.error && typeof wx.showToast === "function") {
         wx.showToast({
-          title: "报价已刷新，请确认最新金额后再次提交",
+          title: this.data.priceDiffNotice
+            ? "价格或运费已更新，请核对后再次提交"
+            : "结算报价已刷新，请确认后再次提交",
           icon: "none",
         });
       }

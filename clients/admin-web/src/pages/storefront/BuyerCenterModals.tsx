@@ -3,6 +3,7 @@ import type {
   BuyerOrder,
   BuyerShipment,
   InvoiceProfileItem,
+  InvoiceRequestItem,
   TrackingResultView,
 } from "./storefrontTypes";
 import {
@@ -112,12 +113,14 @@ export function TrackingDetailModal({
 
 export function InvoiceRequestModal({
   order,
+  existingInvoice = null,
   profiles,
   onClose,
   onSubmitted,
   onNotify,
 }: {
   order: BuyerOrder | null;
+  existingInvoice?: InvoiceRequestItem | null;
   profiles: InvoiceProfileItem[];
   onClose: () => void;
   onSubmitted: () => Promise<void>;
@@ -141,8 +144,21 @@ export function InvoiceRequestModal({
   useEffect(() => {
     if (!order) return;
     setModalError("");
-    setSelectedProfileId(profiles.length > 0 ? profiles[0].id : "NEW");
-  }, [order, profiles]);
+    const matchedProfile = existingInvoice
+      ? profiles.find(
+          (p) =>
+            p.title === existingInvoice.title &&
+            p.invoiceType === existingInvoice.invoiceType,
+        )
+      : undefined;
+    setSelectedProfileId(
+      matchedProfile
+        ? matchedProfile.id
+        : profiles.length > 0
+          ? profiles[0].id
+          : "NEW",
+    );
+  }, [order, existingInvoice, profiles]);
 
   useEffect(() => {
     if (!order) return;
@@ -155,7 +171,10 @@ export function InvoiceRequestModal({
 
   if (!order) return null;
 
-  const invoiceableCents = Math.max(0, order.totalCents - orderRefundedCents(order));
+  const refundedCents = orderRefundedCents(order);
+  const invoiceableCents = Math.max(0, order.totalCents - refundedCents);
+  const isRedFlushedResubmit = existingInvoice?.state === "RED_FLUSHED";
+  const isRejectedResubmit = existingInvoice?.state === "REJECTED";
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
@@ -184,7 +203,12 @@ export function InvoiceRequestModal({
           profileId: savedProfile.id,
         });
       }
-      onNotify("电子发票申请已提交，财务开具后可直接下载 PDF", "success");
+      onNotify(
+        isRedFlushedResubmit
+          ? "已按剩余实付净额重新提交开票申请，财务开具后可下载新票"
+          : "电子发票申请已提交，财务开具后可直接下载 PDF",
+        "success",
+      );
       onClose();
       await onSubmitted();
     } catch (cause) {
@@ -194,17 +218,23 @@ export function InvoiceRequestModal({
     }
   };
 
+  const modalTitle = isRedFlushedResubmit
+    ? `按剩余实付净额重申发票（订单 ${shortDocNo(order.id)}）`
+    : isRejectedResubmit
+      ? `重新申请电子发票（订单 ${shortDocNo(order.id)}）`
+      : `申请电子发票（订单 ${shortDocNo(order.id)}）`;
+
   return (
     <div className="sf-modal-backdrop" onClick={onClose}>
       <div
         className="sf-compact-modal"
         role="dialog"
         aria-modal="true"
-        aria-label="申请电子发票"
+        aria-label={modalTitle}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="sf-compact-modal-head">
-          <h3>申请电子发票（订单 {shortDocNo(order.id)}）</h3>
+          <h3>{modalTitle}</h3>
           <button
             type="button"
             className="sf-modal-close"
@@ -215,9 +245,39 @@ export function InvoiceRequestModal({
           </button>
         </div>
         <form className="sf-compact-modal-body" onSubmit={handleSubmit}>
-          <p className="sf-modal-subtext">
-            可开票金额：<b>¥{formatYuan(invoiceableCents)}</b>
-          </p>
+          {isRedFlushedResubmit || refundedCents > 0 ? (
+            <div className="sf-inv-net-summary">
+              <div className="sf-inv-net-row">
+                <span>原订单应付总额</span>
+                <b>¥{formatYuan(order.totalCents)}</b>
+              </div>
+              {refundedCents > 0 && (
+                <div className="sf-inv-net-row">
+                  <span>已退款冲减金额</span>
+                  <b>- ¥{formatYuan(refundedCents)}</b>
+                </div>
+              )}
+              <div className="sf-inv-net-row is-total">
+                <span>本次可开票实付净额</span>
+                <strong>¥{formatYuan(invoiceableCents)}</strong>
+              </div>
+              {existingInvoice?.invoiceNo && (
+                <small className="sf-inv-net-audit">
+                  原发票号 {existingInvoice.invoiceNo} 已完成红冲
+                  {existingInvoice.redFlushInvoiceNo
+                    ? `（红字票号 ${existingInvoice.redFlushInvoiceNo}）`
+                    : ""}
+                  {existingInvoice.redFlushReason
+                    ? ` · 红冲原因：${existingInvoice.redFlushReason}`
+                    : ""}
+                </small>
+              )}
+            </div>
+          ) : (
+            <p className="sf-modal-subtext">
+              本次可开票实付净额：<b>¥{formatYuan(invoiceableCents)}</b>
+            </p>
+          )}
 
           {profiles.length > 0 && (
             <label className="sf-block-field">
@@ -359,9 +419,13 @@ export function InvoiceRequestModal({
             <button
               type="submit"
               className="sf-btn sf-btn-primary"
-              disabled={submitting}
+              disabled={submitting || invoiceableCents <= 0}
             >
-              {submitting ? "正在提交…" : "提交开票申请"}
+              {submitting
+                ? "正在提交…"
+                : isRedFlushedResubmit
+                  ? "按剩余实付净额重申发票"
+                  : "提交开票申请"}
             </button>
           </div>
         </form>

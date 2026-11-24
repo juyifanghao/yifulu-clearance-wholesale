@@ -41,31 +41,153 @@ const EMPTY_STATS: BuyerLiveStats = {
   activeInquiries: 0,
 };
 
+type ParsedStorefrontRoute =
+  | { view: "market" }
+  | { view: "product"; listingId: string }
+  | { view: "shop"; merchantId: string }
+  | { view: "buyer-center"; buyerTab: BuyerCenterTab };
+
+function safeDecode(segment: string): string {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
+}
+
+function buyerTabFromSegment(seg: string): BuyerCenterTab | null {
+  switch (seg) {
+    case "orders":
+      return "orders";
+    case "inquiries":
+    case "quotes":
+      return "quotes";
+    case "aftersales":
+      return "aftersales";
+    case "invoices":
+      return "invoices";
+    case "addresses":
+      return "addresses";
+    default:
+      return null;
+  }
+}
+
+function buyerTabToHashSegment(tab: BuyerCenterTab): string {
+  if (tab === "quotes") return "inquiries";
+  return tab;
+}
+
+function buildBuyerHash(tab: BuyerCenterTab): string {
+  return `#market/buyer/${buyerTabToHashSegment(tab)}`;
+}
+
+function parseStorefrontHash(rawHash: string): ParsedStorefrontRoute | null {
+  const hash = (rawHash || "").trim();
+  if (
+    hash === "#merchant" ||
+    hash === "#supplier" ||
+    hash === "#platform"
+  ) {
+    return null;
+  }
+  if (!hash || hash === "#" || hash === "#market" || hash === "#buyer") {
+    return { view: "market" };
+  }
+  if (!hash.startsWith("#market/")) {
+    return { view: "market" };
+  }
+  const rest = hash.slice("#market/".length);
+  const slashIdx = rest.indexOf("/");
+  const kind = slashIdx === -1 ? rest : rest.slice(0, slashIdx);
+  const param = slashIdx === -1 ? "" : rest.slice(slashIdx + 1).split("?")[0];
+
+  if (kind === "product" && param) {
+    const listingId = safeDecode(param).trim();
+    if (listingId) {
+      return { view: "product", listingId };
+    }
+  }
+  if (kind === "shop" && param) {
+    const merchantId = safeDecode(param).trim();
+    if (merchantId) {
+      return { view: "shop", merchantId };
+    }
+  }
+  if (kind === "buyer") {
+    const tab = buyerTabFromSegment(safeDecode(param).trim() || "orders");
+    return { view: "buyer-center", buyerTab: tab ?? "orders" };
+  }
+  return { view: "market" };
+}
+
+function pushStorefrontHash(targetHash: string): void {
+  if (typeof window === "undefined") return;
+  if (window.location.hash !== targetHash) {
+    window.history.pushState(null, "", targetHash);
+  }
+}
+
+function replaceStorefrontHash(targetHash: string): void {
+  if (typeof window === "undefined") return;
+  if (window.location.hash !== targetHash) {
+    window.history.replaceState(null, "", targetHash);
+  }
+}
+
 export function StorefrontApp({
   user,
+  sessionChecking = false,
   onUserChange,
   onSwitchWorkspace,
   onLogout,
   onNotify,
 }: {
   user: LiveUser | null;
+  sessionChecking?: boolean;
   onUserChange: (next: LiveUser | null) => void;
   onSwitchWorkspace: (workspace: Workspace) => void;
   onLogout: () => Promise<void>;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
 }) {
+  const [bootRoute] = useState<ParsedStorefrontRoute>(() => {
+    const raw =
+      typeof window !== "undefined" ? window.location.hash : "#market";
+    return parseStorefrontHash(raw) ?? { view: "market" };
+  });
+  const initialRawHashRef = useRef(
+    typeof window !== "undefined" ? window.location.hash : "#market",
+  );
+  const suppressMountResetRef = useRef(
+    typeof window !== "undefined" &&
+      window.location.hash.startsWith("#market/"),
+  );
+
+  const [localSessionChecking, setLocalSessionChecking] = useState<boolean>(
+    () => Boolean(!user && storefrontApi.hasSessionToken()),
+  );
+  const effectiveSessionChecking = Boolean(
+    sessionChecking || (!user && localSessionChecking),
+  );
+
   const [categories, setCategories] = useState<CategoryOption[]>([]);
   const [allItems, setAllItems] = useState<CatalogItem[]>([]);
   const [catalogLoading, setCatalogLoading] = useState(true);
   const [catalogError, setCatalogError] = useState("");
 
-  const [pageView, setPageView] = useState<StorefrontPageView>("market");
+  const [pageView, setPageView] = useState<StorefrontPageView>(
+    () => bootRoute.view,
+  );
   const [productReturnView, setProductReturnView] =
     useState<"market" | "shop" | "buyer-center">("market");
   const savedScrollYRef = useRef(0);
 
-  const [activeShopId, setActiveShopId] = useState("");
-  const [buyerTab, setBuyerTab] = useState<BuyerCenterTab>("orders");
+  const [activeShopId, setActiveShopId] = useState(() =>
+    bootRoute.view === "shop" ? bootRoute.merchantId : "",
+  );
+  const [buyerTab, setBuyerTab] = useState<BuyerCenterTab>(() =>
+    bootRoute.view === "buyer-center" ? bootRoute.buyerTab : "orders",
+  );
   const [buyerOrderBucket, setBuyerOrderBucket] =
     useState<BuyerOrderBucket>("ALL");
   const [buyerInquirySubTab, setBuyerInquirySubTab] =
@@ -85,8 +207,14 @@ export function StorefrontApp({
   const [pickupOnly, setPickupOnly] = useState(false);
   const [sortBy, setSortBy] = useState<StorefrontSort>("RECOMMENDED");
 
-  // Full-page Product Detail + Drawers / Modals
+  // Full-page Product Detail + Cold-load hydration
   const [detailItem, setDetailItem] = useState<CatalogItem | null>(null);
+  const [coldProductId, setColdProductId] = useState<string>(() =>
+    bootRoute.view === "product" ? bootRoute.listingId : "",
+  );
+  const [coldProductLoading, setColdProductLoading] = useState<boolean>(
+    () => bootRoute.view === "product",
+  );
   const [detailInitialAction, setDetailInitialAction] = useState<
     "bid" | undefined
   >(undefined);
@@ -109,8 +237,181 @@ export function StorefrontApp({
   const pendingAfterLoginRef = useRef<((loggedUser: LiveUser) => void) | null>(
     null,
   );
+  const pendingBuyerRouteAuthRef = useRef(false);
 
   const [openShopModal, setOpenShopModal] = useState(false);
+
+  // Resolve local token session probe cleanly on cold-load
+  useEffect(() => {
+    if (user) {
+      setLocalSessionChecking(false);
+      return;
+    }
+    if (!storefrontApi.hasSessionToken()) {
+      setLocalSessionChecking(false);
+      return;
+    }
+    let cancelled = false;
+    setLocalSessionChecking(true);
+    storefrontApi
+      .me()
+      .then((loadedUser) => {
+        if (cancelled) return;
+        onUserChange(loadedUser);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (!cancelled) {
+          setLocalSessionChecking(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [user, onUserChange]);
+
+  useEffect(() => {
+    const onExpired = () => setLocalSessionChecking(false);
+    window.addEventListener("market-auth-expired", onExpired);
+    return () => window.removeEventListener("market-auth-expired", onExpired);
+  }, []);
+
+  // Preserve deep-linked #market/... hash on initial mount if parent App resets to #market
+  useEffect(() => {
+    if (!suppressMountResetRef.current) return;
+    const savedHash = initialRawHashRef.current;
+    const timer = window.setTimeout(() => {
+      if (
+        suppressMountResetRef.current &&
+        window.location.hash === "#market" &&
+        savedHash.startsWith("#market/")
+      ) {
+        replaceStorefrontHash(savedHash);
+      }
+      suppressMountResetRef.current = false;
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  // Sync Browser Back / Forward & direct hash edits (#market/...)
+  useEffect(() => {
+    const syncFromLocation = () => {
+      const currentHash = window.location.hash;
+      if (
+        suppressMountResetRef.current &&
+        currentHash === "#market" &&
+        initialRawHashRef.current.startsWith("#market/")
+      ) {
+        replaceStorefrontHash(initialRawHashRef.current);
+        suppressMountResetRef.current = false;
+        return;
+      }
+      const parsed = parseStorefrontHash(currentHash);
+      if (!parsed) return;
+
+      if (parsed.view === "market") {
+        setPageView("market");
+        setActiveShopId("");
+        setColdProductId("");
+        setColdProductLoading(false);
+        return;
+      }
+      if (parsed.view === "product") {
+        setPageView("product");
+        setDetailInitialAction(undefined);
+        setDetailItem((prev) =>
+          prev && prev.id === parsed.listingId ? prev : null,
+        );
+        setColdProductId(parsed.listingId);
+        return;
+      }
+      if (parsed.view === "shop") {
+        setActiveShopId(parsed.merchantId);
+        setPageView("shop");
+        setColdProductId("");
+        setColdProductLoading(false);
+        return;
+      }
+      if (parsed.view === "buyer-center") {
+        setBuyerTab(parsed.buyerTab);
+        setPageView("buyer-center");
+        setColdProductId("");
+        setColdProductLoading(false);
+      }
+    };
+
+    window.addEventListener("popstate", syncFromLocation);
+    window.addEventListener("hashchange", syncFromLocation);
+    return () => {
+      window.removeEventListener("popstate", syncFromLocation);
+      window.removeEventListener("hashchange", syncFromLocation);
+    };
+  }, []);
+
+  // Cold-load & refresh (F5) hydration for #market/product/<listingId>
+  useEffect(() => {
+    if (!coldProductId) return;
+    if (detailItem && detailItem.id === coldProductId) {
+      setColdProductId("");
+      setColdProductLoading(false);
+      return;
+    }
+    const cachedHit = allItems.find((item) => item.id === coldProductId);
+    if (cachedHit) {
+      setDetailItem(cachedHit);
+      setColdProductId("");
+      setColdProductLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setColdProductLoading(true);
+    storefrontApi
+      .loadCatalogDetail(coldProductId)
+      .then((loaded) => {
+        if (cancelled) return;
+        setDetailItem(loaded);
+        setColdProductId("");
+        setColdProductLoading(false);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        onNotify("该商品已下架或不存在", "warning");
+        setColdProductId("");
+        setColdProductLoading(false);
+        setDetailItem(null);
+        setPageView("market");
+        replaceStorefrontHash("#market");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [allItems, coldProductId, detailItem, onNotify]);
+
+  // Guard #market/buyer/* ONLY after effectiveSessionChecking finishes!
+  useEffect(() => {
+    if (pageView !== "buyer-center") {
+      pendingBuyerRouteAuthRef.current = false;
+      return;
+    }
+    if (effectiveSessionChecking || user) {
+      pendingBuyerRouteAuthRef.current = false;
+      return;
+    }
+    if (!pendingBuyerRouteAuthRef.current) {
+      pendingBuyerRouteAuthRef.current = true;
+      const targetTab = buyerTab;
+      pendingAfterLoginRef.current = () => {
+        setBuyerTab(targetTab);
+        setPageView("buyer-center");
+        replaceStorefrontHash(buildBuyerHash(targetTab));
+      };
+      setAuthModal({
+        open: true,
+        mode: "login",
+        prompt: "请登录会员账号后查看采购订单、议价看货与发票记录",
+      });
+    }
+  }, [buyerTab, effectiveSessionChecking, pageView, user]);
 
   // 150ms debounced live keyword filtering + instant clear when empty
   useEffect(() => {
@@ -132,6 +433,10 @@ export function StorefrontApp({
       if (authModal.open) {
         pendingAfterLoginRef.current = null;
         setAuthModal({ open: false, mode: "login", prompt: "" });
+        if (pageView === "buyer-center" && !user) {
+          setPageView("market");
+          replaceStorefrontHash("#market");
+        }
         return;
       }
       if (openShopModal) {
@@ -148,7 +453,7 @@ export function StorefrontApp({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [authModal.open, cartOpen, checkoutState, openShopModal]);
+  }, [authModal.open, cartOpen, checkoutState, openShopModal, pageView, user]);
 
   const refreshCatalog = useCallback(async (showSpinner = false) => {
     if (showSpinner) setCatalogLoading(true);
@@ -225,6 +530,7 @@ export function StorefrontApp({
           (q) =>
             q.state === "REQUESTED" ||
             q.state === "ISSUED" ||
+            q.state === "QUOTED" ||
             q.state === "ACCEPTED",
         ).length +
         apts.filter((a) => a.state === "REQUESTED" || a.state === "ACCEPTED")
@@ -248,12 +554,6 @@ export function StorefrontApp({
   useEffect(() => {
     void refreshBuyerStats();
   }, [refreshBuyerStats, buyerCenterRefreshKey]);
-
-  useEffect(() => {
-    if (!user && pageView === "buyer-center") {
-      setPageView("market");
-    }
-  }, [user, pageView]);
 
   const filteredItems = useMemo(() => {
     const q = appliedKeyword.trim().toLowerCase();
@@ -301,6 +601,26 @@ export function StorefrontApp({
     sortBy,
   ]);
 
+  const navigateToMarketHome = useCallback(() => {
+    suppressMountResetRef.current = false;
+    setPageView("market");
+    setActiveShopId("");
+    setHighlightOrderId("");
+    setColdProductId("");
+    setColdProductLoading(false);
+    pushStorefrontHash("#market");
+  }, []);
+
+  const openShopPage = useCallback((merchantId: string) => {
+    suppressMountResetRef.current = false;
+    setActiveShopId(merchantId);
+    setColdProductId("");
+    setColdProductLoading(false);
+    setPageView("shop");
+    pushStorefrontHash(`#market/shop/${encodeURIComponent(merchantId)}`);
+    window.scrollTo(0, 0);
+  }, []);
+
   const requireLogin = useCallback(
     (
       action: (loggedUser: LiveUser) => void,
@@ -334,31 +654,46 @@ export function StorefrontApp({
 
   const openProductDetailPage = useCallback(
     (item: CatalogItem, initialAction?: "bid") => {
+      suppressMountResetRef.current = false;
       if (pageView !== "product") {
         setProductReturnView(pageView);
         savedScrollYRef.current = window.scrollY;
       }
+      setColdProductId("");
+      setColdProductLoading(false);
       setDetailItem(item);
       setDetailInitialAction(initialAction);
       setPageView("product");
+      pushStorefrontHash(`#market/product/${encodeURIComponent(item.id)}`);
       window.scrollTo(0, 0);
     },
     [pageView],
   );
 
+  const handleActiveListingChange = useCallback((nextItem: CatalogItem) => {
+    setDetailItem(nextItem);
+    replaceStorefrontHash(
+      `#market/product/${encodeURIComponent(nextItem.id)}`,
+    );
+  }, []);
+
   const handleCloseProductDetail = useCallback(() => {
-    const targetView =
-      productReturnView === "shop" && activeShopId
-        ? "shop"
-        : productReturnView === "buyer-center" && user
-          ? "buyer-center"
-          : "market";
-    setPageView(targetView);
+    suppressMountResetRef.current = false;
+    if (productReturnView === "shop" && activeShopId) {
+      setPageView("shop");
+      pushStorefrontHash(`#market/shop/${encodeURIComponent(activeShopId)}`);
+    } else if (productReturnView === "buyer-center" && user) {
+      setPageView("buyer-center");
+      pushStorefrontHash(buildBuyerHash(buyerTab));
+    } else {
+      setPageView("market");
+      pushStorefrontHash("#market");
+    }
     const targetY = savedScrollYRef.current;
     window.requestAnimationFrame(() => {
       window.scrollTo(0, targetY);
     });
-  }, [activeShopId, productReturnView, user]);
+  }, [activeShopId, buyerTab, productReturnView, user]);
 
   const handleOpenBuyerCenter = (
     tab: BuyerCenterTab,
@@ -366,18 +701,27 @@ export function StorefrontApp({
     inquirySub: BuyerInquirySubTab = "quotes",
   ) => {
     requireLogin(() => {
+      suppressMountResetRef.current = false;
       setCartOpen(false);
       setBuyerTab(tab);
       setBuyerOrderBucket(orderBucket);
       setBuyerInquirySubTab(inquirySub);
       setPageView("buyer-center");
+      pushStorefrontHash(buildBuyerHash(tab));
       window.scrollTo(0, 0);
     }, "请登录后查看订单、议价看货与发票记录");
   };
 
+  const handleBuyerTabChange = useCallback((nextTab: BuyerCenterTab) => {
+    suppressMountResetRef.current = false;
+    setBuyerTab(nextTab);
+    pushStorefrontHash(buildBuyerHash(nextTab));
+  }, []);
+
   const handleOpenShopApply = () => {
     requireLogin((loggedUser) => {
-      if ((loggedUser.merchants?.length ?? 0) > 0) {
+      const firstMerchant = loggedUser.merchants?.[0];
+      if (firstMerchant && firstMerchant.state !== "REJECTED") {
         onSwitchWorkspace("merchant");
         return;
       }
@@ -387,8 +731,9 @@ export function StorefrontApp({
 
   const handleAddBatchToCart = async (
     entries: Array<{ listingId: string; quantity: number }>,
+    idempotencyKey?: string,
   ) => {
-    const updated = await storefrontApi.addItemsToCart(entries);
+    const updated = await storefrontApi.addItemsToCart(entries, idempotencyKey);
     setCart(updated);
     const totalAdded = entries.reduce((s, e) => s + e.quantity, 0);
     onNotify(
@@ -422,7 +767,6 @@ export function StorefrontApp({
     await runAdd();
   };
 
-  // Opening CheckoutModal NEVER destroys detailItem so closing CheckoutModal returns smoothly to the product page!
   const handleBuyNow = (selections: CheckoutSelection[]) => {
     requireLogin(() => {
       setCheckoutState({
@@ -451,7 +795,7 @@ export function StorefrontApp({
       const loaded = await storefrontApi.loadCatalogDetail(listingId);
       openProductDetailPage(loaded);
     } catch {
-      onNotify("该商品可能已下架或售罄", "info");
+      onNotify("该商品已下架或不存在", "warning");
     }
   };
 
@@ -470,7 +814,7 @@ export function StorefrontApp({
         cartCount={cartItemCount}
         onSceneChange={(next) => {
           setScene(next);
-          if (pageView !== "market") setPageView("market");
+          if (pageView !== "market") navigateToMarketHome();
         }}
         onKeywordChange={(next) => {
           setKeywordInput(next);
@@ -478,7 +822,7 @@ export function StorefrontApp({
             setAppliedKeyword("");
           }
           if (pageView !== "market") {
-            setPageView("market");
+            navigateToMarketHome();
           }
         }}
         onClearKeyword={() => {
@@ -487,18 +831,14 @@ export function StorefrontApp({
         }}
         onSearchSubmit={() => {
           setAppliedKeyword(keywordInput.trim());
-          if (pageView !== "market") setPageView("market");
+          if (pageView !== "market") navigateToMarketHome();
         }}
         onHotKeyword={(kw) => {
           setKeywordInput(kw);
           setAppliedKeyword(kw.trim());
-          if (pageView !== "market") setPageView("market");
+          if (pageView !== "market") navigateToMarketHome();
         }}
-        onGoHome={() => {
-          setPageView("market");
-          setActiveShopId("");
-          setHighlightOrderId("");
-        }}
+        onGoHome={navigateToMarketHome}
         onOpenCart={() => {
           setCartOpen(true);
           if (user) void refreshCart();
@@ -516,76 +856,100 @@ export function StorefrontApp({
       />
 
       <main className="sf-main">
-        {pageView === "product" && detailItem ? (
-          <ProductDetailModal
-            initialItem={detailItem}
-            initialAction={detailInitialAction}
-            categories={categories}
-            isLoggedIn={Boolean(user)}
-            onClose={handleCloseProductDetail}
-            onGoHome={() => {
-              setPageView("market");
-            }}
-            onSelectCategory={(code) => {
-              setSelectedCategory(code);
-              setPageView("market");
-            }}
-            onOpenShop={(merchantId) => {
-              setActiveShopId(merchantId);
-              setPageView("shop");
-              window.scrollTo(0, 0);
-            }}
-            onBuyNow={handleBuyNow}
-            onAddBatchToCart={handleAddBatchToCart}
-            onRequireLogin={(afterLogin) =>
-              requireLogin(() => afterLogin(), "请先登录会员账号后继续操作")
-            }
-            onOpenMyQuotes={(subTab = "quotes") =>
-              handleOpenBuyerCenter("quotes", "ALL", subTab)
-            }
-            onNotify={onNotify}
-          />
+        {pageView === "product" ? (
+          detailItem ? (
+            <ProductDetailModal
+              initialItem={detailItem}
+              initialAction={detailInitialAction}
+              categories={categories}
+              isLoggedIn={Boolean(user)}
+              onClose={handleCloseProductDetail}
+              onGoHome={navigateToMarketHome}
+              onSelectCategory={(code) => {
+                setSelectedCategory(code);
+                navigateToMarketHome();
+              }}
+              onOpenShop={openShopPage}
+              onBuyNow={handleBuyNow}
+              onAddBatchToCart={handleAddBatchToCart}
+              onActiveListingChange={handleActiveListingChange}
+              onRequireLogin={(afterLogin) =>
+                requireLogin(() => afterLogin(), "请先登录会员账号后继续操作")
+              }
+              onOpenMyQuotes={(subTab = "quotes") =>
+                handleOpenBuyerCenter("quotes", "ALL", subTab)
+              }
+              onNotify={onNotify}
+            />
+          ) : coldProductLoading ? (
+            <div className="sf-container sf-cold-loading-wrap">
+              <div className="sf-state-box">
+                <div className="sf-spinner" />
+                <p>正在加载商品详情与实时库存…</p>
+              </div>
+            </div>
+          ) : null
         ) : pageView === "shop" && activeShopId ? (
           <ShopView
             merchantId={activeShopId}
             categories={categories}
-            onBackToMarket={() => {
-              setPageView("market");
-              setActiveShopId("");
-            }}
+            onBackToMarket={navigateToMarketHome}
             onSelectProduct={openProductDetailPage}
             onQuickAddToCart={handleQuickAddToCart}
           />
-        ) : pageView === "buyer-center" && user ? (
-          <BuyerCenterView
-            key={buyerCenterRefreshKey}
-            activeTab={buyerTab}
-            initialOrderBucket={buyerOrderBucket}
-            initialInquirySubTab={buyerInquirySubTab}
-            highlightOrderId={highlightOrderId}
-            onTabChange={setBuyerTab}
-            onBackToMarket={() => {
-              setPageView("market");
-              setHighlightOrderId("");
-            }}
-            onOpenShop={(merchantId) => {
-              setActiveShopId(merchantId);
-              setPageView("shop");
-              window.scrollTo(0, 0);
-            }}
-            onOpenProductById={(listingId) => {
-              void handleOpenProductById(listingId);
-            }}
-            onPayOrder={(order) => {
-              setCheckoutState({ initialOrder: order });
-            }}
-            onCheckoutWithQuote={(selections) => {
-              setCheckoutState({ selections, fromCart: false });
-            }}
-            onReorder={handleReorder}
-            onDataChanged={() => void refreshBuyerStats()}
-            onNotify={onNotify}
-          />
+        ) : pageView === "buyer-center" ? (
+          effectiveSessionChecking ? (
+            <div className="sf-container sf-cold-loading-wrap">
+              <div className="sf-state-box">
+                <div className="sf-spinner" />
+                <p>正在验证登录会话，同步您的采购中心…</p>
+              </div>
+            </div>
+          ) : user ? (
+            <BuyerCenterView
+              key={buyerCenterRefreshKey}
+              userId={user.id}
+              activeTab={buyerTab}
+              initialOrderBucket={buyerOrderBucket}
+              initialInquirySubTab={buyerInquirySubTab}
+              highlightOrderId={highlightOrderId}
+              onTabChange={handleBuyerTabChange}
+              onBackToMarket={navigateToMarketHome}
+              onOpenShop={openShopPage}
+              onOpenProductById={(listingId) => {
+                void handleOpenProductById(listingId);
+              }}
+              onPayOrder={(order) => {
+                setCheckoutState({ initialOrder: order });
+              }}
+              onCheckoutWithQuote={(selections) => {
+                setCheckoutState({ selections, fromCart: false });
+              }}
+              onReorder={handleReorder}
+              onDataChanged={() => void refreshBuyerStats()}
+              onNotify={onNotify}
+            />
+          ) : (
+            <div className="sf-container sf-cold-loading-wrap">
+              <div className="sf-state-box">
+                <h3>请登录后查看买家采购中心</h3>
+                <p>登录后可管理采购订单、清仓议价看货、售后服务、电子发票与收货地址</p>
+                <button
+                  type="button"
+                  className="sf-btn sf-btn-primary"
+                  onClick={() =>
+                    setAuthModal({
+                      open: true,
+                      mode: "login",
+                      prompt: "请登录会员账号后查看买家采购中心",
+                    })
+                  }
+                >
+                  立即登录
+                </button>
+              </div>
+            </div>
+          )
         ) : (
           <CatalogGrid
             user={user}
@@ -623,9 +987,7 @@ export function StorefrontApp({
             onQuickAddToCart={handleQuickAddToCart}
             onOpenShop={(merchantId) => {
               savedScrollYRef.current = window.scrollY;
-              setActiveShopId(merchantId);
-              setPageView("shop");
-              window.scrollTo(0, 0);
+              openShopPage(merchantId);
             }}
             onOpenAuth={(mode) => {
               pendingAfterLoginRef.current = null;
@@ -714,10 +1076,10 @@ export function StorefrontApp({
         loading={cartLoading}
         onClose={() => setCartOpen(false)}
         onCartUpdated={setCart}
+        onReloadCart={refreshCart}
         onOpenShop={(merchantId) => {
-          setActiveShopId(merchantId);
-          setPageView("shop");
-          window.scrollTo(0, 0);
+          setCartOpen(false);
+          openShopPage(merchantId);
         }}
         onOpenProductById={(listingId) => {
           void handleOpenProductById(listingId);
@@ -762,6 +1124,7 @@ export function StorefrontApp({
             setBuyerOrderBucket("ALL");
             setBuyerCenterRefreshKey((n) => n + 1);
             setPageView("buyer-center");
+            pushStorefrontHash("#market/buyer/orders");
             window.scrollTo(0, 0);
           }}
           onNotify={onNotify}
@@ -775,12 +1138,17 @@ export function StorefrontApp({
         onClose={() => {
           pendingAfterLoginRef.current = null;
           setAuthModal({ open: false, mode: "login", prompt: "" });
+          if (pageView === "buyer-center" && !user) {
+            setPageView("market");
+            replaceStorefrontHash("#market");
+          }
         }}
         onLoggedIn={handleAuthSuccess}
       />
 
       <StorefrontOpenShopModal
         open={openShopModal}
+        user={user}
         onClose={() => setOpenShopModal(false)}
         onApplied={(updatedUser) => {
           setOpenShopModal(false);

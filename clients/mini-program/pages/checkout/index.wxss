@@ -1,1 +1,33 @@
-/* 页面复用 app.wxss 的表单、卡片与状态样式。 */
+/* 页面复用 app.wxss 的表单、卡片与状态样式，并补充价格变动提醒与履约披露卡片样式。 */
+.price-diff-box {
+  margin-top: 16rpx;
+  padding: 18rpx 20rpx;
+  border-radius: 14rpx;
+  background: #fffbeb;
+  border: 2rpx solid #f59e0b;
+}
+
+.price-diff-title {
+  font-size: 26rpx;
+  font-weight: 700;
+  color: #b45309;
+  margin-bottom: 6rpx;
+}
+
+.price-diff-desc {
+  font-size: 24rpx;
+  line-height: 1.45;
+  color: #92400e;
+}
+
+.price-diff-meta {
+  margin-top: 8rpx;
+  padding-top: 8rpx;
+  border-top: 1rpx dashed #fcd34d;
+  font-size: 22rpx;
+  color: #92400e;
+}
+
+.disclosure-card .kv {
+  margin-top: 10rpx;
+}

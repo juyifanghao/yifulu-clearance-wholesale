@@ -105,8 +105,13 @@ export function StorefrontHeader({
   const searchWrapRef = useRef<HTMLDivElement | null>(null);
 
   const hasMerchant = Boolean(user && (user.merchants?.length ?? 0) > 0);
+  const merchantRejected = Boolean(
+    hasMerchant && user?.merchants[0]?.state === "REJECTED",
+  );
   const merchantPending = Boolean(
-    hasMerchant && user?.merchants[0]?.state !== "ACTIVE",
+    hasMerchant &&
+      user?.merchants[0]?.state !== "ACTIVE" &&
+      user?.merchants[0]?.state !== "REJECTED",
   );
   const hasSupplier = Boolean(user && (user.suppliers?.length ?? 0) > 0);
   const hasPlatform = Boolean(
@@ -225,7 +230,15 @@ export function StorefrontHeader({
               我的发票
             </button>
             <span className="sf-util-sep">|</span>
-            {hasMerchant ? (
+            {merchantRejected ? (
+              <button
+                type="button"
+                className="sf-util-link sf-util-highlight"
+                onClick={onOpenShopApply}
+              >
+                入驻已驳回 · 重新提交
+              </button>
+            ) : hasMerchant ? (
               <button
                 type="button"
                 className="sf-workspace-pill sf-workspace-merchant"
