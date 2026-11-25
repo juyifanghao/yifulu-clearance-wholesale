@@ -669,9 +669,7 @@ export function PaymentsSection({
           <form id="bank-verify-form" onSubmit={submitBankVerify}>
             <div className="section-tip">
               <Icon name="shield" size={17} />
-              <span>
-                买家水单截图仅作核对线索，请务必核实企业网银实际入账金额与收款账户一致后再放行。
-              </span>
+              <span>请核实网银实际入账金额与收款账户后放行</span>
             </div>
 
             {bankModal.voucher.evidenceIds.length > 0 && (

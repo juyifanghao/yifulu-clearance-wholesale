@@ -182,9 +182,7 @@ export function ReconciliationSection({
               {detailRecon.mismatches.length === 0 ? (
                 <div className="section-tip">
                   <Icon name="check" size={17} />
-                  <span>
-                    本批次外部渠道流水与平台本地已确认收款、退款金额逐笔核对完全一致，无遗漏或长短款差异。
-                  </span>
+                  <span>渠道流水与本地账单逐笔核对一致，无差异</span>
                 </div>
               ) : (
                 <div className="recon-mismatch-list">

@@ -14,9 +14,8 @@
   <block wx:if="{{tab === 'records' && authState !== 'LOGIN_REQUIRED'}}">
     <view wx:if="{{loaded && !busy && !records.length}}" class="state-card">
       <view class="state-title">暂无开票记录</view>
-      <view class="muted">自营已付款订单可在订单详情页一键申请电子发票</view>
       <view class="state-action">
-        <navigator url="/pages/orders/index" open-type="switchTab" class="btn btn-primary">去查看订单</navigator>
+        <navigator url="/pages/orders/index" open-type="switchTab" class="btn btn-primary">查看订单</navigator>
       </view>
     </view>
 
@@ -86,7 +85,7 @@
     </view>
 
     <view wx:if="{{loaded && !busy && !profiles.length && !formOpen}}" class="empty">
-      暂无保存的发票抬头，可新增或一键导入微信发票抬头
+      暂无发票抬头
     </view>
 
     <view wx:for="{{profiles}}" wx:key="id" class="card">

@@ -1922,7 +1922,7 @@ export function BuyerCenterView({
                   !profilesError &&
                   !showProfileCreator && (
                     <div className="sf-inline-notice">
-                      尚未添加常用开票抬头，点击右上角“+ 新增开票抬头”即可保存。
+                      暂无开票抬头
                     </div>
                   )}
               </div>
@@ -2034,7 +2034,7 @@ export function BuyerCenterView({
                 <div className="sf-invoice-records">
                   <h3>开票申请记录</h3>
                   <div className="sf-inline-notice">
-                    暂无开票申请记录。自营订单完成付款后，可在「我的订单」直接发起开票。
+                    暂无开票记录
                   </div>
                 </div>
               ) : null}

@@ -53,9 +53,6 @@
         <text wx:if="{{mixedText}}" class="tag tag-orange">{{mixedText}}</text>
       </view>
       <view class="card-title" style="font-size:32rpx;margin-top:8rpx;line-height:1.4">{{item.title}}</view>
-      <view wx:if="{{item.scene === 'CLEARANCE' && item.saleMode === 'TAKE_ALL'}}" class="muted" style="margin-top:8rpx">
-        整批打包买断，一口价包含下方全部清单货品
-      </view>
 
       <view wx:if="{{nextTier}}" class="tier-unlock-bar" bindtap="applyNextTier">
         <text class="tier-unlock-text">再加 {{tierDiff}}{{unitText}}，单价立降至 ¥{{nextTierPrice}}</text>
@@ -114,10 +111,10 @@
     <view wx:if="{{item.scene === 'CLEARANCE'}}" class="card" bindtap="{{item.negotiable ? 'openInquireSheet' : 'openAppointSheet'}}">
       <view class="row-between">
         <view class="line-body">
-          <view class="card-title">{{item.negotiable ? '大宗议价 · 预约现场看货' : '预约到仓看货核验'}}</view>
-          <view class="muted">{{item.negotiable ? '支持在线报意向价或预约现场验货（不占库存）' : '免费预约现场点验实物成色（不占库存）'}}</view>
+          <view class="card-title">{{item.negotiable ? '在线议价 · 预约看货' : '预约现场看货'}}</view>
+          <view class="muted">{{item.negotiable ? '意向报价 · 到仓验货' : '免费到仓点验实物'}}</view>
         </view>
-        <view class="btn btn-sm btn-ghost">{{item.negotiable ? '议价/约看货 ›' : '预约看货 ›'}}</view>
+        <view class="btn btn-sm btn-ghost">{{item.negotiable ? '去议价 ›' : '约看货 ›'}}</view>
       </view>
     </view>
 
@@ -125,7 +122,6 @@
       <view class="row-between">
         <view class="line-body">
           <view class="card-title">{{item.merchantName}}<seller-badge source="{{item}}"/></view>
-          <view class="muted">进店查看全部源头批发与清仓商品</view>
         </view>
         <view class="btn btn-sm btn-ghost">进店逛逛 ›</view>
       </view>
@@ -155,7 +151,7 @@
         <text class="card-title">商品详情说明</text>
         <text wx:if="{{item.skuCode}}" class="muted">货号 {{item.skuCode}}</text>
       </view>
-      <view class="subtext">{{item.description || '正品货源直供，支持按阶梯量批发采购'}}</view>
+      <view class="subtext">{{item.description || '现货批发直供'}}</view>
     </view>
 
     <view class="bottom-bar">

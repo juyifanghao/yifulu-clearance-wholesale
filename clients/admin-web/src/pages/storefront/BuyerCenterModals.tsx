@@ -86,7 +86,7 @@ export function TrackingDetailModal({
             <div className="sf-sandbox-tracking-banner" role="status">
               <SfIcon name="spark" size={14} />
               <span>
-                当前为<strong>模拟物流沙箱轨迹（SIMULATOR）</strong>，用于全流程联调演练，非真实快递网点数据。
+                <strong>模拟物流沙箱轨迹（SIMULATOR）</strong> · 非真实快递
               </span>
             </div>
           )}

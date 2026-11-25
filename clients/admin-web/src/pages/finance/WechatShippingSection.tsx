@@ -57,7 +57,7 @@ export function WechatShippingSection({
     <>
       {health?.wechatShippingMode === "SIMULATOR" && (
         <div className="finance-sandbox-banner" role="status">
-          当前运行在<strong>微信发货信息同步沙箱（SIMULATOR）</strong>模式：模拟微信支付订单发货后将自动入队并返回模拟回执（`SIM_WXS_*`），不向真实微信服务器发起上报。
+          <strong>微信发货同步沙箱（SIMULATOR）</strong> · 返回模拟回执 SIM_WXS_*，不上报真实微信
         </div>
       )}
       <div className="data-table finance-wxship-table">

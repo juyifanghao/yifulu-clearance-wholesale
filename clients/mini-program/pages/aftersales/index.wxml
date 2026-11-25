@@ -46,7 +46,7 @@
     </view>
 
     <view wx:if="{{item.evidenceList.length}}" style="margin-top:14rpx">
-      <view class="muted" style="margin-bottom:8rpx">实拍凭证（点击查看原图）</view>
+      <view class="muted" style="margin-bottom:8rpx">实拍凭证</view>
       <view class="row-inline">
         <view wx:for="{{item.evidenceList}}" wx:for-item="evId" wx:key="*this" class="btn btn-sm btn-ghost" data-id="{{evId}}" bindtap="previewRemoteEvidence">
           实拍凭证 {{index + 1}}
@@ -104,7 +104,7 @@
       <view class="chip {{type === 'REFUND_ONLY' ? 'active' : ''}}" data-type="REFUND_ONLY" bindtap="pickType">仅退款</view>
       <view class="chip {{type === 'RETURN_REFUND' ? 'active' : ''}} {{!canReturnRefund ? 'disabled' : ''}}" data-type="RETURN_REFUND" bindtap="pickType">退货退款</view>
     </view>
-    <view wx:if="{{!canReturnRefund}}" class="muted" style="margin-bottom:8rpx">当前订单暂无已签收包裹，请选择「仅退款」</view>
+    <view wx:if="{{!canReturnRefund}}" class="muted" style="margin-bottom:8rpx">未签收仅支持「仅退款」</view>
 
     <view class="label">选择售后商品与数量</view>
     <view wx:for="{{rows}}" wx:key="id" class="checkout-line">
@@ -125,7 +125,7 @@
     <view wx:if="{{canRefundFreight}}" class="row-between" style="padding:14rpx 0">
       <view>
         <view style="font-weight:600">一并退回运费（¥{{order.freightText}}）</view>
-        <view class="muted">整单未发货且全量退款时可同步退回运费</view>
+        <view class="muted">未发货全退可退运费</view>
       </view>
       <switch color="#FF5000" checked="{{includeFreight}}" bindchange="freight"/>
     </view>
@@ -160,10 +160,9 @@
   <!-- 模式三：我的售后与退款列表（独立入口） -->
   <block wx:elif="{{authState !== 'LOGIN_REQUIRED'}}">
     <view wx:if="{{loaded && !busy && !cases.length}}" class="state-card">
-      <view class="state-title">暂无售后与退款记录</view>
-      <view class="muted">如遇少货、破损或需退款，可在已支付订单详情页发起售后</view>
+      <view class="state-title">暂无售后记录</view>
       <view class="state-action">
-        <navigator url="/pages/orders/index" open-type="switchTab" class="btn btn-primary">查看我的订单</navigator>
+        <navigator url="/pages/orders/index" open-type="switchTab" class="btn btn-primary">查看订单</navigator>
       </view>
     </view>
 

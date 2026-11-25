@@ -1901,12 +1901,6 @@ export function ProductEditor({
         <div className="editor-body">
           {step === 1 && (
             <div className="editor-section">
-              <div className="section-tip">
-                <Icon name="question" size={17} />
-                <span>
-                  买家会先看到商品名称、类目和主图，尽量用简单的话说清楚卖什么。
-                </span>
-              </div>
               <div className="form-grid">
                 <label className="form-field full">
                   <span>
@@ -2083,12 +2077,6 @@ export function ProductEditor({
                   rows={4}
                 />
               </label>
-              <div className="section-tip tip-orange">
-                <Icon name="shield" size={17} />
-                <span>
-                  请如实填写商品状态。发布后会进入平台审核，审核通过后才会展示给买家。
-                </span>
-              </div>
             </div>
           )}
           {step === 2 && mode === "wholesale" && (

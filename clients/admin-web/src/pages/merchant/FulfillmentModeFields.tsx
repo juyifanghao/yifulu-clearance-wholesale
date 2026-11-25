@@ -113,9 +113,7 @@ export function FulfillmentModeFields({
           )}
           <div className="dropship-rule-hint">
             <Icon name="shield" size={14} />
-            <span>
-              代发商品由厂家直发快递，已自动关闭到店自提；结算底价对买家与供应商门户均严格保密。
-            </span>
+            <span>厂家直发快递 · 结算底价仅内部可见</span>
           </div>
         </div>
       )}

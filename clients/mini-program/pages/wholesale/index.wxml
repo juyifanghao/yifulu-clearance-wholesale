@@ -32,7 +32,7 @@
         </view>
         <view class="filter-toggle {{onlyInStock ? 'active' : ''}}" bindtap="toggleInStock">仅看现货</view>
       </view>
-      <text class="muted">点「+」直加进货车</text>
+      <text class="muted">{{items.length}} 款</text>
     </view>
   </view>
 
@@ -52,5 +52,5 @@
 
   <view wx:if="{{busy && items.length}}" class="load-more">正在加载更多批发商品…</view>
   <view wx:elif="{{cursor}}" class="load-more" bindtap="more">点击加载更多</view>
-  <view wx:elif="{{items.length}}" class="load-more">— 已展示全部批发商品 —</view>
+  <view wx:elif="{{items.length}}" class="load-more">已加载全部</view>
 </view>

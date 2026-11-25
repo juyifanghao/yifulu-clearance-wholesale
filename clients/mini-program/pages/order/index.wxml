@@ -31,15 +31,14 @@
       <button wx:if="{{wechat && (!payment || payment.channel === 'WECHAT')}}" class="primary" bindtap="pay" disabled="{{busy}}">微信支付 ¥{{order.totalText}}</button>
       <button wx:if="{{simulator && (!payment || payment.channel === 'WECHAT')}}" class="primary" bindtap="simulatePay" disabled="{{busy}}">模拟微信支付（演示，不扣款）</button>
       <button wx:if="{{bank && (!payment || payment.channel === 'BANK')}}" class="secondary" bindtap="voucher" disabled="{{busy}}">上传对公转账回单</button>
-      <view wx:if="{{bank && !liveMode}}" class="note" style="margin-top:8rpx">模拟对公收款专户（沙箱演示，请勿真实汇款）：浙江易富路自营供应链有限公司 · 招行杭州萧山支行 · 5719 0000 8888 0001</view>
-      <view wx:if="{{bank}}" class="muted" style="margin-top:4rpx">上传转账回单后，财务核实到账自动更新状态</view>
-      <view wx:if="{{!wechat && !simulator && !bank}}" class="note">当前暂未开通在线收款，请联系商家确认付款方式</view>
+      <view wx:if="{{bank && !liveMode}}" class="note" style="margin-top:8rpx">模拟对公收款专户（非真实汇款）：浙江易富路自营供应链有限公司 · 招行杭州萧山支行 · 5719 0000 8888 0001</view>
+      <view wx:if="{{!wechat && !simulator && !bank}}" class="note">暂未开通在线收款，请联系商家</view>
     </view>
 
     <view wx:if="{{pickup}}" class="code-panel">
       <view style="font-weight:700;font-size:28rpx">到店核销提货码</view>
       <view class="code-num">{{pickup}}</view>
-      <view class="muted">请到店清点货品无误后出示给店员核销</view>
+      <view class="muted">到店出示核销</view>
       <view style="margin-top:14rpx">
         <text class="copy-pill" style="margin-left:0" bindtap="copyPickupCode">复制提货码</text>
       </view>
@@ -83,7 +82,7 @@
           </view>
           <block wx:else="">
             <view wx:if="{{trackingByShipment[item.id].isSimulator}}" class="note" style="margin:4rpx 0 8rpx">
-              当前为模拟物流沙箱轨迹（SIMULATOR），仅供演示联调，非真实快递节点
+              模拟物流沙箱轨迹（SIMULATOR）· 非真实快递
             </view>
             <view class="row-between" style="margin-bottom:8rpx">
               <text class="status">物流状态：{{trackingByShipment[item.id].stateText}}</text>
@@ -287,10 +286,10 @@
 
       <block wx:else="">
         <view wx:if="{{merchantSellerType && merchantSellerType !== 'SELF_OPERATED'}}" class="muted">
-          入驻商家订单如需开票请联系卖家店铺；自营订单支持在线开具电子发票。
+          入驻商家订单请联系卖家开票
         </view>
         <view wx:else="" class="row-between">
-          <text class="muted">支持普通发票与增值税专用发票</text>
+          <text class="muted">普票 / 专票</text>
           <view class="btn btn-sm btn-ghost" bindtap="openInvoiceForm">申请开票 ›</view>
         </view>
       </block>
@@ -360,7 +359,7 @@
 
         <block wx:if="{{selectedProfileId === '__INLINE__'}}">
           <view wx:if="{{canChooseInvoiceTitle}}" class="row-between" style="margin:8rpx 0">
-            <text class="muted">自动填充微信保存的企业或个人抬头</text>
+            <text></text>
             <view class="wx-import-btn" bindtap="importWechatInvoice">一键导入微信发票抬头</view>
           </view>
 

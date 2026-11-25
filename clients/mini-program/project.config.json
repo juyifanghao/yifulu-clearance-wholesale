@@ -1,10 +1,25 @@
 {
-  "appid": "touristappid",
-  "projectname": "yifulu-clearance-wholesale",
-  "compileType": "miniprogram",
-  "miniprogramRoot": "./",
-  "setting": {
-    "es6": true,
-    "minified": true
-  }
+    "appid": "touristappid",
+    "projectname": "yifulu-clearance-wholesale",
+    "compileType": "miniprogram",
+    "miniprogramRoot": "",
+    "setting": {
+        "es6": true,
+        "enhance": true,
+        "minified": true,
+        "babelSetting": {
+            "ignore": [],
+            "disablePlugins": [],
+            "outputPath": ""
+        }
+    },
+    "packOptions": {
+        "ignore": [],
+        "include": []
+    },
+    "condition": {},
+    "editorSetting": {
+        "tabIndent": "insertSpaces",
+        "tabSize": 4
+    }
 }

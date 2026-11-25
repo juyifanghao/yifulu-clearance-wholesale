@@ -1,15 +1,14 @@
 <import src="/templates/state.wxml"/>
 <view class="page">
   <view class="status-banner" style="margin-bottom:20rpx">
-    <view class="status-banner-title">易富路批采市场</view>
-    <view class="status-banner-sub">源头好货批发 · 企业尾货清仓 · 直营门店自提</view>
+    <view class="status-banner-title">易富路批采</view>
+    <view class="status-banner-sub">源头批发 · 企业清仓</view>
   </view>
 
   <template is="pageState" data="{{authState, error, errorRef}}"/>
 
   <view wx:if="{{!current}}" class="card">
-    <view class="card-title">微信快捷登录</view>
-    <view class="muted" style="margin:8rpx 0 18rpx">一键登录即可同步进货车、享受阶梯批发价并查看订单进度</view>
+    <view class="card-title" style="margin-bottom:14rpx">微信快捷登录</view>
     <button class="primary" bindtap="wechat" loading="{{busy}}">微信一键登录</button>
   </view>
 

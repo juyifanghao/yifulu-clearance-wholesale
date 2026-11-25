@@ -5,8 +5,7 @@
       <view class="group-head-left">
         <view class="buyer-avatar">{{accountInitial || '采'}}</view>
         <view>
-          <view class="buyer-name">采购中心 · {{accountText}}</view>
-          <view class="buyer-sub">源头批发 · 清仓直购 · 门店自提</view>
+          <view class="buyer-name">{{accountText}}</view>
         </view>
       </view>
       <text class="hero-pill">已认证</text>

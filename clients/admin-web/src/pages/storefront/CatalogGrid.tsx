@@ -415,7 +415,7 @@ export function CatalogGrid({
               <div className="sf-channel-copy">
                 <span className="sf-channel-kicker">源头厂货 · 阶梯批价</span>
                 <h2>工厂与自营仓直采</h2>
-                <p>多规格一键配货 · 整箱三档阶梯低价 · 同店混批免凑单</p>
+                <p>多规格批量采购 · 阶梯批价 · 同店混批</p>
                 <button
                   type="button"
                   className="sf-channel-cta"
@@ -455,7 +455,7 @@ export function CatalogGrid({
               <div className="sf-channel-copy">
                 <span className="sf-channel-kicker">撤场设备 · 尾货特卖</span>
                 <h2>企业闲置与尾货清仓</h2>
-                <p>重型货架、商用操作台、外贸尾单逐项列明成色，支持议价与现场看货</p>
+                <p>实拍成色 · 支持议价与现场看货</p>
                 <button
                   type="button"
                   className="sf-channel-cta sf-channel-cta-clearance"
@@ -498,8 +498,8 @@ export function CatalogGrid({
                 {user ? user.login.slice(0, 1).toUpperCase() : "采"}
               </div>
               <div>
-                <strong>{user ? `Hi，${user.login}` : "采购商工作台"}</strong>
-                <small>源头厂货直采 · 门店现货自提</small>
+                <strong>{user ? `Hi，${user.login}` : "采购中心"}</strong>
+                <small>批发 · 清仓 · 自提</small>
               </div>
             </div>
 

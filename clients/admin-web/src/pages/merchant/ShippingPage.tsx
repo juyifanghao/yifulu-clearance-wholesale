@@ -798,8 +798,8 @@ export function ShippingPage({
               <b>到店自提核销台</b>
               <small>
                 {readyPickupShipments.length > 0
-                  ? `当前有 ${readyPickupShipments.length} 笔备妥待提单 · 直接扫码或输入 8 位提货码即可定位商品明细并核销`
-                  : "无需预先查找订单，直接输入或扫码买家出示的 8 位提货码即可核查待交付商品"}
+                  ? `待自提 ${readyPickupShipments.length} 笔`
+                  : "扫码或输 8 位提货码"}
               </small>
             </div>
           </div>
@@ -2050,8 +2050,8 @@ function OrderDrawer({
                     <div className="waybill-action-row">
                       <span>
                         {health.waybillProvider === "SIMULATOR"
-                          ? "已开启模拟电子面单沙箱，可一键生成测试运单号与面单预览"
-                          : "已接入电子面单服务，可一键获取承运商运单号"}
+                          ? "模拟电子面单沙箱"
+                          : "在线电子面单"}
                       </span>
                       <button
                         type="button"

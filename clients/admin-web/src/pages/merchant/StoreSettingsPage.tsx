@@ -861,7 +861,6 @@ function PickupPointDrawer({
   return (
     <SupplierDrawer
       title={mode === "create" ? "新增自提门店网点" : "编辑自提门店网点"}
-      subtitle="保存后实时同步至买家结算页自提网点列表"
       dirty={dirty}
       busy={busy}
       onClose={onClose}

@@ -61,8 +61,12 @@ function request(path, method = "GET", data, headers = {}) {
         if (r.statusCode === 401) clearSession();
         reject(error);
       },
-      fail() {
-        const e = new Error("网络响应超时，请直接点击重试（不会重复扣款或重下订单）");
+      fail(err) {
+        const raw = String((err && err.errMsg) || "");
+        const msg = /domain list|合法域名/i.test(raw)
+          ? "请求被微信域名校验拦截，请在开发者工具右上角「详情→本地设置」勾选「不校验合法域名」后重试"
+          : "网络响应超时，请直接点击重试（不会重复扣款或重下订单）";
+        const e = new Error(msg);
         e.network = true;
         reject(e);
       },

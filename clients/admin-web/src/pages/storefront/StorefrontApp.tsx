@@ -1048,23 +1048,19 @@ export function StorefrontApp({
           <div className="sf-footer-promises">
             <div>
               <strong>源头批发阶梯低价</strong>
-              <span>工厂与自营仓直连 · 多规格合并算价</span>
             </div>
             <div>
-              <strong>企业清仓实拍披露</strong>
-              <span>撤场设备与断码尾货逐项列明成色清单</span>
+              <strong>企业清仓实拍验货</strong>
             </div>
             <div>
-              <strong>3家直营店免运费自提</strong>
-              <span>线上下单锁库存 · 凭 8 位提货码当面取货</span>
+              <strong>直营门店免邮自提</strong>
             </div>
             <div>
-              <strong>自营电子发票服务</strong>
-              <span>支持企业普票与增值税专票在线申请下载</span>
+              <strong>自营普票 / 专票</strong>
             </div>
           </div>
           <div className="sf-footer-copy">
-            <span>易富路批发清仓网 · B2B 源头货源与企业闲置资产采购平台</span>
+            <span>易富路批发清仓网</span>
           </div>
         </div>
       </footer>
