@@ -234,12 +234,15 @@ export function ProductCardGrid({
                 {!isClearance && isMultiSku && (
                   <span className="sf-tag sf-tag-neutral">多规格可选</span>
                 )}
-                {!isClearance && !isMultiSku && (item.minOrderQty ?? 0) > 0 && (
-                  <span className="sf-tag sf-tag-neutral">
-                    {item.minOrderQty}
-                    {unit}起批
-                  </span>
-                )}
+                {!isClearance &&
+                  !isMultiSku &&
+                  displayTiers.length >= 2 &&
+                  (item.minOrderQty ?? 0) > 0 && (
+                    <span className="sf-tag sf-tag-neutral">
+                      {item.minOrderQty}
+                      {unit}起批
+                    </span>
+                  )}
                 {isClearance && isTakeAll && (
                   <span className="sf-tag sf-tag-clearance">整批买断</span>
                 )}
@@ -556,15 +559,15 @@ export function CatalogGrid({
             <div className="sf-pickup-promo">
               <div className="sf-pickup-promo-head">
                 <SfIcon name="location" size={15} />
-                <b>3家直营店免运费自提</b>
+                <b>支持到店自提免运费</b>
               </div>
-              <p>城中总店 · 九堡仓店 · 滨江门市，凭提货码到店取货。</p>
+              <p>下单后凭 8 位提货码到店取货</p>
               <button
                 type="button"
                 className="sf-pickup-filter-link"
                 onClick={() => onPickupOnlyChange(!pickupOnly)}
               >
-                {pickupOnly ? "查看全部配送与自提商品" : "只看支持到店自提 >"}
+                {pickupOnly ? "查看全部商品" : "只看到店自提 >"}
               </button>
             </div>
 

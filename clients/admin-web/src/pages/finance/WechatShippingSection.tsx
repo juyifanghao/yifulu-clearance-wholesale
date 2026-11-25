@@ -128,7 +128,7 @@ export function WechatShippingSection({
                   {retryingSyncId === item.id ? "提交中…" : "重新同步"}
                 </button>
               ) : (
-                <small className="muted-inline">已闭环</small>
+                <small className="muted-inline">—</small>
               )}
             </span>
           </div>

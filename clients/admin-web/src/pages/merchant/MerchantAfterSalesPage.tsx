@@ -1018,9 +1018,7 @@ function AfterSalesCaseDrawer({
         {detail.state === "RETURN_REQUIRED" && (
           <div className="supplier-readonly-note">
             <Icon name="truck" size={16} />
-            <span>
-              已同意退货申请，正在等待买家寄回商品并回填退货物流单号。
-            </span>
+            <span>待买家寄回退货</span>
           </div>
         )}
 
@@ -1085,9 +1083,8 @@ function AfterSalesCaseDrawer({
             <div className="supplier-readonly-note mb-12">
               <Icon name="coins" size={16} />
               <span>
-                售后审核已通过，应退金额{" "}
-                <b>{price(detail.totalRefundCents / 100)}</b>
-                。点击下方按钮生成正式退款单并移交财务执行退回。
+                应退金额 <b>{price(detail.totalRefundCents / 100)}</b>
+                ，确认后提交财务打款。
               </span>
             </div>
             <button
@@ -1107,9 +1104,7 @@ function AfterSalesCaseDrawer({
         {detail.state === "DISPUTED" && (
           <div className="supplier-readonly-note">
             <Icon name="shield" size={16} />
-            <span>
-              买家已申请平台介入，平台客服正在核查双方凭证并做出裁决。
-            </span>
+            <span>买家已申请平台介入，平台客服处理中。</span>
           </div>
         )}
 
@@ -1119,8 +1114,8 @@ function AfterSalesCaseDrawer({
             <span>
               {detail.refundId ? `退款单 #${shortCode(detail.refundId)} · ` : ""}
               {detail.state === "REFUNDED"
-                ? "款项已退回买家原支付账户，本售后工单已完结。"
-                : "正式退款单已提交，正在由平台财务核验执行退款。"}
+                ? "款项已原路退回，售后已完结。"
+                : "已提交财务执行退款。"}
             </span>
           </div>
         )}

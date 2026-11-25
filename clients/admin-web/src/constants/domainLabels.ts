@@ -331,7 +331,7 @@ export const humanizeAuditTarget = (targetType: string): string =>
 
 export const PLATFORM_PERM_GROUPS: Array<{ title: string; codes: string[] }> = [
   {
-    title: "准入与商品治理",
+    title: "商家与商品审核",
     codes: [
       "platform.merchant.review",
       "platform.clearance.review",
@@ -348,7 +348,7 @@ export const PLATFORM_PERM_GROUPS: Array<{ title: string; codes: string[] }> = [
     codes: ["platform.payment.verify", "platform.reconciliation.read"],
   },
   {
-    title: "系统与权限治理",
+    title: "系统与权限",
     codes: ["platform.role.manage", "platform.audit.read"],
   },
 ];

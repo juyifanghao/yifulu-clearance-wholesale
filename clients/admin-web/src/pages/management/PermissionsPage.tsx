@@ -62,7 +62,6 @@ export function PermissionsPage({
   const [bindScopeType, setBindScopeType] = useState<"PLATFORM" | "MERCHANT">(isPlatform ? "PLATFORM" : "MERCHANT");
   const [bindScopeId, setBindScopeId] = useState("");
   const [bindRoleId, setBindRoleId] = useState("");
-  const [bindEnabled, setBindEnabled] = useState(true);
   const [bindBusy, setBindBusy] = useState(false);
   const [bindError, setBindError] = useState("");
 
@@ -317,7 +316,6 @@ export function PermissionsPage({
     setBindScopeId(defaultScope === "MERCHANT" ? merchantId || merchants[0]?.id || "" : "");
     setBindRoleId(prefillRoleId || remoteRoles[0]?.id || "");
     setBindUserId(prefillUserId || "");
-    setBindEnabled(true);
     setBindModal(true);
   };
 
@@ -337,18 +335,13 @@ export function PermissionsPage({
       if (api.isLive()) {
         await api.runCommand("role.binding", {
           userId: targetUser, roleId: targetRole, scopeType: bindScopeType,
-          scopeId: effectiveScopeId, enabled: bindEnabled,
+          scopeId: effectiveScopeId, enabled: true,
         });
         await loadGovernanceRoles();
       }
       const rObj = roleById.get(targetRole);
       const rName = rObj ? (ROLE_CODE_LABEL[rObj.code] ?? rObj.name) : shortId(targetRole, 6);
-      onNotify(
-        bindEnabled
-          ? `已将角色「${rName}」分配给成员 ${shortId(targetUser, 6)}`
-          : `已解除成员 ${shortId(targetUser, 6)} 的「${rName}」绑定`,
-        "success",
-      );
+      onNotify(`已将角色「${rName}」分配给成员 ${shortId(targetUser, 6)}`, "success");
       setBindModal(false);
       setBindUserId("");
     } catch (cause) {
@@ -386,8 +379,8 @@ export function PermissionsPage({
       }
       onNotify(
         statusEnabled
-          ? `账号 ${shortId(targetUser, 6)} 已恢复启用状态`
-          : `账号 ${shortId(targetUser, 6)} 已执行停用冻结`,
+          ? `账号 ${shortId(targetUser, 6)} 已恢复`
+          : `账号 ${shortId(targetUser, 6)} 已停用`,
         statusEnabled ? "success" : "info",
       );
       setStatusModal(false);
@@ -428,7 +421,7 @@ export function PermissionsPage({
   return (
     <div className="list-page">
       <PageTitle
-        title={isPlatform ? "角色与权限治理" : "员工与权限"}
+        title={isPlatform ? "角色与权限" : "员工与权限"}
         action={
           <div className="page-title-actions">
             {isPlatform && (
@@ -437,11 +430,11 @@ export function PermissionsPage({
                   type="button"
                   className="btn btn-secondary"
                   disabled={!isAdmin}
-                  title={isAdmin ? "冻结违规账号或恢复受限账号访问" : "仅系统管理员可管控账号启用状态"}
+                  title={isAdmin ? "停用违规账号或恢复受限账号" : "仅系统管理员可操作"}
                   onClick={() => openUserStatusModal()}
                 >
                   <Icon name="user" size={16} />
-                  账号状态治理
+                  账号启用/停用
                 </button>
                 <button
                   type="button"
@@ -521,7 +514,7 @@ export function PermissionsPage({
                   </button>
                 </div>
               ) : (
-                <span className="role-scope role-scope-note">当前登录会话实时权限摘要</span>
+                <span className="role-scope role-scope-note">当前账号权限</span>
               )}
             </div>
           </div>
@@ -558,9 +551,7 @@ export function PermissionsPage({
             onRetry={() => void loadGovernanceRoles()}
           />
         ) : remoteBindings.length === 0 ? (
-          <div className="empty-inline">
-            暂无角色绑定记录，点击右上角「授予平台岗位」或「分配角色成员」即可完成授权。
-          </div>
+          <div className="empty-inline">暂无角色绑定记录</div>
         ) : (
           <div className="data-table role-bindings-table">
             <div className="data-thead">
@@ -579,11 +570,9 @@ export function PermissionsPage({
                 <div className="data-tr" key={binding.id}>
                   <span>
                     <CopyId id={binding.ownerId} />
-                    <small>授权单 <CopyId id={binding.id} /></small>
                   </span>
                   <span>
                     <b>{role ? (ROLE_CODE_LABEL[role.code] ?? role.name) : shortId(binding.roleId, 8)}</b>
-                    {role && <small className="muted-text">{role.code}</small>}
                   </span>
                   <span>
                     <b>{binding.scopeType === "PLATFORM" ? "平台全局" : scopeMerchantName || "指定店铺"}</b>
@@ -641,7 +630,7 @@ export function PermissionsPage({
 
       <ModalDialog
         open={Boolean(statusModal && isPlatform)}
-        title="平台账号状态治理"
+        title="停用 / 恢复账号"
         dirty={Boolean(statusUserId.trim())}
         busy={statusBusy}
         onClose={() => !statusBusy && setStatusModal(false)}
@@ -651,14 +640,14 @@ export function PermissionsPage({
             accounts={manageableStatusAccounts}
             value={statusUserId}
             onSelect={setStatusUserId}
-            label="可管控成员快捷选择："
+            label="快捷选择成员："
           />
           <label className="form-field mt-10">
-            <span>目标账号编号 <em>*</em></span>
+            <span>目标账号 <em>*</em></span>
             <input
               value={statusUserId}
               onChange={(e) => setStatusUserId(e.target.value)}
-              placeholder="选择上方账号或粘贴目标用户编号（usr_...）"
+              placeholder="选择上方账号或输入用户账号 ID"
             />
           </label>
           <div className="segmented modal-segmented mt-12">
@@ -670,7 +659,7 @@ export function PermissionsPage({
                 if (USER_STATUS_PRESETS.enable.includes(statusReason)) setStatusReason(USER_STATUS_PRESETS.disable[0]);
               }}
             >
-              停用冻结账号
+              停用账号
             </button>
             <button
               type="button"
@@ -680,7 +669,7 @@ export function PermissionsPage({
                 if (USER_STATUS_PRESETS.disable.includes(statusReason)) setStatusReason(USER_STATUS_PRESETS.enable[0]);
               }}
             >
-              恢复启用账号
+              恢复账号
             </button>
           </div>
           <div className="mt-12">
@@ -688,15 +677,15 @@ export function PermissionsPage({
               options={statusEnabled ? USER_STATUS_PRESETS.enable : USER_STATUS_PRESETS.disable}
               value={statusReason}
               onSelect={setStatusReason}
-              label="常用治理依据："
+              label="常用原因："
             />
             <label className="form-field mt-10">
-              <span>审计原因说明 <em>*</em></span>
+              <span>变更原因 <em>*</em></span>
               <textarea
                 rows={3}
                 value={statusReason}
                 onChange={(e) => setStatusReason(e.target.value)}
-                placeholder="该原因将记入不可篡改的平台操作审计日志"
+                placeholder="填写操作原因，将记入操作日志"
               />
             </label>
           </div>
@@ -708,7 +697,7 @@ export function PermissionsPage({
               取消
             </button>
             <button type="submit" className={`btn ${statusEnabled ? "btn-primary" : "btn-danger"}`} disabled={statusBusy}>
-              {statusBusy ? "执行中…" : statusEnabled ? "确认恢复启用账号" : "确认停用冻结账号"}
+              {statusBusy ? "执行中…" : statusEnabled ? "确认恢复账号" : "确认停用账号"}
             </button>
           </div>
         </form>
@@ -779,7 +768,7 @@ export function PermissionsPage({
               />
             </label>
             <label className="form-field">
-              <span>授权作用范围 <em>*</em></span>
+              <span>适用范围 <em>*</em></span>
               <select
                 value={bindScopeType}
                 onChange={(e) => {
@@ -790,16 +779,16 @@ export function PermissionsPage({
                 }}
               >
                 {isPlatform && <option value="PLATFORM">平台全局</option>}
-                <option value="MERCHANT">指定入驻商家</option>
+                <option value="MERCHANT">指定商家</option>
               </select>
             </label>
             <label className="form-field">
-              <span>所属商家主体{bindScopeType === "MERCHANT" && <em> *</em>}</span>
+              <span>所属商家{bindScopeType === "MERCHANT" && <em> *</em>}</span>
               {bindScopeType === "PLATFORM" ? (
-                <input value="平台全局范围" disabled readOnly />
+                <input value="平台全局" disabled readOnly />
               ) : merchants.length > 0 ? (
                 <select value={bindScopeId} onChange={(e) => setBindScopeId(e.target.value)}>
-                  <option value="">-- 请选择商家主体 --</option>
+                  <option value="">-- 请选择商家 --</option>
                   {merchants.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
                 </select>
               ) : (
@@ -818,18 +807,9 @@ export function PermissionsPage({
                   ))}
                 </select>
               ) : (
-                <input value={bindRoleId} onChange={(e) => setBindRoleId(e.target.value)} placeholder="请先点击右上角「新建角色」" />
+                <input value={bindRoleId} onChange={(e) => setBindRoleId(e.target.value)} placeholder="请先新建角色" />
               )}
             </label>
-            <div className="form-field full">
-              <span>授权状态</span>
-              <div className="check-group">
-                <label>
-                  <input type="checkbox" checked={bindEnabled} onChange={(e) => setBindEnabled(e.target.checked)} />
-                  立即启用该角色绑定（取消勾选则解除绑定）
-                </label>
-              </div>
-            </div>
           </div>
           {bindError && (
             <div className="form-error"><Icon name="alert" size={15} /><span>{bindError}</span></div>

@@ -687,7 +687,7 @@ export function ProductDetailModal({
                 {availabilityLabelOf(detail.availability)}
               </span>
               {loading && (
-                <span className="sf-syncing-pill">实时库存已核验…</span>
+                <span className="sf-syncing-pill">同步库存中…</span>
               )}
             </div>
 
@@ -788,7 +788,7 @@ export function ProductDetailModal({
 
             <div className="sf-detail-meta-rows">
               <div className="sf-meta-row">
-                <span className="sf-meta-label">交付方式</span>
+                <span className="sf-meta-label">配送方式</span>
                 <div className="sf-meta-val">
                   {supportsShipping(detail) && (
                     <span
@@ -809,8 +809,8 @@ export function ProductDetailModal({
                   {supportsPickup(detail) && (
                     <span className="sf-pickup-highlight">
                       {pickupStores.length > 0
-                        ? `${pickupStores.length} 家直营门店免运费自提`
-                        : "支持到店免费自提"}
+                        ? `${pickupStores.length} 家自提门店免运费`
+                        : "支持门店免费自提"}
                     </span>
                   )}
                 </div>
@@ -819,8 +819,7 @@ export function ProductDetailModal({
               {isMultiSku ? (
                 <div className="sf-sku-matrix-box">
                   <div className="sf-sku-matrix-head">
-                    <b>批量配货选规格（共 {siblings.length} 款可同时加购）</b>
-                    <small>不同规格可一次勾选合并下单</small>
+                    <b>选择规格（{siblings.length} 款）</b>
                   </div>
                   <div className="sf-sku-matrix-scroll">
                     <table className="sf-sku-matrix-table">
@@ -1224,7 +1223,7 @@ export function ProductDetailModal({
               <div className="sf-shop-stores-box">
                 <div className="sf-shop-stores-title">
                   <SfIcon name="location" size={15} />
-                  <b>可自提直营门店（{pickupStores.length}家）</b>
+                  <b>自提门店（{pickupStores.length} 家）</b>
                 </div>
                 <ul className="sf-shop-stores-list">
                   {pickupStores.map((pt) => (
@@ -1246,11 +1245,11 @@ export function ProductDetailModal({
             <div className="sf-shop-guarantees">
               <div>
                 <SfIcon name="shield" size={14} />
-                <span>实名核验企业经营主体</span>
+                <span>实名认证企业</span>
               </div>
               <div>
                 <SfIcon name="check" size={14} />
-                <span>阶梯批价透明 · 实时锁库结算</span>
+                <span>阶梯批价 · 下单锁库</span>
               </div>
             </div>
           </aside>
@@ -1354,7 +1353,7 @@ export function ProductDetailModal({
                       <dt>交接与提货</dt>
                       <dd>
                         {detail.disclosure?.handoverTerms ||
-                          "支持快递承运或预约直营门店自提当面点货交接。"}
+                          "支持快递或门店自提当面验货。"}
                       </dd>
                     </div>
                     <div>
@@ -1389,7 +1388,7 @@ export function ProductDetailModal({
                   className={wholesaleTab === "detail" ? "is-active" : ""}
                   onClick={() => setWholesaleTab("detail")}
                 >
-                  商品详情与规格参数
+                  商品详情与参数
                 </button>
                 <button
                   type="button"
@@ -1398,15 +1397,14 @@ export function ProductDetailModal({
                   className={wholesaleTab === "guide" ? "is-active" : ""}
                   onClick={() => setWholesaleTab("guide")}
                 >
-                  拿货与自提说明
+                  采购说明
                 </button>
               </div>
 
               {wholesaleTab === "detail" ? (
                 <div className="sf-detail-panel">
                   <p className="sf-wholesale-desc">
-                    {detail.description ||
-                      "源头现货稳定供应，按采购数量自动匹配对应阶梯出厂批价。"}
+                    {detail.description || "源头现货直供，按量享阶梯批价。"}
                   </p>
                   <div className="sf-spec-kv-grid">
                     <div>
@@ -1437,10 +1435,8 @@ export function ProductDetailModal({
                 <div className="sf-detail-panel">
                   <dl className="sf-disclosure-dl">
                     <div>
-                      <dt>阶梯算价</dt>
-                      <dd>
-                        同规格达到对应档位自动享受阶梯低价，可在进货单合并同店多款货源一并结算。
-                      </dd>
+                      <dt>阶梯价</dt>
+                      <dd>达对应数量自动享阶梯价，支持同店多款合并结算。</dd>
                     </div>
                     {mixedBanner && (
                       <div>
@@ -1449,11 +1445,11 @@ export function ProductDetailModal({
                       </div>
                     )}
                     <div>
-                      <dt>交付方式</dt>
+                      <dt>配送方式</dt>
                       <dd>
                         {supportsPickup(detail)
-                          ? "支持快递送货上门及直营门店免运费凭码自提。"
-                          : "源头仓库打包直发，快递物流单号全程可查。"}
+                          ? "支持快递寄送与门店免费自提。"
+                          : "快递发货，物流轨迹可查。"}
                       </dd>
                     </div>
                   </dl>

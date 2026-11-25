@@ -902,7 +902,7 @@ export function StorefrontApp({
             <div className="sf-container sf-cold-loading-wrap">
               <div className="sf-state-box">
                 <div className="sf-spinner" />
-                <p>正在验证登录会话，同步您的采购中心…</p>
+                <p>加载中…</p>
               </div>
             </div>
           ) : user ? (

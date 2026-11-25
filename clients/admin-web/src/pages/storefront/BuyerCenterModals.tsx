@@ -225,8 +225,8 @@ export function InvoiceRequestModal({
       }
       onNotify(
         isRedFlushedResubmit
-          ? "已按剩余实付净额重新提交开票申请，财务开具后可下载新票"
-          : "电子发票申请已提交，财务开具后可直接下载 PDF",
+          ? "已重新提交开票申请，开具后可下载新票"
+          : "电子发票申请已提交，开具后可直接下载 PDF",
         "success",
       );
       onClose();
@@ -239,7 +239,7 @@ export function InvoiceRequestModal({
   };
 
   const modalTitle = isRedFlushedResubmit
-    ? `按剩余实付净额重申发票（订单 ${shortDocNo(order.id)}）`
+    ? `重新申请开票（订单 ${shortDocNo(order.id)}）`
     : isRejectedResubmit
       ? `重新申请电子发票（订单 ${shortDocNo(order.id)}）`
       : `申请电子发票（订单 ${shortDocNo(order.id)}）`;
@@ -268,34 +268,34 @@ export function InvoiceRequestModal({
           {isRedFlushedResubmit || refundedCents > 0 ? (
             <div className="sf-inv-net-summary">
               <div className="sf-inv-net-row">
-                <span>原订单应付总额</span>
+                <span>原订单金额</span>
                 <b>¥{formatYuan(order.totalCents)}</b>
               </div>
               {refundedCents > 0 && (
                 <div className="sf-inv-net-row">
-                  <span>已退款冲减金额</span>
+                  <span>已退款金额</span>
                   <b>- ¥{formatYuan(refundedCents)}</b>
                 </div>
               )}
               <div className="sf-inv-net-row is-total">
-                <span>本次可开票实付净额</span>
+                <span>可开票金额</span>
                 <strong>¥{formatYuan(invoiceableCents)}</strong>
               </div>
               {existingInvoice?.invoiceNo && (
                 <small className="sf-inv-net-audit">
-                  原发票号 {existingInvoice.invoiceNo} 已完成红冲
+                  原发票号 {existingInvoice.invoiceNo} 已红冲
                   {existingInvoice.redFlushInvoiceNo
                     ? `（红字票号 ${existingInvoice.redFlushInvoiceNo}）`
                     : ""}
                   {existingInvoice.redFlushReason
-                    ? ` · 红冲原因：${existingInvoice.redFlushReason}`
+                    ? ` · ${existingInvoice.redFlushReason}`
                     : ""}
                 </small>
               )}
             </div>
           ) : (
             <p className="sf-modal-subtext">
-              本次可开票实付净额：<b>¥{formatYuan(invoiceableCents)}</b>
+              可开票金额：<b>¥{formatYuan(invoiceableCents)}</b>
             </p>
           )}
 
@@ -442,9 +442,9 @@ export function InvoiceRequestModal({
               disabled={submitting || invoiceableCents <= 0}
             >
               {submitting
-                ? "正在提交…"
+                ? "提交中…"
                 : isRedFlushedResubmit
-                  ? "按剩余实付净额重申发票"
+                  ? "重新开票"
                   : "提交开票申请"}
             </button>
           </div>

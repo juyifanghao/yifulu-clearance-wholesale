@@ -56,7 +56,7 @@ const dispatchStateText: Record<string, string> = {
   PARTIALLY_SHIPPED: "部分发货",
   PARTIAL: "部分发货",
   SHIPPED: "已发完",
-  CANCELLED: "已因退款取消",
+  CANCELLED: "已取消（退款）",
 };
 
 const dispatchTone = (state: string) => {
@@ -554,8 +554,8 @@ export function SupplierPortalPage({
         <div className="supplier-portal-brand">
           <span className="supplier-portal-logo">易</span>
           <div>
-            <b>易富路 · 代发供应商门户</b>
-            <small>{currentSupplier?.name ?? "源头厂家协同打单工作台"}</small>
+            <b>易富路 · 代发门户</b>
+            <small>{currentSupplier?.name ?? "源头厂家协同打单"}</small>
           </div>
         </div>
         <div className="supplier-portal-actions">
@@ -584,7 +584,7 @@ export function SupplierPortalPage({
               onChange={(e) => onWorkspaceChange(e.target.value as Workspace)}
               aria-label="切换工作空间"
             >
-              <option value="supplier">代发供应商门户</option>
+              <option value="supplier">代发门户</option>
               {availableWorkspaces.includes("platform") && (
                 <option value="platform">平台管理端</option>
               )}
@@ -608,12 +608,7 @@ export function SupplierPortalPage({
 
       <main className="supplier-portal-main">
         <SupplierPageHeading
-          title={
-            currentSupplier
-              ? `${currentSupplier.name} · 代发履约台`
-              : "代发履约工作台"
-          }
-          description="商家订单付款后实时推送至此，录入快递运单号即可同步至买家物流详情"
+          title="待发派单"
           action={
             <>
               <button
@@ -666,13 +661,7 @@ export function SupplierPortalPage({
                 : !unavailableMetrics && pendingCount > 0
                   ? "orange"
                   : "gray",
-              helper: loadError
-                ? "暂无法读取实时派单"
-                : loading && dispatches.length === 0
-                  ? "正在同步最新派单…"
-                  : pendingCount > 0
-                    ? "点击筛选待打单"
-                    : "当前无积压派单",
+              helper: loadError ? "数据同步失败" : undefined,
               active: tab === "dispatches" && dispatchFilter === "PENDING",
               onClick: () => {
                 setTab("dispatches");
@@ -685,7 +674,6 @@ export function SupplierPortalPage({
               label: "部分发货",
               value: unavailableMetrics ? "—" : partialCount,
               dot: "blue",
-              helper: loadError ? "请重试同步" : "拆单待补发余量",
               active: tab === "dispatches" && dispatchFilter === "PARTIAL",
               onClick: () => {
                 setTab("dispatches");
@@ -698,7 +686,6 @@ export function SupplierPortalPage({
               label: "已发完派单",
               value: unavailableMetrics ? "—" : shippedDispatchCount,
               dot: "green",
-              helper: loadError ? "请重试同步" : "全部行项已录单",
               active: tab === "dispatches" && dispatchFilter === "SHIPPED",
               onClick: () => {
                 setTab("dispatches");
@@ -711,7 +698,6 @@ export function SupplierPortalPage({
               label: "累计包裹数",
               value: unavailableMetrics ? "—" : shipments.length,
               dot: "blue",
-              helper: "支持签收前更正单号",
               active: tab === "shipments",
               onClick: () => setTab("shipments"),
             },
@@ -762,7 +748,7 @@ export function SupplierPortalPage({
                 <option value="PENDING">待发货</option>
                 <option value="PARTIAL">部分发货</option>
                 <option value="SHIPPED">已发完</option>
-                <option value="CANCELLED">已因退款取消</option>
+                <option value="CANCELLED">已取消（退款）</option>
               </select>
             )}
             {(query || dispatchFilter !== "ALL") && (
@@ -862,13 +848,7 @@ export function SupplierPortalPage({
                             {isPartial ? "继续发货" : "录单发货"}
                           </button>
                         ) : isCancelled ? (
-                          <button
-                            type="button"
-                            disabled
-                            title="关联订单已全额退款，无需再发货"
-                          >
-                            已因退款取消
-                          </button>
+                          <span className="portal-done-tag">—</span>
                         ) : (
                           <span className="portal-done-tag">已发完</span>
                         )}
@@ -965,8 +945,8 @@ export function SupplierPortalPage({
                 })}
                 {filteredShipments.length === 0 && (
                   <EmptyState
-                    title="暂无已发包裹记录"
-                    desc="录入快递单号后将在此显示物流包裹与签收状态"
+                    title="暂无已发包裹"
+                    desc="发货后显示包裹记录"
                   />
                 )}
               </div>
@@ -1005,14 +985,7 @@ export function SupplierPortalPage({
             <div className="qianniu-modal-head">
               <div>
                 <h2>代发录单发货 · #{shortCode(shipModal.id)}</h2>
-                <p>
-                  {formatBuyerContact(
-                    shipModal.receiver,
-                    shipModal.phone,
-                    "收件客户",
-                  )}{" "}
-                  · {shipModal.address || "—"}
-                </p>
+                <p>关联订单 #{shortCode(shipModal.orderId)}</p>
               </div>
               <button
                 type="button"
@@ -1233,7 +1206,7 @@ export function SupplierPortalPage({
             <div className="qianniu-modal-head">
               <div>
                 <h2>更正物流单号 · #{shortCode(correctModal.id)}</h2>
-                <p>买家确认签收前支持更正一次快递运单号</p>
+                <p>签收前可更正 1 次</p>
               </div>
               <button
                 type="button"

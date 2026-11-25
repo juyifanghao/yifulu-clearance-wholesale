@@ -31,8 +31,7 @@ export function FulfillmentModeFields({
   return (
     <div className="fulfillment-config-block">
       <div className="quote-tier-heading">
-        <b>货源与履约模式</b>
-        <small>选择厂家代发时，订单付款后自动拆分推送至对应供应商</small>
+        <b>发货方式</b>
       </div>
       <div className="fulfillment-mode-switch" role="radiogroup" aria-label="履约模式">
         <button
@@ -61,7 +60,7 @@ export function FulfillmentModeFields({
             <div className="supplier-readonly-note">
               <Icon name="alert" size={15} />
               <span>
-                当前尚未启用合作代发供应商，请先前往左侧菜单「代发与对账」新增供应商档案。
+                尚未启用代发供应商，请先前往「代发与对账」新增供应商。
               </span>
             </div>
           ) : (
@@ -104,7 +103,7 @@ export function FulfillmentModeFields({
                     readOnly={disabled}
                     inputMode="decimal"
                     onChange={(e) => onSupplierCostYuanChange(e.target.value)}
-                    placeholder="选填，仅内部对账可见"
+                    placeholder="选填"
                     aria-label="代发结算底价"
                   />
                 </div>
@@ -113,7 +112,7 @@ export function FulfillmentModeFields({
           )}
           <div className="dropship-rule-hint">
             <Icon name="shield" size={14} />
-            <span>厂家直发快递 · 结算底价仅内部可见</span>
+            <span>代发不支持自提，结算底价对买家不可见</span>
           </div>
         </div>
       )}

@@ -34,9 +34,7 @@ import type {
 } from "./types";
 import {
   EmptyState,
-  Icon,
   QueryErrorBanner,
-  SellerTypeBadge,
   Shell,
   Toasts,
   canSeeSection,
@@ -203,15 +201,6 @@ const formatMerchantRole = (
     .map((code) => merchantRoleNameMap[code] ?? code)
     .join(" / ");
 };
-
-const merchantStateText = (state?: string): string =>
-  state === "ACTIVE"
-    ? "营业中"
-    : state === "SUSPENDED"
-      ? "已暂停"
-      : state === "REJECTED"
-        ? "已驳回"
-        : "待审核";
 
 export default function App() {
   const [workspace, setWorkspace] = useState<Workspace>(() =>
@@ -1176,6 +1165,7 @@ export default function App() {
           permissions={permissions}
           userName={userName}
           merchantName={merchantName}
+          onRefresh={retryWorkspaceLoad}
           onNavigate={onNavigate}
         />
       );
@@ -1495,6 +1485,9 @@ export default function App() {
         merchantName={merchantName}
         merchantState={api.isLive() ? currentMerchant?.state : undefined}
         sellerType={api.isLive() ? currentSellerType : undefined}
+        merchants={api.isLive() ? multiMerchants : undefined}
+        selectedMerchantId={currentMerchant?.id}
+        onSelectMerchant={handleSelectMerchant}
         userName={userName}
         userRoleLabel={userRoleLabel}
         pendingOrderCount={pendingOrderCount}
@@ -1505,50 +1498,6 @@ export default function App() {
         onSectionChange={setSection}
         onLogout={api.isLive() ? () => void handleLogout() : undefined}
       >
-        {api.isLive() && multiMerchants.length > 1 && (
-          <div
-            className="merchant-switcher-bar"
-            role="region"
-            aria-label="切换经营店铺主体"
-          >
-            <div className="merchant-switcher-label">
-              <Icon name="shop" size={15} />
-              <span>当前经营店铺：</span>
-            </div>
-            {multiMerchants.length <= 4 ? (
-              <div className="merchant-switcher-pills">
-                {multiMerchants.map((item) => {
-                  const active = item.id === currentMerchant?.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      className={`merchant-switcher-pill ${active ? "is-active" : ""}`}
-                      onClick={() => handleSelectMerchant(item.id)}
-                    >
-                      <span>{item.name}</span>
-                      <SellerTypeBadge sellerType={item.sellerType} />
-                      <small>{merchantStateText(item.state)}</small>
-                    </button>
-                  );
-                })}
-              </div>
-            ) : (
-              <select
-                className="merchant-switcher-select"
-                value={currentMerchant?.id ?? ""}
-                onChange={(e) => handleSelectMerchant(e.target.value)}
-                aria-label="选择要管理的店铺主体"
-              >
-                {multiMerchants.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.name}（{merchantStateText(item.state)}）
-                  </option>
-                ))}
-              </select>
-            )}
-          </div>
-        )}
         <QueryErrorBanner
           error={workspaceLoadError}
           title="店铺工作台数据加载异常"
@@ -1614,7 +1563,7 @@ export default function App() {
     return (
       <div className="live-loading">
         <div className="loading-spinner" />
-        <span>正在验证登录会话…</span>
+        <span>加载中…</span>
       </div>
     );
   }
@@ -1676,7 +1625,7 @@ export default function App() {
     return (
       <div className="live-loading">
         <div className="loading-spinner" />
-        <span>正在读取权限和工作台数据…</span>
+        <span>加载中…</span>
       </div>
     );
   }

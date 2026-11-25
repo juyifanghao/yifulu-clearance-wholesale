@@ -432,10 +432,10 @@ export function InvoicesSection({
                   {actionBusy
                     ? "提交中…"
                     : invoiceModal.mode === "issue"
-                      ? "确认上传并开具发票"
+                      ? "确认开票"
                       : invoiceModal.mode === "reject"
-                        ? "确认驳回开票申请"
-                        : "确认登记红冲发票"}
+                        ? "确认驳回"
+                        : "确认登记红冲"}
                 </button>
               )}
             </>
@@ -486,7 +486,7 @@ export function InvoicesSection({
                 </dd>
               </div>
               <div className="full">
-                <dt>纳税人识别号（税号）</dt>
+                <dt>税号</dt>
                 <dd className="copyable-field-row">
                   <b>{invoiceModal.item.taxId || "个人抬头无税号"}</b>
                   <CopyTextButton value={invoiceModal.item.taxId} label="复制税号" />
@@ -501,7 +501,7 @@ export function InvoicesSection({
               invoiceModal.item.registerPhone) && (
               <div className="special-vat-box mt-14">
                 <div className="special-vat-head">
-                  <b>增值税专票资质四要素（一键复制至开票系统）</b>
+                  <b>专票开票信息</b>
                 </div>
                 <dl className="detail-kv-grid">
                   <div>

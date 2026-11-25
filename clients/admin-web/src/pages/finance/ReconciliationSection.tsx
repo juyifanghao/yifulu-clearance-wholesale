@@ -76,7 +76,7 @@ export function ReconciliationSection({
               </span>
               <span>
                 {parsedMismatches.length === 0 ? (
-                  <span className="muted-text">零差异闭环</span>
+                  <span className="muted-text">无差异</span>
                 ) : (
                   <span className="recon-mismatch-inline">
                     <span className="recon-mismatch-tag">
@@ -110,7 +110,7 @@ export function ReconciliationSection({
       {reconciliations.length === 0 && (
         <EmptyState
           title="暂无渠道对账记录"
-          desc="点击右上角「发起渠道对账」可比对外部渠道账单与本地已入账流水"
+          desc="可比对外部渠道账单与本地已入账流水"
         />
       )}
 
@@ -266,7 +266,7 @@ export function ReconcileStatementModal({
   const submitReconcile = async (event: FormEvent) => {
     event.preventDefault();
     if (!reconMerchantId.trim()) {
-      setModalError("请选择要执行对账的商家主体");
+      setModalError("请选择对账商家");
       return;
     }
     if (!reconSourceRef.trim()) {
@@ -337,7 +337,7 @@ export function ReconcileStatementModal({
           <div className="form-grid">
             <label className="form-field">
               <span>
-                对账商家主体 <em>*</em>
+                对账商家 <em>*</em>
               </span>
               {knownMerchantIds.length > 0 ? (
                 <select
@@ -372,7 +372,7 @@ export function ReconcileStatementModal({
             </label>
           </div>
           <div className="form-section-title row-title">
-            <span>渠道对账明细行（按渠道交易流水号逐笔比对实收与已退金额）</span>
+            <span>外部账单明细</span>
             <div className="row-actions">
               <button
                 type="button"

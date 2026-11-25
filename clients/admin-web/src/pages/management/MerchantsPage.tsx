@@ -93,7 +93,7 @@ export function MerchantsPage({
     return (
       (tab === "全部商家" ||
         (tab === "待审核" && merchant.status === "PENDING") ||
-        (tab === "经营中" && merchant.status === "ACTIVE") ||
+        (tab === "营业中" && merchant.status === "ACTIVE") ||
         (tab === "已暂停" && merchant.status === "SUSPENDED") ||
         (tab === "已驳回" && merchant.status === "REJECTED")) &&
       (categoryFilter === "全部类目" || humanCat.includes(categoryFilter)) &&
@@ -258,7 +258,7 @@ export function MerchantsPage({
   return (
     <div className="list-page">
       <PageTitle
-        title="商家准入与治理"
+        title="商家管理"
         action={
           <button
             type="button"
@@ -274,7 +274,6 @@ export function MerchantsPage({
         <div>
           <span>入驻商家数</span>
           <b>{merchants.length}</b>
-          <small>全平台登记主体</small>
         </div>
         <div>
           <span>营业中</span>
@@ -289,9 +288,8 @@ export function MerchantsPage({
           </small>
         </div>
         <div>
-          <span>待准入审核</span>
+          <span>待审核</span>
           <b>{pending}</b>
-          <small className="warn-text">等待核验营业资质</small>
         </div>
         <div>
           <span>已暂停 / 已驳回</span>
@@ -335,7 +333,7 @@ export function MerchantsPage({
       </div>
       <div className="table-card">
         <div className="table-tabs large-tabs">
-          {["全部商家", "待审核", "经营中", "已暂停", "已驳回"].map((item) => (
+          {["全部商家", "待审核", "营业中", "已暂停", "已驳回"].map((item) => (
             <button
               type="button"
               key={item}
@@ -348,7 +346,7 @@ export function MerchantsPage({
                   ? merchants.length
                   : item === "待审核"
                     ? pending
-                    : item === "经营中"
+                    : item === "营业中"
                       ? active
                       : item === "已暂停"
                         ? suspended
@@ -365,7 +363,7 @@ export function MerchantsPage({
             <span>商品规模</span>
             <span>累计成交</span>
             <span>状态</span>
-            <span>履约能力</span>
+            <span>配送与自提</span>
             <span>操作</span>
           </div>
           {visible.map((merchant) => {
@@ -386,7 +384,7 @@ export function MerchantsPage({
                   </span>
                 </span>
                 <span>
-                  <b>{merchant.servicePhone || "已实名企业主体"}</b>
+                  <b>{merchant.servicePhone || "—"}</b>
                   {merchant.ownerId ? (
                     <small>
                       主账号 <CopyId id={merchant.ownerId} />
@@ -658,13 +656,13 @@ export function MerchantsPage({
                 <dt>履约与自提网点</dt>
                 <dd>
                   {detailMerchant.pickupPointCount
-                    ? `${detailMerchant.pickupPointCount} 家直营/合作门店支持自提`
+                    ? `${detailMerchant.pickupPointCount} 家自提门店`
                     : "全国快递物流直发"}
                 </dd>
               </div>
               {detailMerchant.reason && (
                 <div className="full">
-                  <dt>最近准入 / 治理记录</dt>
+                  <dt>审核与处理记录</dt>
                   <dd>{humanizeMerchantReason(detailMerchant.reason)}</dd>
                 </div>
               )}
@@ -726,7 +724,7 @@ export function MerchantsPage({
               <div className="section-tip tip-orange">
                 <Icon name="alert" size={17} />
                 <span>
-                  职责分离限制：当前登录账号与申请商家为同一主体，不能自行审核，请由其他审核员处理。
+                  当前账号与申请商家为同一主体，请由其他审核员处理。
                 </span>
               </div>
             )}
@@ -734,7 +732,7 @@ export function MerchantsPage({
             <EvidenceImage
               evidenceId={reviewTarget.qualificationRef}
               alt={`${reviewTarget.name} 申请入驻营业资质`}
-              label="申请人提交的营业执照与资质原件（点击放大核对）"
+              label="营业执照与资质原件"
               className="mb-14"
             />
 
@@ -801,15 +799,13 @@ export function MerchantsPage({
                 <div className="payee-collapse-box mt-12">
                   {!showCustomPayee ? (
                     <div className="payee-collapse-summary">
-                      <span>
-                        收款结算户：默认自动分配企业专属结算户标识
-                      </span>
+                      <span>收款结算户：自动分配</span>
                       <button
                         type="button"
                         className="link-button"
                         onClick={() => setShowCustomPayee(true)}
                       >
-                        自定义结算户标识
+                        自定义
                       </button>
                     </div>
                   ) : (
@@ -890,7 +886,7 @@ export function MerchantsPage({
               : govModal.action === "suspend"
                 ? `暂停商家经营 · ${govModal.merchant.name}`
                 : `恢复商家经营 · ${govModal.merchant.name}`
-            : "商家治理"
+            : "商家管理"
         }
         subtitle={
           govModal
@@ -931,7 +927,7 @@ export function MerchantsPage({
               <div className="section-tip tip-orange">
                 <Icon name="alert" size={17} />
                 <span>
-                  职责分离限制：不能对本人或所属商家执行该治理操作，请由其他审核员处理。
+                  不能操作本人或所属商家，请由其他审核员处理。
                 </span>
               </div>
             )}
@@ -953,7 +949,7 @@ export function MerchantsPage({
               options={GOV_PRESETS[govModal.action]}
               value={govReason}
               onSelect={setGovReason}
-              label="常用治理说明："
+              label="常用原因："
             />
             <label className="form-field mt-10">
               <span>

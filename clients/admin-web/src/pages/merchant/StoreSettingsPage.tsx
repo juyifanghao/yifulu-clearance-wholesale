@@ -437,7 +437,14 @@ export function StoreSettingsPage({
             </div>
           </div>
         </div>
-        <a href="#market" className="supplier-outline-button">
+        <a
+          href={
+            effectiveMerchantId
+              ? `#market/shop/${encodeURIComponent(effectiveMerchantId)}`
+              : "#market"
+          }
+          className="supplier-outline-button"
+        >
           <Icon name="external" size={14} />
           去商城查看
         </a>
@@ -447,8 +454,7 @@ export function StoreSettingsPage({
         <section className="supplier-table-card merchant-settings-card">
           <div className="merchant-card-head">
             <div>
-              <h2>店铺公开资料</h2>
-              <p>展示在采购商城店铺主页、商品详情及售后退货指引中</p>
+              <h2>店铺资料</h2>
             </div>
             <span className={`supplier-status-pill tone-${badgeMeta.tone}`}>
               {badgeMeta.desc}
@@ -497,23 +503,12 @@ export function StoreSettingsPage({
               </div>
 
               <div className="merchant-logo-row">
-                {logoPreview ? (
-                  <img
-                    src={logoPreview}
-                    alt="店铺标志预览"
-                    className="merchant-logo-preview"
-                  />
-                ) : (
-                  <span className="merchant-logo-placeholder">
-                    {(shopName || merchantName || "店").slice(0, 1)}
-                  </span>
-                )}
                 <div>
-                  <span>店铺品牌标志</span>
+                  <span>店铺标志</span>
                   <small>
                     {logoRef
-                      ? "已设置自定义品牌标志（支持 PNG / JPG）"
-                      : "建议上传正方形品牌标志，未上传时默认展示首字"}
+                      ? "已上传品牌标志（PNG / JPG）"
+                      : "建议上传正方形图片，未上传时默认展示首字"}
                   </small>
                 </div>
                 {canEditShop &&
@@ -528,7 +523,7 @@ export function StoreSettingsPage({
                         aria-label="上传店铺标识"
                       />
                       <Icon name="plus" size={14} />
-                      <span>{uploadingLogo ? "上传中…" : "上传新标志"}</span>
+                      <span>{uploadingLogo ? "上传中…" : "上传标志"}</span>
                     </label>
                   )}
               </div>
@@ -621,10 +616,8 @@ export function StoreSettingsPage({
           <div className="merchant-card-head">
             <div>
               <h2>
-                直营门店与自提网点（
-                {pointsLoadError ? "—" : pickupPoints.length}）
+                自提门店（{pointsLoadError ? "—" : pickupPoints.length}）
               </h2>
-              <p>买家结算选择「到店自提」时可自由选择任一启用中的门店提货</p>
             </div>
             <button
               type="button"

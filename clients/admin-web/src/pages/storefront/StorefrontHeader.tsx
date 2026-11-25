@@ -161,7 +161,7 @@ export function StorefrontHeader({
       <div className="sf-util-bar">
         <div className="sf-container sf-util-inner">
           <div className="sf-util-left">
-            <span className="sf-util-welcome">易富路 · B2B源头批发与企业清仓</span>
+            <span className="sf-util-welcome">欢迎来到易富路</span>
             {user ? (
               <div className="sf-util-account">
                 <span className="sf-util-user">

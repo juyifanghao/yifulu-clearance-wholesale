@@ -134,7 +134,7 @@ export const formatBuyerContact = (
 };
 
 export const PERMISSION_LABELS: Record<string, string> = {
-  "platform.merchant.review": "商家准入与身份治理",
+  "platform.merchant.review": "商家审核与管理",
   "platform.clearance.review": "清仓商品上架审核",
   "platform.wholesale.review": "批发商品上架审核",
   "platform.catalog.manage": "全平台类目与商品管理",
@@ -604,20 +604,20 @@ const platformMenuGroups: Array<{
   }>;
 }> = [
   {
-    group: "经营概览",
+    group: "",
     items: [{ section: "dashboard", label: "经营概览", icon: "grid" }],
   },
   {
-    group: "准入与商品",
+    group: "商家与商品",
     items: [
-      { section: "merchants", label: "商家准入与治理", icon: "shop" },
+      { section: "merchants", label: "商家管理", icon: "shop" },
       { section: "clearance", label: "企业清仓审核", icon: "box" },
       { section: "wholesale", label: "批发商品审核", icon: "box" },
       { section: "products", label: "类目与商品", icon: "clipboard" },
     ],
   },
   {
-    group: "履约与财务",
+    group: "交易与财务",
     items: [
       { section: "orders", label: "订单监管", icon: "truck" },
       { section: "aftersales", label: "售后与纠纷", icon: "shield" },
@@ -625,10 +625,10 @@ const platformMenuGroups: Array<{
     ],
   },
   {
-    group: "系统治理",
+    group: "系统管理",
     items: [
       { section: "permissions", label: "角色与权限", icon: "users" },
-      { section: "settings", label: "系统设置与审计", icon: "settings" },
+      { section: "settings", label: "系统设置", icon: "settings" },
     ],
   },
 ];
@@ -642,7 +642,7 @@ const merchantMenuGroups: Array<{
   }>;
 }> = [
   {
-    group: "经营概览",
+    group: "",
     items: [
       { section: "dashboard", label: "经营概览", icon: "grid" },
       { section: "clearance", label: "企业清仓", icon: "box" },
@@ -650,7 +650,7 @@ const merchantMenuGroups: Array<{
     ],
   },
   {
-    group: "交易与履约",
+    group: "交易与订单",
     items: [
       { section: "inventory", label: "库存与价格", icon: "chart" },
       { section: "quotes", label: "询价与报价", icon: "clipboard" },
@@ -659,7 +659,7 @@ const merchantMenuGroups: Array<{
     ],
   },
   {
-    group: "店铺治理",
+    group: "店铺管理",
     items: [
       { section: "permissions", label: "员工与权限", icon: "users" },
       { section: "settings", label: "店铺设置", icon: "shop" },
@@ -1108,37 +1108,12 @@ export function Shell({
             <Icon name="close" size={18} />
           </button>
         </div>
-        <div className="workspace-switch">
-          <span className="workspace-icon">
-            <Icon
-              name={workspace === "platform" ? "shield" : "shop"}
-              size={15}
-            />
-          </span>
-          <select
-            value={workspace}
-            onChange={(e) => onWorkspaceChange(e.target.value as Workspace)}
-            aria-label="切换工作台"
-          >
-            {availableWorkspaces.includes("platform") && (
-              <option value="platform">平台管理端</option>
-            )}
-            {availableWorkspaces.includes("merchant") && (
-              <option value="merchant">商家工作台</option>
-            )}
-            {availableWorkspaces.includes("supplier") && (
-              <option value="supplier">代发供应商门户</option>
-            )}
-            {availableWorkspaces.includes("buyer") && (
-              <option value="buyer">采购商城</option>
-            )}
-          </select>
-          <Icon name="down" size={14} />
-        </div>
         <nav className="side-nav" aria-label="主导航">
-          {visibleGroups.map((group) => (
-            <div className="side-nav-group" key={group.group}>
-              <div className="sidebar-label">{group.group}</div>
+          {visibleGroups.map((group, idx) => (
+            <div className="side-nav-group" key={group.group || `group-${idx}`}>
+              {group.group && (
+                <div className="sidebar-label">{group.group}</div>
+              )}
               {group.items.map((item) => {
                 const count = badgeForSection(item.section);
                 return (

@@ -92,7 +92,7 @@ export function OrdersPage({
 }) {
   const [tab, setTab] = useState("全部订单");
   const [query, setQuery] = useState("");
-  const [scene, setScene] = useState("全部场景");
+  const [scene, setScene] = useState("全部板块");
   const [detailOrder, setDetailOrder] = useState<Order | null>(null);
   const [refreshingDetail, setRefreshingDetail] = useState(false);
   const [lazyMediaUrls, setLazyMediaUrls] = useState<Record<string, string>>(
@@ -110,7 +110,7 @@ export function OrdersPage({
   const visible = orders.filter(
     (order) =>
       matchesOrderTab(order, tab) &&
-      (scene === "全部场景" || modeLabel[order.mode] === scene) &&
+      (scene === "全部板块" || modeLabel[order.mode] === scene) &&
       (!query ||
         `${order.id}${order.buyer}${order.merchant}${order.item}`
           .toLowerCase()
@@ -275,26 +275,18 @@ export function OrdersPage({
         <div>
           <span>订单总数</span>
           <b>{orders.length}</b>
-          <em>全部交易板块</em>
         </div>
         <div>
           <span>待商家发货</span>
           <b>{pendingShipments}</b>
-          <em className={pendingShipments > 0 ? "warn" : undefined}>
-            {pendingShipments > 0 ? "履约跟进中" : "全部已发出"}
-          </em>
         </div>
         <div>
           <span>已关闭 / 异常</span>
           <b>{closedOrException}</b>
-          <em className={closedOrException > 0 ? "danger" : undefined}>
-            取消与异常核查
-          </em>
         </div>
         <div>
-          <span>累计已付成交额</span>
+          <span>已付成交额</span>
           <b>{money(paidAmount)}</b>
-          <em>仅统计已付订单</em>
         </div>
       </div>
       <div className="filter-bar">
@@ -321,7 +313,7 @@ export function OrdersPage({
           onChange={(e) => setScene(e.target.value)}
           aria-label="按板块筛选"
         >
-          <option value="全部场景">全部场景</option>
+          <option value="全部板块">全部板块</option>
           <option value="企业清仓">企业清仓</option>
           <option value="批发市场">批发市场</option>
         </select>
@@ -351,7 +343,7 @@ export function OrdersPage({
             <span>收货买家</span>
             <span>商品明细</span>
             <span>订单金额</span>
-            <span>交付方式</span>
+            <span>配送方式</span>
             <span>状态</span>
             <span>下单时间</span>
             <span>操作</span>
@@ -441,7 +433,7 @@ export function OrdersPage({
       <Drawer
         open={Boolean(detailOrder)}
         width="lg"
-        title="订单详情与履约核对"
+        title="订单详情"
         badge={detailOrder ? <StatusBadge status={detailOrder.status} /> : null}
         subtitle={
           detailOrder ? (
