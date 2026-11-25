@@ -307,18 +307,18 @@ export function PaymentsSection({
             externalReference: externalRef,
           });
           await onMutated();
-          onNotify("迟到款冲正退款单已登记并确认原路退回闭环", "success");
+          onNotify("已登记并确认退款", "success");
         } else {
           await onMutated();
           onNotify(
             reverseModal.channel === "WECHAT"
-              ? "已登记迟到款冲正退款单，请前往「退款执行」触发微信原路退款"
-              : "已登记迟到款冲正退款单，打款后可在「退款执行」回填退款流水号",
+              ? "已登记逾期退款，请前往「退款执行」处理"
+              : "已登记逾期退款，打款后可在「退款执行」回填流水号",
             "success",
           );
         }
       } else {
-        onNotify("迟到款冲正退款已登记", "success");
+        onNotify("逾期退款已登记", "success");
       }
       setReverseModal(null);
     } catch (cause) {
@@ -338,7 +338,7 @@ export function PaymentsSection({
             { key: "ALL", label: "全部收款", count: visiblePayments.length },
             { key: "PENDING", label: "待核验入账", count: counts.pending },
             { key: "CLOSING", label: "待核实关单", count: counts.closing },
-            { key: "EXCEPTION", label: "迟到款异常", count: counts.exception },
+            { key: "EXCEPTION", label: "逾期到账", count: counts.exception },
             { key: "SUCCEEDED", label: "已到账", count: counts.succeeded },
           ] as const
         ).map((pill) => (
@@ -376,7 +376,7 @@ export function PaymentsSection({
           const verifyPermOrMakerReason = !canVerify
             ? "需财务核验权限"
             : blocked
-              ? "职责分离限制：不能操作本人或所属商家的账款单据"
+              ? "不能操作本人或所属商家的账款单据"
               : undefined;
           const testDisabledReason =
             verifyPermOrMakerReason ??
@@ -516,7 +516,7 @@ export function PaymentsSection({
                     title={verifyPermOrMakerReason}
                     onClick={() => openReverseLate(payment)}
                   >
-                    登记迟到款冲正退款
+                    退回逾期到账
                   </button>
                 )}
                 {lateException &&
@@ -531,10 +531,10 @@ export function PaymentsSection({
                     </button>
                   )}
                 {payment.state !== "PENDING" && !lateException && (
-                  <span className="muted-text">已闭环</span>
+                  <span className="muted-text">—</span>
                 )}
                 {lateException && lateRefund?.state === "SUCCEEDED" && (
-                  <span className="muted-text">已冲正闭环</span>
+                  <span className="muted-text">—</span>
                 )}
               </span>
             </div>
@@ -552,7 +552,7 @@ export function PaymentsSection({
       <ModalDialog
         open={Boolean(testModal)}
         title="确认测试收款入账"
-        subtitle="仅限沙箱演示流程使用，不代表真实银行或微信资金入账（非真实资金）"
+        subtitle="沙箱演示，非真实资金"
         dirty={Boolean(
           testModal &&
             testTradeNo.trim() !== `TEST_FACT_${testModal.id.slice(-8)}`,
@@ -669,7 +669,7 @@ export function PaymentsSection({
           <form id="bank-verify-form" onSubmit={submitBankVerify}>
             <div className="section-tip">
               <Icon name="shield" size={17} />
-              <span>请核实网银实际入账金额与收款账户后放行</span>
+              <span>核对网银实收后确认</span>
             </div>
 
             {bankModal.voucher.evidenceIds.length > 0 && (
@@ -679,7 +679,7 @@ export function PaymentsSection({
                     key={evId}
                     evidenceId={evId}
                     alt={`银行转账水单 ${idx + 1}`}
-                    label={`买家上传的银行回单凭证 ${bankModal.voucher.evidenceIds.length > 1 ? `#${idx + 1}` : ""}（点击放大核对）`}
+                    label={`银行回单 ${bankModal.voucher.evidenceIds.length > 1 ? `#${idx + 1}` : ""}`}
                     className="mb-10"
                   />
                 ))}
@@ -867,7 +867,7 @@ export function PaymentsSection({
                 className="btn btn-danger"
                 disabled={actionBusy}
               >
-                {actionBusy ? "执行中…" : "确认未付并关单释库"}
+                {actionBusy ? "执行中…" : "确认未付并关单"}
               </button>
             </div>
           </form>
@@ -877,8 +877,8 @@ export function PaymentsSection({
       {/* Reverse Late Payment Modal (payment.reverseLate) */}
       <ModalDialog
         open={Boolean(reverseModal)}
-        title="登记迟到款冲正退款"
-        subtitle="该订单已逾期关闭或释放库存，买家迟到款入账需全额原路退回"
+        title="退回逾期到账"
+        subtitle="订单已逾期关闭，需全额原路退回"
         dirty={Boolean(
           reverseModal &&
             (reverseReason.trim() !== REVERSE_LATE_PRESETS[0] ||
@@ -899,7 +899,7 @@ export function PaymentsSection({
                 </dd>
               </div>
               <div>
-                <dt>冲正应退总额</dt>
+                <dt>应退金额</dt>
                 <dd>
                   <strong className="price-text">
                     {money(reverseModal.amountCents / 100)}
@@ -911,27 +911,27 @@ export function PaymentsSection({
               options={REVERSE_LATE_PRESETS}
               value={reverseReason}
               onSelect={setReverseReason}
-              label="常用冲正原因："
+              label="常用原因："
             />
             <label className="form-field mt-10">
               <span>
-                迟到款冲正原因说明 <em>*</em>
+                退款原因 <em>*</em>
               </span>
               <textarea
                 rows={2}
                 value={reverseReason}
                 onChange={(e) => setReverseReason(e.target.value)}
-                placeholder="请填写逾期收款或库存已释放需原路退回的说明"
+                placeholder="填写退款原因"
               />
             </label>
             {(reverseModal.channel === "BANK" ||
               (!health?.liveMode && reverseModal.channel === "TEST")) && (
               <label className="form-field mt-10">
-                <span>渠道冲正退款回执号（选填，填写后同步完成退款确认）</span>
+                <span>退款流水号（选填）</span>
                 <input
                   value={reverseRefundRef}
                   onChange={(e) => setReverseRefundRef(e.target.value)}
-                  placeholder="已打款退回可直接填写网银/测试退款流水号；留空则生成待退单"
+                  placeholder="已打款可直接填写退款流水号，留空则生成待退单"
                 />
               </label>
             )}
@@ -958,8 +958,8 @@ export function PaymentsSection({
                 {actionBusy
                   ? "登记中…"
                   : reverseRefundRef.trim()
-                    ? "登记冲正并确认退回"
-                    : "确认登记冲正退款"}
+                    ? "登记并确认退款"
+                    : "确认登记退款"}
               </button>
             </div>
           </form>

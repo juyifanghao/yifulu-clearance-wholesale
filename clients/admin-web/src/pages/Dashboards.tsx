@@ -303,7 +303,7 @@ export function PlatformDashboard({
       />
       <div className="stat-grid">
         <StatCard
-          label="累计成交额"
+          label={windowValue === "30d" ? "近 30 天成交额" : "近 7 天成交额"}
           value={money(paidAmount)}
           delta={`${paidOrdersCount} 笔已付订单`}
           icon="chart"
@@ -345,7 +345,7 @@ export function PlatformDashboard({
       </div>
       <div className="dashboard-grid">
         <Panel
-          title="近7日 / 近30日交易额与订单趋势"
+          title="交易额与订单趋势"
           action={
             <div className="segmented">
               <button
@@ -368,7 +368,7 @@ export function PlatformDashboard({
         >
           <div className="chart-summary">
             <div>
-              <span>已到账成交额</span>
+              <span>成交额</span>
               <strong>{money(paidAmount)}</strong>
               <em>{paidOrdersCount} 笔成交</em>
             </div>
@@ -468,7 +468,7 @@ export function PlatformDashboard({
                 <small>
                   {payableOrders > 0
                     ? `${payableOrders} 笔订单待付款确认`
-                    : "当前账款均已核对"}
+                    : "无待核验银行转账"}
                 </small>
               </span>
               <strong>{payableOrders}</strong>

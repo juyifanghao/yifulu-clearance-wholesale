@@ -713,17 +713,17 @@ export function SuppliersPage({
           items={[
             {
               value: "suppliers",
-              label: "代发供应商档案",
+              label: "代发供应商",
               count: loadError ? undefined : suppliers.length,
             },
             {
               value: "dispatches",
-              label: "代发履约派单",
+              label: "代发派单",
               count: loadError ? undefined : dispatches.length,
             },
             {
               value: "reconciliation",
-              label: "代发成本对账单",
+              label: "代发对账单",
               count: loadError ? undefined : (report?.rows.length ?? 0),
             },
           ]}
@@ -814,7 +814,6 @@ export function SuppliersPage({
                   <b>
                     {item.apiKeyPrefix ? `${item.apiKeyPrefix}••••` : "未签发"}
                   </b>
-                  <small>用于外部 ERP 自动回传单号</small>
                 </span>
                 <span>
                   <i
@@ -877,7 +876,7 @@ export function SuppliersPage({
                         disabled={!canManageSuppliers || busy}
                         onClick={() => setConfirmRevokeId(item.id)}
                       >
-                        吊销密钥
+                        吊销
                       </button>
                     ))}
                   <button
@@ -901,8 +900,8 @@ export function SuppliersPage({
             ))}
             {filteredSuppliers.length === 0 && (
               <EmptyState
-                title="暂无代发供应商档案"
-                desc="点击右上角「新增代发供应商」建档后，可在商品发布或编辑页开启厂家一件代发"
+                title="暂无代发供应商"
+                desc="新增供应商后，可在商品发布或编辑页开启厂家一件代发"
               />
             )}
           </div>
@@ -914,7 +913,7 @@ export function SuppliersPage({
                 <span>代发供应商</span>
                 <span>收件客户信息</span>
                 <span>商品明细与发货进度</span>
-                <span>履约状态</span>
+                <span>状态</span>
               </div>
               {filteredDispatches.map((d) => {
                 const totalQty = d.lines.reduce(
@@ -1155,12 +1154,12 @@ export function SuppliersPage({
               <div className="supplier-readonly-note mb-12">
                 <Icon name="shield" size={16} />
                 <span>
-                  被授权账号登录后仅可进入「代发供应商门户」处理该厂家的待发派单，无法查看买家付款金额及店铺其他数据。
+                  被授权账号仅可登录代发门户处理该厂家的派单，不可查看买家金额与店铺数据。
                 </span>
               </div>
 
               <div className="supplier-form-field">
-                <span>添加操作员账号 ID（回车或点击添加，支持批量粘贴）</span>
+                <span>添加操作员账号 ID（支持批量粘贴）</span>
                 <div className="tag-input-bar">
                   <input
                     value={memberDraft}

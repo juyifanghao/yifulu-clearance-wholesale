@@ -1178,7 +1178,7 @@ async function main() {
         await diffBanner.waitFor({ timeout: 8000 });
         const diffText = await diffBanner.innerText();
         assert(
-          diffText.includes("确认最新价格并提交订单"),
+          diffText.includes("确认新价并提交"),
           `应渲染价格变动确认横幅，实际: ${diffText}`,
         );
 
@@ -1197,9 +1197,9 @@ async function main() {
           "价格发生变动时第1次点击严禁静默生成新价订单",
         );
 
-        // 2nd explicit click on 确认最新价格并提交订单 -> places order at confirmed ¥25.00 unit price!
+        // 2nd explicit click on 确认新价并提交 -> places order at confirmed ¥25.00 unit price!
         await dialog
-          .getByRole("button", { name: "确认最新价格并提交订单" })
+          .getByRole("button", { name: "确认新价并提交" })
           .click();
         await page
           .getByRole("dialog", { name: "订单收银台" })
@@ -1591,7 +1591,7 @@ async function main() {
           waitUntil: "networkidle",
         });
         const reApplyBtn = buyPage
-          .getByRole("button", { name: /按剩余实付净额重申发票/ })
+          .getByRole("button", { name: /重新开票|按剩余实付净额重申发票/ })
           .first();
         await reApplyBtn.waitFor({ timeout: 10000 });
         await reApplyBtn.click();

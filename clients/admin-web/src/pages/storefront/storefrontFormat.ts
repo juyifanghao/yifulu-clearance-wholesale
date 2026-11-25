@@ -585,10 +585,10 @@ export function shipmentStatusLabelOf(
   state: string | undefined,
 ): string {
   const isPickup = method === "PICKUP";
-  if (state === "READY") return "门店已备妥 · 待提货";
-  if (state === "SHIPPED") return "运输途中 · 待签收";
-  if (state === "RECEIVED") return isPickup ? "已到店提货核销" : "已确认签收";
-  return isPickup ? "待门店备货" : "待发货";
+  if (state === "READY") return "待提货";
+  if (state === "SHIPPED") return "运输中 · 待签收";
+  if (state === "RECEIVED") return isPickup ? "已自提" : "已签收";
+  return isPickup ? "待备货" : "待发货";
 }
 
 export function quoteStateLabelOf(state: string | undefined | null): {

@@ -594,7 +594,7 @@ export function EvidenceImage({
             />
             <span className="evidence-zoom-badge">
               <Icon name="eye" size={14} />
-              <span>点击放大核验</span>
+              <span>查看大图</span>
             </span>
           </button>
         ) : (

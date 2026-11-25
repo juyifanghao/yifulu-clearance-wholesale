@@ -192,7 +192,7 @@ export function RefundsSection({
                       : "确认退款完成"}
                   </button>
                 ) : (
-                  <span className="muted-text">已闭环</span>
+                  <span className="muted-text">—</span>
                 )}
               </span>
             </div>

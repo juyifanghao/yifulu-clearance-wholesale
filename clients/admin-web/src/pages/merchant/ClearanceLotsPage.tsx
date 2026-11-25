@@ -610,11 +610,6 @@ export function ClearanceLotsPage({
                 const supplierName = lot.supplierId
                   ? (supplierNameMap.get(lot.supplierId) ?? "合作厂家")
                   : "合作厂家";
-                const canOneClickEdit =
-                  lot.listingState === "PUBLISHED" &&
-                  (!showStock ||
-                    (lot.reserved === 0 &&
-                      !(lot.saleMode === "TAKE_ALL" && lot.sold > 0)));
                 return (
                   <div
                     className="supplier-table-row"
@@ -707,19 +702,8 @@ export function ClearanceLotsPage({
                           setEditingLot(lot);
                         }}
                       >
-                        {lot.listingState === "PUBLISHED"
-                          ? "查看 / 改价"
-                          : "编辑批次"}
+                        编辑
                       </button>
-                      {canOneClickEdit && (
-                        <button
-                          type="button"
-                          disabled={!canEdit || busy}
-                          onClick={() => void handleSuspend(lot, true)}
-                        >
-                          下架并修改
-                        </button>
-                      )}
                       {lot.listingState === "PUBLISHED" && (
                         <button
                           type="button"
@@ -1436,7 +1420,6 @@ function ClearanceCreateDrawer({
           <ProductGalleryUploader
             images={images}
             uploading={uploading}
-            label="上传清仓实物实拍图（支持拖拽或多选）"
             onAddFiles={addFiles}
             onSetPrimary={(id) =>
               setImages((prev) => {
@@ -1844,9 +1827,7 @@ function ClearanceReviseDrawer({
         {isPublished && canEditFields && (
           <div className="supplier-readonly-note mb-12">
             <Icon name="shield" size={16} />
-            <span>
-              可直接修改下方价格、图片与说明，点击底部「下架并保存修改」将自动下架并提交复核。
-            </span>
+            <span>保存修改将自动下架并重新送审</span>
           </div>
         )}
         {(hasReserved || isSoldTakeAll) && (
@@ -2087,7 +2068,6 @@ function ClearanceReviseDrawer({
             notExpired={notExpired}
             disabled={!canEditFields}
             uploading={uploading}
-            label="补充上传实拍照片（支持拖拽或多选）"
             onAddFiles={addFiles}
             onSetPrimary={(id) =>
               setImages((prev) => {

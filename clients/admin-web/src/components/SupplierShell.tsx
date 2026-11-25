@@ -250,28 +250,30 @@ export function SupplierShell({
                 {sellerBadge.label}
               </span>
             )}
-            <label className="supplier-company-select">
-              <span>{merchantName}</span>
-              <select
-                value="merchant"
-                aria-label="切换工作空间"
-                onChange={(event) =>
-                  onWorkspaceChange(event.target.value as Workspace)
-                }
-              >
-                <option value="merchant">{merchantName}</option>
-                {availableWorkspaces.includes("platform") && (
-                  <option value="platform">平台管理端</option>
-                )}
-                {availableWorkspaces.includes("supplier") && (
-                  <option value="supplier">代发供应商门户</option>
-                )}
-                {availableWorkspaces.includes("buyer") && (
-                  <option value="buyer">采购商城</option>
-                )}
-              </select>
-              <Icon name="down" size={13} />
-            </label>
+            {availableWorkspaces.length > 1 && (
+              <label className="supplier-company-select">
+                <span>商家工作台</span>
+                <select
+                  value="merchant"
+                  aria-label="切换工作空间"
+                  onChange={(event) =>
+                    onWorkspaceChange(event.target.value as Workspace)
+                  }
+                >
+                  <option value="merchant">商家工作台</option>
+                  {availableWorkspaces.includes("platform") && (
+                    <option value="platform">平台管理端</option>
+                  )}
+                  {availableWorkspaces.includes("supplier") && (
+                    <option value="supplier">代发门户</option>
+                  )}
+                  {availableWorkspaces.includes("buyer") && (
+                    <option value="buyer">采购商城</option>
+                  )}
+                </select>
+                <Icon name="down" size={13} />
+              </label>
+            )}
             {onLogout && (
               <button
                 type="button"

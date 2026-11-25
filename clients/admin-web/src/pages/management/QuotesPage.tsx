@@ -39,22 +39,12 @@ export function QuotesPage({
   return (
     <div className="list-page">
       <PageTitle title="询价与报价" />
-      <div className="quote-banner">
-        <div className="quote-banner-icon">
-          <Icon name="clipboard" size={22} />
+      {pendingCount > 0 && (
+        <div className="section-tip tip-orange">
+          <Icon name="clipboard" size={16} />
+          <span>当前有 {pendingCount} 笔询价待商家报价</span>
         </div>
-        <div>
-          <b>有 {pendingCount} 个采购询价等待回复</b>
-          <span>给出明确专项报价后，采购方确认即可直接生成清仓订单。</span>
-        </div>
-        <button
-          type="button"
-          className="btn btn-primary"
-          onClick={() => setTab("待回复")}
-        >
-          查看待回复
-        </button>
-      </div>
+      )}
       <div className="filter-bar">
         <div className="filter-search">
           <Icon name="search" size={17} />

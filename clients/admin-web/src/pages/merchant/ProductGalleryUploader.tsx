@@ -23,7 +23,7 @@ export function ProductGalleryUploader({
   maxCount = 8,
   disabled = false,
   uploading = false,
-  label = "上传商品实拍图（支持拖拽或批量多选，PNG / JPG）",
+  label = "上传商品图",
   onAddFiles,
   onSetPrimary,
   onRemove,
@@ -146,10 +146,10 @@ export function ProductGalleryUploader({
           <span className="gallery-dropzone-text">
             <b>
               {uploading
-                ? "正在上传实拍图…"
+                ? "上传中…"
                 : `${label}（${images.length}/${maxCount}）`}
             </b>
-            <small>第 1 张默认作为商品主图，支持一键切换主图与点击放大预览</small>
+            <small>PNG / JPG，首图为主图，支持拖拽</small>
           </span>
         </label>
       )}

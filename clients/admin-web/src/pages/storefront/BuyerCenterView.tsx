@@ -769,10 +769,10 @@ export function BuyerCenterView({
                     const redFlushedBadgeLabel =
                       existingInv?.state === "RED_FLUSHED"
                         ? canResubmitRedFlushed
-                          ? `原发票已红冲 · 可按剩余实付净额 ¥${formatYuan(netPaidCents)} 重开`
+                          ? "已红冲 · 可重开"
                           : netPaidCents > 0 && heldRefundCents > 0
-                            ? "原发票已红冲 · 售后完结后可重开"
-                            : "已完成红冲（全额退款）"
+                            ? "已红冲 · 售后完结后可重开"
+                            : "已红冲"
                         : null;
                     const highlighted = highlightOrderId === order.id;
                     const voucherPending =
@@ -1044,9 +1044,7 @@ export function BuyerCenterView({
                           order.state === "ACTIVE" && (
                             <div className="sf-pickup-waiting-bar">
                               <SfIcon name="clock" size={15} />
-                              <span>
-                                门店正在清点备货，备妥后将自动展示 8 位自提码
-                              </span>
+                              <span>待门店备货，完成后显示提货码</span>
                             </div>
                           )}
 
@@ -1059,7 +1057,7 @@ export function BuyerCenterView({
                                 <SfIcon name="invoice" size={13} />
                                 {redFlushedBadgeLabel ?? invStatus.label}
                                 {existingInv.invoiceNo
-                                  ? ` · 原票号 ${existingInv.invoiceNo}`
+                                  ? ` · ${existingInv.state === "RED_FLUSHED" ? "原票号" : "发票号"} ${existingInv.invoiceNo}`
                                   : ""}
                               </span>
                             )}
@@ -1133,7 +1131,7 @@ export function BuyerCenterView({
                                           })
                                         }
                                       >
-                                        按剩余实付净额重申发票
+                                        重新开票
                                       </button>
                                     ) : !existingInv ||
                                       existingInv.state === "REJECTED" ? (
@@ -1452,8 +1450,7 @@ export function BuyerCenterView({
           ) : activeTab === "aftersales" ? (
             <section className="sf-center-panel">
               <div className="sf-panel-heading">
-                <h2>售后与退款服务</h2>
-                <p>跟踪退款处理进度、回填退货运单或申请平台客服仲裁</p>
+                <h2>售后与退款</h2>
               </div>
 
               {afterSalesError && (
@@ -1731,8 +1728,7 @@ export function BuyerCenterView({
             <section className="sf-center-panel">
               <div className="sf-panel-heading sf-panel-heading-flex">
                 <div>
-                  <h2>我的发票与开票抬头</h2>
-                  <p>维护企业或个人开票抬头，易富路自营已付订单支持在线开具电子发票</p>
+                  <h2>我的发票</h2>
                 </div>
                 <button
                   type="button"
@@ -1951,10 +1947,10 @@ export function BuyerCenterView({
                       const stateText =
                         inv.state === "RED_FLUSHED"
                           ? canResubmitRedFlushed
-                            ? `原发票已红冲 · 可按剩余实付净额 ¥${formatYuan(linkedNetPaid)} 重开`
+                            ? `已红冲 · 可开 ¥${formatYuan(linkedNetPaid)}`
                             : linkedOrder && linkedNetPaid > 0 && linkedHeld > 0
-                              ? "原发票已红冲 · 售后完结后可重开"
-                              : "已完成红冲"
+                              ? "已红冲 · 售后完结后可重开"
+                              : "已红冲"
                           : st.label;
 
                       return (
@@ -1965,7 +1961,9 @@ export function BuyerCenterView({
                             </b>
                             <p>
                               关联订单 {shortDocNo(inv.orderId)} · {stateText}
-                              {inv.invoiceNo ? ` · 原票号 ${inv.invoiceNo}` : ""}
+                              {inv.invoiceNo
+                                ? ` · ${inv.state === "RED_FLUSHED" ? "原票号" : "发票号"} ${inv.invoiceNo}`
+                                : ""}
                               {inv.redFlushInvoiceNo
                                 ? ` · 红字票号 ${inv.redFlushInvoiceNo}`
                                 : ""}
@@ -2007,7 +2005,7 @@ export function BuyerCenterView({
                                   })
                                 }
                               >
-                                按剩余实付净额重申发票
+                                重新开票
                               </button>
                             )}
                             {inv.state === "REJECTED" && linkedOrder && (

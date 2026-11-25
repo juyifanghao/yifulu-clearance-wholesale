@@ -685,7 +685,7 @@ export function ProductPage({
                     className="link-button"
                     onClick={() => setDetailId(product.id)}
                   >
-                    巡检详情
+                    查看详情
                   </button>
                   {isPlatform && product.status === "PENDING_REVIEW" && (
                     <>
@@ -734,7 +734,7 @@ export function ProductPage({
                         selfOwned
                           ? "不能以平台身份下架所属商家商品"
                           : !canManageCatalog
-                            ? "当前角色无商品治理权限"
+                            ? "无商品管理权限"
                             : undefined
                       }
                       onClick={() => {
@@ -1012,7 +1012,7 @@ export function ProductPage({
               )}
               {detailProduct.reason && (
                 <div className="full">
-                  <dt>最近审核 / 治理记录</dt>
+                  <dt>审核与处理记录</dt>
                   <dd>{detailProduct.reason}</dd>
                 </div>
               )}
@@ -1024,22 +1024,18 @@ export function ProductPage({
                 <div className="drawer-sub-section">
                   <div className="form-section-title">阶梯批发报价表</div>
                   <div className="tier-table">
-                    <div className="tier-row tier-head">
-                      <span>采购起订量</span>
+                    <div className="tier-row tier-head tier-row-2">
+                      <span>起订量</span>
                       <span>阶梯单价</span>
-                      <span>计价说明</span>
                     </div>
                     {detailProduct.tiers.map((tier, idx) => (
-                      <div className="tier-row" key={`${tier.threshold}-${idx}`}>
+                      <div className="tier-row tier-row-2" key={`${tier.threshold}-${idx}`}>
                         <b>
                           ≥ {tier.threshold} {detailProduct.unit ?? "件"}
                         </b>
                         <strong className="price-text">
                           {money(tier.unitPrice)}
                         </strong>
-                        <span>
-                          {idx === 0 ? "标准起批价" : `第 ${idx + 1} 档量大优惠`}
-                        </span>
                       </div>
                     ))}
                   </div>
@@ -1557,7 +1553,7 @@ function CategoryDictionaryModal({
                       checked={enabled}
                       onChange={(e) => setEnabled(e.target.checked)}
                     />
-                    启用该类目（允许商家入驻与发品选用）
+                    启用该类目
                   </label>
                 </div>
               </div>

@@ -157,12 +157,12 @@ export function ShopView({
                 <div className="sf-shop-meta-tags">
                   {shop.legalName && (
                     <span className="sf-shop-cat-chip">
-                      认证经营主体：{shop.legalName}
+                      企业：{shop.legalName}
                     </span>
                   )}
                   {(shop.categories ?? []).map((code) => (
                     <span key={code} className="sf-shop-cat-chip">
-                      主营：{categoryNameOf(code, categories)}
+                      {categoryNameOf(code, categories)}
                     </span>
                   ))}
                   {shop.servicePhone && (
@@ -179,9 +179,7 @@ export function ShopView({
               <div className="sf-shop-pickup-panel">
                 <div className="sf-shop-pickup-head">
                   <SfIcon name="location" size={16} />
-                  <strong>
-                    可自提门店（{pickupPoints.length}家直营网点 · 免运费凭码取货）
-                  </strong>
+                  <strong>自提门店（{pickupPoints.length} 家）</strong>
                 </div>
                 <div className="sf-shop-pickup-grid">
                   {pickupPoints.map((pt) => (
@@ -201,7 +199,7 @@ export function ShopView({
             ) : shop.pickupAddress ? (
               <div className="sf-shop-pickup-panel sf-shop-pickup-single">
                 <SfIcon name="location" size={15} />
-                <span>发货与提货地址：{shop.pickupAddress}</span>
+                <span>自提地址：{shop.pickupAddress}</span>
               </div>
             ) : null}
           </section>

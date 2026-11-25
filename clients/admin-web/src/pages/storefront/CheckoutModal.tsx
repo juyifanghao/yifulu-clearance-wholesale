@@ -318,7 +318,7 @@ export function CheckoutModal({
       }
       if (method === "PICKUP" && pickupPoints.length > 0 && !pickupPointId) {
         if (!silentIfIncomplete) {
-          setError("请选择一家到店自提直营门店");
+          setError("请选择自提门店");
         }
         return { quote: null, priceChanged: false };
       }
@@ -393,7 +393,7 @@ export function CheckoutModal({
         if (seq === previewSeqRef.current) {
           setQuote(null);
           setQuotedSignature("");
-          setError(translateStorefrontError(cause, "结算价格核算失败"));
+          setError(translateStorefrontError(cause, "获取最新价格失败"));
         }
         return { quote: null, priceChanged: false };
       } finally {
@@ -467,7 +467,7 @@ export function CheckoutModal({
       return;
     }
     if (method === "PICKUP" && pickupPoints.length > 0 && !pickupPointId) {
-      setError("请选择一家到店自提直营门店");
+      setError("请选择自提门店");
       return;
     }
 
@@ -739,16 +739,16 @@ export function CheckoutModal({
       "认证经营主体";
 
     const sellerAndPayeeText = isSelfOperated
-      ? `平台自营主体「${legalName}」销售并收款`
-      : `认证入驻商家「${legalName}」销售，当前委托平台统一收款代付`;
+      ? `平台自营（${legalName}）销售并收款`
+      : `入驻商家「${legalName}」销售，平台代收货款`;
 
     let fulfillmentText: string;
     let mixedFulfillment = false;
     if (method === "PICKUP") {
       const chosenStore = pickupPoints.find((p) => p.id === pickupPointId);
       fulfillmentText = chosenStore
-        ? `买家到店凭 8 位提货码自提（${chosenStore.name}）`
-        : "买家到店凭 8 位提货码自提";
+        ? `门店自提（${chosenStore.name}）`
+        : "凭 8 位提货码到店自提";
     } else {
       const sourceModes =
         quote && quote.lines.length > 0
@@ -758,23 +758,22 @@ export function CheckoutModal({
       const hasDropship = sourceModes.some((m) => m === "SUPPLIER_DROPSHIP");
       if (hasWarehouse && hasDropship) {
         mixedFulfillment = true;
-        fulfillmentText =
-          "含自有仓现货与厂家直发商品，下单后将分包裹发出并分别回传单号";
+        fulfillmentText = "多仓发货，分包裹寄出";
       } else if (hasDropship) {
-        fulfillmentText = "源头合作厂家直发";
+        fulfillmentText = "合作厂家直发";
       } else {
-        fulfillmentText = "商家自有仓现货直发";
+        fulfillmentText = "商家现货直发";
       }
     }
 
     const freightRuleText =
       displayFreightCents === 0
-        ? "¥0.00 包邮/免运费 · 按收货地区与商品运费规则实时核定，提交订单后锁价"
-        : `¥${formatYuan(displayFreightCents)} · 按收货地区与商品运费规则实时核定，提交订单后锁价`;
+        ? "¥0.00（免运费）· 下单锁价"
+        : `¥${formatYuan(displayFreightCents)} · 下单锁价`;
 
     const invoiceRuleText = isSelfOperated
-      ? "支持在线申请电子普通发票 / 增值税专用发票（由自营主体开具）"
-      : `入驻商家订单由销售方「${legalName}」自行开票，平台不代开发票，请联系卖家索取`;
+      ? "支持在线开具电子普票 / 专票（平台自营开具）"
+      : `由「${legalName}」开具，请联系商家索取`;
 
     return {
       effectiveSellerType,
@@ -799,15 +798,15 @@ export function CheckoutModal({
   ]);
 
   const submitButtonLabel = submitting
-    ? "正在提交订单…"
+    ? "提交中…"
     : previewLoading
-      ? "正在核价…"
+      ? "核价中…"
       : !quote
         ? error
-          ? "重新核算结算价"
-          : "核算最新结算价"
+          ? "重新计算价格"
+          : "计算结算价"
         : priceDiffNotice
-          ? "确认最新价格并提交订单"
+          ? "确认新价并提交"
           : "提交订单";
 
   return (
@@ -840,7 +839,10 @@ export function CheckoutModal({
             </span>
             <i>→</i>
             <span className={step === "done" ? "is-active" : ""}>
-              3. 备货与提货
+              3.{" "}
+              {(placedOrder?.delivery?.method ?? method) === "PICKUP"
+                ? "到店提货"
+                : "等待发货"}
             </span>
           </div>
           <button
@@ -858,12 +860,12 @@ export function CheckoutModal({
             {initLoading ? (
               <div className="sf-state-box">
                 <div className="sf-spinner" />
-                <p>正在核对商品实时库存与自提网点…</p>
+                <p>正在加载结算信息…</p>
               </div>
             ) : (
               <>
                 <div className="sf-delivery-toggle-wrap">
-                  <span className="sf-section-label">选择交付方式</span>
+                  <span className="sf-section-label">配送方式</span>
                   <div className="sf-delivery-toggle" role="tablist">
                     {canShip && (
                       <button
@@ -876,7 +878,7 @@ export function CheckoutModal({
                         <SfIcon name="truck" size={18} />
                         <div>
                           <b>快递寄送</b>
-                          <small>送货上门 · 运单轨迹可查</small>
+                          <small>送货上门 · 物流可查</small>
                         </div>
                       </button>
                     )}
@@ -890,8 +892,8 @@ export function CheckoutModal({
                       >
                         <SfIcon name="location" size={18} />
                         <div>
-                          <b>到店免费自提</b>
-                          <small>免运费 · 凭提货码到店取货</small>
+                          <b>门店自提</b>
+                          <small>凭提货码到店取货</small>
                         </div>
                         <em className="sf-free-badge">免运费</em>
                       </button>
@@ -904,7 +906,7 @@ export function CheckoutModal({
                     {pickupPoints.length > 0 ? (
                       <>
                         <span className="sf-section-label">
-                          选择自提直营门店（共 {pickupPoints.length} 家可选）
+                          选择自提门店（{pickupPoints.length} 家）
                         </span>
                         <div className="sf-store-cards">
                           {pickupPoints.map((pt) => {
@@ -917,7 +919,7 @@ export function CheckoutModal({
                                 onClick={() => setPickupPointId(pt.id)}
                               >
                                 <div className="sf-store-card-top">
-                                  <span className="sf-store-idx">直营自提</span>
+                                  <span className="sf-store-idx">自提点</span>
                                   <b>{pt.name}</b>
                                   {selected && (
                                     <span className="sf-store-check">
@@ -1238,7 +1240,7 @@ export function CheckoutModal({
                       <strong>
                         应付总额由 ¥{formatYuan(priceDiffNotice.prevTotalCents)}{" "}
                         变更为 ¥{formatYuan(priceDiffNotice.nextTotalCents)}
-                        ，请核对后再次点击「确认最新价格并提交订单」
+                        ，请核对后再次点击「确认新价并提交」
                       </strong>
                     </div>
                     <div className="sf-price-diff-grid">
@@ -1306,7 +1308,7 @@ export function CheckoutModal({
                   <p>
                     订单号 <b>{shortDocNo(placedOrder.id)}</b> ·{" "}
                     {placedOrder.delivery?.method === "PICKUP"
-                      ? `门店自提：${placedOrder.delivery.pickupPointName || placedOrder.delivery.address || "直营门店"}`
+                      ? `门店自提：${placedOrder.delivery.pickupPointName || placedOrder.delivery.address || "指定自提门店"}`
                       : `快递收货：${placedOrder.delivery?.receiver ?? ""} ${placedOrder.delivery?.address ?? ""}`}
                   </p>
                   {countdownText && (
@@ -1392,12 +1394,7 @@ export function CheckoutModal({
                   <div className="sf-bank-guide-head">
                     <div>
                       <b>对公银行转账</b>
-                      <p>
-                        对公转账上传回单 · 锁库 72 小时
-                        {placedOrder.payeeRef
-                          ? ` · ${placedOrder.payeeRef}`
-                          : ""}
-                      </p>
+                      <p>上传回单后锁库 72 小时</p>
                     </div>
                     <button
                       type="button"
@@ -1462,7 +1459,7 @@ export function CheckoutModal({
                         className="sf-btn sf-btn-primary"
                         disabled={submitting}
                       >
-                        {submitting ? "正在提交水单…" : "提交银行电子回单待财务核验"}
+                        {submitting ? "提交中…" : "提交回单"}
                       </button>
                     </form>
                   )}
@@ -1502,7 +1499,7 @@ export function CheckoutModal({
                   </strong>
                   <p>{placedOrder.delivery.address}</p>
                   <small>
-                    门店备妥货物后将在“我的订单”生成 8 位自提码，凭码到店取货。
+                    门店备货完成后将在“我的订单”显示 8 位自提码，凭码到店取货。
                   </small>
                 </div>
               </div>
@@ -1513,7 +1510,9 @@ export function CheckoutModal({
                 className="sf-btn sf-btn-primary"
                 onClick={() => onViewOrderInCenter(placedOrder.id)}
               >
-                查看我的订单与自提码
+                {placedOrder.delivery?.method === "PICKUP"
+                  ? "查看订单与自提码"
+                  : "查看订单"}
               </button>
               <button
                 type="button"

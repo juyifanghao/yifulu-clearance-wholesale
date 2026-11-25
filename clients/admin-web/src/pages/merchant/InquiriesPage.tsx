@@ -483,7 +483,6 @@ export function InquiriesPage({
                 label: "待报价询盘",
                 value: counts.WAIT,
                 dot: counts.WAIT > 0 ? "orange" : "gray",
-                helper: counts.WAIT ? "点击优先回复议价" : "暂无待回复询盘",
                 active: tab === "WAIT",
                 onClick: () => setTab("WAIT"),
               },
@@ -491,7 +490,6 @@ export function InquiriesPage({
                 label: "已报价待确认",
                 value: counts.QUOTED,
                 dot: "green",
-                helper: "等待买家接受下单",
                 active: tab === "QUOTED",
                 onClick: () => setTab("QUOTED"),
               },
@@ -499,7 +497,6 @@ export function InquiriesPage({
                 label: "议价已成交",
                 value: counts.DEAL,
                 dot: "blue",
-                helper: "已锁定专属成交价",
                 active: tab === "DEAL",
                 onClick: () => setTab("DEAL"),
               },
@@ -507,7 +504,6 @@ export function InquiriesPage({
                 label: "48小时内临期",
                 value: expiringSoon,
                 dot: expiringSoon > 0 ? "red" : "gray",
-                helper: "建议尽快跟进",
                 onClick: () => setTab(counts.WAIT > 0 ? "WAIT" : "QUOTED"),
               },
             ]}
@@ -660,9 +656,6 @@ export function InquiriesPage({
                   !appointmentsError && aptCounts.REQUESTED > 0
                     ? "orange"
                     : "gray",
-                helper: aptCounts.REQUESTED
-                  ? "请及时安排仓管接待或协商改期"
-                  : "当前无积压预约",
                 active: aptTab === "REQUESTED",
                 onClick: () => setAptTab("REQUESTED"),
               },
@@ -670,7 +663,6 @@ export function InquiriesPage({
                 label: "已确认接待",
                 value: appointmentsError ? "—" : aptCounts.CONFIRMED,
                 dot: "green",
-                helper: "客户按约定时间到场验货",
                 active: aptTab === "CONFIRMED",
                 onClick: () => setAptTab("CONFIRMED"),
               },
@@ -678,7 +670,6 @@ export function InquiriesPage({
                 label: "已婉拒 / 已改期",
                 value: appointmentsError ? "—" : aptCounts.DECLINED,
                 dot: "gray",
-                helper: "已回复客户另行预约",
                 active: aptTab === "DECLINED",
                 onClick: () => setAptTab("DECLINED"),
               },

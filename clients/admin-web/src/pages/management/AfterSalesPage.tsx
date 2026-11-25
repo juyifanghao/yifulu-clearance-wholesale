@@ -263,24 +263,20 @@ export function AfterSalesPage({
         <div>
           <span>待商家初审</span>
           <b>{pending}</b>
-          <small>等待商家客服响应</small>
         </div>
         <div>
           <span>平台介入待裁决</span>
           <b className={disputed > 0 ? "danger-text" : undefined}>{disputed}</b>
-          <small>买家申诉待仲裁</small>
         </div>
         <div>
-          <span>涉及退款金额</span>
+          <span>申请退款总额</span>
           <b>{totalAmount > 0 ? money(totalAmount) : "¥0"}</b>
-          <small>申请退款总额</small>
         </div>
         <div>
           <span>处理中 / 已完结</span>
           <b>
             {inProgress} / {resolved}
           </b>
-          <small>含退货与已退款</small>
         </div>
       </div>
 
@@ -354,10 +350,7 @@ export function AfterSalesPage({
                 <span>
                   <CopyId id={item.id} />
                   <small>
-                    {item.type === "RETURN_REFUND" ? "退货退款" : "仅退款"} ·{" "}
-                    {AFTERSALES_RAW_LABEL[item.rawState ?? ""] ??
-                      item.rawState ??
-                      item.status}
+                    {item.type === "RETURN_REFUND" ? "退货退款" : "仅退款"}
                   </small>
                 </span>
                 <span className="buyer-cell">
@@ -442,7 +435,7 @@ export function AfterSalesPage({
         width="lg"
         dirty={Boolean(decisionReason.trim())}
         busy={caseBusy}
-        title="售后工单详情与平台仲裁"
+        title="售后详情"
         badge={
           activeCase ? (
             <StatusBadge
@@ -521,7 +514,7 @@ export function AfterSalesPage({
             {activeCase.evidenceIds && activeCase.evidenceIds.length > 0 && (
               <div className="drawer-sub-section">
                 <div className="form-section-title">
-                  买家提交的举证照片（{activeCase.evidenceIds.length} 张，点击放大）
+                  买家举证照片（{activeCase.evidenceIds.length} 张）
                 </div>
                 <div className="evidence-gallery-grid">
                   {activeCase.evidenceIds.map((evId, idx) => (
@@ -542,13 +535,13 @@ export function AfterSalesPage({
                 onSubmit={submitPlatformArbitration}
               >
                 <div className="form-section-title section-title-top">
-                  平台争议仲裁裁决
+                  平台争议裁决
                 </div>
                 {isSelfArbitration(activeCase) && (
                   <div className="section-tip tip-orange">
                     <Icon name="alert" size={17} />
                     <span>
-                      职责分离限制：当前账号与本笔订单存在关联，不能自行裁决，请由其他客服专员处理。
+                      当前账号与本单存在关联，请由其他客服处理。
                     </span>
                   </div>
                 )}
@@ -561,7 +554,7 @@ export function AfterSalesPage({
                       setDecisionReason("");
                     }}
                   >
-                    支持买家诉求（裁决通过）
+                    支持买家
                   </button>
                   <button
                     type="button"
@@ -571,7 +564,7 @@ export function AfterSalesPage({
                       setDecisionReason("");
                     }}
                   >
-                    驳回争议申诉（维持原判）
+                    驳回申诉
                   </button>
                 </div>
                 <div className="mt-12">
@@ -587,13 +580,13 @@ export function AfterSalesPage({
                   />
                   <label className="form-field mt-10">
                     <span>
-                      平台裁决意见说明 <em>*</em>
+                      裁决说明 <em>*</em>
                     </span>
                     <textarea
                       rows={3}
                       value={decisionReason}
                       onChange={(e) => setDecisionReason(e.target.value)}
-                      placeholder="请填写核查双方举证材料后的明确裁决依据"
+                      placeholder="填写裁决依据"
                     />
                   </label>
                 </div>
@@ -601,16 +594,22 @@ export function AfterSalesPage({
                   <button
                     type="submit"
                     className={`btn ${decisionApprove ? "btn-primary" : "btn-danger"}`}
-                    disabled={caseBusy || !canDecide}
+                    disabled={
+                      caseBusy || !canDecide || isSelfArbitration(activeCase)
+                    }
                     title={
-                      canDecide ? undefined : "需争议裁决权限方可处理该案件"
+                      !canDecide
+                        ? "需争议裁决权限"
+                        : isSelfArbitration(activeCase)
+                          ? "当前账号与本单存在关联，请由其他客服处理"
+                          : undefined
                     }
                   >
                     {caseBusy
-                      ? "提交裁决中…"
+                      ? "提交中…"
                       : decisionApprove
-                        ? "确认裁决通过"
-                        : "确认驳回争议申诉"}
+                        ? "确认支持买家"
+                        : "确认驳回申诉"}
                   </button>
                 </div>
               </form>
@@ -619,10 +618,10 @@ export function AfterSalesPage({
             {isPlatform && activeCase.rawState === "APPROVED" && (
               <div className="arbitration-box mt-14">
                 <div className="form-section-title section-title-top">
-                  发起售后退款单
+                  发起售后退款
                 </div>
                 <p className="arbitration-desc">
-                  当前售后工单已核准通过，生成退款单后将流转至「财务与对账」执行原路退回。
+                  审核已通过，生成退款单后将由财务执行原路退回。
                 </p>
                 <div className="category-form-actions">
                   <button
@@ -642,7 +641,7 @@ export function AfterSalesPage({
                     }
                     onClick={() => void submitRequestRefund()}
                   >
-                    {caseBusy ? "生成中…" : "生成退款申请单"}
+                    {caseBusy ? "生成中…" : "生成退款单"}
                   </button>
                 </div>
               </div>
@@ -651,10 +650,10 @@ export function AfterSalesPage({
             {isPlatform && activeCase.rawState === "REFUNDING" && (
               <div className="arbitration-box mt-14">
                 <div className="form-section-title section-title-top">
-                  等待财务执行打款
+                  待财务打款
                 </div>
                 <p className="arbitration-desc">
-                  退款申请单已生成，请前往「财务与对账」工作台完成退款核验确认。
+                  已生成退款单，请前往「财务与对账」完成打款。
                 </p>
                 {onNavigate && (
                   <button

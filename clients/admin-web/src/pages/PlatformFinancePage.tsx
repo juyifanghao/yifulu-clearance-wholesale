@@ -415,12 +415,10 @@ export function PlatformFinancePage({
         <div>
           <span>已到账总额</span>
           <b>{money(confirmedPaidYuan)}</b>
-          <em>已确认入账累计</em>
         </div>
         <div>
           <span>已退款总额</span>
           <b>{money(confirmedRefundYuan)}</b>
-          <em>已完成退款累计</em>
         </div>
       </div>
 

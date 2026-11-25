@@ -33,8 +33,8 @@ const classifyAuditGroup = (cmd: string): string => {
   if (/Payment|Voucher|Refund|Reconcile|Invoice|WechatShipping/.test(cmd)) {
     return "财务与开票";
   }
-  if (/Role|GrantRoles|UserStatus/.test(cmd)) return "权限与治理";
-  return "交易与履约";
+  if (/Role|GrantRoles|UserStatus/.test(cmd)) return "权限与账号";
+  return "交易与订单";
 };
 
 const DEMO_AUDIT_LOGS: AuditLogItem[] = [
@@ -255,7 +255,7 @@ export function SettingsPage({
   return (
     <div className="list-page">
       <PageTitle
-        title={isPlatform ? "系统运行与审计中心" : "账号与店铺摘要"}
+        title={isPlatform ? "系统设置" : "账号与店铺摘要"}
         action={
           isPlatform ? (
             <div className="page-title-actions">
@@ -383,44 +383,78 @@ export function SettingsPage({
                     />
                   </div>
                   <div className="channel-matrix-item">
-                    <span>发货上报与物流/面单</span>
+                    <span>微信发货同步</span>
                     <b>
                       {health.wechatShippingMode === "SIMULATOR"
-                        ? "微信发货同步（模拟沙箱）"
+                        ? "模拟沙箱"
                         : health.wechatShippingUpload
-                          ? "微信发货自动上报"
-                          : "发货上报未开通"}
-                      {" · "}
+                          ? "自动上报"
+                          : "未开通"}
+                    </b>
+                    <StatusBadge
+                      status={
+                        health.wechatShippingMode === "SIMULATOR"
+                          ? "模拟启用中"
+                          : health.wechatShippingUpload
+                            ? "已启用"
+                            : "未配置"
+                      }
+                      tone={
+                        health.wechatShippingMode === "SIMULATOR"
+                          ? "blue"
+                          : health.wechatShippingUpload
+                            ? "green"
+                            : "gray"
+                      }
+                    />
+                  </div>
+                  <div className="channel-matrix-item">
+                    <span>物流轨迹查询</span>
+                    <b>
                       {health.logisticsTrackingProvider === "SIMULATOR"
                         ? "模拟物流轨迹"
                         : health.logisticsTrackingConfigured
                           ? "实时轨迹已连通"
-                          : "轨迹未配置"}
-                      {" · "}
+                          : "未配置"}
+                    </b>
+                    <StatusBadge
+                      status={
+                        health.logisticsTrackingProvider === "SIMULATOR"
+                          ? "模拟启用中"
+                          : health.logisticsTrackingConfigured
+                            ? "已连通"
+                            : "未配置"
+                      }
+                      tone={
+                        health.logisticsTrackingProvider === "SIMULATOR"
+                          ? "blue"
+                          : health.logisticsTrackingConfigured
+                            ? "green"
+                            : "gray"
+                      }
+                    />
+                  </div>
+                  <div className="channel-matrix-item">
+                    <span>电子面单</span>
+                    <b>
                       {health.waybillProvider === "SIMULATOR"
                         ? "模拟电子面单"
                         : health.waybillConfigured
                           ? "电子面单已连通"
-                          : "面单未配置"}
+                          : "未配置"}
                     </b>
                     <StatusBadge
                       status={
-                        health.logisticsTrackingProvider === "SIMULATOR" ||
-                        health.waybillProvider === "SIMULATOR" ||
-                        health.wechatShippingMode === "SIMULATOR"
-                          ? "沙箱模拟启用中"
-                          : health.wechatShippingUpload ||
-                              health.logisticsTrackingConfigured
-                            ? "部分或全部连通"
-                            : "按需降级运行"
+                        health.waybillProvider === "SIMULATOR"
+                          ? "模拟启用中"
+                          : health.waybillConfigured
+                            ? "已连通"
+                            : "未配置"
                       }
                       tone={
-                        health.logisticsTrackingProvider === "SIMULATOR" ||
-                        health.waybillProvider === "SIMULATOR" ||
-                        health.wechatShippingMode === "SIMULATOR"
+                        health.waybillProvider === "SIMULATOR"
                           ? "blue"
-                          : health.wechatShippingUpload &&
-                              health.logisticsTrackingConfigured
+                          : health.waybillConfigured
                             ? "green"
                             : "gray"
                       }
@@ -432,7 +466,7 @@ export function SettingsPage({
           </Panel>
 
           <Panel
-            title="定时巡检与可靠性任务调度"
+            title="定时任务"
             action={
               lastJobsAt ? (
                 <span className="muted-text">上次执行 {lastJobsAt}</span>
@@ -440,7 +474,7 @@ export function SettingsPage({
             }
           >
             <p className="muted-paragraph">
-              手动触发后台巡检将立即扫描并关闭超时未付款订单、投递待发领域事件通知、向支付与发货渠道执行状态对账补偿。
+              手动触发超时未付关单、消息补发及支付/发货状态同步。
             </p>
             {lastJobsResult ? (
               <div className="jobs-result-grid">
@@ -466,8 +500,8 @@ export function SettingsPage({
                 <Icon name="calendar" size={18} />
                 <span>
                   {isAdmin
-                    ? "点击右上角「立即执行系统巡检」可实时运行一轮全量后台核查。"
-                    : "当前账号非系统管理员，后台巡检由系统自动按周期调度。"}
+                    ? "本次会话尚未手动执行"
+                    : "后台任务由系统按周期自动调度。"}
                 </span>
               </div>
             )}
@@ -479,11 +513,11 @@ export function SettingsPage({
         <div className="table-card mb-18">
           <div className="table-toolbar">
             <div className="audit-toolbar-title">
-              <b>平台操作审计日志</b>
+              <b>平台操作日志</b>
               <span>
                 {auditError && auditLogs.length === 0
-                  ? "不可篡改记录关键准入、商品、资金与权限变更（审计状态读取异常）"
-                  : `不可篡改记录关键准入、商品、资金与权限变更（已加载 ${visibleAuditLogs.length} 条）`}
+                  ? "读取异常"
+                  : `已加载 ${visibleAuditLogs.length} 条`}
               </span>
             </div>
             {canReadAudit && (
@@ -501,20 +535,20 @@ export function SettingsPage({
                   onChange={(e) => setAuditGroup(e.target.value)}
                   aria-label="按操作领域筛选"
                 >
-                  <option value="全部操作">全部操作领域</option>
+                  <option value="全部操作">全部领域</option>
                   <option value="商家与准入">商家与准入</option>
                   <option value="商品与类目">商品与类目</option>
                   <option value="财务与开票">财务与开票</option>
-                  <option value="权限与治理">权限与治理</option>
-                  <option value="交易与履约">交易与履约</option>
+                  <option value="权限与账号">权限与账号</option>
+                  <option value="交易与订单">交易与订单</option>
                 </select>
               </div>
             )}
           </div>
           {!canReadAudit ? (
             <EmptyState
-              title="暂无审计日志查阅权限"
-              desc="需平台操作日志查阅权限（platform.audit.read）方可查看"
+              title="暂无操作日志查看权限"
+              desc="请联系管理员开通查看权限"
             />
           ) : auditError && auditLogs.length === 0 ? (
             <div className="panel-inner-banner">
@@ -526,8 +560,7 @@ export function SettingsPage({
             </div>
           ) : visibleAuditLogs.length === 0 ? (
             <EmptyState
-              title={auditLoading ? "正在读取审计日志…" : "暂无匹配的审计记录"}
-              desc="执行业务写操作后将自动生成不可篡改审计流水"
+              title={auditLoading ? "正在读取操作日志…" : "暂无匹配的审计记录"}
             />
           ) : (
             <>
@@ -603,10 +636,10 @@ export function SettingsPage({
       )}
 
       <div className="settings-grid">
-        <Panel title={isPlatform ? "当前登录会话" : "当前店铺主体"}>
+        <Panel title={isPlatform ? "当前账号" : "当前店铺"}>
           <dl className="detail-kv-grid">
             <div>
-              <dt>{isPlatform ? "工作台主体" : "店铺名称"}</dt>
+              <dt>{isPlatform ? "所属工作台" : "店铺名称"}</dt>
               <dd>{displayShopName}</dd>
             </div>
             <div>
@@ -639,7 +672,7 @@ export function SettingsPage({
             )}
           </dl>
         </Panel>
-        <Panel title={`当前会话已授权权限（${activePermissions.length} 项）`}>
+        <Panel title={`已授权权限（${activePermissions.length} 项）`}>
           {activePermissions.length === 0 ? (
             <div className="empty-inline">
               演示模式默认开放当前工作空间可见操作。

@@ -157,12 +157,12 @@ export function InventoryPage({
         <div>
           <span>可售库存总量</span>
           <b>{allRestricted ? "—" : available.toLocaleString()}</b>
-          <small>{allRestricted ? "无库存查看权限" : "当前筛选范围现货"}</small>
+          {allRestricted && <small>无库存查看权限</small>}
         </div>
         <div>
           <span>低库存预警</span>
           <b className={warnings > 0 ? "warn-text" : undefined}>{warnings}</b>
-          <small>低于或等于 {warningLine} 件</small>
+          <small>≤ {warningLine} 件</small>
         </div>
         <div>
           <span>在管商品数</span>
@@ -173,9 +173,8 @@ export function InventoryPage({
           </small>
         </div>
         <div>
-          <span>累计已售数量</span>
+          <span>累计已售</span>
           <b>{totalSold.toLocaleString()}</b>
-          <small>已出库/核销件数</small>
         </div>
       </div>
 
@@ -254,7 +253,7 @@ export function InventoryPage({
               : !canAdjust
                 ? "当前账号无库存盘点调整权限"
                 : isDropship
-                  ? "供应商代发商品由合作供应商库存管控"
+                  ? "代发商品由合作供应商管理库存"
                   : isTakeAll
                     ? "整批买断清仓批次固定为 1 批，不支持增减件数"
                     : undefined;
@@ -274,7 +273,7 @@ export function InventoryPage({
                 <span>
                   <strong className="price-text">{money(product.price)}</strong>
                   <small>
-                    {product.mode === "wholesale" ? "阶梯起步价" : "清仓核定价"}
+                    {product.mode === "wholesale" ? "阶梯起步价" : "清仓价"}
                   </small>
                 </span>
                 <span>

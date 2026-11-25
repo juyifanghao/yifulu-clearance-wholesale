@@ -124,10 +124,7 @@ export function BuyerAddressBookPanel({
     <section className="sf-center-panel">
       <div className="sf-panel-heading sf-panel-heading-flex">
         <div>
-          <h2>常用收货地址簿</h2>
-          <p>
-            快递寄送结算时自动带出默认收货地址，当前设备按登录账号独立隔离保存
-          </p>
+          <h2>常用收货地址</h2>
         </div>
         <button
           type="button"

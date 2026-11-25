@@ -79,6 +79,7 @@ export function MerchantDashboardPage({
   userName,
   merchantName,
   loading = false,
+  onRefresh,
   onNavigate,
 }: {
   products: Product[];
@@ -90,9 +91,16 @@ export function MerchantDashboardPage({
   userName?: string;
   merchantName?: string;
   loading?: boolean;
+  onRefresh?: () => void;
   onNavigate: (section: Section) => void;
 }) {
   const [range, setRange] = useState<TrendRange>(7);
+  const [refreshedAt, setRefreshedAt] = useState<string>(() =>
+    new Date().toLocaleTimeString("zh-CN", {
+      hour: "2-digit",
+      minute: "2-digit",
+    }),
+  );
   const canQuotes = canSeeSection("merchant", "quotes", permissions);
   const canOrders = canSeeSection("merchant", "orders", permissions);
   const canAfterSales = canSeeSection("merchant", "aftersales", permissions);
@@ -150,7 +158,7 @@ export function MerchantDashboardPage({
       count: completed,
     },
     {
-      label: "履约进行中",
+      label: "发货中",
       value: active,
       color: "#3f83f8",
       tone: "blue",
@@ -199,15 +207,19 @@ export function MerchantDashboardPage({
           <p>
             欢迎回来，{merchantName || userName || "商家伙伴"}
             <i />
-            今天{" "}
-            {new Date().toLocaleTimeString("zh-CN", {
-              hour: "2-digit",
-              minute: "2-digit",
-            })}
+            更新于 {refreshedAt}
             <button
               type="button"
               className="dashboard-refresh"
-              onClick={() => window.location.reload()}
+              onClick={() => {
+                setRefreshedAt(
+                  new Date().toLocaleTimeString("zh-CN", {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  }),
+                );
+                onRefresh?.();
+              }}
               aria-label="刷新工作台"
             >
               <Icon name="refresh" size={15} />
@@ -384,7 +396,7 @@ export function MerchantDashboardPage({
             </section>
             <section className="supplier-dashboard-panel distribution-panel">
               <div className="dashboard-panel-head">
-                <h2>订单履约分布</h2>
+                <h2>订单状态分布</h2>
               </div>
               <div className="order-distribution">
                 <div className="order-donut">

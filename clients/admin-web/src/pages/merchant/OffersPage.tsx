@@ -1646,7 +1646,7 @@ function MixedBatchPolicyDrawer({
               checked={waiveSkuMinimum}
               onChange={(e) => setWaiveSkuMinimum(e.target.checked)}
             />
-            <span>满足混批总门槛后，免除组内单款各自最小起批量限制</span>
+            <span>达标后免单款起批限制</span>
           </label>
 
           <div className="merchant-action-pair">
@@ -1663,8 +1663,7 @@ function MixedBatchPolicyDrawer({
 
         <div className="quote-editor-section">
           <div className="quote-tier-heading">
-            <b>本店已启用混批规则 ({policies.length})</b>
-            <small>组内商品在采购商进货车中自动合并校验起批门槛</small>
+            <b>已启用混批规则 ({policies.length})</b>
           </div>
           {policies.length === 0 ? (
             <EmptyState
@@ -2792,10 +2791,10 @@ function WholesaleCreateDrawer({
         await onCompleted(totalPublished, true);
       } else {
         setError(
-          `已成功发布 ${
+          `已发布 ${
             batchRows.filter((r) => r.status === "SUCCESS").length +
             newlySucceeded
-          } 个规格，仍有 ${failedCount} 个规格提交未通过。已成功规格已锁定，修正失败行后点击底部按钮仅重试失败项。`,
+          } 个规格，仍有 ${failedCount} 个未通过。修正红框项后可点击底部按钮重试。`,
         );
       }
     } finally {
@@ -2814,11 +2813,7 @@ function WholesaleCreateDrawer({
   return (
     <SupplierDrawer
       title={seed ? "发布同款新规格" : "发布批发商品"}
-      subtitle={
-        seed
-          ? `继承同款款号 ${spuId}，支持单规格补充或多规格批量连发`
-          : "支持单规格发布与同款多规格矩阵批量发布，审核通过即可开售"
-      }
+      subtitle={seed ? `款号 ${spuId}` : undefined}
       dirty={dirty}
       busy={submitting || uploading}
       onClose={onClose}
@@ -3308,10 +3303,10 @@ function WholesaleCreateDrawer({
         ) : (
           <div className="quote-editor-section">
             <div className="quote-tier-heading">
-              <b>多规格 SKU 变体矩阵 ({batchRows.length} 行)</b>
-              <small>
-                共用款号 {spuId}，每行独立幂等提交；支持部分失败单独修正重试
-              </small>
+              <b>批量添加规格（{batchRows.length} 个）</b>
+              {failedBatchCount > 0 && (
+                <small>修正标红行后可单独重试</small>
+              )}
             </div>
 
             <div className="batch-dim-bar">
@@ -3372,7 +3367,7 @@ function WholesaleCreateDrawer({
                       <span className="batch-sku-status">
                         {row.status === "SUCCESS" && (
                           <i className="supplier-status-pill tone-green">
-                            ✅ 已发布{" "}
+                            <Icon name="check" size={12} /> 已发布{" "}
                             {row.createdOfferId
                               ? `#${shortCode(row.createdOfferId, 6)}`
                               : ""}
@@ -3385,7 +3380,8 @@ function WholesaleCreateDrawer({
                         )}
                         {row.status === "FAILED" && (
                           <i className="supplier-status-pill tone-red">
-                            ❌ {row.errorMsg || "提交失败"}
+                            <Icon name="alert" size={12} />{" "}
+                            {row.errorMsg || "提交失败"}
                           </i>
                         )}
                         {row.status === "IDLE" && (
@@ -3528,8 +3524,7 @@ function WholesaleCreateDrawer({
 
         <div className="quote-editor-section">
           <div className="quote-tier-heading">
-            <b>交付方式与商品实拍图</b>
-            <small>第 1 张默认设为主图，支持拖拽上传与一键设为主图</small>
+            <b>配送方式与商品图</b>
           </div>
           <div className="merchant-check-group">
             <label className="merchant-check-chip">
@@ -3620,9 +3615,9 @@ function WholesaleCreateDrawer({
             onClick={() => void submitBatch()}
           >
             {submitting
-              ? "逐行提交中…"
+              ? "提交中…"
               : failedBatchCount > 0
-                ? `仅重试失败/未发规格 (${pendingBatchCount} 项)`
+                ? `重试失败项 (${pendingBatchCount})`
                 : `批量发布 ${pendingBatchCount} 个规格并送审`}
           </button>
         )}
@@ -4592,9 +4587,7 @@ function QuoteEditor({
             {product.status === "PUBLISHED" && (
               <div className="supplier-readonly-note mb-12">
                 <Icon name="shield" size={16} />
-                <span>
-                  当前商品正在售卖中，点击底部「下架并保存修改」将自动下架并提交新资料复核。
-                </span>
+                <span>保存修改将自动下架并重新送审</span>
               </div>
             )}
 
@@ -4744,8 +4737,7 @@ function QuoteEditor({
 
             <div className="quote-editor-section">
               <div className="quote-tier-heading">
-                <b>交付方式、运费与实拍图集</b>
-                <small>点击缩略图可放大预览，一键切换主图</small>
+                <b>配送方式与商品图</b>
               </div>
               <div className="merchant-check-group">
                 <label className="merchant-check-chip">

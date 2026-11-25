@@ -749,7 +749,6 @@ export function ShippingPage({
             label: "待发货订单",
             value: counts.WAIT,
             dot: counts.WAIT > 0 ? "orange" : "gray",
-            helper: counts.WAIT ? "优先安排出库" : "当前已全部处理",
             active: tab === "WAIT",
             onClick: () => setTab("WAIT"),
           },
@@ -757,7 +756,6 @@ export function ShippingPage({
             label: "部分发货",
             value: counts.PARTIAL,
             dot: "blue",
-            helper: "拆单待发余量",
             active: tab === "PARTIAL",
             onClick: () => setTab("PARTIAL"),
           },
@@ -765,7 +763,6 @@ export function ShippingPage({
             label: "待自提核销",
             value: loadError ? "—" : counts.PICKUP_WAIT,
             dot: counts.PICKUP_WAIT > 0 ? "orange" : "gray",
-            helper: "到店凭码一步核销",
             active: tab === "PICKUP_WAIT",
             onClick: () => setTab("PICKUP_WAIT"),
           },
@@ -773,15 +770,13 @@ export function ShippingPage({
             label: "已发 / 运输中",
             value: counts.SHIPPED,
             dot: "green",
-            helper: "等待买家签收",
             active: tab === "SHIPPED",
             onClick: () => setTab("SHIPPED"),
           },
           {
-            label: "已完成交接",
+            label: "已完成",
             value: counts.DONE,
             dot: "gray",
-            helper: "签收或核销完结",
             active: tab === "DONE",
             onClick: () => setTab("DONE"),
           },
@@ -1000,7 +995,7 @@ export function ShippingPage({
                 </label>
                 <span>订单与网点</span>
                 <span>收货联系人</span>
-                <span>商品与履约量</span>
+                <span>商品与发货进度</span>
                 <span>订单金额</span>
                 <span>状态</span>
                 <span>下单时间</span>
@@ -2005,9 +2000,7 @@ function OrderDrawer({
             {order.delivery === "物流" ? (
               <>
                 <div className="shipment-carrier-section">
-                  <div className="order-section-title">
-                    选择常用快递或自定义输入
-                  </div>
+                  <div className="order-section-title">物流公司</div>
                   <div className="quick-pill-bar mb-10">
                     {CARRIER_PILLS.map((pill) => (
                       <button

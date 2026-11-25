@@ -172,7 +172,7 @@ function AuthFormCore({
         >
           <SfIcon name="spark" size={16} />
           <span>
-            {instantBusy ? "正在创建体验买家号…" : "⚡ 一键生成体验买家号并登录"}
+            {instantBusy ? "正在创建体验买家号…" : "一键生成体验买家号并登录"}
           </span>
         </button>
       )}
@@ -547,9 +547,7 @@ function MerchantApplyFormCore({
       )}
 
       <label className="sf-auth-field">
-        <span>
-          企业或个体工商户名称 {isResubmit ? "（已登记主体）" : "*"}
-        </span>
+        <span>企业 / 个体名称 {isResubmit ? "" : "*"}</span>
         <input
           type="text"
           value={legalName}
@@ -585,21 +583,21 @@ function MerchantApplyFormCore({
       <div className="sf-auth-field">
         <span>
           {isResubmit
-            ? "更新营业执照或主体资质照片（不重传则沿用原凭证）"
-            : "营业执照或主体资质照片 *"}
+            ? "营业执照照片（选填，不上传沿用原件）"
+            : "营业执照照片 *"}
         </span>
         <SingleImageUploadCard
           file={qualificationFile}
           cardClassName="sf-upload-card"
           title={
             isResubmit
-              ? "点击或拖拽上传更新后的营业执照原件照片"
-              : "点击或拖拽上传营业执照原件照片"
+              ? "点击或拖拽上传新的营业执照照片"
+              : "点击或拖拽上传营业执照照片"
           }
           hint={
             isResubmit && existingQualificationRef
-              ? "支持 JPG / PNG / WebP（不超过 2MB）；已保留原资质凭证，可直接重申或上传新件替换"
-              : "支持 JPG / PNG / WebP，文件大小不超过 2MB"
+              ? "支持 JPG / PNG / WebP（不超过 2MB），不上传将沿用原照片"
+              : "支持 JPG / PNG / WebP，不超过 2MB"
           }
           onFileChange={(f) => {
             setQualificationFile(f);
@@ -657,7 +655,7 @@ export function StorefrontOpenShopModal({
         <div className="sf-compact-modal-head">
           <h3>
             {rejectedMerchant
-              ? "整改并重新提交开店申请"
+              ? "修改并重新提交开店申请"
               : "源头工厂 / 批发商家免费入驻"}
           </h3>
           <button
@@ -777,7 +775,7 @@ export function LiveOnboarding({
         <div className="sf-onboarding-market-cta">
           <div>
             <b>前往批发与清仓采购商城</b>
-            <p>支持多规格批量加购、阶梯批价核算与直营门店免运费自提。</p>
+            <p>支持多规格批量加购、阶梯批价与门店免费自提。</p>
           </div>
           <button
             type="button"
