@@ -86,7 +86,7 @@ public final class RuntimeWiring implements AutoCloseable {
         wechatShipping = new WechatShippingSyncCases(support,
                 shippingPortOverride != null
                         ? shippingPortOverride
-                        : WechatShippingAdapter.fromEnvironment(env, codec, Clock.systemUTC()));
+                        : WechatShippingAdapter.fromEnvironment(env, live, codec, Clock.systemUTC()));
         logistics = new LogisticsQueryCases(support,
                 LogisticsAdapterFactory.trackingFromEnvironment(env, live, codec, Clock.systemUTC(), null),
                 LogisticsAdapterFactory.waybillFromEnvironment(env, live, codec, null));

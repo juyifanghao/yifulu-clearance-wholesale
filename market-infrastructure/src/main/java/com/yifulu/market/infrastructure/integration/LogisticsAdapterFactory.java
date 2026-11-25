@@ -29,6 +29,17 @@ public final class LogisticsAdapterFactory {
         if (provider.isEmpty() || provider.equals("NONE")) {
             return unconfiguredTracking();
         }
+        if (provider.equals("SIMULATOR")) {
+            if (liveMode) {
+                throw new IllegalArgumentException(
+                        "LOGISTICS_TRACKING_PROVIDER=SIMULATOR is a sandbox-only tool and cannot start with LIVE_MODE=true");
+            }
+            if (!env.getOrDefault("LOGISTICS_TRACKING_API_KEY", "").isBlank()) {
+                throw new IllegalArgumentException(
+                        "LOGISTICS_TRACKING_PROVIDER=SIMULATOR cannot be combined with LOGISTICS_TRACKING_API_KEY");
+            }
+            return new SimulatedTrackingAdapter(clock);
+        }
         if (provider.equals("HTTP_JSON")) {
             String endpoint = env.getOrDefault("LOGISTICS_TRACKING_ENDPOINT", "").strip();
             String apiKey = env.getOrDefault("LOGISTICS_TRACKING_API_KEY", "").strip();
@@ -47,6 +58,17 @@ public final class LogisticsAdapterFactory {
         String provider = env.getOrDefault("WAYBILL_PROVIDER", "NONE").strip().toUpperCase(Locale.ROOT);
         if (provider.isEmpty() || provider.equals("NONE")) {
             return unconfiguredWaybill();
+        }
+        if (provider.equals("SIMULATOR")) {
+            if (liveMode) {
+                throw new IllegalArgumentException(
+                        "WAYBILL_PROVIDER=SIMULATOR is a sandbox-only tool and cannot start with LIVE_MODE=true");
+            }
+            if (!env.getOrDefault("WAYBILL_API_KEY", "").isBlank()) {
+                throw new IllegalArgumentException(
+                        "WAYBILL_PROVIDER=SIMULATOR cannot be combined with WAYBILL_API_KEY");
+            }
+            return new SimulatedWaybillAdapter(codec);
         }
         if (provider.equals("HTTP_JSON")) {
             String endpoint = env.getOrDefault("WAYBILL_ENDPOINT", "").strip();
@@ -216,5 +238,187 @@ public final class LogisticsAdapterFactory {
                 throw new BusinessException("LOGISTICS_PROVIDER_UNAVAILABLE");
             }
         };
+    }
+
+    private static String carrierDisplayName(String code) {
+        if (code == null || code.isBlank())
+            return "标准快运";
+        return switch (code.strip().toUpperCase(Locale.ROOT)) {
+            case "SF" -> "顺丰速运";
+            case "ZTO" -> "中通快递";
+            case "YTO" -> "圆通速递";
+            case "STO" -> "申通快递";
+            case "YD" -> "韵达快递";
+            case "JTSD" -> "极兔速递";
+            case "JD" -> "京东物流";
+            case "DBL" -> "德邦快递";
+            case "EMS" -> "中国邮政EMS";
+            case "KYE" -> "跨越速运";
+            case "ANE" -> "安能物流";
+            default -> code.strip();
+        };
+    }
+
+    private static String extractCityOrRegion(String address) {
+        if (address == null || address.isBlank())
+            return "目的城市";
+        String clean = address.strip();
+        int idx = clean.indexOf('市');
+        if (idx > 0 && idx <= 12)
+            return clean.substring(0, idx + 1);
+        return clean.length() > 8 ? clean.substring(0, 8) : clean;
+    }
+
+    /** 沙箱模拟物流轨迹适配器（明确返回 provider=SIMULATOR，LIVE_MODE=true 严格禁止启动）。 */
+    private static final class SimulatedTrackingAdapter implements LogisticsTrackingPort {
+        private final Clock clock;
+
+        SimulatedTrackingAdapter(Clock clock) {
+            this.clock = clock != null ? clock : Clock.systemUTC();
+        }
+
+        @Override
+        public String providerName() {
+            return "SIMULATOR";
+        }
+
+        @Override
+        public boolean configured() {
+            return true;
+        }
+
+        @Override
+        public TrackingResult query(String carrierCode, String trackingNo, String receiverPhoneTail) {
+            return queryShipment(carrierCode, trackingNo, receiverPhoneTail, "收货城市", null, false);
+        }
+
+        @Override
+        public TrackingResult queryShipment(
+                String carrierCode,
+                String trackingNo,
+                String receiverPhoneTail,
+                String receiverAddress,
+                Instant shippedAt,
+                boolean received) {
+            Instant now = clock.instant();
+            Instant t0 = shippedAt != null && shippedAt.isBefore(now)
+                    ? shippedAt
+                    : now.minus(Duration.ofHours(6));
+            Instant t1 = t0.plus(Duration.ofMinutes(25)).isBefore(now)
+                    ? t0.plus(Duration.ofMinutes(25))
+                    : now.minus(Duration.ofMinutes(15));
+            Instant t2 = t0.plus(Duration.ofMinutes(95)).isBefore(now)
+                    ? t0.plus(Duration.ofMinutes(95))
+                    : now.minus(Duration.ofMinutes(8));
+            Instant t3 = now.minus(Duration.ofMinutes(3));
+
+            String carrierName = carrierDisplayName(carrierCode);
+            String dest = extractCityOrRegion(receiverAddress);
+            String tail = (receiverPhoneTail == null || receiverPhoneTail.isBlank()) ? "****" : receiverPhoneTail;
+
+            var events = new ArrayList<TrackingEvent>();
+            if (received) {
+                events.add(new TrackingEvent(
+                        now,
+                        "DELIVERED",
+                        "[模拟沙箱] 快件已由收货人签收完成（感谢使用" + carrierName + "沙箱联调通道，非真实快递网点记录）",
+                        dest + "签收台"));
+            }
+            events.add(new TrackingEvent(
+                    t3,
+                    "OUT_FOR_DELIVERY",
+                    "[模拟沙箱] 【" + dest + "营业部】模拟派件员正在派送中（收件手机尾号 " + tail + "，沙箱联调轨迹）",
+                    dest + "营业部"));
+            events.add(new TrackingEvent(
+                    t2,
+                    "IN_TRANSIT",
+                    "[模拟沙箱] 快件已到达【" + dest + "智能分拨中心】，完成自动化矩阵分拣扫描",
+                    dest + "分拨中心"));
+            events.add(new TrackingEvent(
+                    t1,
+                    "IN_TRANSIT",
+                    "[模拟沙箱] 快件已从产业带集散枢纽装车发出，正发往【" + dest + "】方向",
+                    "华东产业带集散中心"));
+            events.add(new TrackingEvent(
+                    t0,
+                    "COLLECTED",
+                    "[模拟沙箱] " + carrierName + "已揽收快件（单号 " + (trackingNo == null ? "" : trackingNo) + "）",
+                    "源头仓揽收点"));
+
+            String normalizedCode = carrierCode == null || carrierCode.isBlank() ? "SIM" : carrierCode.strip();
+            return new TrackingResult(
+                    "SIMULATOR",
+                    normalizedCode,
+                    trackingNo == null ? "" : trackingNo,
+                    received ? "DELIVERED" : "OUT_FOR_DELIVERY",
+                    events,
+                    now);
+        }
+    }
+
+    /** 沙箱模拟电子面单取号与热敏面单预览适配器（LIVE_MODE=true 严格禁止启动）。 */
+    private static final class SimulatedWaybillAdapter implements WaybillPort {
+        private final Codec codec;
+        private final java.util.concurrent.atomic.AtomicLong seq = new java.util.concurrent.atomic.AtomicLong(1000L);
+
+        SimulatedWaybillAdapter(Codec codec) {
+            this.codec = codec;
+        }
+
+        @Override
+        public String providerName() {
+            return "SIMULATOR";
+        }
+
+        @Override
+        public boolean configured() {
+            return true;
+        }
+
+        @Override
+        public WaybillResult create(WaybillRequest req) {
+            String rawCode = req.carrierCode() == null || req.carrierCode().isBlank()
+                    ? "ZTO"
+                    : req.carrierCode().strip().toUpperCase(Locale.ROOT);
+            String prefix = switch (rawCode) {
+                case "SF" -> "SF1688";
+                case "ZTO" -> "ZTO753";
+                case "YTO" -> "YT882";
+                case "STO" -> "STO773";
+                case "YD" -> "YD431";
+                case "JD" -> "JDVA9";
+                case "JTSD" -> "JT520";
+                case "DBL" -> "DPK36";
+                case "EMS" -> "EMS11";
+                default -> "SIM88";
+            };
+            long n = seq.incrementAndGet();
+            int hash = Math.abs(Objects.hash(req.orderId(), rawCode, n)) % 900000 + 100000;
+            String trackingNo = prefix + hash + (n % 100);
+            String waybillId = "wb_sim_" + rawCode.toLowerCase(Locale.ROOT) + "_" + hash + "_" + n;
+            String dest = extractCityOrRegion(req.receiverAddress());
+            String routingCode = Math.abs(dest.hashCode() % 899 + 100) + "-" + rawCode + "-0" + ((n % 8) + 1);
+
+            var label = new LinkedHashMap<String, Object>();
+            label.put("sandbox", true);
+            label.put("watermark", "模拟电子面单 · 仅供沙箱联调（非真实快递凭证）");
+            label.put("carrierCode", rawCode);
+            label.put("carrierName", carrierDisplayName(rawCode));
+            label.put("trackingNo", trackingNo);
+            label.put("routingCode", routingCode);
+            label.put("senderName", req.senderName() == null ? "" : req.senderName());
+            label.put("senderPhone", req.senderPhone() == null ? "" : req.senderPhone());
+            label.put("senderAddress", req.senderAddress() == null ? "" : req.senderAddress());
+            label.put("receiverName", req.receiverName() == null ? "" : req.receiverName());
+            label.put("receiverPhone", req.receiverPhone() == null ? "" : req.receiverPhone());
+            label.put("receiverAddress", req.receiverAddress() == null ? "" : req.receiverAddress());
+            label.put("itemSummary", req.itemSummary() == null ? "" : req.itemSummary());
+            return new WaybillResult("SIMULATOR", waybillId, rawCode, trackingNo, codec.encode(label));
+        }
+
+        @Override
+        public void cancel(String waybillId, String reason) {
+            Checks.text(waybillId, "WAYBILL_ID", 100);
+        }
     }
 }

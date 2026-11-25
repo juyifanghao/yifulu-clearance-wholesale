@@ -2541,3 +2541,14 @@ button:disabled {
   padding: 10px 16px 0;
 }
 
+.finance-sandbox-banner {
+  margin-bottom: 12px;
+  padding: 10px 14px;
+  border-radius: 8px;
+  border: 1px solid #fcd34d;
+  background: #fffbeb;
+  color: #92400e;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+

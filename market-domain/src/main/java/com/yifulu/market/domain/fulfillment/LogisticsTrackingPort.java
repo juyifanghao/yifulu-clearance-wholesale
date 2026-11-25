@@ -11,6 +11,16 @@ public interface LogisticsTrackingPort {
 
     TrackingResult query(String carrierCode, String trackingNo, String receiverPhoneTail);
 
+    default TrackingResult queryShipment(
+            String carrierCode,
+            String trackingNo,
+            String receiverPhoneTail,
+            String receiverAddress,
+            Instant shippedAt,
+            boolean received) {
+        return query(carrierCode, trackingNo, receiverPhoneTail);
+    }
+
     record TrackingEvent(Instant time, String status, String description, String location) {}
 
     record TrackingResult(

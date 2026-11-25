@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useOverlayLayer } from "../../components/Overlays";
 import { EmptyState, Icon } from "../../components/ui";
-import type { Product } from "../../types";
+import type { Product, WaybillIssueResult } from "../../types";
 import { copyTextToClipboard } from "../../utils/clipboard";
 
 export { copyTextToClipboard };
@@ -258,3 +258,82 @@ export const formatDateTimeInput = (date: Date) => {
     .toISOString()
     .slice(0, 16);
 };
+
+interface ParsedWaybillLabel {
+  sandbox?: boolean;
+  watermark?: string;
+  carrierCode?: string;
+  carrierName?: string;
+  trackingNo?: string;
+  routingCode?: string;
+  senderName?: string;
+  senderPhone?: string;
+  senderAddress?: string;
+  receiverName?: string;
+  receiverPhone?: string;
+  receiverAddress?: string;
+  itemSummary?: string;
+}
+
+export function WaybillPreviewCard({
+  waybill,
+}: {
+  waybill: WaybillIssueResult;
+}) {
+  let label: ParsedWaybillLabel | null = null;
+  if (waybill.printPayload) {
+    try {
+      const parsed = JSON.parse(waybill.printPayload) as unknown;
+      if (parsed && typeof parsed === "object") {
+        label = parsed as ParsedWaybillLabel;
+      }
+    } catch {
+      label = null;
+    }
+  }
+  const isSandbox = Boolean(label?.sandbox || waybill.provider === "SIMULATOR");
+  return (
+    <div className="waybill-preview-card" role="region" aria-label="电子面单预览">
+      {isSandbox && (
+        <div className="waybill-preview-watermark">
+          {label?.watermark || "模拟电子面单 · 仅供沙箱联调（非真实快递凭证）"}
+        </div>
+      )}
+      <div className="waybill-preview-top">
+        <span className="waybill-preview-routing">
+          {label?.routingCode || waybill.carrierCode}
+        </span>
+        <span className="waybill-preview-carrier">
+          {label?.carrierName || waybill.carrierCode} · 电子面单
+        </span>
+      </div>
+      <div className="waybill-preview-barcode">
+        运单号：{waybill.trackingNo}
+      </div>
+      <div className="waybill-preview-meta">
+        {(label?.receiverName || label?.receiverAddress) && (
+          <div>
+            <b>收：</b>
+            {[label.receiverName, label.receiverPhone, label.receiverAddress]
+              .filter(Boolean)
+              .join(" · ")}
+          </div>
+        )}
+        {(label?.senderName || label?.senderAddress) && (
+          <div>
+            <b>寄：</b>
+            {[label.senderName, label.senderPhone, label.senderAddress]
+              .filter(Boolean)
+              .join(" · ")}
+          </div>
+        )}
+        {label?.itemSummary && (
+          <div>
+            <b>货品：</b>
+            {label.itemSummary}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

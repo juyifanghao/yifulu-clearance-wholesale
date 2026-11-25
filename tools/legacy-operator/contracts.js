@@ -2198,6 +2198,34 @@ window.MARKET_CONTRACTS = {
       ],
       "type": "object"
     },
+    "CommandsWaybillIssue": {
+      "additionalProperties": false,
+      "properties": {
+        "carrierCode": {
+          "type": "string"
+        },
+        "dispatchId": {
+          "nullable": true,
+          "type": "string"
+        },
+        "merchantId": {
+          "nullable": true,
+          "type": "string"
+        },
+        "orderId": {
+          "nullable": true,
+          "type": "string"
+        },
+        "supplierId": {
+          "nullable": true,
+          "type": "string"
+        }
+      },
+      "required": [
+        "carrierCode"
+      ],
+      "type": "object"
+    },
     "CommandsWechatShippingRetry": {
       "additionalProperties": false,
       "properties": {

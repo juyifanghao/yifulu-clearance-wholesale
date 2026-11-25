@@ -5836,3 +5836,59 @@
     display: none;
   }
 }
+
+/* Sandbox Bank Transfer & Logistics Tracking Banners */
+.sf-sandbox-bank-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px dashed #f59e0b;
+  background: #fffbeb;
+  margin-bottom: 10px;
+}
+
+.sf-sandbox-bank-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.sf-sandbox-bank-head b {
+  color: #92400e;
+  font-size: 13px;
+}
+
+.sf-sandbox-bank-head span {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #fef3c7;
+  color: #b45309;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.sf-sandbox-bank-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12px;
+  color: #78350f;
+}
+
+.sf-sandbox-tracking-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  border: 1px solid #fed7aa;
+  background: #fff7ed;
+  color: #9a3412;
+  font-size: 12px;
+  line-height: 1.5;
+  margin-bottom: 12px;
+}

@@ -87,6 +87,7 @@ public final class ApiSchemaExporter {
             case "CommandsInvoiceRequestCreate" -> Set.of("profileId", "invoiceType", "buyerKind", "title", "taxId",
                     "email", "bankName", "bankAccount", "registerAddress", "registerPhone").contains(field);
             case "CommandsInvoiceMarkRedFlushed" -> field.equals("redFlushEvidenceId");
+            case "CommandsWaybillIssue" -> Set.of("merchantId", "orderId", "supplierId", "dispatchId").contains(field);
             default -> false;
         };
     }
@@ -198,6 +199,9 @@ public final class ApiSchemaExporter {
             var pickupLookup = operation(schema(com.yifulu.market.cases.Commands.PickupLookup.class), false);
             pickupLookup.put("summary", "门店按8位提货码查询待核销自提包裹预览");
             paths.put("/api/pickup-code/lookup", Map.of("post", pickupLookup));
+            var waybillIssue = operation(schema(com.yifulu.market.cases.Commands.WaybillIssue.class), false);
+            waybillIssue.put("summary", "按订单或代发派单申请电子面单号与热敏打单载荷（未配置返回503；SIMULATOR仅限LIVE_MODE=false）");
+            paths.put("/api/waybills/issue", Map.of("post", waybillIssue));
             var rotateKey = operation(null, false);
             rotateKey.put("parameters", List.of(
                     Map.of("name", "supplierId", "in", "path", "required", true, "schema", Map.of("type", "string"))));

@@ -287,6 +287,9 @@ async function startSpawnedServer() {
     BANK_TRANSFER_ENABLED: "true",
     WECHAT_PAY_ENABLED: "false",
     WECHAT_PAY_SIMULATOR_ENABLED: "true",
+    WECHAT_SHIPPING_SIMULATOR_ENABLED: "true",
+    LOGISTICS_TRACKING_PROVIDER: "SIMULATOR",
+    WAYBILL_PROVIDER: "SIMULATOR",
     ALLOWED_CATEGORIES:
       "GENERAL,HARDWARE,APPAREL,OFFICE,PACKAGING,EQUIPMENT,DISPLAY",
     WECHAT_MCH_ID: "",
@@ -1906,6 +1909,299 @@ async function main() {
           hashRoutingVerified: true,
           dirtyEscapeIntercepted: true,
           rateLimitedStatus,
+        };
+      },
+    );
+
+    // =========================================================================
+    // B009: Payment & External Logistics Sandboxes End-to-End Closed Loop
+    // =========================================================================
+    await runCase(
+      "B009",
+      "支付与外部物流沙箱闭环（1键模拟对公回单→财务核验放行→商家一键电子面单发货→买家查看模拟物流轨迹→微信发货同步沙箱）",
+      async () => {
+        // 1. Buyer places an express order & submits 1-click sandbox bank transfer receipt
+        const buyCtx = await createAuthedContext(browser, fx.buyer1.token);
+        const buyPage = await buyCtx.newPage();
+        await buyPage.goto(
+          `${server.baseUrl}/console/#market/product/${encodeURIComponent(fx.skuA.id)}`,
+          { waitUntil: "networkidle" },
+        );
+        await buyPage.getByRole("button", { name: "立即订购" }).click();
+
+        const checkoutDialog = buyPage.getByRole("dialog", { name: "确认订单" });
+        await checkoutDialog.waitFor({ timeout: 8000 });
+        const textInputs = checkoutDialog.locator(
+          "input:not([type='radio']):not([type='checkbox']):not([type='file'])",
+        );
+        if ((await textInputs.count()) >= 3) {
+          await textInputs.nth(0).fill("沙箱测试采购员");
+          await textInputs.nth(1).fill("13800138999");
+          await textInputs.nth(2).fill("杭州市西湖区文三路888号沙箱联调仓");
+          await textInputs.nth(2).blur();
+        }
+        await buyPage.waitForTimeout(450);
+
+        const placeOrderPromise = buyPage.waitForResponse(
+          (res) =>
+            res.url().endsWith("/api/commands/order.place") &&
+            res.status() === 200,
+        );
+        await checkoutDialog.getByRole("button", { name: "提交订单" }).click();
+        const placedBody = await (await placeOrderPromise).json();
+        const bankOrderId = placedBody.data?.id || placedBody.id;
+        assert(bankOrderId, "下单必须返回真实 orderId");
+
+        const cashierDialog = buyPage.getByRole("dialog", { name: "订单收银台" });
+        await cashierDialog.waitFor({ timeout: 10000 });
+        await cashierDialog.getByRole("button", { name: /上传电子回单/ }).click();
+        await cashierDialog.locator(".sf-sandbox-bank-box").waitFor({ timeout: 5000 });
+        assert(
+          (await cashierDialog.locator(".sf-sandbox-bank-box").innerText()).includes(
+            "模拟对公收款专户",
+          ),
+          "对公转账收银台必须明确提示模拟收款专户非真实汇款",
+        );
+
+        const voucherRespPromise = buyPage.waitForResponse(
+          (res) =>
+            res.url().endsWith("/api/commands/payment.voucher") &&
+            res.status() === 200,
+        );
+        await cashierDialog
+          .getByRole("button", { name: /一键生成模拟回单并提交核验/ })
+          .click();
+        const voucherBody = await (await voucherRespPromise).json();
+        const createdVoucher = voucherBody.data || voucherBody;
+        assert.strictEqual(
+          createdVoucher.state,
+          "SUBMITTED",
+          "一键生成模拟回单后必须创建状态为 SUBMITTED 的银行回单记录",
+        );
+
+        const ordAfterVoucher = await apiReq(
+          server.baseUrl,
+          "GET",
+          `/api/resources/orders/${bankOrderId}`,
+          undefined,
+          fx.buyer1.token,
+        );
+        assert.strictEqual(
+          ordAfterVoucher.paymentState,
+          "UNPAID",
+          "仅上传银行回单图片严禁伪造入账，财务核验前订单支付状态必须仍为 UNPAID",
+        );
+        await buyCtx.close();
+
+        // 2. Finance verifies bank receipt in #platform -> 财务与对账 -> 收款核验
+        const finCtx = await createAuthedContext(browser, fx.finance.token);
+        const finPage = await finCtx.newPage();
+        await finPage.goto(`${server.baseUrl}/console/#platform`, {
+          waitUntil: "networkidle",
+        });
+        await finPage.getByRole("button", { name: /财务与对账/ }).click();
+        await finPage.getByRole("button", { name: /收款核验/ }).click();
+
+        const verifyRowBtn = finPage
+          .getByRole("button", { name: "核验水单" })
+          .first();
+        await verifyRowBtn.waitFor({ timeout: 10000 });
+        await verifyRowBtn.click();
+
+        const verifyDrawer = finPage.getByRole("dialog");
+        await verifyDrawer.waitFor({ timeout: 8000 });
+        await verifyDrawer
+          .locator('input[placeholder*="银行实际入账流水号"]')
+          .fill("CMB-SIM-20261125-001");
+        await verifyDrawer
+          .getByRole("button", { name: "确认到账并放行订单" })
+          .click();
+        await finPage.waitForTimeout(700);
+
+        const ordAfterBankVerify = await apiReq(
+          server.baseUrl,
+          "GET",
+          `/api/resources/orders/${bankOrderId}`,
+          undefined,
+          fx.finance.token,
+        );
+        assert.strictEqual(
+          ordAfterBankVerify.paymentState,
+          "PAID",
+          "财务核验模拟对公回单后订单必须变为 PAID 放行待发货",
+        );
+        assert.strictEqual(
+          ordAfterBankVerify.delivery?.method,
+          "SHIP",
+          `B009 订单应为物流配送，实际: ${JSON.stringify(ordAfterBankVerify.delivery)}`,
+        );
+
+        // 3. Merchant opens #merchant -> 订单发货 -> 1-click simulated electronic waybill + ship + inline tracking
+        const merCtx = await createAuthedContext(browser, fx.selfSeller.token);
+        const merPage = await merCtx.newPage();
+        await merPage.goto(`${server.baseUrl}/console/#merchant`, {
+          waitUntil: "networkidle",
+        });
+        await merPage.getByText("订单发货").first().click();
+        await merPage.waitForTimeout(500);
+
+        const targetRow = merPage
+          .locator(".supplier-table-row")
+          .filter({ has: merPage.getByLabel(`选择订单${bankOrderId}`) })
+          .first();
+        await targetRow.waitFor({ timeout: 10000 });
+        await targetRow.getByRole("button", { name: /去发货|立即发货/ }).click();
+
+        const shipDrawer = merPage.getByRole("dialog");
+        await shipDrawer.waitFor({ timeout: 8000 });
+        await shipDrawer
+          .getByRole("button", { name: "一键获取模拟电子面单" })
+          .click();
+        const previewCard = shipDrawer.locator(".waybill-preview-card");
+        await previewCard.waitFor({ timeout: 8000 });
+        const previewText = await previewCard.innerText();
+        assert(
+          previewText.includes("模拟电子面单"),
+          "必须渲染带沙箱水印的热敏电子面单预览卡",
+        );
+
+        const trackingInput = shipDrawer.locator(
+          'input[placeholder*="真实物流单号"]',
+        );
+        const issuedTrackingNo = await trackingInput.inputValue();
+        assert(
+          /^SF1688\d+$/.test(issuedTrackingNo),
+          `顺丰模拟电子面单号应以 SF1688 开头，实际: ${issuedTrackingNo}`,
+        );
+
+        await shipDrawer.getByRole("button", { name: "确认发货" }).click();
+        await merPage.waitForTimeout(700);
+
+        // In detail view inside the same drawer, view merchant-side simulated logistics timeline
+        await shipDrawer
+          .getByRole("button", { name: "查看物流轨迹" })
+          .first()
+          .click();
+        const merchantTrackBox = shipDrawer.locator(".merchant-tracking-box");
+        await merchantTrackBox.waitFor({ timeout: 8000 });
+        await merchantTrackBox
+          .locator(".merchant-tracking-sandbox")
+          .waitFor({ timeout: 8000 });
+        assert(
+          (await merchantTrackBox.locator("li").count()) >= 3,
+          "商家端应展示不少于3个模拟物流轨迹节点",
+        );
+        await merCtx.close();
+
+        // 4. Buyer opens #market/buyer/orders -> views simulated tracking modal with explicit sandbox badge
+        const buyCtx2 = await createAuthedContext(browser, fx.buyer1.token);
+        const buyPage2 = await buyCtx2.newPage();
+        await buyPage2.goto(`${server.baseUrl}/console/#market/buyer/orders`, {
+          waitUntil: "networkidle",
+        });
+        const orderCard = buyPage2
+          .locator(".sf-order-card")
+          .filter({ hasText: issuedTrackingNo })
+          .first();
+        await orderCard.waitFor({ timeout: 10000 });
+        await orderCard.getByRole("button", { name: "物流轨迹" }).click();
+
+        const trackDialog = buyPage2.getByRole("dialog", {
+          name: "物流轨迹详情",
+        });
+        await trackDialog.waitFor({ timeout: 8000 });
+        await trackDialog
+          .locator(".sf-sandbox-tracking-banner")
+          .waitFor({ timeout: 8000 });
+        assert(
+          (await trackDialog.locator(".sf-tracking-timeline li").count()) >= 3,
+          "买家端物流轨迹弹窗应展示多节点模拟物流轨迹",
+        );
+        await buyCtx2.close();
+
+        // 5. Verify WeChat Shipping Sandbox Sync (SIMULATOR) -> run-jobs -> visible in Platform Finance UI
+        const wxQuote = await apiCmd(
+          server.baseUrl,
+          "checkout.preview",
+          {
+            selections: [{ listingId: fx.skuA.id, quantity: 3 }],
+            delivery: {
+              method: "SHIP",
+              receiver: "微信发货同步测试",
+              phone: "13700001111",
+              address: "杭州市滨江区江南大道100号",
+            },
+          },
+          fx.buyer2.token,
+        );
+        const wxOrder = await apiCmd(
+          server.baseUrl,
+          "order.place",
+          { checkoutQuoteId: wxQuote.id },
+          fx.buyer2.token,
+        );
+        await payOrderViaSimulator(server.baseUrl, wxOrder.id, fx.buyer2.token);
+        const wbRes = await apiReq(
+          server.baseUrl,
+          "POST",
+          "/api/waybills/issue",
+          {
+            merchantId: fx.selfMerchant.id,
+            orderId: wxOrder.id,
+            carrierCode: "ZTO",
+          },
+          fx.selfSeller.token,
+        );
+        assert(
+          wbRes.provider === "SIMULATOR" && wbRes.trackingNo.startsWith("ZTO"),
+          "中通电子面单沙箱应返回 ZTO 运单号",
+        );
+        await apiCmd(
+          server.baseUrl,
+          "shipment.create",
+          {
+            orderId: wxOrder.id,
+            carrier: "中通快递",
+            carrierCode: "ZTO",
+            trackingNo: wbRes.trackingNo,
+            quantities: { [wxOrder.lines[0].lineId]: 3 },
+            pickupLocation: "",
+            pickupExpiresAt: null,
+          },
+          fx.selfSeller.token,
+        );
+        const jobRes = await apiReq(
+          server.baseUrl,
+          "POST",
+          "/api/admin/run-jobs",
+          {},
+          fx.adminToken,
+        );
+        assert(
+          (jobRes.wechatShippingSweep?.synced || 0) >= 1,
+          "执行系统作业后模拟微信发货同步应至少成功 1 条",
+        );
+
+        await finPage.goto(`${server.baseUrl}/console/#platform`, {
+          waitUntil: "networkidle",
+        });
+        await finPage.getByRole("button", { name: /财务与对账/ }).click();
+        await finPage.getByRole("button", { name: /微信发货同步/ }).click();
+        await finPage
+          .locator(".finance-sandbox-banner")
+          .waitFor({ timeout: 8000 });
+        const wxTableText = await finPage.locator("main").innerText();
+        assert(
+          wxTableText.includes("SIM_WXS_") && wxTableText.includes("已同步"),
+          "财务后台微信发货同步页必须展示模拟回执 SIM_WXS_* 及已同步状态",
+        );
+        await finCtx.close();
+
+        return {
+          bankOrderId,
+          issuedTrackingNo,
+          wxOrderId: wxOrder.id,
+          wechatShippingSynced: jobRes.wechatShippingSweep?.synced || 0,
         };
       },
     );

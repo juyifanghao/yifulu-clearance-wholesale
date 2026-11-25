@@ -1535,6 +1535,24 @@ export const api = {
       `/api/shipments/${encodeURIComponent(shipmentId)}/tracking`,
     );
   },
+  async issueWaybill(payload: {
+    merchantId?: string;
+    orderId?: string;
+    supplierId?: string;
+    dispatchId?: string;
+    carrierCode: string;
+  }): Promise<{
+    provider: string;
+    waybillId: string;
+    carrierCode: string;
+    trackingNo: string;
+    printPayload: string;
+  }> {
+    return request("/api/waybills/issue", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
   async adjustInventory(
     product: Product,
     delta: number,

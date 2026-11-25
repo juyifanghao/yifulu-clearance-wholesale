@@ -383,28 +383,46 @@ export function SettingsPage({
                     />
                   </div>
                   <div className="channel-matrix-item">
-                    <span>发货上报与物流轨迹</span>
+                    <span>发货上报与物流/面单</span>
                     <b>
-                      {health.wechatShippingUpload
-                        ? "微信发货自动上报"
-                        : "发货上报未开通"}
+                      {health.wechatShippingMode === "SIMULATOR"
+                        ? "微信发货同步（模拟沙箱）"
+                        : health.wechatShippingUpload
+                          ? "微信发货自动上报"
+                          : "发货上报未开通"}
                       {" · "}
-                      {health.logisticsTrackingConfigured
-                        ? "实时轨迹已连通"
-                        : "轨迹查询未配置"}
+                      {health.logisticsTrackingProvider === "SIMULATOR"
+                        ? "模拟物流轨迹"
+                        : health.logisticsTrackingConfigured
+                          ? "实时轨迹已连通"
+                          : "轨迹未配置"}
+                      {" · "}
+                      {health.waybillProvider === "SIMULATOR"
+                        ? "模拟电子面单"
+                        : health.waybillConfigured
+                          ? "电子面单已连通"
+                          : "面单未配置"}
                     </b>
                     <StatusBadge
                       status={
-                        health.wechatShippingUpload ||
-                        health.logisticsTrackingConfigured
-                          ? "部分或全部连通"
-                          : "按需降级运行"
+                        health.logisticsTrackingProvider === "SIMULATOR" ||
+                        health.waybillProvider === "SIMULATOR" ||
+                        health.wechatShippingMode === "SIMULATOR"
+                          ? "沙箱模拟启用中"
+                          : health.wechatShippingUpload ||
+                              health.logisticsTrackingConfigured
+                            ? "部分或全部连通"
+                            : "按需降级运行"
                       }
                       tone={
-                        health.wechatShippingUpload &&
-                        health.logisticsTrackingConfigured
-                          ? "green"
-                          : "gray"
+                        health.logisticsTrackingProvider === "SIMULATOR" ||
+                        health.waybillProvider === "SIMULATOR" ||
+                        health.wechatShippingMode === "SIMULATOR"
+                          ? "blue"
+                          : health.wechatShippingUpload &&
+                              health.logisticsTrackingConfigured
+                            ? "green"
+                            : "gray"
                       }
                     />
                   </div>

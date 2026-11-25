@@ -31,6 +31,7 @@
       <button wx:if="{{wechat && (!payment || payment.channel === 'WECHAT')}}" class="primary" bindtap="pay" disabled="{{busy}}">微信支付 ¥{{order.totalText}}</button>
       <button wx:if="{{simulator && (!payment || payment.channel === 'WECHAT')}}" class="primary" bindtap="simulatePay" disabled="{{busy}}">模拟微信支付（演示，不扣款）</button>
       <button wx:if="{{bank && (!payment || payment.channel === 'BANK')}}" class="secondary" bindtap="voucher" disabled="{{busy}}">上传对公转账回单</button>
+      <view wx:if="{{bank && !liveMode}}" class="note" style="margin-top:8rpx">模拟对公收款专户（沙箱演示，请勿真实汇款）：浙江易富路自营供应链有限公司 · 招行杭州萧山支行 · 5719 0000 8888 0001</view>
       <view wx:if="{{bank}}" class="muted" style="margin-top:4rpx">上传转账回单后，财务核实到账自动更新状态</view>
       <view wx:if="{{!wechat && !simulator && !bank}}" class="note">当前暂未开通在线收款，请联系商家确认付款方式</view>
     </view>
@@ -81,6 +82,9 @@
             {{trackingByShipment[item.id].error}}
           </view>
           <block wx:else="">
+            <view wx:if="{{trackingByShipment[item.id].isSimulator}}" class="note" style="margin:4rpx 0 8rpx">
+              当前为模拟物流沙箱轨迹（SIMULATOR），仅供演示联调，非真实快递节点
+            </view>
             <view class="row-between" style="margin-bottom:8rpx">
               <text class="status">物流状态：{{trackingByShipment[item.id].stateText}}</text>
               <text class="muted">{{trackingByShipment[item.id].fetchedText}}</text>

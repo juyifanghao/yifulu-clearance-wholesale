@@ -30,6 +30,10 @@ public final class WechatShippingSyncCases {
         return port != null && port.configured();
     }
 
+    public boolean simulator() {
+        return port != null && port.simulator();
+    }
+
     /** 由 ReliabilityJobs.dispatch() 在事务内调用：仅为 GoodsShipped / GoodsHandedOver / ShipmentTrackingCorrected 幂等入队，绝不发起外呼。 */
     public void enqueueFromOutbox(Repository tx, OutboxEvent event) {
         if (!Set.of("GoodsShipped", "GoodsHandedOver", "ShipmentTrackingCorrected").contains(event.eventType())) {
@@ -63,11 +67,12 @@ public final class WechatShippingSyncCases {
 
         String initialState;
         String note = "";
+        boolean simTx = txId.startsWith("SIMULATED_");
         if (paymentOpt.isEmpty()
                 || !paymentOpt.get().channel().equals("WECHAT")
                 || !paymentOpt.get().state().equals("SUCCEEDED")
                 || txId.isBlank()
-                || txId.startsWith("SIMULATED_")) {
+                || (simTx && !simulator())) {
             initialState = "SKIPPED_NON_WECHAT";
             note = "非真实微信支付订单，无需上报微信发货信息";
         } else if (!configured()) {
@@ -159,7 +164,11 @@ public final class WechatShippingSyncCases {
             return null;
         var order = tx.get(TradeOrder.class, sync.orderId());
         var buyer = tx.get(UserAccount.class, sync.buyerUserId());
-        if (buyer.openId() == null || buyer.openId().isBlank()) {
+        String payerOpenId = buyer.openId();
+        if ((payerOpenId == null || payerOpenId.isBlank()) && simulator()) {
+            payerOpenId = "sim_openid_" + buyer.id();
+        }
+        if (payerOpenId == null || payerOpenId.isBlank()) {
             return null;
         }
         boolean allDelivered = order.lines().stream()
@@ -172,7 +181,7 @@ public final class WechatShippingSyncCases {
             itemDesc = itemDesc.substring(0, 120);
         String maskedPhone = maskPhone(order.delivery().phone());
         return new PreparedUpload(new WechatShippingPort.UploadCommand(
-                order.id(), sync.shipmentId(), sync.transactionId(), buyer.openId(),
+                order.id(), sync.shipmentId(), sync.transactionId(), payerOpenId,
                 sync.logisticsType(), sync.expressCompany(), sync.trackingNo(),
                 itemDesc, maskedPhone, allDelivered, s.now()));
     }

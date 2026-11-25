@@ -542,6 +542,7 @@ export function PlatformFinancePage({
             visibleWechatShippings={visibleWechatShippings}
             canReadWechatShipping={canReadWechatShipping}
             canVerify={canVerify}
+            health={health}
             onReload={loadFinanceData}
             onNotify={onNotify}
           />

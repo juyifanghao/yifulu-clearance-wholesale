@@ -18,9 +18,11 @@ import {
 import { api } from "../services/api";
 import type {
   FulfillmentDispatchItem,
+  HealthStatus,
   LiveUser,
   SupplierShipmentItem,
   ToastMessage,
+  WaybillIssueResult,
   Workspace,
 } from "../types";
 import { downloadCsvFile } from "../utils/csv";
@@ -42,6 +44,7 @@ import {
   SupplierPageHeading,
   SupplierTableSkeleton,
   SupplierTabs,
+  WaybillPreviewCard,
   copyTextToClipboard,
 } from "./merchant/shared";
 
@@ -192,6 +195,11 @@ export function SupplierPortalPage({
 
   const [busy, setBusy] = useState(false);
   const [modalError, setModalError] = useState("");
+  const [health, setHealth] = useState<HealthStatus | null>(null);
+  const [waybillBusy, setWaybillBusy] = useState(false);
+  const [issuedWaybill, setIssuedWaybill] = useState<WaybillIssueResult | null>(
+    null,
+  );
 
   const { nextEpoch, isCurrent } = useRequestEpoch(selectedSupplierId);
 
@@ -216,6 +224,7 @@ export function SupplierPortalPage({
     setShipDirtyConfirm(false);
     setCorrectDirtyConfirm(false);
     setModalError("");
+    setIssuedWaybill(null);
   }, [selectedSupplierId]);
 
   const shipDirty = Boolean(shipModal && trackingNo.trim().length > 0);
@@ -297,6 +306,22 @@ export function SupplierPortalPage({
     void loadPortalData();
   }, [loadPortalData]);
 
+  useEffect(() => {
+    if (!api.isLive()) return;
+    let active = true;
+    void api
+      .health()
+      .then((h) => {
+        if (active) setHealth(h);
+      })
+      .catch(() => {
+        // ignore non-blocking health probe failure
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const handleLoadMoreDispatches = async () => {
     if (!dispatchesNextCursor || loadingMore || !selectedSupplierId) return;
     const activeId = selectedSupplierId;
@@ -353,6 +378,7 @@ export function SupplierPortalPage({
   const openShipModal = (item: FulfillmentDispatchItem) => {
     setModalError("");
     setShipDirtyConfirm(false);
+    setIssuedWaybill(null);
     setCarrier("顺丰速运");
     setTrackingNo("");
     setSplitLines(false);
@@ -364,6 +390,34 @@ export function SupplierPortalPage({
     }
     setLineQtys(defaults);
     setShipModal(item);
+  };
+
+  const handleIssueDispatchWaybill = async () => {
+    if (!shipModal || !api.isLive()) return;
+    const resolvedCode = resolveCarrierCode(carrier.trim()) || "SF";
+    setModalError("");
+    setWaybillBusy(true);
+    try {
+      const res = await api.issueWaybill({
+        supplierId: shipModal.supplierId,
+        dispatchId: shipModal.id,
+        carrierCode: resolvedCode,
+      });
+      setTrackingNo(res.trackingNo);
+      setIssuedWaybill(res);
+      onNotify(
+        res.provider === "SIMULATOR"
+          ? `已生成模拟电子面单 ${res.trackingNo}`
+          : `已获取电子面单 ${res.trackingNo}`,
+        "success",
+      );
+    } catch (cause) {
+      setModalError(
+        formatMerchantError(cause, "获取电子面单失败，请手动输入运单号"),
+      );
+    } finally {
+      setWaybillBusy(false);
+    }
   };
 
   const submitShip = async (event: FormEvent) => {
@@ -1056,6 +1110,31 @@ export function SupplierPortalPage({
                     />
                   </label>
                 </div>
+
+                {api.isLive() && health?.waybillConfigured && (
+                  <div className="waybill-action-row">
+                    <span>
+                      {health.waybillProvider === "SIMULATOR"
+                        ? "已开启模拟电子面单沙箱，可一键生成代发测试面单"
+                        : "已接入电子面单服务，可一键获取承运商运单号"}
+                    </span>
+                    <button
+                      type="button"
+                      className="supplier-outline-button supplier-btn-xs"
+                      disabled={waybillBusy || busy}
+                      onClick={() => void handleIssueDispatchWaybill()}
+                    >
+                      {waybillBusy
+                        ? "取号中…"
+                        : health.waybillProvider === "SIMULATOR"
+                          ? "一键获取模拟电子面单"
+                          : "一键获取电子面单"}
+                    </button>
+                  </div>
+                )}
+                {issuedWaybill && (
+                  <WaybillPreviewCard waybill={issuedWaybill} />
+                )}
 
                 <div className="split-ship-box">
                   <div className="split-ship-summary">
