@@ -7,7 +7,8 @@
       <view class="row-between">
         <view>
           <view class="status-banner-title">{{order.stateText}}</view>
-          <view class="status-banner-sub">支付状态：{{order.paymentStateText}}</view>
+          <view wx:if="{{order.state === 'PENDING_PAYMENT' && order.payDeadlineText}}" class="status-banner-sub">请在 {{order.payDeadlineText}} 前付款</view>
+          <view wx:elif="{{order.state === 'PAYMENT_EXCEPTION'}}" class="status-banner-sub">{{order.paymentStateText}}</view>
         </view>
         <view class="row-inline">
           <text wx:if="{{order.sceneText}}" class="hero-pill">{{order.sceneText}}</text>
@@ -36,11 +37,11 @@
     </view>
 
     <view wx:if="{{pickup}}" class="code-panel">
-      <view style="font-weight:700;font-size:28rpx">到店核销提货码</view>
+      <view style="font-weight:700;font-size:28rpx">提货码</view>
       <view class="code-num">{{pickup}}</view>
-      <view class="muted">到店出示核销</view>
+      <view class="muted">到店出示即可提货</view>
       <view style="margin-top:14rpx">
-        <text class="copy-pill" style="margin-left:0" bindtap="copyPickupCode">复制提货码</text>
+        <text class="copy-pill" style="margin-left:0" bindtap="copyPickupCode">复制</text>
       </view>
     </view>
 
@@ -68,28 +69,28 @@
           <text class="k">快递单号</text>
           <view class="v">
             <text>{{item.carrier}} {{item.trackingNo}}</text>
-            <text wx:if="{{item.trackingNo}}" class="copy-pill" data-no="{{item.trackingNo}}" bindtap="copyTrackingNo">复制单号</text>
+            <text wx:if="{{item.trackingNo}}" class="copy-pill" data-no="{{item.trackingNo}}" bindtap="copyTrackingNo">复制</text>
           </view>
         </view>
         <view wx:if="{{item.hasCorrectedTracking}}" class="muted" style="margin-top:4rpx">
-          已更正单号（原单号：{{item.previousCarrier}} {{item.previousTrackingNo}}）
+          原单号：{{item.previousCarrier}} {{item.previousTrackingNo}}
         </view>
 
         <view wx:if="{{trackingByShipment[item.id]}}" class="tracking-box">
-          <view wx:if="{{trackingByShipment[item.id].loading}}" class="muted">正在查询实时物流轨迹…</view>
+          <view wx:if="{{trackingByShipment[item.id].loading}}" class="muted">加载中…</view>
           <view wx:elif="{{trackingByShipment[item.id].error}}" class="note" style="margin:6rpx 0">
             {{trackingByShipment[item.id].error}}
           </view>
           <block wx:else="">
             <view wx:if="{{trackingByShipment[item.id].isSimulator}}" class="note" style="margin:4rpx 0 8rpx">
-              模拟物流沙箱轨迹（SIMULATOR）· 非真实快递
+              演示物流轨迹（非真实快递）
             </view>
             <view class="row-between" style="margin-bottom:8rpx">
-              <text class="status">物流状态：{{trackingByShipment[item.id].stateText}}</text>
+              <text class="status">{{trackingByShipment[item.id].stateText}}</text>
               <text class="muted">{{trackingByShipment[item.id].fetchedText}}</text>
             </view>
             <view wx:if="{{!trackingByShipment[item.id].events.length}}" class="muted">
-              暂无最新轨迹节点，请稍后刷新查看
+              暂无物流更新
             </view>
             <view wx:for="{{trackingByShipment[item.id].events}}" wx:for-item="ev" wx:key="index" class="tracking-node">
               <view class="tracking-dot"></view>
@@ -102,7 +103,7 @@
         </view>
 
         <button class="secondary" data-id="{{item.id}}" bindtap="loadTracking" disabled="{{busy || (trackingByShipment[item.id] && trackingByShipment[item.id].loading)}}">
-          {{trackingByShipment[item.id] && !trackingByShipment[item.id].loading ? '刷新物流轨迹' : '查询物流轨迹'}}
+          {{trackingByShipment[item.id] && !trackingByShipment[item.id].loading ? '刷新物流' : '查看物流'}}
         </button>
       </block>
       <button wx:if="{{item.method === 'SHIP' && item.state !== 'RECEIVED'}}" class="primary" data-id="{{item.id}}" bindtap="receive" disabled="{{busy}}">确认收货</button>
@@ -111,10 +112,9 @@
 
     <view class="card">
       <view class="card-head">
-        <text class="card-title">{{order.isPickup ? '自提门店与联系人' : '收货地址'}}</text>
+        <text class="card-title">{{order.isPickup ? '自提门店' : '收货地址'}}</text>
         <view class="row-inline">
           <text wx:if="{{shopServicePhone && !order.pickupPointPhone}}" class="text-link" style="margin:0" data-phone="{{shopServicePhone}}" bindtap="callPhone">联系商家</text>
-          <text wx:if="{{order.deliveryBadge}}" class="tag {{order.isPickup ? 'tag-orange' : 'tag-blue'}}">{{order.deliveryBadge}}</text>
         </view>
       </view>
 
@@ -131,7 +131,7 @@
           <text class="k">门店电话</text>
           <view class="v">
             <text>{{order.pickupPointPhone}}</text>
-            <text class="copy-pill" data-phone="{{order.pickupPointPhone}}" bindtap="callPhone">拨打电话</text>
+            <text class="copy-pill" data-phone="{{order.pickupPointPhone}}" bindtap="callPhone">拨打</text>
           </view>
         </view>
         <view wx:if="{{order.pickupPointHours}}" class="kv">
@@ -184,7 +184,7 @@
           <text>{{order.isPickup && order.freightCents === 0 ? '免运费（门店自提）' : '¥' + order.freightText}}</text>
         </view>
         <view class="summary-row" style="padding-top:14rpx;margin-top:6rpx;border-top:1rpx solid #f2f3f5">
-          <text style="font-weight:700">实付合计</text>
+          <text style="font-weight:700">{{order.paymentState === 'PAID' ? '实付合计' : (order.state === 'CANCELLED' ? '订单合计' : '应付合计')}}</text>
           <text class="price">¥{{order.totalText}}</text>
         </view>
       </view>
@@ -214,7 +214,7 @@
 
       <view wx:if="{{historyView.images && historyView.images.length}}" class="row-inline" style="margin-top:16rpx">
         <view wx:for="{{historyView.images}}" wx:key="*this" class="btn btn-sm btn-ghost" data-id="{{item}}" bindtap="historyImage">
-          留档实拍图 {{index + 1}}
+          商品快照图 {{index + 1}}
         </view>
       </view>
     </view>
@@ -227,7 +227,7 @@
         </view>
         <text class="status">{{payment.stateText}}</text>
       </view>
-      <button wx:if="{{payment.channel === 'WECHAT' && order.paymentState !== 'PAID'}}" class="secondary" bindtap="queryPay" disabled="{{busy}}">同步支付结果</button>
+      <button wx:if="{{payment.channel === 'WECHAT' && order.paymentState !== 'PAID'}}" class="secondary" bindtap="queryPay" disabled="{{busy}}">刷新支付状态</button>
     </view>
 
     <view wx:if="{{invoice || order.paymentState === 'PAID'}}" class="card">
@@ -270,18 +270,18 @@
           红冲说明：{{invoice.redFlushReason}}{{invoice.redFlushInvoiceNo ? '（红字发票号：' + invoice.redFlushInvoiceNo + '）' : ''}}
         </view>
         <view wx:if="{{invoice.isRedFlushedResubmit}}" class="kv" style="margin-top:6rpx">
-          <text class="k">剩余可开净额</text>
+          <text class="k">可开票金额</text>
           <text class="v price" style="font-size:28rpx">¥{{invoice.netPaidText}}</text>
         </view>
         <view class="row" style="margin-top:10rpx">
-          <button wx:if="{{invoice.evidenceId}}" class="primary" size="mini" bindtap="openInvoicePdf" disabled="{{busy}}">查看电子发票 PDF</button>
-          <button wx:if="{{invoice.redFlushEvidenceId}}" class="secondary" size="mini" bindtap="openRedFlushPdf" disabled="{{busy}}">查看红冲凭证</button>
-          <button wx:if="{{invoice.canResubmit}}" class="secondary" size="mini" bindtap="openInvoiceForm" disabled="{{busy}}">{{invoice.isRedFlushedResubmit ? '按剩余实付净额重申发票' : '重新申请开票'}}</button>
+          <button wx:if="{{invoice.evidenceId}}" class="primary" size="mini" bindtap="openInvoicePdf" disabled="{{busy}}">查看电子发票</button>
+          <button wx:if="{{invoice.redFlushEvidenceId}}" class="secondary" size="mini" bindtap="openRedFlushPdf" disabled="{{busy}}">查看红字发票</button>
+          <button wx:if="{{invoice.canResubmit}}" class="secondary" size="mini" bindtap="openInvoiceForm" disabled="{{busy}}">重新开票</button>
         </view>
       </block>
 
       <block wx:elif="{{invoiceLoadError}}">
-        <view class="note" bindtap="load">{{invoiceLoadError}} · 点击重新加载</view>
+        <view class="note" bindtap="load">{{invoiceLoadError}} · 点击重试</view>
       </block>
 
       <block wx:else="">
@@ -303,7 +303,7 @@
         <text class="k">订单号</text>
         <view class="v">
           <text class="ref-no">{{order.shortNo}}</text>
-          <text class="copy-pill" bindtap="copyOrderNo">复制完整单号</text>
+          <text class="copy-pill" bindtap="copyOrderNo">复制</text>
         </view>
       </view>
       <view wx:if="{{order.createdText}}" class="kv">
@@ -336,15 +336,15 @@
       <view class="sheet-mask" bindtap="closeInvoiceForm"></view>
       <view class="sheet" catchtap="noop">
         <view class="sheet-close" bindtap="closeInvoiceForm">×</view>
-        <view class="card-title" style="font-size:30rpx;margin-bottom:8rpx">{{invoice && invoice.isRedFlushedResubmit ? '按剩余实付净额重申发票' : '申请电子发票'}}</view>
+        <view class="card-title" style="font-size:30rpx;margin-bottom:8rpx">{{invoice && invoice.isRedFlushedResubmit ? '重新开票' : '申请电子发票'}}</view>
         <view class="muted" style="margin-bottom:14rpx">
-          本次可开票实付净额：¥{{order.netInvoiceableText}}{{order.refundedText ? '（原实付 ¥' + order.totalText + '，已退款冲减 ¥' + order.refundedText + '）' : ''}}
+          可开票金额：¥{{order.netInvoiceableText}}{{order.refundedText ? '（原实付 ¥' + order.totalText + '，已退 ¥' + order.refundedText + '）' : ''}}
         </view>
 
         <view wx:if="{{error}}" class="error">{{error}}</view>
 
         <view wx:if="{{invoiceProfiles.length}}" class="pickup-list">
-          <view class="label" style="margin-top:0">选择常用发票抬头</view>
+          <view class="label" style="margin-top:0">选择常用抬头</view>
           <view wx:for="{{invoiceProfiles}}" wx:key="id" class="pickup-card {{selectedProfileId === item.id ? 'active' : ''}}" data-id="{{item.id}}" bindtap="pickInvoiceProfile">
             <view class="row-between">
               <text style="font-weight:600">{{item.title}}</text>
@@ -353,30 +353,30 @@
             <view class="pickup-meta">{{item.buyerKindText}}{{item.taxId ? ' · 税号 ' + item.taxId : ''}}</view>
           </view>
           <view class="pickup-card {{selectedProfileId === '__INLINE__' ? 'active' : ''}}" data-id="__INLINE__" bindtap="pickInvoiceProfile">
-            <text style="font-weight:600">使用新发票抬头</text>
+            <text style="font-weight:600">使用新抬头</text>
           </view>
         </view>
 
         <block wx:if="{{selectedProfileId === '__INLINE__'}}">
           <view wx:if="{{canChooseInvoiceTitle}}" class="row-between" style="margin:8rpx 0">
             <text></text>
-            <view class="wx-import-btn" bindtap="importWechatInvoice">一键导入微信发票抬头</view>
+            <view class="wx-import-btn" bindtap="importWechatInvoice">微信导入抬头</view>
           </view>
 
           <view class="label">发票类型</view>
           <view class="seg-row">
             <view class="seg-btn {{invoiceForm.invoiceType === 'NORMAL' ? 'active' : ''}}" data-value="NORMAL" bindtap="pickInvoiceType">
-              增值税普通发票
+              普通发票
             </view>
             <view class="seg-btn {{invoiceForm.invoiceType === 'SPECIAL' ? 'active' : ''}}" data-value="SPECIAL" bindtap="pickInvoiceType">
-              增值税专用发票
+              专用发票
             </view>
           </view>
 
-          <view class="label">购买方类型</view>
+          <view class="label">抬头类型</view>
           <view class="seg-row">
             <view class="seg-btn {{invoiceForm.buyerKind === 'ENTERPRISE' ? 'active' : ''}}" data-value="ENTERPRISE" bindtap="pickBuyerKind">
-              企业单位
+              企业
             </view>
             <view class="seg-btn {{invoiceForm.buyerKind === 'PERSONAL' ? 'active' : ''}} {{invoiceForm.invoiceType === 'SPECIAL' ? 'disabled' : ''}}" data-value="PERSONAL" bindtap="pickBuyerKind">
               个人
@@ -384,13 +384,13 @@
           </view>
 
           <view class="label">抬头名称 *</view>
-          <input value="{{invoiceForm.title}}" data-field="title" bindinput="onInvoiceField" placeholder="企业全称或个人姓名" maxlength="120"/>
+          <input value="{{invoiceForm.title}}" data-field="title" bindinput="onInvoiceField" placeholder="企业全称或姓名" maxlength="120"/>
 
-          <view class="label">纳税人识别号{{invoiceForm.buyerKind === 'ENTERPRISE' || invoiceForm.invoiceType === 'SPECIAL' ? ' *' : '（选填）'}}</view>
+          <view class="label">税号{{invoiceForm.buyerKind === 'ENTERPRISE' || invoiceForm.invoiceType === 'SPECIAL' ? ' *' : '（选填）'}}</view>
           <input value="{{invoiceForm.taxId}}" data-field="taxId" bindinput="onInvoiceField" placeholder="15-20 位税号" maxlength="20"/>
 
           <view class="label">收票邮箱（选填）</view>
-          <input value="{{invoiceForm.email}}" data-field="email" bindinput="onInvoiceField" placeholder="用于接收电子发票通知" maxlength="120"/>
+          <input value="{{invoiceForm.email}}" data-field="email" bindinput="onInvoiceField" placeholder="接收电子发票" maxlength="120"/>
 
           <block wx:if="{{invoiceForm.invoiceType === 'SPECIAL'}}">
             <view class="label">开户银行 *</view>

@@ -15,8 +15,8 @@ const TIMELINE_ACTION_LABELS = {
   MERCHANT_APPROVED: "商家审核通过",
   MERCHANT_REJECTED: "商家驳回申请",
   BUYER_DISPUTED: "申请平台客服介入",
-  PLATFORM_ARBITRATED_APPROVE: "平台裁决支持退款/退货",
-  PLATFORM_ARBITRATED_REJECT: "平台裁决维持驳回",
+  PLATFORM_ARBITRATED_APPROVE: "平台支持退款/退货",
+  PLATFORM_ARBITRATED_REJECT: "平台驳回申请",
   RETURN_SHIPPED: "寄出退货包裹",
   RETURN_INSPECTED: "商家验货确认无误",
   REFUND_REQUESTED: "发起原路退款",
@@ -51,7 +51,7 @@ function cleanTimelineNote(entry) {
   const raw = String((entry && entry.note) || "").trim();
   if (!raw) return "";
   if (entry.action === "REFUND_REQUESTED" && raw.startsWith("refund_")) {
-    return "退款指令已提交至原支付渠道";
+    return "已发起原路退款";
   }
   if (entry.action === "RETURN_SHIPPED" && raw.includes(":")) {
     return "退货物流：" + raw.replace(":", " ");
@@ -80,7 +80,7 @@ function decorateCase(x) {
     .map((t, idx) => ({
       index: idx,
       latest: idx === 0,
-      roleText: ROLE_LABELS[t.actorRole] || "服务节点",
+      roleText: ROLE_LABELS[t.actorRole] || "系统",
       actionText:
         TIMELINE_ACTION_LABELS[t.action] || state(t.targetState) || "进度更新",
       noteText: cleanTimelineNote(t),
@@ -314,7 +314,7 @@ Page({
     if (next === "RETURN_REFUND" && !this.data.canReturnRefund) {
       if (typeof wx.showToast === "function") {
         wx.showToast({
-          title: "商品签收后可申请退货退款，未收货请选择「仅退款」",
+          title: "收货后可申请退货退款",
           icon: "none",
         });
       }
@@ -336,7 +336,7 @@ Page({
   },
   upload() {
     if ((this.data.evidenceIds || []).length >= 8) {
-      this.setData({ error: "实拍凭证最多上传 8 张", errorRef: "" });
+      this.setData({ error: "最多上传 8 张照片", errorRef: "" });
       return Promise.resolve();
     }
     return run(this, async () => {
@@ -386,7 +386,7 @@ Page({
         }),
       );
       if (downloaded.statusCode !== 200) {
-        throw new Error("凭证图片加载失败，请稍后重试");
+        throw new Error("图片加载失败，请重试");
       }
       wx.previewImage({
         urls: [downloaded.tempFilePath],
@@ -400,15 +400,15 @@ Page({
       .filter((x) => x.quantity > 0)
       .forEach((x) => (quantities[x.id] = x.quantity));
     if (!Object.keys(quantities).length) {
-      this.setData({ error: "请至少选择 1 件需要申请售后的商品", errorRef: "" });
+      this.setData({ error: "请至少选择 1 件商品", errorRef: "" });
       return Promise.resolve();
     }
     if (!String(this.data.reason || "").trim()) {
-      this.setData({ error: "请选择或填写问题说明", errorRef: "" });
+      this.setData({ error: "请填写申请原因", errorRef: "" });
       return Promise.resolve();
     }
     if (!this.data.evidenceIds || !this.data.evidenceIds.length) {
-      this.setData({ error: "请上传至少 1 张问题实拍凭证图片", errorRef: "" });
+      this.setData({ error: "请上传至少 1 张问题照片", errorRef: "" });
       return Promise.resolve();
     }
     return run(this, async () => {
@@ -432,7 +432,7 @@ Page({
   },
   dispute() {
     if (!String(this.data.reason || "").trim()) {
-      this.setData({ error: "请填写申请平台客服介入的具体说明", errorRef: "" });
+      this.setData({ error: "请填写争议说明", errorRef: "" });
       return Promise.resolve();
     }
     return run(this, async () => {
@@ -447,6 +447,16 @@ Page({
   },
   withdraw() {
     return run(this, async () => {
+      if (typeof wx.showModal === "function") {
+        const confirm = await new Promise((resolve) =>
+          wx.showModal({
+            title: "确认撤回售后申请？",
+            content: "撤回后可按剩余可退金额重新申请。",
+            success: resolve,
+          }),
+        );
+        if (!confirm.confirm) return;
+      }
       await api.command("aftersales.withdraw", { afterSalesId: this.data.id });
     }).then(() => {
       if (!this.data.error) return this.load();
@@ -454,11 +464,11 @@ Page({
   },
   sendBack() {
     if (!String(this.data.carrier || "").trim()) {
-      this.setData({ error: "请选择或填写退货快递公司", errorRef: "" });
+      this.setData({ error: "请填写快递公司", errorRef: "" });
       return Promise.resolve();
     }
     if (!String(this.data.trackingNo || "").trim()) {
-      this.setData({ error: "请填写退货快递运单号", errorRef: "" });
+      this.setData({ error: "请填写退货运单号", errorRef: "" });
       return Promise.resolve();
     }
     return run(this, async () => {

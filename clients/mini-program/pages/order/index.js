@@ -56,12 +56,12 @@ function decorateInvoice(x, order) {
   let stateClass = invoiceStateClass(x.state);
   if (x.state === "RED_FLUSHED") {
     if (canResubmitRedFlushed) {
-      stateText = "原发票已红冲 · 可按剩余实付净额重开";
+      stateText = "已红冲";
       stateClass = "tag-orange";
     } else if (netPaidCents > 0 && heldRefundCents > 0) {
-      stateText = "原发票已红冲 · 售后完结后可重开";
+      stateText = "已红冲";
     } else {
-      stateText = "已完成红冲（全额退款）";
+      stateText = "已红冲";
     }
   }
   return Object.assign({}, x, {
@@ -185,14 +185,14 @@ function buildProgressSteps(o, orderShipments) {
   return [
     {
       label: "提交订单",
-      status: paid || fulfilled || completed ? "done" : "current",
+      status: "done",
     },
     {
-      label: "付款确认",
+      label: paid ? "已付款" : "待付款",
       status: paid ? "done" : "current",
     },
     {
-      label: isPickup ? "门店备妥" : "商家发货",
+      label: isPickup ? "门店备货" : "商家发货",
       status: fulfilled
         ? "done"
         : paid
@@ -200,7 +200,7 @@ function buildProgressSteps(o, orderShipments) {
           : "",
     },
     {
-      label: "签收完结",
+      label: "已完成",
       status: completed
         ? "done"
         : fulfilled
@@ -758,7 +758,7 @@ Page({
         }));
       this.setData({ payment: decoratePayment(p) });
       if (p.channel !== "BANK")
-        throw new Error("当前订单已使用其他付款方式，无法上传水单");
+        throw new Error("当前订单已使用其他付款方式，无法上传转账凭证");
       const e = await api.upload("PAYMENT");
       await api.command("payment.voucher", {
         paymentId: p.id,
@@ -766,7 +766,7 @@ Page({
         payerNote: "买家上传银行转账回单",
       });
       if (typeof wx.showToast === "function") {
-        wx.showToast({ title: "回单已提交，等待财务核实", icon: "none" });
+        wx.showToast({ title: "凭证已提交，待审核", icon: "none" });
       }
     }).then(() => {
       if (!this.data.error) return this.load();
@@ -774,6 +774,16 @@ Page({
   },
   cancel() {
     return run(this, async () => {
+      if (typeof wx.showModal === "function") {
+        const confirm = await new Promise((resolve) =>
+          wx.showModal({
+            title: "确认取消订单？",
+            content: "取消后库存将释放，无法恢复。",
+            success: resolve,
+          }),
+        );
+        if (!confirm.confirm) return;
+      }
       await api.command("order.cancel", { orderId: this.data.id });
     }).then(() => {
       if (!this.data.error) return this.load();
@@ -835,7 +845,7 @@ Page({
         }),
       );
       if (result.statusCode !== 200)
-        throw new Error("无法加载留档图片（状态 " + result.statusCode + "）");
+        throw new Error("图片加载失败，请重试");
       if (typeof wx.previewImage === "function") {
         wx.previewImage({
           urls: [result.tempFilePath],

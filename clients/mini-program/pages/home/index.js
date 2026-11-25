@@ -12,6 +12,7 @@ Page({
     q: "",
     sortBy: "DEFAULT",
     onlyInStock: false,
+    searchFocused: false,
     searchHistory: [],
     cursor: "",
     loaded: false,
@@ -53,17 +54,23 @@ Page({
     });
     this.setData(Object.assign({ rawItems: rawList, items }, extra || {}));
   },
+  onSearchFocus() {
+    this.setData({ searchFocused: true });
+  },
+  onSearchBlur() {
+    setTimeout(() => this.setData({ searchFocused: false }), 150);
+  },
   input(e) {
     this.setData({ q: e.detail.value });
   },
   clearSearch() {
-    this.setData({ q: "" });
+    this.setData({ q: "", searchFocused: false });
     return this.search();
   },
   pickHistory(e) {
     const kw = e.currentTarget.dataset.q || "";
     if (!kw) return Promise.resolve();
-    this.setData({ q: kw });
+    this.setData({ q: kw, searchFocused: false });
     return this.search();
   },
   clearHistory() {

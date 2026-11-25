@@ -66,13 +66,16 @@
       </view>
       <view class="row" style="margin-top:12rpx">
         <button wx:if="{{item.evidenceId}}" class="primary" size="mini" data-evidence-id="{{item.evidenceId}}" bindtap="openPdf" disabled="{{busy}}">
-          查看电子发票 PDF
+          查看电子发票
         </button>
         <button wx:if="{{item.redFlushEvidenceId}}" class="secondary" size="mini" data-evidence-id="{{item.redFlushEvidenceId}}" bindtap="openPdf" disabled="{{busy}}">
-          查看红冲凭证
+          查看红字发票
         </button>
         <button wx:if="{{item.canResubmit}}" class="secondary" size="mini" data-order-id="{{item.orderId}}" bindtap="openOrder" disabled="{{busy}}">
-          去订单重新申请
+          重新开票
+        </button>
+        <button wx:elif="{{item.state === 'RED_FLUSHED'}}" class="secondary" size="mini" data-order-id="{{item.orderId}}" bindtap="openOrder" disabled="{{busy}}">
+          查看订单
         </button>
       </view>
     </view>
@@ -80,8 +83,8 @@
 
   <block wx:if="{{tab === 'profiles' && authState !== 'LOGIN_REQUIRED'}}">
     <view wx:if="{{!formOpen}}" class="row">
-      <button class="primary" bindtap="openCreate" disabled="{{busy}}">新增发票抬头</button>
-      <button wx:if="{{canChooseInvoiceTitle}}" class="secondary" bindtap="importWechatInvoice" disabled="{{busy}}">一键导入微信发票抬头</button>
+      <button class="primary" bindtap="openCreate" disabled="{{busy}}">新增抬头</button>
+      <button wx:if="{{canChooseInvoiceTitle}}" class="secondary" bindtap="importWechatInvoice" disabled="{{busy}}">导入微信抬头</button>
     </view>
 
     <view wx:if="{{loaded && !busy && !profiles.length && !formOpen}}" class="empty">
@@ -112,8 +115,8 @@
       <view class="sheet" catchtap="noop">
         <view class="sheet-close" bindtap="cancelForm">×</view>
         <view class="row-between" style="margin-bottom:12rpx;padding-right:44rpx">
-          <text class="card-title" style="font-size:30rpx">{{editingId ? '编辑发票抬头' : '新增发票抬头'}}</text>
-          <view wx:if="{{canChooseInvoiceTitle}}" class="wx-import-btn" bindtap="importWechatInvoice">一键导入微信发票抬头</view>
+          <text class="card-title" style="font-size:30rpx">{{editingId ? '编辑抬头' : '新增抬头'}}</text>
+          <view wx:if="{{canChooseInvoiceTitle}}" class="wx-import-btn" bindtap="importWechatInvoice">微信导入</view>
         </view>
 
         <view wx:if="{{error}}" class="error">{{error}}</view>
@@ -121,17 +124,17 @@
         <view class="label">发票类型</view>
         <view class="seg-row">
           <view class="seg-btn {{form.invoiceType === 'NORMAL' ? 'active' : ''}}" data-value="NORMAL" bindtap="pickInvoiceType">
-            增值税普通发票
+            普通发票
           </view>
           <view class="seg-btn {{form.invoiceType === 'SPECIAL' ? 'active' : ''}}" data-value="SPECIAL" bindtap="pickInvoiceType">
-            增值税专用发票
+            专用发票
           </view>
         </view>
 
-        <view class="label">购买方类型</view>
+        <view class="label">抬头类型</view>
         <view class="seg-row">
           <view class="seg-btn {{form.buyerKind === 'ENTERPRISE' ? 'active' : ''}}" data-value="ENTERPRISE" bindtap="pickBuyerKind">
-            企业单位
+            企业
           </view>
           <view class="seg-btn {{form.buyerKind === 'PERSONAL' ? 'active' : ''}} {{form.invoiceType === 'SPECIAL' ? 'disabled' : ''}}" data-value="PERSONAL" bindtap="pickBuyerKind">
             个人
@@ -139,26 +142,26 @@
         </view>
 
         <view class="label">抬头名称 *</view>
-        <input value="{{form.title}}" data-field="title" bindinput="onField" placeholder="请填写企业全称或个人姓名" maxlength="120"/>
+        <input value="{{form.title}}" data-field="title" bindinput="onField" placeholder="企业全称或姓名" maxlength="120"/>
 
-        <view class="label">纳税人识别号{{form.buyerKind === 'ENTERPRISE' || form.invoiceType === 'SPECIAL' ? ' *' : '（选填）'}}</view>
-        <input value="{{form.taxId}}" data-field="taxId" bindinput="onField" placeholder="15-20 位统一社会信用代码/税号" maxlength="20"/>
+        <view class="label">税号{{form.buyerKind === 'ENTERPRISE' || form.invoiceType === 'SPECIAL' ? ' *' : '（选填）'}}</view>
+        <input value="{{form.taxId}}" data-field="taxId" bindinput="onField" placeholder="15-20 位税号" maxlength="20"/>
 
         <view class="label">收票邮箱（选填）</view>
-        <input value="{{form.email}}" data-field="email" bindinput="onField" placeholder="用于接收电子发票通知" maxlength="120"/>
+        <input value="{{form.email}}" data-field="email" bindinput="onField" placeholder="接收电子发票" maxlength="120"/>
 
         <block wx:if="{{form.invoiceType === 'SPECIAL'}}">
           <view class="label">开户银行 *</view>
-          <input value="{{form.bankName}}" data-field="bankName" bindinput="onField" placeholder="例：中国工商银行杭州某某支行" maxlength="120"/>
+          <input value="{{form.bankName}}" data-field="bankName" bindinput="onField" placeholder="开户银行全称" maxlength="120"/>
 
           <view class="label">银行账号 *</view>
-          <input value="{{form.bankAccount}}" data-field="bankAccount" bindinput="onField" placeholder="企业对公银行账号" maxlength="60"/>
+          <input value="{{form.bankAccount}}" data-field="bankAccount" bindinput="onField" placeholder="对公银行账号" maxlength="60"/>
 
-          <view class="label">企业注册地址 *</view>
-          <input value="{{form.registerAddress}}" data-field="registerAddress" bindinput="onField" placeholder="营业执照登记地址" maxlength="200"/>
+          <view class="label">注册地址 *</view>
+          <input value="{{form.registerAddress}}" data-field="registerAddress" bindinput="onField" placeholder="营业执照地址" maxlength="200"/>
 
-          <view class="label">企业注册电话 *</view>
-          <input value="{{form.registerPhone}}" data-field="registerPhone" bindinput="onField" placeholder="营业执照登记联系电话" maxlength="40"/>
+          <view class="label">注册电话 *</view>
+          <input value="{{form.registerPhone}}" data-field="registerPhone" bindinput="onField" placeholder="营业执照电话" maxlength="40"/>
         </block>
 
         <view class="row" style="margin-top:16rpx">

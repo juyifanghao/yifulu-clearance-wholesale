@@ -6,7 +6,7 @@ function formatMixed(p) {
     return {
       id: p.mixedGroupId,
       satisfied: false,
-      text: "混批组内商品计量单位不一致，无法合并累计",
+      text: "商品单位不同，暂不支持混批",
     };
   }
   if (p.thresholdType === "QUANTITY") {
@@ -15,38 +15,23 @@ function formatMixed(p) {
       id: p.mixedGroupId,
       satisfied: !!p.satisfied,
       text: p.satisfied
-        ? "已达混批门槛（已选 " +
-          p.current +
-          "/" +
+        ? "已满 " +
           p.minimum +
           unit +
-          "）" +
-          (p.waiveSkuMinimum ? " · 已享混批（不限单款起批）" : "")
-        : "混批凑单：满 " +
-          p.minimum +
-          unit +
-          " 起订，已选 " +
-          p.current +
-          unit +
-          "，还差 " +
-          p.shortfall +
-          unit,
+          "，享混批" +
+          (p.waiveSkuMinimum ? "（不限单款起批）" : "")
+        : "混批满 " + p.minimum + unit + "起订，还差 " + p.shortfall + unit,
     };
   }
   return {
     id: p.mixedGroupId,
     satisfied: !!p.satisfied,
     text: p.satisfied
-      ? "已达混批门槛（已选 ¥" +
-        ui.money(p.current) +
-        " / 满 ¥" +
+      ? "已满 ¥" +
         ui.money(p.minimum) +
-        "）" +
-        (p.waiveSkuMinimum ? " · 已享混批（不限单款起批）" : "")
-      : "混批凑单：满 ¥" +
-        ui.money(p.minimum) +
-        " 起订，还差 ¥" +
-        ui.money(p.shortfall),
+        "，享混批" +
+        (p.waiveSkuMinimum ? "（不限单款起批）" : "")
+      : "混批满 ¥" + ui.money(p.minimum) + "起订，还差 ¥" + ui.money(p.shortfall),
   };
 }
 
@@ -68,7 +53,7 @@ function computeQuickFix(line, minQty, stepQty, unit) {
   if (code === "OUT_OF_STOCK" && avail !== undefined && avail >= minQty) {
     const target = minQty + Math.floor((avail - minQty) / stepQty) * stepQty;
     if (target > 0 && target !== line.quantity) {
-      return { fixQty: target, fixLabel: "调整至最大可售 " + target + unit };
+      return { fixQty: target, fixLabel: "改为最大 " + target + unit };
     }
   }
   return { fixQty: 0, fixLabel: "" };
@@ -123,14 +108,9 @@ function decorateGroup(group) {
   });
   const allSelected = lines.length > 0 && lines.every((l) => l.selected);
   let checkoutHint = "";
-  if (!group.canCheckout) {
-    if (!group.selectedCount) {
-      checkoutHint = "请勾选本店铺要结算的商品";
-    } else {
-      const problem = lines.find((l) => l.selected && l.statusText);
-      checkoutHint =
-        (problem && problem.statusText) || "请先调整不满足条件的商品后再结算";
-    }
+  if (!group.canCheckout && group.selectedCount > 0) {
+    const problem = lines.find((l) => l.selected && l.statusText);
+    checkoutHint = (problem && problem.statusText) || "请先调整商品数量";
   }
   return {
     merchantId: group.merchantId,
@@ -204,7 +184,7 @@ Page({
   },
   changeLine(listingId, quantity, selected) {
     if (!listingId) {
-      this.setData({ error: "商品标识缺失，请刷新进货车后重试", errorRef: "" });
+      this.setData({ error: "商品信息异常，请刷新重试", errorRef: "" });
       return Promise.resolve();
     }
     const body = {
@@ -291,7 +271,7 @@ Page({
     const value = Number(e.detail.value);
     if (!Number.isInteger(value) || value < 0) {
       this.setData({
-        error: "请输入有效的整数数量（输入 0 可移除商品）",
+        error: "请输入有效数量",
         errorRef: "",
         groups: this.data.groups.slice(),
       });

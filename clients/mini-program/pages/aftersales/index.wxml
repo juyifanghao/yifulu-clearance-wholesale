@@ -8,18 +8,11 @@
       <view class="row-inline">
         <text class="tag tag-orange">{{item.typeText || '售后服务'}}</text>
         <text class="ref-no">服务单 {{item.shortNo}}</text>
+        <text class="copy-pill" bindtap="copyCaseNo">复制</text>
       </view>
       <text class="state-pill {{item.stateTone === 'done' ? 'state-pill-done' : (item.stateTone === 'muted' ? 'state-pill-muted' : '')}}">
         {{item.stateText}}
       </text>
-    </view>
-
-    <view class="kv">
-      <text class="k">服务单号</text>
-      <view class="v">
-        <text class="ref-no">{{item.shortNo}}</text>
-        <text class="copy-pill" bindtap="copyCaseNo">复制单号</text>
-      </view>
     </view>
     <view class="kv">
       <text class="k">关联订单</text>
@@ -46,28 +39,28 @@
     </view>
 
     <view wx:if="{{item.evidenceList.length}}" style="margin-top:14rpx">
-      <view class="muted" style="margin-bottom:8rpx">实拍凭证</view>
+      <view class="muted" style="margin-bottom:8rpx">问题照片</view>
       <view class="row-inline">
         <view wx:for="{{item.evidenceList}}" wx:for-item="evId" wx:key="*this" class="btn btn-sm btn-ghost" data-id="{{evId}}" bindtap="previewRemoteEvidence">
-          实拍凭证 {{index + 1}}
+          查看照片 {{index + 1}}
         </view>
       </view>
     </view>
 
     <block wx:if="{{item.state === 'REJECTED'}}">
-      <view class="label">申请平台客服介入</view>
-      <textarea data-field="reason" value="{{reason}}" bindinput="input" placeholder="请补充具体争议情况说明，平台客服将核实仲裁"/>
-      <button class="primary" bindtap="dispute" loading="{{busy}}" disabled="{{busy}}">提交平台介入申请</button>
+      <view class="label">申请平台介入</view>
+      <textarea data-field="reason" value="{{reason}}" bindinput="input" placeholder="补充争议说明，平台客服将尽快处理"/>
+      <button class="primary" bindtap="dispute" loading="{{busy}}" disabled="{{busy}}">提交平台介入</button>
     </block>
 
     <block wx:if="{{item.state === 'RETURN_REQUIRED'}}">
-      <view class="label">寄回退货快递信息</view>
+      <view class="label">退货物流</view>
       <view class="pill-wrap">
         <text wx:for="{{carrierPills}}" wx:key="*this" class="quick-pill {{carrier === item ? 'active' : ''}}" data-carrier="{{item}}" bindtap="pickCarrier">{{item}}</text>
       </view>
-      <input data-field="carrier" value="{{carrier}}" bindinput="input" placeholder="选择上方常用快递或输入快递公司名称"/>
-      <input data-field="trackingNo" value="{{trackingNo}}" bindinput="input" placeholder="请填写退货快递运单号"/>
-      <button class="primary" bindtap="sendBack" loading="{{busy}}" disabled="{{busy}}">提交退货物流单号</button>
+      <input data-field="carrier" value="{{carrier}}" bindinput="input" placeholder="选择或输入快递公司"/>
+      <input data-field="trackingNo" value="{{trackingNo}}" bindinput="input" placeholder="请输入退货运单号"/>
+      <button class="primary" bindtap="sendBack" loading="{{busy}}" disabled="{{busy}}">提交退货物流</button>
     </block>
 
     <view wx:if="{{item.timelineView.length}}" class="af-timeline">
@@ -104,9 +97,9 @@
       <view class="chip {{type === 'REFUND_ONLY' ? 'active' : ''}}" data-type="REFUND_ONLY" bindtap="pickType">仅退款</view>
       <view class="chip {{type === 'RETURN_REFUND' ? 'active' : ''}} {{!canReturnRefund ? 'disabled' : ''}}" data-type="RETURN_REFUND" bindtap="pickType">退货退款</view>
     </view>
-    <view wx:if="{{!canReturnRefund}}" class="muted" style="margin-bottom:8rpx">未签收仅支持「仅退款」</view>
+    <view wx:if="{{!canReturnRefund}}" class="muted" style="margin-bottom:8rpx">未收货仅支持仅退款</view>
 
-    <view class="label">选择售后商品与数量</view>
+    <view class="label">售后商品</view>
     <view wx:for="{{rows}}" wx:key="id" class="checkout-line">
       <image wx:if="{{item.thumb}}" class="order-thumb" src="{{item.thumb}}" mode="aspectFill"/>
       <view class="checkout-line-body">
@@ -124,24 +117,24 @@
 
     <view wx:if="{{canRefundFreight}}" class="row-between" style="padding:14rpx 0">
       <view>
-        <view style="font-weight:600">一并退回运费（¥{{order.freightText}}）</view>
+        <view style="font-weight:600">同时退运费（¥{{order.freightText}}）</view>
         <view class="muted">未发货全退可退运费</view>
       </view>
       <switch color="#FF5000" checked="{{includeFreight}}" bindchange="freight"/>
     </view>
 
-    <view class="label">问题原因说明 *</view>
+    <view class="label">申请原因 *</view>
     <view class="pill-wrap">
       <text wx:for="{{reasonPills}}" wx:key="*this" class="quick-pill {{reason === item ? 'active' : ''}}" data-reason="{{item}}" bindtap="pickReason">{{item}}</text>
     </view>
-    <textarea data-field="reason" value="{{reason}}" bindinput="input" placeholder="点选上方常见原因，或补充少货、破损等具体情况"/>
+    <textarea data-field="reason" value="{{reason}}" bindinput="input" placeholder="选择常见原因，或补充具体情况"/>
 
-    <view class="label">问题实拍凭证（必传，最多 8 张） *</view>
+    <view class="label">问题照片 *</view>
     <view class="evidence-grid">
       <view wx:for="{{evidenceItems}}" wx:for-item="ev" wx:key="id" class="evidence-tile">
         <image wx:if="{{ev.url}}" class="evidence-img" src="{{ev.url}}" mode="aspectFill" data-url="{{ev.url}}" bindtap="previewLocalEvidence"/>
         <view wx:else="" class="evidence-placeholder">
-          <text>已传凭证</text>
+          <text>已上传</text>
           <text class="muted">#{{index + 1}}</text>
         </view>
         <view class="evidence-del" data-id="{{ev.id}}" catchtap="removeEvidence">×</view>
@@ -149,12 +142,12 @@
 
       <view wx:if="{{evidenceIds.length < 8}}" class="evidence-add" bindtap="upload">
         <view class="evidence-add-plus">+</view>
-        <view>上传实拍</view>
+        <view>上传照片</view>
         <view class="muted">{{evidenceIds.length}}/8</view>
       </view>
     </view>
 
-    <button class="primary" bindtap="submit" loading="{{busy}}" disabled="{{busy}}">提交售后申请</button>
+    <button class="primary" bindtap="submit" loading="{{busy}}" disabled="{{busy}}">提交申请</button>
   </view>
 
   <!-- 模式三：我的售后与退款列表（独立入口） -->
@@ -199,5 +192,5 @@
     </view>
   </block>
 
-  <view wx:if="{{busy && !item && !orderId && !cases.length}}" class="load-more">正在加载售后记录…</view>
+  <view wx:if="{{busy && !item && !orderId && !cases.length}}" class="load-more">加载中…</view>
 </view>

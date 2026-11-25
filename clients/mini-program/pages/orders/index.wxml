@@ -3,31 +3,30 @@
   <view wx:if="{{userId}}" class="buyer-hub">
     <view class="buyer-hub-top">
       <view class="group-head-left">
-        <view class="buyer-avatar">{{accountInitial || '采'}}</view>
+        <view class="buyer-avatar">{{accountInitial || '买'}}</view>
         <view>
           <view class="buyer-name">{{accountText}}</view>
         </view>
       </view>
-      <text class="hero-pill">已认证</text>
     </view>
 
     <view class="service-grid">
       <navigator class="service-cell" url="/pages/quotes/index">
-        <view class="service-cell-icon">议</view>
+        <view class="service-cell-icon-box"><view class="css-icon-quote"></view></view>
         <view class="service-cell-label">议价/看货</view>
         <view wx:if="{{quoteBadge > 0}}" class="service-badge">{{quoteBadge}}</view>
       </navigator>
       <navigator class="service-cell" url="/pages/aftersales/index">
-        <view class="service-cell-icon">退</view>
+        <view class="service-cell-icon-box"><view class="css-icon-refund"></view></view>
         <view class="service-cell-label">售后/退款</view>
         <view wx:if="{{aftersalesBadge > 0}}" class="service-badge">{{aftersalesBadge}}</view>
       </navigator>
       <navigator class="service-cell" url="/pages/invoices/index">
-        <view class="service-cell-icon">票</view>
-        <view class="service-cell-label">发票抬头</view>
+        <view class="service-cell-icon-box"><view class="css-icon-invoice"></view></view>
+        <view class="service-cell-label">我的发票</view>
       </navigator>
       <navigator class="service-cell" url="/pages/login/index">
-        <view class="service-cell-icon">号</view>
+        <view class="service-cell-icon-box"><view class="css-icon-user"></view></view>
         <view class="service-cell-label">切换账号</view>
       </navigator>
     </view>
@@ -78,7 +77,7 @@
     <view class="row-between" style="margin-top:12rpx">
       <text class="muted">{{item.createdText || '近期下单'}}</text>
       <view>
-        <text class="muted">共 {{item.totalPieces}} 件 · 实付 </text>
+        <text class="muted">共 {{item.totalPieces}} 件 · {{item.paymentState === 'PAID' ? '实付' : (item.state === 'CANCELLED' ? '合计' : '应付')}} </text>
         <text class="price" style="font-size:32rpx">¥{{item.totalText}}</text>
       </view>
     </view>

@@ -89,7 +89,7 @@ Page({
   load(cursor) {
     return run(this, async () => {
       if (!this.data.merchantId) {
-        throw new Error("未指定店铺编号");
+        throw new Error("未找到该店铺");
       }
       if (!this.data.shop) {
         const [shop, categories] = await Promise.all([

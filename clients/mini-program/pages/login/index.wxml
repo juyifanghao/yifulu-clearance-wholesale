@@ -8,30 +8,26 @@
   <template is="pageState" data="{{authState, error, errorRef}}"/>
 
   <view wx:if="{{!current}}" class="card">
-    <view class="card-title" style="margin-bottom:14rpx">微信快捷登录</view>
     <button class="primary" bindtap="wechat" loading="{{busy}}">微信一键登录</button>
   </view>
 
   <view wx:else="" class="card">
-    <view class="card-head">
-      <text class="card-title">当前登录账号</text>
-      <text class="tag tag-green" style="margin:0">在线</text>
-    </view>
+    <view class="card-title" style="margin-bottom:8rpx">已登录账号</view>
     <view class="kv">
-      <text class="k">采购账号</text>
-      <text class="v" style="font-weight:700">{{accountText || '已认证买家'}}</text>
+      <text class="k">账号</text>
+      <text class="v" style="font-weight:700">{{accountText || '买家'}}</text>
     </view>
-    <button class="primary" bindtap="goHome" disabled="{{busy}}">返回首页选购</button>
-    <button class="subtle" bindtap="logout" disabled="{{busy}}">退出当前账号</button>
+    <button class="primary" bindtap="goHome" disabled="{{busy}}">返回首页</button>
+    <button class="subtle" bindtap="logout" disabled="{{busy}}">退出登录</button>
   </view>
 
   <view wx:if="{{dev && !current}}" class="card">
     <view class="card-head">
-      <text class="card-title">体验账号登录</text>
-      <text class="tag tag-orange" style="margin:0">演示通道</text>
+      <text class="card-title">账号密码登录</text>
+      <text class="tag tag-orange" style="margin:0">演示</text>
     </view>
-    <input data-field="login" value="{{login}}" bindinput="input" placeholder="请输入体验买家账号"/>
-    <input data-field="password" value="{{password}}" bindinput="input" password="{{true}}" placeholder="请输入登录密码"/>
-    <button class="secondary" bindtap="passwordLogin" disabled="{{busy}}">账号登录</button>
+    <input data-field="login" value="{{login}}" bindinput="input" placeholder="请输入账号"/>
+    <input data-field="password" value="{{password}}" bindinput="input" password="{{true}}" placeholder="请输入密码"/>
+    <button class="secondary" bindtap="passwordLogin" disabled="{{busy}}">登录</button>
   </view>
 </view>

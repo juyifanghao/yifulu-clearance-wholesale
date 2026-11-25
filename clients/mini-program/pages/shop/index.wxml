@@ -2,7 +2,7 @@
 <import src="/templates/goods.wxml"/>
 <view class="page">
   <template is="pageState" data="{{authState, error, errorRef}}"/>
-  <view wx:if="{{error && !shop}}" class="load-more" bindtap="reload">点击重新加载店铺</view>
+  <view wx:if="{{error && !shop}}" class="load-more" bindtap="reload">加载失败，点击重试</view>
 
   <view wx:if="{{shop}}" class="shop-head">
     <view class="row-between">
@@ -17,7 +17,7 @@
     </view>
 
     <view wx:if="{{shopCategories.length}}" class="goods-pills">
-      <text wx:for="{{shopCategories}}" wx:key="*this" class="tag tag-gray">主营 · {{item}}</text>
+      <text wx:for="{{shopCategories}}" wx:key="*this" class="tag tag-gray">{{item}}</text>
     </view>
 
     <view wx:if="{{pickupPoints.length}}" class="af-timeline">
@@ -25,7 +25,7 @@
       <view wx:for="{{pickupPoints}}" wx:for-item="store" wx:key="id" class="pickup-brief">
         <view class="row-between">
           <text class="ref-no">{{store.name}}</text>
-          <text wx:if="{{store.contactPhone}}" class="text-link" data-phone="{{store.contactPhone}}" bindtap="callStore">{{store.contactPhone}} 拨打</text>
+          <text wx:if="{{store.contactPhone}}" class="text-link" data-phone="{{store.contactPhone}}" bindtap="callStore">{{store.contactPhone}} <text class="copy-pill">拨打</text></text>
         </view>
         <view class="pickup-meta">{{store.address}}</view>
         <view wx:if="{{store.businessHours}}" class="pickup-meta">营业时间：{{store.businessHours}}</view>
@@ -53,14 +53,14 @@
         </view>
         <view class="filter-toggle {{onlyInStock ? 'active' : ''}}" bindtap="toggleInStock">仅看现货</view>
       </view>
-      <text class="muted">共 {{items.length}} 款</text>
+      <text wx:if="{{!cursor && items.length}}" class="muted">共 {{items.length}} 款</text>
     </view>
   </view>
 
   <block wx:if="{{busy && !items.length}}">
     <template is="goodsSkeleton"/>
   </block>
-  <view wx:elif="{{loaded && !busy && !items.length}}" class="empty">当前分类下暂无在售商品</view>
+  <view wx:elif="{{loaded && !busy && !items.length}}" class="empty">暂无在售商品</view>
 
   <view wx:if="{{items.length}}" class="goods-grid">
     <block wx:for="{{items}}" wx:key="id">
@@ -68,6 +68,6 @@
     </block>
   </view>
 
-  <view wx:if="{{busy && items.length}}" class="load-more">正在加载店铺商品…</view>
-  <view wx:elif="{{cursor}}" class="load-more" bindtap="more">点击加载更多</view>
+  <view wx:if="{{busy && items.length}}" class="load-more">加载中…</view>
+  <view wx:elif="{{cursor}}" class="load-more" bindtap="more">加载更多</view>
 </view>
