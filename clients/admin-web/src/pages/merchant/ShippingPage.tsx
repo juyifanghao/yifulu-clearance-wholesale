@@ -8,7 +8,13 @@ import {
   shortCode,
 } from "../../components/ui";
 import { api } from "../../services/api";
-import type { Order, Product, ToastMessage } from "../../types";
+import type {
+  HealthStatus,
+  Order,
+  Product,
+  ToastMessage,
+  WaybillIssueResult,
+} from "../../types";
 import { downloadCsvFile } from "../../utils/csv";
 import {
   classifyQueryError,
@@ -36,6 +42,7 @@ import {
   SupplierPageHeading,
   SupplierTableSkeleton,
   SupplierTabs,
+  WaybillPreviewCard,
   copyTextToClipboard,
   formatDateTimeInput,
   price,
@@ -200,6 +207,7 @@ export function ShippingPage({
   const [ordersNextCursor, setOrdersNextCursor] = useState<string | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadError, setLoadError] = useState<QueryErrorInfo | null>(null);
+  const [health, setHealth] = useState<HealthStatus | null>(null);
 
   const [quickBusyOrderId, setQuickBusyOrderId] = useState<string | null>(null);
   const [rowPickupCodes, setRowPickupCodes] = useState<Record<string, string>>(
@@ -291,6 +299,22 @@ export function ShippingPage({
   useEffect(() => {
     void reloadFulfillment();
   }, [reloadFulfillment]);
+
+  useEffect(() => {
+    if (!api.isLive()) return;
+    let active = true;
+    void api
+      .health()
+      .then((h) => {
+        if (active) setHealth(h);
+      })
+      .catch(() => {
+        // ignore non-blocking health probe failure
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleLoadMore = async () => {
     if (loadingMore || !effectiveMerchantId) return;
@@ -1195,6 +1219,7 @@ export function ShippingPage({
             mode={drawerMode}
             canShip={canShip}
             canVerifyPickup={canVerifyPickup}
+            health={health}
             onModeChange={setDrawerMode}
             onShipmentCreated={async (updated, createdMockPickup) => {
               syncUpdatedOrder(updated);
@@ -1242,6 +1267,7 @@ function OrderDrawer({
   mode,
   canShip,
   canVerifyPickup,
+  health,
   onModeChange,
   onShipmentCreated,
   onTrackingCorrected,
@@ -1255,6 +1281,7 @@ function OrderDrawer({
   mode: DrawerMode;
   canShip: boolean;
   canVerifyPickup: boolean;
+  health?: HealthStatus | null;
   onModeChange: (mode: DrawerMode) => void;
   onShipmentCreated: (
     order: Order,
@@ -1303,6 +1330,91 @@ function OrderDrawer({
   const [correctReason, setCorrectReason] = useState("");
   const [correctBusy, setCorrectBusy] = useState(false);
   const [correctError, setCorrectError] = useState("");
+
+  // Sandbox / online electronic waybill issuance & inline shipment tracking
+  const [waybillBusy, setWaybillBusy] = useState(false);
+  const [issuedWaybill, setIssuedWaybill] = useState<WaybillIssueResult | null>(
+    null,
+  );
+  const [trackingMap, setTrackingMap] = useState<
+    Record<
+      string,
+      {
+        loading: boolean;
+        error: string;
+        provider?: string;
+        state?: string;
+        events?: Array<{
+          time?: string;
+          description?: string;
+          location?: string;
+        }>;
+      }
+    >
+  >({});
+
+  const handleIssueWaybill = async () => {
+    if (!canShip || !api.isLive() || !order.merchantId) return;
+    const resolvedCode = resolveCarrierCode(carrier.trim()) || "SF";
+    setError("");
+    setWaybillBusy(true);
+    try {
+      const res = await api.issueWaybill({
+        merchantId: order.merchantId,
+        orderId: order.id,
+        carrierCode: resolvedCode,
+      });
+      setTrackingNo(res.trackingNo);
+      setIssuedWaybill(res);
+      onNotify(
+        res.provider === "SIMULATOR"
+          ? `已生成模拟电子面单 ${res.trackingNo}`
+          : `已获取电子面单 ${res.trackingNo}`,
+        "success",
+      );
+    } catch (cause) {
+      setError(formatMerchantError(cause, "获取电子面单失败，请手动输入运单号"));
+    } finally {
+      setWaybillBusy(false);
+    }
+  };
+
+  const handleLoadShipmentTracking = async (shipmentId: string) => {
+    if (!api.isLive()) return;
+    setTrackingMap((prev) => ({
+      ...prev,
+      [shipmentId]: { loading: true, error: "" },
+    }));
+    try {
+      const res = (await api.loadShipmentTracking(shipmentId)) as {
+        provider?: string;
+        state?: string;
+        events?: Array<{
+          time?: string;
+          description?: string;
+          location?: string;
+        }>;
+      };
+      setTrackingMap((prev) => ({
+        ...prev,
+        [shipmentId]: {
+          loading: false,
+          error: "",
+          provider: res?.provider,
+          state: res?.state,
+          events: Array.isArray(res?.events) ? res.events : [],
+        },
+      }));
+    } catch (cause) {
+      setTrackingMap((prev) => ({
+        ...prev,
+        [shipmentId]: {
+          loading: false,
+          error: formatMerchantError(cause, "当前环境暂未开通实时物流轨迹查询"),
+        },
+      }));
+    }
+  };
 
   const total = lines.reduce((sum, line) => sum + line.quantity, 0);
   const shipped = lines.reduce((sum, line) => sum + line.shipped, 0);
@@ -1651,6 +1763,24 @@ function OrderDrawer({
                               : `${shipment.carrier} · ${shipment.trackingNo}`}
                           </b>
                           <div className="merchant-shipment-badges">
+                            {shipment.method === "SHIP" && api.isLive() && (
+                              <button
+                                type="button"
+                                className="copy-action-btn"
+                                disabled={Boolean(
+                                  trackingMap[shipment.id]?.loading,
+                                )}
+                                onClick={() =>
+                                  void handleLoadShipmentTracking(shipment.id)
+                                }
+                              >
+                                {trackingMap[shipment.id]?.loading
+                                  ? "查询中…"
+                                  : trackingMap[shipment.id]
+                                    ? "刷新轨迹"
+                                    : "查看物流轨迹"}
+                              </button>
+                            )}
                             {canCorrectExpress && !isEditingCorrect && (
                               <button
                                 type="button"
@@ -1689,6 +1819,42 @@ function OrderDrawer({
                             {shipment.previousTrackingNo}
                           </small>
                         )}
+                        {shipment.method === "SHIP" &&
+                          trackingMap[shipment.id] && (
+                            <div className="merchant-tracking-box">
+                              {trackingMap[shipment.id].loading ? (
+                                <small>正在查询物流轨迹节点…</small>
+                              ) : trackingMap[shipment.id].error ? (
+                                <small>{trackingMap[shipment.id].error}</small>
+                              ) : (
+                                <>
+                                  {trackingMap[shipment.id].provider ===
+                                    "SIMULATOR" && (
+                                    <div className="merchant-tracking-sandbox">
+                                      模拟物流沙箱轨迹（SIMULATOR）· 非真实快递数据
+                                    </div>
+                                  )}
+                                  <ul className="merchant-tracking-list">
+                                    {(
+                                      trackingMap[shipment.id].events ?? []
+                                    ).map((ev, idx) => (
+                                      <li key={idx}>
+                                        {ev.description || "轨迹更新"}
+                                        <small>
+                                          {(ev.time || "")
+                                            .replace("T", " ")
+                                            .slice(0, 16)}
+                                          {ev.location
+                                            ? ` · ${ev.location}`
+                                            : ""}
+                                        </small>
+                                      </li>
+                                    ))}
+                                  </ul>
+                                </>
+                              )}
+                            </div>
+                          )}
                         {shipment.method === "PICKUP" && (
                           <small>
                             自提门店：{shipment.pickupLocation || "门店自提处"} ·
@@ -1880,6 +2046,30 @@ function OrderDrawer({
                       placeholder="请填写真实物流单号"
                     />
                   </label>
+                  {api.isLive() && health?.waybillConfigured && canShip && (
+                    <div className="waybill-action-row">
+                      <span>
+                        {health.waybillProvider === "SIMULATOR"
+                          ? "已开启模拟电子面单沙箱，可一键生成测试运单号与面单预览"
+                          : "已接入电子面单服务，可一键获取承运商运单号"}
+                      </span>
+                      <button
+                        type="button"
+                        className="supplier-outline-button supplier-btn-xs"
+                        disabled={waybillBusy || busy}
+                        onClick={() => void handleIssueWaybill()}
+                      >
+                        {waybillBusy
+                          ? "取号中…"
+                          : health.waybillProvider === "SIMULATOR"
+                            ? "一键获取模拟电子面单"
+                            : "一键获取电子面单"}
+                      </button>
+                    </div>
+                  )}
+                  {issuedWaybill && (
+                    <WaybillPreviewCard waybill={issuedWaybill} />
+                  )}
                 </div>
               </>
             ) : (

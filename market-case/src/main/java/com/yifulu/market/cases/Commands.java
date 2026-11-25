@@ -145,6 +145,12 @@ public final class Commands {
     }
     public record PlaceOrder(String checkoutQuoteId) {}
     public record PickupLookup(String merchantId, String code) {}
+    public record WaybillIssue(
+            String merchantId,
+            String orderId,
+            String supplierId,
+            String dispatchId,
+            String carrierCode) {}
     public record OrderId(String orderId) {}
     public record PaymentCreate(String orderId, String channel) {}
     public record VoucherSubmit(String paymentId, List<String> evidenceIds, String payerNote) {}

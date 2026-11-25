@@ -367,6 +367,7 @@ Page({
     invoiceForm: emptyInvoiceForm(),
     trackingByShipment: {},
     logisticsTrackingConfigured: false,
+    liveMode: false,
     historyView: null,
     busy: false,
     error: "",
@@ -470,6 +471,7 @@ Page({
         merchantSellerType,
         shopServicePhone,
         logisticsTrackingConfigured: Boolean(h.logisticsTrackingConfigured),
+        liveMode: Boolean(h.liveMode),
         bank: Boolean(h.bankTransfer),
         // 演示模拟通道独立展示，绝不触发 wx.requestPayment，也不冒充真实微信收银台。
         simulator,
@@ -494,9 +496,11 @@ Page({
       .then(fetcher)
       .then((res) => {
         const next = Object.assign({}, this.data.trackingByShipment);
+        const provider = (res && res.provider) || "";
         next[shipmentId] = {
           loading: false,
-          provider: (res && res.provider) || "",
+          provider,
+          isSimulator: provider === "SIMULATOR",
           stateText: ui.label("trackingState", (res && res.state) || "UNKNOWN"),
           fetchedText: ui.timeText(res && res.fetchedAt),
           events: ((res && res.events) || []).map((ev) => ({

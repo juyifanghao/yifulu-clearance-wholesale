@@ -108,7 +108,12 @@ public final class ApiRouter {
                 health.put("wechatPayments", wechat != null && !sim);
                 health.put("wechatPaySimulator", sim);
                 health.put("wechatPayMode", wechat == null ? "DISABLED" : sim ? "SIMULATOR" : "WECHAT_V3");
-                health.put("wechatShippingUpload", wechatShipping != null && wechatShipping.configured());
+                boolean wxShipSim = wechatShipping != null && wechatShipping.simulator();
+                boolean wxShipUp = wechatShipping != null && wechatShipping.configured();
+                health.put("wechatShippingUpload", wxShipUp);
+                health.put("wechatShippingSimulator", wxShipSim);
+                health.put("wechatShippingMode",
+                        !wxShipUp ? "DISABLED" : wxShipSim ? "SIMULATOR" : "WECHAT_API");
                 health.put("logisticsTrackingProvider", logistics == null ? "NONE" : logistics.trackingProvider());
                 health.put("logisticsTrackingConfigured", logistics != null && logistics.trackingConfigured());
                 health.put("waybillProvider", logistics == null ? "NONE" : logistics.waybillProvider());
@@ -220,6 +225,12 @@ public final class ApiRouter {
                 if (logistics == null)
                     throw new BusinessException("LOGISTICS_TRACKING_NOT_CONFIGURED");
                 return ok(logistics.shipmentTracking(actor, sid), requestId);
+            }
+            if (r.method().equals("POST") && r.path().equals("/api/waybills/issue")) {
+                if (logistics == null)
+                    throw new BusinessException("WAYBILL_NOT_CONFIGURED");
+                var payload = s.codec.decode(r.body(), Commands.WaybillIssue.class);
+                return ok(logistics.issueWaybill(actor, payload), requestId);
             }
             if (r.method().equals("GET") && r.path().startsWith("/api/order-media/")) {
                 String[] parts = r.path().substring("/api/order-media/".length()).split("/");

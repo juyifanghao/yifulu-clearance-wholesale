@@ -607,6 +607,90 @@ export function CheckoutModal({
     }
   };
 
+  const createSandboxBankReceiptFile = async (
+    orderId: string,
+    totalCents: number,
+  ): Promise<File> => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 720;
+    canvas.height = 420;
+    const ctx = canvas.getContext("2d");
+    if (ctx) {
+      ctx.fillStyle = "#fffdf8";
+      ctx.fillRect(0, 0, 720, 420);
+      ctx.strokeStyle = "#d97706";
+      ctx.lineWidth = 4;
+      ctx.strokeRect(18, 18, 684, 384);
+      ctx.fillStyle = "#b45309";
+      ctx.font = "bold 24px sans-serif";
+      ctx.fillText("模拟沙箱银行电子回单（非真实资金凭证）", 44, 68);
+      ctx.fillStyle = "#334155";
+      ctx.font = "18px sans-serif";
+      ctx.fillText(`收款户名：浙江易富路自营供应链有限公司（演示沙箱户）`, 44, 128);
+      ctx.fillText(`收款开户行：招商银行杭州萧山支行（模拟）`, 44, 168);
+      ctx.fillText(`收款账号：5719 0000 8888 0001`, 44, 208);
+      ctx.fillText(`关联订单号：${orderId}`, 44, 256);
+      ctx.fillStyle = "#c2410c";
+      ctx.font = "bold 24px sans-serif";
+      ctx.fillText(`模拟汇款金额：¥${formatYuan(totalCents)}`, 44, 310);
+      ctx.fillStyle = "#64748b";
+      ctx.font = "15px sans-serif";
+      ctx.fillText(
+        `生成时间：${new Date().toISOString().replace("T", " ").slice(0, 19)} UTC · 仅供本地沙箱核验演练`,
+        44,
+        366,
+      );
+      const blob = await new Promise<Blob | null>((resolve) =>
+        canvas.toBlob(resolve, "image/png"),
+      );
+      if (blob) {
+        return new File([blob], `sandbox-voucher-${orderId.slice(-6)}.png`, {
+          type: "image/png",
+        });
+      }
+    }
+    const fallbackBytes = Uint8Array.from(
+      atob(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jF1kAAAAASUVORK5CYII=",
+      ),
+      (c) => c.charCodeAt(0),
+    );
+    return new File([fallbackBytes], `sandbox-voucher-${orderId.slice(-6)}.png`, {
+      type: "image/png",
+    });
+  };
+
+  const handleSandboxBankVoucher = async () => {
+    if (!placedOrder) return;
+    setSubmitting(true);
+    setError("");
+    try {
+      const sampleFile = await createSandboxBankReceiptFile(
+        placedOrder.id,
+        placedOrder.totalCents,
+      );
+      const note =
+        voucherNote.trim() ||
+        `[模拟沙箱] ${user?.login || "采购企业"}对公转账回单样本`;
+      await storefrontApi.submitBankVoucher(
+        placedOrder.id,
+        sampleFile,
+        note,
+        existingPayment,
+      );
+      onOrderPaid?.(placedOrder.id);
+      onNotify(
+        "模拟对公电子回单已上传，库存已顺延保留 72 小时，待平台财务核验入账",
+        "success",
+      );
+      onViewOrderInCenter(placedOrder.id);
+    } catch (cause) {
+      setError(translateStorefrontError(cause, "提交模拟银行水单失败"));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const handleVoucherSubmit = async (event: FormEvent) => {
     event.preventDefault();
     if (!placedOrder) return;
@@ -1329,6 +1413,29 @@ export function CheckoutModal({
                       className="sf-voucher-form"
                       onSubmit={handleVoucherSubmit}
                     >
+                      {isDemoEnv && (
+                        <div className="sf-sandbox-bank-box">
+                          <div className="sf-sandbox-bank-head">
+                            <b>模拟对公收款专户（沙箱演示，请勿真实汇款）</b>
+                            <span>库存顺延锁库 72 小时</span>
+                          </div>
+                          <div className="sf-sandbox-bank-grid">
+                            <span>收款户名：浙江易富路自营供应链有限公司（演示沙箱户）</span>
+                            <span>开户银行：招商银行杭州萧山支行（模拟）</span>
+                            <span>收款账号：5719 0000 8888 0001</span>
+                          </div>
+                          <button
+                            type="button"
+                            className="sf-btn sf-btn-outline sf-btn-sm"
+                            disabled={submitting}
+                            onClick={() => void handleSandboxBankVoucher()}
+                          >
+                            {submitting
+                              ? "正在生成并上传模拟回单…"
+                              : "一键生成模拟回单并提交核验"}
+                          </button>
+                        </div>
+                      )}
                       <div className="sf-block-field">
                         <span>银行电子回单截图 *</span>
                         <SingleImageUploadCard

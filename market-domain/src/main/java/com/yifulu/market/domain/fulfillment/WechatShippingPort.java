@@ -9,6 +9,10 @@ import java.time.Instant;
 public interface WechatShippingPort {
     boolean configured();
 
+    default boolean simulator() {
+        return false;
+    }
+
     UploadResult upload(UploadCommand command);
 
     record UploadCommand(

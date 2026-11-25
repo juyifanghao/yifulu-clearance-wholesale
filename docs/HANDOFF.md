@@ -51,7 +51,7 @@ python tools/run_local.py
 python tools/run_demo.py
 ```
 
-配套分幕演示流程见 [混合 B2B 双板块演示手册](演示手册-混合B2B双板块.md)。
+`run_demo.py` 默认以 `LIVE_MODE=false` 启用非生产模拟沙箱（对公银行转账演示、模拟微信支付、模拟微信发货同步 `WECHAT_SHIPPING_SIMULATOR_ENABLED=true`、模拟物流轨迹 `LOGISTICS_TRACKING_PROVIDER=SIMULATOR`、模拟电子面单 `WAYBILL_PROVIDER=SIMULATOR`）；所有沙箱在 `LIVE_MODE=true` 时均严格拒绝启动，不冒充真实资金或真实承运商凭证。配套分幕演示流程见 [混合 B2B 双板块演示手册](演示手册-混合B2B双板块.md)。
 
 ## 3. 五条主链路
 
@@ -144,7 +144,7 @@ Idempotency-Key: <uuid>
 鉴权 → 幂等回执检查 → 领域修改 → 审计 → Outbox → 原子提交
 ```
 
-查询视图使用 `/api/query?view=...`（支持 `enrich=true` 批量聚合读取与 `cursor` 游标分页）和 `/api/resources/{kind}/{id}`；门店 8 位提货码单步核查使用 `POST /api/pickup-code/lookup`（内置防爆破限流）。
+查询视图使用 `/api/query?view=...`（支持 `enrich=true` 批量聚合读取与 `cursor` 游标分页）和 `/api/resources/{kind}/{id}`；门店 8 位提货码单步核查使用 `POST /api/pickup-code/lookup`（内置防爆破限流）；电子面单取号使用 `POST /api/waybills/issue`（支持商家订单与代发派单）。
 新增视图时必须在 `ReadView`、对应查询服务、OpenAPI 生成和客户端类型中同步声明。
 命令路由由 `CommandCatalog` 组合 `Merchant/Listing/Commerce/Payment/Fulfillment/AfterSales/Governance` 注册表；不要在 `ApiRouter` 中重新堆叠路由。
 

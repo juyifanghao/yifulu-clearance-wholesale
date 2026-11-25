@@ -14,6 +14,7 @@ import com.yifulu.market.domain.fulfillment.*;
 import com.yifulu.market.domain.aftersales.*;
 import com.yifulu.market.domain.invoice.*;
 import com.yifulu.market.domain.operations.Records.*;
+import com.yifulu.market.infrastructure.integration.*;
 import com.yifulu.market.infrastructure.json.*;
 import com.yifulu.market.infrastructure.persistence.*;
 import com.yifulu.market.infrastructure.security.*;
@@ -3299,6 +3300,90 @@ public final class CoreVerification {
                 eq(f.query.list(BUYER, "refunds", "buyer", null, null, null, null, o1.id(), false).items().size(), 1);
                 eq(f.query.list(BUYER, "refunds", "buyer", null, null, null, null, o2.id(), false).items().size(), 0);
             }
+        });
+        test("T155_logistics_waybill_and_wechat_shipping_simulators_fail_closed_in_live_and_close_sandbox_loop", f -> {
+            // 1) LIVE_MODE=true 严格禁止任何物流/面单/微信发货沙箱启动
+            boolean rejectedLiveTrack = false, rejectedLiveWb = false, rejectedLiveWxShip = false;
+            try {
+                LogisticsAdapterFactory.trackingFromEnvironment(Map.of("LOGISTICS_TRACKING_PROVIDER", "SIMULATOR"),
+                        true, f.json, f.time, null);
+            } catch (IllegalArgumentException expected) {
+                rejectedLiveTrack = expected.getMessage().contains("LIVE_MODE=true");
+            }
+            try {
+                LogisticsAdapterFactory.waybillFromEnvironment(Map.of("WAYBILL_PROVIDER", "SIMULATOR"), true, f.json,
+                        null);
+            } catch (IllegalArgumentException expected) {
+                rejectedLiveWb = expected.getMessage().contains("LIVE_MODE=true");
+            }
+            try {
+                WechatShippingAdapter.fromEnvironment(Map.of("WECHAT_SHIPPING_SIMULATOR_ENABLED", "true"), true, f.json,
+                        f.time);
+            } catch (IllegalArgumentException expected) {
+                rejectedLiveWxShip = expected.getMessage().contains("LIVE_MODE=true");
+            }
+            yes(rejectedLiveTrack && rejectedLiveWb && rejectedLiveWxShip);
+
+            // 2) LIVE_MODE=false 下沙箱电子面单、沙箱轨迹（未签收 vs 已签收）与模拟微信发货同步（含抖动重试）完整闭环
+            var simTrack = LogisticsAdapterFactory.trackingFromEnvironment(
+                    Map.of("LOGISTICS_TRACKING_PROVIDER", "SIMULATOR"), false, f.json, f.time, null);
+            var simWb = LogisticsAdapterFactory.waybillFromEnvironment(Map.of("WAYBILL_PROVIDER", "SIMULATOR"), false,
+                    f.json, null);
+            var simLog = new LogisticsQueryCases(f.s, simTrack, simWb);
+            var simWxPort = WechatShippingAdapter.fromEnvironment(Map.of("WECHAT_SHIPPING_SIMULATOR_ENABLED", "true"),
+                    false, f.json, f.time);
+            var simWxShip = new WechatShippingSyncCases(f.s, simWxPort);
+            f.jobs.attachWechatShipping(simWxShip);
+
+            var offer = f.offer(1, 1, 20);
+            var prev = f.checkout.preview(BUYER, f.key(),
+                    new Commands.Preview(List.of(new Commands.Selection(offer.id(), 2, "")),
+                            new Delivery(DeliveryMethod.SHIP, "沙箱收货员", "13812349876", "杭州市滨江区江南大道100号")));
+            var ord = f.checkout.place(BUYER, f.key(), new Commands.PlaceOrder(prev.id()));
+
+            // 未付款订单不允许申请电子面单
+            reject("PAYMENT_NOT_CONFIRMED", () -> simLog.issueWaybill(SELLER,
+                    new Commands.WaybillIssue(f.merchant.id(), ord.id(), null, null, "SF")));
+
+            // 模拟微信支付成功（providerTradeNo = SIMULATED_...）
+            f.s.uow.transact(tx -> {
+                tx.save(new PaymentOrder("pay_" + ord.id(), 0, ord.ownerId(), ord.merchantId(), ord.id(),
+                        "WECHAT", ord.payeeRef(), ord.totalCents(), "SUCCEEDED", "SIMULATED_TX_T155",
+                        f.time.instant(), 0), -1);
+                var co = tx.get(TradeOrder.class, ord.id());
+                tx.save(co.paid(), co.version());
+                return null;
+            });
+
+            // 商家一键申请顺丰模拟电子面单
+            var wb = simLog.issueWaybill(SELLER,
+                    new Commands.WaybillIssue(f.merchant.id(), ord.id(), null, null, "SF"));
+            eq(wb.provider(), "SIMULATOR");
+            yes(wb.trackingNo().startsWith("SF1688"));
+            yes(wb.printPayload().contains("模拟电子面单"));
+
+            // 首次用 SIM-RETRY- 单号测试模拟发货同步失败后重试恢复
+            String lineId = ord.lines().get(0).lineId();
+            var sh = f.fulfill.ship(SELLER, f.key(), new Commands.Ship(ord.id(), Map.of(lineId, 2), "顺丰速运",
+                    "SIM-RETRY-" + wb.trackingNo(), null, null, "SF"));
+            f.jobs.dispatch();
+            eq(simWxShip.sweep().get("failed"), 1);
+            String syncId = WechatShippingSync.idForShipment(sh.id());
+            eq(f.get(WechatShippingSync.class, syncId).state(), "FAILED");
+            simWxShip.retry(FINANCE, f.key(), new Commands.WechatShippingRetry(syncId));
+            eq(simWxShip.sweep().get("synced"), 1);
+            eq(f.get(WechatShippingSync.class, syncId).state(), "SYNCED");
+            yes(f.get(WechatShippingSync.class, syncId).providerTraceId().startsWith("SIM_WXS_"));
+
+            // 未签收时轨迹为 OUT_FOR_DELIVERY；买家签收后变为 DELIVERED
+            var trBefore = simLog.shipmentTracking(BUYER, sh.id());
+            eq(trBefore.provider(), "SIMULATOR");
+            eq(trBefore.state(), "OUT_FOR_DELIVERY");
+            yes(trBefore.events().get(0).description().contains("9876"));
+            f.fulfill.receive(BUYER, f.key(), new Commands.Receive(sh.id(), Map.of(lineId, 2)));
+            var trAfter = simLog.shipmentTracking(BUYER, sh.id());
+            eq(trAfter.state(), "DELIVERED");
+            eq(trAfter.events().get(0).status(), "DELIVERED");
         });
         System.out.println("RESULT passed=" + passed + " failed=" + failed);
         if (failed > 0)

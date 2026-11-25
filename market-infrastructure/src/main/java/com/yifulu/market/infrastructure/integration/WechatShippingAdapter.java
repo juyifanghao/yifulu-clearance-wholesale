@@ -42,10 +42,27 @@ public final class WechatShippingAdapter implements WechatShippingPort {
         this.wire = wire != null ? wire : defaultWire();
     }
 
-    public static WechatShippingAdapter fromEnvironment(Map<String, String> env, Codec codec, Clock clock) {
-        boolean enabled = Boolean.parseBoolean(env.getOrDefault("WECHAT_SHIPPING_UPLOAD_ENABLED", "false"));
-        return new WechatShippingAdapter(enabled, env.get("WECHAT_APP_ID"), env.get("WECHAT_APP_SECRET"), codec, clock,
-                null);
+    public static WechatShippingPort fromEnvironment(Map<String, String> env, Codec codec, Clock clock) {
+        return fromEnvironment(env, Boolean.parseBoolean(env.getOrDefault("LIVE_MODE", "false")), codec, clock);
+    }
+
+    public static WechatShippingPort fromEnvironment(Map<String, String> env, boolean liveMode, Codec codec,
+            Clock clock) {
+        boolean simEnabled = Boolean.parseBoolean(env.getOrDefault("WECHAT_SHIPPING_SIMULATOR_ENABLED", "false"));
+        boolean realEnabled = Boolean.parseBoolean(env.getOrDefault("WECHAT_SHIPPING_UPLOAD_ENABLED", "false"));
+        if (simEnabled) {
+            if (liveMode) {
+                throw new IllegalArgumentException(
+                        "WECHAT_SHIPPING_SIMULATOR_ENABLED is a sandbox-only tool and cannot start with LIVE_MODE=true");
+            }
+            if (realEnabled || !env.getOrDefault("WECHAT_APP_SECRET", "").isBlank()) {
+                throw new IllegalArgumentException(
+                        "WECHAT_SHIPPING_SIMULATOR_ENABLED cannot be combined with real WeChat shipping credentials");
+            }
+            return new SimulatedWechatShippingAdapter(clock);
+        }
+        return new WechatShippingAdapter(realEnabled, env.get("WECHAT_APP_ID"), env.get("WECHAT_APP_SECRET"), codec,
+                clock, null);
     }
 
     @Override
@@ -133,5 +150,44 @@ public final class WechatShippingAdapter implements WechatShippingPort {
                 throw new BusinessException("WECHAT_SHIPPING_UNAVAILABLE");
             }
         };
+    }
+
+    /** 演示与沙箱联调专用微信发货同步模拟器（LIVE_MODE=true 严格禁止启动）。 */
+    private static final class SimulatedWechatShippingAdapter implements WechatShippingPort {
+        private final Clock clock;
+        private final java.util.concurrent.ConcurrentHashMap<String, Integer> attemptsByShipment = new java.util.concurrent.ConcurrentHashMap<>();
+
+        SimulatedWechatShippingAdapter(Clock clock) {
+            this.clock = clock;
+        }
+
+        @Override
+        public boolean configured() {
+            return true;
+        }
+
+        @Override
+        public boolean simulator() {
+            return true;
+        }
+
+        @Override
+        public UploadResult upload(UploadCommand c) {
+            Checks.text(c.transactionId(), "TRANSACTION_ID", 120);
+            Checks.text(c.payerOpenId(), "PAYER_OPENID", 120);
+            int attempt = attemptsByShipment.merge(c.shipmentId(), 1, Integer::sum);
+            String tracking = c.trackingNo() == null ? "" : c.trackingNo();
+            if (tracking.startsWith("SIM-FAIL-")) {
+                return new UploadResult(false, 10060001, "模拟沙箱固定失败回执（仅供异常排障演练）",
+                        "SIM_WXS_FAIL_" + c.shipmentId());
+            }
+            if (tracking.startsWith("SIM-RETRY-") && attempt == 1) {
+                return new UploadResult(false, -1, "模拟沙箱首次网络抖动超时（可点击重新同步恢复）",
+                        "SIM_WXS_RETRY_" + c.shipmentId());
+            }
+            String suffix = Integer.toHexString(
+                    Objects.hash(c.shipmentId(), c.trackingNo(), clock.instant().getEpochSecond()) & 0x7fffffff);
+            return new UploadResult(true, 0, "ok (sandbox simulator)", "SIM_WXS_" + suffix);
+        }
     }
 }

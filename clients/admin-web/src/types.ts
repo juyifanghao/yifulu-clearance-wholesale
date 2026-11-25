@@ -286,10 +286,20 @@ export interface HealthStatus {
   wechatPaySimulator?: boolean;
   wechatPayMode?: string;
   wechatShippingUpload?: boolean;
+  wechatShippingSimulator?: boolean;
+  wechatShippingMode?: string;
   logisticsTrackingProvider?: string;
   logisticsTrackingConfigured?: boolean;
   waybillProvider?: string;
   waybillConfigured?: boolean;
+}
+
+export interface WaybillIssueResult {
+  provider: string;
+  waybillId: string;
+  carrierCode: string;
+  trackingNo: string;
+  printPayload: string;
 }
 
 export interface AuditLogItem {

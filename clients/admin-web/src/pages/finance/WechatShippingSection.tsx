@@ -1,6 +1,10 @@
 import { useState } from "react";
 import { api } from "../../services/api";
-import type { ToastMessage, WechatShippingSyncItem } from "../../types";
+import type {
+  HealthStatus,
+  ToastMessage,
+  WechatShippingSyncItem,
+} from "../../types";
 import { CopyId, EmptyState, StatusBadge } from "../../components/ui";
 import {
   WECHAT_SHIPPING_SYNC_STATE_LABEL,
@@ -11,12 +15,14 @@ export function WechatShippingSection({
   visibleWechatShippings,
   canReadWechatShipping,
   canVerify,
+  health,
   onReload,
   onNotify,
 }: {
   visibleWechatShippings: WechatShippingSyncItem[];
   canReadWechatShipping: boolean;
   canVerify: boolean;
+  health?: HealthStatus | null;
   onReload: () => Promise<void>;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
 }) {
@@ -48,7 +54,13 @@ export function WechatShippingSection({
   }
 
   return (
-    <div className="data-table finance-wxship-table">
+    <>
+      {health?.wechatShippingMode === "SIMULATOR" && (
+        <div className="finance-sandbox-banner" role="status">
+          当前运行在<strong>微信发货信息同步沙箱（SIMULATOR）</strong>模式：模拟微信支付订单发货后将自动入队并返回模拟回执（`SIM_WXS_*`），不向真实微信服务器发起上报。
+        </div>
+      )}
+      <div className="data-table finance-wxship-table">
       <div className="data-thead">
         <span>同步记录 / 订单</span>
         <span>包裹与运单号</span>
@@ -125,9 +137,14 @@ export function WechatShippingSection({
       {visibleWechatShippings.length === 0 && (
         <EmptyState
           title="暂无微信发货同步记录"
-          desc="真实微信支付订单发货或核销后将自动生成上报记录"
+          desc={
+            health?.wechatShippingMode === "SIMULATOR"
+              ? "模拟微信支付订单完成发货或自提核销后，系统将自动生成沙箱同步记录"
+              : "真实微信支付订单发货或核销后将自动生成上报记录"
+          }
         />
       )}
     </div>
+    </>
   );
 }

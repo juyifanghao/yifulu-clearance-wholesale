@@ -1665,7 +1665,51 @@ def seed_demo(
             buyer_personal["token"],
         )
 
-    # 投递本地 Outbox 事件到 Inbox，使通知/收件箱也有真实记录
+    # 7.8 预置一笔对公银行转账待核验水单（若已启用对公转账，供 #platform 财务「收款核验」即开即审）
+    if bool(health.get("bankTransfer")):
+        existing_payments = client.query_items("payments", finance_token, scope="platform")
+        bank_pay = next((p for p in existing_payments if p.get("channel") == "BANK"), None)
+        if not bank_pay:
+            preview_bank = client.cmd(
+                "checkout.preview",
+                {
+                    "selections": [
+                        {"listingId": tape45_offer["id"], "quantity": 4, "quotationId": ""},
+                        {"listingId": tape60_offer["id"], "quantity": 6, "quotationId": ""},
+                    ],
+                    "delivery": {
+                        "method": "SHIP",
+                        "receiver": "陈店长（城西超市对公采购）",
+                        "phone": "13857108801",
+                        "address": "杭州市西湖区文三路259号社区联营超市总仓",
+                    },
+                },
+                buyer_shop["token"],
+            )
+            bank_order = client.cmd(
+                "order.place",
+                {"checkoutQuoteId": preview_bank["id"]},
+                buyer_shop["token"],
+            )
+            bank_pay = client.cmd(
+                "payment.create",
+                {"orderId": bank_order["id"], "channel": "BANK"},
+                buyer_shop["token"],
+            )
+            bank_ev = client.upload_png(buyer_shop["token"], "PAYMENT", "OFFICE", variant=2)
+            client.cmd(
+                "payment.voucher",
+                {
+                    "paymentId": bank_pay["id"],
+                    "evidenceIds": [bank_ev],
+                    "payerNote": "杭州城西联营生活超市有限公司对公汇款（演示沙箱电子回单）",
+                },
+                buyer_shop["token"],
+            )
+        sample_summary["pendingBankOrderId"] = bank_pay.get("orderId", "")
+        sample_summary["pendingBankPaymentId"] = bank_pay.get("id", "")
+
+    # 投递本地 Outbox 事件到 Inbox，并触发微信发货同步沙箱入队与回执
     client.request("POST", "/api/admin/run-jobs", {}, token=admin_token)
 
     # 汇总检查目录数量
@@ -1677,6 +1721,10 @@ def seed_demo(
         "baseUrl": base_url,
         "generatedAt": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
         "wechatPaySimulator": simulator_enabled,
+        "bankTransfer": bool(health.get("bankTransfer")),
+        "wechatShippingMode": health.get("wechatShippingMode", "DISABLED"),
+        "logisticsTrackingProvider": health.get("logisticsTrackingProvider", "NONE"),
+        "waybillProvider": health.get("waybillProvider", "NONE"),
         "counts": {
             "categories": len(DEMO_CATEGORIES),
             "categoriesUpdated": categories_written,
@@ -1741,6 +1789,10 @@ def print_seed_report(doc: dict[str, Any], credentials_out: Path | None) -> None
     print(
         f"  6. 自营订单待开具发票申请 (#platform): 发票单 {samples.get('pendingInvoiceRequestId')}  |  买家税号抬头 {samples.get('buyerInvoiceProfileId')}"
     )
+    if samples.get("pendingBankPaymentId"):
+        print(
+            f"  7. 对公银行转账待核验水单 (#platform): 订单 {samples.get('pendingBankOrderId')}  |  收款单 {samples.get('pendingBankPaymentId')}"
+        )
     if credentials_out:
         print(f"凭据与单号已写入本地未跟踪文件: {credentials_out}")
     print("=" * 86)

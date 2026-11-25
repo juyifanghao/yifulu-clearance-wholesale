@@ -226,6 +226,10 @@ def verify_seeded_state(base_url: str, admin_login: str, admin_password: str, se
     assert health.get("liveMode") is False, f"expected liveMode=false, got {health}"
     assert health.get("wechatPaySimulator") is True, f"expected wechatPaySimulator=true, got {health}"
     assert health.get("wechatPayMode") == "SIMULATOR", f"expected SIMULATOR, got {health}"
+    assert health.get("bankTransfer") is True, f"expected bankTransfer=true, got {health}"
+    assert health.get("logisticsTrackingProvider") == "SIMULATOR", f"expected logistics SIMULATOR, got {health}"
+    assert health.get("waybillProvider") == "SIMULATOR", f"expected waybill SIMULATOR, got {health}"
+    assert health.get("wechatShippingMode") == "SIMULATOR", f"expected wechatShipping SIMULATOR, got {health}"
 
     class _NoRedirect(urllib.request.HTTPErrorProcessor):
         def http_response(self, req: Any, resp: Any) -> Any:
@@ -467,7 +471,11 @@ def main(argv: list[str] | None = None) -> int:
         "WECHAT_PAY_SIMULATOR_ENABLED": "true",
         "WECHAT_PAY_ENABLED": "false",
         "TEST_PAYMENTS_ENABLED": "true",
-        "BANK_TRANSFER_ENABLED": "false",
+        "BANK_TRANSFER_ENABLED": "true",
+        "WECHAT_SHIPPING_SIMULATOR_ENABLED": "true",
+        "WECHAT_SHIPPING_UPLOAD_ENABLED": "false",
+        "LOGISTICS_TRACKING_PROVIDER": "SIMULATOR",
+        "WAYBILL_PROVIDER": "SIMULATOR",
         "ALLOWED_CATEGORIES": ALLOWED_CATEGORIES,
         "PICKUP_SECRET": bootstrap["pickupSecret"],
         "BOOTSTRAP_ADMIN_LOGIN": bootstrap["adminLogin"],

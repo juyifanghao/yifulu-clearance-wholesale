@@ -509,6 +509,14 @@ export interface CommandsVoucherSubmit {
   paymentId: string;
 }
 
+export interface CommandsWaybillIssue {
+  carrierCode: string;
+  dispatchId?: string | null;
+  merchantId?: string | null;
+  orderId?: string | null;
+  supplierId?: string | null;
+}
+
 export interface CommandsWechatShippingRetry {
   syncId: string;
 }
