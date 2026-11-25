@@ -20,10 +20,9 @@
       </view>
     </view>
     <view wx:elif="{{loaded && !busy && !items.length}}" class="state-card">
-      <view class="state-title">暂无清仓议价单</view>
-      <view class="muted">在支持议价的清仓商品页点击「在线议价」即可询底价</view>
+      <view class="state-title">暂无议价单</view>
       <view class="state-action">
-        <navigator url="/pages/clearance/index" open-type="switchTab" class="btn btn-primary">去清仓频道逛逛</navigator>
+        <navigator url="/pages/clearance/index" open-type="switchTab" class="btn btn-primary">逛清仓</navigator>
       </view>
     </view>
     <view wx:if="{{quotesError && items.length}}" class="note" bindtap="load">{{quotesError}} · 点击重试</view>
@@ -88,10 +87,9 @@
       </view>
     </view>
     <view wx:elif="{{loaded && !busy && !appointments.length}}" class="state-card">
-      <view class="state-title">暂无看货预约记录</view>
-      <view class="muted">清仓商品支持免费预约现场验货点件，不锁库存</view>
+      <view class="state-title">暂无看货预约</view>
       <view class="state-action">
-        <navigator url="/pages/clearance/index" open-type="switchTab" class="btn btn-primary">去清仓频道选货</navigator>
+        <navigator url="/pages/clearance/index" open-type="switchTab" class="btn btn-primary">逛清仓</navigator>
       </view>
     </view>
     <view wx:if="{{appointmentsError && appointments.length}}" class="note" bindtap="load">{{appointmentsError}} · 点击重试</view>

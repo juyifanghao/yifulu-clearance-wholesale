@@ -1066,7 +1066,6 @@ export function SuppliersPage({
               ? "新增代发供应商"
               : "编辑代发供应商资料"
           }
-          subtitle="建档后可在批发商品与清仓批次中绑定该供应商自动分单"
           dirty={editDirty}
           busy={busy}
           onClose={() => setEditDrawer(null)}

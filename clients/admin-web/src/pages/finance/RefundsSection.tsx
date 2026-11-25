@@ -235,9 +235,7 @@ export function RefundsSection({
                 health?.wechatPaySimulator)) && (
               <div className="section-tip tip-orange">
                 <Icon name="alert" size={17} />
-                <span>
-                  当前通过模拟资金通道执行退款，系统将校验退款额度并推进订单与售后状态，不发生真实资金划拨。
-                </span>
+                <span>模拟资金通道 · 不发生真实资金划拨</span>
               </div>
             )}
             <dl className="detail-kv-grid">

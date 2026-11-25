@@ -242,6 +242,13 @@ picker {
   color: #1f2329;
 }
 
+input {
+  height: 84rpx;
+  min-height: 84rpx;
+  line-height: 84rpx;
+  padding: 0 22rpx;
+}
+
 textarea {
   min-height: 136rpx;
 }

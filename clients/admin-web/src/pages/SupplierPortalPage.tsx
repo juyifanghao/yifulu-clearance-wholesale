@@ -1115,8 +1115,8 @@ export function SupplierPortalPage({
                   <div className="waybill-action-row">
                     <span>
                       {health.waybillProvider === "SIMULATOR"
-                        ? "已开启模拟电子面单沙箱，可一键生成代发测试面单"
-                        : "已接入电子面单服务，可一键获取承运商运单号"}
+                        ? "模拟电子面单沙箱"
+                        : "在线电子面单"}
                     </span>
                     <button
                       type="button"

@@ -3,10 +3,9 @@
   <template is="pageState" data="{{authState, error, errorRef}}"/>
 
   <view wx:if="{{loaded && !busy && !groups.length && authState !== 'LOGIN_REQUIRED'}}" class="state-card">
-    <view class="state-title">进货车空空如也</view>
-    <view class="muted">将源头批发商品加入进货车，同店可一键凑单享混批价</view>
+    <view class="state-title">进货车还是空的</view>
     <view class="state-action">
-      <view class="btn btn-primary" bindtap="goBrowse">去源头批发选购</view>
+      <view class="btn btn-primary" bindtap="goBrowse">去逛批发</view>
     </view>
   </view>
 

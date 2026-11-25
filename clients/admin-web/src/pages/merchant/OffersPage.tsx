@@ -1540,7 +1540,6 @@ function MixedBatchPolicyDrawer({
   return (
     <SupplierDrawer
       title="同店混批规则设置"
-      subtitle="支持采购商跨多规格、多单品拼单满足整店起批门槛"
       dirty={dirty}
       busy={creating}
       onClose={onClose}
@@ -1550,7 +1549,6 @@ function MixedBatchPolicyDrawer({
         <div className="quote-editor-section">
           <div className="quote-tier-heading">
             <b>新建混批规则组</b>
-            <small>创建后可在发布单品或多规格矩阵时一键关联</small>
           </div>
 
           <div className="quote-mode-options">

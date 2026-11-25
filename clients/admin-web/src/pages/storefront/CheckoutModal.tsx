@@ -1391,12 +1391,11 @@ export function CheckoutModal({
                 <div className="sf-bank-voucher-card">
                   <div className="sf-bank-guide-head">
                     <div>
-                      <b>对公银行转账收款</b>
+                      <b>对公银行转账</b>
                       <p>
-                        请按公对公收款账户转账后上传银行电子回单，库存将为您保留
-                        72 小时。
+                        对公转账上传回单 · 锁库 72 小时
                         {placedOrder.payeeRef
-                          ? `（收款账户引用：${placedOrder.payeeRef}）`
+                          ? ` · ${placedOrder.payeeRef}`
                           : ""}
                       </p>
                     </div>

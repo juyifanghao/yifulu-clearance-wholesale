@@ -1127,7 +1127,6 @@ function ClearanceCreateDrawer({
   return (
     <SupplierDrawer
       title="发布清仓批次"
-      subtitle="极速填写成色与实拍图，审核通过后公开售卖或在线议价"
       dirty={dirty}
       busy={submitting || uploading}
       onClose={onClose}

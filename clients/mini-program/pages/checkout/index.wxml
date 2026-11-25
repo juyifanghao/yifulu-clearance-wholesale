@@ -3,8 +3,7 @@
   <template is="pageState" data="{{authState, error, errorRef}}"/>
 
   <view wx:if="{{!selections.length}}" class="state-card">
-    <view class="state-title">尚未选择待结算商品</view>
-    <view class="muted">请从商品详情页或进货车选择商品后再来结算</view>
+    <view class="state-title">暂未选择商品</view>
     <view class="state-action">
       <view class="btn btn-primary" bindtap="backCart">返回进货车</view>
     </view>
@@ -25,7 +24,7 @@
       </view>
 
       <view wx:if="{{canChooseAddress}}" class="row-between" style="margin-bottom:8rpx">
-        <text class="muted">自动带入微信收货联系人与地址</text>
+        <text></text>
         <view class="wx-import-btn" bindtap="importWechatAddress">一键获取微信地址</view>
       </view>
 
@@ -79,8 +78,8 @@
           </view>
           <view wx:if="{{item.specSummary}}" class="muted" style="margin-top:4rpx">{{item.specSummary}}</view>
           <view class="row-between" style="margin-top:6rpx">
-            <text wx:if="{{item.negotiated}}" class="tag tag-orange">已锁定议价</text>
-            <text wx:else="" class="muted">源头直供</text>
+            <text wx:if="{{item.negotiated}}" class="tag tag-orange">议价锁价</text>
+            <text wx:else=""></text>
             <text wx:if="{{item.lineEstText}}" class="price" style="font-size:28rpx">¥{{item.lineEstText}}</text>
           </view>
         </view>
@@ -183,11 +182,11 @@
             <text class="price-symbol">¥</text>
             <text class="price-int">{{estGoodsText}}</text>
           </view>
-          <view class="muted">{{method === 'PICKUP' ? '门店自提免运费' : '点击先核算权威运费与阶梯总价'}}</view>
+          <view class="muted">{{method === 'PICKUP' ? '门店自提免邮' : '待核算运费'}}</view>
         </block>
         <block wx:else="">
-          <view style="font-weight:700;font-size:26rpx;color:#1f2329">{{hasNegotiated ? '按锁定议价结算' : '先核算权威结算总价'}}</view>
-          <view class="muted">{{method === 'PICKUP' ? '门店自提免运费' : '快递物流配送'}}</view>
+          <view style="font-weight:700;font-size:26rpx;color:#1f2329">{{hasNegotiated ? '议价结算' : '待核算总价'}}</view>
+          <view class="muted">{{method === 'PICKUP' ? '门店自提免邮' : '快递配送'}}</view>
         </block>
       </view>
       <button class="primary checkout-submit-btn" bindtap="submit" loading="{{busy}}" disabled="{{busy}}">{{quote ? (priceDiffNotice ? '确认最新价格并提交订单' : '提交订单') : '核算最新价格'}}</button>

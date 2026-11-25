@@ -37,7 +37,7 @@
             <text>源头批发</text>
             <text class="moq-pill">混批阶梯价</text>
           </view>
-          <view class="entry-compact-sub">一键加进货车 · 满量立减</view>
+          <view class="entry-compact-sub">满量阶梯价</view>
         </view>
         <view class="entry-arrow-pill">›</view>
       </view>
@@ -47,7 +47,7 @@
             <text>尾货清仓</text>
             <text class="sub-pill sub-pill-red">可议价</text>
           </view>
-          <view class="entry-compact-sub">实拍披露 · 约看货买断</view>
+          <view class="entry-compact-sub">实拍验货 · 整批买断</view>
         </view>
         <view class="entry-arrow-pill">›</view>
       </view>
@@ -92,6 +92,6 @@
 
     <view wx:if="{{busy && items.length}}" class="load-more">正在加载更多货源…</view>
     <view wx:elif="{{cursor}}" class="load-more" bindtap="more">上滑或点击加载更多</view>
-    <view wx:elif="{{items.length}}" class="load-more">— 已展示全部货源 —</view>
+    <view wx:elif="{{items.length}}" class="load-more">已加载全部</view>
   </view>
 </view>

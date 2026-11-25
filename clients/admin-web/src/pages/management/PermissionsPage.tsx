@@ -642,7 +642,6 @@ export function PermissionsPage({
       <ModalDialog
         open={Boolean(statusModal && isPlatform)}
         title="平台账号状态治理"
-        subtitle="对异常或违规账号执行停用冻结，或为整改通过的受限账号恢复正常登录权限"
         dirty={Boolean(statusUserId.trim())}
         busy={statusBusy}
         onClose={() => !statusBusy && setStatusModal(false)}
@@ -718,7 +717,6 @@ export function PermissionsPage({
       <ModalDialog
         open={Boolean(grantModal && isPlatform)}
         title="授予平台预置岗位"
-        subtitle="将目标成员的平台标准岗位更新为所选集合（自定义角色不受影响）"
         dirty={Boolean(grantUserId.trim())}
         busy={grantBusy}
         onClose={() => !grantBusy && setGrantModal(false)}
@@ -765,7 +763,6 @@ export function PermissionsPage({
       <ModalDialog
         open={bindModal}
         title="分配角色成员"
-        subtitle="将已配置的岗位角色绑定至指定成员账号与业务范围"
         dirty={Boolean(bindUserId.trim())}
         busy={bindBusy}
         onClose={() => !bindBusy && setBindModal(false)}
