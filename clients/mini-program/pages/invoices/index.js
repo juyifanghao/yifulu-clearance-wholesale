@@ -33,7 +33,7 @@ function decorateInvoice(x) {
     issuedText: ui.timeText(x.issuedAt),
     redFlushedText: ui.timeText(x.redFlushedAt),
     updatedText: ui.timeText(x.updatedAt),
-    canResubmit: x.state === "REJECTED" || x.state === "RED_FLUSHED",
+    canResubmit: x.state === "REJECTED",
   });
 }
 

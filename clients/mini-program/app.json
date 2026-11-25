@@ -15,7 +15,7 @@
     "pages/invoices/index"
   ],
   "window": {
-    "navigationBarTitleText": "易富路交易市场",
+    "navigationBarTitleText": "易富路批采",
     "navigationBarBackgroundColor": "#FFFFFF",
     "navigationBarTextStyle": "black",
     "backgroundColor": "#F5F6F8"

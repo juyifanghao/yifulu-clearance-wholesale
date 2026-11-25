@@ -29,7 +29,7 @@ Page({
       const code = await new Promise((resolve, reject) =>
         wx.login({
           success: (r) =>
-            r.code ? resolve(r.code) : reject(new Error("未获取到微信授权凭证，请重试")),
+            r.code ? resolve(r.code) : reject(new Error("微信登录失败，请重试")),
           fail: reject,
         }),
       );
@@ -50,7 +50,7 @@ Page({
     const login = String(this.data.login || "").trim();
     const password = String(this.data.password || "").trim();
     if (!login || !password) {
-      this.setData({ error: "请输入体验买家账号和登录密码", errorRef: "" });
+      this.setData({ error: "请输入账号和密码", errorRef: "" });
       return Promise.resolve();
     }
     return run(this, async () => {

@@ -27,11 +27,32 @@ function formatMixedPolicy(policy, unitText) {
   );
 }
 
-const CLEARANCE_NOTE_PILLS = [
-  "意向整批全收，请报底价",
-  "预约到仓当面验货",
+const INQUIRE_PILLS_TAKE_ALL = [
+  "整批全收，请报底价",
   "想确认成色与发货方式",
+  "可安排自提，请给优惠价",
 ];
+
+const INQUIRE_PILLS_PIECE = [
+  "批量采购，请报优惠价",
+  "想确认成色与发货方式",
+  "可安排自提，请给优惠价",
+];
+
+const APPOINT_NOTE_PILLS = [
+  "预约到仓当面验货",
+  "现场核对清单与成色",
+  "2人到场看货",
+];
+
+function pillsForMode(mode, item) {
+  if (mode === "INQUIRE") {
+    return item && item.saleMode === "TAKE_ALL"
+      ? INQUIRE_PILLS_TAKE_ALL
+      : INQUIRE_PILLS_PIECE;
+  }
+  return APPOINT_NOTE_PILLS;
+}
 
 Page({
   data: {
@@ -61,7 +82,7 @@ Page({
     sheetOpen: false,
     clearanceSheetOpen: false,
     clearanceMode: "APPOINT",
-    notePills: CLEARANCE_NOTE_PILLS,
+    notePills: APPOINT_NOTE_PILLS,
     cartCount: 0,
     mixedText: "",
     expiresText: "",
@@ -117,7 +138,7 @@ Page({
     const hint = isTakeAll
       ? x.available > 0
         ? ""
-        : "该整批资产已售罄或抢购中"
+        : "该批次已售罄或已锁定"
       : ui.quantityHint(qtyText, minQty, stepQty, x.available, unitText);
     const hitTier =
       x.scene === "WHOLESALE" ? ui.matchedTier(x.rawTiers, qtyNum) : null;
@@ -256,6 +277,7 @@ Page({
     this.setData({
       clearanceSheetOpen: true,
       clearanceMode: "APPOINT",
+      notePills: pillsForMode("APPOINT", this.data.item),
       error: "",
       errorRef: "",
     });
@@ -268,13 +290,17 @@ Page({
     this.setData({
       clearanceSheetOpen: true,
       clearanceMode: "INQUIRE",
+      notePills: pillsForMode("INQUIRE", this.data.item),
       error: "",
       errorRef: "",
     });
   },
   switchClearanceMode(e) {
     const mode = e.currentTarget.dataset.mode || "APPOINT";
-    this.setData({ clearanceMode: mode });
+    this.setData({
+      clearanceMode: mode,
+      notePills: pillsForMode(mode, this.data.item),
+    });
   },
   closeClearanceSheet() {
     this.setData({ clearanceSheetOpen: false });
@@ -358,7 +384,7 @@ Page({
     if (!api.requireLogin()) return Promise.resolve();
     if (!this.data.canSubmit) {
       this.setData({
-        error: this.data.qtyHint || "请先调整为有效的起批数量",
+        error: this.data.qtyHint || "请调整为符合起批规则的数量",
         errorRef: "",
       });
       return Promise.resolve();
@@ -384,7 +410,7 @@ Page({
     if (!api.requireLogin()) return Promise.resolve();
     if (!this.data.canSubmit) {
       this.setData({
-        error: this.data.qtyHint || "请先确认有效的采购数量",
+        error: this.data.qtyHint || "请确认采购数量",
         errorRef: "",
       });
       return Promise.resolve();
@@ -393,7 +419,7 @@ Page({
       await api.command("quotation.request", {
         lotId: this.data.id,
         quantity: Number(this.data.qty),
-        message: this.data.message || "申请大宗议价采购",
+        message: this.data.message || "申请议价",
       });
       this.setData({ clearanceSheetOpen: false });
       ui.go("/pages/quotes/index");
@@ -412,20 +438,21 @@ Page({
           : "");
       const dt = new Date(rawTime);
       if (!Number.isFinite(dt.getTime())) {
-        throw new Error("请选择有效的预约看货日期与时间");
+        throw new Error("请选择预约日期和时间");
       }
       await api.command("appointment.request", {
         lotId: this.data.id,
         requestedAt: dt.toISOString(),
-        message: this.data.message || "预约现场看货核验",
+        message: this.data.message || "预约到仓看货",
       });
       this.setData({ clearanceSheetOpen: false });
       if (typeof wx.showToast === "function") {
         wx.showToast({
-          title: "预约已提交，可在「议价与看货」查看回复",
-          icon: "none",
+          title: "已提交预约",
+          icon: "success",
         });
       }
+      ui.go("/pages/quotes/index?tab=appointments");
     });
   },
 });

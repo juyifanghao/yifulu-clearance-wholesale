@@ -86,7 +86,7 @@ Page({
       const quotesError =
         quoRes.status === "rejected"
           ? (quoRes.reason && quoRes.reason.message) ||
-            "议价单加载失败，请点击重试"
+            "议价单加载失败，请重试"
           : "";
 
       const rawAppointments =
@@ -96,7 +96,7 @@ Page({
       const appointmentsError =
         aptRes.status === "rejected"
           ? (aptRes.reason && aptRes.reason.message) ||
-            "看货预约记录加载失败，请点击重试"
+            "看货预约加载失败，请重试"
           : "";
 
       const metaMap = {};
@@ -199,8 +199,8 @@ Page({
       if (typeof wx.showModal === "function") {
         const confirm = await new Promise((resolve) =>
           wx.showModal({
-            title: "确认撤回该询价单？",
-            content: "撤回后本条议价单将关闭，如需采购可重新发起询价。",
+            title: "确认撤回议价？",
+            content: "撤回后可随时重新议价。",
             success: resolve,
           }),
         );
@@ -208,7 +208,7 @@ Page({
       }
       await api.command("quotation.withdraw", { quotationId: id });
       if (typeof wx.showToast === "function") {
-        wx.showToast({ title: "已撤回询价单", icon: "none" });
+        wx.showToast({ title: "已撤回", icon: "none" });
       }
     }).then(() => {
       if (!this.data.error) return this.load();

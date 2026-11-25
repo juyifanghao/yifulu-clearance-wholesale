@@ -28,14 +28,15 @@ function decorateOrder(x) {
   const primaryAction =
     x.state === "PENDING_PAYMENT"
       ? "去支付"
-      : x.state === "ACTIVE" && isPickup
+      : x.state === "ACTIVE" && isPickup && refinedActive === "待自提"
         ? "查看提货码"
         : x.state === "ACTIVE" && refinedActive === "待收货"
           ? "确认收货"
           : "查看详情";
   const isPrimaryHighlight =
     x.state === "PENDING_PAYMENT" ||
-    (x.state === "ACTIVE" && (isPickup || refinedActive === "待收货"));
+    (x.state === "ACTIVE" &&
+      ((isPickup && refinedActive === "待自提") || refinedActive === "待收货"));
   const stateTone =
     x.state === "COMPLETED"
       ? "done"
@@ -81,7 +82,7 @@ Page({
     loaded: false,
     userId: "",
     accountText: "",
-    accountInitial: "采",
+    accountInitial: "买",
     busy: false,
     error: "",
     errorRef: "",
@@ -108,7 +109,7 @@ Page({
     this.setData({
       userId: uid,
       accountText: label,
-      accountInitial: String(label || "采").slice(0, 1),
+      accountInitial: String(label || "买").slice(0, 1),
     });
     ui.refreshCartBadge();
     this.loadHubBadges();

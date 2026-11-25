@@ -43,44 +43,38 @@ function buildDisclosureView(opts) {
 
   const sellerSubject =
     sellerType === "SELF_OPERATED"
-      ? (legalName ? "平台自营主体「" + legalName + "」" : "平台自营主体") +
-        "销售并收款"
-      : "认证入驻商家「" +
-        displayEntity +
-        "」销售，当前委托平台统一收款代付";
+      ? legalName
+        ? "平台自营（" + legalName + "）"
+        : "平台自营"
+      : displayEntity + "（平台代收）";
 
   const hasDropship = modes.includes("SUPPLIER_DROPSHIP");
   const hasWarehouse =
     modes.includes("COMPANY_WAREHOUSE") ||
     modes.some((m) => m && m !== "SUPPLIER_DROPSHIP" && m !== "PICKUP");
-  let fulfillmentSubject = "商家自有仓现货直发";
+  let fulfillmentSubject = "商家直发";
   if (method === "PICKUP") {
-    fulfillmentSubject = "买家到店凭 8 位提货码自提";
+    fulfillmentSubject = "门店自提";
   } else if (hasWarehouse && hasDropship) {
-    fulfillmentSubject =
-      "含自有仓现货与厂家直发商品，下单后将分包裹发出并分别回传单号";
+    fulfillmentSubject = "多仓分包裹发货";
   } else if (hasDropship) {
-    fulfillmentSubject = "源头合作厂家直发";
+    fulfillmentSubject = "厂家直发";
   }
 
-  let freightRule = "按收货地区与商品运费规则实时核定，提交订单后锁价";
+  let freightRule = "按收货地区计费";
   if (quote) {
-    const fText =
-      Number(quote.freightCents || 0) === 0
-        ? "¥0.00 包邮/免运费"
-        : "¥" + money(quote.freightCents);
     freightRule =
-      fText + "（按收货地区与商品运费规则实时核定，提交订单后锁价）";
+      Number(quote.freightCents || 0) === 0
+        ? "免运费"
+        : "¥" + money(quote.freightCents);
   } else if (method === "PICKUP") {
-    freightRule = "¥0.00 门店自提免运费（提交订单后锁价）";
+    freightRule = "免运费";
   }
 
   const invoiceRule =
     sellerType === "SELF_OPERATED"
-      ? "支持在线申请电子普通发票 / 增值税专用发票（由自营主体开具）"
-      : "入驻商家订单由销售方「" +
-        displayEntity +
-        "」自行开票，平台不代开发票，请联系卖家索取";
+      ? "支持在线开具电子普票 / 专票"
+      : "由卖家开票，请联系商家";
 
   return {
     sellerSubject,
@@ -341,8 +335,7 @@ Page({
       }
     } catch (err) {
       this.setData({
-        detailLoadError:
-          (err && err.message) || "结算上下文加载失败，请点击重新加载",
+        detailLoadError: (err && err.message) || "页面加载失败，点击重试",
       });
     }
   },
@@ -565,8 +558,37 @@ Page({
         method: qDelivery.method || this.data.method,
         quote: decoratedQuote,
       });
+      const lineById = {};
+      for (const ql of lines) {
+        if (ql.listingId) lineById[ql.listingId] = ql;
+        if (ql.lineId) lineById[ql.lineId] = ql;
+      }
+      const prevItems = this.data.previewItems || [];
+      const syncedPreviewItems = prevItems.length
+        ? prevItems.map((pi) => {
+            const ql = lineById[pi.listingId];
+            if (!ql) return pi;
+            return Object.assign({}, pi, {
+              lineEstText: ql.goodsText,
+              unitPriceText: ql.unitPriceText || "",
+              explain: ql.explain || "",
+            });
+          })
+        : lines.map((ql) => ({
+            listingId: ql.listingId || ql.lineId,
+            title: ql.title,
+            thumb: ql.thumb || "",
+            specSummary: "",
+            quantity: ql.quantity,
+            unit: "件",
+            lineEstText: ql.goodsText,
+            unitPriceText: ql.unitPriceText || "",
+            explain: ql.explain || "",
+            negotiated: false,
+          }));
       this.setData({
         quote: decoratedQuote,
+        previewItems: syncedPreviewItems,
         lastShownQuote: {
           id: q.id,
           goodsCents: q.goodsCents,
@@ -641,8 +663,8 @@ Page({
       if (!this.data.error && typeof wx.showToast === "function") {
         wx.showToast({
           title: this.data.priceDiffNotice
-            ? "价格或运费已更新，请核对后再次提交"
-            : "结算报价已刷新，请确认后再次提交",
+            ? "价格已变动，请确认后提交"
+            : "价格已刷新，请确认提交",
           icon: "none",
         });
       }

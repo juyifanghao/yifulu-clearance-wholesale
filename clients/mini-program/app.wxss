@@ -2239,3 +2239,128 @@ navigator.link,
 .seg-btn.disabled {
   opacity: 0.45;
 }
+
+/* 统一极简线性 CSS 图标（替代单汉字占位） */
+.service-cell-icon-box {
+  width: 44rpx;
+  height: 44rpx;
+  margin: 0 auto 8rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.css-icon-quote {
+  width: 30rpx;
+  height: 24rpx;
+  border: 3rpx solid currentColor;
+  border-radius: 6rpx;
+  position: relative;
+  box-sizing: border-box;
+}
+
+.css-icon-quote::after {
+  content: "";
+  position: absolute;
+  left: 6rpx;
+  right: 6rpx;
+  top: 8rpx;
+  height: 3rpx;
+  background: currentColor;
+  border-radius: 2rpx;
+}
+
+.css-icon-refund {
+  width: 28rpx;
+  height: 28rpx;
+  border: 3rpx solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  position: relative;
+  box-sizing: border-box;
+}
+
+.css-icon-refund::before {
+  content: "";
+  position: absolute;
+  right: -2rpx;
+  top: -3rpx;
+  width: 9rpx;
+  height: 9rpx;
+  border-top: 3rpx solid currentColor;
+  border-right: 3rpx solid currentColor;
+  transform: rotate(25deg);
+}
+
+.css-icon-invoice {
+  width: 26rpx;
+  height: 30rpx;
+  border: 3rpx solid currentColor;
+  border-radius: 4rpx;
+  position: relative;
+  box-sizing: border-box;
+}
+
+.css-icon-invoice::before {
+  content: "";
+  position: absolute;
+  left: 4rpx;
+  right: 4rpx;
+  top: 7rpx;
+  height: 3rpx;
+  background: currentColor;
+  box-shadow: 0 8rpx 0 currentColor;
+}
+
+.css-icon-user {
+  width: 28rpx;
+  height: 28rpx;
+  position: relative;
+}
+
+.css-icon-user::before {
+  content: "";
+  position: absolute;
+  left: 7rpx;
+  top: 1rpx;
+  width: 12rpx;
+  height: 12rpx;
+  border: 3rpx solid currentColor;
+  border-radius: 50%;
+  box-sizing: border-box;
+}
+
+.css-icon-user::after {
+  content: "";
+  position: absolute;
+  left: 1rpx;
+  bottom: 0;
+  width: 26rpx;
+  height: 12rpx;
+  border: 3rpx solid currentColor;
+  border-bottom: 0;
+  border-radius: 14rpx 14rpx 0 0;
+  box-sizing: border-box;
+}
+
+.css-icon-eye {
+  width: 32rpx;
+  height: 20rpx;
+  border: 3rpx solid #1f2329;
+  border-radius: 50%;
+  position: relative;
+  box-sizing: border-box;
+}
+
+.css-icon-eye::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 8rpx;
+  height: 8rpx;
+  margin-left: -4rpx;
+  margin-top: -4rpx;
+  border-radius: 50%;
+  background: #1f2329;
+}

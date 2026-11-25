@@ -4,23 +4,22 @@
   <view class="home-hero">
     <view class="brand-bar">
       <view>
-        <text class="brand-title">易富路批采</text>
-        <text class="brand-sub">源头批发 · 尾货清仓</text>
+        <text class="brand-sub">源头批发 · 企业清仓</text>
       </view>
       <view class="brand-links">
         <navigator class="hero-pill" url="/pages/quotes/index">议价/看货</navigator>
-        <navigator class="hero-pill {{loggedIn ? 'hero-pill-user' : ''}}" url="/pages/login/index">{{loggedIn ? (accountText || '采购账号') : '登录'}}</navigator>
+        <navigator class="hero-pill {{loggedIn ? 'hero-pill-user' : ''}}" url="/pages/login/index">{{loggedIn ? (accountText || '我的账号') : '登录'}}</navigator>
       </view>
     </view>
     <view class="search-bar">
-      <input value="{{q}}" placeholder="搜源头好货、商用设备、包装耗材" confirm-type="search" bindinput="input" bindconfirm="search"/>
+      <input value="{{q}}" placeholder="搜批发商品、清仓设备、耗材" confirm-type="search" bindfocus="onSearchFocus" bindblur="onSearchBlur" bindinput="input" bindconfirm="search"/>
       <view wx:if="{{q}}" class="search-clear" bindtap="clearSearch">清空</view>
       <view class="search-btn" bindtap="search">搜索</view>
     </view>
   </view>
 
   <view class="container">
-    <view wx:if="{{searchHistory.length && !q}}" class="history-bar">
+    <view wx:if="{{searchFocused && searchHistory.length && !q}}" class="history-bar">
       <view class="history-head">
         <text>最近搜索</text>
         <text bindtap="clearHistory">清空</text>
@@ -37,7 +36,7 @@
             <text>源头批发</text>
             <text class="moq-pill">混批阶梯价</text>
           </view>
-          <view class="entry-compact-sub">满量阶梯价</view>
+          <view class="entry-compact-sub">满量立减 · 店铺混批</view>
         </view>
         <view class="entry-arrow-pill">›</view>
       </view>
@@ -90,8 +89,8 @@
       </block>
     </view>
 
-    <view wx:if="{{busy && items.length}}" class="load-more">正在加载更多货源…</view>
-    <view wx:elif="{{cursor}}" class="load-more" bindtap="more">上滑或点击加载更多</view>
-    <view wx:elif="{{items.length}}" class="load-more">已加载全部</view>
+    <view wx:if="{{busy && items.length}}" class="load-more">加载中…</view>
+    <view wx:elif="{{cursor}}" class="load-more" bindtap="more">加载更多</view>
+    <view wx:elif="{{items.length}}" class="load-more">没有更多了</view>
   </view>
 </view>

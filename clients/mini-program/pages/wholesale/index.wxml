@@ -2,12 +2,12 @@
 <import src="/templates/goods.wxml"/>
 <view class="page">
   <view class="search-bar">
-    <input value="{{q}}" placeholder="搜批发商品、规格型号、包装耗材" confirm-type="search" bindinput="input" bindconfirm="search"/>
+    <input value="{{q}}" placeholder="搜批发商品/规格/耗材" confirm-type="search" bindfocus="onSearchFocus" bindblur="onSearchBlur" bindinput="input" bindconfirm="search"/>
     <view wx:if="{{q}}" class="search-clear" bindtap="clearSearch">清空</view>
     <view class="search-btn" bindtap="search">搜索</view>
   </view>
 
-  <view wx:if="{{searchHistory.length && !q}}" class="history-bar">
+  <view wx:if="{{searchFocused && searchHistory.length && !q}}" class="history-bar">
     <view class="history-head">
       <text>最近搜索</text>
       <text bindtap="clearHistory">清空</text>
@@ -32,7 +32,7 @@
         </view>
         <view class="filter-toggle {{onlyInStock ? 'active' : ''}}" bindtap="toggleInStock">仅看现货</view>
       </view>
-      <text class="muted">{{items.length}} 款</text>
+      <text wx:if="{{!cursor && items.length}}" class="muted">{{items.length}} 款</text>
     </view>
   </view>
 
@@ -50,7 +50,7 @@
     </block>
   </view>
 
-  <view wx:if="{{busy && items.length}}" class="load-more">正在加载更多批发商品…</view>
-  <view wx:elif="{{cursor}}" class="load-more" bindtap="more">点击加载更多</view>
-  <view wx:elif="{{items.length}}" class="load-more">已加载全部</view>
+  <view wx:if="{{busy && items.length}}" class="load-more">加载中…</view>
+  <view wx:elif="{{cursor}}" class="load-more" bindtap="more">加载更多</view>
+  <view wx:elif="{{items.length}}" class="load-more">没有更多了</view>
 </view>

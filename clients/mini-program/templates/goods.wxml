@@ -3,9 +3,9 @@
   <view class="goods-card {{item.soldOut ? 'sold-out' : ''}}" bindtap="openDetail" data-id="{{item.id}}">
     <view class="goods-cover-wrap">
       <image wx:if="{{item.thumb}}" class="goods-cover" src="{{item.thumb}}" mode="aspectFill" lazy-load="{{true}}"/>
-      <view wx:else="" class="goods-cover goods-thumb-empty">实拍准备中</view>
+      <view wx:else="" class="goods-cover goods-thumb-empty">暂无图片</view>
       <view class="goods-ribbon {{item.scene === 'CLEARANCE' ? 'goods-ribbon-clearance' : ''}}">
-        {{item.scene === 'CLEARANCE' ? (item.saleModeText || '尾货清仓') : '源头批发'}}
+        {{item.scene === 'CLEARANCE' ? (item.saleModeText || '尾货清仓') : '批发'}}
       </view>
       <view wx:if="{{item.soldOut}}" class="goods-soldout-mask">{{item.availabilityText}}</view>
     </view>
@@ -28,8 +28,8 @@
             <text wx:if="{{item.priceInt}}" class="price-dec">{{item.priceDec}}</text>
             <text class="price-unit">/{{item.unitText}}</text>
           </view>
-          <view wx:if="{{!item.soldOut}}" class="goods-quick-btn {{item.scene === 'CLEARANCE' ? 'goods-quick-clearance' : ''}}" catchtap="quickAction" data-id="{{item.id}}">
-            {{item.scene === 'CLEARANCE' ? '抢' : '+'}}
+          <view wx:if="{{!item.soldOut && item.scene !== 'CLEARANCE'}}" class="goods-quick-btn" catchtap="quickAction" data-id="{{item.id}}">
+            +
           </view>
         </view>
         <view class="goods-seller-row">

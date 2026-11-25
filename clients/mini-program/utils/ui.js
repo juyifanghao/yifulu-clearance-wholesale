@@ -31,7 +31,7 @@ function accountLabel(raw) {
   const s = String(raw).trim();
   if (/^(?:usr|user|u)_[0-9a-f-]{8,}$/i.test(s)) {
     return (
-      "尾号 " +
+      "买家 " +
       s
         .replace(/^(?:usr|user|u)_/i, "")
         .replace(/-/g, "")
@@ -81,17 +81,17 @@ async function run(page, work) {
 const labels = {
   PENDING_PAYMENT: "待付款",
   ACTIVE: "待收货",
-  CLOSING: "关单核对中",
+  CLOSING: "处理中",
   CANCELLED: "已取消",
   COMPLETED: "已完成",
   CLOSED: "已关闭",
-  PAYMENT_EXCEPTION: "付款异常待处理",
+  PAYMENT_EXCEPTION: "付款异常",
   UNPAID: "未支付",
   PAID: "已支付",
-  CAPTURED_EXCEPTION: "异常入账待退",
+  CAPTURED_EXCEPTION: "付款异常待退",
   REFUNDED_EXCEPTION: "异常付款已退回",
   APPLIED: "待商家审核",
-  APPROVED: "已批准待退款",
+  APPROVED: "退款处理中",
   REJECTED: "商家已驳回",
   DISPUTED: "平台客服介入中",
   REFUNDING: "原路退款中",
@@ -145,7 +145,7 @@ const enums = {
     NEW_OVERSTOCK: "全新尾货",
     DISPLAY_SAMPLE: "展示样品",
     USED_EQUIPMENT: "二手设备",
-    MIXED_ASSETS: "混合资产",
+    MIXED_ASSETS: "组合尾货",
     OTHER: "其他成色",
   },
   threshold: { QUANTITY: "按总数量", AMOUNT: "按总金额" },
@@ -157,19 +157,19 @@ const enums = {
   },
   cartStatus: {
     OK: "",
-    UNPUBLISHED: "商品已下架或失效",
+    UNPUBLISHED: "商品已下架",
     MERCHANT_INACTIVE: "店铺暂停接单",
-    OUT_OF_STOCK: "超过当前可售库存",
-    MIXED_THRESHOLD_NOT_MET: "尚未达到店铺混批门槛",
+    OUT_OF_STOCK: "超出库存",
+    MIXED_THRESHOLD_NOT_MET: "未达混批门槛",
     BELOW_MINIMUM: "未达到起批量",
-    INVALID_PURCHASE_STEP: "数量需符合起批量与加购步长",
+    INVALID_PURCHASE_STEP: "数量需符合起批量与步长",
   },
   invoiceState: {
-    REQUESTED: "待财务开票",
-    ISSUED: "已开具电子发票",
-    REJECTED: "开票已驳回",
-    RED_FLUSH_REQUIRED: "退款待红冲",
-    RED_FLUSHED: "已红冲（可按净额重申）",
+    REQUESTED: "待开票",
+    ISSUED: "已开票",
+    REJECTED: "已驳回",
+    RED_FLUSH_REQUIRED: "待红冲",
+    RED_FLUSHED: "已红冲",
   },
   invoiceType: {
     NORMAL: "增值税普通发票",
@@ -278,11 +278,11 @@ function decorateListing(x, categoryMap) {
   const moqBadge =
     x.scene === "CLEARANCE"
       ? x.saleMode === "TAKE_ALL"
-        ? "整批买断"
+        ? ""
         : "1件起购"
       : x.minOrderQty
         ? x.minOrderQty + unitText + "起批"
-        : "现货批发";
+        : "";
   const specValues = Object.keys(x.specs || {}).map((k) => x.specs[k]);
   return Object.assign({}, x, {
     priceText: parts.text,

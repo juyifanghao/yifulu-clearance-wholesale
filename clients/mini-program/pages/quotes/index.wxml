@@ -49,8 +49,8 @@
       </view>
 
       <view class="kv">
-        <text class="k">商家报价</text>
-        <text class="v price" style="font-size:32rpx">{{item.hasQuotePrice ? '¥' + item.goodsText : '等待商家出价'}}</text>
+        <text class="k">报价</text>
+        <text class="v price" style="font-size:32rpx">{{item.hasQuotePrice ? '¥' + item.goodsText : '待商家报价'}}</text>
       </view>
       <view wx:if="{{item.expiresText}}" class="kv">
         <text class="k">有效截止</text>
@@ -62,18 +62,17 @@
       </view>
 
       <view wx:if="{{item.state === 'ISSUED' || item.state === 'QUOTED'}}" class="card-actions">
-        <view class="btn btn-sm btn-ghost" data-id="{{item.id}}" bindtap="withdraw">撤回询价</view>
-        <view class="btn btn-sm btn-outline" data-id="{{item.id}}" bindtap="accept">仅确认报价</view>
-        <view class="btn btn-sm btn-primary" data-id="{{item.id}}" bindtap="acceptAndBuy">接受报价去下单</view>
+        <view class="btn btn-sm btn-ghost" data-id="{{item.id}}" bindtap="withdraw">撤回议价</view>
+        <view class="btn btn-sm btn-primary" data-id="{{item.id}}" bindtap="acceptAndBuy">接受并下单</view>
       </view>
       <view wx:elif="{{item.state === 'REQUESTED'}}" class="card-actions">
-        <view class="btn btn-sm btn-ghost" data-id="{{item.id}}" bindtap="withdraw">撤回询价</view>
+        <view class="btn btn-sm btn-ghost" data-id="{{item.id}}" bindtap="withdraw">撤回议价</view>
       </view>
       <view wx:elif="{{item.state === 'ACCEPTED'}}" class="card-actions">
-        <view class="btn btn-sm btn-primary" data-id="{{item.id}}" bindtap="buy">接受报价去下单</view>
+        <view class="btn btn-sm btn-primary" data-id="{{item.id}}" bindtap="buy">去下单</view>
       </view>
       <view wx:elif="{{item.state === 'CONSUMED' && item.orderId}}" class="card-actions">
-        <view class="btn btn-sm btn-outline" data-order-id="{{item.orderId}}" bindtap="openOrder">查看关联订单 ›</view>
+        <view class="btn btn-sm btn-outline" data-order-id="{{item.orderId}}" bindtap="openOrder">查看订单 ›</view>
       </view>
     </view>
   </block>
@@ -127,12 +126,8 @@
         <text style="font-weight:700">商家回复：</text>
         <text>{{item.reply}}</text>
       </view>
-
-      <view class="card-actions">
-        <view class="btn btn-sm btn-outline" data-lot-id="{{item.lotId}}" bindtap="openDetail">查看清仓批次 ›</view>
-      </view>
     </view>
   </block>
 
-  <view wx:if="{{busy}}" class="load-more">正在同步记录…</view>
+  <view wx:if="{{busy}}" class="load-more">加载中…</view>
 </view>

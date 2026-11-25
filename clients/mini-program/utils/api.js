@@ -63,9 +63,12 @@ function request(path, method = "GET", data, headers = {}) {
       },
       fail(err) {
         const raw = String((err && err.errMsg) || "");
-        const msg = /domain list|合法域名/i.test(raw)
-          ? "请求被微信域名校验拦截，请在开发者工具右上角「详情→本地设置」勾选「不校验合法域名」后重试"
-          : "网络响应超时，请直接点击重试（不会重复扣款或重下订单）";
+        const isDomainBlocked = /domain list|合法域名/i.test(raw);
+        const msg = isDomainBlocked
+          ? config.allowDevelopmentPassword
+            ? "请求被微信域名校验拦截，请在开发者工具右上角「详情→本地设置」勾选「不校验合法域名」后重试"
+            : "网络请求受限，请稍后重试"
+          : "网络超时，请重试";
         const e = new Error(msg);
         e.network = true;
         reject(e);
@@ -92,7 +95,7 @@ function loginRequired() {
 }
 function command(name, body, scope = name) {
   if (!commands.ALL.includes(name)) {
-    return Promise.reject(new Error("UNKNOWN_COMMAND_" + name));
+    return Promise.reject(new Error("暂不支持此操作，请刷新重试"));
   }
   const s = session();
   if (!s) return Promise.reject(loginRequired());
@@ -152,7 +155,7 @@ async function all(view, extra = {}) {
     if (!page.nextCursor) return items;
     cursor = page.nextCursor;
   }
-  throw new Error("记录较多，请按状态筛选查看最近记录");
+  throw new Error("记录较多，仅展示近期记录");
 }
 async function upload(purpose) {
   const chosen = await new Promise((resolve, reject) =>
