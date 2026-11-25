@@ -4,34 +4,33 @@ GitHub 仓库：[ProfessorZJH/yifulu-clearance-wholesale](https://github.com/Pro
 
 **这不是原 v1.7 企业门店采购系统的改名版。** 它按新产品边界实现：原易富路只跳转，新独立微信小程序承接企业清仓与批发市场，普通个人可以购买，WMS和阿里1688 API不是依赖。
 
-本版本增加 `clients/admin-web` 管理端候选工程：默认使用可重复演示数据，设置 `VITE_LIVE_MODE=true` 后通过 `/api/auth`、`/api/me`、`/api/query` 和 `/api/commands` 连接真实后端。商品图片证据上传、清仓基础发布、批发基础发布、商品审核/下架和售后列表已经接入真实命令；前端权限只是界面辅助，服务端仍是最终授权来源。
+本版本统一通过 `clients/admin-web` 提供四大 Web 工作空间：**PC 1688 风格免登录买家商城（`/`）**、**商家工作台（`#merchant`）**、**合作代发供应商门户（`#supplier`）** 与 **平台运营及财务开票后台（`#platform`）**；通过 `python tools/build_console.py` 以 `VITE_LIVE_MODE=true` 构建并输出至后端 `static/console/`，所有界面操作均调用真实 `/api/*` 契约，服务端仍是最终授权来源。
 
-> 本包已交付业务规则与候选代码，并附实际本地验证记录。**不是已获业务/法务批准、已完成生产压测或微信实付验收的上线包。** 已有隔离 MySQL 与 Spring Boot 冒烟记录，见 `verification/results/`；它们不等于生产验收。 未验证的边界和未实现的产品外围功能均列在文档中。无内置真实商户密钥或默认管理员密码。
+> 本包已交付业务规则、商业级四端界面与候选后端代码，并附本地与 CI 自动化验证门禁。**不是已获业务/法务批准、已完成微信实付、小程序真机或生产运维压测的上线包。** 已有 CI `mysql:8.4` 事务并发测试与本地隔离验证记录，见 `verification/results/`；它们不等于生产验收。未验证边界和未实现外围功能均明确列在文档中。无内置真实商户密钥或默认管理员密码。
 
-## 当前产品状态（2026-11-22）
+## 当前产品状态（2026-11-25 · `main@b5acd6b`）
 
-目前没有老板或业务方签收的书面需求。现有代码可作为“企业清仓 + 线上批发”的演示和试点底座；综合 B2B vNext 文档是候选设计，不是当前开发承诺。先看 [产品现状与规划](docs/product/00-产品现状与规划.md) 、[老板需求确认清单](docs/product/01-老板需求确认清单.md) 和 [第一阶段试点方案草案](docs/product/02-第一阶段试点方案草案.md)。
+目前没有老板或业务方签收的书面需求。现有代码已收官第一阶段自营试点演示与商业级 UX 改造（PR #14～#44），当前处于**演示彩排封板 → 老板拍板**节点；综合 B2B vNext 文档是候选设计，不是当前开发承诺。先看 [文档总索引](docs/README.md)、[产品现状与规划](docs/product/00-产品现状与规划.md)、[老板需求确认清单](docs/product/01-老板需求确认清单.md) 和 [第一阶段试点方案草案](docs/product/02-第一阶段试点方案草案.md)。
 
 ## 1. 从哪里开始
 
 | 路径 | 内容 |
 |---|---|
+| `docs/README.md` | **文档总索引与权威层级表**（区分活文档、候选 vNext 与历史快照） |
 | `docs/product/00-产品现状与规划.md` | 当前产品判断、试点路线和候选文档状态 |
 | `docs/product/01-老板需求确认清单.md` | 需要业务方确认的问题与记录表 |
-| `docs/product/02-第一阶段试点方案草案.md` | 基于最新已知信息的公司自营试点草案 |
+| `docs/product/02-第一阶段试点方案草案.md` | 基于最新已知信息的公司自营试点草案（D1–D9） |
 | `docs/HANDOFF.md` | 新工程师最短接手路径、五条主链路、权限和 ID 规则 |
-| `docs/演示手册-混合B2B双板块.md` | 一键本地演示（`python tools/run_demo.py`）与三端分幕操作手册 |
-| `docs/review/01-PRD与四色模型评审闭环.md` | 首轮不通过问题、修订、复审结论和上线门槛 |
-| `docs/01-产品PRD-v1.1-工程评审修订版.md` | 当前 v2.1 实现对应的 PRD；不是业务方签收文件 |
-| `docs/02-四色建模与DDD确认-v1.1.md` | 四条彩色Mermaid链路、聚合、状态、事务及不变量 |
-| `docs/sdd/SDD-000～014*` | 当前 v2.1 实现相关 SDD；SDD-015/016 是 vNext 候选设计 |
+| `docs/演示手册-混合B2B双板块.md` | 一键本地演示（`python tools/run_demo.py`）与四端分幕操作手册 |
+| `docs/api/openapi.json` | 从 **70 个实际命令**和 record 自动生成的 **101 条路径 / 87 个 Schema** 契约 |
+| `docs/sdd/SDD-000～014*` | 当前 v2.1 实现核心 SDD；`SDD-015/016` 是未签收的 vNext 候选设计 |
 | `docs/04-需求实现验收追踪矩阵.md` | 需求—代码—测试—外部待验收 |
-| `docs/api/openapi.json` | 从 55 个实际命令和 record 生成的 80 条路径契约 |
-| `docs/验收手册.md` | Windows/命令行/真实MySQL/多角色/微信/故障验收 |
-| `docs/微信接入与资金边界.md` | DIRECT/PARTNER候选适配与默认关闭门槛 |
-| `verification/results/` | 本轮实际运行日志与机器可读结果 |
-| `clients/mini-program/` | 新独立原生微信小程序，12 个页面 |
-| `clients/admin-web/` | 唯一的平台端、商家端和买家预览前端源码 |
+| `docs/微信接入与资金边界.md` | DIRECT/PARTNER 候选适配与默认关闭门槛 |
+| `docs/01-产品PRD-v1.1-工程评审修订版.md` | 当前 v2.1 内核对应的工程评审版 PRD（非业务签收文件） |
+| `docs/02-四色建模与DDD确认-v1.1.md` | 四条彩色 Mermaid 链路、聚合、状态、事务及不变量 |
+| `verification/results/` | 本轮实际运行日志与机器可读结果（本地生成，不提交 Git） |
+| `clients/mini-program/` | 新独立原生微信小程序，**13 个页面**（5 个 tabBar + 8 个子页） |
+| `clients/admin-web/` | 统一的四角色 Web SPA 源码（`/` PC 商城、`#merchant`、`#supplier`、`#platform`） |
 | `tools/legacy-operator/` | 历史排障操作台，不随应用发布 |
 
 ## 2. 工程结构
@@ -62,14 +61,23 @@ Spring Boot是候选正式装配。JDK HttpServer验收宿主的用途是快速�
 前提：JDK17或更高、Python3；客户端验证另需Node。
 
 ```bash
+python tools/build_console.py --skip-install
 python tools/verify.py
 node verification/js/client-verification.cjs
 python tools/http_acceptance.py --spawn
+node verification/js/live-behavioral-e2e.cjs --spawn
+python tools/check_delivery.py --require-results
 ```
 
-第一条编译所有非Spring生产代码及验证程序，运行领域/Case和微信密码协议测试；第二条用真实客户端JS+Mock微信容器；第三条启动真实本地HTTP进程、调用接口、停进程再启动，以File数据库验证重载。临时账号和目录自动清理。
+上述命令依次完成：Web 静态构建与 `oxlint` 门禁 → 非 Spring Java 编译、OpenAPI/客户端契约同步与 189 项领域/微信密码学测试 → 40 项客户端 JS 与双向命令覆盖验证（`C001–C040`）→ 71 项真实本地 HTTP 进程含重启恢复验证（`H001–H071`）→ 9 项无头 Chrome Playwright 四角色行为 E2E（`B001–B009`）→ 90 项静态与契约门禁汇总。
 
-**File/Memory不是MySQL，Mock微信响应不是实付。** 精确数量以`verification/results/*summary.json`为准。
+一键启动混合 B2B 全角色本地演示环境（含四大非生产沙箱模拟器与完整演示数据）：
+
+```powershell
+python tools/run_demo.py
+```
+
+**File/Memory 不是 MySQL，沙箱/Mock 响应不是实付，无头 Chrome 本地宿主 E2E 也不替代真实微信开发者工具与真机验收。** 精确通过数量以 `verification/results/*summary.json` 为准。
 
 ## 4. 本地打开Web操作台
 
