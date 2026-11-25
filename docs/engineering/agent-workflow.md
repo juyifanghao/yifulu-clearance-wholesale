@@ -1,12 +1,14 @@
 # Repository AI workflow and local Skill setup
 
-This repo uses three separate controls: `AGENTS.md` for permanent operating constraints, `.agents/skills/evidence-driven-change/` for the on-demand six-step workflow, and `.github/pull_request_template.md` for review evidence. The authoritative B2B PRD/SDD remain under `docs/baseline/` and `docs/sdd/`.
+This repo uses three separate controls: `AGENTS.md` for permanent operating constraints, `.agents/skills/evidence-driven-change/` for the on-demand six-step workflow, and `.github/pull_request_template.md` for review evidence. Current product priorities and engineering contracts live in `docs/product/00-产品现状与规划.md`, `docs/HANDOFF.md`, `docs/sdd/SDD-000`–`014`, and live code/OpenAPI exports; `docs/baseline/04`–`07` and `SDD-015/016` are **candidate vNext designs**, not active pilot commitments (see `docs/README.md`).
 
 ## Codex project scope
 
 When the repository is checked out locally, Codex can discover `.agents/skills/evidence-driven-change/SKILL.md` within this repo. Use it for substantial changes by mentioning `$evidence-driven-change`, for example:
 
-> Use $evidence-driven-change to complete PR-01-B: connect BuyerRef across cart, checkout and trade orders. Respect the vNext business baseline, show the slice boundary, and run real MySQL tenant-isolation tests.
+> Use $evidence-driven-change to wire production WeChat Pay DIRECT verification (Stage 3 Slice P2): verify `LIVE_MODE=true` fail-fast guards, callback signature/decryption, and out-of-transaction external calls against real MySQL tests.
+
+*(Note: earlier examples referenced `PR-01-B (BuyerRef)`, which was deferred to Phase 2 and archived at Git tag `archive/buyer-org-rbac-v2`.)*
 
 No additional installation is needed for project-scoped use. Start a new Codex session if the Skill is not discovered.
 
@@ -31,6 +33,6 @@ Do not install duplicate copies into personal and project scope unless you inten
 - Do not delete migrations, ADRs, or financial audit trails as alleged context noise.
 - Do not enable payment, fee charging, acceptance automation or settlement solely because mock tests passed.
 
-## First acceptance trial
+## Workflow evaluation criteria
 
-Trial the workflow on PR-01-B's organization-buyer transaction chain. Compare the result with ordinary development on the same task scope: real bug catches, tenant and migration safety, actual executed tests, revision count and handoff clarity. Remove a Skill rule if it only increases prose without improving the observable outcome.
+When evaluating the workflow on any nontrivial change (e.g., production channel cutover, persistence hardening, or Phase 2 domain slices), compare real bug catches, authorization/migration safety, actual executed tests, revision count, and handoff clarity. Remove a Skill rule if it only increases prose without improving observable outcomes. *(Historical note: the initial trial targeted `PR-01-B`, now archived at `archive/buyer-org-rbac-v2`.)*

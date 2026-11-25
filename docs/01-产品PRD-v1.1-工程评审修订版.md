@@ -1,4 +1,4 @@
-> **历史版本提醒（2026-11-21）：** 本文是 **v2.1 已实现候选的原 PRD v1.1**，不是综合 B2B P0 新功能的最终规则。已确认的最新研发入口为 [vNext P0 PRD](baseline/06-b2b-p0-prd-vnext-dev-baseline.md)，差异及优先级见 [迁移基线](baseline/04-v2.1-to-b2b-p0-delta-migration.md)。保留本文已有安全不变量和历史实现验收结果，但不能用其旧工程默认值覆盖已确认的新方案。
+> **状态更正（2026-11-25，同步 2026-11-22 决议）：** 本文是 **v2.1 核心已实现代码的工程评审版 PRD v1.1**（不是老板签收文件）。当前开发与试点优先级以 [产品现状与规划](product/00-产品现状与规划.md) 为准；[vNext P0 PRD](baseline/06-b2b-p0-prd-vnext-dev-baseline.md) 与 [迁移基线](baseline/04-v2.1-to-b2b-p0-delta-migration.md) 仅作为**未签收的综合 B2B 长期候选设计库**保留，不是当前已批准的研发承诺。本文中的安全不变量仍持续有效。
 
 # 易富路独立交易平台｜企业清仓 + 批发市场 PRD v1.1
 
@@ -169,7 +169,7 @@ R-T14 退款不自动恢复库存。退货验收只说明收到退回物品，�
 
 ## 9. 需求追踪与范围
 
-原 FR-001～023 保留，不重新编号以掩盖缺口。详见 `docs/traceability.json` 和 `docs/04-需求代码验收矩阵.md`。
+原 FR-001～023 保留，不重新编号以掩盖缺口。详见 [docs/traceability.json](traceability.json) 和 [docs/04-需求实现验收追踪矩阵.md](04-需求实现验收追踪矩阵.md)。
 
 | FR | 功能 | 开发/验收边界 |
 |---|---|---|
@@ -206,4 +206,4 @@ JDK17+、Spring Boot宿主、独立MySQL候选适配；离线本地宿主与Spri
 
 v1.7 保留原包，不跑旧表升级脚本。本版使用新命名空间和独立 schema。保留七模块和端口/事件思想，重建 Merchant、ClearanceLot、WholesaleOffer、TradeOrder，而非把 Enterprise/SupplierOrder 改个名字。未把旧测试成绩移植为本版本证据。
 
-参考：用户最新边界确认；归档PRD/model；小傅哥 https://bugstack.cn/md/road-map/ddd-guide-02.html；微信官方支付/退款文档见 `docs/acceptance/微信与资金上线门禁.md`。官方协议资料不代表当前项目已经获得经营资质或接口授权。
+参考：用户最新边界确认；归档PRD/model；小傅哥 https://bugstack.cn/md/road-map/ddd-guide-02.html；微信官方支付/退款与资金边界文档见 [docs/微信接入与资金边界.md](微信接入与资金边界.md)。官方协议资料不代表当前项目已经获得经营资质或接口授权。

@@ -2,25 +2,37 @@
 
 # API 契约
 
-`openapi.json`：OpenAPI3.0.3；`command-registry.json`：实际 55 个 command的Java类型和schema。
+`openapi.json`：OpenAPI 3.0.3（当前 **101 条路径 / 87 个 Schema**）；`command-registry.json`：当前 **70 个已注册写命令**的 Java 类型与 schema。
 
-生成：先`python tools/verify.py`，再`java -cp .build com.yifulu.market.verification.ApiSchemaExporter`。生成器属于验证工具，不增加生产权限。路径schema从真实路由/record反射，业务不变量仍见SDD和domain。
+生成与契约同步：直接运行 `python tools/verify.py`（自动编译、调用 `ApiSchemaExporter` 导出本目录 JSON，并调用 `tools/generate_client_contracts.py` 同步 TS/JS 客户端生成物）。生成器属于验证工具，不增加生产权限。路径 schema 从真实路由/record 反射，业务不变量仍见 SDD 与 domain。
 
 ## 核心步骤
 
 ```text
 POST /api/auth/wechat {"code":"新AppID产生的临时code"}
-GET /api/catalog?scene=CLEARANCE
+GET  /api/catalog?scene=CLEARANCE
+POST /api/commands/cart.batchChange
 POST /api/commands/checkout.preview
 POST /api/commands/order.place
 POST /api/commands/payment.create
 POST /api/wechat/prepay
-GET /api/resources/orders/{id}
+GET  /api/resources/orders/{id}
 ```
 
-所有命令除登录须Bearer，且/api/commands需要Idempotency-Key（1～100字符）。同一业务动作重试原key；网络结果未知时先查原单。跨用户不能复用key作为越权凭证。
+## 常用非命令端点与扩展能力
 
-示例清仓整批预览body（12台设备仍quantity=1）：
+- **公开只读**：`GET /api/health`、`GET /api/categories`、`GET /api/shops/{merchantId}`、`GET /api/catalog`、`GET /api/catalog/{id}`、`GET /api/media/{listingId}/{evidenceId}`
+- **批量查询与资源**：`GET /api/me`、`GET /api/dashboard`、`GET /api/cart`、`GET /api/query?view=...&scope=...&enrich=true&cursor=...`、`GET /api/resources/{kind}/{id}`
+- **自提核销与物流/面单**：`GET /api/pickup-code/{shipmentId}`、`POST /api/pickup-code/lookup`（内置 429 防爆破限流）、`GET /api/shipments/{id}/tracking`（生产未配网关 fail-closed 返回 `503`）、`POST /api/waybills/issue`
+- **合作代发供应商与对账**：`POST /api/suppliers/{id}/api-key`、`POST /api/supplier-api/shipments`（`X-Supplier-Id` + `X-Supplier-Key` 鉴权与 `externalShipmentNo` 幂等）、`GET /api/reports/supplier-reconciliation`（JSON/CSV）
+- **微信支付与非生产沙箱**：`POST /api/wechat/{prepay,query,close,refund}`、`POST /api/wechat/notify/{accountKey}`；`POST /api/wechat/simulator/pay`（仅 `LIVE_MODE=false && WECHAT_PAY_SIMULATOR_ENABLED=true` 可用，生产返回 404）
+- **自营电子发票与微信发货同步**：通过 `POST /api/commands/invoice.*`、`POST /api/commands/wechatShipping.retry` 执行
+
+## 通用协议约束
+
+所有命令除登录/注册外须携带 Bearer 会话令牌，且 `/api/commands/*` 必须提供 `Idempotency-Key`（1～100 字符）。同一业务动作重试须复用原 key；网络结果未知时先查原单。跨用户不能复用 key 作为越权凭证。
+
+示例清仓整批预览 body（12 台设备仍 `quantity=1`）：
 
 ```json
 {
@@ -29,12 +41,12 @@ GET /api/resources/orders/{id}
 }
 ```
 
-预览返回CheckoutQuote后，下单只传`{"checkoutQuoteId":"实际id"}`，不能传任意单价覆盖服务端。付款`{"orderId":"实际id","channel":"WECHAT"}`；银行channel为`BANK`；TEST仅授权财务在隔离环境验证。
+预览返回 `CheckoutQuote` 后，下单只传 `{"checkoutQuoteId":"实际id"}`，不能传任意单价覆盖服务端。付款 `{"orderId":"实际id","channel":"WECHAT"}`；银行 channel 为 `BANK`；`TEST` 仅授权财务在非生产隔离环境验证。
 
-GET /api/query支持view、scope、merchantId、state、cursor。一次至多100条；有nextCursor必须继续，不能当全量报告。商家scope=merchant，平台scope=platform均再次授权。publiccatalog筛选在分页内应用，空items可能仍有nextCursor。
+`GET /api/query` 支持 `view`、`scope`、`merchantId`、`state`、`cursor` 与 `enrich=true`（批量聚合读取以避免管理端列表 N+1）。一次至多 100 条；有 `nextCursor` 必须继续分页，不能当全量报告。商家 `scope=merchant`、供应商 `scope=supplier` 与平台 `scope=platform` 均在服务端重新校验作用域授权。
 
-证据POST evidence.upload需要`mediaType/base64/purpose`。purpose为QUALIFICATION、PRODUCT、PAYMENT、AFTERSALES。GET私密evidence须Bearer；公开图只可经`/api/media/{listingId}/{evidenceId}`且商品审核通过。不能把私密资质图片当商品图公开。
+证据 `POST /api/commands/evidence.upload` 需要 `mediaType/base64/purpose`。`purpose` 支持 `QUALIFICATION`、`PRODUCT`、`PAYMENT`、`AFTERSALES`、`INVOICE`（支持 PNG/JPEG/PDF，单文件 ≤2MB）。`GET /api/evidence/{id}` 须 Bearer 且严格校验归属与角色；公开商品图只可经 `/api/media/{listingId}/{evidenceId}` 且商品审核通过。不能把私密资质图片当商品图公开。
 
-统一响应`{requestId,data}`，错误`{requestId,code,message}`；图片返回二进制，微信通知成功204不包JSON。map中的整数不能是1.5；未知record字段拒绝。路由注册并不等于所有模式已经获权启用。
+统一响应 `{requestId,data}`，错误 `{requestId,code,message}`；图片/PDF 返回二进制，微信通知成功 `204` 不包 JSON。数值不允许浮点精度误差；未知 record 字段拒绝。路由注册并不等于所有外部通道已在生产获权启用。
 
-历史成交图片：`GET /api/order-media/{orderId}/{evidenceId}`，须Bearer且同时属于该订单固化图像清单；不因商品下架而删除买家合同证据，也不能读取无关私密资质。
+历史成交图片：`GET /api/order-media/{orderId}/{evidenceId}`，须 Bearer 且同时属于该订单固化图像清单；不因商品下架而删除买家合同证据，也不能读取无关私密资质。

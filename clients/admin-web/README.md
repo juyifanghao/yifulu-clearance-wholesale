@@ -1,51 +1,54 @@
-# 易富路双板块前端工作台
+# 易富路双板块统一 Web 前端（`clients/admin-web`）
 
-这是易富路独立交易平台的前端候选工程，覆盖：
+这是易富路独立交易平台的唯一 Web 前端源码（React 19 + TypeScript + Vite + `oxlint`），通过单一 SPA 按 URL Hash 与 `/api/me` 权限承载 **4 个独立业务工作空间**：
 
-- 平台管理端：经营概览、商家审核、清仓/批发商品审核、订单监管、售后纠纷、角色权限。
-- 商家工作台：经营概览、清仓发布、批发 SKU 与阶梯价、库存、询价、订单、售后和成员权限。
-- 买家端预览：双板块首页、搜索筛选、商品详情、进货车、结算入口、订单列表。
+- **PC 买家采购商城**（`/` 或 `#market`）：免登录直逛 1688 风格批发与清仓双板块、多规格 SKU 与阶梯价、原子批量加购进货车、结算预览与变价二次确认、买家中心（订单 / 报价与约看 / 售后 / 自营电子发票 / 本地地址簿）。
+- **商家工作台**（`#merchant`）：经营概览、清仓与批发多规格发布调价、客户询盘、快递发货与 8 位自提码单步核查、库存管理、合作代发供应商管理与对账 CSV 导出、售后与店铺/成员权限设置。
+- **合作代发供应商门户**（`#supplier`）：面向自营一件代发合作厂的隔离工作台，仅见分配给自身的脱敏派单（隐藏买家售价与内部成本），支持分批录单发货、签收前一次运单号更正与对账 CSV 导出。
+- **平台运营与财务后台**（`#platform`）：经营大盘、商家入驻与卖家身份核定、清仓/批发商品与类目审核、订单监管、争议售后仲裁、**财务与对账工作台**（银行水单核验、异常单关闭/迟付冲正、退款处理、渠道对账、自营 PDF 电子发票开具与红冲、微信发货同步重试）、动态 RBAC 权限管理与系统审计。
 
-## 本地运行
+## 本地运行与一键演示
 
-```bash
-npm install
-npm run dev -- --host 127.0.0.1
+若需连接本地真实后端与完整混合 B2B 多角色演示数据，推荐直接在仓库根目录执行：
+
+```powershell
+python tools/run_demo.py
 ```
 
-打开终端输出的本地地址：
-
-- 默认进入平台管理端。
-- `#merchant` 进入商家工作台。
-- `#buyer` 进入买家端移动体验预览。
-
-## 构建检查
+如需单独启动 Vite 前端开发服务器（在 `clients/admin-web/` 目录）：
 
 ```bash
-npm run build
+npm ci
+VITE_LIVE_MODE=true npm run dev -- --host 127.0.0.1
 ```
 
-后端同源发布时，从仓库根目录执行：
+默认打开 `/`（自动进入 PC 买家商城 `#market`），可通过 `#merchant`、`#supplier`、`#platform` 切换对应后台工作空间。
+
+## 静态检查、构建与浏览器 E2E
+
+在 `clients/admin-web/` 目录执行代码规范与类型构建检查：
+
+```bash
+npm run lint     # oxlint --deny-warnings
+npm run build    # tsc -b && vite build
+```
+
+后端同源发布时，从仓库根目录执行（自动以 `VITE_LIVE_MODE=true` 构建并同步到 `market-app/src/main/resources/static/console/`）：
 
 ```bash
 python tools/build_console.py
 ```
 
-该命令使用真实 API 模式构建，并把结果同步到后端 `static/console/`。
-`dist` 和 `static/console` 都是生成目录，不应提交。
+`dist/`、`static/console/` 与 `src/generated/contracts.ts` 均为生成物（`contracts.ts` 由 `python tools/verify.py` / `tools/generate_client_contracts.py` 从 OpenAPI 导出，切勿手改）。
 
-## 与后端连接
-
-当前没有设置 `VITE_LIVE_MODE=true` 或 `VITE_API_BASE_URL` 时使用可重复的演示数据，方便做页面和交互验收。连接本地后端时：
+运行针对四角色真实界面的无头 Chrome Playwright 行为 E2E（在仓库根目录执行）：
 
 ```bash
-VITE_LIVE_MODE=true npm run dev
+node verification/js/live-behavioral-e2e.cjs --spawn
 ```
 
-可复制 `.env.example` 为 `.env.local`，再按环境设置 `VITE_LIVE_MODE` 和 `VITE_API_BASE_URL`。
+## 与后端连接与设计约束
 
-开发服务器会把 `/api` 代理到 `http://127.0.0.1:8080`。生产构建时设置 `VITE_LIVE_MODE=true`，把 `dist` 放到后端静态资源目录，页面会同源调用 `/api`。登录、会话恢复、权限读取、商家/商品/订单/询价查询和商品审核/下架已经通过 `src/services/api.ts` 接入现有契约。页面组件不直接访问领域或数据库。
-
-## 设计约束
-
-平台和商家共用一套布局、表格、表单和反馈组件，但菜单、工作空间和数据范围分开。企业清仓与批发商品使用两套编辑流程：清仓先选择按件/整批并填写资产状态，批发先维护 SKU、起批量、购买倍数和阶梯价。前端的菜单隐藏只改善体验，最终权限和资源归属仍必须由后端按 DDD Case 重新校验。
+- 生产构建（`build_console.py`）强制设置 `VITE_LIVE_MODE=true`，关闭静态 Mock 预览并同源调用 `/api/*`；未设置 `VITE_LIVE_MODE=true` 时仅用于本地离线页面调试。
+- 所有写命令经 `src/services/api.ts` 携带 `Idempotency-Key` 调用 `POST /api/commands/{command}`，列表批量读取支持 `GET /api/query?...&enrich=true` 与游标分页。
+- 前端按 `/api/me` 动态权限码与职责分离（Maker-Checker）辅助显隐菜单与按钮，最终授权、资源归属与业务不变量全部由后端 DDD Case 强制复核。
