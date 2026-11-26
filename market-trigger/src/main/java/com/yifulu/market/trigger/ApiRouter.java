@@ -273,7 +273,7 @@ public final class ApiRouter {
                 }
             }
             if (r.method().equals("POST") && r.path().equals("/api/admin/run-jobs")) {
-                s.uow.transact(tx -> {
+                s.uow.readOnly(tx -> {
                     s.role(tx, actor, "ADMIN");
                     return null;
                 });

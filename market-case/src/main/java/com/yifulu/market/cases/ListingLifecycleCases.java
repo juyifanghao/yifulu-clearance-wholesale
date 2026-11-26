@@ -313,7 +313,7 @@ public final class ListingLifecycleCases {
                     tx.get(Merchant.class, old.merchantId()).sell(old.category());
                     var listing = tx.get(Listing.class, old.id());
                     require(!listing.state().equals("PUBLISHED"), "SUSPEND_BEFORE_REVISION");
-                    var stock = tx.get(InventoryItem.class, old.id());
+                    var stock = tx.getForUpdate(InventoryItem.class, old.id());
                     require(stock.reserved() == 0, "RESERVED_LOT_CANNOT_CHANGE");
                     require(!old.saleMode().equals("TAKE_ALL") || stock.sold() == 0, "LOT_ALREADY_SOLD");
                     require(command.expiresAt().isAfter(s.now()), "LISTING_EXPIRED");

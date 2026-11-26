@@ -182,8 +182,9 @@ public final class CoreVerification {
         }
         WholesaleOffer offer(int minimum, int step, int stock, String group, String unit) {
             var image = proof(SELLER, "PRODUCT");
-            var o = listings.wholesale(SELLER, key(), new Commands.WholesaleCreate(merchant.id(), "spu-" + sequence,
-                    "sku-" + sequence, "测试批发商品", "GENERAL", unit, minimum, step,
+            String suffix = sequence + "-" + UUID.randomUUID().toString().substring(0, 8);
+            var o = listings.wholesale(SELLER, key(), new Commands.WholesaleCreate(merchant.id(), "spu-" + suffix,
+                    "sku-" + suffix, "测试批发商品", "GENERAL", unit, minimum, step,
                     List.of(new WholesaleOffer.Tier(1, 1000), new WholesaleOffer.Tier(50, 950),
                             new WholesaleOffer.Tier(100, 900)),
                     group, Set.of(DeliveryMethod.SHIP, DeliveryMethod.PICKUP), 300, "规格与价规说明", List.of(image.id()),
@@ -2062,6 +2063,15 @@ public final class CoreVerification {
             reject("IDEMPOTENCY_CONFLICT", () -> f.fulfill.supplierApiShip(sup.id(), apiKey,
                     new Commands.SupplierApiShip(disp.id(), "ERP-PKG-1001", Map.of(drop.id(), 2), "京东物流", "JD",
                             "JD-9999")));
+            // 停用供应商时错误密钥仍先返回 UNAUTHORIZED（不泄露状态），正确密钥返回 SUPPLIER_DISABLED
+            f.suppliers.setState(SELLER, f.key(), new Commands.SupplierStateChange(sup.id(), "DISABLED", "测试停用"));
+            reject("UNAUTHORIZED", () -> f.fulfill.supplierApiShip(sup.id(), "wrong-key",
+                    new Commands.SupplierApiShip(disp.id(), "ERP-PKG-DISABLED", Map.of(drop.id(), 2), "京东物流", "JD",
+                            "JD-9998")));
+            reject("SUPPLIER_DISABLED", () -> f.fulfill.supplierApiShip(sup.id(), apiKey,
+                    new Commands.SupplierApiShip(disp.id(), "ERP-PKG-DISABLED", Map.of(drop.id(), 2), "京东物流", "JD",
+                            "JD-9998")));
+            f.suppliers.setState(SELLER, f.key(), new Commands.SupplierStateChange(sup.id(), "ACTIVE", "恢复启用"));
             // 吊销密钥后立即拒绝
             f.suppliers.revokeApiKey(SELLER, f.key(), new Commands.SupplierId(sup.id()));
             reject("UNAUTHORIZED", () -> f.fulfill.supplierApiShip(sup.id(), apiKey,

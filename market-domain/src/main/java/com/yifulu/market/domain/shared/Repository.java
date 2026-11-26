@@ -20,9 +20,16 @@ public interface Repository extends ReadRepository {
             Objects.requireNonNull(activeAt, "activeAt");
         }
     }
+    /** 显式行级排他锁读取（仅用于高竞争热写聚合，如库存/订单/资金/购物车）；禁止对共享基础资料滥用锁读。 */
+    default <T extends Aggregate> Optional<T> findForUpdate(Class<T> type, String id) {
+        return find(type, id);
+    }
+    default <T extends Aggregate> T getForUpdate(Class<T> type, String id) {
+        return findForUpdate(type, id)
+                .orElseThrow(() -> new com.yifulu.market.types.BusinessException("NOT_FOUND"));
+    }
     /** -1 表示插入；其他值表示已读版本。新版本必须大于旧版，SQL 写新版本而非自行 +1。 */
     void save(Aggregate aggregate, long expectedVersion);
-    /** 持久化唯一认领，例如外部支付流水、物理资产、报价单使用权。返回已有认领者。 */
-    Optional<String> claimOwner(String namespace, String key);
+    /** 持久化唯一认领，例如外部支付流水、物理资产、报价单使用权。 */
     void claim(String namespace, String key, String ownerId);
 }

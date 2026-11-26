@@ -57,7 +57,7 @@ public final class InvoiceCases {
     public InvoiceRequest request(Actor a, String key, Commands.InvoiceRequestCreate c) {
         return s.write(a, "RequestInvoice", key, c, InvoiceRequest.class, tx -> {
         }, tx -> {
-            var order = tx.get(TradeOrder.class, Checks.text(c.orderId(), "ORDER", 80));
+            var order = tx.getForUpdate(TradeOrder.class, Checks.text(c.orderId(), "ORDER", 80));
             s.owner(a, order);
             var merchant = tx.get(Merchant.class, order.merchantId());
             require(merchant.selfOperated(), "INVOICE_SELF_OPERATED_ONLY");
@@ -103,7 +103,7 @@ public final class InvoiceCases {
             }
 
             String invoiceId = invoiceIdForOrder(order.id());
-            var existing = tx.find(InvoiceRequest.class, invoiceId);
+            var existing = tx.findForUpdate(InvoiceRequest.class, invoiceId);
             InvoiceRequest saved;
             if (existing.isEmpty()) {
                 saved = InvoiceRequest.create(
@@ -129,11 +129,12 @@ public final class InvoiceCases {
     public InvoiceRequest issue(Actor a, String key, Commands.InvoiceIssue c) {
         return s.write(a, "IssueInvoice", key, c, InvoiceRequest.class,
                 tx -> s.platform(tx, a, "platform.payment.verify"), tx -> {
-                    var current = tx.get(InvoiceRequest.class, Checks.text(c.invoiceId(), "INVOICE", 80));
+                    var peek = tx.get(InvoiceRequest.class, Checks.text(c.invoiceId(), "INVOICE", 80));
+                    var order = tx.getForUpdate(TradeOrder.class, peek.orderId());
+                    var current = tx.getForUpdate(InvoiceRequest.class, peek.id());
                     require(!current.ownerId().equals(a.userId()) && !s.isMerchantMember(tx, a, current.merchantId()),
                             "MAKER_CHECKER_REQUIRED");
                     require(current.state().equals("REQUESTED"), "INVOICE_NOT_REQUESTED");
-                    var order = tx.get(TradeOrder.class, current.orderId());
                     require(order.paymentState().equals("PAID"), "ORDER_NOT_PAID");
                     require(order.refundBudget().held() == 0, "REFUND_IN_PROGRESS_BLOCKS_INVOICE");
                     long currentNet = Math.subtractExact(order.totalCents(), order.refundBudget().refunded());
@@ -155,7 +156,7 @@ public final class InvoiceCases {
     public InvoiceRequest reject(Actor a, String key, Commands.InvoiceReject c) {
         return s.write(a, "RejectInvoice", key, c, InvoiceRequest.class,
                 tx -> s.platform(tx, a, "platform.payment.verify"), tx -> {
-                    var current = tx.get(InvoiceRequest.class, Checks.text(c.invoiceId(), "INVOICE", 80));
+                    var current = tx.getForUpdate(InvoiceRequest.class, Checks.text(c.invoiceId(), "INVOICE", 80));
                     require(!current.ownerId().equals(a.userId()) && !s.isMerchantMember(tx, a, current.merchantId()),
                             "MAKER_CHECKER_REQUIRED");
                     var rejected = current.reject(c.reason(), s.now());
@@ -168,7 +169,7 @@ public final class InvoiceCases {
     public InvoiceRequest markRedFlushed(Actor a, String key, Commands.InvoiceMarkRedFlushed c) {
         return s.write(a, "MarkInvoiceRedFlushed", key, c, InvoiceRequest.class,
                 tx -> s.platform(tx, a, "platform.payment.verify"), tx -> {
-                    var current = tx.get(InvoiceRequest.class, Checks.text(c.invoiceId(), "INVOICE", 80));
+                    var current = tx.getForUpdate(InvoiceRequest.class, Checks.text(c.invoiceId(), "INVOICE", 80));
                     require(!current.ownerId().equals(a.userId()) && !s.isMerchantMember(tx, a, current.merchantId()),
                             "MAKER_CHECKER_REQUIRED");
                     String redNo = Checks.text(c.redFlushInvoiceNo(), "RED_FLUSH_INVOICE_NO", 80);

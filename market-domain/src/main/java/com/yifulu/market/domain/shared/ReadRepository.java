@@ -23,6 +23,10 @@ public interface ReadRepository {
 
     <T extends Aggregate> List<T> query(Class<T> type, Repository.Query query);
 
+    default Optional<String> claimOwner(String namespace, String key) {
+        throw new UnsupportedOperationException("CLAIM_OWNER_UNSUPPORTED");
+    }
+
     default List<String> searchCatalogIds(Repository.CatalogQuery query) {
         throw new UnsupportedOperationException("CATALOG_SEARCH_UNSUPPORTED");
     }

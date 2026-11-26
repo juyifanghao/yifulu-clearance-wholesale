@@ -16,7 +16,7 @@ public final class AfterSalesCases {
     public AfterSalesCase open(Actor a, String key, Commands.AfterSalesOpen c) {
         return s.write(a, "OpenAfterSalesCase", key, c, AfterSalesCase.class,
                 tx -> s.owner(a, tx.get(TradeOrder.class, c.orderId())), tx -> {
-                    var order = tx.get(TradeOrder.class, c.orderId());
+                    var order = tx.getForUpdate(TradeOrder.class, c.orderId());
                     require(order.paymentState().equals("PAID"), "ORDER_NOT_PAID");
                     s.evidence(tx, a, c.evidenceIds());
                     for (String id : c.evidenceIds())
@@ -56,8 +56,18 @@ public final class AfterSalesCases {
                 require(!after.ownerId().equals(a.userId()), "SELF_APPROVAL_FORBIDDEN");
             }
         }, tx -> {
-            var old = tx.get(AfterSalesCase.class, c.afterSalesId());
+            var peek = tx.get(AfterSalesCase.class, c.afterSalesId());
+            TradeOrder lockedOrder = !c.approve() ? tx.getForUpdate(TradeOrder.class, peek.orderId()) : null;
+            var old = tx.getForUpdate(AfterSalesCase.class, c.afterSalesId());
             boolean isPlatform = old.state().equals("DISPUTED");
+            if (isPlatform) {
+                s.platform(tx, a, "platform.aftersales.decide");
+                require(!old.ownerId().equals(a.userId()) && !s.isMerchantMember(tx, a, old.merchantId()),
+                        "SELF_ARBITRATION_FORBIDDEN");
+            } else {
+                s.merchant(tx, a, old.merchantId(), "merchant.aftersales.review");
+                require(!old.ownerId().equals(a.userId()), "SELF_APPROVAL_FORBIDDEN");
+            }
             var entry = new AfterSalesCase.TimelineEntry(s.now(), a.userId(), isPlatform ? "PLATFORM" : "MERCHANT",
                     isPlatform
                             ? (c.approve() ? "PLATFORM_ARBITRATED_APPROVE" : "PLATFORM_ARBITRATED_REJECT")
@@ -65,7 +75,7 @@ public final class AfterSalesCases {
                     old.state(), c.reason());
             var next = old.review(c.approve(), c.reason(), s.now().plus(s.settings.afterSalesReviewTtl()), entry);
             if (next.state().equals("CLOSED")) {
-                var order = tx.get(TradeOrder.class, old.orderId());
+                var order = lockedOrder;
                 tx.save(order.budget(order.refundBudget().release(old.allocation())), order.version());
             }
             tx.save(next, old.version());
@@ -79,7 +89,7 @@ public final class AfterSalesCases {
     public AfterSalesCase dispute(Actor a, String key, Commands.AfterSalesDispute c) {
         return s.write(a, "DisputeAfterSales", key, c, AfterSalesCase.class,
                 tx -> s.owner(a, tx.get(AfterSalesCase.class, c.afterSalesId())), tx -> {
-                    var old = tx.get(AfterSalesCase.class, c.afterSalesId());
+                    var old = tx.getForUpdate(AfterSalesCase.class, c.afterSalesId());
                     require(s.now().isBefore(old.reviewDeadline()), "DISPUTE_WINDOW_EXPIRED");
                     var entry = new AfterSalesCase.TimelineEntry(s.now(), a.userId(), "BUYER", "BUYER_DISPUTED",
                             "DISPUTED", c.reason());
@@ -92,11 +102,12 @@ public final class AfterSalesCases {
     public AfterSalesCase withdraw(Actor a, String key, Commands.AfterSalesId c) {
         return s.write(a, "WithdrawAfterSales", key, c, AfterSalesCase.class,
                 tx -> s.owner(a, tx.get(AfterSalesCase.class, c.afterSalesId())), tx -> {
-                    var old = tx.get(AfterSalesCase.class, c.afterSalesId());
+                    var peek = tx.get(AfterSalesCase.class, c.afterSalesId());
+                    var order = tx.getForUpdate(TradeOrder.class, peek.orderId());
+                    var old = tx.getForUpdate(AfterSalesCase.class, c.afterSalesId());
                     var entry = new AfterSalesCase.TimelineEntry(s.now(), a.userId(), "BUYER", "BUYER_WITHDREW",
                             "CLOSED", "买家主动撤回售后申请");
                     var next = old.withdraw(entry);
-                    var order = tx.get(TradeOrder.class, old.orderId());
                     tx.save(order.budget(order.refundBudget().release(old.allocation())), order.version());
                     tx.save(next, old.version());
                     s.emit(tx, a, "AfterSalesClosed", next);
@@ -106,7 +117,7 @@ public final class AfterSalesCases {
     public AfterSalesCase returnGoods(Actor a, String key, Commands.ReturnGoods c) {
         return s.write(a, "SubmitReturnShipment", key, c, AfterSalesCase.class,
                 tx -> s.owner(a, tx.get(AfterSalesCase.class, c.afterSalesId())), tx -> {
-                    var old = tx.get(AfterSalesCase.class, c.afterSalesId());
+                    var old = tx.getForUpdate(AfterSalesCase.class, c.afterSalesId());
                     var entry = new AfterSalesCase.TimelineEntry(s.now(), a.userId(), "BUYER", "RETURN_SHIPPED",
                             "RETURN_IN_TRANSIT", c.carrier() + ":" + c.trackingNo());
                     var next = old.returnGoods(c.carrier(), c.trackingNo(), entry);
@@ -121,7 +132,7 @@ public final class AfterSalesCases {
             s.merchant(tx, a, after.merchantId(), "merchant.aftersales.review");
             require(!after.ownerId().equals(a.userId()), "SELF_APPROVAL_FORBIDDEN");
         }, tx -> {
-            var old = tx.get(AfterSalesCase.class, c.afterSalesId());
+            var old = tx.getForUpdate(AfterSalesCase.class, c.afterSalesId());
             var entry = new AfterSalesCase.TimelineEntry(s.now(), a.userId(), "MERCHANT", "RETURN_INSPECTED",
                     "APPROVED", c.note());
             var next = old.inspectReturn(c.note(), entry);
@@ -141,7 +152,7 @@ public final class AfterSalesCases {
                         "MAKER_CHECKER_REQUIRED");
             }
         }, tx -> {
-            var after = tx.get(AfterSalesCase.class, c.afterSalesId());
+            var after = tx.getForUpdate(AfterSalesCase.class, c.afterSalesId());
             String refundId = "refund_" + after.id();
             var previous = tx.find(RefundOrder.class, refundId);
             if (previous.isPresent())
@@ -167,12 +178,12 @@ public final class AfterSalesCases {
         return s.write(a, "ReverseLatePayment", key, c, RefundOrder.class,
                 tx -> s.platform(tx, a, "platform.payment.verify"), tx -> {
                     Checks.text(c.reason(), "REASON", 1000);
-                    var order = tx.get(TradeOrder.class, c.orderId());
+                    var order = tx.getForUpdate(TradeOrder.class, c.orderId());
                     require(order.state().equals("PAYMENT_EXCEPTION"), "ORDER_NOT_PAYMENT_EXCEPTION");
                     require(!order.ownerId().equals(a.userId()) && !s.isMerchantMember(tx, a, order.merchantId()),
                             "MAKER_CHECKER_REQUIRED");
                     String id = "late_" + order.id();
-                    var previous = tx.find(RefundOrder.class, id);
+                    var previous = tx.findForUpdate(RefundOrder.class, id);
                     if (previous.isPresent())
                         return previous.get();
                     var payment = tx.get(PaymentOrder.class, "pay_" + order.id());
@@ -192,10 +203,12 @@ public final class AfterSalesCases {
     public RefundOrder confirmRefund(Actor a, String key, Commands.RefundConfirm c) {
         return s.write(a, "ConfirmRefundFact", key, c, RefundOrder.class,
                 tx -> s.platform(tx, a, "platform.payment.verify"), tx -> {
-                    var refund = tx.get(RefundOrder.class, c.refundId());
+                    var refundPeek = tx.get(RefundOrder.class, c.refundId());
+                    tx.getForUpdate(TradeOrder.class, refundPeek.orderId());
+                    var payment = tx.getForUpdate(PaymentOrder.class, refundPeek.paymentId());
+                    var refund = tx.getForUpdate(RefundOrder.class, c.refundId());
                     require(!refund.ownerId().equals(a.userId()) && !s.isMerchantMember(tx, a, refund.merchantId()),
                             "MAKER_CHECKER_REQUIRED");
-                    var payment = tx.get(PaymentOrder.class, refund.paymentId());
                     require(payment.channel().equals("BANK")
                             || (!s.settings.liveMode() && payment.channel().equals("TEST")),
                             "REFUND_CHANNEL_ADAPTER_REQUIRED");
@@ -203,7 +216,9 @@ public final class AfterSalesCases {
                 });
     }
     RefundOrder applyRefundFact(Repository tx, Actor a, RefundOrder refund, long amount, String external) {
-        var payment = tx.get(PaymentOrder.class, refund.paymentId());
+        var order = tx.getForUpdate(TradeOrder.class, refund.orderId());
+        var payment = tx.getForUpdate(PaymentOrder.class, refund.paymentId());
+        refund = tx.getForUpdate(RefundOrder.class, refund.id());
         require(amount == refund.amountCents(), "REFUND_FACT_MISMATCH");
         tx.claim("refundProvider", s.security.hash(payment.channel() + ":" + payment.payeeRef() + ":" + external),
                 refund.id());
@@ -212,11 +227,10 @@ public final class AfterSalesCases {
             return refund;
         }
         var next = refund.confirm(external, amount, s.now());
-        var order = tx.get(TradeOrder.class, refund.orderId());
         tx.save(payment.refund(next.amountCents()), payment.version());
         TradeOrder updatedOrder;
         if (refund.afterSalesId() != null) {
-            var after = tx.get(AfterSalesCase.class, refund.afterSalesId());
+            var after = tx.getForUpdate(AfterSalesCase.class, refund.afterSalesId());
             updatedOrder = order.budget(order.refundBudget().confirm(after.allocation()));
             tx.save(updatedOrder, order.version());
             var entry = new AfterSalesCase.TimelineEntry(s.now(), a.userId(),
@@ -227,10 +241,10 @@ public final class AfterSalesCases {
             var allocation = new RefundBudget.Allocation(budget.heldQty(), budget.heldCents(), budget.freightHeld());
             updatedOrder = order.exceptionRefunded(budget.confirm(allocation));
             tx.save(updatedOrder, order.version());
-            var hold = tx.get(com.yifulu.market.domain.inventory.StockReservation.class, order.id());
+            var hold = tx.getForUpdate(com.yifulu.market.domain.inventory.StockReservation.class, order.id());
             if (hold.state().equals("RESERVED")) {
                 for (var e : new TreeMap<>(hold.quantities()).entrySet()) {
-                    var stock = tx.get(com.yifulu.market.domain.inventory.InventoryItem.class, e.getKey());
+                    var stock = tx.getForUpdate(com.yifulu.market.domain.inventory.InventoryItem.class, e.getKey());
                     tx.save(stock.release(e.getValue()), stock.version());
                 }
                 tx.save(hold.release(), hold.version());
@@ -238,7 +252,8 @@ public final class AfterSalesCases {
         }
         syncSupplierDispatchesOnRefund(tx, a, updatedOrder);
         tx.save(next, refund.version());
-        tx.find(com.yifulu.market.domain.invoice.InvoiceRequest.class, InvoiceCases.invoiceIdForOrder(order.id()))
+        tx.findForUpdate(com.yifulu.market.domain.invoice.InvoiceRequest.class,
+                InvoiceCases.invoiceIdForOrder(order.id()))
                 .ifPresent(inv -> {
                     if (inv.state().equals("ISSUED") || inv.state().equals("RED_FLUSH_REQUIRED")) {
                         var flagged = inv.requireRedFlush("订单退款触发待红冲:" + next.id(), s.now());
@@ -264,7 +279,7 @@ public final class AfterSalesCases {
             var dispIdOpt = tx.claimOwner("orderSupplierDispatch", updatedOrder.id() + ":" + supplierId);
             if (dispIdOpt.isEmpty())
                 continue;
-            var dispatchOpt = tx.find(FulfillmentDispatch.class, dispIdOpt.get());
+            var dispatchOpt = tx.findForUpdate(FulfillmentDispatch.class, dispIdOpt.get());
             if (dispatchOpt.isEmpty())
                 continue;
             var dispatch = dispatchOpt.get();

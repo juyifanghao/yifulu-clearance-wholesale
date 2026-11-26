@@ -32,26 +32,53 @@ public final class JdbcUnitOfWork implements UnitOfWork {
     public JdbcUnitOfWork(String url, String username, String password, Codec codec) {
         this(() -> DriverManager.getConnection(url, username, password), codec, null);
     }
+    private static final int MAX_DEADLOCK_RETRIES = 3;
     @Override
     public <T> T transact(Function<Repository, T> work) {
-        try (var connection = factory.open()) {
-            connection.setAutoCommit(false);
-            connection.setReadOnly(false);
-            connection.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
-            try {
-                T result = work.apply(new Tx(connection, true));
-                connection.commit();
-                return result;
-            } catch (RuntimeException | Error e) {
+        for (int attempt = 1;; attempt++) {
+            try (var connection = factory.open()) {
+                connection.setAutoCommit(false);
+                connection.setReadOnly(false);
+                connection.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
                 try {
-                    connection.rollback();
-                } catch (SQLException rollback) {
-                    e.addSuppressed(rollback);
+                    T result = work.apply(new Tx(connection, true));
+                    connection.commit();
+                    return result;
+                } catch (RuntimeException | Error e) {
+                    try {
+                        connection.rollback();
+                    } catch (SQLException rollback) {
+                        e.addSuppressed(rollback);
+                    }
+                    if (isDeadlockConflict(e) && attempt < MAX_DEADLOCK_RETRIES && backoffDeadlock(attempt)) {
+                        continue;
+                    }
+                    throw e;
                 }
-                throw e;
+            } catch (SQLException e) {
+                if (e.getErrorCode() == 1213 && attempt < MAX_DEADLOCK_RETRIES && backoffDeadlock(attempt)) {
+                    continue;
+                }
+                throw sqlError(e);
             }
-        } catch (SQLException e) {
-            throw sqlError(e);
+        }
+    }
+    private static boolean isDeadlockConflict(Throwable t) {
+        for (Throwable cur = t; cur != null; cur = cur.getCause()) {
+            if (cur instanceof SQLException sql && sql.getErrorCode() == 1213)
+                return true;
+        }
+        return false;
+    }
+    private static boolean backoffDeadlock(int attempt) {
+        if (Thread.currentThread().isInterrupted())
+            return false;
+        try {
+            Thread.sleep(15L * attempt);
+            return true;
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+            return false;
         }
     }
     @Override
@@ -64,6 +91,13 @@ public final class JdbcUnitOfWork implements UnitOfWork {
                 T result = work.apply(new Tx(connection, false));
                 connection.rollback();
                 return result;
+            } catch (RuntimeException | Error e) {
+                try {
+                    connection.rollback();
+                } catch (SQLException rollback) {
+                    e.addSuppressed(rollback);
+                }
+                throw e;
             } finally {
                 try {
                     connection.setReadOnly(false);
@@ -86,8 +120,11 @@ public final class JdbcUnitOfWork implements UnitOfWork {
     private RuntimeException sqlError(SQLException e) {
         if (e.getSQLState() != null && e.getSQLState().startsWith("23"))
             return new BusinessException("DATABASE_CONSTRAINT_CONFLICT");
-        if (e.getErrorCode() == 1213 || e.getErrorCode() == 1205)
-            return new BusinessException("DATABASE_RETRYABLE_CONFLICT");
+        if (e.getErrorCode() == 1213 || e.getErrorCode() == 1205) {
+            var ex = new BusinessException("DATABASE_RETRYABLE_CONFLICT");
+            ex.initCause(e);
+            return ex;
+        }
         return new IllegalStateException("Database operation failed; check server-side SQLState " + e.getSQLState(), e);
     }
     private final class Tx implements Repository {
@@ -108,8 +145,17 @@ public final class JdbcUnitOfWork implements UnitOfWork {
             }
         }
         public <T extends Aggregate> Optional<T> find(Class<T> type, String id) {
+            return selectById(type, id, false);
+        }
+        @Override
+        public <T extends Aggregate> Optional<T> findForUpdate(Class<T> type, String id) {
+            if (!locking)
+                throw new UnsupportedOperationException("READ_ONLY_TRANSACTION");
+            return selectById(type, id, true);
+        }
+        private <T extends Aggregate> Optional<T> selectById(Class<T> type, String id, boolean forUpdate) {
             String sql = "SELECT payload FROM aggregate_snapshot WHERE aggregate_type=? AND aggregate_id=?"
-                    + (locking ? " FOR UPDATE" : "");
+                    + (forUpdate ? " FOR UPDATE" : "");
             try (var p = c.prepareStatement(sql)) {
                 p.setString(1, AggregateTypes.name(type));
                 p.setString(2, id);
@@ -133,15 +179,12 @@ public final class JdbcUnitOfWork implements UnitOfWork {
             }
             if (uniqueIds.isEmpty())
                 return Map.of();
-            var queryIds = new ArrayList<>(uniqueIds);
-            if (locking)
-                Collections.sort(queryIds);
-            var fetched = new HashMap<String, T>(queryIds.size());
-            for (int start = 0; start < queryIds.size(); start += 200) {
-                List<String> chunk = queryIds.subList(start, Math.min(start + 200, queryIds.size()));
+            var fetched = new HashMap<String, T>(uniqueIds.size());
+            for (int start = 0; start < uniqueIds.size(); start += 200) {
+                List<String> chunk = uniqueIds.subList(start, Math.min(start + 200, uniqueIds.size()));
                 String placeholders = String.join(",", Collections.nCopies(chunk.size(), "?"));
                 String sql = "SELECT aggregate_id, payload FROM aggregate_snapshot WHERE aggregate_type=? AND aggregate_id IN ("
-                        + placeholders + ")" + (locking ? " FOR UPDATE" : "");
+                        + placeholders + ")";
                 try (var p = c.prepareStatement(sql)) {
                     p.setString(1, typeName);
                     for (int i = 0; i < chunk.size(); i++)
@@ -183,8 +226,6 @@ public final class JdbcUnitOfWork implements UnitOfWork {
                 args.add(q.afterId());
             }
             sql.append(" ORDER BY aggregate_id LIMIT ?");
-            if (locking)
-                sql.append(" FOR UPDATE");
             try (var p = c.prepareStatement(sql.toString())) {
                 for (int i = 0; i < args.size(); i++)
                     p.setString(i + 1, args.get(i));
@@ -336,7 +377,13 @@ public final class JdbcUnitOfWork implements UnitOfWork {
                         title = off.title();
                     }
                 }
-                String upsert = "INSERT INTO catalog_projection(listing_id,scene,merchant_id,category,spu_id,sku_code,sale_mode,price_cents,available_qty,listing_state,merchant_state,expires_at_ms,title) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE scene=VALUES(scene),merchant_id=VALUES(merchant_id),category=VALUES(category),spu_id=VALUES(spu_id),sku_code=VALUES(sku_code),sale_mode=VALUES(sale_mode),price_cents=VALUES(price_cents),available_qty=VALUES(available_qty),listing_state=VALUES(listing_state),merchant_state=VALUES(merchant_state),expires_at_ms=VALUES(expires_at_ms),title=VALUES(title)";
+                String upsert = "INSERT INTO catalog_projection(listing_id,scene,merchant_id,category,spu_id,"
+                        + "sku_code,sale_mode,price_cents,available_qty,listing_state,merchant_state,expires_at_ms,"
+                        + "title) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE scene=VALUES(scene),"
+                        + "merchant_id=VALUES(merchant_id),category=VALUES(category),spu_id=VALUES(spu_id),"
+                        + "sku_code=VALUES(sku_code),sale_mode=VALUES(sale_mode),price_cents=VALUES(price_cents),"
+                        + "listing_state=VALUES(listing_state),expires_at_ms=VALUES(expires_at_ms),"
+                        + "title=VALUES(title)";
                 try (var p = c.prepareStatement(upsert)) {
                     p.setString(1, l.id());
                     p.setString(2, l.scene());
@@ -359,8 +406,7 @@ public final class JdbcUnitOfWork implements UnitOfWork {
             }
         }
         public Optional<String> claimOwner(String ns, String key) {
-            String sql = "SELECT owner_id FROM unique_claim WHERE claim_namespace=? AND claim_key=?"
-                    + (locking ? " FOR UPDATE" : "");
+            String sql = "SELECT owner_id FROM unique_claim WHERE claim_namespace=? AND claim_key=?";
             try (var p = c.prepareStatement(sql)) {
                 p.setString(1, ns);
                 p.setString(2, key);
@@ -386,6 +432,12 @@ public final class JdbcUnitOfWork implements UnitOfWork {
                 p.setString(3, owner);
                 p.executeUpdate();
             } catch (SQLException e) {
+                if (e.getSQLState() != null && e.getSQLState().startsWith("23")) {
+                    Optional<String> existing = claimOwner(ns, key);
+                    if (existing.isPresent() && existing.get().equals(owner))
+                        return;
+                    throw new BusinessException("UNIQUE_CLAIM_CONFLICT");
+                }
                 throw sqlError(e);
             }
         }

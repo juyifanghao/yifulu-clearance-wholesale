@@ -229,7 +229,7 @@ public final class CheckoutCases {
                     var quantities = new TreeMap<String, Integer>();
                     for (var line : quote.lines().stream().sorted(Comparator.comparing(OrderLine::stockId)).toList()) {
                         tx.get(Listing.class, line.listingId()).purchasable();
-                        var item = tx.get(InventoryItem.class, line.stockId());
+                        var item = tx.getForUpdate(InventoryItem.class, line.stockId());
                         var reserved = item.reserve(line.quantity());
                         tx.save(reserved, item.version());
                         quantities.put(item.id(), line.quantity());
@@ -239,7 +239,7 @@ public final class CheckoutCases {
                             lot.total(line.quantity());
                         }
                         if (!line.quotationId().isBlank()) {
-                            var q = tx.get(Quotation.class, line.quotationId());
+                            var q = tx.getForUpdate(Quotation.class, line.quotationId());
                             var lot = tx.get(ClearanceLot.class, line.stockId());
                             q.validate(a.userId(), lot.id(), lot.version(), lot.saleMode(), line.quantity(), s.now());
                             tx.claim("quotationUse", q.id(), orderId);
@@ -256,7 +256,7 @@ public final class CheckoutCases {
                             "RESERVED"), -1);
                     tx.save(order, -1);
                     if (quote.fromCart()) {
-                        var cartOpt = tx.find(Cart.class, a.userId());
+                        var cartOpt = tx.findForUpdate(Cart.class, a.userId());
                         if (cartOpt.isPresent()) {
                             var oldCart = cartOpt.get();
                             var orderedByListing = new HashMap<String, Integer>();

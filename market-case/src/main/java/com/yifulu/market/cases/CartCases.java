@@ -22,7 +22,7 @@ public final class CartCases {
     public Cart cart(Actor actor, String key, Commands.CartChange command) {
         return s.write(actor, "ChangeCart", key, command, Cart.class, tx -> {
         }, tx -> {
-            var old = tx.find(Cart.class, actor.userId()).orElse(null);
+            var old = tx.findForUpdate(Cart.class, actor.userId()).orElse(null);
             long version = old == null ? -1 : old.version();
             require(version == command.expectedVersion(), "VERSION_CONFLICT");
             var listing = tx.get(Listing.class, command.listingId());
@@ -68,7 +68,7 @@ public final class CartCases {
         }, tx -> {
             require(command.items() != null && !command.items().isEmpty() && command.items().size() <= 100,
                     "INVALID_CART_BATCH");
-            var old = tx.find(Cart.class, actor.userId()).orElse(null);
+            var old = tx.findForUpdate(Cart.class, actor.userId()).orElse(null);
             long oldVersion = old == null ? -1L : old.version();
             if (command.expectedVersion() != null) {
                 require(oldVersion == command.expectedVersion(), "VERSION_CONFLICT");

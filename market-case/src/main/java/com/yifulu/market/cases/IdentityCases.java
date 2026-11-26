@@ -57,7 +57,7 @@ public final class IdentityCases {
     public LoginResult login(String login, String password) {
         String normalized = normalize(login);
         Checks.text(password, "PASSWORD", 200);
-        UserAccount user = s.uow.transact(tx -> {
+        UserAccount user = s.uow.readOnly(tx -> {
             String id = tx.claimOwner("login", normalized)
                     .orElseThrow(() -> new BusinessException("INVALID_CREDENTIALS"));
             return tx.get(UserAccount.class, id);
