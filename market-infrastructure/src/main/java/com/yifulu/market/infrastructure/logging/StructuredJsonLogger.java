@@ -6,6 +6,7 @@ import java.io.StringWriter;
 import java.sql.SQLException;
 import java.time.Clock;
 import java.util.ArrayList;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -13,10 +14,11 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Consumer;
+import java.util.regex.Pattern;
 
 /**
  * 纯 JDK 结构化单行 JSON 日志实现，供本地 JDK 宿主与无框架验收套件使用；
- * Spring Boot 正式宿主由 Slf4jDiagnosticLogAdapter 委托 SLF4J + MDC 输出。
+ * Spring Boot 正式宿主由 Slf4jDiagnosticLogAdapter 委托 SLF4J + MDC 输出，并复用本类的字段与异常栈脱敏器。
  */
 public final class StructuredJsonLogger implements DiagnosticLogPort {
     private static final int MAX_STACK_CHARS = 16_384;
@@ -27,6 +29,23 @@ public final class StructuredJsonLogger implements DiagnosticLogPort {
     private static final List<String> SUBSTRING_REDACTED_TOKENS = List.of(
             "password", "secret", "token", "apikey", "privatekey", "authorization",
             "pickupcode", "pickuphash", "jdbcurl", "v3key", "authcode", "wechatcode", "verifycode", "oauthcode");
+
+    private static final Pattern PEM_BLOCK_PATTERN = Pattern.compile(
+            "-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\\s\\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----");
+    private static final Pattern URI_USERINFO_PATTERN = Pattern.compile(
+            "((?:jdbc:)?[a-zA-Z][a-zA-Z0-9+.-]*://)([^\\s/@\"']+):([^\\s@\"']+)@");
+    private static final Pattern JDBC_QUERY_PATTERN = Pattern.compile(
+            "(jdbc:[a-zA-Z0-9]+://[^\\s?\"']+)\\?([^\\s\"')\\]]+)");
+    private static final Pattern AUTH_SCHEME_PATTERN = Pattern.compile(
+            "(?i)\\b(Bearer|Basic|WECHATPAY2-SHA256-RSA2048)\\s+([^\\s\"',;)\\]]+)");
+    private static final Pattern JSON_SECRET_KV_PATTERN = Pattern.compile(
+            "(?i)\"([a-z0-9_.-]*(?:password|passwd|pwd|secret|token|apikey|api_key|privatekey|private_key|"
+                    + "v3key|v3_key|pickupcode|pickup_code|authcode|wechatcode|verifycode|oauthcode|openid|"
+                    + "authorization|cookie|x-supplier-key)[a-z0-9_.-]*)\"\\s*:\\s*\"([^\"]*)\"");
+    private static final Pattern TEXT_SECRET_KV_PATTERN = Pattern.compile(
+            "(?i)\\b([a-z0-9_.-]*(?:password|passwd|pwd|secret|token|apikey|api_key|privatekey|private_key|"
+                    + "v3key|v3_key|pickupcode|pickup_code|authcode|wechatcode|verifycode|oauthcode|"
+                    + "x-supplier-key|authorization))[ \\t]*([=:])[ \\t]*([^\\s&,;\"')\\]]+)");
 
     private final Clock clock;
     private final Consumer<String> sink;
@@ -65,7 +84,7 @@ public final class StructuredJsonLogger implements DiagnosticLogPort {
         if (error != null) {
             root.put("exception", error.getClass().getName());
             if (error.getMessage() != null && !error.getMessage().isBlank()) {
-                root.put("errorMessage", error.getMessage());
+                root.put("errorMessage", redactSensitiveText(error.getMessage()));
             }
             SQLException sql = findSqlException(error);
             if (sql != null) {
@@ -74,9 +93,84 @@ public final class StructuredJsonLogger implements DiagnosticLogPort {
                 }
                 root.put("sqlErrorCode", sql.getErrorCode());
             }
-            root.put("stackTrace", formatStackTrace(error));
+            root.put("stackTrace", formatStackTrace(sanitizeThrowable(error)));
         }
         sink.accept(encodeJsonObject(root));
+    }
+
+    public static String redactSensitiveText(String text) {
+        if (text == null || text.isEmpty()) {
+            return text;
+        }
+        String scrubbed = PEM_BLOCK_PATTERN.matcher(text).replaceAll("[REDACTED_PRIVATE_KEY]");
+        scrubbed = URI_USERINFO_PATTERN.matcher(scrubbed).replaceAll("$1[REDACTED]@");
+        scrubbed = JDBC_QUERY_PATTERN.matcher(scrubbed).replaceAll("$1?[REDACTED_JDBC_PARAMS]");
+        scrubbed = AUTH_SCHEME_PATTERN.matcher(scrubbed).replaceAll("$1 [REDACTED]");
+        scrubbed = JSON_SECRET_KV_PATTERN.matcher(scrubbed).replaceAll("\"$1\":\"[REDACTED]\"");
+        scrubbed = TEXT_SECRET_KV_PATTERN.matcher(scrubbed).replaceAll("$1$2[REDACTED]");
+        return scrubbed;
+    }
+
+    /**
+     * 克隆异常链（含 cause 与 suppressed，带环检测），保留原始异常类名与完整调用栈帧，
+     * 同时对每一层异常消息执行敏感凭证脱敏，避免驱动/网关异常将口令或密钥写入日志。
+     */
+    public static Throwable sanitizeThrowable(Throwable error) {
+        if (error == null) {
+            return null;
+        }
+        return sanitizeThrowableRecursive(error, new IdentityHashMap<>(), 0);
+    }
+
+    private static Throwable sanitizeThrowableRecursive(Throwable error,
+            IdentityHashMap<Throwable, Throwable> seen, int depth) {
+        if (error == null || depth >= 16) {
+            return null;
+        }
+        Throwable existing = seen.get(error);
+        if (existing != null) {
+            return existing;
+        }
+        String redactedMsg = redactSensitiveText(error.getMessage());
+        var proxy = new SanitizedThrowable(error.getClass().getName(), redactedMsg, error.getStackTrace());
+        seen.put(error, proxy);
+        Throwable cause = error.getCause();
+        if (cause != null && cause != error && !seen.containsKey(cause)) {
+            Throwable cleanCause = sanitizeThrowableRecursive(cause, seen, depth + 1);
+            if (cleanCause != null) {
+                proxy.initCause(cleanCause);
+            }
+        }
+        for (Throwable sup : error.getSuppressed()) {
+            if (sup != null && !seen.containsKey(sup)) {
+                Throwable cleanSup = sanitizeThrowableRecursive(sup, seen, depth + 1);
+                if (cleanSup != null) {
+                    proxy.addSuppressed(cleanSup);
+                }
+            }
+        }
+        return proxy;
+    }
+
+    private static final class SanitizedThrowable extends Throwable {
+        private final String originalClassName;
+
+        SanitizedThrowable(String originalClassName, String sanitizedMessage, StackTraceElement[] stack) {
+            super(sanitizedMessage);
+            this.originalClassName = originalClassName;
+            setStackTrace(stack == null ? new StackTraceElement[0] : stack);
+        }
+
+        @Override
+        public Throwable fillInStackTrace() {
+            return this;
+        }
+
+        @Override
+        public String toString() {
+            String msg = getLocalizedMessage();
+            return (msg == null || msg.isEmpty()) ? originalClassName : originalClassName + ": " + msg;
+        }
     }
 
     public static Map<String, Object> sanitizeFields(Map<String, Object> fields) {
@@ -142,6 +236,9 @@ public final class StructuredJsonLogger implements DiagnosticLogPort {
             }
             return list;
         }
+        if (value instanceof CharSequence cs) {
+            return redactSensitiveText(cs.toString());
+        }
         return value;
     }
 
@@ -151,7 +248,7 @@ public final class StructuredJsonLogger implements DiagnosticLogPort {
         }
         Object clean = sanitizeValue(value, 0);
         String raw = clean instanceof Map<?, ?> map ? encodeJsonObject(castStringMap(map)) : clean.toString();
-        return raw.replace("\r", "\\r").replace("\n", "\\n");
+        return redactSensitiveText(raw).replace("\r", "\\r").replace("\n", "\\n");
     }
 
     private static Map<String, Object> castStringMap(Map<?, ?> map) {

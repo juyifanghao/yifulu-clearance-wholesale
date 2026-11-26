@@ -206,5 +206,38 @@ class MarketApplicationTests {
         Map<String, String> resolved = MarketConfiguration.resolveEnvironment(mockEnv);
         assertEquals("s3cr3t${UNSET_PLACEHOLDER}${PORT}!", resolved.get("DB_PASSWORD"));
         assertEquals("${ANOTHER_UNSET_VAR}", resolved.get("UNRELATED_HOST_VAR"));
+
+        // 校验 Slf4jDiagnosticLogAdapter 对 Throwable 异常消息与嵌套堆栈中的凭证执行脱敏
+        var logbackLogger = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory
+                .getLogger("com.yifulu.market.diagnostic");
+        var listAppender = new ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>();
+        listAppender.start();
+        logbackLogger.addAppender(listAppender);
+        try {
+            var slf4jAdapter = new Slf4jDiagnosticLogAdapter();
+            var sqlErr = new java.sql.SQLException(
+                    "Pool connect error jdbc:mysql://app:RawSqlPass111@127.0.0.1:3306/db?password=QuerySqlPass222",
+                    "28000", 1045);
+            var httpErr = new IllegalStateException(
+                    "WeChat HTTP failed Authorization: Bearer RawBearer333 access_token=RawWxTok444 "
+                            + "{\"api_key\":\"RawApiKey555\"}",
+                    sqlErr);
+            slf4jAdapter.error("http.internal_error", Map.of("requestId", "req-slf4j-redact"), httpErr);
+
+            assertEquals(1, listAppender.list.size());
+            var event = listAppender.list.get(0);
+            assertEquals("28000", event.getMDCPropertyMap().get("sqlState"));
+            assertEquals("1045", event.getMDCPropertyMap().get("sqlErrorCode"));
+            String renderedProxy = ch.qos.logback.classic.spi.ThrowableProxyUtil.asString(event.getThrowableProxy());
+            assertTrue(renderedProxy.contains("java.lang.IllegalStateException"));
+            assertTrue(renderedProxy.contains("java.sql.SQLException"));
+            for (String secret : List.of("RawSqlPass111", "QuerySqlPass222", "RawBearer333", "RawWxTok444",
+                    "RawApiKey555")) {
+                assertFalse(renderedProxy.contains(secret), "Leaked secret in SLF4J stack trace: " + secret);
+            }
+        } finally {
+            logbackLogger.detachAppender(listAppender);
+            listAppender.stop();
+        }
     }
 }

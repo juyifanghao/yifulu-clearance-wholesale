@@ -3597,8 +3597,15 @@ public final class CoreVerification {
             var jsonLogger = new com.yifulu.market.infrastructure.logging.StructuredJsonLogger(f.time, emitted::add);
             var loggedSupport = new CaseSupport(f.s.uow, f.json, f.s.security, f.time, f.s.settings, jsonLogger);
 
-            // 1) 结构化日志递归脱敏（含 snake_case / 嵌套 Map）、保留键防覆盖、SQLState 提取与完整堆栈保留
-            var sqlCause = new java.sql.SQLException("Lock wait timeout", "40001", 1205);
+            // 1) 结构化日志递归脱敏（字段 + 异常消息/嵌套 cause/suppressed 堆栈）、保留键防覆盖与 SQLState 提取
+            var sqlCause = new java.sql.SQLException(
+                    "Connect failed jdbc:mysql://root:DbUrlPass99@10.0.0.8:3306/market?user=root&password=JdbcSecret88",
+                    "40001", 1205);
+            sqlCause.addSuppressed(new RuntimeException(
+                    "Gateway body {\"api_key\":\"ErpKeySecret77\",\"access_token\":\"WxTokSecret66\"} "
+                            + "-----BEGIN PRIVATE KEY-----\nMIIEvAIBADANBgkqhkiG9w0BAQEFAASCBKY=\n-----END PRIVATE KEY-----"));
+            var wrapper = new IllegalStateException(
+                    "Upstream rejected Authorization: Bearer LiveTok55 x-supplier-key=SupKey44", sqlCause);
             var fields = new LinkedHashMap<String, Object>();
             fields.put("requestId", "req-log-01");
             fields.put("password", "SuperSecret123!");
@@ -3607,24 +3614,26 @@ public final class CoreVerification {
             fields.put("event", "spoofed.event");
             fields.put("level", "DEBUG");
             fields.put("nested", Map.of("access_token", "tok_nested_secret", "safeKey", "okVal"));
-            jsonLogger.error("db.probe_test", fields, new IllegalStateException("wrapper", sqlCause));
+            jsonLogger.error("db.probe_test", fields, wrapper);
             eq(emitted.size(), 1);
-            yes(emitted.get(0).contains("\"level\":\"ERROR\""));
-            yes(emitted.get(0).contains("\"event\":\"db.probe_test\""));
-            yes(emitted.get(0).contains("\"field_event\":\"spoofed.event\""));
-            yes(emitted.get(0).contains("\"field_level\":\"DEBUG\""));
-            yes(emitted.get(0).contains("\"sqlState\":\"40001\""));
-            yes(emitted.get(0).contains("\"sqlErrorCode\":1205"));
-            yes(emitted.get(0).contains("\"password\":\"[REDACTED]\""));
-            yes(emitted.get(0).contains("\"wechat_api_v3_key\":\"[REDACTED]\""));
-            yes(emitted.get(0).contains("\"jdbc_url\":\"[REDACTED]\""));
-            yes(emitted.get(0).contains("\"access_token\":\"[REDACTED]\""));
-            yes(emitted.get(0).contains("\"safeKey\":\"okVal\""));
-            yes(!emitted.get(0).contains("SuperSecret123!"));
-            yes(!emitted.get(0).contains("V3KeySecret!"));
-            yes(!emitted.get(0).contains("inlineSecret"));
-            yes(!emitted.get(0).contains("tok_nested_secret"));
-            yes(emitted.get(0).contains("IllegalStateException"));
+            String line0 = emitted.get(0);
+            yes(line0.contains("\"level\":\"ERROR\""));
+            yes(line0.contains("\"event\":\"db.probe_test\""));
+            yes(line0.contains("\"field_event\":\"spoofed.event\""));
+            yes(line0.contains("\"field_level\":\"DEBUG\""));
+            yes(line0.contains("\"sqlState\":\"40001\""));
+            yes(line0.contains("\"sqlErrorCode\":1205"));
+            yes(line0.contains("\"password\":\"[REDACTED]\""));
+            yes(line0.contains("\"wechat_api_v3_key\":\"[REDACTED]\""));
+            yes(line0.contains("\"jdbc_url\":\"[REDACTED]\""));
+            yes(line0.contains("\"access_token\":\"[REDACTED]\""));
+            yes(line0.contains("\"safeKey\":\"okVal\""));
+            yes(line0.contains("IllegalStateException") && line0.contains("java.sql.SQLException"));
+            for (String leaked : List.of("SuperSecret123!", "V3KeySecret!", "inlineSecret", "tok_nested_secret",
+                    "DbUrlPass99", "JdbcSecret88", "ErpKeySecret77", "WxTokSecret66", "MIIEvAIBADAN", "LiveTok55",
+                    "SupKey44")) {
+                yes(!line0.contains(leaked));
+            }
 
             // 2) ApiRouter X-Request-Id 透传与非法头过滤 + 500 内部异常结构化堆栈记录 + /api/health 真实探活 503
             emitted.clear();

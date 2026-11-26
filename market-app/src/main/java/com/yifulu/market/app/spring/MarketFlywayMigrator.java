@@ -5,28 +5,50 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import javax.sql.DataSource;
 import org.flywaydb.core.Flyway;
+import org.flywaydb.core.api.FlywayException;
 import org.flywaydb.core.api.output.MigrateResult;
 
 /**
  * MySQL Flyway 迁移托管器：
  * 1. 空库从 V1 完整执行至最新迁移；
- * 2. 已手工执行过 V1~V3 的纯净存量 v2.1 库（仅含已知 v2.1 表且含 market_schema_history）自动按
- *    market_schema_history 最大版本 baseline 接管，并继续执行后续新迁移；
- * 3. 非空且含陌生表或无合法 market_schema_history 的数据库（如误连旧 v1.7 库）保持 baselineOnMigrate=false 拒绝覆盖。
+ * 2. 已手工执行过 V1~V3 的纯净存量 v2.1 库（表名白名单 + 实际列集合 + 主键列序 + 关键二级索引全部与
+ *    market_schema_history 版本严格匹配）自动按对应版本 baseline 接管，并继续执行后续新迁移；
+ * 3. 非空且含陌生表、无 market_schema_history、或历史版本号与实际列/索引结构漂移（半迁移损坏）的数据库
+ *    严格拒绝自动 baseline 并抛出 FlywayException（fail-closed）。
  */
 public final class MarketFlywayMigrator {
     private static final String DEFAULT_LOCATION = "classpath:db/migration";
     private static final int MAX_LEGACY_SCHEMA_VERSION = 3;
     private static final Set<String> KNOWN_V21_TABLES = Set.of(
             "aggregate_snapshot", "unique_claim", "market_schema_history", "catalog_projection");
+
+    private static final Set<String> V1_AGGREGATE_COLUMNS = Set.of(
+            "aggregate_type", "aggregate_id", "owner_id", "merchant_id", "aggregate_state", "version", "payload");
+    private static final List<String> V1_AGGREGATE_PK = List.of("aggregate_type", "aggregate_id");
+    private static final Set<String> V1_AGGREGATE_INDEXES = Set.of("primary", "ix_owner", "ix_merchant", "ix_state");
+
+    private static final Set<String> V1_CLAIM_COLUMNS = Set.of("claim_namespace", "claim_key", "owner_id");
+    private static final List<String> V1_CLAIM_PK = List.of("claim_namespace", "claim_key");
+
+    private static final Set<String> V1_HISTORY_COLUMNS = Set.of("version", "description", "installed_at");
+    private static final List<String> V1_HISTORY_PK = List.of("version");
+
+    private static final Set<String> V2_CATALOG_COLUMNS = Set.of(
+            "listing_id", "scene", "merchant_id", "category", "spu_id", "sku_code", "sale_mode",
+            "price_cents", "available_qty", "listing_state", "merchant_state", "expires_at_ms", "title");
+    private static final List<String> V2_CATALOG_PK = List.of("listing_id");
+    private static final Set<String> V2_CATALOG_INDEXES = Set.of(
+            "primary", "ix_catalog_public", "ix_catalog_merchant", "ix_catalog_spu");
 
     private MarketFlywayMigrator() {
     }
@@ -57,7 +79,7 @@ public final class MarketFlywayMigrator {
         if (plan.baselineOnMigrate()) {
             config.baselineOnMigrate(true)
                     .baselineVersion(String.valueOf(plan.legacyVersion()))
-                    .baselineDescription("Adopt existing market_schema_history V" + plan.legacyVersion());
+                    .baselineDescription("Adopt verified market_schema_history V" + plan.legacyVersion());
         } else {
             config.baselineOnMigrate(false);
         }
@@ -83,20 +105,65 @@ public final class MarketFlywayMigrator {
                     || !tables.contains("unique_claim") || !KNOWN_V21_TABLES.containsAll(tables)) {
                 return new BaselinePlan(false, 0);
             }
+            int maxVer;
             try (PreparedStatement ps = conn.prepareStatement(
                     "SELECT COALESCE(MAX(version), 0) FROM market_schema_history");
                     ResultSet rs = ps.executeQuery()) {
-                int maxVer = rs.next() ? rs.getInt(1) : 0;
-                if (maxVer < 1 || maxVer > MAX_LEGACY_SCHEMA_VERSION) {
-                    return new BaselinePlan(false, 0);
-                }
-                if (maxVer >= 2 && !tables.contains("catalog_projection")) {
-                    return new BaselinePlan(false, 0);
-                }
-                return new BaselinePlan(true, maxVer);
+                maxVer = rs.next() ? rs.getInt(1) : 0;
             }
+            if (maxVer < 1 || maxVer > MAX_LEGACY_SCHEMA_VERSION) {
+                return new BaselinePlan(false, 0);
+            }
+            verifyLegacySchemaIntegrity(conn, tables, maxVer);
+            return new BaselinePlan(true, maxVer);
         } catch (SQLException e) {
             throw new IllegalStateException("Failed to inspect MySQL schema before Flyway migration", e);
+        }
+    }
+
+    private static void verifyLegacySchemaIntegrity(Connection conn, Set<String> tables, int maxVer)
+            throws SQLException {
+        requireColumnsAndIndexes(conn, maxVer, "aggregate_snapshot", V1_AGGREGATE_COLUMNS, V1_AGGREGATE_PK,
+                V1_AGGREGATE_INDEXES);
+        requireColumnsAndIndexes(conn, maxVer, "unique_claim", V1_CLAIM_COLUMNS, V1_CLAIM_PK, Set.of("primary"));
+        requireColumnsAndIndexes(conn, maxVer, "market_schema_history", V1_HISTORY_COLUMNS, V1_HISTORY_PK,
+                Set.of("primary"));
+
+        if (maxVer >= 2 || tables.contains("catalog_projection")) {
+            if (!tables.contains("catalog_projection")) {
+                throw new FlywayException(
+                        "Legacy schema drift: market_schema_history=" + maxVer + " but catalog_projection is missing");
+            }
+            requireColumnsAndIndexes(conn, maxVer, "catalog_projection", V2_CATALOG_COLUMNS, V2_CATALOG_PK,
+                    V2_CATALOG_INDEXES);
+        }
+
+        if (maxVer >= 3) {
+            Set<String> aggCols = listColumnsLowerCase(conn, "aggregate_snapshot");
+            if (!aggCols.contains("payload_schema_version")) {
+                throw new FlywayException(
+                        "Legacy schema drift: market_schema_history=" + maxVer
+                                + " but aggregate_snapshot.payload_schema_version is missing");
+            }
+        }
+    }
+
+    private static void requireColumnsAndIndexes(Connection conn, int maxVer, String table,
+            Set<String> requiredColumns, List<String> expectedPk, Set<String> requiredIndexes) throws SQLException {
+        Set<String> actualColumns = listColumnsLowerCase(conn, table);
+        if (!actualColumns.containsAll(requiredColumns)) {
+            throw new FlywayException("Legacy schema drift: market_schema_history=" + maxVer + " table " + table
+                    + " missing required columns; actual=" + actualColumns);
+        }
+        List<String> actualPk = listPrimaryKeyColumnsLowerCase(conn, table);
+        if (!actualPk.equals(expectedPk)) {
+            throw new FlywayException("Legacy schema drift: market_schema_history=" + maxVer + " table " + table
+                    + " primary key mismatch; expected=" + expectedPk + " actual=" + actualPk);
+        }
+        Set<String> actualIndexes = listIndexNamesLowerCase(conn, table);
+        if (!actualIndexes.containsAll(requiredIndexes)) {
+            throw new FlywayException("Legacy schema drift: market_schema_history=" + maxVer + " table " + table
+                    + " missing required indexes; actual=" + actualIndexes);
         }
     }
 
@@ -113,5 +180,59 @@ public final class MarketFlywayMigrator {
             }
         }
         return tables;
+    }
+
+    private static Set<String> listColumnsLowerCase(Connection conn, String table) throws SQLException {
+        var cols = new LinkedHashSet<String>();
+        try (PreparedStatement ps = conn.prepareStatement(
+                "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?")) {
+            ps.setString(1, table);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    String col = rs.getString(1);
+                    if (col != null) {
+                        cols.add(col.toLowerCase(Locale.ROOT));
+                    }
+                }
+            }
+        }
+        return cols;
+    }
+
+    private static List<String> listPrimaryKeyColumnsLowerCase(Connection conn, String table) throws SQLException {
+        var pk = new ArrayList<String>();
+        try (PreparedStatement ps = conn.prepareStatement(
+                "SELECT COLUMN_NAME FROM information_schema.STATISTICS "
+                        + "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND INDEX_NAME = 'PRIMARY' "
+                        + "ORDER BY SEQ_IN_INDEX ASC")) {
+            ps.setString(1, table);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    String col = rs.getString(1);
+                    if (col != null) {
+                        pk.add(col.toLowerCase(Locale.ROOT));
+                    }
+                }
+            }
+        }
+        return pk;
+    }
+
+    private static Set<String> listIndexNamesLowerCase(Connection conn, String table) throws SQLException {
+        var idx = new LinkedHashSet<String>();
+        try (PreparedStatement ps = conn.prepareStatement(
+                "SELECT DISTINCT INDEX_NAME FROM information_schema.STATISTICS "
+                        + "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?")) {
+            ps.setString(1, table);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    String name = rs.getString(1);
+                    if (name != null) {
+                        idx.add(name.toLowerCase(Locale.ROOT));
+                    }
+                }
+            }
+        }
+        return idx;
     }
 }

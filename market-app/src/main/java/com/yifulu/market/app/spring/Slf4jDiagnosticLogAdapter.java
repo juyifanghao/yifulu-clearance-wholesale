@@ -12,7 +12,8 @@ import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
 
 /**
- * Spring 正式宿主诊断日志适配器：将递归脱敏后的结构化字段注入 SLF4J MDC，并向 Logback 传递完整异常链与 SQLState。
+ * Spring 正式宿主诊断日志适配器：将递归脱敏后的结构化字段注入 SLF4J MDC，
+ * 并通过 sanitizeThrowable 对异常链消息脱敏后再交由 Logback 输出完整栈帧与 SQLState。
  */
 public final class Slf4jDiagnosticLogAdapter implements DiagnosticLogPort {
     private static final Logger LOGGER = LoggerFactory.getLogger("com.yifulu.market.diagnostic");
@@ -26,10 +27,11 @@ public final class Slf4jDiagnosticLogAdapter implements DiagnosticLogPort {
 
     @Override
     public void warn(String event, Map<String, Object> fields, Throwable error) {
+        Throwable safeError = StructuredJsonLogger.sanitizeThrowable(error);
         withMdc(event, fields, error, () -> {
             String msg = StructuredJsonLogger.sanitizeSingleLine(event == null ? "diagnostic.warn" : event);
-            if (error != null) {
-                LOGGER.warn(msg, error);
+            if (safeError != null) {
+                LOGGER.warn(msg, safeError);
             } else {
                 LOGGER.warn(msg);
             }
@@ -38,17 +40,18 @@ public final class Slf4jDiagnosticLogAdapter implements DiagnosticLogPort {
 
     @Override
     public void error(String event, Map<String, Object> fields, Throwable error) {
+        Throwable safeError = StructuredJsonLogger.sanitizeThrowable(error);
         withMdc(event, fields, error, () -> {
             String msg = StructuredJsonLogger.sanitizeSingleLine(event == null ? "diagnostic.error" : event);
-            if (error != null) {
-                LOGGER.error(msg, error);
+            if (safeError != null) {
+                LOGGER.error(msg, safeError);
             } else {
                 LOGGER.error(msg);
             }
         });
     }
 
-    private static void withMdc(String event, Map<String, Object> fields, Throwable error, Runnable action) {
+    private static void withMdc(String event, Map<String, Object> fields, Throwable rawErrorForSql, Runnable action) {
         Map<String, String> previous = MDC.getCopyOfContextMap();
         var addedKeys = new ArrayList<String>();
         try {
@@ -61,8 +64,8 @@ public final class Slf4jDiagnosticLogAdapter implements DiagnosticLogPort {
                 });
             }
             putMdc(addedKeys, "event", StructuredJsonLogger.sanitizeSingleLine(event == null ? "unknown" : event));
-            if (error != null) {
-                SQLException sql = StructuredJsonLogger.findSqlException(error);
+            if (rawErrorForSql != null) {
+                SQLException sql = StructuredJsonLogger.findSqlException(rawErrorForSql);
                 if (sql != null) {
                     if (sql.getSQLState() != null) {
                         putMdc(addedKeys, "sqlState", StructuredJsonLogger.sanitizeSingleLine(sql.getSQLState()));

@@ -116,6 +116,68 @@ class FlywayMySqlIT {
                     assertThrows(FlywayException.class,
                             () -> MarketFlywayMigrator.migrate(foreignPool, log, "classpath:db/migration"));
                 }
+
+                // 6) 历史版本与实际列/索引漂移 & 半迁移恢复校验
+                String driftV3Db = "yifulu_fw_drift3_" + suffix + "_test";
+                String driftIdxDb = "yifulu_fw_drift2_" + suffix + "_test";
+                String partialV3Db = "yifulu_fw_part3_" + suffix + "_test";
+                String corruptV2Db = "yifulu_fw_bad2_" + suffix + "_test";
+                recreateDatabase(admin, driftV3Db);
+                recreateDatabase(admin, driftIdxDb);
+                recreateDatabase(admin, partialV3Db);
+                recreateDatabase(admin, corruptV2Db);
+                try {
+                    // 6a) market_schema_history=3 但缺少 payload_schema_version 列 -> 必须拒绝虚假 baseline=3
+                    try (HikariDataSource driftV3Pool = pool(prefixUrl + driftV3Db + querySuffix, user, password)) {
+                        executeClasspathSql(driftV3Pool, "db/migration/V1__market_aggregate_store.sql");
+                        executeClasspathSql(driftV3Pool, "db/migration/V2__catalog_search_projection.sql");
+                        try (Connection c = driftV3Pool.getConnection(); Statement st = c.createStatement()) {
+                            st.execute("INSERT INTO market_schema_history(version, description) VALUES (3, 'forged')");
+                        }
+                        assertThrows(FlywayException.class,
+                                () -> MarketFlywayMigrator.migrate(driftV3Pool, log, "classpath:db/migration"));
+                    }
+
+                    // 6b) market_schema_history=2 但关键索引 ix_catalog_public 被误删 -> 必须拒绝漂移库接管
+                    try (HikariDataSource driftIdxPool = pool(prefixUrl + driftIdxDb + querySuffix, user, password)) {
+                        executeClasspathSql(driftIdxPool, "db/migration/V1__market_aggregate_store.sql");
+                        executeClasspathSql(driftIdxPool, "db/migration/V2__catalog_search_projection.sql");
+                        try (Connection c = driftIdxPool.getConnection(); Statement st = c.createStatement()) {
+                            st.execute("ALTER TABLE catalog_projection DROP INDEX ix_catalog_public");
+                        }
+                        assertThrows(FlywayException.class,
+                                () -> MarketFlywayMigrator.migrate(driftIdxPool, log, "classpath:db/migration"));
+                    }
+
+                    // 6c) V3 半迁移中断（列已加成功但未写 version=3 记录，history 停在 2）-> 自动按 2 接管并幂等跑完 V3
+                    try (HikariDataSource partialV3Pool = pool(prefixUrl + partialV3Db + querySuffix, user, password)) {
+                        executeClasspathSql(partialV3Pool, "db/migration/V1__market_aggregate_store.sql");
+                        executeClasspathSql(partialV3Pool, "db/migration/V2__catalog_search_projection.sql");
+                        try (Connection c = partialV3Pool.getConnection(); Statement st = c.createStatement()) {
+                            st.execute(
+                                    "ALTER TABLE aggregate_snapshot ADD COLUMN payload_schema_version INT NOT NULL DEFAULT 1");
+                        }
+                        MigrateResult healed = MarketFlywayMigrator.migrate(partialV3Pool, log,
+                                "classpath:db/migration");
+                        assertEquals(1, healed.migrationsExecuted);
+                        assertEquals("3", healed.targetSchemaVersion);
+                    }
+
+                    // 6d) V2 残缺建表（history=1，但残留缺列的 catalog_projection）-> 必须拒绝自动 baseline，防止 IF NOT EXISTS 掩盖残表
+                    try (HikariDataSource corruptV2Pool = pool(prefixUrl + corruptV2Db + querySuffix, user, password)) {
+                        executeClasspathSql(corruptV2Pool, "db/migration/V1__market_aggregate_store.sql");
+                        try (Connection c = corruptV2Pool.getConnection(); Statement st = c.createStatement()) {
+                            st.execute("CREATE TABLE catalog_projection (listing_id VARCHAR(100) PRIMARY KEY)");
+                        }
+                        assertThrows(FlywayException.class,
+                                () -> MarketFlywayMigrator.migrate(corruptV2Pool, log, "classpath:db/migration"));
+                    }
+                } finally {
+                    dropDatabaseQuietly(admin, driftV3Db);
+                    dropDatabaseQuietly(admin, driftIdxDb);
+                    dropDatabaseQuietly(admin, partialV3Db);
+                    dropDatabaseQuietly(admin, corruptV2Db);
+                }
             } finally {
                 dropDatabaseQuietly(admin, coldDb);
                 dropDatabaseQuietly(admin, v2Db);
