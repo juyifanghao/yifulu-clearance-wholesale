@@ -153,6 +153,9 @@ export const MERCHANT_ERROR_MESSAGES: Record<string, string> = {
   INVALID_MIXED_MINIMUM: "混批最低门槛必须大于 0",
   MIXED_UNIT_MISMATCH: "按件数混批的商品计价单位必须一致",
   MIXED_GROUP_MISMATCH: "所选混批规则组不属于当前店铺",
+  PRIVILEGE_ESCALATION_FORBIDDEN: "不可授予、修改或撤销超出本人权限范围的店铺权限",
+  SELF_ROLE_BINDING_FORBIDDEN: "非店主不可自行变更本人的角色绑定",
+  PRESET_ROLE_IMMUTABLE: "店铺预设角色受保护，不可修改权限或停用",
 };
 
 export function isAbortError(error: unknown): boolean {

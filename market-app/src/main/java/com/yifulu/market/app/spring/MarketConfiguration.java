@@ -82,17 +82,29 @@ public class MarketConfiguration {
         }
         @Scheduled(fixedDelayString = "${market.jobs.delay:30000}")
         public void tick() {
-            runtime.jobs.expire();
-            runtime.jobs.dispatch();
+            runIsolated("expire", runtime.jobs::expire);
+            runIsolated("dispatch", runtime.jobs::dispatch);
             if (runtime.wechat != null) {
-                var result = runtime.wechat.sweep();
-                if (result.get("failures") > 0)
-                    System.err.println("WeChat reconciliation requires attention: " + result);
+                runIsolated("wechat.sweep", () -> {
+                    var result = runtime.wechat.sweep();
+                    if (result.get("failures") > 0)
+                        System.err.println("WeChat reconciliation requires attention: " + result);
+                });
             }
             if (runtime.wechatShipping != null) {
-                var shipRes = runtime.wechatShipping.sweep();
-                if (shipRes.get("failed") > 0)
-                    System.err.println("WeChat shipping sync requires attention: " + shipRes);
+                runIsolated("wechatShipping.sweep", () -> {
+                    var shipRes = runtime.wechatShipping.sweep();
+                    if (shipRes.get("failed") > 0)
+                        System.err.println("WeChat shipping sync requires attention: " + shipRes);
+                });
+            }
+        }
+        private static void runIsolated(String jobName, Runnable task) {
+            try {
+                task.run();
+            } catch (RuntimeException error) {
+                System.err.println(
+                        "Scheduled job failed job=" + jobName + " error=" + error.getClass().getSimpleName());
             }
         }
     }

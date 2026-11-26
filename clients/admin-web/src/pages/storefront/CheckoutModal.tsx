@@ -103,6 +103,7 @@ export function CheckoutModal({
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const previewSeqRef = useRef(0);
+  const submittingRef = useRef(false);
   const contactRef = useRef({ receiver: "", phone: "", address: "" });
   const shownSnapshotRef = useRef<CheckoutPriceSnapshot | null>(null);
 
@@ -486,6 +487,8 @@ export function CheckoutModal({
       return;
     }
 
+    if (submittingRef.current) return;
+    submittingRef.current = true;
     setSubmitting(true);
     setError("");
     try {
@@ -550,6 +553,7 @@ export function CheckoutModal({
         setError(translateStorefrontError(cause, "提交订单失败"));
       }
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };
@@ -566,7 +570,8 @@ export function CheckoutModal({
   const isDemoEnv = health?.liveMode === false;
 
   const handleSimulatedWechatPay = async () => {
-    if (!placedOrder) return;
+    if (!placedOrder || submittingRef.current) return;
+    submittingRef.current = true;
     setSubmitting(true);
     setError("");
     try {
@@ -577,6 +582,7 @@ export function CheckoutModal({
     } catch (cause) {
       setError(translateStorefrontError(cause, "微信支付未能完成"));
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };
@@ -661,7 +667,8 @@ export function CheckoutModal({
   };
 
   const handleSandboxBankVoucher = async () => {
-    if (!placedOrder) return;
+    if (!placedOrder || submittingRef.current) return;
+    submittingRef.current = true;
     setSubmitting(true);
     setError("");
     try {
@@ -687,17 +694,19 @@ export function CheckoutModal({
     } catch (cause) {
       setError(translateStorefrontError(cause, "提交模拟银行水单失败"));
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };
 
   const handleVoucherSubmit = async (event: FormEvent) => {
     event.preventDefault();
-    if (!placedOrder) return;
+    if (!placedOrder || submittingRef.current) return;
     if (!voucherFile) {
       setError("请上传银行电子回单图片");
       return;
     }
+    submittingRef.current = true;
     setSubmitting(true);
     setError("");
     try {
@@ -713,6 +722,7 @@ export function CheckoutModal({
     } catch (cause) {
       setError(translateStorefrontError(cause, "提交银行水单失败"));
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };

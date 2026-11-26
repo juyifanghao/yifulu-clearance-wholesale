@@ -36,6 +36,7 @@ public final class ApiRouter {
     private static final int MAX_PICKUP_FAILURES = 8;
     private final Map<String, CommandSpec<?>> handlers = new LinkedHashMap<>();
     private final ConcurrentHashMap<String, Window> authLimits = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Window> uploadLimits = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, List<Long>> pickupIpFailures = new ConcurrentHashMap<>();
     private record Window(long minute, int count) {}
     public record Credentials(String login, String password) {}
@@ -254,6 +255,8 @@ public final class ApiRouter {
                 var handler = handlers.get(cmdName);
                 if (handler == null)
                     throw new BusinessException("NOT_FOUND");
+                if (cmdName.equals("evidence.upload"))
+                    rateLimitWindow(uploadLimits, actor.userId(), 60);
                 boolean isPickupCmd = cmdName.equals("shipment.pickup");
                 if (isPickupCmd)
                     checkPickupIpLimit(r.remoteAddress());
@@ -284,10 +287,12 @@ public final class ApiRouter {
             throw new BusinessException("NOT_FOUND");
         } catch (BusinessException e) {
             return error(status(e.code()), e.code(), requestId);
-        } catch (IllegalArgumentException | NullPointerException | ArithmeticException e) {
+        } catch (IllegalArgumentException e) {
             return error(400, "INVALID_REQUEST", requestId);
         } catch (RuntimeException e) {
-            System.err.println("request=" + requestId + " internal=" + e.getClass().getSimpleName());
+            var top = e.getStackTrace().length > 0 ? e.getStackTrace()[0].toString() : "unknown";
+            System.err.println(
+                    "request=" + requestId + " internal=" + e.getClass().getSimpleName() + " at=" + top);
             return error(500, "INTERNAL_ERROR", requestId);
         }
     }
@@ -298,12 +303,24 @@ public final class ApiRouter {
         return auth.substring(7);
     }
     private void rateLimit(String remote) {
+        rateLimitWindow(authLimits, remote == null ? "unknown" : remote, 60);
+    }
+    private void rateLimitWindow(ConcurrentHashMap<String, Window> map, String key, int maxPerMinute) {
         long minute = s.clock.instant().getEpochSecond() / 60;
-        if (authLimits.size() > 10000)
-            authLimits.entrySet().removeIf(e -> e.getValue().minute() < minute - 1);
-        var limit = authLimits.compute(remote, (k,
+        if (map.size() >= 10000) {
+            map.entrySet().removeIf(e -> e.getValue().minute() < minute - 1);
+            if (map.size() >= 10000) {
+                var it = map.keySet().iterator();
+                int drop = map.size() - 8000;
+                while (it.hasNext() && drop-- > 0) {
+                    it.next();
+                    it.remove();
+                }
+            }
+        }
+        var limit = map.compute(key, (k,
                 v) -> v == null || v.minute() != minute ? new Window(minute, 1) : new Window(minute, v.count() + 1));
-        if (limit.count() > 60)
+        if (limit.count() > maxPerMinute)
             throw new BusinessException("RATE_LIMITED");
     }
     private void checkPickupIpLimit(String remote) {
@@ -321,13 +338,21 @@ public final class ApiRouter {
     private void recordPickupIpFailure(String remote) {
         String key = remote == null ? "unknown" : remote;
         long nowMs = s.clock.instant().toEpochMilli();
-        if (pickupIpFailures.size() > 10000) {
+        if (pickupIpFailures.size() >= 10000) {
             pickupIpFailures.entrySet().removeIf(e -> {
                 synchronized (e.getValue()) {
                     e.getValue().removeIf(ts -> nowMs - ts >= PICKUP_WINDOW_MS);
                     return e.getValue().isEmpty();
                 }
             });
+            if (pickupIpFailures.size() >= 10000) {
+                var it = pickupIpFailures.keySet().iterator();
+                int drop = pickupIpFailures.size() - 8000;
+                while (it.hasNext() && drop-- > 0) {
+                    it.next();
+                    it.remove();
+                }
+            }
         }
         var list = pickupIpFailures.computeIfAbsent(key, ignored -> new ArrayList<>());
         synchronized (list) {

@@ -7,6 +7,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.security.*;
 import java.time.*;
+import java.time.temporal.ChronoUnit;
 import java.util.*;
 import static com.yifulu.market.types.BusinessException.require;
 /**
@@ -162,6 +163,8 @@ public final class WechatV3Gateway implements WechatPayPort {
                 + "\"";
         WireResponse response = wire.send(method, path, Map.of("Authorization", auth, "Accept", "application/json",
                 "Content-Type", "application/json", "User-Agent", "YifuluMarket/2.0"), body);
+        if (response.status() >= 500)
+            throw new BusinessException("WECHAT_HTTP_" + response.status());
         WechatV3Crypto.verify(a.trusted(), response.headers(), response.body(), clock);
         if (response.status() < 200 || response.status() >= 300)
             throw new BusinessException("WECHAT_HTTP_" + response.status());
@@ -173,7 +176,7 @@ public final class WechatV3Gateway implements WechatPayPort {
         var payload = parties(a, true);
         payload.put("description", request.description());
         payload.put("out_trade_no", token(request.outTradeNo()));
-        payload.put("time_expire", request.expiresAt().toString());
+        payload.put("time_expire", request.expiresAt().truncatedTo(ChronoUnit.SECONDS).toString());
         payload.put("notify_url", a.spec().paymentNotifyUrl());
         payload.put("amount", Map.of("total", request.amountCents(), "currency", "CNY"));
         payload.put("payer", Map.of(a.spec().mode().equals("DIRECT") ? "openid" : "sub_openid", request.openId()));

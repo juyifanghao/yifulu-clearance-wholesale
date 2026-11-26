@@ -2608,6 +2608,166 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
       assert.strictEqual(placeCount, 1, "买家二次点击确认后方可提交新价格订单");
     },
   );
+  await test(
+    "C041",
+    "P0 mini-program upload storage cap, orderId query filter, PII logout isolation, and storefront idempotency",
+    async () => {
+      // 1. Mini-program command() must NOT serialize huge base64 payloads into wx.setStorageSync, and prunes expired pending entries
+      const m = mockApi();
+      m.api.setSession({ token: "tok_p0", userId: "usr_p0" });
+      const bigBase64 = "A".repeat(1_800_000);
+      const pendingKey = "market.pending.v2.usr_p0";
+      const stale = Array.from({ length: 60 }, (_, i) => ({
+        scope: "old_" + i,
+        name: "order.cancel",
+        fingerprint: "{}",
+        key: "k_" + i,
+        createdAt: Date.now() - 31 * 60 * 1000,
+      }));
+      m.storage.set(pendingKey, stale);
+      let storedDuringUpload = null;
+      m.responses.push((r) => {
+        storedDuringUpload = JSON.stringify(m.storage.get(pendingKey) || []);
+        r.success({ statusCode: 200, data: { data: { id: "file_p0_1" } } });
+      });
+      const uploaded = await m.api.command(
+        "evidence.upload",
+        { mediaType: "image/png", base64: bigBase64, purpose: "PAYMENT" },
+        "upload.p0",
+      );
+      assert.strictEqual(uploaded.id, "file_p0_1");
+      assert(
+        storedDuringUpload && storedDuringUpload.length < 2000,
+        "evidence.upload pending storage must not contain raw multi-MB base64",
+      );
+
+      // 2. clearSession() must wipe legacy contact, checkout selections, and search history
+      m.storage.set("market.checkout.contact", { receiver: "张三", phone: "13800001111" });
+      m.storage.set("market.checkout.selections", [{ listingId: "lst_1", quantity: 1 }]);
+      m.storage.set("market.checkout.fromCart", true);
+      m.storage.set("market.search.history", ["货架"]);
+      m.api.clearSession();
+      assert.strictEqual(m.storage.has("market.checkout.contact"), false);
+      assert.strictEqual(m.storage.has("market.checkout.selections"), false);
+      assert.strictEqual(m.storage.has("market.checkout.fromCart"), false);
+      assert.strictEqual(m.storage.has("market.search.history"), false);
+
+      // 3. Mini-program order detail must pass orderId filter to /api/query and guard null session in historyImage
+      const allCalls = [];
+      let toastTitle = "";
+      let queryCount = 0;
+      const orderPage = mockPage(
+        "order",
+        {
+          session: () => null,
+          loginRequired: () => {
+            const e = new Error("请先登录");
+            e.code = "LOGIN_REQUIRED";
+            e.status = 401;
+            return e;
+          },
+          request: async (url) => {
+            if (url === "/api/resources/orders/ord_p0_1") {
+              return {
+                id: "ord_p0_1",
+                state: "PENDING_PAYMENT",
+                paymentState: "UNPAID",
+                merchantId: "mer_1",
+                totalCents: 1000,
+                goodsCents: 1000,
+                freightCents: 0,
+                lines: [],
+                delivery: { method: "SHIP", receiver: "A", phone: "13800000000", address: "addr" },
+                refundBudget: { held: 0, refunded: 0 },
+                shipped: {},
+                received: {},
+              };
+            }
+            if (url === "/api/health") return { liveMode: false, wechatPayMode: "WECHAT_V3" };
+            if (url === "/api/wechat/prepay") {
+              return { timeStamp: "1", nonceStr: "n", packageValue: "p", signType: "RSA", paySign: "s" };
+            }
+            if (url === "/api/wechat/query") {
+              queryCount += 1;
+              return {};
+            }
+            return {};
+          },
+          all: async (view, extra) => {
+            allCalls.push({ view, extra });
+            return [];
+          },
+          command: async (name) => {
+            if (name === "payment.create") return { id: "pay_ord_p0_1", channel: "WECHAT", state: "PENDING" };
+            return {};
+          },
+        },
+        {
+          requestPayment: (opts) => opts.fail({ errMsg: "requestPayment:fail cancel" }),
+          showToast: (opts) => {
+            toastTitle = opts.title || "";
+          },
+        },
+      );
+      orderPage.onLoad({ id: "ord_p0_1" });
+      await orderPage.load();
+      for (const view of ["shipments", "payments", "aftersales", "invoices"]) {
+        const hit = allCalls.find((c) => c.view === view);
+        assert(
+          hit && hit.extra && hit.extra.orderId === "ord_p0_1",
+          `order detail must filter ${view} by orderId`,
+        );
+      }
+      await orderPage.pay();
+      assert.strictEqual(queryCount, 1, "cancelled wx.requestPayment must still reconcile via /api/wechat/query");
+      assert.strictEqual(orderPage.data.error, "", "cancelled wx.requestPayment must not show red error banner");
+      assert.strictEqual(toastTitle, "已取消支付");
+      await orderPage.historyImage({ currentTarget: { dataset: { id: "img_1" } } });
+      assert(orderPage.data.error.includes("请先登录"), "historyImage must guard null session");
+
+      // 4. Mini-program checkout contact draft must be scoped by userId and hydrate on onShow after post-load login
+      let lateSession = null;
+      const checkoutP0 = mockPage("checkout", {
+        session: () => lateSession,
+        requireLogin: () => Boolean(lateSession),
+      });
+      checkoutP0._storage.set("market.checkout.contact.usr_iso_a", {
+        receiver: "李采购",
+        phone: "13900002222",
+        address: "宁波市1号",
+      });
+      checkoutP0.onLoad({});
+      assert.strictEqual(checkoutP0.data.receiver, "", "unauthenticated onLoad must not load another user's contact");
+      lateSession = { userId: "usr_iso_a", token: "tok_a" };
+      checkoutP0.onShow();
+      assert.strictEqual(checkoutP0.data.receiver, "李采购", "onShow after login must hydrate user-scoped contact");
+      checkoutP0.input({ currentTarget: { dataset: { field: "receiver" } }, detail: { value: "李采购" } });
+      assert.strictEqual(
+        checkoutP0._storage.has("market.checkout.contact"),
+        false,
+        "must not write unscoped market.checkout.contact",
+      );
+
+      // 5. Web storefrontApi idempotency map + session reset, CheckoutModal ref lock, and services/api.ts translations
+      const sfApiSrc = fs.readFileSync(path.join(webSrcRoot, "pages/storefront/storefrontApi.ts"), "utf8");
+      const checkoutSrc = fs.readFileSync(path.join(webSrcRoot, "pages/storefront/CheckoutModal.tsx"), "utf8");
+      const svcApiSrc = fs.readFileSync(path.join(webSrcRoot, "services/api.ts"), "utf8");
+      assert(sfApiSrc.includes("pendingStorefrontCommandKeys"), "storefrontApi must deduplicate pending Idempotency-Key");
+      assert(sfApiSrc.includes("registerSessionResetListener"), "storefrontApi must clear pending keys on session reset");
+      assert(checkoutSrc.includes("submittingRef"), "CheckoutModal must guard submit re-entrancy with ref");
+      assert(svcApiSrc.includes("generateIdemKey"), "services/api.ts must provide non-HTTPS randomUUID fallback");
+      for (const code of [
+        "PRIVILEGE_ESCALATION_FORBIDDEN",
+        "SELF_ROLE_BINDING_FORBIDDEN",
+        "PRESET_ROLE_IMMUTABLE",
+        "LAST_ADMIN_CANNOT_BE_REMOVED",
+        "REFUND_APPROVAL_REQUIRED",
+        "REFUND_NOT_REQUESTED",
+      ]) {
+        assert(svcApiSrc.includes(code), `services/api.ts must translate ${code}`);
+      }
+    },
+  );
   const result = {
     passed: pass,
     failed: fail,

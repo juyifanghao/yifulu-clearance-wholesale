@@ -19,10 +19,17 @@ function normalizePickupPoints(rawList, activeId) {
   return { list, chosenId, selected };
 }
 
+function contactStorageKey() {
+  const s = api && typeof api.session === "function" ? api.session() : null;
+  return s && s.userId ? "market.checkout.contact." + s.userId : "";
+}
+
 function persistContactDraft(receiver, phone, address) {
   if (!receiver && !phone && !address) return;
+  const key = contactStorageKey();
+  if (!key) return;
   try {
-    wx.setStorageSync("market.checkout.contact", {
+    wx.setStorageSync(key, {
       receiver: receiver || "",
       phone: phone || "",
       address: address || "",
@@ -123,7 +130,8 @@ Page({
   onLoad() {
     const selections = wx.getStorageSync("market.checkout.selections") || [];
     const fromCart = Boolean(wx.getStorageSync("market.checkout.fromCart"));
-    const savedContact = wx.getStorageSync("market.checkout.contact");
+    const contactKey = contactStorageKey();
+    const savedContact = contactKey ? wx.getStorageSync(contactKey) : null;
     const init = {
       selections,
       fromCart,
@@ -141,7 +149,21 @@ Page({
   },
   onShow() {
     if (api && typeof api.requireLogin === "function") {
-      api.requireLogin();
+      if (!api.requireLogin()) return;
+    }
+    if (!this.data.receiver && !this.data.phone && !this.data.address) {
+      const contactKey = contactStorageKey();
+      const savedContact = contactKey ? wx.getStorageSync(contactKey) : null;
+      if (savedContact && typeof savedContact === "object") {
+        const patch = {};
+        if (savedContact.receiver) patch.receiver = savedContact.receiver;
+        if (savedContact.phone) patch.phone = savedContact.phone;
+        if (savedContact.address) patch.address = savedContact.address;
+        if (Object.keys(patch).length > 0) {
+          this.setData(patch);
+          this.autoPreview();
+        }
+      }
     }
   },
   onUnload() {

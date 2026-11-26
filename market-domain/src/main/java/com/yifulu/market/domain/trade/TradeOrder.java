@@ -41,7 +41,8 @@ public record TradeOrder(String id, long version, String ownerId, String merchan
                 delivery, payeeRef, st, pay, s, r, budget, createdAt, expiresAt);
     }
     public TradeOrder paid() {
-        require(state.equals("PENDING_PAYMENT") && paymentState.equals("UNPAID"), "ORDER_NOT_PAYABLE");
+        require((state.equals("PENDING_PAYMENT") || state.equals("CLOSING")) && paymentState.equals("UNPAID"),
+                "ORDER_NOT_PAYABLE");
         return copy("ACTIVE", "PAID", shipped, received, refundBudget);
     }
     public TradeOrder extendDeadline(Instant candidateExpiresAt) {

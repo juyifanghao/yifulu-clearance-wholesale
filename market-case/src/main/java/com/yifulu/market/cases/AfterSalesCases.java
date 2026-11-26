@@ -51,8 +51,10 @@ public final class AfterSalesCases {
                 s.platform(tx, a, "platform.aftersales.decide");
                 require(!after.ownerId().equals(a.userId()) && !s.isMerchantMember(tx, a, after.merchantId()),
                         "SELF_ARBITRATION_FORBIDDEN");
-            } else
+            } else {
                 s.merchant(tx, a, after.merchantId(), "merchant.aftersales.review");
+                require(!after.ownerId().equals(a.userId()), "SELF_APPROVAL_FORBIDDEN");
+            }
         }, tx -> {
             var old = tx.get(AfterSalesCase.class, c.afterSalesId());
             boolean isPlatform = old.state().equals("DISPUTED");
@@ -62,8 +64,15 @@ public final class AfterSalesCases {
                             : (c.approve() ? "MERCHANT_APPROVED" : "MERCHANT_REJECTED"),
                     old.state(), c.reason());
             var next = old.review(c.approve(), c.reason(), s.now().plus(s.settings.afterSalesReviewTtl()), entry);
+            if (next.state().equals("CLOSED")) {
+                var order = tx.get(TradeOrder.class, old.orderId());
+                tx.save(order.budget(order.refundBudget().release(old.allocation())), order.version());
+            }
             tx.save(next, old.version());
-            s.emit(tx, a, c.approve() ? "AfterSalesApproved" : "AfterSalesRejected", next);
+            String eventName = c.approve()
+                    ? "AfterSalesApproved"
+                    : next.state().equals("CLOSED") ? "AfterSalesClosed" : "AfterSalesRejected";
+            s.emit(tx, a, eventName, next);
             return next;
         });
     }
@@ -107,23 +116,26 @@ public final class AfterSalesCases {
                 });
     }
     public AfterSalesCase inspect(Actor a, String key, Commands.ReturnInspect c) {
-        return s.write(
-                a, "InspectReturnedGoods", key, c, AfterSalesCase.class, tx -> s.merchant(tx, a,
-                        tx.get(AfterSalesCase.class, c.afterSalesId()).merchantId(), "merchant.aftersales.review"),
-                tx -> {
-                    var old = tx.get(AfterSalesCase.class, c.afterSalesId());
-                    var entry = new AfterSalesCase.TimelineEntry(s.now(), a.userId(), "MERCHANT", "RETURN_INSPECTED",
-                            "APPROVED", c.note());
-                    var next = old.inspectReturn(c.note(), entry);
-                    tx.save(next, old.version());
-                    s.emit(tx, a, "ReturnedGoodsInspected", next);
-                    return next;
-                });
+        return s.write(a, "InspectReturnedGoods", key, c, AfterSalesCase.class, tx -> {
+            var after = tx.get(AfterSalesCase.class, c.afterSalesId());
+            s.merchant(tx, a, after.merchantId(), "merchant.aftersales.review");
+            require(!after.ownerId().equals(a.userId()), "SELF_APPROVAL_FORBIDDEN");
+        }, tx -> {
+            var old = tx.get(AfterSalesCase.class, c.afterSalesId());
+            var entry = new AfterSalesCase.TimelineEntry(s.now(), a.userId(), "MERCHANT", "RETURN_INSPECTED",
+                    "APPROVED", c.note());
+            var next = old.inspectReturn(c.note(), entry);
+            tx.save(next, old.version());
+            s.emit(tx, a, "ReturnedGoodsInspected", next);
+            return next;
+        });
     }
     public RefundOrder requestRefund(Actor a, String key, Commands.AfterSalesId c) {
         return s.write(a, "RequestRefund", key, c, RefundOrder.class, tx -> {
             var after = tx.get(AfterSalesCase.class, c.afterSalesId());
-            if (!s.hasMerchantPermission(tx, a, after.merchantId(), "merchant.refund.request")) {
+            if (s.hasMerchantPermission(tx, a, after.merchantId(), "merchant.refund.request")) {
+                require(!after.ownerId().equals(a.userId()), "SELF_APPROVAL_FORBIDDEN");
+            } else {
                 s.platform(tx, a, "platform.payment.verify");
                 require(!after.ownerId().equals(a.userId()) && !s.isMerchantMember(tx, a, after.merchantId()),
                         "MAKER_CHECKER_REQUIRED");

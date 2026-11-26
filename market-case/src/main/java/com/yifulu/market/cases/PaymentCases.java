@@ -131,8 +131,8 @@ public final class PaymentCases {
         tx.save(confirmed, p.version());
         var order = tx.get(TradeOrder.class, p.orderId());
         var hold = tx.get(StockReservation.class, order.id());
-        if (order.state().equals("PENDING_PAYMENT") && hold.state().equals("RESERVED")
-                && !paidAt.isAfter(order.expiresAt())) {
+        if ((order.state().equals("PENDING_PAYMENT") || order.state().equals("CLOSING"))
+                && hold.state().equals("RESERVED") && !paidAt.isAfter(order.expiresAt())) {
             for (var e : new TreeMap<>(hold.quantities()).entrySet()) {
                 var item = tx.get(InventoryItem.class, e.getKey());
                 tx.save(item.confirm(e.getValue()), item.version());

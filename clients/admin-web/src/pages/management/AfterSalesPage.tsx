@@ -183,11 +183,13 @@ export function AfterSalesPage({
           ? activeCase.type === "RETURN_REFUND"
             ? "RETURN_REQUIRED"
             : "APPROVED"
-          : "REJECTED";
+          : activeCase.rawState === "DISPUTED"
+            ? "CLOSED"
+            : "REJECTED";
         updated = {
           ...activeCase,
           rawState: nextState,
-          status: "处理中",
+          status: nextState === "CLOSED" ? "已处理" : "处理中",
           decisionReason: decisionReason.trim(),
         };
       }

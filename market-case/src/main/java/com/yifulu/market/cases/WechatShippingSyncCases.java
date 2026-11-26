@@ -89,23 +89,17 @@ public final class WechatShippingSyncCases {
         tx.save(sync, -1);
     }
 
+    private String pendingCursor = null, failedCursor = null;
+
     /** 后台异步巡检：在事务外执行微信发货信息录入 HTTP 请求，然后短事务落库结果。 */
     public synchronized Map<String, Integer> sweep() {
         int synced = 0, failed = 0, skipped = 0;
         if (!configured()) {
             return Map.of("synced", 0, "failed", 0, "skipped", 0);
         }
-        var candidates = s.uow.readOnly(tx -> {
-            var list = new ArrayList<WechatShippingSync>();
-            for (String st : List.of("PENDING", "FAILED")) {
-                var page = tx.query(WechatShippingSync.class, new Repository.Query(null, null, st, null, 50));
-                for (var item : page) {
-                    if (!item.nextAttemptAt().isAfter(s.now()))
-                        list.add(item);
-                }
-            }
-            return list;
-        });
+        var candidates = new ArrayList<WechatShippingSync>();
+        pendingCursor = collectDueCandidates("PENDING", pendingCursor, candidates);
+        failedCursor = collectDueCandidates("FAILED", failedCursor, candidates);
 
         for (var item : candidates) {
             PreparedUpload prepared = s.uow.readOnly(tx -> prepareUpload(tx, item.id()));
@@ -153,6 +147,34 @@ public final class WechatShippingSyncCases {
                 });
     }
 
+    private String collectDueCandidates(String state, String startCursor, List<WechatShippingSync> out) {
+        return s.uow.readOnly(tx -> {
+            String cursor = startCursor;
+            int scanned = 0;
+            int dueCount = 0;
+            while (dueCount < 50 && scanned < 500) {
+                var page = tx.query(WechatShippingSync.class, new Repository.Query(null, null, state, cursor, 100));
+                if (page.isEmpty()) {
+                    return null;
+                }
+                scanned += page.size();
+                for (var item : page) {
+                    cursor = item.id();
+                    if (!item.nextAttemptAt().isAfter(s.now())) {
+                        out.add(item);
+                        if (++dueCount >= 50) {
+                            return cursor;
+                        }
+                    }
+                }
+                if (page.size() < 100) {
+                    return null;
+                }
+            }
+            return cursor;
+        });
+    }
+
     private record PreparedUpload(WechatShippingPort.UploadCommand command) {}
 
     private PreparedUpload prepareUpload(ReadRepository tx, String syncId) {
@@ -174,6 +196,22 @@ public final class WechatShippingSyncCases {
         boolean allDelivered = order.lines().stream()
                 .allMatch(l -> order.shipped().getOrDefault(l.lineId(), 0)
                         + order.refundBudget().paidQty().getOrDefault(l.lineId(), 0) >= l.quantity());
+        boolean splitDelivery = !allDelivered;
+        if (!splitDelivery) {
+            int orderShipments = 0;
+            String shipCursor = null;
+            do {
+                var shipPage = tx.query(Shipment.class,
+                        new Repository.Query(order.ownerId(), order.merchantId(), null, shipCursor, 100));
+                for (var sh : shipPage) {
+                    if (sh.orderId().equals(order.id()) && ++orderShipments > 1) {
+                        splitDelivery = true;
+                        break;
+                    }
+                }
+                shipCursor = !splitDelivery && shipPage.size() == 100 ? shipPage.get(shipPage.size() - 1).id() : null;
+            } while (shipCursor != null);
+        }
         String itemDesc = order.lines().get(0).title();
         if (order.lines().size() > 1)
             itemDesc = itemDesc + " 等" + order.lines().size() + "项商品";
@@ -183,7 +221,7 @@ public final class WechatShippingSyncCases {
         return new PreparedUpload(new WechatShippingPort.UploadCommand(
                 order.id(), sync.shipmentId(), sync.transactionId(), payerOpenId,
                 sync.logisticsType(), sync.expressCompany(), sync.trackingNo(),
-                itemDesc, maskedPhone, allDelivered, s.now()));
+                itemDesc, maskedPhone, allDelivered, splitDelivery, s.now()));
     }
 
     private void recordFailure(String syncId, String error) {

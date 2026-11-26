@@ -86,7 +86,7 @@ const AFTERSALES_STATE_LABELS: Record<string, string> = {
   REFUNDING: "退款入账中",
   REFUNDED: "已退款完结",
   WITHDRAWN: "已撤回关闭",
-  CLOSED: "已撤回关闭",
+  CLOSED: "已关闭",
 };
 
 const INVOICE_STATE_LABELS: Record<string, string> = {

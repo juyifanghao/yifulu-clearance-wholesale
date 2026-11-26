@@ -586,7 +586,10 @@ export default function App() {
         const rCount =
           refundBadgeRes.status === "fulfilled"
             ? refundBadgeRes.value.items.filter(
-                (r) => r.state === "REQUESTED" || r.state === "UNKNOWN",
+                (r) =>
+                  r.state === "REQUESTED" ||
+                  r.state === "EXECUTING" ||
+                  r.state === "UNKNOWN",
               ).length
             : 0;
         const iCount =
@@ -949,7 +952,10 @@ export default function App() {
         const rCount =
           rRes.status === "fulfilled"
             ? rRes.value.items.filter(
-                (r) => r.state === "REQUESTED" || r.state === "UNKNOWN",
+                (r) =>
+                  r.state === "REQUESTED" ||
+                  r.state === "EXECUTING" ||
+                  r.state === "UNKNOWN",
               ).length
             : 0;
         const iCount =

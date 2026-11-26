@@ -3385,6 +3385,203 @@ public final class CoreVerification {
             eq(trAfter.state(), "DELIVERED");
             eq(trAfter.events().get(0).status(), "DELIVERED");
         });
+        test("T156_p0_rbac_escalation_preset_immutable_and_last_admin_guard", f -> {
+            // 1) 仅持有 merchant.staff.manage 的员工不得创建或绑定越权角色，也不得给自己提权
+            var hrRole = f.authorization.create(SELLER, f.key(), new Commands.RoleCreate("MERCHANT", f.merchant.id(),
+                    "HR_ONLY", "仅员工管理", Set.of("merchant.staff.manage")));
+            f.authorization.bind(SELLER, f.key(),
+                    new Commands.RoleBindingChange(OTHER.userId(), hrRole.id(), "MERCHANT", f.merchant.id(), true));
+            reject("PRIVILEGE_ESCALATION_FORBIDDEN", () -> f.authorization.create(OTHER, f.key(),
+                    new Commands.RoleCreate("MERCHANT", f.merchant.id(), "ESCALATE", "越权角色",
+                            Set.of("merchant.refund.request"))));
+            var refundRole = f.authorization.create(SELLER, f.key(), new Commands.RoleCreate("MERCHANT",
+                    f.merchant.id(), "REFUND_STAFF", "售后退款岗", Set.of("merchant.refund.request")));
+            reject("SELF_ROLE_BINDING_FORBIDDEN", () -> f.authorization.bind(OTHER, f.key(),
+                    new Commands.RoleBindingChange(OTHER.userId(), hrRole.id(), "MERCHANT", f.merchant.id(), true)));
+            reject("PRIVILEGE_ESCALATION_FORBIDDEN", () -> f.authorization.bind(OTHER, f.key(),
+                    new Commands.RoleBindingChange(BUYER.userId(), refundRole.id(), "MERCHANT", f.merchant.id(),
+                            true)));
+            reject("PRIVILEGE_ESCALATION_FORBIDDEN", () -> f.merchantCases.member(OTHER, f.key(),
+                    new Commands.MemberChange(f.merchant.id(), BUYER.userId(), Set.of("AFTERSALES"))));
+            reject("SELF_ROLE_BINDING_FORBIDDEN", () -> f.merchantCases.member(OTHER, f.key(),
+                    new Commands.MemberChange(f.merchant.id(), OTHER.userId(), Set.of("AFTERSALES"))));
+            // 降权/清除高权限角色与成员同样必须被拦截
+            f.authorization.bind(SELLER, f.key(),
+                    new Commands.RoleBindingChange(BUYER.userId(), refundRole.id(), "MERCHANT", f.merchant.id(), true));
+            f.merchantCases.member(SELLER, f.key(),
+                    new Commands.MemberChange(f.merchant.id(), BUYER.userId(), Set.of("AFTERSALES")));
+            reject("PRIVILEGE_ESCALATION_FORBIDDEN", () -> f.authorization.update(OTHER, f.key(),
+                    new Commands.RoleUpdate(refundRole.id(), "试图清空高权限角色", Set.of(), false)));
+            reject("PRIVILEGE_ESCALATION_FORBIDDEN", () -> f.authorization.bind(OTHER, f.key(),
+                    new Commands.RoleBindingChange(BUYER.userId(), refundRole.id(), "MERCHANT", f.merchant.id(),
+                            false)));
+            reject("PRIVILEGE_ESCALATION_FORBIDDEN", () -> f.merchantCases.member(OTHER, f.key(),
+                    new Commands.MemberChange(f.merchant.id(), BUYER.userId(), Set.of())));
+            f.authorization.bind(SELLER, f.key(),
+                    new Commands.RoleBindingChange(BUYER.userId(), refundRole.id(), "MERCHANT", f.merchant.id(),
+                            false));
+            f.merchantCases.member(SELLER, f.key(),
+                    new Commands.MemberChange(f.merchant.id(), BUYER.userId(), Set.of()));
+
+            // 2) 预设平台 ADMIN 角色不可篡改/停用，且不可解绑最后一个有效管理员或绑定已停用用户
+            String adminRoleId = f.s.uow.readOnly(tx -> tx.query(com.yifulu.market.domain.identity.RoleDefinition.class,
+                    new Repository.Query(null, "", null, null, 100)).stream()
+                    .filter(r -> r.scopeType().equals("PLATFORM") && r.code().equals("ADMIN")).findFirst()
+                    .orElseThrow().id());
+            reject("PRESET_ROLE_IMMUTABLE", () -> f.authorization.update(ADMIN, f.key(),
+                    new Commands.RoleUpdate(adminRoleId, "被篡改管理员", Set.of(), false)));
+            reject("LAST_ADMIN_CANNOT_BE_REMOVED", () -> f.authorization.bind(ADMIN, f.key(),
+                    new Commands.RoleBindingChange(ADMIN.userId(), adminRoleId, "PLATFORM", "", false)));
+            f.identity.changeStatus(ADMIN, f.key(), new Commands.UserStatusChange(OTHER.userId(), false, "临时停用测试"));
+            reject("ACCOUNT_DISABLED", () -> f.authorization.bind(SELLER, f.key(),
+                    new Commands.RoleBindingChange(OTHER.userId(), refundRole.id(), "MERCHANT", f.merchant.id(),
+                            true)));
+            f.identity.changeStatus(ADMIN, f.key(), new Commands.UserStatusChange(OTHER.userId(), true, "恢复启用"));
+
+            // 3) 已停业/驳回商家不得继续新建角色或改绑成员
+            f.merchantCases.suspendMerchant(REVIEWER, f.key(), new Commands.MerchantSuspend(f.merchant.id(), "风控暂停"));
+            reject("MERCHANT_NOT_ACTIVE", () -> f.authorization.create(SELLER, f.key(), new Commands.RoleCreate(
+                    "MERCHANT", f.merchant.id(), "AFTER_SUSPEND", "停业后建角色", Set.of("merchant.order.read"))));
+        });
+        test("T157_p0_pickup_code_zero_padding_aftersales_final_reject_and_timely_closing_payment", f -> {
+            // 1) 500 个随机发货单号生成的自提码 100% 严格为 8 位数字且包含前导 0 样本
+            int leadingZeroCount = 0;
+            for (int i = 0; i < 500; i++) {
+                String code = com.yifulu.market.infrastructure.security.Crypto.pickupCode(
+                        "test-pickup-secret-32-chars-minimum", "ship_pad_test_" + i);
+                yes(code.matches("\\d{8}"));
+                if (code.startsWith("0"))
+                    leadingZeroCount++;
+            }
+            yes(leadingZeroCount > 0);
+
+            // 2) 平台仲裁驳回售后直接终局 CLOSED 并立即释放退款预算，禁止 REJECTED <-> DISPUTED 无限循环
+            var offer = f.offer(1, 1, 10);
+            var order = f.order(offer.id(), 2);
+            f.paid(order);
+            var as = f.refund(order, 1);
+            f.after.review(SELLER, f.key(), new Commands.AfterSalesReview(as.id(), false, "商家驳回"));
+            f.after.dispute(BUYER, f.key(), new Commands.AfterSalesDispute(as.id(), "申请平台仲裁"));
+            var finalClosed = f.after.review(SUPPORT, f.key(), new Commands.AfterSalesReview(as.id(), false, "平台核实驳回"));
+            eq(finalClosed.state(), "CLOSED");
+            eq(f.get(TradeOrder.class, order.id()).refundBudget().held(), 0L);
+            reject("INVALID_AFTERSALES_STATE",
+                    () -> f.after.dispute(BUYER, f.key(), new Commands.AfterSalesDispute(as.id(), "试图二次无限申诉")));
+
+            // 3) 商家成员买自家商品不得自审售后
+            var sellerSelfOrder = f.checkout.place(SELLER, f.key(),
+                    new Commands.PlaceOrder(f.checkout.preview(SELLER, f.key(),
+                            new Commands.Preview(List.of(new Commands.Selection(offer.id(), 1, "")),
+                                    new Delivery(DeliveryMethod.SHIP, "自购员", "13800001111", "杭州市1号")))
+                            .id()));
+            var selfPay = f.pay.create(SELLER, f.key(), new Commands.PaymentCreate(sellerSelfOrder.id(), "TEST"));
+            f.pay.testConfirm(FINANCE, f.key(),
+                    new Commands.TestPayment(selfPay.id(), selfPay.amountCents(), selfPay.payeeRef(), "tx-self-p0"));
+            var selfEv = f.proof(SELLER, "AFTERSALES");
+            var selfAs = f.after.open(SELLER, f.key(), new Commands.AfterSalesOpen(sellerSelfOrder.id(), "REFUND_ONLY",
+                    Map.of(sellerSelfOrder.lines().get(0).lineId(), 1), false, "测试自审拦截", List.of(selfEv.id())));
+            reject("SELF_APPROVAL_FORBIDDEN", () -> f.after.review(SELLER, f.key(),
+                    new Commands.AfterSalesReview(selfAs.id(), true, "试图自己批准自己售后")));
+
+            // 4) 订单刚进入 CLOSING 但收到有效期内按时支付且库存仍 RESERVED 时应正常成交，不误判 PAYMENT_EXCEPTION
+            var o2 = f.order(offer.id(), 1);
+            var p2 = f.pay.create(BUYER, f.key(), new Commands.PaymentCreate(o2.id(), "BANK"));
+            Instant onTime = f.time.instant();
+            var v2 = f.pay.voucher(BUYER, f.key(),
+                    new Commands.VoucherSubmit(p2.id(), List.of(f.proof(BUYER, "PAYMENT").id()), "按时转账水单"));
+            f.pay.cancel(BUYER, f.key(), new Commands.OrderId(o2.id()));
+            eq(f.get(TradeOrder.class, o2.id()).state(), "CLOSING");
+            f.pay.verifyBank(FINANCE, f.key(),
+                    new Commands.BankVerify(v2.id(), true, "BANK-CLOSING-ONTIME", p2.amountCents(), p2.payeeRef(),
+                            onTime));
+            eq(f.get(TradeOrder.class, o2.id()).state(), "ACTIVE");
+            eq(f.get(TradeOrder.class, o2.id()).paymentState(), "PAID");
+        });
+        test("T158_p0_invoice_upload_guard_wechat_shipping_split_and_starvation_and_npe_500", f -> {
+            // 1) 普通买家与商家不得上传 INVOICE 凭证，财务允许
+            reject("FORBIDDEN", () -> f.ops.upload(BUYER, f.key(),
+                    new Commands.EvidenceUpload("application/pdf", PDF, "INVOICE")));
+            reject("FORBIDDEN", () -> f.ops.upload(SELLER, f.key(),
+                    new Commands.EvidenceUpload("application/pdf", PDF, "INVOICE")));
+            eq(f.ops.upload(FINANCE, f.key(), new Commands.EvidenceUpload("application/pdf", PDF, "INVOICE")).purpose(),
+                    "INVOICE");
+
+            // 2) WechatShippingAdapter: 拆单末包保持 delivery_mode=2 + is_all_delivered=true，截断秒，URL 编码 token
+            var captured = new ArrayList<String>();
+            var capturedUrls = new ArrayList<String>();
+            com.yifulu.market.infrastructure.integration.WechatShippingAdapter.Wire wire = (method, url, headers,
+                    body) -> {
+                if (url.contains("stable_token"))
+                    return new com.yifulu.market.infrastructure.integration.WechatShippingAdapter.HttpResponseData(200,
+                            "{\"access_token\":\"tok+a/b=c\",\"expires_in\":7200}");
+                capturedUrls.add(url);
+                captured.add(body);
+                return new com.yifulu.market.infrastructure.integration.WechatShippingAdapter.HttpResponseData(200,
+                        "{\"errcode\":0,\"errmsg\":\"ok\",\"rid\":\"rid_split\"}");
+            };
+            var adapter = new com.yifulu.market.infrastructure.integration.WechatShippingAdapter(true, "wx_app_p0",
+                    "wx_sec_p0", f.json, f.time, wire);
+            var splitFinal = new WechatShippingPort.UploadCommand("o_split", "s_split_2", "tx_split", "op_1", 1, "SF",
+                    "SF888", "分包裹尾单", "138****0000", true, true, f.time.instant().plusNanos(987_654_321L));
+            yes(adapter.upload(splitFinal).accepted());
+            yes(captured.get(0).contains("\"delivery_mode\":2"));
+            yes(captured.get(0).contains("\"is_all_delivered\":true"));
+            yes(!captured.get(0).contains(".987654321"));
+            yes(capturedUrls.get(0).contains("tok%2Ba%2Fb%3Dc"));
+
+            // 3) WechatShippingSyncCases.sweep() 跨轮游标旋转不被 520 条退避中 FAILED 饿死，且拆单尾包保持 splitDelivery=true
+            var uploadedCommands = new ArrayList<WechatShippingPort.UploadCommand>();
+            WechatShippingPort countingPort = new WechatShippingPort() {
+                public boolean configured() {
+                    return true;
+                }
+                public UploadResult upload(UploadCommand c) {
+                    uploadedCommands.add(c);
+                    return new UploadResult(true, 0, "ok", "rid-" + c.shipmentId());
+                }
+            };
+            var syncCases = new WechatShippingSyncCases(f.s, countingPort);
+            var offer = f.offer(1, 1, 10);
+            var ord = f.order(offer.id(), 2);
+            f.paid(ord);
+            String ordLineId = ord.lines().get(0).lineId();
+            var sh1 = f.fulfill.ship(SELLER, f.key(),
+                    new Commands.Ship(ord.id(), Map.of(ordLineId, 1), "顺丰", "SF_SP_1", null, null));
+            var sh2 = f.fulfill.ship(SELLER, f.key(),
+                    new Commands.Ship(ord.id(), Map.of(ordLineId, 1), "顺丰", "SF_SP_2", null, null));
+            f.s.uow.transact(tx -> {
+                var buyerAcc = tx.get(com.yifulu.market.domain.identity.UserAccount.class, BUYER.userId());
+                tx.save(new com.yifulu.market.domain.identity.UserAccount(buyerAcc.id(), buyerAcc.version() + 1,
+                        buyerAcc.login(), buyerAcc.passwordHash(), "openid_p0_starve", buyerAcc.platformRoles(),
+                        buyerAcc.enabled()), buyerAcc.version());
+                Instant future = f.time.instant().plusSeconds(3600);
+                for (int i = 0; i < 520; i++) {
+                    String sid = String.format(java.util.Locale.ROOT, "wxship_00_%04d", i);
+                    tx.save(new WechatShippingSync(sid, 0, BUYER.userId(), f.merchant.id(), ord.id(), "sh_f_" + i,
+                            "pay_" + ord.id(), "tx_f_" + i, 1, "SF", "SF" + i, "FAILED", 1, "backoff", "", future, null,
+                            f.time.instant()), -1);
+                }
+                tx.save(new WechatShippingSync("wxship_99_due", 0, BUYER.userId(), f.merchant.id(), ord.id(),
+                        sh2.id(), "pay_" + ord.id(), "tx_due_521", 1, "SF", "SF_SP_2", "FAILED", 1, "retry", "",
+                        f.time.instant().minusSeconds(5), null, f.time.instant()), -1);
+                return null;
+            });
+            eq(syncCases.sweep().get("synced"), 0);
+            eq(syncCases.sweep().get("synced"), 1);
+            eq(uploadedCommands.size(), 1);
+            eq(uploadedCommands.get(0).shipmentId(), sh2.id());
+            yes(uploadedCommands.get(0).allDelivered());
+            yes(uploadedCommands.get(0).splitDelivery());
+            yes(!sh1.id().equals(sh2.id()));
+
+            // 4) ApiRouter 不再将 NullPointerException 静默吞为 400 INVALID_REQUEST，必须返回 500 INTERNAL_ERROR
+            var brokenRouter = new com.yifulu.market.trigger.ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.ops,
+                    null, f.jobs, f.commands);
+            var npeResp = brokenRouter.handle(new com.yifulu.market.api.Transport.Request("GET", "/api/categories",
+                    Map.of(), Map.of(), "", "127.0.0.1"));
+            eq(npeResp.status(), 500);
+            yes(new String(npeResp.body(), java.nio.charset.StandardCharsets.UTF_8).contains("INTERNAL_ERROR"));
+        });
         System.out.println("RESULT passed=" + passed + " failed=" + failed);
         if (failed > 0)
             throw new AssertionError(String.join("\n", failures));

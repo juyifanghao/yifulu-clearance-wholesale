@@ -272,7 +272,10 @@ export function PlatformFinancePage({
         lateRefundByOrderId.get(p.orderId)?.state !== "SUCCEEDED"),
   ).length;
   const pendingRefundsCount = refunds.filter(
-    (r) => r.state === "REQUESTED" || r.state === "UNKNOWN",
+    (r) =>
+      r.state === "REQUESTED" ||
+      r.state === "EXECUTING" ||
+      r.state === "UNKNOWN",
   ).length;
   const pendingInvoicesCount = invoices.filter(
     (inv) => inv.state === "REQUESTED" || isInvoiceRedFlushRequired(inv.state),

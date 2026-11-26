@@ -369,7 +369,7 @@ public final class WechatVerification {
             var as = f.refund(o, 1);
             f.after.review(SELLER, f.key(), new Commands.AfterSalesReview(as.id(), true, "已核实"));
             var ref = f.after.requestRefund(FINANCE, f.key(), new Commands.AfterSalesId(as.id()));
-            eq(wx.executeRefund(FINANCE, ref.id()).state(), "REQUESTED");
+            eq(wx.executeRefund(FINANCE, ref.id()).state(), "EXECUTING");
             port.refund = new WechatPayPort.RefundFact(p.merchantId(), p.payeeRef(),
                     f.s.security.hash(p.id()).substring(0, 32), f.s.security.hash(ref.id()).substring(0, 32),
                     port.fact.transactionId(), "wx-ref", p.amountCents(), ref.amountCents(), "CNY", "SUCCESS");
@@ -565,7 +565,18 @@ public final class WechatVerification {
             var as2 = f.refund(o2, 1);
             f.after.review(SELLER, f.key(), new Commands.AfterSalesReview(as2.id(), true, "已核实"));
             var ref2 = f.after.requestRefund(SELLER, f.key(), new Commands.AfterSalesId(as2.id()));
+            // 商家发起的 REQUESTED 退款未经财务授权前，后台 sweep 绝不能绕过四眼原则自动出金
             x.wx().sweep();
+            eq(f.get(RefundOrder.class, ref2.id()).state(), "REQUESTED");
+            // 商家成员调用 executeRefund 无财务权限被拒；即使同时拥有财务权限也必须被四眼原则拦截
+            reject("FORBIDDEN", () -> x.wx().executeRefund(SELLER, ref2.id()));
+            f.merchantCases.member(SELLER, f.key(),
+                    new Commands.MemberChange(f.merchant.id(), FINANCE.userId(), Set.of("AFTERSALES")));
+            reject("MAKER_CHECKER_REQUIRED", () -> x.wx().executeRefund(FINANCE, ref2.id()));
+            f.merchantCases.member(SELLER, f.key(),
+                    new Commands.MemberChange(f.merchant.id(), FINANCE.userId(), Set.of()));
+            // 解除关联后由独立财务授权执行，完成退款
+            eq(x.wx().executeRefund(FINANCE, ref2.id()).state(), "SUCCEEDED");
             eq(f.get(RefundOrder.class, ref2.id()).state(), "SUCCEEDED");
         });
         test("W032_sim_channel_state_survives_restart_and_sweep_commits", f -> {
@@ -609,6 +620,47 @@ public final class WechatVerification {
                     () -> x.port().refund(new WechatPayPort.RefundRequest(p.merchantId(), p.payeeRef(), no, "R2",
                             p.amountCents(), p.amountCents() + 1, tx)));
             reject("WECHAT_ACCOUNT_MISMATCH", () -> x.port().query("other-merchant", p.payeeRef(), no));
+        });
+        test("W035_p0_refund_maker_checker_sweep_isolation_5xx_and_time_expire", f -> {
+            wechatUser(f);
+            var port = new FakePort();
+            var pay = new PaymentCases(f.s, port);
+            var wx = new WechatPaymentCases(f.s, pay, f.after, port);
+            var o = f.order(f.offer(1, 1, 10).id(), 1);
+            var p = pay.create(BUYER, f.key(), new Commands.PaymentCreate(o.id(), "WECHAT"));
+            port.fact = fact(f, p);
+            wx.query(BUYER, p.id());
+            var as = f.refund(o, 1);
+            f.after.review(SELLER, f.key(), new Commands.AfterSalesReview(as.id(), true, "同意退款"));
+            var ref = f.after.requestRefund(SELLER, f.key(), new Commands.AfterSalesId(as.id()));
+            // 未授权 REQUESTED 退款，sweep 不得触碰
+            wx.sweep();
+            eq(f.get(RefundOrder.class, ref.id()).state(), "REQUESTED");
+            // 财务授权后进入 EXECUTING（模拟上游 PROCESSING），并留存财务审批人审计
+            eq(wx.executeRefund(FINANCE, ref.id()).state(), "EXECUTING");
+            var audits = f.query.list(ADMIN, "audit", "platform", null, null, null).items();
+            yes(audits.stream().anyMatch(x -> x instanceof com.yifulu.market.domain.operations.Records.AuditEntry ae
+                    && ae.command().equals("WechatRefundAuthorized")
+                    && ae.ownerId().equals(FINANCE.userId())
+                    && ae.targetId().equals(ref.id())));
+            // 之后上游变为 SUCCESS，sweep 扫 EXECUTING 即可正常收口为 SUCCEEDED
+            port.refund = new WechatPayPort.RefundFact(p.merchantId(), p.payeeRef(),
+                    f.s.security.hash(p.id()).substring(0, 32), f.s.security.hash(ref.id()).substring(0, 32),
+                    port.fact.transactionId(), "wx-ref-sweep-ok", p.amountCents(), ref.amountCents(), "CNY", "SUCCESS");
+            wx.sweep();
+            eq(f.get(RefundOrder.class, ref.id()).state(), "SUCCEEDED");
+            // WechatV3Gateway: 未签名 502 返回 WECHAT_HTTP_502 而非签名错误；time_expire 截断到秒
+            var g502 = gateway("DIRECT",
+                    (m, path, h, b) -> new WechatV3Gateway.WireResponse(502, Map.of(), "Bad Gateway"));
+            reject("WECHAT_HTTP_502", () -> g502.query("merchant", "payee", "TRADE502"));
+            var capturedBody = new String[1];
+            var gPrepay = gateway("DIRECT", (m, path, h, b) -> {
+                capturedBody[0] = b;
+                return response(Map.of("prepay_id", "prepay_sec_123"));
+            });
+            gPrepay.prepay(new WechatPayPort.PayRequest("merchant", "payee", "TRADE_SEC", 1000, "测试单", "openid-1",
+                    CLOCK.instant().plusSeconds(600).plusNanos(123_456_789L)));
+            yes(capturedBody[0].contains("\"time_expire\":\"") && !capturedBody[0].contains(".123456789Z"));
         });
         for (Path p : Files.list(tmp).toList())
             Files.delete(p);

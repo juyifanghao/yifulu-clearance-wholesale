@@ -18,6 +18,16 @@ function setSession(value) {
 }
 function clearSession() {
   wx.removeStorageSync(SESSION);
+  for (const key of [
+    "market.checkout.contact",
+    "market.checkout.selections",
+    "market.checkout.fromCart",
+    "market.search.history",
+  ]) {
+    try {
+      wx.removeStorageSync(key);
+    } catch (ignored) {}
+  }
 }
 function url(path) {
   return config.apiBase.replace(/\/$/, "") + path;
@@ -93,6 +103,31 @@ function loginRequired() {
   e.loginRequired = true;
   return e;
 }
+const PENDING_TTL_MS = 30 * 60 * 1000;
+function fingerprintPayload(body) {
+  if (body && typeof body === "object" && typeof body.base64 === "string") {
+    const b64 = body.base64;
+    const summary =
+      "[b64:" +
+      b64.length +
+      ":" +
+      b64.slice(0, 32) +
+      ":" +
+      b64.slice(-32) +
+      "]";
+    return JSON.stringify(Object.assign({}, body, { base64: summary }));
+  }
+  return JSON.stringify(body);
+}
+function safeSavePending(storage, list) {
+  try {
+    wx.setStorageSync(storage, list);
+  } catch (ignored) {
+    try {
+      wx.setStorageSync(storage, list.slice(-20));
+    } catch (ignored2) {}
+  }
+}
 function command(name, body, scope = name) {
   if (!commands.ALL.includes(name)) {
     return Promise.reject(new Error("暂不支持此操作，请刷新重试"));
@@ -100,8 +135,11 @@ function command(name, body, scope = name) {
   const s = session();
   if (!s) return Promise.reject(loginRequired());
   const storage = "market.pending.v2." + s.userId;
-  let list = wx.getStorageSync(storage) || [];
-  const fingerprint = JSON.stringify(body);
+  const now = Date.now();
+  let list = (wx.getStorageSync(storage) || []).filter(
+    (x) => x && (!x.createdAt || now - x.createdAt < PENDING_TTL_MS),
+  );
+  const fingerprint = fingerprintPayload(body);
   let entry = list.find(
     (x) =>
       x.scope === scope && x.name === name && x.fingerprint === fingerprint,
@@ -109,26 +147,26 @@ function command(name, body, scope = name) {
   if (!entry) {
     if (list.length >= 60)
       return Promise.reject(new Error("待确认操作较多，请先刷新核对订单记录"));
-    entry = { scope, name, fingerprint, key: uid() };
+    entry = { scope, name, fingerprint, key: uid(), createdAt: now };
     list.push(entry);
-    wx.setStorageSync(storage, list);
+    safeSavePending(storage, list);
   }
   return request("/api/commands/" + name, "POST", body, {
     "Idempotency-Key": entry.key,
   })
     .then((result) => {
       list = (wx.getStorageSync(storage) || []).filter(
-        (x) => x.key !== entry.key,
+        (x) => x && x.key !== entry.key,
       );
-      wx.setStorageSync(storage, list);
+      safeSavePending(storage, list);
       return result;
     })
     .catch((e) => {
       if (!e.network && e.status < 500) {
         list = (wx.getStorageSync(storage) || []).filter(
-          (x) => x.key !== entry.key,
+          (x) => x && x.key !== entry.key,
         );
-        wx.setStorageSync(storage, list);
+        safeSavePending(storage, list);
       }
       throw e;
     });

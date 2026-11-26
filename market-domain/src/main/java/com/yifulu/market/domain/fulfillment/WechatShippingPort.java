@@ -26,7 +26,24 @@ public interface WechatShippingPort {
             String itemDesc,
             String receiverContact,
             boolean allDelivered,
-            Instant uploadTime) {}
+            boolean splitDelivery,
+            Instant uploadTime) {
+        public UploadCommand(
+                String orderId,
+                String shipmentId,
+                String transactionId,
+                String payerOpenId,
+                int logisticsType,
+                String expressCompany,
+                String trackingNo,
+                String itemDesc,
+                String receiverContact,
+                boolean allDelivered,
+                Instant uploadTime) {
+            this(orderId, shipmentId, transactionId, payerOpenId, logisticsType, expressCompany, trackingNo, itemDesc,
+                    receiverContact, allDelivered, !allDelivered, uploadTime);
+        }
+    }
 
     record UploadResult(boolean accepted, int errCode, String errMsg, String providerTraceId) {}
 }

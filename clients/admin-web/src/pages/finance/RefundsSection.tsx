@@ -61,9 +61,13 @@ export function RefundsSection({
     setActionBusy(true);
     setModalError("");
     try {
+      let wechatExecuting = false;
       if (api.isLive()) {
         if (isWechat) {
-          await api.wechatRefund(refund.id);
+          const result = (await api.wechatRefund(refund.id)) as
+            | { state?: string }
+            | undefined;
+          wechatExecuting = result?.state === "EXECUTING";
         } else {
           await api.runCommand("refund.confirm", {
             refundId: refund.id,
@@ -80,9 +84,11 @@ export function RefundsSection({
       }
       onNotify(
         isWechat
-          ? health?.wechatPaySimulator
-            ? "模拟微信退款已执行完成（演示通道，未发生真实扣退）"
-            : "微信原路退款已执行完成"
+          ? wechatExecuting
+            ? "已提交微信退款申请，正在原路退回中"
+            : health?.wechatPaySimulator
+              ? "模拟微信退款已执行完成（演示通道，未发生真实扣退）"
+              : "微信原路退款已执行完成"
           : "退款打款回执已核验确认",
         "success",
       );
@@ -111,7 +117,9 @@ export function RefundsSection({
           const channel = payment?.channel ?? "TEST";
           const isWechat = channel === "WECHAT";
           const actionable =
-            refund.state === "REQUESTED" || refund.state === "UNKNOWN";
+            refund.state === "REQUESTED" ||
+            refund.state === "EXECUTING" ||
+            refund.state === "UNKNOWN";
           const blocked = isMakerCheckerBlocked(
             refund.ownerId,
             refund.merchantId,

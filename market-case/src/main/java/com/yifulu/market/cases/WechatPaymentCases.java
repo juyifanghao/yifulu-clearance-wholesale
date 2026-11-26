@@ -196,21 +196,41 @@ public final class WechatPaymentCases {
             var r = tx.get(RefundOrder.class, refundId);
             require(!r.ownerId().equals(a.userId()) && !s.isMerchantMember(tx, a, r.merchantId()),
                     "MAKER_CHECKER_REQUIRED");
+            var p = tx.get(PaymentOrder.class, r.paymentId());
+            require(p.channel().equals("WECHAT") && p.state().equals("SUCCEEDED"), "NOT_WECHAT_PAYMENT");
+            if (r.state().equals("SUCCEEDED"))
+                return r;
+            if (r.state().equals("REQUESTED")) {
+                var authorized = r.authorize();
+                tx.save(authorized, r.version());
+                tx.claim("wxRefund", out(authorized.id()), authorized.id());
+                tx.save(new AuditEntry(s.id("audit"), 0, a.userId(), authorized.merchantId(),
+                        "WechatRefundAuthorized", RefundOrder.class.getSimpleName(), authorized.id(),
+                        "finance-maker-checker-approved", s.now()), -1);
+                s.emit(tx, a, "WechatRefundAuthorized", authorized);
+                return authorized;
+            }
             return r;
         });
+        if (refund.state().equals("SUCCEEDED"))
+            return refund;
         return sendRefund(refund);
     }
     private RefundOrder sendRefund(RefundOrder r) {
         var request = s.uow.transact(tx -> {
             var current = tx.get(RefundOrder.class, r.id());
-            var p = tx.get(PaymentOrder.class, r.paymentId());
+            if (current.state().equals("SUCCEEDED"))
+                return null;
+            require(current.state().equals("EXECUTING") || current.state().equals("UNKNOWN"),
+                    "REFUND_APPROVAL_REQUIRED");
+            var p = tx.get(PaymentOrder.class, current.paymentId());
             require(p.channel().equals("WECHAT") && p.state().equals("SUCCEEDED"), "NOT_WECHAT_PAYMENT");
-            tx.claim("wxRefund", out(r.id()), r.id());
-            return new WechatPayPort.RefundRequest(p.merchantId(), p.payeeRef(), out(p.id()), out(r.id()),
+            tx.claim("wxRefund", out(current.id()), current.id());
+            return new WechatPayPort.RefundRequest(p.merchantId(), p.payeeRef(), out(p.id()), out(current.id()),
                     p.amountCents(), current.amountCents(), p.providerTradeNo());
         });
-        if (r.state().equals("SUCCEEDED"))
-            return r;
+        if (request == null)
+            return s.uow.readOnly(tx -> tx.get(RefundOrder.class, r.id()));
         // 同一 out_refund_no 的重复请求为同一退款意图；超时后仍不更换单号。
         try {
             return applyRefund(port.refund(request));
@@ -259,17 +279,17 @@ public final class WechatPaymentCases {
                 a.id(), simulator() ? "simulated-provider-fact-demo-only-not-real-funds" : "verified-provider-fact",
                 s.now()), -1);
     }
-    private String paymentCursor = null, refundCursor = null;
-    /** 持久化意图扫描，可被多实例重复执行；外部原单号幂等、本地事务/CAS去重。只扫描配置好的微信商家。 */
+    private String paymentCursor = null, executingRefundCursor = null, unknownRefundCursor = null;
+    /** 持久化意图扫描，可被多实例重复执行；外部原单号幂等、本地事务/CAS去重。只扫描已获财务授权(EXECUTING/UNKNOWN)的微信退款，绝不绕过审批触发 REQUESTED 退款。 */
     public synchronized Map<String, Integer> sweep() {
         int checked = 0, failures = 0;
-        var ps = s.uow.transact(
+        var ps = s.uow.readOnly(
                 tx -> tx.query(PaymentOrder.class, new Repository.Query(null, null, "PENDING", paymentCursor, 20)));
         paymentCursor = ps.size() == 20 ? ps.get(ps.size() - 1).id() : null;
         for (var p : ps)
             if (p.channel().equals("WECHAT") && port.configured(p.merchantId(), p.payeeRef())) {
                 try {
-                    var order = s.uow.transact(tx -> tx.get(TradeOrder.class, p.orderId()));
+                    var order = s.uow.readOnly(tx -> tx.get(TradeOrder.class, p.orderId()));
                     if (order.state().equals("CLOSING"))
                         closeVerified(p);
                     else {
@@ -285,30 +305,50 @@ public final class WechatPaymentCases {
                     failures++;
                 }
             }
-        var rs = s.uow
-                .transact(tx -> tx.query(RefundOrder.class, new Repository.Query(null, null, null, refundCursor, 20)));
-        refundCursor = rs.size() == 20 ? rs.get(rs.size() - 1).id() : null;
-        for (var r : rs)
-            if (!r.state().equals("SUCCEEDED")) {
-                var p = s.uow.transact(tx -> tx.get(PaymentOrder.class, r.paymentId()));
-                if (p.channel().equals("WECHAT") && port.configured(p.merchantId(), p.payeeRef()))
+        var executingRefunds = s.uow.readOnly(tx -> tx.query(RefundOrder.class,
+                new Repository.Query(null, null, "EXECUTING", executingRefundCursor, 20)));
+        executingRefundCursor = executingRefunds.size() == 20
+                ? executingRefunds.get(executingRefunds.size() - 1).id()
+                : null;
+        for (var r : executingRefunds) {
+            var p = s.uow.readOnly(tx -> tx.get(PaymentOrder.class, r.paymentId()));
+            if (p.channel().equals("WECHAT") && port.configured(p.merchantId(), p.payeeRef()))
+                try {
                     try {
-                        if (r.state().equals("UNKNOWN")) {
-                            try {
-                                applyRefund(port.queryRefund(p.merchantId(), p.payeeRef(), out(r.id())));
-                            } catch (BusinessException e) {
-                                if (e.code().equals("WECHAT_HTTP_404"))
-                                    sendRefund(r);
-                                else
-                                    throw e;
-                            }
-                        } else
+                        applyRefund(port.queryRefund(p.merchantId(), p.payeeRef(), out(r.id())));
+                    } catch (BusinessException e) {
+                        if (e.code().equals("WECHAT_HTTP_404"))
                             sendRefund(r);
-                        checked++;
-                    } catch (RuntimeException e) {
-                        failures++;
+                        else
+                            throw e;
                     }
-            }
+                    checked++;
+                } catch (RuntimeException e) {
+                    failures++;
+                }
+        }
+        var unknownRefunds = s.uow.readOnly(tx -> tx.query(RefundOrder.class,
+                new Repository.Query(null, null, "UNKNOWN", unknownRefundCursor, 20)));
+        unknownRefundCursor = unknownRefunds.size() == 20
+                ? unknownRefunds.get(unknownRefunds.size() - 1).id()
+                : null;
+        for (var r : unknownRefunds) {
+            var p = s.uow.readOnly(tx -> tx.get(PaymentOrder.class, r.paymentId()));
+            if (p.channel().equals("WECHAT") && port.configured(p.merchantId(), p.payeeRef()))
+                try {
+                    try {
+                        applyRefund(port.queryRefund(p.merchantId(), p.payeeRef(), out(r.id())));
+                    } catch (BusinessException e) {
+                        if (e.code().equals("WECHAT_HTTP_404"))
+                            sendRefund(r);
+                        else
+                            throw e;
+                    }
+                    checked++;
+                } catch (RuntimeException e) {
+                    failures++;
+                }
+        }
         return Map.of("checked", checked, "failures", failures);
     }
 }
