@@ -6,6 +6,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicLong;
 /** JDK 独立验收宿主，使用与 Spring 相同的业务/路由。不是 Spring Boot 运行证明。 */
 public final class LocalServer {
     public static void main(String[] args) throws Exception {
@@ -37,10 +38,12 @@ public final class LocalServer {
                     try {
                         parsedQuery = query(exchange.getRequestURI().getRawQuery());
                     } catch (IllegalArgumentException e) {
-                        byte[] err = ("{\"requestId\":\"" + UUID.randomUUID()
+                        String rid = UUID.randomUUID().toString();
+                        byte[] err = ("{\"requestId\":\"" + rid
                                 + "\",\"code\":\"INVALID_REQUEST\",\"message\":\"INVALID_REQUEST\"}")
                                 .getBytes(StandardCharsets.UTF_8);
                         exchange.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");
+                        exchange.getResponseHeaders().set("X-Request-Id", rid);
                         exchange.sendResponseHeaders(400, err.length);
                         exchange.getResponseBody().write(err);
                         return;
@@ -118,32 +121,41 @@ public final class LocalServer {
                     exchange.sendResponseHeaders(500, -1);
                 } catch (Exception ignored) {
                 }
-                System.err.println("HTTP host error: " + error.getClass().getSimpleName());
+                runtime.log.error("http.host_error",
+                        Map.of("path", exchange.getRequestURI().getPath()), error);
             } finally {
                 exchange.close();
             }
         });
+        var lastTickMs = new AtomicLong(System.currentTimeMillis());
         var scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
             var t = new Thread(r, "reliability-jobs");
             t.setDaemon(true);
             return t;
         });
+        runtime.attachSchedulerHeartbeat(
+                () -> !scheduler.isShutdown() && (System.currentTimeMillis() - lastTickMs.get()) <= 180_000L);
         scheduler.scheduleWithFixedDelay(() -> {
             try {
-                runtime.jobs.expire();
-                runtime.jobs.dispatch();
+                lastTickMs.set(System.currentTimeMillis());
+                runIsolated(runtime, lastTickMs, "expire", runtime.jobs::expire);
+                runIsolated(runtime, lastTickMs, "dispatch", runtime.jobs::dispatch);
                 if (runtime.wechat != null) {
-                    var result = runtime.wechat.sweep();
-                    if (result.get("failures") > 0)
-                        System.err.println("WeChat reconciliation requires attention: " + result);
+                    runIsolated(runtime, lastTickMs, "wechat.sweep", () -> {
+                        var result = runtime.wechat.sweep();
+                        if (result.get("failures") > 0)
+                            runtime.log.warn("job.wechat_reconcile.attention", new LinkedHashMap<>(result));
+                    });
                 }
                 if (runtime.wechatShipping != null) {
-                    var shipRes = runtime.wechatShipping.sweep();
-                    if (shipRes.get("failed") > 0)
-                        System.err.println("WeChat shipping sync requires attention: " + shipRes);
+                    runIsolated(runtime, lastTickMs, "wechatShipping.sweep", () -> {
+                        var shipRes = runtime.wechatShipping.sweep();
+                        if (shipRes.get("failed") > 0)
+                            runtime.log.warn("job.wechat_shipping.attention", new LinkedHashMap<>(shipRes));
+                    });
                 }
-            } catch (Exception e) {
-                System.err.println("Reliability job failed: " + e.getClass().getSimpleName());
+            } catch (Throwable fatal) {
+                runtime.log.error("job.scheduler_fatal", Map.of(), fatal);
             }
         }, 10, 30, TimeUnit.SECONDS);
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
@@ -154,6 +166,15 @@ public final class LocalServer {
         server.start();
         System.out.println("Local acceptance host listening on " + host + ":" + port + "; liveMode="
                 + runtime.support.settings.liveMode());
+    }
+    private static void runIsolated(RuntimeWiring runtime, AtomicLong lastTickMs, String jobName, Runnable task) {
+        try {
+            task.run();
+        } catch (RuntimeException e) {
+            runtime.log.error("job.scheduled_failed", Map.of("job", jobName), e);
+        } finally {
+            lastTickMs.set(System.currentTimeMillis());
+        }
     }
     public static Map<String, String> query(String raw) {
         var map = new LinkedHashMap<String, String>();

@@ -9,6 +9,27 @@ import java.util.*;
 import java.util.concurrent.*;
 /** 无框架路由内核；Spring MVC 与 JDK 验收服务器使用同一鉴权、命令和查询实现。 */
 public final class ApiRouter {
+    public interface HealthProbe {
+        boolean storageHealthy();
+        boolean diskHealthy();
+        boolean schedulerHealthy();
+
+        HealthProbe ALWAYS_UP = new HealthProbe() {
+            @Override
+            public boolean storageHealthy() {
+                return true;
+            }
+            @Override
+            public boolean diskHealthy() {
+                return true;
+            }
+            @Override
+            public boolean schedulerHealthy() {
+                return true;
+            }
+        };
+    }
+
     private final CaseSupport s;
     private final IdentityCases identity;
     private final FulfillmentCases fulfillment;
@@ -16,6 +37,10 @@ public final class ApiRouter {
     private final OperationsCases operations;
     private final QueryFacade queries;
     private final ReliabilityJobs jobs;
+    private HealthProbe healthProbe = HealthProbe.ALWAYS_UP;
+    public void enableHealthProbe(HealthProbe probe) {
+        this.healthProbe = probe == null ? HealthProbe.ALWAYS_UP : probe;
+    }
     private WechatPaymentCases wechat;
     public void enableWechat(WechatPaymentCases service) {
         this.wechat = service;
@@ -64,22 +89,28 @@ public final class ApiRouter {
         return types;
     }
     public Response handle(Request r) {
-        String requestId = UUID.randomUUID().toString();
+        String requestId = resolveRequestId(r);
+        long startNanos = System.nanoTime();
+        String actorId = "anonymous";
         try {
-            if (r.body() != null && r.body().length() > 4_000_000)
-                return error(413, "REQUEST_TOO_LARGE", requestId);
+            if (r.body() != null && r.body().length() > 4_000_000) {
+                s.log.warn("http.payload_too_large",
+                        requestFields(requestId, r, actorId, 413, "REQUEST_TOO_LARGE", startNanos));
+                return withRequestId(error(413, "REQUEST_TOO_LARGE", requestId), requestId);
+            }
             if (r.method().equals("POST") && r.path().startsWith("/api/wechat/notify/")) {
                 if (wechat == null)
                     throw new BusinessException("WECHAT_PAY_NOT_CONFIGURED");
                 wechat.notification(r.path().substring(19), r.headers(), r.body());
-                return new Response(204, "application/json", new byte[0], Map.of());
+                return completeSuccess(r, actorId, requestId, startNanos,
+                        new Response(204, "application/json", new byte[0], Map.of()));
             }
             if (r.method().equals("POST") && r.path().equals("/api/supplier-api/shipments")) {
                 rateLimit(r.remoteAddress());
                 var payload = s.codec.decode(r.body(), Commands.SupplierApiShip.class);
                 var shipment = fulfillment.supplierApiShip(r.headers().get("x-supplier-id"),
                         r.headers().get("x-supplier-key"), payload);
-                return ok(shipment, requestId);
+                return completeSuccess(r, actorId, requestId, startNanos, ok(shipment, requestId));
             }
             if (r.path().startsWith("/api/auth/")) {
                 rateLimit(r.remoteAddress());
@@ -97,12 +128,19 @@ public final class ApiRouter {
                     result = Map.of("loggedOut", true);
                 } else
                     throw new BusinessException("NOT_FOUND");
-                return ok(result, requestId);
+                return completeSuccess(r, actorId, requestId, startNanos, ok(result, requestId));
             }
             if (r.method().equals("GET") && r.path().equals("/api/health")) {
+                boolean storageUp = safeCheck(healthProbe::storageHealthy);
+                boolean diskUp = safeCheck(healthProbe::diskHealthy);
+                boolean schedulerUp = safeCheck(healthProbe::schedulerHealthy);
+                boolean allUp = storageUp && diskUp && schedulerUp;
                 boolean sim = wechat != null && wechat.simulator();
                 var health = new LinkedHashMap<String, Object>();
-                health.put("status", "UP");
+                health.put("status", allUp ? "UP" : "DOWN");
+                health.put("storageStatus", storageUp ? "UP" : "DOWN");
+                health.put("diskStatus", diskUp ? "UP" : "DOWN");
+                health.put("schedulerStatus", schedulerUp ? "UP" : "DOWN");
                 health.put("liveMode", s.settings.liveMode());
                 health.put("testPayments", s.settings.testPaymentEnabled());
                 health.put("bankTransfer", s.settings.bankTransferEnabled());
@@ -119,30 +157,49 @@ public final class ApiRouter {
                 health.put("logisticsTrackingConfigured", logistics != null && logistics.trackingConfigured());
                 health.put("waybillProvider", logistics == null ? "NONE" : logistics.waybillProvider());
                 health.put("waybillConfigured", logistics != null && logistics.waybillConfigured());
-                return ok(health, requestId);
+                int httpStatus = allUp ? 200 : 503;
+                if (!allUp) {
+                    s.log.warn("http.health_degraded", Map.of(
+                            "requestId", requestId,
+                            "storageStatus", storageUp ? "UP" : "DOWN",
+                            "diskStatus", diskUp ? "UP" : "DOWN",
+                            "schedulerStatus", schedulerUp ? "UP" : "DOWN",
+                            "latencyMs", elapsedMillis(startNanos)));
+                }
+                return withRequestId(
+                        json(httpStatus,
+                                Map.of("requestId", requestId, "data",
+                                        sanitize(s.codec.parse(s.codec.encode(health))))),
+                        requestId);
             }
             if (r.method().equals("GET") && r.path().equals("/api/categories"))
-                return ok(queries.categories(r.query().get("scene")), requestId);
+                return completeSuccess(r, actorId, requestId, startNanos,
+                        ok(queries.categories(r.query().get("scene")), requestId));
             if (r.method().equals("GET") && r.path().startsWith("/api/shops/"))
-                return ok(queries.shop(r.path().substring("/api/shops/".length())), requestId);
+                return completeSuccess(r, actorId, requestId, startNanos,
+                        ok(queries.shop(r.path().substring("/api/shops/".length())), requestId));
             if (r.method().equals("GET") && r.path().equals("/api/catalog"))
-                return ok(queries.catalog(r.query().get("scene"), r.query().get("category"), r.query().get("saleMode"),
-                        r.query().get("spuId"), r.query().get("q"), r.query().get("merchantId"),
-                        r.query().get("cursor")), requestId);
+                return completeSuccess(r, actorId, requestId, startNanos,
+                        ok(queries.catalog(r.query().get("scene"), r.query().get("category"), r.query().get("saleMode"),
+                                r.query().get("spuId"), r.query().get("q"), r.query().get("merchantId"),
+                                r.query().get("cursor")), requestId));
             if (r.method().equals("GET") && r.path().startsWith("/api/catalog/"))
-                return ok(queries.detail(r.path().substring("/api/catalog/".length())), requestId);
+                return completeSuccess(r, actorId, requestId, startNanos,
+                        ok(queries.detail(r.path().substring("/api/catalog/".length())), requestId));
             if (r.method().equals("GET") && r.path().startsWith("/api/media/")) {
                 String[] parts = r.path().substring(11).split("/");
                 if (parts.length != 2)
                     throw new BusinessException("NOT_FOUND");
                 var e = operations.publicProductEvidence(parts[0], parts[1]);
-                return new Response(200, e.mediaType(), operations.readBlob(e),
-                        Map.of("Cache-Control", "no-store", "X-Content-Type-Options", "nosniff"));
+                return completeSuccess(r, actorId, requestId, startNanos,
+                        new Response(200, e.mediaType(), operations.readBlob(e),
+                                Map.of("Cache-Control", "no-store", "X-Content-Type-Options", "nosniff")));
             }
             // 演示模拟支付入口：仅模拟器装配时开放，未启用时一律 404。
             if (r.path().startsWith("/api/wechat/simulator/") && (wechat == null || !wechat.simulator()))
                 throw new BusinessException("NOT_FOUND");
             Actor actor = identity.authenticate(token(r));
+            actorId = actor.userId();
             if (r.method().equals("POST") && r.path().startsWith("/api/wechat/")) {
                 if (wechat == null)
                     throw new BusinessException("WECHAT_PAY_NOT_CONFIGURED");
@@ -162,28 +219,30 @@ public final class ApiRouter {
                             s.codec.decode(r.body(), RefundReference.class).refundId());
                     default -> throw new BusinessException("NOT_FOUND");
                 }
-                return ok(result, requestId);
+                return completeSuccess(r, actorId, requestId, startNanos, ok(result, requestId));
             }
             if (r.method().equals("GET") && r.path().equals("/api/me"))
-                return ok(queries.me(actor), requestId);
+                return completeSuccess(r, actorId, requestId, startNanos, ok(queries.me(actor), requestId));
             if (r.method().equals("GET") && r.path().equals("/api/dashboard"))
-                return ok(queries.dashboard(actor, r.query().get("scope"), r.query().get("merchantId"),
-                        r.query().get("window")), requestId);
+                return completeSuccess(r, actorId, requestId, startNanos,
+                        ok(queries.dashboard(actor, r.query().get("scope"), r.query().get("merchantId"),
+                                r.query().get("window")), requestId));
             if (r.method().equals("GET") && r.path().equals("/api/cart"))
-                return ok(queries.cartView(actor), requestId);
+                return completeSuccess(r, actorId, requestId, startNanos, ok(queries.cartView(actor), requestId));
             if (r.method().equals("GET") && r.path().equals("/api/query"))
-                return ok(
-                        queries.list(actor, r.query().getOrDefault("view", "orders"),
+                return completeSuccess(r, actorId, requestId, startNanos,
+                        ok(queries.list(actor, r.query().getOrDefault("view", "orders"),
                                 r.query().getOrDefault("scope", "buyer"), r.query().get("merchantId"),
                                 r.query().get("supplierId"), r.query().get("cursor"), r.query().get("state"),
                                 r.query().get("orderId"), "true".equalsIgnoreCase(r.query().get("enrich"))),
-                        requestId);
+                                requestId));
             if (r.method().equals("POST") && r.path().startsWith("/api/suppliers/") && r.path().endsWith("/api-key")) {
                 String supplierId = r.path().substring("/api/suppliers/".length(),
                         r.path().length() - "/api-key".length());
                 if (supplierId.isEmpty() || supplierId.contains("/"))
                     throw new BusinessException("NOT_FOUND");
-                return ok(suppliers.rotateApiKey(actor, supplierId), requestId);
+                return completeSuccess(r, actorId, requestId, startNanos,
+                        ok(suppliers.rotateApiKey(actor, supplierId), requestId));
             }
             if (r.method().equals("GET") && r.path().equals("/api/reports/supplier-reconciliation")) {
                 Instant from = parseOptionalInstant(r.query().get("from"));
@@ -192,17 +251,20 @@ public final class ApiRouter {
                         r.query().get("supplierId"), from, to);
                 if ("csv".equalsIgnoreCase(r.query().get("format"))) {
                     byte[] csv = queries.supplierReconciliationCsv(report).getBytes(StandardCharsets.UTF_8);
-                    return new Response(200, "text/csv; charset=utf-8", csv,
-                            Map.of("Cache-Control", "no-store", "X-Content-Type-Options", "nosniff",
-                                    "Content-Disposition", "attachment; filename=\"supplier-reconciliation.csv\""));
+                    return completeSuccess(r, actorId, requestId, startNanos,
+                            new Response(200, "text/csv; charset=utf-8", csv,
+                                    Map.of("Cache-Control", "no-store", "X-Content-Type-Options", "nosniff",
+                                            "Content-Disposition",
+                                            "attachment; filename=\"supplier-reconciliation.csv\"")));
                 }
-                return ok(report, requestId);
+                return completeSuccess(r, actorId, requestId, startNanos, ok(report, requestId));
             }
             if (r.method().equals("GET") && r.path().startsWith("/api/resources/")) {
                 String[] parts = r.path().substring(15).split("/");
                 if (parts.length != 2)
                     throw new BusinessException("NOT_FOUND");
-                return ok(queries.resource(actor, parts[0], parts[1]), requestId);
+                return completeSuccess(r, actorId, requestId, startNanos,
+                        ok(queries.resource(actor, parts[0], parts[1]), requestId));
             }
             if (r.method().equals("POST") && r.path().equals("/api/pickup-code/lookup")) {
                 checkPickupIpLimit(r.remoteAddress());
@@ -210,7 +272,7 @@ public final class ApiRouter {
                 try {
                     var preview = fulfillment.lookupPickupByCode(actor, payload.merchantId(), payload.code());
                     clearPickupIpFailures(r.remoteAddress());
-                    return ok(preview, requestId);
+                    return completeSuccess(r, actorId, requestId, startNanos, ok(preview, requestId));
                 } catch (BusinessException ex) {
                     if (ex.code().equals("INVALID_PICKUP_CODE"))
                         recordPickupIpFailure(r.remoteAddress());
@@ -218,28 +280,32 @@ public final class ApiRouter {
                 }
             }
             if (r.method().equals("GET") && r.path().startsWith("/api/pickup-code/"))
-                return ok(Map.of("code", fulfillment.pickupCode(actor, r.path().substring(17))), requestId);
+                return completeSuccess(r, actorId, requestId, startNanos,
+                        ok(Map.of("code", fulfillment.pickupCode(actor, r.path().substring(17))), requestId));
             if (r.method().equals("GET") && r.path().startsWith("/api/shipments/") && r.path().endsWith("/tracking")) {
                 String sid = r.path().substring("/api/shipments/".length(), r.path().length() - "/tracking".length());
                 if (sid.isBlank() || sid.contains("/"))
                     throw new BusinessException("NOT_FOUND");
                 if (logistics == null)
                     throw new BusinessException("LOGISTICS_TRACKING_NOT_CONFIGURED");
-                return ok(logistics.shipmentTracking(actor, sid), requestId);
+                return completeSuccess(r, actorId, requestId, startNanos,
+                        ok(logistics.shipmentTracking(actor, sid), requestId));
             }
             if (r.method().equals("POST") && r.path().equals("/api/waybills/issue")) {
                 if (logistics == null)
                     throw new BusinessException("WAYBILL_NOT_CONFIGURED");
                 var payload = s.codec.decode(r.body(), Commands.WaybillIssue.class);
-                return ok(logistics.issueWaybill(actor, payload), requestId);
+                return completeSuccess(r, actorId, requestId, startNanos,
+                        ok(logistics.issueWaybill(actor, payload), requestId));
             }
             if (r.method().equals("GET") && r.path().startsWith("/api/order-media/")) {
                 String[] parts = r.path().substring("/api/order-media/".length()).split("/");
                 if (parts.length != 2)
                     throw new BusinessException("NOT_FOUND");
                 var file = operations.orderProductEvidence(actor, parts[0], parts[1]);
-                return new Response(200, file.mediaType(), operations.readBlob(file),
-                        Map.of("Cache-Control", "private, no-store", "X-Content-Type-Options", "nosniff"));
+                return completeSuccess(r, actorId, requestId, startNanos,
+                        new Response(200, file.mediaType(), operations.readBlob(file),
+                                Map.of("Cache-Control", "private, no-store", "X-Content-Type-Options", "nosniff")));
             }
             if (r.method().equals("GET") && r.path().startsWith("/api/evidence/")) {
                 var evidence = operations.authorizedEvidence(actor, r.path().substring(14));
@@ -248,7 +314,8 @@ public final class ApiRouter {
                 headers.put("X-Content-Type-Options", "nosniff");
                 if (evidence.mediaType().equals("application/pdf"))
                     headers.put("Content-Disposition", "attachment; filename=\"" + evidence.id() + ".pdf\"");
-                return new Response(200, evidence.mediaType(), operations.readBlob(evidence), headers);
+                return completeSuccess(r, actorId, requestId, startNanos,
+                        new Response(200, evidence.mediaType(), operations.readBlob(evidence), headers));
             }
             if (r.method().equals("POST") && r.path().startsWith("/api/commands/")) {
                 String cmdName = r.path().substring(14);
@@ -265,7 +332,7 @@ public final class ApiRouter {
                     Object out = handler.invoke(actor, r.headers().get("idempotency-key"), payload);
                     if (isPickupCmd)
                         clearPickupIpFailures(r.remoteAddress());
-                    return ok(out, requestId);
+                    return completeSuccess(r, actorId, requestId, startNanos, ok(out, requestId));
                 } catch (BusinessException ex) {
                     if (isPickupCmd && ex.code().equals("INVALID_PICKUP_CODE"))
                         recordPickupIpFailure(r.remoteAddress());
@@ -277,24 +344,76 @@ public final class ApiRouter {
                     s.role(tx, actor, "ADMIN");
                     return null;
                 });
-                return ok(Map.of("expiredOrders", jobs.expire(), "deliveredEvents", jobs.dispatch(), "wechatSweep",
-                        wechat != null ? wechat.sweep() : Map.of("checked", 0, "failures", 0), "wechatShippingSweep",
-                        wechatShipping != null
-                                ? wechatShipping.sweep()
-                                : Map.of("synced", 0, "failed", 0, "skipped", 0)),
-                        requestId);
+                return completeSuccess(r, actorId, requestId, startNanos,
+                        ok(Map.of("expiredOrders", jobs.expire(), "deliveredEvents", jobs.dispatch(), "wechatSweep",
+                                wechat != null ? wechat.sweep() : Map.of("checked", 0, "failures", 0),
+                                "wechatShippingSweep",
+                                wechatShipping != null
+                                        ? wechatShipping.sweep()
+                                        : Map.of("synced", 0, "failed", 0, "skipped", 0)),
+                                requestId));
             }
             throw new BusinessException("NOT_FOUND");
         } catch (BusinessException e) {
-            return error(status(e.code()), e.code(), requestId);
+            int st = status(e.code());
+            var fields = requestFields(requestId, r, actorId, st, e.code(), startNanos);
+            if (st >= 500 || st == 429) {
+                s.log.warn("http.business_rejected", fields);
+            } else {
+                s.log.info("http.request", fields);
+            }
+            return withRequestId(error(st, e.code(), requestId), requestId);
         } catch (IllegalArgumentException e) {
-            return error(400, "INVALID_REQUEST", requestId);
+            s.log.warn("http.invalid_request",
+                    requestFields(requestId, r, actorId, 400, "INVALID_REQUEST", startNanos));
+            return withRequestId(error(400, "INVALID_REQUEST", requestId), requestId);
         } catch (RuntimeException e) {
-            var top = e.getStackTrace().length > 0 ? e.getStackTrace()[0].toString() : "unknown";
-            System.err.println(
-                    "request=" + requestId + " internal=" + e.getClass().getSimpleName() + " at=" + top);
-            return error(500, "INTERNAL_ERROR", requestId);
+            var fields = requestFields(requestId, r, actorId, 500, "INTERNAL_ERROR", startNanos);
+            s.log.error("http.internal_error", fields, e);
+            return withRequestId(error(500, "INTERNAL_ERROR", requestId), requestId);
         }
+    }
+    private Response completeSuccess(Request r, String actorId, String requestId, long startNanos, Response res) {
+        s.log.info("http.request", requestFields(requestId, r, actorId, res.status(), "OK", startNanos));
+        return withRequestId(res, requestId);
+    }
+    private static Response withRequestId(Response res, String requestId) {
+        var headers = new LinkedHashMap<String, String>(res.headers());
+        headers.put("X-Request-Id", requestId);
+        return new Response(res.status(), res.contentType(), res.body(), Collections.unmodifiableMap(headers));
+    }
+    private static String resolveRequestId(Request r) {
+        if (r.headers() != null) {
+            String incoming = r.headers().get("x-request-id");
+            if (incoming != null) {
+                String trimmed = incoming.strip();
+                if (trimmed.length() >= 8 && trimmed.length() <= 64 && trimmed.matches("[A-Za-z0-9._-]+"))
+                    return trimmed;
+            }
+        }
+        return UUID.randomUUID().toString();
+    }
+    private static boolean safeCheck(java.util.function.BooleanSupplier supplier) {
+        try {
+            return supplier.getAsBoolean();
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+    private static long elapsedMillis(long startNanos) {
+        return Math.max(0L, (System.nanoTime() - startNanos) / 1_000_000L);
+    }
+    private static Map<String, Object> requestFields(String requestId, Request r, String actorId, int status,
+            String code, long startNanos) {
+        var fields = new LinkedHashMap<String, Object>();
+        fields.put("requestId", requestId);
+        fields.put("method", r.method());
+        fields.put("path", r.path());
+        fields.put("actorId", actorId == null ? "anonymous" : actorId);
+        fields.put("status", status);
+        fields.put("code", code);
+        fields.put("latencyMs", elapsedMillis(startNanos));
+        return fields;
     }
     private String token(Request r) {
         String auth = r.headers().getOrDefault("authorization", "");

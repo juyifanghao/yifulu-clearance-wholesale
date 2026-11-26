@@ -1,8 +1,20 @@
 package com.yifulu.market.app.spring;
+
 import com.yifulu.market.app.RuntimeWiring;
 import com.yifulu.market.domain.fulfillment.WechatShippingPort;
-import com.zaxxer.hikari.*;
+import com.yifulu.market.domain.shared.DiagnosticLogPort;
+import com.zaxxer.hikari.HikariConfig;
+import com.zaxxer.hikari.HikariDataSource;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicLong;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.actuate.health.Health;
+import org.springframework.boot.actuate.health.HealthIndicator;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.ConfigurableEnvironment;
@@ -11,14 +23,14 @@ import org.springframework.core.env.Environment;
 import org.springframework.core.env.PropertySource;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.annotation.Scheduled;
-import javax.sql.DataSource;
-import java.util.*;
+
 @Configuration
 @EnableScheduling
 public class MarketConfiguration {
     private static final List<String> KNOWN_ENV_KEYS = List.of(
-            "LIVE_MODE", "STORE_BACKEND", "PICKUP_SECRET", "DATA_DIR",
+            "LIVE_MODE", "STORE_BACKEND", "PICKUP_SECRET", "DATA_DIR", "DISK_MIN_FREE_BYTES",
             "JDBC_URL", "DB_USER", "DB_PASSWORD", "DB_POOL_MAX", "DB_POOL_MIN_IDLE", "DB_CONN_TIMEOUT_MS",
+            "FLYWAY_ENABLED", "FLYWAY_LOCATIONS",
             "ALLOWED_CATEGORIES", "BANK_TRANSFER_ENABLED", "TEST_PAYMENTS_ENABLED",
             "FUNDS_APPROVAL_REF", "CATEGORY_APPROVAL_REF", "RESERVATION_MINUTES", "BANK_RESERVATION_TTL_MINUTES",
             "BOOTSTRAP_ADMIN_LOGIN", "BOOTSTRAP_ADMIN_PASSWORD",
@@ -28,24 +40,44 @@ public class MarketConfiguration {
             "WECHAT_SHIPPING_SIMULATOR_ENABLED",
             "LOGISTICS_TRACKING_PROVIDER", "LOGISTICS_TRACKING_ENDPOINT", "LOGISTICS_TRACKING_API_KEY",
             "WAYBILL_PROVIDER", "WAYBILL_ENDPOINT", "WAYBILL_API_KEY");
-    @Bean(destroyMethod = "close")
-    RuntimeWiring runtime(Environment springEnv, ObjectProvider<WechatShippingPort> shippingPortOverride) {
-        Map<String, String> env = resolveEnvironment(springEnv);
-        DataSource pool = null;
-        if ("mysql".equals(env.getOrDefault("STORE_BACKEND", "file"))) {
-            var cfg = new HikariConfig();
-            cfg.setJdbcUrl(required(env, "JDBC_URL"));
-            cfg.setUsername(required(env, "DB_USER"));
-            cfg.setPassword(required(env, "DB_PASSWORD"));
-            cfg.setPoolName("yifulu-clearance-wholesale-hikari");
-            cfg.setMaximumPoolSize(Integer.parseInt(env.getOrDefault("DB_POOL_MAX", "20")));
-            cfg.setMinimumIdle(Integer.parseInt(env.getOrDefault("DB_POOL_MIN_IDLE", "4")));
-            cfg.setConnectionTimeout(Long.parseLong(env.getOrDefault("DB_CONN_TIMEOUT_MS", "5000")));
-            pool = new HikariDataSource(cfg);
-        }
-        return new RuntimeWiring(env, pool, shippingPortOverride.getIfAvailable());
+
+    @Bean
+    DiagnosticLogPort diagnosticLogPort() {
+        return new Slf4jDiagnosticLogAdapter();
     }
-    private static Map<String, String> resolveEnvironment(Environment springEnv) {
+
+    @Bean(destroyMethod = "close")
+    RuntimeWiring runtime(Environment springEnv, ObjectProvider<WechatShippingPort> shippingPortOverride,
+            DiagnosticLogPort diagnosticLogPort) {
+        Map<String, String> env = resolveEnvironment(springEnv);
+        HikariDataSource pool = null;
+        try {
+            if ("mysql".equals(env.getOrDefault("STORE_BACKEND", "file"))) {
+                var cfg = new HikariConfig();
+                cfg.setJdbcUrl(required(env, "JDBC_URL"));
+                cfg.setUsername(required(env, "DB_USER"));
+                cfg.setPassword(required(env, "DB_PASSWORD"));
+                cfg.setPoolName("yifulu-clearance-wholesale-hikari");
+                cfg.setMaximumPoolSize(Integer.parseInt(env.getOrDefault("DB_POOL_MAX", "20")));
+                cfg.setMinimumIdle(Integer.parseInt(env.getOrDefault("DB_POOL_MIN_IDLE", "4")));
+                cfg.setConnectionTimeout(Long.parseLong(env.getOrDefault("DB_CONN_TIMEOUT_MS", "5000")));
+                pool = new HikariDataSource(cfg);
+                MarketFlywayMigrator.migrateIfEnabled(pool, env, diagnosticLogPort);
+            }
+            return new RuntimeWiring(env, pool, shippingPortOverride.getIfAvailable(), diagnosticLogPort);
+        } catch (RuntimeException | Error ex) {
+            if (pool != null) {
+                pool.close();
+            }
+            throw ex;
+        }
+    }
+
+    /**
+     * 按 PropertySources 优先级读取原始值，不对密钥或宿主无关环境变量执行 ${...} 占位符展开，
+     * 防止含 ${...} 的高熵密码在解析失败时明文打印或被静默篡改。
+     */
+    static Map<String, String> resolveEnvironment(Environment springEnv) {
         var keys = new LinkedHashSet<String>(System.getenv().keySet());
         keys.addAll(KNOWN_ENV_KEYS);
         if (springEnv instanceof ConfigurableEnvironment ce) {
@@ -57,7 +89,7 @@ public class MarketConfiguration {
         }
         var merged = new LinkedHashMap<String, String>();
         for (String key : keys) {
-            String v = springEnv != null ? springEnv.getProperty(key) : null;
+            String v = readRawProperty(springEnv, key);
             if (v == null)
                 v = System.getenv(key);
             if (v != null)
@@ -65,46 +97,97 @@ public class MarketConfiguration {
         }
         return merged;
     }
+
+    private static String readRawProperty(Environment springEnv, String key) {
+        if (springEnv instanceof ConfigurableEnvironment ce) {
+            for (PropertySource<?> ps : ce.getPropertySources()) {
+                Object raw = ps.getProperty(key);
+                if (raw != null) {
+                    return raw.toString();
+                }
+            }
+            return null;
+        }
+        return springEnv != null ? springEnv.getProperty(key) : null;
+    }
+
     private static String required(Map<String, String> env, String key) {
         String v = env.get(key);
         if (v == null || v.isBlank())
             throw new IllegalArgumentException("Missing " + key);
         return v;
     }
+
     @Bean
-    JobRunner reliabilityJob(RuntimeWiring runtime) {
-        return new JobRunner(runtime);
+    JobRunner reliabilityJob(RuntimeWiring runtime, @Value("${market.jobs.delay:30000}") long jobDelayMs) {
+        var runner = new JobRunner(runtime, jobDelayMs);
+        runtime.attachSchedulerHeartbeat(runner::healthy);
+        return runner;
     }
+
+    @Bean
+    HealthIndicator marketStorage(RuntimeWiring runtime) {
+        return () -> runtime.storageHealthy() ? Health.up().build() : Health.down().build();
+    }
+
+    @Bean
+    HealthIndicator marketDisk(RuntimeWiring runtime) {
+        return () -> runtime.diskHealthy() ? Health.up().build() : Health.down().build();
+    }
+
+    @Bean
+    HealthIndicator marketScheduler(JobRunner jobRunner) {
+        return () -> jobRunner.healthy() ? Health.up().build() : Health.down().build();
+    }
+
     public static class JobRunner {
+        private static final long MAX_SAFE_DELAY_MS = (Long.MAX_VALUE - 60_000L) / 3L;
         private final RuntimeWiring runtime;
-        JobRunner(RuntimeWiring runtime) {
+        private final long maxStaleMs;
+        private final AtomicLong lastHeartbeatMs = new AtomicLong(System.currentTimeMillis());
+
+        JobRunner(RuntimeWiring runtime, long jobDelayMs) {
             this.runtime = runtime;
+            long clamped = Math.min(Math.max(1_000L, jobDelayMs), MAX_SAFE_DELAY_MS);
+            this.maxStaleMs = Math.max(clamped * 3L + 60_000L, 120_000L);
         }
+
+        public boolean healthy() {
+            return (System.currentTimeMillis() - lastHeartbeatMs.get()) <= maxStaleMs;
+        }
+
+        void recordHeartbeatForTest(long epochMillis) {
+            lastHeartbeatMs.set(epochMillis);
+        }
+
         @Scheduled(fixedDelayString = "${market.jobs.delay:30000}")
         public void tick() {
+            lastHeartbeatMs.set(System.currentTimeMillis());
             runIsolated("expire", runtime.jobs::expire);
             runIsolated("dispatch", runtime.jobs::dispatch);
             if (runtime.wechat != null) {
                 runIsolated("wechat.sweep", () -> {
                     var result = runtime.wechat.sweep();
                     if (result.get("failures") > 0)
-                        System.err.println("WeChat reconciliation requires attention: " + result);
+                        runtime.log.warn("job.wechat_reconcile.attention", new LinkedHashMap<>(result));
                 });
             }
             if (runtime.wechatShipping != null) {
                 runIsolated("wechatShipping.sweep", () -> {
                     var shipRes = runtime.wechatShipping.sweep();
                     if (shipRes.get("failed") > 0)
-                        System.err.println("WeChat shipping sync requires attention: " + shipRes);
+                        runtime.log.warn("job.wechat_shipping.attention", new LinkedHashMap<>(shipRes));
                 });
             }
         }
-        private static void runIsolated(String jobName, Runnable task) {
+
+        private void runIsolated(String jobName, Runnable task) {
             try {
                 task.run();
             } catch (RuntimeException error) {
-                System.err.println(
-                        "Scheduled job failed job=" + jobName + " error=" + error.getClass().getSimpleName());
+                runtime.log.error("job.scheduled_failed", Map.of("job", jobName), error);
+            } finally {
+                lastHeartbeatMs.set(System.currentTimeMillis());
             }
         }
     }

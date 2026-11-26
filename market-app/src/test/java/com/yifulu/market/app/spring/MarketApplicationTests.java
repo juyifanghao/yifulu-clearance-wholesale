@@ -31,6 +31,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @SpringBootTest(classes = {MarketApplication.class,
@@ -56,6 +57,7 @@ class MarketApplicationTests {
         registry.add("LIVE_MODE", () -> "false");
         registry.add("STORE_BACKEND", () -> "file");
         registry.add("DATA_DIR", () -> TEST_ROOT.resolve("data").toString());
+        registry.add("DISK_MIN_FREE_BYTES", () -> "1024");
         registry.add("PICKUP_SECRET", () -> "spring-boot-test-pickup-secret-not-for-prod-0123456789");
         registry.add("BOOTSTRAP_ADMIN_LOGIN", () -> "");
         registry.add("TEST_PAYMENTS_ENABLED", () -> "true");
@@ -94,18 +96,62 @@ class MarketApplicationTests {
     MarketConfiguration.JobRunner jobRunner;
 
     @Test
-    void healthConsoleHeadersAndJobRunnerWechatShippingSweep() throws Exception {
+    void healthActuatorProbesConsoleHeadersAndJobRunnerWechatShippingSweep() throws Exception {
         HttpClient client = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build();
         String base = "http://127.0.0.1:" + port;
 
         var healthRes = client.send(
-                HttpRequest.newBuilder(URI.create(base + "/api/health")).GET().build(),
+                HttpRequest.newBuilder(URI.create(base + "/api/health"))
+                        .header("X-Request-Id", "req-spring-probe-001")
+                        .GET()
+                        .build(),
                 HttpResponse.BodyHandlers.ofString());
         assertEquals(200, healthRes.statusCode());
         assertTrue(healthRes.body().contains("\"status\":\"UP\""));
+        assertTrue(healthRes.body().contains("\"storageStatus\":\"UP\""));
+        assertTrue(healthRes.body().contains("\"diskStatus\":\"UP\""));
+        assertTrue(healthRes.body().contains("\"schedulerStatus\":\"UP\""));
         assertTrue(healthRes.body().contains("\"liveMode\":false"));
+        assertEquals("req-spring-probe-001", healthRes.headers().firstValue("X-Request-Id").orElse(""));
         assertEquals("nosniff", healthRes.headers().firstValue("X-Content-Type-Options").orElse(""));
         assertEquals("no-store", healthRes.headers().firstValue("Cache-Control").orElse(""));
+
+        for (String actuatorPath : List.of("/actuator/health", "/actuator/health/liveness",
+                "/actuator/health/readiness")) {
+            var actRes = client.send(
+                    HttpRequest.newBuilder(URI.create(base + actuatorPath)).GET().build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, actRes.statusCode(), actuatorPath);
+            assertTrue(actRes.body().contains("\"status\":\"UP\""), actuatorPath);
+            assertFalse(actRes.body().contains("diskSpace"), "show-details: never must hide internal details");
+            assertEquals("no-store", actRes.headers().firstValue("Cache-Control").orElse(""), actuatorPath);
+            assertEquals("nosniff", actRes.headers().firstValue("X-Content-Type-Options").orElse(""), actuatorPath);
+        }
+
+        // 未公开的敏感 Actuator 端点必须不可访问
+        var envRes = client.send(
+                HttpRequest.newBuilder(URI.create(base + "/actuator/env")).GET().build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertTrue(envRes.statusCode() == 404 || envRes.statusCode() == 403);
+
+        // 模拟后台任务心跳超时：/api/health 与 Actuator readiness/liveness 均必须返回 503 DOWN
+        jobRunner.recordHeartbeatForTest(0L);
+        try {
+            var degradedApi = client.send(
+                    HttpRequest.newBuilder(URI.create(base + "/api/health")).GET().build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(503, degradedApi.statusCode());
+            assertTrue(degradedApi.body().contains("\"status\":\"DOWN\""));
+            assertTrue(degradedApi.body().contains("\"schedulerStatus\":\"DOWN\""));
+
+            var degradedActuator = client.send(
+                    HttpRequest.newBuilder(URI.create(base + "/actuator/health/readiness")).GET().build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(503, degradedActuator.statusCode());
+            assertTrue(degradedActuator.body().contains("\"status\":\"DOWN\""));
+        } finally {
+            jobRunner.tick();
+        }
 
         var redirectRes = client.send(
                 HttpRequest.newBuilder(URI.create(base + "/console")).GET().build(),
@@ -148,5 +194,17 @@ class MarketApplicationTests {
         var synced = runtime.support.uow.readOnly(tx -> tx.get(WechatShippingSync.class, "wxship_sh_sp_1"));
         assertEquals("SYNCED", synced.state());
         assertEquals("spring-rid-1", synced.providerTraceId());
+        assertTrue(jobRunner.healthy());
+
+        // 校验超大延迟不溢出，且含 ${...} 的高熵密钥不被 Spring 占位符解析器破坏或报错
+        var maxDelayRunner = new MarketConfiguration.JobRunner(runtime, Long.MAX_VALUE);
+        assertTrue(maxDelayRunner.healthy());
+
+        var mockEnv = new org.springframework.mock.env.MockEnvironment()
+                .withProperty("DB_PASSWORD", "s3cr3t${UNSET_PLACEHOLDER}${PORT}!")
+                .withProperty("UNRELATED_HOST_VAR", "${ANOTHER_UNSET_VAR}");
+        Map<String, String> resolved = MarketConfiguration.resolveEnvironment(mockEnv);
+        assertEquals("s3cr3t${UNSET_PLACEHOLDER}${PORT}!", resolved.get("DB_PASSWORD"));
+        assertEquals("${ANOTHER_UNSET_VAR}", resolved.get("UNRELATED_HOST_VAR"));
     }
 }

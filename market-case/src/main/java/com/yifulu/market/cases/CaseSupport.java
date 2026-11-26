@@ -17,7 +17,12 @@ public final class CaseSupport {
     public final Settings settings;
     public final AccessPolicy access;
     public final CommandValidation validation;
+    public final DiagnosticLogPort log;
     public CaseSupport(UnitOfWork uow, Codec codec, SecurityPort security, Clock clock, Settings settings) {
+        this(uow, codec, security, clock, settings, DiagnosticLogPort.NOOP);
+    }
+    public CaseSupport(UnitOfWork uow, Codec codec, SecurityPort security, Clock clock, Settings settings,
+            DiagnosticLogPort log) {
         this.uow = uow;
         this.codec = codec;
         this.security = security;
@@ -25,6 +30,7 @@ public final class CaseSupport {
         this.settings = settings;
         this.access = new AccessPolicy(clock);
         this.validation = new CommandValidation(access, settings);
+        this.log = log == null ? DiagnosticLogPort.NOOP : log;
     }
     public String id(String prefix) {
         return prefix + "_" + UUID.randomUUID().toString().replace("-", "");

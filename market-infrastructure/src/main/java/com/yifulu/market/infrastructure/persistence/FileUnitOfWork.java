@@ -9,8 +9,8 @@ import java.util.*;
 public final class FileUnitOfWork extends MemoryUnitOfWork {
     private final Path file;
     private final Codec codec;
-    private FileChannel lockChannel;
-    private FileLock lock;
+    private volatile FileChannel lockChannel;
+    private volatile FileLock lock;
     @SuppressWarnings("unchecked")
     public FileUnitOfWork(Path file, Codec codec) {
         try {
@@ -75,10 +75,23 @@ public final class FileUnitOfWork extends MemoryUnitOfWork {
         }
     }
     @Override
+    public boolean healthy() {
+        try {
+            FileLock currentLock = lock;
+            FileChannel currentChannel = lockChannel;
+            return currentLock != null && currentLock.isValid() && currentChannel != null && currentChannel.isOpen()
+                    && Files.isDirectory(file.getParent()) && Files.isWritable(file.getParent());
+        } catch (Exception e) {
+            return false;
+        }
+    }
+    @Override
     public synchronized void close() {
         try {
-            lock.release();
-            lockChannel.close();
+            if (lock != null && lock.isValid())
+                lock.release();
+            if (lockChannel != null && lockChannel.isOpen())
+                lockChannel.close();
         } catch (Exception e) {
             throw new IllegalStateException(e);
         }

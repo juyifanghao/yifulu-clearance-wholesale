@@ -402,7 +402,7 @@ Page({
       const orderFilter = { orderId: this.data.id };
       const [o, h, sh, pa, af, invSettled, profSettled] = await Promise.all([
         api.request("/api/resources/orders/" + this.data.id),
-        api.request("/api/health"),
+        api.request("/api/health").catch(() => ({})),
         api.all("shipments", orderFilter),
         api.all("payments", orderFilter),
         api.all("aftersales", orderFilter),

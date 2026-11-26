@@ -30,10 +30,12 @@ public class MarketController {
         try {
             query = LocalServer.query(servlet.getQueryString());
         } catch (IllegalArgumentException e) {
-            byte[] err = ("{\"requestId\":\"" + UUID.randomUUID()
+            String rid = UUID.randomUUID().toString();
+            byte[] err = ("{\"requestId\":\"" + rid
                     + "\",\"code\":\"INVALID_REQUEST\",\"message\":\"INVALID_REQUEST\"}")
                     .getBytes(StandardCharsets.UTF_8);
             return ResponseEntity.status(400)
+                    .header("X-Request-Id", rid)
                     .contentType(MediaType.parseMediaType("application/json; charset=utf-8"))
                     .body(err);
         }

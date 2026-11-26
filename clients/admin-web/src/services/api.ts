@@ -800,7 +800,16 @@ export const api = {
     return request<LiveUser>("/api/me");
   },
   async health(): Promise<HealthStatus> {
-    return request<HealthStatus>("/api/health");
+    const headers = new Headers({ Accept: "application/json" });
+    if (token) headers.set("Authorization", `Bearer ${token}`);
+    const response = await fetch(`${configuredBase}/api/health`, { headers });
+    if (response.status === 503) {
+      const body = await response.clone().json().catch(() => null);
+      if (body?.data && typeof body.data.status === "string") {
+        return body.data as HealthStatus;
+      }
+    }
+    return unwrap<HealthStatus>(response);
   },
   async query<T = any>(
     view: string,

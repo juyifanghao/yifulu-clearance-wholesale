@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""真实 Spring Boot fat-jar + HikariCP + MySQL 8 端到端冒烟验证（仅允许连接 *_test 隔离库）。"""
+"""真实 Spring Boot fat-jar + Flyway + HikariCP + Actuator + SLF4J JSON + MySQL 8 端到端冒烟验证（仅允许连接 *_test 隔离库）。"""
 from pathlib import Path
 import json, os, secrets, shutil, socket, subprocess, sys, tempfile, time, urllib.request
 
@@ -40,6 +40,7 @@ def main():
         'BOOTSTRAP_ADMIN_LOGIN': admin_login,
         'BOOTSTRAP_ADMIN_PASSWORD': admin_password,
         'DATA_DIR': str(tmp / 'data'),
+        'DISK_MIN_FREE_BYTES': '1024',
         'LIVE_MODE': 'false',
         'TEST_PAYMENTS_ENABLED': 'true',
     }
@@ -56,23 +57,30 @@ def main():
             base = f'http://127.0.0.1:{port}'
             health = None
             csp = ''
+            req_id_header = ''
             for _ in range(200):
                 if proc.poll() is not None:
                     raise RuntimeError('Spring Boot exited early:\n' + log_path.read_text(encoding='utf-8', errors='replace')[-3000:])
                 try:
-                    with urllib.request.urlopen(base + '/api/health', timeout=1.5) as resp:
+                    req = urllib.request.Request(base + '/api/health', headers={'X-Request-Id': 'smoke-req-0001'})
+                    with urllib.request.urlopen(req, timeout=1.5) as resp:
                         health = json.loads(resp.read().decode('utf-8'))
                         csp = resp.headers.get('Content-Security-Policy', '')
+                        req_id_header = resp.headers.get('X-Request-Id', '')
                         break
                 except Exception:
                     time.sleep(0.15)
             if not health:
                 raise RuntimeError('Spring Boot health endpoint did not become ready:\n' + log_path.read_text(encoding='utf-8', errors='replace')[-3000:])
 
+            actuator_health = json.loads(urllib.request.urlopen(base + '/actuator/health', timeout=5).read().decode('utf-8'))
+            actuator_live = json.loads(urllib.request.urlopen(base + '/actuator/health/liveness', timeout=5).read().decode('utf-8'))
+            actuator_ready = json.loads(urllib.request.urlopen(base + '/actuator/health/readiness', timeout=5).read().decode('utf-8'))
+
             login_req = urllib.request.Request(
                 base + '/api/auth/login',
                 data=json.dumps({'login': admin_login, 'password': admin_password}).encode('utf-8'),
-                headers={'Content-Type': 'application/json'},
+                headers={'Content-Type': 'application/json', 'X-Request-Id': 'smoke-login-0002'},
                 method='POST',
             )
             token = json.loads(urllib.request.urlopen(login_req, timeout=5).read().decode('utf-8'))['data']['token']
@@ -80,18 +88,34 @@ def main():
             me = json.loads(urllib.request.urlopen(me_req, timeout=5).read().decode('utf-8'))['data']
             console_html = urllib.request.urlopen(base + '/console/index.html', timeout=5).read().decode('utf-8')
             logs = log_path.read_text(encoding='utf-8', errors='replace')
+            h_data = health.get('data', {})
 
             summary = {
                 'spring_boot_started': True,
                 'hikari_pool_started': 'yifulu-clearance-wholesale-hikari' in logs,
-                'health_up': health.get('data', {}).get('status') == 'UP',
+                'flyway_migrated': 'db.flyway.migrated' in logs,
+                'structured_json_logs': '"@timestamp"' in logs and '"smoke-login-0002"' in logs,
+                'health_up': (
+                    h_data.get('status') == 'UP'
+                    and h_data.get('storageStatus') == 'UP'
+                    and h_data.get('diskStatus') == 'UP'
+                    and h_data.get('schedulerStatus') == 'UP'
+                    and req_id_header == 'smoke-req-0001'
+                ),
+                'actuator_probes_up': (
+                    actuator_health.get('status') == 'UP'
+                    and actuator_live.get('status') == 'UP'
+                    and actuator_ready.get('status') == 'UP'
+                ),
                 'browser_security_filter_active': 'default-src' in csp,
                 'mysql_admin_session_verified': 'ADMIN' in me.get('platformRoles', []),
                 'console_static_served': 'id="root"' in console_html,
             }
-            assert all(summary.values()), f'Smoke verification failed: {summary}'
-            out = {**summary, 'jar': JAR.name, 'storage': 'MySQL 8 + HikariCP'}
-            (R / 'verification/results/spring-mysql-summary.json').write_text(
+            assert all(summary.values()), f'Smoke verification failed: {summary}\nLogs tail:\n{logs[-2000:]}'
+            out = {**summary, 'jar': JAR.name, 'storage': 'MySQL 8 + HikariCP + Flyway'}
+            out_dir = R / 'verification/results'
+            out_dir.mkdir(parents=True, exist_ok=True)
+            (out_dir / 'spring-mysql-summary.json').write_text(
                 json.dumps(out, ensure_ascii=False, indent=2) + '\n',
                 encoding='utf-8',
             )

@@ -16,6 +16,9 @@ class ArchitectureTest {
             .dependOnClassesThat()
             .resideInAnyPackage(
                     "org.springframework..",
+                    "org.slf4j..",
+                    "ch.qos.logback..",
+                    "org.flywaydb..",
                     "com.yifulu.market.cases..",
                     "com.yifulu.market.trigger..",
                     "com.yifulu.market.infrastructure..",
@@ -28,6 +31,10 @@ class ArchitectureTest {
             .should()
             .dependOnClassesThat()
             .resideInAnyPackage(
+                    "org.springframework..",
+                    "org.slf4j..",
+                    "ch.qos.logback..",
+                    "org.flywaydb..",
                     "com.yifulu.market.trigger..",
                     "com.yifulu.market.infrastructure..",
                     "com.yifulu.market.app..");
@@ -39,6 +46,10 @@ class ArchitectureTest {
             .should()
             .dependOnClassesThat()
             .resideInAnyPackage(
+                    "org.springframework..",
+                    "org.slf4j..",
+                    "ch.qos.logback..",
+                    "org.flywaydb..",
                     "com.yifulu.market.infrastructure..",
                     "com.yifulu.market.app..");
 
@@ -49,7 +60,28 @@ class ArchitectureTest {
             .should()
             .dependOnClassesThat()
             .resideInAnyPackage(
+                    "org.springframework..",
+                    "org.slf4j..",
+                    "ch.qos.logback..",
+                    "org.flywaydb..",
                     "com.yifulu.market.cases..",
                     "com.yifulu.market.trigger..",
                     "com.yifulu.market.app..");
+
+    @ArchTest
+    static final ArchRule non_spring_packages_remain_pure_jdk = noClasses()
+            .that()
+            .resideInAnyPackage("com.yifulu.market.types..", "com.yifulu.market.api..", "com.yifulu.market.app..")
+            .and()
+            .resideOutsideOfPackage("com.yifulu.market.app.spring..")
+            .should()
+            .dependOnClassesThat()
+            .resideInAnyPackage(
+                    "org.springframework..",
+                    "org.slf4j..",
+                    "ch.qos.logback..",
+                    "org.flywaydb..",
+                    "com.zaxxer..",
+                    "jakarta..",
+                    "com.yifulu.market.app.spring..");
 }

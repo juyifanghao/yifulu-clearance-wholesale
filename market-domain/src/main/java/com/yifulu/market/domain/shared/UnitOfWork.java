@@ -6,6 +6,9 @@ public interface UnitOfWork extends AutoCloseable {
     default <T> T readOnly(Function<ReadRepository, T> work) {
         return transact(work::apply);
     }
+    default boolean healthy() {
+        return true;
+    }
     default void close() {
     }
 }
