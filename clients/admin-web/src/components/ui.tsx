@@ -529,9 +529,11 @@ export function StatusBadge({
     (status.includes("待") ||
     status.includes("介入") ||
     status.includes("处理中") ||
+    status.includes("执行中") ||
     status.includes("退款中") ||
     status === "PENDING_REVIEW" ||
     status === "REQUESTED" ||
+    status === "EXECUTING" ||
     status === "PENDING"
       ? "orange"
       : status.includes("完成") ||

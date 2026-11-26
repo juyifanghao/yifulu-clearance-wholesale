@@ -249,6 +249,9 @@ def run():
   request('POST','/api/pickup-code/lookup',{'merchantId':other_merchant['id'],'code':'00000000'},token=other,expected=429)
   record('门店8位提货码反查包裹预览、跨商家隔离且连续错码超限返回429',lk_info['shipmentId']==lk_ship['id'] and lk_info['willCompleteOrder'] is True and lk_info['lines'][0]['shipmentQty']==2)
   request('POST','/api/auth/logout',{},buyer);request('GET','/api/me',token=buyer,expected=401);record('注销后原会话不可继续使用')
+  dup_err=request('GET','/api/catalog?q=a&q=b',expected=400)
+  request('POST','/api/auth/login',{'login':'a'*300000,'password':'x'},expected=413)
+  record('重复查询参数返回标准400 INVALID_REQUEST且非上传超大请求体返回413',dup_err.get('code')=='INVALID_REQUEST')
   summary={'passed':len(checks),'failed':0,'checks':checks,'host':'JDK HttpServer with the SAME ApiRouter/Cases as Spring shell','storage':'FileUnitOfWork actual persisted JSON file','process_restart_executed':process_restart,'excluded':['Spring Boot runtime','MySQL','WeChat live payments','WeChat Developer Tools','real bank facts'],'test_money':'TEST channel; BANK only synthetic no-payment verification'}
  except Exception as e:
   summary={'passed':len(checks),'failed':1,'error':str(e),'checks':checks,'process_restart_executed':process_restart};print('FAIL',str(e));raise

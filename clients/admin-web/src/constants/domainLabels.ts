@@ -32,7 +32,7 @@ export const AFTERSALES_RAW_LABEL: Record<string, string> = {
   APPROVED: "待生成退款单",
   REFUNDING: "退款执行中",
   REFUNDED: "已退款完结",
-  CLOSED: "买家已撤回",
+  CLOSED: "已关闭",
 };
 
 export const AFTERSALES_STATE_EXPLAIN: Record<string, string> = {
@@ -46,7 +46,7 @@ export const AFTERSALES_STATE_EXPLAIN: Record<string, string> = {
   APPROVED: "售后申请已通过，可生成退款单交由财务执行打款。",
   REFUNDING: "已生成退款单，等待财务在「财务与对账」中完成退款确认。",
   REFUNDED: "退款已确认到账，本笔售后已完成。",
-  CLOSED: "买家已主动撤回售后申请。",
+  CLOSED: "该售后申请已终结关闭（买家撤回、申诉超时或平台裁决驳回），对应退款额度已释放。",
 };
 
 export const ACTOR_ROLE_LABEL: Record<string, string> = {
@@ -162,9 +162,11 @@ export const financeRefundStateDisplay = (state: string): string =>
     ? "已退款"
     : state === "REQUESTED"
       ? "待执行"
-      : state === "UNKNOWN"
-        ? "待查证重试"
-        : state;
+      : state === "EXECUTING"
+        ? "退款执行中"
+        : state === "UNKNOWN"
+          ? "待查证重试"
+          : state;
 
 export const humanizeReconciliationMismatch = (raw: string): {
   tag: string;

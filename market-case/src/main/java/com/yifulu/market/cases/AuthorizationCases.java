@@ -22,6 +22,9 @@ public final class AuthorizationCases {
                     String scopeId = command.scopeType().equals("MERCHANT")
                             ? Checks.text(command.scopeId(), "ROLE_SCOPE_ID", 80)
                             : "";
+                    if (command.scopeType().equals("MERCHANT")) {
+                        requireSubsetGrant(tx, actor, scopeId, command.permissions());
+                    }
                     String cursor = null;
                     do {
                         var page = tx.query(RoleDefinition.class,
@@ -46,7 +49,12 @@ public final class AuthorizationCases {
                 tx -> authorizeRole(tx, actor, command.roleId()),
                 tx -> {
                     var old = tx.get(RoleDefinition.class, command.roleId());
+                    require(!PermissionCatalog.isPreset(old.scopeType(), old.code()), "PRESET_ROLE_IMMUTABLE");
                     validatePermissions(old.scopeType(), command.permissions());
+                    if (old.scopeType().equals("MERCHANT")) {
+                        requireSubsetGrant(tx, actor, old.scopeId(), old.permissions());
+                        requireSubsetGrant(tx, actor, old.scopeId(), command.permissions());
+                    }
                     var next = old.update(command.name(), command.permissions(), command.enabled());
                     tx.save(next, old.version());
                     s.bumpPermissionRevision(tx, old.scopeType(), old.scopeId());
@@ -59,7 +67,10 @@ public final class AuthorizationCases {
         return s.write(actor, "ChangeRoleBinding", key, command, RoleBinding.class,
                 tx -> {
                     authorizeScope(tx, actor, command.scopeType(), command.scopeId());
-                    tx.get(UserAccount.class, command.userId());
+                    var targetUser = tx.get(UserAccount.class, command.userId());
+                    if (command.enabled()) {
+                        require(targetUser.enabled(), "ACCOUNT_DISABLED");
+                    }
                 },
                 tx -> {
                     var role = tx.get(RoleDefinition.class, command.roleId());
@@ -69,6 +80,17 @@ public final class AuthorizationCases {
                             : "";
                     require(role.scopeId().equals(scopeId), "ROLE_SCOPE_MISMATCH");
                     require(role.enabled() || !command.enabled(), "ROLE_DISABLED");
+                    if (command.scopeType().equals("MERCHANT")) {
+                        var merchant = tx.get(Merchant.class, scopeId);
+                        if (!merchant.ownerId().equals(actor.userId())) {
+                            if (command.enabled()) {
+                                require(!command.userId().equals(actor.userId()), "SELF_ROLE_BINDING_FORBIDDEN");
+                            }
+                            requireSubsetGrant(tx, actor, scopeId, role.permissions());
+                        }
+                    } else if (role.code().equals("ADMIN") && !command.enabled()) {
+                        require(hasOtherActiveAdmin(tx, role.id(), command.userId()), "LAST_ADMIN_CANNOT_BE_REMOVED");
+                    }
                     Optional<RoleBinding> existing = Optional.empty();
                     String cursor = null;
                     do {
@@ -221,8 +243,36 @@ public final class AuthorizationCases {
         require(Set.of("PLATFORM", "MERCHANT").contains(scopeType), "INVALID_ROLE_SCOPE");
         if (scopeType.equals("PLATFORM"))
             s.role(tx, actor, "ADMIN");
-        else
-            s.merchant(tx, actor, Checks.text(scopeId, "ROLE_SCOPE_ID", 80), "merchant.staff.manage");
+        else {
+            String normalizedId = Checks.text(scopeId, "ROLE_SCOPE_ID", 80);
+            var merchant = s.merchant(tx, actor, normalizedId, "merchant.staff.manage");
+            require(!Set.of("REJECTED", "SUSPENDED").contains(merchant.state()), "MERCHANT_NOT_ACTIVE");
+        }
+    }
+
+    private void requireSubsetGrant(Repository tx, Actor actor, String merchantId, Set<String> requested) {
+        var merchant = tx.get(Merchant.class, merchantId);
+        if (merchant.ownerId().equals(actor.userId()))
+            return;
+        var held = s.merchantPermissions(tx, actor, merchantId);
+        require(held.containsAll(requested), "PRIVILEGE_ESCALATION_FORBIDDEN");
+    }
+
+    private boolean hasOtherActiveAdmin(Repository tx, String adminRoleId, String excludedUserId) {
+        String cursor = null;
+        do {
+            var page = tx.query(RoleBinding.class, new Repository.Query(null, "", "ACTIVE", cursor, 100));
+            for (var b : page) {
+                if (b.scopeType().equals("PLATFORM")
+                        && b.roleId().equals(adminRoleId)
+                        && !b.ownerId().equals(excludedUserId)
+                        && tx.find(UserAccount.class, b.ownerId()).map(UserAccount::enabled).orElse(false)) {
+                    return true;
+                }
+            }
+            cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
+        } while (cursor != null);
+        return false;
     }
 
     private static void validatePermissions(String scopeType, Set<String> permissions) {

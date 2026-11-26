@@ -62,8 +62,21 @@ const putBoundedBlobCache = (
   }
 };
 
+const sessionResetListeners = new Set<() => void>();
+
+export const registerSessionResetListener = (listener: () => void): void => {
+  sessionResetListeners.add(listener);
+};
+
 const clearSessionCaches = () => {
   pendingCommandKeys.clear();
+  for (const listener of sessionResetListeners) {
+    try {
+      listener();
+    } catch {
+      // Ignore listener errors during session reset
+    }
+  }
   orderMediaInflight.clear();
   for (const url of evidenceUrlCache.values()) {
     URL.revokeObjectURL(url);
@@ -162,6 +175,8 @@ const errorMessages: Record<string, string> = {
   WECHAT_REFUND_AMOUNT_EXCEEDED: "退款金额超出原支付单可退余额",
   REFUND_FACT_MISMATCH: "退款核验金额与退款申请单金额不一致",
   REFUND_ALREADY_CONFIRMED: "该退款单已完成确认",
+  REFUND_APPROVAL_REQUIRED: "微信退款须经独立财务审批授权后方可执行",
+  REFUND_NOT_REQUESTED: "当前退款单已提交执行或已完结，无需重复发起",
   REFUND_CHANNEL_ADAPTER_REQUIRED:
     "微信支付退款请通过微信/模拟退款通道执行，不可手工确认",
   INVALID_AFTERSALES_STATE:
@@ -169,6 +184,10 @@ const errorMessages: Record<string, string> = {
   AFTERSALES_NOT_APPROVED: "售后单尚未审核通过，暂不可生成退款单",
   INVALID_PLATFORM_ROLES: "仅支持授予审核员、财务核验员或客服专员角色",
   ADMIN_CANNOT_BE_CHANGED_HERE: "系统管理员角色受保护，不可在此处变更",
+  PRESET_ROLE_IMMUTABLE: "系统预设角色受保护，不可修改权限或停用",
+  LAST_ADMIN_CANNOT_BE_REMOVED: "平台必须至少保留一名有效系统管理员，不可解绑最后一名管理员",
+  PRIVILEGE_ESCALATION_FORBIDDEN: "不可授予、修改或撤销超出本人权限范围的角色权限",
+  SELF_ROLE_BINDING_FORBIDDEN: "非店主不可变更自身角色绑定",
   SELF_DISABLE_FORBIDDEN: "不能停用当前正在登录的管理员账号",
   ROLE_CODE_CONFLICT: "该角色编码在当前作用域下已存在",
   ROLE_SCOPE_MISMATCH: "角色作用域与绑定目标不匹配",
@@ -224,6 +243,13 @@ const request = async <T>(path: string, init: RequestInit = {}): Promise<T> => {
   return unwrap<T>(response);
 };
 
+const generateIdemKey = (): string => {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
+};
+
 const command = async <N extends CommandName, T = unknown>(
   name: N,
   payload: CommandPayloads[N],
@@ -232,7 +258,7 @@ const command = async <N extends CommandName, T = unknown>(
   const serialized = JSON.stringify(payload);
   const fingerprint = `${name}:${serialized}`;
   const idempotencyKey =
-    explicitKey ?? pendingCommandKeys.get(fingerprint) ?? crypto.randomUUID();
+    explicitKey ?? pendingCommandKeys.get(fingerprint) ?? generateIdemKey();
   if (!explicitKey) {
     pendingCommandKeys.set(fingerprint, idempotencyKey);
   }

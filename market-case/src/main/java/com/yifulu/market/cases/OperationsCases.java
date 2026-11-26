@@ -35,6 +35,9 @@ public final class OperationsCases {
         String checksum = s.security.hashBytes(bytes);
         return s.write(a, "UploadEvidence", key,
                 Map.of("hash", checksum, "purpose", c.purpose(), "mediaType", c.mediaType()), Evidence.class, tx -> {
+                    if (c.purpose().equals("INVOICE")) {
+                        s.platformAny(tx, a, Set.of("platform.payment.verify", "platform.reconciliation.read"));
+                    }
                 }, tx -> {
                     String id = s.id("file");
                     String storage = blobs.store(id, bytes);

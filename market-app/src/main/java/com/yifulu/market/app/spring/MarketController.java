@@ -13,11 +13,30 @@ public class MarketController {
     public MarketController(RuntimeWiring runtime) {
         this.runtime = runtime;
     }
+    private static final int DEFAULT_MAX_BODY_BYTES = 262_144;
+    private static final int UPLOAD_MAX_BODY_BYTES = 4_000_000;
     @RequestMapping("/api/**")
     public ResponseEntity<byte[]> handle(HttpServletRequest servlet) throws IOException {
-        byte[] body = servlet.getInputStream().readNBytes(4_000_001);
-        if (body.length > 4_000_000)
+        String auth = servlet.getHeader("Authorization");
+        boolean isAuthorizedUpload = "POST".equalsIgnoreCase(servlet.getMethod())
+                && "/api/commands/evidence.upload".equals(servlet.getRequestURI())
+                && auth != null
+                && auth.startsWith("Bearer ");
+        int maxBytes = isAuthorizedUpload ? UPLOAD_MAX_BODY_BYTES : DEFAULT_MAX_BODY_BYTES;
+        byte[] body = servlet.getInputStream().readNBytes(maxBytes + 1);
+        if (body.length > maxBytes)
             return ResponseEntity.status(413).build();
+        Map<String, String> query;
+        try {
+            query = LocalServer.query(servlet.getQueryString());
+        } catch (IllegalArgumentException e) {
+            byte[] err = ("{\"requestId\":\"" + UUID.randomUUID()
+                    + "\",\"code\":\"INVALID_REQUEST\",\"message\":\"INVALID_REQUEST\"}")
+                    .getBytes(StandardCharsets.UTF_8);
+            return ResponseEntity.status(400)
+                    .contentType(MediaType.parseMediaType("application/json; charset=utf-8"))
+                    .body(err);
+        }
         var headers = new TreeMap<String, String>();
         var names = servlet.getHeaderNames();
         while (names.hasMoreElements()) {
@@ -25,7 +44,7 @@ public class MarketController {
             headers.put(name.toLowerCase(Locale.ROOT), servlet.getHeader(name));
         }
         var response = runtime.router.handle(
-                new Request(servlet.getMethod(), servlet.getRequestURI(), LocalServer.query(servlet.getQueryString()),
+                new Request(servlet.getMethod(), servlet.getRequestURI(), query,
                         headers, new String(body, StandardCharsets.UTF_8), servlet.getRemoteAddr()));
         var result = ResponseEntity.status(response.status())
                 .contentType(MediaType.parseMediaType(response.contentType()));

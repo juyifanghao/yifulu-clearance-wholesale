@@ -10,8 +10,15 @@ public record RefundOrder(String id, long version, String ownerId, String mercha
         Checks.amount(amountCents);
         BusinessException.require(amountCents > 0, "INVALID_REFUND_AMOUNT");
     }
+    public RefundOrder authorize() {
+        BusinessException.require(state.equals("REQUESTED"), "REFUND_NOT_REQUESTED");
+        return new RefundOrder(id, version + 1, ownerId, merchantId, orderId, paymentId, afterSalesId, amountCents,
+                "EXECUTING", providerRefundNo, confirmedAt);
+    }
     public RefundOrder confirm(String ref, long amount, Instant now) {
-        BusinessException.require(state.equals("REQUESTED") || state.equals("UNKNOWN"), "REFUND_ALREADY_CONFIRMED");
+        BusinessException.require(
+                state.equals("REQUESTED") || state.equals("EXECUTING") || state.equals("UNKNOWN"),
+                "REFUND_ALREADY_CONFIRMED");
         BusinessException.require(amount == amountCents, "REFUND_FACT_MISMATCH");
         Checks.text(ref, "REFUND_REFERENCE", 160);
         return new RefundOrder(id, version + 1, ownerId, merchantId, orderId, paymentId, afterSalesId, amountCents,

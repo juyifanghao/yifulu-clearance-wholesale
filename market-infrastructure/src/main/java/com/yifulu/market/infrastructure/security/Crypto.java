@@ -67,7 +67,8 @@ public final class Crypto {
             mac.init(new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
             String hex = HexFormat.of()
                     .formatHex(mac.doFinal(("pickup:" + shipmentId).getBytes(StandardCharsets.UTF_8)));
-            return Long.toUnsignedString(Long.parseUnsignedLong(hex.substring(0, 13), 16) % 100_000_000L).formatted();
+            return String.format(java.util.Locale.ROOT, "%08d",
+                    Long.parseUnsignedLong(hex.substring(0, 13), 16) % 100_000_000L);
         } catch (GeneralSecurityException e) {
             throw new IllegalStateException(e);
         }

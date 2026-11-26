@@ -28,7 +28,7 @@ public final class ReliabilityJobs {
     }
     private String dispatchCursor = null;
     public synchronized int dispatch() {
-        var page = s.uow.transact(
+        var page = s.uow.readOnly(
                 tx -> tx.query(OutboxEvent.class, new Repository.Query(null, null, "NEW", dispatchCursor, 100)));
         dispatchCursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
         var ids = page.stream().filter(e -> !e.nextAttemptAt().isAfter(s.now())).map(OutboxEvent::id).toList();
@@ -74,60 +74,69 @@ public final class ReliabilityJobs {
         String cursor = null;
         do {
             final String after = cursor;
-            var ids = s.uow.transact(
-                    tx -> tx.query(TradeOrder.class, new Repository.Query(null, null, "PENDING_PAYMENT", after, 100))
-                            .stream().map(TradeOrder::id).toList());
+            var page = s.uow.readOnly(tx -> tx.query(TradeOrder.class,
+                    new Repository.Query(null, null, "PENDING_PAYMENT", after, 100)));
+            var ids = page.stream().filter(o -> !s.now().isBefore(o.expiresAt())).map(TradeOrder::id).toList();
             for (String id : ids) {
-                boolean did = s.uow.transact(tx -> {
-                    var order = tx.get(TradeOrder.class, id);
-                    if (!order.state().equals("PENDING_PAYMENT") || s.now().isBefore(order.expiresAt()))
+                try {
+                    boolean did = s.uow.transact(tx -> {
+                        var order = tx.get(TradeOrder.class, id);
+                        if (!order.state().equals("PENDING_PAYMENT") || s.now().isBefore(order.expiresAt()))
+                            return false;
+                        var p = tx.find(PaymentOrder.class, "pay_" + order.id());
+                        if (p.isEmpty() || p.get().state().equals("CLOSED")) {
+                            payments.cancelAndRelease(tx, SYSTEM, order);
+                            return true;
+                        }
+                        if (p.get().channel().equals("TEST") && !s.settings.liveMode()
+                                && p.get().state().equals("PENDING")) {
+                            tx.save(p.get().close(), p.get().version());
+                            payments.cancelAndRelease(tx, SYSTEM, order);
+                            return true;
+                        }
+                        if (p.get().state().equals("PENDING")) {
+                            var closing = order.closing();
+                            tx.save(closing, order.version());
+                            s.emit(tx, SYSTEM, "OrderCloseRequested", closing);
+                            return true;
+                        }
                         return false;
-                    var p = tx.find(PaymentOrder.class, "pay_" + order.id());
-                    if (p.isEmpty() || p.get().state().equals("CLOSED")) {
-                        payments.cancelAndRelease(tx, SYSTEM, order);
-                        return true;
-                    }
-                    if (p.get().channel().equals("TEST") && !s.settings.liveMode()
-                            && p.get().state().equals("PENDING")) {
-                        tx.save(p.get().close(), p.get().version());
-                        payments.cancelAndRelease(tx, SYSTEM, order);
-                        return true;
-                    }
-                    if (p.get().state().equals("PENDING")) {
-                        var closing = order.closing();
-                        tx.save(closing, order.version());
-                        s.emit(tx, SYSTEM, "OrderCloseRequested", closing);
-                        return true;
-                    }
-                    return false;
-                });
-                if (did)
-                    changed++;
+                    });
+                    if (did)
+                        changed++;
+                } catch (RuntimeException error) {
+                    System.err.println("expire order=" + id + " failed=" + error.getClass().getSimpleName());
+                }
             }
-            cursor = ids.size() == 100 ? ids.get(ids.size() - 1) : null;
+            cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
         } while (cursor != null);
         // 只对已驳回、申诉期届满的申请释放额度；商家未受理的申请不能自动判买家失败。
         String afterId = null;
         do {
             final String after = afterId;
-            var ids = s.uow.transact(
-                    tx -> tx.query(AfterSalesCase.class, new Repository.Query(null, null, "REJECTED", after, 100))
-                            .stream().map(AfterSalesCase::id).toList());
+            var page = s.uow.readOnly(
+                    tx -> tx.query(AfterSalesCase.class, new Repository.Query(null, null, "REJECTED", after, 100)));
+            var ids = page.stream().filter(a -> !s.now().isBefore(a.reviewDeadline())).map(AfterSalesCase::id)
+                    .toList();
             for (String id : ids)
-                s.uow.transact(tx -> {
-                    var a = tx.get(AfterSalesCase.class, id);
-                    if (a.state().equals("REJECTED") && !s.now().isBefore(a.reviewDeadline())) {
-                        var order = tx.get(TradeOrder.class, a.orderId());
-                        tx.save(order.budget(order.refundBudget().release(a.allocation())), order.version());
-                        var entry = new AfterSalesCase.TimelineEntry(s.now(), SYSTEM.userId(), "SYSTEM",
-                                "APPEAL_TIMEOUT_CLOSED", "CLOSED", "申诉期届满自动关闭并释放退款预算");
-                        var closed = a.withdraw(entry);
-                        tx.save(closed, a.version());
-                        s.emit(tx, SYSTEM, "AfterSalesClosed", closed);
-                    }
-                    return null;
-                });
-            afterId = ids.size() == 100 ? ids.get(ids.size() - 1) : null;
+                try {
+                    s.uow.transact(tx -> {
+                        var a = tx.get(AfterSalesCase.class, id);
+                        if (a.state().equals("REJECTED") && !s.now().isBefore(a.reviewDeadline())) {
+                            var order = tx.get(TradeOrder.class, a.orderId());
+                            tx.save(order.budget(order.refundBudget().release(a.allocation())), order.version());
+                            var entry = new AfterSalesCase.TimelineEntry(s.now(), SYSTEM.userId(), "SYSTEM",
+                                    "APPEAL_TIMEOUT_CLOSED", "CLOSED", "申诉期届满自动关闭并释放退款预算");
+                            var closed = a.withdraw(entry);
+                            tx.save(closed, a.version());
+                            s.emit(tx, SYSTEM, "AfterSalesClosed", closed);
+                        }
+                        return null;
+                    });
+                } catch (RuntimeException error) {
+                    System.err.println("expire aftersales=" + id + " failed=" + error.getClass().getSimpleName());
+                }
+            afterId = page.size() == 100 ? page.get(page.size() - 1).id() : null;
         } while (afterId != null);
         return changed;
     }

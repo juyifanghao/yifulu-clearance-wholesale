@@ -1,6 +1,7 @@
 package com.yifulu.market.cases;
 
 import com.yifulu.market.domain.catalog.Category;
+import com.yifulu.market.domain.identity.PermissionCatalog;
 import com.yifulu.market.domain.merchant.*;
 import com.yifulu.market.domain.operations.Records.Evidence;
 import com.yifulu.market.domain.shared.*;
@@ -336,7 +337,25 @@ public final class MerchantOnboardingCases {
                 tx -> {
                     s.user(tx, new Actor(command.userId()));
                     var merchant = tx.get(Merchant.class, command.merchantId());
+                    require(!Set.of("REJECTED", "SUSPENDED").contains(merchant.state()), "MERCHANT_NOT_ACTIVE");
                     require(!merchant.ownerId().equals(command.userId()), "CANNOT_CHANGE_MERCHANT_OWNER");
+                    if (!merchant.ownerId().equals(actor.userId())) {
+                        require(!command.userId().equals(actor.userId()), "SELF_ROLE_BINDING_FORBIDDEN");
+                        var held = s.merchantPermissions(tx, actor, merchant.id());
+                        Set<String> desired = command.roles() == null ? Set.of() : Set.copyOf(command.roles());
+                        for (String code : desired) {
+                            require(PermissionCatalog.isPreset("MERCHANT", code), "INVALID_ROLE_CODE");
+                            require(held.containsAll(PermissionCatalog.preset("MERCHANT", code)),
+                                    "PRIVILEGE_ESCALATION_FORBIDDEN");
+                        }
+                        for (String existingCode : s.merchantRoles(tx, new Actor(command.userId()), merchant.id())) {
+                            if (PermissionCatalog.isPreset("MERCHANT", existingCode)
+                                    && !desired.contains(existingCode)) {
+                                require(held.containsAll(PermissionCatalog.preset("MERCHANT", existingCode)),
+                                        "PRIVILEGE_ESCALATION_FORBIDDEN");
+                            }
+                        }
+                    }
                     authorization.replacePresetRoles(
                             tx,
                             command.userId(),

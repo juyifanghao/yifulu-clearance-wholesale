@@ -4,9 +4,12 @@ import com.yifulu.market.domain.fulfillment.WechatShippingPort;
 import com.yifulu.market.types.*;
 import java.io.IOException;
 import java.net.URI;
+import java.net.URLEncoder;
 import java.net.http.*;
+import java.nio.charset.StandardCharsets;
 import java.time.*;
 import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
 import java.util.*;
 
 /**
@@ -91,14 +94,15 @@ public final class WechatShippingAdapter implements WechatShippingPort {
         var payload = new LinkedHashMap<String, Object>();
         payload.put("order_key", Map.of("order_number_type", 2, "transaction_id", c.transactionId()));
         payload.put("logistics_type", c.logisticsType());
-        payload.put("delivery_mode", c.allDelivered() ? 1 : 2);
+        payload.put("delivery_mode", c.splitDelivery() ? 2 : 1);
         payload.put("is_all_delivered", c.allDelivered());
         payload.put("shipping_list", List.of(item));
-        payload.put("upload_time",
-                DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(c.uploadTime().atOffset(ZoneOffset.ofHours(8))));
+        payload.put("upload_time", DateTimeFormatter.ISO_OFFSET_DATE_TIME
+                .format(c.uploadTime().truncatedTo(ChronoUnit.SECONDS).atOffset(ZoneOffset.ofHours(8))));
         payload.put("payer", Map.of("openid", c.payerOpenId()));
 
-        var resp = wire.send("POST", UPLOAD_URL + accessToken, Map.of("Content-Type", "application/json"),
+        String encodedToken = URLEncoder.encode(accessToken, StandardCharsets.UTF_8);
+        var resp = wire.send("POST", UPLOAD_URL + encodedToken, Map.of("Content-Type", "application/json"),
                 codec.encode(payload));
         BusinessException.require(resp.status() == 200, "WECHAT_SHIPPING_HTTP_" + resp.status());
         var parsed = (Map<String, Object>) codec.parse(resp.body());

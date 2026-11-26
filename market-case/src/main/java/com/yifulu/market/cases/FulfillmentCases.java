@@ -341,13 +341,21 @@ public final class FulfillmentCases {
 
     private void recordPickupFailure(String userId, String merchantId) {
         long nowMs = s.now().toEpochMilli();
-        if (pickupFailures.size() > 10_000) {
+        if (pickupFailures.size() >= 10_000) {
             pickupFailures.entrySet().removeIf(e -> {
                 synchronized (e.getValue()) {
                     e.getValue().removeIf(ts -> nowMs - ts >= PICKUP_WINDOW_MS);
                     return e.getValue().isEmpty();
                 }
             });
+            if (pickupFailures.size() >= 10_000) {
+                var it = pickupFailures.keySet().iterator();
+                int drop = pickupFailures.size() - 8_000;
+                while (it.hasNext() && drop-- > 0) {
+                    it.next();
+                    it.remove();
+                }
+            }
         }
         String key = userId + ":" + merchantId;
         var list = pickupFailures.computeIfAbsent(key, ignored -> new ArrayList<>());

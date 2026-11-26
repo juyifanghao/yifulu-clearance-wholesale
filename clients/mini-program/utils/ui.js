@@ -106,6 +106,7 @@ const labels = {
   QUOTED: "商家已报价",
   ACCEPTED: "已确认报价",
   REQUESTED: "待商家报价",
+  EXECUTING: "退款执行中",
   EXPIRED: "已过期",
 };
 function state(x) {

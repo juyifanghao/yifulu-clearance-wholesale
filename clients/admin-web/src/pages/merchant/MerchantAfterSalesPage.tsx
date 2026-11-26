@@ -61,7 +61,7 @@ const STATE_META: Record<
   REJECTED: { label: "商家已驳回", tone: "gray", tab: "DONE" },
   REFUNDING: { label: "退款处理中", tone: "blue", tab: "REFUND" },
   REFUNDED: { label: "已退款完结", tone: "green", tab: "DONE" },
-  CLOSED: { label: "已撤回关闭", tone: "gray", tab: "DONE" },
+  CLOSED: { label: "已关闭", tone: "gray", tab: "DONE" },
 };
 
 const TIMELINE_ACTION_LABEL: Record<string, string> = {

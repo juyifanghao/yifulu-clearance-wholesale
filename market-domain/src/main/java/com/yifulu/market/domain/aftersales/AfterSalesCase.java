@@ -53,12 +53,15 @@ public record AfterSalesCase(String id, long version, String ownerId, String mer
     public AfterSalesCase review(boolean approved, String note, Instant appealDeadline, TimelineEntry entry) {
         require(state.equals("APPLIED") || state.equals("DISPUTED"), "INVALID_AFTERSALES_STATE");
         Checks.text(note, "DECISION_REASON", 1000);
-        String target = approved ? (type.equals("RETURN_REFUND") ? "RETURN_REQUIRED" : "APPROVED") : "REJECTED";
+        String target = approved
+                ? (type.equals("RETURN_REFUND") ? "RETURN_REQUIRED" : "APPROVED")
+                : (state.equals("DISPUTED") ? "CLOSED" : "REJECTED");
         TimelineEntry actual = entry == null
                 ? null
                 : new TimelineEntry(entry.occurredAt(), entry.actorId(), entry.actorRole(), entry.action(), target,
                         note);
-        return copy(target, note, returnCarrier, returnTracking, approved ? reviewDeadline : appealDeadline, actual);
+        Instant nextDeadline = approved || target.equals("CLOSED") ? reviewDeadline : appealDeadline;
+        return copy(target, note, returnCarrier, returnTracking, nextDeadline, actual);
     }
     public AfterSalesCase dispute(String note) {
         return dispute(note, null);

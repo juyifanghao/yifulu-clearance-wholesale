@@ -22,16 +22,31 @@ public final class LocalServer {
             try {
                 String path = exchange.getRequestURI().getPath();
                 if (path.startsWith("/api/")) {
-                    byte[] bytes = exchange.getRequestBody().readNBytes(4_000_001);
-                    if (bytes.length > 4_000_000) {
+                    var headers = new TreeMap<String, String>();
+                    exchange.getRequestHeaders().forEach((k, v) -> headers.put(k.toLowerCase(Locale.ROOT), v.get(0)));
+                    String auth = headers.getOrDefault("authorization", "");
+                    boolean isAuthorizedUpload = "POST".equalsIgnoreCase(exchange.getRequestMethod())
+                            && "/api/commands/evidence.upload".equals(path) && auth.startsWith("Bearer ");
+                    int maxBytes = isAuthorizedUpload ? 4_000_000 : 262_144;
+                    byte[] bytes = exchange.getRequestBody().readNBytes(maxBytes + 1);
+                    if (bytes.length > maxBytes) {
                         exchange.sendResponseHeaders(413, -1);
                         return;
                     }
-                    var headers = new TreeMap<String, String>();
-                    exchange.getRequestHeaders().forEach((k, v) -> headers.put(k.toLowerCase(Locale.ROOT), v.get(0)));
-                    var response = runtime.router.handle(new Request(exchange.getRequestMethod(), path,
-                            query(exchange.getRequestURI().getRawQuery()), headers,
-                            new String(bytes, StandardCharsets.UTF_8),
+                    Map<String, String> parsedQuery;
+                    try {
+                        parsedQuery = query(exchange.getRequestURI().getRawQuery());
+                    } catch (IllegalArgumentException e) {
+                        byte[] err = ("{\"requestId\":\"" + UUID.randomUUID()
+                                + "\",\"code\":\"INVALID_REQUEST\",\"message\":\"INVALID_REQUEST\"}")
+                                .getBytes(StandardCharsets.UTF_8);
+                        exchange.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");
+                        exchange.sendResponseHeaders(400, err.length);
+                        exchange.getResponseBody().write(err);
+                        return;
+                    }
+                    var response = runtime.router.handle(new Request(exchange.getRequestMethod(), path, parsedQuery,
+                            headers, new String(bytes, StandardCharsets.UTF_8),
                             exchange.getRemoteAddress().getAddress().getHostAddress()));
                     exchange.getResponseHeaders().set("Content-Type", response.contentType());
                     response.headers().forEach((k, v) -> exchange.getResponseHeaders().set(k, v));

@@ -1,4 +1,4 @@
-import { api } from "../../services/api";
+import { api, registerSessionResetListener } from "../../services/api";
 import type { CategoryOption, HealthStatus } from "../../types";
 import type { CommandName, CommandPayloads } from "../../generated/contracts";
 import type {
@@ -197,6 +197,7 @@ async function rawRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
   const body = await response.json().catch(() => ({}));
   if (!response.ok) {
     if (response.status === 401 && currentToken) {
+      pendingStorefrontCommandKeys.clear();
       api.clearSession();
       try {
         sessionStorage.removeItem(altTokenKey);
@@ -220,11 +221,16 @@ async function rawRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
   return (body?.data ?? body) as T;
 }
 
+const pendingStorefrontCommandKeys = new Map<string, string>();
+registerSessionResetListener(() => {
+  pendingStorefrontCommandKeys.clear();
+});
+
 function generateIdemKey(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
     return crypto.randomUUID();
   }
-  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
 }
 
 async function runCommand<N extends CommandName, T = unknown>(
@@ -232,20 +238,40 @@ async function runCommand<N extends CommandName, T = unknown>(
   payload: CommandPayloads[N],
   idempotencyKey?: string,
 ): Promise<T> {
-  const key = idempotencyKey?.trim() || generateIdemKey();
+  const serialized = JSON.stringify(payload);
+  const fingerprint = `${name}:${serialized}`;
+  const explicitKey = idempotencyKey?.trim();
+  const key =
+    explicitKey ||
+    pendingStorefrontCommandKeys.get(fingerprint) ||
+    generateIdemKey();
+  if (!explicitKey) {
+    if (pendingStorefrontCommandKeys.size > 200) {
+      pendingStorefrontCommandKeys.clear();
+    }
+    pendingStorefrontCommandKeys.set(fingerprint, key);
+  }
   try {
-    return await rawRequest<T>(`/api/commands/${name}`, {
+    const result = await rawRequest<T>(`/api/commands/${name}`, {
       method: "POST",
       headers: { "Idempotency-Key": key },
-      body: JSON.stringify(payload),
+      body: serialized,
     });
+    if (!explicitKey) {
+      pendingStorefrontCommandKeys.delete(fingerprint);
+    }
+    return result;
   } catch (cause) {
+    const status = (cause as { status?: number })?.status;
+    if (!explicitKey && typeof status === "number" && status >= 400 && status < 500) {
+      pendingStorefrontCommandKeys.delete(fingerprint);
+    }
     const wrapped = new Error(translateStorefrontError(cause)) as Error & {
       code?: string;
       status?: number;
     };
     wrapped.code = (cause as { code?: string })?.code;
-    wrapped.status = (cause as { status?: number })?.status;
+    wrapped.status = status;
     throw wrapped;
   }
 }

@@ -399,13 +399,16 @@ Page({
   noop() {},
   load() {
     return run(this, async () => {
+      const orderFilter = { orderId: this.data.id };
       const [o, h, sh, pa, af, invSettled, profSettled] = await Promise.all([
         api.request("/api/resources/orders/" + this.data.id),
         api.request("/api/health"),
-        api.all("shipments"),
-        api.all("payments"),
-        api.all("aftersales"),
-        Promise.allSettled([Promise.resolve().then(() => api.all("invoices"))]),
+        api.all("shipments", orderFilter),
+        api.all("payments", orderFilter),
+        api.all("aftersales", orderFilter),
+        Promise.allSettled([
+          Promise.resolve().then(() => api.all("invoices", orderFilter)),
+        ]),
         Promise.allSettled([
           Promise.resolve().then(() => api.all("invoiceProfiles")),
         ]),
@@ -719,6 +722,7 @@ Page({
       const pre = await api.request("/api/wechat/prepay", "POST", {
         paymentId: p.id,
       });
+      let cancelled = false;
       try {
         await new Promise((resolve, reject) =>
           wx.requestPayment({
@@ -731,8 +735,18 @@ Page({
             fail: reject,
           }),
         );
+      } catch (err) {
+        const msg = String((err && err.errMsg) || "").toLowerCase();
+        if (msg.includes("cancel")) {
+          cancelled = true;
+        } else {
+          throw err;
+        }
       } finally {
         await api.request("/api/wechat/query", "POST", { paymentId: p.id });
+      }
+      if (cancelled && typeof wx.showToast === "function") {
+        wx.showToast({ title: "已取消支付", icon: "none" });
       }
     }).then(() => {
       if (!this.data.error) return this.load();
@@ -836,6 +850,7 @@ Page({
     return run(this, async () => {
       const imageId = e.currentTarget.dataset.id;
       const session = api.session();
+      if (!session || !session.token) throw api.loginRequired();
       const result = await new Promise((resolve, reject) =>
         wx.downloadFile({
           url: api.url("/api/order-media/" + this.data.id + "/" + imageId),
