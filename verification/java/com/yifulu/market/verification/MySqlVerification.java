@@ -87,7 +87,7 @@ public final class MySqlVerification {
                 jobs.add(pool.submit(() -> {
                     try {
                         db.transact(tx -> {
-                            var stock = tx.get(InventoryItem.class, id);
+                            var stock = tx.getForUpdate(InventoryItem.class, id);
                             tx.save(stock.reserve(1), stock.version());
                             return null;
                         });
@@ -148,7 +148,7 @@ public final class MySqlVerification {
             var exec = Executors.newSingleThreadExecutor();
             try {
                 Future<?> writer = exec.submit(() -> db.transact(tx -> {
-                    var s = tx.get(InventoryItem.class, lockId);
+                    var s = tx.getForUpdate(InventoryItem.class, lockId);
                     locked.countDown();
                     try {
                         if (!release.await(5, TimeUnit.SECONDS))
@@ -215,6 +215,333 @@ public final class MySqlVerification {
                 f.merchantCases.restoreMerchant(REVIEWER, f.key(),
                         new Commands.MerchantRestore(f.merchant.id(), "MySQL投影解封联动"));
                 eq(f.query.catalog("WHOLESALE", "PACKAGING", null, spu, null, f.merchant.id(), null).items().size(), 2);
+            }
+        });
+        check("M012_non_locking_merchant_reads_allow_concurrent_checkouts", () -> {
+            try (var f = new Fixture(db)) {
+                var offer = f.offer(1, 1, 10);
+                var locked = new CountDownLatch(1);
+                var release = new CountDownLatch(1);
+                var exec = Executors.newSingleThreadExecutor();
+                try {
+                    Future<?> holder = exec.submit(() -> db.transact(tx -> {
+                        tx.getForUpdate(com.yifulu.market.domain.merchant.Merchant.class, f.merchant.id());
+                        locked.countDown();
+                        try {
+                            if (!release.await(5, TimeUnit.SECONDS))
+                                throw new IllegalStateException("Release timed out");
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                            throw new RuntimeException(e);
+                        }
+                        return null;
+                    }));
+                    yes(locked.await(5, TimeUnit.SECONDS));
+                    long startNs = System.nanoTime();
+                    var quote = f.preview(BUYER, offer.id(), 2);
+                    var placed = f.checkout.place(BUYER, f.key(), new Commands.PlaceOrder(quote.id()));
+                    long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNs);
+                    eq(placed.state(), "PENDING_PAYMENT");
+                    yes(elapsedMs < 2000);
+                    release.countDown();
+                    holder.get(5, TimeUnit.SECONDS);
+                } catch (Exception e) {
+                    throw new RuntimeException(e);
+                } finally {
+                    exec.shutdownNow();
+                }
+            }
+        });
+        check("M013_concurrent_identical_idempotency_key_replays_cleanly_not_409", () -> {
+            try (var f = new Fixture(db)) {
+                var offer = f.offer(1, 1, 2);
+                var quote = f.preview(BUYER, offer.id(), 2);
+                String sharedKey = f.key();
+                var pool = Executors.newFixedThreadPool(8);
+                var start = new CountDownLatch(1);
+                var orderIds = Collections.synchronizedSet(new HashSet<String>());
+                var errors = Collections.synchronizedList(new ArrayList<Throwable>());
+                var jobs = new ArrayList<Future<?>>();
+                try {
+                    for (int i = 0; i < 8; i++) {
+                        jobs.add(pool.submit(() -> {
+                            try {
+                                start.await(5, TimeUnit.SECONDS);
+                                var o = f.checkout.place(BUYER, sharedKey, new Commands.PlaceOrder(quote.id()));
+                                orderIds.add(o.id());
+                            } catch (Throwable e) {
+                                errors.add(e);
+                            }
+                        }));
+                    }
+                    start.countDown();
+                    for (var future : jobs)
+                        future.get(30, TimeUnit.SECONDS);
+                } catch (Exception e) {
+                    errors.add(e);
+                } finally {
+                    pool.shutdownNow();
+                }
+                yes(errors.isEmpty());
+                eq(orderIds.size(), 1);
+                eq(f.get(InventoryItem.class, offer.id()).available(), 0);
+                var otherOffer = f.offer(1, 1, 5);
+                var otherQuote = f.preview(BUYER, otherOffer.id(), 1);
+                reject("IDEMPOTENCY_CONFLICT",
+                        () -> f.checkout.place(BUYER, sharedKey, new Commands.PlaceOrder(otherQuote.id())));
+            }
+        });
+        check("M014_catalog_projection_listing_update_never_overwrites_concurrent_stock", () -> {
+            try (var f = new Fixture(db)) {
+                var offer = f.offer(1, 1, 10);
+                var stockUpdated = new CountDownLatch(1);
+                var releaseStock = new CountDownLatch(1);
+                var exec = Executors.newFixedThreadPool(2);
+                try {
+                    Future<?> stockTx = exec.submit(() -> db.transact(tx -> {
+                        var inv = tx.getForUpdate(InventoryItem.class, offer.id());
+                        tx.save(inv.reserve(3), inv.version());
+                        stockUpdated.countDown();
+                        try {
+                            if (!releaseStock.await(5, TimeUnit.SECONDS))
+                                throw new IllegalStateException("Release timed out");
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                            throw new RuntimeException(e);
+                        }
+                        return null;
+                    }));
+                    yes(stockUpdated.await(5, TimeUnit.SECONDS));
+                    Future<?> listingTx = exec.submit(() -> f.listings.suspendListing(SELLER, f.key(),
+                            new Commands.ListingSuspend(offer.id(), "并发下架投影校验")));
+                    Thread.sleep(200);
+                    releaseStock.countDown();
+                    stockTx.get(10, TimeUnit.SECONDS);
+                    listingTx.get(10, TimeUnit.SECONDS);
+                    try (var conn = java.sql.DriverManager.getConnection(url, user, password);
+                            var ps = conn.prepareStatement(
+                                    "SELECT available_qty, listing_state FROM catalog_projection WHERE listing_id=?")) {
+                        ps.setString(1, offer.id());
+                        try (var rs = ps.executeQuery()) {
+                            yes(rs.next());
+                            eq(rs.getInt(1), 7);
+                            eq(rs.getString(2), "SUSPENDED");
+                        }
+                    }
+                    // Deterministic non-timing-dependent proof: ON DUPLICATE KEY UPDATE on Listing never clobbers
+                    // available_qty or merchant_state even if the projection row carries distinct values.
+                    try (var conn = java.sql.DriverManager.getConnection(url, user, password);
+                            var up = conn.prepareStatement(
+                                    "UPDATE catalog_projection SET available_qty=4, merchant_state='SUSPENDED' WHERE listing_id=?")) {
+                        up.setString(1, offer.id());
+                        eq(up.executeUpdate(), 1);
+                    }
+                    f.listings.resubmitListing(SELLER, f.key(), new Commands.ListingResubmit(offer.id()));
+                    try (var conn = java.sql.DriverManager.getConnection(url, user, password);
+                            var ps = conn.prepareStatement(
+                                    "SELECT available_qty, listing_state, merchant_state FROM catalog_projection WHERE listing_id=?")) {
+                        ps.setString(1, offer.id());
+                        try (var rs = ps.executeQuery()) {
+                            yes(rs.next());
+                            eq(rs.getInt(1), 4);
+                            eq(rs.getString(2), "PENDING_REVIEW");
+                            eq(rs.getString(3), "SUSPENDED");
+                        }
+                    }
+                } catch (Exception e) {
+                    throw new RuntimeException(e);
+                } finally {
+                    exec.shutdownNow();
+                }
+            }
+        });
+        check("M015_concurrent_unique_claim_conflict_and_migrate_legacy_roles_non_blocking", () -> {
+            String raceKey = prefix + "_claim_race";
+            var pool = Executors.newFixedThreadPool(8);
+            var start = new CountDownLatch(1);
+            var winners = new AtomicInteger();
+            var conflicts = new AtomicInteger();
+            var errors = Collections.synchronizedList(new ArrayList<Throwable>());
+            var jobs = new ArrayList<Future<?>>();
+            try {
+                for (int i = 0; i < 8; i++) {
+                    final String owner = "owner_" + i;
+                    jobs.add(pool.submit(() -> {
+                        try {
+                            start.await(5, TimeUnit.SECONDS);
+                            db.transact(tx -> {
+                                tx.claim("it_race", raceKey, owner);
+                                return null;
+                            });
+                            winners.incrementAndGet();
+                        } catch (BusinessException e) {
+                            if (e.code().equals("UNIQUE_CLAIM_CONFLICT"))
+                                conflicts.incrementAndGet();
+                            else
+                                errors.add(e);
+                        } catch (Throwable e) {
+                            errors.add(e);
+                        }
+                    }));
+                }
+                start.countDown();
+                for (var future : jobs)
+                    future.get(30, TimeUnit.SECONDS);
+            } catch (Exception e) {
+                errors.add(e);
+            } finally {
+                pool.shutdownNow();
+            }
+            yes(errors.isEmpty());
+            eq(winners.get(), 1);
+            eq(conflicts.get(), 7);
+            try (var f = new Fixture(db)) {
+                String legacyUid = "usr_legacy_" + prefix;
+                db.transact(tx -> {
+                    tx.save(new com.yifulu.market.domain.identity.UserAccount(legacyUid, 0, legacyUid, "", "",
+                            Set.of("SUPPORT"), true), -1);
+                    return null;
+                });
+                f.authorization.migrateLegacyRoles();
+                yes(db.readOnly(tx -> f.s.platformRolesForUser(tx, legacyUid)).contains("SUPPORT"));
+                var locked = new CountDownLatch(1);
+                var release = new CountDownLatch(1);
+                var exec = Executors.newSingleThreadExecutor();
+                try {
+                    Future<?> holder = exec.submit(() -> db.transact(tx -> {
+                        tx.getForUpdate(com.yifulu.market.domain.merchant.Merchant.class, f.merchant.id());
+                        locked.countDown();
+                        try {
+                            if (!release.await(5, TimeUnit.SECONDS))
+                                throw new IllegalStateException("Release timed out");
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                            throw new RuntimeException(e);
+                        }
+                        return null;
+                    }));
+                    yes(locked.await(5, TimeUnit.SECONDS));
+                    long startNs = System.nanoTime();
+                    f.authorization.migrateLegacyRoles();
+                    long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNs);
+                    yes(elapsedMs < 2000);
+                    release.countDown();
+                    holder.get(5, TimeUnit.SECONDS);
+                } catch (Exception e) {
+                    throw new RuntimeException(e);
+                } finally {
+                    exec.shutdownNow();
+                }
+            }
+        });
+        check("M016_concurrent_last_admin_unbind_and_request_refund_serialization", () -> {
+            try (var f = new Fixture(db)) {
+                String admin2Id = "usr_admin2_" + prefix;
+                db.transact(tx -> {
+                    tx.save(new com.yifulu.market.domain.identity.UserAccount(admin2Id, 0, admin2Id, "", "", Set.of(),
+                            true), -1);
+                    return null;
+                });
+                String adminRoleId = db.readOnly(tx -> tx
+                        .query(com.yifulu.market.domain.identity.RoleDefinition.class,
+                                new Repository.Query(null, "", "ACTIVE", null, 100))
+                        .stream().filter(r -> r.code().equals("ADMIN")).findFirst().orElseThrow().id());
+                f.authorization.bind(ADMIN, f.key(),
+                        new Commands.RoleBindingChange(admin2Id, adminRoleId, "PLATFORM", "", true));
+                Actor admin2 = new Actor(admin2Id);
+                var adminStart = new CountDownLatch(1);
+                var adminPool = Executors.newFixedThreadPool(2);
+                var unbound = new AtomicInteger();
+                var lastAdminBlocked = new AtomicInteger();
+                var adminErrors = Collections.synchronizedList(new ArrayList<Throwable>());
+                try {
+                    Future<?> a1 = adminPool.submit(() -> {
+                        try {
+                            adminStart.await(5, TimeUnit.SECONDS);
+                            f.authorization.bind(ADMIN, f.key(),
+                                    new Commands.RoleBindingChange(admin2Id, adminRoleId, "PLATFORM", "", false));
+                            unbound.incrementAndGet();
+                        } catch (BusinessException e) {
+                            if (e.code().equals("LAST_ADMIN_CANNOT_BE_REMOVED"))
+                                lastAdminBlocked.incrementAndGet();
+                            else
+                                adminErrors.add(e);
+                        } catch (Throwable e) {
+                            adminErrors.add(e);
+                        }
+                    });
+                    Future<?> a2 = adminPool.submit(() -> {
+                        try {
+                            adminStart.await(5, TimeUnit.SECONDS);
+                            f.authorization.bind(admin2, f.key(),
+                                    new Commands.RoleBindingChange(ADMIN.userId(), adminRoleId, "PLATFORM", "", false));
+                            unbound.incrementAndGet();
+                        } catch (BusinessException e) {
+                            if (e.code().equals("LAST_ADMIN_CANNOT_BE_REMOVED"))
+                                lastAdminBlocked.incrementAndGet();
+                            else
+                                adminErrors.add(e);
+                        } catch (Throwable e) {
+                            adminErrors.add(e);
+                        }
+                    });
+                    adminStart.countDown();
+                    a1.get(15, TimeUnit.SECONDS);
+                    a2.get(15, TimeUnit.SECONDS);
+                } catch (Exception e) {
+                    adminErrors.add(e);
+                } finally {
+                    adminPool.shutdownNow();
+                }
+                yes(adminErrors.isEmpty());
+                eq(unbound.get(), 1);
+                eq(lastAdminBlocked.get(), 1);
+                // Restore ADMIN if admin2 won so subsequent checks stay clean
+                boolean adminStillActive = db.readOnly(tx -> f.s.platformRolesForUser(tx, ADMIN.userId()))
+                        .contains("ADMIN");
+                if (!adminStillActive) {
+                    f.authorization.bind(admin2, f.key(),
+                            new Commands.RoleBindingChange(ADMIN.userId(), adminRoleId, "PLATFORM", "", true));
+                    f.authorization.bind(ADMIN, f.key(),
+                            new Commands.RoleBindingChange(admin2Id, adminRoleId, "PLATFORM", "", false));
+                }
+                // Concurrent AfterSalesCases.requestRefund with distinct keys must serialize and return same RefundOrder
+                var offer = f.offer(1, 1, 5);
+                var order = f.order(offer.id(), 2);
+                f.paid(order);
+                var proof = f.proof(BUYER, "AFTERSALES");
+                var after = f.after.open(BUYER, f.key(),
+                        new Commands.AfterSalesOpen(order.id(), "REFUND_ONLY", Map.of(order.lines().get(0).lineId(), 1),
+                                false, "并发退款申请测试", List.of(proof.id())));
+                f.after.review(SELLER, f.key(), new Commands.AfterSalesReview(after.id(), true, "同意退款"));
+                var refundStart = new CountDownLatch(1);
+                var refundPool = Executors.newFixedThreadPool(4);
+                var refundIds = Collections.synchronizedSet(new HashSet<String>());
+                var refundErrors = Collections.synchronizedList(new ArrayList<Throwable>());
+                var refundJobs = new ArrayList<Future<?>>();
+                try {
+                    for (int i = 0; i < 4; i++) {
+                        String k = f.key();
+                        refundJobs.add(refundPool.submit(() -> {
+                            try {
+                                refundStart.await(5, TimeUnit.SECONDS);
+                                var r = f.after.requestRefund(SELLER, k, new Commands.AfterSalesId(after.id()));
+                                refundIds.add(r.id());
+                            } catch (Throwable e) {
+                                refundErrors.add(e);
+                            }
+                        }));
+                    }
+                    refundStart.countDown();
+                    for (var job : refundJobs)
+                        job.get(15, TimeUnit.SECONDS);
+                } catch (Exception e) {
+                    refundErrors.add(e);
+                } finally {
+                    refundPool.shutdownNow();
+                }
+                yes(refundErrors.isEmpty());
+                eq(refundIds.size(), 1);
             }
         });
         System.out.println("RESULT passed=" + passed + " failed=" + failed + " storage=MySQL");

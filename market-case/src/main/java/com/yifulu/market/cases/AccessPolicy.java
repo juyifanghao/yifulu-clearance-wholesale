@@ -119,7 +119,7 @@ public final class AccessPolicy {
 
     public PermissionRevision bumpPermissionRevision(Repository tx, String scopeType, String scopeId) {
         String key = PermissionRevision.keyOf(scopeType, scopeId);
-        var old = tx.find(PermissionRevision.class, key);
+        var old = tx.findForUpdate(PermissionRevision.class, key);
         var next = old.isPresent()
                 ? old.get().next(clock.instant())
                 : new PermissionRevision(key, 0, scopeType, scopeType.equals("MERCHANT") ? scopeId : "", 1,

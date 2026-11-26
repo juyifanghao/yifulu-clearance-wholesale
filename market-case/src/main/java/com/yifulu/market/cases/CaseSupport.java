@@ -106,22 +106,39 @@ public final class CaseSupport {
         Checks.text(key, "IDEMPOTENCY_KEY", 100);
         String fingerprint = security.hash(codec.encode(payload));
         String receiptId = security.hash(actor.userId() + "\n" + command + "\n" + key);
-        return uow.transact(tx -> {
-            user(tx, actor);
-            guard.accept(tx);
-            var prior = tx.find(CommandReceipt.class, receiptId);
-            if (prior.isPresent()) {
-                require(prior.get().fingerprint().equals(fingerprint), "IDEMPOTENCY_CONFLICT");
-                require(prior.get().resultType().equals(type.getSimpleName()), "IDEMPOTENCY_TYPE_CONFLICT");
-                return codec.decodeSnapshot(prior.get().resultJson(), type);
+        boolean[] authorized = {false};
+        try {
+            return uow.transact(tx -> {
+                authorized[0] = false;
+                user(tx, actor);
+                guard.accept(tx);
+                authorized[0] = true;
+                var prior = tx.find(CommandReceipt.class, receiptId);
+                if (prior.isPresent()) {
+                    return replayReceipt(prior.get(), fingerprint, type);
+                }
+                T result = action.apply(tx);
+                tx.save(new CommandReceipt(receiptId, 0, actor.userId(), command, fingerprint, type.getSimpleName(),
+                        codec.encode(result), now()), -1);
+                tx.save(new AuditEntry(id("audit"), 0, actor.userId(), result.merchantId(), command,
+                        type.getSimpleName(), result.id(), security.hash(key), now()), -1);
+                return result;
+            });
+        } catch (BusinessException ex) {
+            if (authorized[0] && !ex.code().equals("IDEMPOTENCY_CONFLICT")
+                    && !ex.code().equals("IDEMPOTENCY_TYPE_CONFLICT")) {
+                var committed = uow.readOnly(tx -> tx.find(CommandReceipt.class, receiptId));
+                if (committed.isPresent()) {
+                    return replayReceipt(committed.get(), fingerprint, type);
+                }
             }
-            T result = action.apply(tx);
-            tx.save(new CommandReceipt(receiptId, 0, actor.userId(), command, fingerprint, type.getSimpleName(),
-                    codec.encode(result), now()), -1);
-            tx.save(new AuditEntry(id("audit"), 0, actor.userId(), result.merchantId(), command, type.getSimpleName(),
-                    result.id(), security.hash(key), now()), -1);
-            return result;
-        });
+            throw ex;
+        }
+    }
+    private <T extends Aggregate> T replayReceipt(CommandReceipt prior, String fingerprint, Class<T> type) {
+        require(prior.fingerprint().equals(fingerprint), "IDEMPOTENCY_CONFLICT");
+        require(prior.resultType().equals(type.getSimpleName()), "IDEMPOTENCY_TYPE_CONFLICT");
+        return codec.decodeSnapshot(prior.resultJson(), type);
     }
     public void emit(Repository tx, Actor actor, String eventType, Aggregate aggregate) {
         tx.save(new OutboxEvent(id("evt"), 0, aggregate.merchantId(), eventType, aggregate.getClass().getSimpleName(),

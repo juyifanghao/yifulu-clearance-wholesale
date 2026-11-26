@@ -26,7 +26,7 @@ public final class PaymentCases {
     public PaymentOrder create(Actor a, String key, Commands.PaymentCreate c) {
         return s.write(a, "CreatePaymentOrder", key, c, PaymentOrder.class,
                 tx -> s.owner(a, tx.get(TradeOrder.class, c.orderId())), tx -> {
-                    var order = tx.get(TradeOrder.class, c.orderId());
+                    var order = tx.getForUpdate(TradeOrder.class, c.orderId());
                     require(order.state().equals("PENDING_PAYMENT") && s.now().isBefore(order.expiresAt()),
                             "ORDER_NOT_PAYABLE");
                     if (c.channel().equals("TEST"))
@@ -39,7 +39,7 @@ public final class PaymentCases {
                     } else
                         throw new BusinessException("PAYMENT_CHANNEL_NOT_ENABLED");
                     String id = "pay_" + order.id();
-                    var old = tx.find(PaymentOrder.class, id);
+                    var old = tx.findForUpdate(PaymentOrder.class, id);
                     if (old.isPresent()) {
                         require(old.get().channel().equals(c.channel()), "PAYMENT_CHANNEL_ALREADY_SELECTED");
                         if (c.channel().equals("BANK"))
@@ -60,10 +60,11 @@ public final class PaymentCases {
     public PaymentVoucher voucher(Actor a, String key, Commands.VoucherSubmit c) {
         return s.write(a, "SubmitPaymentVoucher", key, c, PaymentVoucher.class,
                 tx -> s.owner(a, tx.get(PaymentOrder.class, c.paymentId())), tx -> {
-                    var payment = tx.get(PaymentOrder.class, c.paymentId());
+                    var paymentPeek = tx.get(PaymentOrder.class, c.paymentId());
+                    var order = tx.getForUpdate(TradeOrder.class, paymentPeek.orderId());
+                    var payment = tx.getForUpdate(PaymentOrder.class, c.paymentId());
                     require(payment.channel().equals("BANK") && payment.state().equals("PENDING"),
                             "BANK_PAYMENT_NOT_PENDING");
-                    var order = tx.get(TradeOrder.class, payment.orderId());
                     require(order.state().equals("PENDING_PAYMENT") && s.now().isBefore(order.expiresAt()),
                             "ORDER_NOT_PAYABLE");
                     s.evidence(tx, a, c.evidenceIds());
@@ -82,7 +83,7 @@ public final class PaymentCases {
         var extendedOrder = order.extendDeadline(target);
         if (extendedOrder != order)
             tx.save(extendedOrder, order.version());
-        var hold = tx.get(StockReservation.class, order.id());
+        var hold = tx.getForUpdate(StockReservation.class, order.id());
         if (hold.state().equals("RESERVED")) {
             var extendedHold = hold.extendDeadline(target);
             if (extendedHold != hold)
@@ -92,8 +93,11 @@ public final class PaymentCases {
     public PaymentVoucher verifyBank(Actor a, String key, Commands.BankVerify c) {
         return s.write(a, "VerifyBankReceipt", key, c, PaymentVoucher.class,
                 tx -> s.platform(tx, a, "platform.payment.verify"), tx -> {
-                    var voucher = tx.get(PaymentVoucher.class, c.voucherId());
-                    var payment = tx.get(PaymentOrder.class, voucher.paymentId());
+                    var voucherPeek = tx.get(PaymentVoucher.class, c.voucherId());
+                    var paymentPeek = tx.get(PaymentOrder.class, voucherPeek.paymentId());
+                    tx.getForUpdate(TradeOrder.class, paymentPeek.orderId());
+                    var payment = tx.getForUpdate(PaymentOrder.class, voucherPeek.paymentId());
+                    var voucher = tx.getForUpdate(PaymentVoucher.class, c.voucherId());
                     require(payment.channel().equals("BANK"), "NOT_BANK_PAYMENT");
                     require(!payment.ownerId().equals(a.userId()) && !s.isMerchantMember(tx, a, payment.merchantId()),
                             "MAKER_CHECKER_REQUIRED");
@@ -112,7 +116,9 @@ public final class PaymentCases {
         return s.write(a, "ConfirmTestPayment", key, c, PaymentOrder.class,
                 tx -> s.platform(tx, a, "platform.payment.verify"), tx -> {
                     require(!s.settings.liveMode() && s.settings.testPaymentEnabled(), "TEST_CHANNEL_DISABLED");
-                    var p = tx.get(PaymentOrder.class, c.paymentId());
+                    var pPeek = tx.get(PaymentOrder.class, c.paymentId());
+                    tx.getForUpdate(TradeOrder.class, pPeek.orderId());
+                    var p = tx.getForUpdate(PaymentOrder.class, c.paymentId());
                     require(p.channel().equals("TEST"), "NOT_TEST_PAYMENT");
                     return applyFact(tx, a, p, c.amountCents(), c.payeeRef(), c.providerTradeNo(), s.now());
                 });
@@ -122,6 +128,8 @@ public final class PaymentCases {
             Instant paidAt) {
         require(amount == p.amountCents() && p.payeeRef().equals(payee), "PAYMENT_FACT_MISMATCH");
         Checks.text(external, "EXTERNAL_TRANSACTION", 160);
+        var order = tx.getForUpdate(TradeOrder.class, p.orderId());
+        p = tx.getForUpdate(PaymentOrder.class, p.id());
         tx.claim("paymentProvider", s.security.hash(p.channel() + ":" + payee + ":" + external), p.id());
         if (p.state().equals("SUCCEEDED")) {
             require(external.equals(p.providerTradeNo()), "SECOND_PAYMENT_NEEDS_RECONCILIATION");
@@ -129,12 +137,11 @@ public final class PaymentCases {
         }
         var confirmed = p.confirm(amount, payee, external, paidAt);
         tx.save(confirmed, p.version());
-        var order = tx.get(TradeOrder.class, p.orderId());
-        var hold = tx.get(StockReservation.class, order.id());
+        var hold = tx.getForUpdate(StockReservation.class, order.id());
         if ((order.state().equals("PENDING_PAYMENT") || order.state().equals("CLOSING"))
                 && hold.state().equals("RESERVED") && !paidAt.isAfter(order.expiresAt())) {
             for (var e : new TreeMap<>(hold.quantities()).entrySet()) {
-                var item = tx.get(InventoryItem.class, e.getKey());
+                var item = tx.getForUpdate(InventoryItem.class, e.getKey());
                 tx.save(item.confirm(e.getValue()), item.version());
             }
             tx.save(hold.confirm(), hold.version());
@@ -153,11 +160,11 @@ public final class PaymentCases {
     public TradeOrder cancel(Actor a, String key, Commands.OrderId c) {
         return s.write(a, "CancelTradeOrder", key, c, TradeOrder.class,
                 tx -> s.owner(a, tx.get(TradeOrder.class, c.orderId())), tx -> {
-                    var order = tx.get(TradeOrder.class, c.orderId());
+                    var order = tx.getForUpdate(TradeOrder.class, c.orderId());
                     if (order.state().equals("CANCELLED") || order.state().equals("CLOSING"))
                         return order;
                     require(order.state().equals("PENDING_PAYMENT"), "ORDER_NOT_CANCELLABLE");
-                    var payment = tx.find(PaymentOrder.class, "pay_" + order.id());
+                    var payment = tx.findForUpdate(PaymentOrder.class, "pay_" + order.id());
                     if (payment.isPresent() && !payment.get().state().equals("CLOSED")) {
                         require(payment.get().state().equals("PENDING"), "ORDER_NOT_CANCELLABLE");
                         var closing = order.closing();
@@ -172,8 +179,8 @@ public final class PaymentCases {
         return s.write(a, "ConfirmUnpaidAndClose", key, c, TradeOrder.class,
                 tx -> s.platform(tx, a, "platform.payment.verify"), tx -> {
                     Checks.text(c.bankCheckReference(), "CLOSE_EVIDENCE", 200);
-                    var order = tx.get(TradeOrder.class, c.orderId());
-                    var payment = tx.get(PaymentOrder.class, c.paymentId());
+                    var order = tx.getForUpdate(TradeOrder.class, c.orderId());
+                    var payment = tx.getForUpdate(PaymentOrder.class, c.paymentId());
                     require(payment.orderId().equals(order.id()), "PAYMENT_ORDER_MISMATCH");
                     require(!a.userId().equals(order.ownerId()) && !s.isMerchantMember(tx, a, order.merchantId()),
                             "MAKER_CHECKER_REQUIRED");
@@ -218,10 +225,10 @@ public final class PaymentCases {
         }
     }
     TradeOrder cancelAndRelease(Repository tx, Actor a, TradeOrder order) {
-        var hold = tx.get(StockReservation.class, order.id());
+        var hold = tx.getForUpdate(StockReservation.class, order.id());
         require(hold.state().equals("RESERVED"), "RESERVATION_NOT_ACTIVE");
         for (var e : new TreeMap<>(hold.quantities()).entrySet()) {
-            var item = tx.get(InventoryItem.class, e.getKey());
+            var item = tx.getForUpdate(InventoryItem.class, e.getKey());
             tx.save(item.release(e.getValue()), item.version());
         }
         tx.save(hold.release(), hold.version());

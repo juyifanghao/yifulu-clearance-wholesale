@@ -27,7 +27,7 @@ public final class InventoryCases {
                         "merchant.inventory.adjust"),
                 tx -> {
                     Checks.text(command.reason(), "ADJUSTMENT_REASON", 500);
-                    var item = tx.get(InventoryItem.class, command.stockId());
+                    var item = tx.getForUpdate(InventoryItem.class, command.stockId());
                     require(item.version() == command.expectedVersion(), "VERSION_CONFLICT");
                     var next = item.adjust(command.delta());
                     tx.save(next, item.version());

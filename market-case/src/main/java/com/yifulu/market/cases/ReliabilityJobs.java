@@ -36,7 +36,7 @@ public final class ReliabilityJobs {
         for (String id : ids) {
             try {
                 s.uow.transact(tx -> {
-                    var e = tx.get(OutboxEvent.class, id);
+                    var e = tx.getForUpdate(OutboxEvent.class, id);
                     if (!e.state().equals("NEW") || e.nextAttemptAt().isAfter(s.now()))
                         return null;
                     beforeDelivery.accept(e);
@@ -80,10 +80,10 @@ public final class ReliabilityJobs {
             for (String id : ids) {
                 try {
                     boolean did = s.uow.transact(tx -> {
-                        var order = tx.get(TradeOrder.class, id);
+                        var order = tx.getForUpdate(TradeOrder.class, id);
                         if (!order.state().equals("PENDING_PAYMENT") || s.now().isBefore(order.expiresAt()))
                             return false;
-                        var p = tx.find(PaymentOrder.class, "pay_" + order.id());
+                        var p = tx.findForUpdate(PaymentOrder.class, "pay_" + order.id());
                         if (p.isEmpty() || p.get().state().equals("CLOSED")) {
                             payments.cancelAndRelease(tx, SYSTEM, order);
                             return true;
@@ -121,9 +121,10 @@ public final class ReliabilityJobs {
             for (String id : ids)
                 try {
                     s.uow.transact(tx -> {
-                        var a = tx.get(AfterSalesCase.class, id);
+                        var peek = tx.get(AfterSalesCase.class, id);
+                        var order = tx.getForUpdate(TradeOrder.class, peek.orderId());
+                        var a = tx.getForUpdate(AfterSalesCase.class, id);
                         if (a.state().equals("REJECTED") && !s.now().isBefore(a.reviewDeadline())) {
-                            var order = tx.get(TradeOrder.class, a.orderId());
                             tx.save(order.budget(order.refundBudget().release(a.allocation())), order.version());
                             var entry = new AfterSalesCase.TimelineEntry(s.now(), SYSTEM.userId(), "SYSTEM",
                                     "APPEAL_TIMEOUT_CLOSED", "CLOSED", "申诉期届满自动关闭并释放退款预算");

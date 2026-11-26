@@ -56,7 +56,7 @@ public final class QuotationCases {
                         tx.get(Quotation.class, command.quotationId()).merchantId(),
                         "merchant.quote.reply"),
                 tx -> {
-                    var quote = tx.get(Quotation.class, command.quotationId());
+                    var quote = tx.getForUpdate(Quotation.class, command.quotationId());
                     var lot = tx.get(ClearanceLot.class, quote.lotId());
                     tx.get(Listing.class, lot.id()).purchasable();
                     tx.get(Merchant.class, lot.merchantId()).sell(lot.category());
@@ -78,7 +78,7 @@ public final class QuotationCases {
                 Quotation.class,
                 tx -> s.owner(actor, tx.get(Quotation.class, command.quotationId())),
                 tx -> {
-                    var quote = tx.get(Quotation.class, command.quotationId());
+                    var quote = tx.getForUpdate(Quotation.class, command.quotationId());
                     var next = quote.accept(s.now());
                     tx.save(next, quote.version());
                     s.emit(tx, actor, "ClearanceQuoteAccepted", next);
@@ -99,7 +99,7 @@ public final class QuotationCases {
                         tx.get(Quotation.class, command.quotationId()).merchantId(),
                         "merchant.quote.reply"),
                 tx -> {
-                    var quote = tx.get(Quotation.class, command.quotationId());
+                    var quote = tx.getForUpdate(Quotation.class, command.quotationId());
                     var next = quote.withdraw();
                     tx.save(next, quote.version());
                     s.emit(tx, actor, "ClearanceQuoteWithdrawn", next);

@@ -111,7 +111,7 @@ public final class WechatShippingSyncCases {
                 var result = port.upload(prepared.command());
                 if (result.accepted()) {
                     s.uow.transact(tx -> {
-                        var current = tx.get(WechatShippingSync.class, item.id());
+                        var current = tx.getForUpdate(WechatShippingSync.class, item.id());
                         if (!Set.of("PENDING", "FAILED").contains(current.state()))
                             return null;
                         var next = current.markSynced(result.providerTraceId(), s.now());
@@ -138,7 +138,7 @@ public final class WechatShippingSyncCases {
                 tx -> s.platform(tx, a, "platform.payment.verify"),
                 tx -> {
                     require(configured(), "WECHAT_SHIPPING_NOT_CONFIGURED");
-                    var current = tx.get(WechatShippingSync.class,
+                    var current = tx.getForUpdate(WechatShippingSync.class,
                             Checks.text(c.syncId(), "WECHAT_SHIPPING_SYNC", 100));
                     var reset = current.resetForRetry(s.now());
                     tx.save(reset, current.version());
@@ -226,7 +226,7 @@ public final class WechatShippingSyncCases {
 
     private void recordFailure(String syncId, String error) {
         s.uow.transact(tx -> {
-            var current = tx.get(WechatShippingSync.class, syncId);
+            var current = tx.getForUpdate(WechatShippingSync.class, syncId);
             if (!Set.of("PENDING", "FAILED").contains(current.state()))
                 return null;
             var next = current.markFailed(error, s.now());

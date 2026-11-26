@@ -89,6 +89,7 @@ public final class AuthorizationCases {
                             requireSubsetGrant(tx, actor, scopeId, role.permissions());
                         }
                     } else if (role.code().equals("ADMIN") && !command.enabled()) {
+                        tx.getForUpdate(RoleDefinition.class, role.id());
                         require(hasOtherActiveAdmin(tx, role.id(), command.userId()), "LAST_ADMIN_CANNOT_BE_REMOVED");
                     }
                     Optional<RoleBinding> existing = Optional.empty();
@@ -117,16 +118,21 @@ public final class AuthorizationCases {
 
     /**
      * 把旧版 UserAccount.platformRoles 和 Merchant.members 物化为动态绑定。
-     * 迁移是幂等的；运行时此后只读取 RoleDefinition/RoleBinding。
+     * 先在只读快照中筛查差异；无历史迁移数据时零写事务、零锁表；有待迁移数据时按单主体小事务幂等落库。
      */
     public void migrateLegacyRoles() {
-        s.uow.transact(tx -> {
+        record PendingUser(String userId, Set<String> roles) {}
+        record PendingMember(String merchantId, String userId, Set<String> roles) {}
+        var pendingUsers = new ArrayList<PendingUser>();
+        var pendingMembers = new ArrayList<PendingMember>();
+        s.uow.readOnly(tx -> {
             String userCursor = null;
             do {
                 var page = tx.query(UserAccount.class, new Repository.Query(null, null, null, userCursor, 200));
                 for (var user : page) {
-                    if (!user.platformRoles().isEmpty()) {
-                        replacePresetRoles(tx, user.id(), "PLATFORM", "", user.platformRoles());
+                    if (!user.platformRoles().isEmpty()
+                            && needsPresetSync(tx, user.id(), "PLATFORM", "", user.platformRoles())) {
+                        pendingUsers.add(new PendingUser(user.id(), user.platformRoles()));
                     }
                 }
                 userCursor = page.size() == 200 ? page.get(page.size() - 1).id() : null;
@@ -137,13 +143,9 @@ public final class AuthorizationCases {
                 var page = tx.query(Merchant.class, new Repository.Query(null, null, null, merchantCursor, 200));
                 for (var merchant : page) {
                     for (var member : merchant.members().entrySet()) {
-                        if (!member.getValue().isEmpty()) {
-                            replacePresetRoles(
-                                    tx,
-                                    member.getKey(),
-                                    "MERCHANT",
-                                    merchant.id(),
-                                    member.getValue());
+                        if (!member.getValue().isEmpty() && needsPresetSync(tx, member.getKey(), "MERCHANT",
+                                merchant.id(), member.getValue())) {
+                            pendingMembers.add(new PendingMember(merchant.id(), member.getKey(), member.getValue()));
                         }
                     }
                 }
@@ -151,6 +153,54 @@ public final class AuthorizationCases {
             } while (merchantCursor != null);
             return null;
         });
+        for (var u : pendingUsers) {
+            s.uow.transact(tx -> {
+                replacePresetRoles(tx, u.userId(), "PLATFORM", "", u.roles());
+                return null;
+            });
+        }
+        for (var m : pendingMembers) {
+            s.uow.transact(tx -> {
+                replacePresetRoles(tx, m.userId(), "MERCHANT", m.merchantId(), m.roles());
+                return null;
+            });
+        }
+    }
+
+    private boolean needsPresetSync(
+            ReadRepository tx,
+            String userId,
+            String scopeType,
+            String scopeId,
+            Set<String> desired) {
+        String target = scopeType.equals("MERCHANT") ? Checks.text(scopeId, "ROLE_SCOPE_ID", 80) : "";
+        Set<String> seen = new HashSet<>();
+        String cursor = null;
+        do {
+            var page = tx.query(RoleBinding.class, new Repository.Query(userId, target, null, cursor, 200));
+            for (var binding : page) {
+                var role = tx.find(RoleDefinition.class, binding.roleId());
+                if (role.isEmpty() || !role.get().scopeType().equals(scopeType))
+                    continue;
+                String code = role.get().code();
+                if (!PermissionCatalog.isPreset(scopeType, code))
+                    continue;
+                seen.add(code);
+                if (binding.enabled() != desired.contains(code))
+                    return true;
+                if (!role.get().permissions().equals(PermissionCatalog.preset(scopeType, code)))
+                    return true;
+            }
+            cursor = page.size() == 200 ? page.get(page.size() - 1).id() : null;
+        } while (cursor != null);
+        for (String code : desired) {
+            if (!seen.contains(code))
+                return true;
+            var role = tx.find(RoleDefinition.class, presetRoleId(scopeType, target, code));
+            if (role.isEmpty() || !role.get().permissions().equals(PermissionCatalog.preset(scopeType, code)))
+                return true;
+        }
+        return false;
     }
 
     /** 将某作用域内的预设角色替换为目标集合，自定义角色不受影响。 */

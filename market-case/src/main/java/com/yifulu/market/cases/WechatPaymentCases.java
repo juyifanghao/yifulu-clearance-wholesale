@@ -36,7 +36,7 @@ public final class WechatPaymentCases {
         return simulator() ? "SIMULATED_OPENID_" + user.id() : user.openId();
     }
     private PaymentOrder authorized(Actor a, String id) {
-        return s.uow.transact(tx -> {
+        return s.uow.readOnly(tx -> {
             s.user(tx, a);
             var p = tx.get(PaymentOrder.class, id);
             require(p.ownerId().equals(a.userId()) || s.hasPlatformPermission(tx, a, "platform.payment.verify"),
@@ -47,7 +47,7 @@ public final class WechatPaymentCases {
     }
     public WechatPayPort.Prepay prepare(Actor a, String paymentId) {
         var p = authorized(a, paymentId);
-        var request = s.uow.transact(tx -> {
+        var request = s.uow.readOnly(tx -> {
             var order = tx.get(TradeOrder.class, p.orderId());
             s.owner(a, order);
             require(order.state().equals("PENDING_PAYMENT") && p.state().equals("PENDING")
@@ -66,7 +66,7 @@ public final class WechatPaymentCases {
         require(outcome != null && Set.of("SUCCESS", "CLOSED", "FAIL", "FAILURE", "PAYERROR").contains(outcome),
                 "INVALID_SIMULATED_OUTCOME");
         record Target(PaymentOrder payment, TradeOrder order) {}
-        var target = s.uow.transact(tx -> {
+        var target = s.uow.readOnly(tx -> {
             s.user(tx, a);
             var payment = tx.get(PaymentOrder.class, paymentId);
             require(payment.ownerId().equals(a.userId()), "NOT_FOUND");
@@ -94,7 +94,7 @@ public final class WechatPaymentCases {
         ((WechatPaySimulatorPort) port).simulatePayment(p.merchantId(), p.payeeRef(), out(p.id()), outcome);
         if (outcome.equals("CLOSED") && target.order().state().equals("CLOSING")) {
             closeVerified(p);
-            return s.uow.transact(tx -> tx.get(PaymentOrder.class, p.id()));
+            return s.uow.readOnly(tx -> tx.get(PaymentOrder.class, p.id()));
         }
         return query(a, p.id());
     }
@@ -107,11 +107,14 @@ public final class WechatPaymentCases {
         return s.uow.transact(tx -> {
             String id = tx.claimOwner("wxPayment", fact.outTradeNo())
                     .orElseThrow(() -> new BusinessException("NOT_FOUND"));
-            var p = tx.get(PaymentOrder.class, id);
-            validate(tx, p, fact);
+            var peek = tx.get(PaymentOrder.class, id);
+            validate(tx, peek, fact);
             if (fact.tradeState().equals("SUCCESS")) {
                 require(fact.paidAt() != null && !fact.paidAt().isAfter(s.now().plusSeconds(300)),
                         "WECHAT_PAYMENT_TIME_INVALID");
+                tx.getForUpdate(TradeOrder.class, peek.orderId());
+                var p = tx.getForUpdate(PaymentOrder.class, id);
+                validate(tx, p, fact);
                 boolean wasPending = !p.state().equals("SUCCEEDED");
                 var next = payments.applyFact(tx, SYSTEM, p, fact.totalCents(), fact.payeeRef(), fact.transactionId(),
                         fact.paidAt());
@@ -119,10 +122,10 @@ public final class WechatPaymentCases {
                     audit(tx, "WechatPaymentVerified", next);
                 return next;
             }
-            return p;
+            return peek;
         });
     }
-    private void validate(Repository tx, PaymentOrder p, WechatPayPort.PaymentFact f) {
+    private void validate(ReadRepository tx, PaymentOrder p, WechatPayPort.PaymentFact f) {
         require(p.channel().equals("WECHAT") && p.merchantId().equals(f.merchantId())
                 && p.payeeRef().equals(f.payeeRef()) && p.amountCents() == f.totalCents() && f.currency().equals("CNY")
                 && out(p.id()).equals(f.outTradeNo()), "PAYMENT_FACT_MISMATCH");
@@ -144,7 +147,7 @@ public final class WechatPaymentCases {
         return closeVerified(p);
     }
     private TradeOrder closeVerified(PaymentOrder p) {
-        var order = s.uow.transact(tx -> tx.get(TradeOrder.class, p.orderId()));
+        var order = s.uow.readOnly(tx -> tx.get(TradeOrder.class, p.orderId()));
         require(order.state().equals("CLOSING"), "ORDER_NOT_CLOSING");
         WechatPayPort.PaymentFact fact;
         try {
@@ -159,10 +162,10 @@ public final class WechatPaymentCases {
         }
         if (fact.tradeState().equals("SUCCESS")) {
             applyPayment(fact);
-            return s.uow.transact(tx -> tx.get(TradeOrder.class, p.orderId()));
+            return s.uow.readOnly(tx -> tx.get(TradeOrder.class, p.orderId()));
         }
         var initialFact = fact;
-        s.uow.transact(tx -> {
+        s.uow.readOnly(tx -> {
             validate(tx, tx.get(PaymentOrder.class, p.id()), initialFact);
             return null;
         });
@@ -173,14 +176,14 @@ public final class WechatPaymentCases {
         }
         if (fact.tradeState().equals("SUCCESS")) {
             applyPayment(fact);
-            return s.uow.transact(tx -> tx.get(TradeOrder.class, p.orderId()));
+            return s.uow.readOnly(tx -> tx.get(TradeOrder.class, p.orderId()));
         }
         require(fact.tradeState().equals("CLOSED"), "PAYMENT_RESULT_UNKNOWN");
         var closedFact = fact;
         return s.uow.transact(tx -> {
-            var current = tx.get(PaymentOrder.class, p.id());
+            var currentOrder = tx.getForUpdate(TradeOrder.class, p.orderId());
+            var current = tx.getForUpdate(PaymentOrder.class, p.id());
             validate(tx, current, closedFact);
-            var currentOrder = tx.get(TradeOrder.class, p.orderId());
             if (currentOrder.state().equals("CANCELLED"))
                 return currentOrder;
             require(current.state().equals("PENDING"), "PAYMENT_STATE_CONFLICT");
@@ -193,7 +196,7 @@ public final class WechatPaymentCases {
     public RefundOrder executeRefund(Actor a, String refundId) {
         var refund = s.uow.transact(tx -> {
             s.platform(tx, a, "platform.payment.verify");
-            var r = tx.get(RefundOrder.class, refundId);
+            var r = tx.getForUpdate(RefundOrder.class, refundId);
             require(!r.ownerId().equals(a.userId()) && !s.isMerchantMember(tx, a, r.merchantId()),
                     "MAKER_CHECKER_REQUIRED");
             var p = tx.get(PaymentOrder.class, r.paymentId());
@@ -218,7 +221,7 @@ public final class WechatPaymentCases {
     }
     private RefundOrder sendRefund(RefundOrder r) {
         var request = s.uow.transact(tx -> {
-            var current = tx.get(RefundOrder.class, r.id());
+            var current = tx.getForUpdate(RefundOrder.class, r.id());
             if (current.state().equals("SUCCEEDED"))
                 return null;
             require(current.state().equals("EXECUTING") || current.state().equals("UNKNOWN"),
@@ -236,7 +239,7 @@ public final class WechatPaymentCases {
             return applyRefund(port.refund(request));
         } catch (BusinessException e) {
             s.uow.transact(tx -> {
-                var current = tx.get(RefundOrder.class, r.id());
+                var current = tx.getForUpdate(RefundOrder.class, r.id());
                 if (!current.state().equals("SUCCEEDED") && !current.state().equals("UNKNOWN")) {
                     tx.save(current.unknown(), current.version());
                     s.emit(tx, SYSTEM, "RefundResultUnknown", current);
@@ -250,8 +253,10 @@ public final class WechatPaymentCases {
         return s.uow.transact(tx -> {
             String id = tx.claimOwner("wxRefund", f.outRefundNo())
                     .orElseThrow(() -> new BusinessException("NOT_FOUND"));
-            var r = tx.get(RefundOrder.class, id);
-            var p = tx.get(PaymentOrder.class, r.paymentId());
+            var rPeek = tx.get(RefundOrder.class, id);
+            tx.getForUpdate(TradeOrder.class, rPeek.orderId());
+            var p = tx.getForUpdate(PaymentOrder.class, rPeek.paymentId());
+            var r = tx.getForUpdate(RefundOrder.class, id);
             require(p.channel().equals("WECHAT") && p.merchantId().equals(f.merchantId())
                     && p.payeeRef().equals(f.payeeRef()) && out(p.id()).equals(f.outTradeNo())
                     && p.providerTradeNo().equals(f.transactionId()) && f.totalCents() == p.amountCents()
