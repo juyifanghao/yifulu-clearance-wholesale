@@ -294,6 +294,7 @@ public final class WechatVerification {
             data.put("transaction_id", "WXTX1");
             data.put("refund_id", "WXREF1");
             data.put("refund_status", "SUCCESS");
+            data.put("success_time", CLOCK.instant().toString());
             data.put("amount", Map.of("total", 1000, "refund", 500));
             String raw = envelope("REFUND.SUCCESS", data);
             eq(gateway("PARTNER", (m, p, h, b) -> response(Map.of())).notification("a1", signed(raw), raw).refund()
@@ -897,6 +898,189 @@ public final class WechatVerification {
             eq(closedOrder4.state(), "CANCELLED");
             eq(f.get(PaymentOrder.class, p4.id()).state(), "CLOSED");
             eq(f.get(StockReservation.class, o4.id()).state(), "RELEASED");
+        });
+        test("W038_pr56_wechat_refund_rfc3339_offset_time_cross_day_reconcile", f -> {
+            wechatUser(f);
+            var account = new WechatV3Gateway.Account("a_w038", f.merchant.id(), f.merchant.payeeRef(), "DIRECT",
+                    "wx-new", "", "1900000001", "", "SERIAL", tmp.resolve("merchant.pem").toString(), "WX_KEY",
+                    Map.of("PUB_KEY_ID_TEST", tmp.resolve("provider.pem").toString()),
+                    "https://example.invalid/api/wechat/notify/a_w038",
+                    "https://example.invalid/api/wechat/notify/a_w038", "TEST-CONTRACT-NOT-REAL-APPROVAL");
+            var wireRef = new AtomicReference<WechatV3Gateway.Wire>();
+            var gw = new WechatV3Gateway(List.of(account), Map.of("WX_KEY", APIKEY, "WECHAT_APP_ID", "wx-new"), JSON,
+                    f.time, (m, path, h, b) -> wireRef.get().send(m, path, h, b));
+            var pay = new PaymentCases(f.s, gw);
+            var wx = new WechatPaymentCases(f.s, pay, f.after, gw);
+            BiFunction<Integer, String, WechatV3Gateway.WireResponse> signedAtClock = (status, body) -> {
+                String ts = Long.toString(f.time.instant().getEpochSecond());
+                String nonce = "nonce-w038";
+                String sig = WechatV3Crypto.sign(providerKey.getPrivate(), ts + "\n" + nonce + "\n" + body + "\n");
+                return new WechatV3Gateway.WireResponse(status,
+                        Map.of("wechatpay-serial", "PUB_KEY_ID_TEST", "wechatpay-timestamp", ts, "wechatpay-nonce",
+                                nonce, "wechatpay-signature", sig),
+                        body);
+            };
+
+            // 1) WeChat payment success_time with +08:00 RFC3339 offset vs malformed timestamp
+            f.time.value = Instant.parse("2026-11-26T12:00:00Z"); // 2026-11-26 20:00:00+08:00
+            var offer = f.offer(1, 1, 10);
+            var ord = f.order(offer.id(), 2);
+            var p = pay.create(BUYER, f.key(), new Commands.PaymentCreate(ord.id(), "WECHAT"));
+            String outTradeNo = f.s.security.hash(p.id()).substring(0, 32);
+
+            wireRef.set((m, path, h, b) -> {
+                var bad = new LinkedHashMap<String, Object>();
+                bad.put("appid", "wx-new");
+                bad.put("mchid", "1900000001");
+                bad.put("out_trade_no", outTradeNo);
+                bad.put("transaction_id", "WXTX_W038_01");
+                bad.put("trade_state", "SUCCESS");
+                bad.put("success_time", "2026/11/26 20:00:15");
+                bad.put("payer", Map.of("openid", "openid-test"));
+                bad.put("amount", Map.of("total", p.amountCents(), "currency", "CNY"));
+                return signedAtClock.apply(200, JSON.encode(bad));
+            });
+            reject("WECHAT_RESPONSE_INVALID", () -> wx.query(BUYER, p.id()));
+
+            wireRef.set((m, path, h, b) -> {
+                var paidMap = new LinkedHashMap<String, Object>();
+                paidMap.put("appid", "wx-new");
+                paidMap.put("mchid", "1900000001");
+                paidMap.put("out_trade_no", outTradeNo);
+                paidMap.put("transaction_id", "WXTX_W038_01");
+                paidMap.put("trade_state", "SUCCESS");
+                paidMap.put("success_time", "2026-11-26T20:00:15+08:00");
+                paidMap.put("payer", Map.of("openid", "openid-test"));
+                paidMap.put("amount", Map.of("total", p.amountCents(), "currency", "CNY"));
+                return signedAtClock.apply(200, JSON.encode(paidMap));
+            });
+            var paidRes = wx.query(BUYER, p.id());
+            eq(paidRes.state(), "SUCCEEDED");
+            eq(paidRes.paidAt(), Instant.parse("2026-11-26T12:00:15Z"));
+            eq(f.get(TradeOrder.class, ord.id()).state(), "ACTIVE");
+
+            // 2) Cross-midnight WeChat refund: refunded 2026-11-26T23:59:10+08:00, confirmed 2026-11-27T00:05:00+08:00
+            f.ship(ord, 2);
+            var afterCase = f.refund(ord, 1);
+            f.after.review(SELLER, f.key(), new Commands.AfterSalesReview(afterCase.id(), true, "同意退1件"));
+            var rfReq = f.after.requestRefund(FINANCE, f.key(), new Commands.AfterSalesId(afterCase.id()));
+            String outRefundNo = f.s.security.hash(rfReq.id()).substring(0, 32);
+
+            f.time.value = Instant.parse("2026-11-26T15:58:00Z"); // 2026-11-26 23:58:00+08:00
+            wireRef.set((m, path, h, b) -> {
+                var proc = new LinkedHashMap<String, Object>();
+                proc.put("out_trade_no", outTradeNo);
+                proc.put("out_refund_no", outRefundNo);
+                proc.put("transaction_id", "WXTX_W038_01");
+                proc.put("refund_id", "WXRF_W038_01");
+                proc.put("status", "PROCESSING");
+                proc.put("success_time", "   ");
+                proc.put("amount", Map.of("total", p.amountCents(), "refund", rfReq.amountCents(), "currency", "CNY"));
+                return signedAtClock.apply(200, JSON.encode(proc));
+            });
+            var executing = wx.executeRefund(FINANCE_CHECKER, rfReq.id());
+            eq(executing.state(), "EXECUTING");
+            eq(executing.authorizedAt(), Instant.parse("2026-11-26T15:58:00Z"));
+            eq(executing.confirmedAt(), null);
+            eq(executing.providerRefundedAt(), null);
+
+            // Blank/missing success_time on SUCCESS refund must fail-closed with WECHAT_RESPONSE_INVALID
+            var missingTimeData = new LinkedHashMap<String, Object>();
+            missingTimeData.put("mchid", "1900000001");
+            missingTimeData.put("out_trade_no", outTradeNo);
+            missingTimeData.put("out_refund_no", outRefundNo);
+            missingTimeData.put("transaction_id", "WXTX_W038_01");
+            missingTimeData.put("refund_id", "WXRF_W038_01");
+            missingTimeData.put("refund_status", "SUCCESS");
+            missingTimeData.put("amount", Map.of("total", p.amountCents(), "refund", rfReq.amountCents()));
+            String missingTimeBody = envelope("REFUND.SUCCESS", missingTimeData);
+            String missingTs = Long.toString(f.time.instant().getEpochSecond());
+            String missingSig = WechatV3Crypto.sign(providerKey.getPrivate(),
+                    missingTs + "\nnonce-w038-miss\n" + missingTimeBody + "\n");
+            reject("WECHAT_RESPONSE_INVALID", () -> wx.notification("a_w038",
+                    Map.of("wechatpay-serial", "PUB_KEY_ID_TEST", "wechatpay-timestamp", missingTs, "wechatpay-nonce",
+                            "nonce-w038-miss", "wechatpay-signature", missingSig),
+                    missingTimeBody));
+
+            // Advance system clock past midnight CST to 2026-11-27T00:05:00+08:00 (2026-11-26T16:05:00Z)
+            f.time.value = Instant.parse("2026-11-26T16:05:00Z");
+            var refundDoneData = new LinkedHashMap<String, Object>();
+            refundDoneData.put("mchid", "1900000001");
+            refundDoneData.put("out_trade_no", outTradeNo);
+            refundDoneData.put("out_refund_no", outRefundNo);
+            refundDoneData.put("transaction_id", "WXTX_W038_01");
+            refundDoneData.put("refund_id", "WXRF_W038_01");
+            refundDoneData.put("refund_status", "SUCCESS");
+            refundDoneData.put("success_time", "2026-11-26T23:59:10+08:00");
+            refundDoneData.put("amount", Map.of("total", p.amountCents(), "refund", rfReq.amountCents()));
+            String notifyBody = envelope("REFUND.SUCCESS", refundDoneData);
+            String notifyTs = Long.toString(f.time.instant().getEpochSecond());
+            String notifySig = WechatV3Crypto.sign(providerKey.getPrivate(),
+                    notifyTs + "\nnonce-w038-cb\n" + notifyBody + "\n");
+            wx.notification("a_w038", Map.of("wechatpay-serial", "PUB_KEY_ID_TEST", "wechatpay-timestamp", notifyTs,
+                    "wechatpay-nonce", "nonce-w038-cb", "wechatpay-signature", notifySig), notifyBody);
+
+            var done = f.get(RefundOrder.class, rfReq.id());
+            eq(done.state(), "SUCCEEDED");
+            eq(done.authorizedAt(), Instant.parse("2026-11-26T15:58:00Z"));
+            eq(done.providerRefundedAt(), Instant.parse("2026-11-26T15:59:10Z"));
+            eq(done.confirmedAt(), Instant.parse("2026-11-26T16:05:00Z"));
+
+            Instant nov26Start = OffsetDateTime.parse("2026-11-26T00:00:00+08:00").toInstant();
+            Instant nov27Start = OffsetDateTime.parse("2026-11-27T00:00:00+08:00").toInstant();
+            Instant nov28Start = OffsetDateTime.parse("2026-11-28T00:00:00+08:00").toInstant();
+
+            var nov26Recon = f.ops.reconcile(FINANCE, f.key(), new Commands.Reconcile(
+                    f.merchant.id(),
+                    "WX-CST-20261126",
+                    List.of(
+                            new Commands.StatementRow("WXTX_W038_01", p.amountCents(), 0, "PAYMENT", "WECHAT",
+                                    f.merchant.payeeRef(), null, paidRes.paidAt()),
+                            new Commands.StatementRow("WXTX_W038_01", 0, done.amountCents(), "REFUND", "WECHAT",
+                                    f.merchant.payeeRef(), "WXRF_W038_01", done.providerRefundedAt())),
+                    nov26Start, nov27Start, "WECHAT", f.merchant.payeeRef()));
+            eq(nov26Recon.status(), "MATCHED");
+            eq(nov26Recon.comparedPayments(), 1);
+            eq(nov26Recon.comparedRefunds(), 1);
+            yes(nov26Recon.mismatches().isEmpty());
+
+            var nov27Recon = f.ops.reconcile(FINANCE, f.key(), new Commands.Reconcile(
+                    f.merchant.id(),
+                    "WX-CST-20261127",
+                    List.of(),
+                    nov27Start, nov28Start, "WECHAT", f.merchant.payeeRef()));
+            eq(nov27Recon.status(), "MATCHED");
+            eq(nov27Recon.comparedPayments(), 0);
+            eq(nov27Recon.comparedRefunds(), 0);
+            yes(nov27Recon.mismatches().isEmpty());
+
+            // 3) WechatPaySimulator backward-compatible 5-field Refund state reload + new refundedAt population
+            Path simStateFile = tmp.resolve("legacy-sim-w038.json");
+            try {
+                String legacySimJson = "{\"trades\":[{\"outTradeNo\":\"SIM_T1\",\"merchantId\":\"" + f.merchant.id()
+                        + "\",\"payeeRef\":\"" + f.merchant.payeeRef()
+                        + "\",\"amountCents\":1300,\"payerOpenId\":\"op1\",\"state\":\"SUCCESS\","
+                        + "\"transactionId\":\"SIMULATED_TX_LEGACY1\",\"paidAt\":\"2026-11-26T10:00:00Z\","
+                        + "\"expiresAt\":\"2026-11-26T11:00:00Z\",\"failedAttempts\":0}],"
+                        + "\"refunds\":[{\"outRefundNo\":\"SIM_R1\",\"outTradeNo\":\"SIM_T1\","
+                        + "\"refundId\":\"SIMULATED_REFUND_LEGACY1\",\"refundCents\":500,\"status\":\"SUCCESS\"}]}";
+                Files.writeString(simStateFile, legacySimJson, StandardCharsets.UTF_8);
+                var simPort = new WechatPaySimulator(simStateFile, JSON, f.time);
+                var legacyFact = simPort.queryRefund(f.merchant.id(), f.merchant.payeeRef(), "SIM_R1");
+                eq(legacyFact.status(), "SUCCESS");
+                eq(legacyFact.refundedAt(), null);
+                var newFact = simPort.refund(new WechatPayPort.RefundRequest(f.merchant.id(), f.merchant.payeeRef(),
+                        "SIM_T1", "SIM_R2", 1300, 800, "SIMULATED_TX_LEGACY1"));
+                eq(newFact.status(), "SUCCESS");
+                eq(newFact.refundedAt(), f.time.instant());
+            } catch (java.io.IOException e) {
+                throw new RuntimeException(e);
+            } finally {
+                try {
+                    Files.deleteIfExists(simStateFile);
+                } catch (java.io.IOException ignored) {
+                }
+            }
         });
         for (Path p : Files.list(tmp).toList())
             Files.delete(p);

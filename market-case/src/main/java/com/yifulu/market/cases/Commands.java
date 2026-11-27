@@ -156,6 +156,12 @@ public final class Commands {
     public record VoucherSubmit(String paymentId, List<String> evidenceIds, String payerNote) {}
     public record BankVerify(String voucherId, boolean approve, String bankReference, long amountCents, String payeeRef,
             Instant receivedAt) {}
+    public record BankClaim(String orderId, String bankReference, long amountCents, String payeeRef, Instant receivedAt,
+            String note) {
+        public BankClaim(String orderId, String bankReference, long amountCents, String payeeRef, Instant receivedAt) {
+            this(orderId, bankReference, amountCents, payeeRef, receivedAt, null);
+        }
+    }
     public record TestPayment(String paymentId, long amountCents, String payeeRef, String providerTradeNo) {}
     public record CloseUnpaid(String orderId, String paymentId, String bankCheckReference) {}
     public record Ship(String orderId, Map<String, Integer> quantities, String carrier, String trackingNo,
@@ -176,7 +182,11 @@ public final class Commands {
     public record ReturnGoods(String afterSalesId, String carrier, String trackingNo) {}
     public record ReturnInspect(String afterSalesId, String note) {}
     public record LatePaymentRefund(String orderId, String reason) {}
-    public record RefundConfirm(String refundId, String externalReference, long amountCents) {}
+    public record RefundConfirm(String refundId, String externalReference, long amountCents, Instant refundedAt) {
+        public RefundConfirm(String refundId, String externalReference, long amountCents) {
+            this(refundId, externalReference, amountCents, null);
+        }
+    }
     public record EvidenceUpload(String mediaType, String base64, String purpose) {}
     public record StatementRow(
             String providerTradeNo,

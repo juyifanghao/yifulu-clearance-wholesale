@@ -29,6 +29,7 @@ const MOCK_REFUNDS: PlatformRefundItem[] = [
     id: "refund_demo_001", version: 0, ownerId: "usr_buyer_demo", merchantId: "m-001",
     orderId: "ord_demo_002", paymentId: "pay_demo_001", afterSalesId: "as_demo_001",
     amountCents: 15000, state: "REQUESTED", providerRefundNo: null, confirmedAt: null,
+    providerRefundedAt: null,
   },
 ];
 
@@ -509,10 +510,18 @@ export function PlatformFinancePage({
             currentUserId={liveUserId}
             isMakerCheckerBlocked={isMakerCheckerBlocked}
             onMutated={handleFinanceMutated}
-            onDemoRefundConfirmed={(refundId, providerRefundNo) =>
+            onDemoRefundConfirmed={(refundId, providerRefundNo, providerRefundedAt) =>
               setRefunds((prev) =>
                 prev.map((item) =>
-                  item.id === refundId ? { ...item, state: "SUCCEEDED", providerRefundNo } : item,
+                  item.id === refundId
+                    ? {
+                        ...item,
+                        state: "SUCCEEDED",
+                        providerRefundNo,
+                        confirmedAt: new Date().toISOString(),
+                        providerRefundedAt: providerRefundedAt ?? new Date().toISOString(),
+                      }
+                    : item,
                 ),
               )
             }

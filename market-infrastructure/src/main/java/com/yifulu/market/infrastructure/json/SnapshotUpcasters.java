@@ -26,6 +26,18 @@ public final class SnapshotUpcasters {
                 .register(Cart.Item.class, renameField("offerId", "listingId"))
                 .register(CheckoutQuote.class, defaultField("fromCart", Boolean.FALSE))
                 .register(RefundOrder.class, defaultField("requestedBy", ""))
+                .register(RefundOrder.class, map -> {
+                    if (map.get("providerRefundedAt") != null) {
+                        return map;
+                    }
+                    Object fallback = map.get("confirmedAt");
+                    if (fallback == null && map.containsKey("providerRefundedAt")) {
+                        return map;
+                    }
+                    var migrated = new LinkedHashMap<>(map);
+                    migrated.put("providerRefundedAt", fallback);
+                    return migrated;
+                })
                 .register(PaymentOrder.class, defaultField("voucherDeadlineAt", null))
                 .register(PaymentOrder.class, defaultField("verificationDeadlineAt", null))
                 .register(PaymentOrder.class, defaultField("prepayRequestedAt", null))

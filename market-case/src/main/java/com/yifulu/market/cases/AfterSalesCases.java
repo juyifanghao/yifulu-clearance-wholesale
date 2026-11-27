@@ -6,6 +6,7 @@ import com.yifulu.market.domain.trade.*;
 import com.yifulu.market.domain.payment.*;
 import com.yifulu.market.domain.aftersales.*;
 import com.yifulu.market.types.*;
+import java.time.Instant;
 import java.util.*;
 import static com.yifulu.market.types.BusinessException.require;
 public final class AfterSalesCases {
@@ -211,7 +212,17 @@ public final class AfterSalesCases {
                     require(payment.channel().equals("BANK")
                             || (!s.settings.liveMode() && payment.channel().equals("TEST")),
                             "REFUND_CHANNEL_ADAPTER_REQUIRED");
-                    return applyRefundFact(tx, a, refund, c.amountCents(), c.externalReference(), a.userId());
+                    if (payment.channel().equals("BANK") && s.settings.liveMode()) {
+                        require(c.refundedAt() != null, "INVALID_REFUND_TIME");
+                    }
+                    if (c.refundedAt() != null) {
+                        require(!c.refundedAt().isAfter(s.now().plusSeconds(300)), "INVALID_REFUND_TIME");
+                        require(payment.paidAt() == null || !c.refundedAt().isBefore(payment.paidAt()),
+                                "INVALID_REFUND_TIME");
+                    }
+                    Instant providerRefundedAt = c.refundedAt() != null ? c.refundedAt() : s.now();
+                    return applyRefundFact(tx, a, refund, c.amountCents(), c.externalReference(), a.userId(),
+                            providerRefundedAt);
                 });
     }
     void requireIndependentApprover(Repository tx, Actor a, RefundOrder refund) {
@@ -233,10 +244,14 @@ public final class AfterSalesCases {
         }
     }
     RefundOrder applyRefundFact(Repository tx, Actor a, RefundOrder refund, long amount, String external) {
-        return applyRefundFact(tx, a, refund, amount, external, null);
+        return applyRefundFact(tx, a, refund, amount, external, null, s.now());
+    }
+    RefundOrder applyRefundFact(Repository tx, Actor a, RefundOrder refund, long amount, String external,
+            Instant providerRefundedAt) {
+        return applyRefundFact(tx, a, refund, amount, external, null, providerRefundedAt);
     }
     private RefundOrder applyRefundFact(Repository tx, Actor a, RefundOrder refund, long amount, String external,
-            String directApproverId) {
+            String directApproverId, Instant providerRefundedAt) {
         var order = tx.getForUpdate(TradeOrder.class, refund.orderId());
         var payment = tx.getForUpdate(PaymentOrder.class, refund.paymentId());
         refund = tx.getForUpdate(RefundOrder.class, refund.id());
@@ -247,9 +262,11 @@ public final class AfterSalesCases {
             require(external.equals(refund.providerRefundNo()), "REFUND_REFERENCE_MISMATCH");
             return refund;
         }
+        Instant now = s.now();
+        Instant effectiveRefundedAt = providerRefundedAt != null ? providerRefundedAt : now;
         var next = directApproverId != null
-                ? refund.confirm(external, amount, s.now(), directApproverId)
-                : refund.confirm(external, amount, s.now());
+                ? refund.confirm(external, amount, now, directApproverId, effectiveRefundedAt)
+                : refund.confirmChannel(external, amount, now, effectiveRefundedAt);
         tx.save(payment.refund(next.amountCents()), payment.version());
         TradeOrder updatedOrder;
         if (refund.afterSalesId() != null) {

@@ -13,6 +13,7 @@ import {
   ModalDialog,
   PresetReasonPills,
 } from "../../components/Overlays";
+import { BankClaimModal } from "../../components/BankClaimModal";
 import { CopyId, EmptyState, Icon, StatusBadge, money } from "../../components/ui";
 import {
   CLOSE_UNPAID_PRESETS,
@@ -80,6 +81,10 @@ export function PaymentsSection({
     null,
   );
   const [reverseReason, setReverseReason] = useState("");
+  const [claimModalState, setClaimModalState] = useState<{
+    open: boolean;
+    preset: PlatformPaymentItem | null;
+  }>({ open: false, preset: null });
 
   const [actionBusy, setActionBusy] = useState(false);
   const [modalError, setModalError] = useState("");
@@ -312,6 +317,11 @@ export function PaymentsSection({
     }
   };
 
+  const bankTransferDisabledReason =
+    api.isLive() && health !== null && health.bankTransfer === false
+      ? "当前环境未启用银行对公转账通道"
+      : undefined;
+
   return (
     <>
       <div className="finance-subfilter-bar">
@@ -333,6 +343,15 @@ export function PaymentsSection({
             {pill.label}（{pill.count}）
           </button>
         ))}
+        <button
+          type="button"
+          className="btn btn-secondary btn-xs"
+          disabled={!canVerify || Boolean(bankTransferDisabledReason)}
+          title={!canVerify ? "需财务核验权限" : bankTransferDisabledReason}
+          onClick={() => setClaimModalState({ open: true, preset: null })}
+        >
+          登记无水单银行到账
+        </button>
       </div>
       <div className="data-table finance-payments-table">
         <div className="data-thead">
@@ -365,13 +384,21 @@ export function PaymentsSection({
             (api.isLive() && (!health?.testPayments || health?.liveMode)
               ? "当前未启用测试收款通道"
               : undefined);
+          const showBankVerify =
+            payment.channel === "BANK" &&
+            (payment.state === "PENDING" ||
+              (payment.state === "CLOSED" && voucher?.state === "SUBMITTED"));
+          const showBankClaim =
+            payment.channel === "BANK" &&
+            (payment.state === "CLOSED" || payment.state === "PENDING") &&
+            (!voucher || voucher.state !== "SUBMITTED");
           const bankDisabledReason = !canVerify
             ? "当前账号暂无财务核验权限"
             : blocked
               ? "不能核验本人或所属商家的转账凭证"
               : !voucher || voucher.state !== "SUBMITTED"
                 ? "买家尚未提交转账水单"
-                : undefined;
+                : bankTransferDisabledReason;
           return (
             <div className="data-tr" key={payment.id}>
               <span>
@@ -475,7 +502,7 @@ export function PaymentsSection({
                     确认模拟入账
                   </button>
                 )}
-                {payment.channel === "BANK" && payment.state === "PENDING" && (
+                {showBankVerify && (
                   <button
                     type="button"
                     className="link-button link-blue"
@@ -484,6 +511,17 @@ export function PaymentsSection({
                     onClick={() => voucher && openBankVerify(payment, voucher)}
                   >
                     核验水单
+                  </button>
+                )}
+                {showBankClaim && (
+                  <button
+                    type="button"
+                    className="link-button link-green"
+                    disabled={Boolean(verifyPermOrMakerReason ?? bankTransferDisabledReason)}
+                    title={verifyPermOrMakerReason ?? bankTransferDisabledReason}
+                    onClick={() => setClaimModalState({ open: true, preset: payment })}
+                  >
+                    登记无水单银行到账
                   </button>
                 )}
                 {payment.channel === "WECHAT" &&
@@ -512,9 +550,12 @@ export function PaymentsSection({
                       去执行退款
                     </button>
                   )}
-                {payment.state !== "PENDING" && !lateException && (
-                  <span className="muted-text">—</span>
-                )}
+                {payment.state !== "PENDING" &&
+                  !lateException &&
+                  !showBankVerify &&
+                  !showBankClaim && (
+                    <span className="muted-text">—</span>
+                  )}
                 {lateException && lateRefund?.state === "SUCCEEDED" && (
                   <span className="muted-text">—</span>
                 )}
@@ -936,6 +977,19 @@ export function PaymentsSection({
           </form>
         )}
       </ModalDialog>
+
+      <BankClaimModal
+        open={claimModalState.open}
+        preset={claimModalState.preset}
+        onClose={() => setClaimModalState({ open: false, preset: null })}
+        onSubmitClaim={async (payload) => {
+          if (api.isLive()) {
+            await api.runCommand("payment.claimBank", payload);
+            await onMutated();
+          }
+          onNotify("无水单银行对公到账已登记确认，订单收款状态已更新", "success");
+        }}
+      />
     </>
   );
 }

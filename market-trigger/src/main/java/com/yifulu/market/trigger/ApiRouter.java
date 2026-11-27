@@ -12,6 +12,7 @@ import java.util.function.Supplier;
 /** 无框架路由内核；Spring MVC 与 JDK 验收服务器使用同一鉴权、命令和查询实现。 */
 public final class ApiRouter {
     public static final int DEFAULT_MAX_BODY_BYTES = 262_144;
+    public static final int RECONCILE_MAX_BODY_BYTES = 2 * 1024 * 1024;
     public static final int UPLOAD_MAX_BODY_BYTES = 4_000_000;
 
     private static final int AUTH_IP_LIMIT_PER_MIN = 60;
@@ -23,6 +24,8 @@ public final class ApiRouter {
     private static final int MAX_SUPPLIER_AUTH_IP_FAILURES = 30;
     private static final int UPLOAD_LIMIT_PER_MIN = 60;
     private static final int UPLOAD_IP_LIMIT_PER_MIN = 180;
+    private static final int RECONCILE_LIMIT_PER_MIN = 30;
+    private static final int RECONCILE_IP_LIMIT_PER_MIN = 60;
     private static final long FAILURE_WINDOW_MS = 5 * 60 * 1000L;
     private static final int MAX_PICKUP_ACTOR_FAILURES = 8;
     private static final int MAX_PICKUP_IP_FAILURES = 20;
@@ -102,6 +105,8 @@ public final class ApiRouter {
     private final LruRateLimiter.SlidingFailureBucket supplierAuthIpFailures;
     private final LruRateLimiter uploadLimits;
     private final LruRateLimiter uploadIpLimits;
+    private final LruRateLimiter reconcileLimits;
+    private final LruRateLimiter reconcileIpLimits;
     private final LruRateLimiter.SlidingFailureBucket pickupActorFailures;
     private final LruRateLimiter.SlidingFailureBucket pickupIpFailures;
 
@@ -132,6 +137,8 @@ public final class ApiRouter {
         this.supplierAuthIpFailures = new LruRateLimiter.SlidingFailureBucket(s.clock, FAILURE_WINDOW_MS);
         this.uploadLimits = new LruRateLimiter(s.clock);
         this.uploadIpLimits = new LruRateLimiter(s.clock);
+        this.reconcileLimits = new LruRateLimiter(s.clock);
+        this.reconcileIpLimits = new LruRateLimiter(s.clock);
         this.pickupActorFailures = new LruRateLimiter.SlidingFailureBucket(s.clock, FAILURE_WINDOW_MS);
         this.pickupIpFailures = new LruRateLimiter.SlidingFailureBucket(s.clock, FAILURE_WINDOW_MS);
         for (var spec : catalog.commands())
@@ -149,13 +156,27 @@ public final class ApiRouter {
         return "POST".equalsIgnoreCase(method) && "/api/commands/evidence.upload".equals(path);
     }
 
+    public static boolean isReconcileRoute(String method, String path) {
+        return "POST".equalsIgnoreCase(method) && "/api/commands/finance.reconcile".equals(path);
+    }
+
+    public static int maxBodyBytes(String method, String path) {
+        if (isUploadRoute(method, path)) {
+            return UPLOAD_MAX_BODY_BYTES;
+        }
+        if (isReconcileRoute(method, path)) {
+            return RECONCILE_MAX_BODY_BYTES;
+        }
+        return DEFAULT_MAX_BODY_BYTES;
+    }
+
     /**
-     * 在宿主读取任何请求体字节之前执行声明长度检查与上传路由前置鉴权/限流。
+     * 在宿主读取任何请求体字节之前执行声明长度检查与上传/大账单对账路由前置鉴权/限流。
      */
     public Optional<Response> preflight(String method, String path, Map<String, String> headers,
             long contentLengthHeader, String clientIp) {
         Map<String, String> h = headers == null ? Map.of() : headers;
-        int maxBytes = isUploadRoute(method, path) ? UPLOAD_MAX_BODY_BYTES : DEFAULT_MAX_BODY_BYTES;
+        int maxBytes = maxBodyBytes(method, path);
         String rawCl = h.get("content-length");
         if (rawCl != null && !rawCl.isBlank()) {
             String trimmed = rawCl.strip();
@@ -181,6 +202,9 @@ public final class ApiRouter {
         }
         if (isUploadRoute(method, path)) {
             return preflightUpload(h, clientIp);
+        }
+        if (isReconcileRoute(method, path)) {
+            return preflightReconcile(h, clientIp);
         }
         return Optional.empty();
     }
@@ -226,6 +250,46 @@ public final class ApiRouter {
         return actor;
     }
 
+    /**
+     * 针对 POST /api/commands/finance.reconcile 在读取大账单请求体前验证会话、platform.reconciliation.read 权限与专属限流。
+     */
+    public Optional<Response> preflightReconcile(Map<String, String> headers, String clientIp) {
+        long startNanos = System.nanoTime();
+        Map<String, String> h = headers == null ? Map.of() : headers;
+        String requestId = resolveRequestId(h);
+        String[] actorRef = {"anonymous"};
+        var synthetic = new Request("POST", "/api/commands/finance.reconcile", Map.of(), h, "", clientIp);
+        try {
+            String auth = h.getOrDefault("authorization", "");
+            if (!auth.startsWith("Bearer ")) {
+                throw new BusinessException("UNAUTHORIZED");
+            }
+            Actor actor = identity.authenticate(auth.substring(7));
+            actorRef[0] = actor.userId();
+            s.uow.readOnly(tx -> {
+                s.user(tx, actor);
+                s.platform(tx, actor, "platform.reconciliation.read");
+                return null;
+            });
+            reconcileLimits.acquire(actor.userId(), RECONCILE_LIMIT_PER_MIN);
+            reconcileIpLimits.acquire(normalizeIpKey(clientIp), RECONCILE_IP_LIMIT_PER_MIN);
+            return Optional.empty();
+        } catch (BusinessException e) {
+            int st = status(e.code());
+            var fields = requestFields(requestId, synthetic, actorRef[0], st, e.code(), startNanos);
+            if (st >= 500 || st == 429) {
+                s.log.warn("http.business_rejected", fields);
+            } else {
+                s.log.info("http.request", fields);
+            }
+            return Optional.of(withRequestId(error(st, e.code(), requestId), requestId));
+        } catch (RuntimeException e) {
+            var fields = requestFields(requestId, synthetic, actorRef[0], 500, "INTERNAL_ERROR", startNanos);
+            s.log.error("http.internal_error", fields, e);
+            return Optional.of(withRequestId(error(500, "INTERNAL_ERROR", requestId), requestId));
+        }
+    }
+
     public Response payloadTooLarge(String method, String path, Map<String, String> headers, String clientIp) {
         return earlyError(method, path, headers, clientIp, "anonymous", 413, "REQUEST_TOO_LARGE",
                 "http.payload_too_large");
@@ -249,12 +313,12 @@ public final class ApiRouter {
         return handle(r, false);
     }
 
-    public Response handle(Request r, boolean uploadPreflighted) {
+    public Response handle(Request r, boolean routePreflighted) {
         String requestId = resolveRequestId(r);
         long startNanos = System.nanoTime();
         String actorId = "anonymous";
         try {
-            int maxBytes = isUploadRoute(r.method(), r.path()) ? UPLOAD_MAX_BODY_BYTES : DEFAULT_MAX_BODY_BYTES;
+            int maxBytes = maxBodyBytes(r.method(), r.path());
             if (exceedsUtf8Bytes(r.body(), maxBytes)) {
                 s.log.warn("http.payload_too_large",
                         requestFields(requestId, r, actorId, 413, "REQUEST_TOO_LARGE", startNanos));
@@ -500,9 +564,13 @@ public final class ApiRouter {
                 var handler = handlers.get(cmdName);
                 if (handler == null)
                     throw new BusinessException("NOT_FOUND");
-                if (cmdName.equals("evidence.upload") && !uploadPreflighted) {
+                if (cmdName.equals("evidence.upload") && !routePreflighted) {
                     uploadLimits.acquire(actor.userId(), UPLOAD_LIMIT_PER_MIN);
                     uploadIpLimits.acquire(normalizeIpKey(r.remoteAddress()), UPLOAD_IP_LIMIT_PER_MIN);
+                }
+                if (cmdName.equals("finance.reconcile") && !routePreflighted) {
+                    reconcileLimits.acquire(actor.userId(), RECONCILE_LIMIT_PER_MIN);
+                    reconcileIpLimits.acquire(normalizeIpKey(r.remoteAddress()), RECONCILE_IP_LIMIT_PER_MIN);
                 }
                 Object payload = s.codec.decode(r.body(), handler.type());
                 if (cmdName.equals("shipment.pickup")) {

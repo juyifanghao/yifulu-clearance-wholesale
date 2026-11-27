@@ -5611,6 +5611,357 @@ public final class CoreVerification {
                     clearanceOnlyFixture.key(),
                     new Commands.AppointmentCreate(tpLot.id(), f.time.instant().plus(Duration.ofHours(5)), "禁向第三方预约")));
         });
+        test("T166_pr56_bank_late_claim_refund_provider_time_and_5k_reconcile", f -> {
+            // 1) P0-01 Path A: BANK PaymentOrder created without voucher -> expire() closes PaymentOrder & releases stock
+            var offer = f.offer(1, 1, 5);
+            f.time.value = Instant.parse("2026-11-25T08:00:00Z");
+            var ord1 = f.order(offer.id(), 2);
+            var bankPay1 = f.pay.create(BUYER, f.key(), new Commands.PaymentCreate(ord1.id(), "BANK"));
+            eq(f.get(InventoryItem.class, offer.id()).available(), 3);
+            eq(f.get(InventoryItem.class, offer.id()).reserved(), 2);
+
+            f.time.value = bankPay1.voucherDeadlineAt().plusSeconds(60);
+            f.jobs.expire();
+            eq(f.get(TradeOrder.class, ord1.id()).state(), "CANCELLED");
+            eq(f.get(PaymentOrder.class, bankPay1.id()).state(), "CLOSED");
+            eq(f.get(StockReservation.class, ord1.id()).state(), "RELEASED");
+            eq(f.get(InventoryItem.class, offer.id()).available(), 5);
+            eq(f.get(InventoryItem.class, offer.id()).reserved(), 0);
+
+            // Guard & validation checks on payment.claimBank
+            Instant arrived1 = ord1.createdAt().plusSeconds(1200);
+            reject("FORBIDDEN", () -> f.pay.claimBank(BUYER, f.key(),
+                    new Commands.BankClaim(ord1.id(), "BANK_REF_FORBIDDEN", ord1.totalCents(), ord1.payeeRef(),
+                            arrived1, null)));
+            reject("FORBIDDEN", () -> f.pay.claimBank(SELLER, f.key(),
+                    new Commands.BankClaim(ord1.id(), "BANK_REF_FORBIDDEN2", ord1.totalCents(), ord1.payeeRef(),
+                            arrived1, null)));
+            var bankDisabledSettings = new Settings(false, Set.of("GENERAL", "EQUIPMENT", "PACKAGING"), false, true,
+                    "LOCAL_TEST_ONLY", "LOCAL_TEST_ONLY", Duration.ofMinutes(30), Duration.ofMinutes(5),
+                    Duration.ofDays(7));
+            var bankDisabledPay = new PaymentCases(new CaseSupport(f.db, f.json, f.s.security, f.time,
+                    bankDisabledSettings));
+            reject("BANK_CHANNEL_DISABLED", () -> bankDisabledPay.claimBank(FINANCE, f.key(),
+                    new Commands.BankClaim(ord1.id(), "BANK_DISABLED_01", ord1.totalCents(), ord1.payeeRef(),
+                            arrived1, null)));
+            reject("INVALID_BANK_RECEIVED_TIME", () -> f.pay.claimBank(FINANCE, f.key(),
+                    new Commands.BankClaim(ord1.id(), "BANK_BAD_TIME_NULL", ord1.totalCents(), ord1.payeeRef(),
+                            null, null)));
+            reject("INVALID_BANK_RECEIVED_TIME", () -> f.pay.claimBank(FINANCE, f.key(),
+                    new Commands.BankClaim(ord1.id(), "BANK_BAD_TIME_FUTURE", ord1.totalCents(), ord1.payeeRef(),
+                            f.time.instant().plusSeconds(301), null)));
+            reject("INVALID_BANK_RECEIVED_TIME", () -> f.pay.claimBank(FINANCE, f.key(),
+                    new Commands.BankClaim(ord1.id(), "BANK_BAD_TIME_BEFORE_ORDER", ord1.totalCents(),
+                            ord1.payeeRef(), ord1.createdAt().minusSeconds(301), null)));
+            reject("INVALID_BANK_REFERENCE", () -> f.pay.claimBank(FINANCE, f.key(),
+                    new Commands.BankClaim(ord1.id(), "   ", ord1.totalCents(), ord1.payeeRef(), arrived1, null)));
+            reject("INVALID_NOTE", () -> f.pay.claimBank(FINANCE, f.key(),
+                    new Commands.BankClaim(ord1.id(), "BANK_LONG_NOTE", ord1.totalCents(), ord1.payeeRef(), arrived1,
+                            "N".repeat(501))));
+            reject("PAYMENT_FACT_MISMATCH", () -> f.pay.claimBank(FINANCE, f.key(),
+                    new Commands.BankClaim(ord1.id(), "BANK_WRONG_AMT", ord1.totalCents() + 1, ord1.payeeRef(),
+                            arrived1, null)));
+            reject("PAYMENT_FACT_MISMATCH", () -> f.pay.claimBank(FINANCE, f.key(),
+                    new Commands.BankClaim(ord1.id(), "BANK_WRONG_PAYEE", ord1.totalCents(), "wrong-payee",
+                            arrived1, null)));
+
+            // Maker-checker: grant FINANCE to SELLER temporarily or test buyer/merchant-member rejection
+            String finRoleId = f.db.readOnly(tx -> tx.query(com.yifulu.market.domain.identity.RoleDefinition.class,
+                    Repository.Query.all())).stream()
+                    .filter(r -> "PLATFORM".equals(r.scopeType()) && "FINANCE".equals(r.code()))
+                    .findFirst().orElseThrow().id();
+            f.authorization.bind(ADMIN, f.key(),
+                    new Commands.RoleBindingChange(SELLER.userId(), finRoleId, "PLATFORM", "", true));
+            reject("MAKER_CHECKER_REQUIRED", () -> f.pay.claimBank(SELLER, f.key(),
+                    new Commands.BankClaim(ord1.id(), "BANK_SELF_MERCHANT", ord1.totalCents(), ord1.payeeRef(),
+                            arrived1, null)));
+            f.authorization.bind(ADMIN, f.key(),
+                    new Commands.RoleBindingChange(SELLER.userId(), finRoleId, "PLATFORM", "", false));
+
+            // Non-BANK PaymentOrder rejected with NOT_BANK_PAYMENT
+            var testOrd = f.order(offer.id(), 1);
+            f.pay.create(BUYER, f.key(), new Commands.PaymentCreate(testOrd.id(), "TEST"));
+            reject("NOT_BANK_PAYMENT", () -> f.pay.claimBank(FINANCE, f.key(),
+                    new Commands.BankClaim(testOrd.id(), "BANK_ON_TEST", testOrd.totalCents(), testOrd.payeeRef(),
+                            f.time.instant(), null)));
+            f.pay.cancel(BUYER, f.key(), new Commands.OrderId(testOrd.id()));
+            f.pay.confirmUnpaid(FINANCE, f.key(),
+                    new Commands.CloseUnpaid(testOrd.id(), "pay_" + testOrd.id(), "测试未付关单释放库存"));
+
+            // Valid claimBank on expired unvouchered BANK order -> SUCCEEDED + PAYMENT_EXCEPTION + encrypted ReviewRecord
+            var claimed1 = f.pay.claimBank(FINANCE, f.key(), new Commands.BankClaim(
+                    ord1.id(), "BANK_LATE_ARRIVED_01", ord1.totalCents(), ord1.payeeRef(), arrived1, "买家公户实收未传水单"));
+            eq(claimed1.state(), "SUCCEEDED");
+            eq(claimed1.providerTradeNo(), "BANK_LATE_ARRIVED_01");
+            eq(claimed1.paidAt(), arrived1);
+            eq(f.get(TradeOrder.class, ord1.id()).state(), "PAYMENT_EXCEPTION");
+            eq(f.get(TradeOrder.class, ord1.id()).paymentState(), "CAPTURED_EXCEPTION");
+            eq(f.get(StockReservation.class, ord1.id()).state(), "RELEASED");
+            eq(f.get(InventoryItem.class, offer.id()).available(), 5);
+            eq(f.get(InventoryItem.class, offer.id()).reserved(), 0);
+            eq(f.get(InventoryItem.class, offer.id()).sold(), 0);
+
+            var claimReviews1 = f.db.readOnly(tx -> tx.query(ReviewRecord.class, Repository.Query.all())).stream()
+                    .filter(r -> claimed1.id().equals(r.targetId()) && "BANK_CLAIMED".equals(r.decision()))
+                    .toList();
+            eq(claimReviews1.size(), 1);
+            eq(claimReviews1.get(0).reason(), "买家公户实收未传水单");
+
+            // Second claim with different bankReference rejected; same bankReference idempotent (no duplicate ReviewRecord)
+            eq(f.pay.claimBank(FINANCE_CHECKER, f.key(), new Commands.BankClaim(
+                    ord1.id(), "BANK_LATE_ARRIVED_01", ord1.totalCents(), ord1.payeeRef(), arrived1, null)).id(),
+                    claimed1.id());
+            eq(f.db.readOnly(tx -> tx.query(ReviewRecord.class, Repository.Query.all())).stream()
+                    .filter(r -> claimed1.id().equals(r.targetId()) && "BANK_CLAIMED".equals(r.decision()))
+                    .count(), 1L);
+            reject("SECOND_PAYMENT_NEEDS_RECONCILIATION", () -> f.pay.claimBank(FINANCE_CHECKER, f.key(),
+                    new Commands.BankClaim(ord1.id(), "BANK_SECOND_WIRE_01", ord1.totalCents(), ord1.payeeRef(),
+                            arrived1, null)));
+
+            // Finance Maker A -> reverseLate; Finance Checker B (B != A) -> confirmRefund
+            var lateRef1 = f.after.resolveLatePayment(FINANCE, f.key(),
+                    new Commands.LatePaymentRefund(ord1.id(), "无水单逾期公户到账原路退回"));
+            eq(lateRef1.id(), "late_" + ord1.id());
+            reject("MAKER_CHECKER_REQUIRED", () -> f.after.confirmRefund(FINANCE, f.key(),
+                    new Commands.RefundConfirm(lateRef1.id(), "BANK_REF_SELF_BLOCK", lateRef1.amountCents())));
+            var lateDone1 = f.after.confirmRefund(FINANCE_CHECKER, f.key(),
+                    new Commands.RefundConfirm(lateRef1.id(), "BANK_REF_OK_01", lateRef1.amountCents(),
+                            f.time.instant().minusSeconds(30)));
+            eq(lateDone1.state(), "SUCCEEDED");
+            eq(f.get(TradeOrder.class, ord1.id()).state(), "CANCELLED");
+            eq(f.get(TradeOrder.class, ord1.id()).paymentState(), "REFUNDED_EXCEPTION");
+            eq(f.get(InventoryItem.class, offer.id()).available(), 5);
+
+            // 2) P0-01 Path B: Buyer never created PaymentOrder before order expired -> claimBank creates & transitions
+            var ord2 = f.order(offer.id(), 1);
+            f.time.value = ord2.expiresAt().plusSeconds(60);
+            f.jobs.expire();
+            eq(f.get(TradeOrder.class, ord2.id()).state(), "CANCELLED");
+            yes(f.db.readOnly(tx -> tx.find(PaymentOrder.class, "pay_" + ord2.id())).isEmpty());
+            var claimed2 = f.pay.claimBank(FINANCE, f.key(), new Commands.BankClaim(
+                    ord2.id(), "BANK_NO_PAYORD_LATE_02", ord2.totalCents(), ord2.payeeRef(),
+                    ord2.createdAt().plusSeconds(600), "未点去付款直接按合同公户汇款"));
+            eq(claimed2.id(), "pay_" + ord2.id());
+            eq(claimed2.channel(), "BANK");
+            eq(claimed2.state(), "SUCCEEDED");
+            eq(f.get(TradeOrder.class, ord2.id()).state(), "PAYMENT_EXCEPTION");
+            eq(f.get(StockReservation.class, ord2.id()).state(), "RELEASED");
+            var lateRef2 = f.after.resolveLatePayment(FINANCE, f.key(),
+                    new Commands.LatePaymentRefund(ord2.id(), "无支付单逾期汇款退回"));
+            var lateDone2 = f.after.confirmRefund(FINANCE_CHECKER, f.key(),
+                    new Commands.RefundConfirm(lateRef2.id(), "BANK_REF_OK_02", lateRef2.amountCents()));
+            eq(lateDone2.state(), "SUCCEEDED");
+            eq(f.get(TradeOrder.class, ord2.id()).paymentState(), "REFUNDED_EXCEPTION");
+
+            // 3) P0-01 Path C: Active PENDING_PAYMENT order within deadline -> claimBank fulfills order (ACTIVE, PAID)
+            var ord3 = f.order(offer.id(), 2);
+            eq(f.get(InventoryItem.class, offer.id()).available(), 3);
+            eq(f.get(InventoryItem.class, offer.id()).reserved(), 2);
+            var claimed3 = f.pay.claimBank(FINANCE, f.key(), new Commands.BankClaim(
+                    ord3.id(), "BANK_ONTIME_CLAIM_03", ord3.totalCents(), ord3.payeeRef(),
+                    ord3.createdAt().plusSeconds(120), "有效期内无水单网银实收放行"));
+            eq(claimed3.state(), "SUCCEEDED");
+            eq(f.get(TradeOrder.class, ord3.id()).state(), "ACTIVE");
+            eq(f.get(TradeOrder.class, ord3.id()).paymentState(), "PAID");
+            eq(f.get(StockReservation.class, ord3.id()).state(), "CONFIRMED");
+            eq(f.get(InventoryItem.class, offer.id()).available(), 3);
+            eq(f.get(InventoryItem.class, offer.id()).reserved(), 0);
+            eq(f.get(InventoryItem.class, offer.id()).sold(), 2);
+            reject("SECOND_PAYMENT_NEEDS_RECONCILIATION", () -> f.pay.claimBank(FINANCE, f.key(),
+                    new Commands.BankClaim(ord3.id(), "BANK_DUP_DIFF_03", ord3.totalCents(), ord3.payeeRef(),
+                            ord3.createdAt().plusSeconds(120), null)));
+
+            // 3b) P0-1 Split-brain guard: SUBMITTED voucher blocks claimBank (VOUCHER_REVIEW_REQUIRED),
+            //     and verifyBank(approve=false) after SUCCEEDED is blocked (PAYMENT_ALREADY_CONFIRMED)
+            var ordVoucher = f.order(offer.id(), 1);
+            var payVoucher = f.pay.create(BUYER, f.key(), new Commands.PaymentCreate(ordVoucher.id(), "BANK"));
+            var payProof1 = f.proof(BUYER, "PAYMENT");
+            var payProof2 = f.proof(BUYER, "PAYMENT");
+            var voucher1 = f.pay.voucher(BUYER, f.key(),
+                    new Commands.VoucherSubmit(payVoucher.id(), List.of(payProof1.id()), "首张水单"));
+            var voucher2 = f.pay.voucher(BUYER, f.key(),
+                    new Commands.VoucherSubmit(payVoucher.id(), List.of(payProof2.id()), "补充清晰水单"));
+            reject("VOUCHER_REVIEW_REQUIRED", () -> f.pay.claimBank(FINANCE, f.key(),
+                    new Commands.BankClaim(ordVoucher.id(), "BANK_BYPASS_VOUCHER", ordVoucher.totalCents(),
+                            ordVoucher.payeeRef(), f.time.instant(), "存在待审水单应走verifyBank")));
+            // Approve voucher2 -> payment becomes SUCCEEDED; then rejecting voucher1 must fail with PAYMENT_ALREADY_CONFIRMED
+            f.pay.verifyBank(FINANCE, f.key(), new Commands.BankVerify(
+                    voucher2.id(), true, "BANK_VOUCHER2_OK", payVoucher.amountCents(), payVoucher.payeeRef(),
+                    f.time.instant()));
+            eq(f.get(PaymentOrder.class, payVoucher.id()).state(), "SUCCEEDED");
+            reject("PAYMENT_ALREADY_CONFIRMED", () -> f.pay.verifyBank(FINANCE, f.key(), new Commands.BankVerify(
+                    voucher1.id(), false, "REJECT:不应在入账后驳回", payVoucher.amountCents(), payVoucher.payeeRef(),
+                    null)));
+            eq(f.get(PaymentVoucher.class, voucher1.id()).state(), "SUBMITTED");
+
+            // 4) P1-01: liveMode BANK refund requires refundedAt, validates [paidAt, now+300s], & cross-day windowing
+            var liveSettings = new Settings(true, Set.of("GENERAL", "EQUIPMENT", "PACKAGING"), true, false,
+                    "APPROVAL-LIVE-56", "CAT-LIVE-56", Duration.ofMinutes(30), Duration.ofMinutes(5),
+                    Duration.ofDays(7));
+            try (var liveFixture = new Fixture(new MemoryUnitOfWork(), liveSettings)) {
+                var liveOffer = liveFixture.offer(1, 1, 5);
+                liveFixture.time.value = OffsetDateTime.parse("2026-11-26T20:00:00+08:00").toInstant();
+                var liveOrd = liveFixture.order(liveOffer.id(), 1);
+                var liveClaim = liveFixture.pay.claimBank(FINANCE, liveFixture.key(), new Commands.BankClaim(
+                        liveOrd.id(), "BANK_LIVE_PAY_56", liveOrd.totalCents(), liveOrd.payeeRef(),
+                        liveFixture.time.instant(), "正式模式网银入账"));
+                liveFixture.ship(liveOrd, 1);
+                var liveAs = liveFixture.refund(liveOrd, 1);
+                liveFixture.after.review(SELLER, liveFixture.key(),
+                        new Commands.AfterSalesReview(liveAs.id(), true, "正式模式退货退款"));
+                var liveRf = liveFixture.after.requestRefund(FINANCE, liveFixture.key(),
+                        new Commands.AfterSalesId(liveAs.id()));
+
+                Instant bankRefundSuccessAt = OffsetDateTime.parse("2026-11-26T23:59:30+08:00").toInstant();
+                liveFixture.time.value = OffsetDateTime.parse("2026-11-27T00:08:00+08:00").toInstant();
+
+                reject("INVALID_REFUND_TIME",
+                        () -> liveFixture.after.confirmRefund(FINANCE_CHECKER, liveFixture.key(),
+                                new Commands.RefundConfirm(liveRf.id(), "BANK_LIVE_RF_NULL", liveRf.amountCents(),
+                                        null)));
+                reject("INVALID_REFUND_TIME",
+                        () -> liveFixture.after.confirmRefund(FINANCE_CHECKER, liveFixture.key(),
+                                new Commands.RefundConfirm(liveRf.id(), "BANK_LIVE_RF_BEFORE_PAID",
+                                        liveRf.amountCents(), liveClaim.paidAt().minusSeconds(1))));
+                reject("INVALID_REFUND_TIME",
+                        () -> liveFixture.after.confirmRefund(FINANCE_CHECKER, liveFixture.key(),
+                                new Commands.RefundConfirm(liveRf.id(), "BANK_LIVE_RF_FUTURE", liveRf.amountCents(),
+                                        liveFixture.time.instant().plusSeconds(301))));
+
+                var liveRfDone = liveFixture.after.confirmRefund(FINANCE_CHECKER, liveFixture.key(),
+                        new Commands.RefundConfirm(liveRf.id(), "BANK_LIVE_RF_OK_56", liveRf.amountCents(),
+                                bankRefundSuccessAt));
+                eq(liveRfDone.providerRefundedAt(), bankRefundSuccessAt);
+                eq(liveRfDone.confirmedAt(), liveFixture.time.instant());
+
+                Instant cstNov26 = OffsetDateTime.parse("2026-11-26T00:00:00+08:00").toInstant();
+                Instant cstNov27 = OffsetDateTime.parse("2026-11-27T00:00:00+08:00").toInstant();
+                Instant cstNov28 = OffsetDateTime.parse("2026-11-28T00:00:00+08:00").toInstant();
+                var d1BankRecon = liveFixture.ops.reconcile(FINANCE, liveFixture.key(), new Commands.Reconcile(
+                        liveFixture.merchant.id(), "LIVE-BANK-NOV26",
+                        List.of(
+                                new Commands.StatementRow("BANK_LIVE_PAY_56", liveClaim.amountCents(), 0, "PAYMENT",
+                                        "BANK", liveOrd.payeeRef(), null, liveClaim.paidAt()),
+                                new Commands.StatementRow("BANK_LIVE_PAY_56", 0, liveRfDone.amountCents(), "REFUND",
+                                        "BANK", liveOrd.payeeRef(), "BANK_LIVE_RF_OK_56", bankRefundSuccessAt)),
+                        cstNov26, cstNov27, "BANK", liveOrd.payeeRef()));
+                eq(d1BankRecon.status(), "MATCHED");
+                eq(d1BankRecon.comparedPayments(), 1);
+                eq(d1BankRecon.comparedRefunds(), 1);
+
+                var d2BankRecon = liveFixture.ops.reconcile(FINANCE, liveFixture.key(), new Commands.Reconcile(
+                        liveFixture.merchant.id(), "LIVE-BANK-NOV27", List.of(), cstNov27, cstNov28, "BANK",
+                        liveOrd.payeeRef()));
+                eq(d2BankRecon.status(), "MATCHED");
+                eq(d2BankRecon.comparedRefunds(), 0);
+            }
+
+            // Legacy 14-field RefundOrder JSON snapshot upcaster fallback (confirmedAt -> providerRefundedAt)
+            String legacySucceededJson = "{\"id\":\"rf_leg_56\",\"version\":2,\"ownerId\":\"u1\",\"merchantId\":\"m1\","
+                    + "\"orderId\":\"o1\",\"paymentId\":\"p1\",\"afterSalesId\":\"as1\",\"amountCents\":500,"
+                    + "\"state\":\"SUCCEEDED\",\"providerRefundNo\":\"OLD_RF_1\","
+                    + "\"confirmedAt\":\"2026-11-26T10:20:30Z\",\"requestedBy\":\"fin1\","
+                    + "\"authorizedBy\":\"fin2\",\"authorizedAt\":\"2026-11-26T10:19:00Z\"}";
+            var upcastSucceeded = f.json.decodeSnapshot(legacySucceededJson, RefundOrder.class);
+            eq(upcastSucceeded.providerRefundedAt(), Instant.parse("2026-11-26T10:20:30Z"));
+            eq(upcastSucceeded.confirmedAt(), Instant.parse("2026-11-26T10:20:30Z"));
+
+            String legacyRequestedJson = "{\"id\":\"rf_leg_req_56\",\"version\":0,\"ownerId\":\"u1\",\"merchantId\":\"m1\","
+                    + "\"orderId\":\"o1\",\"paymentId\":\"p1\",\"afterSalesId\":\"as1\",\"amountCents\":500,"
+                    + "\"state\":\"REQUESTED\",\"providerRefundNo\":null,\"confirmedAt\":null,"
+                    + "\"requestedBy\":\"fin1\",\"authorizedBy\":null,\"authorizedAt\":null}";
+            var upcastRequested = f.json.decodeSnapshot(legacyRequestedJson, RefundOrder.class);
+            eq(upcastRequested.providerRefundedAt(), null);
+
+            // 5) P1-02: O(N + M) 5,000-row reconciliation + adversarial same-externalNo distinct-payee + preflight
+            Instant scaleStart = Instant.parse("2026-12-10T00:00:00Z");
+            Instant scaleEnd = Instant.parse("2026-12-11T00:00:00Z");
+            String scalePayee = "payee_scale_5k";
+            var scaleRows = new ArrayList<Commands.StatementRow>(5_000);
+            f.db.transact(tx -> {
+                for (int i = 0; i < 4_000; i++) {
+                    String pid = String.format("pay_sc56_%04d", i);
+                    String txNo = String.format("SC56_TX_%04d", i);
+                    long amt = 5_000L + i;
+                    Instant pAt = scaleStart.plusSeconds(10 + i);
+                    tx.save(new PaymentOrder(pid, 0, BUYER.userId(), f.merchant.id(), ord3.id(), "BANK", scalePayee,
+                            amt, "SUCCEEDED", txNo, pAt, i < 1_000 ? 1_000L : 0L, null, null, null), -1);
+                    if (i < 1_000) {
+                        String rid = String.format("ref_sc56_%04d", i);
+                        String rfNo = String.format("SC56_RF_%04d", i);
+                        Instant rAt = scaleStart.plusSeconds(20_000 + i);
+                        tx.save(new RefundOrder(rid, 0, BUYER.userId(), f.merchant.id(), ord3.id(), pid, null, 1_000L,
+                                "SUCCEEDED", rfNo, scaleEnd.plusSeconds(120), FINANCE.userId(),
+                                FINANCE_CHECKER.userId(), rAt.minusSeconds(10), rAt), -1);
+                    }
+                }
+                return null;
+            });
+            for (int i = 0; i < 4_000; i++) {
+                scaleRows.add(new Commands.StatementRow(String.format("SC56_TX_%04d", i), 5_000L + i, 0, "PAYMENT",
+                        "BANK", scalePayee, null, scaleStart.plusSeconds(10 + i)));
+            }
+            for (int i = 0; i < 1_000; i++) {
+                scaleRows.add(new Commands.StatementRow(String.format("SC56_TX_%04d", i), 0, 1_000L, "REFUND",
+                        "BANK", scalePayee, String.format("SC56_RF_%04d", i), scaleStart.plusSeconds(20_000 + i)));
+            }
+            long t0 = System.nanoTime();
+            var recon5k = f.ops.reconcile(FINANCE, f.key(), new Commands.Reconcile(
+                    f.merchant.id(), "CORE-5K-PR56", scaleRows, scaleStart, scaleEnd, "BANK", scalePayee));
+            long elapsedMs = (System.nanoTime() - t0) / 1_000_000L;
+            eq(recon5k.status(), "MATCHED");
+            eq(recon5k.comparedPayments(), 4_000);
+            eq(recon5k.comparedRefunds(), 1_000);
+            eq(recon5k.comparedRows(), 5_000);
+            yes(recon5k.mismatches().isEmpty());
+            yes(elapsedMs < 5_000L);
+
+            // Wildcard overlap DUPLICATE_STATEMENT_ROW & AMBIGUOUS_TRADE_NO parity
+            reject("DUPLICATE_STATEMENT_ROW", () -> f.ops.reconcile(FINANCE, f.key(), new Commands.Reconcile(
+                    f.merchant.id(), "DUP-WILDCARD-PR56",
+                    List.of(
+                            new Commands.StatementRow("SAME_TX_1", 1000, 0, "PAYMENT", "BANK", null, null,
+                                    scaleStart.plusSeconds(1)),
+                            new Commands.StatementRow("SAME_TX_1", 1000, 0, "PAYMENT", null, "payee_a", null,
+                                    scaleStart.plusSeconds(2))),
+                    scaleStart, scaleEnd, null, null)));
+
+            // ApiRouter preflight for /api/commands/finance.reconcile (auth, RBAC, 2MiB limit, 30/min rate limit)
+            var router = new com.yifulu.market.trigger.ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.ops,
+                    f.query, f.jobs, f.commands);
+            var unauthPre = router.preflight("POST", "/api/commands/finance.reconcile",
+                    Map.of("content-length", "800000"), 800_000L, "10.0.0.56");
+            yes(unauthPre.isPresent());
+            eq(unauthPre.get().status(), 401);
+
+            var buyerSess = f.identity.register("buyer_pre_56", "SafeBuyerPass_56!");
+            var buyerPre = router.preflight("POST", "/api/commands/finance.reconcile",
+                    Map.of("authorization", "Bearer " + buyerSess.token(), "content-length", "800000"),
+                    800_000L, "10.0.0.56");
+            yes(buyerPre.isPresent());
+            eq(buyerPre.get().status(), 403);
+
+            var finSess = f.identity.register("fin_pre_56", "SafeFinancePass_56!");
+            f.authorization.bind(ADMIN, f.key(),
+                    new Commands.RoleBindingChange(finSess.userId(), finRoleId, "PLATFORM", "", true));
+            var tooBigPre = router.preflight("POST", "/api/commands/finance.reconcile",
+                    Map.of("authorization", "Bearer " + finSess.token(), "content-length", "2097153"),
+                    2_097_153L, "10.0.0.57");
+            yes(tooBigPre.isPresent());
+            eq(tooBigPre.get().status(), 413);
+
+            for (int i = 0; i < 30; i++) {
+                var okPre = router.preflight("POST", "/api/commands/finance.reconcile",
+                        Map.of("authorization", "Bearer " + finSess.token(), "content-length", "900000"),
+                        900_000L, "10.0.0.58");
+                yes(okPre.isEmpty());
+            }
+            var rateLimitedPre = router.preflight("POST", "/api/commands/finance.reconcile",
+                    Map.of("authorization", "Bearer " + finSess.token(), "content-length", "900000"),
+                    900_000L, "10.0.0.58");
+            yes(rateLimitedPre.isPresent());
+            eq(rateLimitedPre.get().status(), 429);
+        });
         System.out.println("RESULT passed=" + passed + " failed=" + failed);
         if (failed > 0)
             throw new AssertionError(String.join("\n", failures));

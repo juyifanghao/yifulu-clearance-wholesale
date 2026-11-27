@@ -41,6 +41,7 @@ const ALL = Object.freeze([
   "merchant.suspend",
   "order.cancel",
   "order.place",
+  "payment.claimBank",
   "payment.closeUnpaid",
   "payment.create",
   "payment.reverseLate",

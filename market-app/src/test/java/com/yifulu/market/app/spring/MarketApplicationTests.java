@@ -364,6 +364,122 @@ class MarketApplicationTests {
         assertTrue(okUploadRes.body().contains("\"purpose\":\"AFTERSALES\""));
     }
 
+    @Test
+    void reconcilePreBodyAuthBlocksUnauthAndBuyerAndAllows5000RowFinancePost() throws Exception {
+        HttpClient client = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build();
+        String base = "http://127.0.0.1:" + port;
+
+        byte[] halfMegabyteReconcile = ("{\"merchantId\":\"mer_x\",\"sourceReference\":\"UNAUTH-500KB\",\"rows\":[{\"providerTradeNo\":\""
+                + "T".repeat(500_000) + "\",\"paidCents\":100,\"refundedCents\":0}]}")
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        assertTrue(halfMegabyteReconcile.length > 500_000);
+
+        // 1) Real HTTP: unauthenticated 500 KB POST /api/commands/finance.reconcile -> 401 UNAUTHORIZED (not 413)
+        var unauthHttp = client.send(
+                HttpRequest.newBuilder(URI.create(base + "/api/commands/finance.reconcile"))
+                        .header("Content-Type", "application/json")
+                        .header("Idempotency-Key", "idem-recon-unauth-500kb")
+                        .header("X-Request-Id", "req-recon-unauth-401")
+                        .POST(HttpRequest.BodyPublishers.ofByteArray(halfMegabyteReconcile))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertEquals(401, unauthHttp.statusCode());
+        assertTrue(unauthHttp.body().contains("\"code\":\"UNAUTHORIZED\""));
+        assertEquals("req-recon-unauth-401", unauthHttp.headers().firstValue("X-Request-Id").orElse(""));
+
+        // 2) Zero-read stream guard: unauthenticated & >2MiB on /api/commands/finance.reconcile read 0 body bytes
+        var streamTouches = new AtomicInteger();
+        var unauthGuardReq = zeroReadGuardRequest("POST", "/api/commands/finance.reconcile", 500_000L,
+                "127.0.0.1", Map.of("Content-Length", "500000"), streamTouches);
+        var directUnauth = marketController.handle(unauthGuardReq);
+        assertEquals(401, directUnauth.getStatusCode().value());
+        assertEquals("close", directUnauth.getHeaders().getFirst(org.springframework.http.HttpHeaders.CONNECTION));
+        assertEquals(0, streamTouches.get(), "getInputStream() must NEVER be called for unauthenticated reconcile");
+
+        var oversizeReconReq = zeroReadGuardRequest("POST", "/api/commands/finance.reconcile",
+                com.yifulu.market.trigger.ApiRouter.RECONCILE_MAX_BODY_BYTES + 1L,
+                "127.0.0.1",
+                Map.of("Content-Length",
+                        Long.toString(com.yifulu.market.trigger.ApiRouter.RECONCILE_MAX_BODY_BYTES + 1L)),
+                streamTouches);
+        var directOversize = marketController.handle(oversizeReconReq);
+        assertEquals(413, directOversize.getStatusCode().value());
+        assertEquals("close", directOversize.getHeaders().getFirst(org.springframework.http.HttpHeaders.CONNECTION));
+        assertEquals(0, streamTouches.get(), "getInputStream() must NEVER be called when Content-Length > 2MiB");
+
+        // 3) Buyer session (no platform.reconciliation.read): 500 KB HTTP -> 403 FORBIDDEN & 0 body bytes read
+        var buyerSession = runtime.identity.register("spring_recon_buyer_56", "StrongBuyerPass!56");
+        var buyerGuardReq = zeroReadGuardRequest("POST", "/api/commands/finance.reconcile", 500_000L,
+                "127.0.0.1",
+                Map.of("Authorization", "Bearer " + buyerSession.token(), "Content-Length", "500000"),
+                streamTouches);
+        var directBuyer403 = marketController.handle(buyerGuardReq);
+        assertEquals(403, directBuyer403.getStatusCode().value());
+        assertEquals("close", directBuyer403.getHeaders().getFirst(org.springframework.http.HttpHeaders.CONNECTION));
+        assertEquals(0, streamTouches.get(), "getInputStream() must NEVER be called for non-finance reconcile");
+
+        var buyerHttp = client.send(
+                HttpRequest.newBuilder(URI.create(base + "/api/commands/finance.reconcile"))
+                        .header("Content-Type", "application/json")
+                        .header("Authorization", "Bearer " + buyerSession.token())
+                        .header("Idempotency-Key", "idem-recon-buyer-500kb")
+                        .header("X-Request-Id", "req-recon-buyer-403")
+                        .POST(HttpRequest.BodyPublishers.ofByteArray(halfMegabyteReconcile))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertEquals(403, buyerHttp.statusCode());
+        assertTrue(buyerHttp.body().contains("\"code\":\"FORBIDDEN\""));
+
+        // 4) Authenticated Finance user: real 5,000-row (>600 KB) JSON HTTP POST /api/commands/finance.reconcile -> 200 OK
+        var financeSession = runtime.identity.register("spring_recon_finance_56", "StrongFinancePass!56");
+        String merchantId = "mer_spring_pr56_5k";
+        runtime.support.uow.transact(tx -> {
+            var u = tx.getForUpdate(UserAccount.class, financeSession.userId());
+            tx.save(new UserAccount(u.id(), u.version() + 1, u.login(), u.passwordHash(), u.openId(),
+                    Set.of("FINANCE"), true), u.version());
+            if (tx.find(com.yifulu.market.domain.merchant.Merchant.class, merchantId).isEmpty()) {
+                tx.save(new com.yifulu.market.domain.merchant.Merchant(
+                        merchantId, 0, buyerSession.userId(), "对账五千行压测商家", "qual-56", Set.of("GENERAL"),
+                        Map.of(), "ACTIVE", "审批通过", "payee_spring_5k", false,
+                        com.yifulu.market.domain.shared.SellerType.MERCHANT), -1);
+            }
+            return null;
+        });
+        new com.yifulu.market.cases.AuthorizationCases(runtime.support).migrateLegacyRoles();
+
+        var sb = new StringBuilder(900_000);
+        sb.append("{\"merchantId\":\"").append(merchantId)
+                .append("\",\"sourceReference\":\"SPRING-5K-RECON-PR56\"")
+                .append(",\"periodStart\":\"2026-11-26T00:00:00Z\"")
+                .append(",\"periodEnd\":\"2026-11-27T00:00:00Z\"")
+                .append(",\"channel\":\"BANK\",\"payeeRef\":\"payee_spring_5k\",\"rows\":[");
+        for (int i = 0; i < 5_000; i++) {
+            if (i > 0) {
+                sb.append(',');
+            }
+            sb.append("{\"providerTradeNo\":\"BANK_SPRING_5K_TX_").append(String.format("%05d", i))
+                    .append("\",\"paidCents\":").append(10_000 + i)
+                    .append(",\"refundedCents\":0,\"entryType\":\"PAYMENT\",\"channel\":\"BANK\",")
+                    .append("\"payeeRef\":\"payee_spring_5k\",\"occurredAt\":\"2026-11-26T08:00:00Z\"}");
+        }
+        sb.append("]}");
+        byte[] payload5k = sb.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        assertTrue(payload5k.length > 600_000, "5,000-row JSON payload must exceed 600 KB; actual=" + payload5k.length);
+        assertTrue(payload5k.length <= com.yifulu.market.trigger.ApiRouter.RECONCILE_MAX_BODY_BYTES);
+
+        var ok5kRes = client.send(
+                HttpRequest.newBuilder(URI.create(base + "/api/commands/finance.reconcile"))
+                        .header("Content-Type", "application/json")
+                        .header("Authorization", "Bearer " + financeSession.token())
+                        .header("Idempotency-Key", "idem-recon-finance-5k-ok")
+                        .POST(HttpRequest.BodyPublishers.ofByteArray(payload5k))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, ok5kRes.statusCode(), () -> "Expected 200 OK for 5k reconcile, got: " + ok5kRes.body());
+        assertTrue(ok5kRes.body().contains("\"sourceReference\":\"SPRING-5K-RECON-PR56\""));
+        assertTrue(ok5kRes.body().contains("\"status\":\"MISMATCH_DETECTED\""));
+    }
+
     private static jakarta.servlet.http.HttpServletRequest zeroReadGuardRequest(String method, String uri,
             long contentLength, String remoteAddr, Map<String, String> headers, AtomicInteger streamTouches) {
         var ciHeaders = new java.util.TreeMap<String, String>(String.CASE_INSENSITIVE_ORDER);

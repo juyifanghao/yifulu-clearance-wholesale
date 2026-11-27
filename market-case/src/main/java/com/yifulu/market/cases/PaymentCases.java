@@ -128,6 +128,19 @@ public final class PaymentCases {
         } while (cursor != null);
         return false;
     }
+    private boolean hasSubmittedVoucher(ReadRepository tx, PaymentOrder payment) {
+        String cursor = null;
+        do {
+            var page = tx.query(PaymentVoucher.class,
+                    new Repository.Query(payment.ownerId(), null, "SUBMITTED", cursor, 200));
+            for (var v : page) {
+                if (v.paymentId().equals(payment.id()))
+                    return true;
+            }
+            cursor = page.size() == 200 ? page.get(page.size() - 1).id() : null;
+        } while (cursor != null);
+        return false;
+    }
     public PaymentVoucher verifyBank(Actor a, String key, Commands.BankVerify c) {
         return s.write(a, "VerifyBankReceipt", key, c, PaymentVoucher.class,
                 tx -> s.platform(tx, a, "platform.payment.verify"), tx -> {
@@ -144,10 +157,58 @@ public final class PaymentCases {
                         require(c.receivedAt() != null && !c.receivedAt().isAfter(s.now().plusSeconds(300)),
                                 "INVALID_BANK_RECEIVED_TIME");
                         applyFact(tx, a, payment, c.amountCents(), c.payeeRef(), c.bankReference(), c.receivedAt());
+                    } else {
+                        require(!payment.state().equals("SUCCEEDED"), "PAYMENT_ALREADY_CONFIRMED");
                     }
                     tx.save(next, voucher.version());
                     s.emit(tx, a, c.approve() ? "VoucherVerified" : "VoucherRejected", next);
                     return next;
+                });
+    }
+    public PaymentOrder claimBank(Actor a, String key, Commands.BankClaim c) {
+        return s.write(a, "ClaimBankPayment", key, c, PaymentOrder.class,
+                tx -> s.platform(tx, a, "platform.payment.verify"), tx -> {
+                    Checks.notNull(c, "BANK_CLAIM");
+                    require(s.settings.bankTransferEnabled(), "BANK_CHANNEL_DISABLED");
+                    String orderId = Checks.text(c.orderId(), "ORDER_ID", 100);
+                    String bankReference = Checks.text(c.bankReference(), "BANK_REFERENCE", 160);
+                    String normalizedNote = null;
+                    if (c.note() != null && !c.note().isBlank()) {
+                        normalizedNote = Checks.text(c.note(), "NOTE", 500);
+                    }
+                    require(c.receivedAt() != null && !c.receivedAt().isAfter(s.now().plusSeconds(300)),
+                            "INVALID_BANK_RECEIVED_TIME");
+                    var order = tx.getForUpdate(TradeOrder.class, orderId);
+                    require(!order.ownerId().equals(a.userId()) && !s.isMerchantMember(tx, a, order.merchantId()),
+                            "MAKER_CHECKER_REQUIRED");
+                    require(!c.receivedAt().isBefore(order.createdAt().minusSeconds(300)),
+                            "INVALID_BANK_RECEIVED_TIME");
+                    var existing = tx.findForUpdate(PaymentOrder.class, "pay_" + order.id());
+                    boolean wasSucceeded = existing.isPresent() && existing.get().state().equals("SUCCEEDED");
+                    PaymentOrder confirmed;
+                    if (existing.isPresent()) {
+                        require(existing.get().channel().equals("BANK"), "NOT_BANK_PAYMENT");
+                        if (!wasSucceeded) {
+                            require(!hasSubmittedVoucher(tx, existing.get()), "VOUCHER_REVIEW_REQUIRED");
+                        }
+                        confirmed = applyFact(tx, a, existing.get(), c.amountCents(), c.payeeRef(), bankReference,
+                                c.receivedAt());
+                    } else {
+                        require(Set.of("PENDING_PAYMENT", "CLOSING", "CANCELLED").contains(order.state())
+                                && order.paymentState().equals("UNPAID"), "ORDER_NOT_PAYABLE");
+                        var p = new PaymentOrder("pay_" + order.id(), 0, order.ownerId(), order.merchantId(),
+                                order.id(), "BANK", order.payeeRef(), order.totalCents(),
+                                order.state().equals("CANCELLED") ? "CLOSED" : "PENDING", null, null, 0, null, null,
+                                null);
+                        tx.save(p, -1);
+                        confirmed = applyFact(tx, a, p, c.amountCents(), c.payeeRef(), bankReference, c.receivedAt());
+                    }
+                    if (!wasSucceeded) {
+                        s.recordReview(tx, a, confirmed.merchantId(), PaymentOrder.class.getSimpleName(),
+                                confirmed.id(), confirmed.version(), "BANK_CLAIMED",
+                                normalizedNote != null ? normalizedNote : bankReference, confirmed);
+                    }
+                    return confirmed;
                 });
     }
     public PaymentOrder testConfirm(Actor a, String key, Commands.TestPayment c) {

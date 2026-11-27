@@ -166,11 +166,22 @@ const errorMessages: Record<string, string> = {
   INVALID_CATEGORY_SCENE: "请至少选择一个适用板块（企业清仓或批发市场）",
   INVALID_SORT_ORDER: "排序值需在 0 到 100000 之间",
   PAYMENT_FACT_MISMATCH: "付款金额或收款账户引用与原支付单不一致",
-  PAYMENT_ALREADY_CONFIRMED: "该支付单已确认到账，请勿重复操作",
+  PAYMENT_ALREADY_CONFIRMED: "该收款单已确认到账，不可再驳回凭证或重复确认",
   TEST_CHANNEL_DISABLED: "当前环境未启用 TEST 演示支付通道",
   BANK_CHANNEL_DISABLED: "当前环境未启用银行转账核验通道",
+  NOT_BANK_PAYMENT: "该收款单不是银行对公转账渠道，无法按银行转账入账核验",
+  ORDER_NOT_PAYABLE: "当前订单状态不支持发起或登记该收款操作",
+  SECOND_PAYMENT_NEEDS_RECONCILIATION:
+    "该订单已存在不同流水号的入账记录，请通过渠道对账与异常冲正流程核实",
   VOUCHER_ALREADY_REVIEWED: "该银行转账凭证已核验，请刷新查看最新状态",
-  INVALID_BANK_RECEIVED_TIME: "银行到账时间无效（不能晚于当前服务器时间）",
+  VOUCHER_REVIEW_REQUIRED:
+    "买家已提交银行转账水单凭证，请直接点击「核验水单」审核处理",
+  INVALID_BANK_RECEIVED_TIME:
+    "银行到账时间无效（不能早于订单创建时间，且不能晚于当前服务器时间）",
+  INVALID_BANK_REFERENCE: "请填写有效的企业网银到账回单流水号（1-160 位字符）",
+  INVALID_ORDER_ID: "请填写有效的关联订单编号",
+  INVALID_REFUND_TIME:
+    "退款成功时间无效（正式环境银行退款必填，不能早于原收款时间且不能晚于当前服务器时间）",
   WECHAT_PAY_NOT_CONFIGURED: "当前环境或商家未配置微信支付/模拟退款通道",
   WECHAT_REFUND_AMOUNT_EXCEEDED: "退款金额超出原支付单可退余额",
   REFUND_FACT_MISMATCH: "退款核验金额与退款申请单金额不一致",

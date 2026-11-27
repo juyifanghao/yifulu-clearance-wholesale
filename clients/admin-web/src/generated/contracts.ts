@@ -75,6 +75,15 @@ export interface CommandsAppointmentReply {
   reply: string;
 }
 
+export interface CommandsBankClaim {
+  amountCents: number;
+  bankReference: string;
+  note?: string | null;
+  orderId: string;
+  payeeRef: string;
+  receivedAt: string;
+}
+
 export interface CommandsBankVerify {
   amountCents: number;
   approve: boolean;
@@ -375,6 +384,7 @@ export interface CommandsRefundConfirm {
   amountCents: number;
   externalReference: string;
   refundId: string;
+  refundedAt?: string | null;
 }
 
 export interface CommandsReprice {
@@ -653,6 +663,7 @@ export const COMMAND_NAMES = [
   "merchant.suspend",
   "order.cancel",
   "order.place",
+  "payment.claimBank",
   "payment.closeUnpaid",
   "payment.create",
   "payment.reverseLate",
@@ -729,6 +740,7 @@ export interface CommandPayloads {
   "merchant.suspend": CommandsMerchantSuspend;
   "order.cancel": CommandsOrderId;
   "order.place": CommandsPlaceOrder;
+  "payment.claimBank": CommandsBankClaim;
   "payment.closeUnpaid": CommandsCloseUnpaid;
   "payment.create": CommandsPaymentCreate;
   "payment.reverseLate": CommandsLatePaymentRefund;
