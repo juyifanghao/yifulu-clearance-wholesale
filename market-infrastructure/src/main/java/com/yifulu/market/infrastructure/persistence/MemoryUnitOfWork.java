@@ -111,5 +111,11 @@ public class MemoryUnitOfWork implements UnitOfWork {
             String existing = claims.putIfAbsent(ns + ":" + key, owner);
             BusinessException.require(existing == null || existing.equals(owner), "UNIQUE_CLAIM_CONFLICT");
         }
+        @Override
+        public void releaseClaim(String ns, String key, String owner) {
+            if (readOnly)
+                throw new UnsupportedOperationException("READ_ONLY_TRANSACTION");
+            claims.remove(ns + ":" + key, owner);
+        }
     }
 }

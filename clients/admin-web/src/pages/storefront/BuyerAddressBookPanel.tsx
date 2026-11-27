@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import type { BuyerOrder, SavedBuyerAddress } from "./storefrontTypes";
 import {
+  addressStorageKeyOf,
   deleteUserAddress,
   mergeOrdersIntoAddresses,
   persistUserAddress,
@@ -9,6 +10,7 @@ import {
 } from "./buyerAddressBook";
 import { SfIcon } from "./StorefrontIcons";
 import { InlinePopconfirm } from "./StorefrontWidgets";
+import { storefrontApi, translateStorefrontError } from "./storefrontApi";
 
 export function BuyerAddressBookPanel({
   userId,
@@ -29,6 +31,10 @@ export function BuyerAddressBookPanel({
   const [address, setAddress] = useState("");
   const [makeDefault, setMakeDefault] = useState(true);
   const [formError, setFormError] = useState("");
+  const [showDeleteAccount, setShowDeleteAccount] = useState(false);
+  const [deleteConfirmText, setDeleteConfirmText] = useState("");
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
 
   useEffect(() => {
     setSavedList(readUserAddressBook(userId));
@@ -278,6 +284,90 @@ export function BuyerAddressBookPanel({
               </div>
             </article>
           ))}
+        </div>
+      )}
+
+      {userId && (
+        <div className="sf-action-drawer">
+          <div className="sf-panel-heading sf-panel-heading-flex">
+            <div>
+              <h3>账号安全与隐私注销</h3>
+              <p className="sf-muted-note">
+                无未完结订单、处理中售后退款、待处理发票及在营店铺/代发绑定时可自助永久注销账号；历史已完结订单依法脱敏留存备查。
+              </p>
+            </div>
+            <button
+              type="button"
+              className="sf-btn sf-btn-outline sf-btn-sm"
+              onClick={() => {
+                setShowDeleteAccount((prev) => !prev);
+                setDeleteConfirmText("");
+                setDeleteError("");
+              }}
+            >
+              {showDeleteAccount ? "收起注销面板" : "申请注销账号"}
+            </button>
+          </div>
+          {showDeleteAccount && (
+            <div>
+              <label>
+                <span>请输入大写 DELETE 确认永久注销当前账号 *</span>
+                <input
+                  type="text"
+                  value={deleteConfirmText}
+                  onChange={(e) => setDeleteConfirmText(e.target.value)}
+                  placeholder="请输入 DELETE"
+                />
+              </label>
+              {deleteError && <div className="sf-inline-alert">{deleteError}</div>}
+              <div className="sf-action-drawer-foot">
+                <button
+                  type="button"
+                  className="sf-btn sf-btn-ghost sf-btn-sm"
+                  disabled={deleteBusy}
+                  onClick={() => {
+                    setShowDeleteAccount(false);
+                    setDeleteConfirmText("");
+                    setDeleteError("");
+                  }}
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  className="sf-btn sf-btn-primary sf-btn-sm"
+                  disabled={deleteBusy}
+                  onClick={async () => {
+                    if (deleteConfirmText.trim() !== "DELETE") {
+                      setDeleteError("请在输入框中准确填写大写 DELETE 后再确认注销");
+                      return;
+                    }
+                    setDeleteBusy(true);
+                    setDeleteError("");
+                    try {
+                      await storefrontApi.deleteAccount("DELETE");
+                      try {
+                        localStorage.removeItem(addressStorageKeyOf(userId));
+                      } catch {
+                        // ignore localStorage removal errors
+                      }
+                      setSavedList([]);
+                      onNotify("账号已完成永久注销，会话与进货单已清除", "info");
+                      window.dispatchEvent(new CustomEvent("market-auth-expired"));
+                    } catch (cause) {
+                      setDeleteError(
+                        translateStorefrontError(cause, "当前账号暂无法注销"),
+                      );
+                    } finally {
+                      setDeleteBusy(false);
+                    }
+                  }}
+                >
+                  {deleteBusy ? "正在注销…" : "确认永久注销"}
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </section>

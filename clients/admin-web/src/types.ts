@@ -295,6 +295,9 @@ export interface HealthStatus {
   logisticsTrackingConfigured?: boolean;
   waybillProvider?: string;
   waybillConfigured?: boolean;
+  enabledScenes?: MarketScene[];
+  allowedSellerTypes?: SellerType[];
+  pcStorefrontEnabled?: boolean;
 }
 
 export interface WaybillIssueResult {

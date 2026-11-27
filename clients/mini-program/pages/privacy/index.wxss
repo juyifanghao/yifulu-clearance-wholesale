@@ -1,0 +1,39 @@
+.privacy-lead {
+  margin-bottom: 16rpx;
+  line-height: 1.65;
+}
+
+.privacy-notice {
+  margin: 12rpx 0 16rpx;
+  padding: 14rpx 18rpx;
+  border-radius: 12rpx;
+  background: #fff7e8;
+  color: #b25000;
+  font-size: 24rpx;
+}
+
+.privacy-auth-card {
+  border: 2rpx solid #ff5000;
+}
+
+.privacy-p {
+  margin: 12rpx 0 20rpx;
+  line-height: 1.6;
+}
+
+.privacy-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 12rpx;
+}
+
+.privacy-item {
+  margin-top: 14rpx;
+  line-height: 1.65;
+}
+
+.privacy-label {
+  font-weight: 700;
+  color: #1f2329;
+  font-size: 25rpx;
+}

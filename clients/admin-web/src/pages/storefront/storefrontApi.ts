@@ -47,6 +47,12 @@ const BUYER_ERROR_MESSAGES: Record<string, string> = {
   RESERVED_LOGIN: "该账号名为系统保留名称，请更换其他用户名注册",
   INVALID_LOGIN: "用户名需为 3~80 位字母、数字或下划线",
   PASSWORD_TOO_SHORT: "为了账号安全，密码长度至少需要 12 位",
+  INVALID_CONFIRMATION: "请在确认框中输入大写 DELETE 后再确认注销账号",
+  ACCOUNT_HAS_ACTIVE_OBLIGATIONS: "当前账号存在未完结的订单、售后退款或开票申请，请全部完结后再申请注销",
+  MERCHANT_OR_SUPPLIER_ACCOUNT_CANNOT_SELF_DELETE: "当前账号关联了经营中的店铺或代发供应商，请先由管理员解绑后再注销",
+  LAST_ADMIN_CANNOT_BE_REMOVED: "平台至少须保留一名有效管理员账号，无法直接注销",
+  SCENE_NOT_ENABLED: "当前板块暂未开放交易",
+  SELLER_TYPE_NOT_ENABLED: "当前卖家类型暂未开放交易",
   RATE_LIMITED: "操作过于频繁，请稍候几秒再试",
   DUPLICATE_KEY: "请求正在处理或已提交，请勿重复操作",
   IDEMPOTENCY_CONFLICT: "操作提交冲突，请刷新后重试",
@@ -747,5 +753,10 @@ export const storefrontApi = {
     link.click();
     link.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+  },
+
+  async deleteAccount(confirmation: string): Promise<void> {
+    await runCommand("identity.deleteAccount", { confirmation });
+    api.clearSession();
   },
 };

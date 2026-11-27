@@ -1,0 +1,63 @@
+<import src="/templates/state.wxml"/>
+<view class="page">
+  <template is="pageState" data="{{authState, error, errorRef}}"/>
+
+  <view wx:if="{{deletedNotice}}" class="card account-success-card">
+    <view class="card-title">注销已完成</view>
+    <view class="subtext account-gap">{{deletedNotice}}</view>
+  </view>
+
+  <view wx:if="{{!current}}" class="card">
+    <view class="card-title">当前未登录</view>
+    <view class="subtext account-gap">登录后可管理当前采购会话、查阅隐私授权与申请账号注销。</view>
+    <button class="primary" bindtap="goLogin">前往登录</button>
+  </view>
+
+  <view wx:else="" class="card">
+    <view class="card-head">
+      <text class="card-title">当前登录账号</text>
+    </view>
+    <view class="kv">
+      <text class="k">采购身份</text>
+      <text class="v">{{accountText || '买家账号'}}</text>
+    </view>
+    <button class="subtle" bindtap="logout" disabled="{{busy}}">退出当前登录</button>
+  </view>
+
+  <view class="card">
+    <view class="card-head">
+      <text class="card-title">隐私合规与服务协议</text>
+    </view>
+    <view class="subtext account-gap">
+      我们严格按最小必要原则使用微信收货地址、凭证图片与发票抬头能力，不收集无关通讯录或定位信息。
+    </view>
+    <navigator class="account-link-row" url="/pages/privacy/index">
+      <text>《易富路批采隐私保护指引与用户服务协议》</text>
+      <text class="muted">查看 ›</text>
+    </navigator>
+    <view class="account-link-row" bindtap="openPrivacyContract">
+      <text>微信官方《小程序隐私保护指引》</text>
+      <text class="muted">打开 ›</text>
+    </view>
+  </view>
+
+  <view wx:if="{{current}}" class="card account-danger-card">
+    <view class="card-head">
+      <text class="card-title">注销账号</text>
+    </view>
+    <view class="subtext account-gap">
+      申请注销前请确保：1）名下无待付款、待收货、关单核实中或付款异常订单；2）无处理中的售后或退款单；3）无待开具或待红冲发票；4）未绑定经营中的商家或代发供应商。历史已完结订单将依法脱敏留存以备财税审计。
+    </view>
+    <view wx:if="{{!confirmingDelete}}">
+      <button class="account-danger-btn" bindtap="openDeleteConfirm" disabled="{{busy}}">申请注销账号</button>
+    </view>
+    <view wx:else="" class="account-confirm-box">
+      <view class="account-confirm-tip">请在下方输入大写 DELETE 确认永久注销当前账号：</view>
+      <input data-field="confirmation" value="{{confirmation}}" bindinput="input" placeholder="请输入 DELETE"/>
+      <view class="row account-confirm-actions">
+        <button class="subtle" bindtap="cancelDeleteConfirm" disabled="{{busy}}">取消</button>
+        <button class="account-danger-solid" bindtap="submitDeleteAccount" loading="{{busy}}" disabled="{{busy}}">确认永久注销</button>
+      </view>
+    </view>
+  </view>
+</view>

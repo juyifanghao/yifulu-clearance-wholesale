@@ -17,9 +17,12 @@ public final class QuotationCases {
     public Quotation requestQuote(Actor actor, String key, Commands.QuoteRequest command) {
         return s.write(actor, "RequestClearanceQuote", key, command, Quotation.class, tx -> {
         }, tx -> {
+            s.requireSceneEnabled("CLEARANCE");
             var lot = tx.get(ClearanceLot.class, command.lotId());
             tx.get(Listing.class, lot.id()).purchasable();
-            tx.get(Merchant.class, lot.merchantId()).sell(lot.category());
+            var merchant = tx.get(Merchant.class, lot.merchantId());
+            merchant.sell(lot.category());
+            s.requireSellerTypeAllowed(merchant.sellerType());
             require(lot.negotiable(), "NEGOTIATION_DISABLED");
             lot.total(command.quantity());
             require(s.now().isBefore(lot.expiresAt()), "LISTING_EXPIRED");
@@ -56,10 +59,13 @@ public final class QuotationCases {
                         tx.get(Quotation.class, command.quotationId()).merchantId(),
                         "merchant.quote.reply"),
                 tx -> {
+                    s.requireSceneEnabled("CLEARANCE");
                     var quote = tx.getForUpdate(Quotation.class, command.quotationId());
                     var lot = tx.get(ClearanceLot.class, quote.lotId());
                     tx.get(Listing.class, lot.id()).purchasable();
-                    tx.get(Merchant.class, lot.merchantId()).sell(lot.category());
+                    var merchant = tx.get(Merchant.class, lot.merchantId());
+                    merchant.sell(lot.category());
+                    s.requireSellerTypeAllowed(merchant.sellerType());
                     require(s.now().isBefore(lot.expiresAt()), "LISTING_EXPIRED");
                     require(quote.lotVersion() == lot.version(), "CONTENT_VERSION_CONFLICT");
                     var next = quote.issue(command.goodsCents(), command.expiresAt(), s.now());
@@ -78,7 +84,11 @@ public final class QuotationCases {
                 Quotation.class,
                 tx -> s.owner(actor, tx.get(Quotation.class, command.quotationId())),
                 tx -> {
+                    s.requireSceneEnabled("CLEARANCE");
                     var quote = tx.getForUpdate(Quotation.class, command.quotationId());
+                    var merchant = tx.get(Merchant.class, quote.merchantId());
+                    require(merchant.state().equals("ACTIVE"), "MERCHANT_NOT_ACTIVE");
+                    s.requireSellerTypeAllowed(merchant.sellerType());
                     var next = quote.accept(s.now());
                     tx.save(next, quote.version());
                     s.emit(tx, actor, "ClearanceQuoteAccepted", next);

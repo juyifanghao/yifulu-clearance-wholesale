@@ -25,9 +25,9 @@
         <view class="service-cell-icon-box"><view class="css-icon-invoice"></view></view>
         <view class="service-cell-label">我的发票</view>
       </navigator>
-      <navigator class="service-cell" url="/pages/login/index">
+      <navigator class="service-cell" url="/pages/account/index">
         <view class="service-cell-icon-box"><view class="css-icon-user"></view></view>
-        <view class="service-cell-label">切换账号</view>
+        <view class="service-cell-label">账号与隐私</view>
       </navigator>
     </view>
   </view>

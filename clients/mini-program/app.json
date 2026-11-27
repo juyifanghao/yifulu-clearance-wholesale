@@ -12,7 +12,9 @@
     "pages/order/index",
     "pages/aftersales/index",
     "pages/quotes/index",
-    "pages/invoices/index"
+    "pages/invoices/index",
+    "pages/account/index",
+    "pages/privacy/index"
   ],
   "window": {
     "navigationBarTitleText": "易富路批采",
@@ -48,6 +50,10 @@
       }
     ]
   },
+  "__usePrivacyCheck__": true,
+  "requiredPrivateInfos": [
+    "chooseAddress"
+  ],
   "style": "v2",
   "sitemapLocation": "sitemap.json"
 }

@@ -1,4 +1,11 @@
-import type { Merchant } from "../types";
+import type { Merchant, Product } from "../types";
+
+export const productStatusLabel: Record<Product["status"], string> = {
+  PUBLISHED: "已上架",
+  PENDING_REVIEW: "待审核",
+  REJECTED: "需修改",
+  SUSPENDED: "已下架",
+};
 
 export const PAYMENT_STATE_LABEL: Record<string, string> = {
   PAID: "已支付",
@@ -285,6 +292,7 @@ export const AUDIT_COMMAND_LABEL: Record<string, string> = {
   SaveCategory: "维护平台商品类目",
   AdjustStock: "库存盘点调整",
   ChangeCart: "更新采购进货单",
+  BatchChangeCart: "批量更新采购进货单",
   PreviewCheckout: "生成结算预览单",
   PlaceTradeOrder: "提交采购订单",
   CancelTradeOrder: "取消未付款订单",
@@ -328,6 +336,7 @@ export const AUDIT_COMMAND_LABEL: Record<string, string> = {
   RevokeSupplierApiKey: "吊销供应商接口密钥",
   GrantRoles: "分配平台预置岗位",
   ChangeUserStatus: "变更账号启用状态",
+  DeleteAccount: "永久注销个人账号",
   CreateRole: "新建自定义角色",
   UpdateRole: "更新自定义角色权限",
   ChangeRoleBinding: "变更成员角色绑定",

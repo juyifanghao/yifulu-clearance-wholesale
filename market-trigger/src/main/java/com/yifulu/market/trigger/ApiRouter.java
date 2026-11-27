@@ -336,6 +336,9 @@ public final class ApiRouter {
                 health.put("logisticsTrackingConfigured", logistics != null && logistics.trackingConfigured());
                 health.put("waybillProvider", logistics == null ? "NONE" : logistics.waybillProvider());
                 health.put("waybillConfigured", logistics != null && logistics.waybillConfigured());
+                health.put("enabledScenes", s.settings.enabledSceneNames());
+                health.put("allowedSellerTypes", s.settings.allowedSellerTypeNames());
+                health.put("pcStorefrontEnabled", s.settings.pcStorefrontEnabled());
                 int httpStatus = allUp ? 200 : 503;
                 if (!allUp) {
                     s.log.warn("http.health_degraded", Map.of(
@@ -789,10 +792,11 @@ public final class ApiRouter {
                 || code.equals("SUPPLIER_DISABLED"))
             return 403;
         if (code.contains("CONFLICT") || code.contains("REPREVIEW") || code.equals("OUT_OF_STOCK")
-                || code.equals("IDEMPOTENCY_CONFLICT"))
+                || code.equals("IDEMPOTENCY_CONFLICT") || code.equals("ACCOUNT_HAS_ACTIVE_OBLIGATIONS")
+                || code.equals("LAST_ADMIN_CANNOT_BE_REMOVED")
+                || code.equals("MERCHANT_OR_SUPPLIER_ACCOUNT_CANNOT_SELF_DELETE"))
             return 409;
-        if (code.endsWith("NOT_CONFIGURED") || code.endsWith("NOT_ENABLED")
-                || code.equals("PAYMENT_CHANNEL_NOT_ENABLED"))
+        if (code.endsWith("NOT_CONFIGURED") || code.equals("PAYMENT_CHANNEL_NOT_ENABLED"))
             return 503;
         return 422;
     }

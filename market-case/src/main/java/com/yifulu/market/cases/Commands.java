@@ -205,6 +205,7 @@ public final class Commands {
     }
     public record RoleChange(String userId, Set<String> roles) {}
     public record UserStatusChange(String userId, boolean enabled, String reason) {}
+    public record AccountDelete(String confirmation) {}
     public record RoleCreate(String scopeType, String scopeId, String code, String name, Set<String> permissions) {}
     public record RoleUpdate(String roleId, String name, Set<String> permissions, boolean enabled) {}
     public record RoleBindingChange(String userId, String roleId, String scopeType, String scopeId, boolean enabled) {}

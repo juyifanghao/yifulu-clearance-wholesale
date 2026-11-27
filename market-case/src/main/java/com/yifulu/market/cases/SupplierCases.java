@@ -64,12 +64,17 @@ public final class SupplierCases {
                         "merchant.staff.manage"),
                 tx -> {
                     var old = tx.get(Supplier.class, c.supplierId());
-                    var members = c.memberUserIds() == null ? Set.<String>of() : c.memberUserIds();
-                    for (String uid : members) {
-                        var account = tx.get(UserAccount.class, Checks.text(uid, "USER_ID", 80));
+                    var sortedMembers = new TreeSet<String>();
+                    if (c.memberUserIds() != null) {
+                        for (String uid : c.memberUserIds()) {
+                            sortedMembers.add(Checks.text(uid, "USER_ID", 80));
+                        }
+                    }
+                    for (String uid : sortedMembers) {
+                        var account = tx.getForUpdate(UserAccount.class, uid);
                         require(account.enabled(), "ACCOUNT_DISABLED");
                     }
-                    var next = old.withMembers(members);
+                    var next = old.withMembers(sortedMembers);
                     tx.save(next, old.version());
                     s.emit(tx, actor, "SupplierMembersChanged", next);
                     return next;

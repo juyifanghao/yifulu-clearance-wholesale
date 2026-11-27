@@ -4,6 +4,7 @@ import com.yifulu.market.domain.cart.Cart;
 import com.yifulu.market.domain.catalog.*;
 import com.yifulu.market.domain.merchant.Merchant;
 import com.yifulu.market.domain.shared.*;
+import com.yifulu.market.domain.wholesale.MixedBatchPolicy;
 import com.yifulu.market.domain.wholesale.WholesaleOffer;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Checks;
@@ -25,30 +26,64 @@ public final class CartCases {
             var old = tx.findForUpdate(Cart.class, actor.userId()).orElse(null);
             long version = old == null ? -1 : old.version();
             require(version == command.expectedVersion(), "VERSION_CONFLICT");
-            var listing = tx.get(Listing.class, command.listingId());
+            String listingId = Checks.text(command.listingId(), "LISTING", 80);
+            if (command.quantity() == 0) {
+                var listingOpt = tx.find(Listing.class, listingId);
+                if (listingOpt.isPresent() && listingOpt.get().scene().equals("CLEARANCE")) {
+                    throw new BusinessException("CLEARANCE_DIRECT_BUY_ONLY");
+                }
+                Cart next = old == null
+                        ? new Cart(actor.userId(), 0, actor.userId(), List.of())
+                        : old.change(listingId, "", 0, 0L, null);
+                tx.save(next, version);
+                s.emit(tx, actor, "CartUpdated", next);
+                return next;
+            }
+            Checks.qty(command.quantity());
+            Cart.Item existingItem = old == null
+                    ? null
+                    : old.items().stream().filter(it -> it.listingId().equals(listingId)).findFirst().orElse(null);
+            Boolean resolvedSelected = command.selected() != null
+                    ? command.selected()
+                    : (existingItem != null ? existingItem.selected() : Boolean.TRUE);
+            if (existingItem != null
+                    && command.quantity() == existingItem.quantity()
+                    && Boolean.FALSE.equals(resolvedSelected)) {
+                var listingOpt = tx.find(Listing.class, listingId);
+                if (listingOpt.isPresent() && listingOpt.get().scene().equals("CLEARANCE")) {
+                    throw new BusinessException("CLEARANCE_DIRECT_BUY_ONLY");
+                }
+                long seenVer = listingOpt.map(Listing::contentVersion).orElse(existingItem.seenVersion());
+                Cart next = old.change(
+                        listingId, existingItem.merchantId(), existingItem.quantity(), seenVer, Boolean.FALSE);
+                tx.save(next, version);
+                s.emit(tx, actor, "CartUpdated", next);
+                return next;
+            }
+            var listing = tx.get(Listing.class, listingId);
             if (listing.scene().equals("CLEARANCE")) {
+                s.requireSceneEnabled("CLEARANCE");
                 throw new BusinessException("CLEARANCE_DIRECT_BUY_ONLY");
             }
             var offer = tx.get(WholesaleOffer.class, listing.targetId());
-            if (command.quantity() > 0) {
-                listing.purchasable();
-                tx.get(Merchant.class, offer.merchantId()).sell(offer.category());
-            }
-            Boolean selected = command.selected() == null ? Boolean.TRUE : command.selected();
+            s.requireSceneEnabled(listing.scene());
+            listing.purchasable();
+            var merchant = tx.get(Merchant.class, offer.merchantId());
+            merchant.sell(offer.category());
+            s.requireSellerTypeAllowed(merchant.sellerType());
+            validateOfferQuantity(tx, offer, command.quantity());
             Cart next;
             if (old == null) {
                 next = new Cart(
                         actor.userId(),
                         0,
                         actor.userId(),
-                        command.quantity() == 0
-                                ? List.of()
-                                : List.of(new Cart.Item(
-                                        listing.id(),
-                                        offer.merchantId(),
-                                        command.quantity(),
-                                        listing.contentVersion(),
-                                        selected)));
+                        List.of(new Cart.Item(
+                                listing.id(),
+                                offer.merchantId(),
+                                command.quantity(),
+                                listing.contentVersion(),
+                                resolvedSelected)));
             } else {
                 next = old.change(
                         listing.id(),
@@ -103,16 +138,33 @@ public final class CartCases {
                     Checks.qty(mutation.quantity());
                     nextQty = mutation.quantity();
                 }
-                var listing = tx.get(Listing.class, listingId);
-                if (listing.scene().equals("CLEARANCE")) {
-                    throw new BusinessException("CLEARANCE_DIRECT_BUY_ONLY");
-                }
-                var offer = tx.get(WholesaleOffer.class, listing.targetId());
-                listing.purchasable();
-                tx.get(Merchant.class, offer.merchantId()).sell(offer.category());
                 Boolean selected = mutation.selected() != null
                         ? mutation.selected()
                         : (currentItem != null ? currentItem.selected() : Boolean.TRUE);
+                if (currentItem != null
+                        && nextQty == currentItem.quantity()
+                        && Boolean.FALSE.equals(selected)) {
+                    var listingOpt = tx.find(Listing.class, listingId);
+                    if (listingOpt.isPresent() && listingOpt.get().scene().equals("CLEARANCE")) {
+                        throw new BusinessException("CLEARANCE_DIRECT_BUY_ONLY");
+                    }
+                    long seenVer = listingOpt.map(Listing::contentVersion).orElse(currentItem.seenVersion());
+                    working.put(listingId,
+                            new Cart.Item(listingId, currentItem.merchantId(), nextQty, seenVer, Boolean.FALSE));
+                    continue;
+                }
+                var listing = tx.get(Listing.class, listingId);
+                if (listing.scene().equals("CLEARANCE")) {
+                    s.requireSceneEnabled("CLEARANCE");
+                    throw new BusinessException("CLEARANCE_DIRECT_BUY_ONLY");
+                }
+                s.requireSceneEnabled(listing.scene());
+                var offer = tx.get(WholesaleOffer.class, listing.targetId());
+                listing.purchasable();
+                var merchant = tx.get(Merchant.class, offer.merchantId());
+                merchant.sell(offer.category());
+                s.requireSellerTypeAllowed(merchant.sellerType());
+                validateOfferQuantity(tx, offer, nextQty);
                 working.put(listing.id(),
                         new Cart.Item(listing.id(), offer.merchantId(), nextQty, listing.contentVersion(), selected));
             }
@@ -125,5 +177,17 @@ public final class CartCases {
             s.emit(tx, actor, "CartUpdated", next);
             return next;
         });
+    }
+
+    private void validateOfferQuantity(Repository tx, WholesaleOffer offer, int quantity) {
+        boolean waiveMinimum = !offer.mixedGroupId().isBlank()
+                && tx.find(MixedBatchPolicy.class, offer.mixedGroupId())
+                        .map(p -> p.enabled()
+                                && p.merchantId().equals(offer.merchantId())
+                                && p.waiveSkuMinimum()
+                                && (!p.thresholdType().equals("QUANTITY")
+                                        || p.quantityUnit().equals(offer.unit())))
+                        .orElse(false);
+        offer.unitPrice(quantity, waiveMinimum);
     }
 }

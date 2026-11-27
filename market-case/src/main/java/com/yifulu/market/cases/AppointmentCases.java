@@ -20,9 +20,12 @@ public final class AppointmentCases {
     public Appointment appointment(Actor actor, String key, Commands.AppointmentCreate command) {
         return s.write(actor, "RequestViewingAppointment", key, command, Appointment.class, tx -> {
         }, tx -> {
+            s.requireSceneEnabled("CLEARANCE");
             var lot = tx.get(ClearanceLot.class, command.lotId());
             tx.get(Listing.class, lot.id()).purchasable();
-            tx.get(Merchant.class, lot.merchantId()).sell(lot.category());
+            var merchant = tx.get(Merchant.class, lot.merchantId());
+            merchant.sell(lot.category());
+            s.requireSellerTypeAllowed(merchant.sellerType());
             require(s.now().isBefore(lot.expiresAt()), "LISTING_EXPIRED");
             require(
                     command.requestedAt().isAfter(s.now()) && command.requestedAt().isBefore(lot.expiresAt()),
@@ -57,7 +60,10 @@ public final class AppointmentCases {
                         tx.get(Appointment.class, command.appointmentId()).merchantId(),
                         Set.of("merchant.quote.reply", "merchant.clearance.edit")),
                 tx -> {
+                    s.requireSceneEnabled("CLEARANCE");
                     var old = tx.get(Appointment.class, command.appointmentId());
+                    var merchant = tx.get(Merchant.class, old.merchantId());
+                    s.requireSellerTypeAllowed(merchant.sellerType());
                     require(old.state().equals("REQUESTED"), "APPOINTMENT_ALREADY_REPLIED");
                     Checks.text(command.reply(), "REPLY", 1000);
                     var appointment = new Appointment(

@@ -86,12 +86,15 @@ public final class CoreVerification {
         Merchant merchant;
         int sequence;
         Fixture() {
-            this(new MemoryUnitOfWork());
+            this(new MemoryUnitOfWork(), Settings.local());
         }
         Fixture(UnitOfWork db) {
+            this(db, Settings.local());
+        }
+        Fixture(UnitOfWork db, Settings settings) {
             this.db = db;
             s = new CaseSupport(db, json, new SecurityAdapter("test-secret-only-not-a-production-credential-123456"),
-                    time, Settings.local());
+                    time, settings);
             authorization = new AuthorizationCases(s);
             identity = new IdentityCases(s, c -> {
                 throw new BusinessException("WECHAT_DISABLED_IN_TEST");
@@ -5241,6 +5244,372 @@ public final class CoreVerification {
                     }
                 }
             }
+        });
+        test("T165_pr55_cart_step_moq_account_deletion_and_mode_a_scope_flags", f -> {
+            // 1) Cart step & mixed-batch-aware MOQ validation
+            var stdOffer = f.offer(10, 5, 100);
+            reject("BELOW_MINIMUM",
+                    () -> f.cart.cart(BUYER, f.key(), new Commands.CartChange(stdOffer.id(), 5, -1)));
+            reject("INVALID_PURCHASE_STEP",
+                    () -> f.cart.cart(BUYER, f.key(), new Commands.CartChange(stdOffer.id(), 12, -1)));
+            reject("BELOW_MINIMUM",
+                    () -> f.cart.batchCart(BUYER, f.key(), new Commands.CartBatchChange(
+                            List.of(new Commands.CartItemMutation(stdOffer.id(), null, 5, true)), null)));
+            reject("INVALID_PURCHASE_STEP",
+                    () -> f.cart.batchCart(BUYER, f.key(), new Commands.CartBatchChange(
+                            List.of(new Commands.CartItemMutation(stdOffer.id(), null, 13, true)), null)));
+            eq(f.query.cart(BUYER).items().size(), 0);
+            var cartOk = f.cart.cart(BUYER, f.key(), new Commands.CartChange(stdOffer.id(), 10, -1));
+            var cartStepOk = f.cart.batchCart(BUYER, f.key(), new Commands.CartBatchChange(
+                    List.of(new Commands.CartItemMutation(stdOffer.id(), null, 5, true)), cartOk.version()));
+            eq(cartStepOk.items().get(0).quantity(), 15);
+            f.cart.cart(BUYER, f.key(), new Commands.CartChange(stdOffer.id(), 0, cartStepOk.version()));
+            eq(f.query.cart(BUYER).items().size(), 0);
+
+            // Mixed policy WITHOUT waiver still enforces single-SKU MOQ
+            var mixNoWaive = f.listings.mixed(SELLER, f.key(),
+                    new Commands.MixedCreate(f.merchant.id(), "QUANTITY", 20, false, "件"));
+            var strictMixedOffer = f.offer(10, 5, 100, mixNoWaive.id(), "件");
+            reject("BELOW_MINIMUM",
+                    () -> f.cart.cart(BUYER, f.key(), new Commands.CartChange(strictMixedOffer.id(), 5, 2L)));
+
+            // Mixed policy WITH waiver allows qty < singleSkuMoq when qty >= 1 and satisfies purchaseStep (and unit matches)
+            var mixWaive = f.listings.mixed(SELLER, f.key(),
+                    new Commands.MixedCreate(f.merchant.id(), "QUANTITY", 5, true, "件"));
+            var waiveSkuA = f.offer(6, 2, 100, mixWaive.id(), "件");
+            var waiveSkuB = f.offer(6, 1, 100, mixWaive.id(), "件");
+            var mismatchedUnitSku = f.offer(6, 2, 100, mixWaive.id(), "箱");
+            reject("INVALID_PURCHASE_STEP",
+                    () -> f.cart.cart(BUYER, f.key(), new Commands.CartChange(waiveSkuA.id(), 3, 2L)));
+            // P2-1: QUANTITY MixedBatchPolicy("件") must NOT waive SKU minimum for mismatched unit ("箱")
+            reject("BELOW_MINIMUM",
+                    () -> f.cart.cart(BUYER, f.key(), new Commands.CartChange(mismatchedUnitSku.id(), 2, 2L)));
+            var mixCart = f.cart.batchCart(BUYER, f.key(), new Commands.CartBatchChange(List.of(
+                    new Commands.CartItemMutation(waiveSkuA.id(), 2, null, true),
+                    new Commands.CartItemMutation(waiveSkuB.id(), 3, null, true)), 2L));
+            eq(mixCart.items().size(), 2);
+            var mixQuote = f.checkout.preview(BUYER, f.key(), new Commands.Preview(List.of(
+                    new Commands.Selection(waiveSkuA.id(), 2, ""),
+                    new Commands.Selection(waiveSkuB.id(), 3, "")), delivery("SHIP"), null, true));
+            eq(mixQuote.goodsCents(), 5000L);
+
+            // P1-2: Removing non-existent/missing cart item (qty=0) & unchecking (selected=false) repriced/suspended SKU
+            var cartNoopDel = f.cart.cart(BUYER, f.key(),
+                    new Commands.CartChange("lst_deleted_nonexistent", 0, mixCart.version()));
+            f.listings.reprice(SELLER, f.key(),
+                    new Commands.Reprice(stdOffer.id(), stdOffer.version(), 30, 10,
+                            List.of(new WholesaleOffer.Tier(1, 1000))));
+            f.listings.reviewListing(REVIEWER, f.key(),
+                    new Commands.ListingReview(stdOffer.id(), 1L, true, "涨起批量审核通过"));
+            var repricedCart1 = f.cart.cart(BUYER, f.key(),
+                    new Commands.CartChange(stdOffer.id(), 30, cartNoopDel.version(), true));
+            f.listings.reprice(SELLER, f.key(),
+                    new Commands.Reprice(stdOffer.id(), 1L, 50, 10, List.of(new WholesaleOffer.Tier(1, 1000))));
+            // Even while PENDING_REVIEW and qty(30) < new minOrderQty(50), buyer can uncheck (selected=false) via cart & batchCart!
+            var uncheckedSingle = f.cart.cart(BUYER, f.key(),
+                    new Commands.CartChange(stdOffer.id(), 30, repricedCart1.version(), false));
+            eq(uncheckedSingle.items().stream().filter(i -> i.listingId().equals(stdOffer.id())).findFirst()
+                    .orElseThrow().selected(), false);
+            f.listings.reprice(SELLER, f.key(),
+                    new Commands.Reprice(stdOffer.id(), 2L, 10, 5, List.of(new WholesaleOffer.Tier(1, 1000))));
+            f.listings.reviewListing(REVIEWER, f.key(),
+                    new Commands.ListingReview(stdOffer.id(), 3L, true, "恢复10件起批"));
+            var removedRepriced = f.cart.cart(BUYER, f.key(),
+                    new Commands.CartChange(stdOffer.id(), 0, uncheckedSingle.version()));
+            long buyerCartVer = removedRepriced.version();
+
+            // 2) Account deletion (identity.deleteAccount) obligations & statutory retention
+            var router = new com.yifulu.market.trigger.ApiRouter(f.s, f.identity, f.fulfill, f.suppliers,
+                    f.ops, f.query, f.jobs, f.commands);
+            reject("LAST_ADMIN_CANNOT_BE_REMOVED",
+                    () -> f.identity.deleteAccount(ADMIN, f.key(), new Commands.AccountDelete("DELETE")));
+            reject("MERCHANT_OR_SUPPLIER_ACCOUNT_CANNOT_SELF_DELETE",
+                    () -> f.identity.deleteAccount(SELLER, f.key(), new Commands.AccountDelete("DELETE")));
+
+            // P0-2: SUSPENDED merchant owner & bound staff, and DISABLED supplier member STILL blocked from self-deleting
+            var suspOwnerReg = f.identity.register("susp_owner_55", "SafePass_123456!");
+            var suspStaffReg = f.identity.register("susp_staff_55", "SafePass_123456!");
+            var suspOwnerActor = new Actor(suspOwnerReg.userId());
+            var suspQual = f.proof(suspOwnerActor, "QUALIFICATION");
+            var suspMer = f.merchantCases.apply(suspOwnerActor, f.key(),
+                    new Commands.MerchantApply("待暂停商行", suspQual.id(), Set.of("GENERAL")));
+            // APPLIED merchant owner cannot self-delete
+            reject("MERCHANT_OR_SUPPLIER_ACCOUNT_CANNOT_SELF_DELETE",
+                    () -> f.identity.deleteAccount(suspOwnerActor, f.key(), new Commands.AccountDelete("DELETE")));
+            suspMer = f.merchantCases.reviewMerchant(REVIEWER, f.key(),
+                    new Commands.MerchantReview(suspMer.id(), true, "通过", "payee-susp", SellerType.MERCHANT));
+            f.merchantCases.member(suspOwnerActor, f.key(),
+                    new Commands.MemberChange(suspMer.id(), suspStaffReg.userId(), Set.of("CATALOG")));
+            f.merchantCases.suspendMerchant(REVIEWER, f.key(),
+                    new Commands.MerchantSuspend(suspMer.id(), "违规调查暂停营业"));
+            reject("MERCHANT_OR_SUPPLIER_ACCOUNT_CANNOT_SELF_DELETE",
+                    () -> f.identity.deleteAccount(suspOwnerActor, f.key(), new Commands.AccountDelete("DELETE")));
+            reject("MERCHANT_OR_SUPPLIER_ACCOUNT_CANNOT_SELF_DELETE",
+                    () -> f.identity.deleteAccount(new Actor(suspStaffReg.userId()), f.key(),
+                            new Commands.AccountDelete("DELETE")));
+
+            var sup = f.suppliers.create(SELLER, f.key(),
+                    new Commands.SupplierCreate(f.merchant.id(), "代发合作厂", "赵厂长", "13900001111", ""));
+            var supStaffReg = f.identity.register("sup_staff_55", "SafePass_123456!");
+            f.suppliers.setMembers(SELLER, f.key(),
+                    new Commands.SupplierMembersSet(sup.id(), Set.of(supStaffReg.userId())));
+            reject("MERCHANT_OR_SUPPLIER_ACCOUNT_CANNOT_SELF_DELETE",
+                    () -> f.identity.deleteAccount(new Actor(supStaffReg.userId()), f.key(),
+                            new Commands.AccountDelete("DELETE")));
+            f.suppliers.setState(SELLER, f.key(),
+                    new Commands.SupplierStateChange(sup.id(), "DISABLED", "临时停用代发厂"));
+            reject("MERCHANT_OR_SUPPLIER_ACCOUNT_CANNOT_SELF_DELETE",
+                    () -> f.identity.deleteAccount(new Actor(supStaffReg.userId()), f.key(),
+                            new Commands.AccountDelete("DELETE")));
+
+            f.makeSelfOperated();
+            var negLot = f.lot("PIECE", 5);
+            var delReg = f.identity.register("buyer_del_55", "SafePass_123456!");
+            var delActor = new Actor(delReg.userId());
+            reject("INVALID_CONFIRMATION",
+                    () -> f.identity.deleteAccount(delActor, f.key(), new Commands.AccountDelete("delete")));
+
+            // P1-1: Open Quotation & Appointment block account deletion until withdrawn / declined / expired
+            var openQuoteReq = f.quotations.requestQuote(delActor, f.key(),
+                    new Commands.QuoteRequest(negLot.id(), 1, "诚心询价"));
+            reject("ACCOUNT_HAS_ACTIVE_OBLIGATIONS",
+                    () -> f.identity.deleteAccount(delActor, f.key(), new Commands.AccountDelete("DELETE")));
+            var issuedQuote = f.quotations.issueQuote(SELLER, f.key(),
+                    new Commands.QuoteIssue(openQuoteReq.id(), 8000L, f.time.instant().plus(Duration.ofHours(4))));
+            reject("ACCOUNT_HAS_ACTIVE_OBLIGATIONS",
+                    () -> f.identity.deleteAccount(delActor, f.key(), new Commands.AccountDelete("DELETE")));
+            f.quotations.withdrawQuote(SELLER, f.key(), new Commands.QuoteId(issuedQuote.id()));
+
+            var openApt = f.appointments.appointment(delActor, f.key(),
+                    new Commands.AppointmentCreate(negLot.id(), f.time.instant().plus(Duration.ofHours(6)), "预约现场验货"));
+            reject("ACCOUNT_HAS_ACTIVE_OBLIGATIONS",
+                    () -> f.identity.deleteAccount(delActor, f.key(), new Commands.AccountDelete("DELETE")));
+            f.appointments.appointmentReply(SELLER, f.key(),
+                    new Commands.AppointmentReply(openApt.id(), "今日仓库盘点暂缓接待", false));
+
+            f.cart.cart(delActor, f.key(), new Commands.CartChange(stdOffer.id(), 10, -1));
+            var delQuote = f.checkout.preview(delActor, f.key(),
+                    new Commands.Preview(List.of(new Commands.Selection(stdOffer.id(), 10, "")), delivery("SHIP")));
+            var delOrder = f.checkout.place(delActor, f.key(), new Commands.PlaceOrder(delQuote.id()));
+            // Unpaid PENDING_PAYMENT order blocks deletion (409 via ApiRouter)
+            var pendingDelRes = router.handle(new com.yifulu.market.api.Transport.Request("POST",
+                    "/api/commands/identity.deleteAccount", Map.of(),
+                    Map.of("authorization", "Bearer " + delReg.token(), "idempotency-key", f.key()),
+                    "{\"confirmation\":\"DELETE\"}", "127.0.0.1"));
+            eq(pendingDelRes.status(), 409);
+            yes(new String(pendingDelRes.body(), java.nio.charset.StandardCharsets.UTF_8)
+                    .contains("ACCOUNT_HAS_ACTIVE_OBLIGATIONS"));
+
+            f.paid(delOrder);
+            // Paid ACTIVE order blocks deletion
+            reject("ACCOUNT_HAS_ACTIVE_OBLIGATIONS",
+                    () -> f.identity.deleteAccount(delActor, f.key(), new Commands.AccountDelete("DELETE")));
+
+            String lineId = delOrder.lines().get(0).lineId();
+            var shp = f.fulfill.ship(SELLER, f.key(),
+                    new Commands.Ship(delOrder.id(), Map.of(lineId, 10), "顺丰", "SF-PR55-1", null, null));
+            f.fulfill.receive(delActor, f.key(), new Commands.Receive(shp.id(), Map.of(lineId, 10)));
+            eq(f.get(TradeOrder.class, delOrder.id()).state(), "COMPLETED");
+
+            // Open InvoiceRequest (REQUESTED) blocks deletion
+            var invProf = f.invoices.saveProfile(delActor, f.key(), new Commands.InvoiceProfileSave(
+                    null, "NORMAL", "ENTERPRISE", "测试采购商行", "91330100MA27X99999", "tax@example.com", "", "", "", ""));
+            var invReq = f.invoices.request(delActor, f.key(),
+                    Commands.InvoiceRequestCreate.fromProfile(delOrder.id(), invProf.id()));
+            reject("ACCOUNT_HAS_ACTIVE_OBLIGATIONS",
+                    () -> f.identity.deleteAccount(delActor, f.key(), new Commands.AccountDelete("DELETE")));
+            var pdfEv = f.invoicePdf(FINANCE);
+            f.invoices.issue(FINANCE, f.key(), new Commands.InvoiceIssue(invReq.id(), "INV-PR55-001", pdfEv.id()));
+
+            // Open AfterSalesCase, unconfirmed RefundOrder, & RED_FLUSH_REQUIRED invoice block deletion
+            var afEv = f.proof(delActor, "AFTERSALES");
+            var afCase = f.after.open(delActor, f.key(),
+                    new Commands.AfterSalesOpen(delOrder.id(), "REFUND_ONLY", Map.of(lineId, 2), false, "破损2件",
+                            List.of(afEv.id())));
+            reject("ACCOUNT_HAS_ACTIVE_OBLIGATIONS",
+                    () -> f.identity.deleteAccount(delActor, f.key(), new Commands.AccountDelete("DELETE")));
+            f.after.review(SELLER, f.key(), new Commands.AfterSalesReview(afCase.id(), true, "同意退2件"));
+            var refOrd = f.after.requestRefund(SELLER, f.key(), new Commands.AfterSalesId(afCase.id()));
+            reject("ACCOUNT_HAS_ACTIVE_OBLIGATIONS",
+                    () -> f.identity.deleteAccount(delActor, f.key(), new Commands.AccountDelete("DELETE")));
+            f.after.confirmRefund(FINANCE, f.key(),
+                    new Commands.RefundConfirm(refOrd.id(), "REF-PR55-1", refOrd.amountCents()));
+            eq(f.get(com.yifulu.market.domain.invoice.InvoiceRequest.class, invReq.id()).state(), "RED_FLUSH_REQUIRED");
+            reject("ACCOUNT_HAS_ACTIVE_OBLIGATIONS",
+                    () -> f.identity.deleteAccount(delActor, f.key(), new Commands.AccountDelete("DELETE")));
+
+            var redPdf = f.invoicePdf(FINANCE);
+            f.invoices.markRedFlushed(FINANCE, f.key(),
+                    new Commands.InvoiceMarkRedFlushed(invReq.id(), "RED-PR55-001", redPdf.id()));
+
+            // All obligations terminal -> account deletion succeeds cleanly & soft-deletes InvoiceProfile
+            var okDelRes = router.handle(new com.yifulu.market.api.Transport.Request("POST",
+                    "/api/commands/identity.deleteAccount", Map.of(),
+                    Map.of("authorization", "Bearer " + delReg.token(), "idempotency-key", f.key()),
+                    "{\"confirmation\":\"DELETE\"}", "127.0.0.1"));
+            eq(okDelRes.status(), 200);
+            var tombstoned = f.get(UserAccount.class, delReg.userId());
+            yes(!tombstoned.enabled());
+            eq(tombstoned.login(), "deleted_" + delReg.userId());
+            eq(tombstoned.openId(), "");
+            eq(f.get(com.yifulu.market.domain.invoice.InvoiceProfile.class, invProf.id()).state(), "DELETED");
+            eq(f.db.readOnly(tx -> tx.find(Cart.class, delReg.userId()).orElseThrow().items().size()), 0);
+            // Old token is revoked (401) and old credentials cannot login
+            var staleMe = router.handle(new com.yifulu.market.api.Transport.Request("GET", "/api/me", Map.of(),
+                    Map.of("authorization", "Bearer " + delReg.token()), "", "127.0.0.1"));
+            eq(staleMe.status(), 401);
+            reject("INVALID_CREDENTIALS", () -> f.identity.login("buyer_del_55", "SafePass_123456!"));
+            // Historical TradeOrder remains auditable by platform/finance with original ownerId
+            eq(f.get(TradeOrder.class, delOrder.id()).ownerId(), delReg.userId());
+            // Re-registering same login gets a fresh UserAccount with 0 historical order leakage
+            var freshReg = f.identity.register("buyer_del_55", "NewSafePass_123456!");
+            yes(!freshReg.userId().equals(delReg.userId()));
+            eq(f.query.list(new Actor(freshReg.userId()), "orders", "buyer", null, null, null).items().size(), 0);
+
+            // 3) Mode-A server-side scope flags (ENABLED_SCENES, ALLOWED_SELLER_TYPES, PC_STOREFRONT_ENABLED)
+            var preLot = f.lot("PIECE", 5);
+            String preLotImgId = preLot.disclosure().images().get(0);
+            var preQ = f.quotations.requestQuote(BUYER, f.key(), new Commands.QuoteRequest(preLot.id(), 1, "节前询价"));
+            var preQIssued = f.quotations.issueQuote(SELLER, f.key(),
+                    new Commands.QuoteIssue(preQ.id(), 7000L, f.time.instant().plus(Duration.ofHours(4))));
+            var preApt = f.appointments.appointment(BUYER, f.key(),
+                    new Commands.AppointmentCreate(preLot.id(), f.time.instant().plus(Duration.ofHours(5)), "节前看货"));
+            var otherQual = f.proof(OTHER, "QUALIFICATION");
+            var thirdPartyMerApplied = f.merchantCases.apply(OTHER, f.key(),
+                    new Commands.MerchantApply("外部第三方商行", otherQual.id(), Set.of("GENERAL", "EQUIPMENT")));
+            var thirdPartyMer = f.merchantCases.reviewMerchant(REVIEWER, f.key(),
+                    new Commands.MerchantReview(thirdPartyMerApplied.id(), true, "通过", "payee-3p",
+                            SellerType.MERCHANT));
+            var tpImg = f.proof(OTHER, "PRODUCT");
+            var tpOffer = f.listings.wholesale(OTHER, f.key(), new Commands.WholesaleCreate(thirdPartyMer.id(),
+                    "spu-3p", "sku-3p", "第三方批发品", "GENERAL", "件", 1, 1,
+                    List.of(new WholesaleOffer.Tier(1, 900)), "", Set.of(DeliveryMethod.SHIP), 0, "说明",
+                    List.of(tpImg.id()), 20));
+            f.listings.reviewListing(REVIEWER, f.key(),
+                    new Commands.ListingReview(tpOffer.id(), tpOffer.version(), true, "通过"));
+            var tpLotImg = f.proof(OTHER, "PRODUCT");
+            var tpLot = f.listings.clearance(OTHER, f.key(), new Commands.ClearanceCreate(thirdPartyMer.id(),
+                    "第三方清仓货", "EQUIPMENT", "PIECE", List.of(new ClearanceLot.AssetLine("tp-a1", "冷柜", 3, "台")),
+                    9000, true,
+                    new Disclosure("USED_EQUIPMENT", "划痕", 2021, "义乌", List.of(tpLotImg.id()), "自提", "按规则", "v1"),
+                    Set.of(DeliveryMethod.SHIP), 0, f.time.instant().plus(Duration.ofDays(3))));
+            f.listings.reviewListing(REVIEWER, f.key(),
+                    new Commands.ListingReview(tpLot.id(), tpLot.version(), true, "通过"));
+
+            // Put third-party SKU in BUYER cart BEFORE switching to Mode-A, then verify cartView & unchecking in Mode-A
+            var preModeACart = f.cart.cart(BUYER, f.key(),
+                    new Commands.CartChange(tpOffer.id(), 2, buyerCartVer, true));
+            final long cartVerInModeA = preModeACart.version();
+
+            var modeASettings = new Settings(false, Set.of("GENERAL", "EQUIPMENT", "PACKAGING"), true, true,
+                    "LOCAL_TEST_ONLY", "LOCAL_TEST_ONLY", Duration.ofMinutes(30), Duration.ofMinutes(5),
+                    Duration.ofDays(7), Duration.ofHours(72),
+                    Set.of(MarketScene.WHOLESALE), Set.of(SellerType.SELF_OPERATED), false);
+            var modeAFixture = new Fixture(f.db, modeASettings);
+            var modeARouter = new com.yifulu.market.trigger.ApiRouter(modeAFixture.s, modeAFixture.identity,
+                    modeAFixture.fulfill, modeAFixture.suppliers, modeAFixture.ops, modeAFixture.query,
+                    modeAFixture.jobs, modeAFixture.commands);
+            var modeAHealth = modeARouter.handle(new com.yifulu.market.api.Transport.Request("GET", "/api/health",
+                    Map.of(), Map.of(), "", "127.0.0.1"));
+            String healthJson = new String(modeAHealth.body(), java.nio.charset.StandardCharsets.UTF_8);
+            yes(healthJson.contains("\"enabledScenes\":[\"WHOLESALE\"]"));
+            yes(healthJson.contains("\"allowedSellerTypes\":[\"SELF_OPERATED\"]"));
+            yes(healthJson.contains("\"pcStorefrontEnabled\":false"));
+
+            // P0-1 & P1-3: CLEARANCE scene disabled across create, revise, catalog, detail, media, quote, appointment, cart
+            var lotImg = modeAFixture.proof(SELLER, "PRODUCT");
+            var lotDisc = new Disclosure("USED_EQUIPMENT", "划痕", 2022, "杭州", List.of(lotImg.id()), "自提", "按规则", "v1");
+            reject("SCENE_NOT_ENABLED", () -> modeAFixture.listings.clearance(SELLER, modeAFixture.key(),
+                    new Commands.ClearanceCreate(f.merchant.id(), "禁发清仓", "EQUIPMENT", "PIECE",
+                            List.of(new ClearanceLot.AssetLine("a-55", "货架", 2, "套")), 5000, false, lotDisc,
+                            Set.of(DeliveryMethod.SHIP), 0, f.time.instant().plus(Duration.ofDays(3)))));
+            reject("SCENE_NOT_ENABLED", () -> modeAFixture.quotations.requestQuote(BUYER, modeAFixture.key(),
+                    new Commands.QuoteRequest(preLot.id(), 1, "禁询价")));
+            reject("SCENE_NOT_ENABLED", () -> modeAFixture.quotations.acceptQuote(BUYER, modeAFixture.key(),
+                    new Commands.QuoteId(preQIssued.id())));
+            reject("SCENE_NOT_ENABLED", () -> modeAFixture.appointments.appointment(BUYER, modeAFixture.key(),
+                    new Commands.AppointmentCreate(preLot.id(), f.time.instant().plus(Duration.ofHours(5)), "禁预约")));
+            reject("SCENE_NOT_ENABLED", () -> modeAFixture.appointments.appointmentReply(SELLER, modeAFixture.key(),
+                    new Commands.AppointmentReply(preApt.id(), "回复", true)));
+            reject("NOT_FOUND", () -> modeAFixture.ops.publicProductEvidence(preLot.id(), preLotImgId));
+            modeAFixture.listings.suspendListing(SELLER, modeAFixture.key(),
+                    new Commands.ListingSuspend(preLot.id(), "下架测试"));
+            reject("SCENE_NOT_ENABLED", () -> modeAFixture.listings.reviseClearance(SELLER, modeAFixture.key(),
+                    new Commands.ClearanceRevise(preLot.id(), preLot.version(), "修订清仓", 5000, false, lotDisc,
+                            Set.of(DeliveryMethod.SHIP), 0, f.time.instant().plus(Duration.ofDays(3)))));
+            var catSceneRes = modeARouter.handle(new com.yifulu.market.api.Transport.Request("GET",
+                    "/api/catalog", Map.of("scene", "CLEARANCE"), Map.of(), "", "127.0.0.1"));
+            eq(catSceneRes.status(), 422);
+            reject("SCENE_NOT_ENABLED", () -> modeAFixture.query.detail(preLot.id()));
+            reject("SCENE_NOT_ENABLED", () -> modeAFixture.cart.cart(BUYER, modeAFixture.key(),
+                    new Commands.CartChange(preLot.id(), 1, cartVerInModeA)));
+
+            // Non-SELF_OPERATED sellerType disabled in shop, media, listing create/reprice, review, quote/apt, cart, checkout
+            var candReg = modeAFixture.identity.register("cand_factory_55", "SafePass_123456!");
+            var candActor = new Actor(candReg.userId());
+            var candQual = modeAFixture.proof(candActor, "QUALIFICATION");
+            var candMer = modeAFixture.merchantCases.apply(candActor, modeAFixture.key(),
+                    new Commands.MerchantApply("申请工厂", candQual.id(), Set.of("GENERAL")));
+            reject("SELLER_TYPE_NOT_ENABLED", () -> modeAFixture.merchantCases.reviewMerchant(REVIEWER,
+                    modeAFixture.key(),
+                    new Commands.MerchantReview(candMer.id(), true, "尝试批为工厂", "payee-fac", SellerType.FACTORY)));
+            reject("SELLER_TYPE_NOT_ENABLED", () -> modeAFixture.query.shop(thirdPartyMer.id()));
+            reject("NOT_FOUND", () -> modeAFixture.ops.publicProductEvidence(tpOffer.id(), tpImg.id()));
+            reject("SELLER_TYPE_NOT_ENABLED", () -> modeAFixture.listings.reprice(OTHER, modeAFixture.key(),
+                    new Commands.Reprice(tpOffer.id(), tpOffer.version(), 2, 1,
+                            List.of(new WholesaleOffer.Tier(1, 850)))));
+            reject("SELLER_TYPE_NOT_ENABLED", () -> modeAFixture.query.detail(tpOffer.id()));
+            reject("SELLER_TYPE_NOT_ENABLED", () -> modeAFixture.cart.cart(BUYER, modeAFixture.key(),
+                    new Commands.CartChange(tpOffer.id(), 3, cartVerInModeA)));
+            reject("SELLER_TYPE_NOT_ENABLED", () -> modeAFixture.checkout.preview(BUYER, modeAFixture.key(),
+                    new Commands.Preview(List.of(new Commands.Selection(tpOffer.id(), 1, "")), delivery("SHIP"))));
+
+            // P1-2 & P1-3: cartView marks disallowed sellerType purchasable=false, and buyer CAN uncheck/remove it
+            @SuppressWarnings("unchecked")
+            var cartGroups = (List<Map<String, Object>>) modeAFixture.query.cartView(BUYER).get("merchantGroups");
+            var tpGroup = cartGroups.stream().filter(g -> thirdPartyMer.id().equals(g.get("merchantId"))).findFirst()
+                    .orElseThrow();
+            eq(tpGroup.get("canCheckout"), false);
+            @SuppressWarnings("unchecked")
+            var tpLine = ((List<Map<String, Object>>) tpGroup.get("lines")).get(0);
+            eq(tpLine.get("statusCode"), "SELLER_TYPE_NOT_ENABLED");
+            eq(tpLine.get("purchasable"), false);
+            var uncheckedTp = modeAFixture.cart.batchCart(BUYER, modeAFixture.key(),
+                    new Commands.CartBatchChange(
+                            List.of(new Commands.CartItemMutation(tpOffer.id(), 2, null, false)), cartVerInModeA));
+            var removedTp = modeAFixture.cart.cart(BUYER, modeAFixture.key(),
+                    new Commands.CartChange(tpOffer.id(), 0, uncheckedTp.version()));
+            final long cartVerAfterModeAClean = removedTp.version();
+
+            // Unfiltered catalog only exposes SELF_OPERATED WHOLESALE items
+            for (Object row : modeAFixture.query.catalog(null, null, null, null).items()) {
+                @SuppressWarnings("unchecked")
+                var map = (Map<String, Object>) row;
+                eq(map.get("scene"), "WHOLESALE");
+                eq(map.get("sellerType"), "SELF_OPERATED");
+            }
+            // SELF_OPERATED WHOLESALE checkout continues to work seamlessly
+            var selfOkQuote = modeAFixture.checkout.preview(BUYER, modeAFixture.key(),
+                    new Commands.Preview(List.of(new Commands.Selection(stdOffer.id(), 10, "")), delivery("SHIP")));
+            var selfOkOrd = modeAFixture.checkout.place(BUYER, modeAFixture.key(),
+                    new Commands.PlaceOrder(selfOkQuote.id()));
+            eq(selfOkOrd.state(), "PENDING_PAYMENT");
+
+            // ENABLED_SCENES=CLEARANCE + ALLOWED_SELLER_TYPES=SELF_OPERATED disables WHOLESALE & blocks 3P clearance quote/apt
+            var clearanceOnlySettings = new Settings(false, Set.of("GENERAL", "EQUIPMENT", "PACKAGING"), true, true,
+                    "LOCAL_TEST_ONLY", "LOCAL_TEST_ONLY", Duration.ofMinutes(30), Duration.ofMinutes(5),
+                    Duration.ofDays(7), Duration.ofHours(72),
+                    Set.of(MarketScene.CLEARANCE), Set.of(SellerType.SELF_OPERATED), true);
+            var clearanceOnlyFixture = new Fixture(f.db, clearanceOnlySettings);
+            reject("SCENE_NOT_ENABLED", () -> clearanceOnlyFixture.cart.cart(BUYER, clearanceOnlyFixture.key(),
+                    new Commands.CartChange(stdOffer.id(), 10, cartVerAfterModeAClean)));
+            reject("SCENE_NOT_ENABLED", () -> clearanceOnlyFixture.checkout.preview(BUYER, clearanceOnlyFixture.key(),
+                    new Commands.Preview(List.of(new Commands.Selection(stdOffer.id(), 10, "")), delivery("SHIP"))));
+            reject("SELLER_TYPE_NOT_ENABLED", () -> clearanceOnlyFixture.quotations.requestQuote(BUYER,
+                    clearanceOnlyFixture.key(), new Commands.QuoteRequest(tpLot.id(), 1, "禁向第三方询价")));
+            reject("SELLER_TYPE_NOT_ENABLED", () -> clearanceOnlyFixture.appointments.appointment(BUYER,
+                    clearanceOnlyFixture.key(),
+                    new Commands.AppointmentCreate(tpLot.id(), f.time.instant().plus(Duration.ofHours(5)), "禁向第三方预约")));
         });
         System.out.println("RESULT passed=" + passed + " failed=" + failed);
         if (failed > 0)

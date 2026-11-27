@@ -162,6 +162,12 @@ public final class CaseSupport {
     public void requireCategory(ReadRepository tx, String code, String scene) {
         validation.requireCategory(tx, code, scene);
     }
+    public void requireSceneEnabled(String scene) {
+        validation.requireSceneEnabled(scene);
+    }
+    public void requireSellerTypeAllowed(SellerType sellerType) {
+        validation.requireSellerTypeAllowed(sellerType);
+    }
     public void evidence(ReadRepository tx, Actor actor, List<String> ids) {
         validation.evidence(tx, actor, ids);
     }

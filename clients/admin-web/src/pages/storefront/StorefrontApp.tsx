@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type {
   CategoryOption,
   LiveUser,
@@ -27,12 +35,41 @@ import { storefrontApi, translateStorefrontError } from "./storefrontApi";
 import { SfIcon } from "./StorefrontIcons";
 import { StorefrontHeader } from "./StorefrontHeader";
 import { CatalogGrid } from "./CatalogGrid";
-import { ProductDetailModal } from "./ProductDetailModal";
-import { ShopView } from "./ShopView";
-import { CartDrawer } from "./CartDrawer";
-import { CheckoutModal } from "./CheckoutModal";
-import { BuyerCenterView } from "./BuyerCenterView";
-import { StorefrontAuthModal, StorefrontOpenShopModal } from "../Buyer";
+
+const ProductDetailModal = lazy(() =>
+  import("./ProductDetailModal").then((m) => ({
+    default: m.ProductDetailModal,
+  })),
+);
+const ShopView = lazy(() =>
+  import("./ShopView").then((m) => ({ default: m.ShopView })),
+);
+const CartDrawer = lazy(() =>
+  import("./CartDrawer").then((m) => ({ default: m.CartDrawer })),
+);
+const CheckoutModal = lazy(() =>
+  import("./CheckoutModal").then((m) => ({ default: m.CheckoutModal })),
+);
+const BuyerCenterView = lazy(() =>
+  import("./BuyerCenterView").then((m) => ({ default: m.BuyerCenterView })),
+);
+const StorefrontAuthModal = lazy(() =>
+  import("../Buyer").then((m) => ({ default: m.StorefrontAuthModal })),
+);
+const StorefrontOpenShopModal = lazy(() =>
+  import("../Buyer").then((m) => ({ default: m.StorefrontOpenShopModal })),
+);
+
+function StorefrontRouteFallback() {
+  return (
+    <div className="sf-container sf-cold-loading-wrap">
+      <div className="sf-state-box">
+        <div className="sf-spinner" />
+        <p>加载中…</p>
+      </div>
+    </div>
+  );
+}
 
 const EMPTY_STATS: BuyerLiveStats = {
   pendingPay: 0,
@@ -858,29 +895,31 @@ export function StorefrontApp({
       <main className="sf-main">
         {pageView === "product" ? (
           detailItem ? (
-            <ProductDetailModal
-              initialItem={detailItem}
-              initialAction={detailInitialAction}
-              categories={categories}
-              isLoggedIn={Boolean(user)}
-              onClose={handleCloseProductDetail}
-              onGoHome={navigateToMarketHome}
-              onSelectCategory={(code) => {
-                setSelectedCategory(code);
-                navigateToMarketHome();
-              }}
-              onOpenShop={openShopPage}
-              onBuyNow={handleBuyNow}
-              onAddBatchToCart={handleAddBatchToCart}
-              onActiveListingChange={handleActiveListingChange}
-              onRequireLogin={(afterLogin) =>
-                requireLogin(() => afterLogin(), "请先登录会员账号后继续操作")
-              }
-              onOpenMyQuotes={(subTab = "quotes") =>
-                handleOpenBuyerCenter("quotes", "ALL", subTab)
-              }
-              onNotify={onNotify}
-            />
+            <Suspense fallback={<StorefrontRouteFallback />}>
+              <ProductDetailModal
+                initialItem={detailItem}
+                initialAction={detailInitialAction}
+                categories={categories}
+                isLoggedIn={Boolean(user)}
+                onClose={handleCloseProductDetail}
+                onGoHome={navigateToMarketHome}
+                onSelectCategory={(code) => {
+                  setSelectedCategory(code);
+                  navigateToMarketHome();
+                }}
+                onOpenShop={openShopPage}
+                onBuyNow={handleBuyNow}
+                onAddBatchToCart={handleAddBatchToCart}
+                onActiveListingChange={handleActiveListingChange}
+                onRequireLogin={(afterLogin) =>
+                  requireLogin(() => afterLogin(), "请先登录会员账号后继续操作")
+                }
+                onOpenMyQuotes={(subTab = "quotes") =>
+                  handleOpenBuyerCenter("quotes", "ALL", subTab)
+                }
+                onNotify={onNotify}
+              />
+            </Suspense>
           ) : coldProductLoading ? (
             <div className="sf-container sf-cold-loading-wrap">
               <div className="sf-state-box">
@@ -890,45 +929,44 @@ export function StorefrontApp({
             </div>
           ) : null
         ) : pageView === "shop" && activeShopId ? (
-          <ShopView
-            merchantId={activeShopId}
-            categories={categories}
-            onBackToMarket={navigateToMarketHome}
-            onSelectProduct={openProductDetailPage}
-            onQuickAddToCart={handleQuickAddToCart}
-          />
+          <Suspense fallback={<StorefrontRouteFallback />}>
+            <ShopView
+              merchantId={activeShopId}
+              categories={categories}
+              onBackToMarket={navigateToMarketHome}
+              onSelectProduct={openProductDetailPage}
+              onQuickAddToCart={handleQuickAddToCart}
+            />
+          </Suspense>
         ) : pageView === "buyer-center" ? (
           effectiveSessionChecking ? (
-            <div className="sf-container sf-cold-loading-wrap">
-              <div className="sf-state-box">
-                <div className="sf-spinner" />
-                <p>加载中…</p>
-              </div>
-            </div>
+            <StorefrontRouteFallback />
           ) : user ? (
-            <BuyerCenterView
-              key={buyerCenterRefreshKey}
-              userId={user.id}
-              activeTab={buyerTab}
-              initialOrderBucket={buyerOrderBucket}
-              initialInquirySubTab={buyerInquirySubTab}
-              highlightOrderId={highlightOrderId}
-              onTabChange={handleBuyerTabChange}
-              onBackToMarket={navigateToMarketHome}
-              onOpenShop={openShopPage}
-              onOpenProductById={(listingId) => {
-                void handleOpenProductById(listingId);
-              }}
-              onPayOrder={(order) => {
-                setCheckoutState({ initialOrder: order });
-              }}
-              onCheckoutWithQuote={(selections) => {
-                setCheckoutState({ selections, fromCart: false });
-              }}
-              onReorder={handleReorder}
-              onDataChanged={() => void refreshBuyerStats()}
-              onNotify={onNotify}
-            />
+            <Suspense fallback={<StorefrontRouteFallback />}>
+              <BuyerCenterView
+                key={buyerCenterRefreshKey}
+                userId={user.id}
+                activeTab={buyerTab}
+                initialOrderBucket={buyerOrderBucket}
+                initialInquirySubTab={buyerInquirySubTab}
+                highlightOrderId={highlightOrderId}
+                onTabChange={handleBuyerTabChange}
+                onBackToMarket={navigateToMarketHome}
+                onOpenShop={openShopPage}
+                onOpenProductById={(listingId) => {
+                  void handleOpenProductById(listingId);
+                }}
+                onPayOrder={(order) => {
+                  setCheckoutState({ initialOrder: order });
+                }}
+                onCheckoutWithQuote={(selections) => {
+                  setCheckoutState({ selections, fromCart: false });
+                }}
+                onReorder={handleReorder}
+                onDataChanged={() => void refreshBuyerStats()}
+                onNotify={onNotify}
+              />
+            </Suspense>
           ) : (
             <div className="sf-container sf-cold-loading-wrap">
               <div className="sf-state-box">
@@ -1065,96 +1103,110 @@ export function StorefrontApp({
         </div>
       </footer>
 
-      <CartDrawer
-        open={cartOpen}
-        isLoggedIn={Boolean(user)}
-        cart={cart}
-        loading={cartLoading}
-        onClose={() => setCartOpen(false)}
-        onCartUpdated={setCart}
-        onReloadCart={refreshCart}
-        onOpenShop={(merchantId) => {
-          setCartOpen(false);
-          openShopPage(merchantId);
-        }}
-        onOpenProductById={(listingId) => {
-          void handleOpenProductById(listingId);
-        }}
-        onCheckoutGroup={(_merchantId, selections) => {
-          setCartOpen(false);
-          setCheckoutState({ selections, fromCart: true });
-        }}
-        onOpenAuth={() => {
-          setCartOpen(false);
-          setAuthModal({
-            open: true,
-            mode: "login",
-            prompt: "登录后即可同步进货单与阶梯批价",
-          });
-        }}
-        onNotify={onNotify}
-      />
-
-      {checkoutState && (
-        <CheckoutModal
-          user={user}
-          selections={checkoutState.selections}
-          fromCart={checkoutState.fromCart}
-          initialOrder={checkoutState.initialOrder}
-          onClose={() => setCheckoutState(null)}
-          onOrderCreated={() => {
-            void refreshCatalog(false);
-            void refreshCart();
-            void refreshBuyerStats();
-            setBuyerCenterRefreshKey((n) => n + 1);
-          }}
-          onOrderPaid={() => {
-            void refreshCatalog(false);
-            void refreshBuyerStats();
-            setBuyerCenterRefreshKey((n) => n + 1);
-          }}
-          onViewOrderInCenter={(orderId) => {
-            setCheckoutState(null);
-            setHighlightOrderId(orderId);
-            setBuyerTab("orders");
-            setBuyerOrderBucket("ALL");
-            setBuyerCenterRefreshKey((n) => n + 1);
-            setPageView("buyer-center");
-            pushStorefrontHash("#market/buyer/orders");
-            window.scrollTo(0, 0);
-          }}
-          onNotify={onNotify}
-        />
+      {cartOpen && (
+        <Suspense fallback={null}>
+          <CartDrawer
+            open={cartOpen}
+            isLoggedIn={Boolean(user)}
+            cart={cart}
+            loading={cartLoading}
+            onClose={() => setCartOpen(false)}
+            onCartUpdated={setCart}
+            onReloadCart={refreshCart}
+            onOpenShop={(merchantId) => {
+              setCartOpen(false);
+              openShopPage(merchantId);
+            }}
+            onOpenProductById={(listingId) => {
+              void handleOpenProductById(listingId);
+            }}
+            onCheckoutGroup={(_merchantId, selections) => {
+              setCartOpen(false);
+              setCheckoutState({ selections, fromCart: true });
+            }}
+            onOpenAuth={() => {
+              setCartOpen(false);
+              setAuthModal({
+                open: true,
+                mode: "login",
+                prompt: "登录后即可同步进货单与阶梯批价",
+              });
+            }}
+            onNotify={onNotify}
+          />
+        </Suspense>
       )}
 
-      <StorefrontAuthModal
-        open={authModal.open}
-        initialMode={authModal.mode}
-        promptText={authModal.prompt}
-        onClose={() => {
-          pendingAfterLoginRef.current = null;
-          setAuthModal({ open: false, mode: "login", prompt: "" });
-          if (pageView === "buyer-center" && !user) {
-            setPageView("market");
-            replaceStorefrontHash("#market");
-          }
-        }}
-        onLoggedIn={handleAuthSuccess}
-      />
+      {checkoutState && (
+        <Suspense fallback={null}>
+          <CheckoutModal
+            user={user}
+            selections={checkoutState.selections}
+            fromCart={checkoutState.fromCart}
+            initialOrder={checkoutState.initialOrder}
+            onClose={() => setCheckoutState(null)}
+            onOrderCreated={() => {
+              void refreshCatalog(false);
+              void refreshCart();
+              void refreshBuyerStats();
+              setBuyerCenterRefreshKey((n) => n + 1);
+            }}
+            onOrderPaid={() => {
+              void refreshCatalog(false);
+              void refreshBuyerStats();
+              setBuyerCenterRefreshKey((n) => n + 1);
+            }}
+            onViewOrderInCenter={(orderId) => {
+              setCheckoutState(null);
+              setHighlightOrderId(orderId);
+              setBuyerTab("orders");
+              setBuyerOrderBucket("ALL");
+              setBuyerCenterRefreshKey((n) => n + 1);
+              setPageView("buyer-center");
+              pushStorefrontHash("#market/buyer/orders");
+              window.scrollTo(0, 0);
+            }}
+            onNotify={onNotify}
+          />
+        </Suspense>
+      )}
 
-      <StorefrontOpenShopModal
-        open={openShopModal}
-        user={user}
-        onClose={() => setOpenShopModal(false)}
-        onApplied={(updatedUser) => {
-          setOpenShopModal(false);
-          onUserChange(updatedUser);
-          if ((updatedUser.merchants?.length ?? 0) > 0) {
-            onSwitchWorkspace("merchant");
-          }
-        }}
-        onNotify={onNotify}
-      />
+      {authModal.open && (
+        <Suspense fallback={null}>
+          <StorefrontAuthModal
+            open={authModal.open}
+            initialMode={authModal.mode}
+            promptText={authModal.prompt}
+            onClose={() => {
+              pendingAfterLoginRef.current = null;
+              setAuthModal({ open: false, mode: "login", prompt: "" });
+              if (pageView === "buyer-center" && !user) {
+                setPageView("market");
+                replaceStorefrontHash("#market");
+              }
+            }}
+            onLoggedIn={handleAuthSuccess}
+          />
+        </Suspense>
+      )}
+
+      {openShopModal && (
+        <Suspense fallback={null}>
+          <StorefrontOpenShopModal
+            open={openShopModal}
+            user={user}
+            onClose={() => setOpenShopModal(false)}
+            onApplied={(updatedUser) => {
+              setOpenShopModal(false);
+              onUserChange(updatedUser);
+              if ((updatedUser.merchants?.length ?? 0) > 0) {
+                onSwitchWorkspace("merchant");
+              }
+            }}
+            onNotify={onNotify}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

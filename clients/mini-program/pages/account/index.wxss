@@ -1,0 +1,58 @@
+.account-gap {
+  margin: 12rpx 0 18rpx;
+  line-height: 1.6;
+}
+
+.account-success-card {
+  border: 2rpx solid #00a870;
+  background: #f2fff9;
+}
+
+.account-link-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 20rpx 0;
+  border-top: 1rpx solid #f2f3f5;
+  font-size: 26rpx;
+  color: #1f2329;
+}
+
+.account-danger-card {
+  border: 1rpx solid #ffd8d6;
+}
+
+.account-danger-btn {
+  background: #fff5f5;
+  color: #d93025;
+  border: 1rpx solid #ffb8b3;
+  border-radius: 14rpx;
+  font-size: 26rpx;
+  font-weight: 600;
+}
+
+.account-confirm-box {
+  margin-top: 12rpx;
+  padding: 20rpx;
+  border-radius: 14rpx;
+  background: #fff8f7;
+}
+
+.account-confirm-tip {
+  font-size: 24rpx;
+  font-weight: 600;
+  color: #b3261e;
+  margin-bottom: 12rpx;
+}
+
+.account-confirm-actions {
+  margin-top: 16rpx;
+}
+
+.account-danger-solid {
+  background: #d93025;
+  color: #ffffff;
+  border-radius: 14rpx;
+  font-size: 26rpx;
+  font-weight: 600;
+}
