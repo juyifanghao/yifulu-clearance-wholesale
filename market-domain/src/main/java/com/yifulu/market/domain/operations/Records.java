@@ -31,7 +31,14 @@ public final class Records {
     public record Evidence(String id, long version, String ownerId, String mediaType, String sha256, long sizeBytes,
             String storageKey, String purpose, Instant createdAt) implements Aggregate {}
     public record Appointment(String id, long version, String ownerId, String merchantId, String lotId,
-            Instant requestedAt, String message, String state, String reply) implements Aggregate {}
+            Instant requestedAt, String message, String state, String reply) implements Aggregate {
+        public Appointment cancel() {
+            com.yifulu.market.types.BusinessException.require(
+                    Set.of("REQUESTED", "ACCEPTED").contains(state), "INVALID_APPOINTMENT_STATE");
+            return new Appointment(id, version + 1, ownerId, merchantId, lotId, requestedAt, message, "CANCELLED",
+                    reply);
+        }
+    }
     public record Reconciliation(
             String id,
             long version,

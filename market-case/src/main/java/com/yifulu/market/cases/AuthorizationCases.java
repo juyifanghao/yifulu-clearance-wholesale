@@ -35,7 +35,18 @@ public final class AuthorizationCases {
                         }
                         cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
                     } while (cursor != null);
-                    var role = new RoleDefinition(s.id("role"), 0, command.scopeType(), scopeId, command.code(),
+                    String roleId = s.id("role");
+                    String claimKey = s.security.hash(command.scopeType() + "|" + scopeId + "|" + command.code());
+                    require(tx.claimOwner("roleCode", claimKey).isEmpty(), "ROLE_CODE_CONFLICT");
+                    try {
+                        tx.claim("roleCode", claimKey, roleId);
+                    } catch (com.yifulu.market.types.BusinessException ex) {
+                        if ("UNIQUE_CLAIM_CONFLICT".equals(ex.code())) {
+                            throw new com.yifulu.market.types.BusinessException("ROLE_CODE_CONFLICT");
+                        }
+                        throw ex;
+                    }
+                    var role = new RoleDefinition(roleId, 0, command.scopeType(), scopeId, command.code(),
                             command.name(), command.permissions(), true);
                     tx.save(role, -1);
                     s.bumpPermissionRevision(tx, command.scopeType(), scopeId);
@@ -73,8 +84,8 @@ public final class AuthorizationCases {
                     }
                 },
                 tx -> {
+                    var lockedUser = tx.getForUpdate(UserAccount.class, command.userId());
                     if (command.enabled()) {
-                        var lockedUser = tx.getForUpdate(UserAccount.class, command.userId());
                         require(lockedUser.enabled(), "ACCOUNT_DISABLED");
                     }
                     var role = tx.get(RoleDefinition.class, command.roleId());
@@ -96,25 +107,47 @@ public final class AuthorizationCases {
                         tx.getForUpdate(RoleDefinition.class, role.id());
                         require(hasOtherActiveAdmin(tx, role.id(), command.userId()), "LAST_ADMIN_CANNOT_BE_REMOVED");
                     }
-                    Optional<RoleBinding> existing = Optional.empty();
+                    var matching = new ArrayList<RoleBinding>();
                     String cursor = null;
                     do {
                         var page = tx.query(RoleBinding.class,
                                 new Repository.Query(command.userId(), scopeId, null, cursor, 100));
-                        existing = page.stream().filter(x -> x.roleId().equals(role.id())).findFirst();
-                        cursor = existing.isEmpty() && page.size() == 100 ? page.get(page.size() - 1).id() : null;
+                        for (var x : page) {
+                            if (x.roleId().equals(role.id())
+                                    && x.scopeType().equals(command.scopeType())
+                                    && x.scopeId().equals(scopeId)) {
+                                matching.add(x);
+                            }
+                        }
+                        cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
                     } while (cursor != null);
+                    String detBindingId = PermissionCatalog.isPreset(role.scopeType(), role.code())
+                            && role.id().equals(presetRoleId(role.scopeType(), scopeId, role.code()))
+                                    ? presetBindingId(command.userId(), role.scopeType(), scopeId, role.code())
+                                    : roleBindingId(command.userId(), command.scopeType(), scopeId, role.id());
                     RoleBinding next;
-                    if (existing.isPresent()) {
-                        var old = existing.get();
-                        next = old.enable(command.enabled());
-                        tx.save(next, old.version());
-                    } else {
-                        next = new RoleBinding(s.id("binding"), 0, command.userId(), command.scopeType(), scopeId,
-                                role.id(), command.enabled());
+                    if (!matching.isEmpty()) {
+                        var primary = matching.get(0);
+                        next = primary.enabled() == command.enabled() ? primary : primary.enable(command.enabled());
+                        if (next != primary) {
+                            tx.save(next, primary.version());
+                        }
+                        for (int i = 1; i < matching.size(); i++) {
+                            var dup = matching.get(i);
+                            if (dup.enabled()) {
+                                tx.save(dup.enable(false), dup.version());
+                            }
+                        }
+                        s.bumpPermissionRevision(tx, command.scopeType(), scopeId);
+                    } else if (command.enabled()) {
+                        next = new RoleBinding(detBindingId, 0, command.userId(), command.scopeType(), scopeId,
+                                role.id(), true);
                         tx.save(next, -1);
+                        s.bumpPermissionRevision(tx, command.scopeType(), scopeId);
+                    } else {
+                        next = new RoleBinding(detBindingId, 0, command.userId(), command.scopeType(), scopeId,
+                                role.id(), false);
                     }
-                    s.bumpPermissionRevision(tx, command.scopeType(), scopeId);
                     s.emit(tx, actor, command.enabled() ? "RoleBound" : "RoleUnbound", next);
                     return next;
                 });
@@ -233,8 +266,8 @@ public final class AuthorizationCases {
                 if (!PermissionCatalog.isPreset(scopeType, code)) {
                     continue;
                 }
-                seen.add(code);
-                boolean enabled = desired.contains(code);
+                boolean firstSeen = seen.add(code);
+                boolean enabled = firstSeen && desired.contains(code);
                 if (binding.enabled() != enabled) {
                     tx.save(binding.enable(enabled), binding.version());
                     changed++;
@@ -286,6 +319,10 @@ public final class AuthorizationCases {
 
     private String presetBindingId(String userId, String scopeType, String scopeId, String code) {
         return "bind_" + s.security.hash(userId + "|" + scopeType + "|" + scopeId + "|" + code).substring(0, 40);
+    }
+
+    private String roleBindingId(String userId, String scopeType, String scopeId, String roleId) {
+        return "bind_" + s.security.hash(userId + "|" + scopeType + "|" + scopeId + "|ROLE|" + roleId).substring(0, 40);
     }
 
     private void authorizeRole(Repository tx, Actor actor, String roleId) {

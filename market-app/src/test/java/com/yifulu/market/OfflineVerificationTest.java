@@ -7,5 +7,6 @@ class OfflineVerificationTest {
     void domainCasesAndCrypto() throws Exception {
         CoreVerification.main(new String[0]);
         WechatVerification.main(new String[0]);
+        Round4TradeAuthVerification.main(new String[0]);
     }
 }

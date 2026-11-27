@@ -26,7 +26,7 @@ print(generated.stdout.strip())
 if generated.returncode:sys.exit(generated.returncode)
 
 combined=[];exit_code=0;suites={}
-for suite,name in [('CoreVerification','core'),('WechatVerification','wechat')]:
+for suite,name in [('CoreVerification','core'),('WechatVerification','wechat'),('Round4TradeAuthVerification','round4-trade-auth')]:
     r=subprocess.run(['java','-Dfile.encoding=UTF-8','-Dsun.stdout.encoding=UTF-8','-Dsun.stderr.encoding=UTF-8','-ea','-cp',str(BUILD),'com.yifulu.market.verification.'+suite],cwd=ROOT,text=True,encoding='utf-8',errors='replace',stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
     (LOG/(name+'-verification.log')).write_text(r.stdout,encoding='utf-8');print(r.stdout)
     suites[name]={'passed':sum(x.startswith('PASS ') for x in r.stdout.splitlines()),'failed':sum(x.startswith('FAIL ') for x in r.stdout.splitlines()),'exit_code':r.returncode}

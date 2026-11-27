@@ -612,6 +612,7 @@ export function appointmentStateInfo(state: string | undefined | null): {
 } {
   if (state === "ACCEPTED") return { label: "已确认接待", tone: "green" };
   if (state === "DECLINED") return { label: "已婉拒", tone: "muted" };
+  if (state === "CANCELLED") return { label: "已取消", tone: "muted" };
   return { label: "待商家确认", tone: "orange" };
 }
 

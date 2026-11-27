@@ -126,6 +126,10 @@
         <text style="font-weight:700">商家回复：</text>
         <text>{{item.reply}}</text>
       </view>
+
+      <view wx:if="{{item.canCancel}}" class="card-actions">
+        <view class="btn btn-sm btn-ghost" data-id="{{item.id}}" bindtap="cancelAppointment">取消预约</view>
+      </view>
     </view>
   </block>
 

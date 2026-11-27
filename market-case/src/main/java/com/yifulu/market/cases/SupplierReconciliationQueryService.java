@@ -37,6 +37,10 @@ public final class SupplierReconciliationQueryService {
                 resolvedSupplier = Checks.text(resolvedSupplier, "SUPPLIER_ID", 80);
             }
 
+            if (from != null && to != null) {
+                com.yifulu.market.types.BusinessException.require(!to.isBefore(from), "INVALID_TIME_RANGE");
+            }
+
             var supplierNames = new HashMap<String, String>();
             String sCursor = null;
             do {
@@ -59,7 +63,8 @@ public final class SupplierReconciliationQueryService {
             } while (shCursor != null);
 
             var rows = new ArrayList<Map<String, Object>>();
-            long totalOrderedQty = 0, totalShippedQty = 0, totalReceivedQty = 0;
+            long totalOrderedQty = 0, totalShippedQty = 0, totalReceivedQty = 0, totalRefundedQty = 0;
+            long totalNetShippedQty = 0, totalNetReceivedQty = 0;
             long totalShippedCostCents = 0, totalReceivedCostCents = 0;
             int refundedOrderCount = 0;
 
@@ -70,7 +75,7 @@ public final class SupplierReconciliationQueryService {
                 for (var d : page) {
                     if (from != null && d.createdAt().isBefore(from))
                         continue;
-                    if (to != null && d.createdAt().isAfter(to))
+                    if (to != null && !d.createdAt().isBefore(to))
                         continue;
                     var orderOpt = tx.find(TradeOrder.class, d.orderId());
                     String orderState = orderOpt.map(TradeOrder::state).orElse("UNKNOWN");
@@ -78,6 +83,13 @@ public final class SupplierReconciliationQueryService {
                     long refundedCents = orderOpt.map(o -> o.refundBudget().refunded()).orElse(0L);
                     long heldRefundCents = orderOpt.map(o -> o.refundBudget().held()).orElse(0L);
                     Map<String, Integer> orderReceived = orderOpt.map(TradeOrder::received).orElse(Map.of());
+                    Map<String, Integer> paidRefundQty = orderOpt.map(o -> o.refundBudget().paidQty()).orElse(Map.of());
+                    Map<String, Integer> unshippedRefundQty = orderOpt
+                            .map(o -> o.refundBudget().unshippedRefundedQty())
+                            .orElse(Map.of());
+                    Map<String, Integer> inTransitRefundQty = orderOpt
+                            .map(o -> o.refundBudget().inTransitRefundedQty())
+                            .orElse(Map.of());
                     if (refundedCents > 0 || heldRefundCents > 0)
                         refundedOrderCount++;
 
@@ -92,13 +104,31 @@ public final class SupplierReconciliationQueryService {
                         int ordered = line.quantity();
                         int shipped = d.shipped().getOrDefault(line.lineId(), 0);
                         int received = Math.min(ordered, orderReceived.getOrDefault(line.lineId(), 0));
-                        long unitCost = line.supplierCostCents() == null ? 0L : line.supplierCostCents();
-                        long shippedCost = Math.multiplyExact(unitCost, shipped);
-                        long receivedCost = Math.multiplyExact(unitCost, received);
+                        int refundedQty = paidRefundQty.getOrDefault(line.lineId(), 0);
+                        int unshippedRefunded = unshippedRefundQty.getOrDefault(line.lineId(), 0);
+                        int inTransitRefunded = inTransitRefundQty.getOrDefault(line.lineId(), 0);
+                        int postReceiptRefunded = Math.min(received,
+                                Math.max(0, refundedQty - unshippedRefunded - inTransitRefunded));
+                        int shippedDeduct = Math.min(shipped, inTransitRefunded + postReceiptRefunded);
+                        int netShipped = Math.max(0, shipped - shippedDeduct);
+                        int netReceived = Math.max(0, received - postReceiptRefunded);
+                        Long snappedLineCost = orderOpt
+                                .flatMap(o -> o.lines().stream()
+                                        .filter(ol -> ol.lineId().equals(line.lineId()))
+                                        .findFirst())
+                                .map(com.yifulu.market.domain.trade.OrderLine::supplierCostCents)
+                                .orElse(null);
+                        Long resolvedCostCents = snappedLineCost != null ? snappedLineCost : line.supplierCostCents();
+                        long unitCost = resolvedCostCents == null ? 0L : resolvedCostCents;
+                        long shippedCost = Math.multiplyExact(unitCost, netShipped);
+                        long receivedCost = Math.multiplyExact(unitCost, netReceived);
 
                         totalOrderedQty += ordered;
                         totalShippedQty += shipped;
                         totalReceivedQty += received;
+                        totalRefundedQty += refundedQty;
+                        totalNetShippedQty += netShipped;
+                        totalNetReceivedQty += netReceived;
                         totalShippedCostCents = Math.addExact(totalShippedCostCents, shippedCost);
                         totalReceivedCostCents = Math.addExact(totalReceivedCostCents, receivedCost);
 
@@ -115,9 +145,12 @@ public final class SupplierReconciliationQueryService {
                         row.put("orderedQty", ordered);
                         row.put("shippedQty", shipped);
                         row.put("receivedQty", received);
-                        row.put("unitCostCents", line.supplierCostCents());
-                        row.put("shippedCostCents", line.supplierCostCents() == null ? null : shippedCost);
-                        row.put("receivedCostCents", line.supplierCostCents() == null ? null : receivedCost);
+                        row.put("refundedQty", refundedQty);
+                        row.put("netShippedQty", netShipped);
+                        row.put("netReceivedQty", netReceived);
+                        row.put("unitCostCents", resolvedCostCents);
+                        row.put("shippedCostCents", resolvedCostCents == null ? null : shippedCost);
+                        row.put("receivedCostCents", resolvedCostCents == null ? null : receivedCost);
                         row.put("dispatchState", d.state());
                         row.put("orderState", orderState);
                         row.put("paymentState", paymentState);
@@ -136,6 +169,9 @@ public final class SupplierReconciliationQueryService {
             summary.put("orderedQty", totalOrderedQty);
             summary.put("shippedQty", totalShippedQty);
             summary.put("receivedQty", totalReceivedQty);
+            summary.put("refundedQty", totalRefundedQty);
+            summary.put("netShippedQty", totalNetShippedQty);
+            summary.put("netReceivedQty", totalNetReceivedQty);
             summary.put("estimatedShippedCostCents", totalShippedCostCents);
             summary.put("estimatedReceivedCostCents", totalReceivedCostCents);
             summary.put("refundedOrderCount", refundedOrderCount);
@@ -155,6 +191,7 @@ public final class SupplierReconciliationQueryService {
         var sb = new StringBuilder("\uFEFF");
         var headers = List.of("dispatchId", "merchantId", "supplierId", "supplierName", "orderId", "scene",
                 "lineId", "title", "supplierSkuCode", "orderedQty", "shippedQty", "receivedQty",
+                "refundedQty", "netShippedQty", "netReceivedQty",
                 "unitCostCents", "shippedCostCents", "receivedCostCents",
                 "dispatchState", "orderState", "paymentState", "refundedCents", "heldRefundCents",
                 "trackingSummary", "createdAt");

@@ -172,10 +172,11 @@ Page({
             thumb: (meta && meta.thumb) || "",
             requestedText: ui.timeText(a.requestedAt),
             stateText: ui.label("appointmentState", a.state) || state(a.state),
+            canCancel: a.state === "REQUESTED" || a.state === "ACCEPTED",
             stateTone:
               a.state === "ACCEPTED"
                 ? "done"
-                : a.state === "DECLINED"
+                : a.state === "DECLINED" || a.state === "CANCELLED"
                   ? "muted"
                   : "active",
           });
@@ -209,6 +210,28 @@ Page({
       await api.command("quotation.withdraw", { quotationId: id });
       if (typeof wx.showToast === "function") {
         wx.showToast({ title: "已撤回", icon: "none" });
+      }
+    }).then(() => {
+      if (!this.data.error) return this.load();
+    });
+  },
+  cancelAppointment(e) {
+    const id = e.currentTarget.dataset.id;
+    if (!id) return Promise.resolve();
+    return run(this, async () => {
+      if (typeof wx.showModal === "function") {
+        const confirm = await new Promise((resolve) =>
+          wx.showModal({
+            title: "确认取消预约？",
+            content: "取消后可重新发起看货预约。",
+            success: resolve,
+          }),
+        );
+        if (!confirm.confirm) return;
+      }
+      await api.command("appointment.cancel", { appointmentId: id });
+      if (typeof wx.showToast === "function") {
+        wx.showToast({ title: "已取消", icon: "none" });
       }
     }).then(() => {
       if (!this.data.error) return this.load();

@@ -69,6 +69,10 @@ export interface CommandsAppointmentCreate {
   requestedAt: string;
 }
 
+export interface CommandsAppointmentId {
+  appointmentId: string;
+}
+
 export interface CommandsAppointmentReply {
   accept: boolean;
   appointmentId: string;
@@ -403,6 +407,7 @@ export interface CommandsReturnGoods {
 
 export interface CommandsReturnInspect {
   afterSalesId: string;
+  approved?: boolean | null;
   note: string;
 }
 
@@ -629,6 +634,7 @@ export const COMMAND_NAMES = [
   "aftersales.return",
   "aftersales.review",
   "aftersales.withdraw",
+  "appointment.cancel",
   "appointment.reply",
   "appointment.request",
   "cart.batchChange",
@@ -706,6 +712,7 @@ export interface CommandPayloads {
   "aftersales.return": CommandsReturnGoods;
   "aftersales.review": CommandsAfterSalesReview;
   "aftersales.withdraw": CommandsAfterSalesId;
+  "appointment.cancel": CommandsAppointmentId;
   "appointment.reply": CommandsAppointmentReply;
   "appointment.request": CommandsAppointmentCreate;
   "cart.batchChange": CommandsCartBatchChange;

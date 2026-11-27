@@ -155,6 +155,7 @@ const enums = {
     REQUESTED: "待商家确认",
     ACCEPTED: "已确认接待",
     DECLINED: "已婉拒",
+    CANCELLED: "已取消",
   },
   cartStatus: {
     OK: "",

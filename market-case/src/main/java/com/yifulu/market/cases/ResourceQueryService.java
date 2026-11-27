@@ -38,14 +38,21 @@ public final class ResourceQueryService {
             Class<? extends Aggregate> type = ReadView.of(kind).type();
             Aggregate target = tx.get(type, id);
             access.authorizeResource(tx, actor, target, kind);
-            if (target instanceof TradeOrder order
-                    && !order.ownerId().equals(actor.userId())
-                    && !s.hasMerchantAny(
-                            tx,
-                            actor,
-                            order.merchantId(),
-                            Set.of("merchant.order.read", "merchant.order.ship", "merchant.pickup.verify"))) {
-                return maskOrder(order);
+            if (target instanceof TradeOrder order) {
+                boolean merchantReader = s.hasMerchantAny(
+                        tx,
+                        actor,
+                        order.merchantId(),
+                        Set.of("merchant.order.read", "merchant.order.ship", "merchant.pickup.verify"));
+                boolean canSeeSupplierCost = merchantReader
+                        || s.platformRoles(tx, actor).contains("ADMIN")
+                        || s.hasPlatformPermission(tx, actor, "platform.reconciliation.read");
+                if (!order.ownerId().equals(actor.userId()) && !merchantReader) {
+                    return maskOrder(order, !canSeeSupplierCost);
+                }
+                if (!canSeeSupplierCost) {
+                    return maskOrderSupplierCost(order);
+                }
             }
             if (target instanceof FulfillmentDispatch dispatch
                     && !s.platformRoles(tx, actor).contains("ADMIN")
@@ -160,6 +167,11 @@ public final class ResourceQueryService {
                 return true;
             };
 
+            boolean maskBuyerCost = view.equals("orders")
+                    && !"merchant".equals(scope)
+                    && !s.platformRoles(tx, actor).contains("ADMIN")
+                    && !s.hasPlatformPermission(tx, actor, "platform.reconciliation.read");
+
             ReadPage page = scanFiltered(
                     tx,
                     type,
@@ -169,7 +181,9 @@ public final class ResourceQueryService {
                     cursor,
                     DEFAULT_PAGE_LIMIT,
                     predicate,
-                    row -> maskPlatformOrder ? maskOrder((TradeOrder) row) : row);
+                    row -> maskPlatformOrder
+                            ? maskOrder((TradeOrder) row, maskBuyerCost)
+                            : (maskBuyerCost ? maskOrderSupplierCost((TradeOrder) row) : row));
             if (!enrich || page.items().isEmpty()) {
                 return page;
             }
@@ -388,14 +402,21 @@ public final class ResourceQueryService {
     }
 
     private TradeOrder maskOrder(TradeOrder order) {
+        return maskOrder(order, true);
+    }
+
+    private TradeOrder maskOrder(TradeOrder order, boolean hideSupplierCost) {
         var delivery = order.delivery();
+        var maskedLines = hideSupplierCost
+                ? order.lines().stream().map(com.yifulu.market.domain.trade.OrderLine::withoutSupplierCost).toList()
+                : order.lines();
         return new TradeOrder(
                 order.id(),
                 order.version(),
                 order.ownerId(),
                 order.merchantId(),
                 order.scene(),
-                order.lines(),
+                maskedLines,
                 order.goodsCents(),
                 order.freightCents(),
                 order.totalCents(),
@@ -408,6 +429,31 @@ public final class ResourceQueryService {
                         delivery.pickupPointName(),
                         delivery.pickupPointPhone(),
                         delivery.pickupPointHours()),
+                order.payeeRef(),
+                order.state(),
+                order.paymentState(),
+                order.shipped(),
+                order.received(),
+                order.refundBudget(),
+                order.createdAt(),
+                order.expiresAt());
+    }
+
+    private TradeOrder maskOrderSupplierCost(TradeOrder order) {
+        boolean anyCost = order.lines().stream().anyMatch(l -> l.supplierCostCents() != null);
+        if (!anyCost)
+            return order;
+        return new TradeOrder(
+                order.id(),
+                order.version(),
+                order.ownerId(),
+                order.merchantId(),
+                order.scene(),
+                order.lines().stream().map(com.yifulu.market.domain.trade.OrderLine::withoutSupplierCost).toList(),
+                order.goodsCents(),
+                order.freightCents(),
+                order.totalCents(),
+                order.delivery(),
                 order.payeeRef(),
                 order.state(),
                 order.paymentState(),

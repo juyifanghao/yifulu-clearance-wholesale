@@ -207,7 +207,7 @@ public final class FulfillmentCases {
             if (optDispatchId.isPresent()) {
                 dispatchId = optDispatchId.get();
                 var dispatch = tx.getForUpdate(FulfillmentDispatch.class, dispatchId);
-                var nextDispatch = dispatch.recordShipped(quantities, order.refundBudget().paidQty());
+                var nextDispatch = dispatch.recordShipped(quantities, order.refundBudget().unshippedRefundedQty());
                 tx.save(nextDispatch, dispatch.version());
             }
         }
@@ -278,6 +278,8 @@ public final class FulfillmentCases {
             require(shipment.method() == DeliveryMethod.PICKUP
                     && shipment.state().equals("READY")
                     && s.now().isBefore(shipment.pickupExpiresAt()), "PICKUP_CODE_UNAVAILABLE");
+            var order = tx.get(TradeOrder.class, shipment.orderId());
+            validatePickupOrderState(order, shipment);
             return s.security.pickupCode(shipment.id());
         });
     }
@@ -333,9 +335,10 @@ public final class FulfillmentCases {
                 if (matched == null) {
                     throw new BusinessException("INVALID_PICKUP_CODE");
                 }
+                require(matched.state().equals("READY"), "PICKUP_ALREADY_USED_OR_UNAVAILABLE");
                 require(s.now().isBefore(matched.pickupExpiresAt()), "PICKUP_CODE_EXPIRED");
                 var order = tx.get(TradeOrder.class, matched.orderId());
-                require(order.refundBudget().held() == 0, "AFTERSALES_BLOCKS_HANDOVER");
+                validatePickupOrderState(order, matched);
                 var lines = new ArrayList<Map<String, Object>>();
                 for (var line : order.lines()) {
                     Integer shipmentQty = matched.quantities().get(line.lineId());
@@ -392,7 +395,9 @@ public final class FulfillmentCases {
                         var peek = tx.get(Shipment.class, c.shipmentId());
                         var order = tx.getForUpdate(TradeOrder.class, peek.orderId());
                         var old = tx.getForUpdate(Shipment.class, c.shipmentId());
-                        require(order.refundBudget().held() == 0, "AFTERSALES_BLOCKS_HANDOVER");
+                        require(old.method() == DeliveryMethod.PICKUP && old.state().equals("READY"),
+                                "PICKUP_ALREADY_USED_OR_UNAVAILABLE");
+                        validatePickupOrderState(order, old);
                         Shipment next = old.handover(s.security.hash(normalizedCode), s.now());
                         var completed = order.receiveDelta(old.quantities());
                         tx.save(next, old.version());
@@ -451,6 +456,17 @@ public final class FulfillmentCases {
         list.removeIf(item -> nowMs - item.timestampMs >= PICKUP_WINDOW_MS);
         if (list.isEmpty()) {
             pickupFailures.remove(key);
+        }
+    }
+
+    private static void validatePickupOrderState(TradeOrder order, Shipment shipment) {
+        require(order.refundBudget().held() == 0, "AFTERSALES_BLOCKS_HANDOVER");
+        require(order.state().equals("ACTIVE"), "ORDER_NOT_ACTIVE");
+        for (var e : shipment.quantities().entrySet()) {
+            var line = order.line(e.getKey());
+            int received = order.received().getOrDefault(line.lineId(), 0);
+            int unshippedRefunded = order.refundBudget().unshippedRefundedQty().getOrDefault(line.lineId(), 0);
+            require(Math.addExact(received, e.getValue()) <= line.quantity() - unshippedRefunded, "OVER_RECEIPT");
         }
     }
 }

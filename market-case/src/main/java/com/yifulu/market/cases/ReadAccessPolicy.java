@@ -15,6 +15,8 @@ public final class ReadAccessPolicy {
 
     private static final Set<String> BUYER_VIEWS = Set.of("listings", "inventory", "offers", "lots", "mixed", "reviews",
             "storefronts", "pickupPoints", "categories", "suppliers", "dispatches", "wechatShipping");
+    private static final Set<String> NO_OWNER_FAST_PATH_KINDS = Set.of(
+            "suppliers", "dispatches", "reviews", "reconciliation", "audit", "outbox", "roles", "roleBindings");
     private final CaseSupport s;
 
     public ReadAccessPolicy(CaseSupport support) {
@@ -96,10 +98,10 @@ public final class ReadAccessPolicy {
     }
 
     public void authorizeResource(ReadRepository tx, Actor actor, Aggregate target, String kind) {
-        if (!Set.of("suppliers", "dispatches").contains(kind) && target.ownerId().equals(actor.userId())) {
+        s.user(tx, actor);
+        if (!NO_OWNER_FAST_PATH_KINDS.contains(kind) && target.ownerId().equals(actor.userId())) {
             return;
         }
-        s.user(tx, actor);
         if (s.platformRoles(tx, actor).contains("ADMIN")) {
             return;
         }

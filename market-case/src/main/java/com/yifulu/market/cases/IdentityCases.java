@@ -129,9 +129,7 @@ public final class IdentityCases {
     public UserAccount grant(Actor actor, String key, Commands.RoleChange cmd) {
         return s.write(actor, "GrantRoles", key, cmd, UserAccount.class, tx -> s.role(tx, actor, "ADMIN"), tx -> {
             require(Set.of("REVIEWER", "FINANCE", "SUPPORT").containsAll(cmd.roles()), "INVALID_PLATFORM_ROLES");
-            var user = !cmd.roles().isEmpty()
-                    ? tx.getForUpdate(UserAccount.class, cmd.userId())
-                    : tx.get(UserAccount.class, cmd.userId());
+            var user = tx.getForUpdate(UserAccount.class, cmd.userId());
             if (!cmd.roles().isEmpty()) {
                 require(user.enabled(), "ACCOUNT_DISABLED");
             }
@@ -170,6 +168,7 @@ public final class IdentityCases {
             disableAllUserRoleBindings(tx, user.id());
             revokeAllUserSessions(tx, user.id());
             softDeleteUserInvoiceProfiles(tx, user.id());
+            closeStaleUserQuotationsAndAppointments(tx, user.id());
             var cartOpt = tx.findForUpdate(Cart.class, user.id());
             if (cartOpt.isPresent() && !cartOpt.get().items().isEmpty()) {
                 var oldCart = cartOpt.get();
@@ -257,15 +256,71 @@ public final class IdentityCases {
             }
             cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
         } while (cursor != null);
-        cursor = null;
+        if (s.settings.isSceneEnabled("CLEARANCE")) {
+            cursor = null;
+            do {
+                var page = tx.query(Quotation.class, new Repository.Query(userId, null, null, cursor, 100));
+                for (var q : page) {
+                    if (isActionableQuotation(tx, q, now))
+                        return true;
+                }
+                cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
+            } while (cursor != null);
+            cursor = null;
+            do {
+                var page = tx.query(Records.Appointment.class, new Repository.Query(userId, null, null, cursor, 100));
+                for (var apt : page) {
+                    if (isActionableAppointment(tx, apt, now))
+                        return true;
+                }
+                cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
+            } while (cursor != null);
+        }
+        return false;
+    }
+    private boolean isClearanceLotAndMerchantActive(ReadRepository tx, String lotId, String merchantId,
+            java.time.Instant now) {
+        var lotOpt = tx.find(com.yifulu.market.domain.catalog.ClearanceLot.class, lotId);
+        if (lotOpt.isEmpty() || !now.isBefore(lotOpt.get().expiresAt())) {
+            return false;
+        }
+        var merOpt = tx.find(Merchant.class, merchantId);
+        return merOpt.isPresent()
+                && merOpt.get().state().equals("ACTIVE")
+                && s.settings.isSellerTypeAllowed(merOpt.get().sellerType());
+    }
+    private boolean isActionableQuotation(ReadRepository tx, Quotation q, java.time.Instant now) {
+        if (!Set.of("REQUESTED", "ISSUED", "ACCEPTED").contains(q.state())) {
+            return false;
+        }
+        if (!isClearanceLotAndMerchantActive(tx, q.lotId(), q.merchantId(), now)) {
+            return false;
+        }
+        if (q.state().equals("REQUESTED")) {
+            return true;
+        }
+        return q.expiresAt() != null && now.isBefore(q.expiresAt());
+    }
+    private boolean isActionableAppointment(ReadRepository tx, Records.Appointment apt, java.time.Instant now) {
+        if (!Set.of("REQUESTED", "ACCEPTED").contains(apt.state())) {
+            return false;
+        }
+        if (apt.requestedAt() == null || !now.isBefore(apt.requestedAt())) {
+            return false;
+        }
+        return isClearanceLotAndMerchantActive(tx, apt.lotId(), apt.merchantId(), now);
+    }
+    private void closeStaleUserQuotationsAndAppointments(Repository tx, String userId) {
+        String cursor = null;
         do {
             var page = tx.query(Quotation.class, new Repository.Query(userId, null, null, cursor, 100));
             for (var q : page) {
-                if (q.state().equals("REQUESTED")
-                        || (Set.of("ISSUED", "ACCEPTED").contains(q.state())
-                                && q.expiresAt() != null
-                                && now.isBefore(q.expiresAt())))
-                    return true;
+                if (Set.of("REQUESTED", "ISSUED", "ACCEPTED").contains(q.state())) {
+                    var locked = tx.getForUpdate(Quotation.class, q.id());
+                    if (Set.of("REQUESTED", "ISSUED", "ACCEPTED").contains(locked.state())) {
+                        tx.save(locked.withdraw(), locked.version());
+                    }
+                }
             }
             cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
         } while (cursor != null);
@@ -273,13 +328,15 @@ public final class IdentityCases {
         do {
             var page = tx.query(Records.Appointment.class, new Repository.Query(userId, null, null, cursor, 100));
             for (var apt : page) {
-                if (apt.state().equals("REQUESTED")
-                        || (apt.state().equals("ACCEPTED") && now.isBefore(apt.requestedAt())))
-                    return true;
+                if (Set.of("REQUESTED", "ACCEPTED").contains(apt.state())) {
+                    var locked = tx.getForUpdate(Records.Appointment.class, apt.id());
+                    if (Set.of("REQUESTED", "ACCEPTED").contains(locked.state())) {
+                        tx.save(locked.cancel(), locked.version());
+                    }
+                }
             }
             cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
         } while (cursor != null);
-        return false;
     }
     private void softDeleteUserInvoiceProfiles(Repository tx, String userId) {
         var now = s.now();

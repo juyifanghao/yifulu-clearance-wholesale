@@ -21,6 +21,7 @@ public final class CommerceCommandRegistry {
                 new CommandSpec<>("quotation.withdraw", Commands.QuoteId.class, quotations::withdrawQuote),
                 new CommandSpec<>("appointment.request", Commands.AppointmentCreate.class, appointments::appointment),
                 new CommandSpec<>("appointment.reply", Commands.AppointmentReply.class, appointments::appointmentReply),
+                new CommandSpec<>("appointment.cancel", Commands.AppointmentId.class, appointments::cancelAppointment),
                 new CommandSpec<>("checkout.preview", Commands.Preview.class, checkout::preview),
                 new CommandSpec<>("order.place", Commands.PlaceOrder.class, checkout::place));
     }

@@ -1,6 +1,8 @@
 package com.yifulu.market.cases;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.domain.fulfillment.FulfillmentDispatch;
+import com.yifulu.market.domain.fulfillment.Shipment;
+import com.yifulu.market.domain.inventory.InventoryItem;
 import com.yifulu.market.domain.merchant.*;
 import com.yifulu.market.domain.trade.*;
 import com.yifulu.market.domain.payment.*;
@@ -10,6 +12,7 @@ import java.time.Instant;
 import java.util.*;
 import static com.yifulu.market.types.BusinessException.require;
 public final class AfterSalesCases {
+    private static final Set<String> TERMINAL_CASE_STATES = Set.of("CLOSED", "REFUNDED");
     private final CaseSupport s;
     public AfterSalesCases(CaseSupport s) {
         this.s = s;
@@ -20,18 +23,43 @@ public final class AfterSalesCases {
                     s.lockActiveUser(tx, a);
                     var order = tx.getForUpdate(TradeOrder.class, c.orderId());
                     require(order.paymentState().equals("PAID"), "ORDER_NOT_PAID");
+                    require(Set.of("REFUND_ONLY", "RETURN_REFUND").contains(c.type()), "INVALID_AFTERSALES_TYPE");
+                    require(c.quantities() != null && !c.quantities().isEmpty(), "EMPTY_REFUND");
                     s.evidence(tx, a, c.evidenceIds());
                     for (String id : c.evidenceIds())
                         require(tx.get(com.yifulu.market.domain.operations.Records.Evidence.class, id).purpose()
                                 .equals("AFTERSALES"), "WRONG_EVIDENCE_PURPOSE");
                     if (c.includeFreight())
-                        require(order.shipped().isEmpty()
+                        require(order.shipped().values().stream().allMatch(v -> v == 0)
                                 && c.quantities().entrySet().stream().mapToInt(Map.Entry::getValue).sum() == order
                                         .lines().stream().mapToInt(OrderLine::quantity).sum(),
                                 "FREIGHT_REFUND_REQUIRES_FULL_UNSHIPPED_ORDER");
-                    if (c.type().equals("RETURN_REFUND"))
-                        c.quantities().forEach((id, qty) -> require(qty <= order.received().getOrDefault(id, 0),
-                                "RETURN_QUANTITY_EXCEEDS_RECEIPT"));
+                    var openReturnHeldByLine = new HashMap<String, Integer>();
+                    var openRefundOnlyHeldByLine = new HashMap<String, Integer>();
+                    for (var openCase : listOpenCasesForOrder(tx, order)) {
+                        var targetMap = openCase.type().equals("RETURN_REFUND")
+                                ? openReturnHeldByLine
+                                : openRefundOnlyHeldByLine;
+                        openCase.allocation().quantities().forEach((lid, q) -> targetMap.merge(lid, q, Math::addExact));
+                    }
+                    c.quantities().forEach((id, rawQty) -> {
+                        int qty = Checks.qty(rawQty);
+                        var line = order.line(id);
+                        int ordered = line.quantity();
+                        int received = order.received().getOrDefault(id, 0);
+                        int paidTotal = order.refundBudget().paidQty().getOrDefault(id, 0);
+                        int paidUnshipped = order.refundBudget().unshippedRefundedQty().getOrDefault(id, 0);
+                        int paidInTransit = order.refundBudget().inTransitRefundedQty().getOrDefault(id, 0);
+                        int paidPostReceipt = Math.max(0, paidTotal - paidUnshipped - paidInTransit);
+                        if (c.type().equals("RETURN_REFUND")) {
+                            int openReturnHeld = openReturnHeldByLine.getOrDefault(id, 0);
+                            int openRefundOnlyHeld = openRefundOnlyHeldByLine.getOrDefault(id, 0);
+                            int preReceiptPool = Math.max(0, ordered - received - paidUnshipped - paidInTransit);
+                            int postReceiptHeld = openReturnHeld + Math.max(0, openRefundOnlyHeld - preReceiptPool);
+                            int receivedAvailable = Math.max(0, received - paidPostReceipt - postReceiptHeld);
+                            require(qty <= receivedAvailable, "RETURN_QUANTITY_EXCEEDS_RECEIPT");
+                        }
+                    });
                     var reserved = order.refundBudget().reserve(order.lines(), c.quantities(), c.includeFreight(),
                             order.freightCents());
                     var next = order.budget(reserved.budget());
@@ -138,11 +166,13 @@ public final class AfterSalesCases {
             require(!after.ownerId().equals(a.userId()), "SELF_APPROVAL_FORBIDDEN");
         }, tx -> {
             var old = tx.getForUpdate(AfterSalesCase.class, c.afterSalesId());
-            var entry = new AfterSalesCase.TimelineEntry(s.now(), a.userId(), "MERCHANT", "RETURN_INSPECTED",
-                    "APPROVED", c.note());
-            var next = old.inspectReturn(c.note(), entry);
+            boolean approved = c.approved() == null || c.approved();
+            var entry = new AfterSalesCase.TimelineEntry(s.now(), a.userId(), "MERCHANT",
+                    approved ? "RETURN_INSPECTED" : "RETURN_INSPECT_REJECTED",
+                    approved ? "APPROVED" : "REJECTED", c.note());
+            var next = old.inspectReturn(approved, c.note(), s.now().plus(s.settings.afterSalesReviewTtl()), entry);
             tx.save(next, old.version());
-            s.emit(tx, a, "ReturnedGoodsInspected", next);
+            s.emit(tx, a, approved ? "ReturnedGoodsInspected" : "AfterSalesRejected", next);
             return next;
         });
     }
@@ -273,9 +303,74 @@ public final class AfterSalesCases {
                 : refund.confirmChannel(external, amount, now, effectiveRefundedAt);
         tx.save(payment.refund(next.amountCents()), payment.version());
         TradeOrder updatedOrder;
+        var cancelledReadyByShipment = new TreeMap<String, Map<String, Integer>>();
         if (refund.afterSalesId() != null) {
             var after = tx.getForUpdate(AfterSalesCase.class, refund.afterSalesId());
-            updatedOrder = order.budget(order.refundBudget().confirm(after.allocation()));
+            var unshippedDeltaByLine = new TreeMap<String, Integer>();
+            var inTransitDeltaByLine = new TreeMap<String, Integer>();
+            var cancelledReadyByLine = new TreeMap<String, Integer>();
+            var quotaByStockId = new TreeMap<String, Integer>();
+            for (var e : after.allocation().quantities().entrySet()) {
+                String lineId = e.getKey();
+                int confirmedQty = e.getValue();
+                var line = order.line(lineId);
+                if (confirmedQty > 0) {
+                    quotaByStockId.merge(line.stockId(), confirmedQty, Math::addExact);
+                }
+            }
+            if (after.type().equals("REFUND_ONLY")) {
+                var readyShipments = listReadyPickupShipments(tx, order);
+                for (var e : after.allocation().quantities().entrySet()) {
+                    String lineId = e.getKey();
+                    int confirmedQty = e.getValue();
+                    var line = order.line(lineId);
+                    int paidUnshipped = order.refundBudget().unshippedRefundedQty().getOrDefault(lineId, 0);
+                    int paidInTransit = order.refundBudget().inTransitRefundedQty().getOrDefault(lineId, 0);
+                    int shipped = order.shipped().getOrDefault(lineId, 0);
+                    int received = order.received().getOrDefault(lineId, 0);
+                    int genuinelyUnshipped = Math.max(0, line.quantity() - shipped - paidUnshipped);
+                    int fromUnshipped = Math.min(confirmedQty, genuinelyUnshipped);
+                    int rem = confirmedQty - fromUnshipped;
+                    int fromReady = 0;
+                    if (rem > 0) {
+                        for (var sh : readyShipments) {
+                            int shAvail = sh.quantities().getOrDefault(lineId, 0);
+                            int cut = Math.min(rem, shAvail);
+                            if (cut > 0) {
+                                cancelledReadyByShipment.computeIfAbsent(sh.id(), k -> new TreeMap<>())
+                                        .put(lineId, cut);
+                                fromReady += cut;
+                                rem -= cut;
+                                if (rem == 0)
+                                    break;
+                            }
+                        }
+                    }
+                    if (fromReady > 0) {
+                        cancelledReadyByLine.put(lineId, fromReady);
+                    }
+                    int unshippedDelta = fromUnshipped + fromReady;
+                    if (unshippedDelta > 0) {
+                        unshippedDeltaByLine.put(lineId, unshippedDelta);
+                    }
+                    if (rem > 0) {
+                        int inTransitAvail = Math.max(0, (shipped - fromReady) - received - paidInTransit);
+                        int fromInTransit = Math.min(rem, inTransitAvail);
+                        if (fromInTransit > 0) {
+                            inTransitDeltaByLine.put(lineId, fromInTransit);
+                        }
+                    }
+                }
+            }
+            // 严格全局锁序：TradeOrder -> PaymentOrder -> RefundOrder -> AfterSalesCase -> InventoryItem(ASC)
+            // 遵守 R-T14：退款不自动加回在库可售数，仅登记可返仓退货配额供商家核验实物后调回。
+            for (var quotaEntry : quotaByStockId.entrySet()) {
+                var stock = tx.getForUpdate(InventoryItem.class, quotaEntry.getKey());
+                tx.save(stock.recordRefundAllowance(quotaEntry.getValue()), stock.version());
+            }
+            updatedOrder = order.applyRefund(
+                    order.refundBudget().confirm(after.allocation(), unshippedDeltaByLine, inTransitDeltaByLine),
+                    cancelledReadyByLine);
             tx.save(updatedOrder, order.version());
             var entry = new AfterSalesCase.TimelineEntry(s.now(), a.userId(),
                     a.userId().startsWith("system") ? "SYSTEM" : "PLATFORM", "REFUND_CONFIRMED", "REFUNDED", external);
@@ -288,13 +383,23 @@ public final class AfterSalesCases {
             var hold = tx.getForUpdate(com.yifulu.market.domain.inventory.StockReservation.class, order.id());
             if (hold.state().equals("RESERVED")) {
                 for (var e : new TreeMap<>(hold.quantities()).entrySet()) {
-                    var stock = tx.getForUpdate(com.yifulu.market.domain.inventory.InventoryItem.class, e.getKey());
+                    var stock = tx.getForUpdate(InventoryItem.class, e.getKey());
                     tx.save(stock.release(e.getValue()), stock.version());
                 }
                 tx.save(hold.release(), hold.version());
             }
         }
         syncSupplierDispatchesOnRefund(tx, a, updatedOrder);
+        for (var cancelEntry : cancelledReadyByShipment.entrySet()) {
+            var sh = tx.getForUpdate(Shipment.class, cancelEntry.getKey());
+            var updatedSh = sh.reduceOrCancelReadyPickup(cancelEntry.getValue());
+            if (updatedSh != sh) {
+                tx.save(updatedSh, sh.version());
+                if (updatedSh.state().equals("CANCELLED")) {
+                    s.emit(tx, a, "PickupCancelled", updatedSh);
+                }
+            }
+        }
         tx.save(next, refund.version());
         tx.findForUpdate(com.yifulu.market.domain.invoice.InvoiceRequest.class,
                 InvoiceCases.invoiceIdForOrder(order.id()))
@@ -309,9 +414,44 @@ public final class AfterSalesCases {
                         s.emit(tx, a, "InvoiceRejected", rejected);
                     }
                 });
-        // 退款不自动恢复库存，返仓/重新销售必须有独立验货与上架流程。
+        // 已出库并签收的退货/破损退款不自动恢复库存，返仓再售须经独立质检上架流程；未出库或未核销自提退款已原位还原在库可售数。
         s.emit(tx, a, "RefundConfirmed", next);
         return next;
+    }
+    private List<Shipment> listReadyPickupShipments(ReadRepository tx, TradeOrder order) {
+        if (order.delivery().method() != DeliveryMethod.PICKUP) {
+            return List.of();
+        }
+        var result = new ArrayList<Shipment>();
+        String cursor = null;
+        do {
+            var page = tx.query(Shipment.class,
+                    new Repository.Query(order.ownerId(), order.merchantId(), "READY", cursor, 100));
+            for (var sh : page) {
+                if (sh.orderId().equals(order.id())
+                        && sh.method() == DeliveryMethod.PICKUP
+                        && sh.state().equals("READY")) {
+                    result.add(sh);
+                }
+            }
+            cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
+        } while (cursor != null);
+        result.sort(Comparator.comparing(Shipment::id));
+        return result;
+    }
+    private List<AfterSalesCase> listOpenCasesForOrder(ReadRepository tx, TradeOrder order) {
+        var result = new ArrayList<AfterSalesCase>();
+        String cursor = null;
+        do {
+            var page = tx.query(AfterSalesCase.class, new Repository.Query(order.ownerId(), null, null, cursor, 100));
+            for (var ac : page) {
+                if (ac.orderId().equals(order.id()) && !TERMINAL_CASE_STATES.contains(ac.state())) {
+                    result.add(ac);
+                }
+            }
+            cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
+        } while (cursor != null);
+        return result;
     }
     private void syncSupplierDispatchesOnRefund(Repository tx, Actor a, TradeOrder updatedOrder) {
         var supplierIds = new TreeSet<String>();
@@ -327,7 +467,7 @@ public final class AfterSalesCases {
             if (dispatchOpt.isEmpty())
                 continue;
             var dispatch = dispatchOpt.get();
-            var synced = dispatch.syncWithRefunded(updatedOrder.refundBudget().paidQty());
+            var synced = dispatch.syncWithRefunded(updatedOrder.refundBudget().unshippedRefundedQty());
             if (synced != dispatch) {
                 tx.save(synced, dispatch.version());
                 s.emit(tx, a, synced.state().equals("CANCELLED")

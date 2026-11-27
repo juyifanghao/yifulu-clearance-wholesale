@@ -107,12 +107,19 @@ public final class QuotationCases {
                 key,
                 command,
                 Quotation.class,
-                tx -> s.merchant(
-                        tx,
-                        actor,
-                        tx.get(Quotation.class, command.quotationId()).merchantId(),
-                        "merchant.quote.reply"),
                 tx -> {
+                    var quote = tx.get(Quotation.class, command.quotationId());
+                    if (!quote.ownerId().equals(actor.userId())) {
+                        s.merchant(tx, actor, quote.merchantId(), "merchant.quote.reply");
+                    }
+                },
+                tx -> {
+                    var quotePeek = tx.get(Quotation.class, command.quotationId());
+                    if (quotePeek.ownerId().equals(actor.userId())) {
+                        s.lockActiveUser(tx, actor);
+                    } else {
+                        s.merchant(tx, actor, quotePeek.merchantId(), "merchant.quote.reply");
+                    }
                     var quote = tx.getForUpdate(Quotation.class, command.quotationId());
                     var next = quote.withdraw();
                     tx.save(next, quote.version());

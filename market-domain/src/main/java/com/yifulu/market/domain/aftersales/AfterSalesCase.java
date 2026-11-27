@@ -53,8 +53,9 @@ public record AfterSalesCase(String id, long version, String ownerId, String mer
     public AfterSalesCase review(boolean approved, String note, Instant appealDeadline, TimelineEntry entry) {
         require(state.equals("APPLIED") || state.equals("DISPUTED"), "INVALID_AFTERSALES_STATE");
         Checks.text(note, "DECISION_REASON", 1000);
+        boolean returnAlreadyShipped = returnTracking != null && !returnTracking.isBlank();
         String target = approved
-                ? (type.equals("RETURN_REFUND") ? "RETURN_REQUIRED" : "APPROVED")
+                ? (type.equals("RETURN_REFUND") && !returnAlreadyShipped ? "RETURN_REQUIRED" : "APPROVED")
                 : (state.equals("DISPUTED") ? "CLOSED" : "REJECTED");
         TimelineEntry actual = entry == null
                 ? null
@@ -81,12 +82,21 @@ public record AfterSalesCase(String id, long version, String ownerId, String mer
         return copy("RETURN_IN_TRANSIT", decisionReason, carrier, tracking, reviewDeadline, entry);
     }
     public AfterSalesCase inspectReturn(String note) {
-        return inspectReturn(note, null);
+        return inspectReturn(true, note, reviewDeadline, null);
     }
     public AfterSalesCase inspectReturn(String note, TimelineEntry entry) {
+        return inspectReturn(true, note, reviewDeadline, entry);
+    }
+    public AfterSalesCase inspectReturn(boolean approved, String note, Instant appealDeadline, TimelineEntry entry) {
         require(state.equals("RETURN_IN_TRANSIT"), "INVALID_AFTERSALES_STATE");
         Checks.text(note, "INSPECTION", 1000);
-        return copy("APPROVED", note, returnCarrier, returnTracking, reviewDeadline, entry);
+        String target = approved ? "APPROVED" : "REJECTED";
+        TimelineEntry actual = entry == null
+                ? null
+                : new TimelineEntry(entry.occurredAt(), entry.actorId(), entry.actorRole(), entry.action(), target,
+                        note);
+        Instant nextDeadline = approved ? reviewDeadline : Checks.notNull(appealDeadline, "APPEAL_DEADLINE");
+        return copy(target, note, returnCarrier, returnTracking, nextDeadline, actual);
     }
     public AfterSalesCase refundRequested() {
         return refundRequested(null);
@@ -106,7 +116,8 @@ public record AfterSalesCase(String id, long version, String ownerId, String mer
         return withdraw(null);
     }
     public AfterSalesCase withdraw(TimelineEntry entry) {
-        require(Set.of("APPLIED", "REJECTED", "DISPUTED").contains(state), "AFTERSALES_CANNOT_WITHDRAW");
+        require(Set.of("APPLIED", "REJECTED", "DISPUTED", "RETURN_REQUIRED").contains(state),
+                "AFTERSALES_CANNOT_WITHDRAW");
         return copy("CLOSED", decisionReason, returnCarrier, returnTracking, reviewDeadline, entry);
     }
 }

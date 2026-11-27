@@ -381,6 +381,8 @@ public final class CatalogQueryService {
                     long unitCents = offer.tierPrice(item.quantity());
                     long subtotal = Math.multiplyExact(unitCents, item.quantity());
                     boolean waive = !offer.mixedGroupId().isBlank()
+                            && Boolean.TRUE.equals(item.selected())
+                            && selectedGroupOffers.getOrDefault(offer.mixedGroupId(), List.of()).size() >= 2
                             && satisfiedPolicies.containsKey(offer.mixedGroupId())
                             && satisfiedPolicies.get(offer.mixedGroupId()).waiveSkuMinimum();
                     boolean sceneEnabled = s.settings.isSceneEnabled("WHOLESALE");
