@@ -17,6 +17,7 @@ public final class AfterSalesCases {
     public AfterSalesCase open(Actor a, String key, Commands.AfterSalesOpen c) {
         return s.write(a, "OpenAfterSalesCase", key, c, AfterSalesCase.class,
                 tx -> s.owner(a, tx.get(TradeOrder.class, c.orderId())), tx -> {
+                    s.lockActiveUser(tx, a);
                     var order = tx.getForUpdate(TradeOrder.class, c.orderId());
                     require(order.paymentState().equals("PAID"), "ORDER_NOT_PAID");
                     s.evidence(tx, a, c.evidenceIds());
@@ -90,6 +91,7 @@ public final class AfterSalesCases {
     public AfterSalesCase dispute(Actor a, String key, Commands.AfterSalesDispute c) {
         return s.write(a, "DisputeAfterSales", key, c, AfterSalesCase.class,
                 tx -> s.owner(a, tx.get(AfterSalesCase.class, c.afterSalesId())), tx -> {
+                    s.lockActiveUser(tx, a);
                     var old = tx.getForUpdate(AfterSalesCase.class, c.afterSalesId());
                     require(s.now().isBefore(old.reviewDeadline()), "DISPUTE_WINDOW_EXPIRED");
                     var entry = new AfterSalesCase.TimelineEntry(s.now(), a.userId(), "BUYER", "BUYER_DISPUTED",
@@ -103,6 +105,7 @@ public final class AfterSalesCases {
     public AfterSalesCase withdraw(Actor a, String key, Commands.AfterSalesId c) {
         return s.write(a, "WithdrawAfterSales", key, c, AfterSalesCase.class,
                 tx -> s.owner(a, tx.get(AfterSalesCase.class, c.afterSalesId())), tx -> {
+                    s.lockActiveUser(tx, a);
                     var peek = tx.get(AfterSalesCase.class, c.afterSalesId());
                     var order = tx.getForUpdate(TradeOrder.class, peek.orderId());
                     var old = tx.getForUpdate(AfterSalesCase.class, c.afterSalesId());
@@ -118,6 +121,7 @@ public final class AfterSalesCases {
     public AfterSalesCase returnGoods(Actor a, String key, Commands.ReturnGoods c) {
         return s.write(a, "SubmitReturnShipment", key, c, AfterSalesCase.class,
                 tx -> s.owner(a, tx.get(AfterSalesCase.class, c.afterSalesId())), tx -> {
+                    s.lockActiveUser(tx, a);
                     var old = tx.getForUpdate(AfterSalesCase.class, c.afterSalesId());
                     var entry = new AfterSalesCase.TimelineEntry(s.now(), a.userId(), "BUYER", "RETURN_SHIPPED",
                             "RETURN_IN_TRANSIT", c.carrier() + ":" + c.trackingNo());

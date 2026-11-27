@@ -22,6 +22,13 @@ public final class AccessPolicy {
         return user;
     }
 
+    /** 用户生命周期排他锁：仅用于新建/重开用户义务或修改注销清理范围内的用户私有状态，且必须作为事务内首把行锁获取。 */
+    public UserAccount lockActiveUser(Repository tx, Actor actor) {
+        var user = tx.getForUpdate(UserAccount.class, actor.userId());
+        require(user.enabled(), "ACCOUNT_DISABLED");
+        return user;
+    }
+
     public void role(ReadRepository tx, Actor actor, String role) {
         require(platformRoles(tx, actor).contains(role), "FORBIDDEN");
     }

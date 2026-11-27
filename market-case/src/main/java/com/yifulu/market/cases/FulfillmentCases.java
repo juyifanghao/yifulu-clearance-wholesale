@@ -255,6 +255,7 @@ public final class FulfillmentCases {
         return s.write(a, "ConfirmGoodsReceipt", key, c, Shipment.class,
                 tx -> s.owner(a, tx.get(Shipment.class, c.shipmentId())),
                 tx -> {
+                    s.lockActiveUser(tx, a);
                     var peek = tx.get(Shipment.class, c.shipmentId());
                     var order = tx.getForUpdate(TradeOrder.class, peek.orderId());
                     var old = tx.getForUpdate(Shipment.class, c.shipmentId());

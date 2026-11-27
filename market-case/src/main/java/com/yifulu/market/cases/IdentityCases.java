@@ -100,8 +100,7 @@ public final class IdentityCases {
     private LoginResult session(UserAccount user) {
         String token = s.security.token();
         var roles = s.uow.transact(tx -> {
-            var current = tx.get(UserAccount.class, user.id());
-            require(current.enabled(), "ACCOUNT_DISABLED");
+            s.lockActiveUser(tx, new Actor(user.id()));
             tx.save(new Session(s.security.hash(token), 0, user.id(), s.now().plusSeconds(8 * 3600), false), -1);
             return s.platformRoles(tx, new Actor(user.id()));
         });
@@ -130,7 +129,12 @@ public final class IdentityCases {
     public UserAccount grant(Actor actor, String key, Commands.RoleChange cmd) {
         return s.write(actor, "GrantRoles", key, cmd, UserAccount.class, tx -> s.role(tx, actor, "ADMIN"), tx -> {
             require(Set.of("REVIEWER", "FINANCE", "SUPPORT").containsAll(cmd.roles()), "INVALID_PLATFORM_ROLES");
-            var user = tx.get(UserAccount.class, cmd.userId());
+            var user = !cmd.roles().isEmpty()
+                    ? tx.getForUpdate(UserAccount.class, cmd.userId())
+                    : tx.get(UserAccount.class, cmd.userId());
+            if (!cmd.roles().isEmpty()) {
+                require(user.enabled(), "ACCOUNT_DISABLED");
+            }
             require(!s.platformRolesForUser(tx, cmd.userId()).contains("ADMIN"), "ADMIN_CANNOT_BE_CHANGED_HERE");
             authorization.replacePresetRoles(tx, user.id(), "PLATFORM", "", cmd.roles());
             s.emit(tx, actor, "PlatformRolesChanged", user);
@@ -141,7 +145,8 @@ public final class IdentityCases {
         return s.write(actor, "ChangeUserStatus", key, cmd, UserAccount.class, tx -> s.role(tx, actor, "ADMIN"), tx -> {
             Checks.text(cmd.reason(), "REASON", 500);
             require(!actor.userId().equals(cmd.userId()), "SELF_DISABLE_FORBIDDEN");
-            var user = tx.get(UserAccount.class, cmd.userId());
+            var user = tx.getForUpdate(UserAccount.class, cmd.userId());
+            require(!user.login().startsWith("deleted_"), "ACCOUNT_DISABLED");
             require(!s.platformRolesForUser(tx, cmd.userId()).contains("ADMIN"), "ADMIN_CANNOT_BE_CHANGED_HERE");
             var updated = user.setEnabled(cmd.enabled());
             tx.save(updated, user.version());
@@ -154,8 +159,7 @@ public final class IdentityCases {
         return s.write(actor, "DeleteAccount", key, cmd, UserAccount.class, tx -> {
         }, tx -> {
             require(cmd != null && "DELETE".equals(cmd.confirmation()), "INVALID_CONFIRMATION");
-            var user = tx.getForUpdate(UserAccount.class, actor.userId());
-            require(user.enabled(), "ACCOUNT_DISABLED");
+            var user = s.lockActiveUser(tx, actor);
             if (s.platformRolesForUser(tx, user.id()).contains("ADMIN") || user.platformRoles().contains("ADMIN")) {
                 require(authorization.hasOtherActiveAdmin(tx, user.id()), "LAST_ADMIN_CANNOT_BE_REMOVED");
             }
@@ -291,21 +295,21 @@ public final class IdentityCases {
         } while (cursor != null);
     }
     private void disableAllUserRoleBindings(Repository tx, String userId) {
-        var touchedScopes = new LinkedHashSet<String>();
+        var touchedScopes = new TreeMap<String, String[]>();
         String cursor = null;
         do {
             var page = tx.query(RoleBinding.class, new Repository.Query(userId, null, "ACTIVE", cursor, 100));
             for (var b : page) {
                 if (b.enabled()) {
                     tx.save(b.enable(false), b.version());
-                    touchedScopes.add(b.scopeType() + "|" + b.scopeId());
+                    touchedScopes.put(PermissionRevision.keyOf(b.scopeType(), b.scopeId()),
+                            new String[]{b.scopeType(), b.scopeId()});
                 }
             }
             cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
         } while (cursor != null);
-        for (String scope : touchedScopes) {
-            String[] parts = scope.split("\\|", 2);
-            s.bumpPermissionRevision(tx, parts[0], parts.length > 1 ? parts[1] : "");
+        for (String[] scope : touchedScopes.values()) {
+            s.bumpPermissionRevision(tx, scope[0], scope[1]);
         }
     }
     private void revokeAllUserSessions(Repository tx, String userId) {

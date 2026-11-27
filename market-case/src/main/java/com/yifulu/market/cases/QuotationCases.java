@@ -17,6 +17,7 @@ public final class QuotationCases {
     public Quotation requestQuote(Actor actor, String key, Commands.QuoteRequest command) {
         return s.write(actor, "RequestClearanceQuote", key, command, Quotation.class, tx -> {
         }, tx -> {
+            s.lockActiveUser(tx, actor);
             s.requireSceneEnabled("CLEARANCE");
             var lot = tx.get(ClearanceLot.class, command.lotId());
             tx.get(Listing.class, lot.id()).purchasable();
@@ -60,6 +61,8 @@ public final class QuotationCases {
                         "merchant.quote.reply"),
                 tx -> {
                     s.requireSceneEnabled("CLEARANCE");
+                    var quotePeek = tx.get(Quotation.class, command.quotationId());
+                    s.lockActiveUser(tx, new Actor(quotePeek.ownerId()));
                     var quote = tx.getForUpdate(Quotation.class, command.quotationId());
                     var lot = tx.get(ClearanceLot.class, quote.lotId());
                     tx.get(Listing.class, lot.id()).purchasable();
@@ -84,6 +87,7 @@ public final class QuotationCases {
                 Quotation.class,
                 tx -> s.owner(actor, tx.get(Quotation.class, command.quotationId())),
                 tx -> {
+                    s.lockActiveUser(tx, actor);
                     s.requireSceneEnabled("CLEARANCE");
                     var quote = tx.getForUpdate(Quotation.class, command.quotationId());
                     var merchant = tx.get(Merchant.class, quote.merchantId());
