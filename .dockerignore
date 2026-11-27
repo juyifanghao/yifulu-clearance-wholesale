@@ -3,6 +3,15 @@
 **/target
 runtime-data
 .env
+.env.*
+!.env.example
+!.env.prod.example
+!.env.backup.example
+**/.env
+**/.env.*
+!**/.env.example
+!**/.env.prod.example
+!**/.env.backup.example
 **/*.pem
 **/*.key
 **/node_modules

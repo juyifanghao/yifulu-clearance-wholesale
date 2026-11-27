@@ -91,16 +91,71 @@ def check_dockerfile_version():
     dockerfile = (R / 'Dockerfile').read_text(encoding='utf-8')
     assert f'test -s {expected_jar}' in dockerfile, f'Dockerfile missing build existence check: test -s {expected_jar}'
     assert f'COPY --from=build {expected_jar} /app/market.jar' in dockerfile, f'Dockerfile missing exact jar copy: {expected_jar}'
+    assert 'command -v curl >/dev/null' in dockerfile, 'Dockerfile runtime stage must verify curl availability for readiness healthcheck'
     assert '2.0.0-candidate' not in dockerfile, 'Stale 2.0.0-candidate reference in Dockerfile'
+
+
+def check_secret_ignore_hygiene():
+    gitignore_path = R / '.gitignore'
+    dockerignore_path = R / '.dockerignore'
+    assert gitignore_path.is_file(), 'Missing .gitignore'
+    assert dockerignore_path.is_file(), 'Missing .dockerignore'
+
+    ordered_ignore_rules = [
+        '.env',
+        '.env.*',
+        '!.env.example',
+        '!.env.prod.example',
+        '!.env.backup.example',
+        '**/.env',
+        '**/.env.*',
+        '!**/.env.example',
+        '!**/.env.prod.example',
+        '!**/.env.backup.example',
+    ]
+    for ignore_path in (gitignore_path, dockerignore_path):
+        lines = [
+            line.strip()
+            for line in ignore_path.read_text(encoding='utf-8').splitlines()
+            if line.strip() and not line.strip().startswith('#')
+        ]
+        last_idx = -1
+        for req in ordered_ignore_rules:
+            assert req in lines, f'{ignore_path.name} missing required secret ignore rule: {req}'
+            idx = lines.index(req)
+            assert idx > last_idx, (
+                f'{ignore_path.name} rule order violation for {req!r} (negation rules must follow wildcard ignores)'
+            )
+            last_idx = idx
+
+    for must_ignore in ('.env', '.env.prod', '.env.backup', '.env.local', 'config/.env.prod', 'clients/admin-web/.env.local'):
+        for extra_flags in ([], ['--no-index']):
+            res = subprocess.run(
+                ['git', 'check-ignore', '-q', *extra_flags, must_ignore],
+                cwd=R,
+                check=False,
+            )
+            assert res.returncode == 0, f'git check-ignore {extra_flags} must ignore secret file path: {must_ignore}'
+
+    for must_keep in ('.env.example', '.env.prod.example', '.env.backup.example', 'clients/admin-web/.env.example'):
+        res = subprocess.run(
+            ['git', 'check-ignore', '-q', '--no-index', must_keep],
+            cwd=R,
+            check=False,
+        )
+        assert res.returncode == 1, f'git check-ignore --no-index must NOT ignore template file: {must_keep}'
 
 
 def check_prod_compose_hygiene():
     dev_compose_path = R / 'compose.yaml'
     prod_compose_path = R / 'compose.prod.yaml'
     prod_env_example_path = R / '.env.prod.example'
+    backup_env_example_path = R / '.env.backup.example'
     assert dev_compose_path.is_file(), 'Missing compose.yaml'
     assert prod_compose_path.is_file(), 'Missing compose.prod.yaml'
     assert prod_env_example_path.is_file(), 'Missing .env.prod.example'
+    assert backup_env_example_path.is_file(), 'Missing .env.backup.example'
+    assert (R / 'tools/check_prod_env.py').is_file(), 'Missing tools/check_prod_env.py'
 
     dev_text = dev_compose_path.read_text(encoding='utf-8')
     assert 'LIVE_MODE=false' in dev_text and 'LIVE_MODE: "false"' in dev_text, (
@@ -161,7 +216,6 @@ def check_prod_compose_hygiene():
         'BOOTSTRAP_ADMIN_LOGIN',
         'BOOTSTRAP_ADMIN_PASSWORD',
         'PII_ALLOW_PLAINTEXT_READ',
-        'BACKUP_ENCRYPTION_KEY',
         'LOGISTICS_TRACKING_ENDPOINT',
         'LOGISTICS_TRACKING_API_KEY',
         'WAYBILL_ENDPOINT',
@@ -171,6 +225,20 @@ def check_prod_compose_hygiene():
     ):
         assert re.search(rf'^{var_name}=', prod_env_text, flags=re.M), (
             f'.env.prod.example missing documented key: {var_name}='
+        )
+    assert not re.search(r'^BACKUP_ENCRYPTION_KEY=', prod_env_text, flags=re.M), (
+        '.env.prod.example must keep BACKUP_ENCRYPTION_KEY separated in .env.backup.example'
+    )
+
+    backup_env_text = backup_env_example_path.read_text(encoding='utf-8')
+    for var_name in (
+        'BACKUP_ENCRYPTION_KEY',
+        'RESTORE_VERIFY_JDBC_URL',
+        'RESTORE_VERIFY_USER',
+        'RESTORE_VERIFY_PASSWORD',
+    ):
+        assert re.search(rf'^{var_name}=', backup_env_text, flags=re.M), (
+            f'.env.backup.example missing documented key: {var_name}='
         )
 
 
@@ -196,9 +264,19 @@ def check_web_package_hygiene():
         )
 
 
-def check_runtime_summaries(require_results: bool, require_browser: bool = False):
+def check_runtime_summaries(
+    require_results: bool,
+    require_browser: bool = False,
+    require_spring_mysql_browser: bool = False,
+):
+    is_ci = os.environ.get('CI', '').lower() == 'true'
+    need_spawn_browser = require_browser or is_ci
+    need_spring_mysql_browser = require_spring_mysql_browser or is_ci
+
     browser_summary = R / 'verification/results/browser-e2e-summary.json'
-    if (require_browser or os.environ.get('CI', '').lower() == 'true') and not browser_summary.is_file():
+    spring_mysql_browser_summary = R / 'verification/results/browser-spring-mysql-e2e-summary.json'
+
+    if need_spawn_browser and not browser_summary.is_file():
         subprocess.run(
             ['node', str(R / 'verification/js/live-behavioral-e2e.cjs'), '--spawn'],
             cwd=R,
@@ -208,19 +286,41 @@ def check_runtime_summaries(require_results: bool, require_browser: bool = False
             encoding='utf-8',
             errors='replace',
         )
+    if (
+        need_spring_mysql_browser
+        and not spring_mysql_browser_summary.is_file()
+        and os.environ.get('ALLOW_TEST_DATABASE') == 'true'
+        and os.environ.get('MYSQL_TEST_URL')
+    ):
+        subprocess.run(
+            ['node', str(R / 'verification/js/live-behavioral-e2e.cjs'), '--spring-mysql'],
+            cwd=R,
+            check=True,
+            capture_output=True,
+            text=True,
+            encoding='utf-8',
+            errors='replace',
+        )
+
     summaries = {
-        'core': (R / 'verification/results/core-summary.json', require_results),
-        'http': (R / 'verification/results/http-summary.json', require_results),
-        'client': (R / 'verification/results/client-summary.json', require_results),
-        'browser': (browser_summary, require_browser or os.environ.get('CI', '').lower() == 'true'),
+        'core': (R / 'verification/results/core-summary.json', require_results, None, 1),
+        'http': (R / 'verification/results/http-summary.json', require_results, None, 1),
+        'client': (R / 'verification/results/client-summary.json', require_results, None, 1),
+        'browser': (browser_summary, need_spawn_browser, 'spawn', 9),
+        'browser_spring_mysql': (spring_mysql_browser_summary, need_spring_mysql_browser, 'spring-mysql', 9),
     }
-    for name, (path, must_exist) in summaries.items():
+    for name, (path, must_exist, expected_mode, min_passed) in summaries.items():
         if not path.is_file():
             if must_exist:
                 raise AssertionError(f'Missing required verification summary: {path.relative_to(R)}')
             continue
         data = json.loads(path.read_text(encoding='utf-8'))
         assert data.get('failed') == 0, f'{name} suite has failures: {data}'
+        assert data.get('passed', 0) >= min_passed, f'{name} suite passed count below {min_passed}: {data}'
+        if expected_mode is not None:
+            assert data.get('mode') == expected_mode, (
+                f'{name} summary mode mismatch: expected {expected_mode!r}, got {data.get("mode")!r}'
+            )
         if 'exit_code' in data:
             assert data['exit_code'] == 0, f'{name} suite exited non-zero: {data}'
 
@@ -235,11 +335,18 @@ def main() -> int:
     parser.add_argument(
         '--require-browser',
         action='store_true',
-        help='要求 verification/results/browser-e2e-summary.json 已生成且 0 失败（CI 环境自动执行）',
+        help='要求 verification/results/browser-e2e-summary.json (mode=spawn) 已生成且 0 失败（CI 环境自动执行）',
+    )
+    parser.add_argument(
+        '--require-spring-mysql-browser',
+        action='store_true',
+        help='要求 verification/results/browser-spring-mysql-e2e-summary.json (mode=spring-mysql) 已生成且 0 失败（CI 环境强制门禁）',
     )
     args = parser.parse_args()
-    require_results = args.require_results or os.environ.get('CI', '').lower() == 'true'
-    require_browser = args.require_browser or os.environ.get('CI', '').lower() == 'true'
+    is_ci = os.environ.get('CI', '').lower() == 'true'
+    require_results = args.require_results or is_ci
+    require_browser = args.require_browser or is_ci
+    require_spring_mysql_browser = args.require_spring_mysql_browser or is_ci
 
     for p in files('.json'):
         check('JSON ' + str(p.relative_to(R)), lambda p=p: json.loads(p.read_text(encoding='utf-8')))
@@ -275,9 +382,13 @@ def main() -> int:
 
     check('OpenAPI commands / paths / SDD registry sync', check_contracts_and_sdd)
     check('Dockerfile jar matches POM version', check_dockerfile_version)
+    check('Git and Docker secret .env.* ignore rules', check_secret_ignore_hygiene)
     check('Production compose.prod.yaml security & secret gates', check_prod_compose_hygiene)
     check('Admin-web pinned versions and oxlint gate', check_web_package_hygiene)
-    check('Verification runtime summaries clean', lambda: check_runtime_summaries(require_results, require_browser))
+    check(
+        'Verification runtime summaries clean',
+        lambda: check_runtime_summaries(require_results, require_browser, require_spring_mysql_browser),
+    )
 
     fail = sum(x['result'] == 'FAIL' for x in results)
     result = {

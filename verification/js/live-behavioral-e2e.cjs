@@ -11,7 +11,9 @@
  * - --spawn：自启动独立临时目录的真实 LocalServer 宿主（非 Mock 接口），挂载已构建的 static/console 产物。
  * - --spring-mysql：创建独立 yifulu_e2e_<hex>_test 临时库，启动真实打包产物 market-app-*.jar（Spring Boot + HikariCP + Flyway + MySQL 8 + AES-256-GCM PII 信封加密），并在 finally 中销毁进程与临时测试库。
  * - 使用真实无头 Chrome 浏览器驱动买家商城、商家工作台、代发供应商门户、平台与财务后台完成跨角色端到端业务闭环。
- * - 输出结构化结果至 verification/results/browser-e2e-summary.json。
+ * - 输出结构化结果至独立文件（互不覆盖测试证据）：
+ *     --spawn        -> verification/results/browser-e2e-summary.json
+ *     --spring-mysql -> verification/results/browser-spring-mysql-e2e-summary.json
  */
 
 const assert = require("node:assert");
@@ -25,7 +27,11 @@ const { spawn, spawnSync } = require("node:child_process");
 
 const ROOT = path.resolve(__dirname, "../..");
 const RESULTS_DIR = path.join(ROOT, "verification/results");
-const SUMMARY_FILE = path.join(RESULTS_DIR, "browser-e2e-summary.json");
+const SPAWN_SUMMARY_FILE = path.join(RESULTS_DIR, "browser-e2e-summary.json");
+const SPRING_MYSQL_SUMMARY_FILE = path.join(
+  RESULTS_DIR,
+  "browser-spring-mysql-e2e-summary.json",
+);
 
 const PNG_1X1 =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jF1kAAAAASUVORK5CYII=";
@@ -2604,7 +2610,10 @@ async function main() {
       : "Real Headless Chrome Browser (Playwright) against live spawned LocalServer + FileUnitOfWork. Covers Buyer Storefront, Merchant Workbench, Dropship Supplier Portal, and Platform/Finance Console.",
     checks,
   };
-  fs.writeFileSync(SUMMARY_FILE, JSON.stringify(summary, null, 2), "utf8");
+  const targetSummaryFile = useSpringMysql
+    ? SPRING_MYSQL_SUMMARY_FILE
+    : SPAWN_SUMMARY_FILE;
+  fs.writeFileSync(targetSummaryFile, JSON.stringify(summary, null, 2), "utf8");
   console.log(`BROWSER_E2E_RESULT passed=${passed} failed=${failed}`);
   process.exit(failed === 0 ? 0 : 1);
 }

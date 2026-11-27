@@ -4,6 +4,15 @@ __pycache__/
 *.pyc
 runtime-data/
 .env
+.env.*
+!.env.example
+!.env.prod.example
+!.env.backup.example
+**/.env
+**/.env.*
+!**/.env.example
+!**/.env.prod.example
+!**/.env.backup.example
 clients/admin-web/dist/
 clients/admin-web/tsconfig.tsbuildinfo
 market-app/src/main/resources/static/console/

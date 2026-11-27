@@ -8,14 +8,16 @@
 #    生产环境依赖云厂商加密块存储 / LUKS 全盘加密 + 容器非特权 UID 10001:10001 隔离
 #    + LocalBlobStore 根目录 0700 / 文件 0600 POSIX 权限 + tools/backup_market.py
 #    AES-256-GCM 独立密钥离机加密归档（S03）。
-# 2. 密钥隔离边界：BACKUP_ENCRYPTION_KEY 仅供宿主机离机备份/恢复演练 CLI（tools/backup_market.py、
-#    tools/restore_verify.py）读取，严禁注入在线 app 容器环境变量，防止单点环境泄露同时危及在线库与离机归档。
+# 2. 密钥隔离边界：生产密钥文件应存放于仓库与 Docker 构建上下文之外（如 /etc/yifulu/app.env 与
+#    /etc/yifulu/backup.env，chmod 600，部署前执行 python3 tools/check_prod_env.py 预检）。
+#    BACKUP_ENCRYPTION_KEY 仅供宿主机离机备份/恢复演练 CLI（tools/backup_market.py、tools/restore_verify.py，
+#    模板见 .env.backup.example）读取，严禁注入在线 app 容器环境变量。
 # 3. 数据库最小权限：生产 DB_USER 仅授予业务库 SELECT/INSERT/UPDATE/DELETE 及受控迁移权限，不授 DROP 权限；
 #    恢复演练（tools/restore_verify.py）必须使用独立最小权限账号（仅允许 USAGE ON *.* 与 yifulu_rv_%.*）：
 #      CREATE USER 'yifulu_restore_drill'@'%' IDENTIFIED BY '<strong-random-password>';
 #      GRANT ALL PRIVILEGES ON `yifulu_rv_%`.* TO 'yifulu_restore_drill'@'%';
 # 4. 初始管理员引导与移除：BOOTSTRAP_ADMIN_LOGIN 使用 ${BOOTSTRAP_ADMIN_LOGIN-market_admin}（无冒号）；
-#    首次引导完成并创建正式管理员后，可在 .env.prod 中设 BOOTSTRAP_ADMIN_LOGIN= 与 BOOTSTRAP_ADMIN_PASSWORD= 关闭引导。
+#    首次引导完成并创建正式管理员后，在 app.env 中设 BOOTSTRAP_ADMIN_LOGIN= 与 BOOTSTRAP_ADMIN_PASSWORD= 关闭引导。
 # 5. 存量明文 PII 迁移封口：PII_ALLOW_PLAINTEXT_READ 默认 false（若存在未重加密明文敏感行启动即阻断）。
 #    仅首次升级存量明文库时临时设为 true 执行 POST /api/admin/reencrypt-pii，经
 #    GET /api/admin/pii-encryption-status 核验 fullyEncrypted=true 后立即恢复为 false。
