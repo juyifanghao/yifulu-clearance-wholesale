@@ -27,6 +27,7 @@ public final class RuntimeWiring implements AutoCloseable {
     public final LogisticsQueryCases logistics;
     public final DiagnosticLogPort log;
     private final UnitOfWork uow;
+    private final String activePiiKeyId;
     private final BlobPort blobStore;
     private final Object healthCacheLock = new Object();
     private volatile long healthCachedAtNanos = 0L;
@@ -58,14 +59,16 @@ public final class RuntimeWiring implements AutoCloseable {
         this.proxyResolver = TrustedProxyResolver.fromEnvironment(env);
         var codec = new RecordJsonCodec();
         var security = new SecurityAdapter(secret);
+        var envelopeCipher = AggregateEnvelopeCipher.fromEnvironment(env, live, secret, codec);
+        this.activePiiKeyId = envelopeCipher.activeKeyId();
         Path dataDir = Path.of(env.getOrDefault("DATA_DIR", "./runtime-data"));
         if (backend.equals("mysql")) {
             uow = mysqlPool != null
-                    ? new JdbcUnitOfWork(mysqlPool, codec)
+                    ? new JdbcUnitOfWork(mysqlPool, codec, envelopeCipher)
                     : new JdbcUnitOfWork(required(env, "JDBC_URL"), required(env, "DB_USER"),
-                            required(env, "DB_PASSWORD"), codec);
+                            required(env, "DB_PASSWORD"), codec, envelopeCipher);
         } else if (backend.equals("file")) {
-            uow = new FileUnitOfWork(dataDir.resolve("local-database.json"), codec);
+            uow = new FileUnitOfWork(dataDir.resolve("local-database.json"), codec, envelopeCipher);
         } else
             throw new IllegalArgumentException("Unknown STORE_BACKEND");
         try {
@@ -183,6 +186,12 @@ public final class RuntimeWiring implements AutoCloseable {
     }
     public void attachSchedulerHeartbeat(BooleanSupplier supplier) {
         this.schedulerHealthSupplier = supplier == null ? () -> true : supplier;
+    }
+    public int reencryptSensitiveAggregates(int batchLimit) {
+        int updated = uow.reencryptSensitiveAggregates(batchLimit);
+        log.info("security.pii.reencrypted",
+                Map.of("batchLimit", batchLimit, "reencrypted", updated, "activeKeyId", activePiiKeyId));
+        return updated;
     }
     private static String required(Map<String, String> env, String key) {
         String v = env.get(key);

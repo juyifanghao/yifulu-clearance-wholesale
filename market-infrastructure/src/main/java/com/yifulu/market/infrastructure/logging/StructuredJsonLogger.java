@@ -25,10 +25,15 @@ public final class StructuredJsonLogger implements DiagnosticLogPort {
     private static final int MAX_NESTED_DEPTH = 8;
     private static final Set<String> RESERVED_ENVELOPE_KEYS = Set.of(
             "timestamp", "level", "event", "exception", "errormessage", "sqlstate", "sqlerrorcode", "stacktrace");
-    private static final Set<String> EXACT_REDACTED_KEYS = Set.of("openid", "cookie", "setcookie");
+    private static final Set<String> EXACT_REDACTED_KEYS = Set.of(
+            "openid", "cookie", "setcookie",
+            "receiver", "phone", "contactphone", "registerphone", "servicephone", "pickuppointphone",
+            "address", "registeraddress", "pickupaddress", "pickuplocation",
+            "taxid", "bankaccount", "email", "payernote", "bankreference");
     private static final List<String> SUBSTRING_REDACTED_TOKENS = List.of(
             "password", "secret", "token", "apikey", "privatekey", "authorization",
-            "pickupcode", "pickuphash", "jdbcurl", "v3key", "authcode", "wechatcode", "verifycode", "oauthcode");
+            "pickupcode", "pickuphash", "jdbcurl", "v3key", "authcode", "wechatcode", "verifycode", "oauthcode",
+            "piikey", "encryptionkey", "backupkey", "bankaccount", "taxid");
 
     private static final Pattern PEM_BLOCK_PATTERN = Pattern.compile(
             "-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\\s\\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----");
@@ -41,10 +46,12 @@ public final class StructuredJsonLogger implements DiagnosticLogPort {
     private static final Pattern JSON_SECRET_KV_PATTERN = Pattern.compile(
             "(?i)\"([a-z0-9_.-]*(?:password|passwd|pwd|secret|token|apikey|api_key|privatekey|private_key|"
                     + "v3key|v3_key|pickupcode|pickup_code|authcode|wechatcode|verifycode|oauthcode|openid|"
+                    + "pii_keys|piikeys|backup_encryption_key|backupencryptionkey|tax_id|taxid|bank_account|bankaccount|"
                     + "authorization|cookie|x-supplier-key)[a-z0-9_.-]*)\"\\s*:\\s*\"([^\"]*)\"");
     private static final Pattern TEXT_SECRET_KV_PATTERN = Pattern.compile(
             "(?i)\\b([a-z0-9_.-]*(?:password|passwd|pwd|secret|token|apikey|api_key|privatekey|private_key|"
                     + "v3key|v3_key|pickupcode|pickup_code|authcode|wechatcode|verifycode|oauthcode|"
+                    + "pii_keys|piikeys|backup_encryption_key|backupencryptionkey|"
                     + "x-supplier-key|authorization))[ \\t]*([=:])[ \\t]*([^\\s&,;\"')\\]]+)");
 
     private final Clock clock;

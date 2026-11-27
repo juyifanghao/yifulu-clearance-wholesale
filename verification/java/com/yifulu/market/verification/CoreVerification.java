@@ -4843,6 +4843,405 @@ public final class CoreVerification {
             eq(upcastMatched.comparedPayments(), 2);
             eq(upcastMatched.comparedRefunds(), 0);
         });
+        check("T164_pr54_pii_envelope_encryption_all_copies_aad_and_key_rotation", () -> {
+            Path tempDir = null;
+            try {
+                tempDir = Files.createTempDirectory("market-pr54-pii-");
+                var codec = new RecordJsonCodec();
+                String key1Hex = "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20";
+                String key2Hex = "fedcba9876543210fedcba987654321000112233445566778899aabbccddeeff";
+                String backupKeyHex = "a1b2c3d4e5f60718293a4b5c6d7e8f90112233445566778899aabbccddeeff00";
+                var cipherK1 = com.yifulu.market.infrastructure.security.AggregateEnvelopeCipher
+                        .fromKeyringSpec("k1:" + key1Hex, "k1", codec);
+                var cipherK1K2 = com.yifulu.market.infrastructure.security.AggregateEnvelopeCipher
+                        .fromKeyringSpec("k1:" + key1Hex + ",k2:" + key2Hex, "k2", codec);
+                var cipherK2Only = com.yifulu.market.infrastructure.security.AggregateEnvelopeCipher
+                        .fromKeyringSpec("k2:" + key2Hex, "k2", codec);
+
+                // 0a) AggregateTypes.ALL 全量显式分类门禁（37 个聚合必须零重叠、零遗漏归入敏感或非敏感白名单）
+                Set<String> nonSensitiveAllowlist = Set.of(
+                        "Session", "RoleDefinition", "RoleBinding", "PermissionRevision",
+                        "Category", "ClearanceLot", "Listing", "WholesaleOffer", "MixedBatchPolicy",
+                        "InventoryItem", "StockReservation", "Cart",
+                        "AuditEntry", "OutboxEvent", "InboxEntry", "Evidence");
+                Set<String> sensitiveSet = com.yifulu.market.infrastructure.security.AggregateEnvelopeCipher.SENSITIVE_TYPES;
+                yes(Collections.disjoint(sensitiveSet, nonSensitiveAllowlist));
+                var unionClassified = new HashSet<String>(sensitiveSet);
+                unionClassified.addAll(nonSensitiveAllowlist);
+                Set<String> allRegisteredNames = new HashSet<>();
+                for (var cls : AggregateTypes.ALL) {
+                    allRegisteredNames.add(cls.getSimpleName());
+                }
+                eq(allRegisteredNames.size(), 37);
+                eq(unionClassified, allRegisteredNames);
+
+                // 0b) LIVE_MODE=true 密钥卫生与密钥分离门禁：拒绝缺省、过短、dev-derived（含非主密钥）、全同字节弱密钥、派生密钥复用及与 BACKUP_ENCRYPTION_KEY 撞钥
+                String livePickupSecret = "0123456789abcdef0123456789abcdef";
+                try {
+                    com.yifulu.market.infrastructure.security.AggregateEnvelopeCipher.fromEnvironment(
+                            Map.of(), true, livePickupSecret, codec);
+                    throw new AssertionError("Expected LIVE_MODE=true without PII_KEYS to fail");
+                } catch (IllegalArgumentException expected) {
+                    yes(expected.getMessage().contains("LIVE_MODE=true"));
+                }
+                try {
+                    com.yifulu.market.infrastructure.security.AggregateEnvelopeCipher.fromEnvironment(
+                            Map.of("PII_KEYS", "k1:dG9vLXNob3J0", "PII_ACTIVE_KEY_ID", "k1"),
+                            true, livePickupSecret, codec);
+                    throw new AssertionError("Expected short PII_KEYS to fail");
+                } catch (IllegalArgumentException expected) {
+                    yes(expected.getMessage().contains("32 bytes"));
+                }
+                // dev-derived 即便仅作为旧密钥出现在 PII_KEYS 中也必须拒绝
+                try {
+                    com.yifulu.market.infrastructure.security.AggregateEnvelopeCipher.fromEnvironment(
+                            Map.of("PII_KEYS", "dev-derived:" + key1Hex + ",k2:" + key2Hex, "PII_ACTIVE_KEY_ID", "k2"),
+                            true, livePickupSecret, codec);
+                    throw new AssertionError("Expected dev-derived kid in LIVE_MODE keyring to fail");
+                } catch (IllegalArgumentException expected) {
+                    yes(expected.getMessage().contains("dev-derived"));
+                }
+                // 全零 / 全同字节弱密钥拒绝
+                try {
+                    com.yifulu.market.infrastructure.security.AggregateEnvelopeCipher.fromEnvironment(
+                            Map.of("PII_KEYS", "k1:" + "00".repeat(32), "PII_ACTIVE_KEY_ID", "k1"),
+                            true, livePickupSecret, codec);
+                    throw new AssertionError("Expected constant-byte key in LIVE_MODE to fail");
+                } catch (IllegalArgumentException expected) {
+                    yes(expected.getMessage().contains("constant-byte"));
+                }
+                // 复用 PICKUP_SECRET HMAC 派生结果作为生产密钥拒绝
+                var mac = javax.crypto.Mac.getInstance("HmacSHA256");
+                mac.init(new javax.crypto.spec.SecretKeySpec(
+                        livePickupSecret.getBytes(java.nio.charset.StandardCharsets.UTF_8), "HmacSHA256"));
+                String derivedHex = java.util.HexFormat.of().formatHex(
+                        mac.doFinal("market-pii-envelope-v1".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+                try {
+                    com.yifulu.market.infrastructure.security.AggregateEnvelopeCipher.fromEnvironment(
+                            Map.of("PII_KEYS", "k1:" + derivedHex, "PII_ACTIVE_KEY_ID", "k1"),
+                            true, livePickupSecret, codec);
+                    throw new AssertionError("Expected HMAC dev-derived material in LIVE_MODE to fail");
+                } catch (IllegalArgumentException expected) {
+                    yes(expected.getMessage().contains("dev-derived"));
+                }
+                // PII_KEYS 与 BACKUP_ENCRYPTION_KEY 复用同一 32 字节密钥拒绝
+                try {
+                    com.yifulu.market.infrastructure.security.AggregateEnvelopeCipher.fromEnvironment(
+                            Map.of(
+                                    "PII_KEYS", "k1:" + key1Hex + ",k2:" + key2Hex,
+                                    "PII_ACTIVE_KEY_ID", "k2",
+                                    "BACKUP_ENCRYPTION_KEY", key1Hex),
+                            true, livePickupSecret, codec);
+                    throw new AssertionError("Expected PII_KEYS == BACKUP_ENCRYPTION_KEY to fail");
+                } catch (IllegalArgumentException expected) {
+                    yes(expected.getMessage().contains("BACKUP_ENCRYPTION_KEY"));
+                }
+
+                var logSink = new ArrayList<String>();
+                var piiLogger = new com.yifulu.market.infrastructure.logging.StructuredJsonLogger(
+                        new Time(), logSink::add);
+                piiLogger.warn("security.pii.audit_check", Map.of(
+                        "receiver", "PII_BUYER_沈括",
+                        "phone", "13766554433",
+                        "address", "苏州市工业园区星湖街999号加密仓B座",
+                        "taxId", "91330108MA2CC9876X",
+                        "bankAccount", "5719008877665544332",
+                        "pii_keys", key1Hex,
+                        "backup_encryption_key", backupKeyHex,
+                        "safeKey", "keep-visible"), null);
+                String redactedLog = logSink.get(0);
+                yes(redactedLog.contains("\"safeKey\":\"keep-visible\""));
+                for (String secretLeak : List.of("PII_BUYER_沈括", "13766554433", "星湖街999号",
+                        "91330108MA2CC9876X", "5719008877665544332", key1Hex, backupKeyHex)) {
+                    yes(!redactedLog.contains(secretLeak));
+                }
+
+                // 1) 全副本落盘加密校验：订单、结算预览、供应商代发派单、自提网点、发票抬头/申请、对公凭证与 CommandReceipt 零明文
+                Path dbFile = tempDir.resolve("local-database.json");
+                String quoteId, orderId, dispatchId, profileId, profile2Id, invoiceReqId, voucherId, placeCmdKey;
+                Commands.PlaceOrder placeCmd;
+                try (var f = new Fixture(new FileUnitOfWork(dbFile, codec, cipherK1))) {
+                    f.makeSelfOperated();
+                    f.merchantCases.createPickupPoint(SELLER, f.key(), new Commands.PickupPointCreate(
+                            f.merchant.id(), "滨江加密自提点", "杭州市滨江区网商路699号自提专柜", "0571-86665555", "09:00-19:00"));
+                    var sup = f.suppliers.create(SELLER, f.key(), new Commands.SupplierCreate(
+                            f.merchant.id(), "苏州代发保密工厂", "PII_SUP_CONTACT_周敏", "13988776655", "代发机密备注7788"));
+                    var img = f.proof(SELLER, "PRODUCT");
+                    var dropOffer = f.listings.wholesale(SELLER, f.key(), new Commands.WholesaleCreate(
+                            f.merchant.id(), "spu-pii-1", "sku-pii-1", "加密测试工业纸箱", "GENERAL", "箱", 1, 1,
+                            List.of(new WholesaleOffer.Tier(1, 2500)), "", Set.of(DeliveryMethod.SHIP), 300, "说明",
+                            List.of(img.id()), 30, Map.of(), "SUPPLIER_DROPSHIP", sup.id(), "SUP-PII-01", 1800L));
+                    f.listings.reviewListing(REVIEWER, f.key(),
+                            new Commands.ListingReview(dropOffer.id(), dropOffer.version(), true, "审核通过"));
+
+                    var piiDelivery = new Delivery("SHIP", "PII_BUYER_沈括", "13766554433",
+                            "苏州市工业园区星湖街999号加密仓B座");
+                    var quote = f.checkout.preview(BUYER, f.key(),
+                            new Commands.Preview(List.of(new Commands.Selection(dropOffer.id(), 2, "")), piiDelivery));
+                    quoteId = quote.id();
+                    placeCmd = new Commands.PlaceOrder(quoteId);
+                    placeCmdKey = f.key();
+                    var order = f.checkout.place(BUYER, placeCmdKey, placeCmd);
+                    orderId = order.id();
+
+                    var payOrder = f.pay.create(BUYER, f.key(), new Commands.PaymentCreate(orderId, "BANK"));
+                    var payEv = f.proof(BUYER, "PAYMENT");
+                    var voucher = f.pay.voucher(BUYER, f.key(), new Commands.VoucherSubmit(
+                            payOrder.id(), List.of(payEv.id()), "PII_VOUCHER_NOTE_对公水单附言776655"));
+                    voucherId = voucher.id();
+                    f.pay.verifyBank(FINANCE, f.key(), new Commands.BankVerify(
+                            voucherId, true, "PII_BANK_REF_ICBC_202611270099", payOrder.amountCents(),
+                            payOrder.payeeRef(), f.time.instant()));
+
+                    var dispatches = f.db.readOnly(tx -> tx.query(FulfillmentDispatch.class, Repository.Query.all()));
+                    eq(dispatches.size(), 1);
+                    dispatchId = dispatches.get(0).id();
+                    f.fulfill.ship(SELLER, f.key(), new Commands.Ship(
+                            orderId, Map.of(order.lines().get(0).lineId(), 2), "顺丰", "SF_PII_TRACK_9001", "", null,
+                            "SF"));
+
+                    var prof1 = f.invoices.saveProfile(BUYER, f.key(), new Commands.InvoiceProfileSave(
+                            null, "SPECIAL", "ENTERPRISE", "杭州密文验收实业有限公司", "91330108MA2CC9876X",
+                            "finance-pii@corp-test.cn", "招商银行杭州高新支行", "5719008877665544332",
+                            "杭州市滨江区江南大道1888号密文大厦19F", "0571-88997766"));
+                    profileId = prof1.id();
+                    var prof2 = f.invoices.saveProfile(OTHER, f.key(), new Commands.InvoiceProfileSave(
+                            null, "NORMAL", "ENTERPRISE", "宁波对照企业有限公司", "91330200MA28Y5432Z",
+                            "other-pii@corp-test.cn", "", "", "", ""));
+                    profile2Id = prof2.id();
+                    var invReq = f.invoices.request(BUYER, f.key(),
+                            Commands.InvoiceRequestCreate.fromProfile(orderId, profileId));
+                    invoiceReqId = invReq.id();
+                }
+
+                String rawDiskJson = Files.readString(dbFile, java.nio.charset.StandardCharsets.UTF_8);
+                yes(rawDiskJson.contains("\"_enc\":\"AES-256-GCM\""));
+                yes(rawDiskJson.contains("\"kid\":\"k1\""));
+                for (String canary : List.of(
+                        "PII_BUYER_沈括", "13766554433", "星湖街999号加密仓B座",
+                        "网商路699号自提专柜", "0571-86665555",
+                        "PII_SUP_CONTACT_周敏", "13988776655", "代发机密备注7788",
+                        "91330108MA2CC9876X", "finance-pii@corp-test.cn", "5719008877665544332",
+                        "江南大道1888号密文大厦19F", "0571-88997766", "91330200MA28Y5432Z",
+                        "PII_VOUCHER_NOTE_对公水单附言776655", "PII_BANK_REF_ICBC_202611270099",
+                        "SF_PII_TRACK_9001")) {
+                    if (rawDiskJson.contains(canary)) {
+                        throw new AssertionError("Plaintext PII leaked into local-database.json: " + canary);
+                    }
+                }
+
+                @SuppressWarnings("unchecked")
+                Map<String, Object> parsedDisk = (Map<String, Object>) codec.parse(rawDiskJson);
+                @SuppressWarnings("unchecked")
+                List<Map<String, Object>> diskRows = (List<Map<String, Object>>) parsedDisk.get("aggregates");
+                Set<String> requiredEncryptedTypes = Set.of(
+                        "TradeOrder", "CheckoutQuote", "FulfillmentDispatch", "Shipment",
+                        "InvoiceProfile", "InvoiceRequest", "PaymentVoucher",
+                        "Merchant", "Supplier", "PickupPoint", "UserAccount", "ReviewRecord", "CommandReceipt");
+                var seenEncryptedTypes = new HashSet<String>();
+                for (Map<String, Object> r : diskRows) {
+                    String t = (String) r.get("type");
+                    if (requiredEncryptedTypes.contains(t)) {
+                        @SuppressWarnings("unchecked")
+                        Map<String, Object> v = (Map<String, Object>) r.get("value");
+                        eq(v.get("_enc"), "AES-256-GCM");
+                        eq(v.get("kid"), "k1");
+                        seenEncryptedTypes.add(t);
+                    }
+                }
+                eq(seenEncryptedTypes, requiredEncryptedTypes);
+
+                // 2) AAD 防篡改校验：同类型不同 ID 移植密文、跨类型移植密文均必须 fail-closed 抛出 PII_DECRYPTION_FAILED
+                Path swappedIdFile = tempDir.resolve("tamper-id.json");
+                Map<String, Object> prof1Env = null;
+                for (Map<String, Object> r : diskRows) {
+                    if ("InvoiceProfile".equals(r.get("type")) && profileId.equals(r.get("id"))) {
+                        @SuppressWarnings("unchecked")
+                        Map<String, Object> v = (Map<String, Object>) r.get("value");
+                        prof1Env = v;
+                    }
+                }
+                yes(prof1Env != null);
+                var swappedRows = new ArrayList<Map<String, Object>>(diskRows.size());
+                for (Map<String, Object> r : diskRows) {
+                    var copyRow = new LinkedHashMap<>(r);
+                    if ("InvoiceProfile".equals(r.get("type")) && profile2Id.equals(r.get("id"))) {
+                        copyRow.put("value", prof1Env);
+                    }
+                    swappedRows.add(copyRow);
+                }
+                Files.writeString(swappedIdFile, codec.encode(Map.of(
+                        "schemaVersion", parsedDisk.get("schemaVersion"),
+                        "aggregates", swappedRows,
+                        "claims", parsedDisk.get("claims"))));
+                try (var ignored = new FileUnitOfWork(swappedIdFile, codec, cipherK1)) {
+                    throw new AssertionError("Expected AAD ID mismatch to fail");
+                } catch (IllegalStateException expected) {
+                    eq(expected.getMessage(), "PII_DECRYPTION_FAILED");
+                }
+
+                Path swappedTypeFile = tempDir.resolve("tamper-type.json");
+                var crossTypeRows = new ArrayList<Map<String, Object>>(diskRows.size());
+                for (Map<String, Object> r : diskRows) {
+                    var copyRow = new LinkedHashMap<>(r);
+                    if ("CheckoutQuote".equals(r.get("type")) && quoteId.equals(r.get("id"))) {
+                        copyRow.put("type", "TradeOrder");
+                    }
+                    crossTypeRows.add(copyRow);
+                }
+                Files.writeString(swappedTypeFile, codec.encode(Map.of(
+                        "schemaVersion", parsedDisk.get("schemaVersion"),
+                        "aggregates", crossTypeRows,
+                        "claims", parsedDisk.get("claims"))));
+                try (var ignored = new FileUnitOfWork(swappedTypeFile, codec, cipherK1)) {
+                    throw new AssertionError("Expected AAD aggregateType mismatch to fail");
+                } catch (IllegalStateException expected) {
+                    eq(expected.getMessage(), "PII_DECRYPTION_FAILED");
+                }
+
+                // 3) 兼容存量 v2.1 明文行 + 通过 POST /api/admin/reencrypt-pii 驱动密钥轮换 (k1 -> k2) + 审计留痕 + 退役 k1 后纯 k2 正常读取与幂等重放
+                var mixedRows = new ArrayList<Map<String, Object>>(diskRows);
+                mixedRows.add(Map.of(
+                        "type", "PickupPoint",
+                        "id", "pp_legacy_plain_1",
+                        "value", Map.of(
+                                "id", "pp_legacy_plain_1",
+                                "version", 0,
+                                "merchantId", "mer_legacy",
+                                "name", "旧版明文网点",
+                                "address", "旧版存量明文路100号",
+                                "contactPhone", "13500009999",
+                                "businessHours", "08:00-18:00",
+                                "enabled", true,
+                                "updatedAt", "2026-01-01T00:00:00Z")));
+                Files.writeString(dbFile, codec.encode(Map.of(
+                        "schemaVersion", parsedDisk.get("schemaVersion"),
+                        "aggregates", mixedRows,
+                        "claims", parsedDisk.get("claims"))));
+
+                // 未执行轮换前若直接撤掉 k1，必须因找不到 kid=k1 拒绝启动
+                try (var ignored = new FileUnitOfWork(dbFile, codec, cipherK2Only)) {
+                    throw new AssertionError("Retiring k1 before re-encryption must fail");
+                } catch (IllegalStateException expected) {
+                    eq(expected.getMessage(), "PII_DECRYPTION_FAILED");
+                }
+
+                int totalRotated = 0;
+                try (var fRotate = new Fixture(new FileUnitOfWork(dbFile, codec, cipherK1K2))) {
+                    eq(fRotate.get(PickupPoint.class, "pp_legacy_plain_1").contactPhone(), "13500009999");
+                    eq(fRotate.get(TradeOrder.class, orderId).delivery().receiver(), "PII_BUYER_沈括");
+
+                    var adminRouter = new com.yifulu.market.trigger.ApiRouter(
+                            fRotate.s, fRotate.identity, fRotate.fulfill, fRotate.suppliers,
+                            fRotate.ops, fRotate.query, fRotate.jobs, fRotate.commands);
+                    fRotate.identity.bootstrap("rot_admin_54", "RotAdmin#Passw0rd_2026!");
+                    var adminSession = fRotate.identity.login("rot_admin_54", "RotAdmin#Passw0rd_2026!");
+                    var buyerSession = fRotate.identity.register("rot_buyer_54", "RotBuyer#Passw0rd_2026!");
+
+                    // 未登录 401、普通买家 403
+                    eq(adminRouter.handle(new com.yifulu.market.api.Transport.Request(
+                            "POST", "/api/admin/reencrypt-pii", Map.of(), Map.of(), "{\"batchLimit\":4}",
+                            "127.0.0.1")).status(), 401);
+                    eq(adminRouter.handle(new com.yifulu.market.api.Transport.Request(
+                            "POST", "/api/admin/reencrypt-pii", Map.of(),
+                            Map.of("authorization", "Bearer " + buyerSession.token()),
+                            "{\"batchLimit\":4}", "127.0.0.1")).status(), 403);
+
+                    long auditsBefore = fRotate.count(AuditEntry.class);
+                    while (true) {
+                        var resp = adminRouter.handle(new com.yifulu.market.api.Transport.Request(
+                                "POST", "/api/admin/reencrypt-pii", Map.of(),
+                                Map.of("authorization", "Bearer " + adminSession.token()),
+                                "{\"batchLimit\":4}", "127.0.0.1"));
+                        eq(resp.status(), 200);
+                        @SuppressWarnings("unchecked")
+                        Map<String, Object> envBody = (Map<String, Object>) codec.parse(
+                                new String(resp.body(), java.nio.charset.StandardCharsets.UTF_8));
+                        @SuppressWarnings("unchecked")
+                        Map<String, Object> dataMap = (Map<String, Object>) envBody.get("data");
+                        eq(dataMap.get("activeKeyId"), "k2");
+                        eq(((Number) dataMap.get("batchLimit")).intValue(), 4);
+                        int batch = ((Number) dataMap.get("reencrypted")).intValue();
+                        if (batch == 0)
+                            break;
+                        totalRotated += batch;
+                    }
+                    yes(fRotate.count(AuditEntry.class) > auditsBefore);
+                    yes(fRotate.db.readOnly(tx -> tx.query(AuditEntry.class, Repository.Query.all())).stream()
+                            .anyMatch(a -> "ReencryptSensitiveAggregates".equals(a.command())
+                                    && "k2".equals(a.targetId())));
+                }
+                yes(totalRotated >= 14);
+                String rotatedDiskJson = Files.readString(dbFile, java.nio.charset.StandardCharsets.UTF_8);
+                yes(!rotatedDiskJson.contains("\"kid\":\"k1\""));
+                yes(rotatedDiskJson.contains("\"kid\":\"k2\""));
+                yes(!rotatedDiskJson.contains("13500009999") && !rotatedDiskJson.contains("旧版存量明文路100号"));
+
+                // 退役 k1，仅保留 k2 重启验证全部聚合与幂等回执
+                try (var f2 = new Fixture(new FileUnitOfWork(dbFile, codec, cipherK2Only))) {
+                    eq(f2.get(TradeOrder.class, orderId).delivery().phone(), "13766554433");
+                    eq(f2.get(CheckoutQuote.class, quoteId).delivery().address(), "苏州市工业园区星湖街999号加密仓B座");
+                    eq(f2.get(FulfillmentDispatch.class, dispatchId).receiver(), "PII_BUYER_沈括");
+                    eq(f2.get(InvoiceProfile.class, profileId).taxId(), "91330108MA2CC9876X");
+                    eq(f2.get(InvoiceRequest.class, invoiceReqId).bankAccount(), "5719008877665544332");
+                    eq(f2.get(PaymentVoucher.class, voucherId).bankReference(), "PII_BANK_REF_ICBC_202611270099");
+                    eq(f2.get(PickupPoint.class, "pp_legacy_plain_1").address(), "旧版存量明文路100号");
+                    eq(f2.checkout.place(BUYER, placeCmdKey, placeCmd).id(), orderId);
+                }
+
+                // 4) S03 BackupArchiveCipher 流式分块加密解密、AAD 文件名绑定与截断/篡改防御
+                byte[] backupKey = com.yifulu.market.infrastructure.security.BackupArchiveCipher
+                        .parseKey(backupKeyHex);
+                Path plainArchive = tempDir.resolve("sample-backup.bin");
+                byte[] samplePayload = new byte[5000];
+                for (int i = 0; i < samplePayload.length; i++)
+                    samplePayload[i] = (byte) ((i * 31 + 7) & 0xFF);
+                Files.write(plainArchive, samplePayload);
+                Path encArchive = tempDir.resolve("market-20261127.bundle.enc");
+                Path decArchive = tempDir.resolve("restored-backup.bin");
+                com.yifulu.market.infrastructure.security.BackupArchiveCipher.encryptFile(
+                        plainArchive, encArchive, backupKey, "market-20261127.bundle.enc", 1024);
+                com.yifulu.market.infrastructure.security.BackupArchiveCipher.decryptFile(
+                        encArchive, decArchive, backupKey, "market-20261127.bundle.enc");
+                yes(Arrays.equals(samplePayload, Files.readAllBytes(decArchive)));
+
+                // 文件名 AAD 不一致拒绝解密
+                try {
+                    com.yifulu.market.infrastructure.security.BackupArchiveCipher.decryptFile(
+                            encArchive, tempDir.resolve("wrong-aad.bin"), backupKey, "renamed-other-day.bundle.enc");
+                    throw new AssertionError("Expected backup AAD filename mismatch to fail");
+                } catch (IllegalStateException expected) {
+                    eq(expected.getMessage(), "BACKUP_DECRYPTION_FAILED");
+                }
+                // 截断尾块拒绝解密且不残留半成品明文文件
+                byte[] fullEncBytes = Files.readAllBytes(encArchive);
+                Path truncatedEnc = tempDir.resolve("truncated.bundle.enc");
+                Path truncatedOut = tempDir.resolve("truncated.out");
+                Files.write(truncatedEnc, Arrays.copyOf(fullEncBytes, fullEncBytes.length - 40));
+                try {
+                    com.yifulu.market.infrastructure.security.BackupArchiveCipher.decryptFile(
+                            truncatedEnc, truncatedOut, backupKey, "market-20261127.bundle.enc");
+                    throw new AssertionError("Expected truncated backup archive to fail");
+                } catch (IllegalStateException expected) {
+                    eq(expected.getMessage(), "BACKUP_DECRYPTION_FAILED");
+                }
+                yes(!Files.exists(truncatedOut));
+            } catch (Exception e) {
+                throw new RuntimeException(e);
+            } finally {
+                if (tempDir != null) {
+                    try (var walk = Files.walk(tempDir)) {
+                        walk.sorted(Comparator.reverseOrder()).forEach(p -> {
+                            try {
+                                Files.deleteIfExists(p);
+                            } catch (Exception ignored) {
+                            }
+                        });
+                    } catch (Exception ignored) {
+                    }
+                }
+            }
+        });
         System.out.println("RESULT passed=" + passed + " failed=" + failed);
         if (failed > 0)
             throw new AssertionError(String.join("\n", failures));

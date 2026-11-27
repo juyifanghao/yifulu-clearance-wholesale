@@ -93,6 +93,7 @@ public final class ApiSchemaExporter {
                         .contains(field);
             case "CommandsReconcile" ->
                 Set.of("periodStart", "periodEnd", "channel", "payeeRef").contains(field);
+            case "ApiRouterReencryptPiiRequest" -> field.equals("batchLimit");
             default -> false;
         };
     }
@@ -201,6 +202,13 @@ public final class ApiSchemaExporter {
                     "仅在LIVE_MODE=false且WECHAT_PAY_SIMULATOR_ENABLED=true时存在，否则404。仅限订单买家本人；更新模拟渠道状态并经WechatPaymentCases查单与事实校验入账，绝不直接改写TradeOrder。模拟结果不是真实资金凭证。");
             paths.put("/api/wechat/simulator/pay", Map.of("post", simulated));
             paths.put("/api/admin/run-jobs", Map.of("post", operation(null, false)));
+            var reencryptPii = operation(schema(ApiRouter.ReencryptPiiRequest.class), false);
+            reencryptPii.put("requestBody", Map.of("required", false, "content",
+                    Map.of("application/json", Map.of("schema", schema(ApiRouter.ReencryptPiiRequest.class)))));
+            reencryptPii.put("parameters", List.of(Map.of("name", "batchLimit", "in", "query", "required", false,
+                    "schema", Map.of("type", "integer", "format", "int32"))));
+            reencryptPii.put("summary", "按当前PII_ACTIVE_KEY_ID在线CAS批量重加密敏感聚合快照（仅ADMIN）");
+            paths.put("/api/admin/reencrypt-pii", Map.of("post", reencryptPii));
             var pickupLookup = operation(schema(com.yifulu.market.cases.Commands.PickupLookup.class), false);
             pickupLookup.put("summary", "门店按8位提货码查询待核销自提包裹预览");
             paths.put("/api/pickup-code/lookup", Map.of("post", pickupLookup));

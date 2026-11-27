@@ -9,6 +9,12 @@ public interface UnitOfWork extends AutoCloseable {
     default boolean healthy() {
         return true;
     }
+    default int reencryptSensitiveAggregates(int batchLimit) {
+        return 0;
+    }
+    default String activeEncryptionKeyId() {
+        return "none";
+    }
     default void close() {
     }
 }

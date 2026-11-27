@@ -87,6 +87,8 @@ public final class ApiRouter {
 
     public record RefundReference(String refundId) {}
 
+    public record ReencryptPiiRequest(Integer batchLimit) {}
+
     /** 仅演示：outcome=SUCCESS|CLOSED|FAIL|PAYERROR。 */
     public record SimulatedPayment(String paymentId, String outcome) {}
 
@@ -525,6 +527,37 @@ public final class ApiRouter {
                                         : Map.of("synced", 0, "failed", 0, "skipped", 0)),
                                 requestId));
             }
+            if (r.method().equals("POST") && r.path().equals("/api/admin/reencrypt-pii")) {
+                s.uow.readOnly(tx -> {
+                    s.user(tx, actor);
+                    s.role(tx, actor, "ADMIN");
+                    return null;
+                });
+                int batchLimit = parseReencryptBatchLimit(r);
+                int reencrypted = s.uow.reencryptSensitiveAggregates(batchLimit);
+                String activeKeyId = s.uow.activeEncryptionKeyId();
+                s.uow.transact(tx -> {
+                    tx.save(new com.yifulu.market.domain.operations.Records.AuditEntry(
+                            s.id("audit"),
+                            0,
+                            actor.userId(),
+                            "",
+                            "ReencryptSensitiveAggregates",
+                            "AggregateSnapshot",
+                            activeKeyId,
+                            "batchLimit=" + batchLimit + ",reencrypted=" + reencrypted,
+                            s.now()), -1);
+                    return null;
+                });
+                s.log.info("security.pii.reencrypted", Map.of(
+                        "actorId", actor.userId(),
+                        "batchLimit", batchLimit,
+                        "reencrypted", reencrypted,
+                        "activeKeyId", activeKeyId));
+                return completeSuccess(r, actorId, requestId, startNanos,
+                        ok(Map.of("reencrypted", reencrypted, "activeKeyId", activeKeyId, "batchLimit", batchLimit),
+                                requestId));
+            }
             throw new BusinessException("NOT_FOUND");
         } catch (BusinessException e) {
             int st = status(e.code());
@@ -632,6 +665,24 @@ public final class ApiRouter {
     private Response completeSuccess(Request r, String actorId, String requestId, long startNanos, Response res) {
         s.log.info("http.request", requestFields(requestId, r, actorId, res.status(), "OK", startNanos));
         return withRequestId(res, requestId);
+    }
+
+    private int parseReencryptBatchLimit(Request r) {
+        Integer queryVal = null;
+        String rawQuery = r.query() != null ? r.query().get("batchLimit") : null;
+        if (rawQuery != null && !rawQuery.isBlank()) {
+            queryVal = Integer.parseInt(rawQuery.strip());
+        }
+        Integer bodyVal = null;
+        if (r.body() != null && !r.body().isBlank()) {
+            ReencryptPiiRequest req = s.codec.decode(r.body(), ReencryptPiiRequest.class);
+            bodyVal = req.batchLimit();
+        }
+        if (queryVal != null && bodyVal != null && !queryVal.equals(bodyVal)) {
+            throw new IllegalArgumentException("Conflicting batchLimit in query and body");
+        }
+        int raw = bodyVal != null ? bodyVal : (queryVal != null ? queryVal : 200);
+        return Math.max(1, Math.min(1000, raw));
     }
 
     private static Response withRequestId(Response res, String requestId) {

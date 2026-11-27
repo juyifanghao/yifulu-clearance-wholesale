@@ -380,6 +380,18 @@ window.MARKET_CONTRACTS = {
       ],
       "type": "object"
     },
+    "ApiRouterReencryptPiiRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "batchLimit": {
+          "format": "int32",
+          "nullable": true,
+          "type": "integer"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
     "ApiRouterRefundReference": {
       "additionalProperties": false,
       "properties": {
