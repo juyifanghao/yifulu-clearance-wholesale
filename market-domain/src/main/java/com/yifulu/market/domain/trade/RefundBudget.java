@@ -4,7 +4,8 @@ import com.yifulu.market.types.*;
 import static com.yifulu.market.types.BusinessException.require;
 /** 退款金额与数量的预占账本；申请、驳回/撤回、渠道成功分别 reserve/release/confirm。 */
 public record RefundBudget(Map<String, Integer> heldQty, Map<String, Integer> paidQty,
-        Map<String, Long> heldCents, Map<String, Long> paidCents, long freightHeld, long freightPaid) {
+        Map<String, Long> heldCents, Map<String, Long> paidCents, long freightHeld, long freightPaid,
+        Map<String, Integer> unshippedRefundedQty, Map<String, Integer> inTransitRefundedQty) {
     public record Allocation(Map<String, Integer> quantities, Map<String, Long> cents, long freightCents) {
         public Allocation {
             quantities = Map.copyOf(quantities);
@@ -26,9 +27,31 @@ public record RefundBudget(Map<String, Integer> heldQty, Map<String, Integer> pa
         paidCents = Map.copyOf(paidCents);
         Checks.amount(freightHeld);
         Checks.amount(freightPaid);
+        unshippedRefundedQty = unshippedRefundedQty == null ? Map.of() : Map.copyOf(unshippedRefundedQty);
+        inTransitRefundedQty = inTransitRefundedQty == null ? Map.of() : Map.copyOf(inTransitRefundedQty);
+        var keys = new HashSet<String>();
+        keys.addAll(unshippedRefundedQty.keySet());
+        keys.addAll(inTransitRefundedQty.keySet());
+        for (String key : keys) {
+            Integer uObj = unshippedRefundedQty.getOrDefault(key, 0);
+            Integer tObj = inTransitRefundedQty.getOrDefault(key, 0);
+            int uq = uObj == null ? -1 : uObj;
+            int tq = tObj == null ? -1 : tObj;
+            require(uq >= 0 && tq >= 0 && Math.addExact(uq, tq) <= paidQty.getOrDefault(key, 0),
+                    "REFUND_BUDGET_INVARIANT");
+        }
+    }
+    public RefundBudget(Map<String, Integer> heldQty, Map<String, Integer> paidQty,
+            Map<String, Long> heldCents, Map<String, Long> paidCents, long freightHeld, long freightPaid,
+            Map<String, Integer> unshippedRefundedQty) {
+        this(heldQty, paidQty, heldCents, paidCents, freightHeld, freightPaid, unshippedRefundedQty, Map.of());
+    }
+    public RefundBudget(Map<String, Integer> heldQty, Map<String, Integer> paidQty,
+            Map<String, Long> heldCents, Map<String, Long> paidCents, long freightHeld, long freightPaid) {
+        this(heldQty, paidQty, heldCents, paidCents, freightHeld, freightPaid, Map.of(), Map.of());
     }
     public static RefundBudget empty() {
-        return new RefundBudget(Map.of(), Map.of(), Map.of(), Map.of(), 0, 0);
+        return new RefundBudget(Map.of(), Map.of(), Map.of(), Map.of(), 0, 0, Map.of(), Map.of());
     }
     public long held() {
         return heldCents.values().stream().mapToLong(Long::longValue).sum() + freightHeld;
@@ -45,15 +68,16 @@ public record RefundBudget(Map<String, Integer> heldQty, Map<String, Integer> pa
             var line = lines.stream().filter(x -> x.lineId().equals(entry.getKey())).findFirst()
                     .orElseThrow(() -> new BusinessException("INVALID_ORDER_LINE"));
             int qty = Checks.qty(entry.getValue());
-            int remaining = line.quantity() - heldQty.getOrDefault(line.lineId(), 0)
-                    - paidQty.getOrDefault(line.lineId(), 0);
+            int currentHeldQty = heldQty.getOrDefault(line.lineId(), 0);
+            int remaining = line.quantity() - currentHeldQty - paidQty.getOrDefault(line.lineId(), 0);
             require(qty <= remaining, "REFUND_QUANTITY_EXCEEDED");
             long moneyRemaining = line.goodsCents() - heldCents.getOrDefault(line.lineId(), 0L)
                     - paidCents.getOrDefault(line.lineId(), 0L);
-            // 完结该行剩余数量时退还尾差，否则向下取分；始终受剩余金额上界保护。
-            long amount = qty == remaining
+            // 仅当该行无并发在途售后且本次清零全部剩余可退数量时结清分币尾差，防止拆分多单套取尾差后撤回其余申请。
+            long proportional = Math.multiplyExact(line.goodsCents(), qty) / line.quantity();
+            long amount = (currentHeldQty == 0 && qty == remaining)
                     ? moneyRemaining
-                    : Math.multiplyExact(line.goodsCents(), qty) / line.quantity();
+                    : Math.min(moneyRemaining, proportional);
             require(amount > 0 && amount <= moneyRemaining, "REFUND_AMOUNT_EXCEEDED");
             hq.merge(line.lineId(), qty, Math::addExact);
             hc.merge(line.lineId(), amount, Math::addExact);
@@ -62,20 +86,32 @@ public record RefundBudget(Map<String, Integer> heldQty, Map<String, Integer> pa
         long freightAmount = freight ? freightTotal - freightHeld - freightPaid : 0;
         require(!freight || freightAmount > 0, "FREIGHT_ALREADY_REFUNDED");
         var allocation = new Allocation(requested, amounts, freightAmount);
-        return new Reserved(new RefundBudget(hq, paidQty, hc, paidCents, freightHeld + freightAmount, freightPaid),
-                allocation);
+        return new Reserved(new RefundBudget(hq, paidQty, hc, paidCents, freightHeld + freightAmount, freightPaid,
+                unshippedRefundedQty, inTransitRefundedQty), allocation);
     }
     public RefundBudget release(Allocation value) {
-        return move(value, false);
+        return move(value, false, Map.of(), Map.of());
     }
     public RefundBudget confirm(Allocation value) {
-        return move(value, true);
+        return move(value, true, Map.of(), Map.of());
     }
-    private RefundBudget move(Allocation value, boolean paid) {
+    public RefundBudget confirm(Allocation value, Map<String, Integer> unshippedDelta) {
+        return move(value, true, unshippedDelta == null ? Map.of() : unshippedDelta, Map.of());
+    }
+    public RefundBudget confirm(Allocation value, Map<String, Integer> unshippedDelta,
+            Map<String, Integer> inTransitDelta) {
+        return move(value, true,
+                unshippedDelta == null ? Map.of() : unshippedDelta,
+                inTransitDelta == null ? Map.of() : inTransitDelta);
+    }
+    private RefundBudget move(Allocation value, boolean paid, Map<String, Integer> unshippedDelta,
+            Map<String, Integer> inTransitDelta) {
         var hq = new TreeMap<>(heldQty);
         var pq = new TreeMap<>(paidQty);
         var hc = new TreeMap<>(heldCents);
         var pc = new TreeMap<>(paidCents);
+        var uq = new TreeMap<>(unshippedRefundedQty);
+        var tq = new TreeMap<>(inTransitRefundedQty);
         value.quantities.forEach((id, qty) -> {
             require(hq.getOrDefault(id, 0) >= qty, "REFUND_HOLD_MISMATCH");
             hq.put(id, hq.get(id) - qty);
@@ -88,8 +124,27 @@ public record RefundBudget(Map<String, Integer> heldQty, Map<String, Integer> pa
             if (paid)
                 pc.merge(id, amount, Math::addExact);
         });
+        if (paid) {
+            var keys = new HashSet<String>();
+            if (unshippedDelta != null)
+                keys.addAll(unshippedDelta.keySet());
+            if (inTransitDelta != null)
+                keys.addAll(inTransitDelta.keySet());
+            for (String id : keys) {
+                Integer uObj = unshippedDelta == null ? 0 : unshippedDelta.getOrDefault(id, 0);
+                Integer tObj = inTransitDelta == null ? 0 : inTransitDelta.getOrDefault(id, 0);
+                int ud = uObj == null ? -1 : uObj;
+                int td = tObj == null ? -1 : tObj;
+                require(ud >= 0 && td >= 0 && Math.addExact(ud, td) <= value.quantities.getOrDefault(id, 0),
+                        "REFUND_HOLD_MISMATCH");
+                if (ud > 0)
+                    uq.merge(id, ud, Math::addExact);
+                if (td > 0)
+                    tq.merge(id, td, Math::addExact);
+            }
+        }
         require(freightHeld >= value.freightCents, "REFUND_HOLD_MISMATCH");
         return new RefundBudget(hq, pq, hc, pc, freightHeld - value.freightCents,
-                freightPaid + (paid ? value.freightCents : 0));
+                freightPaid + (paid ? value.freightCents : 0), uq, tq);
     }
 }

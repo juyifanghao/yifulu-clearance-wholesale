@@ -571,6 +571,17 @@ export const storefrontApi = {
     );
   },
 
+  async cancelAppointment(
+    appointmentId: string,
+    idempotencyKey?: string,
+  ): Promise<BuyerAppointment> {
+    return runCommand<"appointment.cancel", BuyerAppointment>(
+      "appointment.cancel",
+      { appointmentId },
+      idempotencyKey,
+    );
+  },
+
   async openAfterSales(
     payload: CommandPayloads["aftersales.open"],
   ): Promise<BuyerAfterSales> {

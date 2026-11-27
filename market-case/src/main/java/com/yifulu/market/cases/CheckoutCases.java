@@ -58,6 +58,11 @@ public final class CheckoutCases {
                 require(s.now().isBefore(lot.expiresAt()), "LISTING_EXPIRED");
                 require(lot.deliveryMethods().contains(c.delivery().method()), "DELIVERY_NOT_SUPPORTED");
                 require(listing.contentVersion() == lot.version(), "CONTENT_VERSION_CONFLICT");
+                if (lot.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP) {
+                    var sup = tx.find(Supplier.class, lot.supplierId())
+                            .orElseThrow(() -> new BusinessException("SUPPLIER_DISABLED"));
+                    require(sup.merchantId().equals(merchantId) && sup.active(), "SUPPLIER_DISABLED");
+                }
                 long price = lot.total(pick.quantity());
                 String basis = lot.saleMode().equals("TAKE_ALL") ? "LOT_TOTAL" : "PIECE_PRICE";
                 String quotation = pick.quotationId() == null ? "" : pick.quotationId();
@@ -74,7 +79,7 @@ public final class CheckoutCases {
                     expiry = lot.expiresAt();
                 lines.add(new OrderLine(lot.id(), listing.id(), lot.id(), lot.version(), lot.title(), pick.quantity(),
                         price, basis, s.codec.encode(lot.publicDisclosureMap()), quotation, lot.fulfillmentMode(),
-                        lot.supplierId(), lot.supplierSkuCode()));
+                        lot.supplierId(), lot.supplierSkuCode(), lot.supplierCostCents()));
                 String explain = !quotation.isBlank()
                         ? "清仓议价单 " + quotation + " 锁定商品总价 " + price + " 分（原挂牌价 " + lot.unitOrLotPriceCents() + " 分）"
                         : lot.saleMode().equals("TAKE_ALL")
@@ -99,6 +104,11 @@ public final class CheckoutCases {
                     s.requireCategory(tx, o.category(), "WHOLESALE");
                     require(l.contentVersion() == o.version(), "CONTENT_VERSION_CONFLICT");
                     require(o.deliveryMethods().contains(c.delivery().method()), "DELIVERY_NOT_SUPPORTED");
+                    if (o.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP) {
+                        var sup = tx.find(Supplier.class, o.supplierId())
+                                .orElseThrow(() -> new BusinessException("SUPPLIER_DISABLED"));
+                        require(sup.merchantId().equals(merchantId) && sup.active(), "SUPPLIER_DISABLED");
+                    }
                     offers.add(o);
                     quantities.put(o.id(), pick.quantity());
                     if (!o.mixedGroupId().isBlank())
@@ -116,13 +126,15 @@ public final class CheckoutCases {
                 for (var offer : offers) {
                     int qty = quantities.get(offer.id());
                     boolean waive = !offer.mixedGroupId().isBlank()
+                            && groupOffers.get(offer.mixedGroupId()).size() >= 2
                             && policies.get(offer.mixedGroupId()).waiveSkuMinimum();
                     var tier = offer.matchedTier(qty);
                     long unit = offer.unitPrice(qty, waive);
                     long total = new Money(unit).multiply(qty).cents();
                     lines.add(new OrderLine(offer.id(), offer.id(), offer.id(), offer.version(), offer.title(), qty,
                             total, "SKU_TIER_UNIT_" + unit, s.codec.encode(offer.publicDisclosureMap()), "",
-                            offer.fulfillmentMode(), offer.supplierId(), offer.supplierSkuCode()));
+                            offer.fulfillmentMode(), offer.supplierId(), offer.supplierSkuCode(),
+                            offer.supplierCostCents()));
                     String ruleCode = offer.mixedGroupId().isBlank()
                             ? "TIER_STANDARD"
                             : (waive ? "TIER_MIXED_WAIVED" : "TIER_MIXED_GROUP");
@@ -212,21 +224,7 @@ public final class CheckoutCases {
                         require(point.merchantId().equals(quote.merchantId()), "PICKUP_POINT_MERCHANT_MISMATCH");
                         require(point.enabled(), "PICKUP_POINT_DISABLED");
                     }
-                    for (var entry : quote.boundVersions().entrySet()) {
-                        String[] p = entry.getKey().split(":", 2);
-                        Aggregate target = switch (p[0]) {
-                            case "merchant" -> tx.get(Merchant.class, p[1]);
-                            case "storefront" -> tx.get(Storefront.class, p[1]);
-                            case "pickupPoint" -> tx.get(PickupPoint.class, p[1]);
-                            case "listing" -> tx.get(Listing.class, p[1]);
-                            case "clearance" -> tx.get(ClearanceLot.class, p[1]);
-                            case "wholesale" -> tx.get(WholesaleOffer.class, p[1]);
-                            case "mixed" -> tx.get(MixedBatchPolicy.class, p[1]);
-                            case "quotation" -> tx.get(Quotation.class, p[1]);
-                            default -> throw new BusinessException("INVALID_QUOTE_BINDING");
-                        };
-                        require(target.version() == entry.getValue(), "CHECKOUT_CHANGED_REPREVIEW");
-                    }
+                    validateBoundVersions(tx, quote, true);
                     var merchant = tx.get(Merchant.class, quote.merchantId());
                     require(merchant.state().equals("ACTIVE"), "MERCHANT_NOT_ACTIVE");
                     s.requireSellerTypeAllowed(merchant.sellerType());
@@ -234,16 +232,25 @@ public final class CheckoutCases {
                     tx.claim("checkoutQuote", quote.id(), orderId);
                     var quantities = new TreeMap<String, Integer>();
                     for (var line : quote.lines().stream().sorted(Comparator.comparing(OrderLine::stockId)).toList()) {
-                        tx.get(Listing.class, line.listingId()).purchasable();
                         var item = tx.getForUpdate(InventoryItem.class, line.stockId());
+                        tx.get(Listing.class, line.listingId()).purchasable();
+                        if (line.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP) {
+                            var sup = tx.find(Supplier.class, line.supplierId())
+                                    .orElseThrow(() -> new BusinessException("SUPPLIER_DISABLED"));
+                            require(sup.merchantId().equals(merchant.id()) && sup.active(), "SUPPLIER_DISABLED");
+                        }
+                        if (quote.scene().equals("CLEARANCE")) {
+                            var lot = tx.get(ClearanceLot.class, line.stockId());
+                            require(lot.version() == line.contentVersion(), "CHECKOUT_CHANGED_REPREVIEW");
+                            require(s.now().isBefore(lot.expiresAt()), "LISTING_EXPIRED");
+                            lot.total(line.quantity());
+                        } else {
+                            var offer = tx.get(WholesaleOffer.class, line.stockId());
+                            require(offer.version() == line.contentVersion(), "CHECKOUT_CHANGED_REPREVIEW");
+                        }
                         var reserved = item.reserve(line.quantity());
                         tx.save(reserved, item.version());
                         quantities.put(item.id(), line.quantity());
-                        if (quote.scene().equals("CLEARANCE")) {
-                            var lot = tx.get(ClearanceLot.class, line.stockId());
-                            require(s.now().isBefore(lot.expiresAt()), "LISTING_EXPIRED");
-                            lot.total(line.quantity());
-                        }
                         if (!line.quotationId().isBlank()) {
                             var q = tx.getForUpdate(Quotation.class, line.quotationId());
                             var lot = tx.get(ClearanceLot.class, line.stockId());
@@ -253,6 +260,7 @@ public final class CheckoutCases {
                             tx.save(used, q.version());
                         }
                     }
+                    validateBoundVersions(tx, quote, false);
                     Instant deadline = s.now().plus(s.settings.reservationTtl());
                     var order = new TradeOrder(orderId, 0, a.userId(), merchant.id(), quote.scene(), quote.lines(),
                             quote.goodsCents(), quote.freightCents(), quote.totalCents(), quote.delivery(),
@@ -282,5 +290,25 @@ public final class CheckoutCases {
                     s.emit(tx, a, "TradeOrderCreated", order);
                     return order;
                 });
+    }
+    private static void validateBoundVersions(ReadRepository tx, CheckoutQuote quote, boolean includeQuotation) {
+        for (var entry : quote.boundVersions().entrySet()) {
+            String[] p = entry.getKey().split(":", 2);
+            if ("quotation".equals(p[0]) && !includeQuotation) {
+                continue;
+            }
+            Aggregate target = switch (p[0]) {
+                case "merchant" -> tx.get(Merchant.class, p[1]);
+                case "storefront" -> tx.get(Storefront.class, p[1]);
+                case "pickupPoint" -> tx.get(PickupPoint.class, p[1]);
+                case "listing" -> tx.get(Listing.class, p[1]);
+                case "clearance" -> tx.get(ClearanceLot.class, p[1]);
+                case "wholesale" -> tx.get(WholesaleOffer.class, p[1]);
+                case "mixed" -> tx.get(MixedBatchPolicy.class, p[1]);
+                case "quotation" -> tx.get(Quotation.class, p[1]);
+                default -> throw new BusinessException("INVALID_QUOTE_BINDING");
+            };
+            require(target.version() == entry.getValue(), "CHECKOUT_CHANGED_REPREVIEW");
+        }
     }
 }

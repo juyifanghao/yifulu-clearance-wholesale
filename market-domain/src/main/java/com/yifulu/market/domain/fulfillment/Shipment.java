@@ -82,6 +82,38 @@ public record Shipment(String id, long version, String ownerId, String merchantI
                 fulfillmentMode, supplierId, dispatchId, trackingSource, carrierCode, externalShipmentNo,
                 trackingCorrectionCount, previousCarrier, previousTrackingNo);
     }
+    /** 未核销的待自提包裹因售后退款扣减待提件数；全部退完时作废为 CANCELLED 并清空提货哈希。 */
+    public Shipment reduceOrCancelReadyPickup(Map<String, Integer> cancelledQty) {
+        require(method == DeliveryMethod.PICKUP && state.equals("READY"), "PICKUP_ALREADY_USED_OR_UNAVAILABLE");
+        var nextQty = new TreeMap<>(quantities);
+        boolean changed = false;
+        if (cancelledQty != null) {
+            for (var e : cancelledQty.entrySet()) {
+                int cut = e.getValue() == null ? 0 : e.getValue();
+                if (cut <= 0)
+                    continue;
+                int oldQty = nextQty.getOrDefault(e.getKey(), 0);
+                require(cut <= oldQty, "SHIPMENT_CANCEL_EXCEEDS_QUANTITY");
+                if (cut == oldQty)
+                    nextQty.remove(e.getKey());
+                else
+                    nextQty.put(e.getKey(), oldQty - cut);
+                changed = true;
+            }
+        }
+        if (!changed)
+            return this;
+        if (nextQty.isEmpty()) {
+            return new Shipment(id, version + 1, ownerId, merchantId, orderId, method, quantities, received,
+                    carrier, trackingNo, pickupLocation, pickupExpiresAt, "", "CANCELLED",
+                    fulfillmentMode, supplierId, dispatchId, trackingSource, carrierCode, externalShipmentNo,
+                    trackingCorrectionCount, previousCarrier, previousTrackingNo);
+        }
+        return new Shipment(id, version + 1, ownerId, merchantId, orderId, method, nextQty, received,
+                carrier, trackingNo, pickupLocation, pickupExpiresAt, pickupHash, "READY",
+                fulfillmentMode, supplierId, dispatchId, trackingSource, carrierCode, externalShipmentNo,
+                trackingCorrectionCount, previousCarrier, previousTrackingNo);
+    }
     /** 买家签收前最多允许更正一次物流单号并保留原单号快照。 */
     public Shipment correctTracking(String newCarrier, String newCarrierCode, String newTrackingNo) {
         require(method == DeliveryMethod.SHIP, "PICKUP_NO_TRACKING");

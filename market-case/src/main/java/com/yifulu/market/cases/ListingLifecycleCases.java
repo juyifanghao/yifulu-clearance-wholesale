@@ -126,11 +126,11 @@ public final class ListingLifecycleCases {
                     s.requireSellerTypeAllowed(merchant.sellerType());
                     s.requireCategory(tx, command.category(), "WHOLESALE");
                     if (command.mixedGroupId() != null && !command.mixedGroupId().isBlank()) {
-                        require(
-                                tx.get(MixedBatchPolicy.class, command.mixedGroupId())
-                                        .merchantId()
-                                        .equals(command.merchantId()),
-                                "MIXED_GROUP_MISMATCH");
+                        var policy = tx.get(MixedBatchPolicy.class, command.mixedGroupId());
+                        require(policy.merchantId().equals(command.merchantId()), "MIXED_GROUP_MISMATCH");
+                        if (policy.thresholdType().equals("QUANTITY")) {
+                            require(policy.quantityUnit().equals(command.unit()), "MIXED_UNIT_MISMATCH");
+                        }
                     }
                     require(command.stock() >= 0 && command.stock() <= 1_000_000, "INVALID_STOCK");
                     s.validation.productImages(tx, actor, command.images());
@@ -286,6 +286,8 @@ public final class ListingLifecycleCases {
                         "merchant.wholesale.edit"),
                 tx -> {
                     s.requireSceneEnabled("WHOLESALE");
+                    var listingPeek = tx.get(Listing.class, command.offerId());
+                    tx.getForUpdate(InventoryItem.class, listingPeek.stockId());
                     var old = tx.get(WholesaleOffer.class, command.offerId());
                     require(old.version() == command.expectedVersion(), "VERSION_CONFLICT");
                     s.requireSellerTypeAllowed(tx.get(Merchant.class, old.merchantId()).sellerType());

@@ -1,10 +1,13 @@
 package com.yifulu.market.infrastructure.json;
 
 import com.yifulu.market.domain.cart.Cart;
+import com.yifulu.market.domain.inventory.InventoryItem;
 import com.yifulu.market.domain.operations.Records;
 import com.yifulu.market.domain.payment.PaymentOrder;
 import com.yifulu.market.domain.payment.RefundOrder;
 import com.yifulu.market.domain.trade.CheckoutQuote;
+import com.yifulu.market.domain.trade.OrderLine;
+import com.yifulu.market.domain.trade.RefundBudget;
 import java.util.*;
 import java.util.function.UnaryOperator;
 
@@ -25,6 +28,10 @@ public final class SnapshotUpcasters {
         return builder()
                 .register(Cart.Item.class, renameField("offerId", "listingId"))
                 .register(CheckoutQuote.class, defaultField("fromCart", Boolean.FALSE))
+                .register(InventoryItem.class, defaultField("refundRestockQuota", Integer.valueOf(0)))
+                .register(RefundBudget.class, defaultField("unshippedRefundedQty", Map.of()))
+                .register(RefundBudget.class, defaultField("inTransitRefundedQty", Map.of()))
+                .register(OrderLine.class, defaultField("supplierCostCents", null))
                 .register(RefundOrder.class, defaultField("requestedBy", ""))
                 .register(RefundOrder.class, map -> {
                     if (map.get("providerRefundedAt") != null) {

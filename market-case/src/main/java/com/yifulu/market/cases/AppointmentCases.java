@@ -82,4 +82,40 @@ public final class AppointmentCases {
                     return appointment;
                 });
     }
+
+    public Appointment cancelAppointment(Actor actor, String key, Commands.AppointmentId command) {
+        return s.write(
+                actor,
+                "CancelViewingAppointment",
+                key,
+                command,
+                Appointment.class,
+                tx -> {
+                    var apt = tx.get(Appointment.class, command.appointmentId());
+                    if (!apt.ownerId().equals(actor.userId())) {
+                        s.merchantAny(
+                                tx,
+                                actor,
+                                apt.merchantId(),
+                                Set.of("merchant.quote.reply", "merchant.clearance.edit"));
+                    }
+                },
+                tx -> {
+                    var aptPeek = tx.get(Appointment.class, command.appointmentId());
+                    if (aptPeek.ownerId().equals(actor.userId())) {
+                        s.lockActiveUser(tx, actor);
+                    } else {
+                        s.merchantAny(
+                                tx,
+                                actor,
+                                aptPeek.merchantId(),
+                                Set.of("merchant.quote.reply", "merchant.clearance.edit"));
+                    }
+                    var old = tx.getForUpdate(Appointment.class, command.appointmentId());
+                    var next = old.cancel();
+                    tx.save(next, old.version());
+                    s.emit(tx, actor, "ViewingAppointmentCancelled", next);
+                    return next;
+                });
+    }
 }

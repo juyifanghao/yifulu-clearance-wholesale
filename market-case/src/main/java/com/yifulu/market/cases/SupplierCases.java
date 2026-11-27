@@ -37,6 +37,7 @@ public final class SupplierCases {
                         "merchant.staff.manage"),
                 tx -> {
                     var old = tx.get(Supplier.class, c.supplierId());
+                    require(tx.get(Merchant.class, old.merchantId()).state().equals("ACTIVE"), "MERCHANT_NOT_ACTIVE");
                     var next = old.update(c.name(), c.contactName(), c.contactPhone(), c.note());
                     tx.save(next, old.version());
                     s.emit(tx, actor, "SupplierUpdated", next);
@@ -51,6 +52,7 @@ public final class SupplierCases {
                 tx -> {
                     Checks.text(c.reason(), "REASON", 500);
                     var old = tx.get(Supplier.class, c.supplierId());
+                    require(tx.get(Merchant.class, old.merchantId()).state().equals("ACTIVE"), "MERCHANT_NOT_ACTIVE");
                     var next = old.changeState(c.state(), old.note());
                     tx.save(next, old.version());
                     s.emit(tx, actor, "SupplierStateChanged", next);
@@ -64,6 +66,7 @@ public final class SupplierCases {
                         "merchant.staff.manage"),
                 tx -> {
                     var old = tx.get(Supplier.class, c.supplierId());
+                    require(tx.get(Merchant.class, old.merchantId()).state().equals("ACTIVE"), "MERCHANT_NOT_ACTIVE");
                     var sortedMembers = new TreeSet<String>();
                     if (c.memberUserIds() != null) {
                         for (String uid : c.memberUserIds()) {
@@ -104,6 +107,7 @@ public final class SupplierCases {
             s.user(tx, actor);
             var old = tx.get(Supplier.class, supplierId);
             s.merchant(tx, actor, old.merchantId(), "merchant.staff.manage");
+            require(tx.get(Merchant.class, old.merchantId()).state().equals("ACTIVE"), "MERCHANT_NOT_ACTIVE");
             require(old.active(), "SUPPLIER_DISABLED");
             String rawKey = "supk_" + s.security.token();
             String prefix = rawKey.substring(0, Math.min(12, rawKey.length()));

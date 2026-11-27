@@ -547,6 +547,20 @@ export function BuyerCenterView({
     }
   };
 
+  const handleCancelAppointment = async (appointmentId: string) => {
+    setActionBusyId(appointmentId);
+    try {
+      await storefrontApi.cancelAppointment(appointmentId);
+      onNotify("已取消该看货预约", "info");
+      await loadAll();
+      onDataChanged?.();
+    } catch (cause) {
+      onNotify(translateStorefrontError(cause, "取消预约失败"), "warning");
+    } finally {
+      setActionBusyId("");
+    }
+  };
+
   const pendingPayCount = orders.filter(
     (o) => orderStatusInfo(o).bucket === "PENDING_PAY",
   ).length;
@@ -1430,6 +1444,19 @@ export function BuyerCenterView({
                                 )}
                               </div>
                               <div className="sf-quote-price-col">
+                                {(apt.state === "REQUESTED" ||
+                                  apt.state === "ACCEPTED") && (
+                                  <button
+                                    type="button"
+                                    className="sf-btn sf-btn-ghost sf-btn-sm"
+                                    disabled={actionBusyId === apt.id}
+                                    onClick={() =>
+                                      void handleCancelAppointment(apt.id)
+                                    }
+                                  >
+                                    取消预约
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   className="sf-btn sf-btn-outline sf-btn-sm"
