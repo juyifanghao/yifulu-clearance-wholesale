@@ -377,8 +377,9 @@ export function ReconcileStatementModal({
           const parent = paymentById.get(r.paymentId);
           if (reconChannel && (!parent || parent.channel !== reconChannel)) return false;
           if (trimmedPayee && (!parent || parent.payeeRef !== trimmedPayee)) return false;
-          const confirmedMs = r.confirmedAt ? Date.parse(r.confirmedAt) : Number.NaN;
-          return !Number.isNaN(confirmedMs) && confirmedMs >= startMs && confirmedMs < endMs;
+          const effectiveRefundAt = r.providerRefundedAt ?? r.confirmedAt;
+          const refundMs = effectiveRefundAt ? Date.parse(effectiveRefundAt) : Number.NaN;
+          return !Number.isNaN(refundMs) && refundMs >= startMs && refundMs < endMs;
         })
         .map((r) => {
           const parent = paymentById.get(r.paymentId);

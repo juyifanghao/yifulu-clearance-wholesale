@@ -13,6 +13,11 @@ import {
   paymentChannelDisplay,
 } from "../../constants/domainLabels";
 
+const toLocalDateTimeInputValue = (date: Date): string => {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+};
+
 export function RefundsSection({
   visibleRefunds,
   paymentById,
@@ -33,7 +38,11 @@ export function RefundsSection({
   currentUserId?: string;
   isMakerCheckerBlocked: (ownerId: string, merchantId: string) => boolean;
   onMutated: () => Promise<void>;
-  onDemoRefundConfirmed: (refundId: string, providerRefundNo: string) => void;
+  onDemoRefundConfirmed: (
+    refundId: string,
+    providerRefundNo: string,
+    providerRefundedAt?: string | null,
+  ) => void;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
 }) {
   const [refundModal, setRefundModal] = useState<{
@@ -41,13 +50,18 @@ export function RefundsSection({
     payment?: PlatformPaymentItem;
   } | null>(null);
   const [refundExternalRef, setRefundExternalRef] = useState("");
+  const [refundedAtInput, setRefundedAtInput] = useState("");
+  const [initialRefundedAtInput, setInitialRefundedAtInput] = useState("");
   const [actionBusy, setActionBusy] = useState(false);
   const [modalError, setModalError] = useState("");
 
   const openRefundAction = (refund: PlatformRefundItem) => {
     const payment = paymentById.get(refund.paymentId);
+    const nowInput = toLocalDateTimeInputValue(new Date());
     setModalError("");
     setRefundExternalRef(`REF_FACT_${refund.id.slice(-8)}`);
+    setRefundedAtInput(nowInput);
+    setInitialRefundedAtInput(nowInput);
     setRefundModal({ refund, payment });
   };
 
@@ -59,6 +73,34 @@ export function RefundsSection({
     if (!isWechat && !refundExternalRef.trim()) {
       setModalError("请填写银行或渠道退款回执单号");
       return;
+    }
+    let isoRefundedAt: string | null = null;
+    if (!isWechat) {
+      const trimmedTime = refundedAtInput.trim();
+      if (!trimmedTime) {
+        if (payment?.channel === "BANK" && health?.liveMode) {
+          setModalError("正式环境确认银行退款请填写银行回单退款成功时间");
+          return;
+        }
+      } else {
+        let parsedMs = Date.parse(trimmedTime);
+        if (Number.isNaN(parsedMs)) {
+          setModalError("请填写有效的退款成功时间");
+          return;
+        }
+        if (payment?.paidAt) {
+          const paidMs = Date.parse(payment.paidAt);
+          if (
+            !Number.isNaN(paidMs) &&
+            parsedMs < paidMs &&
+            paidMs <= Date.now() + 5_000 &&
+            Math.floor(parsedMs / 60_000) === Math.floor(paidMs / 60_000)
+          ) {
+            parsedMs = paidMs;
+          }
+        }
+        isoRefundedAt = new Date(parsedMs).toISOString();
+      }
     }
     setActionBusy(true);
     setModalError("");
@@ -75,6 +117,7 @@ export function RefundsSection({
             refundId: refund.id,
             amountCents: refund.amountCents,
             externalReference: refundExternalRef.trim(),
+            refundedAt: isoRefundedAt,
           });
         }
         await onMutated();
@@ -82,6 +125,7 @@ export function RefundsSection({
         onDemoRefundConfirmed(
           refund.id,
           isWechat ? "SIMULATED_REFUND_DEMO" : refundExternalRef.trim(),
+          isoRefundedAt,
         );
       }
       onNotify(
@@ -187,10 +231,21 @@ export function RefundsSection({
                   <>
                     <CopyId id={refund.providerRefundNo} />
                     <small>
-                      {refund.confirmedAt
-                        ? refund.confirmedAt.replace("T", " ").slice(0, 16)
-                        : "已确认"}
+                      {refund.providerRefundedAt
+                        ? `渠道退回 ${refund.providerRefundedAt.replace("T", " ").slice(0, 16)}`
+                        : refund.confirmedAt
+                          ? refund.confirmedAt.replace("T", " ").slice(0, 16)
+                          : "已确认"}
                     </small>
+                    {refund.providerRefundedAt &&
+                      refund.confirmedAt &&
+                      refund.providerRefundedAt.slice(0, 16) !==
+                        refund.confirmedAt.slice(0, 16) && (
+                        <small>
+                          入账确认{" "}
+                          {refund.confirmedAt.replace("T", " ").slice(0, 16)}
+                        </small>
+                      )}
                   </>
                 ) : (
                   <span className="muted-text">待执行退款</span>
@@ -245,8 +300,9 @@ export function RefundsSection({
         open={Boolean(refundModal)}
         dirty={Boolean(
           refundModal &&
-            refundExternalRef.trim() !==
-              `REF_FACT_${refundModal.refund.id.slice(-8)}`,
+            (refundExternalRef.trim() !==
+              `REF_FACT_${refundModal.refund.id.slice(-8)}` ||
+              refundedAtInput !== initialRefundedAtInput),
         )}
         busy={actionBusy}
         title={
@@ -327,16 +383,36 @@ export function RefundsSection({
               )}
             </dl>
             {refundModal.payment?.channel !== "WECHAT" && (
-              <label className="form-field mt-14">
-                <span>
-                  退款回执流水号 <em>*</em>
-                </span>
-                <input
-                  value={refundExternalRef}
-                  onChange={(e) => setRefundExternalRef(e.target.value)}
-                  placeholder="例如：REF_FACT_20261124_01"
-                />
-              </label>
+              <>
+                <label className="form-field mt-14">
+                  <span>
+                    退款回执流水号 <em>*</em>
+                  </span>
+                  <input
+                    value={refundExternalRef}
+                    onChange={(e) => setRefundExternalRef(e.target.value)}
+                    placeholder="例如：REF_FACT_20261124_01"
+                  />
+                </label>
+                <label className="form-field mt-10">
+                  <span>
+                    渠道实际退款成功时间
+                    {refundModal.payment?.channel === "BANK" &&
+                      health?.liveMode && (
+                        <>
+                          {" "}
+                          <em>*</em>
+                        </>
+                      )}
+                  </span>
+                  <input
+                    type="datetime-local"
+                    step={1}
+                    value={refundedAtInput}
+                    onChange={(e) => setRefundedAtInput(e.target.value)}
+                  />
+                </label>
+              </>
             )}
             {modalError && (
               <div className="form-error">

@@ -200,6 +200,11 @@ window.MARKET_CONTRACTS = {
         "$ref": "#/components/schemas/CommandsPlaceOrder"
       }
     },
+    "payment.claimBank": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsBankClaim"
+      }
+    },
     "payment.closeUnpaid": {
       "schema": {
         "$ref": "#/components/schemas/CommandsCloseUnpaid"
@@ -600,6 +605,40 @@ window.MARKET_CONTRACTS = {
         "appointmentId",
         "reply",
         "accept"
+      ],
+      "type": "object"
+    },
+    "CommandsBankClaim": {
+      "additionalProperties": false,
+      "properties": {
+        "amountCents": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "bankReference": {
+          "type": "string"
+        },
+        "note": {
+          "nullable": true,
+          "type": "string"
+        },
+        "orderId": {
+          "type": "string"
+        },
+        "payeeRef": {
+          "type": "string"
+        },
+        "receivedAt": {
+          "format": "date-time",
+          "type": "string"
+        }
+      },
+      "required": [
+        "orderId",
+        "bankReference",
+        "amountCents",
+        "payeeRef",
+        "receivedAt"
       ],
       "type": "object"
     },
@@ -1701,6 +1740,11 @@ window.MARKET_CONTRACTS = {
           "type": "string"
         },
         "refundId": {
+          "type": "string"
+        },
+        "refundedAt": {
+          "format": "date-time",
+          "nullable": true,
           "type": "string"
         }
       },

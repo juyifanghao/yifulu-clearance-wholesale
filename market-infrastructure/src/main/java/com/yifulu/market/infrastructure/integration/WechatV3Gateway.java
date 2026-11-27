@@ -248,8 +248,7 @@ public final class WechatV3Gateway implements WechatPayPort {
         return new PaymentFact(c.merchantId(), c.payeeRef(), string(d, "out_trade_no"),
                 (String) d.get("transaction_id"),
                 (String) payer.get(c.mode().equals("DIRECT") ? "openid" : "sub_openid"), number(amount, "total"),
-                string(amount, "currency"), state,
-                d.get("success_time") == null ? null : Instant.parse(string(d, "success_time")));
+                string(amount, "currency"), state, resolveSuccessTime(d, state.equals("SUCCESS")));
     }
     private RefundFact refundFact(Loaded a, Map<String, Object> d) {
         var c = a.spec();
@@ -260,12 +259,40 @@ public final class WechatV3Gateway implements WechatPayPort {
             require(c.subMchId().equals(d.get("sub_mchid")), "WECHAT_ACCOUNT_MISMATCH");
         var amount = map(d.get("amount"));
         String state = d.containsKey("refund_status") ? string(d, "refund_status") : string(d, "status");
+        Instant refundedAt = resolveSuccessTime(d, state.equals("SUCCESS"));
         return new RefundFact(c.merchantId(), c.payeeRef(), string(d, "out_trade_no"), string(d, "out_refund_no"),
                 string(d, "transaction_id"), string(d, "refund_id"), number(amount, "total"), number(amount, "refund"),
                 amount.containsKey("currency")
                         ? string(amount, "currency")
                         : d.containsKey("refund_status") ? "CNY" : string(amount, "currency"),
-                state);
+                state, refundedAt);
+    }
+    private static Instant resolveSuccessTime(Map<String, Object> d, boolean succeeded) {
+        Object raw = d.get("success_time");
+        if (raw == null || (raw instanceof String s && s.isBlank())) {
+            if (succeeded) {
+                throw new BusinessException("WECHAT_RESPONSE_INVALID");
+            }
+            return null;
+        }
+        if (!(raw instanceof String s)) {
+            throw new BusinessException("WECHAT_RESPONSE_INVALID");
+        }
+        return parseWechatTime(s);
+    }
+    private static Instant parseWechatTime(String raw) {
+        if (raw == null || raw.isBlank()) {
+            throw new BusinessException("WECHAT_RESPONSE_INVALID");
+        }
+        try {
+            return java.time.OffsetDateTime.parse(raw).toInstant();
+        } catch (java.time.format.DateTimeParseException first) {
+            try {
+                return Instant.parse(raw);
+            } catch (java.time.format.DateTimeParseException second) {
+                throw new BusinessException("WECHAT_RESPONSE_INVALID");
+            }
+        }
     }
     @SuppressWarnings("unchecked")
     private static Map<String, Object> map(Object v) {

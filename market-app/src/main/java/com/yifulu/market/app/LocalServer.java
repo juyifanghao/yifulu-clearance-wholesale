@@ -46,10 +46,9 @@ public final class LocalServer {
                         sendApiResponse(exchange, runtime.router.invalidRequest(method, path, headers, clientIp), true);
                         return;
                     }
-                    boolean isUpload = com.yifulu.market.trigger.ApiRouter.isUploadRoute(method, path);
-                    int maxBytes = isUpload
-                            ? com.yifulu.market.trigger.ApiRouter.UPLOAD_MAX_BODY_BYTES
-                            : com.yifulu.market.trigger.ApiRouter.DEFAULT_MAX_BODY_BYTES;
+                    boolean preflightedRoute = com.yifulu.market.trigger.ApiRouter.isUploadRoute(method, path)
+                            || com.yifulu.market.trigger.ApiRouter.isReconcileRoute(method, path);
+                    int maxBytes = com.yifulu.market.trigger.ApiRouter.maxBodyBytes(method, path);
                     byte[] bytes = exchange.getRequestBody().readNBytes(maxBytes + 1);
                     if (bytes.length > maxBytes) {
                         sendApiResponse(exchange, runtime.router.payloadTooLarge(method, path, headers, clientIp),
@@ -59,7 +58,7 @@ public final class LocalServer {
                     var response = runtime.router.handle(
                             new Request(method, path, parsedQuery, headers,
                                     new String(bytes, StandardCharsets.UTF_8), clientIp),
-                            isUpload);
+                            preflightedRoute);
                     sendApiResponse(exchange, response, false);
                 } else {
                     if (!exchange.getRequestMethod().equals("GET")) {

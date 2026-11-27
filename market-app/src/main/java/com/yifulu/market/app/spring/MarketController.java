@@ -38,8 +38,8 @@ public class MarketController {
             return toResponseEntity(runtime.router.invalidRequest(method, path, headers, clientIp), true);
         }
 
-        boolean isUpload = ApiRouter.isUploadRoute(method, path);
-        int maxBytes = isUpload ? ApiRouter.UPLOAD_MAX_BODY_BYTES : ApiRouter.DEFAULT_MAX_BODY_BYTES;
+        boolean preflightedRoute = ApiRouter.isUploadRoute(method, path) || ApiRouter.isReconcileRoute(method, path);
+        int maxBytes = ApiRouter.maxBodyBytes(method, path);
         byte[] body = servlet.getInputStream().readNBytes(maxBytes + 1);
         if (body.length > maxBytes) {
             return toResponseEntity(runtime.router.payloadTooLarge(method, path, headers, clientIp), true);
@@ -47,7 +47,7 @@ public class MarketController {
 
         var response = runtime.router.handle(
                 new Request(method, path, query, headers, new String(body, StandardCharsets.UTF_8), clientIp),
-                isUpload);
+                preflightedRoute);
         return toResponseEntity(response, false);
     }
 

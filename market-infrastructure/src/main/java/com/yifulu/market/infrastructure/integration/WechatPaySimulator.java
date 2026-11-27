@@ -21,7 +21,12 @@ public final class WechatPaySimulator implements WechatPaySimulatorPort {
     public record Trade(String outTradeNo, String merchantId, String payeeRef, long amountCents, String payerOpenId,
             String state,
             String transactionId, Instant paidAt, Instant expiresAt, int failedAttempts) {}
-    public record Refund(String outRefundNo, String outTradeNo, String refundId, long refundCents, String status) {}
+    public record Refund(String outRefundNo, String outTradeNo, String refundId, long refundCents, String status,
+            Instant refundedAt) {
+        public Refund(String outRefundNo, String outTradeNo, String refundId, long refundCents, String status) {
+            this(outRefundNo, outTradeNo, refundId, refundCents, status, null);
+        }
+    }
     public record State(List<Trade> trades, List<Refund> refunds) {}
     private final Path file;
     private final Codec codec;
@@ -191,7 +196,8 @@ public final class WechatPaySimulator implements WechatPaySimulatorPort {
         long used = refunds.values().stream().filter(x -> x.outTradeNo().equals(r.outTradeNo()))
                 .mapToLong(Refund::refundCents).sum();
         require(r.refundCents() > 0 && used + r.refundCents() <= t.amountCents(), "WECHAT_REFUND_AMOUNT_EXCEEDED");
-        var created = new Refund(r.outRefundNo(), r.outTradeNo(), token("REFUND_"), r.refundCents(), "SUCCESS");
+        var created = new Refund(r.outRefundNo(), r.outTradeNo(), token("REFUND_"), r.refundCents(), "SUCCESS",
+                clock.instant());
         refunds.put(created.outRefundNo(), created);
         persist();
         return fact(t, created);
@@ -204,7 +210,7 @@ public final class WechatPaySimulator implements WechatPaySimulatorPort {
     }
     private RefundFact fact(Trade t, Refund r) {
         return new RefundFact(t.merchantId(), t.payeeRef(), t.outTradeNo(), r.outRefundNo(), t.transactionId(),
-                r.refundId(), t.amountCents(), r.refundCents(), "CNY", r.status());
+                r.refundId(), t.amountCents(), r.refundCents(), "CNY", r.status(), r.refundedAt());
     }
     public Notification notification(String accountKey, Map<String, String> headers, String rawBody) {
         throw new BusinessException("WECHAT_SIMULATOR_NOTIFICATION_REJECTED");

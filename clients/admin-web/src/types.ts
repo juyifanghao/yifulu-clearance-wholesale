@@ -390,6 +390,7 @@ export interface PlatformRefundItem {
   state: string;
   providerRefundNo?: string | null;
   confirmedAt?: string | null;
+  providerRefundedAt?: string | null;
   requestedBy?: string;
   authorizedBy?: string | null;
   authorizedAt?: string | null;

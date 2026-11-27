@@ -12,7 +12,14 @@ public interface WechatPayPort {
     record RefundRequest(String merchantId, String payeeRef, String outTradeNo, String outRefundNo, long totalCents,
             long refundCents, String transactionId) {}
     record RefundFact(String merchantId, String payeeRef, String outTradeNo, String outRefundNo, String transactionId,
-            String refundId, long totalCents, long refundCents, String currency, String status) {}
+            String refundId, long totalCents, long refundCents, String currency, String status, Instant refundedAt) {
+        public RefundFact(String merchantId, String payeeRef, String outTradeNo, String outRefundNo,
+                String transactionId, String refundId, long totalCents, long refundCents, String currency,
+                String status) {
+            this(merchantId, payeeRef, outTradeNo, outRefundNo, transactionId, refundId, totalCents, refundCents,
+                    currency, status, null);
+        }
+    }
     record Notification(String eventId, String eventType, PaymentFact payment, RefundFact refund) {}
     Prepay prepay(PayRequest request);
     PaymentFact query(String merchantId, String payeeRef, String outTradeNo);

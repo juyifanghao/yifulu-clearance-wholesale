@@ -5,6 +5,7 @@ import com.yifulu.market.domain.payment.*;
 import com.yifulu.market.domain.trade.*;
 import com.yifulu.market.domain.operations.Records.*;
 import com.yifulu.market.types.*;
+import java.time.Instant;
 import java.util.*;
 import static com.yifulu.market.types.BusinessException.require;
 /** 先持久化支付/退款意图，再在事务外调用渠道；验签结果以原渠道号提交本地事务。 */
@@ -308,7 +309,8 @@ public final class WechatPaymentCases {
                     && f.refundCents() == r.amountCents() && f.currency().equals("CNY"), "REFUND_FACT_MISMATCH");
             if (f.status().equals("SUCCESS")) {
                 boolean wasPending = !r.state().equals("SUCCEEDED");
-                var next = after.applyRefundFact(tx, SYSTEM, r, f.refundCents(), f.refundId());
+                Instant refundedAt = f.refundedAt() != null ? f.refundedAt() : s.now();
+                var next = after.applyRefundFact(tx, SYSTEM, r, f.refundCents(), f.refundId(), refundedAt);
                 if (wasPending)
                     audit(tx, "WechatRefundVerified", next);
                 return next;

@@ -614,6 +614,116 @@ public final class MySqlVerification {
                         && matchedByState.stream().anyMatch(r -> r.id().equals(recRef.id())));
             }
         });
+        check("M018_pr56_bank_late_claim_and_5k_reconcile_mysql", () -> {
+            try (var f = new CoreVerification.Fixture(db)) {
+                var offer = f.offer(1, 1, 10);
+                f.time.value = java.time.Instant.parse("2026-11-25T09:00:00Z");
+
+                // 1) Unvouchered BANK order expires in MySQL -> claimBank -> reverseLate -> confirmRefund (cross-day refundedAt)
+                var lateOrd = f.order(offer.id(), 2);
+                var bankPay = f.pay.create(BUYER, f.key(), new Commands.PaymentCreate(lateOrd.id(), "BANK"));
+                eq(f.get(InventoryItem.class, offer.id()).available(), 8);
+                eq(f.get(InventoryItem.class, offer.id()).reserved(), 2);
+
+                f.time.value = bankPay.voucherDeadlineAt().plusSeconds(60);
+                f.jobs.expire();
+                eq(f.get(TradeOrder.class, lateOrd.id()).state(), "CANCELLED");
+                eq(f.get(PaymentOrder.class, bankPay.id()).state(), "CLOSED");
+                eq(f.get(StockReservation.class, lateOrd.id()).state(), "RELEASED");
+                eq(f.get(InventoryItem.class, offer.id()).available(), 10);
+                eq(f.get(InventoryItem.class, offer.id()).reserved(), 0);
+
+                java.time.Instant wireArrivedAt = lateOrd.createdAt().plusSeconds(1800);
+                var claimed = f.pay.claimBank(FINANCE, f.key(), new Commands.BankClaim(
+                        lateOrd.id(), "MY_BANK_CLAIM_" + prefix, lateOrd.totalCents(), lateOrd.payeeRef(),
+                        wireArrivedAt, "MySQL公户无水单实收到账"));
+                eq(claimed.state(), "SUCCEEDED");
+                eq(claimed.paidAt(), wireArrivedAt);
+                var exOrd = f.get(TradeOrder.class, lateOrd.id());
+                eq(exOrd.state(), "PAYMENT_EXCEPTION");
+                eq(exOrd.paymentState(), "CAPTURED_EXCEPTION");
+                // Stock MUST NOT be re-reserved
+                eq(f.get(StockReservation.class, lateOrd.id()).state(), "RELEASED");
+                eq(f.get(InventoryItem.class, offer.id()).available(), 10);
+                eq(f.get(InventoryItem.class, offer.id()).reserved(), 0);
+
+                var lateRef = f.after.resolveLatePayment(FINANCE, f.key(),
+                        new Commands.LatePaymentRefund(lateOrd.id(), "MySQL逾期无水单公户到账原路冲正"));
+                eq(lateRef.id(), "late_" + lateOrd.id());
+                reject("MAKER_CHECKER_REQUIRED", () -> f.after.confirmRefund(FINANCE, f.key(),
+                        new Commands.RefundConfirm(lateRef.id(), "MY_LATE_SELF_" + prefix, lateRef.amountCents(),
+                                f.time.instant())));
+
+                // Bank refunded at 2026-11-26T23:59:20+08:00 (15:59:20Z), confirmed at 2026-11-27T00:06:00+08:00 (16:06:00Z)
+                java.time.Instant bankRefundedAt = java.time.OffsetDateTime.parse("2026-11-26T23:59:20+08:00")
+                        .toInstant();
+                f.time.value = java.time.OffsetDateTime.parse("2026-11-27T00:06:00+08:00").toInstant();
+                var refConfirmed = f.after.confirmRefund(FINANCE_CHECKER, f.key(), new Commands.RefundConfirm(
+                        lateRef.id(), "MY_BANK_REF_" + prefix, lateRef.amountCents(), bankRefundedAt));
+                eq(refConfirmed.state(), "SUCCEEDED");
+                eq(refConfirmed.providerRefundedAt(), bankRefundedAt);
+                eq(refConfirmed.confirmedAt(), f.time.instant());
+                var finalLateOrd = f.get(TradeOrder.class, lateOrd.id());
+                eq(finalLateOrd.state(), "CANCELLED");
+                eq(finalLateOrd.paymentState(), "REFUNDED_EXCEPTION");
+
+                // 2) Real 5,000-row reconciliation against MySQL 8 (4,500 payments + 500 refunds across 50 cursor pages)
+                var anchorOrd = f.order(offer.id(), 1);
+                f.paid(anchorOrd);
+                var activeAnchor = f.get(TradeOrder.class, anchorOrd.id());
+                eq(activeAnchor.state(), "ACTIVE");
+
+                java.time.Instant winStart = java.time.Instant.parse("2026-12-01T00:00:00Z");
+                java.time.Instant winEnd = java.time.Instant.parse("2026-12-02T00:00:00Z");
+                String reconPayee = "payee_mysql_5k_" + prefix;
+                var rows5k = new ArrayList<Commands.StatementRow>(5_000);
+
+                for (int batch = 0; batch < 9; batch++) {
+                    final int b = batch;
+                    db.transact(tx -> {
+                        for (int j = 0; j < 500; j++) {
+                            int idx = b * 500 + j;
+                            String pid = String.format("pay_my5k_%s_%04d", prefix, idx);
+                            String txNo = String.format("MY5K_TX_%s_%04d", prefix, idx);
+                            long amt = 10_000L + idx;
+                            java.time.Instant pAt = winStart.plusSeconds(60 + idx);
+                            tx.save(new PaymentOrder(pid, 0, BUYER.userId(), f.merchant.id(), activeAnchor.id(),
+                                    "BANK", reconPayee, amt, "SUCCEEDED", txNo, pAt, idx < 500 ? 2_000L : 0L,
+                                    null, null, null), -1);
+                            if (idx < 500) {
+                                String rid = String.format("ref_my5k_%s_%04d", prefix, idx);
+                                String rfNo = String.format("MY5K_RF_%s_%04d", prefix, idx);
+                                java.time.Instant rAt = winStart.plusSeconds(40_000 + idx);
+                                tx.save(new RefundOrder(rid, 0, BUYER.userId(), f.merchant.id(), activeAnchor.id(),
+                                        pid, null, 2_000L, "SUCCEEDED", rfNo, winEnd.plusSeconds(300),
+                                        FINANCE.userId(), FINANCE_CHECKER.userId(), rAt.minusSeconds(30), rAt), -1);
+                            }
+                        }
+                        return null;
+                    });
+                }
+                for (int idx = 0; idx < 4_500; idx++) {
+                    String txNo = String.format("MY5K_TX_%s_%04d", prefix, idx);
+                    rows5k.add(new Commands.StatementRow(txNo, 10_000L + idx, 0, "PAYMENT", "BANK", reconPayee, null,
+                            winStart.plusSeconds(60 + idx)));
+                }
+                for (int idx = 0; idx < 500; idx++) {
+                    String txNo = String.format("MY5K_TX_%s_%04d", prefix, idx);
+                    String rfNo = String.format("MY5K_RF_%s_%04d", prefix, idx);
+                    rows5k.add(new Commands.StatementRow(txNo, 0, 2_000L, "REFUND", "BANK", reconPayee, rfNo,
+                            winStart.plusSeconds(40_000 + idx)));
+                }
+                eq(rows5k.size(), 5_000);
+
+                var recon5k = f.ops.reconcile(FINANCE, f.key(), new Commands.Reconcile(
+                        f.merchant.id(), "MYSQL-5K-" + prefix, rows5k, winStart, winEnd, "BANK", reconPayee));
+                eq(recon5k.status(), "MATCHED");
+                eq(recon5k.comparedPayments(), 4_500);
+                eq(recon5k.comparedRefunds(), 500);
+                eq(recon5k.comparedRows(), 5_000);
+                yes(recon5k.mismatches().isEmpty());
+            }
+        });
         System.out.println("RESULT passed=" + passed + " failed=" + failed + " storage=MySQL");
         if (failed > 0)
             throw new AssertionError(failures.toString());

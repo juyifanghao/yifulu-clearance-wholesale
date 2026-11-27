@@ -266,19 +266,17 @@ public final class OperationsCases {
             String sourceRef,
             String filterChannel,
             String filterPayee) {
-        var externalRows = new ArrayList<ScopedSummaryRow>(c.rows().size());
+        var externalRows = new ExternalRowIndex<ScopedSummaryRow>(c.rows().size());
         for (var row : c.rows()) {
             String tradeNo = Checks.text(row.providerTradeNo(), "TRADE_NO", 160);
             require(row.refundedCents() <= row.paidCents(), "STATEMENT_AMOUNT_INVALID");
             String effChannel = effectiveScope(normalizeReconcileChannel(row.channel()), filterChannel);
             String effPayee = effectiveScope(normalizePayeeRef(row.payeeRef()), filterPayee);
-            var candidate = new ScopedSummaryRow(effChannel, effPayee, tradeNo, row.paidCents(), row.refundedCents());
-            for (var existing : externalRows)
-                require(!existing.overlaps(candidate), "DUPLICATE_STATEMENT_ROW");
-            externalRows.add(candidate);
+            externalRows.add(new ScopedSummaryRow(effChannel, effPayee, tradeNo, row.paidCents(), row.refundedCents()));
         }
 
         var inScopePayments = new ArrayList<PaymentOrder>();
+        var paymentIndex = new InternalScopeIndex<PaymentOrder>();
         var orderIds = new ArrayList<String>();
         String cursor = null;
         do {
@@ -287,6 +285,7 @@ public final class OperationsCases {
             for (var p : page) {
                 if (matchesScope(p.channel(), p.payeeRef(), filterChannel, filterPayee)) {
                     inScopePayments.add(p);
+                    paymentIndex.add(p.providerTradeNo(), p.channel(), p.payeeRef(), p);
                     orderIds.add(p.orderId());
                 }
             }
@@ -296,12 +295,8 @@ public final class OperationsCases {
         Map<String, TradeOrder> orders = tx.findAll(TradeOrder.class, orderIds);
         var problems = new ArrayList<String>();
         var ambiguousPaymentIds = new HashSet<String>();
-        for (var ext : externalRows) {
-            var matches = new ArrayList<PaymentOrder>();
-            for (var p : inScopePayments) {
-                if (ext.matches(p.channel(), p.payeeRef(), p.providerTradeNo()))
-                    matches.add(p);
-            }
+        for (var ext : externalRows.ordered) {
+            List<PaymentOrder> matches = paymentIndex.matching(ext.externalNo, ext.channel, ext.payeeRef);
             if (matches.size() > 1) {
                 ext.consumed = true;
                 for (var p : matches)
@@ -311,14 +306,7 @@ public final class OperationsCases {
         }
         for (var p : inScopePayments) {
             if (!ambiguousPaymentIds.contains(p.id())) {
-                ScopedSummaryRow matched = null;
-                for (var ext : externalRows) {
-                    if (!ext.consumed && ext.matches(p.channel(), p.payeeRef(), p.providerTradeNo())) {
-                        ext.consumed = true;
-                        matched = ext;
-                        break;
-                    }
-                }
+                ScopedSummaryRow matched = externalRows.consume(p.channel(), p.payeeRef(), p.providerTradeNo());
                 if (matched == null)
                     problems.add("EXTERNAL_MISSING:" + p.id());
                 else if (matched.paidCents != p.amountCents() || matched.refundedCents != p.refundedCents())
@@ -328,7 +316,7 @@ public final class OperationsCases {
             if (order != null && order.state().equals("PAYMENT_EXCEPTION"))
                 problems.add("PAYMENT_EXCEPTION:" + order.id());
         }
-        externalRows.stream()
+        externalRows.ordered.stream()
                 .filter(ext -> !ext.consumed)
                 .sorted(Comparator.comparing((ScopedSummaryRow r) -> r.externalNo)
                         .thenComparing(r -> Objects.toString(r.channel, ""))
@@ -348,8 +336,8 @@ public final class OperationsCases {
             boolean windowed,
             String filterChannel,
             String filterPayee) {
-        var externalPayments = new ArrayList<ScopedLedgerRow>();
-        var externalRefunds = new ArrayList<ScopedLedgerRow>();
+        var externalPayments = new ExternalRowIndex<ScopedLedgerRow>(c.rows().size());
+        var externalRefunds = new ExternalRowIndex<ScopedLedgerRow>(Math.min(c.rows().size(), 256));
         for (var row : c.rows()) {
             String entryType = normalizeEntryType(row.entryType());
             String effChannel = effectiveScope(normalizeReconcileChannel(row.channel()), filterChannel);
@@ -358,34 +346,29 @@ public final class OperationsCases {
                 case "PAYMENT" -> {
                     require(row.paidCents() > 0 && row.refundedCents() == 0, "STATEMENT_AMOUNT_INVALID");
                     String tradeNo = Checks.text(row.providerTradeNo(), "TRADE_NO", 160);
-                    addLedgerRow(externalPayments, new ScopedLedgerRow(effChannel, effPayee, tradeNo, row.paidCents()));
+                    externalPayments.add(new ScopedLedgerRow(effChannel, effPayee, tradeNo, row.paidCents()));
                 }
                 case "REFUND" -> {
                     require(row.refundedCents() > 0 && row.paidCents() == 0, "STATEMENT_AMOUNT_INVALID");
                     String refundNo = resolveRefundReference(row);
-                    addLedgerRow(externalRefunds,
-                            new ScopedLedgerRow(effChannel, effPayee, refundNo, row.refundedCents()));
+                    externalRefunds.add(new ScopedLedgerRow(effChannel, effPayee, refundNo, row.refundedCents()));
                 }
                 default -> {
                     require(row.paidCents() > 0 || row.refundedCents() > 0, "STATEMENT_AMOUNT_INVALID");
                     if (row.refundedCents() == 0) {
                         String tradeNo = Checks.text(row.providerTradeNo(), "TRADE_NO", 160);
-                        addLedgerRow(externalPayments,
-                                new ScopedLedgerRow(effChannel, effPayee, tradeNo, row.paidCents()));
+                        externalPayments.add(new ScopedLedgerRow(effChannel, effPayee, tradeNo, row.paidCents()));
                     } else if (row.paidCents() == 0) {
                         String rawTradeNo = nonBlank(row.providerTradeNo());
                         if (rawTradeNo != null)
                             Checks.text(rawTradeNo, "TRADE_NO", 160);
                         String refundNo = Checks.text(nonBlank(row.providerRefundNo()), "REFUND_NO", 160);
-                        addLedgerRow(externalRefunds,
-                                new ScopedLedgerRow(effChannel, effPayee, refundNo, row.refundedCents()));
+                        externalRefunds.add(new ScopedLedgerRow(effChannel, effPayee, refundNo, row.refundedCents()));
                     } else {
                         String tradeNo = Checks.text(row.providerTradeNo(), "TRADE_NO", 160);
                         String refundNo = Checks.text(nonBlank(row.providerRefundNo()), "REFUND_NO", 160);
-                        addLedgerRow(externalPayments,
-                                new ScopedLedgerRow(effChannel, effPayee, tradeNo, row.paidCents()));
-                        addLedgerRow(externalRefunds,
-                                new ScopedLedgerRow(effChannel, effPayee, refundNo, row.refundedCents()));
+                        externalPayments.add(new ScopedLedgerRow(effChannel, effPayee, tradeNo, row.paidCents()));
+                        externalRefunds.add(new ScopedLedgerRow(effChannel, effPayee, refundNo, row.refundedCents()));
                     }
                 }
             }
@@ -393,6 +376,7 @@ public final class OperationsCases {
 
         var allPayments = new LinkedHashMap<String, PaymentOrder>();
         var periodPayments = new ArrayList<PaymentOrder>();
+        var paymentIndex = new InternalScopeIndex<PaymentOrder>();
         var orderIds = new ArrayList<String>();
         String pCursor = null;
         do {
@@ -403,6 +387,7 @@ public final class OperationsCases {
                 if (matchesScope(p.channel(), p.payeeRef(), filterChannel, filterPayee)
                         && (!windowed || inWindow(p.paidAt(), periodStart, periodEnd))) {
                     periodPayments.add(p);
+                    paymentIndex.add(p.providerTradeNo(), p.channel(), p.payeeRef(), p);
                     orderIds.add(p.orderId());
                 }
             }
@@ -416,7 +401,8 @@ public final class OperationsCases {
             var page = tx.query(RefundOrder.class,
                     new Repository.Query(null, c.merchantId(), "SUCCEEDED", rCursor, 100));
             for (var r : page) {
-                if (!windowed || inWindow(r.confirmedAt(), periodStart, periodEnd)) {
+                Instant occurredAt = r.providerRefundedAt() != null ? r.providerRefundedAt() : r.confirmedAt();
+                if (!windowed || inWindow(occurredAt, periodStart, periodEnd)) {
                     candidateRefunds.add(r);
                     if (!allPayments.containsKey(r.paymentId()))
                         missingPaymentIds.add(r.paymentId());
@@ -428,22 +414,21 @@ public final class OperationsCases {
             allPayments.putAll(tx.findAll(PaymentOrder.class, missingPaymentIds));
 
         var periodRefunds = new ArrayList<RefundOrder>();
+        var refundIndex = new InternalScopeIndex<RefundOrder>();
         for (var r : candidateRefunds) {
             PaymentOrder parent = allPayments.get(r.paymentId());
-            if (parent != null && matchesScope(parent.channel(), parent.payeeRef(), filterChannel, filterPayee))
+            if (parent != null && matchesScope(parent.channel(), parent.payeeRef(), filterChannel, filterPayee)) {
                 periodRefunds.add(r);
+                refundIndex.add(r.providerRefundNo(), parent.channel(), parent.payeeRef(), r);
+            }
         }
 
         Map<String, TradeOrder> orders = tx.findAll(TradeOrder.class, orderIds);
         var problems = new ArrayList<String>();
 
         var ambiguousPaymentIds = new HashSet<String>();
-        for (var ext : externalPayments) {
-            var matches = new ArrayList<PaymentOrder>();
-            for (var p : periodPayments) {
-                if (ext.matches(p.channel(), p.payeeRef(), p.providerTradeNo()))
-                    matches.add(p);
-            }
+        for (var ext : externalPayments.ordered) {
+            List<PaymentOrder> matches = paymentIndex.matching(ext.externalNo, ext.channel, ext.payeeRef);
             if (matches.size() > 1) {
                 ext.consumed = true;
                 for (var p : matches)
@@ -453,8 +438,7 @@ public final class OperationsCases {
         }
         for (var p : periodPayments) {
             if (!ambiguousPaymentIds.contains(p.id())) {
-                ScopedLedgerRow matched = consumeLedgerRow(externalPayments, p.channel(), p.payeeRef(),
-                        p.providerTradeNo());
+                ScopedLedgerRow matched = externalPayments.consume(p.channel(), p.payeeRef(), p.providerTradeNo());
                 if (matched == null)
                     problems.add("EXTERNAL_MISSING:" + p.id());
                 else if (matched.amountCents != p.amountCents())
@@ -464,7 +448,7 @@ public final class OperationsCases {
             if (order != null && order.state().equals("PAYMENT_EXCEPTION"))
                 problems.add("PAYMENT_EXCEPTION:" + order.id());
         }
-        externalPayments.stream()
+        externalPayments.ordered.stream()
                 .filter(ext -> !ext.consumed)
                 .sorted(Comparator.comparing((ScopedLedgerRow r) -> r.externalNo)
                         .thenComparing(r -> Objects.toString(r.channel, ""))
@@ -472,13 +456,8 @@ public final class OperationsCases {
                 .forEach(ext -> problems.add("UNKNOWN_EXTERNAL:" + ext.externalNo));
 
         var ambiguousRefundIds = new HashSet<String>();
-        for (var ext : externalRefunds) {
-            var matches = new ArrayList<RefundOrder>();
-            for (var r : periodRefunds) {
-                var parent = allPayments.get(r.paymentId());
-                if (parent != null && ext.matches(parent.channel(), parent.payeeRef(), r.providerRefundNo()))
-                    matches.add(r);
-            }
+        for (var ext : externalRefunds.ordered) {
+            List<RefundOrder> matches = refundIndex.matching(ext.externalNo, ext.channel, ext.payeeRef);
             if (matches.size() > 1) {
                 ext.consumed = true;
                 for (var r : matches)
@@ -491,14 +470,14 @@ public final class OperationsCases {
                 var parent = allPayments.get(r.paymentId());
                 ScopedLedgerRow matched = parent == null
                         ? null
-                        : consumeLedgerRow(externalRefunds, parent.channel(), parent.payeeRef(), r.providerRefundNo());
+                        : externalRefunds.consume(parent.channel(), parent.payeeRef(), r.providerRefundNo());
                 if (matched == null)
                     problems.add("EXTERNAL_REFUND_MISSING:" + r.id());
                 else if (matched.amountCents != r.amountCents())
                     problems.add("REFUND_AMOUNT_MISMATCH:" + r.id());
             }
         }
-        externalRefunds.stream()
+        externalRefunds.ordered.stream()
                 .filter(ext -> !ext.consumed)
                 .sorted(Comparator.comparing((ScopedLedgerRow r) -> r.externalNo)
                         .thenComparing(r -> Objects.toString(r.channel, ""))
@@ -545,26 +524,6 @@ public final class OperationsCases {
         return Checks.text(row.providerTradeNo(), "TRADE_NO", 160);
     }
 
-    private static void addLedgerRow(List<ScopedLedgerRow> list, ScopedLedgerRow candidate) {
-        for (var existing : list)
-            require(!existing.overlaps(candidate), "DUPLICATE_STATEMENT_ROW");
-        list.add(candidate);
-    }
-
-    private static ScopedLedgerRow consumeLedgerRow(
-            List<ScopedLedgerRow> list,
-            String channel,
-            String payeeRef,
-            String externalNo) {
-        for (var ext : list) {
-            if (!ext.consumed && ext.matches(channel, payeeRef, externalNo)) {
-                ext.consumed = true;
-                return ext;
-            }
-        }
-        return null;
-    }
-
     private static boolean inWindow(Instant time, Instant periodStart, Instant periodEnd) {
         return time != null && !time.isBefore(periodStart) && time.isBefore(periodEnd);
     }
@@ -578,16 +537,14 @@ public final class OperationsCases {
         return rowValue != null ? rowValue : cmdValue;
     }
 
-    private static boolean scopesOverlap(String a, String b) {
-        return a == null || b == null || a.equals(b);
-    }
-
     private static String nonBlank(String raw) {
         if (raw == null)
             return null;
         String stripped = raw.strip();
         return stripped.isEmpty() ? null : stripped;
     }
+
+    private record ScopePair(String channel, String payeeRef) {}
 
     private record ReconSnapshot(
             String sourceReference,
@@ -600,59 +557,180 @@ public final class OperationsCases {
             int comparedPayments,
             int comparedRefunds) {}
 
-    private static final class ScopedSummaryRow {
+    private abstract static sealed class ScopedRow permits ScopedSummaryRow, ScopedLedgerRow {
         final String channel;
         final String payeeRef;
         final String externalNo;
-        final long paidCents;
-        final long refundedCents;
         boolean consumed;
 
-        ScopedSummaryRow(String channel, String payeeRef, String externalNo, long paidCents, long refundedCents) {
+        ScopedRow(String channel, String payeeRef, String externalNo) {
             this.channel = channel;
             this.payeeRef = payeeRef;
             this.externalNo = externalNo;
-            this.paidCents = paidCents;
-            this.refundedCents = refundedCents;
-        }
-
-        boolean overlaps(ScopedSummaryRow other) {
-            return externalNo.equals(other.externalNo)
-                    && scopesOverlap(channel, other.channel)
-                    && scopesOverlap(payeeRef, other.payeeRef);
-        }
-
-        boolean matches(String targetChannel, String targetPayee, String targetNo) {
-            return externalNo.equals(targetNo)
-                    && (channel == null || channel.equals(targetChannel))
-                    && (payeeRef == null || payeeRef.equals(targetPayee));
         }
     }
 
-    private static final class ScopedLedgerRow {
-        final String channel;
-        final String payeeRef;
-        final String externalNo;
+    private static final class ExternalBucket<R extends ScopedRow> {
+        boolean hasAnyRow;
+        R globalWildcard;
+        Map<String, R> channelWildcards;
+        Map<String, R> payeeWildcards;
+        Map<ScopePair, R> exactRows;
+        Set<String> seenChannels;
+        Set<String> seenPayees;
+
+        void add(R row) {
+            String c = row.channel;
+            String p = row.payeeRef;
+            require(globalWildcard == null, "DUPLICATE_STATEMENT_ROW");
+            if (c == null && p == null) {
+                require(!hasAnyRow, "DUPLICATE_STATEMENT_ROW");
+                globalWildcard = row;
+            } else if (c != null && p == null) {
+                require((payeeWildcards == null || payeeWildcards.isEmpty())
+                        && (seenChannels == null || !seenChannels.contains(c)), "DUPLICATE_STATEMENT_ROW");
+                if (channelWildcards == null)
+                    channelWildcards = new HashMap<>(4);
+                if (seenChannels == null)
+                    seenChannels = new HashSet<>(4);
+                channelWildcards.put(c, row);
+                seenChannels.add(c);
+            } else if (c == null) {
+                require((channelWildcards == null || channelWildcards.isEmpty())
+                        && (seenPayees == null || !seenPayees.contains(p)), "DUPLICATE_STATEMENT_ROW");
+                if (payeeWildcards == null)
+                    payeeWildcards = new HashMap<>(4);
+                if (seenPayees == null)
+                    seenPayees = new HashSet<>(4);
+                payeeWildcards.put(p, row);
+                seenPayees.add(p);
+            } else {
+                var pair = new ScopePair(c, p);
+                require((channelWildcards == null || !channelWildcards.containsKey(c))
+                        && (payeeWildcards == null || !payeeWildcards.containsKey(p))
+                        && (exactRows == null || !exactRows.containsKey(pair)), "DUPLICATE_STATEMENT_ROW");
+                if (exactRows == null)
+                    exactRows = new HashMap<>(4);
+                if (seenChannels == null)
+                    seenChannels = new HashSet<>(4);
+                if (seenPayees == null)
+                    seenPayees = new HashSet<>(4);
+                exactRows.put(pair, row);
+                seenChannels.add(c);
+                seenPayees.add(p);
+            }
+            hasAnyRow = true;
+        }
+
+        R consume(String targetChannel, String targetPayee) {
+            R candidate = globalWildcard;
+            if (candidate == null && targetChannel != null && channelWildcards != null) {
+                candidate = channelWildcards.get(targetChannel);
+            }
+            if (candidate == null && targetPayee != null && payeeWildcards != null) {
+                candidate = payeeWildcards.get(targetPayee);
+            }
+            if (candidate == null && targetChannel != null && targetPayee != null && exactRows != null) {
+                candidate = exactRows.get(new ScopePair(targetChannel, targetPayee));
+            }
+            if (candidate != null && !candidate.consumed) {
+                candidate.consumed = true;
+                return candidate;
+            }
+            return null;
+        }
+    }
+
+    private static final class ExternalRowIndex<R extends ScopedRow> {
+        final List<R> ordered;
+        final Map<String, ExternalBucket<R>> byExternalNo;
+
+        ExternalRowIndex(int expectedSize) {
+            this.ordered = new ArrayList<>(Math.max(16, expectedSize));
+            this.byExternalNo = new HashMap<>(Math.max(16, (int) (expectedSize / 0.75f) + 1));
+        }
+
+        void add(R row) {
+            byExternalNo.computeIfAbsent(row.externalNo, ignored -> new ExternalBucket<>()).add(row);
+            ordered.add(row);
+        }
+
+        R consume(String targetChannel, String targetPayee, String externalNo) {
+            if (externalNo == null)
+                return null;
+            var bucket = byExternalNo.get(externalNo);
+            return bucket == null ? null : bucket.consume(targetChannel, targetPayee);
+        }
+    }
+
+    private static final class PeriodBucket<T> {
+        final List<T> all = new ArrayList<>(2);
+        Map<String, List<T>> byChannel;
+        Map<String, List<T>> byPayee;
+        Map<ScopePair, List<T>> byExact;
+
+        void add(String channel, String payeeRef, T item) {
+            all.add(item);
+            if (channel != null) {
+                if (byChannel == null)
+                    byChannel = new HashMap<>(4);
+                byChannel.computeIfAbsent(channel, ignored -> new ArrayList<>(2)).add(item);
+            }
+            if (payeeRef != null) {
+                if (byPayee == null)
+                    byPayee = new HashMap<>(4);
+                byPayee.computeIfAbsent(payeeRef, ignored -> new ArrayList<>(2)).add(item);
+            }
+            if (channel != null && payeeRef != null) {
+                if (byExact == null)
+                    byExact = new HashMap<>(4);
+                byExact.computeIfAbsent(new ScopePair(channel, payeeRef), ignored -> new ArrayList<>(2)).add(item);
+            }
+        }
+
+        List<T> matching(String channel, String payeeRef) {
+            if (channel == null && payeeRef == null)
+                return all;
+            if (channel != null && payeeRef == null)
+                return byChannel == null ? List.of() : byChannel.getOrDefault(channel, List.of());
+            if (channel == null)
+                return byPayee == null ? List.of() : byPayee.getOrDefault(payeeRef, List.of());
+            return byExact == null ? List.of() : byExact.getOrDefault(new ScopePair(channel, payeeRef), List.of());
+        }
+    }
+
+    private static final class InternalScopeIndex<T> {
+        final Map<String, PeriodBucket<T>> byExternalNo = new HashMap<>();
+
+        void add(String externalNo, String channel, String payeeRef, T item) {
+            if (externalNo == null)
+                return;
+            byExternalNo.computeIfAbsent(externalNo, ignored -> new PeriodBucket<>()).add(channel, payeeRef, item);
+        }
+
+        List<T> matching(String externalNo, String channel, String payeeRef) {
+            var bucket = byExternalNo.get(externalNo);
+            return bucket == null ? List.of() : bucket.matching(channel, payeeRef);
+        }
+    }
+
+    private static final class ScopedSummaryRow extends ScopedRow {
+        final long paidCents;
+        final long refundedCents;
+
+        ScopedSummaryRow(String channel, String payeeRef, String externalNo, long paidCents, long refundedCents) {
+            super(channel, payeeRef, externalNo);
+            this.paidCents = paidCents;
+            this.refundedCents = refundedCents;
+        }
+    }
+
+    private static final class ScopedLedgerRow extends ScopedRow {
         final long amountCents;
-        boolean consumed;
 
         ScopedLedgerRow(String channel, String payeeRef, String externalNo, long amountCents) {
-            this.channel = channel;
-            this.payeeRef = payeeRef;
-            this.externalNo = externalNo;
+            super(channel, payeeRef, externalNo);
             this.amountCents = amountCents;
-        }
-
-        boolean overlaps(ScopedLedgerRow other) {
-            return externalNo.equals(other.externalNo)
-                    && scopesOverlap(channel, other.channel)
-                    && scopesOverlap(payeeRef, other.payeeRef);
-        }
-
-        boolean matches(String targetChannel, String targetPayee, String targetNo) {
-            return externalNo.equals(targetNo)
-                    && (channel == null || channel.equals(targetChannel))
-                    && (payeeRef == null || payeeRef.equals(targetPayee));
         }
     }
 }
