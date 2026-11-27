@@ -391,33 +391,47 @@ public final class Round4TradeAuthVerification {
             }
         });
 
-        // 5) [P1-3] RefundBudget rounding-dust gaming defense & legacy JSON upcasters
+        // 5) [P1-3] Non-divisible line single-active-aftersales mutex (prevents BOTH rounding-dust gaming AND parallel stranded cent)
         r4Check("R405_refund_budget_rounding_dust_defense_and_legacy_snapshot_upcast", () -> {
-            var lines = List.of(new OrderLine("l1", "lst1", "stk1", 0, "分币尾差测试商品", 100, 199L, "TIER", "{}", ""));
-            var budget = RefundBudget.empty();
-            var heldAllocations = new ArrayList<RefundBudget.Allocation>();
-            for (int i = 0; i < 99; i++) {
-                var res = budget.reserve(lines, Map.of("l1", 1), false, 0);
-                eq(res.allocation().total(), 1L);
-                heldAllocations.add(res.allocation());
-                budget = res.budget();
-            }
-            // Attacker opens 100th 1-unit case while 99 cases are still held -> MUST get 1 cent, NOT 100 cents!
-            var hundredth = budget.reserve(lines, Map.of("l1", 1), false, 0);
-            eq(hundredth.allocation().total(), 1L);
-            budget = hundredth.budget();
-            for (var alloc : heldAllocations) {
-                budget = budget.release(alloc);
-            }
-            budget = budget.confirm(hundredth.allocation(), Map.of("l1", 1), Map.of());
-            eq(budget.refunded(), 1L);
-            eq(budget.held(), 0L);
+            // 3 units @ ¥10.00 (1000 cents): non-divisible negotiated line
+            var nonDivLines = List.of(new OrderLine("l1", "lst1", "stk1", 0, "清仓议价非整除商品", 3, 1000L, "QUOTE", "{}", ""));
+            var r1 = RefundBudget.empty().reserve(nonDivLines, Map.of("l1", 1), false, 0);
+            eq(r1.allocation().total(), 333L);
+            // Opening a 2nd concurrent after-sales on the same non-divisible line while 1st is held is strictly rejected
+            reject("NON_DIVISIBLE_LINE_AFTERSALES_IN_PROGRESS",
+                    () -> r1.budget().reserve(nonDivLines, Map.of("l1", 1), false, 0));
+            reject("NON_DIVISIBLE_LINE_AFTERSALES_IN_PROGRESS",
+                    () -> r1.budget().reserve(nonDivLines, Map.of("l1", 2), false, 0));
 
-            // Legitimate final reservation clearing remaining 99 units when heldQty == 0 gets full remaining 198 cents
-            var finalClean = budget.reserve(lines, Map.of("l1", 99), false, 0);
-            eq(finalClean.allocation().total(), 198L);
-            budget = finalClean.budget().confirm(finalClean.allocation(), Map.of("l1", 99), Map.of());
-            eq(budget.refunded(), 199L);
+            // Withdrawing/releasing the 1st case immediately unblocks subsequent application
+            var released = r1.budget().release(r1.allocation());
+            var r1Retry = released.reserve(nonDivLines, Map.of("l1", 1), false, 0);
+            eq(r1Retry.allocation().total(), 333L);
+
+            // Sequential 3 x 1-unit refunds: 333 + 333 + 334 = 1000 cents (0 stranded cents!)
+            var b1 = r1Retry.budget().confirm(r1Retry.allocation(), Map.of("l1", 1), Map.of());
+            var r2 = b1.reserve(nonDivLines, Map.of("l1", 1), false, 0);
+            eq(r2.allocation().total(), 333L);
+            var b2 = r2.budget().confirm(r2.allocation(), Map.of("l1", 1), Map.of());
+            var r3 = b2.reserve(nonDivLines, Map.of("l1", 1), false, 0);
+            eq(r3.allocation().total(), 334L);
+            var b3 = r3.budget().confirm(r3.allocation(), Map.of("l1", 1), Map.of());
+            eq(b3.refunded(), 1000L);
+            eq(b3.held(), 0L);
+
+            // Divisible line (3 units @ 900 cents): parallel concurrent cases remain unrestricted and conserve 900 cents
+            var divLines = List.of(new OrderLine("l2", "lst2", "stk2", 0, "批发整除商品", 3, 900L, "TIER", "{}", ""));
+            var d1 = RefundBudget.empty().reserve(divLines, Map.of("l2", 1), false, 0);
+            var d2 = d1.budget().reserve(divLines, Map.of("l2", 1), false, 0);
+            var d3 = d2.budget().reserve(divLines, Map.of("l2", 1), false, 0);
+            eq(d1.allocation().total(), 300L);
+            eq(d2.allocation().total(), 300L);
+            eq(d3.allocation().total(), 300L);
+            var divFinal = d3.budget()
+                    .confirm(d1.allocation(), Map.of("l2", 1), Map.of())
+                    .confirm(d2.allocation(), Map.of("l2", 1), Map.of())
+                    .confirm(d3.allocation(), Map.of("l2", 1), Map.of());
+            eq(divFinal.refunded(), 900L);
 
             // Legacy JSON compatibility without unshippedRefundedQty / inTransitRefundedQty / refundRestockQuota / supplierCostCents
             var codec = new RecordJsonCodec();
@@ -898,6 +912,57 @@ public final class Round4TradeAuthVerification {
             });
             var dash = f.query.dashboard(ADMIN, "platform", null, "30d");
             eq(dash.get("pendingRefunds"), 1L);
+        });
+
+        // 10) [PR #64] End-to-end Clearance PIECE Quotation (3 units @ ¥10.00 = 1000 cents) single-active-aftersales mutex & 0-stranded-cent conservation
+        r4Test("R410_clearance_quotation_non_divisible_refund_full_conservation", f -> {
+            var lot = f.lot("PIECE", 3);
+            var qReq = f.quotations.requestQuote(BUYER, f.key(),
+                    new Commands.QuoteRequest(lot.id(), 3, "清仓议价3件打包10元"));
+            var qIss = f.quotations.issueQuote(SELLER, f.key(),
+                    new Commands.QuoteIssue(qReq.id(), 1000L, f.time.instant().plusSeconds(3600)));
+            var qAcc = f.quotations.acceptQuote(BUYER, f.key(), new Commands.QuoteId(qIss.id()));
+            var prev = f.checkout.preview(BUYER, f.key(),
+                    new Commands.Preview(List.of(new Commands.Selection(lot.id(), 3, qAcc.id())),
+                            CoreVerification.delivery("PICKUP")));
+            var ord = f.checkout.place(BUYER, f.key(), new Commands.PlaceOrder(prev.id()));
+            eq(ord.totalCents(), 1000L);
+            f.paid(ord);
+            var ev = f.proof(BUYER, "AFTERSALES");
+            String lineId = ord.lines().get(0).lineId();
+
+            var as1 = f.after.open(BUYER, f.key(),
+                    new Commands.AfterSalesOpen(ord.id(), "REFUND_ONLY", Map.of(lineId, 1), false, "第1件申请",
+                            List.of(ev.id())));
+            eq(as1.allocation().total(), 333L);
+            reject("NON_DIVISIBLE_LINE_AFTERSALES_IN_PROGRESS", () -> f.after.open(BUYER, f.key(),
+                    new Commands.AfterSalesOpen(ord.id(), "REFUND_ONLY", Map.of(lineId, 1), false, "并发第2件拦截",
+                            List.of(ev.id()))));
+
+            f.after.review(SELLER, f.key(), new Commands.AfterSalesReview(as1.id(), true, "同意第1件"));
+            var rf1 = f.after.requestRefund(SELLER, f.key(), new Commands.AfterSalesId(as1.id()));
+            f.after.confirmRefund(FINANCE, f.key(), new Commands.RefundConfirm(rf1.id(), "RF-Q64-1", 333L));
+
+            var as2 = f.after.open(BUYER, f.key(),
+                    new Commands.AfterSalesOpen(ord.id(), "REFUND_ONLY", Map.of(lineId, 1), false, "第2件申请",
+                            List.of(ev.id())));
+            eq(as2.allocation().total(), 333L);
+            f.after.review(SELLER, f.key(), new Commands.AfterSalesReview(as2.id(), true, "同意第2件"));
+            var rf2 = f.after.requestRefund(SELLER, f.key(), new Commands.AfterSalesId(as2.id()));
+            f.after.confirmRefund(FINANCE, f.key(), new Commands.RefundConfirm(rf2.id(), "RF-Q64-2", 333L));
+
+            var as3 = f.after.open(BUYER, f.key(),
+                    new Commands.AfterSalesOpen(ord.id(), "REFUND_ONLY", Map.of(lineId, 1), false, "第3件清尾差申请",
+                            List.of(ev.id())));
+            eq(as3.allocation().total(), 334L);
+            f.after.review(SELLER, f.key(), new Commands.AfterSalesReview(as3.id(), true, "同意第3件"));
+            var rf3 = f.after.requestRefund(SELLER, f.key(), new Commands.AfterSalesId(as3.id()));
+            f.after.confirmRefund(FINANCE, f.key(), new Commands.RefundConfirm(rf3.id(), "RF-Q64-3", 334L));
+
+            var closedOrd = f.get(TradeOrder.class, ord.id());
+            eq(closedOrd.state(), "CLOSED");
+            eq(closedOrd.refundBudget().refunded(), 1000L);
+            eq(closedOrd.refundBudget().held(), 0L);
         });
 
         System.out.println("RESULT passed=" + r4Passed + " failed=" + r4Failed);

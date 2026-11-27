@@ -69,11 +69,14 @@ public record RefundBudget(Map<String, Integer> heldQty, Map<String, Integer> pa
                     .orElseThrow(() -> new BusinessException("INVALID_ORDER_LINE"));
             int qty = Checks.qty(entry.getValue());
             int currentHeldQty = heldQty.getOrDefault(line.lineId(), 0);
+            if (line.goodsCents() % line.quantity() != 0) {
+                require(currentHeldQty == 0, "NON_DIVISIBLE_LINE_AFTERSALES_IN_PROGRESS");
+            }
             int remaining = line.quantity() - currentHeldQty - paidQty.getOrDefault(line.lineId(), 0);
             require(qty <= remaining, "REFUND_QUANTITY_EXCEEDED");
             long moneyRemaining = line.goodsCents() - heldCents.getOrDefault(line.lineId(), 0L)
                     - paidCents.getOrDefault(line.lineId(), 0L);
-            // 仅当该行无并发在途售后且本次清零全部剩余可退数量时结清分币尾差，防止拆分多单套取尾差后撤回其余申请。
+            // 非整除议价行已限制同时仅一笔在途售后；当无在途售后且本次清零全部剩余可退数量时结清分币尾差，确保多笔顺序退满 100% 金额。
             long proportional = Math.multiplyExact(line.goodsCents(), qty) / line.quantity();
             long amount = (currentHeldQty == 0 && qty == remaining)
                     ? moneyRemaining
