@@ -934,11 +934,24 @@ export function PaymentsSection({
         preset={claimModalState.preset}
         onClose={() => setClaimModalState({ open: false, preset: null })}
         onSubmitClaim={async (payload) => {
+          let orderBecamePaymentException = false;
           if (api.isLive()) {
             await api.runCommand("payment.claimBank", payload);
+            const latestOrd = await api
+              .resource<{ state?: string }>("orders", payload.orderId)
+              .catch(() => null);
+            orderBecamePaymentException =
+              latestOrd?.state === "PAYMENT_EXCEPTION";
             await onMutated();
           }
-          onNotify("无水单银行对公到账已登记确认，订单收款状态已更新", "success");
+          if (orderBecamePaymentException) {
+            onNotify(
+              "无水单银行到账已登记，因原订单已超期或关闭已转入异常收款（请由另一财务复核原路退款）",
+              "warning",
+            );
+          } else {
+            onNotify("无水单银行对公到账已登记确认，订单收款状态已更新", "success");
+          }
         }}
       />
     </>

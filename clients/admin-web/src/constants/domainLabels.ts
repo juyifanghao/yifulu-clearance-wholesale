@@ -178,16 +178,8 @@ export const financeRefundStateDisplay = (state: string): string =>
             ? "微信异常(待线下收口)"
             : state;
 
-const shanghaiDateFormatter = new Intl.DateTimeFormat("zh-CN", {
-  timeZone: "Asia/Shanghai",
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit",
-  hour: "2-digit",
-  minute: "2-digit",
-  second: "2-digit",
-  hour12: false,
-});
+const ISO_TZ_RE =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/i;
 
 export const formatShanghaiDateTime = (
   raw?: string | null,
@@ -196,17 +188,17 @@ export const formatShanghaiDateTime = (
   if (!raw) return "";
   const trimmed = String(raw).trim();
   if (!trimmed) return "";
+  if (!ISO_TZ_RE.test(trimmed)) {
+    return trimmed.replace("T", " ").slice(0, includeSeconds ? 19 : 16);
+  }
   const ms = Date.parse(trimmed);
   if (Number.isNaN(ms)) {
     return trimmed.replace("T", " ").slice(0, includeSeconds ? 19 : 16);
   }
-  const parts: Record<string, string> = {};
-  for (const part of shanghaiDateFormatter.formatToParts(new Date(ms))) {
-    parts[part.type] = part.value;
-  }
-  const hour = parts.hour === "24" ? "00" : (parts.hour ?? "00");
-  const base = `${parts.year}-${parts.month}-${parts.day} ${hour}:${parts.minute}`;
-  return includeSeconds ? `${base}:${parts.second ?? "00"}` : base;
+  const bj = new Date(ms + 8 * 3600_000);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const base = `${bj.getUTCFullYear()}-${pad(bj.getUTCMonth() + 1)}-${pad(bj.getUTCDate())} ${pad(bj.getUTCHours())}:${pad(bj.getUTCMinutes())}`;
+  return includeSeconds ? `${base}:${pad(bj.getUTCSeconds())}` : base;
 };
 
 export const humanizeReconciliationMismatch = (raw: string): {

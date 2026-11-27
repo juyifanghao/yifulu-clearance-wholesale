@@ -75,15 +75,31 @@ public class MemoryUnitOfWork implements UnitOfWork {
         }
         @Override
         public <T extends Aggregate> List<T> queryNewest(Class<T> type, Query q) {
+            return queryNewestPage(type, q).items();
+        }
+        @Override
+        public <T extends Aggregate> NewestPage<T> queryNewestPage(Class<T> type, Query q) {
             Long cursorTs = null;
+            String cursorId = null;
             if (q.afterId() != null) {
-                String cKey = key(type, q.afterId());
-                if (!data.containsKey(cKey))
-                    return List.of();
-                cursorTs = updatedAt.getOrDefault(cKey, 0L);
+                var composite = CompositeCursor.tryParse(q.afterId());
+                if (composite.isPresent()) {
+                    cursorTs = composite.get().updatedAtMs();
+                    cursorId = composite.get().aggregateId();
+                } else {
+                    T anchor = find(type, q.afterId()).orElse(null);
+                    if (anchor == null
+                            || (q.ownerId() != null && !anchor.ownerId().equals(q.ownerId()))
+                            || (q.merchantId() != null && !anchor.merchantId().equals(q.merchantId()))
+                            || (q.state() != null && !anchor.state().equals(q.state())))
+                        return new NewestPage<>(List.of(), null);
+                    cursorTs = updatedAt.getOrDefault(key(type, q.afterId()), 0L);
+                    cursorId = q.afterId();
+                }
             }
             final Long resolvedCursorTs = cursorTs;
-            return data.values().stream().filter(type::isInstance).map(type::cast)
+            final String resolvedCursorId = cursorId;
+            var entries = data.values().stream().filter(type::isInstance).map(type::cast)
                     .filter(a -> q.ownerId() == null || a.ownerId().equals(q.ownerId()))
                     .filter(a -> q.merchantId() == null || a.merchantId().equals(q.merchantId()))
                     .filter(a -> q.state() == null || a.state().equals(q.state()))
@@ -91,13 +107,19 @@ public class MemoryUnitOfWork implements UnitOfWork {
                         if (resolvedCursorTs == null)
                             return true;
                         long ts = updatedAt.getOrDefault(key(type, a.id()), 0L);
-                        return ts < resolvedCursorTs || (ts == resolvedCursorTs && a.id().compareTo(q.afterId()) > 0);
+                        return ts <= resolvedCursorTs
+                                && (ts < resolvedCursorTs || a.id().compareTo(resolvedCursorId) > 0);
                     })
                     .sorted(Comparator.<T>comparingLong(a -> updatedAt.getOrDefault(key(type, a.id()), 0L))
                             .reversed()
                             .thenComparing(Aggregate::id))
                     .limit(q.limit())
+                    .map(a -> new NewestEntry<>(a, updatedAt.getOrDefault(key(type, a.id()), 0L)))
                     .toList();
+            String nextCursor = entries.size() < q.limit() || entries.isEmpty()
+                    ? null
+                    : entries.get(entries.size() - 1).cursor();
+            return new NewestPage<>(entries, nextCursor);
         }
         public List<String> searchCatalogIds(CatalogQuery q) {
             String kw = q.keyword() == null ? null : q.keyword().toLowerCase(Locale.ROOT);

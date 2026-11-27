@@ -750,7 +750,8 @@ export default function App() {
                 (r) =>
                   r.state === "REQUESTED" ||
                   r.state === "EXECUTING" ||
-                  r.state === "UNKNOWN",
+                  r.state === "UNKNOWN" ||
+                  r.state === "ABNORMAL",
               ).length
             : 0;
         const iCount =

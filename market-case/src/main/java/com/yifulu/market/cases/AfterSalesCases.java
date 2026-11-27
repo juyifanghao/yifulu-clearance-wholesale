@@ -236,26 +236,32 @@ public final class AfterSalesCases {
                 });
     }
     public RefundOrder confirmRefund(Actor a, String key, Commands.RefundConfirm c) {
-        return s.write(a, "ConfirmRefundFact", key, c, RefundOrder.class,
+        Commands.RefundConfirm normalized = c != null && c.externalReference() != null
+                ? new Commands.RefundConfirm(c.refundId(), c.externalReference().trim(), c.amountCents(),
+                        c.refundedAt())
+                : c;
+        return s.write(a, "ConfirmRefundFact", key, normalized, RefundOrder.class,
                 tx -> s.platform(tx, a, "platform.payment.verify"), tx -> {
-                    var refundPeek = tx.get(RefundOrder.class, c.refundId());
+                    Checks.notNull(normalized, "REFUND_CONFIRM");
+                    String external = Checks.text(normalized.externalReference(), "REFUND_REFERENCE", 160);
+                    var refundPeek = tx.get(RefundOrder.class, normalized.refundId());
                     tx.getForUpdate(TradeOrder.class, refundPeek.orderId());
                     var payment = tx.getForUpdate(PaymentOrder.class, refundPeek.paymentId());
-                    var refund = tx.getForUpdate(RefundOrder.class, c.refundId());
+                    var refund = tx.getForUpdate(RefundOrder.class, normalized.refundId());
                     requireIndependentApprover(tx, a, refund);
                     require(payment.channel().equals("BANK")
                             || (!s.settings.liveMode() && payment.channel().equals("TEST")),
                             "REFUND_CHANNEL_ADAPTER_REQUIRED");
                     if (payment.channel().equals("BANK") && s.settings.liveMode()) {
-                        require(c.refundedAt() != null, "INVALID_REFUND_TIME");
+                        require(normalized.refundedAt() != null, "INVALID_REFUND_TIME");
                     }
-                    if (c.refundedAt() != null) {
-                        require(!c.refundedAt().isAfter(s.now().plusSeconds(300)), "INVALID_REFUND_TIME");
-                        require(payment.paidAt() == null || !c.refundedAt().isBefore(payment.paidAt()),
+                    if (normalized.refundedAt() != null) {
+                        require(!normalized.refundedAt().isAfter(s.now().plusSeconds(300)), "INVALID_REFUND_TIME");
+                        require(payment.paidAt() == null || !normalized.refundedAt().isBefore(payment.paidAt()),
                                 "INVALID_REFUND_TIME");
                     }
-                    Instant providerRefundedAt = c.refundedAt() != null ? c.refundedAt() : s.now();
-                    return applyRefundFact(tx, a, refund, c.amountCents(), c.externalReference(), a.userId(),
+                    Instant providerRefundedAt = normalized.refundedAt() != null ? normalized.refundedAt() : s.now();
+                    return applyRefundFact(tx, a, refund, normalized.amountCents(), external, a.userId(),
                             providerRefundedAt);
                 });
     }
@@ -286,6 +292,7 @@ public final class AfterSalesCases {
     }
     private RefundOrder applyRefundFact(Repository tx, Actor a, RefundOrder refund, long amount, String external,
             String directApproverId, Instant providerRefundedAt) {
+        external = Checks.text(external, "REFUND_REFERENCE", 160);
         var order = tx.getForUpdate(TradeOrder.class, refund.orderId());
         var payment = tx.getForUpdate(PaymentOrder.class, refund.paymentId());
         refund = tx.getForUpdate(RefundOrder.class, refund.id());

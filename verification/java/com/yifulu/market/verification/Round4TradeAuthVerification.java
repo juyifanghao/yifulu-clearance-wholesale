@@ -751,6 +751,155 @@ public final class Round4TradeAuthVerification {
             }
         });
 
+        r4Test("R4_09_pr63_refund_ref_normalization_composite_cursor_and_rbac_guards", f -> {
+            // 1) [Neon P1-2] AfterSalesCases.confirmRefund & applyRefundFact externalReference trim normalization
+            var offer = f.offer(1, 1, 200);
+            var ord = f.order(offer.id(), 2);
+            f.paid(ord);
+            String lineId = ord.lines().get(0).lineId();
+            var ev = f.proof(BUYER, "AFTERSALES");
+            var af1 = f.after.open(BUYER, f.key(),
+                    new Commands.AfterSalesOpen(ord.id(), "REFUND_ONLY", Map.of(lineId, 1), false, "退1件A",
+                            List.of(ev.id())));
+            f.after.review(SELLER, f.key(), new Commands.AfterSalesReview(af1.id(), true, "同意退1件A"));
+            var rf1 = f.after.requestRefund(SELLER, f.key(), new Commands.AfterSalesId(af1.id()));
+
+            var af2 = f.after.open(BUYER, f.key(),
+                    new Commands.AfterSalesOpen(ord.id(), "REFUND_ONLY", Map.of(lineId, 1), false, "退1件B",
+                            List.of(ev.id())));
+            f.after.review(SELLER, f.key(), new Commands.AfterSalesReview(af2.id(), true, "同意退1件B"));
+            var rf2 = f.after.requestRefund(SELLER, f.key(), new Commands.AfterSalesId(af2.id()));
+
+            String confirmKey = f.key();
+            var confirmed1 = f.after.confirmRefund(FINANCE, confirmKey,
+                    new Commands.RefundConfirm(rf1.id(), "  BANK-RF-001  ", rf1.amountCents()));
+            eq(confirmed1.state(), "SUCCEEDED");
+            eq(confirmed1.providerRefundNo(), "BANK-RF-001");
+
+            // Replay with same idempotency key and trimmed string must succeed without IDEMPOTENCY_CONFLICT
+            var replaySameKey = f.after.confirmRefund(FINANCE, confirmKey,
+                    new Commands.RefundConfirm(rf1.id(), "BANK-RF-001", rf1.amountCents()));
+            eq(replaySameKey.providerRefundNo(), "BANK-RF-001");
+
+            // Replay with new idempotency key on SUCCEEDED refund (hits applyRefundFact) must succeed without mismatch
+            var replayNewKey = f.after.confirmRefund(FINANCE, f.key(),
+                    new Commands.RefundConfirm(rf1.id(), "BANK-RF-001", rf1.amountCents()));
+            eq(replayNewKey.providerRefundNo(), "BANK-RF-001");
+
+            // Reusing trimmed/padded external reference on a different refund must hit UNIQUE_CLAIM_CONFLICT
+            reject("UNIQUE_CLAIM_CONFLICT", () -> f.after.confirmRefund(FINANCE, f.key(),
+                    new Commands.RefundConfirm(rf2.id(), "BANK-RF-001", rf2.amountCents())));
+            reject("UNIQUE_CLAIM_CONFLICT", () -> f.after.confirmRefund(FINANCE, f.key(),
+                    new Commands.RefundConfirm(rf2.id(), "\tBANK-RF-001\n", rf2.amountCents())));
+
+            // 2) [Neon P1-3] Composite cursor (<updatedAtMs>:<id>) stability across anchor mutation + tenant isolation
+            var buyerAReg = f.identity.register("r4_cur_buyer_a", "SafePass_123456!");
+            var buyerBReg = f.identity.register("r4_cur_buyer_b", "SafePass_123456!");
+            Actor buyerA = new Actor(buyerAReg.userId());
+            Actor buyerB = new Actor(buyerBReg.userId());
+
+            var ordersA = new ArrayList<TradeOrder>();
+            for (int i = 0; i < 102; i++) {
+                var q = f.checkout.preview(buyerA, f.key(),
+                        new Commands.Preview(List.of(new Commands.Selection(offer.id(), 1, "")), delivery("SHIP")));
+                ordersA.add(f.checkout.place(buyerA, f.key(), new Commands.PlaceOrder(q.id())));
+            }
+            var qb = f.checkout.preview(buyerB, f.key(),
+                    new Commands.Preview(List.of(new Commands.Selection(offer.id(), 1, "")), delivery("SHIP")));
+            var orderB = f.checkout.place(buyerB, f.key(), new Commands.PlaceOrder(qb.id()));
+
+            var page1 = f.query.list(buyerA, "orders", "buyer", null, null, null);
+            eq(page1.items().size(), 100);
+            TradeOrder anchorOrder = ordersA.get(2); // 100th newest of 102 (indices 101..2 on page 1, 1..0 on page 2)
+            yes(page1.nextCursor() != null && page1.nextCursor().endsWith(":" + anchorOrder.id()));
+
+            // Mutate page-1 anchor order so its updated_at_ms jumps to newest BEFORE fetching page 2
+            f.pay.create(buyerA, f.key(), new Commands.PaymentCreate(anchorOrder.id(), "BANK"));
+            f.pay.cancel(buyerA, f.key(), new Commands.OrderId(anchorOrder.id()));
+
+            var page2 = f.query.list(buyerA, "orders", "buyer", null, page1.nextCursor(), null);
+            eq(page2.items().size(), 2);
+            eq(((TradeOrder) page2.items().get(0)).id(), ordersA.get(1).id());
+            eq(((TradeOrder) page2.items().get(1)).id(), ordersA.get(0).id());
+            eq(page2.nextCursor(), null);
+
+            // Cross-tenant plain cursor ID must not probe another buyer's order
+            var crossPage = f.query.list(buyerA, "orders", "buyer", null, orderB.id(), null);
+            eq(crossPage.items().size(), 0);
+            eq(crossPage.nextCursor(), null);
+
+            // 3) [Carbon P1-3] MerchantOnboardingCases.resubmitMerchant rejects non-admin under Mode-A SELF_OPERATED
+            var candReg = f.identity.register("r4_mode_a_cand", "SafePass_123456!");
+            Actor cand = new Actor(candReg.userId());
+            var qualEv = f.proof(cand, "QUALIFICATION");
+            var rejMer = f.merchantCases.apply(cand, f.key(),
+                    new Commands.MerchantApply("测试待拒商行63", qualEv.id(), Set.of("GENERAL")));
+            f.merchantCases.reviewMerchant(REVIEWER, f.key(),
+                    new Commands.MerchantReview(rejMer.id(), false, "资质待补", ""));
+            var selfOnlySettings = new Settings(false, Set.of("GENERAL", "EQUIPMENT", "PACKAGING"), true, true,
+                    "LOCAL_TEST_ONLY", "LOCAL_TEST_ONLY", Duration.ofMinutes(30), Duration.ofMinutes(5),
+                    Duration.ofDays(7), Duration.ofHours(72), Set.of(MarketScene.WHOLESALE),
+                    Set.of(SellerType.SELF_OPERATED), false);
+            var selfOnlyFixture = new Fixture(f.db, selfOnlySettings);
+            reject("SELLER_TYPE_NOT_ENABLED", () -> selfOnlyFixture.merchantCases.resubmitMerchant(cand,
+                    selfOnlyFixture.key(), new Commands.MerchantResubmit(rejMer.id(), qualEv.id(), Set.of("GENERAL"))));
+
+            // 4) [Neon P2-1] Non-owner merchant staff manager can unbind a disabled employee
+            var mgrReg = f.identity.register("r4_staff_mgr", "SafePass_123456!");
+            var empReg = f.identity.register("r4_staff_emp", "SafePass_123456!");
+            Actor mgr = new Actor(mgrReg.userId());
+            Actor emp = new Actor(empReg.userId());
+            var mgrPerms = new HashSet<String>(
+                    com.yifulu.market.domain.identity.PermissionCatalog.preset("MERCHANT", "FULFILLMENT"));
+            mgrPerms.add("merchant.staff.manage");
+            var mgrRole = f.authorization.create(SELLER, f.key(),
+                    new Commands.RoleCreate("MERCHANT", f.merchant.id(), "STAFF_MGR_63", "人事与履约主管", mgrPerms));
+            f.authorization.bind(SELLER, f.key(),
+                    new Commands.RoleBindingChange(mgr.userId(), mgrRole.id(), "MERCHANT", f.merchant.id(), true));
+            f.merchantCases.member(mgr, f.key(),
+                    new Commands.MemberChange(f.merchant.id(), emp.userId(), Set.of("FULFILLMENT")));
+            f.identity.changeStatus(ADMIN, f.key(),
+                    new Commands.UserStatusChange(emp.userId(), false, "员工离职停用账号"));
+            yes(!f.get(UserAccount.class, emp.userId()).enabled());
+            f.merchantCases.member(mgr, f.key(),
+                    new Commands.MemberChange(f.merchant.id(), emp.userId(), Set.of()));
+            eq(f.s.merchantRolesForUser(f.db.readOnly(tx -> tx), emp.userId(), f.merchant.id()), Set.of());
+
+            // 5) [Neon P2-2] Revoked ex-finance staffer cannot download INVOICE evidence via uploader ownerId
+            f.makeSelfOperated();
+            var finStaffReg = f.identity.register("r4_ex_finance", "SafePass_123456!");
+            Actor finStaff = new Actor(finStaffReg.userId());
+            f.identity.grant(ADMIN, f.key(), new Commands.RoleChange(finStaff.userId(), Set.of("FINANCE")));
+            var invOrd = f.order(offer.id(), 1);
+            f.paid(invOrd);
+            String invLineId = invOrd.lines().get(0).lineId();
+            var invShip = f.fulfill.ship(SELLER, f.key(),
+                    new Commands.Ship(invOrd.id(), Map.of(invLineId, 1), "顺丰", "SF-INV-63", "",
+                            null, "SF"));
+            f.fulfill.receive(BUYER, f.key(), new Commands.Receive(invShip.id(), Map.of(invLineId, 1)));
+            var prof = f.invoices.saveProfile(BUYER, f.key(), new Commands.InvoiceProfileSave(
+                    null, "SPECIAL", "ENTERPRISE", "杭州测试买方有限公司", "91330100MA27Y6300X",
+                    "buyer63@example.com", "招行杭州分行", "5719000011223344", "杭州市萧山区金城路88号", "0571-88886666"));
+            var invReq = f.invoices.request(BUYER, f.key(),
+                    Commands.InvoiceRequestCreate.fromProfile(invOrd.id(), prof.id()));
+            var invPdf = f.invoicePdf(finStaff);
+            f.invoices.issue(finStaff, f.key(),
+                    new Commands.InvoiceIssue(invReq.id(), "INV-NO-2026-63", invPdf.id()));
+            eq(f.ops.authorizedEvidence(finStaff, invPdf.id()).id(), invPdf.id());
+            eq(f.ops.authorizedEvidence(BUYER, invPdf.id()).id(), invPdf.id());
+            f.identity.grant(ADMIN, f.key(), new Commands.RoleChange(finStaff.userId(), Set.of()));
+            reject("NOT_FOUND", () -> f.ops.authorizedEvidence(finStaff, invPdf.id()));
+
+            // 6) [Neon P2-4] Platform dashboard pendingRefunds includes ABNORMAL state
+            f.db.transact(tx -> {
+                var r = tx.getForUpdate(RefundOrder.class, rf2.id());
+                tx.save(r.authorize(FINANCE.userId(), f.time.instant()).abnormal(), r.version());
+                return null;
+            });
+            var dash = f.query.dashboard(ADMIN, "platform", null, "30d");
+            eq(dash.get("pendingRefunds"), 1L);
+        });
+
         System.out.println("RESULT passed=" + r4Passed + " failed=" + r4Failed);
         if (r4Failed > 0) {
             throw new AssertionError(String.join("\n", r4Failures));

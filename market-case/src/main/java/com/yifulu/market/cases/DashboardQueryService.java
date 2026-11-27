@@ -134,7 +134,8 @@ public final class DashboardQueryService {
                         "pendingRefunds",
                         refunds.stream()
                                 .filter(refund -> refund.state().equals("REQUESTED")
-                                        || refund.state().equals("UNKNOWN"))
+                                        || refund.state().equals("UNKNOWN")
+                                        || refund.state().equals("ABNORMAL"))
                                 .count());
                 result.put(
                         "reconciliationMismatches",

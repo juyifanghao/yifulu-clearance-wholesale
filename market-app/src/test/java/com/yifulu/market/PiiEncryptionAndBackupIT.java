@@ -167,7 +167,7 @@ class PiiEncryptionAndBackupIT {
                             new Commands.WholesaleCreate(
                                     mer.id(), "spu-mysql-54", "sku-mysql-54", "高强密封周转箱", "GENERAL", "只", 1, 1,
                                     List.of(new WholesaleOffer.Tier(1, 3200)), "", Set.of(DeliveryMethod.SHIP), 200,
-                                    "工业级规格说明'; use 380V; DROP DATABASE fake; SELECT * FROM other_db.tbl; --",
+                                    "工业级规格说明'; use 380V; DROP DATABASE fake; PREPARE sample; SELECT * FROM other_db.tbl; --",
                                     List.of(prodEv.id()), 50, Map.of(),
                                     "SUPPLIER_DROPSHIP", sup.id(), "CX-SKU-88", 2100L),
                             WholesaleOffer.class);
@@ -622,7 +622,14 @@ class PiiEncryptionAndBackupIT {
                             "SELECT * FROM other_db.aggregate_snapshot;\n",
                             "INSERT INTO `other_db`.`tbl` VALUES (1);\n",
                             "CREATE /* comment_bypass */ DATABASE evil_comment_db;\n",
-                            "SET sql_mode='NO_BACKSLASH_ESCAPES';\n");
+                            "SET sql_mode='NO_BACKSLASH_ESCAPES';\n",
+                            "SELECT 1;\n--\u3000; USE mysql;\n",
+                            "SELECT 1;\n--\u00A0; USE mysql;\n",
+                            "SET sql_mode = 524288;\n",
+                            "/*!40101 SET @@session.sql_mode = 0x80000 */;\n",
+                            "SET `sql_mode` = CONCAT('NO_BACKSLASH', '_ESCAPES');\n",
+                            "SET sql_mode = 'NO_BACKSLASH_ESCAPES," + "A".repeat(80) + "';\n",
+                            "PREPARE s FROM 'USE mysql';\nEXECUTE s;\n");
                     int idx = 0;
                     for (String badSql : maliciousSqlPayloads) {
                         Path forgedEnc = buildForgedEncryptedBundle(

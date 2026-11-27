@@ -220,30 +220,59 @@ public final class ResourceQueryService {
         String nextCursor = null;
         while (accepted.size() < limit) {
             var q = new Repository.Query(ownerId, merchantId, blank(state), scanCursor, 100);
-            var batch = newestFirst ? tx.queryNewest(type, q) : tx.query(type, q);
-            if (batch.isEmpty()) {
-                nextCursor = null;
-                break;
-            }
-            for (int i = 0; i < batch.size(); i++) {
-                T item = batch.get(i);
-                if (filter.test(item)) {
-                    accepted.add(mapper.apply(item));
-                    if (accepted.size() == limit) {
-                        boolean moreInBatch = (i + 1) < batch.size();
-                        boolean possiblyMoreInDb = batch.size() == 100;
-                        nextCursor = (moreInBatch || possiblyMoreInDb) ? item.id() : null;
-                        break;
+            if (newestFirst) {
+                var page = tx.queryNewestPage(type, q);
+                var entries = page.entries();
+                if (entries.isEmpty()) {
+                    nextCursor = null;
+                    break;
+                }
+                for (int i = 0; i < entries.size(); i++) {
+                    var entry = entries.get(i);
+                    T item = entry.item();
+                    if (filter.test(item)) {
+                        accepted.add(mapper.apply(item));
+                        if (accepted.size() == limit) {
+                            boolean moreInBatch = (i + 1) < entries.size();
+                            boolean possiblyMoreInDb = entries.size() == 100;
+                            nextCursor = (moreInBatch || possiblyMoreInDb) ? entry.cursor() : null;
+                            break;
+                        }
                     }
                 }
+                if (accepted.size() == limit)
+                    break;
+                if (entries.size() < 100) {
+                    nextCursor = null;
+                    break;
+                }
+                scanCursor = entries.get(entries.size() - 1).cursor();
+            } else {
+                var batch = tx.query(type, q);
+                if (batch.isEmpty()) {
+                    nextCursor = null;
+                    break;
+                }
+                for (int i = 0; i < batch.size(); i++) {
+                    T item = batch.get(i);
+                    if (filter.test(item)) {
+                        accepted.add(mapper.apply(item));
+                        if (accepted.size() == limit) {
+                            boolean moreInBatch = (i + 1) < batch.size();
+                            boolean possiblyMoreInDb = batch.size() == 100;
+                            nextCursor = (moreInBatch || possiblyMoreInDb) ? item.id() : null;
+                            break;
+                        }
+                    }
+                }
+                if (accepted.size() == limit)
+                    break;
+                if (batch.size() < 100) {
+                    nextCursor = null;
+                    break;
+                }
+                scanCursor = batch.get(batch.size() - 1).id();
             }
-            if (accepted.size() == limit)
-                break;
-            if (batch.size() < 100) {
-                nextCursor = null;
-                break;
-            }
-            scanCursor = batch.get(batch.size() - 1).id();
         }
         return new ReadPage(accepted, nextCursor);
     }

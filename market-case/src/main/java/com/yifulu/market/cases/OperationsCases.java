@@ -77,7 +77,7 @@ public final class OperationsCases {
         return s.uow.readOnly(tx -> {
             s.user(tx, a);
             var e = tx.get(Evidence.class, id);
-            boolean allowed = e.ownerId().equals(a.userId())
+            boolean allowed = (!e.purpose().equals("INVOICE") && e.ownerId().equals(a.userId()))
                     || (e.purpose().equals("QUALIFICATION")
                             && s.hasPlatformPermission(tx, a, "platform.merchant.review"))
                     || (e.purpose().equals("PAYMENT") && s.hasPlatformPermission(tx, a, "platform.payment.verify"))

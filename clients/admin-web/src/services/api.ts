@@ -29,6 +29,7 @@ import {
   shortCode,
   shortId,
 } from "../components/ui";
+import { formatShanghaiDateTime } from "../constants/domainLabels";
 
 export type Page<T> = { items: T[]; nextCursor?: string | null };
 
@@ -477,7 +478,7 @@ const mapProduct = (
     stockRestricted: stockRestricted || undefined,
     sold: Number(inventory?.sold ?? 0),
     updatedAt: rawUpdated
-      ? rawUpdated.replace("T", " ").slice(0, 16)
+      ? formatShanghaiDateTime(rawUpdated)
       : "刚刚更新",
     cover: firstChar(text(detail?.title, "品")),
     accent: accentFor(scene, index),
@@ -552,7 +553,7 @@ const mapProduct = (
         : undefined,
     expiresAt:
       mode === "clearance" && detail?.expiresAt
-        ? text(detail.expiresAt).replace("T", " ").slice(0, 16)
+        ? formatShanghaiDateTime(text(detail.expiresAt))
         : undefined,
     reason: text(listing.reviewReason, "") || undefined,
   };
@@ -633,7 +634,7 @@ const mapOrder = (raw: any, merchantNames: Map<string, string>): Order => {
         .join("、") || "订单商品",
     amount: centsToYuan(raw.totalCents),
     status,
-    createdAt: text(raw.createdAt, "—").replace("T", " ").slice(0, 16),
+    createdAt: raw.createdAt ? formatShanghaiDateTime(text(raw.createdAt)) : "—",
     delivery: isPickup ? "自提" : "物流",
     state,
     paymentState,
@@ -680,7 +681,7 @@ const mapQuote = (raw: any, lot?: any): Quote => {
           : raw.state === "ACCEPTED" || raw.state === "CONSUMED"
             ? "已接受"
             : "已过期",
-    expires: text(raw.expiresAt, "—").replace("T", " ").slice(0, 16),
+    expires: raw.expiresAt ? formatShanghaiDateTime(text(raw.expiresAt)) : "—",
     lotId: text(raw.lotId),
     merchantId: text(raw.merchantId),
     version: Number(raw.version ?? 0),
@@ -691,7 +692,7 @@ const mapQuote = (raw: any, lot?: any): Quote => {
       resolvedLot?.disclosure?.publicLocation ?? resolvedLot?.publicLocation,
       "仓配直发 / 门店自提",
     ),
-    createdAt: text(raw.createdAt, "").replace("T", " ").slice(0, 16) || "近期提交",
+    createdAt: formatShanghaiDateTime(text(raw.createdAt, "")) || "近期提交",
     expectedDelivery: "报价确认后安排交接",
   };
 };
@@ -723,7 +724,7 @@ const mapAfterSales = (raw: any, order?: any): AfterSalesItem => {
   const totalCents = allocationTotalCents(raw.allocation);
   const timeline = Array.isArray(raw.timeline)
     ? raw.timeline.map((entry: any) => ({
-        occurredAt: text(entry.occurredAt, "").replace("T", " ").slice(0, 19),
+        occurredAt: formatShanghaiDateTime(text(entry.occurredAt, ""), true),
         actorId: text(entry.actorId),
         actorRole: text(entry.actorRole),
         action: text(entry.action),
@@ -753,7 +754,7 @@ const mapAfterSales = (raw: any, order?: any): AfterSalesItem => {
         .join("、") || "订单商品",
     reason: text(raw.reason, "售后申请"),
     status,
-    time: text(raw.createdAt, "—").replace("T", " ").slice(0, 16),
+    time: raw.createdAt ? formatShanghaiDateTime(text(raw.createdAt)) : "—",
     rawState: state,
     type: text(raw.type),
     merchantId: text(raw.merchantId),
@@ -778,7 +779,9 @@ const mapAuditLogItem = (item: any): AuditLogItem => ({
   targetType: text(item.targetType),
   targetId: text(item.targetId),
   requestKey: text(item.requestKey),
-  occurredAt: text(item.occurredAt, "—").replace("T", " ").slice(0, 19),
+  occurredAt: item.occurredAt
+    ? formatShanghaiDateTime(text(item.occurredAt), true)
+    : "—",
 });
 
 const buildMerchantNameMap = (
@@ -1337,7 +1340,7 @@ export const api = {
       return {
         ...quote,
         target: payload.unitPrice,
-        expires: payload.expiresAt.replace("T", " ").slice(0, 16),
+        expires: formatShanghaiDateTime(payload.expiresAt),
         status: "已报价",
         version: (quote.version ?? 0) + 1,
       };
@@ -1351,7 +1354,7 @@ export const api = {
     return {
       ...quote,
       target: payload.unitPrice,
-      expires: payload.expiresAt.replace("T", " ").slice(0, 16),
+      expires: formatShanghaiDateTime(payload.expiresAt),
       status: "已报价",
       version: (quote.version ?? 0) + 1,
     };

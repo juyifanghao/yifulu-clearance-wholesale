@@ -109,6 +109,12 @@ public final class AccessPolicy {
         return Collections.unmodifiableSet(result);
     }
 
+    public Set<String> merchantRolesForUser(ReadRepository tx, String userId, String id) {
+        tx.get(UserAccount.class, userId);
+        tx.get(Merchant.class, id);
+        return Collections.unmodifiableSet(dynamicRoleCodes(tx, userId, "MERCHANT", id));
+    }
+
     public boolean isMerchantMember(ReadRepository tx, Actor actor, String id) {
         user(tx, actor);
         var merchant = tx.get(Merchant.class, id);

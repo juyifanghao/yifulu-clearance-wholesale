@@ -1605,6 +1605,86 @@ public final class WechatVerification {
             eq(router.handle(new Request("POST", "/api/auth/login", Map.of(), Map.of(), okLoginBody,
                     "10.30.0.250")).status(), 429);
         });
+        test("W042_pr63_partial_ship_plus_return_refund_keeps_all_delivered_false", f -> {
+            wechatUser(f);
+            var uploadedPayloads = new ArrayList<Map<?, ?>>();
+            var shippingAdapter = new WechatShippingAdapter(true, "wx-app-63", "wx-sec-63", JSON, f.time,
+                    (method, url, headers, body) -> {
+                        if (url.contains("stable_token")) {
+                            return new WechatShippingAdapter.HttpResponseData(200,
+                                    "{\"access_token\":\"tok_pr63\",\"expires_in\":7200}");
+                        }
+                        uploadedPayloads.add((Map<?, ?>) JSON.parse(body));
+                        return new WechatShippingAdapter.HttpResponseData(200,
+                                "{\"errcode\":0,\"errmsg\":\"ok\",\"rid\":\"rid_pr63_ok\"}");
+                    });
+            var shippingCases = new WechatShippingSyncCases(f.s, shippingAdapter);
+            var jobsWithShip = new ReliabilityJobs(f.s, f.pay);
+            jobsWithShip.attachWechatShipping(shippingCases);
+
+            var port = new FakePort();
+            var pay = new PaymentCases(f.s, port);
+            var wx = new WechatPaymentCases(f.s, pay, f.after, port);
+
+            var offer = f.offer(1, 1, 30);
+            var ord = f.order(offer.id(), 10);
+            String lineId = ord.lines().get(0).lineId();
+            var p = pay.create(BUYER, f.key(), new Commands.PaymentCreate(ord.id(), "WECHAT"));
+            wx.prepare(BUYER, p.id());
+            port.fact = new WechatPayPort.PaymentFact(p.merchantId(), p.payeeRef(),
+                    f.s.security.hash(p.id()).substring(0, 32), "WXTX_W042_01", "openid-test",
+                    p.amountCents(), "CNY", "SUCCESS", f.time.instant());
+            wx.query(BUYER, p.id());
+
+            // Partial ship 5 of 10, buyer receives 5 and completes RETURN_REFUND for 5 -> 5 unshipped units remain!
+            var ship1 = f.fulfill.ship(SELLER, f.key(),
+                    new Commands.Ship(ord.id(), Map.of(lineId, 5), "顺丰", "SF-W042-1", "", null, "SF"));
+            f.fulfill.receive(BUYER, f.key(), new Commands.Receive(ship1.id(), Map.of(lineId, 5)));
+            var afEv = f.proof(BUYER, "AFTERSALES");
+            var retCase = f.after.open(BUYER, f.key(),
+                    new Commands.AfterSalesOpen(ord.id(), "RETURN_REFUND", Map.of(lineId, 5), false, "退回已收5件",
+                            List.of(afEv.id())));
+            f.after.review(SELLER, f.key(), new Commands.AfterSalesReview(retCase.id(), true, "同意退货"));
+            f.after.returnGoods(BUYER, f.key(), new Commands.ReturnGoods(retCase.id(), "顺丰", "SF-RET-W042"));
+            f.after.inspect(SELLER, f.key(), new Commands.ReturnInspect(retCase.id(), "验货入库"));
+            var rfRet = f.after.requestRefund(SELLER, f.key(), new Commands.AfterSalesId(retCase.id()));
+            port.refund = new WechatPayPort.RefundFact(p.merchantId(), p.payeeRef(),
+                    f.s.security.hash(p.id()).substring(0, 32), f.s.security.hash(rfRet.id()).substring(0, 32),
+                    "WXTX_W042_01", "WXREF_W042_RET", p.amountCents(), rfRet.amountCents(), "CNY", "SUCCESS");
+            wx.executeRefund(FINANCE_CHECKER, rfRet.id());
+            eq(f.get(RefundOrder.class, rfRet.id()).state(), "SUCCEEDED");
+
+            var ordAfterRet = f.get(TradeOrder.class, ord.id());
+            eq(ordAfterRet.shipped().get(lineId), 5);
+            eq(ordAfterRet.refundBudget().paidQty().get(lineId), 5);
+            eq(ordAfterRet.refundBudget().unshippedRefundedQty().getOrDefault(lineId, 0), 0);
+
+            jobsWithShip.dispatch();
+            eq(shippingCases.sweep().get("synced"), 1);
+            eq(uploadedPayloads.size(), 1);
+            eq(uploadedPayloads.get(0).get("is_all_delivered"), false);
+            eq(((Number) uploadedPayloads.get(0).get("delivery_mode")).intValue(), 2);
+
+            // Refund 2 unshipped units via REFUND_ONLY + ship remaining 3 units -> 8 shipped + 2 unshippedRefunded == 10
+            var unshipCase = f.after.open(BUYER, f.key(),
+                    new Commands.AfterSalesOpen(ord.id(), "REFUND_ONLY", Map.of(lineId, 2), false, "未发2件仅退款",
+                            List.of(afEv.id())));
+            f.after.review(SELLER, f.key(), new Commands.AfterSalesReview(unshipCase.id(), true, "同意未发退款"));
+            var rfUnship = f.after.requestRefund(SELLER, f.key(), new Commands.AfterSalesId(unshipCase.id()));
+            port.refund = new WechatPayPort.RefundFact(p.merchantId(), p.payeeRef(),
+                    f.s.security.hash(p.id()).substring(0, 32), f.s.security.hash(rfUnship.id()).substring(0, 32),
+                    "WXTX_W042_01", "WXREF_W042_UNSHIP", p.amountCents(), rfUnship.amountCents(), "CNY", "SUCCESS");
+            wx.executeRefund(FINANCE_CHECKER, rfUnship.id());
+            eq(f.get(RefundOrder.class, rfUnship.id()).state(), "SUCCEEDED");
+
+            f.fulfill.ship(SELLER, f.key(),
+                    new Commands.Ship(ord.id(), Map.of(lineId, 3), "顺丰", "SF-W042-2", "", null, "SF"));
+            jobsWithShip.dispatch();
+            eq(shippingCases.sweep().get("synced"), 1);
+            eq(uploadedPayloads.size(), 2);
+            eq(uploadedPayloads.get(1).get("is_all_delivered"), true);
+            eq(((Number) uploadedPayloads.get(1).get("delivery_mode")).intValue(), 2);
+        });
         for (Path p : Files.list(tmp).toList())
             Files.delete(p);
         Files.delete(tmp);

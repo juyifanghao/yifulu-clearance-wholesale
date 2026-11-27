@@ -132,6 +132,10 @@ public final class MerchantOnboardingCases {
             s.owner(actor, tx.get(Merchant.class, command.merchantId()));
         }, tx -> {
             s.lockActiveUser(tx, actor);
+            if (s.settings.allowedSellerTypes().equals(Set.of(SellerType.SELF_OPERATED))
+                    && !s.platformRoles(tx, actor).contains("ADMIN")) {
+                throw new com.yifulu.market.types.BusinessException("SELLER_TYPE_NOT_ENABLED");
+            }
             var merchant = tx.getForUpdate(Merchant.class, command.merchantId());
             s.evidence(tx, actor, List.of(command.qualificationRef()));
             require(
@@ -363,7 +367,7 @@ public final class MerchantOnboardingCases {
                             require(held.containsAll(PermissionCatalog.preset("MERCHANT", code)),
                                     "PRIVILEGE_ESCALATION_FORBIDDEN");
                         }
-                        for (String existingCode : s.merchantRoles(tx, new Actor(command.userId()), merchant.id())) {
+                        for (String existingCode : s.merchantRolesForUser(tx, command.userId(), merchant.id())) {
                             if (PermissionCatalog.isPreset("MERCHANT", existingCode)
                                     && !desired.contains(existingCode)) {
                                 require(held.containsAll(PermissionCatalog.preset("MERCHANT", existingCode)),

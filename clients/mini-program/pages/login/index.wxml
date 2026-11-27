@@ -8,7 +8,10 @@
   <template is="pageState" data="{{authState, error, errorRef}}"/>
 
   <view wx:if="{{!current}}" class="card">
-    <block wx:if="{{dev && !wechatLogin}}">
+    <block wx:if="{{dev && !healthLoaded}}">
+      <view class="note">正在检测当前环境登录方式…</view>
+    </block>
+    <block wx:elif="{{dev && !wechatLogin}}">
       <view class="note">当前为本地演示环境，请使用下方演示账号密码登录</view>
     </block>
     <button wx:else="" class="primary" bindtap="wechat" loading="{{busy}}">微信一键登录</button>

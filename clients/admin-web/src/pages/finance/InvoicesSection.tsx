@@ -10,6 +10,7 @@ import {
 import { CopyId, EmptyState, Icon, StatusBadge, money } from "../../components/ui";
 import {
   INVOICE_STATE_LABEL,
+  formatShanghaiDateTime,
   isInvoiceRedFlushRequired,
 } from "../../constants/domainLabels";
 
@@ -569,9 +570,7 @@ export function InvoicesSection({
                     <div>
                       <dt>红冲登记时间</dt>
                       <dd>
-                        {invoiceModal.item.redFlushedAt
-                          .replace("T", " ")
-                          .slice(0, 16)}
+                        {formatShanghaiDateTime(invoiceModal.item.redFlushedAt)}
                       </dd>
                     </div>
                   )}

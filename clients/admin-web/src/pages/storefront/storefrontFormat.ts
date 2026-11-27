@@ -137,6 +137,8 @@ export function splitPriceParts(cents: number | undefined | null): {
   return { whole, fraction };
 }
 
+import { formatShanghaiDateTime } from "../../constants/domainLabels";
+
 export function shortDocNo(rawId: string | undefined | null): string {
   if (!rawId) return "--------";
   const cleaned = rawId.replace(/^[a-zA-Z]+[_-]/, "").replace(/[^a-zA-Z0-9]/g, "");
@@ -146,11 +148,7 @@ export function shortDocNo(rawId: string | undefined | null): string {
 
 export function formatDateTime(iso: string | undefined | null): string {
   if (!iso) return "—";
-  const str = String(iso);
-  if (str.includes("T") && str.length >= 16) {
-    return str.slice(0, 16).replace("T", " ");
-  }
-  return str.slice(0, 16);
+  return formatShanghaiDateTime(iso) || "—";
 }
 
 export function formatClearanceDeadline(expiresAt: string | undefined | null): {
@@ -167,7 +165,9 @@ export function formatClearanceDeadline(expiresAt: string | undefined | null): {
       urgent: false,
     };
   }
-  const dateText = new Date(endMs).toISOString().slice(0, 10);
+  const dateText =
+    formatShanghaiDateTime(expiresAt).slice(0, 10) ||
+    new Date(endMs + 8 * 3600_000).toISOString().slice(0, 10);
   const diffMs = endMs - Date.now();
   if (diffMs <= 0) {
     return { dateText, remainText: "即将截止", urgent: true };
