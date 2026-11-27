@@ -3372,6 +3372,50 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
         "wxfile://tmp/order-snap-62.png",
       );
       void switchedToWholesale;
+
+      // PR #63: UTC+8 (Asia/Shanghai) deterministic timestamp formatting + dev login healthLoaded/catch guard
+      const uiMod = loadModule("utils/ui.js", (p) => {
+        if (p.includes("errors")) return loadModule("utils/errors.js", () => ({}));
+        if (p.includes("api")) return { session: () => null, request: async () => ({}) };
+        return {};
+      });
+      assert.strictEqual(uiMod.timeText("2026-11-27T16:30:00Z"), "2026-11-28 00:30");
+      assert.strictEqual(uiMod.timeText("2026-11-27T01:05:59.123Z"), "2026-11-27 09:05");
+      assert.strictEqual(uiMod.timeText("2026-11-27 19:05"), "2026-11-27 19:05");
+
+      let resolvePendingHealth;
+      const pendingHealthLoginPage = mockPage("login", {
+        session: () => null,
+        request: (u) =>
+          u === "/api/health"
+            ? new Promise((r) => {
+                resolvePendingHealth = r;
+              })
+            : Promise.resolve({}),
+      });
+      pendingHealthLoginPage.setData({ dev: true });
+      pendingHealthLoginPage.onShow();
+      await Promise.resolve();
+      assert.strictEqual(pendingHealthLoginPage.data.healthLoaded, false);
+      resolvePendingHealth({ wechatLogin: true, liveMode: false });
+      await new Promise((r) => setTimeout(r, 10));
+      assert.strictEqual(pendingHealthLoginPage.data.healthLoaded, true);
+      assert.strictEqual(pendingHealthLoginPage.data.wechatLogin, true);
+
+      const failedHealthLoginPage = mockPage("login", {
+        session: () => null,
+        request: async (u) => {
+          if (u === "/api/health") throw new Error("network down");
+          return {};
+        },
+      });
+      failedHealthLoginPage.setData({ dev: true });
+      failedHealthLoginPage.onShow();
+      await new Promise((r) => setTimeout(r, 10));
+      assert.strictEqual(failedHealthLoginPage.data.healthLoaded, true);
+      assert.strictEqual(failedHealthLoginPage.data.wechatLogin, false);
+      const loginWxml = fs.readFileSync(path.join(mini, "pages/login/index.wxml"), "utf8");
+      assert(loginWxml.includes("dev && !healthLoaded"), "login/index.wxml must guard dev before healthLoaded");
     },
   );
   const result = {

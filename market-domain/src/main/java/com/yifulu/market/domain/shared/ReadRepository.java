@@ -21,10 +21,52 @@ public interface ReadRepository {
         return Collections.unmodifiableMap(out);
     }
 
+    record NewestEntry<T extends Aggregate>(T item, long updatedAtMs, String cursor) {
+        public NewestEntry(T item, long updatedAtMs) {
+            this(item, updatedAtMs, updatedAtMs + ":" + item.id());
+        }
+    }
+
+    record NewestPage<T extends Aggregate>(List<NewestEntry<T>> entries, String nextCursor) {
+        public List<T> items() {
+            return entries.stream().map(NewestEntry::item).toList();
+        }
+    }
+
+    record CompositeCursor(long updatedAtMs, String aggregateId) {
+        public static Optional<CompositeCursor> tryParse(String afterId) {
+            if (afterId == null)
+                return Optional.empty();
+            int idx = afterId.indexOf(':');
+            if (idx <= 0 || idx + 1 >= afterId.length())
+                return Optional.empty();
+            for (int i = 0; i < idx; i++) {
+                char ch = afterId.charAt(i);
+                if (ch < '0' || ch > '9')
+                    return Optional.empty();
+            }
+            try {
+                long ts = Long.parseLong(afterId.substring(0, idx));
+                return Optional.of(new CompositeCursor(ts, afterId.substring(idx + 1)));
+            } catch (NumberFormatException ex) {
+                return Optional.empty();
+            }
+        }
+    }
+
     <T extends Aggregate> List<T> query(Class<T> type, Repository.Query query);
 
     default <T extends Aggregate> List<T> queryNewest(Class<T> type, Repository.Query query) {
         return query(type, query);
+    }
+
+    default <T extends Aggregate> NewestPage<T> queryNewestPage(Class<T> type, Repository.Query query) {
+        var items = queryNewest(type, query);
+        var entries = items.stream().map(item -> new NewestEntry<>(item, 0L, item.id())).toList();
+        String next = items.size() < query.limit() || entries.isEmpty()
+                ? null
+                : entries.get(entries.size() - 1).cursor();
+        return new NewestPage<>(entries, next);
     }
 
     default Optional<String> claimOwner(String namespace, String key) {

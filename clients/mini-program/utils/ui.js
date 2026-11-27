@@ -455,9 +455,32 @@ function quantityHint(qty, min, step, available, unit) {
     return "超过当前可售库存（最多 " + available + u + "）";
   return "";
 }
+const ISO_TZ_RE =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/i;
+function pad2(n) {
+  return n < 10 ? "0" + n : String(n);
+}
 function timeText(iso) {
   if (!iso) return "";
-  const s = String(iso);
+  const s = String(iso).trim();
+  if (!s) return "";
+  if (ISO_TZ_RE.test(s)) {
+    const ms = Date.parse(s);
+    if (Number.isFinite(ms)) {
+      const bj = new Date(ms + 8 * 3600 * 1000);
+      return (
+        bj.getUTCFullYear() +
+        "-" +
+        pad2(bj.getUTCMonth() + 1) +
+        "-" +
+        pad2(bj.getUTCDate()) +
+        " " +
+        pad2(bj.getUTCHours()) +
+        ":" +
+        pad2(bj.getUTCMinutes())
+      );
+    }
+  }
   if (s.length >= 16 && s.includes("T")) {
     return s.slice(0, 16).replace("T", " ");
   }

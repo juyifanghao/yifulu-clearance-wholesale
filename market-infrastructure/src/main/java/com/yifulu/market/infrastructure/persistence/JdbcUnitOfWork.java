@@ -449,24 +449,52 @@ public final class JdbcUnitOfWork implements UnitOfWork {
         }
         @Override
         public <T extends Aggregate> List<T> queryNewest(Class<T> type, Query q) {
+            return queryNewestPage(type, q).items();
+        }
+        @Override
+        public <T extends Aggregate> NewestPage<T> queryNewestPage(Class<T> type, Query q) {
             String typeName = AggregateTypes.name(type);
             Long cursorUpdatedAtMs = null;
+            String cursorId = null;
             if (q.afterId() != null) {
-                try (var cp = c.prepareStatement(
-                        "SELECT updated_at_ms FROM aggregate_snapshot WHERE aggregate_type=? AND aggregate_id=?")) {
-                    cp.setString(1, typeName);
-                    cp.setString(2, q.afterId());
-                    try (var cr = cp.executeQuery()) {
-                        if (!cr.next())
-                            return List.of();
-                        cursorUpdatedAtMs = cr.getLong(1);
+                var composite = CompositeCursor.tryParse(q.afterId());
+                if (composite.isPresent()) {
+                    cursorUpdatedAtMs = composite.get().updatedAtMs();
+                    cursorId = composite.get().aggregateId();
+                } else {
+                    StringBuilder cSql = new StringBuilder(
+                            "SELECT updated_at_ms FROM aggregate_snapshot WHERE aggregate_type=? AND aggregate_id=?");
+                    var cArgs = new ArrayList<Object>();
+                    cArgs.add(typeName);
+                    cArgs.add(q.afterId());
+                    if (q.ownerId() != null) {
+                        cSql.append(" AND owner_id=?");
+                        cArgs.add(q.ownerId());
                     }
-                } catch (SQLException e) {
-                    throw sqlError(e);
+                    if (q.merchantId() != null) {
+                        cSql.append(" AND merchant_id=?");
+                        cArgs.add(q.merchantId());
+                    }
+                    if (q.state() != null) {
+                        cSql.append(" AND aggregate_state=?");
+                        cArgs.add(q.state());
+                    }
+                    try (var cp = c.prepareStatement(cSql.toString())) {
+                        for (int i = 0; i < cArgs.size(); i++)
+                            cp.setObject(i + 1, cArgs.get(i));
+                        try (var cr = cp.executeQuery()) {
+                            if (!cr.next())
+                                return new NewestPage<>(List.of(), null);
+                            cursorUpdatedAtMs = cr.getLong(1);
+                            cursorId = q.afterId();
+                        }
+                    } catch (SQLException e) {
+                        throw sqlError(e);
+                    }
                 }
             }
             StringBuilder sql = new StringBuilder(
-                    "SELECT aggregate_id, payload FROM aggregate_snapshot WHERE aggregate_type=?");
+                    "SELECT aggregate_id, payload, updated_at_ms FROM aggregate_snapshot WHERE aggregate_type=?");
             var args = new ArrayList<Object>();
             args.add(typeName);
             if (q.ownerId() != null) {
@@ -482,10 +510,10 @@ public final class JdbcUnitOfWork implements UnitOfWork {
                 args.add(q.state());
             }
             if (cursorUpdatedAtMs != null) {
-                sql.append(" AND (updated_at_ms<? OR (updated_at_ms=? AND aggregate_id>?))");
+                sql.append(" AND updated_at_ms<=? AND (updated_at_ms<? OR aggregate_id>?)");
                 args.add(cursorUpdatedAtMs);
                 args.add(cursorUpdatedAtMs);
-                args.add(q.afterId());
+                args.add(cursorId);
             }
             sql.append(" ORDER BY updated_at_ms DESC, aggregate_id ASC LIMIT ?");
             args.add(q.limit());
@@ -493,10 +521,15 @@ public final class JdbcUnitOfWork implements UnitOfWork {
                 for (int i = 0; i < args.size(); i++)
                     p.setObject(i + 1, args.get(i));
                 try (var r = p.executeQuery()) {
-                    var out = new ArrayList<T>();
-                    while (r.next())
-                        out.add(decodeAggregate(type, typeName, r.getString(1), r.getString(2)));
-                    return out;
+                    var entries = new ArrayList<NewestEntry<T>>();
+                    while (r.next()) {
+                        T decoded = decodeAggregate(type, typeName, r.getString(1), r.getString(2));
+                        entries.add(new NewestEntry<>(decoded, r.getLong(3)));
+                    }
+                    String nextCursor = entries.size() < q.limit() || entries.isEmpty()
+                            ? null
+                            : entries.get(entries.size() - 1).cursor();
+                    return new NewestPage<>(List.copyOf(entries), nextCursor);
                 }
             } catch (SQLException e) {
                 throw sqlError(e);

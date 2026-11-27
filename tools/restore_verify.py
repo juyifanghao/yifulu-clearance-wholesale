@@ -42,6 +42,9 @@ SQL_VAR_RE = re.compile(r"@+[A-Za-z0-9_.$]*")
 SQL_HEX_RE = re.compile(r"0[xX][0-9a-fA-F]+(?![A-Za-z0-9_$])")
 SQL_NUM_RE = re.compile(r"(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?(?![A-Za-z0-9_$])")
 SQL_WORD_RE = re.compile(r"[A-Za-z0-9_$]+")
+SQL_SAFE_MODE_STR_RE = re.compile(r"[A-Z0-9_, ]*")
+FORBIDDEN_SQL_MODES = {"NO_BACKSLASH_ESCAPES", "ANSI_QUOTES", "ANSI"}
+FORBIDDEN_SQL_MODE_SCOPES = {"GLOBAL", "PERSIST", "PERSIST_ONLY"}
 STANDARD_MYSQL_BINS = [
     Path("D:/develop/mysql-8.0.31-winx64/bin"),
     Path("C:/Program Files/MySQL/MySQL Server 8.0/bin"),
@@ -219,26 +222,150 @@ def write_mysql_defaults_file(path: Path, host: str, port: int, user: str, passw
         fh.write(content)
 
 
+def _validate_set_statement(
+    set_tokens: list[tuple[str, str, bool]],
+    safe_sql_mode_vars: set[str],
+    line_no: int,
+) -> None:
+    body = set_tokens[1:]
+    if not body:
+        return
+    clauses: list[list[tuple[str, str, bool]]] = []
+    cur: list[tuple[str, str, bool]] = []
+    depth = 0
+    for tok in body:
+        if tok[0] == "OTHER" and tok[1] == "(":
+            depth += 1
+        elif tok[0] == "OTHER" and tok[1] == ")" and depth > 0:
+            depth -= 1
+        elif depth == 0 and tok[0] == "OTHER" and tok[1] == ",":
+            clauses.append(cur)
+            cur = []
+            continue
+        cur.append(tok)
+    if cur or clauses:
+        clauses.append(cur)
+
+    for clause in clauses:
+        if not clause:
+            continue
+        eq_idx = -1
+        eq_span = 1
+        p_depth = 0
+        for idx, tok in enumerate(clause):
+            if tok[0] == "OTHER" and tok[1] == "(":
+                p_depth += 1
+            elif tok[0] == "OTHER" and tok[1] == ")" and p_depth > 0:
+                p_depth -= 1
+            elif p_depth == 0 and tok[0] == "OTHER":
+                if tok[1] == "=":
+                    eq_idx = idx
+                    eq_span = 1
+                    break
+                if tok[1] == ":" and idx + 1 < len(clause) and clause[idx + 1][:2] == ("OTHER", "="):
+                    eq_idx = idx
+                    eq_span = 2
+                    break
+
+        touches_sql_mode = any(
+            t[0] in ("WORD", "VAR", "BACKTICK") and "SQL_MODE" in t[1] for t in clause
+        )
+        if not touches_sql_mode:
+            lhs_scan = clause[:eq_idx] if eq_idx >= 0 else clause
+            for t in lhs_scan:
+                if t[0] == "VAR" and t[1].startswith("@") and not t[1].startswith("@@"):
+                    safe_sql_mode_vars.discard(t[1])
+            continue
+
+        if eq_idx <= 0 or eq_idx + eq_span >= len(clause):
+            raise ValueError(f"Forbidden SQL_MODE assignment syntax at line {line_no}")
+        lhs = clause[:eq_idx]
+        rhs = clause[eq_idx + eq_span :]
+
+        if len(lhs) == 1 and lhs[0][0] == "VAR" and lhs[0][1].startswith("@") and not lhs[0][1].startswith("@@"):
+            if len(rhs) == 1 and rhs[0][0] == "VAR" and rhs[0][1] in (
+                "@@SQL_MODE",
+                "@@SESSION.SQL_MODE",
+                "@@LOCAL.SQL_MODE",
+            ):
+                safe_sql_mode_vars.add(lhs[0][1])
+                continue
+            safe_sql_mode_vars.discard(lhs[0][1])
+            raise ValueError(f"Forbidden SQL_MODE variable assignment at line {line_no}")
+
+        for t in lhs:
+            if t[0] in ("WORD", "BACKTICK") and t[1] in FORBIDDEN_SQL_MODE_SCOPES:
+                raise ValueError(f"Forbidden {t[1]} SQL_MODE override at line {line_no}")
+            if t[0] == "VAR" and any(
+                t[1].startswith(f"@@{sc}.") or t[1] == f"@@{sc}" for sc in FORBIDDEN_SQL_MODE_SCOPES
+            ):
+                raise ValueError(f"Forbidden {t[1]} SQL_MODE override at line {line_no}")
+
+        if len(rhs) == 1 and rhs[0][0] == "VAR" and rhs[0][1] in safe_sql_mode_vars:
+            continue
+        if (
+            len(rhs) == 6
+            and rhs[0][:2] == ("WORD", "IFNULL")
+            and rhs[1][:2] == ("OTHER", "(")
+            and rhs[2][0] == "VAR"
+            and rhs[2][1] in safe_sql_mode_vars
+            and rhs[3][:2] == ("OTHER", ",")
+            and rhs[4] == ("SQUOTE", "", False)
+            and rhs[5][:2] == ("OTHER", ")")
+        ):
+            continue
+        if len(rhs) == 1 and rhs[0][0] in ("SQUOTE", "DQUOTE") and not rhs[0][2]:
+            mode_val = rhs[0][1]
+            if not SQL_SAFE_MODE_STR_RE.fullmatch(mode_val):
+                raise ValueError(f"Forbidden SQL_MODE override at line {line_no}")
+            modes = {m.strip() for m in mode_val.split(",") if m.strip()}
+            if modes & FORBIDDEN_SQL_MODES:
+                raise ValueError(f"Forbidden SQL_MODE override at line {line_no}")
+            continue
+
+        raise ValueError(f"Forbidden SQL_MODE override at line {line_no}")
+
+
 def validate_sql_dump_safety(sql_path: Path) -> None:
     mode = "NORMAL"  # NORMAL | SQUOTE | DQUOTE | BACKTICK | BLOCK_COMMENT
     in_conditional = False
     prev2: tuple[str, str] | None = None
     prev1: tuple[str, str] | None = None
-    saw_sql_mode = False
-    squote_tail = ""
-    dquote_tail = ""
+    stmt_first_word: str | None = None
+    set_tokens: list[tuple[str, str, bool]] = []
+    safe_sql_mode_vars: set[str] = set()
+    squote_parts: list[str] = []
+    squote_escaped = False
+    dquote_parts: list[str] = []
+    dquote_escaped = False
+    backtick_parts: list[str] = []
+    last_line_no = 1
 
-    def push_token(kind: str, upper_val: str, line_no: int) -> None:
-        nonlocal prev2, prev1, saw_sql_mode
+    def finish_statement(line_no: int) -> None:
+        nonlocal prev2, prev1, stmt_first_word, set_tokens
+        if stmt_first_word == "SET":
+            _validate_set_statement(set_tokens, safe_sql_mode_vars, line_no)
+        prev2 = None
+        prev1 = None
+        stmt_first_word = None
+        set_tokens = []
+
+    def push_token(kind: str, upper_val: str, line_no: int, had_escape: bool = False) -> None:
+        nonlocal prev2, prev1, stmt_first_word
         if kind == "SEMI":
-            prev2 = None
-            prev1 = None
-            saw_sql_mode = False
+            finish_statement(line_no)
             return
-        if kind in ("WORD", "VAR") and "SQL_MODE" in upper_val:
-            saw_sql_mode = True
-        if saw_sql_mode and ("NO_BACKSLASH_ESCAPES" in upper_val or "ANSI_QUOTES" in upper_val):
-            raise ValueError(f"Forbidden SQL_MODE override at line {line_no}")
+        if stmt_first_word is None:
+            stmt_first_word = upper_val if kind == "WORD" else f"<{kind}>"
+        if stmt_first_word == "SET":
+            set_tokens.append((kind, upper_val, had_escape))
+        else:
+            if kind in ("WORD", "VAR", "BACKTICK") and "SQL_MODE" in upper_val:
+                raise ValueError(f"Forbidden SQL_MODE reference outside SET at line {line_no}")
+            if kind == "VAR" and upper_val.startswith("@") and not upper_val.startswith("@@"):
+                safe_sql_mode_vars.discard(upper_val)
+        if kind == "WORD" and upper_val in ("PREPARE", "EXECUTE", "DEALLOCATE"):
+            raise ValueError(f"Forbidden dynamic SQL statement ({upper_val}) at line {line_no}")
         if kind == "WORD" and upper_val == "USE":
             raise ValueError(f"Forbidden cross-database SQL statement (USE) at line {line_no}")
         if kind == "WORD" and upper_val in ("DATABASE", "SCHEMA"):
@@ -265,6 +392,7 @@ def validate_sql_dump_safety(sql_path: Path) -> None:
 
     with sql_path.open("r", encoding="utf-8", errors="replace") as sql_fh:
         for line_no, line in enumerate(sql_fh, start=1):
+            last_line_no = line_no
             i = 0
             n = len(line)
             while i < n:
@@ -276,67 +404,86 @@ def validate_sql_dump_safety(sql_path: Path) -> None:
                     mode = "NORMAL"
                     continue
                 if mode == "SQUOTE":
+                    capture_squote = stmt_first_word == "SET"
                     m = SQUOTE_SCAN_RE.search(line, i)
                     if m is None:
-                        if saw_sql_mode:
-                            squote_tail = (squote_tail + line[i:])[-64:]
+                        if capture_squote:
+                            squote_parts.append(line[i:])
                         break
                     pos = m.start()
-                    if saw_sql_mode:
-                        squote_tail = (squote_tail + line[i:pos])[-64:]
+                    if capture_squote:
+                        squote_parts.append(line[i:pos])
                     if line[pos] == "\\":
+                        squote_escaped = True
                         if pos + 1 < n:
-                            if saw_sql_mode:
-                                squote_tail = (squote_tail + line[pos : pos + 2])[-64:]
+                            if capture_squote:
+                                squote_parts.append(line[pos : pos + 2])
                             i = pos + 2
                             continue
                         i = n
                         break
                     if pos + 1 < n and line[pos + 1] == "'":
+                        if capture_squote:
+                            squote_parts.append("'")
                         i = pos + 2
                         continue
-                    push_token("SQUOTE", squote_tail.upper() if saw_sql_mode else "", line_no)
-                    squote_tail = ""
+                    squote_val = "".join(squote_parts).upper() if capture_squote else ""
+                    push_token("SQUOTE", squote_val, line_no, had_escape=squote_escaped)
+                    squote_parts = []
+                    squote_escaped = False
                     mode = "NORMAL"
                     i = pos + 1
                     continue
                 if mode == "DQUOTE":
+                    capture_dquote = stmt_first_word == "SET"
                     m = DQUOTE_SCAN_RE.search(line, i)
                     if m is None:
-                        dquote_tail = (dquote_tail + line[i:])[-64:]
+                        if capture_dquote:
+                            dquote_parts.append(line[i:])
                         break
                     pos = m.start()
-                    dquote_tail = (dquote_tail + line[i:pos])[-64:]
+                    if capture_dquote:
+                        dquote_parts.append(line[i:pos])
                     if line[pos] == "\\":
+                        dquote_escaped = True
                         if pos + 1 < n:
-                            dquote_tail = (dquote_tail + line[pos : pos + 2])[-64:]
+                            if capture_dquote:
+                                dquote_parts.append(line[pos : pos + 2])
                             i = pos + 2
                             continue
                         i = n
                         break
                     if pos + 1 < n and line[pos + 1] == '"':
+                        if capture_dquote:
+                            dquote_parts.append('"')
                         i = pos + 2
                         continue
-                    push_token("DQUOTE", dquote_tail.upper(), line_no)
-                    dquote_tail = ""
+                    dquote_val = "".join(dquote_parts).upper() if capture_dquote else ""
+                    push_token("DQUOTE", dquote_val, line_no, had_escape=dquote_escaped)
+                    dquote_parts = []
+                    dquote_escaped = False
                     mode = "NORMAL"
                     i = pos + 1
                     continue
                 if mode == "BACKTICK":
                     m = BACKTICK_SCAN_RE.search(line, i)
                     if m is None:
+                        backtick_parts.append(line[i:])
                         break
                     pos = m.start()
+                    backtick_parts.append(line[i:pos])
                     if pos + 1 < n and line[pos + 1] == "`":
+                        backtick_parts.append("`")
                         i = pos + 2
                         continue
-                    push_token("BACKTICK", "", line_no)
+                    push_token("BACKTICK", "".join(backtick_parts).upper(), line_no)
+                    backtick_parts = []
                     mode = "NORMAL"
                     i = pos + 1
                     continue
 
                 ch = line[i]
-                if ch.isspace():
+                if ord(ch) <= 32:
                     i += 1
                     continue
                 if in_conditional and line.startswith("*/", i):
@@ -345,7 +492,7 @@ def validate_sql_dump_safety(sql_path: Path) -> None:
                     continue
                 if ch == "#":
                     break
-                if line.startswith("--", i) and (i + 2 >= n or line[i + 2].isspace() or ord(line[i + 2]) < 32):
+                if line.startswith("--", i) and (i + 2 >= n or ord(line[i + 2]) <= 32):
                     break
                 if line.startswith("/*", i):
                     after_open = i + 2
@@ -367,16 +514,19 @@ def validate_sql_dump_safety(sql_path: Path) -> None:
                     continue
                 if ch == "'":
                     mode = "SQUOTE"
-                    squote_tail = ""
+                    squote_parts = []
+                    squote_escaped = False
                     i += 1
                     continue
                 if ch == '"':
                     mode = "DQUOTE"
-                    dquote_tail = ""
+                    dquote_parts = []
+                    dquote_escaped = False
                     i += 1
                     continue
                 if ch == "`":
                     mode = "BACKTICK"
+                    backtick_parts = []
                     i += 1
                     continue
                 if ch == "\\":
@@ -422,6 +572,8 @@ def validate_sql_dump_safety(sql_path: Path) -> None:
         raise ValueError("Forbidden trailing cross-database dot reference at EOF")
     if mode != "NORMAL" or in_conditional:
         raise ValueError(f"Unterminated SQL lexical construct at EOF (mode={mode}, conditional={in_conditional})")
+    if stmt_first_word == "SET":
+        finish_statement(last_line_no)
 
 
 def extract_and_verify_bundle(bundle_zip: Path, work_dir: Path) -> tuple[dict, Path, Path]:

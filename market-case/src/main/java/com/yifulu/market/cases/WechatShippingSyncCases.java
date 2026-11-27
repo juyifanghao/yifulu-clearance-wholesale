@@ -214,7 +214,7 @@ public final class WechatShippingSyncCases {
         }
         boolean allDelivered = order.lines().stream()
                 .allMatch(l -> order.shipped().getOrDefault(l.lineId(), 0)
-                        + order.refundBudget().paidQty().getOrDefault(l.lineId(), 0) >= l.quantity());
+                        + order.refundBudget().unshippedRefundedQty().getOrDefault(l.lineId(), 0) >= l.quantity());
         boolean splitDelivery = !allDelivered;
         if (!splitDelivery) {
             int orderShipments = 0;

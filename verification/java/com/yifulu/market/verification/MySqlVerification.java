@@ -772,6 +772,38 @@ public final class MySqlVerification {
             var ascAll = db.readOnly(tx -> tx.query(PaymentVoucher.class,
                     new Repository.Query(ownerScope, null, null, null, 10)));
             eq(ascAll.stream().map(PaymentVoucher::id).toList(), List.of(id1, id2, id3, id4));
+
+            // Composite cursor (<updatedAtMs>:<id>): mutating page-1 anchor before page 2 never repeats page-1 items
+            var np1 = db.readOnly(tx -> tx.queryNewestPage(PaymentVoucher.class,
+                    new Repository.Query(ownerScope, null, null, null, 2)));
+            eq(np1.items().stream().map(PaymentVoucher::id).toList(), List.of(id1, id4));
+            yes(np1.nextCursor() != null && np1.nextCursor().endsWith(":" + id4));
+
+            db.transact(tx -> {
+                var v4 = tx.getForUpdate(PaymentVoucher.class, id4);
+                tx.save(v4.review("fin-1", "BNK-NW-04", true), v4.version());
+                return null;
+            });
+            var np2 = db.readOnly(tx -> tx.queryNewestPage(PaymentVoucher.class,
+                    new Repository.Query(ownerScope, null, null, np1.nextCursor(), 2)));
+            eq(np2.items().stream().map(PaymentVoucher::id).toList(), List.of(id3, id2));
+            yes(np2.nextCursor() != null && np2.nextCursor().endsWith(":" + id2));
+
+            var np3 = db.readOnly(tx -> tx.queryNewestPage(PaymentVoucher.class,
+                    new Repository.Query(ownerScope, null, null, np2.nextCursor(), 2)));
+            eq(np3.items().size(), 0);
+            eq(np3.nextCursor(), null);
+
+            // Cross-tenant plain cursor ID is isolated by owner_id/merchant_id/state filters
+            String otherId = prefix + "_nw_other";
+            db.transact(tx -> {
+                tx.save(new PaymentVoucher(otherId, 0, "other-" + ownerScope, "mer-other", "pay-other",
+                        List.of("ev-o"), "no", "SUBMITTED", null, null, java.time.Instant.now()), -1);
+                return null;
+            });
+            var crossTenantPage = db.readOnly(tx -> tx.queryNewest(PaymentVoucher.class,
+                    new Repository.Query(ownerScope, null, null, otherId, 2)));
+            eq(crossTenantPage.size(), 0);
         });
         System.out.println("RESULT passed=" + passed + " failed=" + failed + " storage=MySQL");
         if (failed > 0)

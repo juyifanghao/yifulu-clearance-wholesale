@@ -26,14 +26,20 @@ Page({
       Promise.resolve()
         .then(() => api.request("/api/health"))
         .then((h) => {
-          if (h && typeof h.wechatLogin === "boolean") {
-            this.setData({
-              wechatLogin: h.wechatLogin,
-              healthLoaded: true,
-            });
-          }
+          this.setData({
+            wechatLogin:
+              h && typeof h.wechatLogin === "boolean"
+                ? h.wechatLogin
+                : !this.data.dev,
+            healthLoaded: true,
+          });
         })
-        .catch(() => {});
+        .catch(() => {
+          this.setData({
+            wechatLogin: this.data.dev ? false : this.data.wechatLogin,
+            healthLoaded: true,
+          });
+        });
     }
   },
   input(e) {

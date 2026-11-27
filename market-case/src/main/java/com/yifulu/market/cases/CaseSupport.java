@@ -86,6 +86,9 @@ public final class CaseSupport {
     public Set<String> merchantRoles(ReadRepository tx, Actor actor, String id) {
         return access.merchantRoles(tx, actor, id);
     }
+    public Set<String> merchantRolesForUser(ReadRepository tx, String userId, String id) {
+        return access.merchantRolesForUser(tx, userId, id);
+    }
     public boolean isMerchantMember(ReadRepository tx, Actor actor, String id) {
         return access.isMerchantMember(tx, actor, id);
     }

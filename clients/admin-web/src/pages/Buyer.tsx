@@ -694,12 +694,7 @@ export function LiveLogin({
           initialMode="login"
           headingContext="workspace"
           onLoggedIn={onLoggedIn}
-          onGoStorefront={
-            onGoStorefront ??
-            (() => {
-              window.location.hash = "#market";
-            })
-          }
+          onGoStorefront={onGoStorefront}
         />
       </div>
     </div>
@@ -732,7 +727,16 @@ export function LiveOnboarding({
       const next = await api.me();
       onRefreshUser(next);
       if (!next.permissions?.length && !next.merchants?.length) {
-        onNotify("当前账号尚未绑定后台岗位，可直接采购或提交开店申请", "info");
+        onNotify(
+          onGoStorefront && allowMerchantApply
+            ? "当前账号尚未绑定后台岗位，可直接采购或提交开店申请"
+            : onGoStorefront
+              ? "当前账号尚未绑定后台岗位，可直接进入采购商城选购"
+              : allowMerchantApply
+                ? "当前账号尚未绑定后台岗位，可提交供货商家入驻申请或联系管理员授权"
+                : "当前账号尚未绑定后台岗位，请将员工授权码交由管理员开通权限",
+          "info",
+        );
       }
     } catch (cause) {
       onNotify(translateStorefrontError(cause, "状态刷新失败"), "warning");
@@ -799,15 +803,21 @@ export function LiveOnboarding({
         {(allowMerchantApply || pendingMerchant || rejectedMerchant) && (
           <div className="sf-onboarding-apply-section">
             <h2>
-              {rejectedMerchant
-                ? "重新提交供货商家入驻审核"
-                : pendingMerchant
-                  ? "商家入驻审核处理中"
-                  : "免费入驻成为供货商家"}
+              {pendingMerchant
+                ? "商家入驻审核处理中"
+                : rejectedMerchant && allowMerchantApply
+                  ? "重新提交供货商家入驻审核"
+                  : rejectedMerchant
+                    ? "供货商家入驻申请状态"
+                    : "免费入驻成为供货商家"}
             </h2>
             {pendingMerchant ? (
               <div className="sf-inline-notice">
                 主体「{pendingMerchant.name}」的入驻申请正在等待平台审核，点击下方“刷新岗位状态”可同步最新审核进度。
+              </div>
+            ) : !allowMerchantApply && rejectedMerchant ? (
+              <div className="sf-inline-notice">
+                主体「{rejectedMerchant.name}」的入驻申请未通过审核；当前环境仅开放平台自营供货模式，暂不支持重新提交入驻申请。
               </div>
             ) : (
               <MerchantApplyFormCore
