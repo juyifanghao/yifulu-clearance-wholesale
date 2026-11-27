@@ -4065,6 +4065,365 @@ public final class CoreVerification {
             eq(f.get(TradeOrder.class, o4.id()).expiresAt(), longExpiry);
             eq(f.get(StockReservation.class, o4.id()).expiresAt(), longExpiry);
         });
+        test("T162_pr52_trusted_proxy_isolated_buckets_and_atomic_pickup_limit", f -> {
+            // 1) TrustedProxyResolver：防直连伪造、从右向左剥离可信代理、主机名注入 0 DNS 查询并安全回退
+            var defaultResolver = com.yifulu.market.trigger.TrustedProxyResolver.fromEnvironment(Map.of());
+            eq(defaultResolver.resolveClientIp("203.0.113.50",
+                    Map.of("x-forwarded-for", "198.51.100.7", "x-real-ip", "198.51.100.8")), "203.0.113.50");
+            eq(defaultResolver.resolveClientIp("127.0.0.1",
+                    Map.of("x-forwarded-for", "198.51.100.7")), "198.51.100.7");
+            eq(defaultResolver.resolveClientIp("::1",
+                    Map.of("x-real-ip", "198.51.100.9")), "198.51.100.9");
+
+            var blankResolver = com.yifulu.market.trigger.TrustedProxyResolver
+                    .fromEnvironment(Map.of("TRUSTED_PROXY_CIDRS", "   "));
+            eq(blankResolver.resolveClientIp("127.0.0.1",
+                    Map.of("x-forwarded-for", "198.51.100.7", "x-real-ip", "198.51.100.8")), "127.0.0.1");
+
+            var multiHopResolver = new com.yifulu.market.trigger.TrustedProxyResolver(
+                    "127.0.0.1/32,::1/128,10.0.0.0/8,2001:db8::/32");
+            eq(multiHopResolver.resolveClientIp("10.0.0.5",
+                    Map.of("x-forwarded-for", "198.51.100.7, 10.0.0.2")), "198.51.100.7");
+            eq(multiHopResolver.resolveClientIp("10.0.0.5",
+                    Map.of("x-forwarded-for", "1.1.1.1, 198.51.100.7, 10.0.0.2")), "198.51.100.7");
+            eq(multiHopResolver.resolveClientIp("10.0.0.5",
+                    Map.of("x-forwarded-for", "10.0.0.9, 10.0.0.2")), "10.0.0.9");
+            eq(multiHopResolver.resolveClientIp("2001:db8::1",
+                    Map.of("x-forwarded-for", "198.51.100.42, 2001:db8::2")), "198.51.100.42");
+            // IPv4-mapped IPv6、方括号 IPv6 字面量、严格 %zone 校验与 /0 全通 CIDR
+            eq(multiHopResolver.resolveClientIp("::ffff:127.0.0.1",
+                    Map.of("x-forwarded-for", "198.51.100.77")), "198.51.100.77");
+            eq(multiHopResolver.resolveClientIp("::ffff:10.0.0.5",
+                    Map.of("x-forwarded-for", "[2001:db8::42], [::1]")), "2001:db8:0:0:0:0:0:42");
+            eq(multiHopResolver.resolveClientIp("[::1]",
+                    Map.of("x-forwarded-for", "198.51.100.88")), "198.51.100.88");
+            var linkLocalResolver = new com.yifulu.market.trigger.TrustedProxyResolver("fe80::/10");
+            eq(linkLocalResolver.resolveClientIp("fe80::1%eth0",
+                    Map.of("x-real-ip", "[2001:db8::42]")), "2001:db8:0:0:0:0:0:42");
+            // 空 zone (fe80::1%) 与多 % (fe80::1%eth0%extra) 必须作为非法字面量拒绝，不信任代理头
+            yes(com.yifulu.market.trigger.TrustedProxyResolver.normalizeIpLiteral("fe80::1%eth0", true).isPresent());
+            yes(com.yifulu.market.trigger.TrustedProxyResolver.normalizeIpLiteral("fe80::1%", true).isEmpty());
+            yes(com.yifulu.market.trigger.TrustedProxyResolver.normalizeIpLiteral("fe80::1%eth0%extra", true)
+                    .isEmpty());
+            yes(com.yifulu.market.trigger.TrustedProxyResolver.normalizeIpLiteral("[::1]", false).isPresent());
+            yes(com.yifulu.market.trigger.TrustedProxyResolver.normalizeIpLiteral("[2001:db8::42]", false)
+                    .isPresent());
+            eq(linkLocalResolver.resolveClientIp("fe80::1%",
+                    Map.of("x-real-ip", "198.51.100.99")), "fe80::1%");
+            var catchAllResolver = new com.yifulu.market.trigger.TrustedProxyResolver("0.0.0.0/0,::/0");
+            eq(catchAllResolver.resolveClientIp("203.0.113.50",
+                    Map.of("x-real-ip", "198.51.100.123")), "198.51.100.123");
+            eq(catchAllResolver.resolveClientIp("2001:4860:4860::8888",
+                    Map.of("x-real-ip", "[2001:db8::42]")), "2001:db8:0:0:0:0:0:42");
+
+            long dnsStartNanos = System.nanoTime();
+            for (int i = 0; i < 50; i++) {
+                String unresolvableHost = "attacker-dns-canary-" + i + "-" + UUID.randomUUID() + ".invalid";
+                eq(multiHopResolver.resolveClientIp("10.0.0.5",
+                        Map.of("x-forwarded-for", unresolvableHost + ", 10.0.0.2")), "10.0.0.5");
+                eq(multiHopResolver.resolveClientIp("10.0.0.5",
+                        Map.of("x-real-ip", unresolvableHost)), "10.0.0.5");
+            }
+            long dnsElapsedMs = (System.nanoTime() - dnsStartNanos) / 1_000_000L;
+            yes(dnsElapsedMs < 500L);
+
+            // 2) 真 LRU 容量淘汰 + 上传前置鉴权/声明长度拦截/防双计限流
+            var tinyLru = new com.yifulu.market.trigger.LruRateLimiter(f.time, 3);
+            tinyLru.acquire("k1", 2);
+            tinyLru.acquire("k2", 2);
+            tinyLru.acquire("k3", 2);
+            tinyLru.acquire("k1", 2); // k1 变为最近访问，k2 成为最久未用
+            tinyLru.acquire("k4", 2); // 淘汰 k2
+            reject("RATE_LIMITED", () -> tinyLru.acquire("k1", 2)); // k1 未被误删，第 3 次触发限流
+            tinyLru.acquire("k2", 2); // k2 已被淘汰，重新计数通过
+
+            // 超长键哈希截断防护：200KB 键绝不原样常驻内存，长度严格 <= 160 且区分不同后缀
+            var keyBoundLimiter = new com.yifulu.market.trigger.LruRateLimiter(f.time, 10);
+            String hugePrefix = "u".repeat(200_000);
+            keyBoundLimiter.acquire(hugePrefix + "_A", 1);
+            keyBoundLimiter.acquire(hugePrefix + "_B", 1);
+            reject("RATE_LIMITED", () -> keyBoundLimiter.acquire(hugePrefix + "_A", 1));
+            yes(keyBoundLimiter.maxStoredKeyLengthForTest() <= com.yifulu.market.trigger.LruRateLimiter.MAX_KEY_LENGTH);
+
+            var router = new com.yifulu.market.trigger.ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.ops,
+                    f.query, f.jobs, f.commands);
+            var buyerSession = f.identity.register("pr52_buyer", "StrongPass!123456");
+            var disabledSession = f.identity.register("pr52_disabled", "StrongPass!123456");
+            f.identity.changeStatus(ADMIN, f.key(),
+                    new Commands.UserStatusChange(disabledSession.userId(), false, "冻结测试"));
+
+            var pre413NonUpload = router.preflight("POST", "/api/auth/login",
+                    Map.of("content-length", "262145"), 262_145L, "198.51.100.11");
+            yes(pre413NonUpload.isPresent());
+            eq(pre413NonUpload.get().status(), 413);
+
+            var pre413Upload = router.preflight("POST", "/api/commands/evidence.upload",
+                    Map.of("content-length", "4000001", "authorization", "Bearer " + buyerSession.token()),
+                    4_000_001L, "198.51.100.11");
+            yes(pre413Upload.isPresent());
+            eq(pre413Upload.get().status(), 413);
+
+            var pre401Missing = router.preflight("POST", "/api/commands/evidence.upload",
+                    Map.of("content-length", "1000000"), 1_000_000L, "198.51.100.11");
+            yes(pre401Missing.isPresent());
+            eq(pre401Missing.get().status(), 401);
+
+            var pre401Fake = router.preflight("POST", "/api/commands/evidence.upload",
+                    Map.of("content-length", "1000000", "authorization", "Bearer fake-invalid-token"),
+                    1_000_000L, "198.51.100.11");
+            yes(pre401Fake.isPresent());
+            eq(pre401Fake.get().status(), 401);
+
+            var pre403Disabled = router.preflight("POST", "/api/commands/evidence.upload",
+                    Map.of("content-length", "1000", "authorization", "Bearer " + disabledSession.token()),
+                    1_000L, "198.51.100.11");
+            yes(pre403Disabled.isPresent());
+            eq(pre403Disabled.get().status(), 403);
+
+            String uploadJson = f.json.encode(new Commands.EvidenceUpload("image/png", PNG, "AFTERSALES"));
+            for (int i = 0; i < 60; i++) {
+                var headers = Map.of("authorization", "Bearer " + buyerSession.token(),
+                        "idempotency-key", "up-pr52-" + i,
+                        "content-length", String.valueOf(uploadJson.length()));
+                var preOk = router.preflight("POST", "/api/commands/evidence.upload", headers, uploadJson.length(),
+                        "198.51.100.11");
+                yes(preOk.isEmpty());
+                var upRes = router.handle(new com.yifulu.market.api.Transport.Request("POST",
+                        "/api/commands/evidence.upload", Map.of(), headers, uploadJson, "198.51.100.11"), true);
+                eq(upRes.status(), 200);
+            }
+            var pre429Upload = router.preflight("POST", "/api/commands/evidence.upload",
+                    Map.of("authorization", "Bearer " + buyerSession.token(), "content-length", "100"),
+                    100L, "198.51.100.11");
+            yes(pre429Upload.isPresent());
+            eq(pre429Upload.get().status(), 429);
+
+            // 同 IP 多账号上传总量封顶 (180/min)：防止单 IP 批量注册小号无限放大上传带宽
+            var upUser2 = f.identity.register("pr52_up_2", "StrongPass!123456");
+            var upUser3 = f.identity.register("pr52_up_3", "StrongPass!123456");
+            var upUser4 = f.identity.register("pr52_up_4", "StrongPass!123456");
+            for (var u : List.of(upUser2, upUser3)) {
+                for (int i = 0; i < 60; i++) {
+                    yes(router.preflight("POST", "/api/commands/evidence.upload",
+                            Map.of("authorization", "Bearer " + u.token(), "content-length", "100"),
+                            100L, "198.51.100.11").isEmpty());
+                }
+            }
+            // 198.51.100.11 已累计 60 + 60 + 60 = 180 次通过，第 181 次换第 4 个账号在同一 IP 仍被 429 拦截，换新 IP 则放行
+            var ipUploadCapped = router.preflight("POST", "/api/commands/evidence.upload",
+                    Map.of("authorization", "Bearer " + upUser4.token(), "content-length", "100"),
+                    100L, "198.51.100.11");
+            yes(ipUploadCapped.isPresent());
+            eq(ipUploadCapped.get().status(), 429);
+            yes(router.preflight("POST", "/api/commands/evidence.upload",
+                    Map.of("authorization", "Bearer " + upUser4.token(), "content-length", "100"),
+                    100L, "198.51.100.12").isEmpty());
+
+            // 3) 认证桶 (IP 60/min + 账号 15/min) 与供应商发货 API 桶 (120/min) 完全隔离
+            f.identity.register("office_alice", "StrongPass!123456");
+            f.identity.register("office_bob", "StrongPass!123456");
+            String sharedOfficeIp = "198.51.100.20";
+            for (int i = 0; i < 15; i++) {
+                var badAlice = router.handle(new com.yifulu.market.api.Transport.Request("POST", "/api/auth/login",
+                        Map.of(), Map.of(), "{\"login\":\"  Office_Alice \",\"password\":\"wrong\"}", sharedOfficeIp));
+                eq(badAlice.status(), 401);
+            }
+            var aliceLimited = router.handle(new com.yifulu.market.api.Transport.Request("POST", "/api/auth/login",
+                    Map.of(), Map.of(), "{\"login\":\"office_alice\",\"password\":\"StrongPass!123456\"}",
+                    sharedOfficeIp));
+            eq(aliceLimited.status(), 429);
+
+            // 同办公网 IP 下其他员工账号仍可正常登录
+            var bobOk = router.handle(new com.yifulu.market.api.Transport.Request("POST", "/api/auth/login",
+                    Map.of(), Map.of(), "{\"login\":\"office_bob\",\"password\":\"StrongPass!123456\"}",
+                    sharedOfficeIp));
+            eq(bobOk.status(), 200);
+
+            // 继续耗尽该 IP 的 /api/auth/* 60/min 总配额
+            for (int i = 0; i < 44; i++) {
+                router.handle(new com.yifulu.market.api.Transport.Request("POST", "/api/auth/wechat",
+                        Map.of(), Map.of(), "{\"code\":\"wx-" + i + "\"}", sharedOfficeIp));
+            }
+            var ipAuthExhausted = router.handle(new com.yifulu.market.api.Transport.Request("POST", "/api/auth/login",
+                    Map.of(), Map.of(), "{\"login\":\"office_bob\",\"password\":\"StrongPass!123456\"}",
+                    sharedOfficeIp));
+            eq(ipAuthExhausted.status(), 429);
+
+            // 验证买家登录洪峰绝不饿死同 IP 或任意供应商的 /api/supplier-api/shipments 回调
+            var sup = f.suppliers.create(SELLER, f.key(),
+                    new Commands.SupplierCreate(f.merchant.id(), "PR52隔离代发厂", "陈厂", "13900002222", ""));
+            var rotatedKey = f.suppliers.rotateApiKey(SELLER, sup.id());
+            var prodImg = f.proof(SELLER, "PRODUCT");
+            var dropOffer = f.listings.wholesale(SELLER, f.key(), new Commands.WholesaleCreate(f.merchant.id(),
+                    "spu-pr52-drop", "sku-pr52-drop", "PR52代发品", "GENERAL", "箱", 1, 1,
+                    List.of(new WholesaleOffer.Tier(1, 2000)), "", Set.of(DeliveryMethod.SHIP), 0, "代发",
+                    List.of(prodImg.id()), 20, Map.of(), FulfillmentMode.SUPPLIER_DROPSHIP, sup.id(), "SUP-52", 1000L));
+            f.listings.reviewListing(REVIEWER, f.key(),
+                    new Commands.ListingReview(dropOffer.id(), dropOffer.version(), true, "通过"));
+            var dropOrder = f.order(dropOffer.id(), 2);
+            f.paid(dropOrder);
+            var disp = (FulfillmentDispatch) f.query
+                    .list(SELLER, "dispatches", "merchant", f.merchant.id(), sup.id(), null, "PENDING")
+                    .items().get(0);
+            String supShipBody = f.json.encode(new Commands.SupplierApiShip(disp.id(), "ERP-PR52-1",
+                    Map.of(dropOffer.id(), 2), "顺丰", "SF", "SF-PR52-001"));
+            // 外部未授权攻击者 IP 伪造真实 X-Supplier-Id + 错误密钥高频冲撞：攻击者自身被 429 封禁，但绝不能锁死真实供应商！
+            String attackerIp = "203.0.113.66";
+            for (int i = 0; i < 15; i++) {
+                var spoofAttempt = router.handle(new com.yifulu.market.api.Transport.Request("POST",
+                        "/api/supplier-api/shipments", Map.of(),
+                        Map.of("x-supplier-id", sup.id(), "x-supplier-key", "wrong-key-" + i),
+                        supShipBody, attackerIp));
+                eq(spoofAttempt.status(), 401);
+            }
+            var attackerLocked = router.handle(new com.yifulu.market.api.Transport.Request("POST",
+                    "/api/supplier-api/shipments", Map.of(),
+                    Map.of("x-supplier-id", sup.id(), "x-supplier-key", "wrong-key-16"),
+                    supShipBody, attackerIp));
+            eq(attackerLocked.status(), 429);
+
+            // 单 IP 随机轮换伪造 X-Supplier-Id 同样受独立 IP 级失败上限约束，不可绕过限流或冲刷合法条目
+            String rotatingAttackerIp = "203.0.113.67";
+            for (int i = 0; i < 30; i++) {
+                eq(router.handle(new com.yifulu.market.api.Transport.Request("POST",
+                        "/api/supplier-api/shipments", Map.of(),
+                        Map.of("x-supplier-id", "fake_sup_" + i, "x-supplier-key", "wrong"),
+                        supShipBody, rotatingAttackerIp)).status(), 401);
+            }
+            eq(router.handle(new com.yifulu.market.api.Transport.Request("POST",
+                    "/api/supplier-api/shipments", Map.of(),
+                    Map.of("x-supplier-id", "fake_sup_31", "x-supplier-key", "wrong"),
+                    supShipBody, rotatingAttackerIp)).status(), 429);
+
+            // 真实供应商在另一 IP（甚至与刚发生买家登录洪峰相同的 sharedOfficeIp）持正确密钥依然 200 成功回传
+            var supResp = router.handle(new com.yifulu.market.api.Transport.Request("POST",
+                    "/api/supplier-api/shipments", Map.of(),
+                    Map.of("x-supplier-id", sup.id(), "x-supplier-key", (String) rotatedKey.get("apiKey")),
+                    supShipBody, sharedOfficeIp));
+            eq(supResp.status(), 200);
+
+            // 4) 提货码防爆破：7 次错码 + 1 次合法核销不清空前序失败 + 再 2 次错码命中 429，且 24 并发错码严格 <= 8 次评估
+            var pickupRole = f.authorization.create(SELLER, f.key(), new Commands.RoleCreate("MERCHANT",
+                    f.merchant.id(), "PR52_PICKUP_CLERK", "自提核销员", Set.of("merchant.pickup.verify")));
+            var sellerSession = f.identity.register("pr52_clerk_1", "StrongPass!123456");
+            var clerk2Session = f.identity.register("pr52_clerk_2", "StrongPass!123456");
+            var clerk3Session = f.identity.register("pr52_clerk_3", "StrongPass!123456");
+            for (var sUser : List.of(sellerSession, clerk2Session, clerk3Session)) {
+                f.authorization.bind(SELLER, f.key(), new Commands.RoleBindingChange(sUser.userId(), pickupRole.id(),
+                        "MERCHANT", f.merchant.id(), true));
+            }
+            var pkOffer = f.offer(1, 1, 30);
+            var pkQuote = f.previewPickup(pkOffer.id(), 4);
+            var pkOrder = f.checkout.place(BUYER, f.key(), new Commands.PlaceOrder(pkQuote.id()));
+            f.paid(pkOrder);
+            String pkLineId = pkOrder.lines().get(0).lineId();
+            var pkShip1 = f.fulfill.ship(SELLER, f.key(),
+                    new Commands.Ship(pkOrder.id(), Map.of(pkLineId, 2), "", "", "1号自提台",
+                            f.time.instant().plusSeconds(3600)));
+            var pkShip2 = f.fulfill.ship(SELLER, f.key(),
+                    new Commands.Ship(pkOrder.id(), Map.of(pkLineId, 2), "", "", "1号自提台",
+                            f.time.instant().plusSeconds(3600)));
+            String validCode1 = f.fulfill.pickupCode(BUYER, pkShip1.id());
+
+            String clerkIp = "198.51.100.30";
+            String wrongLookupBody = f.json.encode(new Commands.PickupLookup(f.merchant.id(), "00000000"));
+            for (int i = 0; i < 7; i++) {
+                var r = router.handle(new com.yifulu.market.api.Transport.Request("POST", "/api/pickup-code/lookup",
+                        Map.of(), Map.of("authorization", "Bearer " + sellerSession.token()), wrongLookupBody,
+                        clerkIp));
+                eq(r.status(), 422);
+            }
+            // 第 8 次操作为合法核销：必须成功，但绝不能清空前 7 次错误记录
+            String validPickupBody = f.json.encode(new Commands.Pickup(pkShip1.id(), validCode1));
+            var redeemOk = router.handle(new com.yifulu.market.api.Transport.Request("POST",
+                    "/api/commands/shipment.pickup", Map.of(),
+                    Map.of("authorization", "Bearer " + sellerSession.token(), "idempotency-key", "pk-redeem-52"),
+                    validPickupBody, clerkIp));
+            eq(redeemOk.status(), 200);
+
+            // 核销后再输错第 8 次（返回 422 INVALID_PICKUP_CODE），紧接着第 9 次错码必须立即触发 429 RATE_LIMITED
+            var eighthWrong = router.handle(new com.yifulu.market.api.Transport.Request("POST",
+                    "/api/pickup-code/lookup", Map.of(),
+                    Map.of("authorization", "Bearer " + sellerSession.token()), wrongLookupBody, clerkIp));
+            eq(eighthWrong.status(), 422);
+            var ninthWrong = router.handle(new com.yifulu.market.api.Transport.Request("POST",
+                    "/api/pickup-code/lookup", Map.of(),
+                    Map.of("authorization", "Bearer " + sellerSession.token()), wrongLookupBody, clerkIp));
+            eq(ninthWrong.status(), 429);
+
+            // 同门店 Wi-Fi 下 clerk2 未超限仍可正常操作，但同 IP 轮换多账号累计满 20 次错码后第 21 次同样被二级 IP 桶拦截
+            for (int i = 0; i < 7; i++) {
+                eq(router.handle(new com.yifulu.market.api.Transport.Request("POST", "/api/pickup-code/lookup",
+                        Map.of(), Map.of("authorization", "Bearer " + clerk2Session.token()), wrongLookupBody,
+                        clerkIp)).status(), 422);
+            }
+            for (int i = 0; i < 5; i++) {
+                eq(router.handle(new com.yifulu.market.api.Transport.Request("POST", "/api/pickup-code/lookup",
+                        Map.of(), Map.of("authorization", "Bearer " + clerk3Session.token()), wrongLookupBody,
+                        clerkIp)).status(), 422);
+            }
+            // 此时 clerkIp 累计 8 + 7 + 5 = 20 次失败，clerk3 个人仅 5 次 (<8)，第 21 次同 IP 尝试必须触发 429
+            eq(router.handle(new com.yifulu.market.api.Transport.Request("POST", "/api/pickup-code/lookup",
+                    Map.of(), Map.of("authorization", "Bearer " + clerk3Session.token()), wrongLookupBody,
+                    clerkIp)).status(), 429);
+
+            // 24 线程并发冲撞测试：新店员账号从独立 IP 同时发起 24 次错码请求，最多只能有 8 次进入 INVALID_PICKUP_CODE
+            var burstClerk = f.identity.register("pr52_burst_clerk", "StrongPass!123456");
+            f.authorization.bind(SELLER, f.key(), new Commands.RoleBindingChange(burstClerk.userId(), pickupRole.id(),
+                    "MERCHANT", f.merchant.id(), true));
+            int threads = 24;
+            var startGun = new CountDownLatch(1);
+            var doneGate = new CountDownLatch(threads);
+            var invalidEvaluations = new AtomicInteger();
+            var rateLimitedCount = new AtomicInteger();
+            var unexpectedStatus = new AtomicInteger();
+            var pool = Executors.newFixedThreadPool(threads);
+            try {
+                for (int t = 0; t < threads; t++) {
+                    final int idx = t;
+                    pool.submit(() -> {
+                        try {
+                            startGun.await(5, TimeUnit.SECONDS);
+                            String badBody = f.json.encode(new Commands.PickupLookup(f.merchant.id(),
+                                    String.format("%08d", 10_000_000 + idx)));
+                            var res = router.handle(new com.yifulu.market.api.Transport.Request("POST",
+                                    "/api/pickup-code/lookup", Map.of(),
+                                    Map.of("authorization", "Bearer " + burstClerk.token()),
+                                    badBody, "198.51.100.99"));
+                            if (res.status() == 422) {
+                                invalidEvaluations.incrementAndGet();
+                            } else if (res.status() == 429) {
+                                rateLimitedCount.incrementAndGet();
+                            } else {
+                                unexpectedStatus.incrementAndGet();
+                            }
+                        } catch (Exception ex) {
+                            unexpectedStatus.incrementAndGet();
+                        } finally {
+                            doneGate.countDown();
+                        }
+                    });
+                }
+                startGun.countDown();
+                yes(doneGate.await(10, TimeUnit.SECONDS));
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                throw new RuntimeException(ie);
+            } finally {
+                pool.shutdownNow();
+            }
+            eq(unexpectedStatus.get(), 0);
+            eq(invalidEvaluations.get(), 8);
+            eq(rateLimitedCount.get(), 16);
+            // 确保 pkShip2 在窗口过期后仍可由原店员正常核销
+            f.time.add(301);
+            String validCode2 = f.fulfill.pickupCode(BUYER, pkShip2.id());
+            var finalPickup = router.handle(new com.yifulu.market.api.Transport.Request("POST",
+                    "/api/commands/shipment.pickup", Map.of(),
+                    Map.of("authorization", "Bearer " + burstClerk.token(), "idempotency-key", "pk-redeem-52-2"),
+                    f.json.encode(new Commands.Pickup(pkShip2.id(), validCode2)), "198.51.100.99"));
+            eq(finalPickup.status(), 200);
+        });
         System.out.println("RESULT passed=" + passed + " failed=" + failed);
         if (failed > 0)
             throw new AssertionError(String.join("\n", failures));

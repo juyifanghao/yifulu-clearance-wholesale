@@ -1,4 +1,5 @@
 package com.yifulu.market.trigger;
+
 import com.yifulu.market.api.Transport.*;
 import com.yifulu.market.cases.*;
 import com.yifulu.market.domain.shared.*;
@@ -6,12 +7,31 @@ import com.yifulu.market.types.*;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.*;
-import java.util.concurrent.*;
+import java.util.function.Supplier;
+
 /** 无框架路由内核；Spring MVC 与 JDK 验收服务器使用同一鉴权、命令和查询实现。 */
 public final class ApiRouter {
+    public static final int DEFAULT_MAX_BODY_BYTES = 262_144;
+    public static final int UPLOAD_MAX_BODY_BYTES = 4_000_000;
+
+    private static final int AUTH_IP_LIMIT_PER_MIN = 60;
+    private static final int AUTH_ACCOUNT_LIMIT_PER_MIN = 15;
+    private static final int SUPPLIER_ID_LIMIT_PER_MIN = 120;
+    private static final int SUPPLIER_IP_CEILING_PER_MIN = 180;
+    private static final int SUPPLIER_BLANK_IP_LIMIT_PER_MIN = 30;
+    private static final int MAX_SUPPLIER_AUTH_PAIR_FAILURES = 15;
+    private static final int MAX_SUPPLIER_AUTH_IP_FAILURES = 30;
+    private static final int UPLOAD_LIMIT_PER_MIN = 60;
+    private static final int UPLOAD_IP_LIMIT_PER_MIN = 180;
+    private static final long FAILURE_WINDOW_MS = 5 * 60 * 1000L;
+    private static final int MAX_PICKUP_ACTOR_FAILURES = 8;
+    private static final int MAX_PICKUP_IP_FAILURES = 20;
+
     public interface HealthProbe {
         boolean storageHealthy();
+
         boolean diskHealthy();
+
         boolean schedulerHealthy();
 
         HealthProbe ALWAYS_UP = new HealthProbe() {
@@ -19,10 +39,12 @@ public final class ApiRouter {
             public boolean storageHealthy() {
                 return true;
             }
+
             @Override
             public boolean diskHealthy() {
                 return true;
             }
+
             @Override
             public boolean schedulerHealthy() {
                 return true;
@@ -38,38 +60,58 @@ public final class ApiRouter {
     private final QueryFacade queries;
     private final ReliabilityJobs jobs;
     private HealthProbe healthProbe = HealthProbe.ALWAYS_UP;
+
     public void enableHealthProbe(HealthProbe probe) {
         this.healthProbe = probe == null ? HealthProbe.ALWAYS_UP : probe;
     }
+
     private WechatPaymentCases wechat;
+
     public void enableWechat(WechatPaymentCases service) {
         this.wechat = service;
     }
+
     private WechatShippingSyncCases wechatShipping;
+
     public void enableWechatShipping(WechatShippingSyncCases service) {
         this.wechatShipping = service;
     }
+
     private LogisticsQueryCases logistics;
+
     public void enableLogistics(LogisticsQueryCases service) {
         this.logistics = service;
     }
+
     public record PaymentReference(String paymentId) {}
+
     public record RefundReference(String refundId) {}
+
     /** 仅演示：outcome=SUCCESS|CLOSED|FAIL|PAYERROR。 */
     public record SimulatedPayment(String paymentId, String outcome) {}
-    private static final long PICKUP_WINDOW_MS = 5 * 60 * 1000L;
-    private static final int MAX_PICKUP_FAILURES = 8;
+
     private final Map<String, CommandSpec<?>> handlers = new LinkedHashMap<>();
-    private final ConcurrentHashMap<String, Window> authLimits = new ConcurrentHashMap<>();
-    private final ConcurrentHashMap<String, Window> uploadLimits = new ConcurrentHashMap<>();
-    private final ConcurrentHashMap<String, List<Long>> pickupIpFailures = new ConcurrentHashMap<>();
-    private record Window(long minute, int count) {}
+    private final LruRateLimiter authIpLimits;
+    private final LruRateLimiter authAccountLimits;
+    private final LruRateLimiter supplierShipLimits;
+    private final LruRateLimiter supplierShipIpLimits;
+    private final LruRateLimiter supplierShipBlankIpLimits;
+    private final LruRateLimiter.SlidingFailureBucket supplierAuthPairFailures;
+    private final LruRateLimiter.SlidingFailureBucket supplierAuthIpFailures;
+    private final LruRateLimiter uploadLimits;
+    private final LruRateLimiter uploadIpLimits;
+    private final LruRateLimiter.SlidingFailureBucket pickupActorFailures;
+    private final LruRateLimiter.SlidingFailureBucket pickupIpFailures;
+
     public record Credentials(String login, String password) {}
+
     public record WechatCode(String code) {}
+
     public ApiRouter(CaseSupport s, IdentityCases identity, FulfillmentCases fulfillment, OperationsCases operations,
             QueryFacade queries, ReliabilityJobs jobs, CommandCatalog catalog) {
         this(s, identity, fulfillment, new SupplierCases(s), operations, queries, jobs, catalog);
     }
+
     public ApiRouter(CaseSupport s, IdentityCases identity, FulfillmentCases fulfillment, SupplierCases suppliers,
             OperationsCases operations, QueryFacade queries, ReliabilityJobs jobs, CommandCatalog catalog) {
         this.s = s;
@@ -79,21 +121,139 @@ public final class ApiRouter {
         this.operations = operations;
         this.queries = queries;
         this.jobs = jobs;
+        this.authIpLimits = new LruRateLimiter(s.clock);
+        this.authAccountLimits = new LruRateLimiter(s.clock);
+        this.supplierShipLimits = new LruRateLimiter(s.clock);
+        this.supplierShipIpLimits = new LruRateLimiter(s.clock);
+        this.supplierShipBlankIpLimits = new LruRateLimiter(s.clock);
+        this.supplierAuthPairFailures = new LruRateLimiter.SlidingFailureBucket(s.clock, FAILURE_WINDOW_MS);
+        this.supplierAuthIpFailures = new LruRateLimiter.SlidingFailureBucket(s.clock, FAILURE_WINDOW_MS);
+        this.uploadLimits = new LruRateLimiter(s.clock);
+        this.uploadIpLimits = new LruRateLimiter(s.clock);
+        this.pickupActorFailures = new LruRateLimiter.SlidingFailureBucket(s.clock, FAILURE_WINDOW_MS);
+        this.pickupIpFailures = new LruRateLimiter.SlidingFailureBucket(s.clock, FAILURE_WINDOW_MS);
         for (var spec : catalog.commands())
             if (handlers.putIfAbsent(spec.name(), spec) != null)
                 throw new IllegalArgumentException("Duplicate command " + spec.name());
     }
+
     public Map<String, Class<?>> commandTypes() {
         var types = new TreeMap<String, Class<?>>();
         handlers.forEach((k, v) -> types.put(k, v.type()));
         return types;
     }
+
+    public static boolean isUploadRoute(String method, String path) {
+        return "POST".equalsIgnoreCase(method) && "/api/commands/evidence.upload".equals(path);
+    }
+
+    /**
+     * 在宿主读取任何请求体字节之前执行声明长度检查与上传路由前置鉴权/限流。
+     */
+    public Optional<Response> preflight(String method, String path, Map<String, String> headers,
+            long contentLengthHeader, String clientIp) {
+        Map<String, String> h = headers == null ? Map.of() : headers;
+        int maxBytes = isUploadRoute(method, path) ? UPLOAD_MAX_BODY_BYTES : DEFAULT_MAX_BODY_BYTES;
+        String rawCl = h.get("content-length");
+        if (rawCl != null && !rawCl.isBlank()) {
+            String trimmed = rawCl.strip();
+            try {
+                long parsed = Long.parseLong(trimmed);
+                if (parsed < 0) {
+                    return Optional.of(earlyError(method, path, h, clientIp, "anonymous", 400, "INVALID_REQUEST",
+                            "http.invalid_request"));
+                }
+                if (parsed > maxBytes) {
+                    return Optional.of(payloadTooLarge(method, path, h, clientIp));
+                }
+            } catch (NumberFormatException ex) {
+                if (trimmed.matches("\\+?\\d+")) {
+                    return Optional.of(payloadTooLarge(method, path, h, clientIp));
+                }
+                return Optional.of(earlyError(method, path, h, clientIp, "anonymous", 400, "INVALID_REQUEST",
+                        "http.invalid_request"));
+            }
+        }
+        if (contentLengthHeader > maxBytes) {
+            return Optional.of(payloadTooLarge(method, path, h, clientIp));
+        }
+        if (isUploadRoute(method, path)) {
+            return preflightUpload(h, clientIp);
+        }
+        return Optional.empty();
+    }
+
+    /**
+     * 针对 POST /api/commands/evidence.upload 在读取请求体流前验证会话令牌、账户启用状态与上传限流。
+     */
+    public Optional<Response> preflightUpload(Map<String, String> headers, String clientIp) {
+        long startNanos = System.nanoTime();
+        Map<String, String> h = headers == null ? Map.of() : headers;
+        String requestId = resolveRequestId(h);
+        String actorId = "anonymous";
+        var synthetic = new Request("POST", "/api/commands/evidence.upload", Map.of(), h, "", clientIp);
+        try {
+            Actor actor = preAuthorizeUpload(h, clientIp);
+            actorId = actor.userId();
+            return Optional.empty();
+        } catch (BusinessException e) {
+            int st = status(e.code());
+            var fields = requestFields(requestId, synthetic, actorId, st, e.code(), startNanos);
+            if (st >= 500 || st == 429) {
+                s.log.warn("http.business_rejected", fields);
+            } else {
+                s.log.info("http.request", fields);
+            }
+            return Optional.of(withRequestId(error(st, e.code(), requestId), requestId));
+        } catch (RuntimeException e) {
+            var fields = requestFields(requestId, synthetic, actorId, 500, "INTERNAL_ERROR", startNanos);
+            s.log.error("http.internal_error", fields, e);
+            return Optional.of(withRequestId(error(500, "INTERNAL_ERROR", requestId), requestId));
+        }
+    }
+
+    public Actor preAuthorizeUpload(Map<String, String> headers, String clientIp) {
+        Map<String, String> h = headers == null ? Map.of() : headers;
+        String auth = h.getOrDefault("authorization", "");
+        if (!auth.startsWith("Bearer ")) {
+            throw new BusinessException("UNAUTHORIZED");
+        }
+        Actor actor = identity.authenticate(auth.substring(7));
+        uploadLimits.acquire(actor.userId(), UPLOAD_LIMIT_PER_MIN);
+        uploadIpLimits.acquire(normalizeIpKey(clientIp), UPLOAD_IP_LIMIT_PER_MIN);
+        return actor;
+    }
+
+    public Response payloadTooLarge(String method, String path, Map<String, String> headers, String clientIp) {
+        return earlyError(method, path, headers, clientIp, "anonymous", 413, "REQUEST_TOO_LARGE",
+                "http.payload_too_large");
+    }
+
+    public Response invalidRequest(String method, String path, Map<String, String> headers, String clientIp) {
+        return earlyError(method, path, headers, clientIp, "anonymous", 400, "INVALID_REQUEST", "http.invalid_request");
+    }
+
+    private Response earlyError(String method, String path, Map<String, String> headers, String clientIp,
+            String actorId, int httpStatus, String code, String logEvent) {
+        long startNanos = System.nanoTime();
+        Map<String, String> h = headers == null ? Map.of() : headers;
+        String requestId = resolveRequestId(h);
+        var synthetic = new Request(method, path, Map.of(), h, "", clientIp);
+        s.log.warn(logEvent, requestFields(requestId, synthetic, actorId, httpStatus, code, startNanos));
+        return withRequestId(error(httpStatus, code, requestId), requestId);
+    }
+
     public Response handle(Request r) {
+        return handle(r, false);
+    }
+
+    public Response handle(Request r, boolean uploadPreflighted) {
         String requestId = resolveRequestId(r);
         long startNanos = System.nanoTime();
         String actorId = "anonymous";
         try {
-            if (r.body() != null && r.body().length() > 4_000_000) {
+            int maxBytes = isUploadRoute(r.method(), r.path()) ? UPLOAD_MAX_BODY_BYTES : DEFAULT_MAX_BODY_BYTES;
+            if (exceedsUtf8Bytes(r.body(), maxBytes)) {
                 s.log.warn("http.payload_too_large",
                         requestFields(requestId, r, actorId, 413, "REQUEST_TOO_LARGE", startNanos));
                 return withRequestId(error(413, "REQUEST_TOO_LARGE", requestId), requestId);
@@ -106,20 +266,37 @@ public final class ApiRouter {
                         new Response(204, "application/json", new byte[0], Map.of()));
             }
             if (r.method().equals("POST") && r.path().equals("/api/supplier-api/shipments")) {
-                rateLimit(r.remoteAddress());
+                String ipKey = normalizeIpKey(r.remoteAddress());
+                supplierShipIpLimits.acquire(ipKey, SUPPLIER_IP_CEILING_PER_MIN);
+                String supplierId = r.headers() == null ? null : r.headers().get("x-supplier-id");
+                String supplierKey = r.headers() == null ? null : r.headers().get("x-supplier-key");
+                if (supplierId == null || supplierId.isBlank()) {
+                    supplierShipBlankIpLimits.acquire(ipKey, SUPPLIER_BLANK_IP_LIMIT_PER_MIN);
+                }
+                String verifiedSupplierId = authenticateSupplierWithProtection(ipKey, supplierId, supplierKey);
+                actorId = "supplier:" + verifiedSupplierId;
+                supplierShipLimits.acquire("sup:" + verifiedSupplierId, SUPPLIER_ID_LIMIT_PER_MIN);
                 var payload = s.codec.decode(r.body(), Commands.SupplierApiShip.class);
-                var shipment = fulfillment.supplierApiShip(r.headers().get("x-supplier-id"),
-                        r.headers().get("x-supplier-key"), payload);
+                var shipment = fulfillment.supplierApiShip(verifiedSupplierId, supplierKey, payload);
                 return completeSuccess(r, actorId, requestId, startNanos, ok(shipment, requestId));
             }
             if (r.path().startsWith("/api/auth/")) {
-                rateLimit(r.remoteAddress());
+                String ipKey = normalizeIpKey(r.remoteAddress());
+                authIpLimits.acquire(ipKey, AUTH_IP_LIMIT_PER_MIN);
                 Object result;
                 if (r.method().equals("POST") && r.path().equals("/api/auth/register")) {
                     var c = s.codec.decode(r.body(), Credentials.class);
+                    if (c == null)
+                        throw new IllegalArgumentException("Invalid credentials payload");
+                    String loginKey = ipKey + "|" + normalizeLoginKey(c.login());
+                    authAccountLimits.acquire(loginKey, AUTH_ACCOUNT_LIMIT_PER_MIN);
                     result = identity.register(c.login(), c.password());
                 } else if (r.method().equals("POST") && r.path().equals("/api/auth/login")) {
                     var c = s.codec.decode(r.body(), Credentials.class);
+                    if (c == null)
+                        throw new IllegalArgumentException("Invalid credentials payload");
+                    String loginKey = ipKey + "|" + normalizeLoginKey(c.login());
+                    authAccountLimits.acquire(loginKey, AUTH_ACCOUNT_LIMIT_PER_MIN);
                     result = identity.login(c.login(), c.password());
                 } else if (r.method().equals("POST") && r.path().equals("/api/auth/wechat")) {
                     result = identity.wechat(s.codec.decode(r.body(), WechatCode.class).code());
@@ -267,17 +444,13 @@ public final class ApiRouter {
                         ok(queries.resource(actor, parts[0], parts[1]), requestId));
             }
             if (r.method().equals("POST") && r.path().equals("/api/pickup-code/lookup")) {
-                checkPickupIpLimit(r.remoteAddress());
                 var payload = s.codec.decode(r.body(), Commands.PickupLookup.class);
-                try {
-                    var preview = fulfillment.lookupPickupByCode(actor, payload.merchantId(), payload.code());
-                    clearPickupIpFailures(r.remoteAddress());
-                    return completeSuccess(r, actorId, requestId, startNanos, ok(preview, requestId));
-                } catch (BusinessException ex) {
-                    if (ex.code().equals("INVALID_PICKUP_CODE"))
-                        recordPickupIpFailure(r.remoteAddress());
-                    throw ex;
-                }
+                if (payload == null)
+                    throw new IllegalArgumentException("Missing pickup lookup payload");
+                String merchantId = fulfillment.verifyPickupAccessForLookup(actor, payload.merchantId());
+                var preview = executePickupProtected(actor.userId(), r.remoteAddress(), merchantId,
+                        () -> fulfillment.lookupPickupByCode(actor, merchantId, payload.code()));
+                return completeSuccess(r, actorId, requestId, startNanos, ok(preview, requestId));
             }
             if (r.method().equals("GET") && r.path().startsWith("/api/pickup-code/"))
                 return completeSuccess(r, actorId, requestId, startNanos,
@@ -322,22 +495,21 @@ public final class ApiRouter {
                 var handler = handlers.get(cmdName);
                 if (handler == null)
                     throw new BusinessException("NOT_FOUND");
-                if (cmdName.equals("evidence.upload"))
-                    rateLimitWindow(uploadLimits, actor.userId(), 60);
-                boolean isPickupCmd = cmdName.equals("shipment.pickup");
-                if (isPickupCmd)
-                    checkPickupIpLimit(r.remoteAddress());
-                Object payload = s.codec.decode(r.body(), handler.type());
-                try {
-                    Object out = handler.invoke(actor, r.headers().get("idempotency-key"), payload);
-                    if (isPickupCmd)
-                        clearPickupIpFailures(r.remoteAddress());
-                    return completeSuccess(r, actorId, requestId, startNanos, ok(out, requestId));
-                } catch (BusinessException ex) {
-                    if (isPickupCmd && ex.code().equals("INVALID_PICKUP_CODE"))
-                        recordPickupIpFailure(r.remoteAddress());
-                    throw ex;
+                if (cmdName.equals("evidence.upload") && !uploadPreflighted) {
+                    uploadLimits.acquire(actor.userId(), UPLOAD_LIMIT_PER_MIN);
+                    uploadIpLimits.acquire(normalizeIpKey(r.remoteAddress()), UPLOAD_IP_LIMIT_PER_MIN);
                 }
+                Object payload = s.codec.decode(r.body(), handler.type());
+                if (cmdName.equals("shipment.pickup")) {
+                    if (!(payload instanceof Commands.Pickup pickupCmd))
+                        throw new IllegalArgumentException("Missing pickup payload");
+                    String merchantId = fulfillment.verifyPickupAccessForShipment(actor, pickupCmd.shipmentId());
+                    Object out = executePickupProtected(actor.userId(), r.remoteAddress(), merchantId,
+                            () -> handler.invoke(actor, r.headers().get("idempotency-key"), pickupCmd));
+                    return completeSuccess(r, actorId, requestId, startNanos, ok(out, requestId));
+                }
+                Object out = handler.invoke(actor, r.headers().get("idempotency-key"), payload);
+                return completeSuccess(r, actorId, requestId, startNanos, ok(out, requestId));
             }
             if (r.method().equals("POST") && r.path().equals("/api/admin/run-jobs")) {
                 s.uow.readOnly(tx -> {
@@ -373,18 +545,108 @@ public final class ApiRouter {
             return withRequestId(error(500, "INTERNAL_ERROR", requestId), requestId);
         }
     }
+
+    private String authenticateSupplierWithProtection(String ipKey, String rawSupplierId, String rawApiKey) {
+        String pairKey = ipKey + "|" + normalizeSupplierKey(rawSupplierId);
+        var pairPermit = supplierAuthPairFailures.reserve(pairKey, MAX_SUPPLIER_AUTH_PAIR_FAILURES);
+        LruRateLimiter.SlidingFailureBucket.Permit ipPermit = null;
+        boolean authFailed = false;
+        try {
+            ipPermit = supplierAuthIpFailures.reserve(ipKey, MAX_SUPPLIER_AUTH_IP_FAILURES);
+            return fulfillment.authenticateSupplierApi(rawSupplierId, rawApiKey);
+        } catch (BusinessException ex) {
+            if ("UNAUTHORIZED".equals(ex.code())) {
+                authFailed = true;
+            }
+            throw ex;
+        } finally {
+            if (!authFailed) {
+                pairPermit.release();
+                if (ipPermit != null) {
+                    ipPermit.release();
+                }
+            }
+        }
+    }
+
+    private <T> T executePickupProtected(String userId, String remoteAddress, String merchantId, Supplier<T> action) {
+        String actorKey = userId + "|" + merchantId;
+        String ipKey = normalizeIpKey(remoteAddress) + "|" + merchantId;
+        var actorPermit = pickupActorFailures.reserve(actorKey, MAX_PICKUP_ACTOR_FAILURES);
+        LruRateLimiter.SlidingFailureBucket.Permit ipPermit = null;
+        boolean invalidCode = false;
+        try {
+            ipPermit = pickupIpFailures.reserve(ipKey, MAX_PICKUP_IP_FAILURES);
+            return action.get();
+        } catch (BusinessException ex) {
+            if ("INVALID_PICKUP_CODE".equals(ex.code())) {
+                invalidCode = true;
+            }
+            throw ex;
+        } finally {
+            if (!invalidCode) {
+                actorPermit.release();
+                if (ipPermit != null) {
+                    ipPermit.release();
+                }
+            }
+        }
+    }
+
+    private static boolean exceedsUtf8Bytes(String body, int maxBytes) {
+        if (body == null) {
+            return false;
+        }
+        if (body.length() > maxBytes) {
+            return true;
+        }
+        if (body.length() <= maxBytes / 4) {
+            return false;
+        }
+        return body.getBytes(StandardCharsets.UTF_8).length > maxBytes;
+    }
+
+    private static String normalizeIpKey(String remoteAddress) {
+        if (remoteAddress == null || remoteAddress.isBlank()) {
+            return "unknown";
+        }
+        return LruRateLimiter.boundedKey(remoteAddress.strip());
+    }
+
+    private static String normalizeLoginKey(String login) {
+        if (login == null) {
+            return "";
+        }
+        String normalized = login.strip().toLowerCase(Locale.ROOT);
+        return normalized.length() <= 96 ? normalized : LruRateLimiter.boundedKey(normalized);
+    }
+
+    private static String normalizeSupplierKey(String supplierId) {
+        if (supplierId == null || supplierId.isBlank()) {
+            return "missing";
+        }
+        String normalized = supplierId.strip();
+        return normalized.length() <= 96 ? normalized : LruRateLimiter.boundedKey(normalized);
+    }
+
     private Response completeSuccess(Request r, String actorId, String requestId, long startNanos, Response res) {
         s.log.info("http.request", requestFields(requestId, r, actorId, res.status(), "OK", startNanos));
         return withRequestId(res, requestId);
     }
+
     private static Response withRequestId(Response res, String requestId) {
         var headers = new LinkedHashMap<String, String>(res.headers());
         headers.put("X-Request-Id", requestId);
         return new Response(res.status(), res.contentType(), res.body(), Collections.unmodifiableMap(headers));
     }
+
     private static String resolveRequestId(Request r) {
-        if (r.headers() != null) {
-            String incoming = r.headers().get("x-request-id");
+        return resolveRequestId(r.headers());
+    }
+
+    private static String resolveRequestId(Map<String, String> headers) {
+        if (headers != null) {
+            String incoming = headers.get("x-request-id");
             if (incoming != null) {
                 String trimmed = incoming.strip();
                 if (trimmed.length() >= 8 && trimmed.length() <= 64 && trimmed.matches("[A-Za-z0-9._-]+"))
@@ -393,6 +655,7 @@ public final class ApiRouter {
         }
         return UUID.randomUUID().toString();
     }
+
     private static boolean safeCheck(java.util.function.BooleanSupplier supplier) {
         try {
             return supplier.getAsBoolean();
@@ -400,9 +663,11 @@ public final class ApiRouter {
             return false;
         }
     }
+
     private static long elapsedMillis(long startNanos) {
         return Math.max(0L, (System.nanoTime() - startNanos) / 1_000_000L);
     }
+
     private static Map<String, Object> requestFields(String requestId, Request r, String actorId, int status,
             String code, long startNanos) {
         var fields = new LinkedHashMap<String, Object>();
@@ -415,76 +680,18 @@ public final class ApiRouter {
         fields.put("latencyMs", elapsedMillis(startNanos));
         return fields;
     }
+
     private String token(Request r) {
         String auth = r.headers().getOrDefault("authorization", "");
         if (!auth.startsWith("Bearer "))
             throw new BusinessException("UNAUTHORIZED");
         return auth.substring(7);
     }
-    private void rateLimit(String remote) {
-        rateLimitWindow(authLimits, remote == null ? "unknown" : remote, 60);
-    }
-    private void rateLimitWindow(ConcurrentHashMap<String, Window> map, String key, int maxPerMinute) {
-        long minute = s.clock.instant().getEpochSecond() / 60;
-        if (map.size() >= 10000) {
-            map.entrySet().removeIf(e -> e.getValue().minute() < minute - 1);
-            if (map.size() >= 10000) {
-                var it = map.keySet().iterator();
-                int drop = map.size() - 8000;
-                while (it.hasNext() && drop-- > 0) {
-                    it.next();
-                    it.remove();
-                }
-            }
-        }
-        var limit = map.compute(key, (k,
-                v) -> v == null || v.minute() != minute ? new Window(minute, 1) : new Window(minute, v.count() + 1));
-        if (limit.count() > maxPerMinute)
-            throw new BusinessException("RATE_LIMITED");
-    }
-    private void checkPickupIpLimit(String remote) {
-        String key = remote == null ? "unknown" : remote;
-        long nowMs = s.clock.instant().toEpochMilli();
-        var list = pickupIpFailures.get(key);
-        if (list == null)
-            return;
-        synchronized (list) {
-            list.removeIf(ts -> nowMs - ts >= PICKUP_WINDOW_MS);
-            if (list.size() >= MAX_PICKUP_FAILURES)
-                throw new BusinessException("RATE_LIMITED");
-        }
-    }
-    private void recordPickupIpFailure(String remote) {
-        String key = remote == null ? "unknown" : remote;
-        long nowMs = s.clock.instant().toEpochMilli();
-        if (pickupIpFailures.size() >= 10000) {
-            pickupIpFailures.entrySet().removeIf(e -> {
-                synchronized (e.getValue()) {
-                    e.getValue().removeIf(ts -> nowMs - ts >= PICKUP_WINDOW_MS);
-                    return e.getValue().isEmpty();
-                }
-            });
-            if (pickupIpFailures.size() >= 10000) {
-                var it = pickupIpFailures.keySet().iterator();
-                int drop = pickupIpFailures.size() - 8000;
-                while (it.hasNext() && drop-- > 0) {
-                    it.next();
-                    it.remove();
-                }
-            }
-        }
-        var list = pickupIpFailures.computeIfAbsent(key, ignored -> new ArrayList<>());
-        synchronized (list) {
-            list.removeIf(ts -> nowMs - ts >= PICKUP_WINDOW_MS);
-            list.add(nowMs);
-        }
-    }
-    private void clearPickupIpFailures(String remote) {
-        pickupIpFailures.remove(remote == null ? "unknown" : remote);
-    }
+
     private Response ok(Object value, String id) {
         return json(200, Map.of("requestId", id, "data", sanitize(s.codec.parse(s.codec.encode(value)))));
     }
+
     private Instant parseOptionalInstant(String raw) {
         if (raw == null || raw.isBlank())
             return null;
@@ -494,6 +701,7 @@ public final class ApiRouter {
             throw new BusinessException("INVALID_INSTANT");
         }
     }
+
     private Object sanitize(Object value) {
         if (value instanceof Map<?, ?> map) {
             var result = new LinkedHashMap<String, Object>();
@@ -508,14 +716,17 @@ public final class ApiRouter {
             return list.stream().map(this::sanitize).toList();
         return value;
     }
+
     private Response error(int status, String code, String id) {
         return json(status, Map.of("requestId", id, "code", code, "message", code));
     }
+
     private Response json(int status, Object value) {
         return new Response(status, "application/json; charset=utf-8",
                 s.codec.encode(value).getBytes(StandardCharsets.UTF_8),
                 Map.of("Cache-Control", "no-store", "X-Content-Type-Options", "nosniff"));
     }
+
     private int status(String code) {
         if (code.equals("RATE_LIMITED"))
             return 429;

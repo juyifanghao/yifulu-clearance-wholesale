@@ -23,40 +23,44 @@ public final class LocalServer {
             try {
                 String path = exchange.getRequestURI().getPath();
                 if (path.startsWith("/api/")) {
+                    String method = exchange.getRequestMethod();
                     var headers = new TreeMap<String, String>();
-                    exchange.getRequestHeaders().forEach((k, v) -> headers.put(k.toLowerCase(Locale.ROOT), v.get(0)));
-                    String auth = headers.getOrDefault("authorization", "");
-                    boolean isAuthorizedUpload = "POST".equalsIgnoreCase(exchange.getRequestMethod())
-                            && "/api/commands/evidence.upload".equals(path) && auth.startsWith("Bearer ");
-                    int maxBytes = isAuthorizedUpload ? 4_000_000 : 262_144;
-                    byte[] bytes = exchange.getRequestBody().readNBytes(maxBytes + 1);
-                    if (bytes.length > maxBytes) {
-                        exchange.sendResponseHeaders(413, -1);
+                    exchange.getRequestHeaders().forEach((k, v) -> {
+                        String lk = k.toLowerCase(Locale.ROOT);
+                        headers.put(lk, "x-forwarded-for".equals(lk) ? String.join(", ", v) : v.get(0));
+                    });
+                    String remoteAddr = exchange.getRemoteAddress() != null
+                            && exchange.getRemoteAddress().getAddress() != null
+                                    ? exchange.getRemoteAddress().getAddress().getHostAddress()
+                                    : "unknown";
+                    String clientIp = runtime.proxyResolver.resolveClientIp(remoteAddr, headers);
+                    var preflightRejected = runtime.router.preflight(method, path, headers, -1L, clientIp);
+                    if (preflightRejected.isPresent()) {
+                        sendApiResponse(exchange, preflightRejected.get(), true);
                         return;
                     }
                     Map<String, String> parsedQuery;
                     try {
                         parsedQuery = query(exchange.getRequestURI().getRawQuery());
                     } catch (IllegalArgumentException e) {
-                        String rid = UUID.randomUUID().toString();
-                        byte[] err = ("{\"requestId\":\"" + rid
-                                + "\",\"code\":\"INVALID_REQUEST\",\"message\":\"INVALID_REQUEST\"}")
-                                .getBytes(StandardCharsets.UTF_8);
-                        exchange.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");
-                        exchange.getResponseHeaders().set("X-Request-Id", rid);
-                        exchange.sendResponseHeaders(400, err.length);
-                        exchange.getResponseBody().write(err);
+                        sendApiResponse(exchange, runtime.router.invalidRequest(method, path, headers, clientIp), true);
                         return;
                     }
-                    var response = runtime.router.handle(new Request(exchange.getRequestMethod(), path, parsedQuery,
-                            headers, new String(bytes, StandardCharsets.UTF_8),
-                            exchange.getRemoteAddress().getAddress().getHostAddress()));
-                    exchange.getResponseHeaders().set("Content-Type", response.contentType());
-                    response.headers().forEach((k, v) -> exchange.getResponseHeaders().set(k, v));
-                    exchange.sendResponseHeaders(response.status(),
-                            response.status() == 204 ? -1 : response.body().length);
-                    if (response.status() != 204)
-                        exchange.getResponseBody().write(response.body());
+                    boolean isUpload = com.yifulu.market.trigger.ApiRouter.isUploadRoute(method, path);
+                    int maxBytes = isUpload
+                            ? com.yifulu.market.trigger.ApiRouter.UPLOAD_MAX_BODY_BYTES
+                            : com.yifulu.market.trigger.ApiRouter.DEFAULT_MAX_BODY_BYTES;
+                    byte[] bytes = exchange.getRequestBody().readNBytes(maxBytes + 1);
+                    if (bytes.length > maxBytes) {
+                        sendApiResponse(exchange, runtime.router.payloadTooLarge(method, path, headers, clientIp),
+                                true);
+                        return;
+                    }
+                    var response = runtime.router.handle(
+                            new Request(method, path, parsedQuery, headers,
+                                    new String(bytes, StandardCharsets.UTF_8), clientIp),
+                            isUpload);
+                    sendApiResponse(exchange, response, false);
                 } else {
                     if (!exchange.getRequestMethod().equals("GET")) {
                         exchange.sendResponseHeaders(405, -1);
@@ -167,6 +171,20 @@ public final class LocalServer {
         System.out.println("Local acceptance host listening on " + host + ":" + port + "; liveMode="
                 + runtime.support.settings.liveMode());
     }
+    private static void sendApiResponse(HttpExchange exchange, Response response, boolean forceClose)
+            throws java.io.IOException {
+        exchange.getResponseHeaders().set("Content-Type", response.contentType());
+        response.headers().forEach((k, v) -> exchange.getResponseHeaders().set(k, v));
+        if (forceClose) {
+            exchange.getResponseHeaders().set("Connection", "close");
+        }
+        exchange.sendResponseHeaders(response.status(),
+                response.status() == 204 ? -1 : response.body().length);
+        if (response.status() != 204 && response.body().length > 0) {
+            exchange.getResponseBody().write(response.body());
+        }
+    }
+
     private static void runIsolated(RuntimeWiring runtime, AtomicLong lastTickMs, String jobName, Runnable task) {
         try {
             task.run();

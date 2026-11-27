@@ -13,15 +13,23 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.*;
-import java.util.concurrent.ConcurrentHashMap;
 import static com.yifulu.market.types.BusinessException.require;
 
 /** 发货、自提、收货、供应商门户/API回传发货与单号更正；禁止跨履约主体混装同一包裹。 */
 public final class FulfillmentCases {
     private static final long PICKUP_WINDOW_MS = 5 * 60 * 1000L;
     private static final int MAX_PICKUP_FAILURES = 8;
+    private static final int MAX_PICKUP_LRU_ENTRIES = 10_000;
     private final CaseSupport s;
-    private final ConcurrentHashMap<String, List<Long>> pickupFailures = new ConcurrentHashMap<>();
+    private final LinkedHashMap<String, List<PickupAttemptSlot>> pickupFailures = new LinkedHashMap<>(128, 0.75f, true);
+
+    private static final class PickupAttemptSlot {
+        final long timestampMs;
+
+        PickupAttemptSlot(long timestampMs) {
+            this.timestampMs = timestampMs;
+        }
+    }
 
     public FulfillmentCases(CaseSupport support) {
         this.s = support;
@@ -51,6 +59,29 @@ public final class FulfillmentCases {
                     return createOrderShipment(tx, a, dispatch.orderId(), c.quantities(), c.carrier(), c.carrierCode(),
                             c.trackingNo(), null, null, "SUPPLIER_PORTAL", "");
                 });
+    }
+
+    public String authenticateSupplierApi(String rawSupplierId, String rawApiKey) {
+        if (rawSupplierId == null || rawSupplierId.isBlank() || rawApiKey == null || rawApiKey.isBlank()) {
+            throw new BusinessException("UNAUTHORIZED");
+        }
+        String trimmedId = rawSupplierId.strip();
+        if (trimmedId.length() > 120 || rawApiKey.length() > 512) {
+            throw new BusinessException("UNAUTHORIZED");
+        }
+        byte[] candidateHash = s.security.hash(rawApiKey.strip()).getBytes(StandardCharsets.UTF_8);
+        return s.uow.readOnly(tx -> {
+            var supplier = tx.find(Supplier.class, trimmedId)
+                    .orElseThrow(() -> new BusinessException("UNAUTHORIZED"));
+            if (supplier.apiKeyHash().isBlank() || !MessageDigest.isEqual(
+                    supplier.apiKeyHash().getBytes(StandardCharsets.UTF_8), candidateHash)) {
+                throw new BusinessException("UNAUTHORIZED");
+            }
+            if (!supplier.active()) {
+                throw new BusinessException("SUPPLIER_DISABLED");
+            }
+            return supplier.id();
+        });
     }
 
     /**
@@ -250,138 +281,175 @@ public final class FulfillmentCases {
         });
     }
 
-    public Map<String, Object> lookupPickupByCode(Actor a, String rawMerchantId, String rawCode) {
+    public String verifyPickupAccessForLookup(Actor a, String rawMerchantId) {
         String merchantId = Checks.text(rawMerchantId, "MERCHANT", 80);
-        return s.uow.readOnly(tx -> {
+        s.uow.readOnly(tx -> {
             s.user(tx, a);
             s.merchant(tx, a, merchantId, "merchant.pickup.verify");
-            checkPickupRateLimit(a.userId(), merchantId);
-            String code = rawCode == null ? "" : rawCode.strip();
-            if (!code.matches("\\d{8}")) {
-                recordPickupFailure(a.userId(), merchantId);
-                throw new BusinessException("INVALID_PICKUP_CODE");
-            }
-            byte[] targetHash = s.security.hash(code).getBytes(StandardCharsets.UTF_8);
-            Shipment matched = null;
-            String cursor = null;
-            do {
-                var page = tx.query(Shipment.class, new Repository.Query(null, merchantId, "READY", cursor, 100));
-                for (var sh : page) {
-                    if (sh.method() == DeliveryMethod.PICKUP
-                            && !sh.pickupHash().isEmpty()
-                            && MessageDigest.isEqual(sh.pickupHash().getBytes(StandardCharsets.UTF_8), targetHash)) {
-                        matched = sh;
-                        break;
-                    }
-                }
-                cursor = matched == null && page.size() == 100 ? page.get(page.size() - 1).id() : null;
-            } while (cursor != null);
-            if (matched == null) {
-                recordPickupFailure(a.userId(), merchantId);
-                throw new BusinessException("INVALID_PICKUP_CODE");
-            }
-            clearPickupFailures(a.userId(), merchantId);
-            require(s.now().isBefore(matched.pickupExpiresAt()), "PICKUP_CODE_EXPIRED");
-            var order = tx.get(TradeOrder.class, matched.orderId());
-            require(order.refundBudget().held() == 0, "AFTERSALES_BLOCKS_HANDOVER");
-            var lines = new ArrayList<Map<String, Object>>();
-            for (var line : order.lines()) {
-                Integer shipmentQty = matched.quantities().get(line.lineId());
-                if (shipmentQty == null)
-                    continue;
-                var row = new LinkedHashMap<String, Object>();
-                row.put("lineId", line.lineId());
-                row.put("title", line.title());
-                row.put("shipmentQty", shipmentQty);
-                row.put("orderedQty", line.quantity());
-                row.put("receivedQty", order.received().getOrDefault(line.lineId(), 0));
-                lines.add(row);
-            }
-            boolean willCompleteOrder = order.receiveDelta(matched.quantities()).state().equals("COMPLETED");
-            var out = new LinkedHashMap<String, Object>();
-            out.put("shipmentId", matched.id());
-            out.put("orderId", order.id());
-            out.put("merchantId", matched.merchantId());
-            out.put("receiver", order.delivery().receiver());
-            out.put("phone", order.delivery().phone());
-            out.put("pickupLocation", matched.pickupLocation());
-            out.put("pickupExpiresAt", matched.pickupExpiresAt());
-            out.put("lines", lines);
-            out.put("willCompleteOrder", willCompleteOrder);
-            return out;
+            return null;
+        });
+        return merchantId;
+    }
+
+    public String verifyPickupAccessForShipment(Actor a, String rawShipmentId) {
+        String shipmentId = Checks.text(rawShipmentId, "SHIPMENT", 80);
+        return s.uow.readOnly(tx -> {
+            s.user(tx, a);
+            var shipment = tx.get(Shipment.class, shipmentId);
+            s.merchant(tx, a, shipment.merchantId(), "merchant.pickup.verify");
+            return shipment.merchantId();
         });
     }
 
-    public Shipment pickup(Actor a, String key, Commands.Pickup c) {
-        String normalizedCode = c.code() == null ? "" : c.code().strip();
-        return s.write(a, "VerifyPickupCode", key,
-                new Commands.Pickup(c.shipmentId(), s.security.hash(normalizedCode)),
-                Shipment.class,
-                tx -> s.merchant(tx, a, tx.get(Shipment.class, c.shipmentId()).merchantId(), "merchant.pickup.verify"),
-                tx -> {
-                    var peek = tx.get(Shipment.class, c.shipmentId());
-                    checkPickupRateLimit(a.userId(), peek.merchantId());
-                    var order = tx.getForUpdate(TradeOrder.class, peek.orderId());
-                    var old = tx.getForUpdate(Shipment.class, c.shipmentId());
-                    require(order.refundBudget().held() == 0, "AFTERSALES_BLOCKS_HANDOVER");
-                    Shipment next;
-                    try {
-                        next = old.handover(s.security.hash(normalizedCode), s.now());
-                    } catch (BusinessException ex) {
-                        if (ex.code().equals("INVALID_PICKUP_CODE"))
-                            recordPickupFailure(a.userId(), old.merchantId());
-                        throw ex;
+    public Map<String, Object> lookupPickupByCode(Actor a, String rawMerchantId, String rawCode) {
+        String merchantId = verifyPickupAccessForLookup(a, rawMerchantId);
+        Runnable releaseSlot = reservePickupAttempt(a.userId() + "|" + merchantId);
+        boolean invalidCode = false;
+        try {
+            return s.uow.readOnly(tx -> {
+                s.user(tx, a);
+                s.merchant(tx, a, merchantId, "merchant.pickup.verify");
+                String code = rawCode == null ? "" : rawCode.strip();
+                if (!code.matches("\\d{8}")) {
+                    throw new BusinessException("INVALID_PICKUP_CODE");
+                }
+                byte[] targetHash = s.security.hash(code).getBytes(StandardCharsets.UTF_8);
+                Shipment matched = null;
+                String cursor = null;
+                do {
+                    var page = tx.query(Shipment.class, new Repository.Query(null, merchantId, "READY", cursor, 100));
+                    for (var sh : page) {
+                        if (sh.method() == DeliveryMethod.PICKUP
+                                && !sh.pickupHash().isEmpty()
+                                && MessageDigest.isEqual(sh.pickupHash().getBytes(StandardCharsets.UTF_8),
+                                        targetHash)) {
+                            matched = sh;
+                            break;
+                        }
                     }
-                    clearPickupFailures(a.userId(), old.merchantId());
-                    var completed = order.receiveDelta(old.quantities());
-                    tx.save(next, old.version());
-                    tx.save(completed, order.version());
-                    s.emit(tx, a, "GoodsHandedOver", next);
-                    s.emit(tx, a, "GoodsReceived", next);
-                    return next;
-                });
-    }
-
-    private void checkPickupRateLimit(String userId, String merchantId) {
-        long nowMs = s.now().toEpochMilli();
-        String key = userId + ":" + merchantId;
-        var list = pickupFailures.get(key);
-        if (list == null)
-            return;
-        synchronized (list) {
-            list.removeIf(ts -> nowMs - ts >= PICKUP_WINDOW_MS);
-            if (list.size() >= MAX_PICKUP_FAILURES)
-                throw new BusinessException("RATE_LIMITED");
+                    cursor = matched == null && page.size() == 100 ? page.get(page.size() - 1).id() : null;
+                } while (cursor != null);
+                if (matched == null) {
+                    throw new BusinessException("INVALID_PICKUP_CODE");
+                }
+                require(s.now().isBefore(matched.pickupExpiresAt()), "PICKUP_CODE_EXPIRED");
+                var order = tx.get(TradeOrder.class, matched.orderId());
+                require(order.refundBudget().held() == 0, "AFTERSALES_BLOCKS_HANDOVER");
+                var lines = new ArrayList<Map<String, Object>>();
+                for (var line : order.lines()) {
+                    Integer shipmentQty = matched.quantities().get(line.lineId());
+                    if (shipmentQty == null)
+                        continue;
+                    var row = new LinkedHashMap<String, Object>();
+                    row.put("lineId", line.lineId());
+                    row.put("title", line.title());
+                    row.put("shipmentQty", shipmentQty);
+                    row.put("orderedQty", line.quantity());
+                    row.put("receivedQty", order.received().getOrDefault(line.lineId(), 0));
+                    lines.add(row);
+                }
+                boolean willCompleteOrder = order.receiveDelta(matched.quantities()).state().equals("COMPLETED");
+                var out = new LinkedHashMap<String, Object>();
+                out.put("shipmentId", matched.id());
+                out.put("orderId", order.id());
+                out.put("merchantId", matched.merchantId());
+                out.put("receiver", order.delivery().receiver());
+                out.put("phone", order.delivery().phone());
+                out.put("pickupLocation", matched.pickupLocation());
+                out.put("pickupExpiresAt", matched.pickupExpiresAt());
+                out.put("lines", lines);
+                out.put("willCompleteOrder", willCompleteOrder);
+                return out;
+            });
+        } catch (BusinessException ex) {
+            if ("INVALID_PICKUP_CODE".equals(ex.code())) {
+                invalidCode = true;
+            }
+            throw ex;
+        } finally {
+            if (!invalidCode) {
+                releaseSlot.run();
+            }
         }
     }
 
-    private void recordPickupFailure(String userId, String merchantId) {
+    public Shipment pickup(Actor a, String key, Commands.Pickup c) {
+        if (c == null) {
+            throw new IllegalArgumentException("Missing pickup payload");
+        }
+        String merchantId = verifyPickupAccessForShipment(a, c.shipmentId());
+        String normalizedCode = c.code() == null ? "" : c.code().strip();
+        Runnable releaseSlot = reservePickupAttempt(a.userId() + "|" + merchantId);
+        boolean invalidCode = false;
+        try {
+            return s.write(a, "VerifyPickupCode", key,
+                    new Commands.Pickup(c.shipmentId(), s.security.hash(normalizedCode)),
+                    Shipment.class,
+                    tx -> s.merchant(tx, a, tx.get(Shipment.class, c.shipmentId()).merchantId(),
+                            "merchant.pickup.verify"),
+                    tx -> {
+                        var peek = tx.get(Shipment.class, c.shipmentId());
+                        var order = tx.getForUpdate(TradeOrder.class, peek.orderId());
+                        var old = tx.getForUpdate(Shipment.class, c.shipmentId());
+                        require(order.refundBudget().held() == 0, "AFTERSALES_BLOCKS_HANDOVER");
+                        Shipment next = old.handover(s.security.hash(normalizedCode), s.now());
+                        var completed = order.receiveDelta(old.quantities());
+                        tx.save(next, old.version());
+                        tx.save(completed, order.version());
+                        s.emit(tx, a, "GoodsHandedOver", next);
+                        s.emit(tx, a, "GoodsReceived", next);
+                        return next;
+                    });
+        } catch (BusinessException ex) {
+            if ("INVALID_PICKUP_CODE".equals(ex.code())) {
+                invalidCode = true;
+            }
+            throw ex;
+        } finally {
+            if (!invalidCode) {
+                releaseSlot.run();
+            }
+        }
+    }
+
+    private synchronized Runnable reservePickupAttempt(String key) {
         long nowMs = s.now().toEpochMilli();
-        if (pickupFailures.size() >= 10_000) {
-            pickupFailures.entrySet().removeIf(e -> {
-                synchronized (e.getValue()) {
-                    e.getValue().removeIf(ts -> nowMs - ts >= PICKUP_WINDOW_MS);
+        List<PickupAttemptSlot> list = pickupFailures.get(key);
+        if (list != null) {
+            list.removeIf(slot -> nowMs - slot.timestampMs >= PICKUP_WINDOW_MS);
+            if (list.size() >= MAX_PICKUP_FAILURES) {
+                throw new BusinessException("RATE_LIMITED");
+            }
+        } else {
+            if (pickupFailures.size() >= MAX_PICKUP_LRU_ENTRIES) {
+                pickupFailures.entrySet().removeIf(e -> {
+                    e.getValue().removeIf(slot -> nowMs - slot.timestampMs >= PICKUP_WINDOW_MS);
                     return e.getValue().isEmpty();
-                }
-            });
-            if (pickupFailures.size() >= 10_000) {
+                });
                 var it = pickupFailures.keySet().iterator();
-                int drop = pickupFailures.size() - 8_000;
-                while (it.hasNext() && drop-- > 0) {
+                while (pickupFailures.size() >= MAX_PICKUP_LRU_ENTRIES && it.hasNext()) {
                     it.next();
                     it.remove();
                 }
             }
+            list = new ArrayList<>(MAX_PICKUP_FAILURES);
+            pickupFailures.put(key, list);
         }
-        String key = userId + ":" + merchantId;
-        var list = pickupFailures.computeIfAbsent(key, ignored -> new ArrayList<>());
-        synchronized (list) {
-            list.removeIf(ts -> nowMs - ts >= PICKUP_WINDOW_MS);
-            list.add(nowMs);
-        }
+        var slot = new PickupAttemptSlot(nowMs);
+        list.add(slot);
+        return () -> releasePickupAttempt(key, slot);
     }
 
-    private void clearPickupFailures(String userId, String merchantId) {
-        pickupFailures.remove(userId + ":" + merchantId);
+    private synchronized void releasePickupAttempt(String key, PickupAttemptSlot slot) {
+        List<PickupAttemptSlot> list = pickupFailures.get(key);
+        if (list == null) {
+            return;
+        }
+        list.remove(slot);
+        long nowMs = s.now().toEpochMilli();
+        list.removeIf(item -> nowMs - item.timestampMs >= PICKUP_WINDOW_MS);
+        if (list.isEmpty()) {
+            pickupFailures.remove(key);
+        }
     }
 }
