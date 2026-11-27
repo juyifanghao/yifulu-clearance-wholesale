@@ -4424,6 +4424,425 @@ public final class CoreVerification {
                     f.json.encode(new Commands.Pickup(pkShip2.id(), validCode2)), "198.51.100.99"));
             eq(finalPickup.status(), 200);
         });
+        test("T163_pr53_windowed_payment_and_cross_day_refund_reconciliation", f -> {
+            // 1) S10 只读快照探针：验证对账扫描与 TradeOrder 批量加载全部在 readOnly 中执行，写事务零扫描
+            int[] metrics = new int[6]; // [roPayQuery, roRefQuery, roFindAll, rwPayQuery, rwRefQuery, rwTradeGet]
+            UnitOfWork instrumentedUow = new UnitOfWork() {
+                @Override
+                public <T> T transact(java.util.function.Function<Repository, T> work) {
+                    return f.db.transact(tx -> work.apply(new Repository() {
+                        @Override
+                        public <A extends Aggregate> Optional<A> find(Class<A> type, String id) {
+                            if (type == TradeOrder.class)
+                                metrics[5]++;
+                            return tx.find(type, id);
+                        }
+                        @Override
+                        public <A extends Aggregate> Map<String, A> findAll(Class<A> type, Collection<String> ids) {
+                            if (type == TradeOrder.class)
+                                metrics[5]++;
+                            return tx.findAll(type, ids);
+                        }
+                        @Override
+                        public <A extends Aggregate> List<A> query(Class<A> type, Query q) {
+                            if (type == PaymentOrder.class)
+                                metrics[3]++;
+                            if (type == RefundOrder.class)
+                                metrics[4]++;
+                            return tx.query(type, q);
+                        }
+                        @Override
+                        public List<String> searchCatalogIds(CatalogQuery q) {
+                            return tx.searchCatalogIds(q);
+                        }
+                        @Override
+                        public void save(Aggregate aggregate, long expectedVersion) {
+                            tx.save(aggregate, expectedVersion);
+                        }
+                        @Override
+                        public Optional<String> claimOwner(String namespace, String key) {
+                            return tx.claimOwner(namespace, key);
+                        }
+                        @Override
+                        public void claim(String namespace, String key, String ownerId) {
+                            tx.claim(namespace, key, ownerId);
+                        }
+                    }));
+                }
+                @Override
+                public <T> T readOnly(java.util.function.Function<ReadRepository, T> work) {
+                    return f.db.readOnly(tx -> work.apply(new ReadRepository() {
+                        @Override
+                        public <A extends Aggregate> Optional<A> find(Class<A> type, String id) {
+                            return tx.find(type, id);
+                        }
+                        @Override
+                        public <A extends Aggregate> Map<String, A> findAll(Class<A> type, Collection<String> ids) {
+                            if (type == TradeOrder.class)
+                                metrics[2]++;
+                            return tx.findAll(type, ids);
+                        }
+                        @Override
+                        public <A extends Aggregate> List<A> query(Class<A> type, Repository.Query q) {
+                            if (type == PaymentOrder.class)
+                                metrics[0]++;
+                            if (type == RefundOrder.class)
+                                metrics[1]++;
+                            return tx.query(type, q);
+                        }
+                        @Override
+                        public List<String> searchCatalogIds(Repository.CatalogQuery q) {
+                            return tx.searchCatalogIds(q);
+                        }
+                        @Override
+                        public Optional<String> claimOwner(String namespace, String key) {
+                            return tx.claimOwner(namespace, key);
+                        }
+                    }));
+                }
+            };
+            var probedSupport = new CaseSupport(instrumentedUow, f.json, f.s.security, f.time, f.s.settings);
+            var probedOps = new OperationsCases(probedSupport, new BlobPort() {
+                public String store(String id, byte[] b) {
+                    return id;
+                }
+                public byte[] read(String key) {
+                    return new byte[0];
+                }
+            });
+
+            // 2) P0-03 跨日支付 + 退款双流账期对账（11-20 历史单 + 11-26 支付 + 11-27 部分退款）
+            f.time.value = Instant.parse("2026-11-20T09:00:00Z");
+            var offer = f.offer(1, 1, 20);
+            var oHist = f.order(offer.id(), 1);
+            f.paid(oHist);
+
+            f.time.value = Instant.parse("2026-11-26T10:30:00Z");
+            var oNov26 = f.order(offer.id(), 2);
+            var pNov26Pending = f.pay.create(BUYER, f.key(), new Commands.PaymentCreate(oNov26.id(), "TEST"));
+            var pNov26 = f.pay.testConfirm(FINANCE, f.key(),
+                    new Commands.TestPayment(pNov26Pending.id(), pNov26Pending.amountCents(),
+                            pNov26Pending.payeeRef(), "TX_NOV26_001"));
+            f.ship(oNov26, 2);
+
+            f.time.value = Instant.parse("2026-11-27T15:20:00Z");
+            var afterCase = f.refund(oNov26, 1);
+            f.after.review(SELLER, f.key(), new Commands.AfterSalesReview(afterCase.id(), true, "同意退1件"));
+            var rfPending = f.after.requestRefund(SELLER, f.key(), new Commands.AfterSalesId(afterCase.id()));
+            var rfNov27 = f.after.confirmRefund(FINANCE, f.key(),
+                    new Commands.RefundConfirm(rfPending.id(), "RF_NOV27_001", rfPending.amountCents()));
+            var updatedPayNov26 = f.get(PaymentOrder.class, pNov26.id());
+            yes(updatedPayNov26.refundedCents() == rfNov27.amountCents() && updatedPayNov26.refundedCents() > 0);
+
+            Instant nov26Start = Instant.parse("2026-11-26T00:00:00Z");
+            Instant nov27Start = Instant.parse("2026-11-27T00:00:00Z");
+            Instant nov28Start = Instant.parse("2026-11-28T00:00:00Z");
+
+            Arrays.fill(metrics, 0);
+            String idemNov26 = f.key();
+            var reconNov26 = probedOps.reconcile(FINANCE, idemNov26, new Commands.Reconcile(
+                    f.merchant.id(),
+                    "T+1-2026-11-26",
+                    List.of(new Commands.StatementRow(
+                            "TX_NOV26_001",
+                            pNov26.amountCents(),
+                            0,
+                            "PAYMENT",
+                            "TEST",
+                            pNov26.payeeRef(),
+                            null,
+                            Instant.parse("2026-11-26T10:30:00Z"))),
+                    nov26Start,
+                    nov27Start,
+                    "TEST",
+                    pNov26.payeeRef()));
+            yes(reconNov26.mismatches().isEmpty());
+            eq(reconNov26.status(), "MATCHED");
+            eq(reconNov26.state(), "MATCHED");
+            eq(reconNov26.comparedPayments(), 1);
+            eq(reconNov26.comparedRefunds(), 0);
+            eq(reconNov26.comparedRows(), 1);
+            eq(reconNov26.periodStart(), nov26Start);
+            eq(reconNov26.periodEnd(), nov27Start);
+            eq(reconNov26.channel(), "TEST");
+            eq(reconNov26.payeeRef(), pNov26.payeeRef());
+            // 证实扫描完全在 readOnly 快照执行，写事务零扫描
+            yes(metrics[0] >= 1 && metrics[1] >= 1 && metrics[2] == 1);
+            eq(metrics[3], 0);
+            eq(metrics[4], 0);
+            eq(metrics[5], 0);
+
+            // 幂等重放直接命中回执，不重跑只读扫描；篡改载荷复用同一幂等键返回 IDEMPOTENCY_CONFLICT 且零扫描
+            Arrays.fill(metrics, 0);
+            var replayNov26 = probedOps.reconcile(FINANCE, idemNov26, new Commands.Reconcile(
+                    f.merchant.id(),
+                    "T+1-2026-11-26",
+                    List.of(new Commands.StatementRow(
+                            "TX_NOV26_001",
+                            pNov26.amountCents(),
+                            0,
+                            "PAYMENT",
+                            "TEST",
+                            pNov26.payeeRef(),
+                            null,
+                            Instant.parse("2026-11-26T10:30:00Z"))),
+                    nov26Start,
+                    nov27Start,
+                    "TEST",
+                    pNov26.payeeRef()));
+            eq(replayNov26.id(), reconNov26.id());
+            eq(metrics[0], 0);
+            eq(metrics[1], 0);
+
+            Arrays.fill(metrics, 0);
+            reject("IDEMPOTENCY_CONFLICT", () -> probedOps.reconcile(FINANCE, idemNov26, new Commands.Reconcile(
+                    f.merchant.id(), "T+1-2026-11-26-MUTATED", List.of(), nov26Start, nov27Start, "TEST",
+                    pNov26.payeeRef())));
+            eq(metrics[0], 0);
+            eq(metrics[1], 0);
+
+            // 未授权买家与已停用财务账号在入参校验/扫描前即被拦截（FORBIDDEN / ACCOUNT_DISABLED，零扫描）
+            Arrays.fill(metrics, 0);
+            reject("FORBIDDEN", () -> probedOps.reconcile(BUYER, f.key(),
+                    new Commands.Reconcile("m_nonexistent", "UNAUTH", List.of(), nov26Start, null, null, null)));
+            eq(metrics[0], 0);
+            eq(metrics[1], 0);
+
+            var disabledFinReg = f.identity.register("disabled_fin_pr53", "SafePass#20261127");
+            f.identity.grant(ADMIN, f.key(), new Commands.RoleChange(disabledFinReg.userId(), Set.of("FINANCE")));
+            f.identity.changeStatus(ADMIN, f.key(),
+                    new Commands.UserStatusChange(disabledFinReg.userId(), false, "停用风控核验"));
+            Arrays.fill(metrics, 0);
+            reject("ACCOUNT_DISABLED", () -> probedOps.reconcile(new Actor(disabledFinReg.userId()), f.key(),
+                    new Commands.Reconcile("m_nonexistent", "DISABLED", List.of(), nov26Start, null, null, null)));
+            eq(metrics[0], 0);
+            eq(metrics[1], 0);
+
+            // 11-27 日账单仅含跨日退款流水：100% 匹配，不因原支付单在 11-26 而报错
+            var reconNov27 = probedOps.reconcile(FINANCE, f.key(), new Commands.Reconcile(
+                    f.merchant.id(),
+                    "T+1-2026-11-27",
+                    List.of(new Commands.StatementRow(
+                            null,
+                            0,
+                            rfNov27.amountCents(),
+                            "REFUND",
+                            "TEST",
+                            pNov26.payeeRef(),
+                            "RF_NOV27_001",
+                            Instant.parse("2026-11-27T15:20:00Z"))),
+                    nov27Start,
+                    nov28Start,
+                    "TEST",
+                    null));
+            yes(reconNov27.mismatches().isEmpty());
+            eq(reconNov27.status(), "MATCHED");
+            eq(reconNov27.comparedPayments(), 0);
+            eq(reconNov27.comparedRefunds(), 1);
+            eq(reconNov27.comparedRows(), 1);
+
+            // 11-27 退款差异检测：缺失、金额不符、未知外部退款
+            var missRefund = probedOps.reconcile(FINANCE, f.key(), new Commands.Reconcile(
+                    f.merchant.id(), "T+1-2026-11-27-EMPTY", List.of(), nov27Start, nov28Start, "TEST", null));
+            eq(missRefund.status(), "MISMATCH_DETECTED");
+            eq(missRefund.mismatches(), List.of("EXTERNAL_REFUND_MISSING:" + rfNov27.id()));
+
+            var badRefund = probedOps.reconcile(FINANCE, f.key(), new Commands.Reconcile(
+                    f.merchant.id(),
+                    "T+1-2026-11-27-BAD",
+                    List.of(
+                            new Commands.StatementRow("RF_NOV27_001", 0, rfNov27.amountCents() - 1, "REFUND", null,
+                                    null, null, null),
+                            new Commands.StatementRow("RF_GHOST_999", 0, 100, "REFUND", null, null, null, null)),
+                    nov27Start,
+                    nov28Start,
+                    "TEST",
+                    null));
+            eq(badRefund.status(), "MISMATCH_DETECTED");
+            eq(badRefund.mismatches(),
+                    List.of("REFUND_AMOUNT_MISMATCH:" + rfNov27.id(), "UNKNOWN_EXTERNAL_REFUND:RF_GHOST_999"));
+
+            // SUMMARY 复合行（paidCents>0 && refundedCents>0 + providerRefundNo）在双日窗口内自动拆分为收+退双流核对
+            var summaryBoth = probedOps.reconcile(FINANCE, f.key(), new Commands.Reconcile(
+                    f.merchant.id(),
+                    "SUMMARY-SPLIT-NOV26-27",
+                    List.of(new Commands.StatementRow(
+                            "TX_NOV26_001",
+                            pNov26.amountCents(),
+                            rfNov27.amountCents(),
+                            "SUMMARY",
+                            "TEST",
+                            pNov26.payeeRef(),
+                            "RF_NOV27_001",
+                            null)),
+                    nov26Start,
+                    nov28Start,
+                    "TEST",
+                    null));
+            yes(summaryBoth.mismatches().isEmpty());
+            eq(summaryBoth.comparedPayments(), 1);
+            eq(summaryBoth.comparedRefunds(), 1);
+            eq(summaryBoth.comparedRows(), 2);
+
+            // SUMMARY 行在账期模式下禁止 0 金额空行，且含退款金额时必须显式提供 providerRefundNo
+            reject("STATEMENT_AMOUNT_INVALID", () -> probedOps.reconcile(FINANCE, f.key(),
+                    new Commands.Reconcile(f.merchant.id(), "SUMMARY-ZERO",
+                            List.of(new Commands.StatementRow("TX_NOV26_001", 0, 0, "SUMMARY", null, null, null, null)),
+                            nov26Start, nov27Start, "TEST", null)));
+            reject("INVALID_REFUND_NO", () -> probedOps.reconcile(FINANCE, f.key(),
+                    new Commands.Reconcile(f.merchant.id(), "SUMMARY-REF-NO-MISSING",
+                            List.of(new Commands.StatementRow("TX_NOV26_001", 0, rfNov27.amountCents(), "SUMMARY",
+                                    "TEST", null, null, null)),
+                            nov27Start, nov28Start, "TEST", null)));
+
+            // 同一笔原支付单（TX_NOV26_001）在同一账期内发生两笔部分退款（RF_NOV27_001 + RF_NOV27_002）不误判重复且全量匹配
+            f.time.value = Instant.parse("2026-11-27T18:10:00Z");
+            var afterCase2 = f.refund(oNov26, 1);
+            f.after.review(SELLER, f.key(), new Commands.AfterSalesReview(afterCase2.id(), true, "同意退剩余1件"));
+            var rfPending2 = f.after.requestRefund(SELLER, f.key(), new Commands.AfterSalesId(afterCase2.id()));
+            var rfNov27Second = f.after.confirmRefund(FINANCE, f.key(),
+                    new Commands.RefundConfirm(rfPending2.id(), "RF_NOV27_002", rfPending2.amountCents()));
+            var dualPartialRefunds = probedOps.reconcile(FINANCE, f.key(), new Commands.Reconcile(
+                    f.merchant.id(),
+                    "T+1-2026-11-27-TWO-REFUNDS",
+                    List.of(
+                            new Commands.StatementRow("TX_NOV26_001", 0, rfNov27.amountCents(), "REFUND", "TEST",
+                                    pNov26.payeeRef(), "RF_NOV27_001", Instant.parse("2026-11-27T15:20:00Z")),
+                            new Commands.StatementRow("TX_NOV26_001", 0, rfNov27Second.amountCents(), "REFUND", "TEST",
+                                    pNov26.payeeRef(), "RF_NOV27_002", Instant.parse("2026-11-27T18:10:00Z"))),
+                    nov27Start,
+                    nov28Start,
+                    "TEST",
+                    pNov26.payeeRef()));
+            yes(dualPartialRefunds.mismatches().isEmpty());
+            eq(dualPartialRefunds.status(), "MATCHED");
+            eq(dualPartialRefunds.comparedPayments(), 0);
+            eq(dualPartialRefunds.comparedRefunds(), 2);
+            eq(dualPartialRefunds.comparedRows(), 2);
+
+            // 3) 窗口边界、>35 天拦截、occurredAt 越界拦截与 5,000 行上限验证（含 HTTP 422 状态码核实）
+            reject("INVALID_RECONCILIATION_WINDOW", () -> probedOps.reconcile(FINANCE, f.key(),
+                    new Commands.Reconcile(f.merchant.id(), "HALF-WIN", List.of(), nov26Start, null, null, null)));
+            reject("INVALID_RECONCILIATION_WINDOW", () -> probedOps.reconcile(FINANCE, f.key(),
+                    new Commands.Reconcile(f.merchant.id(), "ZERO-WIN", List.of(), nov26Start, nov26Start, null,
+                            null)));
+            reject("INVALID_RECONCILIATION_WINDOW", () -> probedOps.reconcile(FINANCE, f.key(),
+                    new Commands.Reconcile(f.merchant.id(), "OVER-35D", List.of(), nov26Start,
+                            nov26Start.plus(Duration.ofDays(35)).plusSeconds(1), null, null)));
+            reject("STATEMENT_ROW_OUT_OF_WINDOW", () -> probedOps.reconcile(FINANCE, f.key(),
+                    new Commands.Reconcile(f.merchant.id(), "OUT-OF-WIN",
+                            List.of(new Commands.StatementRow("TX_NOV26_001", pNov26.amountCents(), 0, "PAYMENT", null,
+                                    null, null, nov27Start)),
+                            nov26Start, nov27Start, null, null)));
+
+            var sixHundredRows = new ArrayList<Commands.StatementRow>(600);
+            for (int i = 0; i < 600; i++) {
+                sixHundredRows.add(new Commands.StatementRow("EXT_BULK_" + i, 100, 0, "PAYMENT", "TEST", null, null,
+                        null));
+            }
+            var bulk600 = probedOps.reconcile(FINANCE, f.key(), new Commands.Reconcile(
+                    f.merchant.id(), "BULK-600", sixHundredRows, nov28Start, nov28Start.plus(Duration.ofDays(1)),
+                    "TEST", null));
+            eq(bulk600.mismatches().size(), 600);
+
+            var overLimitRows = new ArrayList<Commands.StatementRow>(5_001);
+            for (int i = 0; i < 5_001; i++) {
+                overLimitRows.add(new Commands.StatementRow("EXT_OVER_" + i, 100, 0));
+            }
+            reject("STATEMENT_ROW_LIMIT", () -> probedOps.reconcile(FINANCE, f.key(),
+                    new Commands.Reconcile(f.merchant.id(), "OVER-5000", overLimitRows)));
+
+            var router = new com.yifulu.market.trigger.ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.ops,
+                    f.query, f.jobs, f.commands);
+            var finReg = f.identity.register("fin_pr53", "SafePass#20261127");
+            f.identity.grant(ADMIN, f.key(), new Commands.RoleChange(finReg.userId(), Set.of("FINANCE")));
+            var finLogin = f.identity.login("fin_pr53", "SafePass#20261127");
+            var badWinHttp = router.handle(new com.yifulu.market.api.Transport.Request(
+                    "POST",
+                    "/api/commands/finance.reconcile",
+                    Map.of(),
+                    Map.of("authorization", "Bearer " + finLogin.token(), "idempotency-key", f.key()),
+                    f.json.encode(new Commands.Reconcile(f.merchant.id(), "HTTP-36D", List.of(), nov26Start,
+                            nov26Start.plus(Duration.ofDays(36)), null, null)),
+                    "127.0.0.1"));
+            eq(badWinHttp.status(), 422);
+            yes(new String(badWinHttp.body(), java.nio.charset.StandardCharsets.UTF_8)
+                    .contains("INVALID_RECONCILIATION_WINDOW"));
+
+            // 4) (channel, payeeRef) 复合键消歧与 AMBIGUOUS_TRADE_NO 告警
+            Instant nov29Start = Instant.parse("2026-11-29T00:00:00Z");
+            f.time.value = Instant.parse("2026-11-28T11:00:00Z");
+            var oSharedTest = f.order(offer.id(), 1);
+            var pSharedTestPend = f.pay.create(BUYER, f.key(), new Commands.PaymentCreate(oSharedTest.id(), "TEST"));
+            var pSharedTest = f.pay.testConfirm(FINANCE, f.key(), new Commands.TestPayment(
+                    pSharedTestPend.id(), pSharedTestPend.amountCents(), pSharedTestPend.payeeRef(), "SHARED_NO_777"));
+
+            var oSharedBank = f.order(offer.id(), 1);
+            var pSharedBankPend = f.pay.create(BUYER, f.key(), new Commands.PaymentCreate(oSharedBank.id(), "BANK"));
+            var bankProof = f.proof(BUYER, "PAYMENT");
+            var voucher = f.pay.voucher(BUYER, f.key(),
+                    new Commands.VoucherSubmit(pSharedBankPend.id(), List.of(bankProof.id()), "对公汇款"));
+            f.pay.verifyBank(FINANCE, f.key(), new Commands.BankVerify(
+                    voucher.id(), true, "SHARED_NO_777", pSharedBankPend.amountCents(), pSharedBankPend.payeeRef(),
+                    f.time.instant()));
+
+            var ambiguous = probedOps.reconcile(FINANCE, f.key(), new Commands.Reconcile(
+                    f.merchant.id(),
+                    "UNSCOPED-SHARED",
+                    List.of(new Commands.StatementRow("SHARED_NO_777", pSharedTest.amountCents(), 0)),
+                    nov28Start,
+                    nov29Start,
+                    null,
+                    null));
+            eq(ambiguous.status(), "MISMATCH_DETECTED");
+            yes(ambiguous.mismatches().contains("AMBIGUOUS_TRADE_NO:SHARED_NO_777"));
+
+            var scopedBankOnly = probedOps.reconcile(FINANCE, f.key(), new Commands.Reconcile(
+                    f.merchant.id(),
+                    "SCOPED-BANK",
+                    List.of(new Commands.StatementRow("SHARED_NO_777", pSharedBankPend.amountCents(), 0)),
+                    nov28Start,
+                    nov29Start,
+                    "BANK",
+                    pSharedBankPend.payeeRef()));
+            yes(scopedBankOnly.mismatches().isEmpty());
+            eq(scopedBankOnly.comparedPayments(), 1);
+
+            var scopedDualChannel = probedOps.reconcile(FINANCE, f.key(), new Commands.Reconcile(
+                    f.merchant.id(),
+                    "SCOPED-DUAL",
+                    List.of(
+                            new Commands.StatementRow("SHARED_NO_777", pSharedTest.amountCents(), 0, "PAYMENT", "TEST",
+                                    pSharedTest.payeeRef(), null, null),
+                            new Commands.StatementRow("SHARED_NO_777", pSharedBankPend.amountCents(), 0, "PAYMENT",
+                                    "BANK", pSharedBankPend.payeeRef(), null, null)),
+                    nov28Start,
+                    nov29Start,
+                    null,
+                    null));
+            yes(scopedDualChannel.mismatches().isEmpty());
+            eq(scopedDualChannel.comparedPayments(), 2);
+
+            // 5) SnapshotUpcasters 兼容旧版 8 字段 Reconciliation 快照（comparedPayments 继承 comparedRows）
+            var upcastMismatch = f.json.decodeSnapshot(
+                    "{\"id\":\"recon_legacy_1\",\"version\":0,\"ownerId\":\"u_1\",\"merchantId\":\"" + f.merchant.id()
+                            + "\",\"createdAt\":\"2026-11-01T00:00:00Z\",\"sourceReference\":\"LEGACY-1\","
+                            + "\"mismatches\":[\"AMOUNT_MISMATCH:pay_1\"],\"comparedRows\":1}",
+                    Reconciliation.class);
+            eq(upcastMismatch.status(), "MISMATCH_DETECTED");
+            eq(upcastMismatch.comparedPayments(), 1);
+            eq(upcastMismatch.comparedRefunds(), 0);
+            yes(upcastMismatch.periodStart() == null && upcastMismatch.periodEnd() == null);
+
+            var upcastMatched = f.json.decodeSnapshot(
+                    "{\"id\":\"recon_legacy_2\",\"version\":0,\"ownerId\":\"u_1\",\"merchantId\":\"" + f.merchant.id()
+                            + "\",\"createdAt\":\"2026-11-01T00:00:00Z\",\"sourceReference\":\"LEGACY-2\","
+                            + "\"mismatches\":[],\"comparedRows\":2}",
+                    Reconciliation.class);
+            eq(upcastMatched.status(), "MATCHED");
+            eq(upcastMatched.comparedPayments(), 2);
+            eq(upcastMatched.comparedRefunds(), 0);
+        });
         System.out.println("RESULT passed=" + passed + " failed=" + failed);
         if (failed > 0)
             throw new AssertionError(String.join("\n", failures));

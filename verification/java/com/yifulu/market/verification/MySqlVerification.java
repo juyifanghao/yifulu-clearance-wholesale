@@ -565,6 +565,55 @@ public final class MySqlVerification {
                 eq(reloadedRefund.authorizedAt(), finDone.authorizedAt());
             }
         });
+        check("M017_period_reconciliation_mysql_repeatable_read_and_aggregate_state", () -> {
+            try (var f = new CoreVerification.Fixture(db)) {
+                var offer = f.offer(1, 1, 10);
+                f.time.value = java.time.Instant.parse("2026-11-26T08:15:00Z");
+                var ord = f.order(offer.id(), 2);
+                var pend = f.pay.create(BUYER, f.key(), new Commands.PaymentCreate(ord.id(), "TEST"));
+                var paid = f.pay.testConfirm(FINANCE, f.key(),
+                        new Commands.TestPayment(pend.id(), pend.amountCents(), pend.payeeRef(), "MY_TX_" + prefix));
+                f.ship(ord, 2);
+
+                f.time.value = java.time.Instant.parse("2026-11-27T13:45:00Z");
+                var after = f.refund(ord, 1);
+                f.after.review(SELLER, f.key(), new Commands.AfterSalesReview(after.id(), true, "MySQL跨日退1件"));
+                var rfReq = f.after.requestRefund(SELLER, f.key(), new Commands.AfterSalesId(after.id()));
+                var rfDone = f.after.confirmRefund(FINANCE, f.key(),
+                        new Commands.RefundConfirm(rfReq.id(), "MY_RF_" + prefix, rfReq.amountCents()));
+
+                var d1 = java.time.Instant.parse("2026-11-26T00:00:00Z");
+                var d2 = java.time.Instant.parse("2026-11-27T00:00:00Z");
+                var d3 = java.time.Instant.parse("2026-11-28T00:00:00Z");
+
+                var recPay = f.ops.reconcile(FINANCE, f.key(), new Commands.Reconcile(
+                        f.merchant.id(),
+                        "MYSQL-D1-" + prefix,
+                        List.of(new Commands.StatementRow("MY_TX_" + prefix, paid.amountCents(), 0, "PAYMENT", "TEST",
+                                paid.payeeRef(), null, d1.plusSeconds(3600))),
+                        d1, d2, "TEST", paid.payeeRef()));
+                yes(recPay.mismatches().isEmpty());
+                eq(recPay.status(), "MATCHED");
+                eq(recPay.comparedPayments(), 1);
+                eq(recPay.comparedRefunds(), 0);
+
+                var recRef = f.ops.reconcile(FINANCE, f.key(), new Commands.Reconcile(
+                        f.merchant.id(),
+                        "MYSQL-D2-" + prefix,
+                        List.of(new Commands.StatementRow(null, 0, rfDone.amountCents(), "REFUND", "TEST",
+                                paid.payeeRef(), "MY_RF_" + prefix, d2.plusSeconds(3600))),
+                        d2, d3, "TEST", paid.payeeRef()));
+                yes(recRef.mismatches().isEmpty());
+                eq(recRef.status(), "MATCHED");
+                eq(recRef.comparedPayments(), 0);
+                eq(recRef.comparedRefunds(), 1);
+
+                var matchedByState = db.readOnly(tx -> tx.query(Reconciliation.class,
+                        new Repository.Query(null, f.merchant.id(), "MATCHED", null, 100)));
+                yes(matchedByState.stream().anyMatch(r -> r.id().equals(recPay.id()))
+                        && matchedByState.stream().anyMatch(r -> r.id().equals(recRef.id())));
+            }
+        });
         System.out.println("RESULT passed=" + passed + " failed=" + failed + " storage=MySQL");
         if (failed > 0)
             throw new AssertionError(failures.toString());

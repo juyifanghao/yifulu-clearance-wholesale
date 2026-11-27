@@ -1,6 +1,7 @@
 package com.yifulu.market.infrastructure.json;
 
 import com.yifulu.market.domain.cart.Cart;
+import com.yifulu.market.domain.operations.Records;
 import com.yifulu.market.domain.payment.PaymentOrder;
 import com.yifulu.market.domain.payment.RefundOrder;
 import com.yifulu.market.domain.trade.CheckoutQuote;
@@ -28,6 +29,26 @@ public final class SnapshotUpcasters {
                 .register(PaymentOrder.class, defaultField("voucherDeadlineAt", null))
                 .register(PaymentOrder.class, defaultField("verificationDeadlineAt", null))
                 .register(PaymentOrder.class, defaultField("prepayRequestedAt", null))
+                .register(Records.Reconciliation.class, map -> {
+                    if (map.containsKey("comparedPayments") && map.get("comparedPayments") != null) {
+                        return map;
+                    }
+                    int fallback = map.get("comparedRows") instanceof Number n ? n.intValue() : 0;
+                    var migrated = new LinkedHashMap<>(map);
+                    migrated.put("comparedPayments", Integer.valueOf(fallback));
+                    return migrated;
+                })
+                .register(Records.Reconciliation.class, defaultField("comparedRefunds", Integer.valueOf(0)))
+                .register(Records.Reconciliation.class, map -> {
+                    Object currentStatus = map.get("status");
+                    if (currentStatus instanceof String s && !s.isBlank()) {
+                        return map;
+                    }
+                    boolean hasMismatches = map.get("mismatches") instanceof List<?> list && !list.isEmpty();
+                    var migrated = new LinkedHashMap<>(map);
+                    migrated.put("status", hasMismatches ? "MISMATCH_DETECTED" : "MATCHED");
+                    return migrated;
+                })
                 .build();
     }
 
