@@ -24,7 +24,7 @@ DEFAULT_TEST_SECRET = b"default-dev-pickup-secret-seed-00000000"
 
 def parse_env_file(path: Path) -> dict[str, str]:
     env: dict[str, str] = {}
-    for lineno, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+    for lineno, raw in enumerate(path.read_text(encoding="utf-8-sig").splitlines(), start=1):
         line = raw.strip()
         if not line or line.startswith("#"):
             continue
@@ -88,7 +88,11 @@ def check_file_outside_repo_and_mode(path: Path, errors: list[str], warnings: li
             errors.append(f"{path.name}: insecure file permissions {oct(mode)} (must be chmod 600)")
 
 
-def validate(app_env_path: Path, backup_env_path: Path | None) -> tuple[list[str], list[str]]:
+def validate(
+    app_env_path: Path,
+    backup_env_path: Path | None,
+    allow_loopback_proxy: bool = False,
+) -> tuple[list[str], list[str]]:
     errors: list[str] = []
     warnings: list[str] = []
 
@@ -179,10 +183,18 @@ def validate(app_env_path: Path, backup_env_path: Path | None) -> tuple[list[str
         )
 
     proxy_cidrs = app.get("TRUSTED_PROXY_CIDRS", "").strip()
-    if proxy_cidrs in ("127.0.0.1/32", "127.0.0.1/32,::1/128"):
-        warnings.append(
-            "TRUSTED_PROXY_CIDRS is loopback-only; valid ONLY when host-network Nginx forwards to 127.0.0.1:APP_PORT. Update if Nginx runs inside a Docker bridge network"
+    loopback_tokens = {"127.0.0.1", "127.0.0.1/32", "::1", "::1/128"}
+    cidr_items = [c.strip() for c in proxy_cidrs.split(",") if c.strip()]
+    if cidr_items and all(c in loopback_tokens for c in cidr_items):
+        loopback_msg = (
+            "TRUSTED_PROXY_CIDRS is loopback-only, which breaks client IP resolution under compose.prod.yaml "
+            "Docker bridge NAT (gateway 172.30.0.1/32); set 172.30.0.1/32 (or proxy container CIDR), "
+            "or pass --allow-loopback-proxy when running with network_mode: host / bare-metal"
         )
+        if allow_loopback_proxy:
+            warnings.append(loopback_msg)
+        else:
+            errors.append(loopback_msg)
 
     if app.get("WECHAT_PAY_ENABLED", "false").lower() == "true":
         if not app.get("WECHAT_PAY_ACCOUNTS_FILE", "").strip():
@@ -219,6 +231,10 @@ def validate(app_env_path: Path, backup_env_path: Path | None) -> tuple[list[str
             for rkey in ("RESTORE_VERIFY_JDBC_URL", "RESTORE_VERIFY_USER", "RESTORE_VERIFY_PASSWORD"):
                 if not benv.get(rkey, "").strip():
                     errors.append(f"backup env missing {rkey}")
+            if not benv.get("DATA_DIR", "").strip():
+                warnings.append("backup env missing DATA_DIR (set to match compose.prod.yaml RUNTIME_DATA_DIR)")
+            if benv.get("PII_ALLOW_PLAINTEXT_READ", "false").lower() != "false":
+                warnings.append("backup env PII_ALLOW_PLAINTEXT_READ is not 'false'")
 
     return errors, warnings
 
@@ -227,9 +243,14 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Validate production app & backup env files without printing secrets")
     parser.add_argument("--app-env", required=True, type=Path, help="Path to production app env file (e.g. /etc/yifulu/app.env)")
     parser.add_argument("--backup-env", default=None, type=Path, help="Optional path to separate off-host backup env file (e.g. /etc/yifulu/backup.env)")
+    parser.add_argument(
+        "--allow-loopback-proxy",
+        action="store_true",
+        help="Explicitly acknowledge host-network / bare-metal reverse proxy when TRUSTED_PROXY_CIDRS is 127.0.0.1/32",
+    )
     args = parser.parse_args()
 
-    errors, warnings = validate(args.app_env, args.backup_env)
+    errors, warnings = validate(args.app_env, args.backup_env, allow_loopback_proxy=args.allow_loopback_proxy)
     for w in warnings:
         print(f"[WARN] {w}")
     for err in errors:

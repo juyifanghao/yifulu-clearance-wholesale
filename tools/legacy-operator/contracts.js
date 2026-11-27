@@ -362,6 +362,32 @@ window.MARKET_CONTRACTS = {
     }
   },
   "schemas": {
+    "ApiRouterAbnormalRefundResolution": {
+      "additionalProperties": false,
+      "properties": {
+        "amountCents": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "offlineReference": {
+          "type": "string"
+        },
+        "refundId": {
+          "type": "string"
+        },
+        "refundedAt": {
+          "format": "date-time",
+          "nullable": true,
+          "type": "string"
+        }
+      },
+      "required": [
+        "refundId",
+        "offlineReference",
+        "amountCents"
+      ],
+      "type": "object"
+    },
     "ApiRouterCredentials": {
       "additionalProperties": false,
       "properties": {

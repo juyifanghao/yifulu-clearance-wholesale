@@ -16,8 +16,8 @@ public record PaymentVoucher(String id, long version, String ownerId, String mer
     public PaymentVoucher review(String financeUser, String ref, boolean approved) {
         BusinessException.require(!ownerId.equals(financeUser), "MAKER_CHECKER_REQUIRED");
         BusinessException.require(state.equals("SUBMITTED"), "VOUCHER_ALREADY_REVIEWED");
-        Checks.text(ref, "BANK_REFERENCE", 160);
+        String normalizedRef = Checks.text(ref, "BANK_REFERENCE", 160);
         return new PaymentVoucher(id, version + 1, ownerId, merchantId, paymentId, evidenceIds, payerNote,
-                approved ? "VERIFIED" : "REJECTED", financeUser, ref, submittedAt);
+                approved ? "VERIFIED" : "REJECTED", financeUser, normalizedRef, submittedAt);
     }
 }

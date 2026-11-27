@@ -55,11 +55,12 @@ public final class WechatPaymentCases {
             var p = tx.getForUpdate(PaymentOrder.class, pPeek.id());
             s.owner(a, order);
             require(order.state().equals("PENDING_PAYMENT") && p.state().equals("PENDING")
-                    && s.now().isBefore(order.expiresAt()), "ORDER_NOT_PAYABLE");
+                    && s.now().isBefore(order.expiresAt())
+                    && (simulator() || order.expiresAt().isAfter(s.now().plusSeconds(60))), "ORDER_NOT_PAYABLE");
             var user = p.ownerId().equals(actorUser.id()) ? actorUser : tx.get(UserAccount.class, p.ownerId());
             String openId = payerOpenId(user);
             require(openId != null && !openId.isBlank(), "WECHAT_LOGIN_REQUIRED");
-            var marked = p.markPrepayRequested(s.now());
+            var marked = p.markPrepayRequested(s.now(), openId);
             if (marked != p)
                 tx.save(marked, p.version());
             return new WechatPayPort.PayRequest(p.merchantId(), p.payeeRef(), out(p.id()), p.amountCents(), openId,
@@ -123,6 +124,11 @@ public final class WechatPaymentCases {
                 tx.getForUpdate(TradeOrder.class, peek.orderId());
                 var p = tx.getForUpdate(PaymentOrder.class, id);
                 validate(tx, p, fact);
+                if (p.payerOpenId().isBlank() && fact.payerOpenId() != null && !fact.payerOpenId().isBlank()) {
+                    var withOpenId = p.withPayerOpenId(fact.payerOpenId());
+                    tx.save(withOpenId, p.version());
+                    p = withOpenId;
+                }
                 boolean wasPending = !p.state().equals("SUCCEEDED");
                 var next = payments.applyFact(tx, SYSTEM, p, fact.totalCents(), fact.payeeRef(), fact.transactionId(),
                         fact.paidAt());
@@ -135,15 +141,21 @@ public final class WechatPaymentCases {
     }
     private void validate(ReadRepository tx, PaymentOrder p, WechatPayPort.PaymentFact f) {
         require(p.channel().equals("WECHAT") && p.merchantId().equals(f.merchantId())
-                && p.payeeRef().equals(f.payeeRef()) && p.amountCents() == f.totalCents() && f.currency().equals("CNY")
-                && out(p.id()).equals(f.outTradeNo()), "PAYMENT_FACT_MISMATCH");
-        if (f.tradeState().equals("SUCCESS")) {
+                && p.payeeRef().equals(f.payeeRef()) && out(p.id()).equals(f.outTradeNo())
+                && f.tradeState() != null && !f.tradeState().isBlank(), "PAYMENT_FACT_MISMATCH");
+        if ("SUCCESS".equals(f.tradeState())) {
+            require(p.amountCents() == f.totalCents() && "CNY".equals(f.currency()), "PAYMENT_FACT_MISMATCH");
             var user = tx.get(UserAccount.class, p.ownerId());
             if (user.login().startsWith("deleted_") && user.openId().isEmpty()) {
                 require(f.payerOpenId() != null && !f.payerOpenId().isBlank(), "PAYMENT_PAYER_MISMATCH");
             } else {
                 require(Objects.equals(payerOpenId(user), f.payerOpenId()), "PAYMENT_PAYER_MISMATCH");
             }
+        } else {
+            if (f.totalCents() > 0)
+                require(p.amountCents() == f.totalCents(), "PAYMENT_FACT_MISMATCH");
+            if (f.currency() != null && !f.currency().isBlank())
+                require("CNY".equals(f.currency()), "PAYMENT_FACT_MISMATCH");
         }
     }
     public void notification(String accountKey, Map<String, String> headers, String body) {
@@ -255,6 +267,7 @@ public final class WechatPaymentCases {
             require(p.channel().equals("WECHAT") && p.state().equals("SUCCEEDED"), "NOT_WECHAT_PAYMENT");
             if (r.state().equals("SUCCEEDED"))
                 return r;
+            require(!r.state().equals("ABNORMAL"), "WECHAT_REFUND_ABNORMAL");
             if (r.state().equals("REQUESTED")) {
                 var authorized = r.authorize(a.userId(), s.now());
                 tx.save(authorized, r.version());
@@ -271,11 +284,43 @@ public final class WechatPaymentCases {
             return refund;
         return sendRefund(refund);
     }
+    public RefundOrder resolveAbnormalRefund(Actor a, String idempotencyKey, String refundId, String offlineReference,
+            long amountCents, Instant refundedAt) {
+        var payload = new LinkedHashMap<String, Object>();
+        payload.put("refundId", refundId);
+        payload.put("offlineReference", offlineReference);
+        payload.put("amountCents", amountCents);
+        payload.put("refundedAt", refundedAt == null ? null : refundedAt.toString());
+        return s.write(a, "WechatAbnormalRefundResolvedOffline", idempotencyKey, payload, RefundOrder.class,
+                tx -> s.platform(tx, a, "platform.payment.verify"), tx -> {
+                    s.lockActiveUser(tx, a);
+                    String targetRefundId = Checks.text(refundId, "REFUND_ID", 100);
+                    String normalizedRef = Checks.text(offlineReference, "OFFLINE_REFUND_REF", 160);
+                    var rPeek = tx.get(RefundOrder.class, targetRefundId);
+                    tx.getForUpdate(TradeOrder.class, rPeek.orderId());
+                    var p = tx.getForUpdate(PaymentOrder.class, rPeek.paymentId());
+                    var r = tx.getForUpdate(RefundOrder.class, targetRefundId);
+                    require(p.channel().equals("WECHAT") && p.state().equals("SUCCEEDED"), "NOT_WECHAT_PAYMENT");
+                    after.requireIndependentApprover(tx, a, r);
+                    require(r.state().equals("ABNORMAL"), "REFUND_NOT_ABNORMAL");
+                    if (s.settings.liveMode())
+                        require(refundedAt != null, "INVALID_REFUND_TIME");
+                    if (refundedAt != null) {
+                        require(!refundedAt.isAfter(s.now().plusSeconds(300)), "INVALID_REFUND_TIME");
+                        require(p.paidAt() == null || !refundedAt.isBefore(p.paidAt()), "INVALID_REFUND_TIME");
+                    }
+                    Instant effectiveRefundedAt = refundedAt != null ? refundedAt : s.now();
+                    var resolved = after.applyRefundFact(tx, a, r, amountCents, normalizedRef, effectiveRefundedAt);
+                    s.emit(tx, a, "WechatAbnormalRefundResolvedOffline", resolved);
+                    return resolved;
+                });
+    }
     private RefundOrder sendRefund(RefundOrder r) {
         var request = s.uow.transact(tx -> {
             var current = tx.getForUpdate(RefundOrder.class, r.id());
             if (current.state().equals("SUCCEEDED"))
                 return null;
+            require(!current.state().equals("ABNORMAL"), "WECHAT_REFUND_ABNORMAL");
             require(current.state().equals("EXECUTING") || current.state().equals("UNKNOWN"),
                     "REFUND_APPROVAL_REQUIRED");
             var p = tx.get(PaymentOrder.class, current.paymentId());
@@ -292,9 +337,11 @@ public final class WechatPaymentCases {
         } catch (BusinessException e) {
             s.uow.transact(tx -> {
                 var current = tx.getForUpdate(RefundOrder.class, r.id());
-                if (!current.state().equals("SUCCEEDED") && !current.state().equals("UNKNOWN")) {
-                    tx.save(current.unknown(), current.version());
-                    s.emit(tx, SYSTEM, "RefundResultUnknown", current);
+                if (!current.state().equals("SUCCEEDED") && !current.state().equals("UNKNOWN")
+                        && !current.state().equals("ABNORMAL")) {
+                    var unk = current.unknown();
+                    tx.save(unk, current.version());
+                    s.emit(tx, SYSTEM, "RefundResultUnknown", unk);
                 }
                 return null;
             });
@@ -323,10 +370,17 @@ public final class WechatPaymentCases {
             }
             if (!Set.of("PROCESSING", "ABNORMAL", "CLOSED").contains(f.status()))
                 throw new BusinessException("WECHAT_REFUND_STATE_UNKNOWN");
-            if (!f.status().equals("PROCESSING") && !r.state().equals("SUCCEEDED") && !r.state().equals("UNKNOWN")) {
-                var next = r.unknown();
+            if (!f.status().equals("PROCESSING") && !r.state().equals("SUCCEEDED")
+                    && !r.state().equals("ABNORMAL")) {
+                var next = r.abnormal();
                 tx.save(next, r.version());
-                s.emit(tx, SYSTEM, "RefundResultUnknown", next);
+                audit(tx, "WechatRefundAbnormal", next);
+                s.emit(tx, SYSTEM, "WechatRefundAbnormal", next);
+                s.log.warn("wechat.refund.abnormal", Map.of(
+                        "refundId", next.id(),
+                        "orderId", next.orderId(),
+                        "paymentId", next.paymentId(),
+                        "providerStatus", f.status()));
                 return next;
             }
             return r;
@@ -407,6 +461,16 @@ public final class WechatPaymentCases {
                     failures++;
                 }
         }
-        return Map.of("checked", checked, "failures", failures);
+        int abnormalRefunds = s.uow.readOnly(tx -> tx
+                .query(RefundOrder.class, new Repository.Query(null, null, "ABNORMAL", null, 20))
+                .stream()
+                .filter(ab -> tx.find(PaymentOrder.class, ab.paymentId())
+                        .map(p -> p.channel().equals("WECHAT"))
+                        .orElse(false))
+                .mapToInt(ab -> 1)
+                .sum());
+        if (abnormalRefunds > 0)
+            s.log.warn("wechat.refund.abnormal_pending", Map.of("abnormalRefunds", abnormalRefunds));
+        return Map.of("checked", checked, "failures", failures, "abnormalRefunds", abnormalRefunds);
     }
 }

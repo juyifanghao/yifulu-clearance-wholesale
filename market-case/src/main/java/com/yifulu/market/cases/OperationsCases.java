@@ -39,19 +39,39 @@ public final class OperationsCases {
                 || (c.purpose().equals("INVOICE") && c.mediaType().equals("application/pdf") && pdf),
                 "UNSUPPORTED_FILE_TYPE");
         String checksum = s.security.hashBytes(bytes);
-        return s.write(a, "UploadEvidence", key,
-                Map.of("hash", checksum, "purpose", c.purpose(), "mediaType", c.mediaType()), Evidence.class, tx -> {
-                    if (c.purpose().equals("INVOICE")) {
-                        s.platformAny(tx, a, Set.of("platform.payment.verify", "platform.reconciliation.read"));
-                    }
-                }, tx -> {
-                    String id = s.id("file");
-                    String storage = blobs.store(id, bytes);
-                    var evidence = new Evidence(id, 0, a.userId(), c.mediaType(), checksum, bytes.length, storage,
-                            c.purpose(), s.now());
-                    tx.save(evidence, -1);
-                    return evidence;
-                });
+        String[] createdId = {null};
+        String[] createdStorage = {null};
+        try {
+            return s.write(a, "UploadEvidence", key,
+                    Map.of("hash", checksum, "purpose", c.purpose(), "mediaType", c.mediaType()), Evidence.class,
+                    tx -> {
+                        if (c.purpose().equals("INVOICE")) {
+                            s.platformAny(tx, a, Set.of("platform.payment.verify", "platform.reconciliation.read"));
+                        }
+                    }, tx -> {
+                        s.lockActiveUser(tx, a);
+                        String id = s.id("file");
+                        String storage = blobs.store(id, bytes);
+                        createdId[0] = id;
+                        createdStorage[0] = storage;
+                        var evidence = new Evidence(id, 0, a.userId(), c.mediaType(), checksum, bytes.length, storage,
+                                c.purpose(), s.now());
+                        tx.save(evidence, -1);
+                        return evidence;
+                    });
+        } catch (RuntimeException ex) {
+            if (createdId[0] != null && createdStorage[0] != null) {
+                boolean persisted = false;
+                try {
+                    persisted = s.uow.readOnly(tx -> tx.find(Evidence.class, createdId[0]).isPresent());
+                } catch (RuntimeException ignored) {
+                }
+                if (!persisted) {
+                    blobs.deleteIfExists(createdStorage[0]);
+                }
+            }
+            throw ex;
+        }
     }
     public Evidence authorizedEvidence(Actor a, String id) {
         return s.uow.readOnly(tx -> {
@@ -383,9 +403,9 @@ public final class OperationsCases {
             var page = tx.query(PaymentOrder.class,
                     new Repository.Query(null, c.merchantId(), "SUCCEEDED", pCursor, 100));
             for (var p : page) {
-                allPayments.put(p.id(), p);
                 if (matchesScope(p.channel(), p.payeeRef(), filterChannel, filterPayee)
                         && (!windowed || inWindow(p.paidAt(), periodStart, periodEnd))) {
+                    allPayments.put(p.id(), p);
                     periodPayments.add(p);
                     paymentIndex.add(p.providerTradeNo(), p.channel(), p.payeeRef(), p);
                     orderIds.add(p.orderId());

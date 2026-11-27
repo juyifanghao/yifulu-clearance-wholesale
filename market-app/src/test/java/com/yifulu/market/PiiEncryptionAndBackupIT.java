@@ -167,7 +167,8 @@ class PiiEncryptionAndBackupIT {
                             new Commands.WholesaleCreate(
                                     mer.id(), "spu-mysql-54", "sku-mysql-54", "高强密封周转箱", "GENERAL", "只", 1, 1,
                                     List.of(new WholesaleOffer.Tier(1, 3200)), "", Set.of(DeliveryMethod.SHIP), 200,
-                                    "规格说明", List.of(prodEv.id()), 50, Map.of(),
+                                    "工业级规格说明'; use 380V; DROP DATABASE fake; SELECT * FROM other_db.tbl; --",
+                                    List.of(prodEv.id()), 50, Map.of(),
                                     "SUPPLIER_DROPSHIP", sup.id(), "CX-SKU-88", 2100L),
                             WholesaleOffer.class);
                     invokeCmd(rt, reviewerAuth.token(), "listing.review",
@@ -526,7 +527,50 @@ class PiiEncryptionAndBackupIT {
                     assertNotEquals(0, dupProc.waitFor(),
                             "backup_market.py must reject BACKUP_ENCRYPTION_KEY reusing PII_KEYS");
 
-                    // 4b) 正常使用独立 BACKUP_ENCRYPTION_KEY 生成加密备份包
+                    // 4a-2) backup_market.py 严格拒绝不存在的 --data-dir 以及库内有 Evidence 但磁盘 0 证据文件的空目录
+                    ProcessBuilder missingDirPb = new ProcessBuilder(
+                            resolvePythonBinary(),
+                            repoRoot.resolve("tools/backup_market.py").toString(),
+                            "--jdbc-url", primaryJdbcUrl,
+                            "--user", user,
+                            "--password-env", "MYSQL_TEST_PASSWORD",
+                            "--data-dir", workDir.resolve("non-existent-runtime-data").toString(),
+                            "--out", workDir.resolve("backups/rejected-missing-dir.enc").toString(),
+                            "--mysql-bin", mysqlBinDir.toString());
+                    missingDirPb.directory(repoRoot.toFile());
+                    missingDirPb.environment().put("MYSQL_TEST_PASSWORD", password == null ? "" : password);
+                    missingDirPb.environment().put("PII_KEYS", "k1:" + KEY_1_HEX + ",k2:" + KEY_2_HEX);
+                    missingDirPb.environment().put("BACKUP_ENCRYPTION_KEY", BACKUP_KEY_HEX);
+                    missingDirPb.environment().put("JAVA_CLASSPATH", javaCp);
+                    Process missingDirProc = missingDirPb.start();
+                    missingDirProc.getInputStream().readAllBytes();
+                    missingDirProc.getErrorStream().readAllBytes();
+                    assertNotEquals(0, missingDirProc.waitFor(),
+                            "backup_market.py must reject non-existent --data-dir");
+
+                    Path emptyDataDir = workDir.resolve("empty-runtime-data");
+                    Files.createDirectories(emptyDataDir);
+                    ProcessBuilder zeroEvidencePb = new ProcessBuilder(
+                            resolvePythonBinary(),
+                            repoRoot.resolve("tools/backup_market.py").toString(),
+                            "--jdbc-url", primaryJdbcUrl,
+                            "--user", user,
+                            "--password-env", "MYSQL_TEST_PASSWORD",
+                            "--data-dir", emptyDataDir.toString(),
+                            "--out", workDir.resolve("backups/rejected-zero-evidence.enc").toString(),
+                            "--mysql-bin", mysqlBinDir.toString());
+                    zeroEvidencePb.directory(repoRoot.toFile());
+                    zeroEvidencePb.environment().put("MYSQL_TEST_PASSWORD", password == null ? "" : password);
+                    zeroEvidencePb.environment().put("PII_KEYS", "k1:" + KEY_1_HEX + ",k2:" + KEY_2_HEX);
+                    zeroEvidencePb.environment().put("BACKUP_ENCRYPTION_KEY", BACKUP_KEY_HEX);
+                    zeroEvidencePb.environment().put("JAVA_CLASSPATH", javaCp);
+                    Process zeroEvidenceProc = zeroEvidencePb.start();
+                    zeroEvidenceProc.getInputStream().readAllBytes();
+                    zeroEvidenceProc.getErrorStream().readAllBytes();
+                    assertNotEquals(0, zeroEvidenceProc.waitFor(),
+                            "backup_market.py must fail when DB has Evidence records but private-evidence blobs are missing");
+
+                    // 4b) 正常使用独立 BACKUP_ENCRYPTION_KEY 生成加密备份包（含字面量 '; use 380V; DROP DATABASE fake;' 商品说明）
                     ProcessBuilder backupPb = new ProcessBuilder(
                             resolvePythonBinary(),
                             repoRoot.resolve("tools/backup_market.py").toString(),
@@ -571,7 +615,11 @@ class PiiEncryptionAndBackupIT {
                             "CREATE TABLE t(id INT);\nUSE`mysql`;\n",
                             "/*!40000 CREATE DATABASE evil_escape_db */;\n",
                             "SELECT 1; DROP SCHEMA mysql;\n",
-                            "\\! echo escaped\n");
+                            "\\! echo escaped\n",
+                            "SELECT * FROM other_db.aggregate_snapshot;\n",
+                            "INSERT INTO `other_db`.`tbl` VALUES (1);\n",
+                            "CREATE /* comment_bypass */ DATABASE evil_comment_db;\n",
+                            "SET sql_mode='NO_BACKSLASH_ESCAPES';\n");
                     int idx = 0;
                     for (String badSql : maliciousSqlPayloads) {
                         Path forgedEnc = buildForgedEncryptedBundle(
@@ -694,7 +742,54 @@ class PiiEncryptionAndBackupIT {
                         assertEquals(424242, rs.getInt(1));
                     }
 
-                    // 4e) 使用专用最小权限账号（不加 --allow-privileged-test-user）+ 多密钥 PII_KEYS 完成恢复演练闭环
+                    // 4e-pre) RestoreIntegrityVerifier 在 PII_KEYS 配置且 PII_ALLOW_PLAINTEXT_READ=false 时必须拦截含未加密明文敏感行的归档
+                    String unencryptedSensitiveDump = "CREATE TABLE `aggregate_snapshot` ("
+                            + "`aggregate_type` varchar(80) NOT NULL,"
+                            + "`aggregate_id` varchar(100) NOT NULL,"
+                            + "`owner_id` varchar(100) NOT NULL DEFAULT '',"
+                            + "`merchant_id` varchar(100) NOT NULL DEFAULT '',"
+                            + "`aggregate_state` varchar(80) NOT NULL DEFAULT '',"
+                            + "`version` bigint NOT NULL,"
+                            + "`payload` longtext NOT NULL,"
+                            + "`payload_schema_version` int NOT NULL DEFAULT 1,"
+                            + "PRIMARY KEY (`aggregate_type`,`aggregate_id`)"
+                            + ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;\n"
+                            + "INSERT INTO `aggregate_snapshot` VALUES ('PickupPoint','pp_plain_leak','','mer_1','ACTIVE',0,"
+                            + "'{\"id\":\"pp_plain_leak\",\"version\":0,\"merchantId\":\"mer_1\",\"name\":\"明文点; use 380V\","
+                            + "\"address\":\"明文路1号\",\"contactPhone\":\"13500001111\",\"businessHours\":\"09:00-18:00\","
+                            + "\"enabled\":true,\"updatedAt\":\"2026-01-01T00:00:00Z\"}',2);\n";
+                    Path forgedPlainPiiEnc = buildForgedEncryptedBundle(
+                            workDir.resolve("forged-plain-pii.enc"),
+                            unencryptedSensitiveDump,
+                            emptyGzipTarBytes(),
+                            validBackupKey,
+                            codec);
+                    ProcessBuilder plainRejectPb = new ProcessBuilder(
+                            resolvePythonBinary(),
+                            repoRoot.resolve("tools/restore_verify.py").toString(),
+                            "--backup", forgedPlainPiiEnc.toString(),
+                            "--restore-jdbc-url", primaryJdbcUrl,
+                            "--restore-user", leastPrivUser,
+                            "--password-env", "RESTORE_VERIFY_PASSWORD",
+                            "--temp-schema", restoreDb,
+                            "--mysql-bin", mysqlBinDir.toString());
+                    plainRejectPb.directory(repoRoot.toFile());
+                    var prEnv = plainRejectPb.environment();
+                    prEnv.put("RESTORE_VERIFY_PASSWORD", leastPrivPass);
+                    prEnv.remove("JDBC_URL");
+                    prEnv.remove("DB_USER");
+                    prEnv.remove("DB_PASSWORD");
+                    prEnv.put("BACKUP_ENCRYPTION_KEY", BACKUP_KEY_HEX);
+                    prEnv.put("PII_KEYS", "k1:" + KEY_1_HEX + ",k2:" + KEY_2_HEX);
+                    prEnv.put("PII_ALLOW_PLAINTEXT_READ", "false");
+                    prEnv.put("JAVA_CLASSPATH", javaCp);
+                    Process prProc = plainRejectPb.start();
+                    prProc.getInputStream().readAllBytes();
+                    prProc.getErrorStream().readAllBytes();
+                    assertNotEquals(0, prProc.waitFor(),
+                            "restore_verify.py must reject unencrypted sensitive rows when PII_ALLOW_PLAINTEXT_READ=false");
+
+                    // 4e) 使用专用最小权限账号（不加 --allow-privileged-test-user）+ 多密钥 PII_KEYS + PII_ALLOW_PLAINTEXT_READ=false 完成恢复演练闭环
                     ProcessBuilder restorePb = new ProcessBuilder(
                             resolvePythonBinary(),
                             repoRoot.resolve("tools/restore_verify.py").toString(),
@@ -713,6 +808,7 @@ class PiiEncryptionAndBackupIT {
                     rEnv.put("BACKUP_ENCRYPTION_KEY", BACKUP_KEY_HEX);
                     rEnv.put("PII_KEYS", "k1:" + KEY_1_HEX + ",k2:" + KEY_2_HEX);
                     rEnv.remove("PII_ACTIVE_KEY_ID");
+                    rEnv.put("PII_ALLOW_PLAINTEXT_READ", "false");
                     rEnv.put("LIVE_MODE", "false");
                     rEnv.put("PICKUP_SECRET", "wt54-it-pickup-secret-not-for-prod-0123456789abcdef");
                     rEnv.put("JAVA_CLASSPATH", javaCp);

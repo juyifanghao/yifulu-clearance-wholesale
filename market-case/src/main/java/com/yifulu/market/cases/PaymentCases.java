@@ -147,20 +147,24 @@ public final class PaymentCases {
     public PaymentVoucher verifyBank(Actor a, String key, Commands.BankVerify c) {
         return s.write(a, "VerifyBankReceipt", key, c, PaymentVoucher.class,
                 tx -> s.platform(tx, a, "platform.payment.verify"), tx -> {
+                    Checks.notNull(c, "BANK_VERIFY");
+                    String bankRef = Checks.text(c.bankReference(), "BANK_REFERENCE", 160);
                     var voucherPeek = tx.get(PaymentVoucher.class, c.voucherId());
                     var paymentPeek = tx.get(PaymentOrder.class, voucherPeek.paymentId());
                     tx.getForUpdate(UserAccount.class, paymentPeek.ownerId());
-                    tx.getForUpdate(TradeOrder.class, paymentPeek.orderId());
+                    var order = tx.getForUpdate(TradeOrder.class, paymentPeek.orderId());
                     var payment = tx.getForUpdate(PaymentOrder.class, voucherPeek.paymentId());
                     var voucher = tx.getForUpdate(PaymentVoucher.class, c.voucherId());
                     require(payment.channel().equals("BANK"), "NOT_BANK_PAYMENT");
                     require(!payment.ownerId().equals(a.userId()) && !s.isMerchantMember(tx, a, payment.merchantId()),
                             "MAKER_CHECKER_REQUIRED");
-                    var next = voucher.review(a.userId(), c.bankReference(), c.approve());
+                    var next = voucher.review(a.userId(), bankRef, c.approve());
                     if (c.approve()) {
-                        require(c.receivedAt() != null && !c.receivedAt().isAfter(s.now().plusSeconds(300)),
+                        require(c.receivedAt() != null
+                                && !c.receivedAt().isAfter(s.now().plusSeconds(300))
+                                && !c.receivedAt().isBefore(order.createdAt().minusSeconds(300)),
                                 "INVALID_BANK_RECEIVED_TIME");
-                        applyFact(tx, a, payment, c.amountCents(), c.payeeRef(), c.bankReference(), c.receivedAt());
+                        applyFact(tx, a, payment, c.amountCents(), c.payeeRef(), bankRef, c.receivedAt());
                     } else {
                         require(!payment.state().equals("SUCCEEDED"), "PAYMENT_ALREADY_CONFIRMED");
                     }
@@ -173,9 +177,9 @@ public final class PaymentCases {
         return s.write(a, "ClaimBankPayment", key, c, PaymentOrder.class,
                 tx -> s.platform(tx, a, "platform.payment.verify"), tx -> {
                     Checks.notNull(c, "BANK_CLAIM");
+                    String bankReference = Checks.text(c.bankReference(), "BANK_REFERENCE", 160);
                     require(s.settings.bankTransferEnabled(), "BANK_CHANNEL_DISABLED");
                     String orderId = Checks.text(c.orderId(), "ORDER_ID", 100);
-                    String bankReference = Checks.text(c.bankReference(), "BANK_REFERENCE", 160);
                     String normalizedNote = null;
                     if (c.note() != null && !c.note().isBlank()) {
                         normalizedNote = Checks.text(c.note(), "NOTE", 500);
@@ -193,11 +197,15 @@ public final class PaymentCases {
                     boolean wasSucceeded = existing.isPresent() && existing.get().state().equals("SUCCEEDED");
                     PaymentOrder confirmed;
                     if (existing.isPresent()) {
-                        require(existing.get().channel().equals("BANK"), "NOT_BANK_PAYMENT");
-                        if (!wasSucceeded) {
-                            require(!hasSubmittedVoucher(tx, existing.get()), "VOUCHER_REVIEW_REQUIRED");
+                        var targetPayment = existing.get();
+                        if (!targetPayment.channel().equals("BANK")) {
+                            require(targetPayment.state().equals("CLOSED"), "NOT_BANK_PAYMENT");
+                            targetPayment = targetPayment.switchClosedChannelToBank();
+                            tx.save(targetPayment, existing.get().version());
+                        } else if (!wasSucceeded) {
+                            require(!hasSubmittedVoucher(tx, targetPayment), "VOUCHER_REVIEW_REQUIRED");
                         }
-                        confirmed = applyFact(tx, a, existing.get(), c.amountCents(), c.payeeRef(), bankReference,
+                        confirmed = applyFact(tx, a, targetPayment, c.amountCents(), c.payeeRef(), bankReference,
                                 c.receivedAt());
                     } else {
                         require(Set.of("PENDING_PAYMENT", "CLOSING", "CANCELLED").contains(order.state())
@@ -221,19 +229,20 @@ public final class PaymentCases {
         return s.write(a, "ConfirmTestPayment", key, c, PaymentOrder.class,
                 tx -> s.platform(tx, a, "platform.payment.verify"), tx -> {
                     require(!s.settings.liveMode() && s.settings.testPaymentEnabled(), "TEST_CHANNEL_DISABLED");
+                    String tradeNo = Checks.text(c.providerTradeNo(), "EXTERNAL_TRANSACTION", 160);
                     var pPeek = tx.get(PaymentOrder.class, c.paymentId());
                     tx.getForUpdate(UserAccount.class, pPeek.ownerId());
                     tx.getForUpdate(TradeOrder.class, pPeek.orderId());
                     var p = tx.getForUpdate(PaymentOrder.class, c.paymentId());
                     require(p.channel().equals("TEST"), "NOT_TEST_PAYMENT");
-                    return applyFact(tx, a, p, c.amountCents(), c.payeeRef(), c.providerTradeNo(), s.now());
+                    return applyFact(tx, a, p, c.amountCents(), c.payeeRef(), tradeNo, s.now());
                 });
     }
     /** 仅接收已经由可信适配器验证的事实；不提供任意前端调用入口。 */
     PaymentOrder applyFact(Repository tx, Actor a, PaymentOrder p, long amount, String payee, String external,
             Instant paidAt) {
+        external = Checks.text(external, "EXTERNAL_TRANSACTION", 160);
         require(amount == p.amountCents() && p.payeeRef().equals(payee), "PAYMENT_FACT_MISMATCH");
-        Checks.text(external, "EXTERNAL_TRANSACTION", 160);
         var order = tx.getForUpdate(TradeOrder.class, p.orderId());
         p = tx.getForUpdate(PaymentOrder.class, p.id());
         tx.claim("paymentProvider", s.security.hash(p.channel() + ":" + payee + ":" + external), p.id());

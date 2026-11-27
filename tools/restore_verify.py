@@ -5,7 +5,7 @@ AES-256-GCM 解密 -> 清单 SHA-256 校验 -> SHOW GRANTS 最小权限门禁 ->
 
 推荐专用最小权限演练账号配置（MySQL 8.0+）：
     CREATE USER 'yifulu_restore_drill'@'%' IDENTIFIED BY '<strong-random-password>';
-    GRANT ALL PRIVILEGES ON `yifulu_rv_%`.* TO 'yifulu_restore_drill'@'%';
+    GRANT ALL PRIVILEGES ON `yifulu\_rv\_%`.* TO 'yifulu_restore_drill'@'%';
 """
 from __future__ import annotations
 
@@ -35,15 +35,13 @@ TEMP_SCHEMA_RE = re.compile(r"^yifulu_rv_[a-z0-9_]+_restore_verify_test$")
 GRANT_LINE_RE = re.compile(r"^\s*GRANT\s+(.+?)\s+ON\s+(.+?)\s+TO\s+(.+?)\s*$", re.IGNORECASE)
 OBJECT_PREFIX_RE = re.compile(r"^(?:TABLE|FUNCTION|PROCEDURE)\s+", re.IGNORECASE)
 ALLOWED_GRANT_DB_RE = re.compile(r"yifulu(?:\\_|_)rv(?:\\_|_)(?:\\[_%]|[a-z0-9_%])+", re.IGNORECASE)
-MYSQL_CLIENT_ESCAPE_RE = re.compile(r"^\s*\\[u.!]")
-FORBIDDEN_SQL_STMT_RE = re.compile(
-    r"(?:^|;|\*/)\s*(?:USE(?:\s+|`)|(?:CREATE|DROP)\s+(?:DATABASE|SCHEMA)\b)",
-    re.IGNORECASE,
-)
-FORBIDDEN_CONDITIONAL_SQL_RE = re.compile(
-    r"/\*!\d*\s*(?:USE(?:\s+|`)|(?:CREATE|DROP)\s+(?:DATABASE|SCHEMA)\b)",
-    re.IGNORECASE,
-)
+SQUOTE_SCAN_RE = re.compile(r"[\\']")
+DQUOTE_SCAN_RE = re.compile(r'[\\"]')
+BACKTICK_SCAN_RE = re.compile(r"`")
+SQL_VAR_RE = re.compile(r"@+[A-Za-z0-9_.$]*")
+SQL_HEX_RE = re.compile(r"0[xX][0-9a-fA-F]+(?![A-Za-z0-9_$])")
+SQL_NUM_RE = re.compile(r"(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?(?![A-Za-z0-9_$])")
+SQL_WORD_RE = re.compile(r"[A-Za-z0-9_$]+")
 STANDARD_MYSQL_BINS = [
     Path("D:/develop/mysql-8.0.31-winx64/bin"),
     Path("C:/Program Files/MySQL/MySQL Server 8.0/bin"),
@@ -222,12 +220,208 @@ def write_mysql_defaults_file(path: Path, host: str, port: int, user: str, passw
 
 
 def validate_sql_dump_safety(sql_path: Path) -> None:
+    mode = "NORMAL"  # NORMAL | SQUOTE | DQUOTE | BACKTICK | BLOCK_COMMENT
+    in_conditional = False
+    prev2: tuple[str, str] | None = None
+    prev1: tuple[str, str] | None = None
+    saw_sql_mode = False
+    squote_tail = ""
+    dquote_tail = ""
+
+    def push_token(kind: str, upper_val: str, line_no: int) -> None:
+        nonlocal prev2, prev1, saw_sql_mode
+        if kind == "SEMI":
+            prev2 = None
+            prev1 = None
+            saw_sql_mode = False
+            return
+        if kind in ("WORD", "VAR") and "SQL_MODE" in upper_val:
+            saw_sql_mode = True
+        if saw_sql_mode and ("NO_BACKSLASH_ESCAPES" in upper_val or "ANSI_QUOTES" in upper_val):
+            raise ValueError(f"Forbidden SQL_MODE override at line {line_no}")
+        if kind == "WORD" and upper_val == "USE":
+            raise ValueError(f"Forbidden cross-database SQL statement (USE) at line {line_no}")
+        if kind == "WORD" and upper_val in ("DATABASE", "SCHEMA"):
+            if prev1 in (
+                ("WORD", "CREATE"),
+                ("WORD", "DROP"),
+                ("WORD", "ALTER"),
+                ("WORD", "RENAME"),
+            ) or (prev2 == ("WORD", "CREATE") and prev1 == ("WORD", "REPLACE")):
+                raise ValueError(f"Forbidden cross-database SQL statement ({prev1[1]} {upper_val}) at line {line_no}")
+        if kind == "WORD" and upper_val in ("OUTFILE", "DUMPFILE") and prev1 == ("WORD", "INTO"):
+            raise ValueError(f"Forbidden SQL INTO {upper_val} clause at line {line_no}")
+        if kind == "WORD" and upper_val in ("DATA", "XML") and prev1 == ("WORD", "LOAD"):
+            raise ValueError(f"Forbidden SQL LOAD {upper_val} statement at line {line_no}")
+        if kind == "WORD" and upper_val in ("GRANT", "REVOKE") and prev1 is None:
+            raise ValueError(f"Forbidden SQL {upper_val} statement at line {line_no}")
+        if prev1 is not None and prev1[0] == "DOT":
+            left_is_ident = prev2 is not None and prev2[0] in ("WORD", "BACKTICK", "DQUOTE")
+            right_is_ident = kind in ("WORD", "BACKTICK", "DQUOTE", "STAR")
+            if left_is_ident or right_is_ident:
+                raise ValueError(f"Forbidden cross-database SQL object reference at line {line_no}")
+        prev2 = prev1
+        prev1 = (kind, upper_val)
+
     with sql_path.open("r", encoding="utf-8", errors="replace") as sql_fh:
         for line_no, line in enumerate(sql_fh, start=1):
-            if MYSQL_CLIENT_ESCAPE_RE.match(line):
-                raise ValueError(f"Forbidden mysql client escape command at line {line_no}: {line.strip()}")
-            if FORBIDDEN_SQL_STMT_RE.search(line) or FORBIDDEN_CONDITIONAL_SQL_RE.search(line):
-                raise ValueError(f"Forbidden cross-database SQL statement at line {line_no}: {line.strip()}")
+            i = 0
+            n = len(line)
+            while i < n:
+                if mode == "BLOCK_COMMENT":
+                    end_idx = line.find("*/", i)
+                    if end_idx < 0:
+                        break
+                    i = end_idx + 2
+                    mode = "NORMAL"
+                    continue
+                if mode == "SQUOTE":
+                    m = SQUOTE_SCAN_RE.search(line, i)
+                    if m is None:
+                        if saw_sql_mode:
+                            squote_tail = (squote_tail + line[i:])[-64:]
+                        break
+                    pos = m.start()
+                    if saw_sql_mode:
+                        squote_tail = (squote_tail + line[i:pos])[-64:]
+                    if line[pos] == "\\":
+                        if pos + 1 < n:
+                            if saw_sql_mode:
+                                squote_tail = (squote_tail + line[pos : pos + 2])[-64:]
+                            i = pos + 2
+                            continue
+                        i = n
+                        break
+                    if pos + 1 < n and line[pos + 1] == "'":
+                        i = pos + 2
+                        continue
+                    push_token("SQUOTE", squote_tail.upper() if saw_sql_mode else "", line_no)
+                    squote_tail = ""
+                    mode = "NORMAL"
+                    i = pos + 1
+                    continue
+                if mode == "DQUOTE":
+                    m = DQUOTE_SCAN_RE.search(line, i)
+                    if m is None:
+                        dquote_tail = (dquote_tail + line[i:])[-64:]
+                        break
+                    pos = m.start()
+                    dquote_tail = (dquote_tail + line[i:pos])[-64:]
+                    if line[pos] == "\\":
+                        if pos + 1 < n:
+                            dquote_tail = (dquote_tail + line[pos : pos + 2])[-64:]
+                            i = pos + 2
+                            continue
+                        i = n
+                        break
+                    if pos + 1 < n and line[pos + 1] == '"':
+                        i = pos + 2
+                        continue
+                    push_token("DQUOTE", dquote_tail.upper(), line_no)
+                    dquote_tail = ""
+                    mode = "NORMAL"
+                    i = pos + 1
+                    continue
+                if mode == "BACKTICK":
+                    m = BACKTICK_SCAN_RE.search(line, i)
+                    if m is None:
+                        break
+                    pos = m.start()
+                    if pos + 1 < n and line[pos + 1] == "`":
+                        i = pos + 2
+                        continue
+                    push_token("BACKTICK", "", line_no)
+                    mode = "NORMAL"
+                    i = pos + 1
+                    continue
+
+                ch = line[i]
+                if ch.isspace():
+                    i += 1
+                    continue
+                if in_conditional and line.startswith("*/", i):
+                    in_conditional = False
+                    i += 2
+                    continue
+                if ch == "#":
+                    break
+                if line.startswith("--", i) and (i + 2 >= n or line[i + 2].isspace() or ord(line[i + 2]) < 32):
+                    break
+                if line.startswith("/*", i):
+                    after_open = i + 2
+                    is_bang = after_open < n and line[after_open] == "!"
+                    is_maria_bang = (
+                        after_open + 1 < n and line[after_open] in ("M", "m") and line[after_open + 1] == "!"
+                    )
+                    if is_bang or is_maria_bang:
+                        if in_conditional:
+                            raise ValueError(f"Nested SQL conditional comment at line {line_no}")
+                        j = after_open + (1 if is_bang else 2)
+                        while j < n and line[j].isdigit():
+                            j += 1
+                        in_conditional = True
+                        i = j
+                        continue
+                    mode = "BLOCK_COMMENT"
+                    i = after_open
+                    continue
+                if ch == "'":
+                    mode = "SQUOTE"
+                    squote_tail = ""
+                    i += 1
+                    continue
+                if ch == '"':
+                    mode = "DQUOTE"
+                    dquote_tail = ""
+                    i += 1
+                    continue
+                if ch == "`":
+                    mode = "BACKTICK"
+                    i += 1
+                    continue
+                if ch == "\\":
+                    raise ValueError(f"Forbidden mysql client escape command at line {line_no}")
+                if ch == "@":
+                    vm = SQL_VAR_RE.match(line, i)
+                    assert vm is not None
+                    push_token("VAR", vm.group(0).upper(), line_no)
+                    i = vm.end()
+                    continue
+                if ch.isdigit() or (
+                    ch == "."
+                    and i + 1 < n
+                    and line[i + 1].isdigit()
+                    and (prev1 is None or prev1[0] not in ("WORD", "BACKTICK", "DQUOTE"))
+                ):
+                    hm = SQL_HEX_RE.match(line, i)
+                    if hm is not None:
+                        push_token("NUM", hm.group(0).upper(), line_no)
+                        i = hm.end()
+                        continue
+                    nm = SQL_NUM_RE.match(line, i)
+                    if nm is not None:
+                        push_token("NUM", nm.group(0).upper(), line_no)
+                        i = nm.end()
+                        continue
+                wm = SQL_WORD_RE.match(line, i)
+                if wm is not None:
+                    push_token("WORD", wm.group(0).upper(), line_no)
+                    i = wm.end()
+                    continue
+                if ch == ".":
+                    push_token("DOT", ".", line_no)
+                elif ch == "*":
+                    push_token("STAR", "*", line_no)
+                elif ch == ";":
+                    push_token("SEMI", ";", line_no)
+                else:
+                    push_token("OTHER", ch, line_no)
+                i += 1
+
+    if prev1 is not None and prev1[0] == "DOT" and prev2 is not None and prev2[0] in ("WORD", "BACKTICK", "DQUOTE"):
+        raise ValueError("Forbidden trailing cross-database dot reference at EOF")
+    if mode != "NORMAL" or in_conditional:
+        raise ValueError(f"Unterminated SQL lexical construct at EOF (mode={mode}, conditional={in_conditional})")
 
 
 def extract_and_verify_bundle(bundle_zip: Path, work_dir: Path) -> tuple[dict, Path, Path]:
@@ -386,7 +580,7 @@ def verify_mysql_least_privilege(
         if match is None:
             raise RuntimeError(
                 f"Restore user holds unrecognized or MySQL role grant ({line}). "
-                "Fail-closed allowlist permits ONLY `GRANT USAGE ON *.*` and `GRANT ... ON \\`yifulu_rv_%\\`.*`."
+                "Fail-closed allowlist permits ONLY `GRANT USAGE ON *.*` and `GRANT ... ON \\`yifulu\\_rv\\_%\\`.*`."
             )
         privs = {item.strip().upper() for item in match.group(1).split(",") if item.strip()}
         if not privs:
@@ -413,13 +607,13 @@ def verify_mysql_least_privilege(
             if not ALLOWED_GRANT_DB_RE.fullmatch(db_pattern):
                 raise RuntimeError(
                     f"Restore user holds grant outside `yifulu_rv_*` allowlist on {db_pattern!r} ({line}). "
-                    "Use a dedicated least-privilege MySQL account granted ONLY `ALL PRIVILEGES ON \\`yifulu_rv_%\\`.*`."
+                    "Use a dedicated least-privilege MySQL account granted ONLY `ALL PRIVILEGES ON \\`yifulu\\_rv\\_%\\`.*`."
                 )
             for protected_db in sorted(protected_databases):
                 if protected_db and mysql_grant_db_matches(db_pattern, protected_db):
                     raise RuntimeError(
                         f"Restore user holds privileges on protected database {protected_db!r} via ({line}). "
-                        "Use a dedicated least-privilege MySQL account granted ONLY `ALL PRIVILEGES ON \\`yifulu_rv_%\\`.*`."
+                        "Use a dedicated least-privilege MySQL account granted ONLY `ALL PRIVILEGES ON \\`yifulu\\_rv\\_%\\`.*`."
                     )
     return grant_lines
 
@@ -430,7 +624,7 @@ def main() -> int:
         epilog=(
             "Recommended least-privilege MySQL setup:\n"
             "  CREATE USER 'yifulu_restore_drill'@'%' IDENTIFIED BY '<strong-random-password>';\n"
-            "  GRANT ALL PRIVILEGES ON `yifulu_rv_%`.* TO 'yifulu_restore_drill'@'%';"
+            "  GRANT ALL PRIVILEGES ON `yifulu\\_rv\\_%`.* TO 'yifulu_restore_drill'@'%';"
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )

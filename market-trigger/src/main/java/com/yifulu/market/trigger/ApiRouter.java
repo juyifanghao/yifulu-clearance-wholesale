@@ -17,6 +17,7 @@ public final class ApiRouter {
 
     private static final int AUTH_IP_LIMIT_PER_MIN = 60;
     private static final int AUTH_ACCOUNT_LIMIT_PER_MIN = 15;
+    private static final int MAX_AUTH_ACCOUNT_FAILURES = 20;
     private static final int SUPPLIER_ID_LIMIT_PER_MIN = 120;
     private static final int SUPPLIER_IP_CEILING_PER_MIN = 180;
     private static final int SUPPLIER_BLANK_IP_LIMIT_PER_MIN = 30;
@@ -90,6 +91,9 @@ public final class ApiRouter {
 
     public record RefundReference(String refundId) {}
 
+    public record AbnormalRefundResolution(
+            String refundId, String offlineReference, long amountCents, Instant refundedAt) {}
+
     public record ReencryptPiiRequest(Integer batchLimit) {}
 
     /** 仅演示：outcome=SUCCESS|CLOSED|FAIL|PAYERROR。 */
@@ -98,6 +102,7 @@ public final class ApiRouter {
     private final Map<String, CommandSpec<?>> handlers = new LinkedHashMap<>();
     private final LruRateLimiter authIpLimits;
     private final LruRateLimiter authAccountLimits;
+    private final LruRateLimiter.SlidingFailureBucket authAccountFailureLimiter;
     private final LruRateLimiter supplierShipLimits;
     private final LruRateLimiter supplierShipIpLimits;
     private final LruRateLimiter supplierShipBlankIpLimits;
@@ -130,6 +135,7 @@ public final class ApiRouter {
         this.jobs = jobs;
         this.authIpLimits = new LruRateLimiter(s.clock);
         this.authAccountLimits = new LruRateLimiter(s.clock);
+        this.authAccountFailureLimiter = new LruRateLimiter.SlidingFailureBucket(s.clock, FAILURE_WINDOW_MS);
         this.supplierShipLimits = new LruRateLimiter(s.clock);
         this.supplierShipIpLimits = new LruRateLimiter(s.clock);
         this.supplierShipBlankIpLimits = new LruRateLimiter(s.clock);
@@ -361,9 +367,10 @@ public final class ApiRouter {
                     var c = s.codec.decode(r.body(), Credentials.class);
                     if (c == null)
                         throw new IllegalArgumentException("Invalid credentials payload");
-                    String loginKey = ipKey + "|" + normalizeLoginKey(c.login());
+                    String normLogin = normalizeLoginKey(c.login());
+                    String loginKey = ipKey + "|" + normLogin;
                     authAccountLimits.acquire(loginKey, AUTH_ACCOUNT_LIMIT_PER_MIN);
-                    result = identity.login(c.login(), c.password());
+                    result = authenticateUserWithProtection(normLogin, c.login(), c.password());
                 } else if (r.method().equals("POST") && r.path().equals("/api/auth/wechat")) {
                     result = identity.wechat(s.codec.decode(r.body(), WechatCode.class).code());
                 } else if (r.method().equals("POST") && r.path().equals("/api/auth/logout")) {
@@ -463,6 +470,13 @@ public final class ApiRouter {
                         result = wechat.close(actor, s.codec.decode(r.body(), PaymentReference.class).paymentId());
                     case "/api/wechat/refund" -> result = wechat.executeRefund(actor,
                             s.codec.decode(r.body(), RefundReference.class).refundId());
+                    case "/api/wechat/refund-abnormal-resolve" -> {
+                        var c = s.codec.decode(r.body(), AbnormalRefundResolution.class);
+                        if (c == null)
+                            throw new IllegalArgumentException("Missing abnormal refund resolution payload");
+                        result = wechat.resolveAbnormalRefund(actor, r.headers().get("idempotency-key"),
+                                c.refundId(), c.offlineReference(), c.amountCents(), c.refundedAt());
+                    }
                     default -> throw new BusinessException("NOT_FOUND");
                 }
                 return completeSuccess(r, actorId, requestId, startNanos, ok(result, requestId));
@@ -591,7 +605,9 @@ public final class ApiRouter {
                 });
                 return completeSuccess(r, actorId, requestId, startNanos,
                         ok(Map.of("expiredOrders", jobs.expire(), "deliveredEvents", jobs.dispatch(), "wechatSweep",
-                                wechat != null ? wechat.sweep() : Map.of("checked", 0, "failures", 0),
+                                wechat != null
+                                        ? wechat.sweep()
+                                        : Map.of("checked", 0, "failures", 0, "abnormalRefunds", 0),
                                 "wechatShippingSweep",
                                 wechatShipping != null
                                         ? wechatShipping.sweep()
@@ -674,6 +690,26 @@ public final class ApiRouter {
             var fields = requestFields(requestId, r, actorId, 500, "INTERNAL_ERROR", startNanos);
             s.log.error("http.internal_error", fields, e);
             return withRequestId(error(500, "INTERNAL_ERROR", requestId), requestId);
+        }
+    }
+
+    private Object authenticateUserWithProtection(String normLogin, String rawLogin, String rawPassword) {
+        if (normLogin.isEmpty()) {
+            return identity.login(rawLogin, rawPassword);
+        }
+        var permit = authAccountFailureLimiter.reserve("acct:" + normLogin, MAX_AUTH_ACCOUNT_FAILURES);
+        boolean authFailed = false;
+        try {
+            return identity.login(rawLogin, rawPassword);
+        } catch (BusinessException ex) {
+            if ("INVALID_CREDENTIALS".equals(ex.code()) || "ACCOUNT_DISABLED".equals(ex.code())) {
+                authFailed = true;
+            }
+            throw ex;
+        } finally {
+            if (!authFailed) {
+                permit.release();
+            }
         }
     }
 
@@ -855,7 +891,8 @@ public final class ApiRouter {
         if (value instanceof Map<?, ?> map) {
             var result = new LinkedHashMap<String, Object>();
             map.forEach((k, v) -> {
-                if (!Set.of("passwordHash", "openId", "pickupHash", "storageKey", "resultJson", "apiKeyHash")
+                if (!Set.of("passwordHash", "openId", "payerOpenId", "pickupHash", "storageKey", "resultJson",
+                        "apiKeyHash")
                         .contains(k))
                     result.put((String) k, sanitize(v));
             });

@@ -18,6 +18,7 @@ clients/admin-web/tsconfig.tsbuildinfo
 market-app/src/main/resources/static/console/
 *.pem
 *.key
+*.enc
 *.p12
 *.pfx
 *.jks
@@ -28,3 +29,5 @@ verification/results/
 FILE_MANIFEST.json
 **/demo-accounts.json
 **/demo-bootstrap.json
+**/wechat-accounts.json
+!**/wechat-accounts.example.json

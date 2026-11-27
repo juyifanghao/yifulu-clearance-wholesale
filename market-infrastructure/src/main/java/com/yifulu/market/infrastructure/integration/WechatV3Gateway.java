@@ -7,6 +7,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.security.*;
 import java.time.*;
+import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
 import static com.yifulu.market.types.BusinessException.require;
@@ -172,11 +173,12 @@ public final class WechatV3Gateway implements WechatPayPort {
     }
     public Prepay prepay(PayRequest request) {
         var a = account(request.merchantId(), request.payeeRef());
-        require(request.expiresAt().isAfter(clock.instant()), "ORDER_NOT_PAYABLE");
+        require(request.expiresAt().isAfter(clock.instant().plusSeconds(60)), "ORDER_NOT_PAYABLE");
         var payload = parties(a, true);
         payload.put("description", request.description());
         payload.put("out_trade_no", token(request.outTradeNo()));
-        payload.put("time_expire", request.expiresAt().truncatedTo(ChronoUnit.SECONDS).toString());
+        payload.put("time_expire", DateTimeFormatter.ISO_OFFSET_DATE_TIME
+                .format(request.expiresAt().truncatedTo(ChronoUnit.SECONDS).atOffset(ZoneOffset.ofHours(8))));
         payload.put("notify_url", a.spec().paymentNotifyUrl());
         payload.put("amount", Map.of("total", request.amountCents(), "currency", "CNY"));
         payload.put("payer", Map.of(a.spec().mode().equals("DIRECT") ? "openid" : "sub_openid", request.openId()));
@@ -243,12 +245,19 @@ public final class WechatV3Gateway implements WechatPayPort {
             require(c.mchId().equals(d.get("sp_mchid")) && c.subMchId().equals(d.get("sub_mchid"))
                     && c.appId().equals(d.get("sub_appid")), "WECHAT_ACCOUNT_MISMATCH");
         String state = string(d, "trade_state");
-        var amount = map(d.get("amount"));
+        boolean succeeded = state.equals("SUCCESS");
+        Map<String, Object> amount = d.get("amount") instanceof Map<?, ?>
+                ? map(d.get("amount"))
+                : (succeeded ? map(d.get("amount")) : Map.of());
+        long totalCents = (succeeded || amount.get("total") != null) ? number(amount, "total") : -1L;
+        String currency = (succeeded || (amount.get("currency") instanceof String cs && !cs.isBlank()))
+                ? string(amount, "currency")
+                : "";
         var payer = d.get("payer") instanceof Map<?, ?> ? map(d.get("payer")) : Map.<String, Object>of();
         return new PaymentFact(c.merchantId(), c.payeeRef(), string(d, "out_trade_no"),
                 (String) d.get("transaction_id"),
-                (String) payer.get(c.mode().equals("DIRECT") ? "openid" : "sub_openid"), number(amount, "total"),
-                string(amount, "currency"), state, resolveSuccessTime(d, state.equals("SUCCESS")));
+                (String) payer.get(c.mode().equals("DIRECT") ? "openid" : "sub_openid"), totalCents,
+                currency, state, resolveSuccessTime(d, succeeded));
     }
     private RefundFact refundFact(Loaded a, Map<String, Object> d) {
         var c = a.spec();
