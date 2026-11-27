@@ -1,6 +1,7 @@
 package com.yifulu.market.infrastructure.json;
 
 import com.yifulu.market.domain.cart.Cart;
+import com.yifulu.market.domain.payment.PaymentOrder;
 import com.yifulu.market.domain.payment.RefundOrder;
 import com.yifulu.market.domain.trade.CheckoutQuote;
 import java.util.*;
@@ -24,6 +25,9 @@ public final class SnapshotUpcasters {
                 .register(Cart.Item.class, renameField("offerId", "listingId"))
                 .register(CheckoutQuote.class, defaultField("fromCart", Boolean.FALSE))
                 .register(RefundOrder.class, defaultField("requestedBy", ""))
+                .register(PaymentOrder.class, defaultField("voucherDeadlineAt", null))
+                .register(PaymentOrder.class, defaultField("verificationDeadlineAt", null))
+                .register(PaymentOrder.class, defaultField("prepayRequestedAt", null))
                 .build();
     }
 

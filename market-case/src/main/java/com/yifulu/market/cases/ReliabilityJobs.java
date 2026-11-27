@@ -99,6 +99,12 @@ public final class ReliabilityJobs {
                             payments.cancelAndRelease(tx, SYSTEM, order);
                             return true;
                         }
+                        if (p.get().channel().equals("BANK") && p.get().state().equals("PENDING")
+                                && !payments.hasVoucherSubmitted(tx, p.get())) {
+                            tx.save(p.get().close(), p.get().version());
+                            payments.cancelAndRelease(tx, SYSTEM, order);
+                            return true;
+                        }
                         if (p.get().state().equals("PENDING")) {
                             var closing = order.closing();
                             tx.save(closing, order.version());

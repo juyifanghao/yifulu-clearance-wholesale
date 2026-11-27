@@ -640,7 +640,9 @@ public final class CoreVerification {
         test("T047 unknown_bank_payment_must_not_release", f -> {
             var x = f.offer(1, 1, 5);
             var o = f.order(x.id(), 1);
-            f.pay.create(BUYER, f.key(), new Commands.PaymentCreate(o.id(), "BANK"));
+            var p = f.pay.create(BUYER, f.key(), new Commands.PaymentCreate(o.id(), "BANK"));
+            var ev = f.proof(BUYER, "PAYMENT");
+            f.pay.voucher(BUYER, f.key(), new Commands.VoucherSubmit(p.id(), List.of(ev.id()), "已打款待核验水单"));
             f.time.add(1801);
             f.jobs.expire();
             eq(f.get(TradeOrder.class, o.id()).state(), "PENDING_PAYMENT");
@@ -3127,12 +3129,12 @@ public final class CoreVerification {
             var offer = f.offer(1, 1, 10);
             var order = f.order(offer.id(), 2);
             Instant initialExpiry = order.expiresAt();
-            f.time.add(600); // 下单10分钟后选择对公转账
+            f.time.add(600); // 下单10分钟后选择对公转账（第一阶段固定至下单起24h上传水单窗口）
             var bankPay = f.pay.create(BUYER, f.key(), new Commands.PaymentCreate(order.id(), "BANK"));
             var extendedOrder = f.get(TradeOrder.class, order.id());
             var extendedHold = f.get(StockReservation.class, order.id());
             yes(extendedOrder.expiresAt().isAfter(initialExpiry));
-            eq(extendedOrder.expiresAt(), f.time.instant().plus(Duration.ofHours(72)));
+            eq(extendedOrder.expiresAt(), order.createdAt().plus(Duration.ofHours(24)));
             eq(extendedHold.expiresAt(), extendedOrder.expiresAt());
 
             // 超过原30m锁库窗口（推进2小时），跑批不得误判超时关单
@@ -3140,10 +3142,13 @@ public final class CoreVerification {
             f.jobs.expire();
             eq(f.get(TradeOrder.class, order.id()).state(), "PENDING_PAYMENT");
 
-            // 上传水单再次顺延至当前时间 + 72h，24小时后财务审核入账正常成交而非 PAYMENT_EXCEPTION
+            // 首次上传水单进入第二阶段（固定顺延至当前时间 + 72h），24小时后财务审核入账正常成交而非 PAYMENT_EXCEPTION
             var ev = f.proof(BUYER, "PAYMENT");
+            Instant voucherTime = f.time.instant();
             var voucher = f.pay.voucher(BUYER, f.key(),
                     new Commands.VoucherSubmit(bankPay.id(), List.of(ev.id()), "对公电汇水单"));
+            eq(f.get(TradeOrder.class, order.id()).expiresAt(), voucherTime.plus(Duration.ofHours(72)));
+            eq(f.get(StockReservation.class, order.id()).expiresAt(), voucherTime.plus(Duration.ofHours(72)));
             f.time.add(24 * 3600);
             f.jobs.expire();
             eq(f.get(TradeOrder.class, order.id()).state(), "PENDING_PAYMENT");
@@ -3918,6 +3923,147 @@ public final class CoreVerification {
                 } catch (Exception ignored) {
                 }
             }
+        });
+        test("T161_pr51_bank_two_stage_deadline_cap_and_unsubmitted_expiry", f -> {
+            // 0) Settings 9-arg / 10-arg 构造器默认 24h 上传水单窗口及旧版 12 字段 PaymentOrder 快照兼容反序列化
+            var nineArg = new Settings(false, Set.of("GENERAL"), true, true, "APP", "CAT", Duration.ofMinutes(30),
+                    Duration.ofMinutes(5), Duration.ofDays(7));
+            eq(nineArg.bankVoucherUploadTtl(), Duration.ofHours(24));
+            var tenArg = new Settings(false, Set.of("GENERAL"), true, true, "APP", "CAT", Duration.ofMinutes(30),
+                    Duration.ofMinutes(5), Duration.ofDays(7), Duration.ofHours(48));
+            eq(tenArg.bankVoucherUploadTtl(), Duration.ofHours(24));
+            String legacyJson = "{\"amountCents\":1000,\"channel\":\"BANK\",\"id\":\"pay_legacy\",\"merchantId\":\"m1\","
+                    + "\"orderId\":\"ord_legacy\",\"ownerId\":\"u1\",\"paidAt\":null,\"payeeRef\":\"p1\","
+                    + "\"providerTradeNo\":null,\"refundedCents\":0,\"state\":\"PENDING\",\"version\":2}";
+            var decodedLegacy = f.json.decodeSnapshot(legacyJson, PaymentOrder.class);
+            eq(decodedLegacy.id(), "pay_legacy");
+            eq(decodedLegacy.voucherDeadlineAt(), null);
+            eq(decodedLegacy.verificationDeadlineAt(), null);
+            eq(decodedLegacy.prepayRequestedAt(), null);
+
+            // 1) 第一阶段上限：重复调用 payment.create(BANK)（换新幂等键）不得突破 createdAt + 24h；未传水单到期自动关单并释放锁库
+            var offer = f.offer(1, 1, 5);
+            var o1 = f.order(offer.id(), 2);
+            eq(f.get(InventoryItem.class, offer.id()).available(), 3);
+            eq(f.get(InventoryItem.class, offer.id()).reserved(), 2);
+            f.time.add(600);
+            var p1 = f.pay.create(BUYER, f.key(), new Commands.PaymentCreate(o1.id(), "BANK"));
+            Instant stage1Cap = o1.createdAt().plus(Duration.ofHours(24));
+            eq(p1.voucherDeadlineAt(), stage1Cap);
+            eq(p1.verificationDeadlineAt(), null);
+            eq(f.get(TradeOrder.class, o1.id()).expiresAt(), stage1Cap);
+            eq(f.get(StockReservation.class, o1.id()).expiresAt(), stage1Cap);
+            long vOrderAfterFirst = f.get(TradeOrder.class, o1.id()).version();
+            long vHoldAfterFirst = f.get(StockReservation.class, o1.id()).version();
+
+            f.time.add(3600);
+            var p1Repeat = f.pay.create(BUYER, f.key(), new Commands.PaymentCreate(o1.id(), "BANK"));
+            eq(p1Repeat.id(), p1.id());
+            eq(f.get(TradeOrder.class, o1.id()).expiresAt(), stage1Cap);
+            eq(f.get(StockReservation.class, o1.id()).expiresAt(), stage1Cap);
+            eq(f.get(TradeOrder.class, o1.id()).version(), vOrderAfterFirst);
+            eq(f.get(StockReservation.class, o1.id()).version(), vHoldAfterFirst);
+
+            // 推进至超过第一阶段 24h 上限，从未上传水单的对公单应关闭 PaymentOrder 并取消订单、释放库存
+            f.time.add(23 * 3600);
+            f.jobs.expire();
+            eq(f.get(PaymentOrder.class, p1.id()).state(), "CLOSED");
+            eq(f.get(TradeOrder.class, o1.id()).state(), "CANCELLED");
+            eq(f.get(StockReservation.class, o1.id()).state(), "RELEASED");
+            eq(f.get(InventoryItem.class, offer.id()).available(), 5);
+            eq(f.get(InventoryItem.class, offer.id()).reserved(), 0);
+
+            // 2) 第二阶段上限：首次上传水单顺延至 now + 72h；10h 后二次/三次补传水单仅存记录，绝不再顺延锁库时限
+            var o2 = f.order(offer.id(), 3);
+            eq(f.get(InventoryItem.class, offer.id()).available(), 2);
+            eq(f.get(InventoryItem.class, offer.id()).reserved(), 3);
+            var p2 = f.pay.create(BUYER, f.key(), new Commands.PaymentCreate(o2.id(), "BANK"));
+            f.time.add(5 * 3600);
+            Instant firstVoucherAt = f.time.instant();
+            Instant stage2Cap = firstVoucherAt.plus(Duration.ofHours(72));
+            var v1 = f.pay.voucher(BUYER, f.key(),
+                    new Commands.VoucherSubmit(p2.id(), List.of(f.proof(BUYER, "PAYMENT").id()), "首张对公回单"));
+            eq(f.get(PaymentOrder.class, p2.id()).verificationDeadlineAt(), stage2Cap);
+            eq(f.get(TradeOrder.class, o2.id()).expiresAt(), stage2Cap);
+            eq(f.get(StockReservation.class, o2.id()).expiresAt(), stage2Cap);
+
+            f.time.add(10 * 3600);
+            var v2 = f.pay.voucher(BUYER, f.key(),
+                    new Commands.VoucherSubmit(p2.id(), List.of(f.proof(BUYER, "PAYMENT").id()), "10小时后补传水单"));
+            eq(v2.state(), "SUBMITTED");
+            eq(f.get(PaymentOrder.class, p2.id()).verificationDeadlineAt(), stage2Cap);
+            eq(f.get(TradeOrder.class, o2.id()).expiresAt(), stage2Cap);
+            eq(f.get(StockReservation.class, o2.id()).expiresAt(), stage2Cap);
+
+            // 即使财务驳回首张水单后买家再传第 3 张水单，仍严守 stage2Cap 不得无限续期
+            f.pay.verifyBank(FINANCE, f.key(),
+                    new Commands.BankVerify(v1.id(), false, "流水模糊请重传", p2.amountCents(), p2.payeeRef(), null));
+            f.time.add(5 * 3600);
+            var v3 = f.pay.voucher(BUYER, f.key(),
+                    new Commands.VoucherSubmit(p2.id(), List.of(f.proof(BUYER, "PAYMENT").id()), "驳回后补传清晰水单"));
+            eq(v3.state(), "SUBMITTED");
+            eq(f.get(TradeOrder.class, o2.id()).expiresAt(), stage2Cap);
+            eq(f.get(StockReservation.class, o2.id()).expiresAt(), stage2Cap);
+
+            // 3) 已传水单的对公单超过第二阶段上限后进入 CLOSING，且保留 RESERVED 库存直至财务核查决定
+            f.time.add(58 * 3600);
+            f.jobs.expire();
+            eq(f.get(TradeOrder.class, o2.id()).state(), "CLOSING");
+            eq(f.get(PaymentOrder.class, p2.id()).state(), "PENDING");
+            eq(f.get(StockReservation.class, o2.id()).state(), "RESERVED");
+            eq(f.get(InventoryItem.class, offer.id()).reserved(), 3);
+            f.pay.confirmUnpaid(FINANCE, f.key(), new Commands.CloseUnpaid(o2.id(), p2.id(), "核对网银72h未到账"));
+            eq(f.get(TradeOrder.class, o2.id()).state(), "CANCELLED");
+            eq(f.get(StockReservation.class, o2.id()).state(), "RELEASED");
+            eq(f.get(InventoryItem.class, offer.id()).available(), 5);
+
+            // 4) 历史快照保护：verificationDeadlineAt=null 但库内存在 PaymentVoucher 时，到期同样进 CLOSING 不误放库存
+            var o3 = f.order(offer.id(), 1);
+            var p3 = f.pay.create(BUYER, f.key(), new Commands.PaymentCreate(o3.id(), "BANK"));
+            f.pay.voucher(BUYER, f.key(),
+                    new Commands.VoucherSubmit(p3.id(), List.of(f.proof(BUYER, "PAYMENT").id()), "历史存量水单"));
+            f.db.transact(tx -> {
+                var cur = tx.get(PaymentOrder.class, p3.id());
+                tx.save(new PaymentOrder(cur.id(), cur.version() + 1, cur.ownerId(), cur.merchantId(), cur.orderId(),
+                        cur.channel(), cur.payeeRef(), cur.amountCents(), cur.state(), cur.providerTradeNo(),
+                        cur.paidAt(), cur.refundedCents()), cur.version());
+                return null;
+            });
+            eq(f.get(PaymentOrder.class, p3.id()).verificationDeadlineAt(), null);
+            f.time.add(73 * 3600);
+            f.jobs.expire();
+            eq(f.get(TradeOrder.class, o3.id()).state(), "CLOSING");
+            eq(f.get(StockReservation.class, o3.id()).state(), "RESERVED");
+            eq(f.get(InventoryItem.class, offer.id()).reserved(), 1);
+
+            // 5) 单调性防脑裂：当 reservationTtl > bankVoucherUploadTtl > bankReservationTtl 时，
+            //    voucherDeadlineAt 与 verificationDeadlineAt 均保持与 order.expiresAt() 一致，绝不回退至过去时间
+            var longHoldSettings = new Settings(false, Set.of("GENERAL", "EQUIPMENT", "PACKAGING"), true, true,
+                    "LOCAL_TEST_ONLY", "LOCAL_TEST_ONLY", Duration.ofHours(96), Duration.ofMinutes(5),
+                    Duration.ofDays(7), Duration.ofHours(12), Duration.ofHours(24));
+            var longHoldSupport = new CaseSupport(f.db, f.json, f.s.security, f.time, longHoldSettings);
+            var longCheckout = new CheckoutCases(longHoldSupport);
+            var longPay = new PaymentCases(longHoldSupport);
+            var longQuote = longCheckout.preview(BUYER, f.key(),
+                    new Commands.Preview(List.of(new Commands.Selection(offer.id(), 1, "")), delivery("SHIP")));
+            var o4 = longCheckout.place(BUYER, f.key(), new Commands.PlaceOrder(longQuote.id()));
+            Instant longExpiry = o4.expiresAt();
+            eq(longExpiry, o4.createdAt().plus(Duration.ofHours(96)));
+            // 推进 30h（已超过 24h bankVoucherUploadTtl，但仍在 96h 订单有效期内）
+            f.time.add(30 * 3600);
+            var p4 = longPay.create(BUYER, f.key(), new Commands.PaymentCreate(o4.id(), "BANK"));
+            eq(p4.voucherDeadlineAt(), longExpiry);
+            eq(f.get(TradeOrder.class, o4.id()).expiresAt(), longExpiry);
+            eq(f.get(StockReservation.class, o4.id()).expiresAt(), longExpiry);
+            // 再推进 6h 上传首张水单（now + 12h 仍早于 96h longExpiry），verificationDeadlineAt 同样对齐 longExpiry
+            f.time.add(6 * 3600);
+            longPay.voucher(BUYER, f.key(),
+                    new Commands.VoucherSubmit(p4.id(), List.of(f.proof(BUYER, "PAYMENT").id()), "长锁库单调性校验"));
+            var p4AfterVoucher = f.get(PaymentOrder.class, p4.id());
+            eq(p4AfterVoucher.voucherDeadlineAt(), longExpiry);
+            eq(p4AfterVoucher.verificationDeadlineAt(), longExpiry);
+            eq(f.get(TradeOrder.class, o4.id()).expiresAt(), longExpiry);
+            eq(f.get(StockReservation.class, o4.id()).expiresAt(), longExpiry);
         });
         System.out.println("RESULT passed=" + passed + " failed=" + failed);
         if (failed > 0)

@@ -14,6 +14,7 @@ public final class WechatPaymentCases {
     private final AfterSalesCases after;
     private final WechatPayPort port;
     private static final Actor SYSTEM = new Actor("system:wechat");
+    private static final long INFLIGHT_PREPAY_GUARD_SECONDS = 120L;
     public WechatPaymentCases(CaseSupport s, PaymentCases payments, AfterSalesCases after, WechatPayPort port) {
         this.s = s;
         this.payments = payments;
@@ -46,15 +47,19 @@ public final class WechatPaymentCases {
         });
     }
     public WechatPayPort.Prepay prepare(Actor a, String paymentId) {
-        var p = authorized(a, paymentId);
-        var request = s.uow.readOnly(tx -> {
-            var order = tx.get(TradeOrder.class, p.orderId());
+        var pPeek = authorized(a, paymentId);
+        var request = s.uow.transact(tx -> {
+            var order = tx.getForUpdate(TradeOrder.class, pPeek.orderId());
+            var p = tx.getForUpdate(PaymentOrder.class, pPeek.id());
             s.owner(a, order);
             require(order.state().equals("PENDING_PAYMENT") && p.state().equals("PENDING")
                     && s.now().isBefore(order.expiresAt()), "ORDER_NOT_PAYABLE");
             var user = tx.get(UserAccount.class, p.ownerId());
             String openId = payerOpenId(user);
             require(openId != null && !openId.isBlank(), "WECHAT_LOGIN_REQUIRED");
+            var marked = p.markPrepayRequested(s.now());
+            if (marked != p)
+                tx.save(marked, p.version());
             return new WechatPayPort.PayRequest(p.merchantId(), p.payeeRef(), out(p.id()), p.amountCents(), openId,
                     "易富路清仓/批发交易", order.expiresAt());
         });
@@ -157,6 +162,26 @@ public final class WechatPaymentCases {
                 ((WechatPaySimulatorPort) port).sealUncreatedClosed(p.merchantId(), p.payeeRef(), out(p.id()),
                         p.amountCents());
                 fact = port.query(p.merchantId(), p.payeeRef(), out(p.id()));
+            } else if (!simulator() && e.code().equals("WECHAT_HTTP_404")) {
+                var currentSnap = s.uow.readOnly(tx -> tx.get(PaymentOrder.class, p.id()));
+                if (currentSnap.state().equals("SUCCEEDED"))
+                    return s.uow.readOnly(tx -> tx.get(TradeOrder.class, p.orderId()));
+                if (currentSnap.prepayRequestedAt() != null
+                        && s.now().isBefore(currentSnap.prepayRequestedAt().plusSeconds(INFLIGHT_PREPAY_GUARD_SECONDS)))
+                    throw new BusinessException("PAYMENT_RESULT_UNKNOWN");
+                try {
+                    port.close(p.merchantId(), p.payeeRef(), out(p.id()));
+                } catch (BusinessException closeEx) {
+                    if (!closeEx.code().equals("WECHAT_HTTP_404"))
+                        throw closeEx;
+                }
+                try {
+                    fact = port.query(p.merchantId(), p.payeeRef(), out(p.id()));
+                } catch (BusinessException queryAgainEx) {
+                    if (!queryAgainEx.code().equals("WECHAT_HTTP_404"))
+                        throw queryAgainEx;
+                    return closeUncreatedVerified(p);
+                }
             } else
                 throw e;
         }
@@ -187,6 +212,23 @@ public final class WechatPaymentCases {
             if (currentOrder.state().equals("CANCELLED"))
                 return currentOrder;
             require(current.state().equals("PENDING"), "PAYMENT_STATE_CONFLICT");
+            tx.save(current.close(), current.version());
+            var next = payments.cancelAndRelease(tx, SYSTEM, currentOrder);
+            audit(tx, "WechatOrderClosed", next);
+            return next;
+        });
+    }
+    private TradeOrder closeUncreatedVerified(PaymentOrder p) {
+        return s.uow.transact(tx -> {
+            var currentOrder = tx.getForUpdate(TradeOrder.class, p.orderId());
+            var current = tx.getForUpdate(PaymentOrder.class, p.id());
+            if (currentOrder.state().equals("CANCELLED"))
+                return currentOrder;
+            require(currentOrder.state().equals("CLOSING"), "ORDER_NOT_CLOSING");
+            require(current.state().equals("PENDING"), "PAYMENT_STATE_CONFLICT");
+            require(current.prepayRequestedAt() == null
+                    || !s.now().isBefore(current.prepayRequestedAt().plusSeconds(INFLIGHT_PREPAY_GUARD_SECONDS)),
+                    "PAYMENT_RESULT_UNKNOWN");
             tx.save(current.close(), current.version());
             var next = payments.cancelAndRelease(tx, SYSTEM, currentOrder);
             audit(tx, "WechatOrderClosed", next);
