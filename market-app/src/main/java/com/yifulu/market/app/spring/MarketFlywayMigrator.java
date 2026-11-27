@@ -28,7 +28,7 @@ import org.flywaydb.core.api.output.MigrateResult;
  */
 public final class MarketFlywayMigrator {
     private static final String DEFAULT_LOCATION = "classpath:db/migration";
-    private static final int MAX_LEGACY_SCHEMA_VERSION = 3;
+    private static final int MAX_LEGACY_SCHEMA_VERSION = 4;
     private static final Set<String> KNOWN_V21_TABLES = Set.of(
             "aggregate_snapshot", "unique_claim", "market_schema_history", "catalog_projection");
 
@@ -144,6 +144,23 @@ public final class MarketFlywayMigrator {
                 throw new FlywayException(
                         "Legacy schema drift: market_schema_history=" + maxVer
                                 + " but aggregate_snapshot.payload_schema_version is missing");
+            }
+        }
+
+        if (maxVer >= 4) {
+            Set<String> aggCols = listColumnsLowerCase(conn, "aggregate_snapshot");
+            if (!aggCols.contains("updated_at_ms")) {
+                throw new FlywayException(
+                        "Legacy schema drift: market_schema_history=" + maxVer
+                                + " but aggregate_snapshot.updated_at_ms is missing");
+            }
+            Set<String> aggIndexes = listIndexNamesLowerCase(conn, "aggregate_snapshot");
+            Set<String> v4Indexes = Set.of(
+                    "ix_type_updated", "ix_owner_updated", "ix_merchant_updated", "ix_state_updated");
+            if (!aggIndexes.containsAll(v4Indexes)) {
+                throw new FlywayException(
+                        "Legacy schema drift: market_schema_history=" + maxVer
+                                + " but aggregate_snapshot V4 updated_at_ms indexes are missing; actual=" + aggIndexes);
             }
         }
     }

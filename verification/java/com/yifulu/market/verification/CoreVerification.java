@@ -3233,7 +3233,7 @@ public final class CoreVerification {
             var validBoot = f.identity.bootstrap("preexisting_buyer", "BuyerSecret12345!");
             yes(f.s.uow.readOnly(tx -> f.s.platformRolesForUser(tx, validBoot.id())).contains("ADMIN"));
 
-            var liveSettings = new Settings(true, Set.of("GENERAL"), true, false, "APPROVAL-1", "CAT-1",
+            var liveSettings = new Settings(true, Set.of("GENERAL"), false, false, "APPROVAL-1", "CAT-1",
                     Duration.ofMinutes(30), Duration.ofMinutes(5), Duration.ofDays(7));
             var liveSupport = new CaseSupport(new MemoryUnitOfWork(), f.json, f.s.security, f.time, liveSettings);
             var liveIdentity = new IdentityCases(liveSupport, c -> "", new AuthorizationCases(liveSupport));
@@ -5628,12 +5628,18 @@ public final class CoreVerification {
             reject("SCENE_NOT_ENABLED", () -> modeAFixture.cart.cart(BUYER, modeAFixture.key(),
                     new Commands.CartChange(preLot.id(), 1, cartVerInModeA)));
 
-            // Non-SELF_OPERATED sellerType disabled in shop, media, listing create/reprice, review, quote/apt, cart, checkout
+            // Non-SELF_OPERATED sellerType disabled in apply, shop, media, listing create/reprice, review, quote/apt, cart, checkout
+            var preCandReg = f.identity.register("pre_cand_factory_55", "SafePass_123456!");
+            var preCandActor = new Actor(preCandReg.userId());
+            var preCandQual = f.proof(preCandActor, "QUALIFICATION");
+            var candMer = f.merchantCases.apply(preCandActor, f.key(),
+                    new Commands.MerchantApply("切换前待审工厂", preCandQual.id(), Set.of("GENERAL")));
+
             var candReg = modeAFixture.identity.register("cand_factory_55", "SafePass_123456!");
             var candActor = new Actor(candReg.userId());
             var candQual = modeAFixture.proof(candActor, "QUALIFICATION");
-            var candMer = modeAFixture.merchantCases.apply(candActor, modeAFixture.key(),
-                    new Commands.MerchantApply("申请工厂", candQual.id(), Set.of("GENERAL")));
+            reject("SELLER_TYPE_NOT_ENABLED", () -> modeAFixture.merchantCases.apply(candActor, modeAFixture.key(),
+                    new Commands.MerchantApply("申请工厂", candQual.id(), Set.of("GENERAL"))));
             reject("SELLER_TYPE_NOT_ENABLED", () -> modeAFixture.merchantCases.reviewMerchant(REVIEWER,
                     modeAFixture.key(),
                     new Commands.MerchantReview(candMer.id(), true, "尝试批为工厂", "payee-fac", SellerType.FACTORY)));
@@ -5881,7 +5887,9 @@ public final class CoreVerification {
             // 4) P1-01: liveMode BANK refund requires refundedAt, validates [paidAt, now+300s], & cross-day windowing
             var liveSettings = new Settings(true, Set.of("GENERAL", "EQUIPMENT", "PACKAGING"), true, false,
                     "APPROVAL-LIVE-56", "CAT-LIVE-56", Duration.ofMinutes(30), Duration.ofMinutes(5),
-                    Duration.ofDays(7));
+                    Duration.ofDays(7), Duration.ofHours(72), Duration.ofHours(24),
+                    EnumSet.allOf(MarketScene.class), EnumSet.allOf(SellerType.class), true,
+                    "浙江易富路自营供应链有限公司", "招商银行杭州萧山支行", "5719088899990001");
             try (var liveFixture = new Fixture(new MemoryUnitOfWork(), liveSettings)) {
                 var liveOffer = liveFixture.offer(1, 1, 5);
                 liveFixture.time.value = OffsetDateTime.parse("2026-11-26T20:00:00+08:00").toInstant();
@@ -6438,6 +6446,125 @@ public final class CoreVerification {
             eq(txLocks.get(0).subList(0, 2), List.of(
                     "UserAccount:" + u.userId(),
                     "TradeOrder:" + clearOrder.id()));
+        });
+        test("T168_pr62_live_bank_payee_wechat_login_finance_orders_and_newest_pagination", f -> {
+            // 1) LIVE_MODE=true && BANK_TRANSFER_ENABLED=true requires non-blank BANK_ACCOUNT_NAME/BRANCH/NO
+            boolean rejectedBlankBank = false;
+            try {
+                new Settings(true, Set.of("GENERAL"), true, false, "FIN-62", "CAT-62",
+                        Duration.ofMinutes(30), Duration.ofMinutes(5), Duration.ofDays(7));
+            } catch (IllegalArgumentException expected) {
+                rejectedBlankBank = expected.getMessage().contains("BANK_ACCOUNT_NAME");
+            }
+            yes(rejectedBlankBank);
+
+            var validLiveBank = new Settings(true, Set.of("GENERAL"), true, false, "FIN-62", "CAT-62",
+                    Duration.ofMinutes(30), Duration.ofMinutes(5), Duration.ofDays(7),
+                    Duration.ofHours(72), Duration.ofHours(24),
+                    Set.of(MarketScene.WHOLESALE), Set.of(SellerType.SELF_OPERATED), false,
+                    "浙江易富路自营有限公司", "招行萧山支行", "571988880001");
+            eq(validLiveBank.bankPayeeDisclosure().get("accountName"), "浙江易富路自营有限公司");
+            eq(validLiveBank.bankPayeeDisclosure().get("simulated"), false);
+
+            // 2) /api/health exposes bankPayee (simulated in demo, authoritative in live) & wechatLogin flag
+            var unconfWxId = new IdentityCases(f.s,
+                    new com.yifulu.market.infrastructure.integration.WechatIdentityAdapter("", "", f.json),
+                    f.authorization);
+            var demoRouter = new com.yifulu.market.trigger.ApiRouter(f.s, unconfWxId, f.fulfill, f.suppliers, f.ops,
+                    f.query, f.jobs, f.commands);
+            var demoHealthRes = demoRouter.handle(new com.yifulu.market.api.Transport.Request(
+                    "GET", "/api/health", Map.of(), Map.of(), "", "127.0.0.1"));
+            String demoHealthBody = new String(demoHealthRes.body(), java.nio.charset.StandardCharsets.UTF_8);
+            yes(demoHealthBody.contains("\"wechatLogin\":false"));
+            yes(demoHealthBody.contains("\"bankPayee\":{"));
+            yes(demoHealthBody.contains("\"simulated\":true"));
+
+            var confWxId = new IdentityCases(f.s,
+                    new com.yifulu.market.infrastructure.integration.WechatIdentityAdapter("wx123", "sec456", f.json),
+                    f.authorization);
+            var liveSupport62 = new CaseSupport(new MemoryUnitOfWork(), f.json, f.s.security, f.time, validLiveBank);
+            var liveRouter62 = new com.yifulu.market.trigger.ApiRouter(liveSupport62, confWxId, f.fulfill, f.suppliers,
+                    f.ops, f.query, f.jobs, f.commands);
+            var liveHealthRes = liveRouter62.handle(new com.yifulu.market.api.Transport.Request(
+                    "GET", "/api/health", Map.of(), Map.of(), "", "127.0.0.1"));
+            String liveHealthBody = new String(liveHealthRes.body(), java.nio.charset.StandardCharsets.UTF_8);
+            yes(liveHealthBody.contains("\"wechatLogin\":true"));
+            yes(liveHealthBody.contains("\"accountNo\":\"571988880001\""));
+            yes(liveHealthBody.contains("\"simulated\":false"));
+
+            // 3) CatalogQueryService.catalog loops past >100 non-SELF_OPERATED listings in Mode-A so page 1 is non-empty
+            var tpImg = f.proof(OTHER, "PRODUCT");
+            var tpQual = f.proof(OTHER, "QUALIFICATION");
+            var tpMer = f.merchantCases.apply(OTHER, f.key(),
+                    new Commands.MerchantApply("大批量第三方厂", tpQual.id(), Set.of("GENERAL")));
+            tpMer = f.merchantCases.reviewMerchant(REVIEWER, f.key(),
+                    new Commands.MerchantReview(tpMer.id(), true, "通过", "payee-tp62", SellerType.FACTORY));
+            final String tpMerId = tpMer.id();
+            for (int i = 0; i < 105; i++) {
+                String tid = String.format("off_000_tp62_%03d", i);
+                f.db.transact(tx -> {
+                    tx.save(new InventoryItem(tid, 0, tpMerId, 10, 0, 0, true), -1);
+                    tx.save(new WholesaleOffer(tid, 0, tpMerId, "spu_tp62", "SKU_TP_" + tid,
+                            "前排第三方货" + tid, "GENERAL", "箱", 1, 1,
+                            List.of(new WholesaleOffer.Tier(1, 1000)), "",
+                            Set.of(DeliveryMethod.SHIP), 0, "说明", List.of(tpImg.id()), Map.<String, String>of()), -1);
+                    tx.save(new Listing(tid, 0, tpMerId, "WHOLESALE", tid, 0, "PUBLISHED",
+                            "通过", f.time.instant(), tid), -1);
+                    return null;
+                });
+            }
+            f.merchantCases.changeSellerType(REVIEWER, f.key(),
+                    new Commands.MerchantSellerTypeChange(f.merchant.id(), SellerType.SELF_OPERATED, "转为平台自营"));
+            String selfTid = "off_zzz_self62_001";
+            var selfImg = f.proof(SELLER, "PRODUCT");
+            f.db.transact(tx -> {
+                tx.save(new InventoryItem(selfTid, 0, f.merchant.id(), 20, 0, 0, true), -1);
+                tx.save(new WholesaleOffer(selfTid, 0, f.merchant.id(), "spu_self62", "SKU_SELF_62",
+                        "后排自营货", "GENERAL", "箱", 1, 1,
+                        List.of(new WholesaleOffer.Tier(1, 1200)), "",
+                        Set.of(DeliveryMethod.SHIP), 0, "说明", List.of(selfImg.id()), Map.<String, String>of()), -1);
+                tx.save(new Listing(selfTid, 0, f.merchant.id(), "WHOLESALE", selfTid, 0,
+                        "PUBLISHED", "通过", f.time.instant(), selfTid), -1);
+                return null;
+            });
+            var modeA62Settings = new Settings(false, Set.of("GENERAL", "EQUIPMENT", "PACKAGING"), true, true,
+                    "LOCAL_TEST_ONLY", "LOCAL_TEST_ONLY", Duration.ofMinutes(30), Duration.ofMinutes(5),
+                    Duration.ofDays(7), Duration.ofHours(72),
+                    Set.of(MarketScene.WHOLESALE), Set.of(SellerType.SELF_OPERATED), false);
+            var modeA62 = new Fixture(f.db, modeA62Settings);
+            var modeAPage1 = modeA62.query.catalog(null, null, null, null);
+            eq(modeAPage1.items().size(), 1);
+            @SuppressWarnings("unchecked")
+            var firstCatalogRow = (Map<String, Object>) modeAPage1.items().get(0);
+            eq(firstCatalogRow.get("id"), selfTid);
+
+            // 4) verifyBank preserves finance note in ReviewRecord while keeping providerTradeNo clean,
+            //    and FINANCE can read platform orders (masked) via ReadAccessPolicy
+            var ordA = f.order(selfTid, 2);
+            var ordB = f.order(selfTid, 3);
+            var payA = f.pay.create(BUYER, f.key(), new Commands.PaymentCreate(ordA.id(), "BANK"));
+            var vocImg = f.proof(BUYER, "PAYMENT");
+            var vocA = f.pay.voucher(BUYER, f.key(),
+                    new Commands.VoucherSubmit(payA.id(), List.of(vocImg.id()), "买家公户水单"));
+            Instant actualArrival = ordA.createdAt().plusSeconds(90);
+            f.pay.verifyBank(FINANCE, f.key(), new Commands.BankVerify(
+                    vocA.id(), true, "CMB_REAL_SEQ_62", payA.amountCents(), payA.payeeRef(), actualArrival,
+                    "核对招行电子回单金额与账号无误"));
+            var confirmedPayA = f.get(PaymentOrder.class, payA.id());
+            eq(confirmedPayA.providerTradeNo(), "CMB_REAL_SEQ_62");
+            eq(confirmedPayA.paidAt(), actualArrival);
+            yes(f.db.readOnly(tx -> tx.query(ReviewRecord.class, Repository.Query.all())).stream()
+                    .anyMatch(r -> vocA.id().equals(r.targetId())
+                            && "VOUCHER_VERIFIED".equals(r.decision())
+                            && "核对招行电子回单金额与账号无误".equals(r.reason())));
+
+            // ordA was updated AFTER ordB was placed, so newest-first list returns ordA BEFORE ordB!
+            var financeOrders = f.query.list(FINANCE, "orders", "platform", null, null, null).items();
+            eq(financeOrders.size(), 2);
+            eq(((TradeOrder) financeOrders.get(0)).id(), ordA.id());
+            eq(((TradeOrder) financeOrders.get(1)).id(), ordB.id());
+            yes(((TradeOrder) financeOrders.get(0)).delivery().phone().contains("*"));
+            reject("FORBIDDEN", () -> f.query.list(FINANCE, "shipments", "platform", null, null, null));
         });
         System.out.println("RESULT passed=" + passed + " failed=" + failed);
         if (failed > 0)

@@ -63,7 +63,7 @@
     </view>
 
     <view wx:for="{{item.previewLines}}" wx:for-item="line" wx:key="lineId" class="order-line-row">
-      <image wx:if="{{line.thumb}}" class="order-thumb" src="{{line.thumb}}" mode="aspectFill"/>
+      <image wx:if="{{line.thumb}}" class="order-thumb" src="{{line.thumb}}" mode="aspectFill" data-order-id="{{item.id}}" data-line-id="{{line.lineId}}" data-evidence-id="{{line.evidenceId}}" binderror="onThumbError"/>
       <view class="line-body">
         <view class="goods-title">{{line.title}}</view>
         <view class="row-between" style="margin-top:6rpx">

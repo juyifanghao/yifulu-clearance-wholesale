@@ -196,6 +196,11 @@ def validate(
         else:
             errors.append(loopback_msg)
 
+    if app.get("BANK_TRANSFER_ENABLED", "false").lower() == "true":
+        for bkey in ("BANK_ACCOUNT_NAME", "BANK_OPEN_BRANCH", "BANK_ACCOUNT_NO"):
+            if not app.get(bkey, "").strip():
+                errors.append(f"{bkey} must be set when BANK_TRANSFER_ENABLED=true")
+
     if app.get("WECHAT_PAY_ENABLED", "false").lower() == "true":
         if not app.get("WECHAT_PAY_ACCOUNTS_FILE", "").strip():
             errors.append("WECHAT_PAY_ACCOUNTS_FILE must be set when WECHAT_PAY_ENABLED=true")

@@ -13,7 +13,8 @@ function decorateOrder(x) {
   const lines = (x.lines || []).map((l) =>
     Object.assign({}, l, {
       goodsText: money(l.goodsCents),
-      thumb: ui.snapshotThumb(l),
+      evidenceId: ui.snapshotImageId(l),
+      thumb: ui.snapshotThumb(l, x.id),
     }),
   );
   const totalPieces = lines.reduce((sum, l) => sum + (l.quantity || 0), 0);
@@ -202,5 +203,21 @@ Page({
       "/pages/order/index?id=" +
         encodeURIComponent(e.currentTarget.dataset.id),
     );
+  },
+  onThumbError(e) {
+    return ui.fallbackOrderThumb(e, (orderId, _evId, tempPath, lineId) => {
+      const nextItems = (this.data.items || []).map((ord) => {
+        if (ord.id !== orderId) return ord;
+        const mapLine = (ln) =>
+          ln.lineId === lineId && !ln._thumbRetried
+            ? Object.assign({}, ln, { thumb: tempPath, _thumbRetried: true })
+            : ln;
+        return Object.assign({}, ord, {
+          lines: (ord.lines || []).map(mapLine),
+          previewLines: (ord.previewLines || []).map(mapLine),
+        });
+      });
+      this.setData({ items: nextItems });
+    });
   },
 });

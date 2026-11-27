@@ -10,6 +10,7 @@ import { ModalDialog } from "../../components/Overlays";
 import { CopyId, EmptyState, Icon, StatusBadge, money } from "../../components/ui";
 import {
   financeRefundStateDisplay,
+  formatShanghaiDateTime,
   paymentChannelDisplay,
 } from "../../constants/domainLabels";
 
@@ -52,6 +53,14 @@ export function RefundsSection({
   const [refundExternalRef, setRefundExternalRef] = useState("");
   const [refundedAtInput, setRefundedAtInput] = useState("");
   const [initialRefundedAtInput, setInitialRefundedAtInput] = useState("");
+  const [abnormalModal, setAbnormalModal] = useState<{
+    refund: PlatformRefundItem;
+    payment?: PlatformPaymentItem;
+  } | null>(null);
+  const [offlineRefInput, setOfflineRefInput] = useState("");
+  const [offlineAmountYuan, setOfflineAmountYuan] = useState("");
+  const [offlineRefundedAt, setOfflineRefundedAt] = useState("");
+  const [initialOfflineRefundedAt, setInitialOfflineRefundedAt] = useState("");
   const [actionBusy, setActionBusy] = useState(false);
   const [modalError, setModalError] = useState("");
 
@@ -69,6 +78,10 @@ export function RefundsSection({
     event.preventDefault();
     if (!refundModal) return;
     const { refund, payment } = refundModal;
+    if (api.isLive() && !payment) {
+      setModalError("原收款单渠道信息尚未加载完成，请关闭弹窗刷新账单后再试");
+      return;
+    }
     const isWechat = payment?.channel === "WECHAT";
     if (!isWechat && !refundExternalRef.trim()) {
       setModalError("请填写银行或渠道退款回执单号");
@@ -146,6 +159,74 @@ export function RefundsSection({
     }
   };
 
+  const openAbnormalResolve = (refund: PlatformRefundItem) => {
+    const payment = paymentById.get(refund.paymentId);
+    const nowInput = toLocalDateTimeInputValue(new Date());
+    setModalError("");
+    setOfflineRefInput("");
+    setOfflineAmountYuan((Number(refund.amountCents ?? 0) / 100).toFixed(2));
+    setOfflineRefundedAt(nowInput);
+    setInitialOfflineRefundedAt(nowInput);
+    setAbnormalModal({ refund, payment });
+  };
+
+  const submitAbnormalResolve = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!abnormalModal) return;
+    const { refund, payment } = abnormalModal;
+    const trimmedRef = offlineRefInput.trim();
+    if (!trimmedRef) {
+      setModalError("请填写线下打款银行流水或转账凭证号");
+      return;
+    }
+    const amountCents = Math.round(Number(offlineAmountYuan || 0) * 100);
+    if (!Number.isFinite(amountCents) || amountCents <= 0) {
+      setModalError("请填写大于 0 的实际线下退款金额（元）");
+      return;
+    }
+    const trimmedTime = offlineRefundedAt.trim();
+    let parsedMs = Date.parse(trimmedTime);
+    if (!trimmedTime || Number.isNaN(parsedMs)) {
+      setModalError("请填写有效的线下打款成功时间");
+      return;
+    }
+    if (payment?.paidAt) {
+      const paidMs = Date.parse(payment.paidAt);
+      if (
+        !Number.isNaN(paidMs) &&
+        parsedMs < paidMs &&
+        paidMs <= Date.now() + 5_000 &&
+        Math.floor(parsedMs / 60_000) === Math.floor(paidMs / 60_000)
+      ) {
+        parsedMs = paidMs;
+      }
+    }
+    const isoRefundedAt = new Date(parsedMs).toISOString();
+    setActionBusy(true);
+    setModalError("");
+    try {
+      if (api.isLive()) {
+        await api.resolveWechatAbnormalRefund({
+          refundId: refund.id,
+          offlineReference: trimmedRef.slice(0, 160),
+          amountCents,
+          refundedAt: isoRefundedAt,
+        });
+        await onMutated();
+      } else {
+        onDemoRefundConfirmed(refund.id, trimmedRef.slice(0, 160), isoRefundedAt);
+      }
+      onNotify("微信异常退款已完成线下打款收口", "success");
+      setAbnormalModal(null);
+    } catch (cause) {
+      setModalError(
+        cause instanceof Error ? cause.message : "登记线下退款收口失败",
+      );
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
   return (
     <>
       <div className="data-table finance-refunds-table">
@@ -160,8 +241,9 @@ export function RefundsSection({
         </div>
         {visibleRefunds.map((refund) => {
           const payment = paymentById.get(refund.paymentId);
-          const channel = payment?.channel ?? "TEST";
+          const channel = payment?.channel ?? (api.isLive() ? "UNKNOWN" : "TEST");
           const isWechat = channel === "WECHAT";
+          const isAbnormal = refund.state === "ABNORMAL";
           const actionable =
             refund.state === "REQUESTED" ||
             refund.state === "EXECUTING" ||
@@ -172,24 +254,27 @@ export function RefundsSection({
           );
           const selfRequestedBlocked = Boolean(
             currentUserId &&
-              refund.state === "REQUESTED" &&
+              (refund.state === "REQUESTED" || isAbnormal) &&
               refund.requestedBy &&
               refund.requestedBy === currentUserId,
           );
+          const paymentMissing = api.isLive() && !payment;
           const wechatUnavailable =
             api.isLive() &&
-            isWechat &&
+            (isWechat || isAbnormal) &&
             !health?.wechatPayments &&
             !health?.wechatPaySimulator;
           const disabledReason = !canVerify
             ? "需财务核验权限"
-            : blocked
-              ? "不能确认本人或所属商家的退款"
-              : selfRequestedBlocked
-                ? "本人发起的退款需另一位财务复核"
-                : wechatUnavailable
-                  ? "当前未启用微信退款通道"
-                  : undefined;
+            : paymentMissing
+              ? "正在读取原收款渠道信息，请稍候或刷新账单"
+              : blocked
+                ? "不能确认本人或所属商家的退款"
+                : selfRequestedBlocked
+                  ? "本人发起的退款需另一位财务复核"
+                  : wechatUnavailable
+                    ? "当前未启用微信退款通道"
+                    : undefined;
           return (
             <div className="data-tr" key={refund.id}>
               <span>
@@ -232,18 +317,18 @@ export function RefundsSection({
                     <CopyId id={refund.providerRefundNo} />
                     <small>
                       {refund.providerRefundedAt
-                        ? `渠道退回 ${refund.providerRefundedAt.replace("T", " ").slice(0, 16)}`
+                        ? `渠道退回 ${formatShanghaiDateTime(refund.providerRefundedAt)}`
                         : refund.confirmedAt
-                          ? refund.confirmedAt.replace("T", " ").slice(0, 16)
+                          ? formatShanghaiDateTime(refund.confirmedAt)
                           : "已确认"}
                     </small>
                     {refund.providerRefundedAt &&
                       refund.confirmedAt &&
-                      refund.providerRefundedAt.slice(0, 16) !==
-                        refund.confirmedAt.slice(0, 16) && (
+                      formatShanghaiDateTime(refund.providerRefundedAt) !==
+                        formatShanghaiDateTime(refund.confirmedAt) && (
                         <small>
                           入账确认{" "}
-                          {refund.confirmedAt.replace("T", " ").slice(0, 16)}
+                          {formatShanghaiDateTime(refund.confirmedAt)}
                         </small>
                       )}
                   </>
@@ -257,10 +342,30 @@ export function RefundsSection({
                 )}
               </span>
               <span>
-                <StatusBadge status={financeRefundStateDisplay(refund.state)} />
+                <StatusBadge
+                  status={financeRefundStateDisplay(refund.state)}
+                  tone={isAbnormal ? "red" : undefined}
+                />
               </span>
               <span className="row-actions">
-                {actionable ? (
+                {isAbnormal ? (
+                  <>
+                    <button
+                      type="button"
+                      className="link-button link-orange"
+                      disabled={Boolean(disabledReason)}
+                      title={disabledReason}
+                      onClick={() => openAbnormalResolve(refund)}
+                    >
+                      登记线下退款收口
+                    </button>
+                    {selfRequestedBlocked && (
+                      <small className="warning-text">
+                        本人发起的退款需另一位财务复核
+                      </small>
+                    )}
+                  </>
+                ) : actionable ? (
                   <>
                     <button
                       type="button"
@@ -441,6 +546,126 @@ export function RefundsSection({
                       ? "确认执行模拟微信退款"
                       : "确认执行微信退款"
                     : "确认退款完成"}
+              </button>
+            </div>
+          </form>
+        )}
+      </ModalDialog>
+
+      <ModalDialog
+        open={Boolean(abnormalModal)}
+        dirty={Boolean(
+          abnormalModal &&
+            (offlineRefInput.trim() ||
+              offlineRefundedAt !== initialOfflineRefundedAt ||
+              offlineAmountYuan.trim() !==
+                (Number(abnormalModal.refund.amountCents ?? 0) / 100).toFixed(
+                  2,
+                )),
+        )}
+        busy={actionBusy}
+        title="微信异常退款线下打款收口"
+        subtitle={
+          abnormalModal
+            ? `所属商家：${merchantNames.get(abnormalModal.refund.merchantId) ?? "入驻商家"} · 须独立财务复核`
+            : undefined
+        }
+        onClose={() => !actionBusy && setAbnormalModal(null)}
+      >
+        {abnormalModal && (
+          <form onSubmit={submitAbnormalResolve}>
+            <div className="section-tip tip-orange mb-14">
+              <Icon name="alert" size={17} />
+              <span>
+                该笔微信原路退款已被渠道标记为终态异常/关闭（如银行卡注销或超期）。请通过企业网银或线下完成等额退款后，由非申请人的另一位财务登记真实打款凭证收口。
+              </span>
+            </div>
+            <dl className="detail-kv-grid">
+              <div>
+                <dt>退款单编号</dt>
+                <dd>
+                  <CopyId id={abnormalModal.refund.id} />
+                </dd>
+              </div>
+              <div>
+                <dt>关联订单 / 原收款单</dt>
+                <dd className="inline-badge-dd">
+                  <CopyId id={abnormalModal.refund.orderId} />
+                  <span>/</span>
+                  <CopyId id={abnormalModal.refund.paymentId} />
+                </dd>
+              </div>
+              <div>
+                <dt>核定应退金额</dt>
+                <dd>
+                  <strong className="price-text">
+                    {money(abnormalModal.refund.amountCents / 100)}
+                  </strong>
+                </dd>
+              </div>
+              {abnormalModal.refund.requestedBy && (
+                <div>
+                  <dt>原退款申请人</dt>
+                  <dd>
+                    <CopyId id={abnormalModal.refund.requestedBy} />
+                  </dd>
+                </div>
+              )}
+            </dl>
+            <div className="form-grid mt-14">
+              <label className="form-field">
+                <span>
+                  线下打款银行流水 / 凭证号 <em>*</em>
+                </span>
+                <input
+                  value={offlineRefInput}
+                  onChange={(e) => setOfflineRefInput(e.target.value)}
+                  placeholder="请输入企业网银转账回单流水号"
+                />
+              </label>
+              <label className="form-field">
+                <span>
+                  实际线下退款金额（元） <em>*</em>
+                </span>
+                <input
+                  value={offlineAmountYuan}
+                  onChange={(e) => setOfflineAmountYuan(e.target.value)}
+                  placeholder="0.00"
+                />
+              </label>
+              <label className="form-field">
+                <span>
+                  线下打款成功时间 <em>*</em>
+                </span>
+                <input
+                  type="datetime-local"
+                  step={1}
+                  value={offlineRefundedAt}
+                  onChange={(e) => setOfflineRefundedAt(e.target.value)}
+                />
+              </label>
+            </div>
+            {modalError && (
+              <div className="form-error mt-10">
+                <Icon name="alert" size={15} />
+                <span>{modalError}</span>
+              </div>
+            )}
+            <div className="modal-form-actions">
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={actionBusy}
+                onClick={() => setAbnormalModal(null)}
+              >
+                取消
+              </button>
+              <button
+                type="submit"
+                className="btn btn-primary"
+                disabled={actionBusy}
+              >
+                {actionBusy ? "提交收口中…" : "确认登记线下退款收口"}
               </button>
             </div>
           </form>

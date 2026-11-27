@@ -1,6 +1,13 @@
 <import src="/templates/state.wxml"/>
 <import src="/templates/goods.wxml"/>
 <view class="page">
+  <view wx:if="{{sceneDisabled}}" class="card" style="text-align:center;padding:48rpx 32rpx">
+    <view class="card-title" style="margin-bottom:12rpx">当前仅开放直营批发板块</view>
+    <view class="muted" style="margin-bottom:28rpx">企业尾货清仓板块暂未开放，欢迎前往批发板块选购现货货源</view>
+    <button class="primary" bindtap="goWholesale">前往批发选品</button>
+  </view>
+
+  <block wx:else="">
   <view class="search-bar">
     <input value="{{q}}" placeholder="搜清仓商品/设备" confirm-type="search" bindfocus="onSearchFocus" bindblur="onSearchBlur" bindinput="input" bindconfirm="search"/>
     <view wx:if="{{q}}" class="search-clear" bindtap="clearSearch">清空</view>
@@ -62,4 +69,5 @@
   <view wx:if="{{busy && items.length}}" class="load-more">加载中…</view>
   <view wx:elif="{{cursor}}" class="load-more" bindtap="more">加载更多</view>
   <view wx:elif="{{items.length}}" class="load-more">没有更多了</view>
+  </block>
 </view>

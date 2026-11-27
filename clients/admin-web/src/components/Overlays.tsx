@@ -961,15 +961,21 @@ const SELLER_TYPE_OPTIONS: Array<{
 export function SellerTypeRadioGroup({
   value,
   currentValue,
+  allowedTypes,
   onChange,
 }: {
   value: SellerType;
   currentValue?: SellerType;
+  allowedTypes?: SellerType[];
   onChange: (next: SellerType) => void;
 }) {
+  const visibleOptions =
+    allowedTypes && allowedTypes.length > 0
+      ? SELLER_TYPE_OPTIONS.filter((card) => allowedTypes.includes(card.value))
+      : SELLER_TYPE_OPTIONS;
   return (
     <div className="seller-radio-grid">
-      {SELLER_TYPE_OPTIONS.map((card) => {
+      {visibleOptions.map((card) => {
         const selected = value === card.value;
         const isCurrent = currentValue === card.value;
         return (

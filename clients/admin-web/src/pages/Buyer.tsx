@@ -596,8 +596,8 @@ function MerchantApplyFormCore({
           }
           hint={
             isResubmit && existingQualificationRef
-              ? "支持 JPG / PNG / WebP（不超过 2MB），不上传将沿用原照片"
-              : "支持 JPG / PNG / WebP，不超过 2MB"
+              ? "支持 JPG / PNG（不超过 2MB），不上传将沿用原照片"
+              : "支持 JPG / PNG，不超过 2MB"
           }
           onFileChange={(f) => {
             setQualificationFile(f);
@@ -708,19 +708,23 @@ export function LiveLogin({
 
 export function LiveOnboarding({
   user,
+  allowMerchantApply = true,
   onRefreshUser,
   onLogout,
   onNotify,
   onGoStorefront,
 }: {
   user: LiveUser;
+  allowMerchantApply?: boolean;
   onRefreshUser: (next: LiveUser) => void;
   onLogout: () => void;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
   onGoStorefront?: () => void;
 }) {
   const [refreshing, setRefreshing] = useState(false);
-  const [staffExpanded, setStaffExpanded] = useState(false);
+  const [staffExpanded, setStaffExpanded] = useState(
+    () => !onGoStorefront && !allowMerchantApply,
+  );
 
   const refreshAccess = async () => {
     setRefreshing(true);
@@ -760,7 +764,11 @@ export function LiveOnboarding({
             <span className="sf-brand-mark">易</span>
             <div>
               <strong>您好，{user.login}</strong>
-              <small>企业采购立即可用 · 商家供货在线入驻</small>
+              <small>
+                {onGoStorefront || allowMerchantApply
+                  ? "企业采购立即可用 · 商家供货在线入驻"
+                  : "直营业务工作台 · 内部岗位授权开通"}
+              </small>
             </div>
           </div>
           <button
@@ -772,46 +780,51 @@ export function LiveOnboarding({
           </button>
         </div>
 
-        <div className="sf-onboarding-market-cta">
-          <div>
-            <b>前往批发与清仓采购商城</b>
-            <p>支持多规格批量加购、阶梯批价与门店免费自提。</p>
-          </div>
-          <button
-            type="button"
-            className="sf-btn sf-btn-primary"
-            onClick={
-              onGoStorefront ??
-              (() => {
-                window.location.hash = "#market";
-              })
-            }
-          >
-            进入采购商城
-          </button>
-        </div>
-
-        <div className="sf-onboarding-apply-section">
-          <h2>
-            {rejectedMerchant
-              ? "重新提交供货商家入驻审核"
-              : pendingMerchant
-                ? "商家入驻审核处理中"
-                : "免费入驻成为供货商家"}
-          </h2>
-          {pendingMerchant ? (
-            <div className="sf-inline-notice">
-              主体「{pendingMerchant.name}」的入驻申请正在等待平台审核，点击下方“刷新岗位状态”可同步最新审核进度。
+        {onGoStorefront && (
+          <div className="sf-onboarding-market-cta">
+            <div>
+              <b>前往批发与清仓采购商城</b>
+              <p>支持多规格批量加购、阶梯批价与门店免费自提。</p>
             </div>
-          ) : (
-            <MerchantApplyFormCore
-              rejectedMerchantId={rejectedMerchant?.id}
-              initialMerchantName={rejectedMerchant?.name}
-              onApplied={onRefreshUser}
-              onNotify={onNotify}
-            />
-          )}
-        </div>
+            <button
+              type="button"
+              className="sf-btn sf-btn-primary"
+              onClick={onGoStorefront}
+            >
+              进入采购商城
+            </button>
+          </div>
+        )}
+
+        {(allowMerchantApply || pendingMerchant || rejectedMerchant) && (
+          <div className="sf-onboarding-apply-section">
+            <h2>
+              {rejectedMerchant
+                ? "重新提交供货商家入驻审核"
+                : pendingMerchant
+                  ? "商家入驻审核处理中"
+                  : "免费入驻成为供货商家"}
+            </h2>
+            {pendingMerchant ? (
+              <div className="sf-inline-notice">
+                主体「{pendingMerchant.name}」的入驻申请正在等待平台审核，点击下方“刷新岗位状态”可同步最新审核进度。
+              </div>
+            ) : (
+              <MerchantApplyFormCore
+                rejectedMerchantId={rejectedMerchant?.id}
+                initialMerchantName={rejectedMerchant?.name}
+                onApplied={onRefreshUser}
+                onNotify={onNotify}
+              />
+            )}
+          </div>
+        )}
+
+        {!onGoStorefront && !allowMerchantApply && (
+          <div className="sf-inline-notice">
+            当前环境仅开放平台自营供货模式与微信小程序买家端。若您是企业内部员工，请复制下方员工授权码交由管理员开通后台岗位权限。
+          </div>
+        )}
 
         <div className="sf-onboarding-staff-collapse">
           <button

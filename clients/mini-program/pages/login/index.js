@@ -13,6 +13,8 @@ Page({
     login: "",
     password: "",
     dev: config.allowDevelopmentPassword,
+    wechatLogin: true,
+    healthLoaded: false,
   },
   onShow() {
     const s = api.session();
@@ -20,6 +22,19 @@ Page({
       current: s,
       accountText: s && s.userId ? ui.accountLabel(s.userId) : "",
     });
+    if (api && typeof api.request === "function") {
+      Promise.resolve()
+        .then(() => api.request("/api/health"))
+        .then((h) => {
+          if (h && typeof h.wechatLogin === "boolean") {
+            this.setData({
+              wechatLogin: h.wechatLogin,
+              healthLoaded: true,
+            });
+          }
+        })
+        .catch(() => {});
+    }
   },
   input(e) {
     this.setData(form(e));

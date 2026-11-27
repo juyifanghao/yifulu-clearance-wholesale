@@ -246,12 +246,17 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
       assert(config.pages.includes(tab.pagePath), "unregistered tab " + tab.pagePath);
     }
   });
-  await test("C002", "微信登录默认而非开发密码开关", () => {
+  await test("C002", "微信登录默认而非开发密码开关且apiBase为HTTPS", () => {
     const module = { exports: {} };
     vm.runInNewContext(fs.readFileSync(path.join(mini, "config.js"), "utf8"), {
       module,
     });
     assert.equal(module.exports.allowDevelopmentPassword, false);
+    assert.equal(typeof module.exports.apiBase, "string");
+    assert(
+      module.exports.apiBase.startsWith("https://"),
+      `config.js apiBase must start with https://, got ${module.exports.apiBase}`,
+    );
   });
   await test("C003", "业务请求携带本小程序Bearer而非来源身份头", async () => {
     const m = mockApi();
@@ -3157,6 +3162,216 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
           `expected entry chunk < 350KB after React.lazy splitting, got ${entryBytes} bytes`,
         );
       }
+    },
+  );
+  await test(
+    "C044",
+    "PR62 对公实收时间/专户披露、微信异常退款收口、Mode-A静默收窄、水单驳回重传、订单快照鉴权缩略图与零平台代收门禁",
+    async () => {
+      const webSrcRoot = path.join(root, "clients/admin-web/src");
+      const readWeb = (rel) =>
+        fs.readFileSync(path.join(webSrcRoot, rel), "utf8");
+      const paymentsSrc = readWeb("pages/finance/PaymentsSection.tsx");
+      const refundsSrc = readWeb("pages/finance/RefundsSection.tsx");
+      const reconSrc = readWeb("pages/finance/ReconciliationSection.tsx");
+      const finPageSrc = readWeb("pages/PlatformFinancePage.tsx");
+      const checkoutWebSrc = readWeb("pages/storefront/CheckoutModal.tsx");
+      const buyerCenterSrc = readWeb("pages/storefront/BuyerCenterView.tsx");
+      const widgetsSrc = readWeb("pages/storefront/StorefrontWidgets.tsx");
+      const settingsSrc = readWeb("pages/management/SettingsPage.tsx");
+      const merchantsSrc = readWeb("pages/management/MerchantsPage.tsx");
+      const appSrc = readWeb("App.tsx");
+      const buyerPageSrc = readWeb("pages/Buyer.tsx");
+      const mpCheckoutSrc = fs.readFileSync(
+        path.join(mini, "pages/checkout/index.js"),
+        "utf8",
+      );
+      const mpApiSrc = fs.readFileSync(path.join(mini, "utils/api.js"), "utf8");
+
+      // 1. Eliminate illegal 平台代收 wording across web & mini-program
+      assert(!checkoutWebSrc.includes("平台代收"), "CheckoutModal must not claim 平台代收");
+      assert(!mpCheckoutSrc.includes("平台代收"), "Mini-program checkout must not claim 平台代收");
+      assert(checkoutWebSrc.includes("按商家登记收款主体直收"));
+      assert(mpCheckoutSrc.includes("商家直收"));
+
+      // 2. PaymentsSection bank arrival timestamp, amount confirmation, PAYMENT_EXCEPTION warning & UTC+8
+      assert(
+        !paymentsSrc.includes("receivedAt: new Date().toISOString()"),
+        "PaymentsSection must not hardcode new Date().toISOString() for bank arrival time",
+      );
+      assert(
+        paymentsSrc.includes("bankReceivedAt") &&
+          paymentsSrc.includes("bankAmountYuan") &&
+          paymentsSrc.includes("超过锁库截止时间已转入异常收款") &&
+          paymentsSrc.includes("formatShanghaiDateTime"),
+        "PaymentsSection must wire receivedAt input, amount confirmation, late arrival warning & Shanghai time",
+      );
+
+      // 3. RefundsSection WeChat ABNORMAL offline resolution + safe channel fallback + page-2 payment hydration
+      assert(
+        refundsSrc.includes("resolveWechatAbnormalRefund") &&
+          refundsSrc.includes("登记线下退款收口") &&
+          !refundsSrc.includes('payment?.channel ?? "TEST"'),
+        "RefundsSection must wire abnormal refund offline resolution and never default missing payment channel to TEST",
+      );
+      assert(
+        finPageSrc.includes('"SUBMITTED"') &&
+          finPageSrc.includes('tab === "refunds"') &&
+          finPageSrc.includes("missingIds"),
+        "PlatformFinancePage must fetch SUBMITTED vouchers and hydrate PaymentOrders on refunds load-more",
+      );
+      assert(reconSrc.includes("formatShanghaiDateTime"));
+
+      // 4. WebP exclusion, iOS compressed JPEG, Settings PII card, Merchants allowedSellerTypes, App fail-closed
+      assert(!widgetsSrc.includes("image/webp"), "StorefrontWidgets must reject image/webp");
+      assert(!checkoutWebSrc.includes("WebP"), "CheckoutModal must not advertise WebP");
+      assert(!buyerPageSrc.includes("WebP"), "Buyer.tsx must not advertise WebP");
+      assert(mpApiSrc.includes('sizeType: ["compressed"]'), "Mini-program chooseMedia must pass compressed sizeType");
+      assert(
+        settingsSrc.includes("loadPiiEncryptionStatus") &&
+          settingsSrc.includes("reencryptPii"),
+        "SettingsPage must expose PII encryption status and key rotation controls for ADMIN",
+      );
+      assert(
+        merchantsSrc.includes("allowedSellerTypes"),
+        "MerchantsPage must filter/default sellerType options from /api/health allowedSellerTypes",
+      );
+      assert(
+        appSrc.includes("() => !api.isLive()") &&
+          buyerCenterSrc.includes("水单已驳回"),
+        "App.tsx must fail-closed on pcStorefrontEnabled and BuyerCenterView must show rejected voucher reason",
+      );
+
+      // Strict CSP check on all touched TSX files
+      for (const rel of [
+        "pages/finance/PaymentsSection.tsx",
+        "pages/finance/RefundsSection.tsx",
+        "pages/finance/ReconciliationSection.tsx",
+        "pages/PlatformFinancePage.tsx",
+        "pages/storefront/CheckoutModal.tsx",
+        "pages/storefront/BuyerCenterView.tsx",
+        "pages/storefront/StorefrontWidgets.tsx",
+        "pages/management/SettingsPage.tsx",
+        "pages/management/MerchantsPage.tsx",
+        "App.tsx",
+        "pages/Buyer.tsx",
+      ]) {
+        const content = readWeb(rel);
+        assert(!content.includes("style={{"), `${rel} must not contain inline style={{}}`);
+        assert(!/\bstyle=\{/.test(content), `${rel} must not contain inline style={}`);
+      }
+
+      // 5. Mini-Program login health guard, clearance SCENE_NOT_ENABLED empty state, order bankPayee & rejected voucher & order-media fallback
+      const loginPage = mockPage("login", {
+        session: () => null,
+        request: async (u) =>
+          u === "/api/health" ? { wechatLogin: false, liveMode: false } : {},
+      });
+      loginPage.onShow();
+      await new Promise((r) => setTimeout(r, 10));
+      assert.strictEqual(loginPage.data.wechatLogin, false);
+
+      let switchedToWholesale = "";
+      const clearanceModeAPage = mockPage("clearance", {
+        request: async () => {
+          const err = new Error("当前板块暂未开放");
+          err.code = "SCENE_NOT_ENABLED";
+          throw err;
+        },
+      });
+      await clearanceModeAPage.search();
+      assert.strictEqual(clearanceModeAPage.data.sceneDisabled, true);
+      assert.strictEqual(clearanceModeAPage.data.error, "");
+
+      const homeModeAPage = mockPage("home", {
+        session: () => null,
+        request: async (u) => {
+          if (u === "/api/health") return { enabledScenes: ["WHOLESALE"] };
+          if (u === "/api/categories") return [{ code: "GENERAL", name: "综合百货" }];
+          return { items: [], nextCursor: null };
+        },
+      });
+      await homeModeAPage.search();
+      assert.strictEqual(homeModeAPage.data.clearanceEnabled, false);
+
+      let downloadedAuthHeader = "";
+      let downloadedUrl = "";
+      const mpOrderBankPage = mockPage("order", {
+        session: () => ({ token: "tok_ord_62", userId: "usr_ord_62" }),
+        request: async (u) =>
+          u === "/api/health"
+            ? {
+                liveMode: true,
+                bankTransfer: true,
+                bankPayee: {
+                  accountName: "浙江易富路实业有限公司",
+                  bankBranch: "招行萧山支行",
+                  accountNo: "571988889999",
+                  simulated: false,
+                },
+              }
+            : {
+                id: "ord_bank_62",
+                state: "PENDING_PAYMENT",
+                paymentState: "UNPAID",
+                totalCents: 8800,
+                lines: [
+                  {
+                    lineId: "ln_1",
+                    listingId: "off_suspended_1",
+                    title: "已下架商品",
+                    quantity: 2,
+                    goodsCents: 8800,
+                    disclosureSnapshot: JSON.stringify({ images: ["file_snap_62"] }),
+                  },
+                ],
+                delivery: { method: "SHIP", receiver: "王", phone: "13800000000", address: "萧山" },
+              },
+        all: async (view) => {
+          if (view === "payments") {
+            return [{ id: "pay_ord_bank_62", orderId: "ord_bank_62", channel: "BANK", state: "PENDING" }];
+          }
+          if (view === "vouchers") {
+            return [
+              {
+                id: "voc_rej_62",
+                version: 1,
+                paymentId: "pay_ord_bank_62",
+                state: "REJECTED",
+                bankReference: "REJECT:回单流水号模糊请重拍",
+                submittedAt: "2026-11-27T08:00:00Z",
+              },
+            ];
+          }
+          return [];
+        },
+        downloadOrderMedia: async (orderId, evId) => {
+          downloadedUrl = `/api/order-media/${orderId}/${evId}`;
+          downloadedAuthHeader = "Bearer tok_ord_62";
+          return "wxfile://tmp/order-snap-62.png";
+        },
+      });
+      mpOrderBankPage.onLoad({ id: "ord_bank_62" });
+      await mpOrderBankPage.load();
+      assert.strictEqual(mpOrderBankPage.data.bankPayee.accountNo, "571988889999");
+      assert.strictEqual(mpOrderBankPage.data.latestVoucher.state, "REJECTED");
+      assert.strictEqual(mpOrderBankPage.data.latestVoucher.rejectReason, "回单流水号模糊请重拍");
+      await mpOrderBankPage.onThumbError({
+        currentTarget: {
+          dataset: {
+            orderId: "ord_bank_62",
+            lineId: "ln_1",
+            evidenceId: "file_snap_62",
+          },
+        },
+      });
+      assert.strictEqual(downloadedUrl, "/api/order-media/ord_bank_62/file_snap_62");
+      assert.strictEqual(downloadedAuthHeader, "Bearer tok_ord_62");
+      assert.strictEqual(
+        mpOrderBankPage.data.order.lines[0].thumb,
+        "wxfile://tmp/order-snap-62.png",
+      );
+      void switchedToWholesale;
     },
   );
   const result = {

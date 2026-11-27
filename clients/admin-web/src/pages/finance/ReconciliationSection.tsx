@@ -14,7 +14,10 @@ import {
   StatusBadge,
   shortId,
 } from "../../components/ui";
-import { humanizeReconciliationMismatch } from "../../constants/domainLabels";
+import {
+  formatShanghaiDateTime,
+  humanizeReconciliationMismatch,
+} from "../../constants/domainLabels";
 
 type ReconEntryType = "SUMMARY" | "PAYMENT" | "REFUND";
 
@@ -42,7 +45,7 @@ const formatPeriodWindow = (
   periodEnd?: string | null,
 ): string => {
   if (!periodStart || !periodEnd) return "全量历史快照";
-  return `${periodStart.replace("T", " ").slice(0, 16)} ~ ${periodEnd.replace("T", " ").slice(0, 16)}`;
+  return `${formatShanghaiDateTime(periodStart)} ~ ${formatShanghaiDateTime(periodEnd)}`;
 };
 
 export function ReconciliationSection({
@@ -137,7 +140,7 @@ export function ReconciliationSection({
                 )}
               </span>
               <span className="muted-text">
-                {rec.createdAt.replace("T", " ").slice(0, 16)}
+                {formatShanghaiDateTime(rec.createdAt)}
               </span>
               <span className="row-actions">
                 <button
@@ -176,7 +179,7 @@ export function ReconciliationSection({
         }
         subtitle={
           detailRecon
-            ? `对账商家：${merchantNames.get(detailRecon.merchantId) ?? "入驻商家"} · 核对时间 ${detailRecon.createdAt.replace("T", " ").slice(0, 16)}`
+            ? `对账商家：${merchantNames.get(detailRecon.merchantId) ?? "入驻商家"} · 核对时间 ${formatShanghaiDateTime(detailRecon.createdAt)}`
             : undefined
         }
         onClose={() => setDetailRecon(null)}

@@ -231,8 +231,8 @@ function images(item) {
   const list = item.disclosure ? item.disclosure.images : item.images;
   return (list || []).map((id) => mediaUrl(item.id, id));
 }
-function snapshotThumb(line) {
-  if (!line || !line.listingId || !line.disclosureSnapshot) return "";
+function snapshotImageId(line) {
+  if (!line || !line.disclosureSnapshot) return "";
   try {
     const snap = JSON.parse(line.disclosureSnapshot);
     const imgs =
@@ -241,10 +241,47 @@ function snapshotThumb(line) {
         : snap && Array.isArray(snap.images)
           ? snap.images
           : [];
-    return imgs.length ? mediaUrl(line.listingId, imgs[0]) : "";
+    return imgs.length && typeof imgs[0] === "string" ? imgs[0] : "";
   } catch (ignored) {
     return "";
   }
+}
+function snapshotThumb(line, orderId) {
+  if (!line) return "";
+  const imgId = snapshotImageId(line);
+  if (!imgId) return "";
+  const resolvedOrderId = orderId || line.orderId || "";
+  if (
+    resolvedOrderId &&
+    api &&
+    typeof api.cachedOrderMedia === "function"
+  ) {
+    const cached = api.cachedOrderMedia(resolvedOrderId, imgId);
+    if (cached) return cached;
+  }
+  return line.listingId ? mediaUrl(line.listingId, imgId) : "";
+}
+function fallbackOrderThumb(e, onResolved) {
+  const ds = (e && e.currentTarget && e.currentTarget.dataset) || {};
+  const orderId = ds.orderId || "";
+  const evidenceId = ds.evidenceId || "";
+  if (
+    !orderId ||
+    !evidenceId ||
+    !api ||
+    typeof api.downloadOrderMedia !== "function"
+  ) {
+    return Promise.resolve("");
+  }
+  return api
+    .downloadOrderMedia(orderId, evidenceId)
+    .then((tempPath) => {
+      if (tempPath && typeof onResolved === "function") {
+        onResolved(orderId, evidenceId, tempPath, ds.lineId || "");
+      }
+      return tempPath || "";
+    })
+    .catch(() => "");
 }
 function specText(specs) {
   const keys = Object.keys(specs || {});
@@ -625,7 +662,9 @@ module.exports = {
   label,
   mediaUrl,
   images,
+  snapshotImageId,
   snapshotThumb,
+  fallbackOrderThumb,
   specText,
   matchedTier,
   decorateListing,

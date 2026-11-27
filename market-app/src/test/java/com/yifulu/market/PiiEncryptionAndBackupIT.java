@@ -352,6 +352,9 @@ class PiiEncryptionAndBackupIT {
                 strictLiveEnv.put("PII_ALLOW_PLAINTEXT_READ", "false");
                 strictLiveEnv.put("FUNDS_APPROVAL_REF", "FIN-APPROVAL-2026-PR58");
                 strictLiveEnv.put("CATEGORY_APPROVAL_REF", "CAT-APPROVAL-2026-PR58");
+                strictLiveEnv.put("BANK_ACCOUNT_NAME", "浙江易富路自营供应链有限公司");
+                strictLiveEnv.put("BANK_OPEN_BRANCH", "招商银行杭州萧山支行");
+                strictLiveEnv.put("BANK_ACCOUNT_NO", "5719088899990001");
                 IllegalStateException bootBlockedEx = assertThrows(IllegalStateException.class,
                         () -> new RuntimeWiring(strictLiveEnv).close());
                 assertEquals("PII_PLAINTEXT_FORBIDDEN", bootBlockedEx.getMessage());

@@ -74,7 +74,8 @@ export function PlatformFinancePage({
   const canReadPlatformOrders =
     !permissions ||
     permissions.includes("platform.order.read") ||
-    permissions.includes("platform.aftersales.decide");
+    permissions.includes("platform.aftersales.decide") ||
+    permissions.includes("platform.payment.verify");
   const canReadWechatShipping =
     !permissions ||
     permissions.includes("platform.payment.verify") ||
@@ -98,12 +99,13 @@ export function PlatformFinancePage({
     try {
       const empty = <T,>() => Promise.resolve({ items: [] as T[], nextCursor: null });
       const [
-        healthRes, payRes, voucherRes, refundRes, reconRes, invoiceRes, wxShipRes,
+        healthRes, payRes, voucherRes, submittedVoucherRes, refundRes, reconRes, invoiceRes, wxShipRes,
         closingRes, exceptionRes,
       ] = await Promise.allSettled([
         api.health(),
         canReadPayments ? api.query<PlatformPaymentItem>("payments", "platform") : empty<PlatformPaymentItem>(),
         canReadPayments ? api.query<PlatformVoucherItem>("vouchers", "platform") : empty<PlatformVoucherItem>(),
+        canReadPayments ? api.query<PlatformVoucherItem>("vouchers", "platform", undefined, "SUBMITTED") : empty<PlatformVoucherItem>(),
         canReadPayments ? api.query<PlatformRefundItem>("refunds", "platform") : empty<PlatformRefundItem>(),
         canReconcile ? api.query<PlatformReconciliationItem>("reconciliation", "platform") : empty<PlatformReconciliationItem>(),
         canReadPayments ? api.query<PlatformInvoiceItem>("invoices", "platform") : empty<PlatformInvoiceItem>(),
@@ -113,7 +115,7 @@ export function PlatformFinancePage({
       ]);
 
       const primaryFailure = [
-        ...(canReadPayments ? [payRes, voucherRes, refundRes, invoiceRes] : []),
+        ...(canReadPayments ? [payRes, voucherRes, submittedVoucherRes, refundRes, invoiceRes] : []),
         ...(canReconcile ? [reconRes] : []),
         ...(canReadWechatShipping ? [wxShipRes] : []),
       ].find(
@@ -161,36 +163,13 @@ export function PlatformFinancePage({
             if (o?.id && o?.state) nextOrderMap[String(o.id)] = String(o.state);
           }
         }
-        if (!canReadPlatformOrders && canVerify) {
-          const settledLate = new Set(
-            refList
-              .filter((r) => r.id.startsWith("late_") && r.state === "SUCCEEDED")
-              .map((r) => r.orderId),
-          );
-          const candidateOrderIds = Array.from(
-            new Set(
-              mergedPayments
-                .filter(
-                  (p) =>
-                    (p.state === "PENDING" || p.state === "SUCCEEDED") &&
-                    p.orderId &&
-                    !settledLate.has(p.orderId),
-                )
-                .map((p) => p.orderId),
-            ),
-          ).slice(0, 24);
-          if (candidateOrderIds.length > 0) {
-            const rawOrders = await Promise.all(
-              candidateOrderIds.map((oid) => api.resource<any>("orders", oid).catch(() => null)),
-            );
-            for (const o of rawOrders) {
-              if (o?.id && o?.state) nextOrderMap[String(o.id)] = String(o.state);
-            }
-          }
-        }
         setRemoteOrderStates(nextOrderMap);
       }
-      if (voucherRes.status === "fulfilled") setVouchers(voucherRes.value.items);
+      if (voucherRes.status === "fulfilled" || submittedVoucherRes.status === "fulfilled") {
+        const recentVouchers = voucherRes.status === "fulfilled" ? voucherRes.value.items : [];
+        const pendingVouchers = submittedVoucherRes.status === "fulfilled" ? submittedVoucherRes.value.items : [];
+        setVouchers(mergeById(recentVouchers, pendingVouchers));
+      }
       if (reconRes.status === "fulfilled") setReconciliations(reconRes.value.items);
       if (invoiceRes.status === "fulfilled") setInvoices(invoiceRes.value.items);
       if (wxShipRes.status === "fulfilled") setWechatShippings(wxShipRes.value.items);
@@ -204,7 +183,7 @@ export function PlatformFinancePage({
     } finally {
       setLoading(false);
     }
-  }, [canReadPayments, canReadPlatformOrders, canReadWechatShipping, canReconcile, canVerify]);
+  }, [canReadPayments, canReadPlatformOrders, canReadWechatShipping, canReconcile]);
 
   useEffect(() => {
     void loadFinanceData();
@@ -222,8 +201,32 @@ export function PlatformFinancePage({
     try {
       const page = await api.loadFinanceViewPage<any>(tab, { cursor: activeCursor });
       if (tab === "payments") setPayments((p) => mergeById(p, page.items));
-      else if (tab === "refunds") setRefunds((p) => mergeById(p, page.items));
-      else if (tab === "reconciliation") setReconciliations((p) => mergeById(p, page.items));
+      else if (tab === "refunds") {
+        const incomingRefunds = page.items as PlatformRefundItem[];
+        if (canReadPayments && incomingRefunds.length > 0) {
+          const missingIds = Array.from(
+            new Set(
+              incomingRefunds
+                .map((r) => r.paymentId)
+                .filter((id) => id && !paymentById.has(id)),
+            ),
+          );
+          if (missingIds.length > 0) {
+            const extras = await Promise.all(
+              missingIds.map((id) =>
+                api.resource<PlatformPaymentItem>("payments", id).catch(() => null),
+              ),
+            );
+            const validExtras = extras.filter(
+              (item): item is PlatformPaymentItem => Boolean(item),
+            );
+            if (validExtras.length > 0) {
+              setPayments((prev) => mergeById(prev, validExtras));
+            }
+          }
+        }
+        setRefunds((p) => mergeById(p, incomingRefunds));
+      } else if (tab === "reconciliation") setReconciliations((p) => mergeById(p, page.items));
       else if (tab === "invoices") setInvoices((p) => mergeById(p, page.items));
       else setWechatShippings((p) => mergeById(p, page.items));
       setNextCursors((prev) => ({ ...prev, [tab]: page.nextCursor ?? null }));
@@ -276,7 +279,8 @@ export function PlatformFinancePage({
     (r) =>
       r.state === "REQUESTED" ||
       r.state === "EXECUTING" ||
-      r.state === "UNKNOWN",
+      r.state === "UNKNOWN" ||
+      r.state === "ABNORMAL",
   ).length;
   const pendingInvoicesCount = invoices.filter(
     (inv) => inv.state === "REQUESTED" || isInvoiceRedFlushRequired(inv.state),

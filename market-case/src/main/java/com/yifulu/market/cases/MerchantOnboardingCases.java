@@ -25,6 +25,10 @@ public final class MerchantOnboardingCases {
         return s.write(actor, "ApplyMerchant", key, command, Merchant.class, tx -> {
         }, tx -> {
             s.lockActiveUser(tx, actor);
+            if (s.settings.allowedSellerTypes().equals(Set.of(SellerType.SELF_OPERATED))
+                    && !s.platformRoles(tx, actor).contains("ADMIN")) {
+                throw new com.yifulu.market.types.BusinessException("SELLER_TYPE_NOT_ENABLED");
+            }
             require(command.categories() != null && !command.categories().isEmpty(), "CATEGORY_NOT_ALLOWED");
             for (String category : command.categories()) {
                 s.requireCategory(tx, category, null);

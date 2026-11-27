@@ -698,11 +698,16 @@ window.MARKET_CONTRACTS = {
         "bankReference": {
           "type": "string"
         },
+        "note": {
+          "nullable": true,
+          "type": "string"
+        },
         "payeeRef": {
           "type": "string"
         },
         "receivedAt": {
           "format": "date-time",
+          "nullable": true,
           "type": "string"
         },
         "voucherId": {
@@ -714,8 +719,7 @@ window.MARKET_CONTRACTS = {
         "approve",
         "bankReference",
         "amountCents",
-        "payeeRef",
-        "receivedAt"
+        "payeeRef"
       ],
       "type": "object"
     },

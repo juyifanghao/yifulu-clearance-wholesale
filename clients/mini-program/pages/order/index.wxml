@@ -31,8 +31,10 @@
       </view>
       <button wx:if="{{wechat && (!payment || payment.channel === 'WECHAT')}}" class="primary" bindtap="pay" disabled="{{busy}}">微信支付 ¥{{order.totalText}}</button>
       <button wx:if="{{simulator && (!payment || payment.channel === 'WECHAT')}}" class="primary" bindtap="simulatePay" disabled="{{busy}}">模拟微信支付（演示，不扣款）</button>
-      <button wx:if="{{bank && (!payment || payment.channel === 'BANK')}}" class="secondary" bindtap="voucher" disabled="{{busy}}">上传对公转账回单</button>
-      <view wx:if="{{bank && !liveMode}}" class="note" style="margin-top:8rpx">模拟对公收款专户（非真实汇款）：浙江易富路自营供应链有限公司 · 招行杭州萧山支行 · 5719 0000 8888 0001</view>
+      <button wx:if="{{bank && (!payment || payment.channel === 'BANK')}}" class="secondary" bindtap="voucher" disabled="{{busy}}">{{latestVoucher && latestVoucher.state === 'REJECTED' ? '重新上传对公转账回单' : (latestVoucher && latestVoucher.state === 'SUBMITTED' ? '补充上传转账回单' : '上传对公转账回单')}}</button>
+      <view wx:if="{{latestVoucher && order.paymentState !== 'PAID' && latestVoucher.state === 'SUBMITTED'}}" class="note" style="margin-top:8rpx">水单审核中：财务正在核对对公到账流水{{latestVoucher.submittedText ? '（提交于 ' + latestVoucher.submittedText + '）' : ''}}</view>
+      <view wx:if="{{latestVoucher && order.paymentState !== 'PAID' && latestVoucher.state === 'REJECTED'}}" class="note" style="margin-top:8rpx;color:#c2410c">水单已驳回：{{latestVoucher.rejectReason}}</view>
+      <view wx:if="{{bank && bankPayee}}" class="note" style="margin-top:8rpx">{{liveMode ? '官方对公收款专户（汇款请备注订单号）' : '模拟对公收款专户（非真实汇款）'}}：{{bankPayee.accountName}} · {{bankPayee.bankBranch}} · {{bankPayee.accountNo}}</view>
       <view wx:if="{{!wechat && !simulator && !bank}}" class="note">暂未开通在线收款，请联系商家</view>
     </view>
 
@@ -162,7 +164,7 @@
         <text class="muted">共 {{order.lines.length}} 款</text>
       </view>
       <view wx:for="{{order.lines}}" wx:key="lineId" class="checkout-line">
-        <image wx:if="{{item.thumb}}" class="order-thumb" src="{{item.thumb}}" mode="aspectFill"/>
+        <image wx:if="{{item.thumb}}" class="order-thumb" src="{{item.thumb}}" mode="aspectFill" data-order-id="{{order.id}}" data-line-id="{{item.lineId}}" data-evidence-id="{{item.evidenceId}}" binderror="onThumbError"/>
         <view class="checkout-line-body">
           <view class="row-between">
             <text class="goods-title" style="flex:1">{{item.title}}</text>

@@ -42,6 +42,7 @@ public final class FileUnitOfWork extends MemoryUnitOfWork {
                 int schemaVersion = Integer.parseInt(root.get("schemaVersion").toString());
                 if (schemaVersion < 1 || schemaVersion > AggregateTypes.PAYLOAD_SCHEMA_VERSION)
                     throw new IllegalStateException("Unsupported local schema");
+                long maxUpdatedAt = 0L;
                 for (Object row : (List<?>) root.get("aggregates")) {
                     Map<String, Object> record = (Map<String, Object>) row;
                     String typeName = (String) record.get("type");
@@ -53,9 +54,14 @@ public final class FileUnitOfWork extends MemoryUnitOfWork {
                     if (recordId != null && !recordId.equals(a.id()))
                         throw new IllegalStateException(AggregateEnvelopeCipher.FAILURE_CODE);
                     String key = typeName + ":" + a.id();
+                    long rowUpdatedAt = record.get("updatedAtMs") instanceof Number n ? n.longValue() : 0L;
                     data.put(key, a);
                     rawValues.put(key, rawVal);
+                    updatedAt.put(key, rowUpdatedAt);
+                    if (rowUpdatedAt > maxUpdatedAt)
+                        maxUpdatedAt = rowUpdatedAt;
                 }
+                advanceUpdatedSeqFloor(maxUpdatedAt);
                 ((Map<String, Object>) root.get("claims")).forEach((k, v) -> claims.put(k, (String) v));
             }
         } catch (Exception e) {
@@ -77,7 +83,8 @@ public final class FileUnitOfWork extends MemoryUnitOfWork {
     }
 
     @Override
-    protected void commit(Map<String, Aggregate> next, Map<String, String> nextClaims) {
+    protected void commit(Map<String, Aggregate> next, Map<String, String> nextClaims,
+            Map<String, Long> nextUpdatedAt) {
         try {
             var nextRaw = new HashMap<String, Object>(next.size());
             var rows = new ArrayList<Map<String, Object>>(next.size());
@@ -100,13 +107,14 @@ public final class FileUnitOfWork extends MemoryUnitOfWork {
                 var row = new LinkedHashMap<String, Object>(4);
                 row.put("type", typeName);
                 row.put("id", a.id());
+                row.put("updatedAtMs", nextUpdatedAt.getOrDefault(key, 0L));
                 row.put("value", storedVal);
                 rows.add(row);
             }
             writeSnapshotAtomically(rows, nextClaims);
             rawValues.clear();
             rawValues.putAll(nextRaw);
-            super.commit(next, nextClaims);
+            super.commit(next, nextClaims, nextUpdatedAt);
         } catch (Exception e) {
             throw new IllegalStateException("Local transaction commit failed", e);
         }
@@ -171,6 +179,7 @@ public final class FileUnitOfWork extends MemoryUnitOfWork {
             var row = new LinkedHashMap<String, Object>(4);
             row.put("type", typeName);
             row.put("id", a.id());
+            row.put("updatedAtMs", updatedAt.getOrDefault(key, 0L));
             row.put("value", storedVal);
             rows.add(row);
         }

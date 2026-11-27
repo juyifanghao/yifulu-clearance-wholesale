@@ -48,6 +48,12 @@ public final class JdbcUnitOfWork implements UnitOfWork {
         this(() -> DriverManager.getConnection(url, username, password), codec, cipher, null);
     }
     private static final int MAX_DEADLOCK_RETRIES = 3;
+    private static final java.util.concurrent.atomic.AtomicLong LAST_UPDATED_AT_MS = new java.util.concurrent.atomic.AtomicLong(
+            0L);
+    private static long nextUpdatedAtMillis() {
+        long now = System.currentTimeMillis();
+        return LAST_UPDATED_AT_MS.updateAndGet(prev -> Math.max(now, prev + 1L));
+    }
     @Override
     public <T> T transact(Function<Repository, T> work) {
         for (int attempt = 1;; attempt++) {
@@ -441,6 +447,61 @@ public final class JdbcUnitOfWork implements UnitOfWork {
                 throw sqlError(e);
             }
         }
+        @Override
+        public <T extends Aggregate> List<T> queryNewest(Class<T> type, Query q) {
+            String typeName = AggregateTypes.name(type);
+            Long cursorUpdatedAtMs = null;
+            if (q.afterId() != null) {
+                try (var cp = c.prepareStatement(
+                        "SELECT updated_at_ms FROM aggregate_snapshot WHERE aggregate_type=? AND aggregate_id=?")) {
+                    cp.setString(1, typeName);
+                    cp.setString(2, q.afterId());
+                    try (var cr = cp.executeQuery()) {
+                        if (!cr.next())
+                            return List.of();
+                        cursorUpdatedAtMs = cr.getLong(1);
+                    }
+                } catch (SQLException e) {
+                    throw sqlError(e);
+                }
+            }
+            StringBuilder sql = new StringBuilder(
+                    "SELECT aggregate_id, payload FROM aggregate_snapshot WHERE aggregate_type=?");
+            var args = new ArrayList<Object>();
+            args.add(typeName);
+            if (q.ownerId() != null) {
+                sql.append(" AND owner_id=?");
+                args.add(q.ownerId());
+            }
+            if (q.merchantId() != null) {
+                sql.append(" AND merchant_id=?");
+                args.add(q.merchantId());
+            }
+            if (q.state() != null) {
+                sql.append(" AND aggregate_state=?");
+                args.add(q.state());
+            }
+            if (cursorUpdatedAtMs != null) {
+                sql.append(" AND (updated_at_ms<? OR (updated_at_ms=? AND aggregate_id>?))");
+                args.add(cursorUpdatedAtMs);
+                args.add(cursorUpdatedAtMs);
+                args.add(q.afterId());
+            }
+            sql.append(" ORDER BY updated_at_ms DESC, aggregate_id ASC LIMIT ?");
+            args.add(q.limit());
+            try (var p = c.prepareStatement(sql.toString())) {
+                for (int i = 0; i < args.size(); i++)
+                    p.setObject(i + 1, args.get(i));
+                try (var r = p.executeQuery()) {
+                    var out = new ArrayList<T>();
+                    while (r.next())
+                        out.add(decodeAggregate(type, typeName, r.getString(1), r.getString(2)));
+                    return out;
+                }
+            } catch (SQLException e) {
+                throw sqlError(e);
+            }
+        }
         public List<String> searchCatalogIds(CatalogQuery q) {
             StringBuilder sql = new StringBuilder(
                     "SELECT listing_id FROM catalog_projection WHERE listing_state='PUBLISHED' AND merchant_state='ACTIVE' AND (expires_at_ms IS NULL OR expires_at_ms>?)");
@@ -497,8 +558,8 @@ public final class JdbcUnitOfWork implements UnitOfWork {
             BusinessException.require(expected == -1 ? a.version() == 0 : a.version() > expected,
                     "INVALID_AGGREGATE_VERSION");
             String sql = expected == -1
-                    ? "INSERT INTO aggregate_snapshot(owner_id,merchant_id,aggregate_state,version,payload,payload_schema_version,aggregate_type,aggregate_id) VALUES(?,?,?,?,?,?,?,?)"
-                    : "UPDATE aggregate_snapshot SET owner_id=?,merchant_id=?,aggregate_state=?,version=?,payload=?,payload_schema_version=? WHERE aggregate_type=? AND aggregate_id=? AND version=?";
+                    ? "INSERT INTO aggregate_snapshot(owner_id,merchant_id,aggregate_state,version,payload,payload_schema_version,updated_at_ms,aggregate_type,aggregate_id) VALUES(?,?,?,?,?,?,?,?,?)"
+                    : "UPDATE aggregate_snapshot SET owner_id=?,merchant_id=?,aggregate_state=?,version=?,payload=?,payload_schema_version=?,updated_at_ms=? WHERE aggregate_type=? AND aggregate_id=? AND version=?";
             try (var p = c.prepareStatement(sql)) {
                 p.setString(1, a.ownerId());
                 p.setString(2, a.merchantId());
@@ -506,10 +567,11 @@ public final class JdbcUnitOfWork implements UnitOfWork {
                 p.setLong(4, a.version());
                 p.setString(5, encodeAggregate(a));
                 p.setInt(6, AggregateTypes.PAYLOAD_SCHEMA_VERSION);
-                p.setString(7, AggregateTypes.name(a.getClass()));
-                p.setString(8, a.id());
+                p.setLong(7, nextUpdatedAtMillis());
+                p.setString(8, AggregateTypes.name(a.getClass()));
+                p.setString(9, a.id());
                 if (expected != -1)
-                    p.setLong(9, expected);
+                    p.setLong(10, expected);
                 BusinessException.require(p.executeUpdate() == 1, "VERSION_CONFLICT");
                 syncProjection(a);
             } catch (SQLException e) {

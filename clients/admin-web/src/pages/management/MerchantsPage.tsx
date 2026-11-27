@@ -62,6 +62,18 @@ export function MerchantsPage({
 
   const [busy, setBusy] = useState(false);
   const [modalError, setModalError] = useState("");
+  const [allowedSellerTypes, setAllowedSellerTypes] = useState<SellerType[]>(["MERCHANT", "FACTORY", "SELF_OPERATED"]);
+
+  useEffect(() => {
+    if (!api.isLive()) return;
+    let cancelled = false;
+    void api.health().then((h) => {
+      if (!cancelled && Array.isArray(h?.allowedSellerTypes) && h.allowedSellerTypes.length > 0) {
+        setAllowedSellerTypes(h.allowedSellerTypes);
+      }
+    }).catch(() => undefined);
+    return () => { cancelled = true; };
+  }, []);
 
   useEffect(() => {
     if (searchSeed?.section === "merchants") {
@@ -111,7 +123,11 @@ export function MerchantsPage({
   const openReviewModal = (merchant: Merchant) => {
     setModalError("");
     setReviewApprove(true);
-    setReviewSellerType(merchant.sellerType ?? "MERCHANT");
+    const preferredType =
+      merchant.sellerType && allowedSellerTypes.includes(merchant.sellerType)
+        ? merchant.sellerType
+        : (allowedSellerTypes[0] ?? "MERCHANT");
+    setReviewSellerType(preferredType);
     setReviewPayeeRef(
       merchant.payeeRef || `mch_payee_${merchant.id.slice(-8)}`,
     );
@@ -174,12 +190,18 @@ export function MerchantsPage({
   ) => {
     setModalError("");
     const current = merchant.sellerType ?? "MERCHANT";
-    const fallbackNext: SellerType =
+    const candidateOrder: SellerType[] =
       current === "MERCHANT"
-        ? "FACTORY"
+        ? ["FACTORY", "SELF_OPERATED", "MERCHANT"]
         : current === "FACTORY"
-          ? "SELF_OPERATED"
-          : "MERCHANT";
+          ? ["SELF_OPERATED", "MERCHANT", "FACTORY"]
+          : ["MERCHANT", "FACTORY", "SELF_OPERATED"];
+    const fallbackNext: SellerType =
+      candidateOrder.find(
+        (t) => t !== current && allowedSellerTypes.includes(t),
+      ) ??
+      allowedSellerTypes[0] ??
+      "MERCHANT";
     setGovSellerType(fallbackNext);
     setGovReason("");
     setGovModal({ merchant, action });
@@ -737,24 +759,12 @@ export function MerchantsPage({
             />
 
             <dl className="detail-kv-grid mb-14">
-              <div>
-                <dt>申请主体名称</dt>
-                <dd>{reviewTarget.name}</dd>
-              </div>
+              <div><dt>申请主体名称</dt><dd>{reviewTarget.name}</dd></div>
               <div>
                 <dt>申请人账号</dt>
-                <dd>
-                  {reviewTarget.ownerId ? (
-                    <CopyId id={reviewTarget.ownerId} />
-                  ) : (
-                    reviewTarget.owner
-                  )}
-                </dd>
+                <dd>{reviewTarget.ownerId ? <CopyId id={reviewTarget.ownerId} /> : reviewTarget.owner}</dd>
               </div>
-              <div className="full">
-                <dt>申请经营类目</dt>
-                <dd>{formatCategories(reviewTarget.category)}</dd>
-              </div>
+              <div className="full"><dt>申请经营类目</dt><dd>{formatCategories(reviewTarget.category)}</dd></div>
             </dl>
 
             <div className="segmented modal-segmented">
@@ -792,6 +802,7 @@ export function MerchantsPage({
                   </span>
                   <SellerTypeRadioGroup
                     value={reviewSellerType}
+                    allowedTypes={allowedSellerTypes}
                     onChange={setReviewSellerType}
                   />
                 </div>
@@ -940,6 +951,7 @@ export function MerchantsPage({
                 <SellerTypeRadioGroup
                   value={govSellerType}
                   currentValue={govModal.merchant.sellerType ?? "MERCHANT"}
+                  allowedTypes={allowedSellerTypes}
                   onChange={setGovSellerType}
                 />
               </div>

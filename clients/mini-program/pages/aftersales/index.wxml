@@ -101,7 +101,7 @@
 
     <view class="label">售后商品</view>
     <view wx:for="{{rows}}" wx:key="id" class="checkout-line">
-      <image wx:if="{{item.thumb}}" class="order-thumb" src="{{item.thumb}}" mode="aspectFill"/>
+      <image wx:if="{{item.thumb}}" class="order-thumb" src="{{item.thumb}}" mode="aspectFill" data-order-id="{{order.id}}" data-line-id="{{item.id}}" data-evidence-id="{{item.evidenceId}}" binderror="onThumbError"/>
       <view class="checkout-line-body">
         <view class="goods-title">{{item.title}}</view>
         <view class="row-between" style="margin-top:10rpx">

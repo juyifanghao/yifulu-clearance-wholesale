@@ -313,7 +313,12 @@ export default function App() {
     useState<DashboardSummary | null>(null);
   const [shopInfo, setShopInfo] = useState<ShopInfo | null>(null);
   const [liveUser, setLiveUser] = useState<LiveUser | null>(null);
-  const [pcStorefrontEnabled, setPcStorefrontEnabled] = useState<boolean>(true);
+  const [pcStorefrontEnabled, setPcStorefrontEnabled] = useState<boolean>(
+    () => !api.isLive(),
+  );
+  const [allowedSellerTypes, setAllowedSellerTypes] = useState<
+    Array<"SELF_OPERATED" | "FACTORY" | "MERCHANT"> | undefined
+  >(undefined);
   const [healthChecking, setHealthChecking] = useState<boolean>(() =>
     api.isLive(),
   );
@@ -416,11 +421,18 @@ export default function App() {
     void api
       .health()
       .then((h) => {
-        if (!cancelled && h && h.pcStorefrontEnabled === false) {
+        if (!cancelled && h) {
+          setPcStorefrontEnabled(h.pcStorefrontEnabled !== false);
+          if (Array.isArray(h.allowedSellerTypes)) {
+            setAllowedSellerTypes(h.allowedSellerTypes);
+          }
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
           setPcStorefrontEnabled(false);
         }
       })
-      .catch(() => undefined)
       .finally(() => {
         if (!cancelled) {
           setHealthChecking(false);
@@ -450,7 +462,7 @@ export default function App() {
     const onHashChange = () => {
       const rawHash = window.location.hash;
       const next = workspaceFromHash(rawHash);
-      if (api.isLive() && !pcStorefrontEnabled && next === "buyer") {
+      if (api.isLive() && !healthChecking && !pcStorefrontEnabled && next === "buyer") {
         const fallback = liveUser
           ? (backofficeWorkspacesForUser(liveUser)[0] ?? "platform")
           : "platform";
@@ -466,7 +478,7 @@ export default function App() {
     };
     window.addEventListener("hashchange", onHashChange);
     return () => window.removeEventListener("hashchange", onHashChange);
-  }, [pcStorefrontEnabled, liveUser]);
+  }, [pcStorefrontEnabled, healthChecking, liveUser]);
 
   useEffect(() => {
     if (!api.isLive()) {
@@ -1777,6 +1789,10 @@ export default function App() {
         <Suspense fallback={<WorkspaceLoadingFallback />}>
           <LiveOnboarding
             user={liveUser}
+            allowMerchantApply={
+              !allowedSellerTypes ||
+              allowedSellerTypes.some((t) => t !== "SELF_OPERATED")
+            }
             onGoStorefront={
               pcStorefrontEnabled ? () => changeWorkspace("buyer") : undefined
             }

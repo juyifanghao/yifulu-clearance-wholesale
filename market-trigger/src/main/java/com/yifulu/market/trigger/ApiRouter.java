@@ -394,6 +394,10 @@ public final class ApiRouter {
                 health.put("liveMode", s.settings.liveMode());
                 health.put("testPayments", s.settings.testPaymentEnabled());
                 health.put("bankTransfer", s.settings.bankTransferEnabled());
+                if (s.settings.bankTransferEnabled()) {
+                    health.put("bankPayee", s.settings.bankPayeeDisclosure());
+                }
+                health.put("wechatLogin", identity.wechatLoginConfigured());
                 health.put("wechatPayments", wechat != null && !sim);
                 health.put("wechatPaySimulator", sim);
                 health.put("wechatPayMode", wechat == null ? "DISABLED" : sim ? "SIMULATOR" : "WECHAT_V3");

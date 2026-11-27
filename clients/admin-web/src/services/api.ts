@@ -10,6 +10,8 @@ import type {
   LiveUser,
   Merchant,
   Order,
+  PiiEncryptionStatusInfo,
+  PiiReencryptResult,
   PlatformRefundItem,
   Product,
   SupplierReconciliationReport,
@@ -190,6 +192,12 @@ const errorMessages: Record<string, string> = {
   REFUND_NOT_REQUESTED: "当前退款单已提交执行或已完结，无需重复发起",
   REFUND_CHANNEL_ADAPTER_REQUIRED:
     "微信支付退款请通过微信/模拟退款通道执行，不可手工确认",
+  WECHAT_REFUND_ABNORMAL:
+    "微信原路退款返回终态异常，请点击「登记线下退款收口」提交线下打款凭证",
+  REFUND_NOT_ABNORMAL: "当前退款单未处于微信异常状态，无需执行线下退款收口",
+  NOT_WECHAT_PAYMENT: "原收款单不是已入账的微信支付订单",
+  INVALID_OFFLINE_REFUND_REF:
+    "请填写有效的线下打款银行流水或转账凭证编号（1-160 位字符）",
   INVALID_AFTERSALES_STATE:
     "当前售后单状态不支持此操作，仅买家申诉后可由平台裁决",
   AFTERSALES_NOT_APPROVED: "售后单尚未审核通过，暂不可生成退款单",
@@ -1538,6 +1546,45 @@ export const api = {
     return request<PlatformRefundItem>("/api/wechat/refund", {
       method: "POST",
       body: JSON.stringify({ refundId }),
+    });
+  },
+  async resolveWechatAbnormalRefund(payload: {
+    refundId: string;
+    offlineReference: string;
+    amountCents: number;
+    refundedAt: string | null;
+  }): Promise<PlatformRefundItem> {
+    const serialized = JSON.stringify(payload);
+    const fingerprint = `wechat.refundAbnormalResolve:${serialized}`;
+    const idempotencyKey =
+      pendingCommandKeys.get(fingerprint) ?? generateIdemKey();
+    pendingCommandKeys.set(fingerprint, idempotencyKey);
+    try {
+      const result = await request<PlatformRefundItem>(
+        "/api/wechat/refund-abnormal-resolve",
+        {
+          method: "POST",
+          headers: { "Idempotency-Key": idempotencyKey },
+          body: serialized,
+        },
+      );
+      pendingCommandKeys.delete(fingerprint);
+      return result;
+    } catch (err) {
+      const status = (err as { status?: number } | undefined)?.status;
+      if (typeof status === "number" && status >= 400 && status < 500) {
+        pendingCommandKeys.delete(fingerprint);
+      }
+      throw err;
+    }
+  },
+  async loadPiiEncryptionStatus(): Promise<PiiEncryptionStatusInfo> {
+    return request<PiiEncryptionStatusInfo>("/api/admin/pii-encryption-status");
+  },
+  async reencryptPii(batchLimit = 200): Promise<PiiReencryptResult> {
+    return request<PiiReencryptResult>("/api/admin/reencrypt-pii", {
+      method: "POST",
+      body: JSON.stringify({ batchLimit }),
     });
   },
   async fetchEvidenceObjectUrl(evidenceId: string): Promise<string> {

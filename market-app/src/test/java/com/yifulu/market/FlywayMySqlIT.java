@@ -54,17 +54,19 @@ class FlywayMySqlIT {
         List<String> logLines = new ArrayList<>();
         DiagnosticLogPort log = new StructuredJsonLogger(Clock.systemUTC(), logLines::add);
 
-        // 1) 存量 V1~V3 数据库自动按 market_schema_history=3 接管，二次迁移幂等无副作用
+        // 1) 存量 V1~V4 数据库自动按 market_schema_history=4 接管，二次迁移幂等无副作用
         try (HikariDataSource existingPool = pool(baseJdbcUrl, user, password)) {
             MigrateResult first = MarketFlywayMigrator.migrate(existingPool, log, "classpath:db/migration");
-            assertEquals("3", first.targetSchemaVersion == null ? "3" : first.targetSchemaVersion);
+            assertEquals("4", first.targetSchemaVersion == null ? "4" : first.targetSchemaVersion);
 
             MigrateResult second = MarketFlywayMigrator.migrate(existingPool, log, "classpath:db/migration");
             assertEquals(0, second.migrationsExecuted);
 
-            // 2) V3 SQL 脚本直接二次执行必须幂等成功
+            // 2) V3 与 V4 SQL 脚本直接二次执行必须幂等成功
             executeClasspathSql(existingPool, "db/migration/V3__aggregate_payload_schema_version.sql");
+            executeClasspathSql(existingPool, "db/migration/V4__aggregate_updated_at_index.sql");
             assertTrue(columnExists(existingPool, "aggregate_snapshot", "payload_schema_version"));
+            assertTrue(columnExists(existingPool, "aggregate_snapshot", "updated_at_ms"));
         }
 
         Matcher matcher = JDBC_DB_PATTERN.matcher(baseJdbcUrl);
@@ -74,33 +76,50 @@ class FlywayMySqlIT {
         String suffix = UUID.randomUUID().toString().replace("-", "").substring(0, 8);
         String coldDb = "yifulu_fw_cold_" + suffix + "_test";
         String v2Db = "yifulu_fw_v2_" + suffix + "_test";
+        String v3Db = "yifulu_fw_v3_" + suffix + "_test";
         String foreignDb = "yifulu_fw_v17_" + suffix + "_test";
 
         try (Connection admin = DriverManager.getConnection(baseJdbcUrl, user, password)) {
             recreateDatabase(admin, coldDb);
             recreateDatabase(admin, v2Db);
+            recreateDatabase(admin, v3Db);
             recreateDatabase(admin, foreignDb);
             try {
-                // 3) 全新空白库冷启动执行 V1 -> V2 -> V3
+                // 3) 全新空白库冷启动执行 V1 -> V2 -> V3 -> V4
                 try (HikariDataSource coldPool = pool(prefixUrl + coldDb + querySuffix, user, password)) {
                     MigrateResult coldRes = MarketFlywayMigrator.migrate(coldPool, log, "classpath:db/migration");
-                    assertEquals(3, coldRes.migrationsExecuted);
-                    assertEquals("3", coldRes.targetSchemaVersion);
+                    assertEquals(4, coldRes.migrationsExecuted);
+                    assertEquals("4", coldRes.targetSchemaVersion);
                     assertTrue(columnExists(coldPool, "aggregate_snapshot", "payload_schema_version"));
+                    assertTrue(columnExists(coldPool, "aggregate_snapshot", "updated_at_ms"));
                     var uow = new JdbcUnitOfWork(coldPool, new RecordJsonCodec());
                     assertTrue(uow.healthy());
                 }
 
-                // 4) 停留在 V2 的存量库自动 baseline=2 并仅补执行 V3
+                // 4) 停留在 V2 的存量库自动 baseline=2 并补执行 V3 + V4
                 try (HikariDataSource v2Pool = pool(prefixUrl + v2Db + querySuffix, user, password)) {
                     executeClasspathSql(v2Pool, "db/migration/V1__market_aggregate_store.sql");
                     executeClasspathSql(v2Pool, "db/migration/V2__catalog_search_projection.sql");
                     assertFalse(columnExists(v2Pool, "aggregate_snapshot", "payload_schema_version"));
 
                     MigrateResult upgRes = MarketFlywayMigrator.migrate(v2Pool, log, "classpath:db/migration");
-                    assertEquals(1, upgRes.migrationsExecuted);
-                    assertEquals("3", upgRes.targetSchemaVersion);
+                    assertEquals(2, upgRes.migrationsExecuted);
+                    assertEquals("4", upgRes.targetSchemaVersion);
                     assertTrue(columnExists(v2Pool, "aggregate_snapshot", "payload_schema_version"));
+                    assertTrue(columnExists(v2Pool, "aggregate_snapshot", "updated_at_ms"));
+                }
+
+                // 4b) 停留在 V3 的存量库自动 baseline=3 并精准补执行 V4
+                try (HikariDataSource v3Pool = pool(prefixUrl + v3Db + querySuffix, user, password)) {
+                    executeClasspathSql(v3Pool, "db/migration/V1__market_aggregate_store.sql");
+                    executeClasspathSql(v3Pool, "db/migration/V2__catalog_search_projection.sql");
+                    executeClasspathSql(v3Pool, "db/migration/V3__aggregate_payload_schema_version.sql");
+                    assertFalse(columnExists(v3Pool, "aggregate_snapshot", "updated_at_ms"));
+
+                    MigrateResult upgV3Res = MarketFlywayMigrator.migrate(v3Pool, log, "classpath:db/migration");
+                    assertEquals(1, upgV3Res.migrationsExecuted);
+                    assertEquals("4", upgV3Res.targetSchemaVersion);
+                    assertTrue(columnExists(v3Pool, "aggregate_snapshot", "updated_at_ms"));
                 }
 
                 // 5) 非空异构数据库（无 market_schema_history，或混有旧 v1.7 表）均必须拒绝自动 baseline 覆盖
@@ -149,7 +168,7 @@ class FlywayMySqlIT {
                                 () -> MarketFlywayMigrator.migrate(driftIdxPool, log, "classpath:db/migration"));
                     }
 
-                    // 6c) V3 半迁移中断（列已加成功但未写 version=3 记录，history 停在 2）-> 自动按 2 接管并幂等跑完 V3
+                    // 6c) V3 半迁移中断（列已加成功但未写 version=3 记录，history 停在 2）-> 自动按 2 接管并幂等跑完 V3 + V4
                     try (HikariDataSource partialV3Pool = pool(prefixUrl + partialV3Db + querySuffix, user, password)) {
                         executeClasspathSql(partialV3Pool, "db/migration/V1__market_aggregate_store.sql");
                         executeClasspathSql(partialV3Pool, "db/migration/V2__catalog_search_projection.sql");
@@ -159,8 +178,9 @@ class FlywayMySqlIT {
                         }
                         MigrateResult healed = MarketFlywayMigrator.migrate(partialV3Pool, log,
                                 "classpath:db/migration");
-                        assertEquals(1, healed.migrationsExecuted);
-                        assertEquals("3", healed.targetSchemaVersion);
+                        assertEquals(2, healed.migrationsExecuted);
+                        assertEquals("4", healed.targetSchemaVersion);
+                        assertTrue(columnExists(partialV3Pool, "aggregate_snapshot", "updated_at_ms"));
                     }
 
                     // 6d) V2 残缺建表（history=1，但残留缺列的 catalog_projection）-> 必须拒绝自动 baseline，防止 IF NOT EXISTS 掩盖残表
@@ -172,6 +192,22 @@ class FlywayMySqlIT {
                         assertThrows(FlywayException.class,
                                 () -> MarketFlywayMigrator.migrate(corruptV2Pool, log, "classpath:db/migration"));
                     }
+
+                    // 6e) market_schema_history=4 但缺少 updated_at_ms 列或 V4 索引 -> 必须拒绝虚假 baseline=4
+                    String driftV4Db = "yifulu_fw_drift4_" + suffix + "_test";
+                    recreateDatabase(admin, driftV4Db);
+                    try (HikariDataSource driftV4Pool = pool(prefixUrl + driftV4Db + querySuffix, user, password)) {
+                        executeClasspathSql(driftV4Pool, "db/migration/V1__market_aggregate_store.sql");
+                        executeClasspathSql(driftV4Pool, "db/migration/V2__catalog_search_projection.sql");
+                        executeClasspathSql(driftV4Pool, "db/migration/V3__aggregate_payload_schema_version.sql");
+                        try (Connection c = driftV4Pool.getConnection(); Statement st = c.createStatement()) {
+                            st.execute("INSERT INTO market_schema_history(version, description) VALUES (4, 'forged')");
+                        }
+                        assertThrows(FlywayException.class,
+                                () -> MarketFlywayMigrator.migrate(driftV4Pool, log, "classpath:db/migration"));
+                    } finally {
+                        dropDatabaseQuietly(admin, driftV4Db);
+                    }
                 } finally {
                     dropDatabaseQuietly(admin, driftV3Db);
                     dropDatabaseQuietly(admin, driftIdxDb);
@@ -181,6 +217,7 @@ class FlywayMySqlIT {
             } finally {
                 dropDatabaseQuietly(admin, coldDb);
                 dropDatabaseQuietly(admin, v2Db);
+                dropDatabaseQuietly(admin, v3Db);
                 dropDatabaseQuietly(admin, foreignDb);
             }
         }

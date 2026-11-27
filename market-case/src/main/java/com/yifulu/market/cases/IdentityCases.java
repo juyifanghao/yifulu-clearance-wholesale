@@ -29,6 +29,9 @@ public final class IdentityCases {
         this.wechat = wechat;
         this.authorization = authorization;
     }
+    public boolean wechatLoginConfigured() {
+        return wechat != null && wechat.configured();
+    }
     public UserAccount bootstrap(String login, String password) {
         require(login != null && password != null, "BOOTSTRAP_CONFIG_REQUIRED");
         String normalized = normalize(login);

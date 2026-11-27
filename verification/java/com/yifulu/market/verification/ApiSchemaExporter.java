@@ -88,6 +88,7 @@ public final class ApiSchemaExporter {
                     "email", "bankName", "bankAccount", "registerAddress", "registerPhone").contains(field);
             case "CommandsInvoiceMarkRedFlushed" -> field.equals("redFlushEvidenceId");
             case "CommandsWaybillIssue" -> Set.of("merchantId", "orderId", "supplierId", "dispatchId").contains(field);
+            case "CommandsBankVerify" -> field.equals("receivedAt") || field.equals("note");
             case "CommandsBankClaim" -> field.equals("note");
             case "CommandsReturnInspect" -> field.equals("approved");
             case "CommandsRefundConfirm", "ApiRouterAbnormalRefundResolution" -> field.equals("refundedAt");

@@ -369,17 +369,28 @@ export function BuyerCenterView({
     });
   };
 
-  const pendingVoucherOrderIds = useMemo(() => {
-    const submittedPaymentIds = new Set(
-      vouchers.filter((v) => v.state === "SUBMITTED").map((v) => v.paymentId),
-    );
-    const orderSet = new Set<string>();
-    for (const p of payments) {
-      if (submittedPaymentIds.has(p.id)) {
-        orderSet.add(p.orderId);
+  const latestVoucherByOrderId = useMemo(() => {
+    const latestByPayment = new Map<string, BuyerVoucher>();
+    for (const v of vouchers) {
+      const prev = latestByPayment.get(v.paymentId);
+      if (
+        !prev ||
+        (v.state === "SUBMITTED" && prev.state !== "SUBMITTED") ||
+        (prev.state !== "SUBMITTED" &&
+          (String(v.submittedAt ?? "") > String(prev.submittedAt ?? "") ||
+            v.version >= prev.version))
+      ) {
+        latestByPayment.set(v.paymentId, v);
       }
     }
-    return orderSet;
+    const orderMap = new Map<string, BuyerVoucher>();
+    for (const p of payments) {
+      const matched = latestByPayment.get(p.id);
+      if (matched) {
+        orderMap.set(p.orderId, matched);
+      }
+    }
+    return orderMap;
   }, [payments, vouchers]);
 
   const filteredOrders = useMemo(() => {
@@ -789,9 +800,19 @@ export function BuyerCenterView({
                             : "已红冲"
                         : null;
                     const highlighted = highlightOrderId === order.id;
+                    const latestVoucher = latestVoucherByOrderId.get(order.id);
                     const voucherPending =
                       order.paymentState !== "PAID" &&
-                      pendingVoucherOrderIds.has(order.id);
+                      latestVoucher?.state === "SUBMITTED";
+                    const voucherRejected =
+                      order.paymentState !== "PAID" &&
+                      order.state === "PENDING_PAYMENT" &&
+                      latestVoucher?.state === "REJECTED";
+                    const voucherRejectReason = voucherRejected
+                      ? (latestVoucher?.bankReference ?? "")
+                          .replace(/^REJECT:\s*/i, "")
+                          .trim() || "请核实转账流水后重新上传清晰回单"
+                      : "";
 
                     const stepLabels = [
                       "提交订单",
@@ -835,7 +856,12 @@ export function BuyerCenterView({
                           <div className="sf-order-head-badges">
                             {voucherPending && (
                               <span className="sf-order-status sf-tone-blue">
-                                水单待财务核验
+                                水单审核中
+                              </span>
+                            )}
+                            {voucherRejected && (
+                              <span className="sf-order-status sf-tone-red">
+                                水单已驳回
                               </span>
                             )}
                             <span
@@ -845,6 +871,12 @@ export function BuyerCenterView({
                             </span>
                           </div>
                         </div>
+
+                        {voucherRejected && (
+                          <div className="sf-inline-alert">
+                            水单已驳回：{voucherRejectReason}（请点击下方「重新上传水单」重新提交）
+                          </div>
+                        )}
 
                         {order.state !== "CANCELLED" &&
                           order.state !== "CLOSED" && (
@@ -1110,7 +1142,11 @@ export function BuyerCenterView({
                                     className="sf-btn sf-btn-primary sf-btn-sm"
                                     onClick={() => onPayOrder(order)}
                                   >
-                                    {voucherPending ? "查看收银台" : "立即付款"}
+                                    {voucherRejected
+                                      ? "重新上传水单"
+                                      : voucherPending
+                                        ? "查看收银台"
+                                        : "立即付款"}
                                   </button>
                                 </>
                               )}

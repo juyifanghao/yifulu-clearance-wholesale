@@ -16,8 +16,11 @@ function session() {
 function setSession(value) {
   wx.setStorageSync(SESSION, value);
 }
+const orderMediaTempCache = new Map();
+
 function clearSession() {
   const prev = session();
+  orderMediaTempCache.clear();
   if (prev && prev.userId) {
     for (const userKey of [
       "market.pending.v2." + prev.userId,
@@ -219,6 +222,7 @@ async function upload(purpose) {
     wx.chooseMedia({
       count: 1,
       mediaType: ["image"],
+      sizeType: ["compressed"],
       success: resolve,
       fail: reject,
     }),
@@ -238,6 +242,42 @@ async function upload(purpose) {
     "upload." + uid(),
   );
   return Object.assign({}, uploaded, { tempFilePath: file.tempFilePath || "" });
+}
+function cachedOrderMedia(orderId, evidenceId) {
+  if (!orderId || !evidenceId) return "";
+  return orderMediaTempCache.get(orderId + ":" + evidenceId) || "";
+}
+async function downloadOrderMedia(orderId, evidenceId) {
+  if (!orderId || !evidenceId) return "";
+  const cacheKey = orderId + ":" + evidenceId;
+  const hit = orderMediaTempCache.get(cacheKey);
+  if (hit) return hit;
+  const s = session();
+  if (!s || !s.token || typeof wx === "undefined" || typeof wx.downloadFile !== "function") {
+    return "";
+  }
+  const downloaded = await new Promise((resolve, reject) =>
+    wx.downloadFile({
+      url: url(
+        "/api/order-media/" +
+          encodeURIComponent(orderId) +
+          "/" +
+          encodeURIComponent(evidenceId),
+      ),
+      header: { Authorization: "Bearer " + s.token },
+      success: resolve,
+      fail: reject,
+    }),
+  );
+  if (!downloaded || downloaded.statusCode !== 200 || !downloaded.tempFilePath) {
+    return "";
+  }
+  if (orderMediaTempCache.size >= 120) {
+    const oldest = orderMediaTempCache.keys().next().value;
+    if (oldest) orderMediaTempCache.delete(oldest);
+  }
+  orderMediaTempCache.set(cacheKey, downloaded.tempFilePath);
+  return downloaded.tempFilePath;
 }
 function shipmentTracking(shipmentId) {
   return request("/api/shipments/" + encodeURIComponent(shipmentId) + "/tracking");
@@ -281,6 +321,8 @@ module.exports = {
   all,
   upload,
   url,
+  cachedOrderMedia,
+  downloadOrderMedia,
   shipmentTracking,
   openEvidencePdf,
 };

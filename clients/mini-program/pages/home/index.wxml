@@ -4,15 +4,15 @@
   <view class="home-hero">
     <view class="brand-bar">
       <view>
-        <text class="brand-sub">源头批发 · 企业清仓</text>
+        <text class="brand-sub">{{clearanceEnabled ? '源头批发 · 企业清仓' : '直营批发选品'}}</text>
       </view>
       <view class="brand-links">
-        <navigator class="hero-pill" url="/pages/quotes/index">议价/看货</navigator>
+        <navigator wx:if="{{clearanceEnabled}}" class="hero-pill" url="/pages/quotes/index">议价/看货</navigator>
         <navigator class="hero-pill {{loggedIn ? 'hero-pill-user' : ''}}" url="/pages/login/index">{{loggedIn ? (accountText || '我的账号') : '登录'}}</navigator>
       </view>
     </view>
     <view class="search-bar">
-      <input value="{{q}}" placeholder="搜批发商品、清仓设备、耗材" confirm-type="search" bindfocus="onSearchFocus" bindblur="onSearchBlur" bindinput="input" bindconfirm="search"/>
+      <input value="{{q}}" placeholder="{{clearanceEnabled ? '搜批发商品、清仓设备、耗材' : '搜批发商品、耗材、规格'}}" confirm-type="search" bindfocus="onSearchFocus" bindblur="onSearchBlur" bindinput="input" bindconfirm="search"/>
       <view wx:if="{{q}}" class="search-clear" bindtap="clearSearch">清空</view>
       <view class="search-btn" bindtap="search">搜索</view>
     </view>
@@ -40,7 +40,7 @@
         </view>
         <view class="entry-arrow-pill">›</view>
       </view>
-      <view class="entry-compact entry-clearance" bindtap="openClearance">
+      <view wx:if="{{clearanceEnabled}}" class="entry-compact entry-clearance" bindtap="openClearance">
         <view>
           <view class="entry-compact-title">
             <text>尾货清仓</text>
@@ -67,7 +67,7 @@
           </view>
           <view class="filter-toggle {{onlyInStock ? 'active' : ''}}" bindtap="toggleInStock">仅看现货</view>
         </view>
-        <view class="row-inline">
+        <view wx:if="{{clearanceEnabled}}" class="row-inline">
           <text class="chip chip-compact {{scene === '' ? 'active' : ''}}" data-scene="" bindtap="pickScene">全部</text>
           <text class="chip chip-compact {{scene === 'WHOLESALE' ? 'active' : ''}}" data-scene="WHOLESALE" bindtap="pickScene">批发</text>
           <text class="chip chip-compact {{scene === 'CLEARANCE' ? 'active' : ''}}" data-scene="CLEARANCE" bindtap="pickScene">清仓</text>

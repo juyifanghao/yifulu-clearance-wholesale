@@ -16,6 +16,8 @@ Page({
     searchHistory: [],
     cursor: "",
     loaded: false,
+    clearanceEnabled: true,
+    healthChecked: false,
     loggedIn: false,
     userId: "",
     accountText: "",
@@ -116,14 +118,32 @@ Page({
   },
   load(cursor) {
     return run(this, async () => {
+      if (!this.data.healthChecked) {
+        const h = await Promise.resolve()
+          .then(() => api.request("/api/health"))
+          .catch(() => null);
+        const clearanceEnabled =
+          !h ||
+          !Array.isArray(h.enabledScenes) ||
+          h.enabledScenes.includes("CLEARANCE");
+        const patch = { healthChecked: true, clearanceEnabled };
+        if (!clearanceEnabled && this.data.scene === "CLEARANCE") {
+          patch.scene = "";
+        }
+        this.setData(patch);
+      }
       if (!this.data.categories.length) {
         const categories = await api.request("/api/categories");
         this.setData({ categories, names: ui.categoryNames(categories) });
       }
+      const effectiveScene =
+        !this.data.clearanceEnabled && this.data.scene === "CLEARANCE"
+          ? ""
+          : this.data.scene;
       const p = await api.request(
         "/api/catalog?" +
           ui.query({
-            scene: this.data.scene,
+            scene: effectiveScene,
             q: this.data.q,
             category: this.data.category,
             cursor,
