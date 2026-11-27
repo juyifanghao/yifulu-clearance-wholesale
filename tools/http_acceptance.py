@@ -70,11 +70,11 @@ def run():
   request('GET','/console/data.json',expected=404);request('GET','/console/html',expected=404);record('管理端未白名单后缀与无后缀同名文件拒绝访问')
   root=request('POST','/api/auth/login',{'login':'test_admin','password':server.password})['token']
   users={}
-  for who in ['seller','buyer','other','reviewer','finance']:
+  for who in ['seller','buyer','other','reviewer','finance','finance2']:
    users[who]=request('POST','/api/auth/register',{'login':'test_'+who,'password':secrets.token_urlsafe(20)})
-  seller,buyer,other,reviewer,finance=[users[n]['token']for n in ['seller','buyer','other','reviewer','finance']]
+  seller,buyer,other,reviewer,finance,finance2=[users[n]['token']for n in ['seller','buyer','other','reviewer','finance','finance2']]
   request('POST','/api/wechat/simulator/pay',{'paymentId':'none','outcome':'SUCCESS'},token=buyer,expected=404);record('模拟器未开启时模拟支付入口返回404')
-  cmd('platform.roles',{'userId':users['reviewer']['userId'],'roles':['REVIEWER']},root);cmd('platform.roles',{'userId':users['finance']['userId'],'roles':['FINANCE']},root);record('真实注册会话和平台角色授权')
+  cmd('platform.roles',{'userId':users['reviewer']['userId'],'roles':['REVIEWER']},root);cmd('platform.roles',{'userId':users['finance']['userId'],'roles':['FINANCE']},root);cmd('platform.roles',{'userId':users['finance2']['userId'],'roles':['FINANCE']},root);record('真实注册会话和平台角色授权')
   request('GET','/api/me',expected=401,headers={'X-User-Id':users['buyer']['userId'],'X-Role':'ADMIN'});record('伪造请求头不能登录')
   me=request('GET','/api/me',token=buyer);record('普通买家可登录且未获企业/平台权限',not me['platformRoles'] and 'passwordHash' not in me)
   proof=evidence(seller,'QUALIFICATION');img=evidence(seller,'PRODUCT')
@@ -225,6 +225,11 @@ def run():
   inv_flushed=cmd('invoice.markRedFlushed',{'invoiceId':inv_req['id'],'redFlushInvoiceNo':'HTTP-RED-2026-001','redFlushEvidenceId':red_pdf},finance)
   dl_red=request('GET','/api/evidence/'+red_pdf,token=buyer)
   record('财务登记红冲完成且买家可下载红字发票PDF',inv_flushed['state']=='RED_FLUSHED' and isinstance(dl_red,bytes) and dl_red.startswith(b'%PDF-'))
+  simas2=cmd('aftersales.open',{'orderId':simorder['id'],'type':'REFUND_ONLY','quantities':{simorder['lines'][0]['lineId']:2},'includeFreight':False,'reason':'验证财务双人复核四眼原则','evidenceIds':[afterproof]},buyer)
+  cmd('aftersales.review',{'afterSalesId':simas2['id'],'approve':True,'reason':'同意二次部分退款'},seller);simref2=cmd('refund.request',{'afterSalesId':simas2['id']},finance)
+  self_wx_err=request('POST','/api/wechat/refund',{'refundId':simref2['id']},token=finance,expected=403)
+  simref2done=request('POST','/api/wechat/refund',{'refundId':simref2['id']},token=finance2)
+  record('平台财务发起退款必须由另一名独立财务复核执行',self_wx_err.get('code')=='MAKER_CHECKER_REQUIRED' and simref2done['state']=='SUCCEEDED' and simref2done['requestedBy']==users['finance']['userId'] and simref2done['authorizedBy']==users['finance2']['userId'])
   b1_sku2=cmd('wholesale.create',{'merchantId':merchant['id'],'spuId':'http-spu','skuCode':'http-sku-2','title':'批发包装胶带B款','category':'GENERAL','unit':'件','minOrderQty':10,'purchaseStep':5,'tiers':[{'threshold':1,'unitPriceCents':800}],'mixedGroupId':'','deliveryMethods':['SHIP','PICKUP'],'deliveryFeeCents':300,'description':'规格B','images':[img],'stock':80},seller)
   cmd('platform.roles',{'userId':users['reviewer']['userId'],'roles':['REVIEWER']},root)
   cmd('listing.review',{'listingId':b1_sku2['id'],'expectedContentVersion':b1_sku2['version'],'approve':True,'reason':'审核通过'},reviewer)

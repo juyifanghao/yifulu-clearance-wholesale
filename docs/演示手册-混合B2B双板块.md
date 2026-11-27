@@ -48,7 +48,8 @@ python tools/run_demo.py
 | 实力商行主账号 | `demo_seller_merchant` | **华南百货文具实力商行**（`MERCHANT`） | `#merchant`；A4 复印纸、中性签字笔整箱批发及换季工装夹克按件尾货清仓 |
 | 自营合作代发商 | `demo_supplier_partner` | **浙北塑业合作代发一厂**（`SUPPLIER`） | `#supplier`；仅可见分配给本厂的代发派单（已预置 1 笔待发货派单），与原始交易单及内部成本严格隔离 |
 | 平台审核员 | `demo_reviewer` | 准入与商品审核（`REVIEWER`） | `#platform`；独立审核商家入驻、核定 `自营/工厂/商家` 身份、审核清仓与批发商品（职责分离） |
-| 平台财务员 | `demo_finance` | 资金、退款与开票核验（`FINANCE`） | `#platform`；触发演示模拟微信原路退款、上传 PDF 开具自营电子发票及退款后红冲登记 |
+| 平台财务经办 | `demo_finance` | 资金、退款与开票核验（`FINANCE`） | `#platform`；触发演示模拟微信原路退款、发起逾期款冲正登记、上传 PDF 开具自营电子发票及退款后红冲登记 |
+| 平台财务复核 | `demo_finance_checker` | 退款双人复核（`FINANCE`） | `#platform`；对平台财务经办发起的仲裁退款单或迟到款冲正单执行独立双人复核（四眼原则） |
 | 平台客服专员 | `demo_support` | 售后争议裁决（`SUPPORT`） | `#platform`；介入买卖双方争议售后单（`DISPUTED`）仲裁 |
 | 平台超级管理员 | `market_admin` | 平台全局监管（`ADMIN`） | `#platform`；平台 GMV 看板、受控类目治理、动态 RBAC 角色与成员授权 |
 

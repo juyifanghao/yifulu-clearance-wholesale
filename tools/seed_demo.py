@@ -50,7 +50,8 @@ DEMO_CATEGORIES: list[dict[str, Any]] = [
 
 PLATFORM_ACCOUNTS: list[dict[str, Any]] = [
     {"login": "demo_reviewer", "label": "平台准入与商品审核员", "roles": ["REVIEWER"]},
-    {"login": "demo_finance", "label": "平台财务核验员", "roles": ["FINANCE"]},
+    {"login": "demo_finance", "label": "平台财务核验员（经办）", "roles": ["FINANCE"]},
+    {"login": "demo_finance_checker", "label": "平台财务复核员（双人复核）", "roles": ["FINANCE"]},
     {"login": "demo_support", "label": "平台售后与客服专员", "roles": ["SUPPORT"]},
 ]
 

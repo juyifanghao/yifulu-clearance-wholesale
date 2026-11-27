@@ -132,7 +132,7 @@ const errorMessages: Record<string, string> = {
   SELF_ARBITRATION_FORBIDDEN:
     "不能裁决本人或所属商家的售后纠纷，请由其他客服处理",
   MAKER_CHECKER_REQUIRED:
-    "不能核验本人或所属商家的收付款与退款单据，请由独立财务处理",
+    "不能核验本人、所属商家或本人发起的收付款与退款单据，须由另一位独立财务复核处理",
   UNIQUE_CLAIM_CONFLICT: "当前账号已提交过商家入驻申请，不可重复申请",
   CATEGORY_NOT_ALLOWED: "所选经营类目未启用或不在允许范围内",
   SELLER_TYPE_UNCHANGED: "所选卖家类型与当前类型一致，无需重复变更",

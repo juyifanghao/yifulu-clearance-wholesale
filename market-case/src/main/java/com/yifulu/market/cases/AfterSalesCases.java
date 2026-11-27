@@ -166,8 +166,8 @@ public final class AfterSalesCases {
             var entry = new AfterSalesCase.TimelineEntry(s.now(), a.userId(), role, "REFUND_REQUESTED", "REFUNDING",
                     refundId);
             var pending = after.refundRequested(entry);
-            var refund = new RefundOrder(refundId, 0, after.ownerId(), after.merchantId(), after.orderId(),
-                    payment.id(), after.id(), after.allocation().total(), "REQUESTED", null, null);
+            var refund = RefundOrder.requested(refundId, after.ownerId(), after.merchantId(), after.orderId(),
+                    payment.id(), after.id(), after.allocation().total(), a.userId());
             tx.save(refund, -1);
             tx.save(pending, after.version());
             s.emit(tx, a, "RefundRequested", refund);
@@ -193,8 +193,8 @@ public final class AfterSalesCases {
                     var allocation = order.refundBudget().reserve(order.lines(), qty, order.freightCents() > 0,
                             order.freightCents());
                     tx.save(order.budget(allocation.budget()), order.version());
-                    var refund = new RefundOrder(id, 0, order.ownerId(), order.merchantId(), order.id(), payment.id(),
-                            null, order.totalCents(), "REQUESTED", null, null);
+                    var refund = RefundOrder.requested(id, order.ownerId(), order.merchantId(), order.id(),
+                            payment.id(), null, order.totalCents(), a.userId());
                     tx.save(refund, -1);
                     s.emit(tx, a, "LatePaymentRefundRequested", refund);
                     return refund;
@@ -207,15 +207,36 @@ public final class AfterSalesCases {
                     tx.getForUpdate(TradeOrder.class, refundPeek.orderId());
                     var payment = tx.getForUpdate(PaymentOrder.class, refundPeek.paymentId());
                     var refund = tx.getForUpdate(RefundOrder.class, c.refundId());
-                    require(!refund.ownerId().equals(a.userId()) && !s.isMerchantMember(tx, a, refund.merchantId()),
-                            "MAKER_CHECKER_REQUIRED");
+                    requireIndependentApprover(tx, a, refund);
                     require(payment.channel().equals("BANK")
                             || (!s.settings.liveMode() && payment.channel().equals("TEST")),
                             "REFUND_CHANNEL_ADAPTER_REQUIRED");
-                    return applyRefundFact(tx, a, refund, c.amountCents(), c.externalReference());
+                    return applyRefundFact(tx, a, refund, c.amountCents(), c.externalReference(), a.userId());
                 });
     }
+    void requireIndependentApprover(Repository tx, Actor a, RefundOrder refund) {
+        require(!refund.ownerId().equals(a.userId()) && !s.isMerchantMember(tx, a, refund.merchantId()),
+                "MAKER_CHECKER_REQUIRED");
+        require(refund.requestedBy().isEmpty() || !refund.requestedBy().equals(a.userId()), "MAKER_CHECKER_REQUIRED");
+        if (refund.requestedBy().isEmpty() && refund.afterSalesId() != null && !refund.afterSalesId().isBlank()) {
+            tx.find(AfterSalesCase.class, refund.afterSalesId()).ifPresent(afterCase -> {
+                String latestRequester = null;
+                for (var entry : afterCase.timeline()) {
+                    if ("REFUND_REQUESTED".equals(entry.action())) {
+                        latestRequester = entry.actorId();
+                    }
+                }
+                if (latestRequester != null) {
+                    require(!latestRequester.equals(a.userId()), "MAKER_CHECKER_REQUIRED");
+                }
+            });
+        }
+    }
     RefundOrder applyRefundFact(Repository tx, Actor a, RefundOrder refund, long amount, String external) {
+        return applyRefundFact(tx, a, refund, amount, external, null);
+    }
+    private RefundOrder applyRefundFact(Repository tx, Actor a, RefundOrder refund, long amount, String external,
+            String directApproverId) {
         var order = tx.getForUpdate(TradeOrder.class, refund.orderId());
         var payment = tx.getForUpdate(PaymentOrder.class, refund.paymentId());
         refund = tx.getForUpdate(RefundOrder.class, refund.id());
@@ -226,7 +247,9 @@ public final class AfterSalesCases {
             require(external.equals(refund.providerRefundNo()), "REFUND_REFERENCE_MISMATCH");
             return refund;
         }
-        var next = refund.confirm(external, amount, s.now());
+        var next = directApproverId != null
+                ? refund.confirm(external, amount, s.now(), directApproverId)
+                : refund.confirm(external, amount, s.now());
         tx.save(payment.refund(next.amountCents()), payment.version());
         TradeOrder updatedOrder;
         if (refund.afterSalesId() != null) {
