@@ -132,9 +132,62 @@ public final class JdbcUnitOfWork implements UnitOfWork {
         }
     }
     private static final int MAX_REENCRYPT_CAS_ATTEMPTS = 3;
+    private static final String VALID_ENVELOPE_SQL_EXPR = "("
+            + "JSON_TYPE(payload) = 'OBJECT' "
+            + "AND JSON_LENGTH(payload) = 5 "
+            + "AND JSON_TYPE(JSON_EXTRACT(payload, '$._enc')) = 'STRING' "
+            + "AND JSON_UNQUOTE(JSON_EXTRACT(payload, '$._enc')) = 'AES-256-GCM' "
+            + "AND JSON_TYPE(JSON_EXTRACT(payload, '$.v')) = 'INTEGER' "
+            + "AND JSON_EXTRACT(payload, '$.v') = 1 "
+            + "AND JSON_TYPE(JSON_EXTRACT(payload, '$.kid')) = 'STRING' "
+            + "AND CHAR_LENGTH(JSON_UNQUOTE(JSON_EXTRACT(payload, '$.kid'))) > 0 "
+            + "AND JSON_TYPE(JSON_EXTRACT(payload, '$.iv')) = 'STRING' "
+            + "AND CHAR_LENGTH(JSON_UNQUOTE(JSON_EXTRACT(payload, '$.iv'))) > 0 "
+            + "AND JSON_TYPE(JSON_EXTRACT(payload, '$.ct')) = 'STRING' "
+            + "AND CHAR_LENGTH(JSON_UNQUOTE(JSON_EXTRACT(payload, '$.ct'))) > 0"
+            + ")";
+    private static final String ACTIVE_KID_MATCH_SQL_EXPR = "CAST(JSON_UNQUOTE(JSON_EXTRACT(payload, '$.kid')) "
+            + "AS CHAR CHARACTER SET utf8mb4) COLLATE utf8mb4_bin = "
+            + "CAST(? AS CHAR CHARACTER SET utf8mb4) COLLATE utf8mb4_bin";
     @Override
     public String activeEncryptionKeyId() {
         return cipher.activeKeyId();
+    }
+    @Override
+    public PiiEncryptionStatus piiEncryptionStatus() {
+        List<String> sensitiveTypes = AggregateEnvelopeCipher.SENSITIVE_TYPES.stream().sorted().toList();
+        String placeholders = String.join(",", Collections.nCopies(sensitiveTypes.size(), "?"));
+        String sql = "SELECT "
+                + "COALESCE(SUM(CASE WHEN NOT COALESCE(" + VALID_ENVELOPE_SQL_EXPR + ", FALSE) THEN 1 ELSE 0 END), 0), "
+                + "COALESCE(SUM(CASE WHEN COALESCE(" + VALID_ENVELOPE_SQL_EXPR + ", FALSE) "
+                + "AND NOT COALESCE(" + ACTIVE_KID_MATCH_SQL_EXPR + ", FALSE) THEN 1 ELSE 0 END), 0) "
+                + "FROM aggregate_snapshot WHERE aggregate_type IN (" + placeholders + ")";
+        try (var conn = factory.open()) {
+            conn.setReadOnly(true);
+            try (var ps = conn.prepareStatement(sql)) {
+                int idx = 1;
+                ps.setString(idx++, cipher.activeKeyId());
+                for (String t : sensitiveTypes) {
+                    ps.setString(idx++, t);
+                }
+                try (var rs = ps.executeQuery()) {
+                    rs.next();
+                    return new PiiEncryptionStatus(
+                            sensitiveTypes.size(),
+                            rs.getLong(1),
+                            rs.getLong(2),
+                            cipher.activeKeyId(),
+                            cipher.allowPlaintextRead());
+                }
+            } finally {
+                try {
+                    conn.setReadOnly(false);
+                } catch (SQLException ignored) {
+                }
+            }
+        } catch (SQLException e) {
+            throw sqlError(e);
+        }
     }
     @Override
     public int reencryptSensitiveAggregates(int batchLimit) {
@@ -145,10 +198,7 @@ public final class JdbcUnitOfWork implements UnitOfWork {
         String selectSql = "SELECT aggregate_type, aggregate_id, version, payload FROM aggregate_snapshot "
                 + "WHERE aggregate_type IN (" + placeholders + ") "
                 + "AND (aggregate_type > ? OR (aggregate_type = ? AND aggregate_id > ?)) "
-                + "AND NOT COALESCE("
-                + "JSON_UNQUOTE(JSON_EXTRACT(payload, '$._enc')) = 'AES-256-GCM' "
-                + "AND JSON_EXTRACT(payload, '$.v') = 1 "
-                + "AND JSON_UNQUOTE(JSON_EXTRACT(payload, '$.kid')) = ?, FALSE) "
+                + "AND NOT COALESCE(" + VALID_ENVELOPE_SQL_EXPR + " AND " + ACTIVE_KID_MATCH_SQL_EXPR + ", FALSE) "
                 + "ORDER BY aggregate_type, aggregate_id LIMIT ?";
         String rereadSql = "SELECT version, payload FROM aggregate_snapshot WHERE aggregate_type=? AND aggregate_id=?";
         String updateSql = "UPDATE aggregate_snapshot SET payload=? "

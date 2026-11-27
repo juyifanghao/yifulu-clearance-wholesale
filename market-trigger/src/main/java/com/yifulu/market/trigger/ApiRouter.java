@@ -598,6 +598,22 @@ public final class ApiRouter {
                                         : Map.of("synced", 0, "failed", 0, "skipped", 0)),
                                 requestId));
             }
+            if (r.method().equals("GET") && r.path().equals("/api/admin/pii-encryption-status")) {
+                s.uow.readOnly(tx -> {
+                    s.user(tx, actor);
+                    s.role(tx, actor, "ADMIN");
+                    return null;
+                });
+                var st = s.uow.piiEncryptionStatus();
+                var out = new LinkedHashMap<String, Object>(8);
+                out.put("sensitiveTypeCount", st.sensitiveTypeCount());
+                out.put("unencryptedCount", st.unencryptedCount());
+                out.put("staleKeyCount", st.staleKeyCount());
+                out.put("activeKeyId", st.activeKeyId());
+                out.put("allowPlaintextRead", st.allowPlaintextRead());
+                out.put("fullyEncrypted", st.fullyEncrypted());
+                return completeSuccess(r, actorId, requestId, startNanos, ok(out, requestId));
+            }
             if (r.method().equals("POST") && r.path().equals("/api/admin/reencrypt-pii")) {
                 s.uow.readOnly(tx -> {
                     s.user(tx, actor);
@@ -606,7 +622,10 @@ public final class ApiRouter {
                 });
                 int batchLimit = parseReencryptBatchLimit(r);
                 int reencrypted = s.uow.reencryptSensitiveAggregates(batchLimit);
-                String activeKeyId = s.uow.activeEncryptionKeyId();
+                var st = s.uow.piiEncryptionStatus();
+                String activeKeyId = st.activeKeyId();
+                long remainingUnencrypted = st.unencryptedCount();
+                long remainingStaleKey = st.staleKeyCount();
                 s.uow.transact(tx -> {
                     tx.save(new com.yifulu.market.domain.operations.Records.AuditEntry(
                             s.id("audit"),
@@ -616,7 +635,9 @@ public final class ApiRouter {
                             "ReencryptSensitiveAggregates",
                             "AggregateSnapshot",
                             activeKeyId,
-                            "batchLimit=" + batchLimit + ",reencrypted=" + reencrypted,
+                            "batchLimit=" + batchLimit + ",reencrypted=" + reencrypted
+                                    + ",remainingUnencrypted=" + remainingUnencrypted
+                                    + ",remainingStaleKey=" + remainingStaleKey,
                             s.now()), -1);
                     return null;
                 });
@@ -624,10 +645,16 @@ public final class ApiRouter {
                         "actorId", actor.userId(),
                         "batchLimit", batchLimit,
                         "reencrypted", reencrypted,
-                        "activeKeyId", activeKeyId));
-                return completeSuccess(r, actorId, requestId, startNanos,
-                        ok(Map.of("reencrypted", reencrypted, "activeKeyId", activeKeyId, "batchLimit", batchLimit),
-                                requestId));
+                        "activeKeyId", activeKeyId,
+                        "remainingUnencrypted", remainingUnencrypted,
+                        "remainingStaleKey", remainingStaleKey));
+                var out = new LinkedHashMap<String, Object>(8);
+                out.put("reencrypted", reencrypted);
+                out.put("activeKeyId", activeKeyId);
+                out.put("batchLimit", batchLimit);
+                out.put("remainingUnencrypted", remainingUnencrypted);
+                out.put("remainingStaleKey", remainingStaleKey);
+                return completeSuccess(r, actorId, requestId, startNanos, ok(out, requestId));
             }
             throw new BusinessException("NOT_FOUND");
         } catch (BusinessException e) {

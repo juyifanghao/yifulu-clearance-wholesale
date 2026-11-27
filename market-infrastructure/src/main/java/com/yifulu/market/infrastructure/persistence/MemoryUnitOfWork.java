@@ -3,6 +3,7 @@ import com.yifulu.market.domain.catalog.*;
 import com.yifulu.market.domain.merchant.*;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.domain.wholesale.*;
+import com.yifulu.market.infrastructure.security.AggregateEnvelopeCipher;
 import com.yifulu.market.types.*;
 import java.util.*;
 import java.util.function.Function;
@@ -25,6 +26,15 @@ public class MemoryUnitOfWork implements UnitOfWork {
     @Override
     public synchronized <T> T readOnly(Function<ReadRepository, T> work) {
         return work.apply(new Tx(data, claims, true));
+    }
+    @Override
+    public synchronized PiiEncryptionStatus piiEncryptionStatus() {
+        return new PiiEncryptionStatus(
+                AggregateEnvelopeCipher.SENSITIVE_TYPES.size(),
+                0L,
+                0L,
+                activeEncryptionKeyId(),
+                true);
     }
     protected static final class Tx implements Repository {
         final Map<String, Aggregate> data;

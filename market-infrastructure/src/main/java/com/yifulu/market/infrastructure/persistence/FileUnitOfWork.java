@@ -68,7 +68,8 @@ public final class FileUnitOfWork extends MemoryUnitOfWork {
                 e.addSuppressed(close);
             }
             if (e instanceof IllegalStateException ise
-                    && AggregateEnvelopeCipher.FAILURE_CODE.equals(ise.getMessage())) {
+                    && (AggregateEnvelopeCipher.FAILURE_CODE.equals(ise.getMessage())
+                            || AggregateEnvelopeCipher.PLAINTEXT_FORBIDDEN_CODE.equals(ise.getMessage()))) {
                 throw ise;
             }
             throw new IllegalStateException("Cannot open local database (never auto-reset corrupt data)", e);
@@ -114,6 +115,31 @@ public final class FileUnitOfWork extends MemoryUnitOfWork {
     @Override
     public String activeEncryptionKeyId() {
         return cipher.activeKeyId();
+    }
+
+    @Override
+    public synchronized PiiEncryptionStatus piiEncryptionStatus() {
+        long unencrypted = 0L;
+        long staleKey = 0L;
+        for (Aggregate a : data.values()) {
+            String typeName = AggregateTypes.name(a.getClass());
+            if (!cipher.isSensitiveType(typeName)) {
+                continue;
+            }
+            Object storedVal = rawValues.get(typeName + ":" + a.id());
+            String kid = cipher.validEnvelopeKeyId(storedVal);
+            if (kid == null) {
+                unencrypted++;
+            } else if (!cipher.activeKeyId().equals(kid)) {
+                staleKey++;
+            }
+        }
+        return new PiiEncryptionStatus(
+                AggregateEnvelopeCipher.SENSITIVE_TYPES.size(),
+                unencrypted,
+                staleKey,
+                cipher.activeKeyId(),
+                cipher.allowPlaintextRead());
     }
 
     @Override

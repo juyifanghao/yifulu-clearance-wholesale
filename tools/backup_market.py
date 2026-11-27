@@ -309,9 +309,14 @@ def main() -> int:
         if dump_res.returncode != 0:
             err_msg = dump_res.stderr.decode("utf-8", errors="replace").strip()
             raise RuntimeError(f"mysqldump failed (exit={dump_res.returncode}): {err_msg}")
-        if not sql_dump_path.is_file() or sql_dump_path.stat().st_size == 0:
+        if not sql_dump_path.is_file():
             raise RuntimeError("mysqldump produced an empty SQL dump")
-        tail_bytes = sql_dump_path.read_bytes()[-512:].decode("utf-8", errors="replace")
+        dump_size = sql_dump_path.stat().st_size
+        if dump_size == 0:
+            raise RuntimeError("mysqldump produced an empty SQL dump")
+        with sql_dump_path.open("rb") as f:
+            f.seek(max(0, dump_size - 1024))
+            tail_bytes = f.read(1024).decode("utf-8", errors="replace")
         if "Dump completed" not in tail_bytes:
             raise RuntimeError("mysqldump output missing 'Dump completed' footer")
 

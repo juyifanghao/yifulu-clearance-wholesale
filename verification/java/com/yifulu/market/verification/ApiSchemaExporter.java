@@ -204,6 +204,9 @@ public final class ApiSchemaExporter {
                     "仅在LIVE_MODE=false且WECHAT_PAY_SIMULATOR_ENABLED=true时存在，否则404。仅限订单买家本人；更新模拟渠道状态并经WechatPaymentCases查单与事实校验入账，绝不直接改写TradeOrder。模拟结果不是真实资金凭证。");
             paths.put("/api/wechat/simulator/pay", Map.of("post", simulated));
             paths.put("/api/admin/run-jobs", Map.of("post", operation(null, false)));
+            var piiStatusOp = operation(null, false);
+            piiStatusOp.put("summary", "查询敏感聚合快照信封加密与存量明文迁移状态（仅ADMIN）");
+            paths.put("/api/admin/pii-encryption-status", Map.of("get", piiStatusOp));
             var reencryptPii = operation(schema(ApiRouter.ReencryptPiiRequest.class), false);
             reencryptPii.put("requestBody", Map.of("required", false, "content",
                     Map.of("application/json", Map.of("schema", schema(ApiRouter.ReencryptPiiRequest.class)))));
