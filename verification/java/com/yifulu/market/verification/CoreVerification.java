@@ -5962,6 +5962,399 @@ public final class CoreVerification {
             yes(rateLimitedPre.isPresent());
             eq(rateLimitedPre.get().status(), 429);
         });
+        test("T167_pr57_account_deletion_lifecycle_mutex_and_lock_order_invariant", f -> {
+            final List<List<String>> txLocks = new ArrayList<>();
+            final Set<String> simulatedMidDeleteUsers = new HashSet<>();
+            var tracingDb = new MemoryUnitOfWork() {
+                @Override
+                public synchronized <T> T transact(Function<Repository, T> work) {
+                    var currentLocks = new ArrayList<String>();
+                    txLocks.add(currentLocks);
+                    return super.transact(delegate -> work.apply(new Repository() {
+                        @Override
+                        public <A extends Aggregate> Optional<A> find(Class<A> type, String id) {
+                            return delegate.find(type, id);
+                        }
+                        @Override
+                        public <A extends Aggregate> Optional<A> findForUpdate(Class<A> type, String id) {
+                            currentLocks.add(AggregateTypes.name(type) + ":" + id);
+                            if (type == UserAccount.class && simulatedMidDeleteUsers.contains(id)) {
+                                return delegate.find(UserAccount.class, id).map(u -> type.cast(u.anonymizeDeleted()));
+                            }
+                            return delegate.findForUpdate(type, id);
+                        }
+                        @Override
+                        public <A extends Aggregate> List<A> query(Class<A> type, Query q) {
+                            return delegate.query(type, q);
+                        }
+                        @Override
+                        public Optional<String> claimOwner(String namespace, String key) {
+                            return delegate.claimOwner(namespace, key);
+                        }
+                        @Override
+                        public List<String> searchCatalogIds(CatalogQuery q) {
+                            return delegate.searchCatalogIds(q);
+                        }
+                        @Override
+                        public void save(Aggregate aggregate, long expectedVersion) {
+                            delegate.save(aggregate, expectedVersion);
+                        }
+                        @Override
+                        public void claim(String namespace, String key, String ownerId) {
+                            delegate.claim(namespace, key, ownerId);
+                        }
+                        @Override
+                        public void releaseClaim(String namespace, String key, String ownerId) {
+                            delegate.releaseClaim(namespace, key, ownerId);
+                        }
+                    }));
+                }
+            };
+            var tf = new Fixture(tracingDb);
+            tf.makeSelfOperated();
+            Path wxSimDir;
+            try {
+                wxSimDir = Files.createTempDirectory("pr57-wxsim");
+            } catch (java.io.IOException e) {
+                throw new RuntimeException(e);
+            }
+            var simPay = new WechatPaySimulator(wxSimDir.resolve("wx.json"), tf.json, tf.time);
+            var wxPayments = new PaymentCases(tf.s, simPay);
+            var wxCases = new WechatPaymentCases(tf.s, wxPayments, tf.after, simPay);
+            var offer = tf.offer(2, 2, 50);
+            var lot = tf.lot("PIECE", 5);
+
+            // 1) Read-only paths never acquire FOR UPDATE locks
+            txLocks.clear();
+            tf.query.catalog(null, null, null, null);
+            tf.query.detail(offer.id());
+            tf.query.me(BUYER);
+            tf.query.cartView(BUYER);
+            tf.query.list(BUYER, "orders", "buyer", null, null, null);
+            yes(txLocks.isEmpty());
+
+            // Helper: verify UserAccount:<uid> is strictly lock[0], and zero shared catalog/merchant locks on buyer paths
+            BiConsumer<String, Boolean> assertFirstLockIsUser = (expectedUserId, forbidCatalogAndMerchantLocks) -> {
+                yes(!txLocks.isEmpty());
+                var locks = txLocks.get(txLocks.size() - 1);
+                yes(!locks.isEmpty());
+                eq(locks.get(0), "UserAccount:" + expectedUserId);
+                if (forbidCatalogAndMerchantLocks) {
+                    for (String lk : locks) {
+                        yes(!lk.startsWith("Merchant:")
+                                && !lk.startsWith("Listing:")
+                                && !lk.startsWith("ClearanceLot:")
+                                && !lk.startsWith("WholesaleOffer:")
+                                && !lk.startsWith("MixedBatchPolicy:"));
+                    }
+                }
+            };
+
+            // 2) Verify strict first-lock order across every buyer obligation & PII/cart write path
+            var actorReg = tf.identity.register("pr57_lock_buyer", "SafePass_123456!");
+            assertFirstLockIsUser.accept(actorReg.userId(), true);
+            Actor u = new Actor(actorReg.userId());
+
+            txLocks.clear();
+            tf.identity.login("pr57_lock_buyer", "SafePass_123456!");
+            assertFirstLockIsUser.accept(u.userId(), true);
+
+            txLocks.clear();
+            var c1 = tf.cart.cart(u, tf.key(), new Commands.CartChange(offer.id(), 4, -1));
+            assertFirstLockIsUser.accept(u.userId(), true);
+            eq(txLocks.get(0), List.of("UserAccount:" + u.userId(), "Cart:" + u.userId()));
+
+            txLocks.clear();
+            tf.cart.batchCart(u, tf.key(), new Commands.CartBatchChange(
+                    List.of(new Commands.CartItemMutation(offer.id(), 6, null, true)), c1.version()));
+            assertFirstLockIsUser.accept(u.userId(), true);
+            eq(txLocks.get(0), List.of("UserAccount:" + u.userId(), "Cart:" + u.userId()));
+
+            txLocks.clear();
+            var qReq = tf.quotations.requestQuote(u, tf.key(), new Commands.QuoteRequest(lot.id(), 1, "询价锁序校验"));
+            assertFirstLockIsUser.accept(u.userId(), true);
+            var qIss = tf.quotations.issueQuote(SELLER, tf.key(),
+                    new Commands.QuoteIssue(qReq.id(), 6000L, tf.time.instant().plus(Duration.ofHours(3))));
+            txLocks.clear();
+            var qAcc = tf.quotations.acceptQuote(u, tf.key(), new Commands.QuoteId(qIss.id()));
+            assertFirstLockIsUser.accept(u.userId(), true);
+            eq(txLocks.get(0), List.of("UserAccount:" + u.userId(), "Quotation:" + qAcc.id()));
+
+            txLocks.clear();
+            var apt = tf.appointments.appointment(u, tf.key(),
+                    new Commands.AppointmentCreate(lot.id(), tf.time.instant().plus(Duration.ofHours(4)), "预约看货"));
+            assertFirstLockIsUser.accept(u.userId(), true);
+            tf.appointments.appointmentReply(SELLER, tf.key(), new Commands.AppointmentReply(apt.id(), "改期关闭", false));
+
+            txLocks.clear();
+            var clearPreview = tf.checkout.preview(u, tf.key(), new Commands.Preview(
+                    List.of(new Commands.Selection(lot.id(), 1, qAcc.id())), delivery("SHIP")));
+            assertFirstLockIsUser.accept(u.userId(), true);
+
+            txLocks.clear();
+            var clearOrder = tf.checkout.place(u, tf.key(), new Commands.PlaceOrder(clearPreview.id()));
+            assertFirstLockIsUser.accept(u.userId(), true);
+            eq(txLocks.get(0), List.of("UserAccount:" + u.userId(), "InventoryItem:" + lot.id(),
+                    "Quotation:" + qAcc.id()));
+
+            txLocks.clear();
+            tf.pay.cancel(u, tf.key(), new Commands.OrderId(clearOrder.id()));
+            assertFirstLockIsUser.accept(u.userId(), true);
+
+            txLocks.clear();
+            var cartPreview = tf.checkout.preview(u, tf.key(), new Commands.Preview(
+                    List.of(new Commands.Selection(offer.id(), 6, "")), delivery("SHIP"), null, true));
+            assertFirstLockIsUser.accept(u.userId(), true);
+
+            txLocks.clear();
+            var ord = tf.checkout.place(u, tf.key(), new Commands.PlaceOrder(cartPreview.id()));
+            assertFirstLockIsUser.accept(u.userId(), true);
+            eq(txLocks.get(0), List.of("UserAccount:" + u.userId(), "InventoryItem:" + offer.id(),
+                    "Cart:" + u.userId()));
+
+            // WeChat prepay & Bank voucher lock UserAccount before TradeOrder & PaymentOrder
+            var wxOrdQuote = tf.checkout.preview(u, tf.key(), new Commands.Preview(
+                    List.of(new Commands.Selection(offer.id(), 2, "")), delivery("SHIP")));
+            var wxOrd = tf.checkout.place(u, tf.key(), new Commands.PlaceOrder(wxOrdQuote.id()));
+            txLocks.clear();
+            var wxPay = wxPayments.create(u, tf.key(), new Commands.PaymentCreate(wxOrd.id(), "WECHAT"));
+            assertFirstLockIsUser.accept(u.userId(), true);
+            eq(txLocks.get(0).subList(0, 3), List.of("UserAccount:" + u.userId(), "TradeOrder:" + wxOrd.id(),
+                    "PaymentOrder:" + wxPay.id()));
+            txLocks.clear();
+            wxCases.prepare(u, wxPay.id());
+            assertFirstLockIsUser.accept(u.userId(), true);
+            eq(txLocks.get(0), List.of("UserAccount:" + u.userId(), "TradeOrder:" + wxOrd.id(),
+                    "PaymentOrder:" + wxPay.id()));
+            wxPayments.cancel(u, tf.key(), new Commands.OrderId(wxOrd.id()));
+            wxCases.close(u, wxPay.id());
+
+            txLocks.clear();
+            var bankPay = tf.pay.create(u, tf.key(), new Commands.PaymentCreate(ord.id(), "BANK"));
+            assertFirstLockIsUser.accept(u.userId(), true);
+            var payEv = tf.proof(u, "PAYMENT");
+            txLocks.clear();
+            var vch = tf.pay.voucher(u, tf.key(), new Commands.VoucherSubmit(bankPay.id(), List.of(payEv.id()), "回单"));
+            assertFirstLockIsUser.accept(u.userId(), true);
+            tf.pay.verifyBank(FINANCE, tf.key(), new Commands.BankVerify(
+                    vch.id(), true, "BNK-PR57-1", bankPay.amountCents(), bankPay.payeeRef(), tf.time.instant()));
+
+            String lineId = ord.lines().get(0).lineId();
+            var shp = tf.fulfill.ship(SELLER, tf.key(),
+                    new Commands.Ship(ord.id(), Map.of(lineId, 6), "顺丰", "SF-PR57-1", null, null));
+            txLocks.clear();
+            tf.fulfill.receive(u, tf.key(), new Commands.Receive(shp.id(), Map.of(lineId, 6)));
+            assertFirstLockIsUser.accept(u.userId(), true);
+            eq(txLocks.get(0), List.of("UserAccount:" + u.userId(), "TradeOrder:" + ord.id(), "Shipment:" + shp.id()));
+
+            // Invoice profile save/delete & invoice request on COMPLETED order
+            txLocks.clear();
+            var prof = tf.invoices.saveProfile(u, tf.key(), new Commands.InvoiceProfileSave(
+                    null, "NORMAL", "ENTERPRISE", "锁序校验采购部", "91330100MA27Z88888", "inv@pr57.cn", "", "", "", ""));
+            assertFirstLockIsUser.accept(u.userId(), true);
+            txLocks.clear();
+            tf.invoices.saveProfile(u, tf.key(), new Commands.InvoiceProfileSave(
+                    prof.id(), "NORMAL", "ENTERPRISE", "锁序校验采购部2", "91330100MA27Z88888", "inv@pr57.cn", "", "", "",
+                    ""));
+            eq(txLocks.get(0), List.of("UserAccount:" + u.userId(), "InvoiceProfile:" + prof.id()));
+
+            txLocks.clear();
+            var invReq = tf.invoices.request(u, tf.key(),
+                    Commands.InvoiceRequestCreate.fromProfile(ord.id(), prof.id()));
+            assertFirstLockIsUser.accept(u.userId(), true);
+            eq(txLocks.get(0), List.of("UserAccount:" + u.userId(), "TradeOrder:" + ord.id(),
+                    "InvoiceRequest:" + invReq.id()));
+            tf.invoices.reject(FINANCE, tf.key(), new Commands.InvoiceReject(invReq.id(), "测试退回结清"));
+
+            var prof2 = tf.invoices.saveProfile(u, tf.key(), new Commands.InvoiceProfileSave(
+                    null, "NORMAL", "ENTERPRISE", "待删抬头", "91330100MA27Z88889", "inv2@pr57.cn", "", "", "", ""));
+            txLocks.clear();
+            tf.invoices.deleteProfile(u, tf.key(), new Commands.InvoiceProfileDelete(prof2.id()));
+            eq(txLocks.get(0), List.of("UserAccount:" + u.userId(), "InvoiceProfile:" + prof2.id()));
+
+            // After-sales open, dispute, withdraw, returnGoods
+            var afEv = tf.proof(u, "AFTERSALES");
+            txLocks.clear();
+            var af1 = tf.after.open(u, tf.key(), new Commands.AfterSalesOpen(
+                    ord.id(), "REFUND_ONLY", Map.of(lineId, 2), false, "售后锁序校验", List.of(afEv.id())));
+            assertFirstLockIsUser.accept(u.userId(), true);
+            eq(txLocks.get(0), List.of("UserAccount:" + u.userId(), "TradeOrder:" + ord.id()));
+            tf.after.review(SELLER, tf.key(), new Commands.AfterSalesReview(af1.id(), false, "先驳回测申诉"));
+            txLocks.clear();
+            tf.after.dispute(u, tf.key(), new Commands.AfterSalesDispute(af1.id(), "申诉锁序校验"));
+            eq(txLocks.get(0), List.of("UserAccount:" + u.userId(), "AfterSalesCase:" + af1.id()));
+            txLocks.clear();
+            tf.after.withdraw(u, tf.key(), new Commands.AfterSalesId(af1.id()));
+            eq(txLocks.get(0), List.of("UserAccount:" + u.userId(), "TradeOrder:" + ord.id(),
+                    "AfterSalesCase:" + af1.id()));
+
+            var af2 = tf.after.open(u, tf.key(), new Commands.AfterSalesOpen(
+                    ord.id(), "RETURN_REFUND", Map.of(lineId, 2), false, "退货锁序校验", List.of(afEv.id())));
+            tf.after.review(SELLER, tf.key(), new Commands.AfterSalesReview(af2.id(), true, "同意退货"));
+            txLocks.clear();
+            tf.after.returnGoods(u, tf.key(), new Commands.ReturnGoods(af2.id(), "顺丰", "SF-RET-57"));
+            eq(txLocks.get(0), List.of("UserAccount:" + u.userId(), "AfterSalesCase:" + af2.id()));
+            tf.after.inspect(SELLER, tf.key(), new Commands.ReturnInspect(af2.id(), "验货通过"));
+            var rf = tf.after.requestRefund(SELLER, tf.key(), new Commands.AfterSalesId(af2.id()));
+            tf.after.confirmRefund(FINANCE, tf.key(),
+                    new Commands.RefundConfirm(rf.id(), "RF-PR57-1", rf.amountCents()));
+
+            // Merchant apply & resubmit on REJECTED merchant lock UserAccount first
+            var qualEv = tf.proof(u, "QUALIFICATION");
+            txLocks.clear();
+            var appMer = tf.merchantCases.apply(u, tf.key(),
+                    new Commands.MerchantApply("待审测试商行57", qualEv.id(), Set.of("GENERAL")));
+            assertFirstLockIsUser.accept(u.userId(), false);
+            tf.merchantCases.reviewMerchant(REVIEWER, tf.key(),
+                    new Commands.MerchantReview(appMer.id(), false, "驳回用于测试重提互斥", ""));
+            txLocks.clear();
+            tf.merchantCases.resubmitMerchant(u, tf.key(),
+                    new Commands.MerchantResubmit(appMer.id(), qualEv.id(), Set.of("GENERAL")));
+            eq(txLocks.get(0), List.of("UserAccount:" + u.userId(), "Merchant:" + appMer.id()));
+            tf.merchantCases.reviewMerchant(REVIEWER, tf.key(),
+                    new Commands.MerchantReview(appMer.id(), false, "再次驳回保持可注销", ""));
+
+            // 3) Simulate concurrent deleteAccount commit between CaseSupport.user() non-locking read and lockActiveUser()
+            var expQuoteReq = tf.quotations.requestQuote(u, tf.key(), new Commands.QuoteRequest(lot.id(), 1, "待过期询价"));
+            txLocks.clear();
+            var expQuoteIss = tf.quotations.issueQuote(SELLER, tf.key(),
+                    new Commands.QuoteIssue(expQuoteReq.id(), 5900L, tf.time.instant().plusSeconds(60)));
+            eq(txLocks.get(0), List.of("UserAccount:" + u.userId(), "Quotation:" + expQuoteReq.id()));
+            tf.time.add(120);
+
+            var racePreview = tf.checkout.preview(u, tf.key(), new Commands.Preview(
+                    List.of(new Commands.Selection(offer.id(), 2, "")), delivery("SHIP")));
+            var lot2 = tf.lot("PIECE", 3);
+            simulatedMidDeleteUsers.add(u.userId());
+            reject("ACCOUNT_DISABLED", () -> tf.checkout.place(u, tf.key(), new Commands.PlaceOrder(racePreview.id())));
+            reject("ACCOUNT_DISABLED", () -> tf.after.open(u, tf.key(), new Commands.AfterSalesOpen(
+                    ord.id(), "REFUND_ONLY", Map.of(lineId, 2), false, "并发售后拦截", List.of(afEv.id()))));
+            reject("ACCOUNT_DISABLED", () -> tf.invoices.request(u, tf.key(),
+                    Commands.InvoiceRequestCreate.fromProfile(ord.id(), prof.id())));
+            reject("ACCOUNT_DISABLED", () -> tf.invoices.saveProfile(u, tf.key(), new Commands.InvoiceProfileSave(
+                    null, "NORMAL", "ENTERPRISE", "并发新增抬头", "91330100MA27Z88890", "x@pr57.cn", "", "", "", "")));
+            reject("ACCOUNT_DISABLED", () -> tf.cart.cart(u, tf.key(), new Commands.CartChange(offer.id(), 2, -1)));
+            reject("ACCOUNT_DISABLED", () -> tf.merchantCases.resubmitMerchant(u, tf.key(),
+                    new Commands.MerchantResubmit(appMer.id(), qualEv.id(), Set.of("GENERAL"))));
+            reject("ACCOUNT_DISABLED", () -> tf.quotations.requestQuote(u, tf.key(),
+                    new Commands.QuoteRequest(lot2.id(), 1, "并发询价拦截")));
+            reject("ACCOUNT_DISABLED", () -> tf.quotations.issueQuote(SELLER, tf.key(),
+                    new Commands.QuoteIssue(expQuoteIss.id(), 5800L, tf.time.instant().plus(Duration.ofHours(2)))));
+            reject("ACCOUNT_DISABLED", () -> tf.appointments.appointment(u, tf.key(),
+                    new Commands.AppointmentCreate(lot2.id(), tf.time.instant().plus(Duration.ofHours(3)), "并发预约拦截")));
+            simulatedMidDeleteUsers.clear();
+
+            // 4) Real deleteAccount sorts PermissionRevision scopes in ascending key order, tombstones user,
+            //    and blocks posthumous quotation.issue, admin grant, and changeStatus resurrection
+            tf.identity.grant(ADMIN, tf.key(), new Commands.RoleChange(u.userId(), Set.of("SUPPORT")));
+            tracingDb.transact(tx -> {
+                var rA = tf.authorization.ensurePresetRole(tx, "MERCHANT", "mer_000_rej", "CATALOG");
+                var rZ = tf.authorization.ensurePresetRole(tx, "MERCHANT", "mer_zzz_rej", "CATALOG");
+                tx.save(new Merchant("mer_zzz_rej", 0, SELLER.userId(), "驳回商行Z", qualEv.id(), Set.of("GENERAL"),
+                        Map.of(), "REJECTED", "", "", false), -1);
+                tx.save(new Merchant("mer_000_rej", 0, SELLER.userId(), "驳回商行A", qualEv.id(), Set.of("GENERAL"),
+                        Map.of(), "REJECTED", "", "", false), -1);
+                tx.save(new RoleBinding("bind_z_" + u.userId(), 0, u.userId(), "MERCHANT", "mer_zzz_rej", rZ.id(),
+                        true), -1);
+                tx.save(new RoleBinding("bind_a_" + u.userId(), 0, u.userId(), "MERCHANT", "mer_000_rej", rA.id(),
+                        true), -1);
+                return null;
+            });
+            txLocks.clear();
+            tf.identity.deleteAccount(u, tf.key(), new Commands.AccountDelete("DELETE"));
+            assertFirstLockIsUser.accept(u.userId(), false);
+            var revLocks = txLocks.get(0).stream().filter(k -> k.startsWith("PermissionRevision:")).toList();
+            eq(revLocks, List.of(
+                    "PermissionRevision:MERCHANT:mer_000_rej",
+                    "PermissionRevision:MERCHANT:mer_zzz_rej",
+                    "PermissionRevision:PLATFORM"));
+            reject("ACCOUNT_DISABLED", () -> tf.quotations.issueQuote(SELLER, tf.key(),
+                    new Commands.QuoteIssue(expQuoteIss.id(), 5800L, tf.time.instant().plus(Duration.ofHours(2)))));
+            reject("ACCOUNT_DISABLED", () -> tf.identity.grant(ADMIN, tf.key(),
+                    new Commands.RoleChange(u.userId(), Set.of("SUPPORT"))));
+            reject("ACCOUNT_DISABLED", () -> tf.identity.changeStatus(ADMIN, tf.key(),
+                    new Commands.UserStatusChange(u.userId(), true, "禁止复活已注销匿名账号")));
+
+            // 5) Late payment confirmations (testConfirm, verifyBank, real WeChat applyPayment) lock UserAccount(ownerId)
+            //    as Lock #0 AND still record PAYMENT_EXCEPTION even after buyer deleteAccount scrubbed openId
+            var wxRealPort = new WechatPayPort() {
+                @Override
+                public boolean configured(String merchantId, String payeeRef) {
+                    return true;
+                }
+                @Override
+                public Prepay prepay(PayRequest request) {
+                    return new Prepay("1", "n", "prepay_id=1", "RSA", "sig");
+                }
+                @Override
+                public PaymentFact query(String merchantId, String payeeRef, String outTradeNo) {
+                    throw new BusinessException("WECHAT_HTTP_404");
+                }
+                @Override
+                public void close(String merchantId, String payeeRef, String outTradeNo) {
+                }
+                @Override
+                public RefundFact refund(RefundRequest request) {
+                    throw new UnsupportedOperationException();
+                }
+                @Override
+                public RefundFact queryRefund(String merchantId, String payeeRef, String outRefundNo) {
+                    throw new UnsupportedOperationException();
+                }
+                @Override
+                public Notification notification(String accountKey, Map<String, String> headers, String rawBody) {
+                    throw new UnsupportedOperationException();
+                }
+            };
+            var wxRealPayments = new PaymentCases(tf.s, wxRealPort);
+            var wxRealCases = new WechatPaymentCases(tf.s, wxRealPayments, tf.after, wxRealPort);
+            String wxBuyerId = "usr_pr57_wx_late";
+            String realOpenId = "wx_real_openid_pr57_9988";
+            tracingDb.transact(tx -> {
+                tx.claim("wechatOpenId", tf.s.security.hash(realOpenId), wxBuyerId);
+                tx.save(new UserAccount(wxBuyerId, 0, "wx_pr57_late_buyer", "", realOpenId, Set.of(), true), -1);
+                return null;
+            });
+            Actor wxBuyer = new Actor(wxBuyerId);
+            var latePreview = tf.checkout.preview(wxBuyer, tf.key(), new Commands.Preview(
+                    List.of(new Commands.Selection(offer.id(), 2, "")), delivery("SHIP")));
+            var lateOrd = tf.checkout.place(wxBuyer, tf.key(), new Commands.PlaceOrder(latePreview.id()));
+            var latePay = wxRealPayments.create(wxBuyer, tf.key(), new Commands.PaymentCreate(lateOrd.id(), "WECHAT"));
+            wxRealPayments.cancel(wxBuyer, tf.key(), new Commands.OrderId(lateOrd.id()));
+            wxRealCases.close(wxBuyer, latePay.id());
+            eq(tf.get(TradeOrder.class, lateOrd.id()).state(), "CANCELLED");
+
+            tf.identity.deleteAccount(wxBuyer, tf.key(), new Commands.AccountDelete("DELETE"));
+            var scrubbedUser = tf.get(UserAccount.class, wxBuyerId);
+            yes(!scrubbedUser.enabled() && scrubbedUser.login().startsWith("deleted_")
+                    && scrubbedUser.openId().isEmpty());
+
+            String outTradeNo = tf.s.security.hash(latePay.id()).substring(0, 32);
+            reject("PAYMENT_PAYER_MISMATCH", () -> wxRealCases.applyPayment(new WechatPayPort.PaymentFact(
+                    latePay.merchantId(), latePay.payeeRef(), outTradeNo, "WX_LATE_TX_57", "",
+                    latePay.amountCents(), "CNY", "SUCCESS", tf.time.instant())));
+            txLocks.clear();
+            var recordedLate = wxRealCases.applyPayment(new WechatPayPort.PaymentFact(
+                    latePay.merchantId(), latePay.payeeRef(), outTradeNo, "WX_LATE_TX_57", realOpenId,
+                    latePay.amountCents(), "CNY", "SUCCESS", tf.time.instant()));
+            eq(recordedLate.state(), "SUCCEEDED");
+            eq(tf.get(TradeOrder.class, lateOrd.id()).state(), "PAYMENT_EXCEPTION");
+            eq(txLocks.get(0).subList(0, 3), List.of(
+                    "UserAccount:" + wxBuyerId,
+                    "TradeOrder:" + lateOrd.id(),
+                    "PaymentOrder:" + latePay.id()));
+
+            // Also verify PaymentCases.claimBank acquires UserAccount:<ownerId> as Lock #0 even after deleteAccount
+            txLocks.clear();
+            var claimedPostDel = tf.pay.claimBank(FINANCE, tf.key(), new Commands.BankClaim(
+                    clearOrder.id(), "BNK_CLAIM_POST_DEL_57", clearOrder.totalCents(), clearOrder.payeeRef(),
+                    tf.time.instant(), "注销后对公到账补录"));
+            eq(claimedPostDel.state(), "SUCCEEDED");
+            eq(tf.get(TradeOrder.class, clearOrder.id()).state(), "PAYMENT_EXCEPTION");
+            eq(txLocks.get(0).subList(0, 2), List.of(
+                    "UserAccount:" + u.userId(),
+                    "TradeOrder:" + clearOrder.id()));
+        });
         System.out.println("RESULT passed=" + passed + " failed=" + failed);
         if (failed > 0)
             throw new AssertionError(String.join("\n", failures));

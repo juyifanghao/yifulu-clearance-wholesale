@@ -24,6 +24,7 @@ public final class InvoiceCases {
     public InvoiceProfile saveProfile(Actor a, String key, Commands.InvoiceProfileSave c) {
         return s.write(a, "SaveInvoiceProfile", key, c, InvoiceProfile.class, tx -> {
         }, tx -> {
+            s.lockActiveUser(tx, a);
             if (c.profileId() == null || c.profileId().isBlank()) {
                 var created = new InvoiceProfile(
                         s.id("invp"), 0, a.userId(),
@@ -33,7 +34,7 @@ public final class InvoiceCases {
                 tx.save(created, -1);
                 return created;
             }
-            var current = tx.get(InvoiceProfile.class, c.profileId().strip());
+            var current = tx.getForUpdate(InvoiceProfile.class, c.profileId().strip());
             s.owner(a, current);
             var updated = current.update(
                     c.invoiceType(), c.buyerKind(), c.title(), c.taxId(), c.email(),
@@ -46,7 +47,8 @@ public final class InvoiceCases {
     public InvoiceProfile deleteProfile(Actor a, String key, Commands.InvoiceProfileDelete c) {
         return s.write(a, "DeleteInvoiceProfile", key, c, InvoiceProfile.class, tx -> {
         }, tx -> {
-            var current = tx.get(InvoiceProfile.class, Checks.text(c.profileId(), "INVOICE_PROFILE", 80));
+            s.lockActiveUser(tx, a);
+            var current = tx.getForUpdate(InvoiceProfile.class, Checks.text(c.profileId(), "INVOICE_PROFILE", 80));
             s.owner(a, current);
             var deleted = current.delete(s.now());
             tx.save(deleted, current.version());
@@ -57,6 +59,7 @@ public final class InvoiceCases {
     public InvoiceRequest request(Actor a, String key, Commands.InvoiceRequestCreate c) {
         return s.write(a, "RequestInvoice", key, c, InvoiceRequest.class, tx -> {
         }, tx -> {
+            s.lockActiveUser(tx, a);
             var order = tx.getForUpdate(TradeOrder.class, Checks.text(c.orderId(), "ORDER", 80));
             s.owner(a, order);
             var merchant = tx.get(Merchant.class, order.merchantId());

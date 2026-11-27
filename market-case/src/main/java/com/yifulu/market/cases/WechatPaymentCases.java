@@ -50,12 +50,13 @@ public final class WechatPaymentCases {
     public WechatPayPort.Prepay prepare(Actor a, String paymentId) {
         var pPeek = authorized(a, paymentId);
         var request = s.uow.transact(tx -> {
+            var actorUser = s.lockActiveUser(tx, a);
             var order = tx.getForUpdate(TradeOrder.class, pPeek.orderId());
             var p = tx.getForUpdate(PaymentOrder.class, pPeek.id());
             s.owner(a, order);
             require(order.state().equals("PENDING_PAYMENT") && p.state().equals("PENDING")
                     && s.now().isBefore(order.expiresAt()), "ORDER_NOT_PAYABLE");
-            var user = tx.get(UserAccount.class, p.ownerId());
+            var user = p.ownerId().equals(actorUser.id()) ? actorUser : tx.get(UserAccount.class, p.ownerId());
             String openId = payerOpenId(user);
             require(openId != null && !openId.isBlank(), "WECHAT_LOGIN_REQUIRED");
             var marked = p.markPrepayRequested(s.now());
@@ -118,6 +119,7 @@ public final class WechatPaymentCases {
             if (fact.tradeState().equals("SUCCESS")) {
                 require(fact.paidAt() != null && !fact.paidAt().isAfter(s.now().plusSeconds(300)),
                         "WECHAT_PAYMENT_TIME_INVALID");
+                tx.getForUpdate(UserAccount.class, peek.ownerId());
                 tx.getForUpdate(TradeOrder.class, peek.orderId());
                 var p = tx.getForUpdate(PaymentOrder.class, id);
                 validate(tx, p, fact);
@@ -137,7 +139,11 @@ public final class WechatPaymentCases {
                 && out(p.id()).equals(f.outTradeNo()), "PAYMENT_FACT_MISMATCH");
         if (f.tradeState().equals("SUCCESS")) {
             var user = tx.get(UserAccount.class, p.ownerId());
-            require(Objects.equals(payerOpenId(user), f.payerOpenId()), "PAYMENT_PAYER_MISMATCH");
+            if (user.login().startsWith("deleted_") && user.openId().isEmpty()) {
+                require(f.payerOpenId() != null && !f.payerOpenId().isBlank(), "PAYMENT_PAYER_MISMATCH");
+            } else {
+                require(Objects.equals(payerOpenId(user), f.payerOpenId()), "PAYMENT_PAYER_MISMATCH");
+            }
         }
     }
     public void notification(String accountKey, Map<String, String> headers, String body) {

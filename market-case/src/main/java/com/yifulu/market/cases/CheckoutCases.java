@@ -20,6 +20,7 @@ public final class CheckoutCases {
     public CheckoutQuote preview(Actor a, String key, Commands.Preview c) {
         return s.write(a, "PreviewCheckout", key, c, CheckoutQuote.class, tx -> {
         }, tx -> {
+            s.lockActiveUser(tx, a);
             require(c.selections() != null && !c.selections().isEmpty() && c.selections().size() <= 50,
                     "INVALID_SELECTIONS");
             Checks.notNull(c.delivery(), "DELIVERY");
@@ -200,6 +201,7 @@ public final class CheckoutCases {
     public TradeOrder place(Actor a, String key, Commands.PlaceOrder c) {
         return s.write(a, "PlaceTradeOrder", key, c, TradeOrder.class,
                 tx -> s.owner(a, tx.get(CheckoutQuote.class, c.checkoutQuoteId())), tx -> {
+                    s.lockActiveUser(tx, a);
                     var quote = tx.get(CheckoutQuote.class, c.checkoutQuoteId());
                     s.requireSceneEnabled(quote.scene());
                     require(s.now().isBefore(quote.expiresAt()), "CHECKOUT_QUOTE_EXPIRED");

@@ -23,6 +23,7 @@ public final class CartCases {
     public Cart cart(Actor actor, String key, Commands.CartChange command) {
         return s.write(actor, "ChangeCart", key, command, Cart.class, tx -> {
         }, tx -> {
+            s.lockActiveUser(tx, actor);
             var old = tx.findForUpdate(Cart.class, actor.userId()).orElse(null);
             long version = old == null ? -1 : old.version();
             require(version == command.expectedVersion(), "VERSION_CONFLICT");
@@ -101,6 +102,7 @@ public final class CartCases {
     public Cart batchCart(Actor actor, String key, Commands.CartBatchChange command) {
         return s.write(actor, "BatchChangeCart", key, command, Cart.class, tx -> {
         }, tx -> {
+            s.lockActiveUser(tx, actor);
             require(command.items() != null && !command.items().isEmpty() && command.items().size() <= 100,
                     "INVALID_CART_BATCH");
             var old = tx.findForUpdate(Cart.class, actor.userId()).orElse(null);

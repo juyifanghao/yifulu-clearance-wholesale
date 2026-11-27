@@ -20,6 +20,7 @@ public final class AppointmentCases {
     public Appointment appointment(Actor actor, String key, Commands.AppointmentCreate command) {
         return s.write(actor, "RequestViewingAppointment", key, command, Appointment.class, tx -> {
         }, tx -> {
+            s.lockActiveUser(tx, actor);
             s.requireSceneEnabled("CLEARANCE");
             var lot = tx.get(ClearanceLot.class, command.lotId());
             tx.get(Listing.class, lot.id()).purchasable();

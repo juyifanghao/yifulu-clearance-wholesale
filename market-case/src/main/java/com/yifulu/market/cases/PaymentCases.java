@@ -1,5 +1,6 @@
 package com.yifulu.market.cases;
 import com.yifulu.market.domain.shared.*;
+import com.yifulu.market.domain.identity.UserAccount;
 import com.yifulu.market.domain.merchant.*;
 import com.yifulu.market.domain.catalog.ClearanceLot;
 import com.yifulu.market.domain.fulfillment.FulfillmentDispatch;
@@ -26,6 +27,7 @@ public final class PaymentCases {
     public PaymentOrder create(Actor a, String key, Commands.PaymentCreate c) {
         return s.write(a, "CreatePaymentOrder", key, c, PaymentOrder.class,
                 tx -> s.owner(a, tx.get(TradeOrder.class, c.orderId())), tx -> {
+                    s.lockActiveUser(tx, a);
                     var order = tx.getForUpdate(TradeOrder.class, c.orderId());
                     require(order.state().equals("PENDING_PAYMENT") && s.now().isBefore(order.expiresAt()),
                             "ORDER_NOT_PAYABLE");
@@ -64,6 +66,7 @@ public final class PaymentCases {
     public PaymentVoucher voucher(Actor a, String key, Commands.VoucherSubmit c) {
         return s.write(a, "SubmitPaymentVoucher", key, c, PaymentVoucher.class,
                 tx -> s.owner(a, tx.get(PaymentOrder.class, c.paymentId())), tx -> {
+                    s.lockActiveUser(tx, a);
                     var paymentPeek = tx.get(PaymentOrder.class, c.paymentId());
                     var order = tx.getForUpdate(TradeOrder.class, paymentPeek.orderId());
                     var payment = tx.getForUpdate(PaymentOrder.class, c.paymentId());
@@ -146,6 +149,7 @@ public final class PaymentCases {
                 tx -> s.platform(tx, a, "platform.payment.verify"), tx -> {
                     var voucherPeek = tx.get(PaymentVoucher.class, c.voucherId());
                     var paymentPeek = tx.get(PaymentOrder.class, voucherPeek.paymentId());
+                    tx.getForUpdate(UserAccount.class, paymentPeek.ownerId());
                     tx.getForUpdate(TradeOrder.class, paymentPeek.orderId());
                     var payment = tx.getForUpdate(PaymentOrder.class, voucherPeek.paymentId());
                     var voucher = tx.getForUpdate(PaymentVoucher.class, c.voucherId());
@@ -178,6 +182,8 @@ public final class PaymentCases {
                     }
                     require(c.receivedAt() != null && !c.receivedAt().isAfter(s.now().plusSeconds(300)),
                             "INVALID_BANK_RECEIVED_TIME");
+                    var orderPeek = tx.get(TradeOrder.class, orderId);
+                    tx.getForUpdate(UserAccount.class, orderPeek.ownerId());
                     var order = tx.getForUpdate(TradeOrder.class, orderId);
                     require(!order.ownerId().equals(a.userId()) && !s.isMerchantMember(tx, a, order.merchantId()),
                             "MAKER_CHECKER_REQUIRED");
@@ -216,6 +222,7 @@ public final class PaymentCases {
                 tx -> s.platform(tx, a, "platform.payment.verify"), tx -> {
                     require(!s.settings.liveMode() && s.settings.testPaymentEnabled(), "TEST_CHANNEL_DISABLED");
                     var pPeek = tx.get(PaymentOrder.class, c.paymentId());
+                    tx.getForUpdate(UserAccount.class, pPeek.ownerId());
                     tx.getForUpdate(TradeOrder.class, pPeek.orderId());
                     var p = tx.getForUpdate(PaymentOrder.class, c.paymentId());
                     require(p.channel().equals("TEST"), "NOT_TEST_PAYMENT");
@@ -259,6 +266,7 @@ public final class PaymentCases {
     public TradeOrder cancel(Actor a, String key, Commands.OrderId c) {
         return s.write(a, "CancelTradeOrder", key, c, TradeOrder.class,
                 tx -> s.owner(a, tx.get(TradeOrder.class, c.orderId())), tx -> {
+                    s.lockActiveUser(tx, a);
                     var order = tx.getForUpdate(TradeOrder.class, c.orderId());
                     if (order.state().equals("CANCELLED") || order.state().equals("CLOSING"))
                         return order;

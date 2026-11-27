@@ -41,6 +41,9 @@ public final class CaseSupport {
     public UserAccount user(ReadRepository tx, Actor actor) {
         return access.user(tx, actor);
     }
+    public UserAccount lockActiveUser(Repository tx, Actor actor) {
+        return access.lockActiveUser(tx, actor);
+    }
     public void role(ReadRepository tx, Actor actor, String role) {
         access.role(tx, actor, role);
     }

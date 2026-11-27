@@ -24,6 +24,7 @@ public final class MerchantOnboardingCases {
     public Merchant apply(Actor actor, String key, Commands.MerchantApply command) {
         return s.write(actor, "ApplyMerchant", key, command, Merchant.class, tx -> {
         }, tx -> {
+            s.lockActiveUser(tx, actor);
             require(command.categories() != null && !command.categories().isEmpty(), "CATEGORY_NOT_ALLOWED");
             for (String category : command.categories()) {
                 s.requireCategory(tx, category, null);
@@ -126,7 +127,8 @@ public final class MerchantOnboardingCases {
         return s.write(actor, "ResubmitMerchant", key, command, Merchant.class, tx -> {
             s.owner(actor, tx.get(Merchant.class, command.merchantId()));
         }, tx -> {
-            var merchant = tx.get(Merchant.class, command.merchantId());
+            s.lockActiveUser(tx, actor);
+            var merchant = tx.getForUpdate(Merchant.class, command.merchantId());
             s.evidence(tx, actor, List.of(command.qualificationRef()));
             require(
                     tx.get(Evidence.class, command.qualificationRef()).purpose().equals("QUALIFICATION"),
