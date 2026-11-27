@@ -19,6 +19,7 @@ export function RefundsSection({
   merchantNames,
   health,
   canVerify,
+  currentUserId,
   isMakerCheckerBlocked,
   onMutated,
   onDemoRefundConfirmed,
@@ -29,6 +30,7 @@ export function RefundsSection({
   merchantNames: Map<string, string>;
   health: HealthStatus | null;
   canVerify: boolean;
+  currentUserId?: string;
   isMakerCheckerBlocked: (ownerId: string, merchantId: string) => boolean;
   onMutated: () => Promise<void>;
   onDemoRefundConfirmed: (refundId: string, providerRefundNo: string) => void;
@@ -124,6 +126,12 @@ export function RefundsSection({
             refund.ownerId,
             refund.merchantId,
           );
+          const selfRequestedBlocked = Boolean(
+            currentUserId &&
+              refund.state === "REQUESTED" &&
+              refund.requestedBy &&
+              refund.requestedBy === currentUserId,
+          );
           const wechatUnavailable =
             api.isLive() &&
             isWechat &&
@@ -133,9 +141,11 @@ export function RefundsSection({
             ? "需财务核验权限"
             : blocked
               ? "不能确认本人或所属商家的退款"
-              : wechatUnavailable
-                ? "当前未启用微信退款通道"
-                : undefined;
+              : selfRequestedBlocked
+                ? "本人发起的退款需另一位财务复核"
+                : wechatUnavailable
+                  ? "当前未启用微信退款通道"
+                  : undefined;
           return (
             <div className="data-tr" key={refund.id}>
               <span>
@@ -146,6 +156,11 @@ export function RefundsSection({
                     ? " · 迟到款冲正"
                     : ""}
                 </small>
+                {refund.requestedBy && (
+                  <small>
+                    申请人 <CopyId id={refund.requestedBy} />
+                  </small>
+                )}
               </span>
               <span>
                 <b>{merchantNames.get(refund.merchantId) ?? "入驻商家"}</b>
@@ -180,25 +195,37 @@ export function RefundsSection({
                 ) : (
                   <span className="muted-text">待执行退款</span>
                 )}
+                {refund.authorizedBy && (
+                  <small>
+                    复核人 <CopyId id={refund.authorizedBy} />
+                  </small>
+                )}
               </span>
               <span>
                 <StatusBadge status={financeRefundStateDisplay(refund.state)} />
               </span>
               <span className="row-actions">
                 {actionable ? (
-                  <button
-                    type="button"
-                    className="link-button link-green"
-                    disabled={Boolean(disabledReason)}
-                    title={disabledReason}
-                    onClick={() => openRefundAction(refund)}
-                  >
-                    {isWechat
-                      ? health?.wechatPaySimulator
-                        ? "执行模拟微信退款"
-                        : "执行微信退款"
-                      : "确认退款完成"}
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      className="link-button link-green"
+                      disabled={Boolean(disabledReason)}
+                      title={disabledReason}
+                      onClick={() => openRefundAction(refund)}
+                    >
+                      {isWechat
+                        ? health?.wechatPaySimulator
+                          ? "执行模拟微信退款"
+                          : "执行微信退款"
+                        : "确认退款完成"}
+                    </button>
+                    {selfRequestedBlocked && (
+                      <small className="warning-text">
+                        本人发起的退款需另一位财务复核
+                      </small>
+                    )}
+                  </>
                 ) : (
                   <span className="muted-text">—</span>
                 )}
@@ -282,6 +309,22 @@ export function RefundsSection({
                   </strong>
                 </dd>
               </div>
+              {refundModal.refund.requestedBy && (
+                <div>
+                  <dt>申请人</dt>
+                  <dd>
+                    <CopyId id={refundModal.refund.requestedBy} />
+                  </dd>
+                </div>
+              )}
+              {refundModal.refund.authorizedBy && (
+                <div>
+                  <dt>复核人</dt>
+                  <dd>
+                    <CopyId id={refundModal.refund.authorizedBy} />
+                  </dd>
+                </div>
+              )}
             </dl>
             {refundModal.payment?.channel !== "WECHAT" && (
               <label className="form-field mt-14">

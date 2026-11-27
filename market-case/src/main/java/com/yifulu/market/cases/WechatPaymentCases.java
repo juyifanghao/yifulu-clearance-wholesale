@@ -199,12 +199,15 @@ public final class WechatPaymentCases {
             var r = tx.getForUpdate(RefundOrder.class, refundId);
             require(!r.ownerId().equals(a.userId()) && !s.isMerchantMember(tx, a, r.merchantId()),
                     "MAKER_CHECKER_REQUIRED");
+            if (r.state().equals("REQUESTED") || r.authorizedBy() == null) {
+                after.requireIndependentApprover(tx, a, r);
+            }
             var p = tx.get(PaymentOrder.class, r.paymentId());
             require(p.channel().equals("WECHAT") && p.state().equals("SUCCEEDED"), "NOT_WECHAT_PAYMENT");
             if (r.state().equals("SUCCEEDED"))
                 return r;
             if (r.state().equals("REQUESTED")) {
-                var authorized = r.authorize();
+                var authorized = r.authorize(a.userId(), s.now());
                 tx.save(authorized, r.version());
                 tx.claim("wxRefund", out(authorized.id()), authorized.id());
                 tx.save(new AuditEntry(s.id("audit"), 0, a.userId(), authorized.merchantId(),

@@ -2,6 +2,7 @@ package com.yifulu.market.verification;
 import com.yifulu.market.cases.*;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.domain.inventory.*;
+import com.yifulu.market.domain.payment.*;
 import com.yifulu.market.domain.trade.*;
 import com.yifulu.market.domain.operations.Records.*;
 import com.yifulu.market.infrastructure.json.*;
@@ -542,6 +543,26 @@ public final class MySqlVerification {
                 }
                 yes(refundErrors.isEmpty());
                 eq(refundIds.size(), 1);
+
+                // P0-01: Real MySQL row-locked dual-person maker-checker on platform-initiated refund & late-payment reversal
+                var after2 = f.after.open(BUYER, f.key(),
+                        new Commands.AfterSalesOpen(order.id(), "REFUND_ONLY", Map.of(order.lines().get(0).lineId(), 1),
+                                false, "平台财务发起退款双人复核验证", List.of(proof.id())));
+                f.after.review(SELLER, f.key(), new Commands.AfterSalesReview(after2.id(), true, "同意余量退款"));
+                var finReq = f.after.requestRefund(FINANCE, f.key(), new Commands.AfterSalesId(after2.id()));
+                eq(finReq.requestedBy(), FINANCE.userId());
+                reject("MAKER_CHECKER_REQUIRED", () -> f.after.confirmRefund(FINANCE, f.key(),
+                        new Commands.RefundConfirm(finReq.id(), "MYSQL-SELF-BLOCK", finReq.amountCents())));
+                var finDone = f.after.confirmRefund(FINANCE_CHECKER, f.key(),
+                        new Commands.RefundConfirm(finReq.id(), "MYSQL-DUAL-OK", finReq.amountCents()));
+                eq(finDone.state(), "SUCCEEDED");
+                eq(finDone.requestedBy(), FINANCE.userId());
+                eq(finDone.authorizedBy(), FINANCE_CHECKER.userId());
+                yes(finDone.authorizedAt() != null);
+                var reloadedRefund = db.readOnly(tx -> tx.get(RefundOrder.class, finReq.id()));
+                eq(reloadedRefund.requestedBy(), FINANCE.userId());
+                eq(reloadedRefund.authorizedBy(), FINANCE_CHECKER.userId());
+                eq(reloadedRefund.authorizedAt(), finDone.authorizedAt());
             }
         });
         System.out.println("RESULT passed=" + passed + " failed=" + failed + " storage=MySQL");

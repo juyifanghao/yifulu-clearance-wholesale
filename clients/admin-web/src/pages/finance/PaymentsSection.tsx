@@ -80,7 +80,6 @@ export function PaymentsSection({
     null,
   );
   const [reverseReason, setReverseReason] = useState("");
-  const [reverseRefundRef, setReverseRefundRef] = useState("");
 
   const [actionBusy, setActionBusy] = useState(false);
   const [modalError, setModalError] = useState("");
@@ -273,7 +272,6 @@ export function PaymentsSection({
   const openReverseLate = (payment: PlatformPaymentItem) => {
     setModalError("");
     setReverseReason(REVERSE_LATE_PRESETS[0]);
-    setReverseRefundRef("");
     setReverseModal(payment);
   };
 
@@ -285,38 +283,22 @@ export function PaymentsSection({
       setModalError("请填写迟到款冲正退款原因说明");
       return;
     }
-    const externalRef = reverseRefundRef.trim();
-    const canDirectConfirm =
-      reverseModal.channel === "BANK" ||
-      (!health?.liveMode && reverseModal.channel === "TEST");
     setActionBusy(true);
     setModalError("");
     try {
       if (api.isLive()) {
-        const createdRefund = await api.runCommand<
+        await api.runCommand<"payment.reverseLate", PlatformRefundItem>(
           "payment.reverseLate",
-          PlatformRefundItem
-        >("payment.reverseLate", {
-          orderId: reverseModal.orderId,
-          reason: reasonText,
-        });
-        if (canDirectConfirm && externalRef) {
-          await api.runCommand("refund.confirm", {
-            refundId: createdRefund.id,
-            amountCents: createdRefund.amountCents,
-            externalReference: externalRef,
-          });
-          await onMutated();
-          onNotify("已登记并确认退款", "success");
-        } else {
-          await onMutated();
-          onNotify(
-            reverseModal.channel === "WECHAT"
-              ? "已登记逾期退款，请前往「退款执行」处理"
-              : "已登记逾期退款，打款后可在「退款执行」回填流水号",
-            "success",
-          );
-        }
+          {
+            orderId: reverseModal.orderId,
+            reason: reasonText,
+          },
+        );
+        await onMutated();
+        onNotify(
+          "已登记逾期冲正退款申请，请由另一位财务在「退款执行」复核处理",
+          "success",
+        );
       } else {
         onNotify("逾期退款已登记", "success");
       }
@@ -880,15 +862,19 @@ export function PaymentsSection({
         title="退回逾期到账"
         subtitle="订单已逾期关闭，需全额原路退回"
         dirty={Boolean(
-          reverseModal &&
-            (reverseReason.trim() !== REVERSE_LATE_PRESETS[0] ||
-              reverseRefundRef.trim().length > 0),
+          reverseModal && reverseReason.trim() !== REVERSE_LATE_PRESETS[0],
         )}
         busy={actionBusy}
         onClose={() => !actionBusy && setReverseModal(null)}
       >
         {reverseModal && (
           <form onSubmit={submitReverseLate}>
+            <div className="section-tip tip-orange mb-14">
+              <Icon name="shield" size={17} />
+              <span>
+                遵循财务双人复核（四眼原则）：当前账号登记逾期冲正后，须由另一位独立财务在「退款执行」中复核确认或触发原路退回。
+              </span>
+            </div>
             <dl className="detail-kv-grid mb-14">
               <div>
                 <dt>收款单 / 关联订单</dt>
@@ -924,17 +910,6 @@ export function PaymentsSection({
                 placeholder="填写退款原因"
               />
             </label>
-            {(reverseModal.channel === "BANK" ||
-              (!health?.liveMode && reverseModal.channel === "TEST")) && (
-              <label className="form-field mt-10">
-                <span>退款流水号（选填）</span>
-                <input
-                  value={reverseRefundRef}
-                  onChange={(e) => setReverseRefundRef(e.target.value)}
-                  placeholder="已打款可直接填写退款流水号，留空则生成待退单"
-                />
-              </label>
-            )}
             {modalError && (
               <div className="form-error">
                 <Icon name="alert" size={15} />
@@ -955,11 +930,7 @@ export function PaymentsSection({
                 className="btn btn-primary"
                 disabled={actionBusy}
               >
-                {actionBusy
-                  ? "登记中…"
-                  : reverseRefundRef.trim()
-                    ? "登记并确认退款"
-                    : "确认登记退款"}
+                {actionBusy ? "登记中…" : "确认登记退款"}
               </button>
             </div>
           </form>

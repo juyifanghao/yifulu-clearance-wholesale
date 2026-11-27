@@ -369,13 +369,22 @@ public final class WechatVerification {
             var as = f.refund(o, 1);
             f.after.review(SELLER, f.key(), new Commands.AfterSalesReview(as.id(), true, "已核实"));
             var ref = f.after.requestRefund(FINANCE, f.key(), new Commands.AfterSalesId(as.id()));
-            eq(wx.executeRefund(FINANCE, ref.id()).state(), "EXECUTING");
+            reject("MAKER_CHECKER_REQUIRED", () -> wx.executeRefund(FINANCE, ref.id()));
+            var executing = wx.executeRefund(FINANCE_CHECKER, ref.id());
+            eq(executing.state(), "EXECUTING");
+            eq(executing.requestedBy(), FINANCE.userId());
+            eq(executing.authorizedBy(), FINANCE_CHECKER.userId());
+            yes(executing.authorizedAt() != null);
             port.refund = new WechatPayPort.RefundFact(p.merchantId(), p.payeeRef(),
                     f.s.security.hash(p.id()).substring(0, 32), f.s.security.hash(ref.id()).substring(0, 32),
                     port.fact.transactionId(), "wx-ref", p.amountCents(), ref.amountCents(), "CNY", "SUCCESS");
             wx.notification("unused", Map.of(), "verified-in-adapter-suite");
             wx.notification("unused", Map.of(), "verified-in-adapter-suite");
-            eq(f.get(RefundOrder.class, ref.id()).state(), "SUCCEEDED");
+            var confirmed = f.get(RefundOrder.class, ref.id());
+            eq(confirmed.state(), "SUCCEEDED");
+            eq(confirmed.requestedBy(), FINANCE.userId());
+            eq(confirmed.authorizedBy(), FINANCE_CHECKER.userId());
+            eq(confirmed.authorizedAt(), executing.authorizedAt());
             eq(f.get(PaymentOrder.class, p.id()).refundedCents(), ref.amountCents());
         });
         check("W020_simulator_off_by_default_health_and_trigger_404", () -> withRuntime(Map.of(), rt -> {
@@ -551,11 +560,17 @@ public final class WechatVerification {
             var as = f.refund(o, 1);
             f.after.review(SELLER, f.key(), new Commands.AfterSalesReview(as.id(), true, "已核实"));
             var ref = f.after.requestRefund(FINANCE, f.key(), new Commands.AfterSalesId(as.id()));
-            reject("REFUND_CHANNEL_ADAPTER_REQUIRED", () -> f.after.confirmRefund(FINANCE, f.key(),
+            reject("MAKER_CHECKER_REQUIRED", () -> f.after.confirmRefund(FINANCE, f.key(),
                     new Commands.RefundConfirm(ref.id(), "MANUAL-NOT-ALLOWED", ref.amountCents())));
-            eq(x.wx().executeRefund(FINANCE, ref.id()).state(), "SUCCEEDED");
-            eq(x.wx().executeRefund(FINANCE, ref.id()).state(), "SUCCEEDED");
+            reject("MAKER_CHECKER_REQUIRED", () -> x.wx().executeRefund(FINANCE, ref.id()));
+            reject("REFUND_CHANNEL_ADAPTER_REQUIRED", () -> f.after.confirmRefund(FINANCE_CHECKER, f.key(),
+                    new Commands.RefundConfirm(ref.id(), "MANUAL-NOT-ALLOWED", ref.amountCents())));
+            eq(x.wx().executeRefund(FINANCE_CHECKER, ref.id()).state(), "SUCCEEDED");
+            eq(x.wx().executeRefund(FINANCE_CHECKER, ref.id()).state(), "SUCCEEDED");
             var done = f.get(RefundOrder.class, ref.id());
+            eq(done.requestedBy(), FINANCE.userId());
+            eq(done.authorizedBy(), FINANCE_CHECKER.userId());
+            yes(done.authorizedAt() != null);
             yes(done.providerRefundNo().startsWith(WechatPaySimulator.PREFIX));
             eq(f.get(PaymentOrder.class, p.id()).refundedCents(), ref.amountCents());
             var o2 = f.order(f.offer(1, 1, 10).id(), 1);
@@ -661,6 +676,36 @@ public final class WechatVerification {
             gPrepay.prepay(new WechatPayPort.PayRequest("merchant", "payee", "TRADE_SEC", 1000, "测试单", "openid-1",
                     CLOCK.instant().plusSeconds(600).plusNanos(123_456_789L)));
             yes(capturedBody[0].contains("\"time_expire\":\"") && !capturedBody[0].contains(".123456789Z"));
+        });
+        test("W036_pr50_wechat_late_payment_and_legacy_timeline_dual_finance_maker_checker", f -> {
+            wechatUser(f);
+            var port = new FakePort();
+            var pay = new PaymentCases(f.s, port);
+            var wx = new WechatPaymentCases(f.s, pay, f.after, port);
+            var offer = f.offer(1, 1, 10);
+            var lateOrd = f.order(offer.id(), 1);
+            var latePay = pay.create(BUYER, f.key(), new Commands.PaymentCreate(lateOrd.id(), "WECHAT"));
+            f.time.add(1801);
+            f.jobs.expire();
+            eq(f.get(TradeOrder.class, lateOrd.id()).state(), "CLOSING");
+            port.fact = new WechatPayPort.PaymentFact(latePay.merchantId(), latePay.payeeRef(),
+                    f.s.security.hash(latePay.id()).substring(0, 32), "WXTX_LATE_01", "openid-test",
+                    latePay.amountCents(), "CNY", "SUCCESS", f.time.instant());
+            wx.query(BUYER, latePay.id());
+            eq(f.get(TradeOrder.class, lateOrd.id()).state(), "PAYMENT_EXCEPTION");
+            var lateRef = f.after.resolveLatePayment(FINANCE, f.key(),
+                    new Commands.LatePaymentRefund(lateOrd.id(), "微信迟到款冲正需双人复核"));
+            eq(lateRef.requestedBy(), FINANCE.userId());
+            reject("MAKER_CHECKER_REQUIRED", () -> wx.executeRefund(FINANCE, lateRef.id()));
+            port.refund = new WechatPayPort.RefundFact(latePay.merchantId(), latePay.payeeRef(),
+                    f.s.security.hash(latePay.id()).substring(0, 32), f.s.security.hash(lateRef.id()).substring(0, 32),
+                    port.fact.transactionId(), "wx-late-ref-ok", latePay.amountCents(), lateRef.amountCents(), "CNY",
+                    "SUCCESS");
+            var lateDone = wx.executeRefund(FINANCE_CHECKER, lateRef.id());
+            eq(lateDone.state(), "SUCCEEDED");
+            eq(lateDone.requestedBy(), FINANCE.userId());
+            eq(lateDone.authorizedBy(), FINANCE_CHECKER.userId());
+            yes(lateDone.authorizedAt() != null);
         });
         for (Path p : Files.list(tmp).toList())
             Files.delete(p);

@@ -304,7 +304,7 @@ export function PlatformFinancePage({
     if (channelFilter !== "全部渠道" && ch !== channelFilter) return false;
     if (!qLower) return true;
     const mName = merchantNames.get(r.merchantId) ?? "";
-    return `${r.id}${r.orderId}${r.paymentId}${r.afterSalesId ?? ""}${r.merchantId}${mName}${r.providerRefundNo ?? ""}`
+    return `${r.id}${r.orderId}${r.paymentId}${r.afterSalesId ?? ""}${r.merchantId}${mName}${r.providerRefundNo ?? ""}${r.requestedBy ?? ""}${r.authorizedBy ?? ""}`
       .toLowerCase()
       .includes(qLower);
   });
@@ -506,6 +506,7 @@ export function PlatformFinancePage({
             merchantNames={merchantNames}
             health={health}
             canVerify={canVerify}
+            currentUserId={liveUserId}
             isMakerCheckerBlocked={isMakerCheckerBlocked}
             onMutated={handleFinanceMutated}
             onDemoRefundConfirmed={(refundId, providerRefundNo) =>

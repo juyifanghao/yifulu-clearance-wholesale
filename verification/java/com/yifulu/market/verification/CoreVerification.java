@@ -39,7 +39,8 @@ public final class CoreVerification {
     static final String PDF = Base64.getEncoder().encodeToString(
             "%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
     static final Actor SELLER = new Actor("seller"), BUYER = new Actor("buyer"), OTHER = new Actor("other"),
-            REVIEWER = new Actor("reviewer"), FINANCE = new Actor("finance"), SUPPORT = new Actor("support"),
+            REVIEWER = new Actor("reviewer"), FINANCE = new Actor("finance"),
+            FINANCE_CHECKER = new Actor("finance_checker"), SUPPORT = new Actor("support"),
             ADMIN = new Actor("admin");
     static final class Time extends Clock {
         Instant value = Instant.parse("2026-11-15T00:00:00Z");
@@ -129,10 +130,10 @@ public final class CoreVerification {
                     quotations, appointments, checkout, pay, fulfill, after, ops, identity, authorization, suppliers,
                     invoices, wechatShipping);
             db.transact(tx -> {
-                for (var a : List.of(SELLER, BUYER, OTHER, REVIEWER, FINANCE, SUPPORT, ADMIN)) {
+                for (var a : List.of(SELLER, BUYER, OTHER, REVIEWER, FINANCE, FINANCE_CHECKER, SUPPORT, ADMIN)) {
                     Set<String> roles = a == REVIEWER
                             ? Set.of("REVIEWER")
-                            : a == FINANCE
+                            : (a == FINANCE || a == FINANCE_CHECKER)
                                     ? Set.of("FINANCE")
                                     : a == SUPPORT ? Set.of("SUPPORT") : a == ADMIN ? Set.of("ADMIN") : Set.of();
                     if (tx.find(UserAccount.class, a.userId()).isEmpty())
@@ -680,7 +681,9 @@ public final class CoreVerification {
                     new Commands.TestPayment(p.id(), p.amountCents(), p.payeeRef(), "late"));
             var refund = f.after.resolveLatePayment(FINANCE, f.key(),
                     new Commands.LatePaymentRefund(o.id(), "迟到到账全额冲正"));
-            f.after.confirmRefund(FINANCE, f.key(),
+            reject("MAKER_CHECKER_REQUIRED", () -> f.after.confirmRefund(FINANCE, f.key(),
+                    new Commands.RefundConfirm(refund.id(), "late-refund-self", refund.amountCents())));
+            f.after.confirmRefund(FINANCE_CHECKER, f.key(),
                     new Commands.RefundConfirm(refund.id(), "late-refund", refund.amountCents()));
             eq(f.get(TradeOrder.class, o.id()).paymentState(), "REFUNDED_EXCEPTION");
             eq(f.get(InventoryItem.class, x.id()).available(), 1);
@@ -1021,7 +1024,9 @@ public final class CoreVerification {
             var a = f.refund(o, 1);
             f.after.review(SELLER, f.key(), new Commands.AfterSalesReview(a.id(), true, "核实"));
             var r = f.after.requestRefund(FINANCE, f.key(), new Commands.AfterSalesId(a.id()));
-            f.after.confirmRefund(FINANCE, f.key(),
+            reject("MAKER_CHECKER_REQUIRED", () -> f.after.confirmRefund(FINANCE, f.key(),
+                    new Commands.RefundConfirm(r.id(), "refund-all-goods-self", r.amountCents())));
+            f.after.confirmRefund(FINANCE_CHECKER, f.key(),
                     new Commands.RefundConfirm(r.id(), "refund-all-goods", r.amountCents()));
             eq(f.get(TradeOrder.class, o.id()).state(), "COMPLETED");
         });
@@ -2820,6 +2825,15 @@ public final class CoreVerification {
                                 "pickupExpiresAt": null, "pickupHash": "", "state": "SHIPPED",
                                 "legacyDispatcherNote": "old-field"
                               }
+                            },
+                            {
+                              "type": "RefundOrder",
+                              "value": {
+                                "id": "refund_as_g1", "version": 1, "ownerId": "u_b1", "merchantId": "mer_g1",
+                                "orderId": "ord_g1", "paymentId": "pay_ord_g1", "afterSalesId": "as_g1",
+                                "amountCents": 1500, "state": "REQUESTED", "providerRefundNo": null,
+                                "confirmedAt": null
+                              }
                             }
                           ]
                         }
@@ -2839,6 +2853,10 @@ public final class CoreVerification {
                     var sh = uow.readOnly(tx -> tx.get(Shipment.class, "sh_g1"));
                     eq(sh.method(), DeliveryMethod.SHIP);
                     eq(sh.fulfillmentMode(), FulfillmentMode.COMPANY_WAREHOUSE);
+                    var rf = uow.readOnly(tx -> tx.get(RefundOrder.class, "refund_as_g1"));
+                    eq(rf.requestedBy(), "");
+                    eq(rf.authorizedBy(), null);
+                    eq(rf.authorizedAt(), null);
                 }
             } catch (Exception e) {
                 throw new RuntimeException(e);
@@ -3710,6 +3728,187 @@ public final class CoreVerification {
                 yes(emitted.stream().anyMatch(l -> l.contains("\"event\":\"http.health_degraded\"")));
             } finally {
                 try (var walk = Files.walk(probeDir)) {
+                    walk.sorted(Comparator.reverseOrder()).forEach(p -> {
+                        try {
+                            Files.deleteIfExists(p);
+                        } catch (Exception ignored) {
+                        }
+                    });
+                } catch (Exception ignored) {
+                }
+            }
+        });
+        test("T160_pr50_refund_dual_person_maker_checker_all_three_paths", f -> {
+            f.db.transact(tx -> {
+                var u = tx.get(UserAccount.class, BUYER.userId());
+                tx.save(new UserAccount(u.id(), u.version() + 1, u.login(), u.passwordHash(), "openid-pr50",
+                        u.platformRoles(), u.enabled()), u.version());
+                return null;
+            });
+
+            Path simDir;
+            try {
+                simDir = Files.createTempDirectory("market-pr50-wx-");
+            } catch (Exception ex) {
+                throw new RuntimeException(ex);
+            }
+            try {
+                // 1) Path 1: 微信支付售后退款 — Finance A 发起 requestRefund -> Finance A 执行 executeRefund 被拒，Finance B 执行成功
+                var simPort = new WechatPaySimulator(simDir.resolve("wx-sim.json"), f.json, f.time);
+                var wxPay = new PaymentCases(f.s, simPort);
+                var wx = new WechatPaymentCases(f.s, wxPay, f.after, simPort);
+                var item = f.offer(1, 1, 20);
+                var wxOrd = f.order(item.id(), 2);
+                var wxPayment = wxPay.create(BUYER, f.key(), new Commands.PaymentCreate(wxOrd.id(), "WECHAT"));
+                wx.prepare(BUYER, wxPayment.id());
+                wx.simulate(BUYER, wxPayment.id(), "SUCCESS");
+                var wxAs = f.refund(wxOrd, 1);
+                f.after.review(SELLER, f.key(), new Commands.AfterSalesReview(wxAs.id(), false, "先驳回触发平台仲裁"));
+                f.after.dispute(BUYER, f.key(), new Commands.AfterSalesDispute(wxAs.id(), "申请平台客服介入"));
+                f.after.review(SUPPORT, f.key(), new Commands.AfterSalesReview(wxAs.id(), true, "仲裁支持部分退款"));
+                var wxRef = f.after.requestRefund(FINANCE, f.key(), new Commands.AfterSalesId(wxAs.id()));
+                eq(wxRef.state(), "REQUESTED");
+                eq(wxRef.requestedBy(), FINANCE.userId());
+                eq(wxRef.authorizedBy(), null);
+                eq(wxRef.authorizedAt(), null);
+                reject("MAKER_CHECKER_REQUIRED", () -> wx.executeRefund(FINANCE, wxRef.id()));
+                eq(f.get(RefundOrder.class, wxRef.id()).state(), "REQUESTED");
+                var wxRefDone = wx.executeRefund(FINANCE_CHECKER, wxRef.id());
+                eq(wxRefDone.state(), "SUCCEEDED");
+                eq(wxRefDone.requestedBy(), FINANCE.userId());
+                eq(wxRefDone.authorizedBy(), FINANCE_CHECKER.userId());
+                yes(wxRefDone.authorizedAt() != null);
+
+                // 2) Path 2: 银行转账售后退款 — Finance A 发起 requestRefund -> Finance A 调用 confirmRefund 被拒，Finance B 复核成功
+                var bankOrd = f.order(item.id(), 2);
+                var bankPay = f.pay.create(BUYER, f.key(), new Commands.PaymentCreate(bankOrd.id(), "BANK"));
+                var voucher = f.pay.voucher(BUYER, f.key(),
+                        new Commands.VoucherSubmit(bankPay.id(), List.of(f.proof(BUYER, "PAYMENT").id()), "对公汇款"));
+                f.pay.verifyBank(FINANCE, f.key(), new Commands.BankVerify(voucher.id(), true, "BANK-IN-PR50-01",
+                        bankPay.amountCents(), bankPay.payeeRef(), f.time.instant()));
+                var bankAs = f.refund(bankOrd, 1);
+                f.after.review(SELLER, f.key(), new Commands.AfterSalesReview(bankAs.id(), true, "同意退差"));
+                var bankRef = f.after.requestRefund(FINANCE, f.key(), new Commands.AfterSalesId(bankAs.id()));
+                eq(bankRef.requestedBy(), FINANCE.userId());
+                reject("MAKER_CHECKER_REQUIRED", () -> f.after.confirmRefund(FINANCE, f.key(),
+                        new Commands.RefundConfirm(bankRef.id(), "BANK-OUT-SELF", bankRef.amountCents())));
+                eq(f.get(RefundOrder.class, bankRef.id()).state(), "REQUESTED");
+                var bankRefDone = f.after.confirmRefund(FINANCE_CHECKER, f.key(),
+                        new Commands.RefundConfirm(bankRef.id(), "BANK-OUT-PR50-01", bankRef.amountCents()));
+                eq(bankRefDone.state(), "SUCCEEDED");
+                eq(bankRefDone.requestedBy(), FINANCE.userId());
+                eq(bankRefDone.authorizedBy(), FINANCE_CHECKER.userId());
+                yes(bankRefDone.authorizedAt() != null);
+                yes(bankRefDone.confirmedAt() != null);
+
+                // 3) Path 3A: 逾期到账冲正 (BANK/TEST) — Finance A 调用 resolveLatePayment -> Finance A confirmRefund 被拒，Finance B 复核成功
+                var lateBankOrd = f.order(item.id(), 1);
+                var lateBankPay = f.pay.create(BUYER, f.key(), new Commands.PaymentCreate(lateBankOrd.id(), "BANK"));
+                var lateVoucher = f.pay.voucher(BUYER, f.key(),
+                        new Commands.VoucherSubmit(lateBankPay.id(), List.of(f.proof(BUYER, "PAYMENT").id()), "逾期水单"));
+                f.pay.cancel(BUYER, f.key(), new Commands.OrderId(lateBankOrd.id()));
+                f.pay.confirmUnpaid(FINANCE_CHECKER, f.key(),
+                        new Commands.CloseUnpaid(lateBankOrd.id(), lateBankPay.id(), "首次查账未到"));
+                eq(f.get(TradeOrder.class, lateBankOrd.id()).state(), "CANCELLED");
+                f.pay.verifyBank(FINANCE, f.key(), new Commands.BankVerify(lateVoucher.id(), true, "BANK-LATE-PR50-02",
+                        lateBankPay.amountCents(), lateBankPay.payeeRef(), f.time.instant()));
+                eq(f.get(TradeOrder.class, lateBankOrd.id()).state(), "PAYMENT_EXCEPTION");
+                var lateBankRef = f.after.resolveLatePayment(FINANCE, f.key(),
+                        new Commands.LatePaymentRefund(lateBankOrd.id(), "逾期银行到账冲正"));
+                eq(lateBankRef.requestedBy(), FINANCE.userId());
+                reject("MAKER_CHECKER_REQUIRED", () -> f.after.confirmRefund(FINANCE, f.key(),
+                        new Commands.RefundConfirm(lateBankRef.id(), "BANK-LATE-OUT-SELF", lateBankRef.amountCents())));
+                var lateBankDone = f.after.confirmRefund(FINANCE_CHECKER, f.key(),
+                        new Commands.RefundConfirm(lateBankRef.id(), "BANK-LATE-OUT-OK", lateBankRef.amountCents()));
+                eq(lateBankDone.state(), "SUCCEEDED");
+                eq(lateBankDone.requestedBy(), FINANCE.userId());
+                eq(lateBankDone.authorizedBy(), FINANCE_CHECKER.userId());
+                yes(lateBankDone.authorizedAt() != null);
+
+                // 4) Path 3B: 逾期到账冲正 (WECHAT) — Finance A 调用 resolveLatePayment -> Finance A confirmRefund & executeRefund 均被拒，Finance B 成功
+                var lateWxPort = new WechatPayPort() {
+                    WechatPayPort.PaymentFact paidFact;
+                    public boolean configured(String m, String p) {
+                        return true;
+                    }
+                    public Prepay prepay(PayRequest r) {
+                        return new Prepay("1", "n", "prepay_id=late", "RSA", "sig");
+                    }
+                    public PaymentFact query(String m, String p, String n) {
+                        return paidFact;
+                    }
+                    public void close(String m, String p, String n) {
+                    }
+                    public RefundFact refund(RefundRequest r) {
+                        return new RefundFact(r.merchantId(), r.payeeRef(), r.outTradeNo(), r.outRefundNo(),
+                                r.transactionId(), "WX-LATE-REF-01", r.totalCents(), r.refundCents(), "CNY", "SUCCESS");
+                    }
+                    public RefundFact queryRefund(String m, String p, String n) {
+                        return null;
+                    }
+                    public Notification notification(String k, Map<String, String> h, String b) {
+                        throw new BusinessException("UNUSED");
+                    }
+                };
+                var lateWxPayCases = new PaymentCases(f.s, lateWxPort);
+                var lateWxCases = new WechatPaymentCases(f.s, lateWxPayCases, f.after, lateWxPort);
+                var lateWxOrd = f.order(item.id(), 1);
+                var lateWxPay = lateWxPayCases.create(BUYER, f.key(),
+                        new Commands.PaymentCreate(lateWxOrd.id(), "WECHAT"));
+                f.time.add(1801);
+                f.jobs.expire();
+                eq(f.get(TradeOrder.class, lateWxOrd.id()).state(), "CLOSING");
+                lateWxPort.paidFact = new WechatPayPort.PaymentFact(lateWxPay.merchantId(), lateWxPay.payeeRef(),
+                        f.s.security.hash(lateWxPay.id()).substring(0, 32), "WX-LATE-TX-01", "openid-pr50",
+                        lateWxPay.amountCents(), "CNY", "SUCCESS", f.time.instant());
+                lateWxCases.query(BUYER, lateWxPay.id());
+                eq(f.get(TradeOrder.class, lateWxOrd.id()).state(), "PAYMENT_EXCEPTION");
+                var lateWxRef = f.after.resolveLatePayment(FINANCE, f.key(),
+                        new Commands.LatePaymentRefund(lateWxOrd.id(), "微信关单后迟到入账冲正"));
+                eq(lateWxRef.requestedBy(), FINANCE.userId());
+                reject("MAKER_CHECKER_REQUIRED", () -> f.after.confirmRefund(FINANCE, f.key(),
+                        new Commands.RefundConfirm(lateWxRef.id(), "MANUAL-LATE-SELF", lateWxRef.amountCents())));
+                reject("MAKER_CHECKER_REQUIRED", () -> lateWxCases.executeRefund(FINANCE, lateWxRef.id()));
+                var lateWxDone = lateWxCases.executeRefund(FINANCE_CHECKER, lateWxRef.id());
+                eq(lateWxDone.state(), "SUCCEEDED");
+                eq(lateWxDone.requestedBy(), FINANCE.userId());
+                eq(lateWxDone.authorizedBy(), FINANCE_CHECKER.userId());
+                yes(lateWxDone.authorizedAt() != null);
+
+                // 5) 历史快照兼容与时间线兜底防绕过：无 requestedBy/authorizedBy/authorizedAt 的旧快照可升版解码，且 timeline 兜底仍拒绝同一财务自批
+                String legacyJson = "{\"id\":\"refund_legacy_01\",\"version\":0,\"ownerId\":\"buyer\",\"merchantId\":\""
+                        + f.merchant.id()
+                        + "\",\"orderId\":\"ord_1\",\"paymentId\":\"pay_1\",\"afterSalesId\":\"as_1\",\"amountCents\":500,\"state\":\"REQUESTED\",\"providerRefundNo\":null,\"confirmedAt\":null}";
+                var decodedLegacy = f.json.decodeSnapshot(legacyJson, RefundOrder.class);
+                eq(decodedLegacy.requestedBy(), "");
+                eq(decodedLegacy.authorizedBy(), null);
+                eq(decodedLegacy.authorizedAt(), null);
+                reject("REFUND_APPROVAL_REQUIRED",
+                        () -> decodedLegacy.confirm("WX-UNAPPROVED", 500, f.time.instant()));
+
+                var legacyOrd = f.order(item.id(), 2);
+                f.paid(legacyOrd);
+                var legacyAs = f.refund(legacyOrd, 1);
+                f.after.review(SELLER, f.key(), new Commands.AfterSalesReview(legacyAs.id(), true, "同意"));
+                var createdLegacyRef = f.after.requestRefund(FINANCE, f.key(),
+                        new Commands.AfterSalesId(legacyAs.id()));
+                f.db.transact(tx -> {
+                    var current = tx.get(RefundOrder.class, createdLegacyRef.id());
+                    tx.save(new RefundOrder(current.id(), current.version() + 1, current.ownerId(),
+                            current.merchantId(), current.orderId(), current.paymentId(), current.afterSalesId(),
+                            current.amountCents(), "REQUESTED", null, null, "", null, null), current.version());
+                    return null;
+                });
+                reject("MAKER_CHECKER_REQUIRED", () -> f.after.confirmRefund(FINANCE, f.key(),
+                        new Commands.RefundConfirm(createdLegacyRef.id(), "LEGACY-SELF",
+                                createdLegacyRef.amountCents())));
+                var legacyApproved = f.after.confirmRefund(FINANCE_CHECKER, f.key(),
+                        new Commands.RefundConfirm(createdLegacyRef.id(), "LEGACY-CHECKER",
+                                createdLegacyRef.amountCents()));
+                eq(legacyApproved.state(), "SUCCEEDED");
+                eq(legacyApproved.authorizedBy(), FINANCE_CHECKER.userId());
+            } finally {
+                try (var walk = Files.walk(simDir)) {
                     walk.sorted(Comparator.reverseOrder()).forEach(p -> {
                         try {
                             Files.deleteIfExists(p);

@@ -1808,6 +1808,25 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
           `clients/admin-web/src/${subRel} must not use inline style={{}} under strict style-src 'self' CSP`,
         );
       }
+      const refundsSrc = fs.readFileSync(
+        path.join(root, "clients/admin-web/src/pages/finance/RefundsSection.tsx"),
+        "utf8",
+      );
+      const paymentsSrc = fs.readFileSync(
+        path.join(root, "clients/admin-web/src/pages/finance/PaymentsSection.tsx"),
+        "utf8",
+      );
+      assert(
+        refundsSrc.includes("本人发起的退款需另一位财务复核") &&
+          refundsSrc.includes("refund.requestedBy === currentUserId") &&
+          refundsSrc.includes("申请人") &&
+          refundsSrc.includes("复核人"),
+        "RefundsSection.tsx must enforce dual-person finance maker-checker UI guard and show requester/approver",
+      );
+      assert(
+        !paymentsSrc.includes('"refund.confirm"'),
+        "PaymentsSection.tsx must not perform single-user reverseLate + refund.confirm bypass",
+      );
     },
   );
   await test(
