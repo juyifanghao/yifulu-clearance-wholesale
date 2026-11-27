@@ -39,4 +39,10 @@ public record UserAccount(String id, long version, String login, String password
     public UserAccount disable() {
         return setEnabled(false);
     }
+    public UserAccount anonymizeDeleted() {
+        String tombstoned = "deleted_" + id;
+        if (tombstoned.length() > 100)
+            tombstoned = tombstoned.substring(0, 100);
+        return new UserAccount(id, version + 1, tombstoned, "", "", Set.of(), false);
+    }
 }

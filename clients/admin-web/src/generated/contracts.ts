@@ -35,6 +35,10 @@ export interface ClearanceLotAssetLine {
   unit: string;
 }
 
+export interface CommandsAccountDelete {
+  confirmation: string;
+}
+
 export interface CommandsAfterSalesDispute {
   afterSalesId: string;
   reason: string;
@@ -626,6 +630,7 @@ export const COMMAND_NAMES = [
   "dispatch.ship",
   "evidence.upload",
   "finance.reconcile",
+  "identity.deleteAccount",
   "inventory.adjust",
   "invoice.issue",
   "invoice.markRedFlushed",
@@ -701,6 +706,7 @@ export interface CommandPayloads {
   "dispatch.ship": CommandsDispatchShip;
   "evidence.upload": CommandsEvidenceUpload;
   "finance.reconcile": CommandsReconcile;
+  "identity.deleteAccount": CommandsAccountDelete;
   "inventory.adjust": CommandsStockAdjust;
   "invoice.issue": CommandsInvoiceIssue;
   "invoice.markRedFlushed": CommandsInvoiceMarkRedFlushed;

@@ -19,6 +19,9 @@ public final class CatalogQueryService {
     }
 
     public List<Category> categories(String scene) {
+        if (scene != null && !scene.isBlank()) {
+            s.requireSceneEnabled(scene);
+        }
         return s.uow.readOnly(tx -> {
             var categories = new LinkedHashMap<String, Category>();
             var defaults = new ArrayList<>(s.settings.categories());
@@ -36,7 +39,9 @@ public final class CatalogQueryService {
             } while (cursor != null);
             return categories.values().stream()
                     .filter(category -> scene == null || scene.isBlank()
-                            ? category.enabled()
+                            ? (category.enabled()
+                                    && s.settings.enabledScenes().stream()
+                                            .anyMatch(sc -> category.supportsScene(sc.name())))
                             : category.supportsScene(scene))
                     .sorted(Comparator.comparingInt(Category::sortOrder).thenComparing(Category::code))
                     .toList();
@@ -47,6 +52,7 @@ public final class CatalogQueryService {
         return s.uow.readOnly(tx -> {
             var merchant = tx.get(Merchant.class, merchantId);
             require(merchant.state().equals("ACTIVE"), "NOT_FOUND");
+            s.requireSellerTypeAllowed(merchant.sellerType());
             var storefront = tx.find(Storefront.class, merchant.id());
             var result = new LinkedHashMap<String, Object>();
             result.put("merchantId", merchant.id());
@@ -75,9 +81,18 @@ public final class CatalogQueryService {
             String search,
             String merchant,
             String cursor) {
+        String normalizedScene = blank(scene);
+        if (normalizedScene != null) {
+            s.requireSceneEnabled(normalizedScene);
+        }
+        String effectiveScene = normalizedScene != null
+                ? normalizedScene
+                : (s.settings.enabledScenes().size() == 1
+                        ? s.settings.enabledScenes().iterator().next().name()
+                        : null);
         return s.uow.readOnly(tx -> {
             var ids = tx.searchCatalogIds(new Repository.CatalogQuery(
-                    blank(scene),
+                    effectiveScene,
                     blank(category),
                     blank(merchant),
                     blank(spuId),
@@ -100,10 +115,11 @@ public final class CatalogQueryService {
     public Map<String, Object> detail(String id) {
         return s.uow.readOnly(tx -> {
             var listing = tx.get(Listing.class, id);
+            s.requireSceneEnabled(listing.scene());
             listing.purchasable();
-            require(
-                    tx.get(Merchant.class, listing.merchantId()).state().equals("ACTIVE"),
-                    "NOT_FOUND");
+            var merchant = tx.get(Merchant.class, listing.merchantId());
+            require(merchant.state().equals("ACTIVE"), "NOT_FOUND");
+            s.requireSellerTypeAllowed(merchant.sellerType());
             var result = publicView(tx, listing);
             require(result != null, "NOT_FOUND");
             result.put("pickupPoints", enabledPickupPoints(tx, listing.merchantId()));
@@ -172,8 +188,14 @@ public final class CatalogQueryService {
     }
 
     private Map<String, Object> publicView(ReadRepository tx, Listing listing) {
+        if (!s.settings.isSceneEnabled(listing.scene())) {
+            return null;
+        }
         var stock = tx.get(InventoryItem.class, listing.stockId());
         var merchant = tx.get(Merchant.class, listing.merchantId());
+        if (!s.settings.isSellerTypeAllowed(merchant.sellerType())) {
+            return null;
+        }
         var result = new LinkedHashMap<String, Object>();
         result.put("id", listing.id());
         result.put("scene", listing.scene());
@@ -361,9 +383,16 @@ public final class CatalogQueryService {
                     boolean waive = !offer.mixedGroupId().isBlank()
                             && satisfiedPolicies.containsKey(offer.mixedGroupId())
                             && satisfiedPolicies.get(offer.mixedGroupId()).waiveSkuMinimum();
+                    boolean sceneEnabled = s.settings.isSceneEnabled("WHOLESALE");
+                    boolean sellerTypeAllowed = merchant.isPresent()
+                            && s.settings.isSellerTypeAllowed(merchant.get().sellerType());
                     String status = "OK";
-                    if (!merchantActive) {
+                    if (!sceneEnabled) {
+                        status = "SCENE_NOT_ENABLED";
+                    } else if (!merchantActive) {
                         status = "MERCHANT_INACTIVE";
+                    } else if (!sellerTypeAllowed) {
+                        status = "SELLER_TYPE_NOT_ENABLED";
                     } else if (!published) {
                         status = "UNPUBLISHED";
                     } else if (stock.available() < item.quantity()) {
@@ -391,7 +420,8 @@ public final class CatalogQueryService {
                     row.put("lineSubtotalCents", subtotal);
                     row.put("available", stock.available());
                     row.put("mixedGroupId", offer.mixedGroupId());
-                    row.put("purchasable", published && stock.available() >= item.quantity());
+                    row.put("purchasable",
+                            published && sceneEnabled && sellerTypeAllowed && stock.available() >= item.quantity());
                     row.put("versionChanged", offer.version() != item.seenVersion());
                     row.put("statusCode", status);
                     if (Boolean.TRUE.equals(item.selected())) {

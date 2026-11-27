@@ -1,4 +1,6 @@
 import {
+  Suspense,
+  lazy,
   useCallback,
   useEffect,
   useMemo,
@@ -6,12 +8,6 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import {
-  initialProducts,
-  merchants as merchantSeed,
-  orders as orderSeed,
-  quotes as quoteSeed,
-} from "./mock";
 import { api } from "./services/api";
 import type {
   AfterSalesItem,
@@ -41,30 +37,126 @@ import {
 } from "./components/ui";
 import { isInvoiceRedFlushRequired } from "./constants/domainLabels";
 import { classifyQueryError, type QueryErrorInfo } from "./utils/useRequestEpoch";
-import { PlatformDashboard } from "./pages/Dashboards";
-import { SupplierShell } from "./components/SupplierShell";
-import { MerchantDashboardPage } from "./pages/merchant/MerchantDashboardPage";
-import { OffersPage } from "./pages/merchant/OffersPage";
-import { ClearanceLotsPage } from "./pages/merchant/ClearanceLotsPage";
-import { InquiriesPage } from "./pages/merchant/InquiriesPage";
-import { ShippingPage } from "./pages/merchant/ShippingPage";
-import { MerchantAfterSalesPage } from "./pages/merchant/MerchantAfterSalesPage";
-import { StoreSettingsPage } from "./pages/merchant/StoreSettingsPage";
-import { SuppliersPage } from "./pages/merchant/SuppliersPage";
-import { SupplierPortalPage } from "./pages/SupplierPortalPage";
-import { ProductPage } from "./pages/Products";
-import { PlatformFinancePage } from "./pages/PlatformFinancePage";
-import {
-  AfterSalesPage,
-  InventoryPage,
-  MerchantsPage,
-  OrdersPage,
-  PermissionsPage,
-  QuotesPage,
-  SettingsPage,
-} from "./pages/Management";
-import { BuyerApp, LiveLogin, LiveOnboarding } from "./pages/Buyer";
-import { StorefrontApp } from "./pages/storefront/StorefrontApp";
+
+const PlatformDashboard = lazy(() =>
+  import("./pages/Dashboards").then((m) => ({ default: m.PlatformDashboard })),
+);
+const SupplierShell = lazy(() =>
+  import("./components/SupplierShell").then((m) => ({
+    default: m.SupplierShell,
+  })),
+);
+const MerchantDashboardPage = lazy(() =>
+  import("./pages/merchant/MerchantDashboardPage").then((m) => ({
+    default: m.MerchantDashboardPage,
+  })),
+);
+const OffersPage = lazy(() =>
+  import("./pages/merchant/OffersPage").then((m) => ({
+    default: m.OffersPage,
+  })),
+);
+const ClearanceLotsPage = lazy(() =>
+  import("./pages/merchant/ClearanceLotsPage").then((m) => ({
+    default: m.ClearanceLotsPage,
+  })),
+);
+const InquiriesPage = lazy(() =>
+  import("./pages/merchant/InquiriesPage").then((m) => ({
+    default: m.InquiriesPage,
+  })),
+);
+const ShippingPage = lazy(() =>
+  import("./pages/merchant/ShippingPage").then((m) => ({
+    default: m.ShippingPage,
+  })),
+);
+const MerchantAfterSalesPage = lazy(() =>
+  import("./pages/merchant/MerchantAfterSalesPage").then((m) => ({
+    default: m.MerchantAfterSalesPage,
+  })),
+);
+const StoreSettingsPage = lazy(() =>
+  import("./pages/merchant/StoreSettingsPage").then((m) => ({
+    default: m.StoreSettingsPage,
+  })),
+);
+const SuppliersPage = lazy(() =>
+  import("./pages/merchant/SuppliersPage").then((m) => ({
+    default: m.SuppliersPage,
+  })),
+);
+const SupplierPortalPage = lazy(() =>
+  import("./pages/SupplierPortalPage").then((m) => ({
+    default: m.SupplierPortalPage,
+  })),
+);
+const ProductPage = lazy(() =>
+  import("./pages/Products").then((m) => ({ default: m.ProductPage })),
+);
+const PlatformFinancePage = lazy(() =>
+  import("./pages/PlatformFinancePage").then((m) => ({
+    default: m.PlatformFinancePage,
+  })),
+);
+const AfterSalesPage = lazy(() =>
+  import("./pages/management/AfterSalesPage").then((m) => ({
+    default: m.AfterSalesPage,
+  })),
+);
+const InventoryPage = lazy(() =>
+  import("./pages/management/InventoryPage").then((m) => ({
+    default: m.InventoryPage,
+  })),
+);
+const MerchantsPage = lazy(() =>
+  import("./pages/management/MerchantsPage").then((m) => ({
+    default: m.MerchantsPage,
+  })),
+);
+const OrdersPage = lazy(() =>
+  import("./pages/management/OrdersPage").then((m) => ({
+    default: m.OrdersPage,
+  })),
+);
+const PermissionsPage = lazy(() =>
+  import("./pages/management/PermissionsPage").then((m) => ({
+    default: m.PermissionsPage,
+  })),
+);
+const QuotesPage = lazy(() =>
+  import("./pages/management/QuotesPage").then((m) => ({
+    default: m.QuotesPage,
+  })),
+);
+const SettingsPage = lazy(() =>
+  import("./pages/management/SettingsPage").then((m) => ({
+    default: m.SettingsPage,
+  })),
+);
+const BuyerApp = lazy(() =>
+  import("./pages/Buyer").then((m) => ({ default: m.BuyerApp })),
+);
+const LiveLogin = lazy(() =>
+  import("./pages/Buyer").then((m) => ({ default: m.LiveLogin })),
+);
+const LiveOnboarding = lazy(() =>
+  import("./pages/Buyer").then((m) => ({ default: m.LiveOnboarding })),
+);
+const StorefrontApp = lazy(() =>
+  import("./pages/storefront/StorefrontApp").then((m) => ({
+    default: m.StorefrontApp,
+  })),
+);
+
+function WorkspaceLoadingFallback() {
+  return (
+    <div className="live-loading">
+      <div className="loading-spinner" />
+      <span>加载中…</span>
+    </div>
+  );
+}
 
 type PagedResourceKey =
   | "merchants"
@@ -210,24 +302,21 @@ export default function App() {
     () => sectionFromHash(window.location.hash) ?? "dashboard",
   );
   const [dashboardWindow, setDashboardWindow] = useState<"7d" | "30d">("7d");
-  const [products, setProducts] = useState<Product[]>(() =>
-    api.isLive() ? [] : initialProducts,
-  );
+  const [products, setProducts] = useState<Product[]>([]);
   const [toastMessages, setToastMessages] = useState<ToastMessage[]>([]);
-  const [merchantList, setMerchantList] = useState<Merchant[]>(() =>
-    api.isLive() ? [] : merchantSeed,
-  );
-  const [orderList, setOrderList] = useState<Order[]>(() =>
-    api.isLive() ? [] : orderSeed,
-  );
-  const [quoteList, setQuoteList] = useState<Quote[]>(() =>
-    api.isLive() ? [] : quoteSeed,
-  );
+  const [merchantList, setMerchantList] = useState<Merchant[]>([]);
+  const [demoMerchantName, setDemoMerchantName] = useState("演示商家");
+  const [orderList, setOrderList] = useState<Order[]>([]);
+  const [quoteList, setQuoteList] = useState<Quote[]>([]);
   const [afterSalesList, setAfterSalesList] = useState<AfterSalesItem[]>([]);
   const [dashboardSummary, setDashboardSummary] =
     useState<DashboardSummary | null>(null);
   const [shopInfo, setShopInfo] = useState<ShopInfo | null>(null);
   const [liveUser, setLiveUser] = useState<LiveUser | null>(null);
+  const [pcStorefrontEnabled, setPcStorefrontEnabled] = useState<boolean>(true);
+  const [healthChecking, setHealthChecking] = useState<boolean>(() =>
+    api.isLive(),
+  );
   const [selectedMerchantId, setSelectedMerchantId] = useState<string>("");
   const [searchSeed, setSearchSeed] = useState<SearchSeed | null>(null);
   const [pendingFinanceCount, setPendingFinanceCount] = useState<number>(0);
@@ -306,13 +395,69 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (!api.isLive()) {
+      let cancelled = false;
+      void import("./mock").then((m) => {
+        if (cancelled) return;
+        setProducts(m.initialProducts);
+        setMerchantList(m.merchants);
+        setOrderList(m.orders);
+        setQuoteList(m.quotes);
+        if (m.merchants[0]?.name) {
+          setDemoMerchantName(m.merchants[0].name);
+        }
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
+    let cancelled = false;
+    setHealthChecking(true);
+    void api
+      .health()
+      .then((h) => {
+        if (!cancelled && h && h.pcStorefrontEnabled === false) {
+          setPcStorefrontEnabled(false);
+        }
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (!cancelled) {
+          setHealthChecking(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (api.isLive() && healthChecking && workspace === "buyer") {
+      return;
+    }
+    if (api.isLive() && !pcStorefrontEnabled && workspace === "buyer") {
+      const fallback = liveUser
+        ? (backofficeWorkspacesForUser(liveUser)[0] ?? "platform")
+        : "platform";
+      syncHashForWorkspace(fallback);
+      setWorkspace(fallback);
+      return;
+    }
     syncHashForWorkspace(workspace);
-  }, [workspace]);
+  }, [workspace, pcStorefrontEnabled, healthChecking, liveUser]);
 
   useEffect(() => {
     const onHashChange = () => {
       const rawHash = window.location.hash;
       const next = workspaceFromHash(rawHash);
+      if (api.isLive() && !pcStorefrontEnabled && next === "buyer") {
+        const fallback = liveUser
+          ? (backofficeWorkspacesForUser(liveUser)[0] ?? "platform")
+          : "platform";
+        syncHashForWorkspace(fallback);
+        setWorkspace(fallback);
+        return;
+      }
       setWorkspace((prev) => (prev === next ? prev : next));
       const hashSec = sectionFromHash(rawHash);
       if (hashSec) {
@@ -321,7 +466,7 @@ export default function App() {
     };
     window.addEventListener("hashchange", onHashChange);
     return () => window.removeEventListener("hashchange", onHashChange);
-  }, []);
+  }, [pcStorefrontEnabled, liveUser]);
 
   useEffect(() => {
     if (!api.isLive()) {
@@ -370,11 +515,15 @@ export default function App() {
   const availableWorkspaces: Workspace[] = useMemo(
     () =>
       api.isLive()
-        ? liveUser
-          ? workspacesForUser(liveUser)
-          : ["buyer"]
+        ? pcStorefrontEnabled
+          ? liveUser
+            ? workspacesForUser(liveUser)
+            : ["buyer"]
+          : liveUser
+            ? backofficeWorkspacesForUser(liveUser)
+            : []
         : ["platform", "merchant", "buyer"],
-    [liveUser],
+    [liveUser, pcStorefrontEnabled],
   );
 
   useEffect(() => {
@@ -686,6 +835,14 @@ export default function App() {
   const changeWorkspace = useCallback(
     (next: Workspace) => {
       if (next === "buyer") {
+        if (api.isLive() && !pcStorefrontEnabled) {
+          const fallback = liveUser
+            ? (backofficeWorkspacesForUser(liveUser)[0] ?? "platform")
+            : "platform";
+          syncHashForWorkspace(fallback);
+          setWorkspace(fallback);
+          return;
+        }
         syncHashForWorkspace("buyer");
         setWorkspace("buyer");
         return;
@@ -704,7 +861,7 @@ export default function App() {
       setWorkspace(next);
       setSection("dashboard");
     },
-    [availableWorkspaces, liveUser, notify],
+    [availableWorkspaces, liveUser, notify, pcStorefrontEnabled],
   );
 
   const handleSelectMerchant = useCallback(
@@ -724,11 +881,13 @@ export default function App() {
     setLiveUser(null);
     setSelectedMerchantId("");
     setSection("dashboard");
-    syncHashForWorkspace("buyer");
-    setWorkspace("buyer");
+    const nextWs: Workspace =
+      api.isLive() && !pcStorefrontEnabled ? "platform" : "buyer";
+    syncHashForWorkspace(nextWs);
+    setWorkspace(nextWs);
     notify("已安全退出登录", "info");
     await logoutReq;
-  }, [clearLiveDatasets, notify]);
+  }, [clearLiveDatasets, notify, pcStorefrontEnabled]);
 
   const handleLoadMoreResource = useCallback(
     async (key: PagedResourceKey) => {
@@ -1038,7 +1197,7 @@ export default function App() {
     const merchantId = currentMerchant?.id ?? "m-001";
     const merchantName = api.isLive()
       ? shopInfo?.shopName || currentMerchant?.name || "未命名商家"
-      : (merchantSeed[0]?.name ?? "演示商家");
+      : demoMerchantName;
     const userName = api.isLive()
       ? (liveUser?.login ?? "")
       : isPlatform
@@ -1519,6 +1678,7 @@ export default function App() {
     dashboardWindow,
     products,
     merchantList,
+    demoMerchantName,
     enrichedMerchants,
     orderList,
     quoteList,
@@ -1550,51 +1710,59 @@ export default function App() {
     syncAfterFinanceAction,
   ]);
 
-  if (api.isLive() && workspace === "buyer") {
+  if (api.isLive() && workspace === "buyer" && healthChecking) {
+    return <WorkspaceLoadingFallback />;
+  }
+  if (api.isLive() && workspace === "buyer" && pcStorefrontEnabled) {
     return (
       <>
-        <StorefrontApp
-          user={liveUser}
-          sessionChecking={sessionChecking}
-          onUserChange={setLiveUser}
-          onSwitchWorkspace={changeWorkspace}
-          onLogout={handleLogout}
-          onNotify={notify}
-        />
+        <Suspense fallback={<WorkspaceLoadingFallback />}>
+          <StorefrontApp
+            user={liveUser}
+            sessionChecking={sessionChecking}
+            onUserChange={setLiveUser}
+            onSwitchWorkspace={changeWorkspace}
+            onLogout={handleLogout}
+            onNotify={notify}
+          />
+        </Suspense>
         <Toasts messages={toastMessages} />
       </>
     );
   }
   if (api.isLive() && sessionChecking) {
-    return (
-      <div className="live-loading">
-        <div className="loading-spinner" />
-        <span>加载中…</span>
-      </div>
-    );
+    return <WorkspaceLoadingFallback />;
   }
   if (api.isLive() && !liveUser) {
     return (
       <>
-        <LiveLogin
-          onGoStorefront={() => changeWorkspace("buyer")}
-          onLoggedIn={(user, registered) => {
-            workspaceEpochRef.current += 1;
-            clearLiveDatasets();
-            setLiveUser(user);
-            setSelectedMerchantId(user.merchants?.[0]?.id ?? "");
-            setSection("dashboard");
-            const allowedBackoffice = backofficeWorkspacesForUser(user);
-            const nextWs = allowedBackoffice.includes(workspace)
-              ? workspace
-              : defaultWorkspaceForUser(user);
-            syncHashForWorkspace(nextWs);
-            setWorkspace(nextWs);
-            if (registered) {
-              notify("账号注册成功", "success");
+        <Suspense fallback={<WorkspaceLoadingFallback />}>
+          <LiveLogin
+            onGoStorefront={
+              pcStorefrontEnabled ? () => changeWorkspace("buyer") : undefined
             }
-          }}
-        />
+            onLoggedIn={(user, registered) => {
+              workspaceEpochRef.current += 1;
+              clearLiveDatasets();
+              setLiveUser(user);
+              setSelectedMerchantId(user.merchants?.[0]?.id ?? "");
+              setSection("dashboard");
+              const allowedBackoffice = backofficeWorkspacesForUser(user);
+              const candidateWs = allowedBackoffice.includes(workspace)
+                ? workspace
+                : defaultWorkspaceForUser(user);
+              const nextWs =
+                !pcStorefrontEnabled && candidateWs === "buyer"
+                  ? (allowedBackoffice[0] ?? "platform")
+                  : candidateWs;
+              syncHashForWorkspace(nextWs);
+              setWorkspace(nextWs);
+              if (registered) {
+                notify("账号注册成功", "success");
+              }
+            }}
+          />
+        </Suspense>
         <Toasts messages={toastMessages} />
       </>
     );
@@ -1606,39 +1774,38 @@ export default function App() {
   ) {
     return (
       <>
-        <LiveOnboarding
-          user={liveUser}
-          onGoStorefront={() => changeWorkspace("buyer")}
-          onRefreshUser={(next) => {
-            workspaceEpochRef.current += 1;
-            setLiveUser(next);
-            setSelectedMerchantId(next.merchants?.[0]?.id ?? "");
-            const allowed = backofficeWorkspacesForUser(next);
-            if (allowed.length > 0) {
-              setSection("dashboard");
-              syncHashForWorkspace(allowed[0]);
-              setWorkspace(allowed[0]);
+        <Suspense fallback={<WorkspaceLoadingFallback />}>
+          <LiveOnboarding
+            user={liveUser}
+            onGoStorefront={
+              pcStorefrontEnabled ? () => changeWorkspace("buyer") : undefined
             }
-          }}
-          onLogout={() => void handleLogout()}
-          onNotify={notify}
-        />
+            onRefreshUser={(next) => {
+              workspaceEpochRef.current += 1;
+              setLiveUser(next);
+              setSelectedMerchantId(next.merchants?.[0]?.id ?? "");
+              const allowed = backofficeWorkspacesForUser(next);
+              if (allowed.length > 0) {
+                setSection("dashboard");
+                syncHashForWorkspace(allowed[0]);
+                setWorkspace(allowed[0]);
+              }
+            }}
+            onLogout={() => void handleLogout()}
+            onNotify={notify}
+          />
+        </Suspense>
         <Toasts messages={toastMessages} />
       </>
     );
   }
   if (api.isLive() && liveLoading) {
-    return (
-      <div className="live-loading">
-        <div className="loading-spinner" />
-        <span>加载中…</span>
-      </div>
-    );
+    return <WorkspaceLoadingFallback />;
   }
   return (
     <>
       <div className="app-root" key={workspaceScopeKey}>
-        {content}
+        <Suspense fallback={<WorkspaceLoadingFallback />}>{content}</Suspense>
       </div>
       <Toasts messages={toastMessages} />
     </>

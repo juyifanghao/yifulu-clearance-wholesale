@@ -6,7 +6,7 @@ import {
   type MouseEvent,
   type ReactNode,
 } from "react";
-import { productStatusLabel } from "../mock";
+import { productStatusLabel } from "../constants/domainLabels";
 import type {
   Merchant,
   Order,

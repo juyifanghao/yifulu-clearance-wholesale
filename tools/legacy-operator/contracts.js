@@ -85,6 +85,11 @@ window.MARKET_CONTRACTS = {
         "$ref": "#/components/schemas/CommandsReconcile"
       }
     },
+    "identity.deleteAccount": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsAccountDelete"
+      }
+    },
     "inventory.adjust": {
       "schema": {
         "$ref": "#/components/schemas/CommandsStockAdjust"
@@ -454,6 +459,18 @@ window.MARKET_CONTRACTS = {
         "name",
         "quantity",
         "unit"
+      ],
+      "type": "object"
+    },
+    "CommandsAccountDelete": {
+      "additionalProperties": false,
+      "properties": {
+        "confirmation": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "confirmation"
       ],
       "type": "object"
     },

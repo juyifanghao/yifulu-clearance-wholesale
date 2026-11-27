@@ -74,6 +74,10 @@ public final class RuntimeWiring implements AutoCloseable {
         try {
             var categories = new HashSet<>(
                     Arrays.asList(env.getOrDefault("ALLOWED_CATEGORIES", "GENERAL,EQUIPMENT,PACKAGING").split(",")));
+            var enabledScenes = Settings.parseScenes(env.getOrDefault("ENABLED_SCENES", "CLEARANCE,WHOLESALE"));
+            var allowedSellerTypes = Settings.parseSellerTypes(
+                    env.getOrDefault("ALLOWED_SELLER_TYPES", "SELF_OPERATED,FACTORY,MERCHANT"));
+            boolean pcStorefrontEnabled = Boolean.parseBoolean(env.getOrDefault("PC_STOREFRONT_ENABLED", "true"));
             var settings = new Settings(live, categories,
                     Boolean.parseBoolean(env.getOrDefault("BANK_TRANSFER_ENABLED", "false")),
                     Boolean.parseBoolean(env.getOrDefault("TEST_PAYMENTS_ENABLED", live ? "false" : "true")),
@@ -81,7 +85,8 @@ public final class RuntimeWiring implements AutoCloseable {
                     Duration.ofMinutes(Long.parseLong(env.getOrDefault("RESERVATION_MINUTES", "30"))),
                     Duration.ofMinutes(5), Duration.ofDays(7),
                     Duration.ofMinutes(Long.parseLong(env.getOrDefault("BANK_RESERVATION_TTL_MINUTES", "4320"))),
-                    Duration.ofMinutes(Long.parseLong(env.getOrDefault("BANK_VOUCHER_UPLOAD_TTL_MINUTES", "1440"))));
+                    Duration.ofMinutes(Long.parseLong(env.getOrDefault("BANK_VOUCHER_UPLOAD_TTL_MINUTES", "1440"))),
+                    enabledScenes, allowedSellerTypes, pcStorefrontEnabled);
             support = new CaseSupport(uow, codec, security, clock, settings, this.log);
             var authorization = new AuthorizationCases(support);
             identity = new IdentityCases(support,

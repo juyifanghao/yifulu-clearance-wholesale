@@ -18,6 +18,7 @@ const ALL = Object.freeze([
   "dispatch.ship",
   "evidence.upload",
   "finance.reconcile",
+  "identity.deleteAccount",
   "inventory.adjust",
   "invoice.issue",
   "invoice.markRedFlushed",

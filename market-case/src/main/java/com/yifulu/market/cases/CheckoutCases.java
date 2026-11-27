@@ -36,8 +36,10 @@ public final class CheckoutCases {
             require(listings.stream().map(Listing::merchantId).distinct().count() == 1, "ONE_MERCHANT_PER_ORDER");
             require(listings.stream().map(Listing::scene).distinct().count() == 1, "ONE_SCENE_PER_ORDER");
             String merchantId = listings.get(0).merchantId(), scene = listings.get(0).scene();
+            s.requireSceneEnabled(scene);
             var merchant = tx.get(Merchant.class, merchantId);
             require(merchant.state().equals("ACTIVE"), "MERCHANT_NOT_ACTIVE");
+            s.requireSellerTypeAllowed(merchant.sellerType());
             Checks.text(merchant.payeeRef(), "PAYEE_REF", 120);
             var versions = new TreeMap<String, Long>();
             versions.put("merchant:" + merchantId, merchant.version());
@@ -199,6 +201,7 @@ public final class CheckoutCases {
         return s.write(a, "PlaceTradeOrder", key, c, TradeOrder.class,
                 tx -> s.owner(a, tx.get(CheckoutQuote.class, c.checkoutQuoteId())), tx -> {
                     var quote = tx.get(CheckoutQuote.class, c.checkoutQuoteId());
+                    s.requireSceneEnabled(quote.scene());
                     require(s.now().isBefore(quote.expiresAt()), "CHECKOUT_QUOTE_EXPIRED");
                     if (quote.delivery().method() == DeliveryMethod.PICKUP
                             && !quote.delivery().pickupPointId().isBlank()) {
@@ -224,6 +227,7 @@ public final class CheckoutCases {
                     }
                     var merchant = tx.get(Merchant.class, quote.merchantId());
                     require(merchant.state().equals("ACTIVE"), "MERCHANT_NOT_ACTIVE");
+                    s.requireSellerTypeAllowed(merchant.sellerType());
                     String orderId = s.id("ord");
                     tx.claim("checkoutQuote", quote.id(), orderId);
                     var quantities = new TreeMap<String, Integer>();

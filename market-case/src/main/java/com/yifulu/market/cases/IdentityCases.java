@@ -1,10 +1,25 @@
 package com.yifulu.market.cases;
-import com.yifulu.market.domain.shared.*;
+import com.yifulu.market.domain.aftersales.AfterSalesCase;
+import com.yifulu.market.domain.cart.Cart;
 import com.yifulu.market.domain.identity.*;
+import com.yifulu.market.domain.invoice.InvoiceProfile;
+import com.yifulu.market.domain.invoice.InvoiceRequest;
+import com.yifulu.market.domain.merchant.Merchant;
+import com.yifulu.market.domain.merchant.Supplier;
+import com.yifulu.market.domain.operations.Records;
+import com.yifulu.market.domain.payment.RefundOrder;
+import com.yifulu.market.domain.quotation.Quotation;
+import com.yifulu.market.domain.shared.*;
+import com.yifulu.market.domain.trade.TradeOrder;
 import com.yifulu.market.types.*;
 import java.util.*;
 import static com.yifulu.market.types.BusinessException.require;
 public final class IdentityCases {
+    private static final Set<String> UNFINISHED_ORDER_STATES = Set.of(
+            "PENDING_PAYMENT", "CLOSING", "ACTIVE", "PAYMENT_EXCEPTION");
+    private static final Set<String> TERMINAL_AFTERSALES_STATES = Set.of("CLOSED", "REFUNDED");
+    private static final Set<String> ACTIVE_INVOICE_STATES = Set.of("REQUESTED", "RED_FLUSH_REQUIRED");
+    private static final Set<String> NON_REJECTED_MERCHANT_STATES = Set.of("ACTIVE", "APPLIED", "SUSPENDED");
     public record LoginResult(String token, String userId, Set<String> platformRoles) {}
     private final CaseSupport s;
     private final WechatIdentityPort wechat;
@@ -135,9 +150,181 @@ public final class IdentityCases {
             return updated;
         });
     }
+    public UserAccount deleteAccount(Actor actor, String key, Commands.AccountDelete cmd) {
+        return s.write(actor, "DeleteAccount", key, cmd, UserAccount.class, tx -> {
+        }, tx -> {
+            require(cmd != null && "DELETE".equals(cmd.confirmation()), "INVALID_CONFIRMATION");
+            var user = tx.getForUpdate(UserAccount.class, actor.userId());
+            require(user.enabled(), "ACCOUNT_DISABLED");
+            if (s.platformRolesForUser(tx, user.id()).contains("ADMIN") || user.platformRoles().contains("ADMIN")) {
+                require(authorization.hasOtherActiveAdmin(tx, user.id()), "LAST_ADMIN_CANNOT_BE_REMOVED");
+            }
+            require(!hasActiveMerchantOrSupplierBinding(tx, user.id()),
+                    "MERCHANT_OR_SUPPLIER_ACCOUNT_CANNOT_SELF_DELETE");
+            require(!hasActiveBuyerObligations(tx, user.id()), "ACCOUNT_HAS_ACTIVE_OBLIGATIONS");
+
+            disableAllUserRoleBindings(tx, user.id());
+            revokeAllUserSessions(tx, user.id());
+            softDeleteUserInvoiceProfiles(tx, user.id());
+            var cartOpt = tx.findForUpdate(Cart.class, user.id());
+            if (cartOpt.isPresent() && !cartOpt.get().items().isEmpty()) {
+                var oldCart = cartOpt.get();
+                tx.save(new Cart(oldCart.id(), oldCart.version() + 1, oldCart.ownerId(), List.of()), oldCart.version());
+            }
+            tx.releaseClaim("login", user.login(), user.id());
+            if (user.openId() != null && !user.openId().isBlank()) {
+                tx.releaseClaim("wechatOpenId", s.security.hash(user.openId()), user.id());
+            }
+            var deleted = user.anonymizeDeleted();
+            tx.save(deleted, user.version());
+            s.emit(tx, actor, "AccountDeleted", deleted);
+            return deleted;
+        });
+    }
+    private boolean hasActiveMerchantOrSupplierBinding(Repository tx, String userId) {
+        String cursor = null;
+        do {
+            var page = tx.query(Merchant.class, new Repository.Query(userId, null, null, cursor, 100));
+            for (var m : page) {
+                if (NON_REJECTED_MERCHANT_STATES.contains(m.state()))
+                    return true;
+            }
+            cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
+        } while (cursor != null);
+        cursor = null;
+        do {
+            var page = tx.query(RoleBinding.class, new Repository.Query(userId, null, "ACTIVE", cursor, 100));
+            for (var b : page) {
+                if (b.scopeType().equals("MERCHANT")
+                        && tx.find(Merchant.class, b.scopeId())
+                                .map(m -> NON_REJECTED_MERCHANT_STATES.contains(m.state()))
+                                .orElse(false)) {
+                    return true;
+                }
+            }
+            cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
+        } while (cursor != null);
+        cursor = null;
+        do {
+            var page = tx.query(Supplier.class, new Repository.Query(null, null, null, cursor, 100));
+            for (var sup : page) {
+                if (sup.hasMember(userId))
+                    return true;
+            }
+            cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
+        } while (cursor != null);
+        return false;
+    }
+    private boolean hasActiveBuyerObligations(Repository tx, String userId) {
+        var now = s.now();
+        String cursor = null;
+        do {
+            var page = tx.query(TradeOrder.class, new Repository.Query(userId, null, null, cursor, 100));
+            for (var o : page) {
+                if (UNFINISHED_ORDER_STATES.contains(o.state()))
+                    return true;
+            }
+            cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
+        } while (cursor != null);
+        cursor = null;
+        do {
+            var page = tx.query(AfterSalesCase.class, new Repository.Query(userId, null, null, cursor, 100));
+            for (var af : page) {
+                if (!TERMINAL_AFTERSALES_STATES.contains(af.state()))
+                    return true;
+            }
+            cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
+        } while (cursor != null);
+        cursor = null;
+        do {
+            var page = tx.query(RefundOrder.class, new Repository.Query(userId, null, null, cursor, 100));
+            for (var r : page) {
+                if (!r.state().equals("SUCCEEDED"))
+                    return true;
+            }
+            cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
+        } while (cursor != null);
+        cursor = null;
+        do {
+            var page = tx.query(InvoiceRequest.class, new Repository.Query(userId, null, null, cursor, 100));
+            for (var inv : page) {
+                if (ACTIVE_INVOICE_STATES.contains(inv.state()))
+                    return true;
+            }
+            cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
+        } while (cursor != null);
+        cursor = null;
+        do {
+            var page = tx.query(Quotation.class, new Repository.Query(userId, null, null, cursor, 100));
+            for (var q : page) {
+                if (q.state().equals("REQUESTED")
+                        || (Set.of("ISSUED", "ACCEPTED").contains(q.state())
+                                && q.expiresAt() != null
+                                && now.isBefore(q.expiresAt())))
+                    return true;
+            }
+            cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
+        } while (cursor != null);
+        cursor = null;
+        do {
+            var page = tx.query(Records.Appointment.class, new Repository.Query(userId, null, null, cursor, 100));
+            for (var apt : page) {
+                if (apt.state().equals("REQUESTED")
+                        || (apt.state().equals("ACCEPTED") && now.isBefore(apt.requestedAt())))
+                    return true;
+            }
+            cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
+        } while (cursor != null);
+        return false;
+    }
+    private void softDeleteUserInvoiceProfiles(Repository tx, String userId) {
+        var now = s.now();
+        String cursor = null;
+        do {
+            var page = tx.query(InvoiceProfile.class, new Repository.Query(userId, null, "ACTIVE", cursor, 100));
+            for (var prof : page) {
+                if (prof.state().equals("ACTIVE")) {
+                    tx.save(prof.delete(now), prof.version());
+                }
+            }
+            cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
+        } while (cursor != null);
+    }
+    private void disableAllUserRoleBindings(Repository tx, String userId) {
+        var touchedScopes = new LinkedHashSet<String>();
+        String cursor = null;
+        do {
+            var page = tx.query(RoleBinding.class, new Repository.Query(userId, null, "ACTIVE", cursor, 100));
+            for (var b : page) {
+                if (b.enabled()) {
+                    tx.save(b.enable(false), b.version());
+                    touchedScopes.add(b.scopeType() + "|" + b.scopeId());
+                }
+            }
+            cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
+        } while (cursor != null);
+        for (String scope : touchedScopes) {
+            String[] parts = scope.split("\\|", 2);
+            s.bumpPermissionRevision(tx, parts[0], parts.length > 1 ? parts[1] : "");
+        }
+    }
+    private void revokeAllUserSessions(Repository tx, String userId) {
+        String cursor = null;
+        do {
+            var page = tx.query(Session.class, new Repository.Query(userId, null, null, cursor, 100));
+            for (var sess : page) {
+                if (!sess.revoked()) {
+                    tx.save(sess.revoke(), sess.version());
+                }
+            }
+            cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
+        } while (cursor != null);
+    }
     private String normalize(String login) {
         String value = Checks.text(login, "LOGIN", 80).toLowerCase(Locale.ROOT);
-        require(value.matches("[a-z0-9][a-z0-9_.-]{2,79}") && !value.startsWith("wx_"), "INVALID_LOGIN");
+        require(value.matches("[a-z0-9][a-z0-9_.-]{2,79}")
+                && !value.startsWith("wx_")
+                && !value.startsWith("deleted_"), "INVALID_LOGIN");
         return value;
     }
     private static boolean isReservedLogin(String normalized) {

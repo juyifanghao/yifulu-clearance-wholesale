@@ -1,0 +1,64 @@
+<view class="page">
+  <view class="card">
+    <view class="card-head">
+      <text class="card-title">易富路批采隐私保护指引与用户服务协议</text>
+    </view>
+    <view class="subtext privacy-lead">
+      本指引依据《中华人民共和国个人信息保护法》《中华人民共和国电子商务法》及微信小程序平台规范制定，仅在完成 B2B 批采、尾货清仓交易履约与税务开票所必需的最小范围内处理信息。
+    </view>
+    <view wx:if="{{notice}}" class="privacy-notice">{{notice}}</view>
+    <button class="secondary" bindtap="openOfficialContract">查看微信官方隐私保护指引</button>
+  </view>
+
+  <view wx:if="{{pending}}" class="card privacy-auth-card">
+    <view class="card-title">隐私接口使用授权确认</view>
+    <view class="subtext privacy-p">
+      您即将使用收货地址导入或凭证图片选择能力。点击「同意并继续」即表示您已阅读并同意本隐私保护指引；如暂不同意，您仍可正常浏览批发与清仓商品目录并手动填写收货信息。
+    </view>
+    <view class="privacy-actions">
+      <button id="agree-privacy-btn" class="primary" open-type="agreePrivacyAuthorization" bindagreeprivacyauthorization="agreePrivacy">同意并继续</button>
+      <button class="subtle" bindtap="disagreePrivacy">暂不同意</button>
+    </view>
+  </view>
+
+  <view class="card">
+    <view class="card-title">一、我们如何收集与使用必要信息</view>
+    <view class="privacy-item">
+      <text class="privacy-label">1. 账号登录识别：</text>
+      <text class="subtext">使用微信登录时获取小程序 OpenID 生成会话令牌，不默认读取微信昵称、头像或通讯录。</text>
+    </view>
+    <view class="privacy-item">
+      <text class="privacy-label">2. 收货与门店自提履约：</text>
+      <text class="subtext">仅在您主动点击「导入微信收货地址」（wx.chooseAddress）或提交订单时使用收货人姓名、联系电话及详细地址，用于快递发货或生成 8 位自提核销码。</text>
+    </view>
+    <view class="privacy-item">
+      <text class="privacy-label">3. 转账水单与售后举证：</text>
+      <text class="subtext">仅在您主动上传银行转账水单或售后问题图片（wx.chooseMedia）时读取所选单张图片，并实行订单归属鉴权隔离，不对外公开。</text>
+    </view>
+    <view class="privacy-item">
+      <text class="privacy-label">4. 企业开票信息：</text>
+      <text class="subtext">仅在您为平台自营订单申请发票或导入微信发票抬头时使用单位名称、税号、收票邮箱及专票开户信息。</text>
+    </view>
+  </view>
+
+  <view class="card">
+    <view class="card-title">二、B2B 交易服务条款要点</view>
+    <view class="privacy-item">
+      <text class="subtext">1. 一单一卖家：平台区分「平台自营」「源头工厂」「认证商家」，每笔交易订单仅对应唯一法定销售与收款主体，购物车跨店商品按店铺分别结算。</text>
+    </view>
+    <view class="privacy-item">
+      <text class="subtext">2. 服务端权威计价：起批量、加购步长、混批门槛及阶梯单价均以服务端实时核价为准；结算阶段如遇价格或库存更新，须经买方二次确认后方可生成订单。</text>
+    </view>
+    <view class="privacy-item">
+      <text class="subtext">3. 真实凭证与资金边界：提交银行转账截图仅代表核验申请，须经独立财务对账确认后订单方进入已支付履约状态。</text>
+    </view>
+  </view>
+
+  <view class="card">
+    <view class="card-title">三、信息留存与账号注销权利</view>
+    <view class="privacy-item">
+      <text class="subtext">您可随时前往「账号安全与隐私管理」申请注销账号。当账号不存在未完结订单、处理中售后退款、待处理发票及在营店铺/代发绑定时，系统将立即停用账号、清除登录名与微信 OpenID 绑定、撤销全部登录会话并清空进货车；历史已完结交易与财税单据将依法脱敏留存不少于法定期限。</text>
+    </view>
+    <button class="subtle" bindtap="openAccount">前往账号安全与注销管理</button>
+  </view>
+</view>

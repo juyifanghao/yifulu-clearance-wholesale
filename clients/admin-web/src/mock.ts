@@ -694,9 +694,4 @@ export const quotes: Quote[] = [
   },
 ];
 
-export const productStatusLabel: Record<Product["status"], string> = {
-  PUBLISHED: "已上架",
-  PENDING_REVIEW: "待审核",
-  REJECTED: "需修改",
-  SUSPENDED: "已下架",
-};
+export { productStatusLabel } from "./constants/domainLabels";

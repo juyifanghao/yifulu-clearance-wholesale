@@ -73,6 +73,10 @@ public final class AuthorizationCases {
                     }
                 },
                 tx -> {
+                    if (command.enabled()) {
+                        var lockedUser = tx.getForUpdate(UserAccount.class, command.userId());
+                        require(lockedUser.enabled(), "ACCOUNT_DISABLED");
+                    }
                     var role = tx.get(RoleDefinition.class, command.roleId());
                     require(role.scopeType().equals(command.scopeType()), "ROLE_SCOPE_MISMATCH");
                     String scopeId = command.scopeType().equals("MERCHANT")
@@ -306,6 +310,12 @@ public final class AuthorizationCases {
             return;
         var held = s.merchantPermissions(tx, actor, merchantId);
         require(held.containsAll(requested), "PRIVILEGE_ESCALATION_FORBIDDEN");
+    }
+
+    public boolean hasOtherActiveAdmin(Repository tx, String excludedUserId) {
+        String adminRoleId = presetRoleId("PLATFORM", "", "ADMIN");
+        tx.findForUpdate(RoleDefinition.class, adminRoleId);
+        return hasOtherActiveAdmin(tx, adminRoleId, excludedUserId);
     }
 
     private boolean hasOtherActiveAdmin(Repository tx, String adminRoleId, String excludedUserId) {

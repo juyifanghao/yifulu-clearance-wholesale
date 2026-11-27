@@ -59,6 +59,8 @@ const CART_STATUS_LABELS: Record<string, string> = {
   OK: "",
   UNPUBLISHED: "商品已下架",
   MERCHANT_INACTIVE: "店铺暂停接单",
+  SCENE_NOT_ENABLED: "当前板块暂未开放",
+  SELLER_TYPE_NOT_ENABLED: "当前卖家类型暂未开放",
   OUT_OF_STOCK: "现货库存不足",
   MIXED_THRESHOLD_NOT_MET: "未满同店混批门槛",
   BELOW_MINIMUM: "未满单款起批量",

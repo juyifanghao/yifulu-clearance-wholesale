@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { productStatusLabel } from "../mock";
+import { productStatusLabel } from "../constants/domainLabels";
 import { api } from "../services/api";
 import type {
   CategoryOption,

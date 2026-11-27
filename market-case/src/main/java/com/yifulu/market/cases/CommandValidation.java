@@ -31,6 +31,15 @@ public final class CommandValidation {
         require(categoryAllowed(tx, code, scene), "CATEGORY_NOT_ALLOWED");
     }
 
+    public void requireSceneEnabled(String scene) {
+        MarketScene parsed = MarketScene.parse(scene);
+        require(settings.isSceneEnabled(parsed), "SCENE_NOT_ENABLED");
+    }
+
+    public void requireSellerTypeAllowed(SellerType sellerType) {
+        require(settings.isSellerTypeAllowed(sellerType), "SELLER_TYPE_NOT_ENABLED");
+    }
+
     public void evidence(ReadRepository tx, Actor actor, List<String> ids) {
         require(ids != null && !ids.isEmpty() && ids.size() <= 8, "EVIDENCE_REQUIRED");
         for (String id : ids) {

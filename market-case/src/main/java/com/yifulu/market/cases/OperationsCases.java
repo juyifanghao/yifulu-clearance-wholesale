@@ -122,7 +122,10 @@ public final class OperationsCases {
         return s.uow.readOnly(tx -> {
             var l = tx.get(com.yifulu.market.domain.catalog.Listing.class, listingId);
             l.purchasable();
-            require(tx.get(Merchant.class, l.merchantId()).state().equals("ACTIVE"), "NOT_FOUND");
+            var merchant = tx.get(Merchant.class, l.merchantId());
+            require(merchant.state().equals("ACTIVE"), "NOT_FOUND");
+            require(s.settings.isSceneEnabled(l.scene()) && s.settings.isSellerTypeAllowed(merchant.sellerType()),
+                    "NOT_FOUND");
             List<String> ids;
             if (l.scene().equals("CLEARANCE")) {
                 var lot = tx.get(com.yifulu.market.domain.catalog.ClearanceLot.class, l.targetId());

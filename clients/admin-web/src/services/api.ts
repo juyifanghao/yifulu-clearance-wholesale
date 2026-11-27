@@ -215,6 +215,11 @@ const errorMessages: Record<string, string> = {
   STATEMENT_PAYEE_MISMATCH: "对账单明细行的收款账户与当前批次筛选账户不一致",
   INVALID_REFUND_NO: "请填写有效的渠道退款单号（1-160 位字符）",
   INVALID_TRADE_NO: "请填写有效的渠道交易流水号（1-160 位字符）",
+  INVALID_CONFIRMATION: "请在确认框中输入大写 DELETE 后再执行账号注销",
+  ACCOUNT_HAS_ACTIVE_OBLIGATIONS: "当前账号存在未完结的订单、售后退款或开票申请，完结后方可注销账号",
+  MERCHANT_OR_SUPPLIER_ACCOUNT_CANNOT_SELF_DELETE: "当前账号关联了经营中的店铺或代发供应商，请先由管理员解绑后再注销",
+  SCENE_NOT_ENABLED: "当前板块暂未开放交易",
+  SELLER_TYPE_NOT_ENABLED: "当前卖家类型暂未开放交易",
 };
 
 const unwrap = async <T>(response: Response): Promise<T> => {
@@ -807,6 +812,10 @@ export const api = {
       await request("/api/auth/logout", { method: "POST", body: "{}" }).catch(
         () => undefined,
       );
+    this.clearSession();
+  },
+  async deleteAccount(confirmation: string): Promise<void> {
+    await command("identity.deleteAccount", { confirmation });
     this.clearSession();
   },
   async me(): Promise<LiveUser> {

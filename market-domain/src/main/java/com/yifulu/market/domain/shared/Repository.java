@@ -32,4 +32,8 @@ public interface Repository extends ReadRepository {
     void save(Aggregate aggregate, long expectedVersion);
     /** 持久化唯一认领，例如外部支付流水、物理资产、报价单使用权。 */
     void claim(String namespace, String key, String ownerId);
+    /** 释放仅归属于指定主体的唯一认领（如账号注销释放登录名与微信 openId 占用，不影响审计快照）。 */
+    default void releaseClaim(String namespace, String key, String ownerId) {
+        throw new UnsupportedOperationException("RELEASE_CLAIM_UNSUPPORTED");
+    }
 }

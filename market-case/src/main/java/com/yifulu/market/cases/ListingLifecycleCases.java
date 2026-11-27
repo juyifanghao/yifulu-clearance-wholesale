@@ -28,7 +28,10 @@ public final class ListingLifecycleCases {
                 ClearanceLot.class,
                 tx -> s.merchant(tx, actor, command.merchantId(), "merchant.clearance.create"),
                 tx -> {
-                    tx.get(Merchant.class, command.merchantId()).sell(command.category());
+                    s.requireSceneEnabled("CLEARANCE");
+                    var merchant = tx.get(Merchant.class, command.merchantId());
+                    merchant.sell(command.category());
+                    s.requireSellerTypeAllowed(merchant.sellerType());
                     s.requireCategory(tx, command.category(), "CLEARANCE");
                     require(s.now().isBefore(command.expiresAt()), "LISTING_EXPIRED");
                     s.validation.productImages(tx, actor, command.disclosure().images());
@@ -89,9 +92,10 @@ public final class ListingLifecycleCases {
                 MixedBatchPolicy.class,
                 tx -> s.merchant(tx, actor, command.merchantId(), "merchant.wholesale.create"),
                 tx -> {
-                    require(
-                            tx.get(Merchant.class, command.merchantId()).state().equals("ACTIVE"),
-                            "MERCHANT_NOT_ACTIVE");
+                    s.requireSceneEnabled("WHOLESALE");
+                    var merchant = tx.get(Merchant.class, command.merchantId());
+                    require(merchant.state().equals("ACTIVE"), "MERCHANT_NOT_ACTIVE");
+                    s.requireSellerTypeAllowed(merchant.sellerType());
                     var policy = new MixedBatchPolicy(
                             s.id("mix"),
                             0,
@@ -116,7 +120,10 @@ public final class ListingLifecycleCases {
                 WholesaleOffer.class,
                 tx -> s.merchant(tx, actor, command.merchantId(), "merchant.wholesale.create"),
                 tx -> {
-                    tx.get(Merchant.class, command.merchantId()).sell(command.category());
+                    s.requireSceneEnabled("WHOLESALE");
+                    var merchant = tx.get(Merchant.class, command.merchantId());
+                    merchant.sell(command.category());
+                    s.requireSellerTypeAllowed(merchant.sellerType());
                     s.requireCategory(tx, command.category(), "WHOLESALE");
                     if (command.mixedGroupId() != null && !command.mixedGroupId().isBlank()) {
                         require(
@@ -198,6 +205,10 @@ public final class ListingLifecycleCases {
             var listing = tx.get(Listing.class, command.listingId());
             var merchant = tx.get(Merchant.class, listing.merchantId());
             require(merchant.state().equals("ACTIVE"), "MERCHANT_NOT_ACTIVE");
+            if (command.approve()) {
+                s.requireSceneEnabled(listing.scene());
+                s.requireSellerTypeAllowed(merchant.sellerType());
+            }
             Object content = listing.scene().equals("CLEARANCE")
                     ? tx.get(ClearanceLot.class, listing.targetId())
                     : tx.get(WholesaleOffer.class, listing.targetId());
@@ -249,6 +260,8 @@ public final class ListingLifecycleCases {
                     listing.scene().equals("CLEARANCE") ? "merchant.clearance.edit" : "merchant.wholesale.edit");
         }, tx -> {
             var listing = tx.get(Listing.class, command.listingId());
+            s.requireSceneEnabled(listing.scene());
+            s.requireSellerTypeAllowed(tx.get(Merchant.class, listing.merchantId()).sellerType());
             long version = listing.scene().equals("CLEARANCE")
                     ? tx.get(ClearanceLot.class, listing.targetId()).version()
                     : tx.get(WholesaleOffer.class, listing.targetId()).version();
@@ -272,8 +285,10 @@ public final class ListingLifecycleCases {
                         tx.get(WholesaleOffer.class, command.offerId()).merchantId(),
                         "merchant.wholesale.edit"),
                 tx -> {
+                    s.requireSceneEnabled("WHOLESALE");
                     var old = tx.get(WholesaleOffer.class, command.offerId());
                     require(old.version() == command.expectedVersion(), "VERSION_CONFLICT");
+                    s.requireSellerTypeAllowed(tx.get(Merchant.class, old.merchantId()).sellerType());
                     var next = old.reprice(command.minOrderQty(), command.purchaseStep(), command.tiers());
                     tx.save(next, old.version());
                     var listing = tx.get(Listing.class, old.id());
@@ -308,9 +323,12 @@ public final class ListingLifecycleCases {
                         tx.get(ClearanceLot.class, command.lotId()).merchantId(),
                         "merchant.clearance.edit"),
                 tx -> {
+                    s.requireSceneEnabled("CLEARANCE");
                     var old = tx.get(ClearanceLot.class, command.lotId());
                     require(old.version() == command.expectedVersion(), "VERSION_CONFLICT");
-                    tx.get(Merchant.class, old.merchantId()).sell(old.category());
+                    var merchant = tx.get(Merchant.class, old.merchantId());
+                    merchant.sell(old.category());
+                    s.requireSellerTypeAllowed(merchant.sellerType());
                     var listing = tx.get(Listing.class, old.id());
                     require(!listing.state().equals("PUBLISHED"), "SUSPEND_BEFORE_REVISION");
                     var stock = tx.getForUpdate(InventoryItem.class, old.id());
@@ -381,9 +399,12 @@ public final class ListingLifecycleCases {
                         tx.get(WholesaleOffer.class, command.offerId()).merchantId(),
                         "merchant.wholesale.edit"),
                 tx -> {
+                    s.requireSceneEnabled("WHOLESALE");
                     var old = tx.get(WholesaleOffer.class, command.offerId());
                     require(old.version() == command.expectedVersion(), "VERSION_CONFLICT");
-                    tx.get(Merchant.class, old.merchantId()).sell(old.category());
+                    var merchant = tx.get(Merchant.class, old.merchantId());
+                    merchant.sell(old.category());
+                    s.requireSellerTypeAllowed(merchant.sellerType());
                     var listing = tx.get(Listing.class, old.id());
                     require(!listing.state().equals("PUBLISHED"), "SUSPEND_BEFORE_REVISION");
                     s.validation.productImages(tx, actor, command.images());

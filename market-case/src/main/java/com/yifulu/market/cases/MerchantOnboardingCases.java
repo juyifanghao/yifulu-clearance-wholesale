@@ -60,6 +60,8 @@ public final class MerchantOnboardingCases {
             var merchant = tx.get(Merchant.class, command.merchantId());
             if (command.approve()) {
                 Checks.text(command.payeeRef(), "PAYEE_REF", 120);
+                SellerType resolvedType = command.sellerType() == null ? SellerType.MERCHANT : command.sellerType();
+                s.requireSellerTypeAllowed(resolvedType);
             }
             var next = merchant.review(
                     command.approve(),
@@ -101,6 +103,7 @@ public final class MerchantOnboardingCases {
             var merchant = tx.get(Merchant.class, command.merchantId());
             require(!s.isMerchantMember(tx, actor, merchant.id()), "SELF_APPROVAL_FORBIDDEN");
         }, tx -> {
+            s.requireSellerTypeAllowed(command.sellerType());
             var merchant = tx.get(Merchant.class, command.merchantId());
             var next = merchant.changeSellerType(command.sellerType(), command.reason());
             tx.save(next, merchant.version());
@@ -170,6 +173,7 @@ public final class MerchantOnboardingCases {
             require(!s.isMerchantMember(tx, actor, merchant.id()), "SELF_APPROVAL_FORBIDDEN");
         }, tx -> {
             var merchant = tx.get(Merchant.class, command.merchantId());
+            s.requireSellerTypeAllowed(merchant.sellerType());
             var next = merchant.restore(command.reason());
             tx.save(next, merchant.version());
             s.recordReview(
@@ -335,7 +339,14 @@ public final class MerchantOnboardingCases {
                 Merchant.class,
                 tx -> s.merchant(tx, actor, command.merchantId(), "merchant.staff.manage"),
                 tx -> {
-                    s.user(tx, new Actor(command.userId()));
+                    Set<String> desiredRoles = command.roles() == null ? Set.of() : Set.copyOf(command.roles());
+                    if (!desiredRoles.isEmpty()) {
+                        var targetUser = tx.getForUpdate(
+                                com.yifulu.market.domain.identity.UserAccount.class, command.userId());
+                        require(targetUser.enabled(), "ACCOUNT_DISABLED");
+                    } else {
+                        s.user(tx, new Actor(command.userId()));
+                    }
                     var merchant = tx.get(Merchant.class, command.merchantId());
                     require(!Set.of("REJECTED", "SUSPENDED").contains(merchant.state()), "MERCHANT_NOT_ACTIVE");
                     require(!merchant.ownerId().equals(command.userId()), "CANNOT_CHANGE_MERCHANT_OWNER");

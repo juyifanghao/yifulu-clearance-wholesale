@@ -9,6 +9,9 @@
 
   <view wx:if="{{!current}}" class="card">
     <button class="primary" bindtap="wechat" loading="{{busy}}">微信一键登录</button>
+    <navigator class="muted" style="display:block;text-align:center;margin-top:16rpx" url="/pages/privacy/index">
+      登录即代表阅读并知悉《隐私保护指引与用户服务协议》
+    </navigator>
   </view>
 
   <view wx:else="" class="card">
@@ -18,6 +21,7 @@
       <text class="v" style="font-weight:700">{{accountText || '买家'}}</text>
     </view>
     <button class="primary" bindtap="goHome" disabled="{{busy}}">返回首页</button>
+    <navigator class="btn btn-outline" style="margin-top:14rpx;display:flex;justify-content:center" url="/pages/account/index">账号安全与注销管理</navigator>
     <button class="subtle" bindtap="logout" disabled="{{busy}}">退出登录</button>
   </view>
 

@@ -103,7 +103,12 @@ function decorateGroup(group) {
         line.available === undefined ||
         line.available === null ||
         line.quantity + stepQty <= line.available,
-      openable: statusCode !== "UNPUBLISHED",
+      openable: ![
+        "UNPUBLISHED",
+        "MERCHANT_INACTIVE",
+        "SCENE_NOT_ENABLED",
+        "SELLER_TYPE_NOT_ENABLED",
+      ].includes(statusCode),
     });
   });
   const allSelected = lines.length > 0 && lines.every((l) => l.selected);

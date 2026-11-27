@@ -225,8 +225,12 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
     const config = JSON.parse(
       fs.readFileSync(path.join(mini, "app.json"), "utf8"),
     );
-    assert.equal(config.pages.length, 13);
+    assert.equal(config.pages.length, 15);
     assert(config.pages.includes("pages/invoices/index"));
+    assert(config.pages.includes("pages/account/index"));
+    assert(config.pages.includes("pages/privacy/index"));
+    assert.strictEqual(config.__usePrivacyCheck__, true);
+    assert.deepStrictEqual(config.requiredPrivateInfos, ["chooseAddress"]);
     for (const page of config.pages)
       for (const ext of ["js", "json", "wxml", "wxss"])
         assert(
@@ -2847,6 +2851,312 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
         svcApiSrc.includes("response.status === 503"),
         "admin-web services/api.ts health() must decode 503 HealthStatus payload",
       );
+    },
+  );
+  await test(
+    "C043",
+    "PR55 小程序隐私授权闭环、账号自助注销门禁、Mode-A PC商城开关重定向与 Vite React.lazy 按工作区拆包校验",
+    async () => {
+      // 1. Mini-program App privacy hook & pages/privacy/index authorization resolution
+      let appDef = null;
+      let privacyHook = null;
+      const appNavs = [];
+      vm.runInNewContext(fs.readFileSync(path.join(mini, "app.js"), "utf8"), {
+        App: (d) => {
+          appDef = d;
+        },
+        wx: {
+          onNeedPrivacyAuthorization: (cb) => {
+            privacyHook = cb;
+          },
+          navigateTo: (o) => {
+            appNavs.push(o.url);
+          },
+        },
+        encodeURIComponent,
+      });
+      assert(appDef && typeof appDef.onLaunch === "function");
+      appDef.onLaunch();
+      assert(typeof privacyHook === "function", "app.js must register wx.onNeedPrivacyAuthorization");
+      let resolvedPayload = null;
+      let secondResolvedPayload = null;
+      privacyHook((payload) => {
+        resolvedPayload = payload;
+      }, { referrer: "chooseAddress" });
+      // Duplicate privacy trigger while privacyOpen === true must queue resolver without duplicate navigateTo
+      privacyHook((payload) => {
+        secondResolvedPayload = payload;
+      }, { referrer: "chooseMedia" });
+      assert.strictEqual(
+        appNavs.length,
+        1,
+        "concurrent privacy triggers must only push /pages/privacy/index once",
+      );
+      assert(
+        appNavs[0].startsWith("/pages/privacy/index?pending=1"),
+        "privacy trigger must navigate to /pages/privacy/index?pending=1",
+      );
+      appDef.resolvePrivacy(true, "agree-privacy-btn");
+      assert.deepStrictEqual(JSON.parse(JSON.stringify(resolvedPayload)), {
+        buttonId: "agree-privacy-btn",
+        event: "agree",
+      });
+      assert.deepStrictEqual(JSON.parse(JSON.stringify(secondResolvedPayload)), {
+        buttonId: "agree-privacy-btn",
+        event: "agree",
+      });
+
+      const privacyWxml = fs.readFileSync(
+        path.join(mini, "pages/privacy/index.wxml"),
+        "utf8",
+      );
+      assert(
+        privacyWxml.includes('open-type="agreePrivacyAuthorization"') &&
+          !privacyWxml.includes('bindtap="agreePrivacy"'),
+        "agreePrivacyAuthorization button must not bind duplicate bindtap",
+      );
+
+      let contractOpened = false;
+      const privacyPage = mockPage(
+        "privacy",
+        {},
+        {
+          openPrivacyContract: () => {
+            contractOpened = true;
+          },
+        },
+      );
+      privacyPage.onLoad({ pending: "1", referrer: "chooseAddress" });
+      assert.strictEqual(privacyPage.data.pending, true);
+      privacyPage.openOfficialContract();
+      assert.strictEqual(contractOpened, true);
+      privacyPage.agreePrivacy();
+      privacyPage.agreePrivacy(); // idempotent guard prevents double navigateBack
+      assert.strictEqual(
+        privacyPage._navCalls.filter((c) => c.type === "navigateBack").length,
+        1,
+        "agreePrivacy must only call wx.navigateBack once",
+      );
+      assert.strictEqual(privacyPage.data.pending, false);
+
+      // Swipe-back / top-left Back onUnload resolves pending privacy queue as disagree
+      let swipeDisagreed = null;
+      privacyHook((payload) => {
+        swipeDisagreed = payload;
+      }, { referrer: "chooseAddress" });
+      let unloadDef = null;
+      vm.runInNewContext(
+        fs.readFileSync(path.join(mini, "pages/privacy/index.js"), "utf8"),
+        {
+          Page: (p) => {
+            unloadDef = p;
+          },
+          require: () => ({ go: () => {} }),
+          getApp: () => appDef,
+          wx: { navigateBack: () => {} },
+          String,
+          Boolean,
+          Array,
+        },
+      );
+      const swipePage = Object.assign({}, unloadDef, {
+        data: Object.assign({}, unloadDef.data),
+        setData(p) {
+          Object.assign(this.data, p);
+        },
+      });
+      swipePage.onLoad({ pending: "1", referrer: "chooseAddress" });
+      swipePage.onUnload();
+      assert.deepStrictEqual(JSON.parse(JSON.stringify(swipeDisagreed)), {
+        event: "disagree",
+      });
+      assert.strictEqual(appDef.globalData.privacyOpen, false);
+
+      // Read-only visit to pages/privacy/index must NOT lock privacyOpen=true, and openAccount uses redirect:true
+      let lastGoArgs = null;
+      let readOnlyDef = null;
+      vm.runInNewContext(
+        fs.readFileSync(path.join(mini, "pages/privacy/index.js"), "utf8"),
+        {
+          Page: (p) => {
+            readOnlyDef = p;
+          },
+          require: () => ({
+            go: (u, opts) => {
+              lastGoArgs = [u, opts];
+            },
+          }),
+          getApp: () => appDef,
+          wx: { navigateBack: () => {} },
+          String,
+          Boolean,
+          Array,
+        },
+      );
+      const readOnlyPage = Object.assign({}, readOnlyDef, {
+        data: Object.assign({}, readOnlyDef.data),
+        setData(p) {
+          Object.assign(this.data, p);
+        },
+      });
+      readOnlyPage.onLoad({});
+      assert.strictEqual(readOnlyPage.data.pending, false);
+      assert.strictEqual(
+        appDef.globalData.privacyOpen,
+        false,
+        "read-only privacy page must not set privacyOpen=true",
+      );
+      readOnlyPage.openAccount();
+      assert.deepStrictEqual(JSON.parse(JSON.stringify(lastGoArgs)), [
+        "/pages/account/index",
+        { redirect: true },
+      ]);
+
+      // clearSession() wipes user-scoped pending idempotency queue & checkout contact
+      const sessionMock = mockApi();
+      sessionMock.api.setSession({ token: "tok_clean_55", userId: "usr_clean_55" });
+      sessionMock.storage.set("market.pending.v2.usr_clean_55", [{ key: "k1" }]);
+      sessionMock.storage.set("market.checkout.contact.usr_clean_55", { receiver: "陈" });
+      sessionMock.api.clearSession();
+      assert.strictEqual(sessionMock.storage.has("market.pending.v2.usr_clean_55"), false);
+      assert.strictEqual(sessionMock.storage.has("market.checkout.contact.usr_clean_55"), false);
+
+      // Cart status labels & openable guard for Mode-A disabled scene / sellerType
+      const mpCartPage = mockPage("cart", {
+        session: () => ({ token: "tok_c", userId: "usr_c" }),
+        request: async () => ({
+          version: 1,
+          items: [{ listingId: "off_tp_1", quantity: 2, selected: true }],
+          merchantGroups: [
+            {
+              merchantId: "mer_tp",
+              merchantName: "第三方店",
+              sellerType: "MERCHANT",
+              merchantActive: true,
+              canCheckout: false,
+              selectedCount: 1,
+              selectedGoodsCents: 1800,
+              mixedProgress: [],
+              lines: [
+                {
+                  listingId: "off_tp_1",
+                  title: "第三方胶带",
+                  quantity: 2,
+                  unit: "箱",
+                  minOrderQty: 1,
+                  purchaseStep: 1,
+                  unitPriceCents: 900,
+                  lineSubtotalCents: 1800,
+                  selected: true,
+                  purchasable: false,
+                  statusCode: "SELLER_TYPE_NOT_ENABLED",
+                },
+              ],
+            },
+          ],
+        }),
+      });
+      await mpCartPage.load();
+      const renderedLine = mpCartPage.data.groups[0].lines[0];
+      assert.strictEqual(renderedLine.statusText, "当前卖家类型暂未开放");
+      assert.strictEqual(renderedLine.openable, false);
+
+      // 2. Mini-program pages/account/index account deletion confirmation & active-order 409 handling
+      let sessionCleared = false;
+      let shouldRejectObligations = true;
+      const delCmdCalls = [];
+      const accountPage = mockPage(
+        "account",
+        {
+          session: () =>
+            sessionCleared ? null : { token: "tok_acc_1", userId: "usr_acc_1" },
+          clearSession: () => {
+            sessionCleared = true;
+          },
+          command: async (name, body) => {
+            delCmdCalls.push([name, body]);
+            if (shouldRejectObligations) {
+              const err = new Error(
+                "当前账号存在未完结的订单、售后退款或开票申请，请全部完结后再申请注销",
+              );
+              err.code = "ACCOUNT_HAS_ACTIVE_OBLIGATIONS";
+              err.status = 409;
+              err.ref = "ACCOUNT_HAS_ACTIVE_OBLIGATIONS";
+              throw err;
+            }
+            return { id: "usr_acc_1", enabled: false };
+          },
+        },
+        {
+          showModal: (opts) => opts.success({ confirm: true }),
+          showToast: () => {},
+        },
+      );
+      accountPage.onShow();
+      assert.strictEqual(accountPage.data.current.userId, "usr_acc_1");
+      accountPage.openDeleteConfirm();
+      accountPage.setData({ confirmation: "wrong" });
+      await accountPage.submitDeleteAccount();
+      assert.strictEqual(delCmdCalls.length, 0, "invalid confirmation must not dispatch network command");
+      assert(accountPage.data.error.includes("DELETE"));
+
+      accountPage.setData({ confirmation: "DELETE" });
+      await accountPage.submitDeleteAccount();
+      assert.strictEqual(delCmdCalls.length, 1);
+      assert.strictEqual(delCmdCalls[0][0], "identity.deleteAccount");
+      assert.strictEqual(sessionCleared, false, "409 active obligations must preserve buyer session");
+      assert(accountPage.data.error.includes("未完结"));
+
+      shouldRejectObligations = false;
+      await accountPage.submitDeleteAccount();
+      assert.strictEqual(delCmdCalls.length, 2);
+      assert.strictEqual(sessionCleared, true, "successful deletion must clear buyer session");
+      assert.strictEqual(accountPage.data.current, null);
+      assert(accountPage.data.deletedNotice.includes("注销"));
+
+      // 3. Admin-web Mode-A pcStorefrontEnabled guard, addressBook wipe & Vite React.lazy multi-chunk bundle check
+      const appSrc = fs.readFileSync(path.join(webSrcRoot, "App.tsx"), "utf8");
+      const addrPanelSrc = fs.readFileSync(
+        path.join(webSrcRoot, "pages/storefront/BuyerAddressBookPanel.tsx"),
+        "utf8",
+      );
+      const sfFormatSrc = fs.readFileSync(
+        path.join(webSrcRoot, "pages/storefront/storefrontFormat.ts"),
+        "utf8",
+      );
+      assert(appSrc.includes("pcStorefrontEnabled") && appSrc.includes("healthChecking"), "App.tsx must gate StorefrontApp mount on healthChecking & pcStorefrontEnabled");
+      assert(appSrc.includes("lazy(") && appSrc.includes("<Suspense"), "App.tsx must lazy-split workspaces with React.lazy + Suspense");
+      assert(
+        addrPanelSrc.includes("localStorage.removeItem(addressStorageKeyOf(userId))"),
+        "BuyerAddressBookPanel must purge user-scoped localStorage address book on deleteAccount",
+      );
+      assert(
+        sfFormatSrc.includes("SCENE_NOT_ENABLED") &&
+          sfFormatSrc.includes("SELLER_TYPE_NOT_ENABLED"),
+        "storefrontFormat.ts must map SCENE_NOT_ENABLED and SELLER_TYPE_NOT_ENABLED cart status labels",
+      );
+
+      const distAssetsDir = path.join(root, "clients/admin-web/dist/assets");
+      if (fs.existsSync(distAssetsDir)) {
+        const jsFiles = fs
+          .readdirSync(distAssetsDir)
+          .filter((f) => f.endsWith(".js"));
+        assert(
+          jsFiles.length >= 10,
+          `expected >= 10 code-split JS chunks in dist/assets, got ${jsFiles.length}`,
+        );
+        const entryJs = jsFiles.find((f) => /^index-.*\.js$/.test(f));
+        assert(entryJs, "expected entry index-*.js chunk in dist/assets");
+        assert(
+          jsFiles.some((f) => /^mock-.*\.js$/.test(f)),
+          "expected mock.ts to be isolated in its own lazy chunk",
+        );
+        const entryBytes = fs.statSync(path.join(distAssetsDir, entryJs)).size;
+        assert(
+          entryBytes < 350_000,
+          `expected entry chunk < 350KB after React.lazy splitting, got ${entryBytes} bytes`,
+        );
+      }
     },
   );
   const result = {

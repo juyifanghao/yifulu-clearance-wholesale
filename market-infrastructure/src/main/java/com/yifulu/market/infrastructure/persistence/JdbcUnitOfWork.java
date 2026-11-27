@@ -592,5 +592,19 @@ public final class JdbcUnitOfWork implements UnitOfWork {
                 throw sqlError(e);
             }
         }
+        @Override
+        public void releaseClaim(String ns, String key, String owner) {
+            if (!locking)
+                throw new UnsupportedOperationException("READ_ONLY_TRANSACTION");
+            try (var p = c.prepareStatement(
+                    "DELETE FROM unique_claim WHERE claim_namespace=? AND claim_key=? AND owner_id=?")) {
+                p.setString(1, ns);
+                p.setString(2, key);
+                p.setString(3, owner);
+                p.executeUpdate();
+            } catch (SQLException e) {
+                throw sqlError(e);
+            }
+        }
     }
 }

@@ -17,6 +17,17 @@ function setSession(value) {
   wx.setStorageSync(SESSION, value);
 }
 function clearSession() {
+  const prev = session();
+  if (prev && prev.userId) {
+    for (const userKey of [
+      "market.pending.v2." + prev.userId,
+      "market.checkout.contact." + prev.userId,
+    ]) {
+      try {
+        wx.removeStorageSync(userKey);
+      } catch (ignored) {}
+    }
+  }
   wx.removeStorageSync(SESSION);
   for (const key of [
     "market.checkout.contact",
