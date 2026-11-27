@@ -450,6 +450,7 @@ public final class MySqlVerification {
                 f.authorization.bind(ADMIN, f.key(),
                         new Commands.RoleBindingChange(admin2Id, adminRoleId, "PLATFORM", "", true));
                 Actor admin2 = new Actor(admin2Id);
+                var adminReady = new CountDownLatch(2);
                 var adminStart = new CountDownLatch(1);
                 var adminPool = Executors.newFixedThreadPool(2);
                 var unbound = new AtomicInteger();
@@ -458,12 +459,13 @@ public final class MySqlVerification {
                 try {
                     Future<?> a1 = adminPool.submit(() -> {
                         try {
+                            adminReady.countDown();
                             adminStart.await(5, TimeUnit.SECONDS);
                             f.authorization.bind(ADMIN, f.key(),
                                     new Commands.RoleBindingChange(admin2Id, adminRoleId, "PLATFORM", "", false));
                             unbound.incrementAndGet();
                         } catch (BusinessException e) {
-                            if (e.code().equals("LAST_ADMIN_CANNOT_BE_REMOVED"))
+                            if (Set.of("LAST_ADMIN_CANNOT_BE_REMOVED", "FORBIDDEN").contains(e.code()))
                                 lastAdminBlocked.incrementAndGet();
                             else
                                 adminErrors.add(e);
@@ -473,12 +475,13 @@ public final class MySqlVerification {
                     });
                     Future<?> a2 = adminPool.submit(() -> {
                         try {
+                            adminReady.countDown();
                             adminStart.await(5, TimeUnit.SECONDS);
                             f.authorization.bind(admin2, f.key(),
                                     new Commands.RoleBindingChange(ADMIN.userId(), adminRoleId, "PLATFORM", "", false));
                             unbound.incrementAndGet();
                         } catch (BusinessException e) {
-                            if (e.code().equals("LAST_ADMIN_CANNOT_BE_REMOVED"))
+                            if (Set.of("LAST_ADMIN_CANNOT_BE_REMOVED", "FORBIDDEN").contains(e.code()))
                                 lastAdminBlocked.incrementAndGet();
                             else
                                 adminErrors.add(e);
@@ -486,6 +489,7 @@ public final class MySqlVerification {
                             adminErrors.add(e);
                         }
                     });
+                    adminReady.await(5, TimeUnit.SECONDS);
                     adminStart.countDown();
                     a1.get(15, TimeUnit.SECONDS);
                     a2.get(15, TimeUnit.SECONDS);
@@ -494,7 +498,8 @@ public final class MySqlVerification {
                 } finally {
                     adminPool.shutdownNow();
                 }
-                yes(adminErrors.isEmpty());
+                if (!adminErrors.isEmpty())
+                    throw new AssertionError("Unexpected M016 errors: " + adminErrors, adminErrors.get(0));
                 eq(unbound.get(), 1);
                 eq(lastAdminBlocked.get(), 1);
                 // Restore ADMIN if admin2 won so subsequent checks stay clean
