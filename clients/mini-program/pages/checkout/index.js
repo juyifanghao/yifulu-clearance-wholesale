@@ -53,7 +53,7 @@ function buildDisclosureView(opts) {
       ? legalName
         ? "平台自营（" + legalName + "）"
         : "平台自营"
-      : displayEntity + "（平台代收）";
+      : displayEntity + "（商家直收）";
 
   const hasDropship = modes.includes("SUPPLIER_DROPSHIP");
   const hasWarehouse =

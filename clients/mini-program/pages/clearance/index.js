@@ -18,6 +18,7 @@ Page({
     searchHistory: [],
     cursor: "",
     loaded: false,
+    sceneDisabled: false,
     busy: false,
     error: "",
     errorRef: "",
@@ -116,28 +117,49 @@ Page({
   },
   load(cursor) {
     return run(this, async () => {
-      if (!this.data.categories.length) {
-        const categories = await api.request("/api/categories?scene=" + SCENE);
-        this.setData({ categories, names: ui.categoryNames(categories) });
+      try {
+        if (!this.data.categories.length) {
+          const categories = await api.request("/api/categories?scene=" + SCENE);
+          this.setData({ categories, names: ui.categoryNames(categories) });
+        }
+        const p = await api.request(
+          "/api/catalog?" +
+            ui.query({
+              scene: SCENE,
+              q: this.data.q,
+              category: this.data.category,
+              saleMode: this.data.saleMode,
+              cursor,
+            }),
+        );
+        const nextRaw = (cursor ? this.data.rawItems : []).concat(
+          (p.items || []).map((x) => ui.decorateListing(x, this.data.names)),
+        );
+        this.applyView(nextRaw, {
+          sceneDisabled: false,
+          cursor: p.nextCursor || "",
+          loaded: true,
+        });
+      } catch (err) {
+        if (err && err.code === "SCENE_NOT_ENABLED") {
+          this.setData({
+            sceneDisabled: true,
+            rawItems: [],
+            items: [],
+            cursor: "",
+            loaded: true,
+            error: "",
+            errorRef: "",
+            authState: "",
+          });
+          return;
+        }
+        throw err;
       }
-      const p = await api.request(
-        "/api/catalog?" +
-          ui.query({
-            scene: SCENE,
-            q: this.data.q,
-            category: this.data.category,
-            saleMode: this.data.saleMode,
-            cursor,
-          }),
-      );
-      const nextRaw = (cursor ? this.data.rawItems : []).concat(
-        (p.items || []).map((x) => ui.decorateListing(x, this.data.names)),
-      );
-      this.applyView(nextRaw, {
-        cursor: p.nextCursor || "",
-        loaded: true,
-      });
     });
+  },
+  goWholesale() {
+    ui.go("/pages/wholesale/index");
   },
   quickAction(e) {
     return ui.quickAddToCart(this, e);

@@ -24,6 +24,9 @@ import java.util.function.Predicate;
 /** 通用资源读取与分页；权限解析委托给 ReadAccessPolicy。 */
 public final class ResourceQueryService {
     private static final int DEFAULT_PAGE_LIMIT = 100;
+    private static final Set<String> NEWEST_FIRST_VIEWS = Set.of(
+            "orders", "payments", "vouchers", "refunds", "aftersales",
+            "invoices", "reviews", "audit", "reconciliation", "shipments", "dispatches");
     private final CaseSupport s;
     private final ReadAccessPolicy access;
 
@@ -101,6 +104,7 @@ public final class ResourceQueryService {
             Class<? extends Aggregate> type = ReadView.of(view).type();
             var listScope = access.listScope(tx, actor, view, scope, merchantId, supplierId);
             String filterOrderId = blank(orderId);
+            boolean newestFirst = NEWEST_FIRST_VIEWS.contains(view);
             if ("supplier".equals(scope)) {
                 Set<String> allowedSuppliers = (supplierId != null && !supplierId.isBlank())
                         ? Set.of(supplierId.strip())
@@ -114,6 +118,7 @@ public final class ResourceQueryService {
                             state,
                             cursor,
                             DEFAULT_PAGE_LIMIT,
+                            newestFirst,
                             d -> allowedSuppliers.contains(d.supplierId())
                                     && (filterOrderId == null || d.orderId().equals(filterOrderId)),
                             FulfillmentDispatch::forSupplierView);
@@ -127,6 +132,7 @@ public final class ResourceQueryService {
                             state,
                             cursor,
                             DEFAULT_PAGE_LIMIT,
+                            newestFirst,
                             sh -> sh.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP
                                     && allowedSuppliers.contains(sh.supplierId())
                                     && (filterOrderId == null || sh.orderId().equals(filterOrderId)),
@@ -180,6 +186,7 @@ public final class ResourceQueryService {
                     state,
                     cursor,
                     DEFAULT_PAGE_LIMIT,
+                    newestFirst,
                     predicate,
                     row -> maskPlatformOrder
                             ? maskOrder((TradeOrder) row, maskBuyerCost)
@@ -205,13 +212,15 @@ public final class ResourceQueryService {
             String state,
             String cursor,
             int limit,
+            boolean newestFirst,
             Predicate<? super T> filter,
             Function<? super T, ? extends R> mapper) {
         var accepted = new ArrayList<Object>(limit);
         String scanCursor = blank(cursor);
         String nextCursor = null;
         while (accepted.size() < limit) {
-            var batch = tx.query(type, new Repository.Query(ownerId, merchantId, blank(state), scanCursor, 100));
+            var q = new Repository.Query(ownerId, merchantId, blank(state), scanCursor, 100);
+            var batch = newestFirst ? tx.queryNewest(type, q) : tx.query(type, q);
             if (batch.isEmpty()) {
                 nextCursor = null;
                 break;

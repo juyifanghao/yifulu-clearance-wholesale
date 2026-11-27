@@ -218,12 +218,14 @@ function decorateOrderDetail(o, orderShipments) {
     : d.method === "SHIP"
       ? "快递物流"
       : "";
-  const lines = (o.lines || []).map((x) =>
-    Object.assign({}, x, {
+  const lines = (o.lines || []).map((x) => {
+    const evidenceId = ui.snapshotImageId(x);
+    return Object.assign({}, x, {
       goodsText: money(x.goodsCents),
-      thumb: ui.snapshotThumb(x),
-    }),
-  );
+      evidenceId,
+      thumb: ui.snapshotThumb(x, o.id),
+    });
+  });
   const goodsCents =
     o.goodsCents !== undefined && o.goodsCents !== null
       ? o.goodsCents
@@ -354,6 +356,8 @@ Page({
     id: "",
     order: null,
     payment: null,
+    latestVoucher: null,
+    bankPayee: null,
     shipments: [],
     refunds: [],
     invoice: null,
@@ -450,6 +454,56 @@ Page({
         .filter((x) => x.orderId === o.id)
         .map(decorateShipment);
       const rawPayment = (pa || []).find((x) => x.orderId === o.id) || null;
+      let latestVoucher = null;
+      if (rawPayment && rawPayment.channel === "BANK") {
+        const vocSettled = await Promise.allSettled([
+          Promise.resolve().then(() => api.all("vouchers")),
+        ]);
+        const vocEntry = vocSettled[0];
+        const allVouchers =
+          vocEntry.status === "fulfilled" && Array.isArray(vocEntry.value)
+            ? vocEntry.value
+            : [];
+        const matchedVouchers = allVouchers.filter(
+          (v) => v && v.paymentId === rawPayment.id,
+        );
+        let picked = null;
+        for (const v of matchedVouchers) {
+          if (
+            !picked ||
+            (v.state === "SUBMITTED" && picked.state !== "SUBMITTED") ||
+            (picked.state !== "SUBMITTED" &&
+              (String(v.submittedAt || "") > String(picked.submittedAt || "") ||
+                Number(v.version || 0) >= Number(picked.version || 0)))
+          ) {
+            picked = v;
+          }
+        }
+        if (picked) {
+          const cleanReason =
+            String(picked.bankReference || "")
+              .replace(/^REJECT:\s*/i, "")
+              .trim() || "请核实转账流水后重新上传清晰回单";
+          latestVoucher = Object.assign({}, picked, {
+            rejectReason: cleanReason,
+            submittedText: ui.timeText(picked.submittedAt),
+          });
+        }
+      }
+      const bankEnabled = Boolean(h.bankTransfer);
+      const isLiveMode = Boolean(h.liveMode);
+      const bankPayee = bankEnabled
+        ? h.bankPayee && h.bankPayee.accountName
+          ? h.bankPayee
+          : !isLiveMode
+            ? {
+                accountName: "浙江易富路自营供应链有限公司（演示沙箱户）",
+                bankBranch: "招商银行杭州萧山支行（模拟）",
+                accountNo: "5719 0000 8888 0001",
+                simulated: true,
+              }
+            : null
+        : null;
       const rawInvoice = (invs || []).find((x) => x.orderId === o.id) || null;
       const activeProfiles = (profs || [])
         .filter((x) => x.state === "ACTIVE")
@@ -458,6 +512,8 @@ Page({
         order: decorateOrderDetail(o, orderShipments),
         shipments: orderShipments,
         payment: decoratePayment(rawPayment),
+        latestVoucher,
+        bankPayee,
         refunds: (af || [])
           .filter((x) => x.orderId === o.id)
           .map((x) =>
@@ -871,6 +927,19 @@ Page({
   },
   aftersales() {
     ui.go("/pages/aftersales/index?orderId=" + encodeURIComponent(this.data.id));
+  },
+  onThumbError(e) {
+    return ui.fallbackOrderThumb(e, (_orderId, _evId, tempPath, lineId) => {
+      if (!this.data.order || !Array.isArray(this.data.order.lines)) return;
+      const nextLines = this.data.order.lines.map((ln) =>
+        ln.lineId === lineId && !ln._thumbRetried
+          ? Object.assign({}, ln, { thumb: tempPath, _thumbRetried: true })
+          : ln,
+      );
+      this.setData({
+        order: Object.assign({}, this.data.order, { lines: nextLines }),
+      });
+    });
   },
   openAf(e) {
     ui.go(

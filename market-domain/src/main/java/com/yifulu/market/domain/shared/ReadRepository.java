@@ -23,6 +23,10 @@ public interface ReadRepository {
 
     <T extends Aggregate> List<T> query(Class<T> type, Repository.Query query);
 
+    default <T extends Aggregate> List<T> queryNewest(Class<T> type, Repository.Query query) {
+        return query(type, query);
+    }
+
     default Optional<String> claimOwner(String namespace, String key) {
         throw new UnsupportedOperationException("CLAIM_OWNER_UNSUPPORTED");
     }

@@ -206,7 +206,8 @@ Page({
           return {
             id: line.lineId,
             title: line.title,
-            thumb: ui.snapshotThumb(line),
+            evidenceId: ui.snapshotImageId(line),
+            thumb: ui.snapshotThumb(line, o.id),
             maximum: remaining,
             receivedQty,
             currentMax: remaining,
@@ -479,6 +480,16 @@ Page({
       });
     }).then(() => {
       if (!this.data.error) return this.load();
+    });
+  },
+  onThumbError(e) {
+    return ui.fallbackOrderThumb(e, (_orderId, _evId, tempPath, lineId) => {
+      const nextRows = (this.data.rows || []).map((r) =>
+        r.id === lineId && !r._thumbRetried
+          ? Object.assign({}, r, { thumb: tempPath, _thumbRetried: true })
+          : r,
+      );
+      this.setData({ rows: nextRows });
     });
   },
 });

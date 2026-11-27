@@ -9,23 +9,35 @@ import java.util.*;
 import java.util.function.Function;
 /** 真实事务快照的单进程测试实现。不是生产数据库，也不冒充 MySQL 测试。 */
 public class MemoryUnitOfWork implements UnitOfWork {
+    private static final java.util.concurrent.atomic.AtomicLong UPDATED_SEQ = new java.util.concurrent.atomic.AtomicLong(
+            0L);
+    protected static long nextUpdatedSeq() {
+        return UPDATED_SEQ.incrementAndGet();
+    }
+    protected static void advanceUpdatedSeqFloor(long floor) {
+        UPDATED_SEQ.updateAndGet(cur -> Math.max(cur, floor));
+    }
     protected Map<String, Aggregate> data = new HashMap<>();
     protected Map<String, String> claims = new HashMap<>();
-    protected void commit(Map<String, Aggregate> next, Map<String, String> nextClaims) {
+    protected Map<String, Long> updatedAt = new HashMap<>();
+    protected void commit(Map<String, Aggregate> next, Map<String, String> nextClaims,
+            Map<String, Long> nextUpdatedAt) {
         data = next;
         claims = nextClaims;
+        updatedAt = nextUpdatedAt;
     }
     @Override
     public synchronized <T> T transact(Function<Repository, T> work) {
         var next = new HashMap<>(data);
         var unique = new HashMap<>(claims);
-        T result = work.apply(new Tx(next, unique, false));
-        commit(next, unique);
+        var nextUpdated = new HashMap<>(updatedAt);
+        T result = work.apply(new Tx(next, unique, nextUpdated, false));
+        commit(next, unique, nextUpdated);
         return result;
     }
     @Override
     public synchronized <T> T readOnly(Function<ReadRepository, T> work) {
-        return work.apply(new Tx(data, claims, true));
+        return work.apply(new Tx(data, claims, updatedAt, true));
     }
     @Override
     public synchronized PiiEncryptionStatus piiEncryptionStatus() {
@@ -39,10 +51,12 @@ public class MemoryUnitOfWork implements UnitOfWork {
     protected static final class Tx implements Repository {
         final Map<String, Aggregate> data;
         final Map<String, String> claims;
+        final Map<String, Long> updatedAt;
         final boolean readOnly;
-        Tx(Map<String, Aggregate> d, Map<String, String> c, boolean ro) {
+        Tx(Map<String, Aggregate> d, Map<String, String> c, Map<String, Long> u, boolean ro) {
             data = d;
             claims = c;
+            updatedAt = u;
             readOnly = ro;
         }
         String key(Class<?> type, String id) {
@@ -58,6 +72,32 @@ public class MemoryUnitOfWork implements UnitOfWork {
                     .filter(a -> q.state() == null || a.state().equals(q.state()))
                     .filter(a -> q.afterId() == null || a.id().compareTo(q.afterId()) > 0)
                     .sorted(Comparator.comparing(Aggregate::id)).limit(q.limit()).toList();
+        }
+        @Override
+        public <T extends Aggregate> List<T> queryNewest(Class<T> type, Query q) {
+            Long cursorTs = null;
+            if (q.afterId() != null) {
+                String cKey = key(type, q.afterId());
+                if (!data.containsKey(cKey))
+                    return List.of();
+                cursorTs = updatedAt.getOrDefault(cKey, 0L);
+            }
+            final Long resolvedCursorTs = cursorTs;
+            return data.values().stream().filter(type::isInstance).map(type::cast)
+                    .filter(a -> q.ownerId() == null || a.ownerId().equals(q.ownerId()))
+                    .filter(a -> q.merchantId() == null || a.merchantId().equals(q.merchantId()))
+                    .filter(a -> q.state() == null || a.state().equals(q.state()))
+                    .filter(a -> {
+                        if (resolvedCursorTs == null)
+                            return true;
+                        long ts = updatedAt.getOrDefault(key(type, a.id()), 0L);
+                        return ts < resolvedCursorTs || (ts == resolvedCursorTs && a.id().compareTo(q.afterId()) > 0);
+                    })
+                    .sorted(Comparator.<T>comparingLong(a -> updatedAt.getOrDefault(key(type, a.id()), 0L))
+                            .reversed()
+                            .thenComparing(Aggregate::id))
+                    .limit(q.limit())
+                    .toList();
         }
         public List<String> searchCatalogIds(CatalogQuery q) {
             String kw = q.keyword() == null ? null : q.keyword().toLowerCase(Locale.ROOT);
@@ -111,6 +151,7 @@ public class MemoryUnitOfWork implements UnitOfWork {
                 BusinessException.require(old != null && old.version() == expected && a.version() > expected,
                         "VERSION_CONFLICT");
             data.put(key, a);
+            updatedAt.put(key, nextUpdatedSeq());
         }
         public Optional<String> claimOwner(String ns, String key) {
             return Optional.ofNullable(claims.get(ns + ":" + key));

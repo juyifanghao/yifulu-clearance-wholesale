@@ -149,6 +149,10 @@ public final class PaymentCases {
                 tx -> s.platform(tx, a, "platform.payment.verify"), tx -> {
                     Checks.notNull(c, "BANK_VERIFY");
                     String bankRef = Checks.text(c.bankReference(), "BANK_REFERENCE", 160);
+                    String normalizedNote = null;
+                    if (c.note() != null && !c.note().isBlank()) {
+                        normalizedNote = Checks.text(c.note(), "NOTE", 500);
+                    }
                     var voucherPeek = tx.get(PaymentVoucher.class, c.voucherId());
                     var paymentPeek = tx.get(PaymentOrder.class, voucherPeek.paymentId());
                     tx.getForUpdate(UserAccount.class, paymentPeek.ownerId());
@@ -169,6 +173,12 @@ public final class PaymentCases {
                         require(!payment.state().equals("SUCCEEDED"), "PAYMENT_ALREADY_CONFIRMED");
                     }
                     tx.save(next, voucher.version());
+                    if (normalizedNote != null) {
+                        s.recordReview(tx, a, payment.merchantId(), PaymentVoucher.class.getSimpleName(),
+                                next.id(), voucher.version(),
+                                c.approve() ? "VOUCHER_VERIFIED" : "VOUCHER_REJECTED",
+                                normalizedNote, voucher);
+                    }
                     s.emit(tx, a, c.approve() ? "VoucherVerified" : "VoucherRejected", next);
                     return next;
                 });

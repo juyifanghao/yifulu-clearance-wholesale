@@ -91,24 +91,46 @@ public final class CatalogQueryService {
                         ? s.settings.enabledScenes().iterator().next().name()
                         : null);
         return s.uow.readOnly(tx -> {
-            var ids = tx.searchCatalogIds(new Repository.CatalogQuery(
-                    effectiveScene,
-                    blank(category),
-                    blank(merchant),
-                    blank(spuId),
-                    blank(saleMode),
-                    blank(search),
-                    s.now(),
-                    blank(cursor),
-                    100));
-            var rows = new ArrayList<Object>(ids.size());
-            for (String id : ids) {
-                var view = publicView(tx, tx.get(Listing.class, id));
-                if (view != null) {
-                    rows.add(view);
+            var rows = new ArrayList<Object>(100);
+            String scanCursor = blank(cursor);
+            String nextCursor = null;
+            while (rows.size() < 100) {
+                var batchIds = tx.searchCatalogIds(new Repository.CatalogQuery(
+                        effectiveScene,
+                        blank(category),
+                        blank(merchant),
+                        blank(spuId),
+                        blank(saleMode),
+                        blank(search),
+                        s.now(),
+                        scanCursor,
+                        100));
+                if (batchIds.isEmpty()) {
+                    nextCursor = null;
+                    break;
                 }
+                for (int i = 0; i < batchIds.size(); i++) {
+                    String id = batchIds.get(i);
+                    var view = publicView(tx, tx.get(Listing.class, id));
+                    if (view != null) {
+                        rows.add(view);
+                        if (rows.size() == 100) {
+                            boolean moreInBatch = (i + 1) < batchIds.size();
+                            boolean possiblyMoreInDb = batchIds.size() == 100;
+                            nextCursor = (moreInBatch || possiblyMoreInDb) ? id : null;
+                            break;
+                        }
+                    }
+                }
+                if (rows.size() == 100)
+                    break;
+                if (batchIds.size() < 100) {
+                    nextCursor = null;
+                    break;
+                }
+                scanCursor = batchIds.get(batchIds.size() - 1);
             }
-            return new ReadPage(rows, ids.size() == 100 ? ids.get(ids.size() - 1) : null);
+            return new ReadPage(rows, nextCursor);
         });
     }
 

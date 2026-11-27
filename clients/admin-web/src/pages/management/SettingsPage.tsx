@@ -4,6 +4,7 @@ import type {
   AuditLogItem,
   HealthStatus,
   LiveUser,
+  PiiEncryptionStatusInfo,
   ShopInfo,
   SystemJobsResult,
   ToastMessage,
@@ -108,6 +109,12 @@ export function SettingsPage({
   const [lastJobsResult, setLastJobsResult] =
     useState<SystemJobsResult | null>(null);
   const [lastJobsAt, setLastJobsAt] = useState("");
+  const [piiStatus, setPiiStatus] = useState<PiiEncryptionStatusInfo | null>(
+    null,
+  );
+  const [piiLoading, setPiiLoading] = useState(false);
+  const [piiRotating, setPiiRotating] = useState(false);
+  const [piiError, setPiiError] = useState<QueryErrorInfo | null>(null);
 
   const canReadAudit =
     !permissions || permissions.includes("platform.audit.read");
@@ -184,10 +191,68 @@ export function SettingsPage({
     }
   };
 
+  const loadPiiStatus = useCallback(async () => {
+    if (!isPlatform || !isAdmin) return;
+    if (!api.isLive()) {
+      setPiiStatus({
+        sensitiveTypeCount: 10,
+        unencryptedCount: 0,
+        staleKeyCount: 0,
+        activeKeyId: "dev-derived",
+        allowPlaintextRead: true,
+        fullyEncrypted: true,
+      });
+      setPiiError(null);
+      return;
+    }
+    setPiiLoading(true);
+    setPiiError(null);
+    try {
+      const res = await api.loadPiiEncryptionStatus();
+      setPiiStatus(res);
+    } catch (cause) {
+      setPiiError(
+        classifyQueryError(cause, "读取敏感聚合加密状态失败，请稍后重试"),
+      );
+    } finally {
+      setPiiLoading(false);
+    }
+  }, [isAdmin, isPlatform]);
+
+  const handleReencryptPii = async () => {
+    if (!isAdmin || piiRotating) return;
+    setPiiRotating(true);
+    try {
+      if (api.isLive()) {
+        const res = await api.reencryptPii(200);
+        await loadPiiStatus();
+        if (canReadAudit) {
+          void loadAudit();
+        }
+        onNotify?.(
+          `已按密钥 ${res.activeKeyId} 重加密 ${res.reencrypted} 条记录（剩余未加密 ${res.remainingUnencrypted} 条 · 旧密钥 ${res.remainingStaleKey} 条）`,
+          res.remainingUnencrypted === 0 && res.remainingStaleKey === 0
+            ? "success"
+            : "info",
+        );
+      } else {
+        onNotify?.("演示环境：敏感聚合已完成模拟重加密校验", "success");
+      }
+    } catch (cause) {
+      onNotify?.(
+        cause instanceof Error ? cause.message : "执行敏感数据重加密失败",
+        "warning",
+      );
+    } finally {
+      setPiiRotating(false);
+    }
+  };
+
   useEffect(() => {
     void loadHealthStatus();
     void loadAudit();
-  }, [loadHealthStatus, loadAudit]);
+    void loadPiiStatus();
+  }, [loadHealthStatus, loadAudit, loadPiiStatus]);
 
   const handleRunSystemJobs = async () => {
     if (!isAdmin) return;
@@ -266,6 +331,7 @@ export function SettingsPage({
                 onClick={() => {
                   void loadHealthStatus();
                   void loadAudit();
+                  void loadPiiStatus();
                 }}
               >
                 <Icon name="refresh" size={15} />
@@ -504,6 +570,82 @@ export function SettingsPage({
                     : "后台任务由系统按周期自动调度。"}
                 </span>
               </div>
+              )}
+            </Panel>
+          </div>
+        )}
+
+      {isPlatform && isAdmin && (
+        <div className="mb-18">
+          <Panel
+            title="敏感数据信封加密与密钥轮换 (AES-256-GCM)"
+            action={
+              <div className="row-actions">
+                {piiStatus && (
+                  <StatusBadge
+                    status={
+                      piiStatus.fullyEncrypted
+                        ? "全量已加密 · 可封口"
+                        : "存在待轮换记录"
+                    }
+                    tone={piiStatus.fullyEncrypted ? "green" : "orange"}
+                  />
+                )}
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-xs"
+                  disabled={piiLoading || piiRotating}
+                  onClick={() => void handleReencryptPii()}
+                >
+                  <Icon name="shield" size={14} />
+                  {piiRotating ? "正在重加密…" : "执行在线重加密轮换"}
+                </button>
+              </div>
+            }
+          >
+            {piiError && !piiStatus ? (
+              <QueryErrorBanner
+                compact
+                error={piiError}
+                title="敏感数据加密状态读取失败"
+                onRetry={() => void loadPiiStatus()}
+              />
+            ) : !piiStatus ? (
+              <div className="empty-inline">
+                正在读取敏感聚合信封加密与密钥轮换状态…
+              </div>
+            ) : (
+              <>
+                <p className="muted-paragraph">
+                  生产切流将 PII_ALLOW_PLAINTEXT_READ 设为 false 前，请确认未加密存量行数为 0；变更 PII_ACTIVE_KEY_ID 后可分批点击右上角按钮在线无锁轮换旧密文。
+                </p>
+                <div className="jobs-result-grid">
+                  <div>
+                    <span>当前主加密密钥 ID</span>
+                    <b>{piiStatus.activeKeyId}</b>
+                  </div>
+                  <div>
+                    <span>受保护聚合类型数</span>
+                    <b>{piiStatus.sensitiveTypeCount} 类</b>
+                  </div>
+                  <div>
+                    <span>未加密存量明文行</span>
+                    <b>{piiStatus.unencryptedCount} 条</b>
+                  </div>
+                  <div>
+                    <span>待轮换旧密钥密文行</span>
+                    <b>{piiStatus.staleKeyCount} 条</b>
+                  </div>
+                  <div>
+                    <span>明文兼容读取门禁</span>
+                    <b>
+                      {piiStatus.allowPlaintextRead
+                        ? "允许明文过渡读取"
+                        : "严格拒绝明文（已封口）"}
+                    </b>
+                  </div>
+                </div>
+              </>
             )}
           </Panel>
         </div>

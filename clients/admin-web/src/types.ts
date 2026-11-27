@@ -277,6 +277,30 @@ export interface AfterSalesItem {
   timeline?: AfterSalesTimelineItem[];
 }
 
+export interface BankPayeeInfo {
+  accountName: string;
+  bankBranch: string;
+  accountNo: string;
+  simulated: boolean;
+}
+
+export interface PiiEncryptionStatusInfo {
+  sensitiveTypeCount: number;
+  unencryptedCount: number;
+  staleKeyCount: number;
+  activeKeyId: string;
+  allowPlaintextRead: boolean;
+  fullyEncrypted: boolean;
+}
+
+export interface PiiReencryptResult {
+  reencrypted: number;
+  activeKeyId: string;
+  batchLimit: number;
+  remainingUnencrypted: number;
+  remainingStaleKey: number;
+}
+
 export interface HealthStatus {
   status: string;
   storageStatus?: string;
@@ -285,6 +309,8 @@ export interface HealthStatus {
   liveMode: boolean;
   testPayments: boolean;
   bankTransfer?: boolean;
+  bankPayee?: BankPayeeInfo | null;
+  wechatLogin?: boolean;
   wechatPayments?: boolean;
   wechatPaySimulator?: boolean;
   wechatPayMode?: string;

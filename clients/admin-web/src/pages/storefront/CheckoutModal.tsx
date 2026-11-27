@@ -140,6 +140,9 @@ export function CheckoutModal({
       .then((list) => {
         const found = list.find((p) => p.orderId === initialOrder.id) ?? null;
         setExistingPayment(found);
+        if (found?.channel === "BANK") {
+          setShowVoucherForm(true);
+        }
       })
       .catch(() => undefined);
     if (initialOrder.merchantId) {
@@ -568,6 +571,19 @@ export function CheckoutModal({
   );
   const bankEnabled = Boolean(health?.bankTransfer);
   const isDemoEnv = health?.liveMode === false;
+  const resolvedBankPayee =
+    health?.bankPayee ??
+    (isDemoEnv
+      ? {
+          accountName: "浙江易富路自营供应链有限公司（演示沙箱户）",
+          bankBranch: "招商银行杭州萧山支行（模拟）",
+          accountNo: "5719 0000 8888 0001",
+          simulated: true,
+        }
+      : null);
+  const canSimulateBankVoucher = Boolean(
+    isDemoEnv && resolvedBankPayee && resolvedBankPayee.simulated !== false,
+  );
 
   const handleSimulatedWechatPay = async () => {
     if (!placedOrder || submittingRef.current) return;
@@ -632,9 +648,21 @@ export function CheckoutModal({
       ctx.fillText("模拟沙箱银行电子回单（非真实资金凭证）", 44, 68);
       ctx.fillStyle = "#334155";
       ctx.font = "18px sans-serif";
-      ctx.fillText(`收款户名：浙江易富路自营供应链有限公司（演示沙箱户）`, 44, 128);
-      ctx.fillText(`收款开户行：招商银行杭州萧山支行（模拟）`, 44, 168);
-      ctx.fillText(`收款账号：5719 0000 8888 0001`, 44, 208);
+      ctx.fillText(
+        `收款户名：${resolvedBankPayee?.accountName ?? "浙江易富路自营供应链有限公司（演示沙箱户）"}`,
+        44,
+        128,
+      );
+      ctx.fillText(
+        `收款开户行：${resolvedBankPayee?.bankBranch ?? "招商银行杭州萧山支行（模拟）"}`,
+        44,
+        168,
+      );
+      ctx.fillText(
+        `收款账号：${resolvedBankPayee?.accountNo ?? "5719 0000 8888 0001"}`,
+        44,
+        208,
+      );
       ctx.fillText(`关联订单号：${orderId}`, 44, 256);
       ctx.fillStyle = "#c2410c";
       ctx.font = "bold 24px sans-serif";
@@ -750,7 +778,7 @@ export function CheckoutModal({
 
     const sellerAndPayeeText = isSelfOperated
       ? `平台自营（${legalName}）销售并收款`
-      : `入驻商家「${legalName}」销售，平台代收货款`;
+      : `入驻商家「${legalName}」销售并按商家登记收款主体直收`;
 
     let fulfillmentText: string;
     let mixedFulfillment = false;
@@ -1419,27 +1447,33 @@ export function CheckoutModal({
                       className="sf-voucher-form"
                       onSubmit={handleVoucherSubmit}
                     >
-                      {isDemoEnv && (
+                      {resolvedBankPayee && (
                         <div className="sf-sandbox-bank-box">
                           <div className="sf-sandbox-bank-head">
-                            <b>模拟对公收款专户（沙箱演示，请勿真实汇款）</b>
+                            <b>
+                              {canSimulateBankVoucher
+                                ? "模拟对公收款专户（沙箱演示，请勿真实汇款）"
+                                : "官方对公收款专户（汇款请备注订单号）"}
+                            </b>
                             <span>库存顺延锁库 72 小时</span>
                           </div>
                           <div className="sf-sandbox-bank-grid">
-                            <span>收款户名：浙江易富路自营供应链有限公司（演示沙箱户）</span>
-                            <span>开户银行：招商银行杭州萧山支行（模拟）</span>
-                            <span>收款账号：5719 0000 8888 0001</span>
+                            <span>收款户名：{resolvedBankPayee.accountName}</span>
+                            <span>开户银行：{resolvedBankPayee.bankBranch}</span>
+                            <span>收款账号：{resolvedBankPayee.accountNo}</span>
                           </div>
-                          <button
-                            type="button"
-                            className="sf-btn sf-btn-outline sf-btn-sm"
-                            disabled={submitting}
-                            onClick={() => void handleSandboxBankVoucher()}
-                          >
-                            {submitting
-                              ? "正在生成并上传模拟回单…"
-                              : "一键生成模拟回单并提交核验"}
-                          </button>
+                          {canSimulateBankVoucher && (
+                            <button
+                              type="button"
+                              className="sf-btn sf-btn-outline sf-btn-sm"
+                              disabled={submitting}
+                              onClick={() => void handleSandboxBankVoucher()}
+                            >
+                              {submitting
+                                ? "正在生成并上传模拟回单…"
+                                : "一键生成模拟回单并提交核验"}
+                            </button>
+                          )}
                         </div>
                       )}
                       <div className="sf-block-field">
@@ -1448,7 +1482,7 @@ export function CheckoutModal({
                           file={voucherFile}
                           cardClassName="sf-upload-card"
                           title="点击或拖拽上传银行转账回单截图"
-                          hint="支持 JPG / PNG / WebP，不超过 2MB"
+                          hint="支持 JPG / PNG，不超过 2MB"
                           onFileChange={(f) => {
                             setVoucherFile(f);
                             setError("");

@@ -20,8 +20,14 @@ import {
   REVERSE_LATE_PRESETS,
   financePaymentStateDisplay,
   formatPayeeAccount,
+  formatShanghaiDateTime,
   paymentChannelDisplay,
 } from "../../constants/domainLabels";
+
+const toLocalDateTimeInputValue = (date: Date): string => {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+};
 
 const BANK_REJECT_PRESETS = [
   "企业网银暂未查到对应到账流水，请核实转账状态后重新提交",
@@ -70,6 +76,9 @@ export function PaymentsSection({
   } | null>(null);
   const [bankApprove, setBankApprove] = useState(true);
   const [bankReference, setBankReference] = useState("");
+  const [bankAmountYuan, setBankAmountYuan] = useState("");
+  const [bankReceivedAt, setBankReceivedAt] = useState("");
+  const [initialBankReceivedAt, setInitialBankReceivedAt] = useState("");
   const [bankNote, setBankNote] = useState("");
 
   const [closeModal, setCloseModal] = useState<PlatformPaymentItem | null>(
@@ -181,9 +190,13 @@ export function PaymentsSection({
     payment: PlatformPaymentItem,
     voucher: PlatformVoucherItem,
   ) => {
+    const nowInput = toLocalDateTimeInputValue(new Date());
     setModalError("");
     setBankApprove(true);
     setBankReference("");
+    setBankAmountYuan((Number(payment.amountCents ?? 0) / 100).toFixed(2));
+    setBankReceivedAt(nowInput);
+    setInitialBankReceivedAt(nowInput);
     setBankNote("");
     setBankModal({ payment, voucher });
   };
@@ -206,26 +219,55 @@ export function PaymentsSection({
       );
       return;
     }
+    let verifiedAmountCents = bankModal.payment.amountCents;
+    let isoReceivedAt: string | null = null;
+    if (bankApprove) {
+      verifiedAmountCents = Math.round(Number(bankAmountYuan || 0) * 100);
+      if (!Number.isFinite(verifiedAmountCents) || verifiedAmountCents <= 0) {
+        setModalError("请填写大于 0 的银行实收金额（元）");
+        return;
+      }
+      const trimmedReceivedAt = bankReceivedAt.trim();
+      const receivedMs = Date.parse(trimmedReceivedAt);
+      if (!trimmedReceivedAt || Number.isNaN(receivedMs)) {
+        setModalError("请填写有效的银行回单实际到账时间");
+        return;
+      }
+      isoReceivedAt = new Date(receivedMs).toISOString();
+    }
     setActionBusy(true);
     setModalError("");
     try {
+      let orderBecamePaymentException = false;
       if (api.isLive()) {
         await api.runCommand("payment.verifyBank", {
           voucherId: bankModal.voucher.id,
           approve: bankApprove,
           bankReference: effectiveReference.slice(0, 160),
-          amountCents: bankModal.payment.amountCents,
+          amountCents: verifiedAmountCents,
           payeeRef: bankModal.payment.payeeRef,
-          receivedAt: new Date().toISOString(),
+          receivedAt: isoReceivedAt,
+          note: rawNote ? rawNote.slice(0, 500) : null,
         });
+        if (bankApprove) {
+          const latestOrd = await api
+            .resource<{ state?: string }>("orders", bankModal.payment.orderId)
+            .catch(() => null);
+          orderBecamePaymentException =
+            latestOrd?.state === "PAYMENT_EXCEPTION";
+        }
         await onMutated();
       }
-      onNotify(
-        bankApprove
-          ? "银行对公转账核验通过，关联订单已入账放行"
-          : "银行转账水单已驳回，已通知买家核实重传",
-        bankApprove ? "success" : "info",
-      );
+      if (!bankApprove) {
+        onNotify("银行转账水单已驳回，已通知买家核实重传", "info");
+      } else if (orderBecamePaymentException) {
+        onNotify(
+          "银行到账已登记，因超过锁库截止时间已转入异常收款（请由另一财务复核退款）",
+          "warning",
+        );
+      } else {
+        onNotify("银行对公转账核验通过，关联订单已入账放行", "success");
+      }
       setBankModal(null);
     } catch (cause) {
       setModalError(
@@ -438,7 +480,7 @@ export function PaymentsSection({
                     <CopyId id={payment.providerTradeNo} />
                     <small>
                       {payment.paidAt
-                        ? payment.paidAt.replace("T", " ").slice(0, 16)
+                        ? formatShanghaiDateTime(payment.paidAt)
                         : "已确认"}
                     </small>
                   </>
@@ -447,6 +489,9 @@ export function PaymentsSection({
                     <CopyId id={voucher.id} />
                     <small>
                       {voucher.state === "SUBMITTED" ? "待核验水单" : "已审核"}
+                      {voucher.submittedAt
+                        ? ` · ${formatShanghaiDateTime(voucher.submittedAt)}`
+                        : ""}
                     </small>
                   </>
                 ) : (
@@ -586,63 +631,22 @@ export function PaymentsSection({
         {testModal && (
           <form onSubmit={submitTestConfirm}>
             <dl className="detail-kv-grid">
-              <div>
-                <dt>收款单编号</dt>
-                <dd>
-                  <CopyId id={testModal.id} />
-                </dd>
-              </div>
-              <div>
-                <dt>关联订单</dt>
-                <dd>
-                  <CopyId id={testModal.orderId} />
-                </dd>
-              </div>
+              <div><dt>收款单编号</dt><dd><CopyId id={testModal.id} /></dd></div>
+              <div><dt>关联订单</dt><dd><CopyId id={testModal.orderId} /></dd></div>
               <div>
                 <dt>核验入账金额</dt>
-                <dd>
-                  <strong className="price-text">
-                    {money(testModal.amountCents / 100)}
-                  </strong>
-                </dd>
+                <dd><strong className="price-text">{money(testModal.amountCents / 100)}</strong></dd>
               </div>
-              <div>
-                <dt>目标结算账户</dt>
-                <dd>{formatPayeeAccount(testModal.payeeRef)}</dd>
-              </div>
+              <div><dt>目标结算账户</dt><dd>{formatPayeeAccount(testModal.payeeRef)}</dd></div>
             </dl>
             <label className="form-field mt-14">
-              <span>
-                模拟渠道流水号 <em>*</em>
-              </span>
-              <input
-                value={testTradeNo}
-                onChange={(e) => setTestTradeNo(e.target.value)}
-                placeholder="例如：TEST_FACT_20261124_01"
-              />
+              <span>模拟渠道流水号 <em>*</em></span>
+              <input value={testTradeNo} onChange={(e) => setTestTradeNo(e.target.value)} placeholder="例如：TEST_FACT_20261124_01" />
             </label>
-            {modalError && (
-              <div className="form-error">
-                <Icon name="alert" size={15} />
-                <span>{modalError}</span>
-              </div>
-            )}
+            {modalError && <div className="form-error"><Icon name="alert" size={15} /><span>{modalError}</span></div>}
             <div className="modal-form-actions">
-              <button
-                type="button"
-                className="btn btn-secondary"
-                disabled={actionBusy}
-                onClick={() => setTestModal(null)}
-              >
-                取消
-              </button>
-              <button
-                type="submit"
-                className="btn btn-primary"
-                disabled={actionBusy}
-              >
-                {actionBusy ? "提交中…" : "确认模拟入账"}
-              </button>
+              <button type="button" className="btn btn-secondary" disabled={actionBusy} onClick={() => setTestModal(null)}>取消</button>
+              <button type="submit" className="btn btn-primary" disabled={actionBusy}>{actionBusy ? "提交中…" : "确认模拟入账"}</button>
             </div>
           </form>
         )}
@@ -652,7 +656,14 @@ export function PaymentsSection({
       <Drawer
         open={Boolean(bankModal)}
         width="lg"
-        dirty={Boolean(bankReference.trim() || bankNote.trim())}
+        dirty={Boolean(
+          bankModal &&
+            (bankReference.trim() ||
+              bankNote.trim() ||
+              bankReceivedAt !== initialBankReceivedAt ||
+              bankAmountYuan.trim() !==
+                (Number(bankModal.payment.amountCents ?? 0) / 100).toFixed(2)),
+        )}
         busy={actionBusy}
         title="核验银行对公转账水单"
         subtitle={
@@ -781,6 +792,27 @@ export function PaymentsSection({
                   />
                 </label>
                 <label className="form-field">
+                  <span>
+                    银行实收金额（元） <em>*</em>
+                  </span>
+                  <input
+                    value={bankAmountYuan}
+                    onChange={(e) => setBankAmountYuan(e.target.value)}
+                    placeholder="0.00"
+                  />
+                </label>
+                <label className="form-field">
+                  <span>
+                    银行回单实际到账时间 <em>*</em>
+                  </span>
+                  <input
+                    type="datetime-local"
+                    step={1}
+                    value={bankReceivedAt}
+                    onChange={(e) => setBankReceivedAt(e.target.value)}
+                  />
+                </label>
+                <label className="form-field">
                   <span>财务核对备注（选填）</span>
                   <input
                     value={bankNote}
@@ -837,61 +869,22 @@ export function PaymentsSection({
             <dl className="detail-kv-grid mb-14">
               <div>
                 <dt>收款单 / 关联订单</dt>
-                <dd className="inline-badge-dd">
-                  <CopyId id={closeModal.id} />
-                  <span>/</span>
-                  <CopyId id={closeModal.orderId} />
-                </dd>
+                <dd className="inline-badge-dd"><CopyId id={closeModal.id} /><span>/</span><CopyId id={closeModal.orderId} /></dd>
               </div>
               <div>
                 <dt>核对金额与结算户</dt>
-                <dd>
-                  <strong className="price-text">
-                    {money(closeModal.amountCents / 100)}
-                  </strong>{" "}
-                  · {formatPayeeAccount(closeModal.payeeRef)}
-                </dd>
+                <dd><strong className="price-text">{money(closeModal.amountCents / 100)}</strong> · {formatPayeeAccount(closeModal.payeeRef)}</dd>
               </div>
             </dl>
-            <PresetReasonPills
-              options={CLOSE_UNPAID_PRESETS}
-              value={closeReference}
-              onSelect={setCloseReference}
-              label="常用核实说明："
-            />
+            <PresetReasonPills options={CLOSE_UNPAID_PRESETS} value={closeReference} onSelect={setCloseReference} label="常用核实说明：" />
             <label className="form-field mt-10">
-              <span>
-                未到账核实凭据 / 说明 <em>*</em>
-              </span>
-              <textarea
-                rows={3}
-                value={closeReference}
-                onChange={(e) => setCloseReference(e.target.value)}
-                placeholder="请记录网银流水核查时间与未到账核对结论"
-              />
+              <span>未到账核实凭据 / 说明 <em>*</em></span>
+              <textarea rows={3} value={closeReference} onChange={(e) => setCloseReference(e.target.value)} placeholder="请记录网银流水核查时间与未到账核对结论" />
             </label>
-            {modalError && (
-              <div className="form-error">
-                <Icon name="alert" size={15} />
-                <span>{modalError}</span>
-              </div>
-            )}
+            {modalError && <div className="form-error"><Icon name="alert" size={15} /><span>{modalError}</span></div>}
             <div className="modal-form-actions">
-              <button
-                type="button"
-                className="btn btn-secondary"
-                disabled={actionBusy}
-                onClick={() => setCloseModal(null)}
-              >
-                取消
-              </button>
-              <button
-                type="submit"
-                className="btn btn-danger"
-                disabled={actionBusy}
-              >
-                {actionBusy ? "执行中…" : "确认未付并关单"}
-              </button>
+              <button type="button" className="btn btn-secondary" disabled={actionBusy} onClick={() => setCloseModal(null)}>取消</button>
+              <button type="submit" className="btn btn-danger" disabled={actionBusy}>{actionBusy ? "执行中…" : "确认未付并关单"}</button>
             </div>
           </form>
         )}
@@ -902,9 +895,7 @@ export function PaymentsSection({
         open={Boolean(reverseModal)}
         title="退回逾期到账"
         subtitle="订单已逾期关闭，需全额原路退回"
-        dirty={Boolean(
-          reverseModal && reverseReason.trim() !== REVERSE_LATE_PRESETS[0],
-        )}
+        dirty={Boolean(reverseModal && reverseReason.trim() !== REVERSE_LATE_PRESETS[0])}
         busy={actionBusy}
         onClose={() => !actionBusy && setReverseModal(null)}
       >
@@ -912,67 +903,27 @@ export function PaymentsSection({
           <form onSubmit={submitReverseLate}>
             <div className="section-tip tip-orange mb-14">
               <Icon name="shield" size={17} />
-              <span>
-                遵循财务双人复核（四眼原则）：当前账号登记逾期冲正后，须由另一位独立财务在「退款执行」中复核确认或触发原路退回。
-              </span>
+              <span>遵循财务双人复核（四眼原则）：当前账号登记逾期冲正后，须由另一位独立财务在「退款执行」中复核确认或触发原路退回。</span>
             </div>
             <dl className="detail-kv-grid mb-14">
               <div>
                 <dt>收款单 / 关联订单</dt>
-                <dd className="inline-badge-dd">
-                  <CopyId id={reverseModal.id} />
-                  <span>/</span>
-                  <CopyId id={reverseModal.orderId} />
-                </dd>
+                <dd className="inline-badge-dd"><CopyId id={reverseModal.id} /><span>/</span><CopyId id={reverseModal.orderId} /></dd>
               </div>
               <div>
                 <dt>应退金额</dt>
-                <dd>
-                  <strong className="price-text">
-                    {money(reverseModal.amountCents / 100)}
-                  </strong>
-                </dd>
+                <dd><strong className="price-text">{money(reverseModal.amountCents / 100)}</strong></dd>
               </div>
             </dl>
-            <PresetReasonPills
-              options={REVERSE_LATE_PRESETS}
-              value={reverseReason}
-              onSelect={setReverseReason}
-              label="常用原因："
-            />
+            <PresetReasonPills options={REVERSE_LATE_PRESETS} value={reverseReason} onSelect={setReverseReason} label="常用原因：" />
             <label className="form-field mt-10">
-              <span>
-                退款原因 <em>*</em>
-              </span>
-              <textarea
-                rows={2}
-                value={reverseReason}
-                onChange={(e) => setReverseReason(e.target.value)}
-                placeholder="填写退款原因"
-              />
+              <span>退款原因 <em>*</em></span>
+              <textarea rows={2} value={reverseReason} onChange={(e) => setReverseReason(e.target.value)} placeholder="填写退款原因" />
             </label>
-            {modalError && (
-              <div className="form-error">
-                <Icon name="alert" size={15} />
-                <span>{modalError}</span>
-              </div>
-            )}
+            {modalError && <div className="form-error"><Icon name="alert" size={15} /><span>{modalError}</span></div>}
             <div className="modal-form-actions">
-              <button
-                type="button"
-                className="btn btn-secondary"
-                disabled={actionBusy}
-                onClick={() => setReverseModal(null)}
-              >
-                取消
-              </button>
-              <button
-                type="submit"
-                className="btn btn-primary"
-                disabled={actionBusy}
-              >
-                {actionBusy ? "登记中…" : "确认登记退款"}
-              </button>
+              <button type="button" className="btn btn-secondary" disabled={actionBusy} onClick={() => setReverseModal(null)}>取消</button>
+              <button type="submit" className="btn btn-primary" disabled={actionBusy}>{actionBusy ? "登记中…" : "确认登记退款"}</button>
             </div>
           </form>
         )}

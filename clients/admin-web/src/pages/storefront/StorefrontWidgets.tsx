@@ -2,7 +2,7 @@ import { useEffect, useId, useState, type DragEvent, type ReactNode } from "reac
 import { SfIcon } from "./StorefrontIcons";
 
 const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
-const ALLOWED_MIME = new Set(["image/jpeg", "image/png", "image/webp"]);
+const ALLOWED_MIME = new Set(["image/jpeg", "image/png"]);
 
 function formatFileSize(bytes: number): string {
   if (bytes >= 1024 * 1024) {
@@ -82,7 +82,7 @@ export function InlinePopconfirm({
 export function SingleImageUploadCard({
   file,
   title,
-  hint = "支持拖拽或点击上传 JPG / PNG / WebP，单张不超过 2MB",
+  hint = "支持拖拽或点击上传 JPG / PNG，单张不超过 2MB",
   cardClassName = "sf-upload-card",
   onFileChange,
   onError,
@@ -114,7 +114,7 @@ export function SingleImageUploadCard({
   const handleCandidate = (candidate: File | null | undefined) => {
     if (!candidate) return;
     if (candidate.type && !ALLOWED_MIME.has(candidate.type)) {
-      const msg = "仅支持 JPG、PNG 或 WebP 格式图片";
+      const msg = "仅支持 JPG 或 PNG 格式图片";
       setLocalErr(msg);
       onError?.(msg);
       return;
@@ -167,7 +167,7 @@ export function SingleImageUploadCard({
             id={inputId}
             type="file"
             className="sf-sr-only"
-            accept="image/png,image/jpeg,image/webp"
+            accept="image/png,image/jpeg"
             onChange={(e) => {
               handleCandidate(e.target.files?.[0]);
               e.target.value = "";
@@ -196,7 +196,7 @@ export function SingleImageUploadCard({
             id={inputId}
             type="file"
             className="sf-sr-only"
-            accept="image/png,image/jpeg,image/webp"
+            accept="image/png,image/jpeg"
             onChange={(e) => {
               handleCandidate(e.target.files?.[0]);
               e.target.value = "";
@@ -241,7 +241,7 @@ export function MultiImageUploadGrid({
     let errMsg = "";
     for (const f of Array.from(incoming)) {
       if (f.type && !ALLOWED_MIME.has(f.type)) {
-        errMsg = "仅支持 JPG、PNG 或 WebP 格式图片";
+        errMsg = "仅支持 JPG 或 PNG 格式图片";
         continue;
       }
       if (f.size > MAX_IMAGE_BYTES) {
@@ -309,7 +309,7 @@ export function MultiImageUploadGrid({
               type="file"
               multiple
               className="sf-sr-only"
-              accept="image/png,image/jpeg,image/webp"
+              accept="image/png,image/jpeg"
               onChange={(e) => {
                 appendFiles(e.target.files);
                 e.target.value = "";

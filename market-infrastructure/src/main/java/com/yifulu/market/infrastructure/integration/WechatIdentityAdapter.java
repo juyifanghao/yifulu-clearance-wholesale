@@ -17,9 +17,13 @@ public final class WechatIdentityAdapter implements WechatIdentityPort {
         this.client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5))
                 .followRedirects(HttpClient.Redirect.NEVER).build();
     }
+    @Override
+    public boolean configured() {
+        return appId != null && !appId.isBlank() && secret != null && !secret.isBlank();
+    }
     @SuppressWarnings("unchecked")
     public String exchangeCode(String code) {
-        BusinessException.require(appId != null && !appId.isBlank() && secret != null && !secret.isBlank(),
+        BusinessException.require(configured(),
                 "WECHAT_LOGIN_NOT_CONFIGURED");
         try {
             String uri = "https://api.weixin.qq.com/sns/jscode2session?appid=" + enc(appId) + "&secret=" + enc(secret)

@@ -729,6 +729,50 @@ public final class MySqlVerification {
                 yes(recon5k.mismatches().isEmpty());
             }
         });
+        check("M014_mysql_query_newest_keyset_pagination_and_update_promotion", () -> {
+            String ownerScope = "owner_newest_" + prefix;
+            String id1 = prefix + "_nw_01";
+            String id2 = prefix + "_nw_02";
+            String id3 = prefix + "_nw_03";
+            String id4 = prefix + "_nw_04";
+            db.transact(tx -> {
+                tx.save(new PaymentVoucher(id1, 0, ownerScope, "mer-nw", "pay-1", List.of("ev1"), "n1",
+                        "SUBMITTED", null, null, java.time.Instant.now()), -1);
+                tx.save(new PaymentVoucher(id2, 0, ownerScope, "mer-nw", "pay-2", List.of("ev2"), "n2",
+                        "SUBMITTED", null, null, java.time.Instant.now()), -1);
+                tx.save(new PaymentVoucher(id3, 0, ownerScope, "mer-nw", "pay-3", List.of("ev3"), "n3",
+                        "SUBMITTED", null, null, java.time.Instant.now()), -1);
+                tx.save(new PaymentVoucher(id4, 0, ownerScope, "mer-nw", "pay-4", List.of("ev4"), "n4",
+                        "SUBMITTED", null, null, java.time.Instant.now()), -1);
+                return null;
+            });
+            // Promote id1 via update so newest order becomes: id1, id4, id3, id2
+            db.transact(tx -> {
+                var v1 = tx.getForUpdate(PaymentVoucher.class, id1);
+                tx.save(v1.review("fin-1", "BNK-NW-01", true), v1.version());
+                return null;
+            });
+            var page1 = db.readOnly(tx -> tx.queryNewest(PaymentVoucher.class,
+                    new Repository.Query(ownerScope, null, null, null, 2)));
+            eq(page1.size(), 2);
+            eq(page1.get(0).id(), id1);
+            eq(page1.get(1).id(), id4);
+
+            var page2 = db.readOnly(tx -> tx.queryNewest(PaymentVoucher.class,
+                    new Repository.Query(ownerScope, null, null, page1.get(1).id(), 2)));
+            eq(page2.size(), 2);
+            eq(page2.get(0).id(), id3);
+            eq(page2.get(1).id(), id2);
+
+            var page3 = db.readOnly(tx -> tx.queryNewest(PaymentVoucher.class,
+                    new Repository.Query(ownerScope, null, null, page2.get(1).id(), 2)));
+            eq(page3.size(), 0);
+
+            // Repository.query (id ASC) remains 100% unchanged
+            var ascAll = db.readOnly(tx -> tx.query(PaymentVoucher.class,
+                    new Repository.Query(ownerScope, null, null, null, 10)));
+            eq(ascAll.stream().map(PaymentVoucher::id).toList(), List.of(id1, id2, id3, id4));
+        });
         System.out.println("RESULT passed=" + passed + " failed=" + failed + " storage=MySQL");
         if (failed > 0)
             throw new AssertionError(failures.toString());

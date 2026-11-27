@@ -147,12 +147,13 @@ export const paymentChannelDisplay = (
   channel?: string,
   wechatPaySimulator?: boolean,
 ): string => {
+  if (!channel || channel === "UNKNOWN") return "渠道核实中";
   if (channel === "WECHAT") {
     return wechatPaySimulator ? "模拟微信支付（演示）" : "微信支付";
   }
   if (channel === "TEST") return "测试收款通道（演示）";
   if (channel === "BANK") return "银行对公转账";
-  return channel || "未知渠道";
+  return channel;
 };
 
 export const financePaymentStateDisplay = (state: string): string =>
@@ -173,7 +174,40 @@ export const financeRefundStateDisplay = (state: string): string =>
         ? "退款执行中"
         : state === "UNKNOWN"
           ? "待查证重试"
-          : state;
+          : state === "ABNORMAL"
+            ? "微信异常(待线下收口)"
+            : state;
+
+const shanghaiDateFormatter = new Intl.DateTimeFormat("zh-CN", {
+  timeZone: "Asia/Shanghai",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hour12: false,
+});
+
+export const formatShanghaiDateTime = (
+  raw?: string | null,
+  includeSeconds = false,
+): string => {
+  if (!raw) return "";
+  const trimmed = String(raw).trim();
+  if (!trimmed) return "";
+  const ms = Date.parse(trimmed);
+  if (Number.isNaN(ms)) {
+    return trimmed.replace("T", " ").slice(0, includeSeconds ? 19 : 16);
+  }
+  const parts: Record<string, string> = {};
+  for (const part of shanghaiDateFormatter.formatToParts(new Date(ms))) {
+    parts[part.type] = part.value;
+  }
+  const hour = parts.hour === "24" ? "00" : (parts.hour ?? "00");
+  const base = `${parts.year}-${parts.month}-${parts.day} ${hour}:${parts.minute}`;
+  return includeSeconds ? `${base}:${parts.second ?? "00"}` : base;
+};
 
 export const humanizeReconciliationMismatch = (raw: string): {
   tag: string;

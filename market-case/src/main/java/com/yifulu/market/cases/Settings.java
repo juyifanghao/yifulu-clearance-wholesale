@@ -11,7 +11,8 @@ public record Settings(boolean liveMode, Set<String> categories, boolean bankTra
         boolean testPaymentEnabled,
         String fundsApprovalRef, String categoryApprovalRef, Duration reservationTtl, Duration quoteTtl,
         Duration afterSalesReviewTtl, Duration bankReservationTtl, Duration bankVoucherUploadTtl,
-        Set<MarketScene> enabledScenes, Set<SellerType> allowedSellerTypes, boolean pcStorefrontEnabled) {
+        Set<MarketScene> enabledScenes, Set<SellerType> allowedSellerTypes, boolean pcStorefrontEnabled,
+        String bankAccountName, String bankOpenBranch, String bankAccountNo) {
     public Settings {
         categories = Set.copyOf(categories);
         if (categories.isEmpty())
@@ -19,6 +20,13 @@ public record Settings(boolean liveMode, Set<String> categories, boolean bankTra
         if (liveMode && (testPaymentEnabled || fundsApprovalRef == null || fundsApprovalRef.isBlank()
                 || categoryApprovalRef == null || categoryApprovalRef.isBlank()))
             throw new IllegalArgumentException("Production approval gate not satisfied");
+        bankAccountName = bankAccountName == null ? "" : bankAccountName.strip();
+        bankOpenBranch = bankOpenBranch == null ? "" : bankOpenBranch.strip();
+        bankAccountNo = bankAccountNo == null ? "" : bankAccountNo.strip();
+        if (liveMode && bankTransferEnabled
+                && (bankAccountName.isEmpty() || bankOpenBranch.isEmpty() || bankAccountNo.isEmpty()))
+            throw new IllegalArgumentException(
+                    "LIVE_MODE=true with BANK_TRANSFER_ENABLED=true requires non-blank BANK_ACCOUNT_NAME, BANK_OPEN_BRANCH, and BANK_ACCOUNT_NO");
         bankReservationTtl = bankReservationTtl == null ? Duration.ofHours(72) : bankReservationTtl;
         bankVoucherUploadTtl = bankVoucherUploadTtl == null ? Duration.ofHours(24) : bankVoucherUploadTtl;
         if (reservationTtl.isZero() || reservationTtl.isNegative() || quoteTtl.isZero() || quoteTtl.isNegative()
@@ -35,10 +43,19 @@ public record Settings(boolean liveMode, Set<String> categories, boolean bankTra
     public Settings(boolean liveMode, Set<String> categories, boolean bankTransferEnabled,
             boolean testPaymentEnabled,
             String fundsApprovalRef, String categoryApprovalRef, Duration reservationTtl, Duration quoteTtl,
+            Duration afterSalesReviewTtl, Duration bankReservationTtl, Duration bankVoucherUploadTtl,
+            Set<MarketScene> enabledScenes, Set<SellerType> allowedSellerTypes, boolean pcStorefrontEnabled) {
+        this(liveMode, categories, bankTransferEnabled, testPaymentEnabled, fundsApprovalRef, categoryApprovalRef,
+                reservationTtl, quoteTtl, afterSalesReviewTtl, bankReservationTtl, bankVoucherUploadTtl,
+                enabledScenes, allowedSellerTypes, pcStorefrontEnabled, "", "", "");
+    }
+    public Settings(boolean liveMode, Set<String> categories, boolean bankTransferEnabled,
+            boolean testPaymentEnabled,
+            String fundsApprovalRef, String categoryApprovalRef, Duration reservationTtl, Duration quoteTtl,
             Duration afterSalesReviewTtl, Duration bankReservationTtl, Duration bankVoucherUploadTtl) {
         this(liveMode, categories, bankTransferEnabled, testPaymentEnabled, fundsApprovalRef, categoryApprovalRef,
                 reservationTtl, quoteTtl, afterSalesReviewTtl, bankReservationTtl, bankVoucherUploadTtl,
-                EnumSet.allOf(MarketScene.class), EnumSet.allOf(SellerType.class), true);
+                EnumSet.allOf(MarketScene.class), EnumSet.allOf(SellerType.class), true, "", "", "");
     }
     public Settings(boolean liveMode, Set<String> categories, boolean bankTransferEnabled,
             boolean testPaymentEnabled,
@@ -117,5 +134,28 @@ public record Settings(boolean liveMode, Set<String> categories, boolean bankTra
     }
     public List<String> allowedSellerTypeNames() {
         return Arrays.stream(SellerType.values()).filter(allowedSellerTypes::contains).map(Enum::name).toList();
+    }
+    public Map<String, Object> bankPayeeDisclosure() {
+        if (!bankTransferEnabled)
+            return null;
+        boolean hasConfigured = !bankAccountName.isEmpty() && !bankOpenBranch.isEmpty() && !bankAccountNo.isEmpty();
+        var out = new LinkedHashMap<String, Object>(4);
+        if (liveMode) {
+            out.put("accountName", bankAccountName);
+            out.put("bankBranch", bankOpenBranch);
+            out.put("accountNo", bankAccountNo);
+            out.put("simulated", false);
+        } else if (hasConfigured) {
+            out.put("accountName", bankAccountName);
+            out.put("bankBranch", bankOpenBranch);
+            out.put("accountNo", bankAccountNo);
+            out.put("simulated", false);
+        } else {
+            out.put("accountName", "浙江易富路自营供应链有限公司（演示沙箱户）");
+            out.put("bankBranch", "招商银行杭州萧山支行（模拟）");
+            out.put("accountNo", "5719 0000 8888 0001");
+            out.put("simulated", true);
+        }
+        return Collections.unmodifiableMap(out);
     }
 }

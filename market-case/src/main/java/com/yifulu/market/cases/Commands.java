@@ -156,7 +156,12 @@ public final class Commands {
     public record PaymentCreate(String orderId, String channel) {}
     public record VoucherSubmit(String paymentId, List<String> evidenceIds, String payerNote) {}
     public record BankVerify(String voucherId, boolean approve, String bankReference, long amountCents, String payeeRef,
-            Instant receivedAt) {}
+            Instant receivedAt, String note) {
+        public BankVerify(String voucherId, boolean approve, String bankReference, long amountCents, String payeeRef,
+                Instant receivedAt) {
+            this(voucherId, approve, bankReference, amountCents, payeeRef, receivedAt, null);
+        }
+    }
     public record BankClaim(String orderId, String bankReference, long amountCents, String payeeRef, Instant receivedAt,
             String note) {
         public BankClaim(String orderId, String bankReference, long amountCents, String payeeRef, Instant receivedAt) {

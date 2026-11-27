@@ -99,8 +99,9 @@ export interface CommandsBankVerify {
   amountCents: number;
   approve: boolean;
   bankReference: string;
+  note?: string | null;
   payeeRef: string;
-  receivedAt: string;
+  receivedAt?: string | null;
   voucherId: string;
 }
 

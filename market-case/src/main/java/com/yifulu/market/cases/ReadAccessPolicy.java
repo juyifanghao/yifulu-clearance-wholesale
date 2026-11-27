@@ -277,7 +277,11 @@ public final class ReadAccessPolicy {
                     Set.of("platform.payment.verify", "platform.reconciliation.read"));
             case "reconciliation" -> s.platform(tx, actor, "platform.reconciliation.read");
             case "aftersales" -> s.platform(tx, actor, "platform.aftersales.decide");
-            case "orders", "shipments" -> s.platformAny(
+            case "orders" -> s.platformAny(
+                    tx,
+                    actor,
+                    Set.of("platform.order.read", "platform.aftersales.decide", "platform.payment.verify"));
+            case "shipments" -> s.platformAny(
                     tx,
                     actor,
                     Set.of("platform.order.read", "platform.aftersales.decide"));
