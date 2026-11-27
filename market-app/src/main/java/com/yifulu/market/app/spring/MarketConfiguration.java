@@ -28,7 +28,8 @@ import org.springframework.scheduling.annotation.Scheduled;
 @EnableScheduling
 public class MarketConfiguration {
     private static final List<String> KNOWN_ENV_KEYS = List.of(
-            "LIVE_MODE", "STORE_BACKEND", "PICKUP_SECRET", "DATA_DIR", "DISK_MIN_FREE_BYTES",
+            "LIVE_MODE", "STORE_BACKEND", "PICKUP_SECRET", "PII_KEYS", "PII_ACTIVE_KEY_ID",
+            "BACKUP_ENCRYPTION_KEY", "DATA_DIR", "DISK_MIN_FREE_BYTES",
             "JDBC_URL", "DB_USER", "DB_PASSWORD", "DB_POOL_MAX", "DB_POOL_MIN_IDLE", "DB_CONN_TIMEOUT_MS",
             "FLYWAY_ENABLED", "FLYWAY_LOCATIONS",
             "ALLOWED_CATEGORIES", "BANK_TRANSFER_ENABLED", "TEST_PAYMENTS_ENABLED",

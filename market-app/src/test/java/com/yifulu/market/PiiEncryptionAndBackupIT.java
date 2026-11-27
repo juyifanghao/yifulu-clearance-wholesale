@@ -1,0 +1,911 @@
+package com.yifulu.market;
+
+import com.yifulu.market.api.Transport.Request;
+import com.yifulu.market.api.Transport.Response;
+import com.yifulu.market.app.RuntimeWiring;
+import com.yifulu.market.app.spring.MarketFlywayMigrator;
+import com.yifulu.market.cases.Commands;
+import com.yifulu.market.domain.fulfillment.FulfillmentDispatch;
+import com.yifulu.market.domain.fulfillment.Shipment;
+import com.yifulu.market.domain.invoice.InvoiceProfile;
+import com.yifulu.market.domain.invoice.InvoiceRequest;
+import com.yifulu.market.domain.merchant.Merchant;
+import com.yifulu.market.domain.merchant.PickupPoint;
+import com.yifulu.market.domain.merchant.Supplier;
+import com.yifulu.market.domain.operations.Records.AuditEntry;
+import com.yifulu.market.domain.operations.Records.CommandReceipt;
+import com.yifulu.market.domain.operations.Records.Evidence;
+import com.yifulu.market.domain.payment.PaymentOrder;
+import com.yifulu.market.domain.payment.PaymentVoucher;
+import com.yifulu.market.domain.shared.DeliveryMethod;
+import com.yifulu.market.domain.shared.DiagnosticLogPort;
+import com.yifulu.market.domain.shared.Repository;
+import com.yifulu.market.domain.trade.CheckoutQuote;
+import com.yifulu.market.domain.trade.Delivery;
+import com.yifulu.market.domain.trade.TradeOrder;
+import com.yifulu.market.domain.wholesale.WholesaleOffer;
+import com.yifulu.market.infrastructure.json.RecordJsonCodec;
+import com.yifulu.market.infrastructure.persistence.JdbcUnitOfWork;
+import com.yifulu.market.infrastructure.security.AggregateEnvelopeCipher;
+import com.yifulu.market.infrastructure.security.BackupArchiveCipher;
+import com.yifulu.market.infrastructure.security.Crypto;
+import com.zaxxer.hikari.HikariConfig;
+import com.zaxxer.hikari.HikariDataSource;
+import java.io.ByteArrayOutputStream;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.zip.GZIPOutputStream;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * PR #54 (S05 + S03) 真实 MySQL 8 集成验证（随 -Pmysql-it 执行，所有临时 *_test 库在 finally 强制销毁）：
+ * 1. JdbcUnitOfWork 敏感聚合全副本 AES-256-GCM 落库（通过 V1 CHECK(JSON_VALID(payload))，SQL 裸表零明文 PII）；
+ * 2. AAD 篡改（跨 ID 移植密文）在 MySQL 读取时 fail-closed 抛出 PII_DECRYPTION_FAILED；
+ * 3. 存量明文行平滑读取 + POST /api/admin/reencrypt-pii 鉴权/审计 + SQL 过滤已轮换行 + CAS 并发重试与连续冲突告警；
+ * 4. mysqldump + 私有证据归档 -> BackupArchiveCipher -> 密钥分离/恶意 SQL 逃逸拦截/多密钥只读恢复演练闭环。
+ */
+class PiiEncryptionAndBackupIT {
+    private static final Pattern JDBC_DB_PATTERN = Pattern.compile("^(jdbc:mysql://[^/]+/)([^?]+)(\\?.*)?$");
+    private static final String KEY_1_HEX = "101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f";
+    private static final String KEY_2_HEX = "f0e1d2c3b4a5968778695a4b3c2d1e0f0f1e2d3c4b5a69788796a5b4c3d2e1f0";
+    private static final String BACKUP_KEY_HEX = "abcdef0123456789abcdef01234567890123456789abcdef0123456789abcdef";
+    private static final String PNG_BASE64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+
+    @Test
+    void mysqlEnvelopeEncryptionAllCopiesKeyRotationCasAndEncryptedBackupRestore() throws Exception {
+        String baseJdbcUrl = System.getenv("MYSQL_TEST_URL");
+        String allow = System.getenv("ALLOW_TEST_DATABASE");
+        String user = System.getenv("MYSQL_TEST_USER");
+        String password = System.getenv("MYSQL_TEST_PASSWORD");
+        if (!"true".equals(allow) || baseJdbcUrl == null
+                || !baseJdbcUrl.matches("jdbc:mysql://[^/]+/[^?]*_test(?:\\?.*)?")) {
+            throw new IllegalArgumentException(
+                    "Set ALLOW_TEST_DATABASE=true and MYSQL_TEST_URL pointing to a dedicated *_test database");
+        }
+
+        Matcher matcher = JDBC_DB_PATTERN.matcher(baseJdbcUrl);
+        assertTrue(matcher.matches(), "Unexpected JDBC URL shape: " + baseJdbcUrl);
+        String prefixUrl = matcher.group(1);
+        String querySuffix = matcher.group(3) == null ? "" : matcher.group(3);
+        String suffix = UUID.randomUUID().toString().replace("-", "").substring(0, 8);
+        String primaryDb = "yifulu_wt54_pii_" + suffix + "_test";
+        String restoreDb = "yifulu_wt54_rv_" + suffix + "_restore_verify_test";
+        String primaryJdbcUrl = prefixUrl + primaryDb + querySuffix;
+
+        Path workDir = Files.createTempDirectory("yifulu-wt54-it-");
+        Path dataDir = workDir.resolve("data");
+
+        try (Connection admin = DriverManager.getConnection(baseJdbcUrl, user, password)) {
+            recreateDatabase(admin, primaryDb);
+            try {
+                try (HikariDataSource initPool = pool(primaryJdbcUrl, user, password)) {
+                    MarketFlywayMigrator.migrate(initPool, DiagnosticLogPort.NOOP, "classpath:db/migration");
+                }
+
+                String adminLogin = "wt54_admin_" + suffix;
+                String adminPass = "Wt54#StrongAdminPass_2026!";
+                String sellerLogin = "wt54_seller_" + suffix;
+                String buyerLogin = "wt54_buyer_" + suffix;
+                String financeLogin = "wt54_finance_" + suffix;
+                String reviewerLogin = "wt54_reviewer_" + suffix;
+                String userPass = "Wt54#MemberPassw0rd_2026!";
+
+                String orderId;
+                String quoteId;
+                String dispatchId;
+                String profileId;
+                String invoiceReqId;
+                String voucherId;
+                byte[] expectedEvidenceBytes = Base64.getDecoder().decode(PNG_BASE64);
+
+                // 1) 使用 k1 密钥环通过真实 RuntimeWiring + ApiRouter 写入全链路业务数据与私有证据
+                try (var rt = new RuntimeWiring(runtimeEnv(
+                        primaryJdbcUrl, user, password, dataDir,
+                        "k1:" + KEY_1_HEX, "k1", adminLogin, adminPass))) {
+                    var adminAuth = rt.identity.login(adminLogin, adminPass);
+                    var sellerAuth = rt.identity.register(sellerLogin, userPass);
+                    var buyerAuth = rt.identity.register(buyerLogin, userPass);
+                    var financeAuth = rt.identity.register(financeLogin, userPass);
+                    var reviewerAuth = rt.identity.register(reviewerLogin, userPass);
+
+                    invokeCmd(rt, adminAuth.token(), "platform.roles",
+                            new Commands.RoleChange(financeAuth.userId(), Set.of("FINANCE")));
+                    invokeCmd(rt, adminAuth.token(), "platform.roles",
+                            new Commands.RoleChange(reviewerAuth.userId(), Set.of("REVIEWER")));
+
+                    Evidence qualEv = invokeCmdAs(rt, sellerAuth.token(), "evidence.upload",
+                            new Commands.EvidenceUpload("image/png", PNG_BASE64, "QUALIFICATION"), Evidence.class);
+                    Merchant mer = invokeCmdAs(rt, sellerAuth.token(), "merchant.apply",
+                            new Commands.MerchantApply("宁波密文自营贸易有限公司", qualEv.id(), Set.of("GENERAL")),
+                            Merchant.class);
+                    invokeCmd(rt, reviewerAuth.token(), "merchant.review",
+                            new Commands.MerchantReview(mer.id(), true, "资质核验通过", "payee-wt54-corp", "SELF_OPERATED"));
+
+                    invokeCmd(rt, sellerAuth.token(), "merchant.pickupPointCreate", new Commands.PickupPointCreate(
+                            mer.id(), "鄞州密文直营店", "宁波市鄞州区天童南路666号直营仓", "0574-88776655", "09:00-18:00"));
+                    Supplier sup = invokeCmdAs(rt, sellerAuth.token(), "supplier.create",
+                            new Commands.SupplierCreate(mer.id(), "慈溪代发精密厂", "MYSQL_SUP_林工", "13857409988",
+                                    "代发保密协议9911"),
+                            Supplier.class);
+
+                    Evidence prodEv = invokeCmdAs(rt, sellerAuth.token(), "evidence.upload",
+                            new Commands.EvidenceUpload("image/png", PNG_BASE64, "PRODUCT"), Evidence.class);
+                    WholesaleOffer offer = invokeCmdAs(rt, sellerAuth.token(), "wholesale.create",
+                            new Commands.WholesaleCreate(
+                                    mer.id(), "spu-mysql-54", "sku-mysql-54", "高强密封周转箱", "GENERAL", "只", 1, 1,
+                                    List.of(new WholesaleOffer.Tier(1, 3200)), "", Set.of(DeliveryMethod.SHIP), 200,
+                                    "规格说明", List.of(prodEv.id()), 50, Map.of(),
+                                    "SUPPLIER_DROPSHIP", sup.id(), "CX-SKU-88", 2100L),
+                            WholesaleOffer.class);
+                    invokeCmd(rt, reviewerAuth.token(), "listing.review",
+                            new Commands.ListingReview(offer.id(), offer.version(), true, "上架通过"));
+
+                    CheckoutQuote quote = invokeCmdAs(rt, buyerAuth.token(), "checkout.preview",
+                            new Commands.Preview(
+                                    List.of(new Commands.Selection(offer.id(), 2, "")),
+                                    new Delivery("SHIP", "MYSQL_BUYER_顾炎武", "13612349876",
+                                            "嘉兴市南湖区科技城密文路88号A栋")),
+                            CheckoutQuote.class);
+                    quoteId = quote.id();
+                    TradeOrder order = invokeCmdAs(rt, buyerAuth.token(), "order.place",
+                            new Commands.PlaceOrder(quoteId), TradeOrder.class);
+                    orderId = order.id();
+
+                    PaymentOrder payOrder = invokeCmdAs(rt, buyerAuth.token(), "payment.create",
+                            new Commands.PaymentCreate(orderId, "BANK"), PaymentOrder.class);
+                    Evidence payEv = invokeCmdAs(rt, buyerAuth.token(), "evidence.upload",
+                            new Commands.EvidenceUpload("image/png", PNG_BASE64, "PAYMENT"), Evidence.class);
+                    assertEquals(expectedEvidenceBytes.length, payEv.sizeBytes());
+                    PaymentVoucher voucher = invokeCmdAs(rt, buyerAuth.token(), "payment.voucher",
+                            new Commands.VoucherSubmit(payOrder.id(), List.of(payEv.id()),
+                                    "MYSQL_PAYER_NOTE_招行回单号554433"),
+                            PaymentVoucher.class);
+                    voucherId = voucher.id();
+                    invokeCmd(rt, financeAuth.token(), "payment.verifyBank", new Commands.BankVerify(
+                            voucherId, true, "MYSQL_BANK_REF_CMB_2026112788", payOrder.amountCents(),
+                            payOrder.payeeRef(), rt.support.now()));
+
+                    var dispatches = rt.support.uow.readOnly(
+                            tx -> tx.query(FulfillmentDispatch.class, Repository.Query.all()));
+                    assertEquals(1, dispatches.size());
+                    dispatchId = dispatches.get(0).id();
+
+                    invokeCmdAs(rt, sellerAuth.token(), "shipment.create",
+                            new Commands.Ship(orderId, Map.of(order.lines().get(0).lineId(), 2),
+                                    "顺丰", "SF_MYSQL_TRACK_7001", "", null, "SF"),
+                            Shipment.class);
+
+                    InvoiceProfile profile = invokeCmdAs(rt, buyerAuth.token(), "invoice.profileSave",
+                            new Commands.InvoiceProfileSave(
+                                    null, "SPECIAL", "ENTERPRISE", "嘉兴智造采购有限公司", "91330402MA28A7766K",
+                                    "ap-mysql@jx-corp.cn", "建设银行嘉兴分行", "33050163800099887766",
+                                    "嘉兴市秀洲区昌盛中路512号", "0573-82223344"),
+                            InvoiceProfile.class);
+                    profileId = profile.id();
+                    InvoiceRequest invReq = invokeCmdAs(rt, buyerAuth.token(), "invoice.request",
+                            Commands.InvoiceRequestCreate.fromProfile(orderId, profileId), InvoiceRequest.class);
+                    invoiceReqId = invReq.id();
+                }
+
+                // 2) 直接用 JDBC 检查 aggregate_snapshot 原始表：JSON_VALID 全部为 1，全部敏感聚合均为 AES-256-GCM 密文且零明文泄露
+                List<String> canaries = List.of(
+                        "MYSQL_BUYER_顾炎武", "13612349876", "密文路88号A栋",
+                        "天童南路666号直营仓", "0574-88776655",
+                        "MYSQL_SUP_林工", "13857409988", "代发保密协议9911",
+                        "91330402MA28A7766K", "ap-mysql@jx-corp.cn", "33050163800099887766",
+                        "昌盛中路512号", "0573-82223344",
+                        "MYSQL_PAYER_NOTE_招行回单号554433", "MYSQL_BANK_REF_CMB_2026112788",
+                        "SF_MYSQL_TRACK_7001", "payee-wt54-corp");
+                Set<String> expectedTypes = Set.of(
+                        "TradeOrder", "CheckoutQuote", "FulfillmentDispatch", "Shipment",
+                        "InvoiceProfile", "InvoiceRequest", "PaymentVoucher",
+                        "Merchant", "Supplier", "PickupPoint", "UserAccount", "ReviewRecord", "CommandReceipt");
+                Set<String> encryptedTypesFound = new HashSet<>();
+
+                try (Connection conn = DriverManager.getConnection(primaryJdbcUrl, user, password);
+                        Statement st = conn.createStatement();
+                        ResultSet rs = st.executeQuery(
+                                "SELECT aggregate_type, aggregate_id, JSON_VALID(payload), payload FROM aggregate_snapshot")) {
+                    while (rs.next()) {
+                        String type = rs.getString(1);
+                        assertEquals(1, rs.getInt(3), "payload must satisfy JSON_VALID for " + type);
+                        String rawPayload = rs.getString(4);
+                        for (String canary : canaries) {
+                            assertFalse(rawPayload.contains(canary),
+                                    "Plaintext PII leaked in MySQL aggregate_snapshot (" + type + "): " + canary);
+                        }
+                        if (expectedTypes.contains(type)) {
+                            assertTrue(rawPayload.contains("\"_enc\":\"AES-256-GCM\""),
+                                    "Expected AES-256-GCM envelope on " + type);
+                            assertTrue(rawPayload.contains("\"kid\":\"k1\""),
+                                    "Expected active kid=k1 on " + type);
+                            encryptedTypesFound.add(type);
+                        }
+                    }
+                }
+                assertEquals(expectedTypes, encryptedTypesFound);
+
+                // 3) MySQL AAD 篡改校验 + 存量明文兼容 + CAS 并发旧密钥抢写重试与连续冲突保护 + POST /api/admin/reencrypt-pii
+                var codec = new RecordJsonCodec();
+                var k1Cipher = AggregateEnvelopeCipher.fromKeyringSpec("k1:" + KEY_1_HEX, "k1", codec);
+                var k1K2Cipher = AggregateEnvelopeCipher.fromKeyringSpec(
+                        "k1:" + KEY_1_HEX + ",k2:" + KEY_2_HEX, "k2", codec);
+
+                try (Connection conn = DriverManager.getConnection(primaryJdbcUrl, user, password)) {
+                    String orderCipherPayload;
+                    try (PreparedStatement ps = conn.prepareStatement(
+                            "SELECT payload FROM aggregate_snapshot WHERE aggregate_type='TradeOrder' AND aggregate_id=?")) {
+                        ps.setString(1, orderId);
+                        try (ResultSet rs = ps.executeQuery()) {
+                            assertTrue(rs.next());
+                            orderCipherPayload = rs.getString(1);
+                        }
+                    }
+                    try (PreparedStatement ins = conn.prepareStatement(
+                            "INSERT INTO aggregate_snapshot(aggregate_type,aggregate_id,owner_id,merchant_id,aggregate_state,version,payload,payload_schema_version) VALUES(?,?,?,?,?,?,?,?)")) {
+                        ins.setString(1, "TradeOrder");
+                        ins.setString(2, "ord_forged_aad");
+                        ins.setString(3, "u_x");
+                        ins.setString(4, "m_x");
+                        ins.setString(5, "ACTIVE");
+                        ins.setLong(6, 0L);
+                        ins.setString(7, orderCipherPayload);
+                        ins.setInt(8, 2);
+                        ins.executeUpdate();
+                    }
+                    try (var uowK1 = new JdbcUnitOfWork(primaryJdbcUrl, user, password, codec, k1Cipher)) {
+                        IllegalStateException aadEx = assertThrows(IllegalStateException.class,
+                                () -> uowK1.readOnly(tx -> tx.get(TradeOrder.class, "ord_forged_aad")));
+                        assertEquals("PII_DECRYPTION_FAILED", aadEx.getMessage());
+                    }
+                    try (Statement st = conn.createStatement()) {
+                        st.executeUpdate(
+                                "DELETE FROM aggregate_snapshot WHERE aggregate_type='TradeOrder' AND aggregate_id='ord_forged_aad'");
+                    }
+
+                    // 插入 v2.1 存量明文 JSON 行
+                    String legacyPlainPayload = "{\"id\":\"pp_mysql_legacy_1\",\"version\":0,\"merchantId\":\"mer_1\","
+                            + "\"name\":\"存量明文自提点\",\"address\":\"温州市鹿城区存量明文街1号\","
+                            + "\"contactPhone\":\"13588887777\",\"businessHours\":\"09:00-18:00\","
+                            + "\"enabled\":true,\"updatedAt\":\"2026-01-01T00:00:00Z\"}";
+                    try (PreparedStatement ins = conn.prepareStatement(
+                            "INSERT INTO aggregate_snapshot(aggregate_type,aggregate_id,owner_id,merchant_id,aggregate_state,version,payload,payload_schema_version) VALUES(?,?,?,?,?,?,?,?)")) {
+                        ins.setString(1, "PickupPoint");
+                        ins.setString(2, "pp_mysql_legacy_1");
+                        ins.setString(3, "");
+                        ins.setString(4, "mer_1");
+                        ins.setString(5, "ACTIVE");
+                        ins.setLong(6, 0L);
+                        ins.setString(7, legacyPlainPayload);
+                        ins.setInt(8, 2);
+                        ins.executeUpdate();
+                    }
+                }
+
+                // 3a) 模拟滚动发布期间旧节点并发以 k1 抢写升版：1 次 CAS 冲突自动重读并成功重加密；连续 3 次冲突抛出 PII_REENCRYPT_CONFLICT
+                AtomicInteger injectedConflictsRemaining = new AtomicInteger(3);
+                try (var contendedUow = new JdbcUnitOfWork(
+                        interceptingUpdateFactory(primaryJdbcUrl, user, password, k1Cipher, codec,
+                                injectedConflictsRemaining),
+                        codec, k1K2Cipher, null)) {
+                    IllegalStateException conflictEx = assertThrows(IllegalStateException.class,
+                            () -> contendedUow.reencryptSensitiveAggregates(1));
+                    assertEquals("PII_REENCRYPT_CONFLICT", conflictEx.getMessage());
+                }
+                injectedConflictsRemaining.set(1);
+                try (var retryOnceUow = new JdbcUnitOfWork(
+                        interceptingUpdateFactory(primaryJdbcUrl, user, password, k1Cipher, codec,
+                                injectedConflictsRemaining),
+                        codec, k1K2Cipher, null)) {
+                    assertEquals(1, retryOnceUow.reencryptSensitiveAggregates(1));
+                }
+
+                // 3b) 通过真实 POST /api/admin/reencrypt-pii 端点完成剩余在线轮换，验证 401/403 拦截与 AuditEntry 留痕
+                try (var rtRotate = new RuntimeWiring(runtimeEnv(
+                        primaryJdbcUrl, user, password, dataDir,
+                        "k1:" + KEY_1_HEX + ",k2:" + KEY_2_HEX, "k2", "", ""))) {
+                    assertEquals("13588887777",
+                            rtRotate.support.uow.readOnly(
+                                    tx -> tx.get(PickupPoint.class, "pp_mysql_legacy_1")).contactPhone());
+
+                    var adminAuth2 = rtRotate.identity.login(adminLogin, adminPass);
+                    var buyerAuth2 = rtRotate.identity.login(buyerLogin, userPass);
+
+                    InvoiceProfile updatedProf = invokeCmdAs(rtRotate, buyerAuth2.token(), "invoice.profileSave",
+                            new Commands.InvoiceProfileSave(
+                                    profileId, "SPECIAL", "ENTERPRISE", "嘉兴智造采购集团（轮换期并发更新）",
+                                    "91330402MA28A7766K", "ap-mysql@jx-corp.cn", "建设银行嘉兴分行",
+                                    "33050163800099887766", "嘉兴市秀洲区昌盛中路512号", "0573-82223344"),
+                            InvoiceProfile.class);
+                    assertEquals(1L, updatedProf.version());
+
+                    assertEquals(401, rtRotate.router.handle(new Request(
+                            "POST", "/api/admin/reencrypt-pii", Map.of(), Map.of(),
+                            "{\"batchLimit\":5}", "127.0.0.1")).status());
+                    assertEquals(403, rtRotate.router.handle(new Request(
+                            "POST", "/api/admin/reencrypt-pii", Map.of(),
+                            Map.of("authorization", "Bearer " + buyerAuth2.token()),
+                            "{\"batchLimit\":5}", "127.0.0.1")).status());
+
+                    int totalReencrypted = 0;
+                    while (true) {
+                        Response res = rtRotate.router.handle(new Request(
+                                "POST", "/api/admin/reencrypt-pii", Map.of("batchLimit", "5"),
+                                Map.of("authorization", "Bearer " + adminAuth2.token()),
+                                "", "127.0.0.1"));
+                        String body = new String(res.body(), StandardCharsets.UTF_8);
+                        assertEquals(200, res.status(), body);
+                        @SuppressWarnings("unchecked")
+                        Map<String, Object> envMap = (Map<String, Object>) codec.parse(body);
+                        @SuppressWarnings("unchecked")
+                        Map<String, Object> dataMap = (Map<String, Object>) envMap.get("data");
+                        assertEquals("k2", dataMap.get("activeKeyId"));
+                        int n = ((Number) dataMap.get("reencrypted")).intValue();
+                        if (n == 0) {
+                            break;
+                        }
+                        totalReencrypted += n;
+                    }
+                    assertTrue(totalReencrypted >= 12, "Expected >=12 rotated rows, got " + totalReencrypted);
+                    assertTrue(rtRotate.support.uow.readOnly(
+                            tx -> tx.query(AuditEntry.class, Repository.Query.all())).stream()
+                            .anyMatch(a -> "ReencryptSensitiveAggregates".equals(a.command())
+                                    && "k2".equals(a.targetId())));
+                }
+
+                // 退役 k1，仅凭 k2 验证全部敏感聚合与并发更新版本 100% 完好可读，且库中不再含 kid=k1
+                try (Connection conn = DriverManager.getConnection(primaryJdbcUrl, user, password);
+                        Statement st = conn.createStatement();
+                        ResultSet rs = st.executeQuery("SELECT payload FROM aggregate_snapshot")) {
+                    while (rs.next()) {
+                        String p = rs.getString(1);
+                        assertFalse(p.contains("\"kid\":\"k1\""), "Stale k1 envelope remained after rotation");
+                        assertFalse(p.contains("13588887777"), "Legacy plaintext phone remained after rotation");
+                    }
+                }
+                var k2OnlyCipher = AggregateEnvelopeCipher.fromKeyringSpec("k2:" + KEY_2_HEX, "k2", codec);
+                try (var uowK2 = new JdbcUnitOfWork(primaryJdbcUrl, user, password, codec, k2OnlyCipher)) {
+                    assertEquals("MYSQL_BUYER_顾炎武",
+                            uowK2.readOnly(tx -> tx.get(TradeOrder.class, orderId)).delivery().receiver());
+                    assertEquals("13612349876",
+                            uowK2.readOnly(tx -> tx.get(CheckoutQuote.class, quoteId)).delivery().phone());
+                    assertEquals("MYSQL_BUYER_顾炎武",
+                            uowK2.readOnly(tx -> tx.get(FulfillmentDispatch.class, dispatchId)).receiver());
+                    var loadedProf = uowK2.readOnly(tx -> tx.get(InvoiceProfile.class, profileId));
+                    assertEquals(1L, loadedProf.version());
+                    assertEquals("嘉兴智造采购集团（轮换期并发更新）", loadedProf.title());
+                    assertEquals("91330402MA28A7766K",
+                            uowK2.readOnly(tx -> tx.get(InvoiceRequest.class, invoiceReqId)).taxId());
+                    assertEquals("MYSQL_BANK_REF_CMB_2026112788",
+                            uowK2.readOnly(tx -> tx.get(PaymentVoucher.class, voucherId)).bankReference());
+                    assertEquals("温州市鹿城区存量明文街1号",
+                            uowK2.readOnly(tx -> tx.get(PickupPoint.class, "pp_mysql_legacy_1")).address());
+                    assertFalse(uowK2.readOnly(tx -> tx.query(CommandReceipt.class, Repository.Query.all())).isEmpty());
+                }
+
+                // 4) S03 备份加密、密钥分离阻断、恶意 SQL 逃逸阻断与多密钥只读恢复演练闭环
+                Path mysqlBinDir = resolveMysqlBinDir();
+                if (mysqlBinDir != null) {
+                    Path repoRoot = resolveRepoRoot();
+                    Path encryptedBundle = workDir.resolve("backups/wt54-backup.bundle.zip.enc");
+                    String javaCp = System.getProperty("java.class.path");
+
+                    // 4a) backup_market.py 严格拒绝 BACKUP_ENCRYPTION_KEY 与 PII_KEYS 复用同一密钥
+                    ProcessBuilder dupKeyPb = new ProcessBuilder(
+                            resolvePythonBinary(),
+                            repoRoot.resolve("tools/backup_market.py").toString(),
+                            "--jdbc-url", primaryJdbcUrl,
+                            "--user", user,
+                            "--password-env", "MYSQL_TEST_PASSWORD",
+                            "--data-dir", dataDir.toString(),
+                            "--out", workDir.resolve("backups/rejected.enc").toString(),
+                            "--mysql-bin", mysqlBinDir.toString());
+                    dupKeyPb.directory(repoRoot.toFile());
+                    dupKeyPb.environment().put("MYSQL_TEST_PASSWORD", password == null ? "" : password);
+                    dupKeyPb.environment().put("PII_KEYS", "k1:" + KEY_1_HEX + ",k2:" + KEY_2_HEX);
+                    dupKeyPb.environment().put("BACKUP_ENCRYPTION_KEY", KEY_2_HEX);
+                    dupKeyPb.environment().put("JAVA_CLASSPATH", javaCp);
+                    Process dupProc = dupKeyPb.start();
+                    dupProc.getInputStream().readAllBytes();
+                    dupProc.getErrorStream().readAllBytes();
+                    assertNotEquals(0, dupProc.waitFor(),
+                            "backup_market.py must reject BACKUP_ENCRYPTION_KEY reusing PII_KEYS");
+
+                    // 4b) 正常使用独立 BACKUP_ENCRYPTION_KEY 生成加密备份包
+                    ProcessBuilder backupPb = new ProcessBuilder(
+                            resolvePythonBinary(),
+                            repoRoot.resolve("tools/backup_market.py").toString(),
+                            "--jdbc-url", primaryJdbcUrl,
+                            "--user", user,
+                            "--password-env", "MYSQL_TEST_PASSWORD",
+                            "--data-dir", dataDir.toString(),
+                            "--out", encryptedBundle.toString(),
+                            "--mysql-bin", mysqlBinDir.toString());
+                    backupPb.directory(repoRoot.toFile());
+                    var bEnv = backupPb.environment();
+                    bEnv.put("MYSQL_TEST_PASSWORD", password == null ? "" : password);
+                    bEnv.put("PII_KEYS", "k1:" + KEY_1_HEX + ",k2:" + KEY_2_HEX);
+                    bEnv.put("BACKUP_ENCRYPTION_KEY", BACKUP_KEY_HEX);
+                    bEnv.put("JAVA_CLASSPATH", javaCp);
+                    Process bProc = backupPb.start();
+                    String bStdout = new String(bProc.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+                    String bStderr = new String(bProc.getErrorStream().readAllBytes(), StandardCharsets.UTF_8);
+                    assertEquals(0, bProc.waitFor(), "backup_market.py failed: " + bStderr + "\n" + bStdout);
+                    assertTrue(Files.isRegularFile(encryptedBundle) && Files.size(encryptedBundle) > 64);
+
+                    String rawEncLatin = new String(Files.readAllBytes(encryptedBundle), StandardCharsets.ISO_8859_1);
+                    assertFalse(rawEncLatin.contains("CREATE TABLE"));
+                    assertFalse(rawEncLatin.contains("aggregate_snapshot"));
+                    assertFalse(rawEncLatin.contains("13612349876"));
+
+                    // 4c) 错误 BACKUP_ENCRYPTION_KEY 拒绝解密
+                    assertRestoreRejected(repoRoot, mysqlBinDir, primaryJdbcUrl, user, password, restoreDb,
+                            encryptedBundle, KEY_1_HEX, javaCp);
+
+                    // 4d) 构造含跨库切换/建库/条件注释/mysql 客户端转义的恶意 SQL 备份包，验证 restore_verify.py 全部拦截
+                    byte[] validBackupKey = BackupArchiveCipher.parseKey(BACKUP_KEY_HEX);
+                    List<String> maliciousSqlPayloads = List.of(
+                            "CREATE TABLE t(id INT);\nUSE`mysql`;\n",
+                            "/*!40000 CREATE DATABASE evil_escape_db */;\n",
+                            "SELECT 1; DROP SCHEMA mysql;\n",
+                            "\\! echo escaped\n");
+                    int idx = 0;
+                    for (String badSql : maliciousSqlPayloads) {
+                        Path forgedEnc = buildForgedEncryptedBundle(
+                                workDir.resolve("forged-sql-" + (idx++) + ".enc"), badSql, emptyGzipTarBytes(),
+                                validBackupKey, codec);
+                        assertRestoreRejected(repoRoot, mysqlBinDir, primaryJdbcUrl, user, password, restoreDb,
+                                forgedEnc, BACKUP_KEY_HEX, javaCp);
+                    }
+                    // 4d-2) 构造含未在 manifest.evidenceFiles 登记的额外 tar 条目，验证集合相等门禁拒绝
+                    Path forgedExtraBlobEnc = buildForgedEncryptedBundle(
+                            workDir.resolve("forged-unlisted-blob.enc"),
+                            "SELECT 1;\n",
+                            singleMemberGzipTarBytes("file_0123456789abcdef0123456789abcdef.bin",
+                                    new byte[]{1, 2, 3, 4}),
+                            validBackupKey,
+                            codec);
+                    assertRestoreRejected(repoRoot, mysqlBinDir, primaryJdbcUrl, user, password, restoreDb,
+                            forgedExtraBlobEnc, BACKUP_KEY_HEX, javaCp);
+
+                    // 4e) 正确密钥 + 多密钥 PII_KEYS（且不设 PII_ACTIVE_KEY_ID，验证只读演练兼容性）完整恢复演练闭环
+                    ProcessBuilder restorePb = new ProcessBuilder(
+                            resolvePythonBinary(),
+                            repoRoot.resolve("tools/restore_verify.py").toString(),
+                            "--backup", encryptedBundle.toString(),
+                            "--jdbc-url", primaryJdbcUrl,
+                            "--user", user,
+                            "--password-env", "MYSQL_TEST_PASSWORD",
+                            "--temp-schema", restoreDb,
+                            "--mysql-bin", mysqlBinDir.toString());
+                    restorePb.directory(repoRoot.toFile());
+                    var rEnv = restorePb.environment();
+                    rEnv.put("MYSQL_TEST_PASSWORD", password == null ? "" : password);
+                    rEnv.put("BACKUP_ENCRYPTION_KEY", BACKUP_KEY_HEX);
+                    rEnv.put("PII_KEYS", "k1:" + KEY_1_HEX + ",k2:" + KEY_2_HEX);
+                    rEnv.remove("PII_ACTIVE_KEY_ID");
+                    rEnv.put("LIVE_MODE", "false");
+                    rEnv.put("PICKUP_SECRET", "wt54-it-pickup-secret-not-for-prod-0123456789abcdef");
+                    rEnv.put("JAVA_CLASSPATH", javaCp);
+                    Process rProc = restorePb.start();
+                    String rStdout = new String(rProc.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+                    String rStderr = new String(rProc.getErrorStream().readAllBytes(), StandardCharsets.UTF_8);
+                    assertEquals(0, rProc.waitFor(), "restore_verify.py failed: " + rStderr + "\n" + rStdout);
+                    @SuppressWarnings("unchecked")
+                    Map<String, Object> restoreReport = (Map<String, Object>) codec.parse(rStdout.strip());
+                    assertEquals("RESTORE_VERIFIED", restoreReport.get("status"), rStdout);
+                    assertEquals(Boolean.TRUE, restoreReport.get("manifestChecksumsVerified"), rStdout);
+                    assertEquals(3L, ((Number) restoreReport.get("verifiedEvidenceBlobs")).longValue(), rStdout);
+                    assertTrue(((Number) restoreReport.get("encryptedRows")).longValue() >= 14L, rStdout);
+                    assertEquals(
+                            ((Number) restoreReport.get("totalSnapshotRows")).longValue(),
+                            ((Number) restoreReport.get("decodedAggregates")).longValue(),
+                            rStdout);
+
+                    try (PreparedStatement ps = admin.prepareStatement(
+                            "SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME=?")) {
+                        ps.setString(1, restoreDb);
+                        try (ResultSet rs = ps.executeQuery()) {
+                            assertTrue(rs.next());
+                            assertEquals(0, rs.getInt(1), "restore_verify.py must drop temporary schema in finally");
+                        }
+                    }
+                }
+            } finally {
+                dropDatabaseQuietly(admin, restoreDb);
+                dropDatabaseQuietly(admin, primaryDb);
+            }
+        } finally {
+            try (var walk = Files.walk(workDir)) {
+                walk.sorted(Comparator.reverseOrder()).forEach(p -> {
+                    try {
+                        Files.deleteIfExists(p);
+                    } catch (Exception ignored) {
+                    }
+                });
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    /**
+     * 在 reencryptSensitiveAggregates 执行 UPDATE 前模拟旧版本实例并发抢写（升版但仍写 k1 密文），
+     * 用于精确验证 CAS 重读重试与超过 3 次冲突时的 fail-closed 行为。
+     */
+    private static JdbcUnitOfWork.ConnectionFactory interceptingUpdateFactory(
+            String jdbcUrl,
+            String user,
+            String password,
+            AggregateEnvelopeCipher oldKeyCipher,
+            RecordJsonCodec codec,
+            AtomicInteger conflictsRemaining) {
+        return () -> {
+            Connection realConn = DriverManager.getConnection(jdbcUrl, user, password);
+            return (Connection) Proxy.newProxyInstance(
+                    Connection.class.getClassLoader(),
+                    new Class<?>[]{Connection.class},
+                    (proxy, method, args) -> {
+                        if ("prepareStatement".equals(method.getName())
+                                && args != null
+                                && args.length == 1
+                                && args[0] instanceof String sql
+                                && sql.startsWith("UPDATE aggregate_snapshot SET payload=?")) {
+                            PreparedStatement realPs = realConn.prepareStatement(sql);
+                            return proxyConflictingUpdateStatement(
+                                    realPs, jdbcUrl, user, password, oldKeyCipher, codec, conflictsRemaining);
+                        }
+                        try {
+                            return method.invoke(realConn, args);
+                        } catch (InvocationTargetException e) {
+                            throw e.getTargetException();
+                        }
+                    });
+        };
+    }
+
+    private static PreparedStatement proxyConflictingUpdateStatement(
+            PreparedStatement realPs,
+            String jdbcUrl,
+            String user,
+            String password,
+            AggregateEnvelopeCipher oldKeyCipher,
+            RecordJsonCodec codec,
+            AtomicInteger conflictsRemaining) {
+        final String[] boundType = {null};
+        final String[] boundId = {null};
+        return (PreparedStatement) Proxy.newProxyInstance(
+                PreparedStatement.class.getClassLoader(),
+                new Class<?>[]{PreparedStatement.class},
+                (proxy, method, args) -> {
+                    if ("setString".equals(method.getName()) && args != null && args.length == 2) {
+                        int idx = (Integer) args[0];
+                        if (idx == 2) {
+                            boundType[0] = (String) args[1];
+                        } else if (idx == 3) {
+                            boundId[0] = (String) args[1];
+                        }
+                    }
+                    if ("executeUpdate".equals(method.getName())
+                            && boundType[0] != null
+                            && boundId[0] != null
+                            && conflictsRemaining.getAndDecrement() > 0) {
+                        try (Connection sideConn = DriverManager.getConnection(jdbcUrl, user, password)) {
+                            long curVer;
+                            String curPayload;
+                            try (PreparedStatement q = sideConn.prepareStatement(
+                                    "SELECT version, payload FROM aggregate_snapshot WHERE aggregate_type=? AND aggregate_id=?")) {
+                                q.setString(1, boundType[0]);
+                                q.setString(2, boundId[0]);
+                                try (ResultSet rs = q.executeQuery()) {
+                                    rs.next();
+                                    curVer = rs.getLong(1);
+                                    curPayload = rs.getString(2);
+                                }
+                            }
+                            String plain = oldKeyCipher.decryptIfNeeded(boundType[0], boundId[0], curPayload);
+                            @SuppressWarnings("unchecked")
+                            var map = new LinkedHashMap<String, Object>((Map<String, Object>) codec.parse(plain));
+                            map.put("version", curVer + 1);
+                            String bumpedPlain = codec.encode(map);
+                            String bumpedK1 = oldKeyCipher.encrypt(boundType[0], boundId[0], bumpedPlain);
+                            try (PreparedStatement u = sideConn.prepareStatement(
+                                    "UPDATE aggregate_snapshot SET version=?, payload=? WHERE aggregate_type=? AND aggregate_id=?")) {
+                                u.setLong(1, curVer + 1);
+                                u.setString(2, bumpedK1);
+                                u.setString(3, boundType[0]);
+                                u.setString(4, boundId[0]);
+                                u.executeUpdate();
+                            }
+                        }
+                    }
+                    try {
+                        return method.invoke(realPs, args);
+                    } catch (InvocationTargetException e) {
+                        throw e.getTargetException();
+                    }
+                });
+    }
+
+    private static void assertRestoreRejected(
+            Path repoRoot,
+            Path mysqlBinDir,
+            String primaryJdbcUrl,
+            String user,
+            String password,
+            String restoreDb,
+            Path encryptedBundle,
+            String backupKeyHex,
+            String javaCp) throws Exception {
+        ProcessBuilder pb = new ProcessBuilder(
+                resolvePythonBinary(),
+                repoRoot.resolve("tools/restore_verify.py").toString(),
+                "--backup", encryptedBundle.toString(),
+                "--jdbc-url", primaryJdbcUrl,
+                "--user", user,
+                "--password-env", "MYSQL_TEST_PASSWORD",
+                "--temp-schema", restoreDb,
+                "--mysql-bin", mysqlBinDir.toString());
+        pb.directory(repoRoot.toFile());
+        pb.environment().put("MYSQL_TEST_PASSWORD", password == null ? "" : password);
+        pb.environment().put("BACKUP_ENCRYPTION_KEY", backupKeyHex);
+        pb.environment().put("PII_KEYS", "k2:" + KEY_2_HEX);
+        pb.environment().put("PII_ACTIVE_KEY_ID", "k2");
+        pb.environment().put("JAVA_CLASSPATH", javaCp);
+        Process proc = pb.start();
+        proc.getInputStream().readAllBytes();
+        proc.getErrorStream().readAllBytes();
+        assertNotEquals(0, proc.waitFor(), "Expected restore_verify.py to reject bundle: " + encryptedBundle);
+    }
+
+    private static Path buildForgedEncryptedBundle(
+            Path outEnc, String sqlContent, byte[] tarGzBytes, byte[] backupKey32, RecordJsonCodec codec)
+            throws Exception {
+        byte[] sqlBytes = sqlContent.getBytes(StandardCharsets.UTF_8);
+        var manifest = new LinkedHashMap<String, Object>();
+        manifest.put("formatVersion", 1);
+        manifest.put("createdAt", "2026-11-27T02:00:00Z");
+        manifest.put("sourceDatabase", "forged_test");
+        manifest.put("cipher", "AES-256-GCM");
+        manifest.put("aad", outEnc.getFileName().toString());
+        manifest.put("files", Map.of(
+                "database.sql", Map.of("sha256", Crypto.sha256Bytes(sqlBytes), "sizeBytes", sqlBytes.length),
+                "private-evidence.tar.gz",
+                Map.of("sha256", Crypto.sha256Bytes(tarGzBytes), "sizeBytes", tarGzBytes.length)));
+        manifest.put("evidenceBlobCount", 0);
+        manifest.put("evidenceFiles", Map.of());
+        byte[] manifestBytes = codec.encode(manifest).getBytes(StandardCharsets.UTF_8);
+
+        Path bundleZip = outEnc.resolveSibling(outEnc.getFileName() + ".plain.zip");
+        try (var zos = new ZipOutputStream(Files.newOutputStream(bundleZip))) {
+            writeZipEntry(zos, "manifest.json", manifestBytes);
+            writeZipEntry(zos, "database.sql", sqlBytes);
+            writeZipEntry(zos, "private-evidence.tar.gz", tarGzBytes);
+        }
+        try {
+            BackupArchiveCipher.encryptFile(bundleZip, outEnc, backupKey32, outEnc.getFileName().toString());
+            return outEnc;
+        } finally {
+            Files.deleteIfExists(bundleZip);
+        }
+    }
+
+    private static byte[] emptyGzipTarBytes() throws Exception {
+        var baos = new ByteArrayOutputStream();
+        try (var gzos = new GZIPOutputStream(baos)) {
+            gzos.write(new byte[1024]);
+        }
+        return baos.toByteArray();
+    }
+
+    private static byte[] singleMemberGzipTarBytes(String fileName, byte[] data) throws Exception {
+        byte[] header = new byte[512];
+        byte[] nameBytes = fileName.getBytes(StandardCharsets.US_ASCII);
+        System.arraycopy(nameBytes, 0, header, 0, nameBytes.length);
+        writeOctal(header, 100, 8, 0644);
+        writeOctal(header, 108, 8, 0);
+        writeOctal(header, 116, 8, 0);
+        writeOctal(header, 124, 12, data.length);
+        writeOctal(header, 136, 12, 1_700_000_000L);
+        for (int i = 148; i < 156; i++) {
+            header[i] = ' ';
+        }
+        header[156] = '0';
+        int sum = 0;
+        for (byte b : header) {
+            sum += (b & 0xFF);
+        }
+        String chk = String.format(java.util.Locale.ROOT, "%06o\0 ", sum);
+        System.arraycopy(chk.getBytes(StandardCharsets.US_ASCII), 0, header, 148, 8);
+
+        var baos = new ByteArrayOutputStream();
+        try (var gzos = new GZIPOutputStream(baos)) {
+            gzos.write(header);
+            gzos.write(data);
+            int pad = (512 - (data.length % 512)) % 512;
+            if (pad > 0) {
+                gzos.write(new byte[pad]);
+            }
+            gzos.write(new byte[1024]);
+        }
+        return baos.toByteArray();
+    }
+
+    private static void writeOctal(byte[] buf, int offset, int length, long val) {
+        String oct = Long.toOctalString(val);
+        int pad = length - 1 - oct.length();
+        for (int i = 0; i < pad; i++) {
+            buf[offset + i] = '0';
+        }
+        byte[] digits = oct.getBytes(StandardCharsets.US_ASCII);
+        System.arraycopy(digits, 0, buf, offset + Math.max(0, pad), digits.length);
+        buf[offset + length - 1] = 0;
+    }
+
+    private static void writeZipEntry(ZipOutputStream zos, String name, byte[] bytes) throws Exception {
+        zos.putNextEntry(new ZipEntry(name));
+        zos.write(bytes);
+        zos.closeEntry();
+    }
+
+    private static Map<String, String> runtimeEnv(
+            String jdbcUrl,
+            String user,
+            String password,
+            Path dataDir,
+            String piiKeys,
+            String activeKid,
+            String bootstrapLogin,
+            String bootstrapPassword) {
+        var env = new LinkedHashMap<String, String>();
+        env.put("LIVE_MODE", "false");
+        env.put("STORE_BACKEND", "mysql");
+        env.put("JDBC_URL", jdbcUrl);
+        env.put("DB_USER", user);
+        env.put("DB_PASSWORD", password == null ? "" : password);
+        env.put("DATA_DIR", dataDir.toAbsolutePath().toString());
+        env.put("DISK_MIN_FREE_BYTES", "1024");
+        env.put("PICKUP_SECRET", "wt54-it-pickup-secret-not-for-prod-0123456789abcdef");
+        env.put("PII_KEYS", piiKeys);
+        env.put("PII_ACTIVE_KEY_ID", activeKid);
+        env.put("BANK_TRANSFER_ENABLED", "true");
+        env.put("TEST_PAYMENTS_ENABLED", "true");
+        if (bootstrapLogin != null && !bootstrapLogin.isBlank()) {
+            env.put("BOOTSTRAP_ADMIN_LOGIN", bootstrapLogin);
+            env.put("BOOTSTRAP_ADMIN_PASSWORD", bootstrapPassword);
+        }
+        return env;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Object invokeCmd(RuntimeWiring rt, String bearerToken, String cmdName, Object payload) {
+        Response res = rt.router.handle(new Request(
+                "POST",
+                "/api/commands/" + cmdName,
+                Map.of(),
+                Map.of("authorization", "Bearer " + bearerToken, "idempotency-key", "idem_" + UUID.randomUUID()),
+                rt.support.codec.encode(payload),
+                "127.0.0.1"));
+        String body = new String(res.body(), StandardCharsets.UTF_8);
+        assertEquals(200, res.status(), "Command " + cmdName + " failed: " + body);
+        Map<String, Object> root = (Map<String, Object>) rt.support.codec.parse(body);
+        return root.get("data");
+    }
+
+    private static <T> T invokeCmdAs(
+            RuntimeWiring rt, String bearerToken, String cmdName, Object payload, Class<T> type) {
+        Object data = invokeCmd(rt, bearerToken, cmdName, payload);
+        return rt.support.codec.convertSnapshot(data, type);
+    }
+
+    private static HikariDataSource pool(String url, String user, String password) {
+        var cfg = new HikariConfig();
+        cfg.setJdbcUrl(url);
+        cfg.setUsername(user);
+        cfg.setPassword(password);
+        cfg.setMaximumPoolSize(4);
+        cfg.setMinimumIdle(1);
+        return new HikariDataSource(cfg);
+    }
+
+    private static void recreateDatabase(Connection admin, String dbName) throws Exception {
+        if (!dbName.matches("[a-z0-9_]+_test")) {
+            throw new IllegalArgumentException("Refusing non-test schema: " + dbName);
+        }
+        try (Statement st = admin.createStatement()) {
+            st.execute("DROP DATABASE IF EXISTS `" + dbName + "`");
+            st.execute("CREATE DATABASE `" + dbName + "` DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
+        }
+    }
+
+    private static void dropDatabaseQuietly(Connection admin, String dbName) {
+        if (!dbName.matches("[a-z0-9_]+_test")) {
+            return;
+        }
+        try (Statement st = admin.createStatement()) {
+            st.execute("DROP DATABASE IF EXISTS `" + dbName + "`");
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static Path resolveRepoRoot() {
+        Path cwd = Path.of("").toAbsolutePath().normalize();
+        if (Files.isRegularFile(cwd.resolve("tools/backup_market.py"))) {
+            return cwd;
+        }
+        if (cwd.getParent() != null && Files.isRegularFile(cwd.getParent().resolve("tools/backup_market.py"))) {
+            return cwd.getParent();
+        }
+        throw new IllegalStateException("Cannot locate repository root from " + cwd);
+    }
+
+    private static Path resolveMysqlBinDir() {
+        List<String> candidates = new ArrayList<>();
+        String envDir = System.getenv("MYSQL_BIN_DIR");
+        if (envDir != null && !envDir.isBlank()) {
+            candidates.add(envDir);
+        }
+        String pathEnv = System.getenv("PATH");
+        if (pathEnv != null) {
+            for (String entry : pathEnv.split(Pattern.quote(System.getProperty("path.separator")))) {
+                if (!entry.isBlank()) {
+                    candidates.add(entry);
+                }
+            }
+        }
+        candidates.add("D:/develop/mysql-8.0.31-winx64/bin");
+        candidates.add("C:/Program Files/MySQL/MySQL Server 8.0/bin");
+        boolean windows = System.getProperty("os.name", "").toLowerCase().contains("win");
+        String dumpExe = windows ? "mysqldump.exe" : "mysqldump";
+        String mysqlExe = windows ? "mysql.exe" : "mysql";
+        for (String dir : candidates) {
+            Path p = Path.of(dir);
+            if (Files.isRegularFile(p.resolve(dumpExe)) && Files.isRegularFile(p.resolve(mysqlExe))) {
+                return p;
+            }
+        }
+        return null;
+    }
+
+    private static String resolvePythonBinary() {
+        boolean windows = System.getProperty("os.name", "").toLowerCase().contains("win");
+        String pathEnv = System.getenv("PATH");
+        if (pathEnv != null) {
+            for (String name : windows ? List.of("python.exe", "python3.exe") : List.of("python3", "python")) {
+                for (String entry : pathEnv.split(Pattern.quote(System.getProperty("path.separator")))) {
+                    if (!entry.isBlank() && Files.isRegularFile(Path.of(entry).resolve(name))) {
+                        return Path.of(entry).resolve(name).toString();
+                    }
+                }
+            }
+        }
+        return windows ? "python" : "python3";
+    }
+}

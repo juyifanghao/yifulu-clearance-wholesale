@@ -1,21 +1,32 @@
 package com.yifulu.market.infrastructure.persistence;
+
 import com.yifulu.market.domain.shared.*;
+import com.yifulu.market.infrastructure.security.AggregateEnvelopeCipher;
 import com.yifulu.market.types.*;
-import java.nio.file.*;
 import java.nio.channels.*;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
 import java.util.*;
-/** 本地验收用持久化：进程锁 + 整体事务快照 + fsync + 原子替换。不可用于多实例生产。 */
+
+/** 本地验收用持久化：进程锁 + 敏感聚合 AES-256-GCM 信封加密 + 整体事务快照 + fsync + 原子替换。不可用于多实例生产。 */
 public final class FileUnitOfWork extends MemoryUnitOfWork {
     private final Path file;
     private final Codec codec;
+    private final AggregateEnvelopeCipher cipher;
+    private final Map<String, Object> rawValues = new HashMap<>();
     private volatile FileChannel lockChannel;
     private volatile FileLock lock;
-    @SuppressWarnings("unchecked")
+
     public FileUnitOfWork(Path file, Codec codec) {
+        this(file, codec, AggregateEnvelopeCipher.defaultDevCipher(codec));
+    }
+
+    @SuppressWarnings("unchecked")
+    public FileUnitOfWork(Path file, Codec codec, AggregateEnvelopeCipher cipher) {
         try {
             this.file = file.toAbsolutePath();
-            this.codec = codec;
+            this.codec = Objects.requireNonNull(codec, "codec");
+            this.cipher = Objects.requireNonNull(cipher, "cipher");
             Files.createDirectories(this.file.getParent());
             if (Files.isSymbolicLink(this.file))
                 throw new IllegalArgumentException("Symlink database rejected");
@@ -33,47 +44,141 @@ public final class FileUnitOfWork extends MemoryUnitOfWork {
                     throw new IllegalStateException("Unsupported local schema");
                 for (Object row : (List<?>) root.get("aggregates")) {
                     Map<String, Object> record = (Map<String, Object>) row;
-                    Class<? extends Aggregate> type = AggregateTypes.type((String) record.get("type"));
-                    Aggregate a = codec.convertSnapshot(record.get("value"), type);
-                    data.put(type.getSimpleName() + ":" + a.id(), a);
+                    String typeName = (String) record.get("type");
+                    Class<? extends Aggregate> type = AggregateTypes.type(typeName);
+                    String recordId = record.get("id") instanceof String s ? s : null;
+                    Object rawVal = record.get("value");
+                    Object plainObj = cipher.decryptValueIfNeeded(typeName, recordId, rawVal);
+                    Aggregate a = codec.convertSnapshot(plainObj, type);
+                    if (recordId != null && !recordId.equals(a.id()))
+                        throw new IllegalStateException(AggregateEnvelopeCipher.FAILURE_CODE);
+                    String key = typeName + ":" + a.id();
+                    data.put(key, a);
+                    rawValues.put(key, rawVal);
                 }
                 ((Map<String, Object>) root.get("claims")).forEach((k, v) -> claims.put(k, (String) v));
             }
         } catch (Exception e) {
             try {
-                if (lock != null)
+                if (lock != null && lock.isValid())
                     lock.release();
-                if (lockChannel != null)
+                if (lockChannel != null && lockChannel.isOpen())
                     lockChannel.close();
             } catch (Exception close) {
                 e.addSuppressed(close);
             }
+            if (e instanceof IllegalStateException ise
+                    && AggregateEnvelopeCipher.FAILURE_CODE.equals(ise.getMessage())) {
+                throw ise;
+            }
             throw new IllegalStateException("Cannot open local database (never auto-reset corrupt data)", e);
         }
     }
+
     @Override
     protected void commit(Map<String, Aggregate> next, Map<String, String> nextClaims) {
         try {
-            var rows = next.values().stream().sorted(Comparator.comparing(a -> a.getClass().getSimpleName() + a.id()))
-                    .map(a -> Map.of("type", a.getClass().getSimpleName(), "value", a)).toList();
-            byte[] bytes = codec.encode(Map.of("schemaVersion", AggregateTypes.PAYLOAD_SCHEMA_VERSION, "aggregates",
-                    rows, "claims", nextClaims)).getBytes(StandardCharsets.UTF_8);
-            if (bytes.length > 64_000_000)
-                throw new IllegalStateException("Demo database size limit");
-            Path tmp = Path.of(file + ".tmp");
-            try (var out = FileChannel.open(tmp, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING,
-                    StandardOpenOption.WRITE)) {
-                var buffer = java.nio.ByteBuffer.wrap(bytes);
-                while (buffer.hasRemaining())
-                    out.write(buffer);
-                out.force(true);
+            var nextRaw = new HashMap<String, Object>(next.size());
+            var rows = new ArrayList<Map<String, Object>>(next.size());
+            var sortedAggs = next.values().stream()
+                    .sorted(Comparator.comparing(a -> AggregateTypes.name(a.getClass()) + ":" + a.id()))
+                    .toList();
+            for (Aggregate a : sortedAggs) {
+                String typeName = AggregateTypes.name(a.getClass());
+                String key = typeName + ":" + a.id();
+                Aggregate prev = data.get(key);
+                Object storedVal;
+                if (Objects.equals(prev, a) && rawValues.containsKey(key)) {
+                    storedVal = rawValues.get(key);
+                } else if (cipher.isSensitiveType(typeName)) {
+                    storedVal = cipher.encryptToMap(typeName, a.id(), codec.encode(a));
+                } else {
+                    storedVal = a;
+                }
+                nextRaw.put(key, storedVal);
+                var row = new LinkedHashMap<String, Object>(4);
+                row.put("type", typeName);
+                row.put("id", a.id());
+                row.put("value", storedVal);
+                rows.add(row);
             }
-            Files.move(tmp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            writeSnapshotAtomically(rows, nextClaims);
+            rawValues.clear();
+            rawValues.putAll(nextRaw);
             super.commit(next, nextClaims);
         } catch (Exception e) {
             throw new IllegalStateException("Local transaction commit failed", e);
         }
     }
+
+    @Override
+    public String activeEncryptionKeyId() {
+        return cipher.activeKeyId();
+    }
+
+    @Override
+    public synchronized int reencryptSensitiveAggregates(int batchLimit) {
+        if (batchLimit <= 0)
+            throw new IllegalArgumentException("batchLimit must be > 0");
+        if (!healthy())
+            throw new IllegalStateException("Local database is closed");
+        var nextRaw = new HashMap<>(rawValues);
+        var rows = new ArrayList<Map<String, Object>>(data.size());
+        var sortedAggs = data.values().stream()
+                .sorted(Comparator.comparing(a -> AggregateTypes.name(a.getClass()) + ":" + a.id()))
+                .toList();
+        int updated = 0;
+        for (Aggregate a : sortedAggs) {
+            String typeName = AggregateTypes.name(a.getClass());
+            String key = typeName + ":" + a.id();
+            Object storedVal = nextRaw.get(key);
+            if (updated < batchLimit && cipher.isSensitiveType(typeName) && cipher.needsReencryptionValue(storedVal)) {
+                storedVal = cipher.encryptToMap(typeName, a.id(), codec.encode(a));
+                nextRaw.put(key, storedVal);
+                updated++;
+            } else if (storedVal == null) {
+                storedVal = cipher.isSensitiveType(typeName)
+                        ? cipher.encryptToMap(typeName, a.id(), codec.encode(a))
+                        : a;
+                nextRaw.put(key, storedVal);
+            }
+            var row = new LinkedHashMap<String, Object>(4);
+            row.put("type", typeName);
+            row.put("id", a.id());
+            row.put("value", storedVal);
+            rows.add(row);
+        }
+        if (updated > 0) {
+            try {
+                writeSnapshotAtomically(rows, claims);
+                rawValues.clear();
+                rawValues.putAll(nextRaw);
+            } catch (Exception e) {
+                throw new IllegalStateException("Local re-encryption commit failed", e);
+            }
+        }
+        return updated;
+    }
+
+    private void writeSnapshotAtomically(List<Map<String, Object>> rows, Map<String, String> claimsMap)
+            throws Exception {
+        byte[] bytes = codec.encode(Map.of(
+                "schemaVersion", AggregateTypes.PAYLOAD_SCHEMA_VERSION,
+                "aggregates", rows,
+                "claims", claimsMap)).getBytes(StandardCharsets.UTF_8);
+        if (bytes.length > 64_000_000)
+            throw new IllegalStateException("Demo database size limit");
+        Path tmp = Path.of(file + ".tmp");
+        try (var out = FileChannel.open(tmp, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING,
+                StandardOpenOption.WRITE)) {
+            var buffer = java.nio.ByteBuffer.wrap(bytes);
+            while (buffer.hasRemaining())
+                out.write(buffer);
+            out.force(true);
+        }
+        Files.move(tmp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+    }
+
     @Override
     public boolean healthy() {
         try {
@@ -85,6 +190,7 @@ public final class FileUnitOfWork extends MemoryUnitOfWork {
             return false;
         }
     }
+
     @Override
     public synchronized void close() {
         try {

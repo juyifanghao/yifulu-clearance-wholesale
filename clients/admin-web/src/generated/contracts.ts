@@ -11,6 +11,10 @@ export interface ApiRouterPaymentReference {
   paymentId: string;
 }
 
+export interface ApiRouterReencryptPiiRequest {
+  batchLimit?: number | null;
+}
+
 export interface ApiRouterRefundReference {
   refundId: string;
 }

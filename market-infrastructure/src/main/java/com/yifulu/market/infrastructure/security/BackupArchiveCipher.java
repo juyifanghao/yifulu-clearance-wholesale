@@ -1,0 +1,307 @@
+package com.yifulu.market.infrastructure.security;
+
+import java.io.BufferedInputStream;
+import java.io.BufferedOutputStream;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.io.EOFException;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.security.GeneralSecurityException;
+import java.security.SecureRandom;
+import java.util.Arrays;
+import java.util.Objects;
+import javax.crypto.Cipher;
+import javax.crypto.spec.GCMParameterSpec;
+import javax.crypto.spec.SecretKeySpec;
+
+/**
+ * S03 纯 JDK 备份归档流式分块认证加密器（AES-256-GCM + 96-bit 派生 IV + AAD 绑定文件名/块序号/尾块标志）。
+ *
+ * <p>环境变量：读取 {@code BACKUP_ENCRYPTION_KEY}（64 位十六进制或 Base64/Base64URL 编码的 32 字节密钥），
+ * 零第三方 Python 加密依赖，天然防御大文件内存溢出、密文篡改、文件名替换、分块重排与尾块截断攻击。
+ */
+public final class BackupArchiveCipher {
+    public static final String ENV_KEY_NAME = "BACKUP_ENCRYPTION_KEY";
+    public static final String FAILURE_CODE = "BACKUP_DECRYPTION_FAILED";
+    public static final int DEFAULT_CHUNK_SIZE = 64 * 1024;
+    private static final int MIN_CHUNK_SIZE = 1024;
+    private static final int MAX_CHUNK_SIZE = 16 * 1024 * 1024;
+    private static final int IV_BYTES = 12;
+    private static final int GCM_TAG_BITS = 128;
+    private static final int GCM_TAG_BYTES = 16;
+    private static final byte[] MAGIC = "YFLBKUP1".getBytes(StandardCharsets.US_ASCII);
+    private static final SecureRandom RANDOM = new SecureRandom();
+
+    private BackupArchiveCipher() {
+    }
+
+    public static byte[] parseKey(String rawKey) {
+        return AggregateEnvelopeCipher.decodeKeyBytes(rawKey, ENV_KEY_NAME);
+    }
+
+    public static void encryptFile(Path plainIn, Path encryptedOut, byte[] key32, String aadFilename)
+            throws IOException {
+        encryptFile(plainIn, encryptedOut, key32, aadFilename, DEFAULT_CHUNK_SIZE);
+    }
+
+    public static void encryptFile(Path plainIn, Path encryptedOut, byte[] key32, String aadFilename, int chunkSize)
+            throws IOException {
+        Objects.requireNonNull(plainIn, "plainIn");
+        Objects.requireNonNull(encryptedOut, "encryptedOut");
+        validateKeyAndChunk(key32, chunkSize);
+        String resolvedAad = resolveAad(aadFilename, encryptedOut);
+        if (encryptedOut.getParent() != null) {
+            Files.createDirectories(encryptedOut.getParent());
+        }
+        Path partOut = encryptedOut.resolveSibling(encryptedOut.getFileName() + ".part");
+        boolean ok = false;
+        try (InputStream fis = new BufferedInputStream(Files.newInputStream(plainIn));
+                OutputStream fos = new BufferedOutputStream(Files.newOutputStream(partOut))) {
+            encryptStream(fis, fos, key32, resolvedAad, chunkSize);
+            fos.flush();
+            ok = true;
+        } finally {
+            if (!ok) {
+                Files.deleteIfExists(partOut);
+            }
+        }
+        Files.move(partOut, encryptedOut, StandardCopyOption.REPLACE_EXISTING);
+    }
+
+    public static void decryptFile(Path encryptedIn, Path plainOut, byte[] key32, String aadFilename)
+            throws IOException {
+        Objects.requireNonNull(encryptedIn, "encryptedIn");
+        Objects.requireNonNull(plainOut, "plainOut");
+        validateKeyAndChunk(key32, DEFAULT_CHUNK_SIZE);
+        String resolvedAad = resolveAad(aadFilename, encryptedIn);
+        if (plainOut.getParent() != null) {
+            Files.createDirectories(plainOut.getParent());
+        }
+        Path partOut = plainOut.resolveSibling(plainOut.getFileName() + ".part");
+        boolean ok = false;
+        try (InputStream fis = new BufferedInputStream(Files.newInputStream(encryptedIn));
+                OutputStream fos = new BufferedOutputStream(Files.newOutputStream(partOut))) {
+            decryptStream(fis, fos, key32, resolvedAad);
+            fos.flush();
+            ok = true;
+        } finally {
+            if (!ok) {
+                Files.deleteIfExists(partOut);
+            }
+        }
+        Files.move(partOut, plainOut, StandardCopyOption.REPLACE_EXISTING);
+    }
+
+    public static void encryptStream(
+            InputStream plainIn, OutputStream encryptedOut, byte[] key32, String aadFilename, int chunkSize)
+            throws IOException {
+        validateKeyAndChunk(key32, chunkSize);
+        if (aadFilename == null || aadFilename.isBlank()) {
+            throw new IllegalArgumentException("aadFilename must not be blank");
+        }
+        SecretKeySpec secretKey = new SecretKeySpec(key32.clone(), "AES");
+        byte[] baseIv = new byte[IV_BYTES];
+        RANDOM.nextBytes(baseIv);
+        DataOutputStream out = new DataOutputStream(encryptedOut);
+        out.write(MAGIC);
+        out.write(baseIv);
+        out.writeInt(chunkSize);
+
+        byte[] buffer = new byte[chunkSize];
+        int currentLen = readUpToChunk(plainIn, buffer);
+        long chunkIndex = 0L;
+        while (true) {
+            if (chunkIndex > 0xFFFF_FFFFL) {
+                throw new IllegalStateException("Archive exceeds maximum chunk count");
+            }
+            byte[] nextBuffer = new byte[chunkSize];
+            int nextLen = currentLen < chunkSize ? -1 : readUpToChunk(plainIn, nextBuffer);
+            boolean isFinal = (nextLen <= 0);
+            int plainLen = Math.max(currentLen, 0);
+            byte[] ct = encryptChunk(secretKey, deriveChunkIv(baseIv, (int) chunkIndex),
+                    chunkAad(aadFilename, chunkIndex, isFinal), buffer, plainLen);
+            out.writeInt(ct.length);
+            out.write(ct);
+            if (isFinal) {
+                break;
+            }
+            buffer = nextBuffer;
+            currentLen = nextLen;
+            chunkIndex++;
+        }
+        out.flush();
+    }
+
+    public static void decryptStream(
+            InputStream encryptedIn, OutputStream plainOut, byte[] key32, String aadFilename) throws IOException {
+        validateKeyAndChunk(key32, DEFAULT_CHUNK_SIZE);
+        if (aadFilename == null || aadFilename.isBlank()) {
+            throw new IllegalStateException(FAILURE_CODE);
+        }
+        SecretKeySpec secretKey = new SecretKeySpec(key32.clone(), "AES");
+        DataInputStream in = new DataInputStream(encryptedIn);
+        byte[] headerMagic = new byte[MAGIC.length];
+        byte[] baseIv = new byte[IV_BYTES];
+        int chunkSize;
+        try {
+            in.readFully(headerMagic);
+            if (!Arrays.equals(MAGIC, headerMagic)) {
+                throw new IllegalStateException(FAILURE_CODE);
+            }
+            in.readFully(baseIv);
+            chunkSize = in.readInt();
+            if (chunkSize < MIN_CHUNK_SIZE || chunkSize > MAX_CHUNK_SIZE) {
+                throw new IllegalStateException(FAILURE_CODE);
+            }
+        } catch (EOFException e) {
+            throw new IllegalStateException(FAILURE_CODE, e);
+        }
+
+        long chunkIndex = 0L;
+        int prefetchedFirstByte = -1;
+        while (true) {
+            if (chunkIndex > 0xFFFF_FFFFL) {
+                throw new IllegalStateException(FAILURE_CODE);
+            }
+            int ctLen;
+            if (prefetchedFirstByte < 0) {
+                try {
+                    ctLen = in.readInt();
+                } catch (EOFException e) {
+                    throw new IllegalStateException(FAILURE_CODE, e);
+                }
+            } else {
+                int b2 = in.read();
+                int b3 = in.read();
+                int b4 = in.read();
+                if ((b2 | b3 | b4) < 0) {
+                    throw new IllegalStateException(FAILURE_CODE);
+                }
+                ctLen = ((prefetchedFirstByte & 0xFF) << 24)
+                        | ((b2 & 0xFF) << 16)
+                        | ((b3 & 0xFF) << 8)
+                        | (b4 & 0xFF);
+            }
+            if (ctLen < GCM_TAG_BYTES || ctLen > chunkSize + GCM_TAG_BYTES) {
+                throw new IllegalStateException(FAILURE_CODE);
+            }
+            byte[] ct = new byte[ctLen];
+            try {
+                in.readFully(ct);
+            } catch (EOFException e) {
+                throw new IllegalStateException(FAILURE_CODE, e);
+            }
+            prefetchedFirstByte = in.read();
+            boolean atEof = (prefetchedFirstByte == -1);
+            byte[] plain = decryptChunk(
+                    secretKey, deriveChunkIv(baseIv, (int) chunkIndex), chunkAad(aadFilename, chunkIndex, atEof), ct);
+            plainOut.write(plain);
+            if (atEof) {
+                break;
+            }
+            chunkIndex++;
+        }
+        plainOut.flush();
+    }
+
+    private static int readUpToChunk(InputStream in, byte[] buf) throws IOException {
+        int total = 0;
+        while (total < buf.length) {
+            int n = in.read(buf, total, buf.length - total);
+            if (n < 0) {
+                break;
+            }
+            total += n;
+        }
+        return total;
+    }
+
+    private static byte[] deriveChunkIv(byte[] baseIv, int chunkIndex) {
+        byte[] iv = baseIv.clone();
+        ByteBuffer buf = ByteBuffer.wrap(iv);
+        buf.putInt(8, buf.getInt(8) ^ chunkIndex);
+        return iv;
+    }
+
+    private static byte[] chunkAad(String aadFilename, long chunkIndex, boolean isFinal) {
+        return ("YFLBKUP1:" + aadFilename + ":chunk=" + chunkIndex + ":final=" + (isFinal ? 1 : 0))
+                .getBytes(StandardCharsets.UTF_8);
+    }
+
+    private static byte[] encryptChunk(SecretKeySpec key, byte[] iv, byte[] aad, byte[] plain, int plainLen) {
+        try {
+            Cipher aes = Cipher.getInstance("AES/GCM/NoPadding");
+            aes.init(Cipher.ENCRYPT_MODE, key, new GCMParameterSpec(GCM_TAG_BITS, iv));
+            aes.updateAAD(aad);
+            return aes.doFinal(plain, 0, plainLen);
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException("BACKUP_ENCRYPTION_FAILED", e);
+        }
+    }
+
+    private static byte[] decryptChunk(SecretKeySpec key, byte[] iv, byte[] aad, byte[] ct) {
+        try {
+            Cipher aes = Cipher.getInstance("AES/GCM/NoPadding");
+            aes.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(GCM_TAG_BITS, iv));
+            aes.updateAAD(aad);
+            return aes.doFinal(ct);
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException(FAILURE_CODE, e);
+        }
+    }
+
+    private static void validateKeyAndChunk(byte[] key32, int chunkSize) {
+        if (key32 == null || key32.length != 32) {
+            throw new IllegalArgumentException(ENV_KEY_NAME + " must be 32 bytes (256 bits)");
+        }
+        if (chunkSize < MIN_CHUNK_SIZE || chunkSize > MAX_CHUNK_SIZE) {
+            throw new IllegalArgumentException("Invalid chunkSize: " + chunkSize);
+        }
+    }
+
+    private static String resolveAad(String aadFilename, Path fallbackPath) {
+        if (aadFilename != null && !aadFilename.isBlank()) {
+            return aadFilename.strip();
+        }
+        return fallbackPath.getFileName().toString();
+    }
+
+    public static void main(String[] args) throws Exception {
+        if (args.length < 5 || (!"encrypt".equals(args[0]) && !"decrypt".equals(args[0]))) {
+            throw new IllegalArgumentException(
+                    "Usage: BackupArchiveCipher <encrypt|decrypt> --in <file> --out <file> [--aad <filename>]");
+        }
+        String mode = args[0];
+        Path inPath = null;
+        Path outPath = null;
+        String aad = null;
+        for (int i = 1; i < args.length; i += 2) {
+            if (i + 1 >= args.length) {
+                throw new IllegalArgumentException("Missing value for flag: " + args[i]);
+            }
+            switch (args[i]) {
+                case "--in" -> inPath = Path.of(args[i + 1]);
+                case "--out" -> outPath = Path.of(args[i + 1]);
+                case "--aad" -> aad = args[i + 1];
+                default -> throw new IllegalArgumentException("Unknown flag: " + args[i]);
+            }
+        }
+        if (inPath == null || outPath == null) {
+            throw new IllegalArgumentException("Both --in and --out are required");
+        }
+        String rawKey = System.getenv(ENV_KEY_NAME);
+        byte[] key = parseKey(rawKey);
+        if ("encrypt".equals(mode)) {
+            encryptFile(inPath, outPath, key, aad);
+        } else {
+            decryptFile(inPath, outPath, key, aad);
+        }
+    }
+}

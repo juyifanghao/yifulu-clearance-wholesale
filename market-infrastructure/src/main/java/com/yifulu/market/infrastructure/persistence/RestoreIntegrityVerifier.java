@@ -1,0 +1,161 @@
+package com.yifulu.market.infrastructure.persistence;
+
+import com.yifulu.market.domain.operations.Records.Evidence;
+import com.yifulu.market.domain.shared.Aggregate;
+import com.yifulu.market.domain.shared.Repository;
+import com.yifulu.market.infrastructure.json.RecordJsonCodec;
+import com.yifulu.market.infrastructure.security.AggregateEnvelopeCipher;
+import com.yifulu.market.infrastructure.security.Crypto;
+import com.yifulu.market.infrastructure.storage.LocalBlobStore;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
+import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.ResultSet;
+import java.sql.Statement;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+
+/**
+ * S03 恢复完整性校验器：仅允许针对临时 {@code *_test} 恢复演练库运行，
+ * 复用单条只读 JDBC 连接核验总行数、S05 信封密文全量解密与 AAD 绑定，以及私有证据文件 SHA-256 完整性。
+ */
+public final class RestoreIntegrityVerifier {
+    public record VerificationReport(
+            long totalSnapshotRows,
+            long encryptedRows,
+            long decodedAggregates,
+            long verifiedEvidenceBlobs) {}
+
+    private RestoreIntegrityVerifier() {
+    }
+
+    public static VerificationReport verify(
+            String jdbcUrl,
+            String dbUser,
+            String dbPassword,
+            Path evidenceDir,
+            Map<String, String> env) throws Exception {
+        Objects.requireNonNull(jdbcUrl, "jdbcUrl");
+        if (!jdbcUrl.matches("jdbc:mysql://[^/]+/[^?]*_test(?:\\?.*)?")) {
+            throw new IllegalArgumentException(
+                    "RestoreIntegrityVerifier only permits dedicated *_test schemas: " + jdbcUrl);
+        }
+        var codec = new RecordJsonCodec();
+        String pickupSecret = env.getOrDefault("PICKUP_SECRET", "default-dev-pickup-secret-seed-00000000");
+        AggregateEnvelopeCipher cipher = AggregateEnvelopeCipher.forReadOnlyVerification(env, pickupSecret, codec);
+
+        LocalBlobStore blobStore = new LocalBlobStore(evidenceDir, 0L);
+        long totalRows;
+        long encryptedRows;
+        long decodedTotal = 0L;
+        long verifiedBlobs = 0L;
+
+        try (Connection sharedConn = DriverManager.getConnection(jdbcUrl, dbUser, dbPassword)) {
+            try (Statement st = sharedConn.createStatement()) {
+                try (ResultSet rs = st.executeQuery("SELECT COUNT(*) FROM aggregate_snapshot")) {
+                    rs.next();
+                    totalRows = rs.getLong(1);
+                }
+                try (ResultSet rs = st.executeQuery(
+                        "SELECT COUNT(*) FROM aggregate_snapshot WHERE JSON_CONTAINS_PATH(payload, 'one', '$._enc')")) {
+                    rs.next();
+                    encryptedRows = rs.getLong(1);
+                }
+            }
+
+            Connection nonClosing = nonClosingConnection(sharedConn);
+            try (var uow = new JdbcUnitOfWork(() -> nonClosing, codec, cipher, null)) {
+                for (Class<? extends Aggregate> type : AggregateTypes.ALL) {
+                    String cursor = null;
+                    while (true) {
+                        String currentCursor = cursor;
+                        List<? extends Aggregate> page = uow.readOnly(
+                                tx -> tx.query(type, new Repository.Query(null, null, null, currentCursor, 200)));
+                        for (Aggregate agg : page) {
+                            decodedTotal++;
+                            if (agg instanceof Evidence ev) {
+                                byte[] raw = blobStore.read(ev.storageKey());
+                                if (raw.length != ev.sizeBytes()) {
+                                    throw new IllegalStateException(
+                                            "Restored evidence size mismatch for " + ev.id() + ": expected "
+                                                    + ev.sizeBytes() + ", got " + raw.length);
+                                }
+                                String actualSha = Crypto.sha256Bytes(raw);
+                                if (!actualSha.equalsIgnoreCase(ev.sha256())) {
+                                    throw new IllegalStateException(
+                                            "Restored evidence SHA-256 mismatch for " + ev.id());
+                                }
+                                verifiedBlobs++;
+                            }
+                        }
+                        if (page.size() < 200) {
+                            break;
+                        }
+                        cursor = page.get(page.size() - 1).id();
+                    }
+                }
+            }
+        }
+
+        if (decodedTotal != totalRows) {
+            throw new IllegalStateException(
+                    "Decoded aggregate count (" + decodedTotal + ") != aggregate_snapshot rows (" + totalRows + ")");
+        }
+        return new VerificationReport(totalRows, encryptedRows, decodedTotal, verifiedBlobs);
+    }
+
+    private static Connection nonClosingConnection(Connection delegate) {
+        return (Connection) Proxy.newProxyInstance(
+                Connection.class.getClassLoader(),
+                new Class<?>[]{Connection.class},
+                (proxy, method, methodArgs) -> {
+                    if ("close".equals(method.getName())) {
+                        return null;
+                    }
+                    try {
+                        return method.invoke(delegate, methodArgs);
+                    } catch (InvocationTargetException e) {
+                        throw e.getTargetException();
+                    }
+                });
+    }
+
+    public static void main(String[] args) throws Exception {
+        String jdbcUrl = null;
+        String dbUser = null;
+        String dbPassword = null;
+        Path evidenceDir = null;
+        for (int i = 0; i < args.length; i += 2) {
+            if (i + 1 >= args.length) {
+                throw new IllegalArgumentException("Missing value for flag: " + args[i]);
+            }
+            switch (args[i]) {
+                case "--jdbc-url" -> jdbcUrl = args[i + 1];
+                case "--user" -> dbUser = args[i + 1];
+                case "--password-env" -> dbPassword = System.getenv(args[i + 1]);
+                case "--evidence-dir" -> evidenceDir = Path.of(args[i + 1]);
+                default -> throw new IllegalArgumentException("Unknown flag: " + args[i]);
+            }
+        }
+        if (jdbcUrl == null || dbUser == null || evidenceDir == null) {
+            throw new IllegalArgumentException(
+                    "Usage: RestoreIntegrityVerifier --jdbc-url <url> --user <user> --password-env <ENV> --evidence-dir <dir>");
+        }
+        if (dbPassword == null) {
+            dbPassword = "";
+        }
+        Class.forName("com.mysql.cj.jdbc.Driver");
+        VerificationReport report = verify(jdbcUrl, dbUser, dbPassword, evidenceDir, System.getenv());
+        var out = new LinkedHashMap<String, Object>();
+        out.put("status", "VERIFIED");
+        out.put("totalSnapshotRows", report.totalSnapshotRows());
+        out.put("encryptedRows", report.encryptedRows());
+        out.put("decodedAggregates", report.verifiedEvidenceBlobs() >= 0 ? report.decodedAggregates() : 0L);
+        out.put("verifiedEvidenceBlobs", report.verifiedEvidenceBlobs());
+        System.out.println(new RecordJsonCodec().encode(out));
+    }
+}

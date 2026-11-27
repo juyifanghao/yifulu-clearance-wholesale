@@ -4,12 +4,13 @@ import com.yifulu.market.domain.inventory.*;
 import com.yifulu.market.domain.merchant.*;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.domain.wholesale.*;
+import com.yifulu.market.infrastructure.security.AggregateEnvelopeCipher;
 import com.yifulu.market.types.*;
 import javax.sql.DataSource;
 import java.sql.*;
 import java.util.*;
 import java.util.function.*;
-/** MySQL 8 实现：聚合快照 + 同步目录读投影 + 筛选索引 + 唯一认领；支持 DataSource 连接池与读写锁分离。 */
+/** MySQL 8 实现：聚合快照（含敏感聚合 AES-256-GCM 信封加密）+ 同步目录读投影 + 筛选索引 + 唯一认领；支持 DataSource 连接池与读写锁分离。 */
 public final class JdbcUnitOfWork implements UnitOfWork {
     @FunctionalInterface
     public interface ConnectionFactory {
@@ -17,20 +18,34 @@ public final class JdbcUnitOfWork implements UnitOfWork {
     }
     private final ConnectionFactory factory;
     private final Codec codec;
+    private final AggregateEnvelopeCipher cipher;
     private final AutoCloseable closer;
     public JdbcUnitOfWork(ConnectionFactory factory, Codec codec) {
-        this(factory, codec, null);
+        this(factory, codec, AggregateEnvelopeCipher.defaultDevCipher(codec), null);
     }
     public JdbcUnitOfWork(ConnectionFactory factory, Codec codec, AutoCloseable closer) {
-        this.factory = factory;
-        this.codec = codec;
+        this(factory, codec, AggregateEnvelopeCipher.defaultDevCipher(codec), closer);
+    }
+    public JdbcUnitOfWork(ConnectionFactory factory, Codec codec, AggregateEnvelopeCipher cipher,
+            AutoCloseable closer) {
+        this.factory = Objects.requireNonNull(factory, "factory");
+        this.codec = Objects.requireNonNull(codec, "codec");
+        this.cipher = Objects.requireNonNull(cipher, "cipher");
         this.closer = closer;
     }
     public JdbcUnitOfWork(DataSource dataSource, Codec codec) {
-        this(dataSource::getConnection, codec, dataSource instanceof AutoCloseable c ? c : null);
+        this(dataSource::getConnection, codec, AggregateEnvelopeCipher.defaultDevCipher(codec),
+                dataSource instanceof AutoCloseable c ? c : null);
+    }
+    public JdbcUnitOfWork(DataSource dataSource, Codec codec, AggregateEnvelopeCipher cipher) {
+        this(dataSource::getConnection, codec, cipher, dataSource instanceof AutoCloseable c ? c : null);
     }
     public JdbcUnitOfWork(String url, String username, String password, Codec codec) {
-        this(() -> DriverManager.getConnection(url, username, password), codec, null);
+        this(() -> DriverManager.getConnection(url, username, password), codec,
+                AggregateEnvelopeCipher.defaultDevCipher(codec), null);
+    }
+    public JdbcUnitOfWork(String url, String username, String password, Codec codec, AggregateEnvelopeCipher cipher) {
+        this(() -> DriverManager.getConnection(url, username, password), codec, cipher, null);
     }
     private static final int MAX_DEADLOCK_RETRIES = 3;
     @Override
@@ -116,6 +131,124 @@ public final class JdbcUnitOfWork implements UnitOfWork {
             return false;
         }
     }
+    private static final int MAX_REENCRYPT_CAS_ATTEMPTS = 3;
+    @Override
+    public String activeEncryptionKeyId() {
+        return cipher.activeKeyId();
+    }
+    @Override
+    public int reencryptSensitiveAggregates(int batchLimit) {
+        if (batchLimit <= 0)
+            throw new IllegalArgumentException("batchLimit must be > 0");
+        List<String> sensitiveTypes = AggregateEnvelopeCipher.SENSITIVE_TYPES.stream().sorted().toList();
+        String placeholders = String.join(",", Collections.nCopies(sensitiveTypes.size(), "?"));
+        String selectSql = "SELECT aggregate_type, aggregate_id, version, payload FROM aggregate_snapshot "
+                + "WHERE aggregate_type IN (" + placeholders + ") "
+                + "AND (aggregate_type > ? OR (aggregate_type = ? AND aggregate_id > ?)) "
+                + "AND NOT COALESCE("
+                + "JSON_UNQUOTE(JSON_EXTRACT(payload, '$._enc')) = 'AES-256-GCM' "
+                + "AND JSON_EXTRACT(payload, '$.v') = 1 "
+                + "AND JSON_UNQUOTE(JSON_EXTRACT(payload, '$.kid')) = ?, FALSE) "
+                + "ORDER BY aggregate_type, aggregate_id LIMIT ?";
+        String rereadSql = "SELECT version, payload FROM aggregate_snapshot WHERE aggregate_type=? AND aggregate_id=?";
+        String updateSql = "UPDATE aggregate_snapshot SET payload=? "
+                + "WHERE aggregate_type=? AND aggregate_id=? AND version=?";
+        int pageSize = Math.min(Math.max(batchLimit, 64), 500);
+        String cursorType = "";
+        String cursorId = "";
+        int updatedTotal = 0;
+        while (updatedTotal < batchLimit) {
+            record Candidate(String type, String id, long version, String payload) {}
+            var rows = new ArrayList<Candidate>(pageSize);
+            try (var conn = factory.open()) {
+                conn.setAutoCommit(true);
+                conn.setReadOnly(false);
+                try (var sel = conn.prepareStatement(selectSql)) {
+                    int idx = 1;
+                    for (String t : sensitiveTypes)
+                        sel.setString(idx++, t);
+                    sel.setString(idx++, cursorType);
+                    sel.setString(idx++, cursorType);
+                    sel.setString(idx++, cursorId);
+                    sel.setString(idx++, cipher.activeKeyId());
+                    sel.setInt(idx, pageSize);
+                    try (var rs = sel.executeQuery()) {
+                        while (rs.next())
+                            rows.add(new Candidate(rs.getString(1), rs.getString(2), rs.getLong(3), rs.getString(4)));
+                    }
+                }
+                if (rows.isEmpty())
+                    break;
+                try (var upd = conn.prepareStatement(updateSql);
+                        var reread = conn.prepareStatement(rereadSql)) {
+                    for (Candidate row : rows) {
+                        cursorType = row.type();
+                        cursorId = row.id();
+                        Class<? extends Aggregate> typeClass = AggregateTypes.type(row.type());
+                        long currentVersion = row.version();
+                        String currentPayload = row.payload();
+                        boolean settled = false;
+                        for (int casAttempt = 1; casAttempt <= MAX_REENCRYPT_CAS_ATTEMPTS; casAttempt++) {
+                            if (!cipher.needsReencryption(currentPayload)) {
+                                settled = true;
+                                break;
+                            }
+                            String plainJson = cipher.decryptIfNeeded(row.type(), row.id(), currentPayload);
+                            Aggregate verified = codec.decodeSnapshot(plainJson, typeClass);
+                            if (!verified.id().equals(row.id()))
+                                throw new IllegalStateException(AggregateEnvelopeCipher.FAILURE_CODE);
+                            String reencrypted = cipher.encrypt(row.type(), row.id(), plainJson);
+                            upd.setString(1, reencrypted);
+                            upd.setString(2, row.type());
+                            upd.setString(3, row.id());
+                            upd.setLong(4, currentVersion);
+                            if (upd.executeUpdate() == 1) {
+                                updatedTotal++;
+                                settled = true;
+                                break;
+                            }
+                            reread.setString(1, row.type());
+                            reread.setString(2, row.id());
+                            try (var latestRs = reread.executeQuery()) {
+                                if (!latestRs.next()) {
+                                    settled = true;
+                                    break;
+                                }
+                                currentVersion = latestRs.getLong(1);
+                                currentPayload = latestRs.getString(2);
+                            }
+                            if (!cipher.needsReencryption(currentPayload)) {
+                                settled = true;
+                                break;
+                            }
+                        }
+                        if (!settled)
+                            throw new IllegalStateException(AggregateEnvelopeCipher.REENCRYPT_CONFLICT_CODE);
+                        if (updatedTotal >= batchLimit)
+                            break;
+                    }
+                }
+            } catch (SQLException e) {
+                throw sqlError(e);
+            }
+            if (rows.size() < pageSize)
+                break;
+        }
+        return updatedTotal;
+    }
+    private <T extends Aggregate> T decodeAggregate(Class<T> type, String typeName, String aggregateId,
+            String rawPayload) {
+        String plainJson = cipher.decryptIfNeeded(typeName, aggregateId, rawPayload);
+        T decoded = codec.decodeSnapshot(plainJson, type);
+        if (!decoded.id().equals(aggregateId))
+            throw new IllegalStateException(AggregateEnvelopeCipher.FAILURE_CODE);
+        return decoded;
+    }
+    private String encodeAggregate(Aggregate a) {
+        String typeName = AggregateTypes.name(a.getClass());
+        String plainJson = codec.encode(a);
+        return cipher.isSensitiveType(typeName) ? cipher.encrypt(typeName, a.id(), plainJson) : plainJson;
+    }
     @Override
     public void close() {
         if (closer != null)
@@ -143,12 +276,15 @@ public final class JdbcUnitOfWork implements UnitOfWork {
             this.locking = locking;
         }
         private <T extends Aggregate> Optional<T> peek(Class<T> type, String id) throws SQLException {
+            String typeName = AggregateTypes.name(type);
             try (var p = c.prepareStatement(
                     "SELECT payload FROM aggregate_snapshot WHERE aggregate_type=? AND aggregate_id=?")) {
-                p.setString(1, AggregateTypes.name(type));
+                p.setString(1, typeName);
                 p.setString(2, id);
                 try (var r = p.executeQuery()) {
-                    return r.next() ? Optional.of(codec.decodeSnapshot(r.getString(1), type)) : Optional.empty();
+                    return r.next()
+                            ? Optional.of(decodeAggregate(type, typeName, id, r.getString(1)))
+                            : Optional.empty();
                 }
             }
         }
@@ -162,13 +298,16 @@ public final class JdbcUnitOfWork implements UnitOfWork {
             return selectById(type, id, true);
         }
         private <T extends Aggregate> Optional<T> selectById(Class<T> type, String id, boolean forUpdate) {
+            String typeName = AggregateTypes.name(type);
             String sql = "SELECT payload FROM aggregate_snapshot WHERE aggregate_type=? AND aggregate_id=?"
                     + (forUpdate ? " FOR UPDATE" : "");
             try (var p = c.prepareStatement(sql)) {
-                p.setString(1, AggregateTypes.name(type));
+                p.setString(1, typeName);
                 p.setString(2, id);
                 try (var r = p.executeQuery()) {
-                    return r.next() ? Optional.of(codec.decodeSnapshot(r.getString(1), type)) : Optional.empty();
+                    return r.next()
+                            ? Optional.of(decodeAggregate(type, typeName, id, r.getString(1)))
+                            : Optional.empty();
                 }
             } catch (SQLException e) {
                 throw sqlError(e);
@@ -198,8 +337,10 @@ public final class JdbcUnitOfWork implements UnitOfWork {
                     for (int i = 0; i < chunk.size(); i++)
                         p.setString(i + 2, chunk.get(i));
                     try (var r = p.executeQuery()) {
-                        while (r.next())
-                            fetched.put(r.getString(1), codec.decodeSnapshot(r.getString(2), type));
+                        while (r.next()) {
+                            String rowId = r.getString(1);
+                            fetched.put(rowId, decodeAggregate(type, typeName, rowId, r.getString(2)));
+                        }
                     }
                 } catch (SQLException e) {
                     throw sqlError(e);
@@ -214,9 +355,11 @@ public final class JdbcUnitOfWork implements UnitOfWork {
             return Collections.unmodifiableMap(ordered);
         }
         public <T extends Aggregate> List<T> query(Class<T> type, Query q) {
-            StringBuilder sql = new StringBuilder("SELECT payload FROM aggregate_snapshot WHERE aggregate_type=?");
+            String typeName = AggregateTypes.name(type);
+            StringBuilder sql = new StringBuilder(
+                    "SELECT aggregate_id, payload FROM aggregate_snapshot WHERE aggregate_type=?");
             var args = new ArrayList<String>();
-            args.add(AggregateTypes.name(type));
+            args.add(typeName);
             if (q.ownerId() != null) {
                 sql.append(" AND owner_id=?");
                 args.add(q.ownerId());
@@ -241,7 +384,7 @@ public final class JdbcUnitOfWork implements UnitOfWork {
                 try (var r = p.executeQuery()) {
                     var out = new ArrayList<T>();
                     while (r.next())
-                        out.add(codec.decodeSnapshot(r.getString(1), type));
+                        out.add(decodeAggregate(type, typeName, r.getString(1), r.getString(2)));
                     return out;
                 }
             } catch (SQLException e) {
@@ -311,7 +454,7 @@ public final class JdbcUnitOfWork implements UnitOfWork {
                 p.setString(2, a.merchantId());
                 p.setString(3, a.state());
                 p.setLong(4, a.version());
-                p.setString(5, codec.encode(a));
+                p.setString(5, encodeAggregate(a));
                 p.setInt(6, AggregateTypes.PAYLOAD_SCHEMA_VERSION);
                 p.setString(7, AggregateTypes.name(a.getClass()));
                 p.setString(8, a.id());
