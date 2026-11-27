@@ -30,6 +30,11 @@ window.MARKET_CONTRACTS = {
         "$ref": "#/components/schemas/CommandsAfterSalesId"
       }
     },
+    "appointment.cancel": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsAppointmentId"
+      }
+    },
     "appointment.reply": {
       "schema": {
         "$ref": "#/components/schemas/CommandsAppointmentReply"
@@ -611,6 +616,18 @@ window.MARKET_CONTRACTS = {
         "lotId",
         "requestedAt",
         "message"
+      ],
+      "type": "object"
+    },
+    "CommandsAppointmentId": {
+      "additionalProperties": false,
+      "properties": {
+        "appointmentId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "appointmentId"
       ],
       "type": "object"
     },
@@ -1841,6 +1858,10 @@ window.MARKET_CONTRACTS = {
       "properties": {
         "afterSalesId": {
           "type": "string"
+        },
+        "approved": {
+          "nullable": true,
+          "type": "boolean"
         },
         "note": {
           "type": "string"

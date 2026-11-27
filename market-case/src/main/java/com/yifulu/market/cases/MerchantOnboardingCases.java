@@ -342,12 +342,10 @@ public final class MerchantOnboardingCases {
                 tx -> s.merchant(tx, actor, command.merchantId(), "merchant.staff.manage"),
                 tx -> {
                     Set<String> desiredRoles = command.roles() == null ? Set.of() : Set.copyOf(command.roles());
+                    var targetUser = tx.getForUpdate(
+                            com.yifulu.market.domain.identity.UserAccount.class, command.userId());
                     if (!desiredRoles.isEmpty()) {
-                        var targetUser = tx.getForUpdate(
-                                com.yifulu.market.domain.identity.UserAccount.class, command.userId());
                         require(targetUser.enabled(), "ACCOUNT_DISABLED");
-                    } else {
-                        s.user(tx, new Actor(command.userId()));
                     }
                     var merchant = tx.get(Merchant.class, command.merchantId());
                     require(!Set.of("REJECTED", "SUSPENDED").contains(merchant.state()), "MERCHANT_NOT_ACTIVE");

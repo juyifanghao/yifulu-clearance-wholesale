@@ -2,6 +2,7 @@ package com.yifulu.market.domain.quotation;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.types.*;
 import java.time.Instant;
+import java.util.Set;
 import static com.yifulu.market.types.BusinessException.require;
 /** 一次报价绑定买家、批次/披露版本、销售模式、数量与含义明确的商品总价，不含运费。 */
 public record Quotation(String id, long version, String ownerId, String merchantId, String lotId, long lotVersion,
@@ -36,7 +37,7 @@ public record Quotation(String id, long version, String ownerId, String merchant
                 goodsTotalCents, message, "CONSUMED", expiresAt, order);
     }
     public Quotation withdraw() {
-        require(state.equals("ISSUED") || state.equals("ACCEPTED"), "INVALID_QUOTE_STATE");
+        require(Set.of("REQUESTED", "ISSUED", "ACCEPTED").contains(state), "INVALID_QUOTE_STATE");
         return new Quotation(id, version + 1, ownerId, merchantId, lotId, lotVersion, saleMode, quantity,
                 goodsTotalCents, message, "WITHDRAWN", expiresAt, null);
     }

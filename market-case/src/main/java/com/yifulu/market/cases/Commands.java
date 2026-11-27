@@ -134,6 +134,7 @@ public final class Commands {
     public record QuoteId(String quotationId) {}
     public record AppointmentCreate(String lotId, Instant requestedAt, String message) {}
     public record AppointmentReply(String appointmentId, String reply, boolean accept) {}
+    public record AppointmentId(String appointmentId) {}
     public record Selection(String listingId, int quantity, String quotationId) {}
     public record Preview(List<Selection> selections, Delivery delivery, String pickupPointId, Boolean fromCart) {
         public Preview(List<Selection> selections, Delivery delivery, String pickupPointId) {
@@ -180,7 +181,11 @@ public final class Commands {
     public record AfterSalesDispute(String afterSalesId, String reason) {}
     public record AfterSalesId(String afterSalesId) {}
     public record ReturnGoods(String afterSalesId, String carrier, String trackingNo) {}
-    public record ReturnInspect(String afterSalesId, String note) {}
+    public record ReturnInspect(String afterSalesId, Boolean approved, String note) {
+        public ReturnInspect(String afterSalesId, String note) {
+            this(afterSalesId, Boolean.TRUE, note);
+        }
+    }
     public record LatePaymentRefund(String orderId, String reason) {}
     public record RefundConfirm(String refundId, String externalReference, long amountCents, Instant refundedAt) {
         public RefundConfirm(String refundId, String externalReference, long amountCents) {

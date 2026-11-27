@@ -325,10 +325,13 @@ public final class PaymentCases {
             tx.claim("orderSupplierDispatch", claimKey, dispatchId);
             var dispatchLines = new ArrayList<FulfillmentDispatch.DispatchLine>();
             for (var line : entry.getValue()) {
-                Long cost = order.scene().equals("CLEARANCE")
-                        ? tx.find(ClearanceLot.class, line.stockId()).map(ClearanceLot::supplierCostCents).orElse(null)
-                        : tx.find(WholesaleOffer.class, line.stockId()).map(WholesaleOffer::supplierCostCents)
-                                .orElse(null);
+                Long cost = line.supplierCostCents() != null
+                        ? line.supplierCostCents()
+                        : (order.scene().equals("CLEARANCE")
+                                ? tx.find(ClearanceLot.class, line.stockId()).map(ClearanceLot::supplierCostCents)
+                                        .orElse(null)
+                                : tx.find(WholesaleOffer.class, line.stockId()).map(WholesaleOffer::supplierCostCents)
+                                        .orElse(null));
                 dispatchLines.add(new FulfillmentDispatch.DispatchLine(
                         line.lineId(), line.listingId(), line.title(), line.supplierSkuCode(), line.quantity(), cost));
             }

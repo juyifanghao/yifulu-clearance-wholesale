@@ -7,6 +7,7 @@ const ALL = Object.freeze([
   "aftersales.return",
   "aftersales.review",
   "aftersales.withdraw",
+  "appointment.cancel",
   "appointment.reply",
   "appointment.request",
   "cart.batchChange",

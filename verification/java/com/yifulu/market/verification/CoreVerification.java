@@ -491,12 +491,8 @@ public final class CoreVerification {
         test("T029 mixed_units_not_added", f -> {
             var p = f.listings.mixed(SELLER, f.key(),
                     new Commands.MixedCreate(f.merchant.id(), "QUANTITY", 2, true, "件"));
-            var x = f.offer(1, 1, 100, p.id(), "件");
-            var y = f.offer(1, 1, 100, p.id(), "箱");
-            reject("MIXED_UNIT_MISMATCH",
-                    () -> f.checkout.preview(BUYER, f.key(), new Commands.Preview(
-                            List.of(new Commands.Selection(x.id(), 1, ""), new Commands.Selection(y.id(), 1, "")),
-                            delivery("SHIP"))));
+            f.offer(1, 1, 100, p.id(), "件");
+            reject("MIXED_UNIT_MISMATCH", () -> f.offer(1, 1, 100, p.id(), "箱"));
         });
         test("T030 mixed_amount_excludes_freight", f -> {
             var p = f.listings.mixed(SELLER, f.key(),
@@ -5369,12 +5365,9 @@ public final class CoreVerification {
                     new Commands.MixedCreate(f.merchant.id(), "QUANTITY", 5, true, "件"));
             var waiveSkuA = f.offer(6, 2, 100, mixWaive.id(), "件");
             var waiveSkuB = f.offer(6, 1, 100, mixWaive.id(), "件");
-            var mismatchedUnitSku = f.offer(6, 2, 100, mixWaive.id(), "箱");
+            reject("MIXED_UNIT_MISMATCH", () -> f.offer(6, 2, 100, mixWaive.id(), "箱"));
             reject("INVALID_PURCHASE_STEP",
                     () -> f.cart.cart(BUYER, f.key(), new Commands.CartChange(waiveSkuA.id(), 3, 2L)));
-            // P2-1: QUANTITY MixedBatchPolicy("件") must NOT waive SKU minimum for mismatched unit ("箱")
-            reject("BELOW_MINIMUM",
-                    () -> f.cart.cart(BUYER, f.key(), new Commands.CartChange(mismatchedUnitSku.id(), 2, 2L)));
             var mixCart = f.cart.batchCart(BUYER, f.key(), new Commands.CartBatchChange(List.of(
                     new Commands.CartItemMutation(waiveSkuA.id(), 2, null, true),
                     new Commands.CartItemMutation(waiveSkuB.id(), 3, null, true)), 2L));
