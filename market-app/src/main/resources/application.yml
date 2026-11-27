@@ -6,6 +6,13 @@ server:
 spring:
   application:
     name: yifulu-clearance-wholesale
+  mvc:
+    formcontent:
+      filter:
+        enabled: false
+  servlet:
+    multipart:
+      enabled: false
   jackson:
     deserialization:
       fail-on-unknown-properties: true

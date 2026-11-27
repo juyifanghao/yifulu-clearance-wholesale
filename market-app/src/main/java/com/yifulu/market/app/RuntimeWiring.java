@@ -20,6 +20,7 @@ public final class RuntimeWiring implements AutoCloseable {
     public final CaseSupport support;
     public final IdentityCases identity;
     public final ApiRouter router;
+    public final TrustedProxyResolver proxyResolver;
     public final ReliabilityJobs jobs;
     public final WechatPaymentCases wechat;
     public final WechatShippingSyncCases wechatShipping;
@@ -54,6 +55,7 @@ public final class RuntimeWiring implements AutoCloseable {
             throw new IllegalArgumentException("Set PICKUP_SECRET (32+ random characters)");
         var clock = Clock.systemUTC();
         this.log = logOverride != null ? logOverride : new StructuredJsonLogger(clock, System.err::println);
+        this.proxyResolver = TrustedProxyResolver.fromEnvironment(env);
         var codec = new RecordJsonCodec();
         var security = new SecurityAdapter(secret);
         Path dataDir = Path.of(env.getOrDefault("DATA_DIR", "./runtime-data"));

@@ -95,6 +95,12 @@ class MarketApplicationTests {
     @Autowired
     MarketConfiguration.JobRunner jobRunner;
 
+    @Autowired
+    MarketController marketController;
+
+    @Autowired
+    org.springframework.context.ApplicationContext appContext;
+
     @Test
     void healthActuatorProbesConsoleHeadersAndJobRunnerWechatShippingSweep() throws Exception {
         HttpClient client = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build();
@@ -239,5 +245,150 @@ class MarketApplicationTests {
             logbackLogger.detachAppender(listAppender);
             listAppender.stop();
         }
+    }
+
+    @Test
+    void preBodyReadUploadAuthRejectsInvalidBearerBeforeReadingLargeBodyAndEnforces413OnNonUpload() throws Exception {
+        HttpClient client = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build();
+        String base = "http://127.0.0.1:" + port;
+
+        // 1) 真实 HTTP 验证：伪造 Bearer 令牌携带 1,000,000 字节请求体访问 evidence.upload 返回 401 UNAUTHORIZED（绝非 413 或放行）
+        byte[] oneMegabytePayload = ("{\"mediaType\":\"image/png\",\"purpose\":\"AFTERSALES\",\"base64\":\""
+                + "A".repeat(1_000_000) + "\"}").getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        var unauthUploadRes = client.send(
+                HttpRequest.newBuilder(URI.create(base + "/api/commands/evidence.upload"))
+                        .header("Content-Type", "application/json")
+                        .header("Authorization", "Bearer fake-invalid-token")
+                        .header("Idempotency-Key", "idem-fake-upload-1mb")
+                        .header("X-Request-Id", "req-upload-unauth-401")
+                        .POST(HttpRequest.BodyPublishers.ofByteArray(oneMegabytePayload))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertEquals(401, unauthUploadRes.statusCode());
+        assertTrue(unauthUploadRes.body().contains("\"code\":\"UNAUTHORIZED\""));
+        assertEquals("req-upload-unauth-401", unauthUploadRes.headers().firstValue("X-Request-Id").orElse(""));
+        assertEquals("no-store", unauthUploadRes.headers().firstValue("Cache-Control").orElse(""));
+        assertEquals("nosniff", unauthUploadRes.headers().firstValue("X-Content-Type-Options").orElse(""));
+
+        // 2) 真实 HTTP 验证：非上传路由 /api/auth/login 携带 300,000 字节请求体立即返回 413 REQUEST_TOO_LARGE
+        byte[] oversizedLoginPayload = ("{\"login\":\"" + "x".repeat(300_000) + "\",\"password\":\"secret\"}")
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        var tooLargeLoginRes = client.send(
+                HttpRequest.newBuilder(URI.create(base + "/api/auth/login"))
+                        .header("Content-Type", "application/json")
+                        .header("X-Request-Id", "req-login-oversize-413")
+                        .POST(HttpRequest.BodyPublishers.ofByteArray(oversizedLoginPayload))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertEquals(413, tooLargeLoginRes.statusCode());
+        assertTrue(tooLargeLoginRes.body().contains("\"code\":\"REQUEST_TOO_LARGE\""));
+        assertEquals("req-login-oversize-413", tooLargeLoginRes.headers().firstValue("X-Request-Id").orElse(""));
+        assertEquals("no-store", tooLargeLoginRes.headers().firstValue("Cache-Control").orElse(""));
+        assertEquals("nosniff", tooLargeLoginRes.headers().firstValue("X-Content-Type-Options").orElse(""));
+
+        // 2b) P0 防绕过验证：禁用 FormContentFilter 与 MultipartAutoConfiguration 后，
+        // PUT application/x-www-form-urlencoded (300KB) 与 POST multipart/form-data (1MB / 300KB) 绝不提前解析大包体
+        assertTrue(appContext.getBeansOfType(org.springframework.web.filter.FormContentFilter.class).isEmpty(),
+                "FormContentFilter must be disabled so PUT/PATCH form bodies cannot be buffered before MarketController");
+        byte[] formPutBody = ("field=" + "F".repeat(300_000)).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        var putFormRes = client.send(
+                HttpRequest.newBuilder(URI.create(base + "/api/commands/evidence.upload"))
+                        .header("Content-Type", "application/x-www-form-urlencoded")
+                        .PUT(HttpRequest.BodyPublishers.ofByteArray(formPutBody))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertEquals(413, putFormRes.statusCode());
+        assertTrue(putFormRes.body().contains("\"code\":\"REQUEST_TOO_LARGE\""));
+
+        byte[] multipart1Mb = ("-----test\r\nContent-Disposition: form-data; name=\"file\"\r\n\r\n"
+                + "M".repeat(1_000_000) + "\r\n-----test--\r\n").getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        var multipartUploadUnauth = client.send(
+                HttpRequest.newBuilder(URI.create(base + "/api/commands/evidence.upload"))
+                        .header("Content-Type", "multipart/form-data; boundary=---test")
+                        .POST(HttpRequest.BodyPublishers.ofByteArray(multipart1Mb))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertEquals(401, multipartUploadUnauth.statusCode());
+        assertTrue(multipartUploadUnauth.body().contains("\"code\":\"UNAUTHORIZED\""));
+
+        byte[] multipart300Kb = ("-----test\r\nContent-Disposition: form-data; name=\"login\"\r\n\r\n"
+                + "L".repeat(300_000) + "\r\n-----test--\r\n").getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        var multipartLogin413 = client.send(
+                HttpRequest.newBuilder(URI.create(base + "/api/auth/login"))
+                        .header("Content-Type", "multipart/form-data; boundary=---test")
+                        .POST(HttpRequest.BodyPublishers.ofByteArray(multipart300Kb))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertEquals(413, multipartLogin413.statusCode());
+        assertTrue(multipartLogin413.body().contains("\"code\":\"REQUEST_TOO_LARGE\""));
+
+        // 3) 零字节流读取探针验证：MarketController 在前置鉴权失败或 Content-Length 超限时绝不触碰 getInputStream() 且带 Connection: close
+        var streamTouches = new AtomicInteger();
+        var unauthServletReq = zeroReadGuardRequest("POST", "/api/commands/evidence.upload", 1_000_000L,
+                "127.0.0.1", Map.of("Authorization", "Bearer fake-invalid-token", "Content-Length", "1000000"),
+                streamTouches);
+        var directUnauth = marketController.handle(unauthServletReq);
+        assertEquals(401, directUnauth.getStatusCode().value());
+        assertEquals("close", directUnauth.getHeaders().getFirst(org.springframework.http.HttpHeaders.CONNECTION));
+        assertEquals(0, streamTouches.get(), "getInputStream() must NEVER be called for unauthenticated upload");
+
+        var oversizeUploadReq = zeroReadGuardRequest("POST", "/api/commands/evidence.upload", 4_000_001L,
+                "127.0.0.1", Map.of("Authorization", "Bearer fake-invalid-token", "Content-Length", "4000001"),
+                streamTouches);
+        var directUpload413 = marketController.handle(oversizeUploadReq);
+        assertEquals(413, directUpload413.getStatusCode().value());
+        assertEquals("close", directUpload413.getHeaders().getFirst(org.springframework.http.HttpHeaders.CONNECTION));
+        assertEquals(0, streamTouches.get(), "getInputStream() must NEVER be called when Content-Length > 4MB");
+
+        var oversizeNonUploadReq = zeroReadGuardRequest("POST", "/api/auth/login", 300_000L,
+                "127.0.0.1", Map.of("Content-Length", "300000"), streamTouches);
+        var directLogin413 = marketController.handle(oversizeNonUploadReq);
+        assertEquals(413, directLogin413.getStatusCode().value());
+        assertEquals("close", directLogin413.getHeaders().getFirst(org.springframework.http.HttpHeaders.CONNECTION));
+        assertEquals(0, streamTouches.get(), "getInputStream() must NEVER be called when Content-Length > 256KB");
+
+        // 4) 合法会话正常完成 evidence.upload HTTP 调用
+        var validSession = runtime.identity.register("spring_upload_user", "StrongUploadPass!123");
+        String pngBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jF1kAAAAASUVORK5CYII=";
+        String validUploadJson = "{\"mediaType\":\"image/png\",\"base64\":\"" + pngBase64
+                + "\",\"purpose\":\"AFTERSALES\"}";
+        var okUploadRes = client.send(
+                HttpRequest.newBuilder(URI.create(base + "/api/commands/evidence.upload"))
+                        .header("Content-Type", "application/json")
+                        .header("Authorization", "Bearer " + validSession.token())
+                        .header("Idempotency-Key", "idem-valid-upload-spring")
+                        .POST(HttpRequest.BodyPublishers.ofString(validUploadJson))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, okUploadRes.statusCode());
+        assertTrue(okUploadRes.body().contains("\"purpose\":\"AFTERSALES\""));
+    }
+
+    private static jakarta.servlet.http.HttpServletRequest zeroReadGuardRequest(String method, String uri,
+            long contentLength, String remoteAddr, Map<String, String> headers, AtomicInteger streamTouches) {
+        var ciHeaders = new java.util.TreeMap<String, String>(String.CASE_INSENSITIVE_ORDER);
+        ciHeaders.putAll(headers);
+        return (jakarta.servlet.http.HttpServletRequest) java.lang.reflect.Proxy.newProxyInstance(
+                MarketApplicationTests.class.getClassLoader(),
+                new Class<?>[]{jakarta.servlet.http.HttpServletRequest.class},
+                (proxy, m, args) -> switch (m.getName()) {
+                    case "getMethod" -> method;
+                    case "getRequestURI" -> uri;
+                    case "getQueryString" -> null;
+                    case "getRemoteAddr" -> remoteAddr;
+                    case "getContentLengthLong" -> contentLength;
+                    case "getContentLength" -> contentLength > Integer.MAX_VALUE ? -1 : (int) contentLength;
+                    case "getHeaderNames" -> java.util.Collections.enumeration(ciHeaders.keySet());
+                    case "getHeader" -> ciHeaders.get((String) args[0]);
+                    case "getHeaders" -> {
+                        String val = ciHeaders.get((String) args[0]);
+                        yield java.util.Collections.enumeration(val == null ? List.of() : List.of(val));
+                    }
+                    case "getInputStream" -> {
+                        streamTouches.incrementAndGet();
+                        throw new AssertionError("ServletInputStream should not be accessed before preflight passes");
+                    }
+                    default -> throw new UnsupportedOperationException("Unexpected call: " + m.getName());
+                });
     }
 }
