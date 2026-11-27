@@ -75,7 +75,8 @@ public final class RuntimeWiring implements AutoCloseable {
                     env.get("FUNDS_APPROVAL_REF"), env.get("CATEGORY_APPROVAL_REF"),
                     Duration.ofMinutes(Long.parseLong(env.getOrDefault("RESERVATION_MINUTES", "30"))),
                     Duration.ofMinutes(5), Duration.ofDays(7),
-                    Duration.ofMinutes(Long.parseLong(env.getOrDefault("BANK_RESERVATION_TTL_MINUTES", "4320"))));
+                    Duration.ofMinutes(Long.parseLong(env.getOrDefault("BANK_RESERVATION_TTL_MINUTES", "4320"))),
+                    Duration.ofMinutes(Long.parseLong(env.getOrDefault("BANK_VOUCHER_UPLOAD_TTL_MINUTES", "1440"))));
             support = new CaseSupport(uow, codec, security, clock, settings, this.log);
             var authorization = new AuthorizationCases(support);
             identity = new IdentityCases(support,

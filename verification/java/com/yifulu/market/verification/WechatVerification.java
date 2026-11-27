@@ -2,6 +2,7 @@ package com.yifulu.market.verification;
 import com.yifulu.market.cases.*;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.domain.identity.*;
+import com.yifulu.market.domain.inventory.*;
 import com.yifulu.market.domain.payment.*;
 import com.yifulu.market.domain.trade.*;
 import com.yifulu.market.infrastructure.integration.*;
@@ -13,6 +14,7 @@ import java.nio.file.*;
 import java.time.*;
 import java.util.*;
 import java.util.concurrent.atomic.*;
+import java.util.function.*;
 import javax.crypto.*;
 import javax.crypto.spec.*;
 import static com.yifulu.market.verification.CoreVerification.*;
@@ -706,6 +708,195 @@ public final class WechatVerification {
             eq(lateDone.requestedBy(), FINANCE.userId());
             eq(lateDone.authorizedBy(), FINANCE_CHECKER.userId());
             yes(lateDone.authorizedAt() != null);
+        });
+        test("W037_pr51_real_gateway_unprepaid_404_closes_safely_while_inflight_or_5xx_holds_stock", f -> {
+            wechatUser(f);
+            var account = new WechatV3Gateway.Account("a_w037", f.merchant.id(), f.merchant.payeeRef(), "DIRECT",
+                    "wx-new", "", "1900000001", "", "SERIAL", tmp.resolve("merchant.pem").toString(), "WX_KEY",
+                    Map.of("PUB_KEY_ID_TEST", tmp.resolve("provider.pem").toString()),
+                    "https://example.invalid/api/wechat/notify/a_w037",
+                    "https://example.invalid/api/wechat/notify/a_w037", "TEST-CONTRACT-NOT-REAL-APPROVAL");
+            var wireRef = new AtomicReference<WechatV3Gateway.Wire>();
+            var gw = new WechatV3Gateway(List.of(account), Map.of("WX_KEY", APIKEY, "WECHAT_APP_ID", "wx-new"), JSON,
+                    f.time, (m, path, h, b) -> wireRef.get().send(m, path, h, b));
+            var pay = new PaymentCases(f.s, gw);
+            var wx = new WechatPaymentCases(f.s, pay, f.after, gw);
+            var jobs = new ReliabilityJobs(f.s, pay);
+            yes(!wx.simulator());
+            BiFunction<Integer, String, WechatV3Gateway.WireResponse> signedAtClock = (status, body) -> {
+                String ts = Long.toString(f.time.instant().getEpochSecond());
+                String nonce = "nonce-w036";
+                String sig = WechatV3Crypto.sign(providerKey.getPrivate(), ts + "\n" + nonce + "\n" + body + "\n");
+                return new WechatV3Gateway.WireResponse(status,
+                        Map.of("wechatpay-serial", "PUB_KEY_ID_TEST", "wechatpay-timestamp", ts, "wechatpay-nonce",
+                                nonce, "wechatpay-signature", sig),
+                        body);
+            };
+            String notExistBody = "{\"code\":\"ORDERNOTEXIST\",\"message\":\"订单不存在\"}";
+
+            // 1) 从未发起 prepay 的真实网关微信支付单到期进入 CLOSING：未签名 404 拒绝放库，验签通过的 404 双重确认后安全取消并释放锁库
+            var offer = f.offer(1, 1, 5);
+            var o1 = f.order(offer.id(), 2);
+            eq(f.get(InventoryItem.class, offer.id()).available(), 3);
+            eq(f.get(InventoryItem.class, offer.id()).reserved(), 2);
+            var p1 = pay.create(BUYER, f.key(), new Commands.PaymentCreate(o1.id(), "WECHAT"));
+            eq(p1.prepayRequestedAt(), null);
+            f.time.add(1801);
+            jobs.expire();
+            eq(f.get(TradeOrder.class, o1.id()).state(), "CLOSING");
+            eq(f.get(StockReservation.class, o1.id()).state(), "RESERVED");
+
+            wireRef.set((m, path, h, b) -> new WechatV3Gateway.WireResponse(404, Map.of(), notExistBody));
+            reject("WECHAT_SIGNATURE_INVALID", () -> wx.close(BUYER, p1.id()));
+            eq(f.get(TradeOrder.class, o1.id()).state(), "CLOSING");
+            eq(f.get(StockReservation.class, o1.id()).state(), "RESERVED");
+
+            wireRef.set((m, path, h, b) -> signedAtClock.apply(404, notExistBody));
+            var s1 = wx.sweep();
+            eq(s1.get("checked"), 1);
+            eq(s1.get("failures"), 0);
+            eq(f.get(TradeOrder.class, o1.id()).state(), "CANCELLED");
+            eq(f.get(PaymentOrder.class, p1.id()).state(), "CLOSED");
+            eq(f.get(StockReservation.class, o1.id()).state(), "RELEASED");
+            eq(f.get(InventoryItem.class, offer.id()).available(), 5);
+            eq(f.get(InventoryItem.class, offer.id()).reserved(), 0);
+
+            // 2) 已调用 prepare（含外呼超时前已先落库 prepayRequestedAt）：10s (<120s) 在途窗口内遇 404 拒绝关单保库存；
+            //    推进 +121s 后遇 502/网络故障仍保库存，收到验签 404 双重确认后安全收口释放库存
+            var o2 = f.order(offer.id(), 2);
+            var p2 = pay.create(BUYER, f.key(), new Commands.PaymentCreate(o2.id(), "WECHAT"));
+            Instant prepayAt = f.time.instant();
+            wireRef.set((m, path, h, b) -> {
+                throw new BusinessException("WECHAT_RESULT_UNKNOWN");
+            });
+            reject("WECHAT_RESULT_UNKNOWN", () -> wx.prepare(BUYER, p2.id()));
+            eq(f.get(PaymentOrder.class, p2.id()).prepayRequestedAt(), prepayAt);
+
+            pay.cancel(BUYER, f.key(), new Commands.OrderId(o2.id()));
+            eq(f.get(TradeOrder.class, o2.id()).state(), "CLOSING");
+            f.time.add(10);
+            wireRef.set((m, path, h, b) -> signedAtClock.apply(404, notExistBody));
+            reject("PAYMENT_RESULT_UNKNOWN", () -> wx.close(BUYER, p2.id()));
+            eq(wx.sweep().get("failures"), 1);
+            eq(f.get(TradeOrder.class, o2.id()).state(), "CLOSING");
+            eq(f.get(PaymentOrder.class, p2.id()).state(), "PENDING");
+            eq(f.get(StockReservation.class, o2.id()).state(), "RESERVED");
+            eq(f.get(InventoryItem.class, offer.id()).reserved(), 2);
+
+            f.time.add(111);
+            wireRef.set((m, path, h, b) -> new WechatV3Gateway.WireResponse(502, Map.of(), "Bad Gateway"));
+            reject("WECHAT_HTTP_502", () -> wx.close(BUYER, p2.id()));
+            eq(wx.sweep().get("failures"), 1);
+            eq(f.get(TradeOrder.class, o2.id()).state(), "CLOSING");
+            eq(f.get(StockReservation.class, o2.id()).state(), "RESERVED");
+
+            wireRef.set((m, path, h, b) -> {
+                throw new BusinessException("WECHAT_RESULT_UNKNOWN");
+            });
+            reject("WECHAT_RESULT_UNKNOWN", () -> wx.close(BUYER, p2.id()));
+            eq(f.get(TradeOrder.class, o2.id()).state(), "CLOSING");
+            eq(f.get(StockReservation.class, o2.id()).state(), "RESERVED");
+
+            wireRef.set((m, path, h, b) -> signedAtClock.apply(404, notExistBody));
+            var s2 = wx.sweep();
+            eq(s2.get("checked"), 1);
+            eq(s2.get("failures"), 0);
+            eq(f.get(TradeOrder.class, o2.id()).state(), "CANCELLED");
+            eq(f.get(PaymentOrder.class, p2.id()).state(), "CLOSED");
+            eq(f.get(StockReservation.class, o2.id()).state(), "RELEASED");
+            eq(f.get(InventoryItem.class, offer.id()).available(), 5);
+            eq(f.get(InventoryItem.class, offer.id()).reserved(), 0);
+
+            // 3) 最终一致性护栏：首次查单 404，关单后复查若发现上游实已 SUCCESS，必须转为已付款确认库存而非误取消
+            var o3 = f.order(offer.id(), 1);
+            var p3 = pay.create(BUYER, f.key(), new Commands.PaymentCreate(o3.id(), "WECHAT"));
+            pay.cancel(BUYER, f.key(), new Commands.OrderId(o3.id()));
+            var queryCount = new AtomicInteger();
+            String outNo3 = f.s.security.hash(p3.id()).substring(0, 32);
+            wireRef.set((m, path, h, b) -> {
+                if (m.equals("GET") && queryCount.getAndIncrement() == 0)
+                    return signedAtClock.apply(404, notExistBody);
+                if (m.equals("POST") && path.endsWith("/close"))
+                    return signedAtClock.apply(204, "");
+                var paidMap = new LinkedHashMap<String, Object>();
+                paidMap.put("appid", "wx-new");
+                paidMap.put("mchid", "1900000001");
+                paidMap.put("out_trade_no", outNo3);
+                paidMap.put("transaction_id", "WXTX_FINAL_CHECK_OK");
+                paidMap.put("trade_state", "SUCCESS");
+                paidMap.put("success_time", f.time.instant().toString());
+                paidMap.put("payer", Map.of("openid", "openid-test"));
+                paidMap.put("amount", Map.of("total", p3.amountCents(), "currency", "CNY"));
+                return signedAtClock.apply(200, JSON.encode(paidMap));
+            });
+            var recoveredPaid = wx.close(BUYER, p3.id());
+            eq(recoveredPaid.state(), "ACTIVE");
+            eq(recoveredPaid.paymentState(), "PAID");
+            eq(f.get(PaymentOrder.class, p3.id()).state(), "SUCCEEDED");
+            eq(f.get(StockReservation.class, o3.id()).state(), "CONFIRMED");
+
+            // 4) 二次查单分支闭环：404 -> close(204) -> USERPAYING 报 PAYMENT_RESULT_UNKNOWN 保库存；
+            //    404 -> close(204) -> CLOSED 校验商户/金额防篡改后正常关闭并释放锁库
+            var o4 = f.order(offer.id(), 1);
+            var p4 = pay.create(BUYER, f.key(), new Commands.PaymentCreate(o4.id(), "WECHAT"));
+            pay.cancel(BUYER, f.key(), new Commands.OrderId(o4.id()));
+            String outNo4 = f.s.security.hash(p4.id()).substring(0, 32);
+
+            var qUserPaying = new AtomicInteger();
+            wireRef.set((m, path, h, b) -> {
+                if (m.equals("GET") && qUserPaying.getAndIncrement() == 0)
+                    return signedAtClock.apply(404, notExistBody);
+                if (m.equals("POST") && path.endsWith("/close"))
+                    return signedAtClock.apply(204, "");
+                var upMap = new LinkedHashMap<String, Object>();
+                upMap.put("appid", "wx-new");
+                upMap.put("mchid", "1900000001");
+                upMap.put("out_trade_no", outNo4);
+                upMap.put("trade_state", "USERPAYING");
+                upMap.put("amount", Map.of("total", p4.amountCents(), "currency", "CNY"));
+                return signedAtClock.apply(200, JSON.encode(upMap));
+            });
+            reject("PAYMENT_RESULT_UNKNOWN", () -> wx.close(BUYER, p4.id()));
+            eq(f.get(TradeOrder.class, o4.id()).state(), "CLOSING");
+            eq(f.get(PaymentOrder.class, p4.id()).state(), "PENDING");
+            eq(f.get(StockReservation.class, o4.id()).state(), "RESERVED");
+
+            var qClosedMismatch = new AtomicInteger();
+            wireRef.set((m, path, h, b) -> {
+                if (m.equals("GET") && qClosedMismatch.getAndIncrement() == 0)
+                    return signedAtClock.apply(404, notExistBody);
+                if (m.equals("POST") && path.endsWith("/close"))
+                    return signedAtClock.apply(204, "");
+                var badClosed = new LinkedHashMap<String, Object>();
+                badClosed.put("appid", "wx-new");
+                badClosed.put("mchid", "1900000001");
+                badClosed.put("out_trade_no", outNo4);
+                badClosed.put("trade_state", "CLOSED");
+                badClosed.put("amount", Map.of("total", p4.amountCents() + 1, "currency", "CNY"));
+                return signedAtClock.apply(200, JSON.encode(badClosed));
+            });
+            reject("PAYMENT_FACT_MISMATCH", () -> wx.close(BUYER, p4.id()));
+            eq(f.get(TradeOrder.class, o4.id()).state(), "CLOSING");
+            eq(f.get(StockReservation.class, o4.id()).state(), "RESERVED");
+
+            var qClosedOk = new AtomicInteger();
+            wireRef.set((m, path, h, b) -> {
+                if (m.equals("GET") && qClosedOk.getAndIncrement() == 0)
+                    return signedAtClock.apply(404, notExistBody);
+                if (m.equals("POST") && path.endsWith("/close"))
+                    return signedAtClock.apply(204, "");
+                var okClosed = new LinkedHashMap<String, Object>();
+                okClosed.put("appid", "wx-new");
+                okClosed.put("mchid", "1900000001");
+                okClosed.put("out_trade_no", outNo4);
+                okClosed.put("trade_state", "CLOSED");
+                okClosed.put("amount", Map.of("total", p4.amountCents(), "currency", "CNY"));
+                return signedAtClock.apply(200, JSON.encode(okClosed));
+            });
+            var closedOrder4 = wx.close(BUYER, p4.id());
+            eq(closedOrder4.state(), "CANCELLED");
+            eq(f.get(PaymentOrder.class, p4.id()).state(), "CLOSED");
+            eq(f.get(StockReservation.class, o4.id()).state(), "RELEASED");
         });
         for (Path p : Files.list(tmp).toList())
             Files.delete(p);

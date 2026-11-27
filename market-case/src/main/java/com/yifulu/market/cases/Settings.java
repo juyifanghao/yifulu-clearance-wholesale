@@ -5,7 +5,7 @@ import java.util.*;
 public record Settings(boolean liveMode, Set<String> categories, boolean bankTransferEnabled,
         boolean testPaymentEnabled,
         String fundsApprovalRef, String categoryApprovalRef, Duration reservationTtl, Duration quoteTtl,
-        Duration afterSalesReviewTtl, Duration bankReservationTtl) {
+        Duration afterSalesReviewTtl, Duration bankReservationTtl, Duration bankVoucherUploadTtl) {
     public Settings {
         categories = Set.copyOf(categories);
         if (categories.isEmpty())
@@ -14,20 +14,29 @@ public record Settings(boolean liveMode, Set<String> categories, boolean bankTra
                 || categoryApprovalRef == null || categoryApprovalRef.isBlank()))
             throw new IllegalArgumentException("Production approval gate not satisfied");
         bankReservationTtl = bankReservationTtl == null ? Duration.ofHours(72) : bankReservationTtl;
+        bankVoucherUploadTtl = bankVoucherUploadTtl == null ? Duration.ofHours(24) : bankVoucherUploadTtl;
         if (reservationTtl.isZero() || reservationTtl.isNegative() || quoteTtl.isZero() || quoteTtl.isNegative()
-                || bankReservationTtl.isZero() || bankReservationTtl.isNegative())
+                || bankReservationTtl.isZero() || bankReservationTtl.isNegative()
+                || bankVoucherUploadTtl.isZero() || bankVoucherUploadTtl.isNegative())
             throw new IllegalArgumentException("TTL");
+    }
+    public Settings(boolean liveMode, Set<String> categories, boolean bankTransferEnabled,
+            boolean testPaymentEnabled,
+            String fundsApprovalRef, String categoryApprovalRef, Duration reservationTtl, Duration quoteTtl,
+            Duration afterSalesReviewTtl, Duration bankReservationTtl) {
+        this(liveMode, categories, bankTransferEnabled, testPaymentEnabled, fundsApprovalRef, categoryApprovalRef,
+                reservationTtl, quoteTtl, afterSalesReviewTtl, bankReservationTtl, Duration.ofHours(24));
     }
     public Settings(boolean liveMode, Set<String> categories, boolean bankTransferEnabled,
             boolean testPaymentEnabled,
             String fundsApprovalRef, String categoryApprovalRef, Duration reservationTtl, Duration quoteTtl,
             Duration afterSalesReviewTtl) {
         this(liveMode, categories, bankTransferEnabled, testPaymentEnabled, fundsApprovalRef, categoryApprovalRef,
-                reservationTtl, quoteTtl, afterSalesReviewTtl, Duration.ofHours(72));
+                reservationTtl, quoteTtl, afterSalesReviewTtl, Duration.ofHours(72), Duration.ofHours(24));
     }
     public static Settings local() {
         return new Settings(false, Set.of("GENERAL", "EQUIPMENT", "PACKAGING"), true, true, "LOCAL_TEST_ONLY",
                 "LOCAL_TEST_ONLY", Duration.ofMinutes(30), Duration.ofMinutes(5), Duration.ofDays(7),
-                Duration.ofHours(72));
+                Duration.ofHours(72), Duration.ofHours(24));
     }
 }

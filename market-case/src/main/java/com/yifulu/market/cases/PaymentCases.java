@@ -42,15 +42,19 @@ public final class PaymentCases {
                     var old = tx.findForUpdate(PaymentOrder.class, id);
                     if (old.isPresent()) {
                         require(old.get().channel().equals(c.channel()), "PAYMENT_CHANNEL_ALREADY_SELECTED");
-                        if (c.channel().equals("BANK"))
-                            extendBankReservation(tx, order);
                         return old.get();
                     }
+                    Instant voucherDeadlineAt = null;
+                    if (c.channel().equals("BANK")) {
+                        Instant candidate = order.createdAt().plus(s.settings.bankVoucherUploadTtl());
+                        voucherDeadlineAt = candidate.isAfter(order.expiresAt()) ? candidate : order.expiresAt();
+                    }
                     var p = new PaymentOrder(id, 0, a.userId(), order.merchantId(), order.id(), c.channel(),
-                            order.payeeRef(), order.totalCents(), "PENDING", null, null, 0);
+                            order.payeeRef(), order.totalCents(), "PENDING", null, null, 0, voucherDeadlineAt, null,
+                            null);
                     tx.save(p, -1);
-                    if (c.channel().equals("BANK"))
-                        extendBankReservation(tx, order);
+                    if (voucherDeadlineAt != null)
+                        extendBankReservation(tx, order, voucherDeadlineAt);
                     if (c.channel().equals("WECHAT"))
                         tx.claim("wxPayment", s.security.hash(p.id()).substring(0, 32), p.id());
                     s.emit(tx, a, "PaymentOrderCreated", p);
@@ -70,7 +74,26 @@ public final class PaymentCases {
                     s.evidence(tx, a, c.evidenceIds());
                     for (String id : c.evidenceIds())
                         require(tx.get(Evidence.class, id).purpose().equals("PAYMENT"), "WRONG_EVIDENCE_PURPOSE");
-                    extendBankReservation(tx, order);
+                    if (payment.verificationDeadlineAt() == null) {
+                        if (payment.voucherDeadlineAt() != null)
+                            require(s.now().isBefore(payment.voucherDeadlineAt()), "ORDER_NOT_PAYABLE");
+                        if (hasVoucherRecord(tx, payment)) {
+                            var backfilled = payment.markVoucherSubmitted(order.expiresAt());
+                            if (backfilled != payment) {
+                                tx.save(backfilled, payment.version());
+                                payment = backfilled;
+                            }
+                        } else {
+                            Instant candidate = s.now().plus(s.settings.bankReservationTtl());
+                            Instant verificationDeadlineAt = candidate.isAfter(order.expiresAt())
+                                    ? candidate
+                                    : order.expiresAt();
+                            var marked = payment.markVoucherSubmitted(verificationDeadlineAt);
+                            tx.save(marked, payment.version());
+                            payment = marked;
+                            extendBankReservation(tx, order, verificationDeadlineAt);
+                        }
+                    }
                     var v = new PaymentVoucher(s.id("voucher"), 0, a.userId(), payment.merchantId(), payment.id(),
                             c.evidenceIds(), c.payerNote(), "SUBMITTED", null, null, s.now());
                     tx.save(v, -1);
@@ -78,8 +101,7 @@ public final class PaymentCases {
                     return v;
                 });
     }
-    private void extendBankReservation(Repository tx, TradeOrder order) {
-        Instant target = s.now().plus(s.settings.bankReservationTtl());
+    private void extendBankReservation(Repository tx, TradeOrder order, Instant target) {
         var extendedOrder = order.extendDeadline(target);
         if (extendedOrder != order)
             tx.save(extendedOrder, order.version());
@@ -89,6 +111,22 @@ public final class PaymentCases {
             if (extendedHold != hold)
                 tx.save(extendedHold, hold.version());
         }
+    }
+    boolean hasVoucherSubmitted(ReadRepository tx, PaymentOrder payment) {
+        return payment.verificationDeadlineAt() != null || hasVoucherRecord(tx, payment);
+    }
+    private boolean hasVoucherRecord(ReadRepository tx, PaymentOrder payment) {
+        String cursor = null;
+        do {
+            var page = tx.query(PaymentVoucher.class,
+                    new Repository.Query(payment.ownerId(), null, null, cursor, 200));
+            for (var v : page) {
+                if (v.paymentId().equals(payment.id()))
+                    return true;
+            }
+            cursor = page.size() == 200 ? page.get(page.size() - 1).id() : null;
+        } while (cursor != null);
+        return false;
     }
     public PaymentVoucher verifyBank(Actor a, String key, Commands.BankVerify c) {
         return s.write(a, "VerifyBankReceipt", key, c, PaymentVoucher.class,
