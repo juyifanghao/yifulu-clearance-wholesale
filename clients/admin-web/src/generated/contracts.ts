@@ -354,7 +354,11 @@ export interface CommandsReceive {
 }
 
 export interface CommandsReconcile {
+  channel?: string | null;
   merchantId: string;
+  payeeRef?: string | null;
+  periodEnd?: string | null;
+  periodStart?: string | null;
   rows: Array<CommandsStatementRow>;
   sourceReference: string;
 }
@@ -429,8 +433,13 @@ export interface CommandsShip {
 }
 
 export interface CommandsStatementRow {
+  channel?: string | null;
+  entryType?: string | null;
+  occurredAt?: string | null;
   paidCents: number;
-  providerTradeNo: string;
+  payeeRef?: string | null;
+  providerRefundNo?: string | null;
+  providerTradeNo?: string | null;
   refundedCents: number;
 }
 

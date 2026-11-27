@@ -1622,7 +1622,25 @@ window.MARKET_CONTRACTS = {
     "CommandsReconcile": {
       "additionalProperties": false,
       "properties": {
+        "channel": {
+          "nullable": true,
+          "type": "string"
+        },
         "merchantId": {
+          "type": "string"
+        },
+        "payeeRef": {
+          "nullable": true,
+          "type": "string"
+        },
+        "periodEnd": {
+          "format": "date-time",
+          "nullable": true,
+          "type": "string"
+        },
+        "periodStart": {
+          "format": "date-time",
+          "nullable": true,
           "type": "string"
         },
         "rows": {
@@ -1908,11 +1926,33 @@ window.MARKET_CONTRACTS = {
     "CommandsStatementRow": {
       "additionalProperties": false,
       "properties": {
+        "channel": {
+          "nullable": true,
+          "type": "string"
+        },
+        "entryType": {
+          "nullable": true,
+          "type": "string"
+        },
+        "occurredAt": {
+          "format": "date-time",
+          "nullable": true,
+          "type": "string"
+        },
         "paidCents": {
           "format": "int64",
           "type": "integer"
         },
+        "payeeRef": {
+          "nullable": true,
+          "type": "string"
+        },
+        "providerRefundNo": {
+          "nullable": true,
+          "type": "string"
+        },
         "providerTradeNo": {
+          "nullable": true,
           "type": "string"
         },
         "refundedCents": {
@@ -1921,7 +1961,6 @@ window.MARKET_CONTRACTS = {
         }
       },
       "required": [
-        "providerTradeNo",
         "paidCents",
         "refundedCents"
       ],

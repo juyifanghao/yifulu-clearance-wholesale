@@ -202,6 +202,19 @@ const errorMessages: Record<string, string> = {
   INVOICE_NOT_RED_FLUSH_REQUIRED: "当前发票记录无需红冲或已完成红冲登记",
   RED_FLUSH_INVOICE_NO_DUPLICATE: "红字发票号码不能与原蓝字发票号码相同",
   INVOICE_ALREADY_EXISTS: "该订单已存在有效开票记录，不可重复提交",
+  INVALID_RECONCILIATION_WINDOW:
+    "对账账期范围无效：请同时填写账期开始与结束时间，结束时间须晚于开始时间且跨度不超过 35 天",
+  STATEMENT_ROW_OUT_OF_WINDOW: "对账单明细的发生时间超出所选账期窗口范围",
+  STATEMENT_ROW_LIMIT: "单次导入对账明细不能超过 5,000 行，请按日或分渠道拆批核对",
+  STATEMENT_AMOUNT_INVALID:
+    "对账单明细金额有误：收款行请填写大于 0 的实收金额，退款行请填写大于 0 的已退金额",
+  DUPLICATE_STATEMENT_ROW: "对账单中存在重复或范围重叠的渠道交易/退款流水号",
+  INVALID_PAYMENT_CHANNEL: "对账渠道无效，仅支持微信支付、银行转账或测试通道",
+  INVALID_STATEMENT_ENTRY_TYPE: "对账明细流水类型无效，请选择收款、退款或汇总",
+  STATEMENT_CHANNEL_MISMATCH: "对账单明细行的渠道与当前批次筛选渠道不一致",
+  STATEMENT_PAYEE_MISMATCH: "对账单明细行的收款账户与当前批次筛选账户不一致",
+  INVALID_REFUND_NO: "请填写有效的渠道退款单号（1-160 位字符）",
+  INVALID_TRADE_NO: "请填写有效的渠道交易流水号（1-160 位字符）",
 };
 
 const unwrap = async <T>(response: Response): Promise<T> => {

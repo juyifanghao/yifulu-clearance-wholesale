@@ -569,6 +569,7 @@ export function PlatformFinancePage({
           knownMerchantIds={knownMerchantIds}
           merchantNames={merchantNames}
           payments={payments}
+          refunds={refunds}
           onClose={() => setReconcileOpen(false)}
           onCompleted={async () => {
             await loadFinanceData();

@@ -401,6 +401,13 @@ export interface PlatformReconciliationItem {
   sourceReference: string;
   mismatches: string[];
   comparedRows: number;
+  periodStart?: string | null;
+  periodEnd?: string | null;
+  channel?: string | null;
+  payeeRef?: string | null;
+  comparedPayments?: number;
+  comparedRefunds?: number;
+  status?: string;
 }
 
 export interface ToastMessage {

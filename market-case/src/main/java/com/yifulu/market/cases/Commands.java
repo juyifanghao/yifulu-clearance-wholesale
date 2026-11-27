@@ -178,8 +178,31 @@ public final class Commands {
     public record LatePaymentRefund(String orderId, String reason) {}
     public record RefundConfirm(String refundId, String externalReference, long amountCents) {}
     public record EvidenceUpload(String mediaType, String base64, String purpose) {}
-    public record StatementRow(String providerTradeNo, long paidCents, long refundedCents) {}
-    public record Reconcile(String merchantId, String sourceReference, List<StatementRow> rows) {}
+    public record StatementRow(
+            String providerTradeNo,
+            long paidCents,
+            long refundedCents,
+            String entryType,
+            String channel,
+            String payeeRef,
+            String providerRefundNo,
+            Instant occurredAt) {
+        public StatementRow(String providerTradeNo, long paidCents, long refundedCents) {
+            this(providerTradeNo, paidCents, refundedCents, null, null, null, null, null);
+        }
+    }
+    public record Reconcile(
+            String merchantId,
+            String sourceReference,
+            List<StatementRow> rows,
+            Instant periodStart,
+            Instant periodEnd,
+            String channel,
+            String payeeRef) {
+        public Reconcile(String merchantId, String sourceReference, List<StatementRow> rows) {
+            this(merchantId, sourceReference, rows, null, null, null, null);
+        }
+    }
     public record RoleChange(String userId, Set<String> roles) {}
     public record UserStatusChange(String userId, boolean enabled, String reason) {}
     public record RoleCreate(String scopeType, String scopeId, String code, String name, Set<String> permissions) {}

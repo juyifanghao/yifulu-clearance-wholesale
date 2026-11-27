@@ -206,6 +206,46 @@ export const humanizeReconciliationMismatch = (raw: string): {
       detail: `外部流水号 ${ref} 在本地未匹配到对应的已到账收款记录`,
     };
   }
+  if (trimmed.startsWith("EXTERNAL_REFUND_MISSING:")) {
+    const id = trimmed.slice("EXTERNAL_REFUND_MISSING:".length);
+    return {
+      tag: "外部退款缺失",
+      tone: "orange",
+      detail: `本地退款单 #${shortTail(id, 8)} 在本账期内已确认成功，但未出现在渠道对账单中`,
+    };
+  }
+  if (trimmed.startsWith("REFUND_AMOUNT_MISMATCH:")) {
+    const id = trimmed.slice("REFUND_AMOUNT_MISMATCH:".length);
+    return {
+      tag: "退款金额不符",
+      tone: "red",
+      detail: `退款单 #${shortTail(id, 8)} 的确认退款金额与外部渠道退款流水不一致`,
+    };
+  }
+  if (trimmed.startsWith("UNKNOWN_EXTERNAL_REFUND:")) {
+    const ref = trimmed.slice("UNKNOWN_EXTERNAL_REFUND:".length);
+    return {
+      tag: "渠道多出退款",
+      tone: "orange",
+      detail: `外部退款流水号 ${ref} 在本账期内未匹配到本地已确认退款记录`,
+    };
+  }
+  if (trimmed.startsWith("AMBIGUOUS_TRADE_NO:")) {
+    const ref = trimmed.slice("AMBIGUOUS_TRADE_NO:".length);
+    return {
+      tag: "交易单号重名",
+      tone: "red",
+      detail: `外部流水号 ${ref} 同时匹配多个渠道或收款账户，请指定对账渠道与收款账户后重新核对`,
+    };
+  }
+  if (trimmed.startsWith("AMBIGUOUS_REFUND_NO:")) {
+    const ref = trimmed.slice("AMBIGUOUS_REFUND_NO:".length);
+    return {
+      tag: "退款单号重名",
+      tone: "red",
+      detail: `外部退款流水号 ${ref} 同时匹配多个渠道或收款账户，请指定对账渠道与收款账户后重新核对`,
+    };
+  }
   return {
     tag: "对账差异",
     tone: "orange",

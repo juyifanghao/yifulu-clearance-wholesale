@@ -32,10 +32,57 @@ public final class Records {
             String storageKey, String purpose, Instant createdAt) implements Aggregate {}
     public record Appointment(String id, long version, String ownerId, String merchantId, String lotId,
             Instant requestedAt, String message, String state, String reply) implements Aggregate {}
-    public record Reconciliation(String id, long version, String ownerId, String merchantId, Instant createdAt,
-            String sourceReference, List<String> mismatches, int comparedRows) implements Aggregate {
+    public record Reconciliation(
+            String id,
+            long version,
+            String ownerId,
+            String merchantId,
+            Instant createdAt,
+            String sourceReference,
+            List<String> mismatches,
+            int comparedRows,
+            Instant periodStart,
+            Instant periodEnd,
+            String channel,
+            String payeeRef,
+            int comparedPayments,
+            int comparedRefunds,
+            String status) implements Aggregate {
         public Reconciliation {
-            mismatches = List.copyOf(mismatches);
+            mismatches = mismatches == null ? List.of() : List.copyOf(mismatches);
+            status = (status == null || status.isBlank())
+                    ? (mismatches.isEmpty() ? "MATCHED" : "MISMATCH_DETECTED")
+                    : status;
+        }
+        public Reconciliation(
+                String id,
+                long version,
+                String ownerId,
+                String merchantId,
+                Instant createdAt,
+                String sourceReference,
+                List<String> mismatches,
+                int comparedRows) {
+            this(
+                    id,
+                    version,
+                    ownerId,
+                    merchantId,
+                    createdAt,
+                    sourceReference,
+                    mismatches,
+                    comparedRows,
+                    null,
+                    null,
+                    null,
+                    null,
+                    comparedRows,
+                    0,
+                    (mismatches == null || mismatches.isEmpty()) ? "MATCHED" : "MISMATCH_DETECTED");
+        }
+        @Override
+        public String state() {
+            return status;
         }
     }
     /** 不可变审核快照记录：后续主体资料或商品修订不会覆盖已发生审核时的目标快照与理由。 */
