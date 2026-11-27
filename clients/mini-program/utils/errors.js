@@ -94,6 +94,7 @@ const MESSAGES = {
   DISPUTE_WINDOW_EXPIRED: "已超过售后平台介入申诉时限",
   REFUND_QUANTITY_EXCEEDED: "申请售后数量超过剩余可退数量",
   REFUND_AMOUNT_EXCEEDED: "申请退款金额超过订单剩余可退额度",
+  NON_DIVISIBLE_LINE_AFTERSALES_IN_PROGRESS: "该议价商品已有进行中的售后，请待办结或撤回后再申请",
   RETURN_QUANTITY_EXCEEDS_RECEIPT: "退货退款数量不能超过已签收数量（未收货商品请选择「仅退款」）",
   FREIGHT_REFUND_REQUIRES_FULL_UNSHIPPED_ORDER: "仅整单未发货且全量退款时可一并退回运费",
   FREIGHT_ALREADY_REFUNDED: "该订单运费已退回或正在处理中",

@@ -187,6 +187,8 @@ const errorMessages: Record<string, string> = {
     "退款成功时间无效（正式环境银行退款必填，不能早于原收款时间且不能晚于当前服务器时间）",
   WECHAT_PAY_NOT_CONFIGURED: "当前环境或商家未配置微信支付/模拟退款通道",
   WECHAT_REFUND_AMOUNT_EXCEEDED: "退款金额超出原支付单可退余额",
+  NON_DIVISIBLE_LINE_AFTERSALES_IN_PROGRESS:
+    "该议价商品存在进行中的售后单，请待当前售后办结或撤回后再发起新申请",
   REFUND_FACT_MISMATCH: "退款核验金额与退款申请单金额不一致",
   REFUND_ALREADY_CONFIRMED: "该退款单已完成确认",
   REFUND_APPROVAL_REQUIRED: "微信退款须经独立财务审批授权后方可执行",

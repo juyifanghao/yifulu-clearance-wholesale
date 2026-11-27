@@ -111,6 +111,8 @@ const BUYER_ERROR_MESSAGES: Record<string, string> = {
   RETURN_QUANTITY_EXCEEDS_RECEIPT: "申请退货数量不能超过已签收的商品数量",
   REFUND_QUANTITY_EXCEEDED: "申请数量超出当前订单剩余可退数量",
   REFUND_AMOUNT_EXCEEDED: "申请退款金额超出订单剩余可退额度",
+  NON_DIVISIBLE_LINE_AFTERSALES_IN_PROGRESS:
+    "该议价商品存在进行中的售后单，请待当前售后办结或撤回后再发起新申请",
   EMPTY_REFUND: "请至少选择一项需要退款的商品并填写数量",
   FREIGHT_REFUND_REQUIRES_FULL_UNSHIPPED_ORDER: "仅整单未发货且全量退款时可退还运费",
   FREIGHT_ALREADY_REFUNDED: "该订单无待退运费或运费已退还",
