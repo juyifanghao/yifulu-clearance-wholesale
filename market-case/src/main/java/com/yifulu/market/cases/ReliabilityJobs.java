@@ -74,53 +74,55 @@ public final class ReliabilityJobs {
         }
         return delivered;
     }
-    public int expire() {
+    public synchronized int expire() {
         int changed = 0;
-        String cursor = null;
-        do {
-            final String after = cursor;
-            var page = s.uow.readOnly(tx -> tx.query(TradeOrder.class,
-                    new Repository.Query(null, null, "PENDING_PAYMENT", after, 100)));
-            var ids = page.stream().filter(o -> !s.now().isBefore(o.expiresAt())).map(TradeOrder::id).toList();
-            for (String id : ids) {
-                try {
-                    boolean did = s.uow.transact(tx -> {
-                        var order = tx.getForUpdate(TradeOrder.class, id);
-                        if (!order.state().equals("PENDING_PAYMENT") || s.now().isBefore(order.expiresAt()))
+        for (String targetState : List.of("PENDING_PAYMENT", "CLOSING")) {
+            String cursor = null;
+            do {
+                final String after = cursor;
+                var page = s.uow.readOnly(tx -> tx.query(TradeOrder.class,
+                        new Repository.Query(null, null, targetState, after, 100)));
+                var ids = page.stream().filter(o -> !s.now().isBefore(o.expiresAt())).map(TradeOrder::id).toList();
+                for (String id : ids) {
+                    try {
+                        boolean did = s.uow.transact(tx -> {
+                            var order = tx.getForUpdate(TradeOrder.class, id);
+                            if (!order.state().equals(targetState) || s.now().isBefore(order.expiresAt()))
+                                return false;
+                            var p = tx.findForUpdate(PaymentOrder.class, "pay_" + order.id());
+                            if (p.isEmpty() || p.get().state().equals("CLOSED")) {
+                                payments.cancelAndRelease(tx, SYSTEM, order);
+                                return true;
+                            }
+                            if (p.get().channel().equals("TEST") && !s.settings.liveMode()
+                                    && p.get().state().equals("PENDING")) {
+                                tx.save(p.get().close(), p.get().version());
+                                payments.cancelAndRelease(tx, SYSTEM, order);
+                                return true;
+                            }
+                            if (p.get().channel().equals("BANK") && p.get().state().equals("PENDING")
+                                    && !payments.hasVoucherSubmitted(tx, p.get())) {
+                                tx.save(p.get().close(), p.get().version());
+                                payments.cancelAndRelease(tx, SYSTEM, order);
+                                return true;
+                            }
+                            if (targetState.equals("PENDING_PAYMENT") && p.get().state().equals("PENDING")) {
+                                var closing = order.closing();
+                                tx.save(closing, order.version());
+                                s.emit(tx, SYSTEM, "OrderCloseRequested", closing);
+                                return true;
+                            }
                             return false;
-                        var p = tx.findForUpdate(PaymentOrder.class, "pay_" + order.id());
-                        if (p.isEmpty() || p.get().state().equals("CLOSED")) {
-                            payments.cancelAndRelease(tx, SYSTEM, order);
-                            return true;
-                        }
-                        if (p.get().channel().equals("TEST") && !s.settings.liveMode()
-                                && p.get().state().equals("PENDING")) {
-                            tx.save(p.get().close(), p.get().version());
-                            payments.cancelAndRelease(tx, SYSTEM, order);
-                            return true;
-                        }
-                        if (p.get().channel().equals("BANK") && p.get().state().equals("PENDING")
-                                && !payments.hasVoucherSubmitted(tx, p.get())) {
-                            tx.save(p.get().close(), p.get().version());
-                            payments.cancelAndRelease(tx, SYSTEM, order);
-                            return true;
-                        }
-                        if (p.get().state().equals("PENDING")) {
-                            var closing = order.closing();
-                            tx.save(closing, order.version());
-                            s.emit(tx, SYSTEM, "OrderCloseRequested", closing);
-                            return true;
-                        }
-                        return false;
-                    });
-                    if (did)
-                        changed++;
-                } catch (RuntimeException error) {
-                    s.log.error("job.expire.order_failed", Map.of("orderId", id), error);
+                        });
+                        if (did)
+                            changed++;
+                    } catch (RuntimeException error) {
+                        s.log.error("job.expire.order_failed", Map.of("orderId", id), error);
+                    }
                 }
-            }
-            cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
-        } while (cursor != null);
+                cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
+            } while (cursor != null);
+        }
         // 只对已驳回、申诉期届满的申请释放额度；商家未受理的申请不能自动判买家失败。
         String afterId = null;
         do {

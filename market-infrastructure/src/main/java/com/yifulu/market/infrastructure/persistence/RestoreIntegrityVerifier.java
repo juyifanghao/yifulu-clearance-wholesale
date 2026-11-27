@@ -69,6 +69,15 @@ public final class RestoreIntegrityVerifier {
 
             Connection nonClosing = nonClosingConnection(sharedConn);
             try (var uow = new JdbcUnitOfWork(() -> nonClosing, codec, cipher, null)) {
+                String rawPiiKeys = env.get("PII_KEYS");
+                if (rawPiiKeys != null && !rawPiiKeys.isBlank() && !cipher.allowPlaintextRead()) {
+                    var piiStatus = uow.piiEncryptionStatus();
+                    if (piiStatus.unencryptedCount() != 0L) {
+                        throw new IllegalStateException(
+                                "Restored database contains " + piiStatus.unencryptedCount()
+                                        + " unencrypted sensitive row(s) with PII_ALLOW_PLAINTEXT_READ=false");
+                    }
+                }
                 for (Class<? extends Aggregate> type : AggregateTypes.ALL) {
                     String cursor = null;
                     while (true) {

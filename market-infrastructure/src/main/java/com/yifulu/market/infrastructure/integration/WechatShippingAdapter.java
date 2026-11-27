@@ -80,7 +80,7 @@ public final class WechatShippingAdapter implements WechatShippingPort {
         Checks.text(c.transactionId(), "TRANSACTION_ID", 120);
         Checks.text(c.payerOpenId(), "PAYER_OPENID", 120);
 
-        String accessToken = accessToken();
+        String accessToken = accessToken(false);
         var item = new LinkedHashMap<String, Object>();
         if (c.logisticsType() == 1) {
             item.put("tracking_no", c.trackingNo());
@@ -101,9 +101,20 @@ public final class WechatShippingAdapter implements WechatShippingPort {
                 .format(c.uploadTime().truncatedTo(ChronoUnit.SECONDS).atOffset(ZoneOffset.ofHours(8))));
         payload.put("payer", Map.of("openid", c.payerOpenId()));
 
+        String encodedPayload = codec.encode(payload);
+        UploadResult first = sendUpload(accessToken, encodedPayload);
+        if (first.errCode() == 40001 || first.errCode() == 42001) {
+            String refreshedToken = forceRefreshAccessToken(accessToken);
+            return sendUpload(refreshedToken, encodedPayload);
+        }
+        return first;
+    }
+
+    @SuppressWarnings("unchecked")
+    private UploadResult sendUpload(String accessToken, String encodedPayload) {
         String encodedToken = URLEncoder.encode(accessToken, StandardCharsets.UTF_8);
         var resp = wire.send("POST", UPLOAD_URL + encodedToken, Map.of("Content-Type", "application/json"),
-                codec.encode(payload));
+                encodedPayload);
         BusinessException.require(resp.status() == 200, "WECHAT_SHIPPING_HTTP_" + resp.status());
         var parsed = (Map<String, Object>) codec.parse(resp.body());
         int errCode = parsed.get("errcode") instanceof Number n ? n.intValue() : -1;
@@ -112,17 +123,27 @@ public final class WechatShippingAdapter implements WechatShippingPort {
         return new UploadResult(errCode == 0, errCode, errMsg, traceId);
     }
 
-    @SuppressWarnings("unchecked")
-    private synchronized String accessToken() {
+    private synchronized String forceRefreshAccessToken(String failedToken) {
         Instant now = clock.instant();
-        if (cachedToken != null && now.isBefore(tokenExpiresAt.minusSeconds(120))) {
+        if (cachedToken != null && !cachedToken.equals(failedToken) && now.isBefore(tokenExpiresAt.minusSeconds(120))) {
+            return cachedToken;
+        }
+        cachedToken = null;
+        tokenExpiresAt = Instant.EPOCH;
+        return accessToken(true);
+    }
+
+    @SuppressWarnings("unchecked")
+    private synchronized String accessToken(boolean forceRefresh) {
+        Instant now = clock.instant();
+        if (!forceRefresh && cachedToken != null && now.isBefore(tokenExpiresAt.minusSeconds(120))) {
             return cachedToken;
         }
         var reqBody = codec.encode(Map.of(
                 "grant_type", "client_credential",
                 "appid", appId,
                 "secret", appSecret,
-                "force_refresh", false));
+                "force_refresh", forceRefresh));
         var resp = wire.send("POST", TOKEN_URL, Map.of("Content-Type", "application/json"), reqBody);
         BusinessException.require(resp.status() == 200, "WECHAT_TOKEN_HTTP_" + resp.status());
         var parsed = (Map<String, Object>) codec.parse(resp.body());

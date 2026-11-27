@@ -272,14 +272,21 @@ def main() -> int:
         else:
             password = ""
 
+    raw_data_dir = Path(args.data_dir)
+    if raw_data_dir.is_symlink():
+        raise SystemExit(f"Symlink data directory rejected: {raw_data_dir}")
+    if not raw_data_dir.exists() or not raw_data_dir.is_dir():
+        raise SystemExit(f"Data directory does not exist or is not a directory: {raw_data_dir}")
+
     mysqldump_bin = resolve_mysql_tool("mysqldump", args.mysql_bin)
+    mysql_bin = resolve_mysql_tool("mysql", args.mysql_bin)
     java_bin = resolve_java_binary()
     cipher_cp = resolve_cipher_classpath()
 
     out_path = Path(args.out).resolve()
     out_path.parent.mkdir(parents=True, exist_ok=True)
     aad_name = args.aad or out_path.name
-    evidence_dir = Path(args.data_dir).resolve() / "private-evidence"
+    evidence_dir = raw_data_dir.resolve() / "private-evidence"
 
     stage_dir = Path(tempfile.mkdtemp(prefix="yifulu-backup-stage-"))
     try:
@@ -322,6 +329,35 @@ def main() -> int:
 
         evidence_tar_path = stage_dir / "private-evidence.tar.gz"
         evidence_inventory = archive_private_evidence(evidence_dir, evidence_tar_path)
+
+        count_res = subprocess.run(
+            [
+                mysql_bin,
+                f"--defaults-extra-file={cnf_path}",
+                "--batch",
+                "--skip-column-names",
+                database,
+                "-e",
+                "SELECT COUNT(*) FROM aggregate_snapshot WHERE aggregate_type = 'Evidence';",
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        if count_res.returncode != 0:
+            err_msg = (count_res.stderr or count_res.stdout).strip()
+            raise RuntimeError(f"mysql Evidence count query failed (exit={count_res.returncode}): {err_msg}")
+        count_lines = [ln.strip() for ln in count_res.stdout.splitlines() if ln.strip()]
+        if not count_lines or not count_lines[-1].isdigit():
+            raise RuntimeError(f"Unexpected Evidence count output: {count_res.stdout!r}")
+        db_evidence_count = int(count_lines[-1])
+        if db_evidence_count > 0 and len(evidence_inventory) < db_evidence_count:
+            raise RuntimeError(
+                f"Evidence backup incomplete: database has {db_evidence_count} Evidence record(s), "
+                f"but only {len(evidence_inventory)} blob file(s) found in {evidence_dir}"
+            )
 
         manifest = {
             "formatVersion": 1,
@@ -385,6 +421,7 @@ def main() -> int:
             "encryptedSha256": sha256_file(out_path),
             "aad": aad_name,
             "sourceDatabase": database,
+            "dbEvidenceCount": db_evidence_count,
             "evidenceBlobCount": len(evidence_inventory),
             "sqlSha256": manifest["files"]["database.sql"]["sha256"],
             "evidenceArchiveSha256": manifest["files"]["private-evidence.tar.gz"]["sha256"],

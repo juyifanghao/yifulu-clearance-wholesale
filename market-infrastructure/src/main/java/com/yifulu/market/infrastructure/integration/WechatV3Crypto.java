@@ -21,14 +21,31 @@ public final class WechatV3Crypto {
     }
     public static PublicKey publicKey(String pem) {
         try {
+            if (pem != null && pem.contains("-----BEGIN CERTIFICATE-----")) {
+                byte[] der = decodePem(pem, "CERTIFICATE");
+                var cert = java.security.cert.CertificateFactory.getInstance("X.509")
+                        .generateCertificate(new java.io.ByteArrayInputStream(der));
+                PublicKey key = cert.getPublicKey();
+                if (!"RSA".equalsIgnoreCase(key.getAlgorithm()))
+                    throw new IllegalArgumentException("Expected RSA X.509 certificate public key");
+                return key;
+            }
             return KeyFactory.getInstance("RSA").generatePublic(new X509EncodedKeySpec(decodePem(pem, "PUBLIC KEY")));
+        } catch (IllegalArgumentException e) {
+            throw e;
         } catch (Exception e) {
-            throw new IllegalArgumentException("Expected X509 RSA public key", e);
+            throw new IllegalArgumentException("Expected X509 RSA public key or certificate", e);
         }
     }
     private static byte[] decodePem(String pem, String label) {
-        return Base64.getDecoder().decode(pem.replace("-----BEGIN " + label + "-----", "")
-                .replace("-----END " + label + "-----", "").replaceAll("\\s", ""));
+        Objects.requireNonNull(pem, "pem");
+        String begin = "-----BEGIN " + label + "-----";
+        String end = "-----END " + label + "-----";
+        int start = pem.indexOf(begin);
+        int stop = start >= 0 ? pem.indexOf(end, start + begin.length()) : -1;
+        if (start < 0 || stop < 0)
+            throw new IllegalArgumentException("Missing PEM boundary for " + label);
+        return Base64.getDecoder().decode(pem.substring(start + begin.length(), stop).replaceAll("\\s", ""));
     }
     public static String sign(PrivateKey key, String data) {
         try {

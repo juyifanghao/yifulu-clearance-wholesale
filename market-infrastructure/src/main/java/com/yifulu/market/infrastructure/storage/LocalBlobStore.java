@@ -161,6 +161,16 @@ public final class LocalBlobStore implements BlobPort {
     }
 
     @Override
+    public void deleteIfExists(String key) {
+        if (readOnlyVerification)
+            throw new UnsupportedOperationException("Read-only verification LocalBlobStore forbids deleteIfExists()");
+        try {
+            Files.deleteIfExists(path(key));
+        } catch (Exception ignored) {
+        }
+    }
+
+    @Override
     public boolean healthy() {
         try {
             if (Files.isSymbolicLink(root)

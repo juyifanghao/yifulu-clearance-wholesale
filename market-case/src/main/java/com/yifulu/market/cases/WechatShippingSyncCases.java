@@ -64,6 +64,15 @@ public final class WechatShippingSyncCases {
         int logisticsType = shipment.method() == DeliveryMethod.PICKUP ? 4 : 1;
         String paymentId = paymentOpt.map(PaymentOrder::id).orElse("");
         String txId = paymentOpt.map(p -> p.providerTradeNo() == null ? "" : p.providerTradeNo()).orElse("");
+        String snapshottedOpenId = paymentOpt.map(PaymentOrder::payerOpenId).filter(v -> !v.isBlank()).orElse("");
+        if (snapshottedOpenId.isEmpty()) {
+            snapshottedOpenId = tx.find(UserAccount.class, shipment.ownerId())
+                    .map(u -> u.openId() == null ? "" : u.openId().strip())
+                    .orElse("");
+        }
+        if (snapshottedOpenId.isEmpty() && simulator()) {
+            snapshottedOpenId = "sim_openid_" + shipment.ownerId();
+        }
 
         String initialState;
         String note = "";
@@ -85,7 +94,7 @@ public final class WechatShippingSyncCases {
         var sync = new WechatShippingSync(
                 syncId, 0, shipment.ownerId(), shipment.merchantId(), shipment.orderId(), shipment.id(),
                 paymentId, txId, logisticsType, expressCompany, shipment.trackingNo(),
-                initialState, 0, note, "", s.now(), null, s.now());
+                initialState, 0, note, "", s.now(), null, s.now(), snapshottedOpenId);
         tx.save(sync, -1);
     }
 
@@ -186,7 +195,17 @@ public final class WechatShippingSyncCases {
             return null;
         var order = tx.get(TradeOrder.class, sync.orderId());
         var buyer = tx.get(UserAccount.class, sync.buyerUserId());
-        String payerOpenId = buyer.openId();
+        String payerOpenId = !sync.payerOpenId().isBlank() ? sync.payerOpenId() : "";
+        if (payerOpenId.isBlank()) {
+            String targetPayId = !sync.paymentId().isBlank() ? sync.paymentId() : "pay_" + sync.orderId();
+            payerOpenId = tx.find(PaymentOrder.class, targetPayId)
+                    .map(PaymentOrder::payerOpenId)
+                    .filter(v -> !v.isBlank())
+                    .orElse("");
+        }
+        if (payerOpenId.isBlank()) {
+            payerOpenId = buyer.openId();
+        }
         if ((payerOpenId == null || payerOpenId.isBlank()) && simulator()) {
             payerOpenId = "sim_openid_" + buyer.id();
         }

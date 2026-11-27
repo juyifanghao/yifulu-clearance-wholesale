@@ -90,7 +90,7 @@ public final class ApiSchemaExporter {
             case "CommandsWaybillIssue" -> Set.of("merchantId", "orderId", "supplierId", "dispatchId").contains(field);
             case "CommandsBankClaim" -> field.equals("note");
             case "CommandsReturnInspect" -> field.equals("approved");
-            case "CommandsRefundConfirm" -> field.equals("refundedAt");
+            case "CommandsRefundConfirm", "ApiRouterAbnormalRefundResolution" -> field.equals("refundedAt");
             case "CommandsStatementRow" ->
                 Set.of("providerTradeNo", "entryType", "channel", "payeeRef", "providerRefundNo", "occurredAt")
                         .contains(field);
@@ -199,6 +199,9 @@ public final class ApiSchemaExporter {
                 paths.put("/api/wechat/" + action, Map.of("post", operation(schema(
                         action.equals("refund") ? ApiRouter.RefundReference.class : ApiRouter.PaymentReference.class),
                         false)));
+            var abnormalResolve = operation(schema(ApiRouter.AbnormalRefundResolution.class), true);
+            abnormalResolve.put("summary", "微信原路退款终态异常(ABNORMAL/CLOSED)经双人复核登记线下打款凭证收口");
+            paths.put("/api/wechat/refund-abnormal-resolve", Map.of("post", abnormalResolve));
             var simulated = operation(schema(ApiRouter.SimulatedPayment.class), false);
             simulated.put("summary", "仅演示：模拟微信支付渠道结果(SUCCESS/CLOSED/FAIL)");
             simulated.put("description",

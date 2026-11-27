@@ -2,6 +2,13 @@
 
 /* eslint-disable */
 
+export interface ApiRouterAbnormalRefundResolution {
+  amountCents: number;
+  offlineReference: string;
+  refundId: string;
+  refundedAt?: string | null;
+}
+
 export interface ApiRouterCredentials {
   login: string;
   password: string;

@@ -13,9 +13,9 @@
 #    BACKUP_ENCRYPTION_KEY 仅供宿主机离机备份/恢复演练 CLI（tools/backup_market.py、tools/restore_verify.py，
 #    模板见 .env.backup.example）读取，严禁注入在线 app 容器环境变量。
 # 3. 数据库最小权限：生产 DB_USER 仅授予业务库 SELECT/INSERT/UPDATE/DELETE 及受控迁移权限，不授 DROP 权限；
-#    恢复演练（tools/restore_verify.py）必须使用独立最小权限账号（仅允许 USAGE ON *.* 与 yifulu_rv_%.*）：
+#    恢复演练（tools/restore_verify.py）必须使用独立最小权限账号（仅允许 USAGE ON *.* 与 yifulu\_rv\_%.*）：
 #      CREATE USER 'yifulu_restore_drill'@'%' IDENTIFIED BY '<strong-random-password>';
-#      GRANT ALL PRIVILEGES ON `yifulu_rv_%`.* TO 'yifulu_restore_drill'@'%';
+#      GRANT ALL PRIVILEGES ON `yifulu\_rv\_%`.* TO 'yifulu_restore_drill'@'%';
 # 4. 初始管理员引导与移除：BOOTSTRAP_ADMIN_LOGIN 使用 ${BOOTSTRAP_ADMIN_LOGIN-market_admin}（无冒号）；
 #    首次引导完成并创建正式管理员后，在 app.env 中设 BOOTSTRAP_ADMIN_LOGIN= 与 BOOTSTRAP_ADMIN_PASSWORD= 关闭引导。
 # 5. 存量明文 PII 迁移封口：PII_ALLOW_PLAINTEXT_READ 默认 false（若存在未重加密明文敏感行启动即阻断）。
@@ -29,10 +29,16 @@ services:
     restart: unless-stopped
     user: "10001:10001"
     read_only: true
+    mem_limit: 1536m
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=64m
     security_opt:
       - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "5"
     environment:
       LIVE_MODE: "true"
       STORE_BACKEND: "mysql"
@@ -72,8 +78,12 @@ services:
       WECHAT_SHIPPING_UPLOAD_ENABLED: "${WECHAT_SHIPPING_UPLOAD_ENABLED:-false}"
     ports:
       - "127.0.0.1:${APP_PORT:-8080}:8080"
+    networks:
+      - yifulu_net
     volumes:
-      - private_files:/app/runtime-data
+      # 宿主机持久化目录直挂（须位于 KMS 加密云盘或 LUKS 全盘加密分区，预先 chown 10001:10001 && chmod 700），
+      # 与离机备份脚本 tools/backup_market.py 的 DATA_DIR 指向同一物理路径，防止产生空证据备份：
+      - ${RUNTIME_DATA_DIR:-/var/lib/yifulu/runtime-data}:/app/runtime-data
       # 启用 WECHAT_PAY_ACCOUNTS_FILE=/run/secrets/wechat-accounts.json 时，按只读方式挂载宿主机商户证书与配置目录：
       # - /etc/yifulu/secrets:/run/secrets:ro
     healthcheck:
@@ -83,7 +93,10 @@ services:
       retries: 12
       start_period: 30s
 
-volumes:
-  # 挂载点 /app/runtime-data（镜像构建阶段已初始化为 UID 10001:10001，运行期 LocalBlobStore 强制 private-evidence 为 0700/0600）；
-  # 生产宿主机卷必须位于加密云盘（EBS/ESSD KMS 加密）或 LUKS 全盘加密分区之上。
-  private_files:
+networks:
+  yifulu_net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+          gateway: 172.30.0.1

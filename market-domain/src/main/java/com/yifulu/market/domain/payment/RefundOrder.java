@@ -49,7 +49,8 @@ public record RefundOrder(String id, long version, String ownerId, String mercha
     }
     public RefundOrder confirm(String ref, long amount, Instant now, String approverId, Instant occurredAt) {
         BusinessException.require(
-                state.equals("REQUESTED") || state.equals("EXECUTING") || state.equals("UNKNOWN"),
+                state.equals("REQUESTED") || state.equals("EXECUTING") || state.equals("UNKNOWN")
+                        || state.equals("ABNORMAL"),
                 "REFUND_ALREADY_CONFIRMED");
         String checker = Checks.text(approverId, "APPROVER", 100);
         Checks.notNull(now, "CONFIRMED_AT");
@@ -68,7 +69,9 @@ public record RefundOrder(String id, long version, String ownerId, String mercha
     }
     public RefundOrder confirmChannel(String ref, long amount, Instant now, Instant occurredAt) {
         BusinessException.require(!state.equals("REQUESTED"), "REFUND_APPROVAL_REQUIRED");
-        BusinessException.require(state.equals("EXECUTING") || state.equals("UNKNOWN"), "REFUND_ALREADY_CONFIRMED");
+        BusinessException.require(
+                state.equals("EXECUTING") || state.equals("UNKNOWN") || state.equals("ABNORMAL"),
+                "REFUND_ALREADY_CONFIRMED");
         Checks.notNull(now, "CONFIRMED_AT");
         Instant effectiveRefundedAt = occurredAt != null ? occurredAt : now;
         BusinessException.require(amount == amountCents, "REFUND_FACT_MISMATCH");
@@ -80,5 +83,12 @@ public record RefundOrder(String id, long version, String ownerId, String mercha
         BusinessException.require(state.equals("EXECUTING") || state.equals("UNKNOWN"), "REFUND_APPROVAL_REQUIRED");
         return new RefundOrder(id, version + 1, ownerId, merchantId, orderId, paymentId, afterSalesId, amountCents,
                 "UNKNOWN", providerRefundNo, confirmedAt, requestedBy, authorizedBy, authorizedAt, providerRefundedAt);
+    }
+    public RefundOrder abnormal() {
+        BusinessException.require(
+                state.equals("EXECUTING") || state.equals("UNKNOWN") || state.equals("ABNORMAL"),
+                "REFUND_APPROVAL_REQUIRED");
+        return new RefundOrder(id, version + 1, ownerId, merchantId, orderId, paymentId, afterSalesId, amountCents,
+                "ABNORMAL", providerRefundNo, confirmedAt, requestedBy, authorizedBy, authorizedAt, providerRefundedAt);
     }
 }

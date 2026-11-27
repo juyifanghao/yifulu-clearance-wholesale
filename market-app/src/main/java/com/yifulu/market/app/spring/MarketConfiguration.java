@@ -171,7 +171,7 @@ public class MarketConfiguration {
             if (runtime.wechat != null) {
                 runIsolated("wechat.sweep", () -> {
                     var result = runtime.wechat.sweep();
-                    if (result.get("failures") > 0)
+                    if (result.get("failures") > 0 || result.getOrDefault("abnormalRefunds", 0) > 0)
                         runtime.log.warn("job.wechat_reconcile.attention", new LinkedHashMap<>(result));
                 });
             }

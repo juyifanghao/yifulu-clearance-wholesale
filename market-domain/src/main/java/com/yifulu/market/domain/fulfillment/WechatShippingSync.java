@@ -28,7 +28,8 @@ public record WechatShippingSync(
         String providerTraceId,
         Instant nextAttemptAt,
         Instant syncedAt,
-        Instant updatedAt) implements Aggregate {
+        Instant updatedAt,
+        String payerOpenId) implements Aggregate {
     public static final Set<String> STATES = Set.of(
             "PENDING", "SYNCED", "SKIPPED_NON_WECHAT", "SKIPPED_NOT_CONFIGURED", "FAILED", "DEAD");
 
@@ -49,6 +50,31 @@ public record WechatShippingSync(
         providerTraceId = providerTraceId == null ? "" : providerTraceId.strip();
         Checks.notNull(nextAttemptAt, "NEXT_ATTEMPT_AT");
         Checks.notNull(updatedAt, "UPDATED_AT");
+        payerOpenId = payerOpenId == null ? "" : payerOpenId.strip();
+    }
+
+    public WechatShippingSync(
+            String id,
+            long version,
+            String buyerUserId,
+            String merchantId,
+            String orderId,
+            String shipmentId,
+            String paymentId,
+            String transactionId,
+            int logisticsType,
+            String expressCompany,
+            String trackingNo,
+            String state,
+            int attempts,
+            String lastError,
+            String providerTraceId,
+            Instant nextAttemptAt,
+            Instant syncedAt,
+            Instant updatedAt) {
+        this(id, version, buyerUserId, merchantId, orderId, shipmentId, paymentId, transactionId,
+                logisticsType, expressCompany, trackingNo, state, attempts, lastError, providerTraceId,
+                nextAttemptAt, syncedAt, updatedAt, "");
     }
 
     public static String idForShipment(String shipmentId) {
@@ -60,7 +86,7 @@ public record WechatShippingSync(
         return new WechatShippingSync(
                 id, version + 1, buyerUserId, merchantId, orderId, shipmentId, paymentId, transactionId,
                 logisticsType, expressCompany, trackingNo, "SYNCED", attempts + 1, "",
-                traceId == null ? "" : traceId.strip(), now, now, now);
+                traceId == null ? "" : traceId.strip(), now, now, now, payerOpenId);
     }
 
     public WechatShippingSync markFailed(String error, Instant now) {
@@ -74,7 +100,7 @@ public record WechatShippingSync(
         return new WechatShippingSync(
                 id, version + 1, buyerUserId, merchantId, orderId, shipmentId, paymentId, transactionId,
                 logisticsType, expressCompany, trackingNo, nextState, nextAttempts, msg,
-                providerTraceId, now.plusSeconds(delaySeconds), syncedAt, now);
+                providerTraceId, now.plusSeconds(delaySeconds), syncedAt, now, payerOpenId);
     }
 
     public WechatShippingSync resetForRetry(Instant now) {
@@ -82,7 +108,7 @@ public record WechatShippingSync(
         return new WechatShippingSync(
                 id, version + 1, buyerUserId, merchantId, orderId, shipmentId, paymentId, transactionId,
                 logisticsType, expressCompany, trackingNo, "PENDING", 0, "",
-                providerTraceId, now, syncedAt, now);
+                providerTraceId, now, syncedAt, now, payerOpenId);
     }
 
     public WechatShippingSync updateCorrectedTracking(String nextExpressCompany, String nextTrackingNo, Instant now) {
@@ -92,7 +118,7 @@ public record WechatShippingSync(
         return new WechatShippingSync(
                 id, version + 1, buyerUserId, merchantId, orderId, shipmentId, paymentId, transactionId,
                 logisticsType, resolvedCompany, resolvedTracking, nextState, 0, "",
-                providerTraceId, now, syncedAt, now);
+                providerTraceId, now, syncedAt, now, payerOpenId);
     }
 
     public static String resolveExpressCompany(String carrierCode, String carrierName) {
