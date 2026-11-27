@@ -1,5 +1,12 @@
 #!/usr/bin/env python3
-"""S03 恢复演练校验工具：AES-256-GCM 解密 -> 清单 SHA-256 校验 -> 临时 *_restore_verify_test 库导入 -> S05 聚合解密与证据完整性核验 -> finally 删库。"""
+"""S03 恢复演练校验工具（最小权限隔离 + 零生产配置回退 + 冲突拒写保护）：
+AES-256-GCM 解密 -> 清单 SHA-256 校验 -> SHOW GRANTS 最小权限门禁 -> 仅新建 yifulu_rv_*_restore_verify_test 临时库导入
+-> S05 聚合解密与证据完整性核验 -> finally 仅删除本进程成功新建的临时库。
+
+推荐专用最小权限演练账号配置（MySQL 8.0+）：
+    CREATE USER 'yifulu_restore_drill'@'%' IDENTIFIED BY '<strong-random-password>';
+    GRANT ALL PRIVILEGES ON `yifulu_rv_%`.* TO 'yifulu_restore_drill'@'%';
+"""
 from __future__ import annotations
 
 import argparse
@@ -23,7 +30,11 @@ if hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
 ROOT = Path(__file__).resolve().parents[1]
-JDBC_MYSQL_RE = re.compile(r"^(jdbc:mysql://([^/:?]+)(?::(\d+))?/)([^?]+)(\?.*)?$")
+JDBC_MYSQL_RE = re.compile(r"^(jdbc:mysql://([^/:?]+)(?::(\d+))?/)([^?]*)(\?.*)?$")
+TEMP_SCHEMA_RE = re.compile(r"^yifulu_rv_[a-z0-9_]+_restore_verify_test$")
+GRANT_LINE_RE = re.compile(r"^\s*GRANT\s+(.+?)\s+ON\s+(.+?)\s+TO\s+(.+?)\s*$", re.IGNORECASE)
+OBJECT_PREFIX_RE = re.compile(r"^(?:TABLE|FUNCTION|PROCEDURE)\s+", re.IGNORECASE)
+ALLOWED_GRANT_DB_RE = re.compile(r"yifulu(?:\\_|_)rv(?:\\_|_)(?:\\[_%]|[a-z0-9_%])+", re.IGNORECASE)
 MYSQL_CLIENT_ESCAPE_RE = re.compile(r"^\s*\\[u.!]")
 FORBIDDEN_SQL_STMT_RE = re.compile(
     r"(?:^|;|\*/)\s*(?:USE(?:\s+|`)|(?:CREATE|DROP)\s+(?:DATABASE|SCHEMA)\b)",
@@ -44,15 +55,16 @@ STANDARD_MVN_SETTINGS = [
 ]
 
 
-def parse_jdbc_target(jdbc_url: str) -> tuple[str, str, int, str]:
+def parse_jdbc_target(jdbc_url: str) -> tuple[str, str, int, str, str]:
     match = JDBC_MYSQL_RE.match(jdbc_url.strip())
     if not match:
         raise ValueError(f"Unsupported MySQL JDBC URL: {jdbc_url}")
     prefix = match.group(1)
     host = match.group(2)
     port = int(match.group(3) or "3306")
+    db_name = (match.group(4) or "").strip()
     query_suffix = match.group(5) or "?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC"
-    return prefix, host, port, query_suffix
+    return prefix, host, port, db_name, query_suffix
 
 
 def resolve_mysql_tool(tool_name: str, explicit_dir: str | None) -> str:
@@ -285,19 +297,181 @@ def extract_and_verify_bundle(bundle_zip: Path, work_dir: Path) -> tuple[dict, P
     return manifest, sql_path, evidence_dir
 
 
+def mysql_grant_db_matches(grant_db_pattern: str, candidate_db: str) -> bool:
+    if not candidate_db:
+        return False
+    parts: list[str] = ["^"]
+    idx = 0
+    while idx < len(grant_db_pattern):
+        ch = grant_db_pattern[idx]
+        if ch == "\\" and idx + 1 < len(grant_db_pattern):
+            parts.append(re.escape(grant_db_pattern[idx + 1]))
+            idx += 2
+            continue
+        if ch == "%":
+            parts.append(".*")
+        elif ch == "_":
+            parts.append(".")
+        else:
+            parts.append(re.escape(ch))
+        idx += 1
+    parts.append("$")
+    return re.match("".join(parts), candidate_db, re.IGNORECASE) is not None
+
+
+def extract_grant_db_pattern(target_expr: str) -> str | None:
+    target = OBJECT_PREFIX_RE.sub("", target_expr.strip()).strip()
+    if target == "*.*":
+        return "*"
+    if target.startswith("`"):
+        pos = 1
+        chars: list[str] = []
+        while pos < len(target):
+            if target[pos] == "`":
+                if pos + 1 < len(target) and target[pos + 1] == "`":
+                    chars.append("`")
+                    pos += 2
+                    continue
+                remainder = target[pos + 1 :].strip()
+                if not remainder.startswith(".") or len(remainder) < 2:
+                    return None
+                return "".join(chars)
+            chars.append(target[pos])
+            pos += 1
+        return None
+    if "." in target:
+        db_part, obj_part = target.split(".", 1)
+        db_part = db_part.strip()
+        obj_part = obj_part.strip()
+        if not db_part or not obj_part or any(ch.isspace() for ch in db_part):
+            return None
+        return db_part
+    return None
+
+
+def query_mysql_grant_lines(mysql_bin: str, cnf_path: Path, sql: str) -> list[str]:
+    grants_res = subprocess.run(
+        [mysql_bin, f"--defaults-extra-file={cnf_path}", "--batch", "--skip-column-names", "-e", sql],
+        check=False,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    if grants_res.returncode != 0:
+        err_msg = (grants_res.stderr or grants_res.stdout).strip()
+        raise RuntimeError(f"{sql} failed: {err_msg}")
+    lines = [ln.strip() for ln in grants_res.stdout.splitlines() if ln.strip()]
+    if not lines:
+        raise RuntimeError(f"{sql} returned empty output")
+    return lines
+
+
+def verify_mysql_least_privilege(
+    mysql_bin: str,
+    cnf_path: Path,
+    protected_databases: set[str],
+    allow_privileged_test_user: bool,
+) -> list[str]:
+    # Query BOTH SHOW GRANTS (expands active default/mandatory MySQL 8 roles) and
+    # SHOW GRANTS FOR CURRENT_USER() (exposes direct and inactive role assignments).
+    active_lines = query_mysql_grant_lines(mysql_bin, cnf_path, "SHOW GRANTS;")
+    direct_lines = query_mysql_grant_lines(mysql_bin, cnf_path, "SHOW GRANTS FOR CURRENT_USER();")
+    grant_lines = list(dict.fromkeys([*active_lines, *direct_lines]))
+    if allow_privileged_test_user:
+        return grant_lines
+
+    for line in grant_lines:
+        match = GRANT_LINE_RE.match(line)
+        if match is None:
+            raise RuntimeError(
+                f"Restore user holds unrecognized or MySQL role grant ({line}). "
+                "Fail-closed allowlist permits ONLY `GRANT USAGE ON *.*` and `GRANT ... ON \\`yifulu_rv_%\\`.*`."
+            )
+        privs = {item.strip().upper() for item in match.group(1).split(",") if item.strip()}
+        if not privs:
+            raise RuntimeError(f"Unable to parse privilege set from MySQL grant ({line})")
+        raw_target = match.group(2).strip()
+        to_clause = match.group(3).strip()
+        if re.search(r"\bWITH\s+GRANT\s+OPTION\b", to_clause, re.IGNORECASE):
+            raise RuntimeError(f"Restore user must not hold WITH GRANT OPTION ({line})")
+
+        normalized_target = OBJECT_PREFIX_RE.sub("", raw_target).strip()
+        db_pattern = extract_grant_db_pattern(normalized_target)
+        if not db_pattern:
+            raise RuntimeError(f"Fail-closed: unable to parse database scope from MySQL grant ({line})")
+
+        if normalized_target == "*.*" or db_pattern == "*":
+            if privs != {"USAGE"}:
+                raise RuntimeError(
+                    f"Restore user holds forbidden global privilege(s) {sorted(privs - {'USAGE'})} in ({line}). "
+                    "Only `GRANT USAGE ON *.*` is permitted globally."
+                )
+            continue
+
+        if privs != {"USAGE"}:
+            if not ALLOWED_GRANT_DB_RE.fullmatch(db_pattern):
+                raise RuntimeError(
+                    f"Restore user holds grant outside `yifulu_rv_*` allowlist on {db_pattern!r} ({line}). "
+                    "Use a dedicated least-privilege MySQL account granted ONLY `ALL PRIVILEGES ON \\`yifulu_rv_%\\`.*`."
+                )
+            for protected_db in sorted(protected_databases):
+                if protected_db and mysql_grant_db_matches(db_pattern, protected_db):
+                    raise RuntimeError(
+                        f"Restore user holds privileges on protected database {protected_db!r} via ({line}). "
+                        "Use a dedicated least-privilege MySQL account granted ONLY `ALL PRIVILEGES ON \\`yifulu_rv_%\\`.*`."
+                    )
+    return grant_lines
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Decrypt, verify, and test-restore an encrypted market backup bundle")
+    parser = argparse.ArgumentParser(
+        description="Decrypt, verify, and test-restore an encrypted market backup bundle using dedicated restore credentials",
+        epilog=(
+            "Recommended least-privilege MySQL setup:\n"
+            "  CREATE USER 'yifulu_restore_drill'@'%' IDENTIFIED BY '<strong-random-password>';\n"
+            "  GRANT ALL PRIVILEGES ON `yifulu_rv_%`.* TO 'yifulu_restore_drill'@'%';"
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     parser.add_argument("--backup", required=True, help="Path to encrypted backup file (.enc)")
     parser.add_argument("--aad", default=None, help="Optional AAD filename override (defaults to --backup basename)")
-    parser.add_argument("--jdbc-url", default=os.environ.get("MYSQL_TEST_URL") or os.environ.get("JDBC_URL"))
-    parser.add_argument("--host", default=os.environ.get("MYSQL_HOST"))
-    parser.add_argument("--port", type=int, default=None)
-    parser.add_argument("--user", default=os.environ.get("MYSQL_TEST_USER") or os.environ.get("DB_USER") or "root")
-    parser.add_argument("--password-env", default="MYSQL_TEST_PASSWORD")
+    parser.add_argument(
+        "--restore-jdbc-url",
+        default=os.environ.get("RESTORE_VERIFY_JDBC_URL"),
+        help="Dedicated restore MySQL JDBC URL (or set RESTORE_VERIFY_JDBC_URL; never falls back to JDBC_URL)",
+    )
+    parser.add_argument(
+        "--host",
+        default=os.environ.get("RESTORE_VERIFY_HOST"),
+        help="Dedicated restore MySQL host (or set RESTORE_VERIFY_HOST)",
+    )
+    env_restore_port = os.environ.get("RESTORE_VERIFY_PORT", "").strip()
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=int(env_restore_port) if env_restore_port else None,
+        help="Dedicated restore MySQL port (or set RESTORE_VERIFY_PORT; defaults to 3306 when --host is set)",
+    )
+    parser.add_argument(
+        "--restore-user",
+        default=os.environ.get("RESTORE_VERIFY_USER"),
+        help="Dedicated least-privilege restore MySQL user (or set RESTORE_VERIFY_USER; never defaults to root or DB_USER)",
+    )
+    parser.add_argument(
+        "--password-env",
+        default="RESTORE_VERIFY_PASSWORD",
+        help="Environment variable holding the restore user's password (default: RESTORE_VERIFY_PASSWORD)",
+    )
     parser.add_argument(
         "--temp-schema",
         default=None,
-        help="Temporary MySQL schema name (must end with _restore_verify_test)",
+        help="Optional temporary MySQL schema name (must match ^yifulu_rv_[a-z0-9_]+_restore_verify_test$)",
+    )
+    parser.add_argument(
+        "--allow-privileged-test-user",
+        action="store_true",
+        help="Explicit test-only override permitting privileged MySQL users in isolated test harnesses",
     )
     parser.add_argument("--mysql-bin", default=None, help="Directory containing mysql client binary")
     args = parser.parse_args()
@@ -311,40 +485,63 @@ def main() -> int:
         raise SystemExit(f"Encrypted backup file not found: {backup_path}")
     aad_name = args.aad or backup_path.name
 
+    restore_user = (args.restore_user or "").strip()
+    if not restore_user:
+        raise SystemExit(
+            "Missing dedicated restore MySQL user: pass --restore-user or set RESTORE_VERIFY_USER "
+            "(never falls back to DB_USER or root)"
+        )
+
+    if not args.restore_jdbc_url and not args.host:
+        raise SystemExit(
+            "Missing dedicated restore target: pass --restore-jdbc-url / RESTORE_VERIFY_JDBC_URL "
+            "or --host / RESTORE_VERIFY_HOST (never falls back to JDBC_URL)"
+        )
+
+    password_env = (args.password_env or "").strip()
+    if not password_env or password_env not in os.environ:
+        raise SystemExit(
+            f"Missing restore password environment variable {password_env!r} "
+            "(never falls back to DB_PASSWORD or MYSQL_TEST_PASSWORD unless explicitly specified via --password-env)"
+        )
+    password = os.environ[password_env]
+
     query_suffix = "?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC"
-    host = args.host
+    host = (args.host or "").strip() or None
     port = args.port
-    if args.jdbc_url:
-        _, parsed_host, parsed_port, query_suffix = parse_jdbc_target(args.jdbc_url)
+    if args.restore_jdbc_url:
+        _, parsed_host, parsed_port, _, query_suffix = parse_jdbc_target(args.restore_jdbc_url)
         host = host or parsed_host
         port = port or parsed_port
-    host = host or "127.0.0.1"
+    if not host:
+        raise SystemExit("Unable to determine restore MySQL host")
     port = port or 3306
     jdbc_prefix = f"jdbc:mysql://{host}:{port}/"
 
-    temp_schema = args.temp_schema or f"yifulu_wt54_{secrets.token_hex(4)}_restore_verify_test"
-    if not re.fullmatch(r"[a-z0-9_]+_restore_verify_test", temp_schema):
+    temp_schema = args.temp_schema or f"yifulu_rv_{secrets.token_hex(6)}_restore_verify_test"
+    if not TEMP_SCHEMA_RE.fullmatch(temp_schema):
         raise SystemExit(
-            f"Temporary restore schema must match ^[a-z0-9_]+_restore_verify_test$, got: {temp_schema!r}"
+            f"Temporary restore schema must match ^yifulu_rv_[a-z0-9_]+_restore_verify_test$, got: {temp_schema!r}"
         )
 
-    password_env = args.password_env
-    password = os.environ.get(password_env)
-    if password is None:
-        if args.password_env == "MYSQL_TEST_PASSWORD" and "DB_PASSWORD" in os.environ:
-            password_env = "DB_PASSWORD"
-            password = os.environ["DB_PASSWORD"]
-        else:
-            password = ""
+    protected_databases: set[str] = set()
+    ambient_jdbc_url = os.environ.get("JDBC_URL", "").strip()
+    if ambient_jdbc_url:
+        _, _, _, prod_db, _ = parse_jdbc_target(ambient_jdbc_url)
+        if not prod_db:
+            raise SystemExit("Ambient JDBC_URL is set without an explicit database name; refusing restore")
+        protected_databases.add(prod_db)
+        if temp_schema.lower() == prod_db.lower():
+            raise SystemExit(f"Refusing restore: temp_schema {temp_schema!r} collides with JDBC_URL database {prod_db!r}")
 
     mysql_bin = resolve_mysql_tool("mysql", args.mysql_bin)
     java_bin = resolve_java_binary()
 
     work_dir = Path(tempfile.mkdtemp(prefix="yifulu-restore-verify-"))
     cnf_path = work_dir / "client.cnf"
-    schema_touched = False
+    created_by_this_process = False
     try:
-        write_mysql_defaults_file(cnf_path, host, port, args.user, password)
+        write_mysql_defaults_file(cnf_path, host, port, restore_user, password)
         verifier_cp = resolve_verifier_classpath(work_dir)
 
         bundle_zip = work_dir / "decrypted-bundle.zip"
@@ -376,20 +573,37 @@ def main() -> int:
             raise RuntimeError(f"BackupArchiveCipher decrypt failed: {dec_res.stderr.strip() or dec_res.stdout.strip()}")
 
         manifest, sql_path, evidence_dir = extract_and_verify_bundle(bundle_zip, work_dir)
+        source_db = str(manifest.get("sourceDatabase") or "").strip()
+        if not source_db:
+            raise ValueError("manifest.sourceDatabase must be a non-empty string")
+        if temp_schema.lower() == source_db.lower():
+            raise RuntimeError(
+                f"Refusing restore: temp_schema {temp_schema!r} collides with manifest.sourceDatabase {source_db!r}"
+            )
+        protected_databases.add(source_db)
 
-        schema_touched = True
-        create_sql = (
-            f"DROP DATABASE IF EXISTS `{temp_schema}`; "
-            f"CREATE DATABASE `{temp_schema}` DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
+        verify_mysql_least_privilege(
+            mysql_bin,
+            cnf_path,
+            protected_databases,
+            args.allow_privileged_test_user,
         )
-        subprocess.run(
+
+        # NEVER execute DROP DATABASE IF EXISTS before CREATE DATABASE, and NEVER pass IF NOT EXISTS:
+        # if temp_schema already exists, CREATE DATABASE fails non-zero and created_by_this_process stays False.
+        create_sql = f"CREATE DATABASE `{temp_schema}` DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
+        create_res = subprocess.run(
             [mysql_bin, f"--defaults-extra-file={cnf_path}", "-e", create_sql],
-            check=True,
+            check=False,
             capture_output=True,
             text=True,
             encoding="utf-8",
             errors="replace",
         )
+        if create_res.returncode != 0:
+            err_msg = (create_res.stderr or create_res.stdout).strip()
+            raise RuntimeError(f"CREATE DATABASE `{temp_schema}` failed (refusing to overwrite): {err_msg}")
+        created_by_this_process = True
 
         with sql_path.open("rb") as sql_in:
             imp_res = subprocess.run(
@@ -404,7 +618,12 @@ def main() -> int:
             raise RuntimeError(f"mysql restore into {temp_schema} failed: {err_msg}")
 
         temp_jdbc_url = f"{jdbc_prefix}{temp_schema}{query_suffix}"
-        verify_env = {**os.environ, password_env: password}
+        verify_env = {
+            k: v
+            for k, v in os.environ.items()
+            if k not in {"JDBC_URL", "DB_USER", "DB_PASSWORD"}
+        }
+        verify_env[password_env] = password
         verify_cmd = [
             java_bin,
             "-Dfile.encoding=UTF-8",
@@ -414,7 +633,7 @@ def main() -> int:
             "--jdbc-url",
             temp_jdbc_url,
             "--user",
-            args.user,
+            restore_user,
             "--password-env",
             password_env,
             "--evidence-dir",
@@ -443,13 +662,13 @@ def main() -> int:
             "status": "RESTORE_VERIFIED",
             "backup": str(backup_path),
             "tempSchema": temp_schema,
-            "sourceDatabase": manifest.get("sourceDatabase"),
+            "sourceDatabase": source_db,
             "manifestChecksumsVerified": True,
         }
         print(json.dumps(summary, ensure_ascii=False))
         return 0
     finally:
-        if schema_touched and cnf_path.is_file():
+        if created_by_this_process and cnf_path.is_file():
             subprocess.run(
                 [
                     mysql_bin,

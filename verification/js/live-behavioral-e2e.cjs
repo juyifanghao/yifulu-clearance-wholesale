@@ -5,9 +5,11 @@
  *
  * 运行方式：
  *   node verification/js/live-behavioral-e2e.cjs --spawn
+ *   node verification/js/live-behavioral-e2e.cjs --spring-mysql
  *
  * 说明：
- * - 自启动独立临时目录的真实 LocalServer 宿主（非 Mock 接口），挂载已构建的 static/console 产物。
+ * - --spawn：自启动独立临时目录的真实 LocalServer 宿主（非 Mock 接口），挂载已构建的 static/console 产物。
+ * - --spring-mysql：创建独立 yifulu_e2e_<hex>_test 临时库，启动真实打包产物 market-app-*.jar（Spring Boot + HikariCP + Flyway + MySQL 8 + AES-256-GCM PII 信封加密），并在 finally 中销毁进程与临时测试库。
  * - 使用真实无头 Chrome 浏览器驱动买家商城、商家工作台、代发供应商门户、平台与财务后台完成跨角色端到端业务闭环。
  * - 输出结构化结果至 verification/results/browser-e2e-summary.json。
  */
@@ -111,6 +113,31 @@ function newestMtimeMs(dir, extFilter) {
   return max;
 }
 
+function ensureConsoleBuilt() {
+  const consoleIndex = path.join(
+    ROOT,
+    "market-app/src/main/resources/static/console/index.html",
+  );
+  const newestWeb = newestMtimeMs(
+    path.join(ROOT, "clients/admin-web/src"),
+    (f) => /\.[jt]sx?$|\.css$/.test(f),
+  );
+  if (
+    !fs.existsSync(consoleIndex) ||
+    fs.statSync(consoleIndex).mtimeMs < newestWeb
+  ) {
+    const py = process.platform === "win32" ? "python" : "python3";
+    const r = spawnSync(
+      py,
+      [path.join(ROOT, "tools/build_console.py"), "--skip-install"],
+      { cwd: ROOT, stdio: "inherit" },
+    );
+    if (r.status !== 0) {
+      throw new Error("构建前端 static/console 失败 (tools/build_console.py)");
+    }
+  }
+}
+
 function ensureBuiltArtifacts() {
   const localServerClass = path.join(
     ROOT,
@@ -136,28 +163,125 @@ function ensureBuiltArtifacts() {
       throw new Error("编译后端 .build 失败 (tools/verify.py)");
     }
   }
-  const consoleIndex = path.join(
-    ROOT,
-    "market-app/src/main/resources/static/console/index.html",
-  );
-  const newestWeb = newestMtimeMs(
-    path.join(ROOT, "clients/admin-web/src"),
-    (f) => /\.[jt]sx?$|\.css$/.test(f),
-  );
-  if (
-    !fs.existsSync(consoleIndex) ||
-    fs.statSync(consoleIndex).mtimeMs < newestWeb
-  ) {
-    const py = process.platform === "win32" ? "python" : "python3";
-    const r = spawnSync(
-      py,
-      [path.join(ROOT, "tools/build_console.py"), "--skip-install"],
-      { cwd: ROOT, stdio: "inherit" },
+  ensureConsoleBuilt();
+}
+
+function resolveSpringFatJar() {
+  const targetDir = path.join(ROOT, "market-app/target");
+  if (!fs.existsSync(targetDir)) {
+    throw new Error(
+      "未找到 market-app/target，请先执行 mvn package -DskipTests 构建 Spring Boot fat-jar",
     );
-    if (r.status !== 0) {
-      throw new Error("构建前端 static/console 失败 (tools/build_console.py)");
+  }
+  const candidates = fs
+    .readdirSync(targetDir)
+    .filter(
+      (name) =>
+        name.startsWith("market-app-") &&
+        name.endsWith(".jar") &&
+        !name.endsWith("-sources.jar") &&
+        !name.endsWith("-javadoc.jar"),
+    )
+    .map((name) => path.join(targetDir, name))
+    .filter((full) => fs.statSync(full).size > 1_000_000);
+  if (candidates.length === 0) {
+    throw new Error(
+      "未找到可执行的 market-app-*.jar（>1MB），请先执行 mvn package -DskipTests",
+    );
+  }
+  candidates.sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs);
+  return candidates[0];
+}
+
+function prepareMysqlSchemaHelper(tempRoot, fatJarPath) {
+  const py = process.platform === "win32" ? "python" : "python3";
+  const driverJar = path.join(tempRoot, "mysql-connector-j.jar");
+  const extractScript = [
+    "import pathlib, sys, zipfile",
+    "jar_path, out_path = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])",
+    "with zipfile.ZipFile(jar_path, 'r') as zf:",
+    "    matches = [m for m in zf.namelist() if m.startswith('BOOT-INF/lib/mysql-connector-j-') and m.endswith('.jar')]",
+    "    if not matches: raise SystemExit('mysql-connector-j not found in fat-jar')",
+    "    out_path.write_bytes(zf.read(matches[0]))",
+  ].join("\n");
+  const extRes = spawnSync(py, ["-c", extractScript, fatJarPath, driverJar], {
+    cwd: ROOT,
+    encoding: "utf8",
+  });
+  if (extRes.status !== 0) {
+    throw new Error(
+      `从 fat-jar 提取 mysql-connector-j 失败: ${extRes.stderr || extRes.stdout}`,
+    );
+  }
+
+  const helperJava = path.join(tempRoot, "E2eMysqlSchemaAdmin.java");
+  fs.writeFileSync(
+    helperJava,
+    [
+      "import java.sql.Connection;",
+      "import java.sql.DriverManager;",
+      "import java.sql.PreparedStatement;",
+      "import java.sql.ResultSet;",
+      "import java.sql.Statement;",
+      "public final class E2eMysqlSchemaAdmin {",
+      "  public static void main(String[] args) throws Exception {",
+      "    String action = args[0];",
+      "    String schema = args[1];",
+      '    if (!schema.matches("^yifulu_e2e_[0-9a-f]{12}_test$")) {',
+      '      throw new IllegalArgumentException("Unsafe E2E schema name: " + schema);',
+      "    }",
+      '    String url = System.getenv("E2E_ADMIN_JDBC_URL");',
+      '    String user = System.getenv("E2E_ADMIN_DB_USER");',
+      '    String pass = System.getenv("E2E_ADMIN_DB_PASSWORD");',
+      '    Class.forName("com.mysql.cj.jdbc.Driver");',
+      '    try (Connection conn = DriverManager.getConnection(url, user, pass == null ? "" : pass);',
+      "         Statement st = conn.createStatement()) {",
+      '      if ("create".equals(action)) {',
+      '        st.execute("CREATE DATABASE `" + schema + "` DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");',
+      '      } else if ("drop".equals(action)) {',
+      '        st.execute("DROP DATABASE IF EXISTS `" + schema + "`");',
+      '        try (PreparedStatement ps = conn.prepareStatement("SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = ?")) {',
+      "          ps.setString(1, schema);",
+      "          try (ResultSet rs = ps.executeQuery()) {",
+      "            rs.next();",
+      "            if (rs.getInt(1) != 0) {",
+      '              throw new IllegalStateException("Failed to drop temporary schema: " + schema);',
+      "            }",
+      "          }",
+      "        }",
+      "      } else {",
+      '        throw new IllegalArgumentException("Unknown action: " + action);',
+      "      }",
+      "    }",
+      "  }",
+      "}",
+    ].join("\n"),
+    "utf8",
+  );
+
+  function execSchemaAction(action, schemaName, jdbcUrl, dbUser, dbPassword) {
+    const res = spawnSync(
+      "java",
+      ["-Dfile.encoding=UTF-8", "-cp", driverJar, helperJava, action, schemaName],
+      {
+        cwd: tempRoot,
+        env: {
+          ...process.env,
+          E2E_ADMIN_JDBC_URL: jdbcUrl,
+          E2E_ADMIN_DB_USER: dbUser,
+          E2E_ADMIN_DB_PASSWORD: dbPassword ?? "",
+        },
+        encoding: "utf8",
+      },
+    );
+    if (res.status !== 0) {
+      throw new Error(
+        `MySQL schema ${action} (${schemaName}) failed: ${res.stderr || res.stdout}`,
+      );
     }
   }
+
+  return { execSchemaAction };
 }
 
 function httpJson(baseUrl, method, urlPath, body, token, idemKey) {
@@ -317,9 +441,11 @@ async function startSpawnedServer() {
   );
 
   for (let i = 0; i < 160; i++) {
-    if (proc.exitCode !== null) {
+    if (proc.exitCode !== null || proc.signalCode !== null) {
       const tail = fs.readFileSync(logPath, "utf8").slice(-2000);
-      throw new Error(`LocalServer exited early (${proc.exitCode}):\n${tail}`);
+      throw new Error(
+        `LocalServer exited early (code=${proc.exitCode}, signal=${proc.signalCode}):\n${tail}`,
+      );
     }
     try {
       const health = await httpJson(baseUrl, "GET", "/api/health");
@@ -329,11 +455,7 @@ async function startSpawnedServer() {
           adminLogin,
           adminPassword,
           stop: async () => {
-            if (proc.exitCode === null) {
-              proc.kill("SIGTERM");
-              await new Promise((r) => setTimeout(r, 400));
-              if (proc.exitCode === null) proc.kill("SIGKILL");
-            }
+            await terminateChildProcess(proc, 2000);
             try {
               fs.closeSync(logFd);
             } catch {
@@ -352,7 +474,251 @@ async function startSpawnedServer() {
     }
     await new Promise((r) => setTimeout(r, 120));
   }
+  await terminateChildProcess(proc, 1000);
   throw new Error("LocalServer /api/health readiness timed out");
+}
+
+async function terminateChildProcess(proc, gracefulMs = 5000) {
+  if (!proc || proc.exitCode !== null || proc.signalCode !== null) {
+    return;
+  }
+  const waitClose = (timeoutMs) =>
+    new Promise((resolve) => {
+      if (proc.exitCode !== null || proc.signalCode !== null) {
+        resolve(true);
+        return;
+      }
+      let settled = false;
+      const onDone = () => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          proc.removeListener("close", onDone);
+          proc.removeListener("exit", onDone);
+          resolve(true);
+        }
+      };
+      const timer = setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          proc.removeListener("close", onDone);
+          proc.removeListener("exit", onDone);
+          resolve(false);
+        }
+      }, timeoutMs);
+      proc.once("close", onDone);
+      proc.once("exit", onDone);
+    });
+
+  try {
+    proc.kill("SIGTERM");
+  } catch {
+    // ignore if already dead
+  }
+  const graceful = await waitClose(gracefulMs);
+  if (!graceful && proc.exitCode === null && proc.signalCode === null) {
+    try {
+      proc.kill("SIGKILL");
+    } catch {
+      // ignore
+    }
+    await waitClose(2000);
+  }
+}
+
+async function startSpringMysqlServer() {
+  const allow = process.env.ALLOW_TEST_DATABASE;
+  const baseJdbcUrl = (process.env.MYSQL_TEST_URL || "").trim();
+  const mysqlUser = (process.env.MYSQL_TEST_USER || "").trim();
+  const mysqlPassword = process.env.MYSQL_TEST_PASSWORD ?? "";
+
+  const jdbcMatch = baseJdbcUrl.match(
+    /^(jdbc:mysql:\/\/([^/:?]+)(?::(\d+))?\/)([^?]+)(\?.*)?$/,
+  );
+  if (
+    allow !== "true" ||
+    !jdbcMatch ||
+    !jdbcMatch[4].endsWith("_test") ||
+    !mysqlUser
+  ) {
+    throw new Error(
+      "使用 --spring-mysql 必须设置 ALLOW_TEST_DATABASE=true、指向 *_test 库的 MYSQL_TEST_URL，以及 MYSQL_TEST_USER / MYSQL_TEST_PASSWORD",
+    );
+  }
+
+  ensureConsoleBuilt();
+  const fatJar = resolveSpringFatJar();
+  const jdbcPrefix = jdbcMatch[1];
+  const querySuffix =
+    jdbcMatch[5] ||
+    "?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC";
+  const tempSchema = `yifulu_e2e_${crypto.randomBytes(6).toString("hex")}_test`;
+  const targetJdbcUrl = `${jdbcPrefix}${tempSchema}${querySuffix}`;
+
+  const tempRoot = fs.mkdtempSync(
+    path.join(os.tmpdir(), "yifulu-spring-mysql-e2e-"),
+  );
+  const dataDir = path.join(tempRoot, "data");
+  fs.mkdirSync(dataDir, { recursive: true });
+  const logPath = path.join(tempRoot, "spring-server.log");
+  const logFd = fs.openSync(logPath, "a");
+
+  let schemaCreated = false;
+  let proc = null;
+  let schemaHelper = null;
+
+  const stop = async () => {
+    await terminateChildProcess(proc, 5000);
+    try {
+      fs.closeSync(logFd);
+    } catch {
+      // ignore
+    }
+    let dropError = null;
+    if (schemaCreated && schemaHelper) {
+      try {
+        schemaHelper.execSchemaAction(
+          "drop",
+          tempSchema,
+          baseJdbcUrl,
+          mysqlUser,
+          mysqlPassword,
+        );
+        schemaCreated = false;
+      } catch (err) {
+        dropError = err;
+      }
+    }
+    try {
+      fs.rmSync(tempRoot, { recursive: true, force: true });
+    } catch {
+      // ignore Windows transient lock
+    }
+    if (dropError) {
+      throw dropError;
+    }
+  };
+
+  try {
+    schemaHelper = prepareMysqlSchemaHelper(tempRoot, fatJar);
+    schemaHelper.execSchemaAction(
+      "create",
+      tempSchema,
+      baseJdbcUrl,
+      mysqlUser,
+      mysqlPassword,
+    );
+    schemaCreated = true;
+
+    const port = await findFreePort();
+    const adminLogin = "e2e_spring_admin";
+    const adminPassword = `Adm_${crypto.randomBytes(12).toString("hex")}!9`;
+    const baseUrl = `http://127.0.0.1:${port}`;
+    const staticUri = path
+      .join(ROOT, "market-app/src/main/resources/static")
+      .replace(/\\/g, "/");
+
+    const env = {
+      ...process.env,
+      PORT: String(port),
+      STORE_BACKEND: "mysql",
+      JDBC_URL: targetJdbcUrl,
+      DB_USER: mysqlUser,
+      DB_PASSWORD: mysqlPassword,
+      FLYWAY_ENABLED: "true",
+      DATA_DIR: dataDir,
+      DISK_MIN_FREE_BYTES: "1024",
+      PICKUP_SECRET: crypto.randomBytes(32).toString("hex"),
+      PII_KEYS: `k1:${crypto.randomBytes(32).toString("hex")}`,
+      PII_ACTIVE_KEY_ID: "k1",
+      PII_ALLOW_PLAINTEXT_READ: "false",
+      BOOTSTRAP_ADMIN_LOGIN: adminLogin,
+      BOOTSTRAP_ADMIN_PASSWORD: adminPassword,
+      LIVE_MODE: "false",
+      TEST_PAYMENTS_ENABLED: "true",
+      BANK_TRANSFER_ENABLED: "true",
+      WECHAT_PAY_ENABLED: "false",
+      WECHAT_PAY_SIMULATOR_ENABLED: "true",
+      WECHAT_SHIPPING_SIMULATOR_ENABLED: "true",
+      LOGISTICS_TRACKING_PROVIDER: "SIMULATOR",
+      WAYBILL_PROVIDER: "SIMULATOR",
+      ALLOWED_CATEGORIES:
+        "GENERAL,HARDWARE,APPAREL,OFFICE,PACKAGING,EQUIPMENT,DISPLAY",
+      ENABLED_SCENES: "CLEARANCE,WHOLESALE",
+      ALLOWED_SELLER_TYPES: "SELF_OPERATED,FACTORY,MERCHANT",
+      PC_STOREFRONT_ENABLED: "true",
+      WECHAT_MCH_ID: "",
+      WECHAT_PAY_ACCOUNTS_FILE: "",
+      FUNDS_APPROVAL_REF: "",
+      CATEGORY_APPROVAL_REF: "",
+      WECHAT_APP_ID: "",
+      WECHAT_APP_SECRET: "",
+    };
+
+    proc = spawn(
+      "java",
+      [
+        "-Dfile.encoding=UTF-8",
+        "-Dsun.stdout.encoding=UTF-8",
+        "-Dsun.stderr.encoding=UTF-8",
+        "-jar",
+        fatJar,
+        `--spring.web.resources.static-locations=file:///${staticUri.replace(/^\/+/, "")}/,classpath:/static/`,
+      ],
+      {
+        cwd: tempRoot,
+        env,
+        stdio: ["ignore", logFd, logFd],
+      },
+    );
+
+    for (let i = 0; i < 300; i++) {
+      if (proc.exitCode !== null || proc.signalCode !== null) {
+        const tail = fs.readFileSync(logPath, "utf8").slice(-3000);
+        throw new Error(
+          `Spring Boot fat-jar exited early (code=${proc.exitCode}, signal=${proc.signalCode}):\n${tail}`,
+        );
+      }
+      try {
+        const health = await httpJson(baseUrl, "GET", "/api/health");
+        const ready = await httpJson(
+          baseUrl,
+          "GET",
+          "/actuator/health/readiness",
+        );
+        if (
+          health.status === 200 &&
+          health.body &&
+          health.body.status === "UP" &&
+          health.body.storageStatus === "UP" &&
+          ready.status === 200 &&
+          ready.raw &&
+          ready.raw.status === "UP"
+        ) {
+          return {
+            baseUrl,
+            adminLogin,
+            adminPassword,
+            tempSchema,
+            fatJar: path.basename(fatJar),
+            stop,
+          };
+        }
+      } catch {
+        // wait
+      }
+      await new Promise((r) => setTimeout(r, 150));
+    }
+    const tail = fs.existsSync(logPath)
+      ? fs.readFileSync(logPath, "utf8").slice(-3000)
+      : "";
+    throw new Error(
+      `Spring Boot + MySQL /api/health & /actuator/health/readiness timed out:\n${tail}`,
+    );
+  } catch (err) {
+    await stop();
+    throw err;
+  }
 }
 
 async function createAuthedContext(browser, token) {
@@ -789,20 +1155,23 @@ async function seedMultiRoleFixture(baseUrl, adminLogin, adminPassword) {
 }
 
 async function main() {
-  if (!process.argv.includes("--spawn")) {
-    console.error("Usage: node verification/js/live-behavioral-e2e.cjs --spawn");
+  const useSpawn = process.argv.includes("--spawn");
+  const useSpringMysql = process.argv.includes("--spring-mysql");
+  if ((useSpawn ? 1 : 0) + (useSpringMysql ? 1 : 0) !== 1) {
+    console.error(
+      "Usage: node verification/js/live-behavioral-e2e.cjs <--spawn | --spring-mysql>",
+    );
     process.exit(2);
   }
 
-  ensureBuiltArtifacts();
+  if (useSpawn) {
+    ensureBuiltArtifacts();
+  }
   const { chromium } = loadPlaywright();
   const executablePath = resolveChromeExecutable();
-  const server = await startSpawnedServer();
-  const browser = await chromium.launch({
-    ...(executablePath ? { executablePath } : {}),
-    headless: true,
-  });
 
+  let server = null;
+  let browser = null;
   const checks = [];
   let passed = 0;
   let failed = 0;
@@ -835,6 +1204,13 @@ async function main() {
   }
 
   try {
+    server = useSpringMysql
+      ? await startSpringMysqlServer()
+      : await startSpawnedServer();
+    browser = await chromium.launch({
+      ...(executablePath ? { executablePath } : {}),
+      headless: true,
+    });
     const fx = await seedMultiRoleFixture(
       server.baseUrl,
       server.adminLogin,
@@ -2206,8 +2582,15 @@ async function main() {
       },
     );
   } finally {
-    await browser.close();
-    await server.stop();
+    try {
+      if (browser) {
+        await browser.close();
+      }
+    } finally {
+      if (server) {
+        await server.stop();
+      }
+    }
   }
 
   fs.mkdirSync(RESULTS_DIR, { recursive: true });
@@ -2215,8 +2598,10 @@ async function main() {
     passed,
     failed,
     exit_code: failed === 0 ? 0 : 1,
-    environment:
-      "Real Headless Chrome Browser (Playwright) against live spawned LocalServer + FileUnitOfWork. Covers Buyer Storefront, Merchant Workbench, Dropship Supplier Portal, and Platform/Finance Console.",
+    mode: useSpringMysql ? "spring-mysql" : "spawn",
+    environment: useSpringMysql
+      ? `Real Headless Chrome Browser (Playwright) against live Spring Boot fat-jar (${server.fatJar}) + HikariCP + Flyway + MySQL 8 (JdbcUnitOfWork with AES-256-GCM PII encryption, PII_ALLOW_PLAINTEXT_READ=false). Covers Buyer Storefront, Merchant Workbench, Dropship Supplier Portal, and Platform/Finance Console.`
+      : "Real Headless Chrome Browser (Playwright) against live spawned LocalServer + FileUnitOfWork. Covers Buyer Storefront, Merchant Workbench, Dropship Supplier Portal, and Platform/Finance Console.",
     checks,
   };
   fs.writeFileSync(SUMMARY_FILE, JSON.stringify(summary, null, 2), "utf8");

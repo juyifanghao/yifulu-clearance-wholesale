@@ -97,7 +97,12 @@ class PiiEncryptionAndBackupIT {
         String querySuffix = matcher.group(3) == null ? "" : matcher.group(3);
         String suffix = UUID.randomUUID().toString().replace("-", "").substring(0, 8);
         String primaryDb = "yifulu_wt54_pii_" + suffix + "_test";
-        String restoreDb = "yifulu_wt54_rv_" + suffix + "_restore_verify_test";
+        String restoreDb = "yifulu_rv_" + suffix + "_restore_verify_test";
+        String collisionDb = "yifulu_rv_col_" + suffix + "_restore_verify_test";
+        String leastPrivUser = "yifulu_rv_u_" + suffix;
+        String leastPrivPass = "RvDrill#" + UUID.randomUUID().toString().replace("-", "") + "!9A";
+        String overBroadUser = "yifulu_rv_b_" + suffix;
+        String overBroadRole = "yifulu_rv_r_" + suffix;
         String primaryJdbcUrl = prefixUrl + primaryDb + querySuffix;
 
         Path workDir = Files.createTempDirectory("yifulu-wt54-it-");
@@ -310,6 +315,46 @@ class PiiEncryptionAndBackupIT {
                     }
                 }
 
+                // 3-pre) P1-04: PII_ALLOW_PLAINTEXT_READ=false 封口门禁核验（MySQL 单查询计数 + 读取阻断 + LIVE_MODE 启动阻断）
+                var strictK1K2Cipher = k1K2Cipher.withAllowPlaintextRead(false);
+                try (var strictUow = new JdbcUnitOfWork(primaryJdbcUrl, user, password, codec, strictK1K2Cipher)) {
+                    var preStatus = strictUow.piiEncryptionStatus();
+                    assertEquals(AggregateEnvelopeCipher.SENSITIVE_TYPES.size(), preStatus.sensitiveTypeCount());
+                    assertEquals(1L, preStatus.unencryptedCount(), "Must detect 1 legacy plaintext PickupPoint row");
+                    assertTrue(preStatus.staleKeyCount() >= 12L, "Must detect stale k1 rows");
+                    assertEquals("k2", preStatus.activeKeyId());
+                    assertFalse(preStatus.allowPlaintextRead());
+                    assertFalse(preStatus.fullyEncrypted());
+
+                    // 非敏感聚合明文允许正常读取，敏感聚合明文必须 fail-closed 抛出 PII_PLAINTEXT_FORBIDDEN
+                    assertFalse(strictUow.readOnly(
+                            tx -> tx.query(WholesaleOffer.class, Repository.Query.all())).isEmpty());
+                    IllegalStateException plainEx = assertThrows(IllegalStateException.class,
+                            () -> strictUow.readOnly(tx -> tx.get(PickupPoint.class, "pp_mysql_legacy_1")));
+                    assertEquals("PII_PLAINTEXT_FORBIDDEN", plainEx.getMessage());
+                }
+
+                // PII_ALLOW_PLAINTEXT_READ=false 时（无论 LIVE_MODE=false 预发演练还是 LIVE_MODE=true 生产），若库中仍存留明文敏感行，RuntimeWiring 启动即阻断
+                var strictStagingEnv = runtimeEnv(
+                        primaryJdbcUrl, user, password, dataDir,
+                        "k1:" + KEY_1_HEX + ",k2:" + KEY_2_HEX, "k2", "", "");
+                strictStagingEnv.put("PII_ALLOW_PLAINTEXT_READ", "false");
+                IllegalStateException stagingBootBlockedEx = assertThrows(IllegalStateException.class,
+                        () -> new RuntimeWiring(strictStagingEnv).close());
+                assertEquals("PII_PLAINTEXT_FORBIDDEN", stagingBootBlockedEx.getMessage());
+
+                var strictLiveEnv = runtimeEnv(
+                        primaryJdbcUrl, user, password, dataDir,
+                        "k1:" + KEY_1_HEX + ",k2:" + KEY_2_HEX, "k2", "", "");
+                strictLiveEnv.put("LIVE_MODE", "true");
+                strictLiveEnv.put("TEST_PAYMENTS_ENABLED", "false");
+                strictLiveEnv.put("PII_ALLOW_PLAINTEXT_READ", "false");
+                strictLiveEnv.put("FUNDS_APPROVAL_REF", "FIN-APPROVAL-2026-PR58");
+                strictLiveEnv.put("CATEGORY_APPROVAL_REF", "CAT-APPROVAL-2026-PR58");
+                IllegalStateException bootBlockedEx = assertThrows(IllegalStateException.class,
+                        () -> new RuntimeWiring(strictLiveEnv).close());
+                assertEquals("PII_PLAINTEXT_FORBIDDEN", bootBlockedEx.getMessage());
+
                 // 3a) 模拟滚动发布期间旧节点并发以 k1 抢写升版：1 次 CAS 冲突自动重读并成功重加密；连续 3 次冲突抛出 PII_REENCRYPT_CONFLICT
                 AtomicInteger injectedConflictsRemaining = new AtomicInteger(3);
                 try (var contendedUow = new JdbcUnitOfWork(
@@ -348,6 +393,25 @@ class PiiEncryptionAndBackupIT {
                     assertEquals(1L, updatedProf.version());
 
                     assertEquals(401, rtRotate.router.handle(new Request(
+                            "GET", "/api/admin/pii-encryption-status", Map.of(), Map.of(),
+                            "", "127.0.0.1")).status());
+                    assertEquals(403, rtRotate.router.handle(new Request(
+                            "GET", "/api/admin/pii-encryption-status", Map.of(),
+                            Map.of("authorization", "Bearer " + buyerAuth2.token()),
+                            "", "127.0.0.1")).status());
+                    Response preStatusRes = rtRotate.router.handle(new Request(
+                            "GET", "/api/admin/pii-encryption-status", Map.of(),
+                            Map.of("authorization", "Bearer " + adminAuth2.token()),
+                            "", "127.0.0.1"));
+                    assertEquals(200, preStatusRes.status());
+                    @SuppressWarnings("unchecked")
+                    Map<String, Object> preStatusData = (Map<String, Object>) ((Map<String, Object>) codec.parse(
+                            new String(preStatusRes.body(), StandardCharsets.UTF_8))).get("data");
+                    assertEquals(Boolean.FALSE, preStatusData.get("fullyEncrypted"));
+                    assertTrue(((Number) preStatusData.get("unencryptedCount")).longValue()
+                            + ((Number) preStatusData.get("staleKeyCount")).longValue() >= 12L);
+
+                    assertEquals(401, rtRotate.router.handle(new Request(
                             "POST", "/api/admin/reencrypt-pii", Map.of(), Map.of(),
                             "{\"batchLimit\":5}", "127.0.0.1")).status());
                     assertEquals(403, rtRotate.router.handle(new Request(
@@ -368,17 +432,40 @@ class PiiEncryptionAndBackupIT {
                         @SuppressWarnings("unchecked")
                         Map<String, Object> dataMap = (Map<String, Object>) envMap.get("data");
                         assertEquals("k2", dataMap.get("activeKeyId"));
+                        assertTrue(dataMap.containsKey("remainingUnencrypted"));
+                        assertTrue(dataMap.containsKey("remainingStaleKey"));
                         int n = ((Number) dataMap.get("reencrypted")).intValue();
                         if (n == 0) {
+                            assertEquals(0L, ((Number) dataMap.get("remainingUnencrypted")).longValue());
+                            assertEquals(0L, ((Number) dataMap.get("remainingStaleKey")).longValue());
                             break;
                         }
                         totalReencrypted += n;
                     }
+                    Response postStatusRes = rtRotate.router.handle(new Request(
+                            "GET", "/api/admin/pii-encryption-status", Map.of(),
+                            Map.of("authorization", "Bearer " + adminAuth2.token()),
+                            "", "127.0.0.1"));
+                    assertEquals(200, postStatusRes.status());
+                    @SuppressWarnings("unchecked")
+                    Map<String, Object> postStatusData = (Map<String, Object>) ((Map<String, Object>) codec.parse(
+                            new String(postStatusRes.body(), StandardCharsets.UTF_8))).get("data");
+                    assertEquals(0L, ((Number) postStatusData.get("unencryptedCount")).longValue());
+                    assertEquals(0L, ((Number) postStatusData.get("staleKeyCount")).longValue());
+                    assertEquals(Boolean.TRUE, postStatusData.get("fullyEncrypted"));
                     assertTrue(totalReencrypted >= 12, "Expected >=12 rotated rows, got " + totalReencrypted);
                     assertTrue(rtRotate.support.uow.readOnly(
                             tx -> tx.query(AuditEntry.class, Repository.Query.all())).stream()
                             .anyMatch(a -> "ReencryptSensitiveAggregates".equals(a.command())
                                     && "k2".equals(a.targetId())));
+                }
+
+                // 迁移完成后以 LIVE_MODE=true + PII_ALLOW_PLAINTEXT_READ=false 严格封口模式正常启动核验
+                strictLiveEnv.put("PII_KEYS", "k2:" + KEY_2_HEX);
+                strictLiveEnv.put("PII_ACTIVE_KEY_ID", "k2");
+                try (var rtStrictLive = new RuntimeWiring(strictLiveEnv)) {
+                    assertTrue(rtStrictLive.piiEncryptionStatus().fullyEncrypted());
+                    assertFalse(rtStrictLive.piiEncryptionStatus().allowPlaintextRead());
                 }
 
                 // 退役 k1，仅凭 k2 验证全部敏感聚合与并发更新版本 100% 完好可读，且库中不再含 kid=k1
@@ -466,9 +553,17 @@ class PiiEncryptionAndBackupIT {
                     assertFalse(rawEncLatin.contains("aggregate_snapshot"));
                     assertFalse(rawEncLatin.contains("13612349876"));
 
+                    // 4c-0) 创建专用最小权限恢复演练账号，仅授予 `yifulu_rv_%`.* 权限（无 *.* DROP/SUPER/ALL，无源库权限）
+                    try (Statement st = admin.createStatement()) {
+                        st.execute("DROP USER IF EXISTS '" + leastPrivUser + "'@'%'");
+                        st.execute("CREATE USER '" + leastPrivUser + "'@'%' IDENTIFIED BY '" + leastPrivPass + "'");
+                        st.execute("GRANT ALL PRIVILEGES ON `yifulu_rv_%`.* TO '" + leastPrivUser + "'@'%'");
+                        st.execute("FLUSH PRIVILEGES");
+                    }
+
                     // 4c) 错误 BACKUP_ENCRYPTION_KEY 拒绝解密
-                    assertRestoreRejected(repoRoot, mysqlBinDir, primaryJdbcUrl, user, password, restoreDb,
-                            encryptedBundle, KEY_1_HEX, javaCp);
+                    assertRestoreRejected(repoRoot, mysqlBinDir, primaryJdbcUrl, leastPrivUser, leastPrivPass,
+                            restoreDb, encryptedBundle, KEY_1_HEX, javaCp);
 
                     // 4d) 构造含跨库切换/建库/条件注释/mysql 客户端转义的恶意 SQL 备份包，验证 restore_verify.py 全部拦截
                     byte[] validBackupKey = BackupArchiveCipher.parseKey(BACKUP_KEY_HEX);
@@ -482,8 +577,8 @@ class PiiEncryptionAndBackupIT {
                         Path forgedEnc = buildForgedEncryptedBundle(
                                 workDir.resolve("forged-sql-" + (idx++) + ".enc"), badSql, emptyGzipTarBytes(),
                                 validBackupKey, codec);
-                        assertRestoreRejected(repoRoot, mysqlBinDir, primaryJdbcUrl, user, password, restoreDb,
-                                forgedEnc, BACKUP_KEY_HEX, javaCp);
+                        assertRestoreRejected(repoRoot, mysqlBinDir, primaryJdbcUrl, leastPrivUser, leastPrivPass,
+                                restoreDb, forgedEnc, BACKUP_KEY_HEX, javaCp);
                     }
                     // 4d-2) 构造含未在 manifest.evidenceFiles 登记的额外 tar 条目，验证集合相等门禁拒绝
                     Path forgedExtraBlobEnc = buildForgedEncryptedBundle(
@@ -493,22 +588,128 @@ class PiiEncryptionAndBackupIT {
                                     new byte[]{1, 2, 3, 4}),
                             validBackupKey,
                             codec);
-                    assertRestoreRejected(repoRoot, mysqlBinDir, primaryJdbcUrl, user, password, restoreDb,
-                            forgedExtraBlobEnc, BACKUP_KEY_HEX, javaCp);
+                    assertRestoreRejected(repoRoot, mysqlBinDir, primaryJdbcUrl, leastPrivUser, leastPrivPass,
+                            restoreDb, forgedExtraBlobEnc, BACKUP_KEY_HEX, javaCp);
 
-                    // 4e) 正确密钥 + 多密钥 PII_KEYS（且不设 PII_ACTIVE_KEY_ID，验证只读演练兼容性）完整恢复演练闭环
+                    // 4d-3) P1-03 严格环境隔离：即使环境里存在生产 JDBC_URL / DB_USER / DB_PASSWORD，未传 RESTORE_VERIFY_* 也必须拒绝
+                    ProcessBuilder fallbackProbePb = new ProcessBuilder(
+                            resolvePythonBinary(),
+                            repoRoot.resolve("tools/restore_verify.py").toString(),
+                            "--backup", encryptedBundle.toString(),
+                            "--temp-schema", restoreDb,
+                            "--mysql-bin", mysqlBinDir.toString());
+                    fallbackProbePb.directory(repoRoot.toFile());
+                    var fbEnv = fallbackProbePb.environment();
+                    fbEnv.remove("RESTORE_VERIFY_JDBC_URL");
+                    fbEnv.remove("RESTORE_VERIFY_HOST");
+                    fbEnv.remove("RESTORE_VERIFY_USER");
+                    fbEnv.remove("RESTORE_VERIFY_PASSWORD");
+                    fbEnv.put("JDBC_URL", primaryJdbcUrl);
+                    fbEnv.put("DB_USER", user);
+                    fbEnv.put("DB_PASSWORD", password == null ? "" : password);
+                    fbEnv.put("BACKUP_ENCRYPTION_KEY", BACKUP_KEY_HEX);
+                    fbEnv.put("JAVA_CLASSPATH", javaCp);
+                    Process fbProc = fallbackProbePb.start();
+                    fbProc.getInputStream().readAllBytes();
+                    fbProc.getErrorStream().readAllBytes();
+                    assertNotEquals(0, fbProc.waitFor(),
+                            "restore_verify.py must never fall back to production JDBC_URL/DB_USER/DB_PASSWORD");
+
+                    // 4d-4) P1-03 最小权限账号门禁：未显式传 --allow-privileged-test-user 时，高权限账号 (root) 必须被拒绝
+                    ProcessBuilder rootRejectPb = new ProcessBuilder(
+                            resolvePythonBinary(),
+                            repoRoot.resolve("tools/restore_verify.py").toString(),
+                            "--backup", encryptedBundle.toString(),
+                            "--restore-jdbc-url", primaryJdbcUrl,
+                            "--restore-user", user,
+                            "--password-env", "RESTORE_VERIFY_PASSWORD",
+                            "--temp-schema", restoreDb,
+                            "--mysql-bin", mysqlBinDir.toString());
+                    rootRejectPb.directory(repoRoot.toFile());
+                    var rrEnv = rootRejectPb.environment();
+                    rrEnv.put("RESTORE_VERIFY_PASSWORD", password == null ? "" : password);
+                    rrEnv.put("BACKUP_ENCRYPTION_KEY", BACKUP_KEY_HEX);
+                    rrEnv.put("PII_KEYS", "k1:" + KEY_1_HEX + ",k2:" + KEY_2_HEX);
+                    rrEnv.put("JAVA_CLASSPATH", javaCp);
+                    Process rrProc = rootRejectPb.start();
+                    String rrOut = new String(rrProc.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+                    String rrErr = new String(rrProc.getErrorStream().readAllBytes(), StandardCharsets.UTF_8);
+                    assertNotEquals(0, rrProc.waitFor(),
+                            "restore_verify.py must reject privileged MySQL user when --allow-privileged-test-user is omitted: "
+                                    + rrOut + "\n" + rrErr);
+
+                    // 4d-4b) P0-1 严格白名单门禁：拒绝越界非 `yifulu_rv_` 库授权及 MySQL 8 Role 授权
+                    try (Statement st = admin.createStatement()) {
+                        st.execute("DROP USER IF EXISTS '" + overBroadUser + "'@'%'");
+                        st.execute("DROP ROLE IF EXISTS '" + overBroadRole + "'");
+                        st.execute("CREATE USER '" + overBroadUser + "'@'%' IDENTIFIED BY '" + leastPrivPass + "'");
+                        st.execute("GRANT ALL PRIVILEGES ON `yifulu_rv_%`.* TO '" + overBroadUser + "'@'%'");
+                        st.execute("GRANT SELECT ON `yifulu_other_%`.* TO '" + overBroadUser + "'@'%'");
+                        st.execute("FLUSH PRIVILEGES");
+                    }
+                    assertRestoreRejected(repoRoot, mysqlBinDir, primaryJdbcUrl, overBroadUser, leastPrivPass,
+                            restoreDb, encryptedBundle, BACKUP_KEY_HEX, javaCp);
+
+                    try (Statement st = admin.createStatement()) {
+                        st.execute("REVOKE ALL PRIVILEGES ON `yifulu_other_%`.* FROM '" + overBroadUser + "'@'%'");
+                        st.execute("CREATE ROLE '" + overBroadRole + "'");
+                        st.execute("GRANT '" + overBroadRole + "' TO '" + overBroadUser + "'@'%'");
+                        st.execute("SET DEFAULT ROLE ALL TO '" + overBroadUser + "'@'%'");
+                        st.execute("FLUSH PRIVILEGES");
+                    }
+                    assertRestoreRejected(repoRoot, mysqlBinDir, primaryJdbcUrl, overBroadUser, leastPrivPass,
+                            restoreDb, encryptedBundle, BACKUP_KEY_HEX, javaCp);
+
+                    // 4d-5) P1-03 既有数据库冲突拒写与 finally 禁删保护：
+                    // 预先创建 collisionDb 并写入哨兵表，即使最小权限账号对 yifulu_rv_%.* 拥有权限，也绝不可删库或覆盖！
+                    recreateDatabase(admin, collisionDb);
+                    try (Statement st = admin.createStatement()) {
+                        st.execute("CREATE TABLE `" + collisionDb + "`.sentinel_do_not_drop (id INT PRIMARY KEY)");
+                        st.execute("INSERT INTO `" + collisionDb + "`.sentinel_do_not_drop(id) VALUES (424242)");
+                    }
+                    ProcessBuilder collisionPb = new ProcessBuilder(
+                            resolvePythonBinary(),
+                            repoRoot.resolve("tools/restore_verify.py").toString(),
+                            "--backup", encryptedBundle.toString(),
+                            "--restore-jdbc-url", primaryJdbcUrl,
+                            "--restore-user", leastPrivUser,
+                            "--password-env", "RESTORE_VERIFY_PASSWORD",
+                            "--temp-schema", collisionDb,
+                            "--mysql-bin", mysqlBinDir.toString());
+                    collisionPb.directory(repoRoot.toFile());
+                    var colEnv = collisionPb.environment();
+                    colEnv.put("RESTORE_VERIFY_PASSWORD", leastPrivPass);
+                    colEnv.put("BACKUP_ENCRYPTION_KEY", BACKUP_KEY_HEX);
+                    colEnv.put("PII_KEYS", "k1:" + KEY_1_HEX + ",k2:" + KEY_2_HEX);
+                    colEnv.put("JAVA_CLASSPATH", javaCp);
+                    Process colProc = collisionPb.start();
+                    colProc.getInputStream().readAllBytes();
+                    colProc.getErrorStream().readAllBytes();
+                    assertNotEquals(0, colProc.waitFor(),
+                            "restore_verify.py must fail non-zero when --temp-schema already exists");
+                    try (Statement st = admin.createStatement();
+                            ResultSet rs = st.executeQuery(
+                                    "SELECT id FROM `" + collisionDb + "`.sentinel_do_not_drop")) {
+                        assertTrue(rs.next(), "Pre-existing database sentinel row must survive restore collision");
+                        assertEquals(424242, rs.getInt(1));
+                    }
+
+                    // 4e) 使用专用最小权限账号（不加 --allow-privileged-test-user）+ 多密钥 PII_KEYS 完成恢复演练闭环
                     ProcessBuilder restorePb = new ProcessBuilder(
                             resolvePythonBinary(),
                             repoRoot.resolve("tools/restore_verify.py").toString(),
                             "--backup", encryptedBundle.toString(),
-                            "--jdbc-url", primaryJdbcUrl,
-                            "--user", user,
-                            "--password-env", "MYSQL_TEST_PASSWORD",
+                            "--restore-jdbc-url", primaryJdbcUrl,
+                            "--restore-user", leastPrivUser,
+                            "--password-env", "RESTORE_VERIFY_PASSWORD",
                             "--temp-schema", restoreDb,
                             "--mysql-bin", mysqlBinDir.toString());
                     restorePb.directory(repoRoot.toFile());
                     var rEnv = restorePb.environment();
-                    rEnv.put("MYSQL_TEST_PASSWORD", password == null ? "" : password);
+                    rEnv.put("RESTORE_VERIFY_PASSWORD", leastPrivPass);
+                    rEnv.remove("JDBC_URL");
+                    rEnv.remove("DB_USER");
+                    rEnv.remove("DB_PASSWORD");
                     rEnv.put("BACKUP_ENCRYPTION_KEY", BACKUP_KEY_HEX);
                     rEnv.put("PII_KEYS", "k1:" + KEY_1_HEX + ",k2:" + KEY_2_HEX);
                     rEnv.remove("PII_ACTIVE_KEY_ID");
@@ -540,6 +741,13 @@ class PiiEncryptionAndBackupIT {
                     }
                 }
             } finally {
+                try (Statement st = admin.createStatement()) {
+                    st.execute("DROP USER IF EXISTS '" + overBroadUser + "'@'%'");
+                    st.execute("DROP ROLE IF EXISTS '" + overBroadRole + "'");
+                    st.execute("DROP USER IF EXISTS '" + leastPrivUser + "'@'%'");
+                } catch (Exception ignored) {
+                }
+                dropDatabaseQuietly(admin, collisionDb);
                 dropDatabaseQuietly(admin, restoreDb);
                 dropDatabaseQuietly(admin, primaryDb);
             }
@@ -657,9 +865,9 @@ class PiiEncryptionAndBackupIT {
     private static void assertRestoreRejected(
             Path repoRoot,
             Path mysqlBinDir,
-            String primaryJdbcUrl,
-            String user,
-            String password,
+            String restoreJdbcUrl,
+            String restoreUser,
+            String restorePassword,
             String restoreDb,
             Path encryptedBundle,
             String backupKeyHex,
@@ -668,13 +876,16 @@ class PiiEncryptionAndBackupIT {
                 resolvePythonBinary(),
                 repoRoot.resolve("tools/restore_verify.py").toString(),
                 "--backup", encryptedBundle.toString(),
-                "--jdbc-url", primaryJdbcUrl,
-                "--user", user,
-                "--password-env", "MYSQL_TEST_PASSWORD",
+                "--restore-jdbc-url", restoreJdbcUrl,
+                "--restore-user", restoreUser,
+                "--password-env", "RESTORE_VERIFY_PASSWORD",
                 "--temp-schema", restoreDb,
                 "--mysql-bin", mysqlBinDir.toString());
         pb.directory(repoRoot.toFile());
-        pb.environment().put("MYSQL_TEST_PASSWORD", password == null ? "" : password);
+        pb.environment().put("RESTORE_VERIFY_PASSWORD", restorePassword == null ? "" : restorePassword);
+        pb.environment().remove("JDBC_URL");
+        pb.environment().remove("DB_USER");
+        pb.environment().remove("DB_PASSWORD");
         pb.environment().put("BACKUP_ENCRYPTION_KEY", backupKeyHex);
         pb.environment().put("PII_KEYS", "k2:" + KEY_2_HEX);
         pb.environment().put("PII_ACTIVE_KEY_ID", "k2");

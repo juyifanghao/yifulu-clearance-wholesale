@@ -5129,6 +5129,56 @@ public final class CoreVerification {
                     eq(expected.getMessage(), "PII_DECRYPTION_FAILED");
                 }
 
+                // P1-04: PII_ALLOW_PLAINTEXT_READ=false 时遇到存量敏感明文行必须 fail-closed 抛出 PII_PLAINTEXT_FORBIDDEN，
+                // 但非敏感聚合明文必须允许正常读取
+                var strictCipherK1K2 = cipherK1K2.withAllowPlaintextRead(false);
+                eq(strictCipherK1K2.decrypt("WholesaleOffer", "off_non_sensitive", "{\"id\":\"off_non_sensitive\"}"),
+                        "{\"id\":\"off_non_sensitive\"}");
+                try {
+                    strictCipherK1K2.decrypt("PickupPoint", "pp_legacy_plain_1", "{\"id\":\"pp_legacy_plain_1\"}");
+                    throw new AssertionError("Expected PII_PLAINTEXT_FORBIDDEN on plaintext sensitive aggregate");
+                } catch (IllegalStateException expected) {
+                    eq(expected.getMessage(), "PII_PLAINTEXT_FORBIDDEN");
+                }
+                try (var ignored = new FileUnitOfWork(dbFile, codec, strictCipherK1K2)) {
+                    throw new AssertionError("FileUnitOfWork must reject plaintext sensitive row when strict");
+                } catch (IllegalStateException expected) {
+                    eq(expected.getMessage(), "PII_PLAINTEXT_FORBIDDEN");
+                }
+
+                // LocalBlobStore POSIX 权限常量与当前文件系统行为核验
+                Path blobTestDir = tempDir.resolve("blob-perms-check");
+                var localBlob = new com.yifulu.market.infrastructure.storage.LocalBlobStore(blobTestDir, 0L);
+                eq(java.nio.file.attribute.PosixFilePermissions.toString(
+                        com.yifulu.market.infrastructure.storage.LocalBlobStore.DIR_POSIX_PERMS), "rwx------");
+                eq(java.nio.file.attribute.PosixFilePermissions.toString(
+                        com.yifulu.market.infrastructure.storage.LocalBlobStore.FILE_POSIX_PERMS), "rw-------");
+                String storedBlobKey = localBlob.store("file_0123456789abcdef0123456789abcdef",
+                        new byte[]{9, 8, 7, 6});
+                yes(Arrays.equals(localBlob.read(storedBlobKey), new byte[]{9, 8, 7, 6}));
+                if (localBlob.isPosixSupported()) {
+                    eq(java.nio.file.attribute.PosixFilePermissions.toString(
+                            Files.getPosixFilePermissions(blobTestDir, java.nio.file.LinkOption.NOFOLLOW_LINKS)),
+                            "rwx------");
+                    eq(java.nio.file.attribute.PosixFilePermissions.toString(
+                            Files.getPosixFilePermissions(
+                                    blobTestDir.resolve(storedBlobKey), java.nio.file.LinkOption.NOFOLLOW_LINKS)),
+                            "rw-------");
+                }
+                Path nonExistentRoDir = tempDir.resolve("ro-blob-must-not-create");
+                var roMissingBlob = com.yifulu.market.infrastructure.storage.LocalBlobStore
+                        .forReadOnlyVerification(nonExistentRoDir);
+                yes(!Files.exists(nonExistentRoDir));
+                try {
+                    roMissingBlob.store("file_fedcba9876543210fedcba9876543210", new byte[]{1});
+                    throw new AssertionError("Expected forReadOnlyVerification LocalBlobStore to reject store()");
+                } catch (UnsupportedOperationException expected) {
+                    yes(expected.getMessage().contains("Read-only"));
+                }
+                var roExistingBlob = com.yifulu.market.infrastructure.storage.LocalBlobStore
+                        .forReadOnlyVerification(blobTestDir);
+                yes(Arrays.equals(roExistingBlob.read(storedBlobKey), new byte[]{9, 8, 7, 6}));
+
                 int totalRotated = 0;
                 try (var fRotate = new Fixture(new FileUnitOfWork(dbFile, codec, cipherK1K2))) {
                     eq(fRotate.get(PickupPoint.class, "pp_legacy_plain_1").contactPhone(), "13500009999");
@@ -5140,6 +5190,28 @@ public final class CoreVerification {
                     fRotate.identity.bootstrap("rot_admin_54", "RotAdmin#Passw0rd_2026!");
                     var adminSession = fRotate.identity.login("rot_admin_54", "RotAdmin#Passw0rd_2026!");
                     var buyerSession = fRotate.identity.register("rot_buyer_54", "RotBuyer#Passw0rd_2026!");
+
+                    // GET /api/admin/pii-encryption-status & POST /api/admin/reencrypt-pii: 未登录 401、普通买家 403
+                    eq(adminRouter.handle(new com.yifulu.market.api.Transport.Request(
+                            "GET", "/api/admin/pii-encryption-status", Map.of(), Map.of(), "",
+                            "127.0.0.1")).status(), 401);
+                    eq(adminRouter.handle(new com.yifulu.market.api.Transport.Request(
+                            "GET", "/api/admin/pii-encryption-status", Map.of(),
+                            Map.of("authorization", "Bearer " + buyerSession.token()), "",
+                            "127.0.0.1")).status(), 403);
+                    var preStatusResp = adminRouter.handle(new com.yifulu.market.api.Transport.Request(
+                            "GET", "/api/admin/pii-encryption-status", Map.of(),
+                            Map.of("authorization", "Bearer " + adminSession.token()), "",
+                            "127.0.0.1"));
+                    eq(preStatusResp.status(), 200);
+                    @SuppressWarnings("unchecked")
+                    Map<String, Object> preStatusData = (Map<String, Object>) ((Map<String, Object>) codec.parse(
+                            new String(preStatusResp.body(), java.nio.charset.StandardCharsets.UTF_8))).get("data");
+                    eq(((Number) preStatusData.get("unencryptedCount")).longValue(), 1L);
+                    yes(((Number) preStatusData.get("staleKeyCount")).longValue() >= 13L);
+                    eq(preStatusData.get("activeKeyId"), "k2");
+                    eq(preStatusData.get("allowPlaintextRead"), Boolean.TRUE);
+                    eq(preStatusData.get("fullyEncrypted"), Boolean.FALSE);
 
                     // 未登录 401、普通买家 403
                     eq(adminRouter.handle(new com.yifulu.market.api.Transport.Request(
@@ -5164,11 +5236,27 @@ public final class CoreVerification {
                         Map<String, Object> dataMap = (Map<String, Object>) envBody.get("data");
                         eq(dataMap.get("activeKeyId"), "k2");
                         eq(((Number) dataMap.get("batchLimit")).intValue(), 4);
+                        yes(dataMap.containsKey("remainingUnencrypted") && dataMap.containsKey("remainingStaleKey"));
                         int batch = ((Number) dataMap.get("reencrypted")).intValue();
-                        if (batch == 0)
+                        if (batch == 0) {
+                            eq(((Number) dataMap.get("remainingUnencrypted")).longValue(), 0L);
+                            eq(((Number) dataMap.get("remainingStaleKey")).longValue(), 0L);
                             break;
+                        }
                         totalRotated += batch;
                     }
+                    var postStatusResp = adminRouter.handle(new com.yifulu.market.api.Transport.Request(
+                            "GET", "/api/admin/pii-encryption-status", Map.of(),
+                            Map.of("authorization", "Bearer " + adminSession.token()), "",
+                            "127.0.0.1"));
+                    eq(postStatusResp.status(), 200);
+                    @SuppressWarnings("unchecked")
+                    Map<String, Object> postStatusData = (Map<String, Object>) ((Map<String, Object>) codec.parse(
+                            new String(postStatusResp.body(), java.nio.charset.StandardCharsets.UTF_8))).get("data");
+                    eq(((Number) postStatusData.get("unencryptedCount")).longValue(), 0L);
+                    eq(((Number) postStatusData.get("staleKeyCount")).longValue(), 0L);
+                    eq(postStatusData.get("fullyEncrypted"), Boolean.TRUE);
+
                     yes(fRotate.count(AuditEntry.class) > auditsBefore);
                     yes(fRotate.db.readOnly(tx -> tx.query(AuditEntry.class, Repository.Query.all())).stream()
                             .anyMatch(a -> "ReencryptSensitiveAggregates".equals(a.command())
@@ -5180,8 +5268,11 @@ public final class CoreVerification {
                 yes(rotatedDiskJson.contains("\"kid\":\"k2\""));
                 yes(!rotatedDiskJson.contains("13500009999") && !rotatedDiskJson.contains("旧版存量明文路100号"));
 
-                // 退役 k1，仅保留 k2 重启验证全部聚合与幂等回执
-                try (var f2 = new Fixture(new FileUnitOfWork(dbFile, codec, cipherK2Only))) {
+                // 退役 k1 且开启 PII_ALLOW_PLAINTEXT_READ=false 封口模式，仅保留 k2 重启验证全部聚合与幂等回执
+                var strictCipherK2Only = cipherK2Only.withAllowPlaintextRead(false);
+                try (var f2 = new Fixture(new FileUnitOfWork(dbFile, codec, strictCipherK2Only))) {
+                    eq(f2.db.piiEncryptionStatus().allowPlaintextRead(), false);
+                    eq(f2.db.piiEncryptionStatus().fullyEncrypted(), true);
                     eq(f2.get(TradeOrder.class, orderId).delivery().phone(), "13766554433");
                     eq(f2.get(CheckoutQuote.class, quoteId).delivery().address(), "苏州市工业园区星湖街999号加密仓B座");
                     eq(f2.get(FulfillmentDispatch.class, dispatchId).receiver(), "PII_BUYER_沈括");

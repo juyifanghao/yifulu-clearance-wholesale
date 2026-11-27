@@ -48,7 +48,7 @@ public final class RestoreIntegrityVerifier {
         String pickupSecret = env.getOrDefault("PICKUP_SECRET", "default-dev-pickup-secret-seed-00000000");
         AggregateEnvelopeCipher cipher = AggregateEnvelopeCipher.forReadOnlyVerification(env, pickupSecret, codec);
 
-        LocalBlobStore blobStore = new LocalBlobStore(evidenceDir, 0L);
+        LocalBlobStore blobStore = LocalBlobStore.forReadOnlyVerification(evidenceDir);
         long totalRows;
         long encryptedRows;
         long decodedTotal = 0L;

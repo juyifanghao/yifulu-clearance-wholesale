@@ -30,7 +30,9 @@ public final class AggregateEnvelopeCipher {
     public static final int ENVELOPE_VERSION = 1;
     public static final String DEV_KEY_ID = "dev-derived";
     public static final String FAILURE_CODE = "PII_DECRYPTION_FAILED";
+    public static final String PLAINTEXT_FORBIDDEN_CODE = "PII_PLAINTEXT_FORBIDDEN";
     public static final String REENCRYPT_CONFLICT_CODE = "PII_REENCRYPT_CONFLICT";
+    public static final String ENV_ALLOW_PLAINTEXT_READ = "PII_ALLOW_PLAINTEXT_READ";
 
     private static final int KEY_BYTES = 32;
     private static final int IV_BYTES = 12;
@@ -74,8 +76,10 @@ public final class AggregateEnvelopeCipher {
     private final SecretKeySpec activeKey;
     private final String activeEnvelopePrefix;
     private final Codec codec;
+    private final boolean allowPlaintextRead;
 
-    private AggregateEnvelopeCipher(Map<String, SecretKeySpec> keyring, String activeKeyId, Codec codec) {
+    private AggregateEnvelopeCipher(
+            Map<String, SecretKeySpec> keyring, String activeKeyId, Codec codec, boolean allowPlaintextRead) {
         this.keyring = Collections.unmodifiableMap(new LinkedHashMap<>(keyring));
         this.activeKeyId = Objects.requireNonNull(activeKeyId, "activeKeyId");
         this.activeKey = Objects.requireNonNull(this.keyring.get(activeKeyId), "activeKey missing in keyring");
@@ -84,6 +88,24 @@ public final class AggregateEnvelopeCipher {
                 + ",\"kid\":\"" + activeKeyId
                 + "\",\"iv\":\"";
         this.codec = Objects.requireNonNull(codec, "codec");
+        this.allowPlaintextRead = allowPlaintextRead;
+    }
+
+    public static boolean parseAllowPlaintextRead(Map<String, String> env) {
+        Objects.requireNonNull(env, "env");
+        String raw = env.get(ENV_ALLOW_PLAINTEXT_READ);
+        if (raw == null || raw.isBlank()) {
+            return true;
+        }
+        String normalized = raw.strip().toLowerCase(java.util.Locale.ROOT);
+        if ("true".equals(normalized)) {
+            return true;
+        }
+        if ("false".equals(normalized)) {
+            return false;
+        }
+        throw new IllegalArgumentException(
+                "Invalid PII_ALLOW_PLAINTEXT_READ (expected true or false): " + raw.strip());
     }
 
     public static AggregateEnvelopeCipher defaultDevCipher(Codec codec) {
@@ -91,17 +113,23 @@ public final class AggregateEnvelopeCipher {
     }
 
     public static AggregateEnvelopeCipher fromDerivedSecret(String pickupSecret, Codec codec) {
+        return fromDerivedSecret(pickupSecret, codec, true);
+    }
+
+    public static AggregateEnvelopeCipher fromDerivedSecret(
+            String pickupSecret, Codec codec, boolean allowPlaintextRead) {
         if (pickupSecret == null || pickupSecret.length() < 32) {
             throw new IllegalArgumentException("PICKUP_SECRET must be at least 32 characters");
         }
         byte[] derived = hmacSha256(pickupSecret, DEV_HMAC_CONTEXT);
-        return fromKeyring(Map.of(DEV_KEY_ID, derived), DEV_KEY_ID, codec);
+        return fromKeyring(Map.of(DEV_KEY_ID, derived), DEV_KEY_ID, codec, allowPlaintextRead);
     }
 
     public static AggregateEnvelopeCipher fromEnvironment(
             Map<String, String> env, boolean liveMode, String pickupSecret, Codec codec) {
         Objects.requireNonNull(env, "env");
         Objects.requireNonNull(codec, "codec");
+        boolean allowPlaintext = parseAllowPlaintextRead(env);
         String rawBackupKey = env.get(BackupArchiveCipher.ENV_KEY_NAME);
         byte[] backupKeyBytes = (rawBackupKey != null && !rawBackupKey.isBlank())
                 ? decodeKeyBytes(rawBackupKey, BackupArchiveCipher.ENV_KEY_NAME)
@@ -126,7 +154,7 @@ public final class AggregateEnvelopeCipher {
                 throw new IllegalArgumentException(
                         "BACKUP_ENCRYPTION_KEY must be cryptographically separate from PII encryption keys");
             }
-            return fromKeyring(Map.of(DEV_KEY_ID, derived), DEV_KEY_ID, codec);
+            return fromKeyring(Map.of(DEV_KEY_ID, derived), DEV_KEY_ID, codec, allowPlaintext);
         }
 
         Map<String, byte[]> parsed = parseKeyringSpec(rawKeys);
@@ -172,7 +200,7 @@ public final class AggregateEnvelopeCipher {
                 throw new IllegalArgumentException("PII_ACTIVE_KEY_ID not found in PII_KEYS: " + resolvedActive);
             }
         }
-        return fromKeyring(parsed, resolvedActive, codec);
+        return fromKeyring(parsed, resolvedActive, codec, allowPlaintext);
     }
 
     /**
@@ -183,9 +211,10 @@ public final class AggregateEnvelopeCipher {
             Map<String, String> env, String pickupSecret, Codec codec) {
         Objects.requireNonNull(env, "env");
         Objects.requireNonNull(codec, "codec");
+        boolean allowPlaintext = parseAllowPlaintextRead(env);
         String rawKeys = env.get("PII_KEYS");
         if (rawKeys == null || rawKeys.isBlank()) {
-            return fromDerivedSecret(pickupSecret, codec);
+            return fromDerivedSecret(pickupSecret, codec, allowPlaintext);
         }
         Map<String, byte[]> parsed = parseKeyringSpec(rawKeys);
         String rawActiveKid = env.get("PII_ACTIVE_KEY_ID");
@@ -198,10 +227,15 @@ public final class AggregateEnvelopeCipher {
                 throw new IllegalArgumentException("PII_ACTIVE_KEY_ID not found in PII_KEYS: " + resolvedActive);
             }
         }
-        return fromKeyring(parsed, resolvedActive, codec);
+        return fromKeyring(parsed, resolvedActive, codec, allowPlaintext);
     }
 
     public static AggregateEnvelopeCipher fromKeyringSpec(String rawKeys, String activeKeyId, Codec codec) {
+        return fromKeyringSpec(rawKeys, activeKeyId, codec, true);
+    }
+
+    public static AggregateEnvelopeCipher fromKeyringSpec(
+            String rawKeys, String activeKeyId, Codec codec, boolean allowPlaintextRead) {
         Map<String, byte[]> parsed = parseKeyringSpec(rawKeys);
         if (activeKeyId == null || activeKeyId.isBlank()) {
             throw new IllegalArgumentException("Missing activeKeyId");
@@ -210,10 +244,15 @@ public final class AggregateEnvelopeCipher {
         if (!parsed.containsKey(trimmedActive)) {
             throw new IllegalArgumentException("PII_ACTIVE_KEY_ID not found in PII_KEYS: " + trimmedActive);
         }
-        return fromKeyring(parsed, trimmedActive, codec);
+        return fromKeyring(parsed, trimmedActive, codec, allowPlaintextRead);
     }
 
     public static AggregateEnvelopeCipher fromKeyring(Map<String, byte[]> keys, String activeKeyId, Codec codec) {
+        return fromKeyring(keys, activeKeyId, codec, true);
+    }
+
+    public static AggregateEnvelopeCipher fromKeyring(
+            Map<String, byte[]> keys, String activeKeyId, Codec codec, boolean allowPlaintextRead) {
         Objects.requireNonNull(keys, "keys");
         Objects.requireNonNull(codec, "codec");
         if (keys.isEmpty()) {
@@ -237,7 +276,7 @@ public final class AggregateEnvelopeCipher {
         if (!specs.containsKey(activeKeyId)) {
             throw new IllegalArgumentException("PII_ACTIVE_KEY_ID not found in PII_KEYS: " + activeKeyId);
         }
-        return new AggregateEnvelopeCipher(specs, activeKeyId, codec);
+        return new AggregateEnvelopeCipher(specs, activeKeyId, codec, allowPlaintextRead);
     }
 
     public static Map<String, byte[]> parseKeyringSpec(String rawKeys) {
@@ -317,6 +356,14 @@ public final class AggregateEnvelopeCipher {
         return activeKeyId;
     }
 
+    public boolean allowPlaintextRead() {
+        return allowPlaintextRead;
+    }
+
+    public AggregateEnvelopeCipher withAllowPlaintextRead(boolean allowPlaintextRead) {
+        return new AggregateEnvelopeCipher(keyring, activeKeyId, codec, allowPlaintextRead);
+    }
+
     public boolean isSensitive(Class<? extends Aggregate> type) {
         return type != null && SENSITIVE_TYPES.contains(type.getSimpleName());
     }
@@ -366,11 +413,18 @@ public final class AggregateEnvelopeCipher {
         }
     }
 
+    public String decrypt(String aggregateType, String aggregateId, String payloadJson) {
+        return decryptIfNeeded(aggregateType, aggregateId, payloadJson);
+    }
+
     public String decryptIfNeeded(String aggregateType, String aggregateId, String payloadJson) {
         if (payloadJson == null) {
             throw new IllegalStateException(FAILURE_CODE);
         }
         if (!payloadJson.contains("\"_enc\"")) {
+            if (!allowPlaintextRead && isSensitiveType(aggregateType)) {
+                throw new IllegalStateException(PLAINTEXT_FORBIDDEN_CODE);
+            }
             return payloadJson;
         }
         Object parsed;
@@ -381,6 +435,9 @@ public final class AggregateEnvelopeCipher {
         }
         if (parsed instanceof Map<?, ?> map && map.containsKey("_enc")) {
             return decryptEnvelopeMap(aggregateType, aggregateId, map);
+        }
+        if (!allowPlaintextRead && isSensitiveType(aggregateType)) {
+            throw new IllegalStateException(PLAINTEXT_FORBIDDEN_CODE);
         }
         return payloadJson;
     }
@@ -402,6 +459,9 @@ public final class AggregateEnvelopeCipher {
             }
             String plainJson = decryptIfNeeded(aggregateType, aggregateId, strVal);
             return codec.parse(plainJson);
+        }
+        if (!allowPlaintextRead && isSensitiveType(aggregateType)) {
+            throw new IllegalStateException(PLAINTEXT_FORBIDDEN_CODE);
         }
         return rawValue;
     }
@@ -500,15 +560,25 @@ public final class AggregateEnvelopeCipher {
                 || c == '_';
     }
 
-    public boolean needsReencryptionValue(Object rawValue) {
-        if (!(rawValue instanceof Map<?, ?> map) || !map.containsKey("_enc")) {
-            return true;
+    public String validEnvelopeKeyId(Object rawValue) {
+        if (!(rawValue instanceof Map<?, ?> map) || map.size() != 5 || !ALGORITHM.equals(map.get("_enc"))) {
+            return null;
         }
         Object vObj = map.get("v");
-        return map.size() != 5
-                || !ALGORITHM.equals(map.get("_enc"))
-                || !(vObj instanceof Number vn && vn.longValue() == ENVELOPE_VERSION)
-                || !activeKeyId.equals(map.get("kid"));
+        if (!(vObj instanceof Number vn) || vn.longValue() != ENVELOPE_VERSION) {
+            return null;
+        }
+        if (!(map.get("kid") instanceof String kid) || kid.isBlank()
+                || !(map.get("iv") instanceof String iv) || iv.isBlank()
+                || !(map.get("ct") instanceof String ct) || ct.isBlank()) {
+            return null;
+        }
+        return kid;
+    }
+
+    public boolean needsReencryptionValue(Object rawValue) {
+        String kid = validEnvelopeKeyId(rawValue);
+        return kid == null || !activeKeyId.equals(kid);
     }
 
     private static byte[] aadBytes(String aggregateType, String aggregateId) {

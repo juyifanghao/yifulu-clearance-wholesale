@@ -72,6 +72,16 @@ public final class RuntimeWiring implements AutoCloseable {
         } else
             throw new IllegalArgumentException("Unknown STORE_BACKEND");
         try {
+            if (!envelopeCipher.allowPlaintextRead()) {
+                var piiStatus = uow.piiEncryptionStatus();
+                if (piiStatus.unencryptedCount() > 0) {
+                    this.log.warn("security.pii.plaintext_cutover_blocked", Map.of(
+                            "unencryptedCount", piiStatus.unencryptedCount(),
+                            "staleKeyCount", piiStatus.staleKeyCount(),
+                            "activeKeyId", piiStatus.activeKeyId()));
+                    throw new IllegalStateException(AggregateEnvelopeCipher.PLAINTEXT_FORBIDDEN_CODE);
+                }
+            }
             var categories = new HashSet<>(
                     Arrays.asList(env.getOrDefault("ALLOWED_CATEGORIES", "GENERAL,EQUIPMENT,PACKAGING").split(",")));
             var enabledScenes = Settings.parseScenes(env.getOrDefault("ENABLED_SCENES", "CLEARANCE,WHOLESALE"));
@@ -197,6 +207,9 @@ public final class RuntimeWiring implements AutoCloseable {
         log.info("security.pii.reencrypted",
                 Map.of("batchLimit", batchLimit, "reencrypted", updated, "activeKeyId", activePiiKeyId));
         return updated;
+    }
+    public UnitOfWork.PiiEncryptionStatus piiEncryptionStatus() {
+        return uow.piiEncryptionStatus();
     }
     private static String required(Map<String, String> env, String key) {
         String v = env.get(key);

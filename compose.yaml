@@ -1,3 +1,8 @@
+# ==============================================================================
+# LOCAL DEVELOPMENT & ISOLATED DEMO ONLY (LIVE_MODE=false)
+# 仅供本地开发联调与非生产演示沙箱使用（TEST_PAYMENTS_ENABLED=true）。
+# 正式生产环境严禁使用本文件，必须使用 compose.prod.yaml 配合 .env.prod.example！
+# ==============================================================================
 services:
   mysql:
     image: mysql:8.4

@@ -1,0 +1,87 @@
+# ==============================================================================
+# PRODUCTION DEPLOYMENT COMPOSE (LIVE_MODE=true)
+# 适用范围：正式生产环境单实例部署（连接受管/独立加固 MySQL 8.0/8.4，前置宿主机或容器 Nginx TLS 反向代理）。
+# 本地开发与沙箱演示请使用 compose.yaml（LIVE_MODE=false）。
+#
+# 安全与存储边界说明：
+# 1. private-evidence 私有证据目录安全边界：不构建第二套应用层单文件流加密框架；
+#    生产环境依赖云厂商加密块存储 / LUKS 全盘加密 + 容器非特权 UID 10001:10001 隔离
+#    + LocalBlobStore 根目录 0700 / 文件 0600 POSIX 权限 + tools/backup_market.py
+#    AES-256-GCM 独立密钥离机加密归档（S03）。
+# 2. 密钥隔离边界：BACKUP_ENCRYPTION_KEY 仅供宿主机离机备份/恢复演练 CLI（tools/backup_market.py、
+#    tools/restore_verify.py）读取，严禁注入在线 app 容器环境变量，防止单点环境泄露同时危及在线库与离机归档。
+# 3. 数据库最小权限：生产 DB_USER 仅授予业务库 SELECT/INSERT/UPDATE/DELETE 及受控迁移权限，不授 DROP 权限；
+#    恢复演练（tools/restore_verify.py）必须使用独立最小权限账号（仅允许 USAGE ON *.* 与 yifulu_rv_%.*）：
+#      CREATE USER 'yifulu_restore_drill'@'%' IDENTIFIED BY '<strong-random-password>';
+#      GRANT ALL PRIVILEGES ON `yifulu_rv_%`.* TO 'yifulu_restore_drill'@'%';
+# 4. 初始管理员引导与移除：BOOTSTRAP_ADMIN_LOGIN 使用 ${BOOTSTRAP_ADMIN_LOGIN-market_admin}（无冒号）；
+#    首次引导完成并创建正式管理员后，可在 .env.prod 中设 BOOTSTRAP_ADMIN_LOGIN= 与 BOOTSTRAP_ADMIN_PASSWORD= 关闭引导。
+# 5. 存量明文 PII 迁移封口：PII_ALLOW_PLAINTEXT_READ 默认 false（若存在未重加密明文敏感行启动即阻断）。
+#    仅首次升级存量明文库时临时设为 true 执行 POST /api/admin/reencrypt-pii，经
+#    GET /api/admin/pii-encryption-status 核验 fullyEncrypted=true 后立即恢复为 false。
+# ==============================================================================
+services:
+  app:
+    build: .
+    image: ${APP_IMAGE:-yifulu-clearance-wholesale:2.1.0-candidate}
+    restart: unless-stopped
+    user: "10001:10001"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      LIVE_MODE: "true"
+      STORE_BACKEND: "mysql"
+      FLYWAY_ENABLED: "${FLYWAY_ENABLED:-true}"
+      TEST_PAYMENTS_ENABLED: "false"
+      WECHAT_PAY_SIMULATOR_ENABLED: "false"
+      WECHAT_SHIPPING_SIMULATOR_ENABLED: "false"
+      LOGISTICS_TRACKING_PROVIDER: "${LOGISTICS_TRACKING_PROVIDER:-NONE}"
+      LOGISTICS_TRACKING_ENDPOINT: "${LOGISTICS_TRACKING_ENDPOINT:-}"
+      LOGISTICS_TRACKING_API_KEY: "${LOGISTICS_TRACKING_API_KEY:-}"
+      WAYBILL_PROVIDER: "${WAYBILL_PROVIDER:-NONE}"
+      WAYBILL_ENDPOINT: "${WAYBILL_ENDPOINT:-}"
+      WAYBILL_API_KEY: "${WAYBILL_API_KEY:-}"
+      JDBC_URL: "${JDBC_URL:?Set JDBC_URL to production MySQL 8 endpoint}"
+      DB_USER: "${DB_USER:?Set least-privilege production DB_USER}"
+      DB_PASSWORD: "${DB_PASSWORD:?Set DB_PASSWORD}"
+      PICKUP_SECRET: "${PICKUP_SECRET:?Set PICKUP_SECRET (>=32 random chars)}"
+      BOOTSTRAP_ADMIN_LOGIN: "${BOOTSTRAP_ADMIN_LOGIN-market_admin}"
+      BOOTSTRAP_ADMIN_PASSWORD: "${BOOTSTRAP_ADMIN_PASSWORD:-}"
+      PII_KEYS: "${PII_KEYS:?Set PII_KEYS AES-256-GCM keyring (<kid>:<64-hex-or-base64>)}"
+      PII_ACTIVE_KEY_ID: "${PII_ACTIVE_KEY_ID:?Set PII_ACTIVE_KEY_ID}"
+      PII_ALLOW_PLAINTEXT_READ: "${PII_ALLOW_PLAINTEXT_READ:-false}"
+      TRUSTED_PROXY_CIDRS: "${TRUSTED_PROXY_CIDRS:?Set TRUSTED_PROXY_CIDRS for Nginx TLS reverse proxy}"
+      FUNDS_APPROVAL_REF: "${FUNDS_APPROVAL_REF:?Set signed FUNDS_APPROVAL_REF}"
+      CATEGORY_APPROVAL_REF: "${CATEGORY_APPROVAL_REF:?Set signed CATEGORY_APPROVAL_REF}"
+      ENABLED_SCENES: "${ENABLED_SCENES:-WHOLESALE}"
+      ALLOWED_SELLER_TYPES: "${ALLOWED_SELLER_TYPES:-SELF_OPERATED}"
+      PC_STOREFRONT_ENABLED: "${PC_STOREFRONT_ENABLED:-false}"
+      ALLOWED_CATEGORIES: "${ALLOWED_CATEGORIES:-GENERAL,EQUIPMENT,PACKAGING}"
+      BANK_TRANSFER_ENABLED: "${BANK_TRANSFER_ENABLED:-false}"
+      WECHAT_PAY_ENABLED: "${WECHAT_PAY_ENABLED:-false}"
+      WECHAT_APP_ID: "${WECHAT_APP_ID:-}"
+      WECHAT_APP_SECRET: "${WECHAT_APP_SECRET:-}"
+      WECHAT_PAY_ACCOUNTS_FILE: "${WECHAT_PAY_ACCOUNTS_FILE:-}"
+      WX_MERCHANT_API_V3_KEY: "${WX_MERCHANT_API_V3_KEY:-}"
+      WECHAT_API_V3_KEY: "${WECHAT_API_V3_KEY:-}"
+      WECHAT_SHIPPING_UPLOAD_ENABLED: "${WECHAT_SHIPPING_UPLOAD_ENABLED:-false}"
+    ports:
+      - "127.0.0.1:${APP_PORT:-8080}:8080"
+    volumes:
+      - private_files:/app/runtime-data
+      # 启用 WECHAT_PAY_ACCOUNTS_FILE=/run/secrets/wechat-accounts.json 时，按只读方式挂载宿主机商户证书与配置目录：
+      # - /etc/yifulu/secrets:/run/secrets:ro
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/actuator/health/readiness >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+volumes:
+  # 挂载点 /app/runtime-data（镜像构建阶段已初始化为 UID 10001:10001，运行期 LocalBlobStore 强制 private-evidence 为 0700/0600）；
+  # 生产宿主机卷必须位于加密云盘（EBS/ESSD KMS 加密）或 LUKS 全盘加密分区之上。
+  private_files:

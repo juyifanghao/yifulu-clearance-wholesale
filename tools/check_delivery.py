@@ -94,6 +94,86 @@ def check_dockerfile_version():
     assert '2.0.0-candidate' not in dockerfile, 'Stale 2.0.0-candidate reference in Dockerfile'
 
 
+def check_prod_compose_hygiene():
+    dev_compose_path = R / 'compose.yaml'
+    prod_compose_path = R / 'compose.prod.yaml'
+    prod_env_example_path = R / '.env.prod.example'
+    assert dev_compose_path.is_file(), 'Missing compose.yaml'
+    assert prod_compose_path.is_file(), 'Missing compose.prod.yaml'
+    assert prod_env_example_path.is_file(), 'Missing .env.prod.example'
+
+    dev_text = dev_compose_path.read_text(encoding='utf-8')
+    assert 'LIVE_MODE=false' in dev_text and 'LIVE_MODE: "false"' in dev_text, (
+        'compose.yaml must remain local/demo only (LIVE_MODE=false)'
+    )
+
+    prod_text = prod_compose_path.read_text(encoding='utf-8')
+    required_literals = [
+        'LIVE_MODE: "true"',
+        'STORE_BACKEND: "mysql"',
+        'TEST_PAYMENTS_ENABLED: "false"',
+        'WECHAT_PAY_SIMULATOR_ENABLED: "false"',
+        'WECHAT_SHIPPING_SIMULATOR_ENABLED: "false"',
+        'PII_ALLOW_PLAINTEXT_READ: "${PII_ALLOW_PLAINTEXT_READ:-false}"',
+        'BOOTSTRAP_ADMIN_LOGIN: "${BOOTSTRAP_ADMIN_LOGIN-market_admin}"',
+        'BOOTSTRAP_ADMIN_PASSWORD: "${BOOTSTRAP_ADMIN_PASSWORD:-}"',
+        'ENABLED_SCENES: "${ENABLED_SCENES:-WHOLESALE}"',
+        'ALLOWED_SELLER_TYPES: "${ALLOWED_SELLER_TYPES:-SELF_OPERATED}"',
+        'PC_STOREFRONT_ENABLED: "${PC_STOREFRONT_ENABLED:-false}"',
+        'LOGISTICS_TRACKING_ENDPOINT: "${LOGISTICS_TRACKING_ENDPOINT:-}"',
+        'LOGISTICS_TRACKING_API_KEY: "${LOGISTICS_TRACKING_API_KEY:-}"',
+        'WAYBILL_ENDPOINT: "${WAYBILL_ENDPOINT:-}"',
+        'WAYBILL_API_KEY: "${WAYBILL_API_KEY:-}"',
+        'WX_MERCHANT_API_V3_KEY: "${WX_MERCHANT_API_V3_KEY:-}"',
+        'WECHAT_API_V3_KEY: "${WECHAT_API_V3_KEY:-}"',
+        'read_only: true',
+        '/actuator/health/readiness',
+        '127.0.0.1:${APP_PORT:-8080}:8080',
+        '/app/runtime-data',
+    ]
+    for expected in required_literals:
+        assert expected in prod_text, f'compose.prod.yaml missing required setting: {expected}'
+
+    assert not re.search(r'^\s*BACKUP_ENCRYPTION_KEY\s*:', prod_text, flags=re.M), (
+        'compose.prod.yaml must NOT inject BACKUP_ENCRYPTION_KEY into online app container environment'
+    )
+
+    required_fail_fast_vars = [
+        'JDBC_URL',
+        'DB_USER',
+        'DB_PASSWORD',
+        'PICKUP_SECRET',
+        'PII_KEYS',
+        'PII_ACTIVE_KEY_ID',
+        'TRUSTED_PROXY_CIDRS',
+        'FUNDS_APPROVAL_REF',
+        'CATEGORY_APPROVAL_REF',
+    ]
+    for var_name in required_fail_fast_vars:
+        pattern = rf'{var_name}:\s*"\$\{{{var_name}:\?[^}}]+\}}"'
+        assert re.search(pattern, prod_text), (
+            f'compose.prod.yaml must enforce fail-fast placeholder ${{{var_name}:?...}}'
+        )
+
+    prod_env_text = prod_env_example_path.read_text(encoding='utf-8')
+    for var_name in (
+        *required_fail_fast_vars,
+        'BOOTSTRAP_ADMIN_LOGIN',
+        'BOOTSTRAP_ADMIN_PASSWORD',
+        'PII_ALLOW_PLAINTEXT_READ',
+        'BACKUP_ENCRYPTION_KEY',
+        'LOGISTICS_TRACKING_ENDPOINT',
+        'LOGISTICS_TRACKING_API_KEY',
+        'WAYBILL_ENDPOINT',
+        'WAYBILL_API_KEY',
+        'WX_MERCHANT_API_V3_KEY',
+        'WECHAT_API_V3_KEY',
+    ):
+        assert re.search(rf'^{var_name}=', prod_env_text, flags=re.M), (
+            f'.env.prod.example missing documented key: {var_name}='
+        )
+
+
 def check_web_package_hygiene():
     pkg = json.loads((R / 'clients/admin-web/package.json').read_text(encoding='utf-8'))
     for section in ('dependencies', 'devDependencies'):
@@ -195,6 +275,7 @@ def main() -> int:
 
     check('OpenAPI commands / paths / SDD registry sync', check_contracts_and_sdd)
     check('Dockerfile jar matches POM version', check_dockerfile_version)
+    check('Production compose.prod.yaml security & secret gates', check_prod_compose_hygiene)
     check('Admin-web pinned versions and oxlint gate', check_web_package_hygiene)
     check('Verification runtime summaries clean', lambda: check_runtime_summaries(require_results, require_browser))
 
