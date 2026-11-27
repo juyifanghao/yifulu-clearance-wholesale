@@ -279,6 +279,9 @@ export interface AfterSalesItem {
 
 export interface HealthStatus {
   status: string;
+  storageStatus?: string;
+  diskStatus?: string;
+  schedulerStatus?: string;
   liveMode: boolean;
   testPayments: boolean;
   bankTransfer?: boolean;

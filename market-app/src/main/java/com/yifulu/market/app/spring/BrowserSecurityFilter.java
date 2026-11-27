@@ -14,7 +14,8 @@ public final class BrowserSecurityFilter extends OncePerRequestFilter {
         response.setHeader("Referrer-Policy", "same-origin");
         response.setHeader("Content-Security-Policy",
                 "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'");
-        if (request.getRequestURI().startsWith("/api/"))
+        String uri = request.getRequestURI();
+        if (uri.startsWith("/api/") || uri.equals("/actuator") || uri.startsWith("/actuator/"))
             response.setHeader("Cache-Control", "no-store");
         chain.doFilter(request, response);
     }

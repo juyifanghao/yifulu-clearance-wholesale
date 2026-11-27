@@ -2768,6 +2768,68 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
       }
     },
   );
+  await test(
+    "C042",
+    "Degraded 503 /api/health preserves capability flags in mini-program and admin-web without blocking order detail",
+    async () => {
+      const m = mockApi();
+      m.responses.push((r) =>
+        r.success({
+          statusCode: 503,
+          data: {
+            requestId: "req_deg_1",
+            data: {
+              status: "DOWN",
+              storageStatus: "UP",
+              diskStatus: "DOWN",
+              schedulerStatus: "UP",
+              liveMode: false,
+              wechatPaySimulator: true,
+              wechatPayMode: "SIMULATOR",
+            },
+          },
+        }),
+      );
+      const degradedHealth = await m.api.request("/api/health");
+      assert.strictEqual(degradedHealth.status, "DOWN");
+      assert.strictEqual(degradedHealth.wechatPayMode, "SIMULATOR");
+
+      const orderDegPage = mockPage("order", {
+        session: () => ({ token: "tok_deg", userId: "usr_deg" }),
+        request: async (url) => {
+          if (url === "/api/health") throw new Error("502 Bad Gateway");
+          if (url === "/api/resources/orders/ord_deg_1") {
+            return {
+              id: "ord_deg_1",
+              state: "ACTIVE",
+              paymentState: "PENDING",
+              merchantId: "mer_1",
+              totalCents: 1000,
+              goodsCents: 1000,
+              freightCents: 0,
+              lines: [],
+              delivery: { method: "SHIP", receiver: "A", phone: "13800000000", address: "addr" },
+              refundBudget: { held: 0, refunded: 0 },
+              shipped: {},
+              received: {},
+            };
+          }
+          return {};
+        },
+        all: async () => [],
+      });
+      orderDegPage.onLoad({ id: "ord_deg_1" });
+      await orderDegPage.load();
+      assert.strictEqual(orderDegPage.data.order.id, "ord_deg_1");
+      assert.strictEqual(orderDegPage.data.error, "");
+
+      const svcApiSrc = fs.readFileSync(path.join(webSrcRoot, "services/api.ts"), "utf8");
+      assert(
+        svcApiSrc.includes("response.status === 503"),
+        "admin-web services/api.ts health() must decode 503 HealthStatus payload",
+      );
+    },
+  );
   const result = {
     passed: pass,
     failed: fail,

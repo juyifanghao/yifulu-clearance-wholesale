@@ -67,6 +67,14 @@ function request(path, method = "GET", data, headers = {}) {
       success(r) {
         if (r.statusCode >= 200 && r.statusCode < 300)
           return resolve(r.data && r.data.data);
+        if (
+          path === "/api/health" &&
+          r.statusCode === 503 &&
+          r.data &&
+          r.data.data &&
+          typeof r.data.data === "object"
+        )
+          return resolve(r.data.data);
         const error = errors.fromResponse(r.statusCode, r.data);
         if (r.statusCode === 401) clearSession();
         reject(error);

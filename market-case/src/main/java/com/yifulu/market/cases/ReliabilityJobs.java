@@ -59,12 +59,17 @@ public final class ReliabilityJobs {
                 });
                 delivered++;
             } catch (RuntimeException error) {
-                s.uow.transact(tx -> {
-                    var e = tx.get(OutboxEvent.class, id);
-                    if (e.state().equals("NEW"))
-                        tx.save(e.failed(s.now()), e.version());
-                    return null;
-                });
+                s.log.error("job.outbox.delivery_failed", Map.of("outboxEventId", id), error);
+                try {
+                    s.uow.transact(tx -> {
+                        var e = tx.getForUpdate(OutboxEvent.class, id);
+                        if (e.state().equals("NEW"))
+                            tx.save(e.failed(s.now()), e.version());
+                        return null;
+                    });
+                } catch (RuntimeException markError) {
+                    s.log.error("job.outbox.mark_failed_error", Map.of("outboxEventId", id), markError);
+                }
             }
         }
         return delivered;
@@ -105,7 +110,7 @@ public final class ReliabilityJobs {
                     if (did)
                         changed++;
                 } catch (RuntimeException error) {
-                    System.err.println("expire order=" + id + " failed=" + error.getClass().getSimpleName());
+                    s.log.error("job.expire.order_failed", Map.of("orderId", id), error);
                 }
             }
             cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
@@ -135,7 +140,7 @@ public final class ReliabilityJobs {
                         return null;
                     });
                 } catch (RuntimeException error) {
-                    System.err.println("expire aftersales=" + id + " failed=" + error.getClass().getSimpleName());
+                    s.log.error("job.expire.aftersales_failed", Map.of("afterSalesId", id), error);
                 }
             afterId = page.size() == 100 ? page.get(page.size() - 1).id() : null;
         } while (afterId != null);

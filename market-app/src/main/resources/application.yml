@@ -9,8 +9,22 @@ spring:
   jackson:
     deserialization:
       fail-on-unknown-properties: true
+logging:
+  structured:
+    format:
+      console: ${LOG_STRUCTURED_FORMAT:logstash}
 management:
   endpoints:
     web:
       exposure:
         include: health
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: never
+      group:
+        readiness:
+          include: readinessState,marketStorage,marketDisk,marketScheduler
+        liveness:
+          include: livenessState,marketScheduler

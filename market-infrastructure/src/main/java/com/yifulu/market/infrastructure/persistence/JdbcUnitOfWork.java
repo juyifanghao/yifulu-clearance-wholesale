@@ -109,6 +109,14 @@ public final class JdbcUnitOfWork implements UnitOfWork {
         }
     }
     @Override
+    public boolean healthy() {
+        try (var connection = factory.open()) {
+            return connection.isValid(2);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+    @Override
     public void close() {
         if (closer != null)
             try {

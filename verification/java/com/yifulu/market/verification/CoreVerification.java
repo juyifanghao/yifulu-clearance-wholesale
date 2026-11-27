@@ -3592,6 +3592,134 @@ public final class CoreVerification {
             eq(npeResp.status(), 500);
             yes(new String(npeResp.body(), java.nio.charset.StandardCharsets.UTF_8).contains("INTERNAL_ERROR"));
         });
+        test("T159_structured_diagnostic_logs_request_id_and_real_health_probes", f -> {
+            var emitted = new ArrayList<String>();
+            var jsonLogger = new com.yifulu.market.infrastructure.logging.StructuredJsonLogger(f.time, emitted::add);
+            var loggedSupport = new CaseSupport(f.s.uow, f.json, f.s.security, f.time, f.s.settings, jsonLogger);
+
+            // 1) 结构化日志递归脱敏（字段 + 异常消息/嵌套 cause/suppressed 堆栈）、保留键防覆盖与 SQLState 提取
+            var sqlCause = new java.sql.SQLException(
+                    "Connect failed jdbc:mysql://root:DbUrlPass99@10.0.0.8:3306/market?user=root&password=JdbcSecret88",
+                    "40001", 1205);
+            sqlCause.addSuppressed(new RuntimeException(
+                    "Gateway body {\"api_key\":\"ErpKeySecret77\",\"access_token\":\"WxTokSecret66\"} "
+                            + "-----BEGIN PRIVATE KEY-----\nMIIEvAIBADANBgkqhkiG9w0BAQEFAASCBKY=\n-----END PRIVATE KEY-----"));
+            var wrapper = new IllegalStateException(
+                    "Upstream rejected Authorization: Bearer LiveTok55 x-supplier-key=SupKey44", sqlCause);
+            var fields = new LinkedHashMap<String, Object>();
+            fields.put("requestId", "req-log-01");
+            fields.put("password", "SuperSecret123!");
+            fields.put("wechat_api_v3_key", "V3KeySecret!");
+            fields.put("jdbc_url", "jdbc:mysql://host/db?password=inlineSecret");
+            fields.put("event", "spoofed.event");
+            fields.put("level", "DEBUG");
+            fields.put("nested", Map.of("access_token", "tok_nested_secret", "safeKey", "okVal"));
+            jsonLogger.error("db.probe_test", fields, wrapper);
+            eq(emitted.size(), 1);
+            String line0 = emitted.get(0);
+            yes(line0.contains("\"level\":\"ERROR\""));
+            yes(line0.contains("\"event\":\"db.probe_test\""));
+            yes(line0.contains("\"field_event\":\"spoofed.event\""));
+            yes(line0.contains("\"field_level\":\"DEBUG\""));
+            yes(line0.contains("\"sqlState\":\"40001\""));
+            yes(line0.contains("\"sqlErrorCode\":1205"));
+            yes(line0.contains("\"password\":\"[REDACTED]\""));
+            yes(line0.contains("\"wechat_api_v3_key\":\"[REDACTED]\""));
+            yes(line0.contains("\"jdbc_url\":\"[REDACTED]\""));
+            yes(line0.contains("\"access_token\":\"[REDACTED]\""));
+            yes(line0.contains("\"safeKey\":\"okVal\""));
+            yes(line0.contains("IllegalStateException") && line0.contains("java.sql.SQLException"));
+            for (String leaked : List.of("SuperSecret123!", "V3KeySecret!", "inlineSecret", "tok_nested_secret",
+                    "DbUrlPass99", "JdbcSecret88", "ErpKeySecret77", "WxTokSecret66", "MIIEvAIBADAN", "LiveTok55",
+                    "SupKey44")) {
+                yes(!line0.contains(leaked));
+            }
+
+            // 2) ApiRouter X-Request-Id 透传与非法头过滤 + 500 内部异常结构化堆栈记录 + /api/health 真实探活 503
+            emitted.clear();
+            var router = new com.yifulu.market.trigger.ApiRouter(loggedSupport, f.identity, f.fulfill, f.suppliers,
+                    f.ops, f.query, f.jobs, f.commands);
+
+            var okCat = router.handle(new com.yifulu.market.api.Transport.Request("GET", "/api/categories", Map.of(),
+                    Map.of("x-request-id", "trace-upstream-2026"), "", "127.0.0.1"));
+            eq(okCat.status(), 200);
+            eq(okCat.headers().get("X-Request-Id"), "trace-upstream-2026");
+            yes(emitted.stream().anyMatch(
+                    l -> l.contains("\"event\":\"http.request\"")
+                            && l.contains("\"requestId\":\"trace-upstream-2026\"")
+                            && l.contains("\"code\":\"OK\"")));
+
+            var unsafeHeader = router.handle(new com.yifulu.market.api.Transport.Request("GET", "/api/categories",
+                    Map.of(), Map.of("x-request-id", "evil\r\ninjection"), "", "127.0.0.1"));
+            eq(unsafeHeader.status(), 200);
+            yes(unsafeHeader.headers().get("X-Request-Id")
+                    .matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"));
+
+            emitted.clear();
+            var npeRouter = new com.yifulu.market.trigger.ApiRouter(loggedSupport, f.identity, f.fulfill, f.suppliers,
+                    f.ops, null, f.jobs, f.commands);
+            var npeRes = npeRouter.handle(new com.yifulu.market.api.Transport.Request("GET", "/api/categories",
+                    Map.of(), Map.of("x-request-id", "req-npe-500"), "", "127.0.0.1"));
+            eq(npeRes.status(), 500);
+            eq(npeRes.headers().get("X-Request-Id"), "req-npe-500");
+            yes(emitted.stream().anyMatch(l -> l.contains("\"event\":\"http.internal_error\"")
+                    && l.contains("\"requestId\":\"req-npe-500\"")
+                    && l.contains("\"code\":\"INTERNAL_ERROR\"")
+                    && l.contains("NullPointerException")));
+
+            // 3) LocalBlobStore / FileUnitOfWork / HealthProbe 退化时 /api/health 返回 503 DOWN
+            Path probeDir;
+            try {
+                probeDir = Files.createTempDirectory("market-health-probe-");
+            } catch (Exception ex) {
+                throw new RuntimeException(ex);
+            }
+            try {
+                var healthyBlob = new com.yifulu.market.infrastructure.storage.LocalBlobStore(
+                        probeDir.resolve("blob-ok"), 1024L);
+                var fullDiskBlob = new com.yifulu.market.infrastructure.storage.LocalBlobStore(
+                        probeDir.resolve("blob-full"), Long.MAX_VALUE);
+                yes(healthyBlob.healthy());
+                yes(!fullDiskBlob.healthy());
+
+                var fileUow = new FileUnitOfWork(probeDir.resolve("db/local.json"), f.json);
+                yes(fileUow.healthy());
+                fileUow.close();
+                fileUow.close();
+                yes(!fileUow.healthy());
+
+                router.enableHealthProbe(new com.yifulu.market.trigger.ApiRouter.HealthProbe() {
+                    public boolean storageHealthy() {
+                        return true;
+                    }
+                    public boolean diskHealthy() {
+                        return fullDiskBlob.healthy();
+                    }
+                    public boolean schedulerHealthy() {
+                        return true;
+                    }
+                });
+                emitted.clear();
+                var downRes = router.handle(new com.yifulu.market.api.Transport.Request("GET", "/api/health", Map.of(),
+                        Map.of(), "", "127.0.0.1"));
+                eq(downRes.status(), 503);
+                String downBody = new String(downRes.body(), java.nio.charset.StandardCharsets.UTF_8);
+                yes(downBody.contains("\"status\":\"DOWN\""));
+                yes(downBody.contains("\"diskStatus\":\"DOWN\""));
+                yes(downBody.contains("\"storageStatus\":\"UP\""));
+                yes(emitted.stream().anyMatch(l -> l.contains("\"event\":\"http.health_degraded\"")));
+            } finally {
+                try (var walk = Files.walk(probeDir)) {
+                    walk.sorted(Comparator.reverseOrder()).forEach(p -> {
+                        try {
+                            Files.deleteIfExists(p);
+                        } catch (Exception ignored) {
+                        }
+                    });
+                } catch (Exception ignored) {
+                }
+            }
+        });
         System.out.println("RESULT passed=" + passed + " failed=" + failed);
         if (failed > 0)
             throw new AssertionError(String.join("\n", failures));
