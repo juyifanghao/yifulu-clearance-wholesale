@@ -4,7 +4,6 @@ import com.yifulu.market.domain.fulfillment.FulfillmentDispatch;
 import com.yifulu.market.domain.fulfillment.Shipment;
 import com.yifulu.market.domain.fulfillment.adapter.repository.ShipmentRecordingRepository;
 import com.yifulu.market.domain.shared.Repository;
-import com.yifulu.market.domain.trade.TradeOrder;
 import java.util.Map;
 
 public final class TransactionalShipmentRecordingRepository implements ShipmentRecordingRepository {
@@ -15,24 +14,19 @@ public final class TransactionalShipmentRecordingRepository implements ShipmentR
     }
 
     @Override
-    public TradeOrder lockOrder(String orderId) {
-        return transaction.getForUpdate(TradeOrder.class, orderId);
-    }
-
-    @Override
-    public String recordSupplierShipment(TradeOrder order, String supplierId, Map<String, Integer> quantities) {
-        var dispatchId = transaction.claimOwner("orderSupplierDispatch", order.id() + ":" + supplierId);
+    public String recordSupplierShipment(String orderId, String supplierId, Map<String, Integer> quantities,
+            Map<String, Integer> unshippedRefundedQty) {
+        var dispatchId = transaction.claimOwner("orderSupplierDispatch", orderId + ":" + supplierId);
         if (dispatchId.isEmpty())
             return "";
         var dispatch = transaction.getForUpdate(FulfillmentDispatch.class, dispatchId.get());
-        var shipped = dispatch.recordShipped(quantities, order.refundBudget().unshippedRefundedQty());
+        var shipped = dispatch.recordShipped(quantities, unshippedRefundedQty);
         transaction.save(shipped, dispatch.version());
         return dispatchId.get();
     }
 
     @Override
-    public void insertShipmentAndUpdateOrder(Shipment shipment, TradeOrder shippedOrder, long expectedOrderVersion) {
+    public void insertShipment(Shipment shipment) {
         transaction.save(shipment, -1);
-        transaction.save(shippedOrder, expectedOrderVersion);
     }
 }

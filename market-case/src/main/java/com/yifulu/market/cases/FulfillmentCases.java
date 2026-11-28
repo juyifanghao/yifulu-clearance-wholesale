@@ -190,7 +190,7 @@ public final class FulfillmentCases {
             String trackingSource,
             String externalShipmentNo) {
         var recording = shipmentRecording.apply(tx);
-        var order = recording.lockOrder(orderId);
+        var order = tx.getForUpdate(TradeOrder.class, orderId);
         var next = order.ship(quantities);
 
         // 校验同一包裹不可混装不同履约主体（公司仓与供应商，或供应商A与供应商B）
@@ -207,7 +207,9 @@ public final class FulfillmentCases {
             }
         }
         String dispatchId = fulfillmentMode == FulfillmentMode.SUPPLIER_DROPSHIP
-                ? recording.recordSupplierShipment(order, supplierId, quantities) : "";
+                ? recording.recordSupplierShipment(order.id(), supplierId, quantities,
+                        order.refundBudget().unshippedRefundedQty())
+                : "";
 
         String id = s.id("ship");
         DeliveryMethod method = order.delivery().method();
@@ -242,7 +244,8 @@ public final class FulfillmentCases {
                 method == DeliveryMethod.SHIP ? "SHIPPED" : "READY",
                 fulfillmentMode, supplierId, dispatchId, trackingSource, carrierCode, externalShipmentNo,
                 0, "", "");
-        recording.insertShipmentAndUpdateOrder(shipment, next, order.version());
+        recording.insertShipment(shipment);
+        tx.save(next, order.version());
         s.emit(tx, actor, method == DeliveryMethod.SHIP ? "GoodsShipped" : "PickupPrepared", shipment);
         return shipment;
     }
