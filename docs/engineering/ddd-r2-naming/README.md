@@ -1,14 +1,22 @@
 # 第二轮源码命名与领域依赖审查
 
-比较基线为 `e25b22d`。七个 Java 模块、Spring 接入、测试、verification 和分析工具均进入编译器盘点。客户端、脚本、模板、样式和数据库迁移另用各自的语法分析器读取。此次改名集中在 Case 层。
+比较基线为 `e25b22d`。七个 Java 模块、Spring 接入、测试、verification 和分析工具均进入编译器盘点。客户端、脚本、模板、样式和数据库迁移另用各自的语法分析器读取。首轮改名集中在 Case 层，后续处理覆盖领域、基础设施和 HTTP 入口。
 
-## 已核对的证据
+## 生产 Java 剩余项
+
+`1fa2c3d` 是可交付基线。它以 `087961a` 为父提交，通过原有 `tools/check_delivery.py` 调用命名门禁。已在本地重跑旧提交 `0435034` 和替代基线的离线 Maven、全量扫描与纯改名契约比对，两者均复现下表的 16 项 P2 和 47 项 P3。
+
+[63 项处理记录](remaining-decisions.tsv) 按基线路径、声明行、最远使用行及严重度，逐项给出所属方法或类型、改名后行号、名称、引用数和业务或算法用途。此次共改 16 个生产文件、875 处显式引用。JSON 构造器的 `componentIndex` 同时对应组件、签名和参数数组，IPv4 的 `octetIndex` 对应每段地址的输出位置。三条目录投影语句各自绑定不同列，分别命名为 `updateLotProjection`、`updateOfferProjection` 和 `upsertListingProjection`。
+
+同一分析器在改名前以非零退出并报告 63 条，格式化后复跑为 0。CI 继续通过既有交付入口执行门禁，检查所有生产 Java 的候选，沿用原跨度与严重度规则。扫描失败、命名违规或新增跨域依赖均导致失败。命名检查逐条应用于当前源码。
+
+## 首轮快照（0435034 与替代基线）
 
 | 交付物 | 如何使用 |
 |---|---|
 | [逐源文件索引](source-counts.tsv) | 332 个源文件，逐文件给出解析器、条目数、命名候选数和语法恢复节点数。 |
 | [改名记录](renames.tsv) | 212 个声明、1,691 处已解析引用，含基线行号、最终行号、声明者、解析类型、名称和基线优先级。 |
-| [剩余 Java 命名候选](findings.tsv) | 生产 Java 剩余 16 项 P2、47 项 P3，含起止行、声明种类及使用次数。Case 的长跨度单字母变量由 114 项降至 0。 |
+| [首轮剩余 Java 命名候选](findings.tsv) | 生产 Java 剩余 16 项 P2、47 项 P3，含起止行、声明种类及使用次数。Case 的长跨度单字母变量由 114 项降至 0。 |
 | [领域图](domain.mmd) · [逐边证据](domain-edges.tsv) | 14 个领域包，17 条跨域依赖。每条边可追到源码行和解析后的目标类型。 |
 
 P2/P3 是**命名审查优先级**。对生产 Java 中有使用点的单字母变量，声明与本文件最远一次使用相距至少 8 行时列入报告。字段或跨度至少 30 行列 P2，其他列 P3。基线的 114 项中有 84 项名为 `a/s/p/o/r/m/q`。改名清单也包含同一业务流程里的短作用域变量及经过授权路径核对的 `actor`。未达阈值的主动改名标为 `reviewed`。
@@ -37,11 +45,11 @@ python tools/naming/audit.py --check
 | `other-symbols.tsv` | TS/TSX/JS 声明、参数及属性，Python 声明和赋值点，HTML/WXML 命名与事件绑定，CSS/WXSS 选择器和属性，MySQL DDL 对象（含迁移中的字面量动态 DDL）。条目可含同一名称的多次出现。 |
 | `domain.mmd`、`domain-edges.tsv`、`domain-uses.tsv` | 当前领域图、每条边的首个证据、逐位置和目标类型的证据。覆盖静态引用；运行时反射或字符串路由需另行审查。 |
 
-CI 在 Maven 完成后通过已有交付入口 `python tools/check_delivery.py` 执行 `python tools/naming/audit.py --java-only --check`。解析错误、有长跨度单字母名的可改 Case 声明、或未审查的新跨域边会使门禁失败。新增依赖确有业务依据时，核对 `domain-uses.tsv` 并审查 `tools/naming/domain-edges.allow` 的变更。
+CI 在 Maven 完成后通过已有交付入口 `python tools/check_delivery.py` 执行 `python tools/naming/audit.py --java-only --check`。解析错误、生产 Java 中命中规则的长跨度单字母声明、或未审查的新跨域边会使门禁失败。新增依赖确有业务依据时，核对 `domain-uses.tsv` 并审查 `tools/naming/domain-edges.allow` 的变更。
 
 ## 在最新树应用新的改名
 
-先保存改名前的报告，再从**当前**源码生成 TSV 计划。模板使用独占创建。填写所选行的 `new` 列，空白行会跳过。源码发生变化时重新生成并复核该计划。
+先在合并提交执行 Maven 并记下 `git rev-parse HEAD`，再保存改名前的报告，从**当前**源码生成 TSV 计划。先检查新 JDBC 类、支付领域与 API DTO、mapper 的 `findings.tsv` 和 `domain-uses.tsv` 后再决定改名及每条新领域边的归属。模板使用独占创建。填写所选行的 `new` 列，空白行会跳过。源码发生变化时重新生成并复核该计划。
 
 ```sh
 python tools/naming/audit.py --java-only --out .build/before-rename
@@ -53,6 +61,6 @@ python tools/naming/audit.py --check --compare .build/before-rename
 mvn -B -ntp clean verify
 ```
 
-模板列出 Case 中可定位的短名（至多 5 个字符），仅开放私有字段、方法参数及局部绑定。record 组件、类型、方法名及字符串不参与替换。工具在写入前核对文件摘要、声明者、类型、声明序号、名称和 UTF-16 源码位置；按 javac Element 收集引用，写入后重新编译分析。遇到名称遮蔽、编译错误或绑定变化会拒绝结果并恢复本次已写且未被他人改动的文件。请在独立工作树中运行。
+模板列出生产 Java 中可定位的短名（至多 5 个字符），开放私有字段、私有类型内的字段、方法参数及局部绑定。record 构造参数不进入改写计划。record 组件、类型、方法名及字符串不参与替换。工具在写入前核对文件摘要、声明者、类型、声明序号、名称和 UTF-16 源码位置；按 javac Element 收集引用，写入后重新编译分析。遇到名称遮蔽、编译错误或绑定变化会拒绝结果并恢复本次已写且未被他人改动的文件。请在独立工作树中运行。
 
 `--compare` 适用于纯改名批次。它比较项目内显式引用指向的声明序列、record 组件和枚举常量、正式 Java 字符串字面量以及迁移 SQL 内容。请对有业务变更的合并结果重新建立比较起点。基线行号用于追溯；当前树的路径行号以重跑结果为准。

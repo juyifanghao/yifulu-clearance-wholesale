@@ -69,8 +69,7 @@ def summaries():
     for edge in rows(OUT / "domain-edges.tsv"):
         graph.append(f"  {edge['from']} --> {edge['to']}")
     (OUT / "domain.mmd").write_text("\n".join(graph) + "\n", encoding="utf-8")
-    return [s for _, s in findings if s["path"].startswith("market-case/")
-            and s["editable"] == "true"]
+    return [s for _, s in findings]
 
 
 def source_counts():
@@ -91,7 +90,7 @@ def source_counts():
 def main():
     global OUT
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--check", action="store_true", help="fail on long-lived single-letter Case variables or new domain edges")
+    parser.add_argument("--check", action="store_true", help="fail on long-lived single-letter production variables or new domain edges")
     parser.add_argument("--java-only", action="store_true")
     parser.add_argument("--out", type=Path, default=OUT)
     parser.add_argument("--compare", type=Path, help="before-rename report from the same analyzer and source set")
@@ -110,7 +109,7 @@ def main():
         from other_sources import inventory
         inventory(ROOT, OUT, files)
         source_counts()
-    print(f"{len(violations)} gated Case declarations; reports in {OUT}")
+    print(f"{len(violations)} gated production declarations; reports in {OUT}")
     if args.compare:
         for name in ("bindings.sha256", "contracts.sha256", "migrations.sha256"):
             if (OUT / name).read_text().strip() != (args.compare / name).read_text().strip():
@@ -120,11 +119,11 @@ def main():
         actual = [f"{edge['from']} -> {edge['to']}" for edge in rows(OUT / "domain-edges.tsv")]
         additions = sorted(set(actual) - set(expected))
         if additions:
-            sys.exit("Review new domain dependencies: " + ", ".join(additions))
-    if args.check and violations:
+            print("Review new domain dependencies: " + ", ".join(additions), file=sys.stderr)
         for s in violations:
-            print(f"{s['path']}:{s['line']} {s['name']} ({s['type']})")
-        sys.exit(1)
+            print(f"{s['path']}:{s['line']} {severity(s)} {s['name']} ({s['type']})")
+        if additions or violations:
+            sys.exit(1)
 
 
 if __name__ == "__main__":
