@@ -279,6 +279,62 @@ class ReceiptRecoveryAuthorizationTest {
         }
     }
 
+    private static FulfillmentDispatch paidSupplierDispatch(Fixture f, String supplierId) {
+        var image = f.proof(SELLER, "PRODUCT");
+        var offer = f.listings.wholesale(SELLER, f.key(), new Commands.WholesaleCreate(f.merchant.id(),
+                "spu", "sku", "fixture product", "GENERAL", "unit", 1, 1, List.of(new WholesaleOffer.Tier(1, 100)),
+                "", Set.of(DeliveryMethod.SHIP), 0, "fixture", List.of(image.id()), 5, Map.of(),
+                "SUPPLIER_DROPSHIP", supplierId, "supplier-sku", 20L));
+        f.listings.reviewListing(REVIEWER, f.key(),
+                new Commands.ListingReview(offer.id(), offer.version(), true, "fixture"));
+        var order = f.order(offer.id(), 2);
+        f.paid(order);
+        return (FulfillmentDispatch) f.query.list(SELLER, "dispatches", "merchant", f.merchant.id(),
+                supplierId, null, null).items().get(0);
+    }
+
+    @Test
+    void missingDispatchClaimReplaysOriginalErpShipmentAfterConflictAndOnRetry() throws Exception {
+        var db = new ContendedStore();
+        try (var f = new Fixture(db, Settings.local())) {
+            var supplier = f.suppliers.create(SELLER, f.key(), new Commands.SupplierCreate(f.merchant.id(),
+                    "fixture supplier", "", "", ""));
+            String key = (String) f.suppliers.rotateApiKey(SELLER, supplier.id()).get("apiKey");
+            var dispatch = paidSupplierDispatch(f, supplier.id());
+            f.db.transact(tx -> {
+                tx.releaseClaim("orderSupplierDispatch", dispatch.orderId() + ":" + supplier.id(), dispatch.id());
+                return null;
+            });
+            var line = dispatch.lines().get(0);
+            var request = new Commands.SupplierApiShip(dispatch.id(), "legacy-package", Map.of(line.lineId(), 1),
+                    "fixture", "JD", "JD12345");
+            Callable<Shipment> retry = () -> f.fulfill.supplierApiShip(supplier.id(), key, request);
+            var first = new AtomicReference<Shipment>();
+            db.verify(retry, () -> {
+                first.set(retry.call());
+                return first.get();
+            }, () -> assertEquals("", first.get().dispatchId()), null);
+
+            long receipts = f.count(CommandReceipt.class);
+            long audit = f.count(AuditEntry.class);
+            assertEquals(first.get(), retry.call());
+            var changedTracking = new Commands.SupplierApiShip(dispatch.id(), request.externalShipmentNo(),
+                    request.quantities(), request.carrier(), request.carrierCode(), "JD12346");
+            reject("IDEMPOTENCY_CONFLICT", () -> f.fulfill.supplierApiShip(supplier.id(), key, changedTracking));
+            assertEquals(receipts, f.count(CommandReceipt.class));
+            assertEquals(audit, f.count(AuditEntry.class));
+            var otherOrder = f.order(line.listingId(), 1);
+            f.paid(otherOrder);
+            String otherDispatch = f.db.readOnly(tx -> tx.claimOwner("orderSupplierDispatch",
+                    otherOrder.id() + ":" + supplier.id()).orElseThrow());
+            var wrongOrder = new Commands.SupplierApiShip(otherDispatch, request.externalShipmentNo(),
+                    request.quantities(), request.carrier(), request.carrierCode(), request.trackingNo());
+            reject("NOT_FOUND", () -> f.fulfill.supplierApiShip(supplier.id(), key, wrongOrder));
+            assertEquals(1, f.count(Shipment.class));
+            assertEquals(dispatch, f.get(FulfillmentDispatch.class, dispatch.id()));
+        }
+    }
+
     enum SupplierChange {
         KEEP, ROTATE_KEY, DISABLE, DIFFERENT_PAYLOAD, ROTATE_KEY_AND_DIFFERENT_PAYLOAD
     }
@@ -291,18 +347,8 @@ class ReceiptRecoveryAuthorizationTest {
             var supplier = f.suppliers.create(SELLER, f.key(), new Commands.SupplierCreate(f.merchant.id(),
                     "fixture supplier", "", "", ""));
             var key = (String) f.suppliers.rotateApiKey(SELLER, supplier.id()).get("apiKey");
-            var image = f.proof(SELLER, "PRODUCT");
-            var offer = f.listings.wholesale(SELLER, f.key(), new Commands.WholesaleCreate(f.merchant.id(),
-                    "spu", "sku", "fixture product", "GENERAL", "unit", 1, 1, List.of(new WholesaleOffer.Tier(1, 100)),
-                    "", Set.of(DeliveryMethod.SHIP), 0, "fixture", List.of(image.id()), 5, Map.of(),
-                    "SUPPLIER_DROPSHIP", supplier.id(), "supplier-sku", 20L));
-            f.listings.reviewListing(REVIEWER, f.key(),
-                    new Commands.ListingReview(offer.id(), offer.version(), true, "fixture"));
-            var order = f.order(offer.id(), 2);
-            f.paid(order);
-            var dispatch = (FulfillmentDispatch) f.query.list(SELLER, "dispatches", "merchant", f.merchant.id(),
-                    supplier.id(), null, null).items().get(0);
-            var quantities = Map.of(offer.id(), 1);
+            var dispatch = paidSupplierDispatch(f, supplier.id());
+            var quantities = Map.of(dispatch.lines().get(0).lineId(), 1);
             var request = new Commands.SupplierApiShip(dispatch.id(), "package-01", quantities, "fixture", "JD",
                     "JD12345");
             var winningRequest = change == SupplierChange.DIFFERENT_PAYLOAD

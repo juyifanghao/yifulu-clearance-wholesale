@@ -93,8 +93,11 @@ public final class FulfillmentCases {
         return s.authorizedReplay(tx, prior, receipt, Shipment.class,
                 repo -> ownedDispatch(repo, supplier, requestedDispatch), (repo, shipment) -> {
                     require(shipment.supplierId().equals(supplier.id()), "NOT_FOUND");
-                    var dispatch = ownedDispatch(repo, supplier, shipment.dispatchId());
-                    require(dispatch.merchantId().equals(shipment.merchantId()), "NOT_FOUND");
+                    // Older shipments can lack a dispatch ID when the order/supplier claim was absent.
+                    String dispatchId = shipment.dispatchId().isEmpty() ? requestedDispatch : shipment.dispatchId();
+                    var dispatch = ownedDispatch(repo, supplier, dispatchId);
+                    require(dispatch.merchantId().equals(shipment.merchantId())
+                            && dispatch.orderId().equals(shipment.orderId()), "NOT_FOUND");
                 });
     }
 
