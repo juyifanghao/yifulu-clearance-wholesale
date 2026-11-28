@@ -121,6 +121,9 @@ public final class CoreVerification {
                 public byte[] read(String key) {
                     return files.get(key).clone();
                 }
+                public void deleteIfExists(String key) {
+                    files.remove(key);
+                }
             });
             invoices = new InvoiceCases(s);
             wechatShipping = new WechatShippingSyncCases(s,
