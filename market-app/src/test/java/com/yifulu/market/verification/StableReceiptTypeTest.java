@@ -1,7 +1,9 @@
 package com.yifulu.market.verification;
+import com.yifulu.market.domain.shared.Aggregate;
+import com.yifulu.market.domain.shared.AggregateCode;
+import com.yifulu.market.domain.shared.Repository;
 
-import com.yifulu.market.domain.operations.Records.*;
-import com.yifulu.market.domain.shared.*;
+import com.yifulu.market.domain.operations.model.aggregate.Records.*;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;

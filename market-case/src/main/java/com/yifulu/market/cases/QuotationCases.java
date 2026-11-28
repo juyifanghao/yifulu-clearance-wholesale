@@ -1,9 +1,10 @@
 package com.yifulu.market.cases;
+import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
+import com.yifulu.market.domain.catalog.model.aggregate.Listing;
+import com.yifulu.market.domain.shared.model.valobj.Actor;
 
-import com.yifulu.market.domain.catalog.*;
-import com.yifulu.market.domain.merchant.Merchant;
-import com.yifulu.market.domain.quotation.Quotation;
-import com.yifulu.market.domain.shared.*;
+import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
+import com.yifulu.market.domain.quotation.model.aggregate.Quotation;
 import static com.yifulu.market.types.BusinessException.require;
 
 /** 清仓议价请求、报价、接受和撤回。 */

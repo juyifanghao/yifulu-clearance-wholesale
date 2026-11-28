@@ -1,5 +1,5 @@
 package com.yifulu.market.infrastructure.integration;
-import com.yifulu.market.domain.payment.WechatPayPort;
+import com.yifulu.market.domain.payment.adapter.port.WechatPayPort;
 import com.yifulu.market.types.*;
 import java.net.*;
 import java.net.http.*;

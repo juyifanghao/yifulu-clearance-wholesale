@@ -1,10 +1,10 @@
 package com.yifulu.market.cases;
+import com.yifulu.market.domain.shared.model.valobj.Actor;
 
-import com.yifulu.market.domain.catalog.ClearanceLot;
-import com.yifulu.market.domain.catalog.Listing;
-import com.yifulu.market.domain.merchant.Merchant;
-import com.yifulu.market.domain.operations.Records.Appointment;
-import com.yifulu.market.domain.shared.*;
+import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
+import com.yifulu.market.domain.catalog.model.aggregate.Listing;
+import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
+import com.yifulu.market.domain.operations.model.aggregate.Records.Appointment;
 import com.yifulu.market.types.Checks;
 import java.util.Set;
 import static com.yifulu.market.types.BusinessException.require;

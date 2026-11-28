@@ -4,10 +4,30 @@ import com.tngtech.archunit.core.importer.ImportOption;
 import com.tngtech.archunit.junit.AnalyzeClasses;
 import com.tngtech.archunit.junit.ArchTest;
 import com.tngtech.archunit.lang.ArchRule;
+import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
+import com.yifulu.market.domain.shared.Aggregate;
+import com.yifulu.market.domain.shared.AggregateCode;
 
 @AnalyzeClasses(packages = "com.yifulu.market", importOptions = ImportOption.DoNotIncludeTests.class)
 class ArchitectureTest {
+    @ArchTest
+    static final ArchRule domain_aggregates_have_a_stable_code_and_explicit_location = classes()
+            .that().implement(Aggregate.class)
+            .should().beAnnotatedWith(AggregateCode.class)
+            .andShould().resideInAPackage("..domain.*.model.aggregate..");
+
+    @ArchTest
+    static final ArchRule domain_ports_reside_with_their_subdomain = classes()
+            .that().resideInAPackage("..domain..").and().haveSimpleNameEndingWith("Port")
+            .should().beInterfaces()
+            .andShould().resideInAPackage("..domain.*.adapter.port");
+
+    @ArchTest
+    static final ArchRule value_objects_do_not_access_repositories_or_ports = noClasses()
+            .that().resideInAPackage("..domain.*.model.valobj..")
+            .should().dependOnClassesThat().resideInAnyPackage("..adapter.repository..", "..adapter.port..");
+
     @ArchTest
     static final ArchRule domain_is_framework_free = noClasses()
             .that()
@@ -42,7 +62,8 @@ class ArchitectureTest {
     @ArchTest
     static final ArchRule checkout_reserves_stock_through_its_repository = noClasses()
             .that().haveFullyQualifiedName("com.yifulu.market.cases.CheckoutCases")
-            .should().callMethod(com.yifulu.market.domain.inventory.InventoryItem.class, "reserve", int.class);
+            .should()
+            .callMethod(com.yifulu.market.domain.inventory.model.aggregate.InventoryItem.class, "reserve", int.class);
 
     @ArchTest
     static final ArchRule trigger_does_not_own_persistence = noClasses()

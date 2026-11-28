@@ -1,13 +1,19 @@
 package com.yifulu.market.cases;
-import com.yifulu.market.domain.shared.*;
-import com.yifulu.market.domain.fulfillment.FulfillmentDispatch;
-import com.yifulu.market.domain.fulfillment.Shipment;
-import com.yifulu.market.domain.inventory.InventoryItem;
-import com.yifulu.market.domain.merchant.*;
-import com.yifulu.market.domain.trade.*;
+import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
+import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
+import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
+import com.yifulu.market.domain.shared.ReadRepository;
+import com.yifulu.market.domain.shared.Repository;
+import com.yifulu.market.domain.shared.model.valobj.Actor;
+import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
+import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
+import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
+import com.yifulu.market.domain.trade.model.entity.OrderLine;
+import com.yifulu.market.domain.trade.model.valobj.RefundBudget;
+import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch;
+import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
+import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.trade.service.RefundFulfillmentAllocation;
-import com.yifulu.market.domain.payment.*;
-import com.yifulu.market.domain.aftersales.*;
 import com.yifulu.market.types.*;
 import java.time.Instant;
 import java.util.*;
@@ -28,7 +34,8 @@ public final class AfterSalesCases {
                     require(c.quantities() != null && !c.quantities().isEmpty(), "EMPTY_REFUND");
                     s.evidence(tx, a, c.evidenceIds());
                     for (String id : c.evidenceIds())
-                        require(tx.get(com.yifulu.market.domain.operations.Records.Evidence.class, id).purpose()
+                        require(tx.get(com.yifulu.market.domain.operations.model.aggregate.Records.Evidence.class, id)
+                                .purpose()
                                 .equals("AFTERSALES"), "WRONG_EVIDENCE_PURPOSE");
                     if (c.includeFreight())
                         require(order.shipped().values().stream().allMatch(v -> v == 0)
@@ -341,7 +348,8 @@ public final class AfterSalesCases {
             var allocation = new RefundBudget.Allocation(budget.heldQty(), budget.heldCents(), budget.freightHeld());
             updatedOrder = order.exceptionRefunded(budget.confirm(allocation));
             tx.save(updatedOrder, order.version());
-            var hold = tx.getForUpdate(com.yifulu.market.domain.inventory.StockReservation.class, order.id());
+            var hold = tx.getForUpdate(com.yifulu.market.domain.inventory.model.aggregate.StockReservation.class,
+                    order.id());
             if (hold.state().equals("RESERVED")) {
                 for (var e : new TreeMap<>(hold.quantities()).entrySet()) {
                     var stock = tx.getForUpdate(InventoryItem.class, e.getKey());
@@ -362,7 +370,7 @@ public final class AfterSalesCases {
             }
         }
         tx.save(next, refund.version());
-        tx.findForUpdate(com.yifulu.market.domain.invoice.InvoiceRequest.class,
+        tx.findForUpdate(com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest.class,
                 InvoiceCases.invoiceIdForOrder(order.id()))
                 .ifPresent(inv -> {
                     if (inv.state().equals("ISSUED") || inv.state().equals("RED_FLUSH_REQUIRED")) {

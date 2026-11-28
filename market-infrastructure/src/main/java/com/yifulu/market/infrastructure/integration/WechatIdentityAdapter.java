@@ -1,5 +1,5 @@
 package com.yifulu.market.infrastructure.integration;
-import com.yifulu.market.domain.shared.WechatIdentityPort;
+import com.yifulu.market.domain.shared.adapter.port.WechatIdentityPort;
 import com.yifulu.market.types.*;
 import java.net.*;
 import java.net.http.*;

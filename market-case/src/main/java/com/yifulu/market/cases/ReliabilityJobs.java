@@ -1,10 +1,11 @@
 package com.yifulu.market.cases;
-import com.yifulu.market.domain.shared.*;
-import com.yifulu.market.domain.trade.*;
-import com.yifulu.market.domain.payment.*;
-import com.yifulu.market.domain.aftersales.*;
-import com.yifulu.market.domain.merchant.*;
-import com.yifulu.market.domain.operations.Records.*;
+import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
+import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
+import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
+import com.yifulu.market.domain.shared.Repository;
+import com.yifulu.market.domain.shared.model.valobj.Actor;
+import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
+import com.yifulu.market.domain.operations.model.aggregate.Records.*;
 import java.util.*;
 import java.util.function.Consumer;
 /** 可信调度器入口，不接受客户端操作者伪造。持久化本地通知，不冒充已集成 MQ。 */

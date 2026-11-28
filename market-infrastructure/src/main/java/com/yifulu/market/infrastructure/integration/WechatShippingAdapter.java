@@ -1,6 +1,6 @@
 package com.yifulu.market.infrastructure.integration;
 
-import com.yifulu.market.domain.fulfillment.WechatShippingPort;
+import com.yifulu.market.domain.fulfillment.adapter.port.WechatShippingPort;
 import com.yifulu.market.types.*;
 import java.io.IOException;
 import java.net.URI;

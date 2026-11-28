@@ -1,23 +1,30 @@
 package com.yifulu.market.verification;
+import com.yifulu.market.domain.shared.Aggregate;
+import com.yifulu.market.domain.shared.ReadRepository;
+import com.yifulu.market.domain.shared.Repository;
+import com.yifulu.market.domain.shared.UnitOfWork;
+import com.yifulu.market.domain.shared.model.valobj.Actor;
+import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
+import com.yifulu.market.domain.shared.model.valobj.MarketScene;
+import com.yifulu.market.domain.shared.model.valobj.SellerType;
 
 import com.yifulu.market.cases.*;
-import com.yifulu.market.domain.aftersales.AfterSalesCase;
-import com.yifulu.market.domain.catalog.ClearanceLot;
-import com.yifulu.market.domain.catalog.Disclosure;
-import com.yifulu.market.domain.fulfillment.FulfillmentDispatch;
-import com.yifulu.market.domain.fulfillment.Shipment;
-import com.yifulu.market.domain.identity.RoleBinding;
-import com.yifulu.market.domain.identity.UserAccount;
-import com.yifulu.market.domain.inventory.InventoryItem;
-import com.yifulu.market.domain.operations.Records;
-import com.yifulu.market.domain.payment.RefundOrder;
-import com.yifulu.market.domain.quotation.Quotation;
-import com.yifulu.market.domain.shared.*;
-import com.yifulu.market.domain.trade.OrderLine;
-import com.yifulu.market.domain.trade.RefundBudget;
-import com.yifulu.market.domain.trade.TradeOrder;
-import com.yifulu.market.domain.wholesale.MixedBatchPolicy;
-import com.yifulu.market.domain.wholesale.WholesaleOffer;
+import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
+import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
+import com.yifulu.market.domain.catalog.model.valobj.Disclosure;
+import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch;
+import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
+import com.yifulu.market.domain.identity.model.aggregate.RoleBinding;
+import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
+import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
+import com.yifulu.market.domain.operations.model.aggregate.Records;
+import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
+import com.yifulu.market.domain.quotation.model.aggregate.Quotation;
+import com.yifulu.market.domain.trade.model.entity.OrderLine;
+import com.yifulu.market.domain.trade.model.valobj.RefundBudget;
+import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
+import com.yifulu.market.domain.wholesale.model.aggregate.MixedBatchPolicy;
+import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
 import com.yifulu.market.infrastructure.json.RecordJsonCodec;
 import com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork;
 import java.time.Duration;
@@ -872,7 +879,7 @@ public final class Round4TradeAuthVerification {
             Actor mgr = new Actor(mgrReg.userId());
             Actor emp = new Actor(empReg.userId());
             var mgrPerms = new HashSet<String>(
-                    com.yifulu.market.domain.identity.PermissionCatalog.preset("MERCHANT", "FULFILLMENT"));
+                    com.yifulu.market.domain.identity.service.PermissionCatalog.preset("MERCHANT", "FULFILLMENT"));
             mgrPerms.add("merchant.staff.manage");
             var mgrRole = f.authorization.create(SELLER, f.key(),
                     new Commands.RoleCreate("MERCHANT", f.merchant.id(), "STAFF_MGR_63", "人事与履约主管", mgrPerms));

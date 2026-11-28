@@ -1,10 +1,10 @@
 package com.yifulu.market.trigger;
+import com.yifulu.market.domain.shared.model.valobj.Actor;
 
 import com.yifulu.market.api.Transport.*;
 import com.yifulu.market.cases.*;
-import com.yifulu.market.domain.shared.*;
-import com.yifulu.market.domain.trade.CheckoutQuote;
-import com.yifulu.market.domain.trade.TradeOrder;
+import com.yifulu.market.domain.trade.model.aggregate.CheckoutQuote;
+import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.types.*;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -664,7 +664,7 @@ public final class ApiRouter {
                 long remainingUnencrypted = st.unencryptedCount();
                 long remainingStaleKey = st.staleKeyCount();
                 s.uow.transact(tx -> {
-                    tx.save(new com.yifulu.market.domain.operations.Records.AuditEntry(
+                    tx.save(new com.yifulu.market.domain.operations.model.aggregate.Records.AuditEntry(
                             s.id("audit"),
                             0,
                             actor.userId(),

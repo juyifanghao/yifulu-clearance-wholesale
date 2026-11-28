@@ -1,22 +1,26 @@
 package com.yifulu.market.cases;
+import com.yifulu.market.domain.shared.Aggregate;
+import com.yifulu.market.domain.shared.ReadRepository;
+import com.yifulu.market.domain.shared.Repository;
+import com.yifulu.market.domain.shared.model.valobj.Actor;
+import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
+import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
 
-import com.yifulu.market.domain.aftersales.AfterSalesCase;
-import com.yifulu.market.domain.catalog.ClearanceLot;
-import com.yifulu.market.domain.catalog.Listing;
-import com.yifulu.market.domain.fulfillment.FulfillmentDispatch;
-import com.yifulu.market.domain.fulfillment.Shipment;
-import com.yifulu.market.domain.inventory.InventoryItem;
-import com.yifulu.market.domain.invoice.InvoiceRequest;
-import com.yifulu.market.domain.merchant.Merchant;
-import com.yifulu.market.domain.merchant.PickupPoint;
-import com.yifulu.market.domain.merchant.Storefront;
-import com.yifulu.market.domain.payment.PaymentOrder;
-import com.yifulu.market.domain.payment.RefundOrder;
-import com.yifulu.market.domain.quotation.Quotation;
-import com.yifulu.market.domain.shared.*;
-import com.yifulu.market.domain.trade.Delivery;
-import com.yifulu.market.domain.trade.TradeOrder;
-import com.yifulu.market.domain.wholesale.*;
+import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
+import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
+import com.yifulu.market.domain.catalog.model.aggregate.Listing;
+import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch;
+import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
+import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
+import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
+import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
+import com.yifulu.market.domain.merchant.model.aggregate.PickupPoint;
+import com.yifulu.market.domain.merchant.model.aggregate.Storefront;
+import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
+import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
+import com.yifulu.market.domain.quotation.model.aggregate.Quotation;
+import com.yifulu.market.domain.trade.model.valobj.Delivery;
+import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import java.util.*;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -456,7 +460,8 @@ public final class ResourceQueryService {
     private TradeOrder maskOrder(TradeOrder order, boolean hideSupplierCost) {
         var delivery = order.delivery();
         var maskedLines = hideSupplierCost
-                ? order.lines().stream().map(com.yifulu.market.domain.trade.OrderLine::withoutSupplierCost).toList()
+                ? order.lines().stream().map(com.yifulu.market.domain.trade.model.entity.OrderLine::withoutSupplierCost)
+                        .toList()
                 : order.lines();
         return new TradeOrder(
                 order.id(),
@@ -497,7 +502,8 @@ public final class ResourceQueryService {
                 order.ownerId(),
                 order.merchantId(),
                 order.scene(),
-                order.lines().stream().map(com.yifulu.market.domain.trade.OrderLine::withoutSupplierCost).toList(),
+                order.lines().stream().map(com.yifulu.market.domain.trade.model.entity.OrderLine::withoutSupplierCost)
+                        .toList(),
                 order.goodsCents(),
                 order.freightCents(),
                 order.totalCents(),

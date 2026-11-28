@@ -3,7 +3,7 @@ package com.yifulu.market.verification;
 import com.yifulu.market.api.Transport.Request;
 import com.yifulu.market.api.dto.BuyerOrderLineResponseDTO;
 import com.yifulu.market.cases.Commands;
-import com.yifulu.market.domain.trade.TradeOrder;
+import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.trigger.ApiRouter;
 import java.lang.reflect.RecordComponent;
 import java.nio.charset.StandardCharsets;

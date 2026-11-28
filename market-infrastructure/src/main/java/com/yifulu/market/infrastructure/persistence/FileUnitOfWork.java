@@ -1,6 +1,6 @@
 package com.yifulu.market.infrastructure.persistence;
+import com.yifulu.market.domain.shared.Aggregate;
 
-import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.infrastructure.security.AggregateEnvelopeCipher;
 import com.yifulu.market.types.*;
 import java.nio.channels.*;

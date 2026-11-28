@@ -1,6 +1,6 @@
 package com.yifulu.market.infrastructure.storage;
 
-import com.yifulu.market.domain.shared.BlobPort;
+import com.yifulu.market.domain.shared.adapter.port.BlobPort;
 import java.nio.ByteBuffer;
 import java.nio.channels.SeekableByteChannel;
 import java.nio.file.Files;

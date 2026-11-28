@@ -1,11 +1,11 @@
 package com.yifulu.market.cases;
 
-import com.yifulu.market.domain.invoice.InvoiceProfile;
-import com.yifulu.market.domain.invoice.InvoiceRequest;
-import com.yifulu.market.domain.merchant.Merchant;
-import com.yifulu.market.domain.operations.Records.Evidence;
-import com.yifulu.market.domain.shared.Actor;
-import com.yifulu.market.domain.trade.TradeOrder;
+import com.yifulu.market.domain.invoice.model.aggregate.InvoiceProfile;
+import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
+import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
+import com.yifulu.market.domain.operations.model.aggregate.Records.Evidence;
+import com.yifulu.market.domain.shared.model.valobj.Actor;
+import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.types.Checks;
 import static com.yifulu.market.types.BusinessException.require;
 

@@ -1,6 +1,6 @@
 package com.yifulu.market.infrastructure.adapter.repository;
 
-import com.yifulu.market.domain.inventory.InventoryItem;
+import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.inventory.adapter.repository.CheckoutStockRepository;
 import com.yifulu.market.domain.shared.Repository;
 

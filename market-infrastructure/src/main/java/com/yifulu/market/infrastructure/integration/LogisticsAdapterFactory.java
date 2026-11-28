@@ -1,6 +1,7 @@
 package com.yifulu.market.infrastructure.integration;
+import com.yifulu.market.domain.fulfillment.adapter.port.LogisticsTrackingPort;
+import com.yifulu.market.domain.fulfillment.adapter.port.WaybillPort;
 
-import com.yifulu.market.domain.fulfillment.*;
 import com.yifulu.market.types.*;
 import java.io.IOException;
 import java.net.URI;

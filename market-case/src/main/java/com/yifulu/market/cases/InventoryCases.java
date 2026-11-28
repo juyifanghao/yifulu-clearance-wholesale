@@ -1,7 +1,7 @@
 package com.yifulu.market.cases;
+import com.yifulu.market.domain.shared.model.valobj.Actor;
 
-import com.yifulu.market.domain.inventory.InventoryItem;
-import com.yifulu.market.domain.shared.*;
+import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.types.Checks;
 import static com.yifulu.market.types.BusinessException.require;
 

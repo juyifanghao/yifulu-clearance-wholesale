@@ -1,6 +1,6 @@
 package com.yifulu.market.infrastructure.logging;
 
-import com.yifulu.market.domain.shared.DiagnosticLogPort;
+import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.sql.SQLException;

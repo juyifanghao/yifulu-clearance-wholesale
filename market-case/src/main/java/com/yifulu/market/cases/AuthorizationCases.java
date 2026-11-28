@@ -1,8 +1,13 @@
 package com.yifulu.market.cases;
+import com.yifulu.market.domain.identity.model.aggregate.RoleBinding;
+import com.yifulu.market.domain.identity.model.aggregate.RoleDefinition;
+import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
+import com.yifulu.market.domain.identity.service.PermissionCatalog;
+import com.yifulu.market.domain.shared.ReadRepository;
+import com.yifulu.market.domain.shared.Repository;
+import com.yifulu.market.domain.shared.model.valobj.Actor;
 
-import com.yifulu.market.domain.identity.*;
-import com.yifulu.market.domain.merchant.Merchant;
-import com.yifulu.market.domain.shared.*;
+import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.types.Checks;
 import java.util.*;
 import static com.yifulu.market.types.BusinessException.require;

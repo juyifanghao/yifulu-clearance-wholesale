@@ -1,12 +1,12 @@
 package com.yifulu.market.cases;
 
-import com.yifulu.market.domain.fulfillment.FulfillmentDispatch;
-import com.yifulu.market.domain.fulfillment.Shipment;
-import com.yifulu.market.domain.merchant.Supplier;
-import com.yifulu.market.domain.shared.Actor;
-import com.yifulu.market.domain.shared.FulfillmentMode;
+import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch;
+import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
+import com.yifulu.market.domain.merchant.model.aggregate.Supplier;
+import com.yifulu.market.domain.shared.model.valobj.Actor;
+import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
 import com.yifulu.market.domain.shared.Repository;
-import com.yifulu.market.domain.trade.TradeOrder;
+import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.types.Checks;
 import java.time.Instant;
 import java.util.*;
@@ -116,7 +116,7 @@ public final class SupplierReconciliationQueryService {
                                 .flatMap(o -> o.lines().stream()
                                         .filter(ol -> ol.lineId().equals(line.lineId()))
                                         .findFirst())
-                                .map(com.yifulu.market.domain.trade.OrderLine::supplierCostCents)
+                                .map(com.yifulu.market.domain.trade.model.entity.OrderLine::supplierCostCents)
                                 .orElse(null);
                         Long resolvedCostCents = snappedLineCost != null ? snappedLineCost : line.supplierCostCents();
                         long unitCost = resolvedCostCents == null ? 0L : resolvedCostCents;

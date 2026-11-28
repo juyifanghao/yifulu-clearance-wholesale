@@ -1,8 +1,10 @@
 package com.yifulu.market.cases;
-import com.yifulu.market.domain.shared.*;
-import com.yifulu.market.domain.trade.*;
-import com.yifulu.market.domain.merchant.*;
-import com.yifulu.market.domain.operations.Records.*;
+import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
+import com.yifulu.market.domain.shared.Repository;
+import com.yifulu.market.domain.shared.adapter.port.BlobPort;
+import com.yifulu.market.domain.shared.model.valobj.Actor;
+import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
+import com.yifulu.market.domain.operations.model.aggregate.Records.*;
 import com.yifulu.market.types.*;
 import java.util.*;
 import static com.yifulu.market.types.BusinessException.require;
@@ -85,7 +87,7 @@ public final class EvidenceCases {
             if (!allowed && evidence.purpose().equals("AFTERSALES")) {
                 String cursor = null;
                 while (true) {
-                    var page = tx.query(com.yifulu.market.domain.aftersales.AfterSalesCase.class,
+                    var page = tx.query(com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase.class,
                             new Repository.Query(evidence.ownerId(), null, null, cursor, 100));
                     for (var after : page) {
                         if (after.evidenceIds().contains(id)
@@ -101,7 +103,7 @@ public final class EvidenceCases {
             if (!allowed && evidence.purpose().equals("INVOICE")) {
                 String cursor = null;
                 while (true) {
-                    var page = tx.query(com.yifulu.market.domain.invoice.InvoiceRequest.class,
+                    var page = tx.query(com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest.class,
                             new Repository.Query(actor.userId(), null, null, cursor, 100));
                     for (var invoice : page) {
                         if (id.equals(invoice.evidenceId()) || id.equals(invoice.redFlushEvidenceId()))
@@ -117,7 +119,7 @@ public final class EvidenceCases {
                             continue;
                         String merchantInvoiceCursor = null;
                         while (true) {
-                            var page = tx.query(com.yifulu.market.domain.invoice.InvoiceRequest.class,
+                            var page = tx.query(com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest.class,
                                     new Repository.Query(null, scope.merchantId(), null, merchantInvoiceCursor, 100));
                             for (var invoice : page) {
                                 if (id.equals(invoice.evidenceId()) || id.equals(invoice.redFlushEvidenceId()))
@@ -138,7 +140,7 @@ public final class EvidenceCases {
     }
     public Evidence publicProductEvidence(String listingId, String evidenceId) {
         return caseSupport.uow.readOnly(tx -> {
-            var listing = tx.get(com.yifulu.market.domain.catalog.Listing.class, listingId);
+            var listing = tx.get(com.yifulu.market.domain.catalog.model.aggregate.Listing.class, listingId);
             listing.purchasable();
             var merchant = tx.get(Merchant.class, listing.merchantId());
             require(merchant.state().equals("ACTIVE"), "NOT_FOUND");
@@ -147,11 +149,13 @@ public final class EvidenceCases {
                     "NOT_FOUND");
             List<String> imageIds;
             if (listing.scene().equals("CLEARANCE")) {
-                var lot = tx.get(com.yifulu.market.domain.catalog.ClearanceLot.class, listing.targetId());
+                var lot = tx.get(com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot.class,
+                        listing.targetId());
                 require(caseSupport.now().isBefore(lot.expiresAt()), "NOT_FOUND");
                 imageIds = lot.disclosure().images();
             } else
-                imageIds = tx.get(com.yifulu.market.domain.wholesale.WholesaleOffer.class, listing.targetId()).images();
+                imageIds = tx.get(com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer.class,
+                        listing.targetId()).images();
             require(imageIds.contains(evidenceId), "NOT_FOUND");
             var evidence = tx.get(Evidence.class, evidenceId);
             require(evidence.purpose().equals("PRODUCT"), "NOT_FOUND");

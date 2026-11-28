@@ -1,6 +1,6 @@
 package com.yifulu.market.domain.trade.service;
 
-import com.yifulu.market.domain.shared.DeliveryMethod;
+import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import java.util.Map;
 import java.util.TreeMap;
 

@@ -1,8 +1,12 @@
 package com.yifulu.market.infrastructure.persistence;
-import com.yifulu.market.domain.catalog.*;
-import com.yifulu.market.domain.merchant.*;
-import com.yifulu.market.domain.shared.*;
-import com.yifulu.market.domain.wholesale.*;
+import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
+import com.yifulu.market.domain.catalog.model.aggregate.Listing;
+import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
+import com.yifulu.market.domain.shared.Aggregate;
+import com.yifulu.market.domain.shared.ReadRepository;
+import com.yifulu.market.domain.shared.Repository;
+import com.yifulu.market.domain.shared.UnitOfWork;
+import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
 import com.yifulu.market.infrastructure.security.AggregateEnvelopeCipher;
 import com.yifulu.market.types.*;
 import java.util.*;

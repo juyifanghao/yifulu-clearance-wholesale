@@ -1,11 +1,12 @@
 package com.yifulu.market.cases;
+import com.yifulu.market.domain.catalog.model.aggregate.Listing;
+import com.yifulu.market.domain.shared.Repository;
+import com.yifulu.market.domain.shared.model.valobj.Actor;
 
-import com.yifulu.market.domain.cart.Cart;
-import com.yifulu.market.domain.catalog.*;
-import com.yifulu.market.domain.merchant.Merchant;
-import com.yifulu.market.domain.shared.*;
-import com.yifulu.market.domain.wholesale.MixedBatchPolicy;
-import com.yifulu.market.domain.wholesale.WholesaleOffer;
+import com.yifulu.market.domain.cart.model.aggregate.Cart;
+import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
+import com.yifulu.market.domain.wholesale.model.aggregate.MixedBatchPolicy;
+import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Checks;
 import java.util.LinkedHashMap;
