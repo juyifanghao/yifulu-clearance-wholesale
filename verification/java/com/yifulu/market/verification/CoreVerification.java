@@ -1485,6 +1485,19 @@ public final class CoreVerification {
             var cQuote = f.preview(BUYER, lot.id(), 1);
             eq(cQuote.pricingBreakdown().size(), 1);
             eq(cQuote.pricingBreakdown().get(0).ruleCode(), "LOT_TOTAL");
+            eq(cQuote.pricingBreakdown().get(0).explanation(), "清仓整批一口价（固定1批，包含全部资产明细，不按资产件数相乘）");
+            var pieceLot = f.lot("PIECE", 5);
+            var negotiated = f.quotations.requestQuote(BUYER, f.key(),
+                    new Commands.QuoteRequest(pieceLot.id(), 3, "询价"));
+            f.quotations.issueQuote(SELLER, f.key(),
+                    new Commands.QuoteIssue(negotiated.id(), 24000, f.time.instant().plusSeconds(60)));
+            f.quotations.acceptQuote(BUYER, f.key(), new Commands.QuoteId(negotiated.id()));
+            var negotiatedPrice = f.checkout.preview(BUYER, f.key(), new Commands.Preview(
+                    List.of(new Commands.Selection(pieceLot.id(), 3, negotiated.id())), delivery("SHIP")))
+                    .pricingBreakdown().get(0);
+            eq(negotiatedPrice.goodsCents(), 24000L);
+            eq(negotiatedPrice.unitPriceCents(), 10000L);
+            eq(negotiatedPrice.explanation(), "清仓议价单 " + negotiated.id() + " 锁定商品总价 24000 分（原挂牌价 10000 分）");
         });
         test("T109_catalog_projection_over_100_mixed_items_no_empty_page_and_multi_filter", f -> {
             for (int i = 0; i < 105; i++)

@@ -14,21 +14,25 @@ public record MixedBatchPolicy(String id, long version, String merchantId, Strin
         if (thresholdType.equals("QUANTITY"))
             Checks.text(quantityUnit, "MIXED_UNIT", 30);
     }
-    public void validate(List<WholesaleOffer> offers, Map<String, Integer> quantities) {
+    public boolean waivesSkuMinimumFor(int selectedOfferCount) {
+        return waiveSkuMinimum && selectedOfferCount >= 2;
+    }
+
+    public void validate(List<WholesaleOffer> offers, Map<String, Integer> quantityByOfferId) {
         require(enabled, "MIXED_POLICY_DISABLED");
         require(!offers.isEmpty(), "EMPTY_MIXED_GROUP");
-        boolean effectiveWaive = waiveSkuMinimum && offers.size() >= 2;
-        long total = 0;
+        boolean skuMinimumWaived = waivesSkuMinimumFor(offers.size());
+        long groupThresholdTotal = 0;
         for (var offer : offers) {
             require(merchantId.equals(offer.merchantId()) && id.equals(offer.mixedGroupId()), "MIXED_GROUP_MISMATCH");
-            int qty = quantities.get(offer.id());
-            long unitPrice = offer.unitPrice(qty, effectiveWaive);
+            int quantity = quantityByOfferId.get(offer.id());
+            long unitPriceCents = offer.unitPrice(quantity, skuMinimumWaived);
             if (thresholdType.equals("QUANTITY")) {
                 require(quantityUnit.equals(offer.unit()), "MIXED_UNIT_MISMATCH");
-                total = Math.addExact(total, qty);
+                groupThresholdTotal = Math.addExact(groupThresholdTotal, quantity);
             } else
-                total = Math.addExact(total, Math.multiplyExact(unitPrice, qty));
+                groupThresholdTotal = Math.addExact(groupThresholdTotal, Math.multiplyExact(unitPriceCents, quantity));
         }
-        require(total >= minimum, "MIXED_THRESHOLD_NOT_MET");
+        require(groupThresholdTotal >= minimum, "MIXED_THRESHOLD_NOT_MET");
     }
 }
