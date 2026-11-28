@@ -1941,16 +1941,27 @@ async function main() {
         await finPage.getByRole("button", { name: /财务与对账/ }).click();
         await finPage.getByRole("button", { name: /自营开票/ }).click();
 
-        const redFlushBtn = finPage
-          .getByRole("button", { name: "登记红冲" })
-          .first();
+        const invoiceRow = finPage.locator(".data-tr").filter({
+          has: finPage.getByTitle('点击复制完整编号：' + invReq.id, { exact: true }),
+        });
+        const redFlushBtn = invoiceRow.getByRole("button", { name: "登记红冲" });
         await redFlushBtn.waitFor({ timeout: 10000 });
         await redFlushBtn.click();
 
         const drawer = finPage.getByRole("dialog");
         await drawer.waitFor({ timeout: 8000 });
-        await drawer.getByRole("button", { name: /确认登记红冲|登记红冲|提交/ }).click();
-        await finPage.waitForTimeout(600);
+        const [redFlushResponse] = await Promise.all([
+          finPage.waitForResponse((response) =>
+            new URL(response.url()).pathname === "/api/commands/invoice.markRedFlushed" &&
+            response.request().method() === "POST" &&
+            response.request().postDataJSON()?.invoiceId === invReq.id
+          ),
+          drawer.getByRole("button", { name: /确认登记红冲|登记红冲|提交/ }).click(),
+        ]);
+        assert.strictEqual(redFlushResponse.status(), 200);
+        const redFlushResult = await redFlushResponse.json();
+        assert.strictEqual(redFlushResult.data.id, invReq.id);
+        assert.strictEqual(redFlushResult.data.state, "RED_FLUSHED");
 
         const invAfterRedFlush = await apiReq(
           server.baseUrl,
