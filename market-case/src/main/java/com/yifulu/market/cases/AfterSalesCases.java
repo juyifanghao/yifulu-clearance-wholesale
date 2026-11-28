@@ -5,6 +5,7 @@ import com.yifulu.market.domain.fulfillment.Shipment;
 import com.yifulu.market.domain.inventory.InventoryItem;
 import com.yifulu.market.domain.merchant.*;
 import com.yifulu.market.domain.trade.*;
+import com.yifulu.market.domain.trade.service.RefundFulfillmentAllocation;
 import com.yifulu.market.domain.payment.*;
 import com.yifulu.market.domain.aftersales.*;
 import com.yifulu.market.types.*;
@@ -310,64 +311,19 @@ public final class AfterSalesCases {
                 : refund.confirmChannel(external, amount, now, effectiveRefundedAt);
         tx.save(payment.refund(next.amountCents()), payment.version());
         TradeOrder updatedOrder;
-        var cancelledReadyByShipment = new TreeMap<String, Map<String, Integer>>();
+        Map<String, Map<String, Integer>> cancelledReadyByShipment = Map.of();
         if (refund.afterSalesId() != null) {
             var after = tx.getForUpdate(AfterSalesCase.class, refund.afterSalesId());
-            var unshippedDeltaByLine = new TreeMap<String, Integer>();
-            var inTransitDeltaByLine = new TreeMap<String, Integer>();
-            var cancelledReadyByLine = new TreeMap<String, Integer>();
-            var quotaByStockId = new TreeMap<String, Integer>();
-            for (var e : after.allocation().quantities().entrySet()) {
-                String lineId = e.getKey();
-                int confirmedQty = e.getValue();
-                var line = order.line(lineId);
-                if (confirmedQty > 0) {
-                    quotaByStockId.merge(line.stockId(), confirmedQty, Math::addExact);
-                }
-            }
+            var confirmedQuantities = after.allocation().quantities();
+            var quotaByStockId = RefundFulfillmentAllocation.returnAllowanceByStock(order, confirmedQuantities);
+            var fulfillment = RefundFulfillmentAllocation.empty();
             if (after.type().equals("REFUND_ONLY")) {
-                var readyShipments = listReadyPickupShipments(tx, order);
-                for (var e : after.allocation().quantities().entrySet()) {
-                    String lineId = e.getKey();
-                    int confirmedQty = e.getValue();
-                    var line = order.line(lineId);
-                    int paidUnshipped = order.refundBudget().unshippedRefundedQty().getOrDefault(lineId, 0);
-                    int paidInTransit = order.refundBudget().inTransitRefundedQty().getOrDefault(lineId, 0);
-                    int shipped = order.shipped().getOrDefault(lineId, 0);
-                    int received = order.received().getOrDefault(lineId, 0);
-                    int genuinelyUnshipped = Math.max(0, line.quantity() - shipped - paidUnshipped);
-                    int fromUnshipped = Math.min(confirmedQty, genuinelyUnshipped);
-                    int rem = confirmedQty - fromUnshipped;
-                    int fromReady = 0;
-                    if (rem > 0) {
-                        for (var sh : readyShipments) {
-                            int shAvail = sh.quantities().getOrDefault(lineId, 0);
-                            int cut = Math.min(rem, shAvail);
-                            if (cut > 0) {
-                                cancelledReadyByShipment.computeIfAbsent(sh.id(), k -> new TreeMap<>())
-                                        .put(lineId, cut);
-                                fromReady += cut;
-                                rem -= cut;
-                                if (rem == 0)
-                                    break;
-                            }
-                        }
-                    }
-                    if (fromReady > 0) {
-                        cancelledReadyByLine.put(lineId, fromReady);
-                    }
-                    int unshippedDelta = fromUnshipped + fromReady;
-                    if (unshippedDelta > 0) {
-                        unshippedDeltaByLine.put(lineId, unshippedDelta);
-                    }
-                    if (rem > 0) {
-                        int inTransitAvail = Math.max(0, (shipped - fromReady) - received - paidInTransit);
-                        int fromInTransit = Math.min(rem, inTransitAvail);
-                        if (fromInTransit > 0) {
-                            inTransitDeltaByLine.put(lineId, fromInTransit);
-                        }
-                    }
-                }
+                var readyPickupQuantities = new TreeMap<String, Map<String, Integer>>();
+                for (var shipment : listReadyPickupShipments(tx, order))
+                    readyPickupQuantities.put(shipment.id(), shipment.quantities());
+                fulfillment = RefundFulfillmentAllocation.forRefundOnly(order, confirmedQuantities,
+                        readyPickupQuantities);
+                cancelledReadyByShipment = fulfillment.cancelledByShipment();
             }
             // 严格全局锁序：TradeOrder -> PaymentOrder -> RefundOrder -> AfterSalesCase -> InventoryItem(ASC)
             // 遵守 R-T14：退款不自动加回在库可售数，仅登记可返仓退货配额供商家核验实物后调回。
@@ -376,8 +332,9 @@ public final class AfterSalesCases {
                 tx.save(stock.recordRefundAllowance(quotaEntry.getValue()), stock.version());
             }
             updatedOrder = order.applyRefund(
-                    order.refundBudget().confirm(after.allocation(), unshippedDeltaByLine, inTransitDeltaByLine),
-                    cancelledReadyByLine);
+                    order.refundBudget().confirm(after.allocation(), fulfillment.unshippedByLine(),
+                            fulfillment.inTransitByLine()),
+                    fulfillment.cancelledPickupByLine());
             tx.save(updatedOrder, order.version());
             var entry = new AfterSalesCase.TimelineEntry(s.now(), a.userId(),
                     a.userId().startsWith("system") ? "SYSTEM" : "PLATFORM", "REFUND_CONFIRMED", "REFUNDED", external);
