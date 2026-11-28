@@ -25,13 +25,13 @@ final class SupplierDispatchSettlement {
         return grouped;
     }
 
-    static void onPayment(CaseSupport s, Repository tx, Actor a, TradeOrder order) {
+    static void onPayment(CaseSupport caseSupport, Repository tx, Actor recordingActor, TradeOrder order) {
         for (var entry : linesBySupplier(order).entrySet()) {
             String supplierId = entry.getKey();
             String claimKey = order.id() + ":" + supplierId;
             if (tx.claimOwner("orderSupplierDispatch", claimKey).isPresent())
                 continue;
-            String dispatchId = s.id("disp");
+            String dispatchId = caseSupport.id("disp");
             tx.claim("orderSupplierDispatch", claimKey, dispatchId);
             var dispatchLines = new ArrayList<FulfillmentDispatch.DispatchLine>();
             for (var line : entry.getValue()) {
@@ -48,13 +48,13 @@ final class SupplierDispatchSettlement {
             var dispatch = new FulfillmentDispatch(dispatchId, 0, order.merchantId(), order.id(), supplierId,
                     order.scene(),
                     dispatchLines, order.delivery().receiver(), order.delivery().phone(), order.delivery().address(),
-                    Map.of(), "PENDING", s.now());
+                    Map.of(), "PENDING", caseSupport.now());
             tx.save(dispatch, -1);
-            s.emit(tx, a, "FulfillmentDispatchCreated", dispatch);
+            caseSupport.emit(tx, recordingActor, "FulfillmentDispatchCreated", dispatch);
         }
     }
 
-    static void onRefund(CaseSupport s, Repository tx, Actor a, TradeOrder updatedOrder) {
+    static void onRefund(CaseSupport caseSupport, Repository tx, Actor recordingActor, TradeOrder updatedOrder) {
         for (String supplierId : linesBySupplier(updatedOrder).keySet()) {
             var dispIdOpt = tx.claimOwner("orderSupplierDispatch", updatedOrder.id() + ":" + supplierId);
             if (dispIdOpt.isEmpty())
@@ -66,7 +66,7 @@ final class SupplierDispatchSettlement {
             var synced = dispatch.syncWithRefunded(updatedOrder.refundBudget().unshippedRefundedQty());
             if (synced != dispatch) {
                 tx.save(synced, dispatch.version());
-                s.emit(tx, a, synced.state().equals("CANCELLED")
+                caseSupport.emit(tx, recordingActor, synced.state().equals("CANCELLED")
                         ? "FulfillmentDispatchCancelled"
                         : "FulfillmentDispatchCompleted", synced);
             }

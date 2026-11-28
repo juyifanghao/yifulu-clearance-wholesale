@@ -13,25 +13,25 @@ import java.util.*;
 
 /** 按供应商汇总代发订单明细与参考结算成本，支撑第一阶段线下对账（CSV/JSON 导出）。 */
 public final class SupplierReconciliationQueryService {
-    private final CaseSupport s;
+    private final CaseSupport caseSupport;
 
     public SupplierReconciliationQueryService(CaseSupport support) {
-        this.s = support;
+        this.caseSupport = support;
     }
 
     public Map<String, Object> report(Actor actor, String merchantId, String supplierId, Instant from, Instant to) {
-        return s.uow.readOnly(tx -> {
-            s.user(tx, actor);
+        return caseSupport.uow.readOnly(tx -> {
+            caseSupport.user(tx, actor);
             String resolvedMerchant = blank(merchantId);
             String resolvedSupplier = blank(supplierId);
             if (resolvedMerchant != null) {
                 resolvedMerchant = Checks.text(resolvedMerchant, "MERCHANT", 80);
-                if (!s.hasMerchantAny(tx, actor, resolvedMerchant,
+                if (!caseSupport.hasMerchantAny(tx, actor, resolvedMerchant,
                         Set.of("merchant.order.read", "merchant.order.ship"))) {
-                    s.platform(tx, actor, "platform.reconciliation.read");
+                    caseSupport.platform(tx, actor, "platform.reconciliation.read");
                 }
             } else {
-                s.platform(tx, actor, "platform.reconciliation.read");
+                caseSupport.platform(tx, actor, "platform.reconciliation.read");
             }
             if (resolvedSupplier != null) {
                 resolvedSupplier = Checks.text(resolvedSupplier, "SUPPLIER_ID", 80);
@@ -72,37 +72,39 @@ public final class SupplierReconciliationQueryService {
             do {
                 var page = tx.query(FulfillmentDispatch.class,
                         new Repository.Query(resolvedSupplier, resolvedMerchant, null, dCursor, 100));
-                for (var d : page) {
-                    if (from != null && d.createdAt().isBefore(from))
+                for (var supplierDispatch : page) {
+                    if (from != null && supplierDispatch.createdAt().isBefore(from))
                         continue;
-                    if (to != null && !d.createdAt().isBefore(to))
+                    if (to != null && !supplierDispatch.createdAt().isBefore(to))
                         continue;
-                    var orderOpt = tx.find(TradeOrder.class, d.orderId());
+                    var orderOpt = tx.find(TradeOrder.class, supplierDispatch.orderId());
                     String orderState = orderOpt.map(TradeOrder::state).orElse("UNKNOWN");
                     String paymentState = orderOpt.map(TradeOrder::paymentState).orElse("UNKNOWN");
-                    long refundedCents = orderOpt.map(o -> o.refundBudget().refunded()).orElse(0L);
-                    long heldRefundCents = orderOpt.map(o -> o.refundBudget().held()).orElse(0L);
+                    long refundedCents = orderOpt.map(tradeOrder -> tradeOrder.refundBudget().refunded()).orElse(0L);
+                    long heldRefundCents = orderOpt.map(tradeOrder -> tradeOrder.refundBudget().held()).orElse(0L);
                     Map<String, Integer> orderReceived = orderOpt.map(TradeOrder::received).orElse(Map.of());
-                    Map<String, Integer> paidRefundQty = orderOpt.map(o -> o.refundBudget().paidQty()).orElse(Map.of());
+                    Map<String, Integer> paidRefundQty = orderOpt.map(tradeOrder -> tradeOrder.refundBudget().paidQty())
+                            .orElse(Map.of());
                     Map<String, Integer> unshippedRefundQty = orderOpt
-                            .map(o -> o.refundBudget().unshippedRefundedQty())
+                            .map(tradeOrder -> tradeOrder.refundBudget().unshippedRefundedQty())
                             .orElse(Map.of());
                     Map<String, Integer> inTransitRefundQty = orderOpt
-                            .map(o -> o.refundBudget().inTransitRefundedQty())
+                            .map(tradeOrder -> tradeOrder.refundBudget().inTransitRefundedQty())
                             .orElse(Map.of());
                     if (refundedCents > 0 || heldRefundCents > 0)
                         refundedOrderCount++;
 
-                    var matchingShipments = shipmentsByOrder.getOrDefault(d.orderId(), List.of()).stream()
-                            .filter(sh -> sh.supplierId().equals(d.supplierId()))
+                    var matchingShipments = shipmentsByOrder.getOrDefault(supplierDispatch.orderId(), List.of())
+                            .stream()
+                            .filter(sh -> sh.supplierId().equals(supplierDispatch.supplierId()))
                             .toList();
                     String trackingSummary = matchingShipments.stream()
                             .map(sh -> sh.carrier() + ":" + sh.trackingNo() + "(" + sh.trackingSource() + ")")
                             .collect(java.util.stream.Collectors.joining("; "));
 
-                    for (var line : d.lines()) {
+                    for (var line : supplierDispatch.lines()) {
                         int ordered = line.quantity();
-                        int shipped = d.shipped().getOrDefault(line.lineId(), 0);
+                        int shipped = supplierDispatch.shipped().getOrDefault(line.lineId(), 0);
                         int received = Math.min(ordered, orderReceived.getOrDefault(line.lineId(), 0));
                         int refundedQty = paidRefundQty.getOrDefault(line.lineId(), 0);
                         int unshippedRefunded = unshippedRefundQty.getOrDefault(line.lineId(), 0);
@@ -113,7 +115,7 @@ public final class SupplierReconciliationQueryService {
                         int netShipped = Math.max(0, shipped - shippedDeduct);
                         int netReceived = Math.max(0, received - postReceiptRefunded);
                         Long snappedLineCost = orderOpt
-                                .flatMap(o -> o.lines().stream()
+                                .flatMap(tradeOrder -> tradeOrder.lines().stream()
                                         .filter(ol -> ol.lineId().equals(line.lineId()))
                                         .findFirst())
                                 .map(com.yifulu.market.domain.trade.OrderLine::supplierCostCents)
@@ -133,12 +135,12 @@ public final class SupplierReconciliationQueryService {
                         totalReceivedCostCents = Math.addExact(totalReceivedCostCents, receivedCost);
 
                         var row = new LinkedHashMap<String, Object>();
-                        row.put("dispatchId", d.id());
-                        row.put("merchantId", d.merchantId());
-                        row.put("supplierId", d.supplierId());
-                        row.put("supplierName", supplierNames.getOrDefault(d.supplierId(), ""));
-                        row.put("orderId", d.orderId());
-                        row.put("scene", d.scene());
+                        row.put("dispatchId", supplierDispatch.id());
+                        row.put("merchantId", supplierDispatch.merchantId());
+                        row.put("supplierId", supplierDispatch.supplierId());
+                        row.put("supplierName", supplierNames.getOrDefault(supplierDispatch.supplierId(), ""));
+                        row.put("orderId", supplierDispatch.orderId());
+                        row.put("scene", supplierDispatch.scene());
                         row.put("lineId", line.lineId());
                         row.put("title", line.title());
                         row.put("supplierSkuCode", line.supplierSkuCode());
@@ -151,13 +153,13 @@ public final class SupplierReconciliationQueryService {
                         row.put("unitCostCents", resolvedCostCents);
                         row.put("shippedCostCents", resolvedCostCents == null ? null : shippedCost);
                         row.put("receivedCostCents", resolvedCostCents == null ? null : receivedCost);
-                        row.put("dispatchState", d.state());
+                        row.put("dispatchState", supplierDispatch.state());
                         row.put("orderState", orderState);
                         row.put("paymentState", paymentState);
                         row.put("refundedCents", refundedCents);
                         row.put("heldRefundCents", heldRefundCents);
                         row.put("trackingSummary", trackingSummary);
-                        row.put("createdAt", d.createdAt());
+                        row.put("createdAt", supplierDispatch.createdAt());
                         rows.add(row);
                     }
                 }
@@ -179,7 +181,7 @@ public final class SupplierReconciliationQueryService {
             var out = new LinkedHashMap<String, Object>();
             out.put("merchantId", resolvedMerchant == null ? "" : resolvedMerchant);
             out.put("supplierId", resolvedSupplier == null ? "" : resolvedSupplier);
-            out.put("generatedAt", s.now());
+            out.put("generatedAt", caseSupport.now());
             out.put("summary", summary);
             out.put("rows", rows);
             return out;
@@ -211,18 +213,19 @@ public final class SupplierReconciliationQueryService {
     public static String csvCell(Object val) {
         if (val == null)
             return "";
-        String s = val.toString();
-        if (!s.isEmpty()) {
-            String trimmed = s.stripLeading();
-            boolean dangerousFirst = "=+-@\t\r\n".indexOf(s.charAt(0)) >= 0;
+        String cellText = val.toString();
+        if (!cellText.isEmpty()) {
+            String trimmed = cellText.stripLeading();
+            boolean dangerousFirst = "=+-@\t\r\n".indexOf(cellText.charAt(0)) >= 0;
             boolean dangerousTrimmed = !trimmed.isEmpty() && "=+-@\t\r\n".indexOf(trimmed.charAt(0)) >= 0;
             if (dangerousFirst || dangerousTrimmed)
-                s = "'" + s;
+                cellText = "'" + cellText;
         }
-        if (s.contains(",") || s.contains("\"") || s.contains("\n") || s.contains("\r") || s.contains("\t")) {
-            return "\"" + s.replace("\"", "\"\"") + "\"";
+        if (cellText.contains(",") || cellText.contains("\"") || cellText.contains("\n") || cellText.contains("\r")
+                || cellText.contains("\t")) {
+            return "\"" + cellText.replace("\"", "\"\"") + "\"";
         }
-        return s;
+        return cellText;
     }
 
     private static String blank(String value) {
