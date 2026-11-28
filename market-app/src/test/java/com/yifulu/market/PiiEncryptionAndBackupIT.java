@@ -150,6 +150,7 @@ class PiiEncryptionAndBackupIT {
                 String profileId;
                 String invoiceReqId;
                 String voucherId;
+                String paymentStorageKey;
                 byte[] expectedEvidenceBytes = Base64.getDecoder().decode(PNG_BASE64);
 
                 // 1) 使用 k1 密钥环通过真实 RuntimeWiring + ApiRouter 写入全链路业务数据与私有证据
@@ -228,6 +229,7 @@ class PiiEncryptionAndBackupIT {
                     Evidence payEv = invokeCmdAs(rt, buyerAuth.token(), "evidence.upload",
                             new Commands.EvidenceUpload("image/png", PNG_BASE64, "PAYMENT"), Evidence.class);
                     assertEquals(expectedEvidenceBytes.length, payEv.sizeBytes());
+                    paymentStorageKey = rt.support.uow.readOnly(tx -> tx.get(Evidence.class, payEv.id()).storageKey());
                     PaymentVoucher voucher = invokeCmdAs(rt, buyerAuth.token(), "payment.voucher",
                             new Commands.VoucherSubmit(payOrder.id(), List.of(payEv.id()),
                                     "MYSQL_PAYER_NOTE_招行回单号554433"),
@@ -648,6 +650,9 @@ class PiiEncryptionAndBackupIT {
                     String bStderr = new String(bProc.getErrorStream().readAllBytes(), StandardCharsets.UTF_8);
                     assertEquals(0, bProc.waitFor(), "backup_market.py failed: " + bStderr + "\n" + bStdout);
                     assertTrue(Files.isRegularFile(encryptedBundle) && Files.size(encryptedBundle) > 64);
+                    var backupReport = (Map<?, ?>) codec.parse(bStdout.strip());
+                    assertEquals(3L, ((Number) backupReport.get("dbEvidenceCount")).longValue());
+                    assertEquals(4L, ((Number) backupReport.get("evidenceBlobCount")).longValue());
 
                     String rawEncLatin = new String(Files.readAllBytes(encryptedBundle), StandardCharsets.ISO_8859_1);
                     assertFalse(rawEncLatin.contains("CREATE TABLE"));
@@ -901,6 +906,36 @@ class PiiEncryptionAndBackupIT {
                             assertEquals(0, rs.getInt(1), "restore_verify.py must drop temporary schema in finally");
                         }
                     }
+                    Path badData = Files.createDirectory(workDir.resolve("mismatched-data"));
+                    Path badFiles = Files.createDirectory(badData.resolve("private-evidence"));
+                    try (var entries = Files.newDirectoryStream(evidenceDirectory, "*.bin")) {
+                        for (Path entry : entries) {
+                            if (!entry.getFileName().toString().equals(paymentStorageKey))
+                                Files.copy(entry, badFiles.resolve(entry.getFileName()));
+                        }
+                    }
+                    byte[] wrongBytes = expectedEvidenceBytes.clone();
+                    assertTrue(Files.isRegularFile(badFiles.resolve(unpublishedKey)));
+                    try (var entries = Files.list(badFiles)) {
+                        assertEquals(3L, entries.count());
+                    }
+                    wrongBytes[0] ^= 1;
+                    Path rejected = workDir.resolve("rejected-evidence.enc");
+                    org.junit.jupiter.api.Assertions.assertAll(
+                            () -> assertBackupMismatch(primaryJdbcUrl, user, password, badData, rejected, mysqlBinDir,
+                                    "Missing archived Evidence", paymentStorageKey),
+                            () -> {
+                                Files.write(badFiles.resolve(paymentStorageKey), wrongBytes);
+                                assertBackupMismatch(primaryJdbcUrl, user, password, badData,
+                                        workDir.resolve("rejected-hash.enc"), mysqlBinDir,
+                                        "Evidence SHA-256 mismatch", paymentStorageKey);
+                            },
+                            () -> {
+                                Files.write(badFiles.resolve(paymentStorageKey), new byte[]{1});
+                                assertBackupMismatch(primaryJdbcUrl, user, password, badData,
+                                        workDir.resolve("rejected-size.enc"), mysqlBinDir,
+                                        "Evidence size mismatch", paymentStorageKey);
+                            });
                 }
             } finally {
                 try (Statement st = admin.createStatement()) {
@@ -1276,6 +1311,16 @@ class PiiEncryptionAndBackupIT {
             return cwd.getParent();
         }
         throw new IllegalStateException("Cannot locate repository root from " + cwd);
+    }
+
+    private static void assertBackupMismatch(String jdbcUrl, String user, String password, Path dataDir,
+            Path output, Path mysqlBinDir, String reason, String storageKey) throws Exception {
+        Process backup = backupCommand(jdbcUrl, user, password, dataDir, output, mysqlBinDir)
+                .redirectErrorStream(true).start();
+        String diagnostic = new String(backup.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        assertNotEquals(0, backup.waitFor(), diagnostic);
+        assertTrue(diagnostic.contains(reason + ": " + storageKey), diagnostic);
+        assertFalse(Files.exists(output));
     }
 
     private static ProcessBuilder backupCommand(String jdbcUrl, String user, String password, Path dataDir,

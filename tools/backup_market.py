@@ -12,11 +12,13 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
 import tempfile
 import zipfile
+from typing import BinaryIO
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -27,6 +29,7 @@ ROOT = Path(__file__).resolve().parents[1]
 JDBC_MYSQL_RE = re.compile(r"^jdbc:mysql://([^/:?]+)(?::(\d+))?/([^?]+)(?:\?.*)?$")
 HEX_256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 KEY_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+EVIDENCE_FILE_RE = re.compile(r"file_[0-9a-f]{32}\.bin")
 STANDARD_MYSQL_BINS = [
     Path("D:/develop/mysql-8.0.31-winx64/bin"),
     Path("C:/Program Files/MySQL/MySQL Server 8.0/bin"),
@@ -184,13 +187,14 @@ def resolve_cipher_classpath() -> str:
 
 
 def sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
     with path.open("rb") as fh:
-        while True:
-            chunk = fh.read(65536)
-            if not chunk:
-                break
-            digest.update(chunk)
+        return sha256_stream(fh)
+
+
+def sha256_stream(stream: BinaryIO) -> str:
+    digest = hashlib.sha256()
+    for chunk in iter(lambda: stream.read(65536), b""):
+        digest.update(chunk)
     return digest.hexdigest()
 
 
@@ -217,21 +221,72 @@ def archive_private_evidence(evidence_dir: Path, tar_gz_path: Path) -> dict[str,
         raise ValueError(f"Symlink evidence directory rejected: {evidence_dir}")
     if not evidence_dir.is_dir():
         raise ValueError(f"Evidence directory does not exist or is not a directory: {evidence_dir}")
-    manifest_files: dict[str, dict[str, int | str]] = {}
+    directory = evidence_dir.lstat()
+    flags = (os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+             | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0))
     with tarfile.open(tar_gz_path, "w:gz") as tar:
         for item in sorted(evidence_dir.iterdir(), key=lambda p: p.name):
-            if item.is_symlink():
+            listed = item.lstat()
+            if stat.S_ISLNK(listed.st_mode):
                 raise ValueError(f"Symlink evidence file rejected: {item}")
-            if not item.is_file():
+            if not stat.S_ISREG(listed.st_mode) or not EVIDENCE_FILE_RE.fullmatch(item.name):
                 continue
-            if not re.fullmatch(r"file_[0-9a-f]{32}\.bin", item.name):
-                continue
-            tar.add(item, arcname=item.name, recursive=False)
-            manifest_files[item.name] = {
-                "sha256": sha256_file(item),
-                "sizeBytes": item.stat().st_size,
-            }
+            with os.fdopen(os.open(item, flags), "rb") as source:
+                opened = os.fstat(source.fileno())
+                if not stat.S_ISREG(opened.st_mode) or not os.path.samestat(listed, opened):
+                    raise ValueError(f"Evidence file changed before archiving: {item.name}")
+                member = tarfile.TarInfo(item.name)
+                member.size = opened.st_size
+                member.mode = stat.S_IMODE(opened.st_mode)
+                member.mtime = opened.st_mtime
+                tar.addfile(member, source)
+                final = os.fstat(source.fileno())
+                if (final.st_size, final.st_mtime_ns) != (opened.st_size, opened.st_mtime_ns):
+                    raise ValueError(f"Evidence file changed during archiving: {item.name}")
+    after = evidence_dir.lstat()
+    if not os.path.samestat(directory, after) or directory.st_mtime_ns != after.st_mtime_ns:
+        raise ValueError("Evidence directory changed during archiving; retry from a quiesced source")
+
+    # Inventory the bytes in the staged archive, including unreferenced regular files.
+    manifest_files: dict[str, dict[str, int | str]] = {}
+    with tarfile.open(tar_gz_path, "r|gz") as tar:
+        for member in tar:
+            if not member.isfile() or not EVIDENCE_FILE_RE.fullmatch(member.name) or member.name in manifest_files:
+                raise ValueError("Invalid or duplicate evidence tar member")
+            with tar.extractfile(member) as archived:
+                manifest_files[member.name] = {"sha256": sha256_stream(archived), "sizeBytes": member.size}
     return manifest_files
+
+
+def write_evidence_references(mysql_bin: str, cnf_path: Path, database: str, destination: Path) -> None:
+    # Evidence is a plaintext aggregate today. Select only its identity and integrity fields.
+    query = """SELECT JSON_ARRAY(aggregate_id, JSON_EXTRACT(payload, '$.id'),
+                JSON_EXTRACT(payload, '$.storageKey'), JSON_EXTRACT(payload, '$.sizeBytes'),
+                JSON_EXTRACT(payload, '$.sha256'), JSON_CONTAINS_PATH(payload, 'one', '$._enc'))
+               FROM aggregate_snapshot WHERE aggregate_type = 'Evidence' ORDER BY aggregate_id"""
+    with destination.open("wb") as rows:
+        subprocess.run([mysql_bin, f"--defaults-extra-file={cnf_path}", "--batch", "--raw", "--quick",
+                        "--skip-column-names", database, "-e", query], stdout=rows, check=True)
+
+
+def verify_evidence_references(references: Path, inventory: dict[str, dict[str, int | str]]) -> int:
+    count = 0
+    with references.open(encoding="utf-8") as rows:
+        for line in rows:
+            row_id, payload_id, key, size, digest, encrypted = json.loads(line)
+            if (encrypted != 0 or row_id != payload_id or not isinstance(key, str)
+                    or not EVIDENCE_FILE_RE.fullmatch(key) or type(size) is not int or size < 0
+                    or not isinstance(digest, str) or not HEX_256_RE.fullmatch(digest)):
+                raise ValueError("Unsupported or malformed Evidence snapshot")
+            archived = inventory.get(key)
+            if archived is None:
+                raise ValueError(f"Missing archived Evidence: {key}")
+            if archived["sizeBytes"] != size:
+                raise ValueError(f"Evidence size mismatch: {key}")
+            if archived["sha256"] != digest.lower():
+                raise ValueError(f"Evidence SHA-256 mismatch: {key}")
+            count += 1
+    return count
 
 
 def main() -> int:
@@ -293,6 +348,10 @@ def main() -> int:
     try:
         cnf_path = stage_dir / "client.cnf"
         write_mysql_defaults_file(cnf_path, host, port, args.user, password)
+        # Published Evidence rows are immutable. Bracket the dump and filesystem copy
+        # to reject additions while taking a backup of the quiesced source.
+        before_refs = stage_dir / "evidence-before.jsonl"
+        write_evidence_references(mysql_bin, cnf_path, database, before_refs)
 
         sql_dump_path = stage_dir / "database.sql"
         dump_cmd = [
@@ -331,34 +390,11 @@ def main() -> int:
         evidence_tar_path = stage_dir / "private-evidence.tar.gz"
         evidence_inventory = archive_private_evidence(evidence_dir, evidence_tar_path)
 
-        count_res = subprocess.run(
-            [
-                mysql_bin,
-                f"--defaults-extra-file={cnf_path}",
-                "--batch",
-                "--skip-column-names",
-                database,
-                "-e",
-                "SELECT COUNT(*) FROM aggregate_snapshot WHERE aggregate_type = 'Evidence';",
-            ],
-            check=False,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-        )
-        if count_res.returncode != 0:
-            err_msg = (count_res.stderr or count_res.stdout).strip()
-            raise RuntimeError(f"mysql Evidence count query failed (exit={count_res.returncode}): {err_msg}")
-        count_lines = [ln.strip() for ln in count_res.stdout.splitlines() if ln.strip()]
-        if not count_lines or not count_lines[-1].isdigit():
-            raise RuntimeError(f"Unexpected Evidence count output: {count_res.stdout!r}")
-        db_evidence_count = int(count_lines[-1])
-        if db_evidence_count > 0 and len(evidence_inventory) < db_evidence_count:
-            raise RuntimeError(
-                f"Evidence backup incomplete: database has {db_evidence_count} Evidence record(s), "
-                f"but only {len(evidence_inventory)} blob file(s) found in {evidence_dir}"
-            )
+        after_refs = stage_dir / "evidence-after.jsonl"
+        write_evidence_references(mysql_bin, cnf_path, database, after_refs)
+        if sha256_file(before_refs) != sha256_file(after_refs):
+            raise RuntimeError("Evidence references changed during backup; retry from a quiesced source")
+        db_evidence_count = verify_evidence_references(before_refs, evidence_inventory)
 
         manifest = {
             "formatVersion": 1,
