@@ -22,6 +22,13 @@ class ArchitectureTest {
                     "com.yifulu.market.trigger..", "com.yifulu.market.app..");
 
     @ArchTest
+    static final ArchRule triggers_cannot_open_transactions_or_use_repositories = noClasses()
+            .that().resideInAPackage("com.yifulu.market.trigger..")
+            .should().dependOnClassesThat().haveFullyQualifiedName("com.yifulu.market.domain.shared.UnitOfWork")
+            .orShould().dependOnClassesThat().haveFullyQualifiedName("com.yifulu.market.domain.shared.Repository")
+            .orShould().dependOnClassesThat().haveFullyQualifiedName("com.yifulu.market.domain.shared.ReadRepository");
+
+    @ArchTest
     static final ArchRule domain_is_framework_free = noClasses()
             .that()
             .resideInAPackage("com.yifulu.market.domain..")

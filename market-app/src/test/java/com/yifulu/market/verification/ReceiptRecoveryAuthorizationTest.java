@@ -1,0 +1,377 @@
+package com.yifulu.market.verification;
+
+import com.yifulu.market.cases.Commands;
+import com.yifulu.market.cases.Settings;
+import com.yifulu.market.domain.aftersales.AfterSalesCase;
+import com.yifulu.market.domain.fulfillment.FulfillmentDispatch;
+import com.yifulu.market.domain.fulfillment.Shipment;
+import com.yifulu.market.domain.identity.RoleBinding;
+import com.yifulu.market.domain.operations.Records.AuditEntry;
+import com.yifulu.market.domain.operations.Records.CommandReceipt;
+import com.yifulu.market.domain.operations.Records.Reconciliation;
+import com.yifulu.market.domain.shared.*;
+import com.yifulu.market.domain.wholesale.WholesaleOffer;
+import com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork;
+import com.yifulu.market.types.BusinessException;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import static com.yifulu.market.verification.CoreVerification.*;
+import static org.junit.jupiter.api.Assertions.*;
+
+class ReceiptRecoveryAuthorizationTest {
+    // Abort one private transaction snapshot at commit. Its caller resumes after a second
+    // request commits the winning receipt and the test applies any intervening access change.
+    static final class ContendedStore extends MemoryUnitOfWork {
+        final AtomicBoolean rejectCommit = new AtomicBoolean();
+        final CountDownLatch rolledBack = new CountDownLatch(1);
+        final CountDownLatch resume = new CountDownLatch(1);
+
+        @Override
+        public <T> T transact(Function<Repository, T> work) {
+            if (!rejectCommit.compareAndSet(true, false))
+                return super.transact(work);
+            var conflict = new BusinessException("VERSION_CONFLICT");
+            try {
+                return super.transact(tx -> {
+                    work.apply(tx);
+                    throw conflict;
+                });
+            } catch (BusinessException failure) {
+                if (failure != conflict)
+                    throw failure;
+                rolledBack.countDown();
+                await(resume);
+                throw failure;
+            }
+        }
+
+        private static void await(CountDownLatch latch) {
+            try {
+                assertTrue(latch.await(10, TimeUnit.SECONDS), "Timed out at transaction boundary");
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new AssertionError(e);
+            }
+        }
+
+        <T> void verify(Callable<T> contender, Callable<T> winner, Runnable afterWinner, String expectedError)
+                throws Exception {
+            var executor = Executors.newSingleThreadExecutor();
+            try {
+                rejectCommit.set(true);
+                var pending = executor.submit(contender);
+                await(rolledBack);
+                var committed = winner.call();
+                afterWinner.run();
+                resume.countDown();
+                if (expectedError == null) {
+                    assertEquals(committed, pending.get(10, TimeUnit.SECONDS));
+                } else {
+                    var failure = assertThrows(ExecutionException.class, () -> pending.get(10, TimeUnit.SECONDS));
+                    assertEquals(expectedError, assertInstanceOf(BusinessException.class, failure.getCause()).code());
+                }
+            } finally {
+                resume.countDown();
+                executor.shutdownNow();
+                assertTrue(executor.awaitTermination(10, TimeUnit.SECONDS));
+            }
+        }
+    }
+
+    enum UserChange {
+        KEEP, REVOKE, DISABLE, DIFFERENT_PAYLOAD
+    }
+
+    @ParameterizedTest
+    @EnumSource(UserChange.class)
+    void commandRecoveryUsesCurrentAccountAndPermission(UserChange change) throws Exception {
+        var db = new ContendedStore();
+        try (var f = new Fixture(db, Settings.local())) {
+            var user = f.identity.register("receipt_finance", "ContractPass#1234");
+            var actor = new Actor(user.userId());
+            f.identity.grant(ADMIN, f.key(), new Commands.RoleChange(actor.userId(), Set.of("FINANCE")));
+            var payload = new Commands.Reconcile(f.merchant.id(), "statement-01", List.of());
+            var winningPayload = change == UserChange.DIFFERENT_PAYLOAD
+                    ? new Commands.Reconcile(f.merchant.id(), "statement-02", List.of())
+                    : payload;
+            var key = f.key();
+            db.verify(() -> f.reconciliation.reconcile(actor, key, payload),
+                    () -> f.reconciliation.reconcile(actor, key, winningPayload), () -> {
+                        if (change == UserChange.REVOKE)
+                            f.identity.grant(ADMIN, f.key(), new Commands.RoleChange(actor.userId(), Set.of()));
+                        if (change == UserChange.DISABLE)
+                            f.identity.changeStatus(ADMIN, f.key(),
+                                    new Commands.UserStatusChange(actor.userId(), false, "fixture"));
+                    }, switch (change) {
+                        case KEEP -> null;
+                        case REVOKE -> "FORBIDDEN";
+                        case DISABLE -> "ACCOUNT_DISABLED";
+                        case DIFFERENT_PAYLOAD -> "IDEMPOTENCY_CONFLICT";
+                    });
+            assertEquals(1, f.count(Reconciliation.class));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void arbitrationRecoveryChecksTheWinningReviewRoleAfterTheDisputeEnds(boolean revoke) throws Exception {
+        var db = new ContendedStore();
+        try (var f = new Fixture(db, Settings.local())) {
+            var arbitrator = new Actor(f.identity.register("receipt_arbitrator", "ContractPass#1234").userId());
+            f.identity.grant(ADMIN, f.key(), new Commands.RoleChange(arbitrator.userId(), Set.of("SUPPORT")));
+            var order = f.order(f.offer(1, 1, 2).id(), 1);
+            f.paid(order);
+            var after = f.refund(order, 1);
+            f.after.review(SELLER, f.key(), new Commands.AfterSalesReview(after.id(), false, "fixture rejection"));
+            f.after.dispute(BUYER, f.key(), new Commands.AfterSalesDispute(after.id(), "fixture dispute"));
+            var key = f.key();
+            var review = new Commands.AfterSalesReview(after.id(), true, "fixture arbitration");
+            Callable<AfterSalesCase> sameRequest = () -> f.after.review(arbitrator,
+                    key, review);
+            db.verify(sameRequest, sameRequest, () -> {
+                if (revoke)
+                    f.identity.grant(ADMIN, f.key(), new Commands.RoleChange(arbitrator.userId(), Set.of()));
+            }, revoke ? "FORBIDDEN" : null);
+            assertEquals("APPROVED",
+                    f.get(AfterSalesCase.class, after.id()).state());
+            var changed = new Commands.AfterSalesReview("unrelated-case", true, "different reason");
+            long receipts = f.count(CommandReceipt.class);
+            long audit = f.count(AuditEntry.class);
+            if (revoke) {
+                reject("FORBIDDEN", () -> f.after.review(arbitrator, key, review));
+                reject("FORBIDDEN", () -> f.after.review(arbitrator, key, changed));
+            } else {
+                assertEquals(f.get(AfterSalesCase.class, after.id()), sameRequest.call());
+                reject("IDEMPOTENCY_CONFLICT", () -> f.after.review(arbitrator, key, changed));
+            }
+            assertEquals(receipts, f.count(CommandReceipt.class));
+            assertEquals(audit, f.count(AuditEntry.class));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void reviewReceiptWrittenBeforeTimelinesStillRequiresItsOriginalReviewRole(boolean arbitration) {
+        try (var f = new Fixture()) {
+            var order = f.order(f.offer(1, 1, 2).id(), 1);
+            f.paid(order);
+            var after = f.refund(order, 1);
+            if (arbitration) {
+                f.after.review(SELLER, f.key(), new Commands.AfterSalesReview(after.id(), false, "rejected"));
+                f.after.dispute(BUYER, f.key(), new Commands.AfterSalesDispute(after.id(), "disputed"));
+            }
+            var reviewer = arbitration ? SUPPORT : SELLER;
+            var review = new Commands.AfterSalesReview(after.id(), true, "approved");
+            String key = f.key();
+            var decision = f.after.review(reviewer, key, review);
+            // The stored pre-timeline JSON has the decision version and no timeline member.
+            var receiptId = f.s.security.hash(reviewer.userId() + "\nReviewAfterSales\n" + key);
+            f.db.transact(tx -> {
+                var receipt = tx.get(CommandReceipt.class, receiptId);
+                var snapshot = (Map<?, ?>) f.json.parse(receipt.resultJson());
+                assertNotNull(snapshot.remove("timeline"));
+                tx.save(new CommandReceipt(receipt.id(), receipt.version() + 1, receipt.ownerId(), receipt.command(),
+                        receipt.fingerprint(), receipt.resultType(), f.json.encode(snapshot), receipt.createdAt()),
+                        receipt.version());
+                return null;
+            });
+            var replay = f.after.review(reviewer, key, review);
+            assertEquals(decision.id(), replay.id());
+            assertEquals(decision.version(), replay.version());
+            assertEquals(decision.state(), replay.state());
+            assertTrue(replay.timeline().isEmpty());
+            if (arbitration) {
+                f.identity.grant(ADMIN, f.key(), new Commands.RoleChange(reviewer.userId(), Set.of()));
+                f.merchantCases.member(SELLER, f.key(),
+                        new Commands.MemberChange(f.merchant.id(), reviewer.userId(), Set.of("AFTERSALES")));
+                reject("FORBIDDEN", () -> f.after.review(reviewer, key, review));
+            }
+        }
+    }
+
+    @Test
+    void committedBindingRemainsReadableWhenTargetIsDisabled() throws Exception {
+        var db = new ContendedStore();
+        try (var f = new Fixture(db, Settings.local())) {
+            var role = f.authorization.create(ADMIN, f.key(), new Commands.RoleCreate("PLATFORM", "", "RECEIPT_TEST",
+                    "binding", Set.of("platform.catalog.manage")));
+            var bind = new Commands.RoleBindingChange(OTHER.userId(), role.id(), "PLATFORM", "", true);
+            String key = f.key();
+            Callable<RoleBinding> request = () -> f.authorization.bind(ADMIN, key, bind);
+            var committed = new AtomicReference<RoleBinding>();
+            db.verify(request, () -> {
+                var binding = request.call();
+                committed.set(binding);
+                return binding;
+            }, () -> f.identity.changeStatus(ADMIN, f.key(),
+                    new Commands.UserStatusChange(OTHER.userId(), false, "fixture")), null);
+            long receipts = f.count(CommandReceipt.class);
+            long audit = f.count(AuditEntry.class);
+            assertEquals(committed.get(), request.call());
+            reject("ACCOUNT_DISABLED", () -> f.authorization.bind(ADMIN, f.key(), bind));
+            reject("FORBIDDEN", () -> f.authorization.bind(SELLER, key, bind));
+            assertEquals(receipts, f.count(CommandReceipt.class));
+            assertEquals(audit, f.count(AuditEntry.class));
+        }
+    }
+
+    @Test
+    void bindingReplayChecksCommittedMerchantEvenWhenActorManagesRequestedMerchant() {
+        try (var f = new Fixture()) {
+            var original = f.merchant.id();
+            var other = f.merchantCases.apply(OTHER, f.key(), new Commands.MerchantApply("second merchant",
+                    f.proof(OTHER, "QUALIFICATION").id(), Set.of("GENERAL")));
+            f.merchantCases.reviewMerchant(REVIEWER, f.key(),
+                    new Commands.MerchantReview(other.id(), true, "fixture", "second-payee"));
+            var role = f.authorization.create(SELLER, f.key(), new Commands.RoleCreate("MERCHANT", original,
+                    "STAFF_MANAGER", "manage staff", Set.of("merchant.staff.manage")));
+            var secondRole = f.authorization.create(OTHER, f.key(), new Commands.RoleCreate("MERCHANT", other.id(),
+                    "STAFF_MANAGER", "manage staff", Set.of("merchant.staff.manage")));
+            f.authorization.bind(SELLER, f.key(),
+                    new Commands.RoleBindingChange(OTHER.userId(), role.id(), "MERCHANT", original, true));
+            var bind = new Commands.RoleBindingChange(BUYER.userId(), role.id(), "MERCHANT", original, true);
+            var changed = new Commands.RoleBindingChange(BUYER.userId(), secondRole.id(), "MERCHANT", other.id(), true);
+            String key = f.key();
+            f.authorization.bind(OTHER, key, bind);
+            reject("IDEMPOTENCY_CONFLICT", () -> f.authorization.bind(OTHER, key, changed));
+            f.authorization.bind(SELLER, f.key(),
+                    new Commands.RoleBindingChange(OTHER.userId(), role.id(), "MERCHANT", original, false));
+            long receipts = f.count(CommandReceipt.class);
+            long audit = f.count(AuditEntry.class);
+            reject("FORBIDDEN", () -> f.authorization.bind(OTHER, key, changed));
+            reject("FORBIDDEN", () -> f.authorization.bind(OTHER, key, bind));
+            assertEquals(receipts, f.count(CommandReceipt.class));
+            assertEquals(audit, f.count(AuditEntry.class));
+            assertEquals(other.id(), f.authorization.bind(OTHER, f.key(), changed).scopeId());
+        }
+    }
+
+    @Test
+    void supplierFailureWithoutCommittedReceiptPreservesOriginalError() {
+        var beforeRecovery = new AtomicReference<Runnable>();
+        var db = new MemoryUnitOfWork() {
+            @Override
+            public <T> T readOnly(Function<ReadRepository, T> work) {
+                var change = beforeRecovery.getAndSet(null);
+                if (change != null)
+                    change.run();
+                return super.readOnly(work);
+            }
+        };
+        try (var f = new Fixture(db, Settings.local())) {
+            var supplier = f.suppliers.create(SELLER, f.key(), new Commands.SupplierCreate(f.merchant.id(),
+                    "fixture supplier", "", "", ""));
+            String key = (String) f.suppliers.rotateApiKey(SELLER, supplier.id()).get("apiKey");
+            beforeRecovery.set(() -> f.suppliers.setState(SELLER, f.key(),
+                    new Commands.SupplierStateChange(supplier.id(), "DISABLED", "fixture")));
+            var request = new Commands.SupplierApiShip("absent-dispatch", "package", Map.of(), "fixture", "JD", "JD1");
+            reject("NOT_FOUND", () -> f.fulfill.supplierApiShip(supplier.id(), key, request));
+            assertNull(beforeRecovery.get());
+            assertEquals(0, f.count(Shipment.class));
+            reject("SUPPLIER_DISABLED", () -> f.fulfill.supplierApiShip(supplier.id(), key, request));
+        }
+    }
+
+    private static FulfillmentDispatch paidSupplierDispatch(Fixture f, String supplierId) {
+        var image = f.proof(SELLER, "PRODUCT");
+        var offer = f.listings.wholesale(SELLER, f.key(), new Commands.WholesaleCreate(f.merchant.id(),
+                "spu", "sku", "fixture product", "GENERAL", "unit", 1, 1, List.of(new WholesaleOffer.Tier(1, 100)),
+                "", Set.of(DeliveryMethod.SHIP), 0, "fixture", List.of(image.id()), 5, Map.of(),
+                "SUPPLIER_DROPSHIP", supplierId, "supplier-sku", 20L));
+        f.listings.reviewListing(REVIEWER, f.key(),
+                new Commands.ListingReview(offer.id(), offer.version(), true, "fixture"));
+        var order = f.order(offer.id(), 2);
+        f.paid(order);
+        return (FulfillmentDispatch) f.query.list(SELLER, "dispatches", "merchant", f.merchant.id(),
+                supplierId, null, null).items().get(0);
+    }
+
+    @Test
+    void missingDispatchClaimReplaysOriginalErpShipmentAfterConflictAndOnRetry() throws Exception {
+        var db = new ContendedStore();
+        try (var f = new Fixture(db, Settings.local())) {
+            var supplier = f.suppliers.create(SELLER, f.key(), new Commands.SupplierCreate(f.merchant.id(),
+                    "fixture supplier", "", "", ""));
+            String key = (String) f.suppliers.rotateApiKey(SELLER, supplier.id()).get("apiKey");
+            var dispatch = paidSupplierDispatch(f, supplier.id());
+            f.db.transact(tx -> {
+                tx.releaseClaim("orderSupplierDispatch", dispatch.orderId() + ":" + supplier.id(), dispatch.id());
+                return null;
+            });
+            var line = dispatch.lines().get(0);
+            var request = new Commands.SupplierApiShip(dispatch.id(), "legacy-package", Map.of(line.lineId(), 1),
+                    "fixture", "JD", "JD12345");
+            Callable<Shipment> retry = () -> f.fulfill.supplierApiShip(supplier.id(), key, request);
+            var first = new AtomicReference<Shipment>();
+            db.verify(retry, () -> {
+                first.set(retry.call());
+                return first.get();
+            }, () -> assertEquals("", first.get().dispatchId()), null);
+
+            long receipts = f.count(CommandReceipt.class);
+            long audit = f.count(AuditEntry.class);
+            assertEquals(first.get(), retry.call());
+            var changedTracking = new Commands.SupplierApiShip(dispatch.id(), request.externalShipmentNo(),
+                    request.quantities(), request.carrier(), request.carrierCode(), "JD12346");
+            reject("IDEMPOTENCY_CONFLICT", () -> f.fulfill.supplierApiShip(supplier.id(), key, changedTracking));
+            assertEquals(receipts, f.count(CommandReceipt.class));
+            assertEquals(audit, f.count(AuditEntry.class));
+            var otherOrder = f.order(line.listingId(), 1);
+            f.paid(otherOrder);
+            String otherDispatch = f.db.readOnly(tx -> tx.claimOwner("orderSupplierDispatch",
+                    otherOrder.id() + ":" + supplier.id()).orElseThrow());
+            var wrongOrder = new Commands.SupplierApiShip(otherDispatch, request.externalShipmentNo(),
+                    request.quantities(), request.carrier(), request.carrierCode(), request.trackingNo());
+            reject("NOT_FOUND", () -> f.fulfill.supplierApiShip(supplier.id(), key, wrongOrder));
+            assertEquals(1, f.count(Shipment.class));
+            assertEquals(dispatch, f.get(FulfillmentDispatch.class, dispatch.id()));
+        }
+    }
+
+    enum SupplierChange {
+        KEEP, ROTATE_KEY, DISABLE, DIFFERENT_PAYLOAD, ROTATE_KEY_AND_DIFFERENT_PAYLOAD
+    }
+
+    @ParameterizedTest
+    @EnumSource(SupplierChange.class)
+    void shipmentRecoveryUsesCurrentSupplierAndCredential(SupplierChange change) throws Exception {
+        var db = new ContendedStore();
+        try (var f = new Fixture(db, Settings.local())) {
+            var supplier = f.suppliers.create(SELLER, f.key(), new Commands.SupplierCreate(f.merchant.id(),
+                    "fixture supplier", "", "", ""));
+            var key = (String) f.suppliers.rotateApiKey(SELLER, supplier.id()).get("apiKey");
+            var dispatch = paidSupplierDispatch(f, supplier.id());
+            var quantities = Map.of(dispatch.lines().get(0).lineId(), 1);
+            var request = new Commands.SupplierApiShip(dispatch.id(), "package-01", quantities, "fixture", "JD",
+                    "JD12345");
+            var winningRequest = change == SupplierChange.DIFFERENT_PAYLOAD
+                    || change == SupplierChange.ROTATE_KEY_AND_DIFFERENT_PAYLOAD
+                            ? new Commands.SupplierApiShip(dispatch.id(), "package-01", quantities, "fixture", "JD",
+                                    "JD12346")
+                            : request;
+            db.verify(() -> f.fulfill.supplierApiShip(supplier.id(), key, request),
+                    () -> f.fulfill.supplierApiShip(supplier.id(), key, winningRequest), () -> {
+                        if (change == SupplierChange.ROTATE_KEY
+                                || change == SupplierChange.ROTATE_KEY_AND_DIFFERENT_PAYLOAD)
+                            f.suppliers.rotateApiKey(SELLER, supplier.id());
+                        if (change == SupplierChange.DISABLE)
+                            f.suppliers.setState(SELLER, f.key(),
+                                    new Commands.SupplierStateChange(supplier.id(), "DISABLED", "fixture"));
+                    }, switch (change) {
+                        case KEEP -> null;
+                        case ROTATE_KEY, ROTATE_KEY_AND_DIFFERENT_PAYLOAD -> "UNAUTHORIZED";
+                        case DISABLE -> "SUPPLIER_DISABLED";
+                        case DIFFERENT_PAYLOAD -> "IDEMPOTENCY_CONFLICT";
+                    });
+            assertEquals(1, f.count(Shipment.class));
+            assertEquals(quantities, f.get(FulfillmentDispatch.class, dispatch.id()).shipped());
+        }
+    }
+}

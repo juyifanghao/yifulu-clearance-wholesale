@@ -77,13 +77,7 @@ public final class AuthorizationCases {
 
     public RoleBinding bind(Actor actor, String key, Commands.RoleBindingChange command) {
         return caseSupport.write(actor, "ChangeRoleBinding", key, command, RoleBinding.class,
-                tx -> {
-                    authorizeScope(tx, actor, command.scopeType(), command.scopeId());
-                    var targetUser = tx.get(UserAccount.class, command.userId());
-                    if (command.enabled()) {
-                        require(targetUser.enabled(), "ACCOUNT_DISABLED");
-                    }
-                },
+                tx -> authorizeScope(tx, actor, command.scopeType(), command.scopeId()),
                 tx -> {
                     var lockedUser = tx.getForUpdate(UserAccount.class, command.userId());
                     if (command.enabled()) {
@@ -151,7 +145,7 @@ public final class AuthorizationCases {
                     }
                     caseSupport.emit(tx, actor, command.enabled() ? "RoleBound" : "RoleUnbound", next);
                     return next;
-                });
+                }, (tx, binding) -> authorizeScope(tx, actor, binding.scopeType(), binding.scopeId()));
     }
 
     /**
@@ -332,12 +326,12 @@ public final class AuthorizationCases {
                 .substring(0, 40);
     }
 
-    private void authorizeRole(Repository tx, Actor actor, String roleId) {
+    private void authorizeRole(ReadRepository tx, Actor actor, String roleId) {
         var role = tx.get(RoleDefinition.class, roleId);
         authorizeScope(tx, actor, role.scopeType(), role.scopeId());
     }
 
-    private void authorizeScope(Repository tx, Actor actor, String scopeType, String scopeId) {
+    private void authorizeScope(ReadRepository tx, Actor actor, String scopeType, String scopeId) {
         require(Set.of("PLATFORM", "MERCHANT").contains(scopeType), "INVALID_ROLE_SCOPE");
         if (scopeType.equals("PLATFORM"))
             caseSupport.role(tx, actor, "ADMIN");
