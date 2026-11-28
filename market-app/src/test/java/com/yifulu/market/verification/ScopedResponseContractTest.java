@@ -167,6 +167,87 @@ class ScopedResponseContractTest {
         }
     }
 
+    @Test
+    void merchantViewsFilterTwoPublishedCatalogsAndRecheckRemovedMembership() {
+        try (var f = new Fixture()) {
+            var router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs,
+                    f.commands);
+            var staff = f.identity.register("catalog_staff", "ContractPass#1234");
+            var second = f.identity.register("second_publisher", "ContractPass#1234");
+            var secondOwner = new Actor(second.userId());
+            String firstId = f.merchant.id();
+            String secondId = f.merchantCases.apply(secondOwner, f.key(), new Commands.MerchantApply("Other catalog",
+                    f.proof(secondOwner, "QUALIFICATION").id(), Set.of("GENERAL"))).id();
+            f.merchantCases.reviewMerchant(REVIEWER, f.key(),
+                    new Commands.MerchantReview(secondId, true, "ok", "second-payee"));
+            f.merchantCases.member(SELLER, f.key(),
+                    new Commands.MemberChange(firstId, staff.userId(), Set.of("CATALOG", "FULFILLMENT")));
+            var first = f.offer(1, 1, 10);
+            var other = f.listings.wholesale(secondOwner, f.key(), new Commands.WholesaleCreate(secondId,
+                    "second-spu", "second-sku", "Other offer", "GENERAL", first.unit(), 1, 1, first.tiers(),
+                    "", first.deliveryMethods(), 300, "Other specification",
+                    List.of(f.proof(secondOwner, "PRODUCT").id()), 10));
+            f.listings.reviewListing(REVIEWER, f.key(),
+                    new Commands.ListingReview(other.id(), other.version(), true, "approved"));
+            var firstOrder = f.order(first.id(), 1);
+            var otherOrder = f.order(other.id(), 1);
+
+            record Resources(String view, String own, String foreign) {}
+            var views = List.of(new Resources("listings", first.id(), other.id()),
+                    new Resources("offers", first.id(), other.id()), new Resources("inventory", first.id(), other.id()),
+                    new Resources("storefronts", firstId, secondId),
+                    new Resources("orders", firstOrder.id(), otherOrder.id()));
+            for (var v : views) {
+                var local = merchantPage(staff.token(), v.view(), firstId);
+                var abroad = merchantPage(staff.token(), v.view(), secondId);
+                var ownRow = onlyRow(success(f, router, local));
+                assertEquals(v.own(), ownRow.get("id"), v.view());
+                assertEquals(firstId, ownRow.get("merchantId"));
+                assertEquals(v.foreign(), onlyRow(success(f, router, as(abroad, second.token()))).get("id"), v.view());
+                denied(f, router, abroad, 403, "FORBIDDEN");
+                var detail = resource(staff.token(), v.view(), v.own());
+                var foreign = resource(staff.token(), v.view(), v.foreign());
+                assertEquals(v.own(), success(f, router, detail).get("id"));
+                assertEquals(v.foreign(), success(f, router, as(foreign, second.token())).get("id"));
+                denied(f, router, foreign, 404, "NOT_FOUND");
+                if (v.view().equals("listings")) {
+                    assertEquals(first.id(), ((Map<?, ?>) ownRow.get("_inventory")).get("id"));
+                    assertEquals(first.skuCode(), ((Map<?, ?>) ownRow.get("_detail")).get("skuCode"));
+                }
+            }
+            f.merchantCases.member(SELLER, f.key(), new Commands.MemberChange(firstId, staff.userId(), Set.of()));
+            for (var v : views) {
+                denied(f, router, merchantPage(staff.token(), v.view(), firstId), 403, "FORBIDDEN");
+                denied(f, router, resource(staff.token(), v.view(), v.own()), 404, "NOT_FOUND");
+            }
+            var editOnly = f.authorization.create(SELLER, f.key(), new Commands.RoleCreate("MERCHANT", firstId,
+                    "WHOLESALE_EDIT_ONLY", "Edit listing", Set.of("merchant.wholesale.edit")));
+            f.authorization.bind(SELLER, f.key(),
+                    new Commands.RoleBindingChange(staff.userId(), editOnly.id(), "MERCHANT", firstId, true));
+            var listing = onlyRow(success(f, router, merchantPage(staff.token(), "listings", firstId)));
+            assertEquals(first.skuCode(), ((Map<?, ?>) listing.get("_detail")).get("skuCode"));
+            assertTrue(listing.containsKey("_inventory"));
+            assertNull(listing.get("_inventory"));
+            denied(f, router, resource(staff.token(), "inventory", first.id()), 404, "NOT_FOUND");
+        }
+    }
+
+    private static Request merchantPage(String token, String view, String merchant) {
+        return new Request("GET", "/api/query", Map.of("view", view, "scope", "merchant", "merchantId", merchant,
+                "enrich", "true"), Map.of("authorization", "Bearer " + token), "", "local");
+    }
+
+    private static Request resource(String token, String view, String id) {
+        return new Request("GET", "/api/resources/" + view + "/" + id, Map.of(),
+                Map.of("authorization", "Bearer " + token), "", "local");
+    }
+
+    private static Map<?, ?> onlyRow(Map<?, ?> page) {
+        var items = (List<?>) page.get("items");
+        assertEquals(1, items.size());
+        return (Map<?, ?>) items.get(0);
+    }
+
     private static Request command(Fixture f, String token, String name, Object payload) {
         return new Request("POST", "/api/commands/" + name, Map.of(),
                 Map.of("authorization", "Bearer " + token, "idempotency-key", f.key()), f.json.encode(payload),
