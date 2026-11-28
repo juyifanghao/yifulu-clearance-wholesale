@@ -77,33 +77,33 @@ class JdbcQueries implements ReadRepository {
         return Collections.unmodifiableMap(ordered);
     }
     @Override
-    public <T extends Aggregate> List<T> query(Class<T> type, Query q) {
+    public <T extends Aggregate> List<T> query(Class<T> type, Query aggregateQuery) {
         String typeName = AggregateTypes.name(type);
         StringBuilder sql = new StringBuilder(
                 "SELECT aggregate_id, payload FROM aggregate_snapshot WHERE aggregate_type=?");
         var args = new ArrayList<String>();
         args.add(typeName);
-        if (q.ownerId() != null) {
+        if (aggregateQuery.ownerId() != null) {
             sql.append(" AND owner_id=?");
-            args.add(q.ownerId());
+            args.add(aggregateQuery.ownerId());
         }
-        if (q.merchantId() != null) {
+        if (aggregateQuery.merchantId() != null) {
             sql.append(" AND merchant_id=?");
-            args.add(q.merchantId());
+            args.add(aggregateQuery.merchantId());
         }
-        if (q.state() != null) {
+        if (aggregateQuery.state() != null) {
             sql.append(" AND aggregate_state=?");
-            args.add(q.state());
+            args.add(aggregateQuery.state());
         }
-        if (q.afterId() != null) {
+        if (aggregateQuery.afterId() != null) {
             sql.append(" AND aggregate_id>?");
-            args.add(q.afterId());
+            args.add(aggregateQuery.afterId());
         }
         sql.append(" ORDER BY aggregate_id LIMIT ?");
         try (var p = connection.prepareStatement(sql.toString())) {
             for (int i = 0; i < args.size(); i++)
                 p.setString(i + 1, args.get(i));
-            p.setInt(args.size() + 1, q.limit());
+            p.setInt(args.size() + 1, aggregateQuery.limit());
             try (var r = p.executeQuery()) {
                 var out = new ArrayList<T>();
                 while (r.next())
@@ -119,12 +119,12 @@ class JdbcQueries implements ReadRepository {
         return queryNewestPage(type, q).items();
     }
     @Override
-    public <T extends Aggregate> NewestPage<T> queryNewestPage(Class<T> type, Query q) {
+    public <T extends Aggregate> NewestPage<T> queryNewestPage(Class<T> type, Query pageQuery) {
         String typeName = AggregateTypes.name(type);
         Long cursorUpdatedAtMs = null;
         String cursorId = null;
-        if (q.afterId() != null) {
-            var composite = CompositeCursor.tryParse(q.afterId());
+        if (pageQuery.afterId() != null) {
+            var composite = CompositeCursor.tryParse(pageQuery.afterId());
             if (composite.isPresent()) {
                 cursorUpdatedAtMs = composite.get().updatedAtMs();
                 cursorId = composite.get().aggregateId();
@@ -133,18 +133,18 @@ class JdbcQueries implements ReadRepository {
                         "SELECT updated_at_ms FROM aggregate_snapshot WHERE aggregate_type=? AND aggregate_id=?");
                 var cArgs = new ArrayList<Object>();
                 cArgs.add(typeName);
-                cArgs.add(q.afterId());
-                if (q.ownerId() != null) {
+                cArgs.add(pageQuery.afterId());
+                if (pageQuery.ownerId() != null) {
                     cSql.append(" AND owner_id=?");
-                    cArgs.add(q.ownerId());
+                    cArgs.add(pageQuery.ownerId());
                 }
-                if (q.merchantId() != null) {
+                if (pageQuery.merchantId() != null) {
                     cSql.append(" AND merchant_id=?");
-                    cArgs.add(q.merchantId());
+                    cArgs.add(pageQuery.merchantId());
                 }
-                if (q.state() != null) {
+                if (pageQuery.state() != null) {
                     cSql.append(" AND aggregate_state=?");
-                    cArgs.add(q.state());
+                    cArgs.add(pageQuery.state());
                 }
                 try (var cp = connection.prepareStatement(cSql.toString())) {
                     for (int i = 0; i < cArgs.size(); i++)
@@ -153,7 +153,7 @@ class JdbcQueries implements ReadRepository {
                         if (!cr.next())
                             return new NewestPage<>(List.of(), null);
                         cursorUpdatedAtMs = cr.getLong(1);
-                        cursorId = q.afterId();
+                        cursorId = pageQuery.afterId();
                     }
                 } catch (SQLException e) {
                     throw sqlError(e);
@@ -164,17 +164,17 @@ class JdbcQueries implements ReadRepository {
                 "SELECT aggregate_id, payload, updated_at_ms FROM aggregate_snapshot WHERE aggregate_type=?");
         var args = new ArrayList<Object>();
         args.add(typeName);
-        if (q.ownerId() != null) {
+        if (pageQuery.ownerId() != null) {
             sql.append(" AND owner_id=?");
-            args.add(q.ownerId());
+            args.add(pageQuery.ownerId());
         }
-        if (q.merchantId() != null) {
+        if (pageQuery.merchantId() != null) {
             sql.append(" AND merchant_id=?");
-            args.add(q.merchantId());
+            args.add(pageQuery.merchantId());
         }
-        if (q.state() != null) {
+        if (pageQuery.state() != null) {
             sql.append(" AND aggregate_state=?");
-            args.add(q.state());
+            args.add(pageQuery.state());
         }
         if (cursorUpdatedAtMs != null) {
             sql.append(" AND updated_at_ms<=? AND (updated_at_ms<? OR aggregate_id>?)");
@@ -183,7 +183,7 @@ class JdbcQueries implements ReadRepository {
             args.add(cursorId);
         }
         sql.append(" ORDER BY updated_at_ms DESC, aggregate_id ASC LIMIT ?");
-        args.add(q.limit());
+        args.add(pageQuery.limit());
         try (var p = connection.prepareStatement(sql.toString())) {
             for (int i = 0; i < args.size(); i++)
                 p.setObject(i + 1, args.get(i));
@@ -193,7 +193,7 @@ class JdbcQueries implements ReadRepository {
                     T decoded = snapshots.decode(type, typeName, r.getString(1), r.getString(2));
                     entries.add(new NewestEntry<>(decoded, r.getLong(3)));
                 }
-                String nextCursor = entries.size() < q.limit() || entries.isEmpty()
+                String nextCursor = entries.size() < pageQuery.limit() || entries.isEmpty()
                         ? null
                         : entries.get(entries.size() - 1).cursor();
                 return new NewestPage<>(List.copyOf(entries), nextCursor);
@@ -203,43 +203,44 @@ class JdbcQueries implements ReadRepository {
         }
     }
     @Override
-    public List<String> searchCatalogIds(CatalogQuery q) {
+    public List<String> searchCatalogIds(CatalogQuery catalogQuery) {
         StringBuilder sql = new StringBuilder(
                 "SELECT listing_id FROM catalog_projection WHERE listing_state='PUBLISHED' AND merchant_state='ACTIVE' AND (expires_at_ms IS NULL OR expires_at_ms>?)");
         var args = new ArrayList<Object>();
-        args.add(q.activeAt().toEpochMilli());
-        if (q.scene() != null) {
+        args.add(catalogQuery.activeAt().toEpochMilli());
+        if (catalogQuery.scene() != null) {
             sql.append(" AND scene=?");
-            args.add(q.scene());
+            args.add(catalogQuery.scene());
         }
-        if (q.category() != null) {
+        if (catalogQuery.category() != null) {
             sql.append(" AND category=?");
-            args.add(q.category());
+            args.add(catalogQuery.category());
         }
-        if (q.merchantId() != null) {
+        if (catalogQuery.merchantId() != null) {
             sql.append(" AND merchant_id=?");
-            args.add(q.merchantId());
+            args.add(catalogQuery.merchantId());
         }
-        if (q.spuId() != null) {
+        if (catalogQuery.spuId() != null) {
             sql.append(" AND spu_id=?");
-            args.add(q.spuId());
+            args.add(catalogQuery.spuId());
         }
-        if (q.saleMode() != null) {
+        if (catalogQuery.saleMode() != null) {
             sql.append(" AND sale_mode=?");
-            args.add(q.saleMode());
+            args.add(catalogQuery.saleMode());
         }
-        if (q.keyword() != null) {
-            String escaped = "%" + q.keyword().replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%";
+        if (catalogQuery.keyword() != null) {
+            String escaped = "%" + catalogQuery.keyword().replace("!", "!!").replace("%", "!%").replace("_", "!_")
+                    + "%";
             sql.append(" AND (title LIKE ? ESCAPE '!' OR sku_code LIKE ? ESCAPE '!')");
             args.add(escaped);
             args.add(escaped);
         }
-        if (q.afterId() != null) {
+        if (catalogQuery.afterId() != null) {
             sql.append(" AND listing_id>?");
-            args.add(q.afterId());
+            args.add(catalogQuery.afterId());
         }
         sql.append(" ORDER BY listing_id LIMIT ?");
-        args.add(q.limit());
+        args.add(catalogQuery.limit());
         try (var p = connection.prepareStatement(sql.toString())) {
             for (int i = 0; i < args.size(); i++)
                 p.setObject(i + 1, args.get(i));

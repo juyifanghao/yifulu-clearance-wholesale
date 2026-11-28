@@ -1,4 +1,4 @@
-"""Prepare or apply a reviewed Case rename plan against this checkout's resolved Java declarations."""
+"""Prepare or apply a reviewed production rename plan against this checkout's resolved Java declarations."""
 import argparse
 import csv
 import hashlib

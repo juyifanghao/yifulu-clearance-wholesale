@@ -40,8 +40,15 @@ public final class SourceInventory {
             this.index = index;
         }
         boolean editable() {
-            return declaration.file.startsWith("market-case/src/main/") && switch (kind) {
-                case "FIELD" -> element.getModifiers().contains(Modifier.PRIVATE);
+            if (!productionSource(declaration.file))
+                return false;
+            if (kind.equals("PARAMETER") && element.getEnclosingElement() instanceof ExecutableElement method
+                    && method.getKind() == ElementKind.CONSTRUCTOR
+                    && method.getEnclosingElement().getKind() == ElementKind.RECORD)
+                return false;
+            return switch (kind) {
+                case "FIELD" -> element.getModifiers().contains(Modifier.PRIVATE)
+                        || element.getEnclosingElement().getModifiers().contains(Modifier.PRIVATE);
                 case "PARAMETER", "LOCAL_VARIABLE", "RESOURCE_VARIABLE", "EXCEPTION_PARAMETER", "BINDING_VARIABLE" ->
                     true;
                 default -> false;
@@ -52,6 +59,10 @@ public final class SourceInventory {
     SourceInventory(Trees trees, Path output) throws Exception {
         this.trees = trees;
         this.output = output;
+    }
+
+    static boolean productionSource(String file) {
+        return file.startsWith("market-") && file.contains("/src/main/java/");
     }
 
     static String context(String qualified) {
@@ -111,7 +122,7 @@ public final class SourceInventory {
                 owner += "#" + method;
             int pos = start(t);
             int nameEnd = pos;
-            if (t instanceof VariableTree variable && file.startsWith("market-case/src/main/")) {
+            if (t instanceof VariableTree variable && productionSource(file)) {
                 // Limit token lookup to the declaration head. Bind every use through javac below.
                 int limit = variable.getInitializer() == null ? end(t) : start(variable.getInitializer());
                 if (limit >= pos) {
