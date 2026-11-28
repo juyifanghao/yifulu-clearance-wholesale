@@ -12,6 +12,8 @@ import com.yifulu.market.domain.inventory.InventoryItem;
 import com.yifulu.market.domain.operations.Records;
 import com.yifulu.market.domain.payment.RefundOrder;
 import com.yifulu.market.domain.quotation.Quotation;
+import com.yifulu.market.domain.catalog.CatalogReadRepository;
+import com.yifulu.market.domain.catalog.CatalogUnitOfWork;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.domain.trade.OrderLine;
 import com.yifulu.market.domain.trade.RefundBudget;
@@ -59,8 +61,8 @@ public final class Round4TradeAuthVerification {
         });
     }
 
-    private static UnitOfWork trackingUow(UnitOfWork delegate, List<List<String>> txLocks) {
-        return new UnitOfWork() {
+    private static CatalogUnitOfWork trackingUow(CatalogUnitOfWork delegate, List<List<String>> txLocks) {
+        return new CatalogUnitOfWork() {
             @Override
             public <T> T transact(Function<Repository, T> work) {
                 var current = new ArrayList<String>();
@@ -72,8 +74,8 @@ public final class Round4TradeAuthVerification {
             }
 
             @Override
-            public <T> T readOnly(Function<ReadRepository, T> work) {
-                return delegate.readOnly(work);
+            public <T> T readCatalog(Function<CatalogReadRepository, T> work) {
+                return delegate.readCatalog(work);
             }
 
             @Override
