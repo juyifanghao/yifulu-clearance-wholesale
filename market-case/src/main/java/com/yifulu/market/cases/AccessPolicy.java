@@ -203,7 +203,7 @@ public final class AccessPolicy {
             return false;
         user(tx, actor);
         return tx.find(Supplier.class, supplierId)
-                .map(s -> s.active() && s.hasMember(actor.userId()))
+                .map(supplier -> supplier.active() && supplier.hasMember(actor.userId()))
                 .orElse(false);
     }
 

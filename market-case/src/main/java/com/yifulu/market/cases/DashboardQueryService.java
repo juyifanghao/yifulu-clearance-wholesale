@@ -16,19 +16,19 @@ import static com.yifulu.market.types.BusinessException.require;
 
 /** 平台和商家经营看板的只读聚合。 */
 public final class DashboardQueryService {
-    private final CaseSupport s;
+    private final CaseSupport caseSupport;
 
     public DashboardQueryService(CaseSupport support) {
-        this.s = support;
+        this.caseSupport = support;
     }
 
     public Map<String, Object> dashboard(Actor actor, String scope, String merchantId, String window) {
-        return s.uow.readOnly(tx -> {
-            s.user(tx, actor);
+        return caseSupport.uow.readOnly(tx -> {
+            caseSupport.user(tx, actor);
             String selectedScope = scope == null || scope.isBlank() ? "platform" : scope;
             require(Set.of("platform", "merchant").contains(selectedScope), "INVALID_DASHBOARD_SCOPE");
             String selectedWindow = window == null || window.isBlank() ? "7d" : window;
-            Instant now = s.now();
+            Instant now = caseSupport.now();
             Instant windowStart = switch (selectedWindow) {
                 case "24h" -> now.minusSeconds(86400);
                 case "7d" -> now.minusSeconds(7L * 86400);
@@ -38,10 +38,10 @@ public final class DashboardQueryService {
             };
             String filterMerchant = null;
             if (selectedScope.equals("platform")) {
-                require(!s.platformPermissions(tx, actor).isEmpty(), "FORBIDDEN");
+                require(!caseSupport.platformPermissions(tx, actor).isEmpty(), "FORBIDDEN");
             } else {
                 filterMerchant = Checks.text(merchantId, "MERCHANT", 80);
-                require(!s.merchantPermissions(tx, actor, filterMerchant).isEmpty(), "FORBIDDEN");
+                require(!caseSupport.merchantPermissions(tx, actor, filterMerchant).isEmpty(), "FORBIDDEN");
             }
             var orders = scanAll(tx, TradeOrder.class, filterMerchant, null);
             var paidPayments = scanAll(tx, PaymentOrder.class, filterMerchant, "SUCCEEDED");

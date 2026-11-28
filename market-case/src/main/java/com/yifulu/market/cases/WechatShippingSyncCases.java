@@ -18,11 +18,11 @@ import static com.yifulu.market.types.BusinessException.require;
  */
 public final class WechatShippingSyncCases {
     private static final Actor SYSTEM = new Actor("system-wechat-shipping");
-    private final CaseSupport s;
+    private final CaseSupport caseSupport;
     private final WechatShippingPort port;
 
     public WechatShippingSyncCases(CaseSupport support, WechatShippingPort port) {
-        this.s = support;
+        this.caseSupport = support;
         this.port = port;
     }
 
@@ -53,7 +53,8 @@ public final class WechatShippingSyncCases {
                 var existing = existingOpt.get();
                 if (!existing.expressCompany().equals(expressCompany)
                         || !existing.trackingNo().equals(shipment.trackingNo())) {
-                    var updated = existing.updateCorrectedTracking(expressCompany, shipment.trackingNo(), s.now());
+                    var updated = existing.updateCorrectedTracking(expressCompany, shipment.trackingNo(),
+                            caseSupport.now());
                     tx.save(updated, existing.version());
                 }
             }
@@ -63,7 +64,9 @@ public final class WechatShippingSyncCases {
         var paymentOpt = tx.find(PaymentOrder.class, "pay_" + shipment.orderId());
         int logisticsType = shipment.method() == DeliveryMethod.PICKUP ? 4 : 1;
         String paymentId = paymentOpt.map(PaymentOrder::id).orElse("");
-        String txId = paymentOpt.map(p -> p.providerTradeNo() == null ? "" : p.providerTradeNo()).orElse("");
+        String txId = paymentOpt
+                .map(paymentOrder -> paymentOrder.providerTradeNo() == null ? "" : paymentOrder.providerTradeNo())
+                .orElse("");
         String snapshottedOpenId = paymentOpt.map(PaymentOrder::payerOpenId).filter(v -> !v.isBlank()).orElse("");
         if (snapshottedOpenId.isEmpty()) {
             snapshottedOpenId = tx.find(UserAccount.class, shipment.ownerId())
@@ -94,7 +97,7 @@ public final class WechatShippingSyncCases {
         var sync = new WechatShippingSync(
                 syncId, 0, shipment.ownerId(), shipment.merchantId(), shipment.orderId(), shipment.id(),
                 paymentId, txId, logisticsType, expressCompany, shipment.trackingNo(),
-                initialState, 0, note, "", s.now(), null, s.now(), snapshottedOpenId);
+                initialState, 0, note, "", caseSupport.now(), null, caseSupport.now(), snapshottedOpenId);
         tx.save(sync, -1);
     }
 
@@ -111,7 +114,7 @@ public final class WechatShippingSyncCases {
         failedCursor = collectDueCandidates("FAILED", failedCursor, candidates);
 
         for (var item : candidates) {
-            PreparedUpload prepared = s.uow.readOnly(tx -> prepareUpload(tx, item.id()));
+            PreparedUpload prepared = caseSupport.uow.readOnly(tx -> prepareUpload(tx, item.id()));
             if (prepared == null) {
                 skipped++;
                 continue;
@@ -119,13 +122,13 @@ public final class WechatShippingSyncCases {
             try {
                 var result = port.upload(prepared.command());
                 if (result.accepted()) {
-                    s.uow.transact(tx -> {
+                    caseSupport.uow.transact(tx -> {
                         var current = tx.getForUpdate(WechatShippingSync.class, item.id());
                         if (!Set.of("PENDING", "FAILED").contains(current.state()))
                             return null;
-                        var next = current.markSynced(result.providerTraceId(), s.now());
+                        var next = current.markSynced(result.providerTraceId(), caseSupport.now());
                         tx.save(next, current.version());
-                        s.emit(tx, SYSTEM, "WechatShippingSynced", next);
+                        caseSupport.emit(tx, SYSTEM, "WechatShippingSynced", next);
                         return null;
                     });
                     synced++;
@@ -142,22 +145,22 @@ public final class WechatShippingSyncCases {
         return Map.of("synced", synced, "failed", failed, "skipped", skipped);
     }
 
-    public WechatShippingSync retry(Actor a, String key, Commands.WechatShippingRetry c) {
-        return s.write(a, "RetryWechatShippingSync", key, c, WechatShippingSync.class,
-                tx -> s.platform(tx, a, "platform.payment.verify"),
+    public WechatShippingSync retry(Actor financeOperator, String key, Commands.WechatShippingRetry command) {
+        return caseSupport.write(financeOperator, "RetryWechatShippingSync", key, command, WechatShippingSync.class,
+                tx -> caseSupport.platform(tx, financeOperator, "platform.payment.verify"),
                 tx -> {
                     require(configured(), "WECHAT_SHIPPING_NOT_CONFIGURED");
                     var current = tx.getForUpdate(WechatShippingSync.class,
-                            Checks.text(c.syncId(), "WECHAT_SHIPPING_SYNC", 100));
-                    var reset = current.resetForRetry(s.now());
+                            Checks.text(command.syncId(), "WECHAT_SHIPPING_SYNC", 100));
+                    var reset = current.resetForRetry(caseSupport.now());
                     tx.save(reset, current.version());
-                    s.emit(tx, a, "WechatShippingRetryQueued", reset);
+                    caseSupport.emit(tx, financeOperator, "WechatShippingRetryQueued", reset);
                     return reset;
                 });
     }
 
     private String collectDueCandidates(String state, String startCursor, List<WechatShippingSync> out) {
-        return s.uow.readOnly(tx -> {
+        return caseSupport.uow.readOnly(tx -> {
             String cursor = startCursor;
             int scanned = 0;
             int dueCount = 0;
@@ -169,7 +172,7 @@ public final class WechatShippingSyncCases {
                 scanned += page.size();
                 for (var item : page) {
                     cursor = item.id();
-                    if (!item.nextAttemptAt().isAfter(s.now())) {
+                    if (!item.nextAttemptAt().isAfter(caseSupport.now())) {
                         out.add(item);
                         if (++dueCount >= 50) {
                             return cursor;
@@ -191,7 +194,7 @@ public final class WechatShippingSyncCases {
         if (syncOpt.isEmpty())
             return null;
         var sync = syncOpt.get();
-        if (!Set.of("PENDING", "FAILED").contains(sync.state()) || sync.nextAttemptAt().isAfter(s.now()))
+        if (!Set.of("PENDING", "FAILED").contains(sync.state()) || sync.nextAttemptAt().isAfter(caseSupport.now()))
             return null;
         var order = tx.get(TradeOrder.class, sync.orderId());
         var buyer = tx.get(UserAccount.class, sync.buyerUserId());
@@ -240,18 +243,18 @@ public final class WechatShippingSyncCases {
         return new PreparedUpload(new WechatShippingPort.UploadCommand(
                 order.id(), sync.shipmentId(), sync.transactionId(), payerOpenId,
                 sync.logisticsType(), sync.expressCompany(), sync.trackingNo(),
-                itemDesc, maskedPhone, allDelivered, splitDelivery, s.now()));
+                itemDesc, maskedPhone, allDelivered, splitDelivery, caseSupport.now()));
     }
 
     private void recordFailure(String syncId, String error) {
-        s.uow.transact(tx -> {
+        caseSupport.uow.transact(tx -> {
             var current = tx.getForUpdate(WechatShippingSync.class, syncId);
             if (!Set.of("PENDING", "FAILED").contains(current.state()))
                 return null;
-            var next = current.markFailed(error, s.now());
+            var next = current.markFailed(error, caseSupport.now());
             tx.save(next, current.version());
             if (next.state().equals("DEAD")) {
-                s.emit(tx, SYSTEM, "WechatShippingSyncDead", next);
+                caseSupport.emit(tx, SYSTEM, "WechatShippingSyncDead", next);
             }
             return null;
         });
