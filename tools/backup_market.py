@@ -216,6 +216,21 @@ def write_mysql_defaults_file(path: Path, host: str, port: int, user: str, passw
         fh.write(content)
 
 
+def verify_dump_footer(path: Path, stderr_size: int) -> None:
+    with path.open("rb") as dump:
+        size = dump.seek(0, os.SEEK_END)
+        if size == 0:
+            raise RuntimeError("mysqldump produced an empty SQL dump")
+        dump.seek(max(0, size - 1024))
+        tail = dump.read(1024)
+    if not re.search(rb"(?:^|\n)-- Dump completed on \d{4}-\d{2}-\d{2} +\d{1,2}:\d{2}:\d{2}\r?\n\Z", tail):
+        ending = "CRLF" if tail.endswith(b"\r\n") else "LF" if tail.endswith(b"\n") else "unterminated"
+        raise RuntimeError(
+            f"mysqldump output missing complete final 'Dump completed' line "
+            f"(exit=0, bytes={size}, tailBytes={len(tail)}, ending={ending}, stderrBytes={stderr_size})"
+        )
+
+
 def archive_private_evidence(evidence_dir: Path, tar_gz_path: Path) -> dict[str, dict[str, int | str]]:
     if evidence_dir.is_symlink():
         raise ValueError(f"Symlink evidence directory rejected: {evidence_dir}")
@@ -364,28 +379,16 @@ def main() -> int:
             "--set-gtid-purged=OFF",
             "--routines",
             "--triggers",
+            "--comments",
+            "--dump-date",
+            f"--result-file={sql_dump_path}",
             database,
         ]
-        with sql_dump_path.open("wb") as dump_out:
-            dump_res = subprocess.run(
-                dump_cmd,
-                stdout=dump_out,
-                stderr=subprocess.PIPE,
-                check=False,
-            )
+        dump_res = subprocess.run(dump_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, check=False)
         if dump_res.returncode != 0:
             err_msg = dump_res.stderr.decode("utf-8", errors="replace").strip()
             raise RuntimeError(f"mysqldump failed (exit={dump_res.returncode}): {err_msg}")
-        if not sql_dump_path.is_file():
-            raise RuntimeError("mysqldump produced an empty SQL dump")
-        dump_size = sql_dump_path.stat().st_size
-        if dump_size == 0:
-            raise RuntimeError("mysqldump produced an empty SQL dump")
-        with sql_dump_path.open("rb") as f:
-            f.seek(max(0, dump_size - 1024))
-            tail_bytes = f.read(1024).decode("utf-8", errors="replace")
-        if "Dump completed" not in tail_bytes:
-            raise RuntimeError("mysqldump output missing 'Dump completed' footer")
+        verify_dump_footer(sql_dump_path, len(dump_res.stderr))
 
         evidence_tar_path = stage_dir / "private-evidence.tar.gz"
         evidence_inventory = archive_private_evidence(evidence_dir, evidence_tar_path)
