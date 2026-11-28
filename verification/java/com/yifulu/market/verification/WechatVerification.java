@@ -6,6 +6,7 @@ import com.yifulu.market.infrastructure.gateway.dto.GatewayHttpResponse;
 import com.yifulu.market.infrastructure.gateway.dto.WechatPayWireResponse;
 import com.yifulu.market.infrastructure.gateway.wechat.WechatV3Crypto;
 import com.yifulu.market.infrastructure.gateway.wechat.WechatV3Gateway;
+import com.yifulu.market.infrastructure.adapter.repository.TransactionalPaymentReservationRepository;
 import com.yifulu.market.api.Transport.Request;
 import com.yifulu.market.cases.*;
 import com.yifulu.market.domain.aftersales.AfterSalesCase;
@@ -184,7 +185,7 @@ public final class WechatVerification {
     record Sim(Path file, WechatPaySimulator port, PaymentCases pay, WechatPaymentCases wx) {}
     static Sim sim(Fixture f, Path file) {
         var port = new WechatPaySimulator(file, JSON, f.time);
-        var pay = new PaymentCases(f.s, port);
+        var pay = new PaymentCases(f.s, port, TransactionalPaymentReservationRepository::new);
         return new Sim(file, port, pay, new WechatPaymentCases(f.s, pay, f.after, port));
     }
     static Sim sim(Fixture f) {
@@ -355,7 +356,7 @@ public final class WechatVerification {
         test("W014_prepay_does_not_mark_paid", f -> {
             wechatUser(f);
             var port = new FakePort();
-            var pay = new PaymentCases(f.s, port);
+            var pay = new PaymentCases(f.s, port, TransactionalPaymentReservationRepository::new);
             var wx = new WechatPaymentCases(f.s, pay, f.after, port);
             var o = f.order(f.offer(1, 1, 10).id(), 1);
             var p = pay.create(BUYER, f.key(), new Commands.PaymentCreate(o.id(), "WECHAT"));
@@ -365,7 +366,7 @@ public final class WechatVerification {
         test("W015_verified_fact_replay_once", f -> {
             wechatUser(f);
             var port = new FakePort();
-            var pay = new PaymentCases(f.s, port);
+            var pay = new PaymentCases(f.s, port, TransactionalPaymentReservationRepository::new);
             var wx = new WechatPaymentCases(f.s, pay, f.after, port);
             var o = f.order(f.offer(1, 1, 10).id(), 1);
             var p = pay.create(BUYER, f.key(), new Commands.PaymentCreate(o.id(), "WECHAT"));
@@ -378,7 +379,7 @@ public final class WechatVerification {
         test("W016_wrong_payer_rejected", f -> {
             wechatUser(f);
             var port = new FakePort();
-            var pay = new PaymentCases(f.s, port);
+            var pay = new PaymentCases(f.s, port, TransactionalPaymentReservationRepository::new);
             var wx = new WechatPaymentCases(f.s, pay, f.after, port);
             var o = f.order(f.offer(1, 1, 10).id(), 1);
             var p = pay.create(BUYER, f.key(), new Commands.PaymentCreate(o.id(), "WECHAT"));
@@ -392,7 +393,7 @@ public final class WechatVerification {
             wechatUser(f);
             var port = new FakePort();
             port.unknown = true;
-            var pay = new PaymentCases(f.s, port);
+            var pay = new PaymentCases(f.s, port, TransactionalPaymentReservationRepository::new);
             var wx = new WechatPaymentCases(f.s, pay, f.after, port);
             var o = f.order(f.offer(1, 1, 10).id(), 1);
             var p = pay.create(BUYER, f.key(), new Commands.PaymentCreate(o.id(), "WECHAT"));
@@ -402,7 +403,7 @@ public final class WechatVerification {
         test("W018_provider_close_before_stock_release", f -> {
             wechatUser(f);
             var port = new FakePort();
-            var pay = new PaymentCases(f.s, port);
+            var pay = new PaymentCases(f.s, port, TransactionalPaymentReservationRepository::new);
             var wx = new WechatPaymentCases(f.s, pay, f.after, port);
             var o = f.order(f.offer(1, 1, 10).id(), 1);
             var p = pay.create(BUYER, f.key(), new Commands.PaymentCreate(o.id(), "WECHAT"));
@@ -415,7 +416,7 @@ public final class WechatVerification {
         test("W019_refund_processing_not_success_then_callback", f -> {
             wechatUser(f);
             var port = new FakePort();
-            var pay = new PaymentCases(f.s, port);
+            var pay = new PaymentCases(f.s, port, TransactionalPaymentReservationRepository::new);
             var wx = new WechatPaymentCases(f.s, pay, f.after, port);
             var o = f.order(f.offer(1, 1, 10).id(), 1);
             var p = pay.create(BUYER, f.key(), new Commands.PaymentCreate(o.id(), "WECHAT"));
@@ -666,7 +667,7 @@ public final class WechatVerification {
         });
         test("W033_real_port_unchanged_login_required_and_no_sim_trigger", f -> {
             var port = new FakePort();
-            var pay = new PaymentCases(f.s, port);
+            var pay = new PaymentCases(f.s, port, TransactionalPaymentReservationRepository::new);
             var wx = new WechatPaymentCases(f.s, pay, f.after, port);
             yes(!wx.simulator());
             var o = f.order(f.offer(1, 1, 10).id(), 1);
@@ -694,7 +695,7 @@ public final class WechatVerification {
         test("W035_p0_refund_maker_checker_sweep_isolation_5xx_and_time_expire", f -> {
             wechatUser(f);
             var port = new FakePort();
-            var pay = new PaymentCases(f.s, port);
+            var pay = new PaymentCases(f.s, port, TransactionalPaymentReservationRepository::new);
             var wx = new WechatPaymentCases(f.s, pay, f.after, port);
             var o = f.order(f.offer(1, 1, 10).id(), 1);
             var p = pay.create(BUYER, f.key(), new Commands.PaymentCreate(o.id(), "WECHAT"));
@@ -735,7 +736,7 @@ public final class WechatVerification {
         test("W036_pr50_wechat_late_payment_and_legacy_timeline_dual_finance_maker_checker", f -> {
             wechatUser(f);
             var port = new FakePort();
-            var pay = new PaymentCases(f.s, port);
+            var pay = new PaymentCases(f.s, port, TransactionalPaymentReservationRepository::new);
             var wx = new WechatPaymentCases(f.s, pay, f.after, port);
             var offer = f.offer(1, 1, 10);
             var lateOrd = f.order(offer.id(), 1);
@@ -772,7 +773,7 @@ public final class WechatVerification {
             var wireRef = new AtomicReference<WechatV3Gateway.Wire>();
             var gw = new WechatV3Gateway(List.of(account), Map.of("WX_KEY", APIKEY, "WECHAT_APP_ID", "wx-new"), JSON,
                     f.time, (m, path, h, b) -> wireRef.get().send(m, path, h, b));
-            var pay = new PaymentCases(f.s, gw);
+            var pay = new PaymentCases(f.s, gw, TransactionalPaymentReservationRepository::new);
             var wx = new WechatPaymentCases(f.s, pay, f.after, gw);
             var jobs = new ReliabilityJobs(f.s, pay);
             yes(!wx.simulator());
@@ -961,7 +962,7 @@ public final class WechatVerification {
             var wireRef = new AtomicReference<WechatV3Gateway.Wire>();
             var gw = new WechatV3Gateway(List.of(account), Map.of("WX_KEY", APIKEY, "WECHAT_APP_ID", "wx-new"), JSON,
                     f.time, (m, path, h, b) -> wireRef.get().send(m, path, h, b));
-            var pay = new PaymentCases(f.s, gw);
+            var pay = new PaymentCases(f.s, gw, TransactionalPaymentReservationRepository::new);
             var wx = new WechatPaymentCases(f.s, pay, f.after, gw);
             BiFunction<Integer, String, WechatPayWireResponse> signedAtClock = (status, body) -> {
                 String ts = Long.toString(f.time.instant().getEpochSecond());
@@ -1151,7 +1152,7 @@ public final class WechatVerification {
                 var wireRef = new AtomicReference<WechatV3Gateway.Wire>();
                 var gw = new WechatV3Gateway(List.of(certAccount), Map.of("WX_KEY", APIKEY, "WECHAT_APP_ID", "wx-new"),
                         JSON, f.time, (m, path, h, b) -> wireRef.get().send(m, path, h, b));
-                var pay = new PaymentCases(f.s, gw);
+                var pay = new PaymentCases(f.s, gw, TransactionalPaymentReservationRepository::new);
                 var wx = new WechatPaymentCases(f.s, pay, f.after, gw);
 
                 BiFunction<Integer, String, WechatPayWireResponse> signedAtClock = (status, body) -> {
@@ -1254,7 +1255,7 @@ public final class WechatVerification {
         test("W040_pr61_terminal_abnormal_closed_refund_exit_and_maker_checker_http", f -> {
             wechatUser(f);
             var port = new FakePort();
-            var pay = new PaymentCases(f.s, port);
+            var pay = new PaymentCases(f.s, port, TransactionalPaymentReservationRepository::new);
             var wx = new WechatPaymentCases(f.s, pay, f.after, port);
             var router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs,
                     f.commands);
@@ -1302,10 +1303,18 @@ public final class WechatVerification {
             var ref = f.after.requestRefund(finMaker, f.key(), new Commands.AfterSalesId(as.id()));
 
             // 1) Network timeout -> UNKNOWN: manual offline resolve MUST be rejected (REFUND_NOT_ABNORMAL)
+            var requests = new ArrayList<String>();
+            var queryError = new AtomicReference<>("WECHAT_HTTP_502");
             var timeoutRefPort = new FakePort() {
                 @Override
                 public RefundFact refund(RefundRequest r) {
+                    requests.add("send:" + r.outRefundNo());
                     throw new BusinessException("WECHAT_RESULT_UNKNOWN");
+                }
+                @Override
+                public RefundFact queryRefund(String merchant, String payee, String refundNo) {
+                    requests.add("query:" + refundNo);
+                    throw new BusinessException(queryError.get());
                 }
             };
             var wxTimeout = new WechatPaymentCases(f.s, pay, f.after, timeoutRefPort);
@@ -1313,6 +1322,16 @@ public final class WechatVerification {
             eq(f.get(RefundOrder.class, ref.id()).state(), "UNKNOWN");
             reject("REFUND_NOT_ABNORMAL", () -> wx.resolveAbnormalRefund(
                     finChecker, f.key(), ref.id(), "OFFLINE-PREMATURE", ref.amountCents(), f.time.instant()));
+
+            String originalRefundNo = f.s.security.hash(ref.id()).substring(0, 32);
+            eq(wxTimeout.sweep().get("failures"), 1);
+            eq(requests, List.of("send:" + originalRefundNo, "query:" + originalRefundNo));
+            queryError.set("WECHAT_HTTP_404");
+            eq(wxTimeout.sweep().get("failures"), 1);
+            eq(requests, List.of("send:" + originalRefundNo, "query:" + originalRefundNo,
+                    "query:" + originalRefundNo, "send:" + originalRefundNo));
+            eq(f.get(RefundOrder.class, ref.id()).state(), "UNKNOWN");
+            eq(f.get(PaymentOrder.class, p.id()).refundedCents(), 0L);
 
             // 2) WeChat queryRefund returns ABNORMAL -> transitions to ABNORMAL, emits WechatRefundAbnormal, alerts sweep
             port.refund = new WechatPayPort.RefundFact(p.merchantId(), p.payeeRef(),
@@ -1422,7 +1441,7 @@ public final class WechatVerification {
             jobsWithShip.attachWechatShipping(shippingCases);
 
             var port = new FakePort();
-            var pay = new PaymentCases(f.s, port);
+            var pay = new PaymentCases(f.s, port, TransactionalPaymentReservationRepository::new);
             var wx = new WechatPaymentCases(f.s, pay, f.after, port);
 
             var delBuyerCred = f.identity.register("w041_del_" + UUID.randomUUID().toString().substring(0, 6),
@@ -1572,8 +1591,12 @@ public final class WechatVerification {
                     @Override
                     public <T> T transact(Function<Repository, T> work) {
                         return f.db.transact(tx -> {
-                            work.apply(tx);
-                            throw new IllegalStateException("SIMULATED_COMMIT_FAILURE");
+                            T result = work.apply(tx);
+                            if (result instanceof Evidence evidence) {
+                                eq(Files.isRegularFile(blobDir.resolve(evidence.storageKey())), true);
+                                throw new IllegalStateException("SIMULATED_COMMIT_FAILURE");
+                            }
+                            return result;
                         });
                     }
                 };
@@ -1631,7 +1654,7 @@ public final class WechatVerification {
             jobsWithShip.attachWechatShipping(shippingCases);
 
             var port = new FakePort();
-            var pay = new PaymentCases(f.s, port);
+            var pay = new PaymentCases(f.s, port, TransactionalPaymentReservationRepository::new);
             var wx = new WechatPaymentCases(f.s, pay, f.after, port);
 
             var offer = f.offer(1, 1, 30);

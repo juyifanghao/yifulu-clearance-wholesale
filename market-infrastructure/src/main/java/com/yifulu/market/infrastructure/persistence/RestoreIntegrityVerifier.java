@@ -9,15 +9,20 @@ import com.yifulu.market.infrastructure.security.Crypto;
 import com.yifulu.market.infrastructure.storage.LocalBlobStore;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * S03 恢复完整性校验器：仅允许针对临时 {@code *_test} 恢复演练库运行，
@@ -28,7 +33,9 @@ public final class RestoreIntegrityVerifier {
             long totalSnapshotRows,
             long encryptedRows,
             long decodedAggregates,
-            long verifiedEvidenceBlobs) {}
+            long verifiedEvidenceBlobs,
+            List<String> unreferencedEvidenceFiles,
+            List<String> interruptedEvidenceFiles) {}
 
     private RestoreIntegrityVerifier() {
     }
@@ -53,6 +60,7 @@ public final class RestoreIntegrityVerifier {
         long encryptedRows;
         long decodedTotal = 0L;
         long verifiedBlobs = 0L;
+        Set<String> referencedKeys = new HashSet<>();
 
         try (Connection sharedConn = DriverManager.getConnection(jdbcUrl, dbUser, dbPassword)) {
             try (Statement st = sharedConn.createStatement()) {
@@ -98,6 +106,7 @@ public final class RestoreIntegrityVerifier {
                                     throw new IllegalStateException(
                                             "Restored evidence SHA-256 mismatch for " + ev.id());
                                 }
+                                referencedKeys.add(ev.storageKey());
                                 verifiedBlobs++;
                             }
                         }
@@ -114,7 +123,29 @@ public final class RestoreIntegrityVerifier {
             throw new IllegalStateException(
                     "Decoded aggregate count (" + decodedTotal + ") != aggregate_snapshot rows (" + totalRows + ")");
         }
-        return new VerificationReport(totalRows, encryptedRows, decodedTotal, verifiedBlobs);
+        // Only classify files after every authoritative row was decoded and its bytes verified.
+        // The restore operator supplies an offline copy. Never delete from this inventory.
+        List<String> unreferenced = new ArrayList<>();
+        List<String> interrupted = new ArrayList<>();
+        if (!Files.isDirectory(evidenceDir, LinkOption.NOFOLLOW_LINKS))
+            throw new IllegalStateException("Expected an offline evidence directory");
+        try (var entries = Files.newDirectoryStream(evidenceDir)) {
+            for (Path entry : entries) {
+                String name = entry.getFileName().toString();
+                if (!name.matches("file_[0-9a-f]{32}\\.(bin|part)"))
+                    continue;
+                if (!Files.isRegularFile(entry, LinkOption.NOFOLLOW_LINKS))
+                    throw new IllegalStateException("Expected regular evidence file: " + name);
+                if (name.endsWith(".part"))
+                    interrupted.add(name);
+                else if (!referencedKeys.contains(name))
+                    unreferenced.add(name);
+            }
+        }
+        unreferenced.sort(String::compareTo);
+        interrupted.sort(String::compareTo);
+        return new VerificationReport(totalRows, encryptedRows, decodedTotal, verifiedBlobs,
+                List.copyOf(unreferenced), List.copyOf(interrupted));
     }
 
     private static Connection nonClosingConnection(Connection delegate) {
@@ -163,8 +194,10 @@ public final class RestoreIntegrityVerifier {
         out.put("status", "VERIFIED");
         out.put("totalSnapshotRows", report.totalSnapshotRows());
         out.put("encryptedRows", report.encryptedRows());
-        out.put("decodedAggregates", report.verifiedEvidenceBlobs() >= 0 ? report.decodedAggregates() : 0L);
+        out.put("decodedAggregates", report.decodedAggregates());
         out.put("verifiedEvidenceBlobs", report.verifiedEvidenceBlobs());
+        out.put("unreferencedEvidenceFiles", report.unreferencedEvidenceFiles());
+        out.put("interruptedEvidenceFiles", report.interruptedEvidenceFiles());
         System.out.println(new RecordJsonCodec().encode(out));
     }
 }
