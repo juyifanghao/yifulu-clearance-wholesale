@@ -7,6 +7,8 @@ import com.yifulu.market.domain.wholesale.*;
 import com.yifulu.market.domain.inventory.*;
 import com.yifulu.market.domain.quotation.*;
 import com.yifulu.market.domain.trade.*;
+import com.yifulu.market.domain.trade.service.CheckoutPricing;
+import com.yifulu.market.domain.trade.service.CheckoutFreight;
 import com.yifulu.market.types.*;
 import java.time.Instant;
 import java.util.*;
@@ -49,7 +51,7 @@ public final class CheckoutCases {
             versions.put("merchant:" + merchantId, merchant.version());
             var lines = new ArrayList<OrderLine>();
             var pricing = new ArrayList<LinePricing>();
-            var freightCentsByProductId = new TreeMap<String, Long>();
+            var freight = new CheckoutFreight();
             Instant expiry = caseSupport.now().plus(caseSupport.settings.quoteTtl());
             if (scene.equals("CLEARANCE")) {
                 require(sortedSelections.size() == 1, "ONE_CLEARANCE_LOT_PER_ORDER");
@@ -67,37 +69,27 @@ public final class CheckoutCases {
                     require(supplier.merchantId().equals(merchantId) && supplier.active(), "SUPPLIER_DISABLED");
                 }
                 long goodsTotalCents = lot.total(selection.quantity());
-                String pricingBasis = lot.saleMode().equals("TAKE_ALL") ? "LOT_TOTAL" : "PIECE_PRICE";
                 String quotationId = selection.quotationId() == null ? "" : selection.quotationId();
                 if (!quotationId.isBlank()) {
                     var quotation = tx.get(Quotation.class, quotationId);
                     quotation.validate(actor.userId(), lot.id(), lot.version(), lot.saleMode(), selection.quantity(),
                             caseSupport.now());
                     goodsTotalCents = quotation.goodsTotalCents();
-                    pricingBasis = "NEGOTIATED_GOODS_TOTAL";
                     versions.put("quotation:" + quotation.id(), quotation.version());
                     if (quotation.expiresAt().isBefore(expiry))
                         expiry = quotation.expiresAt();
                 }
                 if (lot.expiresAt().isBefore(expiry))
                     expiry = lot.expiresAt();
-                lines.add(new OrderLine(lot.id(), listing.id(), lot.id(), lot.version(), lot.title(),
-                        selection.quantity(),
-                        goodsTotalCents, pricingBasis, caseSupport.codec.encode(lot.publicDisclosureMap()), quotationId,
-                        lot.fulfillmentMode(),
-                        lot.supplierId(), lot.supplierSkuCode(), lot.supplierCostCents()));
-                String pricingExplanation = !quotationId.isBlank()
-                        ? "清仓议价单 " + quotationId + " 锁定商品总价 " + goodsTotalCents + " 分（原挂牌价 " + lot.unitOrLotPriceCents()
-                                + " 分）"
-                        : lot.saleMode().equals("TAKE_ALL")
-                                ? "清仓整批一口价（固定1批，包含全部资产明细，不按资产件数相乘）"
-                                : "清仓按件计价：单价 " + lot.unitOrLotPriceCents() + " 分 × " + selection.quantity() + " 件";
-                pricing.add(new LinePricing(lot.id(), listing.id(), "CLEARANCE", pricingBasis, selection.quantity(), 1,
-                        1, 1,
-                        lot.unitOrLotPriceCents(), goodsTotalCents, "", false, pricingExplanation));
+                var line = new OrderLine(lot.id(), listing.id(), lot.id(), lot.version(), lot.title(),
+                        selection.quantity(), goodsTotalCents, CheckoutPricing.clearanceBasis(lot, quotationId),
+                        caseSupport.codec.encode(lot.publicDisclosureMap()), quotationId, lot.fulfillmentMode(),
+                        lot.supplierId(), lot.supplierSkuCode(), lot.supplierCostCents());
+                lines.add(line);
+                pricing.add(CheckoutPricing.clearanceBreakdown(lot, line));
                 versions.put("clearance:" + lot.id(), lot.version());
                 versions.put("listing:" + listing.id(), listing.version());
-                freightCentsByProductId.put(lot.id(), lot.deliveryFeeCents());
+                freight.include(lot.id(), lot.deliveryFeeCents());
             } else {
                 var offers = new ArrayList<WholesaleOffer>();
                 var quantityByOfferId = new TreeMap<String, Integer>();
@@ -135,37 +127,18 @@ public final class CheckoutCases {
                 for (var offer : offers) {
                     int quantity = quantityByOfferId.get(offer.id());
                     boolean skuMinimumWaived = !offer.mixedGroupId().isBlank()
-                            && offersByMixedGroupId.get(offer.mixedGroupId()).size() >= 2
-                            && policiesByGroupId.get(offer.mixedGroupId()).waiveSkuMinimum();
+                            && policiesByGroupId.get(offer.mixedGroupId())
+                                    .waivesSkuMinimumFor(offersByMixedGroupId.get(offer.mixedGroupId()).size());
                     var tier = offer.matchedTier(quantity);
                     long unitPriceCents = offer.unitPrice(quantity, skuMinimumWaived);
-                    long lineTotalCents = new Money(unitPriceCents).multiply(quantity).cents();
-                    lines.add(
-                            new OrderLine(offer.id(), offer.id(), offer.id(), offer.version(), offer.title(), quantity,
-                                    lineTotalCents, "SKU_TIER_UNIT_" + unitPriceCents,
-                                    caseSupport.codec.encode(offer.publicDisclosureMap()), "",
-                                    offer.fulfillmentMode(), offer.supplierId(), offer.supplierSkuCode(),
-                                    offer.supplierCostCents()));
-                    String ruleCode = offer.mixedGroupId().isBlank()
-                            ? "TIER_STANDARD"
-                            : (skuMinimumWaived ? "TIER_MIXED_WAIVED" : "TIER_MIXED_GROUP");
-                    String pricingExplanation = "命中阶梯 >=" + tier.threshold() + offer.unit() + " 单价 " + unitPriceCents
-                            + " 分"
-                            + (offer.mixedGroupId().isBlank()
-                                    ? "（单SKU起批 " + offer.minOrderQty() + offer.unit() + "，步进 " + offer.purchaseStep()
-                                            + offer.unit() + "）"
-                                    : (skuMinimumWaived
-                                            ? "（混批组 " + offer.mixedGroupId() + " 达标并豁免单SKU起批 " + offer.minOrderQty()
-                                                    + offer.unit() + "，按步进 " + offer.purchaseStep() + offer.unit()
-                                                    + " 校验）"
-                                            : "（混批组 " + offer.mixedGroupId() + " 达标，单SKU仍须满足起批 " + offer.minOrderQty()
-                                                    + offer.unit() + " 与步进 " + offer.purchaseStep() + offer.unit()
-                                                    + "）"));
-                    pricing.add(new LinePricing(offer.id(), offer.id(), "WHOLESALE", ruleCode, quantity,
-                            offer.minOrderQty(),
-                            offer.purchaseStep(), tier.threshold(), unitPriceCents, lineTotalCents,
-                            offer.mixedGroupId(), skuMinimumWaived, pricingExplanation));
-                    freightCentsByProductId.merge(offer.spuId(), offer.deliveryFeeCents(), Math::max);
+                    long goodsCents = new Money(unitPriceCents).multiply(quantity).cents();
+                    var line = new OrderLine(offer.id(), offer.id(), offer.id(), offer.version(), offer.title(),
+                            quantity, goodsCents, "SKU_TIER_UNIT_" + unitPriceCents,
+                            caseSupport.codec.encode(offer.publicDisclosureMap()), "", offer.fulfillmentMode(),
+                            offer.supplierId(), offer.supplierSkuCode(), offer.supplierCostCents());
+                    lines.add(line);
+                    pricing.add(CheckoutPricing.wholesaleBreakdown(offer, line, tier, skuMinimumWaived));
+                    freight.include(offer.spuId(), offer.deliveryFeeCents());
                 }
             }
             for (var line : lines)
@@ -214,10 +187,7 @@ public final class CheckoutCases {
                         resolvedAddress);
             }
             long goodsTotalCents = lines.stream().mapToLong(OrderLine::goodsCents).reduce(0, Math::addExact);
-            // 工程基线：同 SPU 多规格取一次最高固定运费，不同 SPU 相加；自提运费为零。无隐含包邮/促销。
-            long freightCents = resolvedDelivery.method() == DeliveryMethod.PICKUP
-                    ? 0
-                    : freightCentsByProductId.values().stream().mapToLong(Long::longValue).reduce(0, Math::addExact);
+            long freightCents = freight.totalCents(resolvedDelivery.method());
             var quote = new CheckoutQuote(caseSupport.id("checkout"), 0, actor.userId(), merchantId, scene, lines,
                     pricing,
                     resolvedDelivery, goodsTotalCents, freightCents, Math.addExact(goodsTotalCents, freightCents),

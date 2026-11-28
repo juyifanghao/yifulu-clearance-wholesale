@@ -13,10 +13,14 @@ public record MixedBatchPolicy(String id, long version, String merchantId, Strin
         if (thresholdType.equals("QUANTITY"))
             Checks.text(quantityUnit, "MIXED_UNIT", 30);
     }
+    public boolean waivesSkuMinimumFor(int selectedOfferCount) {
+        return waiveSkuMinimum && selectedOfferCount >= 2;
+    }
+
     public void validate(List<WholesaleOffer> offers, Map<String, Integer> quantityByOfferId) {
         require(enabled, "MIXED_POLICY_DISABLED");
         require(!offers.isEmpty(), "EMPTY_MIXED_GROUP");
-        boolean skuMinimumWaived = waiveSkuMinimum && offers.size() >= 2;
+        boolean skuMinimumWaived = waivesSkuMinimumFor(offers.size());
         long groupThresholdTotal = 0;
         for (var offer : offers) {
             require(merchantId.equals(offer.merchantId()) && id.equals(offer.mixedGroupId()), "MIXED_GROUP_MISMATCH");

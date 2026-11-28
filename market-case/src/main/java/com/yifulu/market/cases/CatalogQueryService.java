@@ -404,9 +404,9 @@ public final class CatalogQueryService {
                     long subtotal = Math.multiplyExact(unitCents, item.quantity());
                     boolean waive = !offer.mixedGroupId().isBlank()
                             && Boolean.TRUE.equals(item.selected())
-                            && selectedGroupOffers.getOrDefault(offer.mixedGroupId(), List.of()).size() >= 2
                             && satisfiedPolicies.containsKey(offer.mixedGroupId())
-                            && satisfiedPolicies.get(offer.mixedGroupId()).waiveSkuMinimum();
+                            && satisfiedPolicies.get(offer.mixedGroupId()).waivesSkuMinimumFor(
+                                    selectedGroupOffers.getOrDefault(offer.mixedGroupId(), List.of()).size());
                     boolean sceneEnabled = s.settings.isSceneEnabled("WHOLESALE");
                     boolean sellerTypeAllowed = merchant.isPresent()
                             && s.settings.isSellerTypeAllowed(merchant.get().sellerType());
