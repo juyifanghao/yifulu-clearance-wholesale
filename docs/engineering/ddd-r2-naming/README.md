@@ -10,6 +10,16 @@
 
 同一分析器在改名前以非零退出并报告 63 条，格式化后复跑为 0。CI 继续通过既有交付入口执行门禁，检查所有生产 Java 的候选，沿用原跨度与严重度规则。扫描失败、命名违规或新增跨域依赖均导致失败。命名检查逐条应用于当前源码。
 
+## JDBC、支付与 API 试合并
+
+独立临时检出合并了 JDBC `364e726`、支付 `3926004` 和 API `e347345`，得到 `78506c2`。这三个功能头的组合单独执行了 Maven test 和全生产 Java 门禁。该组合源于 `e25b22d`，没有包含两个命名切片。正式集成时需按下节在实际 HEAD 上重扫。
+
+[新增生产文件覆盖表](merge-preview-coverage.tsv) 登记了 20 个新增 Java 文件的声明数和改名前 P2/P3 数量。10 项在 `JdbcQueries`、`JdbcRepository`、`JdbcCatalogProjection`，4 项在 `SupplierDispatchSettlement`。支付领域服务、其仓储接口和适配器，以及新 API DTO、请求/响应映射与历史快照类在本规则下均为 0。结算辅助类的两个 `recordingActor` 分别随付款创建、退款同步的代发事件落款。
+
+[14 项试合并改名计划](merge-preview-plan.tsv) 绑定完整文件摘要、所属声明、类型和 ordinal，附原始行号、严重度和引用数。已在试合并树实跑该计划，核对 4 个文件的绑定和受保护契约，并在格式化后确认这 20 个新增文件的候选归零。在正式合并树生成改名前报告后，可执行 `python tools/naming/rename.py --apply docs/engineering/ddd-r2-naming/merge-preview-plan.tsv`。如文件已有后续修改或已部分改名，重新生成计划，按当前绑定复核仍需处理的行。合并冲突涉及旧 `JdbcUnitOfWork.Tx` 时，按拆分后的类定位原方法。
+
+同次试合并另检出两条新增领域边。首处均位于 `market-domain/src/main/java/com/yifulu/market/domain/payment/service/PaymentCapture.java:12`，参数 `StockReservation` 引入 `payment → inventory`，参数 `TradeOrder` 引入 `payment → trade`。新增边保持门禁失败，交由领域变更评审。
+
 ## 首轮快照（0435034 与替代基线）
 
 | 交付物 | 如何使用 |
