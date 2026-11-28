@@ -55,16 +55,17 @@ public final class JdbcUnitOfWork implements UnitOfWork {
                     T result = work.apply(new JdbcRepository(connection, snapshots, true));
                     connection.commit();
                     return result;
-                } catch (RuntimeException | Error e) {
+                } catch (RuntimeException | Error transactionFailure) {
                     try {
                         connection.rollback();
                     } catch (SQLException rollback) {
-                        e.addSuppressed(rollback);
+                        transactionFailure.addSuppressed(rollback);
                     }
-                    if (isDeadlockConflict(e) && attempt < MAX_DEADLOCK_RETRIES && backoffDeadlock(attempt)) {
+                    if (isDeadlockConflict(transactionFailure) && attempt < MAX_DEADLOCK_RETRIES
+                            && backoffDeadlock(attempt)) {
                         continue;
                     }
-                    throw e;
+                    throw transactionFailure;
                 }
             } catch (SQLException e) {
                 if (e.getErrorCode() == 1213 && attempt < MAX_DEADLOCK_RETRIES && backoffDeadlock(attempt)) {
@@ -148,14 +149,15 @@ public final class JdbcUnitOfWork implements UnitOfWork {
                 throw new IllegalStateException("Failed to close JDBC pool", e);
             }
     }
-    static RuntimeException sqlError(SQLException e) {
-        if (e.getSQLState() != null && e.getSQLState().startsWith("23"))
+    static RuntimeException sqlError(SQLException sqlException) {
+        if (sqlException.getSQLState() != null && sqlException.getSQLState().startsWith("23"))
             return new BusinessException("DATABASE_CONSTRAINT_CONFLICT");
-        if (e.getErrorCode() == 1213 || e.getErrorCode() == 1205) {
+        if (sqlException.getErrorCode() == 1213 || sqlException.getErrorCode() == 1205) {
             var ex = new BusinessException("DATABASE_RETRYABLE_CONFLICT");
-            ex.initCause(e);
+            ex.initCause(sqlException);
             return ex;
         }
-        return new IllegalStateException("Database operation failed; check server-side SQLState " + e.getSQLState(), e);
+        return new IllegalStateException(
+                "Database operation failed; check server-side SQLState " + sqlException.getSQLState(), sqlException);
     }
 }
