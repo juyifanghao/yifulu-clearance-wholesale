@@ -12,19 +12,19 @@ import static com.yifulu.market.types.BusinessException.require;
 
 /** 公共目录、店铺、商品详情和进货车读模型。 */
 public final class CatalogQueryService {
-    private final CaseSupport s;
+    private final CaseSupport caseSupport;
 
     public CatalogQueryService(CaseSupport support) {
-        this.s = support;
+        this.caseSupport = support;
     }
 
     public List<Category> categories(String scene) {
         if (scene != null && !scene.isBlank()) {
-            s.requireSceneEnabled(scene);
+            caseSupport.requireSceneEnabled(scene);
         }
-        return s.uow.readOnly(tx -> {
+        return caseSupport.uow.readOnly(tx -> {
             var categories = new LinkedHashMap<String, Category>();
-            var defaults = new ArrayList<>(s.settings.categories());
+            var defaults = new ArrayList<>(caseSupport.settings.categories());
             Collections.sort(defaults);
             for (int i = 0; i < defaults.size(); i++) {
                 categories.put(defaults.get(i), Category.builtin(defaults.get(i), i));
@@ -40,7 +40,7 @@ public final class CatalogQueryService {
             return categories.values().stream()
                     .filter(category -> scene == null || scene.isBlank()
                             ? (category.enabled()
-                                    && s.settings.enabledScenes().stream()
+                                    && caseSupport.settings.enabledScenes().stream()
                                             .anyMatch(sc -> category.supportsScene(sc.name())))
                             : category.supportsScene(scene))
                     .sorted(Comparator.comparingInt(Category::sortOrder).thenComparing(Category::code))
@@ -49,10 +49,10 @@ public final class CatalogQueryService {
     }
 
     public Map<String, Object> shop(String merchantId) {
-        return s.uow.readOnly(tx -> {
+        return caseSupport.uow.readOnly(tx -> {
             var merchant = tx.get(Merchant.class, merchantId);
             require(merchant.state().equals("ACTIVE"), "NOT_FOUND");
-            s.requireSellerTypeAllowed(merchant.sellerType());
+            caseSupport.requireSellerTypeAllowed(merchant.sellerType());
             var storefront = tx.find(Storefront.class, merchant.id());
             var result = new LinkedHashMap<String, Object>();
             result.put("merchantId", merchant.id());
@@ -83,14 +83,14 @@ public final class CatalogQueryService {
             String cursor) {
         String normalizedScene = blank(scene);
         if (normalizedScene != null) {
-            s.requireSceneEnabled(normalizedScene);
+            caseSupport.requireSceneEnabled(normalizedScene);
         }
         String effectiveScene = normalizedScene != null
                 ? normalizedScene
-                : (s.settings.enabledScenes().size() == 1
-                        ? s.settings.enabledScenes().iterator().next().name()
+                : (caseSupport.settings.enabledScenes().size() == 1
+                        ? caseSupport.settings.enabledScenes().iterator().next().name()
                         : null);
-        return s.uow.readOnly(tx -> {
+        return caseSupport.uow.readOnly(tx -> {
             var rows = new ArrayList<Object>(100);
             String scanCursor = blank(cursor);
             String nextCursor = null;
@@ -102,7 +102,7 @@ public final class CatalogQueryService {
                         blank(spuId),
                         blank(saleMode),
                         blank(search),
-                        s.now(),
+                        caseSupport.now(),
                         scanCursor,
                         100));
                 if (batchIds.isEmpty()) {
@@ -135,13 +135,13 @@ public final class CatalogQueryService {
     }
 
     public Map<String, Object> detail(String id) {
-        return s.uow.readOnly(tx -> {
+        return caseSupport.uow.readOnly(tx -> {
             var listing = tx.get(Listing.class, id);
-            s.requireSceneEnabled(listing.scene());
+            caseSupport.requireSceneEnabled(listing.scene());
             listing.purchasable();
             var merchant = tx.get(Merchant.class, listing.merchantId());
             require(merchant.state().equals("ACTIVE"), "NOT_FOUND");
-            s.requireSellerTypeAllowed(merchant.sellerType());
+            caseSupport.requireSellerTypeAllowed(merchant.sellerType());
             var result = publicView(tx, listing);
             require(result != null, "NOT_FOUND");
             result.put("pickupPoints", enabledPickupPoints(tx, listing.merchantId()));
@@ -158,7 +158,7 @@ public final class CatalogQueryService {
                             spuId,
                             null,
                             null,
-                            s.now(),
+                            caseSupport.now(),
                             sibCursor,
                             batchLimit));
                     siblingIds.addAll(pageIds);
@@ -210,12 +210,12 @@ public final class CatalogQueryService {
     }
 
     private Map<String, Object> publicView(ReadRepository tx, Listing listing) {
-        if (!s.settings.isSceneEnabled(listing.scene())) {
+        if (!caseSupport.settings.isSceneEnabled(listing.scene())) {
             return null;
         }
         var stock = tx.get(InventoryItem.class, listing.stockId());
         var merchant = tx.get(Merchant.class, listing.merchantId());
-        if (!s.settings.isSellerTypeAllowed(merchant.sellerType())) {
+        if (!caseSupport.settings.isSellerTypeAllowed(merchant.sellerType())) {
             return null;
         }
         var result = new LinkedHashMap<String, Object>();
@@ -234,7 +234,7 @@ public final class CatalogQueryService {
                 stock.available() > 0 ? "AVAILABLE" : stock.reserved() > 0 ? "RESERVED" : "SOLD_OUT");
         if (listing.scene().equals("CLEARANCE")) {
             var lot = tx.get(ClearanceLot.class, listing.targetId());
-            if (!s.now().isBefore(lot.expiresAt())) {
+            if (!caseSupport.now().isBefore(lot.expiresAt())) {
                 return null;
             }
             result.put("title", lot.title());
@@ -285,16 +285,16 @@ public final class CatalogQueryService {
     }
 
     public Cart cart(Actor actor) {
-        return s.uow.readOnly(tx -> {
-            s.user(tx, actor);
+        return caseSupport.uow.readOnly(tx -> {
+            caseSupport.user(tx, actor);
             return tx.find(Cart.class, actor.userId())
                     .orElse(new Cart(actor.userId(), -1, actor.userId(), List.of()));
         });
     }
 
     public Map<String, Object> cartView(Actor actor) {
-        return s.uow.readOnly(tx -> {
-            s.user(tx, actor);
+        return caseSupport.uow.readOnly(tx -> {
+            caseSupport.user(tx, actor);
             var cart = tx.find(Cart.class, actor.userId())
                     .orElse(new Cart(actor.userId(), -1, actor.userId(), List.of()));
             var byMerchant = new LinkedHashMap<String, List<Cart.Item>>();
@@ -407,9 +407,9 @@ public final class CatalogQueryService {
                             && satisfiedPolicies.containsKey(offer.mixedGroupId())
                             && satisfiedPolicies.get(offer.mixedGroupId()).waivesSkuMinimumFor(
                                     selectedGroupOffers.getOrDefault(offer.mixedGroupId(), List.of()).size());
-                    boolean sceneEnabled = s.settings.isSceneEnabled("WHOLESALE");
+                    boolean sceneEnabled = caseSupport.settings.isSceneEnabled("WHOLESALE");
                     boolean sellerTypeAllowed = merchant.isPresent()
-                            && s.settings.isSellerTypeAllowed(merchant.get().sellerType());
+                            && caseSupport.settings.isSellerTypeAllowed(merchant.get().sellerType());
                     String status = "OK";
                     if (!sceneEnabled) {
                         status = "SCENE_NOT_ENABLED";
@@ -460,7 +460,8 @@ public final class CatalogQueryService {
                 var group = new LinkedHashMap<String, Object>();
                 group.put("merchantId", merchantId);
                 group.put("merchantName", merchantName);
-                group.put("sellerType", merchant.map(m -> m.sellerType().name()).orElse(SellerType.MERCHANT.name()));
+                group.put("sellerType", merchant.map(groupMerchant -> groupMerchant.sellerType().name())
+                        .orElse(SellerType.MERCHANT.name()));
                 group.put("merchantActive", merchantActive);
                 group.put("lines", lines);
                 group.put("mixedProgress", mixedProgress);
