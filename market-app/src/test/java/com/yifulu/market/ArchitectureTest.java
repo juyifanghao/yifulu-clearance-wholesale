@@ -40,6 +40,11 @@ class ArchitectureTest {
                     "com.yifulu.market.app..");
 
     @ArchTest
+    static final ArchRule checkout_reserves_stock_through_its_repository = noClasses()
+            .that().haveFullyQualifiedName("com.yifulu.market.cases.CheckoutCases")
+            .should().callMethod(com.yifulu.market.domain.inventory.InventoryItem.class, "reserve", int.class);
+
+    @ArchTest
     static final ArchRule trigger_does_not_own_persistence = noClasses()
             .that()
             .resideInAPackage("com.yifulu.market.trigger..")

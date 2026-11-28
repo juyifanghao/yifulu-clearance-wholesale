@@ -11,12 +11,17 @@ import com.yifulu.market.domain.trade.service.CheckoutPricing;
 import com.yifulu.market.domain.trade.service.CheckoutFreight;
 import com.yifulu.market.types.*;
 import java.time.Instant;
+import java.util.function.Function;
+import com.yifulu.market.domain.inventory.adapter.repository.CheckoutStockRepository;
 import java.util.*;
 import static com.yifulu.market.types.BusinessException.require;
 /** 双场景定价 + 一单一商家一场景 + 结算快照确认。 */
 public final class CheckoutCases {
     private final CaseSupport caseSupport;
-    public CheckoutCases(CaseSupport caseSupport) {
+    private final Function<Repository, CheckoutStockRepository> stockRepository;
+
+    public CheckoutCases(CaseSupport caseSupport, Function<Repository, CheckoutStockRepository> stockRepository) {
+        this.stockRepository = stockRepository;
         this.caseSupport = caseSupport;
     }
     public CheckoutQuote preview(Actor actor, String idempotencyKey, Commands.Preview command) {
@@ -141,8 +146,9 @@ public final class CheckoutCases {
                     freight.include(offer.spuId(), offer.deliveryFeeCents());
                 }
             }
+            var inventory = stockRepository.apply(tx);
             for (var line : lines)
-                require(tx.get(InventoryItem.class, line.stockId()).available() >= line.quantity(), "OUT_OF_STOCK");
+                require(inventory.availableQuantity(line.stockId()) >= line.quantity(), "OUT_OF_STOCK");
             String deliveryPointId = command.delivery().pickupPointId();
             String topPointId = command.pickupPointId() == null ? "" : command.pickupPointId().strip();
             if (!deliveryPointId.isEmpty() && !topPointId.isEmpty())
@@ -218,9 +224,10 @@ public final class CheckoutCases {
                     caseSupport.requireSellerTypeAllowed(merchant.sellerType());
                     String orderId = caseSupport.id("ord");
                     tx.claim("checkoutQuote", quote.id(), orderId);
+                    var inventory = stockRepository.apply(tx);
                     var reservedQuantityByStockId = new TreeMap<String, Integer>();
                     for (var line : quote.lines().stream().sorted(Comparator.comparing(OrderLine::stockId)).toList()) {
-                        var item = tx.getForUpdate(InventoryItem.class, line.stockId());
+                        var item = inventory.lockForReservation(line.stockId());
                         tx.get(Listing.class, line.listingId()).purchasable();
                         if (line.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP) {
                             var supplier = tx.find(Supplier.class, line.supplierId())
@@ -237,8 +244,7 @@ public final class CheckoutCases {
                             var offer = tx.get(WholesaleOffer.class, line.stockId());
                             require(offer.version() == line.contentVersion(), "CHECKOUT_CHANGED_REPREVIEW");
                         }
-                        var reserved = item.reserve(line.quantity());
-                        tx.save(reserved, item.version());
+                        inventory.reserve(item, line.quantity());
                         reservedQuantityByStockId.put(item.id(), line.quantity());
                         if (!line.quotationId().isBlank()) {
                             var quotation = tx.getForUpdate(Quotation.class, line.quotationId());

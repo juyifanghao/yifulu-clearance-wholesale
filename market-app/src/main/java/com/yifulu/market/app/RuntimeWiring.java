@@ -1,4 +1,5 @@
 package com.yifulu.market.app;
+import com.yifulu.market.infrastructure.adapter.repository.TransactionalCheckoutStockRepository;
 import com.yifulu.market.cases.*;
 import com.yifulu.market.domain.fulfillment.WechatShippingPort;
 import com.yifulu.market.domain.shared.*;
@@ -119,7 +120,7 @@ public final class RuntimeWiring implements AutoCloseable {
             var cart = new CartCases(support);
             var quotations = new QuotationCases(support);
             var appointments = new AppointmentCases(support);
-            var checkout = new CheckoutCases(support);
+            var checkout = new CheckoutCases(support, TransactionalCheckoutStockRepository::new);
             var payments = new PaymentCases(support, gateway);
             var suppliers = new SupplierCases(support);
             var fulfillment = new FulfillmentCases(support);

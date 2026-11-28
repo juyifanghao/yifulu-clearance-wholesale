@@ -1,4 +1,5 @@
 package com.yifulu.market.verification;
+import com.yifulu.market.infrastructure.adapter.repository.TransactionalCheckoutStockRepository;
 import com.yifulu.market.cases.*;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.domain.identity.*;
@@ -105,7 +106,7 @@ public final class CoreVerification {
             cart = new CartCases(s);
             quotations = new QuotationCases(s);
             appointments = new AppointmentCases(s);
-            checkout = new CheckoutCases(s);
+            checkout = new CheckoutCases(s, TransactionalCheckoutStockRepository::new);
             pay = new PaymentCases(s);
             suppliers = new SupplierCases(s);
             fulfill = new FulfillmentCases(s);
@@ -4054,7 +4055,7 @@ public final class CoreVerification {
                     "LOCAL_TEST_ONLY", "LOCAL_TEST_ONLY", Duration.ofHours(96), Duration.ofMinutes(5),
                     Duration.ofDays(7), Duration.ofHours(12), Duration.ofHours(24));
             var longHoldSupport = new CaseSupport(f.db, f.json, f.s.security, f.time, longHoldSettings);
-            var longCheckout = new CheckoutCases(longHoldSupport);
+            var longCheckout = new CheckoutCases(longHoldSupport, TransactionalCheckoutStockRepository::new);
             var longPay = new PaymentCases(longHoldSupport);
             var longQuote = longCheckout.preview(BUYER, f.key(),
                     new Commands.Preview(List.of(new Commands.Selection(offer.id(), 1, "")), delivery("SHIP")));
