@@ -75,31 +75,31 @@ public final class WechatShippingAdapter implements WechatShippingPort {
 
     @Override
     @SuppressWarnings("unchecked")
-    public UploadResult upload(UploadCommand c) {
+    public UploadResult upload(UploadCommand uploadCommand) {
         BusinessException.require(configured(), "WECHAT_SHIPPING_NOT_CONFIGURED");
-        Checks.text(c.transactionId(), "TRANSACTION_ID", 120);
-        Checks.text(c.payerOpenId(), "PAYER_OPENID", 120);
+        Checks.text(uploadCommand.transactionId(), "TRANSACTION_ID", 120);
+        Checks.text(uploadCommand.payerOpenId(), "PAYER_OPENID", 120);
 
         String accessToken = accessToken(false);
         var item = new LinkedHashMap<String, Object>();
-        if (c.logisticsType() == 1) {
-            item.put("tracking_no", c.trackingNo());
-            item.put("express_company", c.expressCompany());
-            if (c.receiverContact() != null && !c.receiverContact().isBlank()) {
-                item.put("contact", Map.of("receiver_contact", c.receiverContact()));
+        if (uploadCommand.logisticsType() == 1) {
+            item.put("tracking_no", uploadCommand.trackingNo());
+            item.put("express_company", uploadCommand.expressCompany());
+            if (uploadCommand.receiverContact() != null && !uploadCommand.receiverContact().isBlank()) {
+                item.put("contact", Map.of("receiver_contact", uploadCommand.receiverContact()));
             }
         }
-        item.put("item_desc", c.itemDesc());
+        item.put("item_desc", uploadCommand.itemDesc());
 
         var payload = new LinkedHashMap<String, Object>();
-        payload.put("order_key", Map.of("order_number_type", 2, "transaction_id", c.transactionId()));
-        payload.put("logistics_type", c.logisticsType());
-        payload.put("delivery_mode", c.splitDelivery() ? 2 : 1);
-        payload.put("is_all_delivered", c.allDelivered());
+        payload.put("order_key", Map.of("order_number_type", 2, "transaction_id", uploadCommand.transactionId()));
+        payload.put("logistics_type", uploadCommand.logisticsType());
+        payload.put("delivery_mode", uploadCommand.splitDelivery() ? 2 : 1);
+        payload.put("is_all_delivered", uploadCommand.allDelivered());
         payload.put("shipping_list", List.of(item));
         payload.put("upload_time", DateTimeFormatter.ISO_OFFSET_DATE_TIME
-                .format(c.uploadTime().truncatedTo(ChronoUnit.SECONDS).atOffset(ZoneOffset.ofHours(8))));
-        payload.put("payer", Map.of("openid", c.payerOpenId()));
+                .format(uploadCommand.uploadTime().truncatedTo(ChronoUnit.SECONDS).atOffset(ZoneOffset.ofHours(8))));
+        payload.put("payer", Map.of("openid", uploadCommand.payerOpenId()));
 
         String encodedPayload = codec.encode(payload);
         UploadResult first = sendUpload(accessToken, encodedPayload);
@@ -197,21 +197,22 @@ public final class WechatShippingAdapter implements WechatShippingPort {
         }
 
         @Override
-        public UploadResult upload(UploadCommand c) {
-            Checks.text(c.transactionId(), "TRANSACTION_ID", 120);
-            Checks.text(c.payerOpenId(), "PAYER_OPENID", 120);
-            int attempt = attemptsByShipment.merge(c.shipmentId(), 1, Integer::sum);
-            String tracking = c.trackingNo() == null ? "" : c.trackingNo();
+        public UploadResult upload(UploadCommand uploadCommand) {
+            Checks.text(uploadCommand.transactionId(), "TRANSACTION_ID", 120);
+            Checks.text(uploadCommand.payerOpenId(), "PAYER_OPENID", 120);
+            int attempt = attemptsByShipment.merge(uploadCommand.shipmentId(), 1, Integer::sum);
+            String tracking = uploadCommand.trackingNo() == null ? "" : uploadCommand.trackingNo();
             if (tracking.startsWith("SIM-FAIL-")) {
                 return new UploadResult(false, 10060001, "模拟沙箱固定失败回执（仅供异常排障演练）",
-                        "SIM_WXS_FAIL_" + c.shipmentId());
+                        "SIM_WXS_FAIL_" + uploadCommand.shipmentId());
             }
             if (tracking.startsWith("SIM-RETRY-") && attempt == 1) {
                 return new UploadResult(false, -1, "模拟沙箱首次网络抖动超时（可点击重新同步恢复）",
-                        "SIM_WXS_RETRY_" + c.shipmentId());
+                        "SIM_WXS_RETRY_" + uploadCommand.shipmentId());
             }
             String suffix = Integer.toHexString(
-                    Objects.hash(c.shipmentId(), c.trackingNo(), clock.instant().getEpochSecond()) & 0x7fffffff);
+                    Objects.hash(uploadCommand.shipmentId(), uploadCommand.trackingNo(),
+                            clock.instant().getEpochSecond()) & 0x7fffffff);
             return new UploadResult(true, 0, "ok (sandbox simulator)", "SIM_WXS_" + suffix);
         }
     }

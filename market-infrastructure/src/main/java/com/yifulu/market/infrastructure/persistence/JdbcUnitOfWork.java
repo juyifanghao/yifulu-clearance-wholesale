@@ -314,26 +314,27 @@ public final class JdbcUnitOfWork implements UnitOfWork {
                 throw new IllegalStateException("Failed to close JDBC pool", e);
             }
     }
-    private RuntimeException sqlError(SQLException e) {
-        if (e.getSQLState() != null && e.getSQLState().startsWith("23"))
+    private RuntimeException sqlError(SQLException sqlException) {
+        if (sqlException.getSQLState() != null && sqlException.getSQLState().startsWith("23"))
             return new BusinessException("DATABASE_CONSTRAINT_CONFLICT");
-        if (e.getErrorCode() == 1213 || e.getErrorCode() == 1205) {
+        if (sqlException.getErrorCode() == 1213 || sqlException.getErrorCode() == 1205) {
             var ex = new BusinessException("DATABASE_RETRYABLE_CONFLICT");
-            ex.initCause(e);
+            ex.initCause(sqlException);
             return ex;
         }
-        return new IllegalStateException("Database operation failed; check server-side SQLState " + e.getSQLState(), e);
+        return new IllegalStateException(
+                "Database operation failed; check server-side SQLState " + sqlException.getSQLState(), sqlException);
     }
     private final class Tx implements Repository {
-        final Connection c;
+        final Connection connection;
         final boolean locking;
         Tx(Connection c, boolean locking) {
-            this.c = c;
+            this.connection = c;
             this.locking = locking;
         }
         private <T extends Aggregate> Optional<T> peek(Class<T> type, String id) throws SQLException {
             String typeName = AggregateTypes.name(type);
-            try (var p = c.prepareStatement(
+            try (var p = connection.prepareStatement(
                     "SELECT payload FROM aggregate_snapshot WHERE aggregate_type=? AND aggregate_id=?")) {
                 p.setString(1, typeName);
                 p.setString(2, id);
@@ -357,7 +358,7 @@ public final class JdbcUnitOfWork implements UnitOfWork {
             String typeName = AggregateTypes.name(type);
             String sql = "SELECT payload FROM aggregate_snapshot WHERE aggregate_type=? AND aggregate_id=?"
                     + (forUpdate ? " FOR UPDATE" : "");
-            try (var p = c.prepareStatement(sql)) {
+            try (var p = connection.prepareStatement(sql)) {
                 p.setString(1, typeName);
                 p.setString(2, id);
                 try (var r = p.executeQuery()) {
@@ -388,7 +389,7 @@ public final class JdbcUnitOfWork implements UnitOfWork {
                 String placeholders = String.join(",", Collections.nCopies(chunk.size(), "?"));
                 String sql = "SELECT aggregate_id, payload FROM aggregate_snapshot WHERE aggregate_type=? AND aggregate_id IN ("
                         + placeholders + ")";
-                try (var p = c.prepareStatement(sql)) {
+                try (var p = connection.prepareStatement(sql)) {
                     p.setString(1, typeName);
                     for (int i = 0; i < chunk.size(); i++)
                         p.setString(i + 2, chunk.get(i));
@@ -410,33 +411,33 @@ public final class JdbcUnitOfWork implements UnitOfWork {
             }
             return Collections.unmodifiableMap(ordered);
         }
-        public <T extends Aggregate> List<T> query(Class<T> type, Query q) {
+        public <T extends Aggregate> List<T> query(Class<T> type, Query aggregateQuery) {
             String typeName = AggregateTypes.name(type);
             StringBuilder sql = new StringBuilder(
                     "SELECT aggregate_id, payload FROM aggregate_snapshot WHERE aggregate_type=?");
             var args = new ArrayList<String>();
             args.add(typeName);
-            if (q.ownerId() != null) {
+            if (aggregateQuery.ownerId() != null) {
                 sql.append(" AND owner_id=?");
-                args.add(q.ownerId());
+                args.add(aggregateQuery.ownerId());
             }
-            if (q.merchantId() != null) {
+            if (aggregateQuery.merchantId() != null) {
                 sql.append(" AND merchant_id=?");
-                args.add(q.merchantId());
+                args.add(aggregateQuery.merchantId());
             }
-            if (q.state() != null) {
+            if (aggregateQuery.state() != null) {
                 sql.append(" AND aggregate_state=?");
-                args.add(q.state());
+                args.add(aggregateQuery.state());
             }
-            if (q.afterId() != null) {
+            if (aggregateQuery.afterId() != null) {
                 sql.append(" AND aggregate_id>?");
-                args.add(q.afterId());
+                args.add(aggregateQuery.afterId());
             }
             sql.append(" ORDER BY aggregate_id LIMIT ?");
-            try (var p = c.prepareStatement(sql.toString())) {
+            try (var p = connection.prepareStatement(sql.toString())) {
                 for (int i = 0; i < args.size(); i++)
                     p.setString(i + 1, args.get(i));
-                p.setInt(args.size() + 1, q.limit());
+                p.setInt(args.size() + 1, aggregateQuery.limit());
                 try (var r = p.executeQuery()) {
                     var out = new ArrayList<T>();
                     while (r.next())
@@ -452,12 +453,12 @@ public final class JdbcUnitOfWork implements UnitOfWork {
             return queryNewestPage(type, q).items();
         }
         @Override
-        public <T extends Aggregate> NewestPage<T> queryNewestPage(Class<T> type, Query q) {
+        public <T extends Aggregate> NewestPage<T> queryNewestPage(Class<T> type, Query pageQuery) {
             String typeName = AggregateTypes.name(type);
             Long cursorUpdatedAtMs = null;
             String cursorId = null;
-            if (q.afterId() != null) {
-                var composite = CompositeCursor.tryParse(q.afterId());
+            if (pageQuery.afterId() != null) {
+                var composite = CompositeCursor.tryParse(pageQuery.afterId());
                 if (composite.isPresent()) {
                     cursorUpdatedAtMs = composite.get().updatedAtMs();
                     cursorId = composite.get().aggregateId();
@@ -466,27 +467,27 @@ public final class JdbcUnitOfWork implements UnitOfWork {
                             "SELECT updated_at_ms FROM aggregate_snapshot WHERE aggregate_type=? AND aggregate_id=?");
                     var cArgs = new ArrayList<Object>();
                     cArgs.add(typeName);
-                    cArgs.add(q.afterId());
-                    if (q.ownerId() != null) {
+                    cArgs.add(pageQuery.afterId());
+                    if (pageQuery.ownerId() != null) {
                         cSql.append(" AND owner_id=?");
-                        cArgs.add(q.ownerId());
+                        cArgs.add(pageQuery.ownerId());
                     }
-                    if (q.merchantId() != null) {
+                    if (pageQuery.merchantId() != null) {
                         cSql.append(" AND merchant_id=?");
-                        cArgs.add(q.merchantId());
+                        cArgs.add(pageQuery.merchantId());
                     }
-                    if (q.state() != null) {
+                    if (pageQuery.state() != null) {
                         cSql.append(" AND aggregate_state=?");
-                        cArgs.add(q.state());
+                        cArgs.add(pageQuery.state());
                     }
-                    try (var cp = c.prepareStatement(cSql.toString())) {
+                    try (var cp = connection.prepareStatement(cSql.toString())) {
                         for (int i = 0; i < cArgs.size(); i++)
                             cp.setObject(i + 1, cArgs.get(i));
                         try (var cr = cp.executeQuery()) {
                             if (!cr.next())
                                 return new NewestPage<>(List.of(), null);
                             cursorUpdatedAtMs = cr.getLong(1);
-                            cursorId = q.afterId();
+                            cursorId = pageQuery.afterId();
                         }
                     } catch (SQLException e) {
                         throw sqlError(e);
@@ -497,17 +498,17 @@ public final class JdbcUnitOfWork implements UnitOfWork {
                     "SELECT aggregate_id, payload, updated_at_ms FROM aggregate_snapshot WHERE aggregate_type=?");
             var args = new ArrayList<Object>();
             args.add(typeName);
-            if (q.ownerId() != null) {
+            if (pageQuery.ownerId() != null) {
                 sql.append(" AND owner_id=?");
-                args.add(q.ownerId());
+                args.add(pageQuery.ownerId());
             }
-            if (q.merchantId() != null) {
+            if (pageQuery.merchantId() != null) {
                 sql.append(" AND merchant_id=?");
-                args.add(q.merchantId());
+                args.add(pageQuery.merchantId());
             }
-            if (q.state() != null) {
+            if (pageQuery.state() != null) {
                 sql.append(" AND aggregate_state=?");
-                args.add(q.state());
+                args.add(pageQuery.state());
             }
             if (cursorUpdatedAtMs != null) {
                 sql.append(" AND updated_at_ms<=? AND (updated_at_ms<? OR aggregate_id>?)");
@@ -516,8 +517,8 @@ public final class JdbcUnitOfWork implements UnitOfWork {
                 args.add(cursorId);
             }
             sql.append(" ORDER BY updated_at_ms DESC, aggregate_id ASC LIMIT ?");
-            args.add(q.limit());
-            try (var p = c.prepareStatement(sql.toString())) {
+            args.add(pageQuery.limit());
+            try (var p = connection.prepareStatement(sql.toString())) {
                 for (int i = 0; i < args.size(); i++)
                     p.setObject(i + 1, args.get(i));
                 try (var r = p.executeQuery()) {
@@ -526,7 +527,7 @@ public final class JdbcUnitOfWork implements UnitOfWork {
                         T decoded = decodeAggregate(type, typeName, r.getString(1), r.getString(2));
                         entries.add(new NewestEntry<>(decoded, r.getLong(3)));
                     }
-                    String nextCursor = entries.size() < q.limit() || entries.isEmpty()
+                    String nextCursor = entries.size() < pageQuery.limit() || entries.isEmpty()
                             ? null
                             : entries.get(entries.size() - 1).cursor();
                     return new NewestPage<>(List.copyOf(entries), nextCursor);
@@ -535,44 +536,45 @@ public final class JdbcUnitOfWork implements UnitOfWork {
                 throw sqlError(e);
             }
         }
-        public List<String> searchCatalogIds(CatalogQuery q) {
+        public List<String> searchCatalogIds(CatalogQuery catalogQuery) {
             StringBuilder sql = new StringBuilder(
                     "SELECT listing_id FROM catalog_projection WHERE listing_state='PUBLISHED' AND merchant_state='ACTIVE' AND (expires_at_ms IS NULL OR expires_at_ms>?)");
             var args = new ArrayList<Object>();
-            args.add(q.activeAt().toEpochMilli());
-            if (q.scene() != null) {
+            args.add(catalogQuery.activeAt().toEpochMilli());
+            if (catalogQuery.scene() != null) {
                 sql.append(" AND scene=?");
-                args.add(q.scene());
+                args.add(catalogQuery.scene());
             }
-            if (q.category() != null) {
+            if (catalogQuery.category() != null) {
                 sql.append(" AND category=?");
-                args.add(q.category());
+                args.add(catalogQuery.category());
             }
-            if (q.merchantId() != null) {
+            if (catalogQuery.merchantId() != null) {
                 sql.append(" AND merchant_id=?");
-                args.add(q.merchantId());
+                args.add(catalogQuery.merchantId());
             }
-            if (q.spuId() != null) {
+            if (catalogQuery.spuId() != null) {
                 sql.append(" AND spu_id=?");
-                args.add(q.spuId());
+                args.add(catalogQuery.spuId());
             }
-            if (q.saleMode() != null) {
+            if (catalogQuery.saleMode() != null) {
                 sql.append(" AND sale_mode=?");
-                args.add(q.saleMode());
+                args.add(catalogQuery.saleMode());
             }
-            if (q.keyword() != null) {
-                String escaped = "%" + q.keyword().replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%";
+            if (catalogQuery.keyword() != null) {
+                String escaped = "%" + catalogQuery.keyword().replace("!", "!!").replace("%", "!%").replace("_", "!_")
+                        + "%";
                 sql.append(" AND (title LIKE ? ESCAPE '!' OR sku_code LIKE ? ESCAPE '!')");
                 args.add(escaped);
                 args.add(escaped);
             }
-            if (q.afterId() != null) {
+            if (catalogQuery.afterId() != null) {
                 sql.append(" AND listing_id>?");
-                args.add(q.afterId());
+                args.add(catalogQuery.afterId());
             }
             sql.append(" ORDER BY listing_id LIMIT ?");
-            args.add(q.limit());
-            try (var p = c.prepareStatement(sql.toString())) {
+            args.add(catalogQuery.limit());
+            try (var p = connection.prepareStatement(sql.toString())) {
                 for (int i = 0; i < args.size(); i++)
                     p.setObject(i + 1, args.get(i));
                 try (var r = p.executeQuery()) {
@@ -585,75 +587,77 @@ public final class JdbcUnitOfWork implements UnitOfWork {
                 throw sqlError(e);
             }
         }
-        public void save(Aggregate a, long expected) {
+        public void save(Aggregate aggregate, long expected) {
             if (!locking)
                 throw new UnsupportedOperationException("READ_ONLY_TRANSACTION");
-            BusinessException.require(expected == -1 ? a.version() == 0 : a.version() > expected,
+            BusinessException.require(expected == -1 ? aggregate.version() == 0 : aggregate.version() > expected,
                     "INVALID_AGGREGATE_VERSION");
             String sql = expected == -1
                     ? "INSERT INTO aggregate_snapshot(owner_id,merchant_id,aggregate_state,version,payload,payload_schema_version,updated_at_ms,aggregate_type,aggregate_id) VALUES(?,?,?,?,?,?,?,?,?)"
                     : "UPDATE aggregate_snapshot SET owner_id=?,merchant_id=?,aggregate_state=?,version=?,payload=?,payload_schema_version=?,updated_at_ms=? WHERE aggregate_type=? AND aggregate_id=? AND version=?";
-            try (var p = c.prepareStatement(sql)) {
-                p.setString(1, a.ownerId());
-                p.setString(2, a.merchantId());
-                p.setString(3, a.state());
-                p.setLong(4, a.version());
-                p.setString(5, encodeAggregate(a));
-                p.setInt(6, AggregateTypes.PAYLOAD_SCHEMA_VERSION);
-                p.setLong(7, nextUpdatedAtMillis());
-                p.setString(8, AggregateTypes.name(a.getClass()));
-                p.setString(9, a.id());
+            try (var snapshotWrite = connection.prepareStatement(sql)) {
+                snapshotWrite.setString(1, aggregate.ownerId());
+                snapshotWrite.setString(2, aggregate.merchantId());
+                snapshotWrite.setString(3, aggregate.state());
+                snapshotWrite.setLong(4, aggregate.version());
+                snapshotWrite.setString(5, encodeAggregate(aggregate));
+                snapshotWrite.setInt(6, AggregateTypes.PAYLOAD_SCHEMA_VERSION);
+                snapshotWrite.setLong(7, nextUpdatedAtMillis());
+                snapshotWrite.setString(8, AggregateTypes.name(aggregate.getClass()));
+                snapshotWrite.setString(9, aggregate.id());
                 if (expected != -1)
-                    p.setLong(10, expected);
-                BusinessException.require(p.executeUpdate() == 1, "VERSION_CONFLICT");
-                syncProjection(a);
+                    snapshotWrite.setLong(10, expected);
+                BusinessException.require(snapshotWrite.executeUpdate() == 1, "VERSION_CONFLICT");
+                syncProjection(aggregate);
             } catch (SQLException e) {
                 throw sqlError(e);
             }
         }
-        private void syncProjection(Aggregate a) throws SQLException {
-            if (a instanceof Merchant m) {
-                try (var p = c.prepareStatement("UPDATE catalog_projection SET merchant_state=? WHERE merchant_id=?")) {
+        private void syncProjection(Aggregate changedAggregate) throws SQLException {
+            if (changedAggregate instanceof Merchant m) {
+                try (var p = connection
+                        .prepareStatement("UPDATE catalog_projection SET merchant_state=? WHERE merchant_id=?")) {
                     p.setString(1, m.state());
                     p.setString(2, m.id());
                     p.executeUpdate();
                 }
-            } else if (a instanceof InventoryItem inv) {
-                try (var p = c.prepareStatement("UPDATE catalog_projection SET available_qty=? WHERE listing_id=?")) {
+            } else if (changedAggregate instanceof InventoryItem inv) {
+                try (var p = connection
+                        .prepareStatement("UPDATE catalog_projection SET available_qty=? WHERE listing_id=?")) {
                     p.setInt(1, inv.available());
                     p.setString(2, inv.id());
                     p.executeUpdate();
                 }
-            } else if (a instanceof ClearanceLot lot) {
-                try (var p = c.prepareStatement(
+            } else if (changedAggregate instanceof ClearanceLot lot) {
+                try (var updateLotProjection = connection.prepareStatement(
                         "UPDATE catalog_projection SET category=?,sale_mode=?,price_cents=?,expires_at_ms=?,title=? WHERE listing_id=?")) {
-                    p.setString(1, lot.category());
-                    p.setString(2, lot.saleMode());
-                    p.setLong(3, lot.unitOrLotPriceCents());
-                    p.setLong(4, lot.expiresAt().toEpochMilli());
-                    p.setString(5, lot.title());
-                    p.setString(6, lot.id());
-                    p.executeUpdate();
+                    updateLotProjection.setString(1, lot.category());
+                    updateLotProjection.setString(2, lot.saleMode());
+                    updateLotProjection.setLong(3, lot.unitOrLotPriceCents());
+                    updateLotProjection.setLong(4, lot.expiresAt().toEpochMilli());
+                    updateLotProjection.setString(5, lot.title());
+                    updateLotProjection.setString(6, lot.id());
+                    updateLotProjection.executeUpdate();
                 }
-            } else if (a instanceof WholesaleOffer off) {
-                try (var p = c.prepareStatement(
+            } else if (changedAggregate instanceof WholesaleOffer off) {
+                try (var updateOfferProjection = connection.prepareStatement(
                         "UPDATE catalog_projection SET category=?,spu_id=?,sku_code=?,price_cents=?,title=? WHERE listing_id=?")) {
-                    p.setString(1, off.category());
-                    p.setString(2, off.spuId());
-                    p.setString(3, off.skuCode());
-                    p.setLong(4, off.tiers().get(0).unitPriceCents());
-                    p.setString(5, off.title());
-                    p.setString(6, off.id());
-                    p.executeUpdate();
+                    updateOfferProjection.setString(1, off.category());
+                    updateOfferProjection.setString(2, off.spuId());
+                    updateOfferProjection.setString(3, off.skuCode());
+                    updateOfferProjection.setLong(4, off.tiers().get(0).unitPriceCents());
+                    updateOfferProjection.setString(5, off.title());
+                    updateOfferProjection.setString(6, off.id());
+                    updateOfferProjection.executeUpdate();
                 }
-            } else if (a instanceof Listing l) {
-                String merchantState = peek(Merchant.class, l.merchantId()).map(Merchant::state).orElse("");
-                int avail = peek(InventoryItem.class, l.targetId()).map(InventoryItem::available).orElse(0);
+            } else if (changedAggregate instanceof Listing listing) {
+                String merchantState = peek(Merchant.class, listing.merchantId()).map(Merchant::state).orElse("");
+                int avail = peek(InventoryItem.class, listing.targetId()).map(InventoryItem::available).orElse(0);
                 String category = "", spuId = "", skuCode = "", saleMode = "", title = "";
                 long priceCents = 0;
                 Long expiresAtMs = null;
-                if (l.scene().equals("CLEARANCE")) {
-                    var lotOpt = peek(ClearanceLot.class, l.targetId());
+                if (listing.scene().equals("CLEARANCE")) {
+                    var lotOpt = peek(ClearanceLot.class, listing.targetId());
                     if (lotOpt.isPresent()) {
                         var lot = lotOpt.get();
                         category = lot.category();
@@ -663,7 +667,7 @@ public final class JdbcUnitOfWork implements UnitOfWork {
                         title = lot.title();
                     }
                 } else {
-                    var offOpt = peek(WholesaleOffer.class, l.targetId());
+                    var offOpt = peek(WholesaleOffer.class, listing.targetId());
                     if (offOpt.isPresent()) {
                         var off = offOpt.get();
                         category = off.category();
@@ -680,30 +684,30 @@ public final class JdbcUnitOfWork implements UnitOfWork {
                         + "sku_code=VALUES(sku_code),sale_mode=VALUES(sale_mode),price_cents=VALUES(price_cents),"
                         + "listing_state=VALUES(listing_state),expires_at_ms=VALUES(expires_at_ms),"
                         + "title=VALUES(title)";
-                try (var p = c.prepareStatement(upsert)) {
-                    p.setString(1, l.id());
-                    p.setString(2, l.scene());
-                    p.setString(3, l.merchantId());
-                    p.setString(4, category);
-                    p.setString(5, spuId);
-                    p.setString(6, skuCode);
-                    p.setString(7, saleMode);
-                    p.setLong(8, priceCents);
-                    p.setInt(9, avail);
-                    p.setString(10, l.state());
-                    p.setString(11, merchantState);
+                try (var upsertListingProjection = connection.prepareStatement(upsert)) {
+                    upsertListingProjection.setString(1, listing.id());
+                    upsertListingProjection.setString(2, listing.scene());
+                    upsertListingProjection.setString(3, listing.merchantId());
+                    upsertListingProjection.setString(4, category);
+                    upsertListingProjection.setString(5, spuId);
+                    upsertListingProjection.setString(6, skuCode);
+                    upsertListingProjection.setString(7, saleMode);
+                    upsertListingProjection.setLong(8, priceCents);
+                    upsertListingProjection.setInt(9, avail);
+                    upsertListingProjection.setString(10, listing.state());
+                    upsertListingProjection.setString(11, merchantState);
                     if (expiresAtMs == null)
-                        p.setNull(12, Types.BIGINT);
+                        upsertListingProjection.setNull(12, Types.BIGINT);
                     else
-                        p.setLong(12, expiresAtMs);
-                    p.setString(13, title);
-                    p.executeUpdate();
+                        upsertListingProjection.setLong(12, expiresAtMs);
+                    upsertListingProjection.setString(13, title);
+                    upsertListingProjection.executeUpdate();
                 }
             }
         }
         public Optional<String> claimOwner(String ns, String key) {
             String sql = "SELECT owner_id FROM unique_claim WHERE claim_namespace=? AND claim_key=?";
-            try (var p = c.prepareStatement(sql)) {
+            try (var p = connection.prepareStatement(sql)) {
                 p.setString(1, ns);
                 p.setString(2, key);
                 try (var r = p.executeQuery()) {
@@ -721,7 +725,7 @@ public final class JdbcUnitOfWork implements UnitOfWork {
                 BusinessException.require(old.get().equals(owner), "UNIQUE_CLAIM_CONFLICT");
                 return;
             }
-            try (var p = c
+            try (var p = connection
                     .prepareStatement("INSERT INTO unique_claim(claim_namespace,claim_key,owner_id) VALUES(?,?,?)")) {
                 p.setString(1, ns);
                 p.setString(2, key);
@@ -741,7 +745,7 @@ public final class JdbcUnitOfWork implements UnitOfWork {
         public void releaseClaim(String ns, String key, String owner) {
             if (!locking)
                 throw new UnsupportedOperationException("READ_ONLY_TRANSACTION");
-            try (var p = c.prepareStatement(
+            try (var p = connection.prepareStatement(
                     "DELETE FROM unique_claim WHERE claim_namespace=? AND claim_key=? AND owner_id=?")) {
                 p.setString(1, ns);
                 p.setString(2, key);

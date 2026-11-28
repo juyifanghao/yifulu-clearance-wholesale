@@ -36,38 +36,41 @@ public final class WechatV3Gateway implements WechatPayPort {
         this.clock = clock;
         this.wire = wire;
         var parties = new HashSet<String>();
-        for (Account c : specs) {
-            require(Set.of("DIRECT", "PARTNER").contains(c.mode()), "UNSUPPORTED_WECHAT_MODE");
-            Checks.text(c.approvalReference(), "FUNDS_APPROVAL_REFERENCE", 300);
-            Checks.text(c.key(), "ACCOUNT_KEY", 80);
-            require(c.key().matches("[A-Za-z0-9_-]+"), "INVALID_ACCOUNT_KEY");
-            Checks.text(c.merchantId(), "MERCHANT_ID", 80);
-            Checks.text(c.payeeRef(), "PAYEE", 120);
-            require(c.appId().equals(env.get("WECHAT_APP_ID")), "WECHAT_APPID_MISMATCH");
-            require(c.mchId().matches("[0-9]+"), "INVALID_MCHID");
-            if (c.mode().equals("PARTNER")) {
-                Checks.text(c.spAppId(), "SP_APPID", 80);
-                require(c.subMchId() != null && c.subMchId().matches("[0-9]+"), "INVALID_SUBMCHID");
+        for (Account accountSpec : specs) {
+            require(Set.of("DIRECT", "PARTNER").contains(accountSpec.mode()), "UNSUPPORTED_WECHAT_MODE");
+            Checks.text(accountSpec.approvalReference(), "FUNDS_APPROVAL_REFERENCE", 300);
+            Checks.text(accountSpec.key(), "ACCOUNT_KEY", 80);
+            require(accountSpec.key().matches("[A-Za-z0-9_-]+"), "INVALID_ACCOUNT_KEY");
+            Checks.text(accountSpec.merchantId(), "MERCHANT_ID", 80);
+            Checks.text(accountSpec.payeeRef(), "PAYEE", 120);
+            require(accountSpec.appId().equals(env.get("WECHAT_APP_ID")), "WECHAT_APPID_MISMATCH");
+            require(accountSpec.mchId().matches("[0-9]+"), "INVALID_MCHID");
+            if (accountSpec.mode().equals("PARTNER")) {
+                Checks.text(accountSpec.spAppId(), "SP_APPID", 80);
+                require(accountSpec.subMchId() != null && accountSpec.subMchId().matches("[0-9]+"), "INVALID_SUBMCHID");
             }
-            for (String url : List.of(c.paymentNotifyUrl(), c.refundNotifyUrl())) {
+            for (String url : List.of(accountSpec.paymentNotifyUrl(), accountSpec.refundNotifyUrl())) {
                 URI u = URI.create(url);
                 require(u.getScheme().equals("https") && u.getHost() != null && u.getUserInfo() == null,
                         "HTTPS_NOTIFY_URL_REQUIRED");
             }
-            require(c.paymentNotifyUrl().endsWith("/api/wechat/notify/" + c.key())
-                    && c.refundNotifyUrl().endsWith("/api/wechat/notify/" + c.key()), "WECHAT_NOTIFY_PATH_MISMATCH");
-            String apiKey = env.get(c.apiV3KeyEnv());
+            require(accountSpec.paymentNotifyUrl().endsWith("/api/wechat/notify/" + accountSpec.key())
+                    && accountSpec.refundNotifyUrl().endsWith("/api/wechat/notify/" + accountSpec.key()),
+                    "WECHAT_NOTIFY_PATH_MISMATCH");
+            String apiKey = env.get(accountSpec.apiV3KeyEnv());
             require(apiKey != null && apiKey.getBytes(StandardCharsets.UTF_8).length == 32,
                     "WECHAT_API_KEY_NOT_CONFIGURED");
             try {
                 var trusted = new HashMap<String, PublicKey>();
-                for (var e : c.trustedPublicKeyFiles().entrySet())
+                for (var e : accountSpec.trustedPublicKeyFiles().entrySet())
                     trusted.put(e.getKey(), WechatV3Crypto.publicKey(Files.readString(Path.of(e.getValue()))));
                 require(!trusted.isEmpty(), "WECHAT_PUBLIC_KEY_NOT_CONFIGURED");
-                Loaded loaded = new Loaded(c, WechatV3Crypto.privateKey(Files.readString(Path.of(c.privateKeyFile()))),
+                Loaded loaded = new Loaded(accountSpec,
+                        WechatV3Crypto.privateKey(Files.readString(Path.of(accountSpec.privateKeyFile()))),
                         apiKey, Map.copyOf(trusted));
-                require(accounts.putIfAbsent(c.key(), loaded) == null
-                        && parties.add(c.merchantId() + ":" + c.payeeRef()), "DUPLICATE_ACCOUNT_MAPPING");
+                require(accounts.putIfAbsent(accountSpec.key(), loaded) == null
+                        && parties.add(accountSpec.merchantId() + ":" + accountSpec.payeeRef()),
+                        "DUPLICATE_ACCOUNT_MAPPING");
             } catch (java.io.IOException e) {
                 throw new IllegalArgumentException("Cannot read configured WeChat key files", e);
             }
@@ -127,18 +130,18 @@ public final class WechatV3Gateway implements WechatPayPort {
         return a.spec().mode().equals("PARTNER") ? "/v3/pay/partner/transactions" : "/v3/pay/transactions";
     }
     private Map<String, Object> parties(Loaded a, boolean app) {
-        var c = a.spec();
+        var accountSpec = a.spec();
         var out = new LinkedHashMap<String, Object>();
-        if (c.mode().equals("DIRECT")) {
-            out.put("mchid", c.mchId());
+        if (accountSpec.mode().equals("DIRECT")) {
+            out.put("mchid", accountSpec.mchId());
             if (app)
-                out.put("appid", c.appId());
+                out.put("appid", accountSpec.appId());
         } else {
-            out.put("sp_mchid", c.mchId());
-            out.put("sub_mchid", c.subMchId());
+            out.put("sp_mchid", accountSpec.mchId());
+            out.put("sub_mchid", accountSpec.subMchId());
             if (app) {
-                out.put("sp_appid", c.spAppId());
-                out.put("sub_appid", c.appId());
+                out.put("sp_appid", accountSpec.spAppId());
+                out.put("sub_appid", accountSpec.appId());
             }
         }
         return out;
@@ -153,42 +156,45 @@ public final class WechatV3Gateway implements WechatPayPort {
         require(input != null && input.matches("[A-Za-z0-9_-]{1,64}"), "INVALID_PROVIDER_ORDER_NO");
         return input;
     }
-    private Map<String, Object> call(Loaded a, String method, String path, Map<String, Object> payload) {
+    private Map<String, Object> call(Loaded signingAccount, String method, String path, Map<String, Object> payload) {
         String body = payload == null ? "" : codec.encode(payload),
                 nonce = UUID.randomUUID().toString().replace("-", ""),
                 ts = Long.toString(clock.instant().getEpochSecond());
-        String sig = WechatV3Crypto.sign(a.privateKey(),
+        String sig = WechatV3Crypto.sign(signingAccount.privateKey(),
                 method + "\n" + path + "\n" + ts + "\n" + nonce + "\n" + body + "\n");
-        String auth = "WECHATPAY2-SHA256-RSA2048 mchid=\"" + a.spec().mchId() + "\",nonce_str=\"" + nonce
-                + "\",signature=\"" + sig + "\",timestamp=\"" + ts + "\",serial_no=\"" + a.spec().merchantSerial()
+        String auth = "WECHATPAY2-SHA256-RSA2048 mchid=\"" + signingAccount.spec().mchId() + "\",nonce_str=\"" + nonce
+                + "\",signature=\"" + sig + "\",timestamp=\"" + ts + "\",serial_no=\""
+                + signingAccount.spec().merchantSerial()
                 + "\"";
         WireResponse response = wire.send(method, path, Map.of("Authorization", auth, "Accept", "application/json",
                 "Content-Type", "application/json", "User-Agent", "YifuluMarket/2.0"), body);
         if (response.status() >= 500)
             throw new BusinessException("WECHAT_HTTP_" + response.status());
-        WechatV3Crypto.verify(a.trusted(), response.headers(), response.body(), clock);
+        WechatV3Crypto.verify(signingAccount.trusted(), response.headers(), response.body(), clock);
         if (response.status() < 200 || response.status() >= 300)
             throw new BusinessException("WECHAT_HTTP_" + response.status());
         return response.body().isBlank() ? Map.of() : map(codec.parse(response.body()));
     }
     public Prepay prepay(PayRequest request) {
-        var a = account(request.merchantId(), request.payeeRef());
+        var paymentAccount = account(request.merchantId(), request.payeeRef());
         require(request.expiresAt().isAfter(clock.instant().plusSeconds(60)), "ORDER_NOT_PAYABLE");
-        var payload = parties(a, true);
+        var payload = parties(paymentAccount, true);
         payload.put("description", request.description());
         payload.put("out_trade_no", token(request.outTradeNo()));
         payload.put("time_expire", DateTimeFormatter.ISO_OFFSET_DATE_TIME
                 .format(request.expiresAt().truncatedTo(ChronoUnit.SECONDS).atOffset(ZoneOffset.ofHours(8))));
-        payload.put("notify_url", a.spec().paymentNotifyUrl());
+        payload.put("notify_url", paymentAccount.spec().paymentNotifyUrl());
         payload.put("amount", Map.of("total", request.amountCents(), "currency", "CNY"));
-        payload.put("payer", Map.of(a.spec().mode().equals("DIRECT") ? "openid" : "sub_openid", request.openId()));
-        var result = call(a, "POST", prefix(a) + "/jsapi", payload);
+        payload.put("payer",
+                Map.of(paymentAccount.spec().mode().equals("DIRECT") ? "openid" : "sub_openid", request.openId()));
+        var result = call(paymentAccount, "POST", prefix(paymentAccount) + "/jsapi", payload);
         String prepay = string(result, "prepay_id");
         Checks.text(prepay, "PREPAY_ID", 200);
         String nonce = UUID.randomUUID().toString().replace("-", ""),
                 ts = Long.toString(clock.instant().getEpochSecond()), pack = "prepay_id=" + prepay;
         return new Prepay(ts, nonce, pack, "RSA",
-                WechatV3Crypto.sign(a.privateKey(), a.spec().appId() + "\n" + ts + "\n" + nonce + "\n" + pack + "\n"));
+                WechatV3Crypto.sign(paymentAccount.privateKey(),
+                        paymentAccount.spec().appId() + "\n" + ts + "\n" + nonce + "\n" + pack + "\n"));
     }
     public PaymentFact query(String merchant, String payee, String no) {
         var a = account(merchant, payee);
@@ -199,15 +205,15 @@ public final class WechatV3Gateway implements WechatPayPort {
         call(a, "POST", prefix(a) + "/out-trade-no/" + token(no) + "/close", parties(a, false));
     }
     public RefundFact refund(RefundRequest request) {
-        var a = account(request.merchantId(), request.payeeRef());
+        var refundAccount = account(request.merchantId(), request.payeeRef());
         var data = new LinkedHashMap<String, Object>();
         data.put("out_trade_no", token(request.outTradeNo()));
         data.put("out_refund_no", token(request.outRefundNo()));
-        data.put("notify_url", a.spec().refundNotifyUrl());
+        data.put("notify_url", refundAccount.spec().refundNotifyUrl());
         data.put("amount", Map.of("refund", request.refundCents(), "total", request.totalCents(), "currency", "CNY"));
-        if (a.spec().mode().equals("PARTNER"))
-            data.put("sub_mchid", a.spec().subMchId());
-        return refundFact(a, call(a, "POST", "/v3/refund/domestic/refunds", data));
+        if (refundAccount.spec().mode().equals("PARTNER"))
+            data.put("sub_mchid", refundAccount.spec().subMchId());
+        return refundFact(refundAccount, call(refundAccount, "POST", "/v3/refund/domestic/refunds", data));
     }
     public RefundFact queryRefund(String merchant, String payee, String no) {
         var a = account(merchant, payee);
@@ -216,64 +222,73 @@ public final class WechatV3Gateway implements WechatPayPort {
         return refundFact(a, call(a, "GET", path, null));
     }
     public Notification notification(String key, Map<String, String> headers, String body) {
-        var a = accounts.get(key);
-        require(a != null, "WECHAT_ACCOUNT_NOT_CONFIGURED");
-        WechatV3Crypto.verify(a.trusted(), headers, body, clock);
+        var notificationAccount = accounts.get(key);
+        require(notificationAccount != null, "WECHAT_ACCOUNT_NOT_CONFIGURED");
+        WechatV3Crypto.verify(notificationAccount.trusted(), headers, body, clock);
         var envelope = map(codec.parse(body));
         String event = string(envelope, "event_type"), id = string(envelope, "id");
         var resource = map(envelope.get("resource"));
         require("AEAD_AES_256_GCM".equals(resource.get("algorithm")), "WECHAT_ALGORITHM_UNSUPPORTED");
-        var data = map(codec.parse(WechatV3Crypto.decrypt(a.apiKey(), string(resource, "nonce"),
+        var data = map(codec.parse(WechatV3Crypto.decrypt(notificationAccount.apiKey(), string(resource, "nonce"),
                 (String) resource.get("associated_data"), string(resource, "ciphertext"))));
         if (event.equals("TRANSACTION.SUCCESS"))
-            return new Notification(id, event, payment(a, data), null);
+            return new Notification(id, event, payment(notificationAccount, data), null);
         if (event.startsWith("REFUND.")) {
-            if (a.spec().mode().equals("DIRECT"))
-                require(a.spec().mchId().equals(data.get("mchid")), "WECHAT_ACCOUNT_MISMATCH");
+            if (notificationAccount.spec().mode().equals("DIRECT"))
+                require(notificationAccount.spec().mchId().equals(data.get("mchid")), "WECHAT_ACCOUNT_MISMATCH");
             else
-                require(a.spec().mchId().equals(data.get("sp_mchid"))
-                        && a.spec().subMchId().equals(data.get("sub_mchid")), "WECHAT_ACCOUNT_MISMATCH");
-            return new Notification(id, event, null, refundFact(a, data));
+                require(notificationAccount.spec().mchId().equals(data.get("sp_mchid"))
+                        && notificationAccount.spec().subMchId().equals(data.get("sub_mchid")),
+                        "WECHAT_ACCOUNT_MISMATCH");
+            return new Notification(id, event, null, refundFact(notificationAccount, data));
         }
         throw new BusinessException("WECHAT_EVENT_UNSUPPORTED");
     }
-    private PaymentFact payment(Loaded a, Map<String, Object> d) {
-        var c = a.spec();
-        if (c.mode().equals("DIRECT"))
-            require(c.appId().equals(d.get("appid")) && c.mchId().equals(d.get("mchid")), "WECHAT_ACCOUNT_MISMATCH");
+    private PaymentFact payment(Loaded a, Map<String, Object> paymentPayload) {
+        var accountSpec = a.spec();
+        if (accountSpec.mode().equals("DIRECT"))
+            require(accountSpec.appId().equals(paymentPayload.get("appid"))
+                    && accountSpec.mchId().equals(paymentPayload.get("mchid")), "WECHAT_ACCOUNT_MISMATCH");
         else
-            require(c.mchId().equals(d.get("sp_mchid")) && c.subMchId().equals(d.get("sub_mchid"))
-                    && c.appId().equals(d.get("sub_appid")), "WECHAT_ACCOUNT_MISMATCH");
-        String state = string(d, "trade_state");
+            require(accountSpec.mchId().equals(paymentPayload.get("sp_mchid"))
+                    && accountSpec.subMchId().equals(paymentPayload.get("sub_mchid"))
+                    && accountSpec.appId().equals(paymentPayload.get("sub_appid")), "WECHAT_ACCOUNT_MISMATCH");
+        String state = string(paymentPayload, "trade_state");
         boolean succeeded = state.equals("SUCCESS");
-        Map<String, Object> amount = d.get("amount") instanceof Map<?, ?>
-                ? map(d.get("amount"))
-                : (succeeded ? map(d.get("amount")) : Map.of());
+        Map<String, Object> amount = paymentPayload.get("amount") instanceof Map<?, ?>
+                ? map(paymentPayload.get("amount"))
+                : (succeeded ? map(paymentPayload.get("amount")) : Map.of());
         long totalCents = (succeeded || amount.get("total") != null) ? number(amount, "total") : -1L;
         String currency = (succeeded || (amount.get("currency") instanceof String cs && !cs.isBlank()))
                 ? string(amount, "currency")
                 : "";
-        var payer = d.get("payer") instanceof Map<?, ?> ? map(d.get("payer")) : Map.<String, Object>of();
-        return new PaymentFact(c.merchantId(), c.payeeRef(), string(d, "out_trade_no"),
-                (String) d.get("transaction_id"),
-                (String) payer.get(c.mode().equals("DIRECT") ? "openid" : "sub_openid"), totalCents,
-                currency, state, resolveSuccessTime(d, succeeded));
+        var payer = paymentPayload.get("payer") instanceof Map<?, ?>
+                ? map(paymentPayload.get("payer"))
+                : Map.<String, Object>of();
+        return new PaymentFact(accountSpec.merchantId(), accountSpec.payeeRef(), string(paymentPayload, "out_trade_no"),
+                (String) paymentPayload.get("transaction_id"),
+                (String) payer.get(accountSpec.mode().equals("DIRECT") ? "openid" : "sub_openid"), totalCents,
+                currency, state, resolveSuccessTime(paymentPayload, succeeded));
     }
-    private RefundFact refundFact(Loaded a, Map<String, Object> d) {
-        var c = a.spec();
+    private RefundFact refundFact(Loaded a, Map<String, Object> refundPayload) {
+        var accountSpec = a.spec();
         // 退款 API 应答不保证包含 mchid；回调若包含则必须与当前受信账户一致。
-        if (d.containsKey("mchid"))
-            require(c.mchId().equals(d.get("mchid")), "WECHAT_ACCOUNT_MISMATCH");
-        if (d.containsKey("sub_mchid"))
-            require(c.subMchId().equals(d.get("sub_mchid")), "WECHAT_ACCOUNT_MISMATCH");
-        var amount = map(d.get("amount"));
-        String state = d.containsKey("refund_status") ? string(d, "refund_status") : string(d, "status");
-        Instant refundedAt = resolveSuccessTime(d, state.equals("SUCCESS"));
-        return new RefundFact(c.merchantId(), c.payeeRef(), string(d, "out_trade_no"), string(d, "out_refund_no"),
-                string(d, "transaction_id"), string(d, "refund_id"), number(amount, "total"), number(amount, "refund"),
+        if (refundPayload.containsKey("mchid"))
+            require(accountSpec.mchId().equals(refundPayload.get("mchid")), "WECHAT_ACCOUNT_MISMATCH");
+        if (refundPayload.containsKey("sub_mchid"))
+            require(accountSpec.subMchId().equals(refundPayload.get("sub_mchid")), "WECHAT_ACCOUNT_MISMATCH");
+        var amount = map(refundPayload.get("amount"));
+        String state = refundPayload.containsKey("refund_status")
+                ? string(refundPayload, "refund_status")
+                : string(refundPayload, "status");
+        Instant refundedAt = resolveSuccessTime(refundPayload, state.equals("SUCCESS"));
+        return new RefundFact(accountSpec.merchantId(), accountSpec.payeeRef(), string(refundPayload, "out_trade_no"),
+                string(refundPayload, "out_refund_no"),
+                string(refundPayload, "transaction_id"), string(refundPayload, "refund_id"), number(amount, "total"),
+                number(amount, "refund"),
                 amount.containsKey("currency")
                         ? string(amount, "currency")
-                        : d.containsKey("refund_status") ? "CNY" : string(amount, "currency"),
+                        : refundPayload.containsKey("refund_status") ? "CNY" : string(amount, "currency"),
                 state, refundedAt);
     }
     private static Instant resolveSuccessTime(Map<String, Object> d, boolean succeeded) {
