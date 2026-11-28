@@ -318,11 +318,8 @@ public final class AfterSalesCases {
             var quotaByStockId = RefundFulfillmentAllocation.returnAllowanceByStock(order, confirmedQuantities);
             var fulfillment = RefundFulfillmentAllocation.empty();
             if (after.type().equals("REFUND_ONLY")) {
-                var readyPickupQuantities = new TreeMap<String, Map<String, Integer>>();
-                for (var shipment : listReadyPickupShipments(tx, order))
-                    readyPickupQuantities.put(shipment.id(), shipment.quantities());
                 fulfillment = RefundFulfillmentAllocation.forRefundOnly(order, confirmedQuantities,
-                        readyPickupQuantities);
+                        readyPickupQuantities(tx, order));
                 cancelledReadyByShipment = fulfillment.cancelledByShipment();
             }
             // 严格全局锁序：TradeOrder -> PaymentOrder -> RefundOrder -> AfterSalesCase -> InventoryItem(ASC)
@@ -382,11 +379,11 @@ public final class AfterSalesCases {
         s.emit(tx, a, "RefundConfirmed", next);
         return next;
     }
-    private List<Shipment> listReadyPickupShipments(ReadRepository tx, TradeOrder order) {
+    private Map<String, Map<String, Integer>> readyPickupQuantities(ReadRepository tx, TradeOrder order) {
         if (order.delivery().method() != DeliveryMethod.PICKUP) {
-            return List.of();
+            return Map.of();
         }
-        var result = new ArrayList<Shipment>();
+        var quantitiesByShipment = new HashMap<String, Map<String, Integer>>();
         String cursor = null;
         do {
             var page = tx.query(Shipment.class,
@@ -395,13 +392,12 @@ public final class AfterSalesCases {
                 if (sh.orderId().equals(order.id())
                         && sh.method() == DeliveryMethod.PICKUP
                         && sh.state().equals("READY")) {
-                    result.add(sh);
+                    quantitiesByShipment.put(sh.id(), sh.quantities());
                 }
             }
             cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
         } while (cursor != null);
-        result.sort(Comparator.comparing(Shipment::id));
-        return result;
+        return quantitiesByShipment;
     }
     private List<AfterSalesCase> listOpenCasesForOrder(ReadRepository tx, TradeOrder order) {
         var result = new ArrayList<AfterSalesCase>();
