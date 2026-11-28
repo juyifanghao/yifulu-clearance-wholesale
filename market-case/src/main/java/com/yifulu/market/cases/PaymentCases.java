@@ -2,10 +2,7 @@ package com.yifulu.market.cases;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.domain.identity.UserAccount;
 import com.yifulu.market.domain.merchant.*;
-import com.yifulu.market.domain.catalog.ClearanceLot;
-import com.yifulu.market.domain.fulfillment.FulfillmentDispatch;
 import com.yifulu.market.domain.trade.*;
-import com.yifulu.market.domain.wholesale.WholesaleOffer;
 import com.yifulu.market.domain.inventory.*;
 import com.yifulu.market.domain.payment.*;
 import com.yifulu.market.domain.operations.Records.*;
@@ -272,7 +269,7 @@ public final class PaymentCases {
             tx.save(hold.confirm(), hold.version());
             var paid = order.paid();
             tx.save(paid, order.version());
-            createSupplierDispatches(tx, a, paid);
+            SupplierDispatchSettlement.onPayment(s, tx, a, paid);
             s.emit(tx, a, "OrderPaid", paid);
         } else {
             var conflict = order.paymentException();
@@ -316,42 +313,6 @@ public final class PaymentCases {
                     tx.save(closed, payment.version());
                     return cancelAndRelease(tx, a, order);
                 });
-    }
-    private void createSupplierDispatches(Repository tx, Actor a, TradeOrder order) {
-        var grouped = new TreeMap<String, List<OrderLine>>();
-        for (var line : order.lines()) {
-            if (line.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP && !line.supplierId().isBlank()) {
-                grouped.computeIfAbsent(line.supplierId(), k -> new ArrayList<>()).add(line);
-            }
-        }
-        if (grouped.isEmpty())
-            return;
-        for (var entry : grouped.entrySet()) {
-            String supplierId = entry.getKey();
-            String claimKey = order.id() + ":" + supplierId;
-            if (tx.claimOwner("orderSupplierDispatch", claimKey).isPresent())
-                continue;
-            String dispatchId = s.id("disp");
-            tx.claim("orderSupplierDispatch", claimKey, dispatchId);
-            var dispatchLines = new ArrayList<FulfillmentDispatch.DispatchLine>();
-            for (var line : entry.getValue()) {
-                Long cost = line.supplierCostCents() != null
-                        ? line.supplierCostCents()
-                        : (order.scene().equals("CLEARANCE")
-                                ? tx.find(ClearanceLot.class, line.stockId()).map(ClearanceLot::supplierCostCents)
-                                        .orElse(null)
-                                : tx.find(WholesaleOffer.class, line.stockId()).map(WholesaleOffer::supplierCostCents)
-                                        .orElse(null));
-                dispatchLines.add(new FulfillmentDispatch.DispatchLine(
-                        line.lineId(), line.listingId(), line.title(), line.supplierSkuCode(), line.quantity(), cost));
-            }
-            var dispatch = new FulfillmentDispatch(dispatchId, 0, order.merchantId(), order.id(), supplierId,
-                    order.scene(),
-                    dispatchLines, order.delivery().receiver(), order.delivery().phone(), order.delivery().address(),
-                    Map.of(), "PENDING", s.now());
-            tx.save(dispatch, -1);
-            s.emit(tx, a, "FulfillmentDispatchCreated", dispatch);
-        }
     }
     TradeOrder cancelAndRelease(Repository tx, Actor a, TradeOrder order) {
         var hold = tx.getForUpdate(StockReservation.class, order.id());

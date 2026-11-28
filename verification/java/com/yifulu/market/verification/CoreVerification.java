@@ -3073,7 +3073,9 @@ public final class CoreVerification {
 
             // 1) 代发订单全额退款确认后，PENDING FulfillmentDispatch 自动转为 CANCELLED
             var order1 = f.order(dropOffer.id(), 3);
-            f.paid(order1);
+            var payment = f.paid(order1);
+            f.pay.testConfirm(FINANCE, f.key(), new Commands.TestPayment(payment.id(), payment.amountCents(),
+                    payment.payeeRef(), payment.providerTradeNo()));
             var dispatches = f.query.list(OTHER, "dispatches", "supplier", null, null, null, null).items();
             eq(dispatches.size(), 1);
             String disp1Id = ((FulfillmentDispatch) dispatches.get(0)).id();
@@ -3087,7 +3089,13 @@ public final class CoreVerification {
             f.after.confirmRefund(FINANCE, f.key(),
                     new Commands.RefundConfirm(ref.id(), "REF-DISP-150", ref.amountCents()));
             eq(f.get(TradeOrder.class, order1.id()).state(), "CLOSED");
-            eq(f.get(FulfillmentDispatch.class, disp1Id).state(), "CANCELLED");
+            var cancelledDispatch = f.get(FulfillmentDispatch.class, disp1Id);
+            eq(cancelledDispatch.state(), "CANCELLED");
+            long eventCount = f.count(OutboxEvent.class);
+            f.after.confirmRefund(FINANCE, f.key(),
+                    new Commands.RefundConfirm(ref.id(), "REF-DISP-150", ref.amountCents()));
+            eq(f.get(FulfillmentDispatch.class, disp1Id), cancelledDispatch);
+            eq(f.count(OutboxEvent.class), eventCount);
 
             // 2) 超过 120 条自营仓包裹后，供应商 shipments 分页仍可在单页扫描内精确返回代发包裹
             var whOffer = f.offer(1, 1, 200);
