@@ -4,103 +4,62 @@ import com.yifulu.market.domain.inventory.*;
 import com.yifulu.market.domain.merchant.*;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.domain.wholesale.*;
-import java.sql.*;
+import com.yifulu.market.infrastructure.dao.CatalogProjectionDao;
+import com.yifulu.market.infrastructure.dao.po.CatalogProjectionPO;
+import java.sql.Connection;
+import java.sql.SQLException;
 
 /** Maintains the catalog projection on the snapshot writer's transaction connection. */
 final class JdbcCatalogProjection {
     private JdbcCatalogProjection() {
     }
 
-    static void sync(Connection connection, ReadRepository related, Aggregate a) throws SQLException {
-        if (a instanceof Merchant m) {
-            try (var p = connection
-                    .prepareStatement("UPDATE catalog_projection SET merchant_state=? WHERE merchant_id=?")) {
-                p.setString(1, m.state());
-                p.setString(2, m.id());
-                p.executeUpdate();
+    static void sync(Connection connection, ReadRepository related, Aggregate aggregate) throws SQLException {
+        var projection = new CatalogProjectionDao(connection);
+        if (aggregate instanceof Merchant merchant) {
+            projection.updateMerchantState(merchant.id(), merchant.state());
+        } else if (aggregate instanceof InventoryItem stock) {
+            projection.updateAvailableQuantity(stock.id(), stock.available());
+        } else if (aggregate instanceof ClearanceLot lot) {
+            projection.updateClearance(lot.id(), lot.category(), lot.saleMode(), lot.unitOrLotPriceCents(),
+                    lot.expiresAt().toEpochMilli(), lot.title());
+        } else if (aggregate instanceof WholesaleOffer offer) {
+            projection.updateWholesale(offer.id(), offer.category(), offer.spuId(), offer.skuCode(),
+                    offer.tiers().get(0).unitPriceCents(), offer.title());
+        } else if (aggregate instanceof Listing listing) {
+            projection.upsert(listingRow(related, listing));
+        }
+    }
+
+    private static CatalogProjectionPO listingRow(ReadRepository related, Listing listing) {
+        String merchantState = related.find(Merchant.class, listing.merchantId()).map(Merchant::state).orElse("");
+        int availableQty = related.find(InventoryItem.class, listing.targetId()).map(InventoryItem::available)
+                .orElse(0);
+        String category = "", spuId = "", skuCode = "", saleMode = "", title = "";
+        long priceCents = 0;
+        Long expiresAtMs = null;
+        if (listing.scene().equals("CLEARANCE")) {
+            var clearanceLot = related.find(ClearanceLot.class, listing.targetId());
+            if (clearanceLot.isPresent()) {
+                var lot = clearanceLot.get();
+                category = lot.category();
+                saleMode = lot.saleMode();
+                priceCents = lot.unitOrLotPriceCents();
+                expiresAtMs = lot.expiresAt().toEpochMilli();
+                title = lot.title();
             }
-        } else if (a instanceof InventoryItem inv) {
-            try (var p = connection
-                    .prepareStatement("UPDATE catalog_projection SET available_qty=? WHERE listing_id=?")) {
-                p.setInt(1, inv.available());
-                p.setString(2, inv.id());
-                p.executeUpdate();
-            }
-        } else if (a instanceof ClearanceLot lot) {
-            try (var p = connection.prepareStatement(
-                    "UPDATE catalog_projection SET category=?,sale_mode=?,price_cents=?,expires_at_ms=?,title=? WHERE listing_id=?")) {
-                p.setString(1, lot.category());
-                p.setString(2, lot.saleMode());
-                p.setLong(3, lot.unitOrLotPriceCents());
-                p.setLong(4, lot.expiresAt().toEpochMilli());
-                p.setString(5, lot.title());
-                p.setString(6, lot.id());
-                p.executeUpdate();
-            }
-        } else if (a instanceof WholesaleOffer off) {
-            try (var p = connection.prepareStatement(
-                    "UPDATE catalog_projection SET category=?,spu_id=?,sku_code=?,price_cents=?,title=? WHERE listing_id=?")) {
-                p.setString(1, off.category());
-                p.setString(2, off.spuId());
-                p.setString(3, off.skuCode());
-                p.setLong(4, off.tiers().get(0).unitPriceCents());
-                p.setString(5, off.title());
-                p.setString(6, off.id());
-                p.executeUpdate();
-            }
-        } else if (a instanceof Listing l) {
-            String merchantState = related.find(Merchant.class, l.merchantId()).map(Merchant::state).orElse("");
-            int avail = related.find(InventoryItem.class, l.targetId()).map(InventoryItem::available).orElse(0);
-            String category = "", spuId = "", skuCode = "", saleMode = "", title = "";
-            long priceCents = 0;
-            Long expiresAtMs = null;
-            if (l.scene().equals("CLEARANCE")) {
-                var lotOpt = related.find(ClearanceLot.class, l.targetId());
-                if (lotOpt.isPresent()) {
-                    var lot = lotOpt.get();
-                    category = lot.category();
-                    saleMode = lot.saleMode();
-                    priceCents = lot.unitOrLotPriceCents();
-                    expiresAtMs = lot.expiresAt().toEpochMilli();
-                    title = lot.title();
-                }
-            } else {
-                var offOpt = related.find(WholesaleOffer.class, l.targetId());
-                if (offOpt.isPresent()) {
-                    var off = offOpt.get();
-                    category = off.category();
-                    spuId = off.spuId();
-                    skuCode = off.skuCode();
-                    priceCents = off.tiers().get(0).unitPriceCents();
-                    title = off.title();
-                }
-            }
-            String upsert = "INSERT INTO catalog_projection(listing_id,scene,merchant_id,category,spu_id,"
-                    + "sku_code,sale_mode,price_cents,available_qty,listing_state,merchant_state,expires_at_ms,"
-                    + "title) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE scene=VALUES(scene),"
-                    + "merchant_id=VALUES(merchant_id),category=VALUES(category),spu_id=VALUES(spu_id),"
-                    + "sku_code=VALUES(sku_code),sale_mode=VALUES(sale_mode),price_cents=VALUES(price_cents),"
-                    + "listing_state=VALUES(listing_state),expires_at_ms=VALUES(expires_at_ms),"
-                    + "title=VALUES(title)";
-            try (var p = connection.prepareStatement(upsert)) {
-                p.setString(1, l.id());
-                p.setString(2, l.scene());
-                p.setString(3, l.merchantId());
-                p.setString(4, category);
-                p.setString(5, spuId);
-                p.setString(6, skuCode);
-                p.setString(7, saleMode);
-                p.setLong(8, priceCents);
-                p.setInt(9, avail);
-                p.setString(10, l.state());
-                p.setString(11, merchantState);
-                if (expiresAtMs == null)
-                    p.setNull(12, Types.BIGINT);
-                else
-                    p.setLong(12, expiresAtMs);
-                p.setString(13, title);
-                p.executeUpdate();
+        } else {
+            var wholesaleOffer = related.find(WholesaleOffer.class, listing.targetId());
+            if (wholesaleOffer.isPresent()) {
+                var offer = wholesaleOffer.get();
+                category = offer.category();
+                spuId = offer.spuId();
+                skuCode = offer.skuCode();
+                priceCents = offer.tiers().get(0).unitPriceCents();
+                title = offer.title();
             }
         }
+        return new CatalogProjectionPO(listing.id(), listing.scene(), listing.merchantId(), category, spuId,
+                skuCode, saleMode, priceCents, availableQty, listing.state(), merchantState, expiresAtMs, title);
     }
 }
