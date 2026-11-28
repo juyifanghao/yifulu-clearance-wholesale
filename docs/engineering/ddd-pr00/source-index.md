@@ -2,7 +2,7 @@
 
 每行对应锁定提交的一个正式源文件。列出主声明、部分 public 方法及短名声明样本。短名计数只用于定位，不能直接判定缺陷。
 
-| 文件及行号 | 子域、类型、代表方法 | 待检查的短名  迁移决定与兼容检查 |
+| 文件及行号 | 子域、类型、代表方法 | 待检查的短名 | 迁移决定与兼容检查 |
 |---|---|---|---|
 | [Transport L3](../../../market-api/src/main/java/com/yifulu/market/api/Transport.java#L3) | api · class · Request, Response | — | 传输模型，保留既有 envelope；业务 DTO 按命令增加。 |
 | [LocalServer L11](../../../market-app/src/main/java/com/yifulu/market/app/LocalServer.java#L11) | app · class · main, query | t ×1, k ×1 | 启动或 Spring 接入。入口迁移须同时验证本地 HTTP、Spring 和装配依赖。 |
