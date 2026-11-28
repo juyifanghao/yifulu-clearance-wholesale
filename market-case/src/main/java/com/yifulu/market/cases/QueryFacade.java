@@ -70,6 +70,11 @@ public final class QueryFacade {
         return resources.resource(actor, kind, id);
     }
 
+    public <T> T resource(Actor actor, String kind, String id, java.util.function.Function<Aggregate, T> visible,
+            java.util.function.Function<com.yifulu.market.domain.trade.TradeOrder, T> restrictedOrder) {
+        return resources.resource(actor, kind, id, visible, restrictedOrder);
+    }
+
     public ReadPage list(
             Actor actor,
             String view,

@@ -34,6 +34,15 @@ class BuyerTradeResponseTest {
             assertEquals(410L, ((Number) data.get("totalCents")).longValue());
             assertEquals(400L, ((Number) firstLine.get("goodsCents")).longValue());
         }
+        var financeLine = TradeResponseMapper.forFinance(restoredOrder).lines().get(0);
+        assertEquals("fixture-supplier", financeLine.supplierId());
+        assertEquals("fixture-sku", financeLine.supplierSkuCode());
+        assertEquals(125L, financeLine.supplierCostCents());
+        var afterSales = new com.yifulu.market.cases.ReadPage(List.of(Map.of("_order", restoredOrder)), "next");
+        var buyerPage = TradeResponseMapper.forBuyer(afterSales);
+        assertEquals("next", buyerPage.nextCursor());
+        var nested = ((Map<?, ?>) buyerPage.items().get(0)).get("_order");
+        assertEquals(TradeResponseMapper.from(restoredOrder), nested);
         assertEquals(125L, restoredOrder.lines().get(0).supplierCostCents());
     }
 }

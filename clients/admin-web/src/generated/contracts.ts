@@ -667,6 +667,44 @@ export interface Disclosure {
   publicLocation: string;
 }
 
+export interface FinanceOrderLineResponseDTO {
+  contentVersion: number;
+  disclosureSnapshot: string;
+  fulfillmentMode: string;
+  goodsCents: number;
+  lineId: string;
+  listingId: string;
+  priceBasis: string;
+  quantity: number;
+  quotationId?: string | null;
+  stockId: string;
+  supplierCostCents?: number | null;
+  supplierId: string;
+  supplierSkuCode: string;
+  title: string;
+}
+
+export interface FinanceOrderResponseDTO {
+  createdAt: string;
+  delivery: DeliveryResponseDTO;
+  expiresAt: string;
+  freightCents: number;
+  goodsCents: number;
+  id: string;
+  lines: Array<FinanceOrderLineResponseDTO>;
+  merchantId: string;
+  ownerId: string;
+  payeeRef: string;
+  paymentState: string;
+  received: Record<string, number>;
+  refundBudget: RefundBudgetResponseDTO;
+  scene: string;
+  shipped: Record<string, number>;
+  state: string;
+  totalCents: number;
+  version: number;
+}
+
 export type FulfillmentMode = "COMPANY_WAREHOUSE" | "SUPPLIER_DROPSHIP";
 
 export interface LinePricingResponseDTO {

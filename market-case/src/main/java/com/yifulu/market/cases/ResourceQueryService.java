@@ -36,6 +36,11 @@ public final class ResourceQueryService {
     }
 
     public Aggregate resource(Actor actor, String kind, String id) {
+        return resource(actor, kind, id, Function.identity(), this::maskOrderSupplierCost);
+    }
+
+    public <T> T resource(Actor actor, String kind, String id, Function<Aggregate, T> visible,
+            Function<TradeOrder, T> restrictedOrder) {
         return s.uow.readOnly(tx -> {
             s.user(tx, actor);
             Class<? extends Aggregate> type = ReadView.of(kind).type();
@@ -51,10 +56,12 @@ public final class ResourceQueryService {
                         || s.platformRoles(tx, actor).contains("ADMIN")
                         || s.hasPlatformPermission(tx, actor, "platform.reconciliation.read");
                 if (!order.ownerId().equals(actor.userId()) && !merchantReader) {
-                    return maskOrder(order, !canSeeSupplierCost);
+                    return canSeeSupplierCost
+                            ? visible.apply(maskOrder(order, false))
+                            : restrictedOrder.apply(maskOrder(order, true));
                 }
                 if (!canSeeSupplierCost) {
-                    return maskOrderSupplierCost(order);
+                    return restrictedOrder.apply(order);
                 }
             }
             if (target instanceof FulfillmentDispatch dispatch
@@ -62,9 +69,9 @@ public final class ResourceQueryService {
                     && !s.hasPlatformPermission(tx, actor, "platform.reconciliation.read")
                     && !s.hasMerchantAny(tx, actor, dispatch.merchantId(),
                             Set.of("merchant.order.read", "merchant.order.ship"))) {
-                return dispatch.forSupplierView();
+                return visible.apply(dispatch.forSupplierView());
             }
-            return target;
+            return visible.apply(target);
         });
     }
 

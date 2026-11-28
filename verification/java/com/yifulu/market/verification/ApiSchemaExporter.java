@@ -2,6 +2,7 @@ package com.yifulu.market.verification;
 import com.yifulu.market.trigger.ApiRouter;
 import com.yifulu.market.api.dto.CheckoutPreviewResponseDTO;
 import com.yifulu.market.api.dto.TradeOrderResponseDTO;
+import com.yifulu.market.api.dto.FinanceOrderResponseDTO;
 import com.yifulu.market.infrastructure.json.RecordJsonCodec;
 import java.lang.reflect.*;
 import java.nio.file.*;
@@ -70,6 +71,7 @@ public final class ApiSchemaExporter {
             case "CommandsPickupPointCreate" -> field.equals("businessHours");
             case "CommandsPickupPointUpdate" -> field.equals("businessHours") || field.equals("enabled");
             case "CommandsCartItemMutation" -> Set.of("quantity", "delta", "selected").contains(field);
+            case "FinanceOrderLineResponseDTO" -> field.equals("supplierCostCents");
             case "CommandsCartBatchChange" -> field.equals("expectedVersion");
             case "CommandsPreview" -> field.equals("pickupPointId") || field.equals("fromCart");
             case "CommandsShip" -> Set.of("pickupLocation", "carrierCode").contains(field);
@@ -133,9 +135,11 @@ public final class ApiSchemaExporter {
                 var op = operation(schema(type), true);
                 if (name.equals("checkout.preview")) {
                     op.put("responses", response(schema(CheckoutPreviewResponseDTO.class)));
-                } else if (Set.of("order.place", "order.cancel", "payment.closeUnpaid").contains(name)) {
+                } else if (Set.of("order.place", "order.cancel").contains(name)) {
                     op.put("responses", response(schema(TradeOrderResponseDTO.class)));
                 }
+                if (name.equals("payment.closeUnpaid"))
+                    op.put("responses", response(schema(FinanceOrderResponseDTO.class)));
                 op.put("operationId", name.replace('.', '_'));
                 op.put("summary", name);
                 op.put("tags", List.of(name.substring(0, name.indexOf('.'))));
@@ -208,7 +212,8 @@ public final class ApiSchemaExporter {
                         ? ApiRouter.RefundReference.class
                         : ApiRouter.PaymentReference.class), false);
                 if (action.equals("close"))
-                    op.put("responses", response(schema(TradeOrderResponseDTO.class)));
+                    op.put("responses", response(Map.of("oneOf",
+                            List.of(schema(TradeOrderResponseDTO.class), schema(FinanceOrderResponseDTO.class)))));
                 paths.put("/api/wechat/" + action, Map.of("post", op));
             }
             var abnormalResolve = operation(schema(ApiRouter.AbnormalRefundResolution.class), true);

@@ -2855,6 +2855,172 @@ window.MARKET_CONTRACTS = {
       ],
       "type": "object"
     },
+    "FinanceOrderLineResponseDTO": {
+      "additionalProperties": false,
+      "properties": {
+        "contentVersion": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "disclosureSnapshot": {
+          "type": "string"
+        },
+        "fulfillmentMode": {
+          "type": "string"
+        },
+        "goodsCents": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "lineId": {
+          "type": "string"
+        },
+        "listingId": {
+          "type": "string"
+        },
+        "priceBasis": {
+          "type": "string"
+        },
+        "quantity": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "quotationId": {
+          "nullable": true,
+          "type": "string"
+        },
+        "stockId": {
+          "type": "string"
+        },
+        "supplierCostCents": {
+          "format": "int64",
+          "nullable": true,
+          "type": "integer"
+        },
+        "supplierId": {
+          "type": "string"
+        },
+        "supplierSkuCode": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "lineId",
+        "listingId",
+        "stockId",
+        "contentVersion",
+        "title",
+        "quantity",
+        "goodsCents",
+        "priceBasis",
+        "disclosureSnapshot",
+        "fulfillmentMode",
+        "supplierId",
+        "supplierSkuCode"
+      ],
+      "type": "object"
+    },
+    "FinanceOrderResponseDTO": {
+      "additionalProperties": false,
+      "properties": {
+        "createdAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "delivery": {
+          "$ref": "#/components/schemas/DeliveryResponseDTO"
+        },
+        "expiresAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "freightCents": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "goodsCents": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "id": {
+          "type": "string"
+        },
+        "lines": {
+          "items": {
+            "$ref": "#/components/schemas/FinanceOrderLineResponseDTO"
+          },
+          "type": "array",
+          "uniqueItems": false
+        },
+        "merchantId": {
+          "type": "string"
+        },
+        "ownerId": {
+          "type": "string"
+        },
+        "payeeRef": {
+          "type": "string"
+        },
+        "paymentState": {
+          "type": "string"
+        },
+        "received": {
+          "additionalProperties": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "type": "object"
+        },
+        "refundBudget": {
+          "$ref": "#/components/schemas/RefundBudgetResponseDTO"
+        },
+        "scene": {
+          "type": "string"
+        },
+        "shipped": {
+          "additionalProperties": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "type": "object"
+        },
+        "state": {
+          "type": "string"
+        },
+        "totalCents": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "version": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "ownerId",
+        "merchantId",
+        "scene",
+        "lines",
+        "goodsCents",
+        "freightCents",
+        "totalCents",
+        "delivery",
+        "payeeRef",
+        "state",
+        "paymentState",
+        "shipped",
+        "received",
+        "refundBudget",
+        "createdAt",
+        "expiresAt"
+      ],
+      "type": "object"
+    },
     "FulfillmentMode": {
       "enum": [
         "COMPANY_WAREHOUSE",
