@@ -82,26 +82,26 @@ public record WholesaleOffer(String id, long version, String merchantId, String 
     }
     /** 供订单披露快照使用的脱敏视图：不向买家暴露内部供应商成本与货号。 */
     public Map<String, Object> publicDisclosureMap() {
-        var m = new LinkedHashMap<String, Object>();
-        m.put("id", id);
-        m.put("version", version);
-        m.put("merchantId", merchantId);
-        m.put("spuId", spuId);
-        m.put("skuCode", skuCode);
-        m.put("title", title);
-        m.put("category", category);
-        m.put("unit", unit);
-        m.put("minOrderQty", minOrderQty);
-        m.put("purchaseStep", purchaseStep);
-        m.put("tiers", tiers);
-        m.put("mixedGroupId", mixedGroupId);
-        m.put("deliveryMethods", deliveryMethods);
-        m.put("deliveryFeeCents", deliveryFeeCents);
-        m.put("description", description);
-        m.put("images", images);
-        m.put("specs", specs);
-        m.put("fulfillmentMode", fulfillmentMode);
-        return m;
+        var disclosureFields = new LinkedHashMap<String, Object>();
+        disclosureFields.put("id", id);
+        disclosureFields.put("version", version);
+        disclosureFields.put("merchantId", merchantId);
+        disclosureFields.put("spuId", spuId);
+        disclosureFields.put("skuCode", skuCode);
+        disclosureFields.put("title", title);
+        disclosureFields.put("category", category);
+        disclosureFields.put("unit", unit);
+        disclosureFields.put("minOrderQty", minOrderQty);
+        disclosureFields.put("purchaseStep", purchaseStep);
+        disclosureFields.put("tiers", tiers);
+        disclosureFields.put("mixedGroupId", mixedGroupId);
+        disclosureFields.put("deliveryMethods", deliveryMethods);
+        disclosureFields.put("deliveryFeeCents", deliveryFeeCents);
+        disclosureFields.put("description", description);
+        disclosureFields.put("images", images);
+        disclosureFields.put("specs", specs);
+        disclosureFields.put("fulfillmentMode", fulfillmentMode);
+        return disclosureFields;
     }
     public long unitPrice(int quantity, boolean waiveMinimum) {
         Checks.qty(quantity);

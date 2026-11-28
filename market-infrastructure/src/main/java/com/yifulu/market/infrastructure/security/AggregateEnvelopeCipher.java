@@ -341,15 +341,15 @@ public final class AggregateEnvelopeCipher {
         return true;
     }
 
-    private static String padBase64(String s) {
-        int rem = s.length() % 4;
+    private static String padBase64(String base64Text) {
+        int rem = base64Text.length() % 4;
         if (rem == 2) {
-            return s + "==";
+            return base64Text + "==";
         }
         if (rem == 3) {
-            return s + "=";
+            return base64Text + "=";
         }
-        return s;
+        return base64Text;
     }
 
     public String activeKeyId() {
