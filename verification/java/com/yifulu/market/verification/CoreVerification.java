@@ -295,6 +295,7 @@ public final class CoreVerification {
             eq(((Map<?, ?>) first).keySet(), Set.of("id", "version", "login", "platformRoles", "enabled"));
             eq(f.json.parse(f.json.encode(spec.invoke(ADMIN, idem, payload))), first);
         });
+        test("HTTP_enriched_quote_expiry_matches_contract", CommandContractVerification::verifyEnrichedQuoteExpiry);
         test("HTTP_invoice_receipt_rechecks_current_permission_on_normal_replay", f -> {
             var account = f.identity.register("receipt_scope", "ContractPass#1234");
             f.identity.grant(ADMIN, f.key(), new Commands.RoleChange(account.userId(), Set.of("FINANCE")));

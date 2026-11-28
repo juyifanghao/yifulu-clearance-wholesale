@@ -5313,6 +5313,7 @@ window.MARKET_CONTRACTS = {
         },
         "expiresAt": {
           "format": "date-time",
+          "nullable": true,
           "type": "string"
         },
         "goodsTotalCents": {
@@ -5357,6 +5358,9 @@ window.MARKET_CONTRACTS = {
           "type": "integer"
         }
       },
+      "required": [
+        "expiresAt"
+      ],
       "type": "object"
     },
     "EnrichedQUOTESStaff": {
@@ -5384,6 +5388,7 @@ window.MARKET_CONTRACTS = {
         },
         "expiresAt": {
           "format": "date-time",
+          "nullable": true,
           "type": "string"
         },
         "goodsTotalCents": {
@@ -5428,6 +5433,9 @@ window.MARKET_CONTRACTS = {
           "type": "integer"
         }
       },
+      "required": [
+        "expiresAt"
+      ],
       "type": "object"
     },
     "FinanceOrderLineResponseDTO": {

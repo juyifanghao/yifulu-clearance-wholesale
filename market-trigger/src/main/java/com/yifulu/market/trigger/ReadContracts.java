@@ -153,7 +153,8 @@ public final class ReadContracts {
     private static ResponseShape enrichedQuote(boolean buyer) {
         return fields().add(TEXT, "id ownerId merchantId lotId saleMode message state _lotTitle _lotUnit")
                 .add(TEXT.nullable(), "orderId")
-                .add(INTEGER, "version lotVersion quantity goodsTotalCents").add(TIME, "expiresAt")
+                .add(INTEGER, "version lotVersion quantity goodsTotalCents").add(TIME.nullable(), "expiresAt")
+                .require("expiresAt")
                 .add((buyer ? PUBLIC_LOT : CLEARANCE_LOT).nullable(), "_lot").build();
     }
 

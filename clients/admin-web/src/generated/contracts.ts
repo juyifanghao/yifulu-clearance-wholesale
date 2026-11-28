@@ -1237,7 +1237,7 @@ export interface EnrichedQUOTESBuyer {
   _lot?: { "assets"?: Array<CommandResponsesAssetLine>; "category"?: string; "deliveryFeeCents"?: number; "deliveryMethods"?: Array<string>; "disclosure"?: CommandResponsesDisclosure; "expiresAt"?: string; "fulfillmentMode"?: string; "id"?: string; "merchantId"?: string; "negotiable"?: boolean; "saleMode"?: string; "title"?: string; "unitOrLotPriceCents"?: number; "version"?: number } | null;
   _lotTitle?: string;
   _lotUnit?: string;
-  expiresAt?: string;
+  expiresAt: string | null;
   goodsTotalCents?: number;
   id?: string;
   lotId?: string;
@@ -1256,7 +1256,7 @@ export interface EnrichedQUOTESStaff {
   _lot?: CommandResponsesClearanceLot | null;
   _lotTitle?: string;
   _lotUnit?: string;
-  expiresAt?: string;
+  expiresAt: string | null;
   goodsTotalCents?: number;
   id?: string;
   lotId?: string;
