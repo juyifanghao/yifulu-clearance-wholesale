@@ -35,7 +35,7 @@ public final class CommerceCommandRegistry {
                 CommandSpec.of("appointment.cancel", Commands.AppointmentId.class, appointments::cancelAppointment,
                         "owner or merchant.quote.reply or merchant.clearance.edit", CommandResponses.Appointment.class,
                         CommandResponseMapper::from),
-                CommandSpec.mapped("checkout.preview", CommandRequests.PreviewRequestDTO.class,
+                CommandSpec.of("checkout.preview", CommandRequests.PreviewRequestDTO.class,
                         Commands.Preview.class, CommandRequestMapper::from, checkout::preview,
                         "authenticated; own resource", CheckoutPreviewResponseDTO.class, trade::from),
                 CommandSpec.of("order.place", Commands.PlaceOrder.class, checkout::place,

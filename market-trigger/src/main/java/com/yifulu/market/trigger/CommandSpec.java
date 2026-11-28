@@ -35,7 +35,7 @@ public final class CommandSpec<C> {
                 (actor, key, payload) -> projection.apply(handler.apply(actor, key, payload)));
     }
 
-    static <I, C, R, D extends HttpData> CommandSpec<I> mapped(String name, Class<I> requestType,
+    static <I, C, R, D extends HttpData> CommandSpec<I> of(String name, Class<I> requestType,
             Class<C> publishedType, Function<I, C> toCommand, Handler<C, R> handler, String access,
             Class<D> responseType, Function<R, D> projection) {
         return new CommandSpec<>(name, requestType, publishedType, access, responseType,
