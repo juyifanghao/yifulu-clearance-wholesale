@@ -8,12 +8,13 @@ public final class GovernanceCommandRegistry {
     }
 
     public static List<CommandSpec<?>> commands(
-            OperationsCases operations,
+            EvidenceCases evidence,
+            ReconciliationCases reconciliation,
             IdentityCases identity,
             AuthorizationCases authorization) {
         return List.of(
-                new CommandSpec<>("evidence.upload", Commands.EvidenceUpload.class, operations::upload),
-                new CommandSpec<>("finance.reconcile", Commands.Reconcile.class, operations::reconcile),
+                new CommandSpec<>("evidence.upload", Commands.EvidenceUpload.class, evidence::upload),
+                new CommandSpec<>("finance.reconcile", Commands.Reconcile.class, reconciliation::reconcile),
                 new CommandSpec<>("platform.roles", Commands.RoleChange.class, identity::grant),
                 new CommandSpec<>("platform.userStatus", Commands.UserStatusChange.class, identity::changeStatus),
                 new CommandSpec<>("identity.deleteAccount", Commands.AccountDelete.class, identity::deleteAccount),

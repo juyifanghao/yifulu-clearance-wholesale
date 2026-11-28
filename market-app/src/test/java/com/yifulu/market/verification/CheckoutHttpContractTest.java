@@ -19,7 +19,7 @@ class CheckoutHttpContractTest {
             var buyer = fixture.identity.register("dto_contract_buyer", "ContractPass#1234");
             var offer = fixture.offer(1, 1, 5);
             var router = new ApiRouter(fixture.s, fixture.identity, fixture.fulfill, fixture.suppliers,
-                    fixture.ops, fixture.query, fixture.jobs, fixture.commands);
+                    fixture.evidenceCases, fixture.query, fixture.jobs, fixture.commands);
             var preview = new Commands.Preview(List.of(new Commands.Selection(offer.id(), 2, "")),
                     CoreVerification.delivery("SHIP"));
             var quote = executeTwice(fixture, router, buyer.token(), "checkout.preview", preview);

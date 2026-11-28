@@ -130,7 +130,8 @@ public final class ApiSchemaExporter {
         var paths = new TreeMap<String, Object>();
         var commands = new TreeMap<String, Object>();
         try (var f = new CoreVerification.Fixture()) {
-            var router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.ops, f.query, f.jobs, f.commands);
+            var router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs,
+                    f.commands);
             router.commandTypes().forEach((name, type) -> {
                 var op = operation(schema(type), true);
                 if (name.equals("checkout.preview")) {

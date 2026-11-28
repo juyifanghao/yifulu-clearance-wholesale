@@ -76,7 +76,8 @@ public final class CoreVerification {
         final SupplierCases suppliers;
         final FulfillmentCases fulfill;
         final AfterSalesCases after;
-        final OperationsCases ops;
+        final EvidenceCases evidenceCases;
+        final ReconciliationCases reconciliation;
         final InvoiceCases invoices;
         final WechatShippingSyncCases wechatShipping;
         final LogisticsQueryCases logistics;
@@ -111,7 +112,8 @@ public final class CoreVerification {
             suppliers = new SupplierCases(s);
             fulfill = new FulfillmentCases(s);
             after = new AfterSalesCases(s);
-            ops = new OperationsCases(s, new BlobPort() {
+            reconciliation = new ReconciliationCases(s);
+            evidenceCases = new EvidenceCases(s, new BlobPort() {
                 public String store(String id, byte[] b) {
                     files.put(id, b.clone());
                     return id;
@@ -131,7 +133,8 @@ public final class CoreVerification {
             jobs = new ReliabilityJobs(s, pay);
             jobs.attachWechatShipping(wechatShipping);
             commands = com.yifulu.market.trigger.CommandCatalog.standard(merchantCases, listings, inventory, cart,
-                    quotations, appointments, checkout, pay, fulfill, after, ops, identity, authorization, suppliers,
+                    quotations, appointments, checkout, pay, fulfill, after, evidenceCases, reconciliation, identity,
+                    authorization, suppliers,
                     invoices, wechatShipping);
             db.transact(tx -> {
                 for (var a : List.of(SELLER, BUYER, OTHER, REVIEWER, FINANCE, FINANCE_CHECKER, SUPPORT, ADMIN)) {
@@ -160,10 +163,10 @@ public final class CoreVerification {
             return "k" + (++sequence) + "_" + UUID.randomUUID();
         }
         Evidence proof(Actor a, String purpose) {
-            return ops.upload(a, key(), new Commands.EvidenceUpload("image/png", PNG, purpose));
+            return evidenceCases.upload(a, key(), new Commands.EvidenceUpload("image/png", PNG, purpose));
         }
         Evidence invoicePdf(Actor a) {
-            return ops.upload(a, key(), new Commands.EvidenceUpload("application/pdf", PDF, "INVOICE"));
+            return evidenceCases.upload(a, key(), new Commands.EvidenceUpload("application/pdf", PDF, "INVOICE"));
         }
         void makeSelfOperated() {
             merchant = merchantCases.changeSellerType(REVIEWER, key(),
@@ -902,17 +905,18 @@ public final class CoreVerification {
         });
         test("T073 evidence_other_user_denied", f -> {
             var e = f.proof(BUYER, "PAYMENT");
-            reject("NOT_FOUND", () -> f.ops.authorizedEvidence(OTHER, e.id()));
+            reject("NOT_FOUND", () -> f.evidenceCases.authorizedEvidence(OTHER, e.id()));
         });
         test("T074 evidence_mime_magic_mismatch", f -> reject("UNSUPPORTED_FILE_TYPE",
-                () -> f.ops.upload(BUYER, f.key(), new Commands.EvidenceUpload("image/jpeg", PNG, "PAYMENT"))));
+                () -> f.evidenceCases.upload(BUYER, f.key(),
+                        new Commands.EvidenceUpload("image/jpeg", PNG, "PAYMENT"))));
         test("T075 reconciliation_matches_channel_facts", f -> {
             var o = f.order(f.offer(1, 1, 5).id(), 1);
             var p = f.paid(o);
-            var r = f.ops.reconcile(FINANCE, f.key(), new Commands.Reconcile(f.merchant.id(), "测试对账来源",
+            var r = f.reconciliation.reconcile(FINANCE, f.key(), new Commands.Reconcile(f.merchant.id(), "测试对账来源",
                     List.of(new Commands.StatementRow(p.providerTradeNo(), p.amountCents(), 0))));
             yes(r.mismatches().isEmpty());
-            var bad = f.ops.reconcile(FINANCE, f.key(), new Commands.Reconcile(f.merchant.id(), "不同金额",
+            var bad = f.reconciliation.reconcile(FINANCE, f.key(), new Commands.Reconcile(f.merchant.id(), "不同金额",
                     List.of(new Commands.StatementRow(p.providerTradeNo(), 1, 0))));
             yes(!bad.mismatches().isEmpty());
         });
@@ -1065,14 +1069,14 @@ public final class CoreVerification {
             var order = f.order(lot.id(), 1);
             String image = lot.disclosure().images().get(0);
             f.listings.suspendListing(SELLER, f.key(), new Commands.ListingSuspend(lot.id(), "下架商品但保留合同证据"));
-            eq(f.ops.orderProductEvidence(BUYER, order.id(), image).id(), image);
-            reject("NOT_FOUND", () -> f.ops.orderProductEvidence(OTHER, order.id(), image));
+            eq(f.evidenceCases.orderProductEvidence(BUYER, order.id(), image).id(), image);
+            reject("NOT_FOUND", () -> f.evidenceCases.orderProductEvidence(OTHER, order.id(), image));
         });
         test("T091_order_media_rejects_unrelated_private_proof", f -> {
             var lot = f.lot("PIECE", 3);
             var order = f.order(lot.id(), 1);
             String proof = f.proof(SELLER, "QUALIFICATION").id();
-            reject("NOT_FOUND", () -> f.ops.orderProductEvidence(BUYER, order.id(), proof));
+            reject("NOT_FOUND", () -> f.evidenceCases.orderProductEvidence(BUYER, order.id(), proof));
         });
         test("T094_dynamic_merchant_least_privilege_and_cross_merchant_isolation", f -> {
             var x = f.offer(1, 1, 5);
@@ -1229,7 +1233,8 @@ public final class CoreVerification {
             }
         });
         test("T100_disabled_user_session_returns_403_and_unauthenticated_401", f -> {
-            var router = new com.yifulu.market.trigger.ApiRouter(f.s, f.identity, f.fulfill, f.ops, f.query, f.jobs,
+            var router = new com.yifulu.market.trigger.ApiRouter(f.s, f.identity, f.fulfill, f.evidenceCases, f.query,
+                    f.jobs,
                     f.commands);
             var unauth = router.handle(new com.yifulu.market.api.Transport.Request("GET", "/api/me", Map.of(),
                     Map.of("x-user-id", ADMIN.userId(), "x-role", "ADMIN", "x-workspace", "PLATFORM"), "",
@@ -1250,7 +1255,8 @@ public final class CoreVerification {
                     Map.of("authorization", "Bearer " + reg.token()), "", "127.0.0.1")).status(), 200);
         });
         test("T101_access_context_multi_merchant_and_spoofed_headers_ignored", f -> {
-            var router = new com.yifulu.market.trigger.ApiRouter(f.s, f.identity, f.fulfill, f.ops, f.query, f.jobs,
+            var router = new com.yifulu.market.trigger.ApiRouter(f.s, f.identity, f.fulfill, f.evidenceCases, f.query,
+                    f.jobs,
                     f.commands);
             var u = f.identity.register("dual_identity", "Password123456!");
             Actor dual = new Actor(u.userId());
@@ -1575,7 +1581,7 @@ public final class CoreVerification {
             var v = f.pay.voucher(BUYER, f.key(), new Commands.VoucherSubmit(p.id(), List.of(ev.id()), "对公水单流水号9988"));
             reject("FORBIDDEN", () -> f.query.list(SELLER, "vouchers", "merchant", f.merchant.id(), null, null));
             reject("NOT_FOUND", () -> f.query.resource(SELLER, "vouchers", v.id()));
-            reject("NOT_FOUND", () -> f.ops.authorizedEvidence(SELLER, ev.id()));
+            reject("NOT_FOUND", () -> f.evidenceCases.authorizedEvidence(SELLER, ev.id()));
             f.merchantCases.member(SELLER, f.key(),
                     new Commands.MemberChange(f.merchant.id(), FINANCE.userId(), Set.of("FULFILLMENT")));
             reject("MAKER_CHECKER_REQUIRED", () -> f.pay.verifyBank(FINANCE, f.key(), new Commands.BankVerify(v.id(),
@@ -2187,7 +2193,8 @@ public final class CoreVerification {
             eq(oldShip.trackingCorrectionCount(), 0);
         });
         test("T128_api_router_masks_supplier_api_key_hash_and_routes_supplier_api", f -> {
-            var router = new com.yifulu.market.trigger.ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.ops,
+            var router = new com.yifulu.market.trigger.ApiRouter(f.s, f.identity, f.fulfill, f.suppliers,
+                    f.evidenceCases,
                     f.query, f.jobs, f.commands);
             var sup = f.suppliers.create(SELLER, f.key(),
                     new Commands.SupplierCreate(f.merchant.id(), "路由安全厂", "周", "13966660001", ""));
@@ -2231,8 +2238,8 @@ public final class CoreVerification {
                     new Commands.ListingReview(dropW.id(), dropW.version(), true, "通过"));
             var wOrder = f.order(dropW.id(), 1);
             f.listings.suspendListing(SELLER, f.key(), new Commands.ListingSuspend(dropW.id(), "下架测试"));
-            eq(f.ops.orderProductEvidence(BUYER, wOrder.id(), wImg.id()).id(), wImg.id());
-            reject("NOT_FOUND", () -> f.ops.orderProductEvidence(BUYER, wOrder.id(), otherPrivate.id()));
+            eq(f.evidenceCases.orderProductEvidence(BUYER, wOrder.id(), wImg.id()).id(), wImg.id());
+            reject("NOT_FOUND", () -> f.evidenceCases.orderProductEvidence(BUYER, wOrder.id(), otherPrivate.id()));
 
             var disc = new Disclosure("USED_EQUIPMENT", "轻微划痕，功能正常", 2025, "测试仓", List.of(cImg.id()), "现场装卸确认",
                     "按已发布规则", "policy-v1");
@@ -2245,8 +2252,8 @@ public final class CoreVerification {
                     new Commands.ListingReview(dropC.id(), dropC.version(), true, "通过"));
             var cOrder = f.order(dropC.id(), 1);
             f.listings.suspendListing(SELLER, f.key(), new Commands.ListingSuspend(dropC.id(), "清仓下架测试"));
-            eq(f.ops.orderProductEvidence(BUYER, cOrder.id(), cImg.id()).id(), cImg.id());
-            reject("NOT_FOUND", () -> f.ops.orderProductEvidence(BUYER, cOrder.id(), wImg.id()));
+            eq(f.evidenceCases.orderProductEvidence(BUYER, cOrder.id(), cImg.id()).id(), cImg.id());
+            reject("NOT_FOUND", () -> f.evidenceCases.orderProductEvidence(BUYER, cOrder.id(), wImg.id()));
         });
         test("T130_invoice_profile_validation_and_ownership_isolation", f -> {
             // 个人专票拒绝
@@ -2331,9 +2338,9 @@ public final class CoreVerification {
         test("T132_invoice_issue_pdf_and_buyer_download_isolation", f -> {
             f.makeSelfOperated();
             // PDF 魔数校验与用途隔离：PRODUCT 不可传 PDF，假 PDF 被拒
-            reject("UNSUPPORTED_FILE_TYPE", () -> f.ops.upload(FINANCE, f.key(),
+            reject("UNSUPPORTED_FILE_TYPE", () -> f.evidenceCases.upload(FINANCE, f.key(),
                     new Commands.EvidenceUpload("application/pdf", PDF, "PRODUCT")));
-            reject("UNSUPPORTED_FILE_TYPE", () -> f.ops.upload(FINANCE, f.key(),
+            reject("UNSUPPORTED_FILE_TYPE", () -> f.evidenceCases.upload(FINANCE, f.key(),
                     new Commands.EvidenceUpload("application/pdf", PNG, "INVOICE")));
             var pdf = f.invoicePdf(FINANCE);
             var wrongPurpose = f.proof(FINANCE, "PAYMENT");
@@ -2363,10 +2370,10 @@ public final class CoreVerification {
             reject("UNIQUE_CLAIM_CONFLICT", () -> f.invoices.issue(FINANCE, f.key(),
                     new Commands.InvoiceIssue(inv2.id(), "INV-2026-0001", pdf2.id())));
             // 买家本人、财务、商家订单读权限可下载 PDF，无关买家 404 隔离
-            eq(f.ops.authorizedEvidence(BUYER, pdf.id()).mediaType(), "application/pdf");
-            eq(f.ops.authorizedEvidence(FINANCE, pdf.id()).id(), pdf.id());
-            eq(f.ops.authorizedEvidence(SELLER, pdf.id()).id(), pdf.id());
-            reject("NOT_FOUND", () -> f.ops.authorizedEvidence(OTHER, pdf.id()));
+            eq(f.evidenceCases.authorizedEvidence(BUYER, pdf.id()).mediaType(), "application/pdf");
+            eq(f.evidenceCases.authorizedEvidence(FINANCE, pdf.id()).id(), pdf.id());
+            eq(f.evidenceCases.authorizedEvidence(SELLER, pdf.id()).id(), pdf.id());
+            reject("NOT_FOUND", () -> f.evidenceCases.authorizedEvidence(OTHER, pdf.id()));
         });
         test("T133_invoice_reject_and_resubmit_recalculates_net_amount", f -> {
             f.makeSelfOperated();
@@ -2427,8 +2434,8 @@ public final class CoreVerification {
             eq(flushed.state(), "RED_FLUSHED");
             eq(flushed.redFlushInvoiceNo(), "RED-2026-001");
             eq(flushed.redFlushEvidenceId(), redPdf.id());
-            eq(f.ops.authorizedEvidence(BUYER, redPdf.id()).id(), redPdf.id());
-            reject("NOT_FOUND", () -> f.ops.authorizedEvidence(OTHER, redPdf.id()));
+            eq(f.evidenceCases.authorizedEvidence(BUYER, redPdf.id()).id(), redPdf.id());
+            reject("NOT_FOUND", () -> f.evidenceCases.authorizedEvidence(OTHER, redPdf.id()));
         });
         test("T135_refund_on_requested_invoice_auto_rejects_stale_request", f -> {
             f.makeSelfOperated();
@@ -2457,7 +2464,8 @@ public final class CoreVerification {
         });
         test("T136_invoice_read_views_and_router_pdf_download_headers", f -> {
             f.makeSelfOperated();
-            var router = new com.yifulu.market.trigger.ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.ops,
+            var router = new com.yifulu.market.trigger.ApiRouter(f.s, f.identity, f.fulfill, f.suppliers,
+                    f.evidenceCases,
                     f.query, f.jobs, f.commands);
             var buyerSess = f.identity.register("inv_buyer_http", "Passw0rd123456!");
             var buyerActor = new Actor(buyerSess.userId());
@@ -2707,7 +2715,8 @@ public final class CoreVerification {
             eq(wb.trackingNo(), "SF888001");
         });
         test("T142_router_health_exposes_slice4_readiness_and_tracking_route_isolation", f -> {
-            var router = new com.yifulu.market.trigger.ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.ops,
+            var router = new com.yifulu.market.trigger.ApiRouter(f.s, f.identity, f.fulfill, f.suppliers,
+                    f.evidenceCases,
                     f.query, f.jobs, f.commands);
             router.enableWechatShipping(f.wechatShipping);
             router.enableLogistics(f.logistics);
@@ -3126,7 +3135,7 @@ public final class CoreVerification {
             eq(req2.title(), "红冲重开新抬头公司");
             eq(req2.redFlushInvoiceNo(), "RED-151-001");
             eq(req2.redFlushEvidenceId(), redPdf.id());
-            eq(f.ops.authorizedEvidence(BUYER, redPdf.id()).id(), redPdf.id());
+            eq(f.evidenceCases.authorizedEvidence(BUYER, redPdf.id()).id(), redPdf.id());
 
             var bluePdf2 = f.invoicePdf(FINANCE);
             var reissued = f.invoices.issue(FINANCE, f.key(),
@@ -3135,8 +3144,8 @@ public final class CoreVerification {
             eq(reissued.amountCents(), 2300L);
             eq(reissued.invoiceNo(), "BLUE-151-002");
             eq(reissued.redFlushInvoiceNo(), "RED-151-001");
-            eq(f.ops.authorizedEvidence(BUYER, bluePdf2.id()).id(), bluePdf2.id());
-            eq(f.ops.authorizedEvidence(BUYER, redPdf.id()).id(), redPdf.id());
+            eq(f.evidenceCases.authorizedEvidence(BUYER, bluePdf2.id()).id(), bluePdf2.id());
+            eq(f.evidenceCases.authorizedEvidence(BUYER, redPdf.id()).id(), redPdf.id());
         });
         test("T152_corporate_bank_payment_extends_reservation_to_72h_without_premature_closing", f -> {
             var offer = f.offer(1, 1, 10);
@@ -3545,11 +3554,12 @@ public final class CoreVerification {
         });
         test("T158_p0_invoice_upload_guard_wechat_shipping_split_and_starvation_and_npe_500", f -> {
             // 1) 普通买家与商家不得上传 INVOICE 凭证，财务允许
-            reject("FORBIDDEN", () -> f.ops.upload(BUYER, f.key(),
+            reject("FORBIDDEN", () -> f.evidenceCases.upload(BUYER, f.key(),
                     new Commands.EvidenceUpload("application/pdf", PDF, "INVOICE")));
-            reject("FORBIDDEN", () -> f.ops.upload(SELLER, f.key(),
+            reject("FORBIDDEN", () -> f.evidenceCases.upload(SELLER, f.key(),
                     new Commands.EvidenceUpload("application/pdf", PDF, "INVOICE")));
-            eq(f.ops.upload(FINANCE, f.key(), new Commands.EvidenceUpload("application/pdf", PDF, "INVOICE")).purpose(),
+            eq(f.evidenceCases.upload(FINANCE, f.key(), new Commands.EvidenceUpload("application/pdf", PDF, "INVOICE"))
+                    .purpose(),
                     "INVOICE");
 
             // 2) WechatShippingAdapter: 拆单末包保持 delivery_mode=2 + is_all_delivered=true，截断秒，URL 编码 token
@@ -3621,7 +3631,8 @@ public final class CoreVerification {
             yes(!sh1.id().equals(sh2.id()));
 
             // 4) ApiRouter 不再将 NullPointerException 静默吞为 400 INVALID_REQUEST，必须返回 500 INTERNAL_ERROR
-            var brokenRouter = new com.yifulu.market.trigger.ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.ops,
+            var brokenRouter = new com.yifulu.market.trigger.ApiRouter(f.s, f.identity, f.fulfill, f.suppliers,
+                    f.evidenceCases,
                     null, f.jobs, f.commands);
             var npeResp = brokenRouter.handle(new com.yifulu.market.api.Transport.Request("GET", "/api/categories",
                     Map.of(), Map.of(), "", "127.0.0.1"));
@@ -3674,7 +3685,7 @@ public final class CoreVerification {
             // 2) ApiRouter X-Request-Id 透传与非法头过滤 + 500 内部异常结构化堆栈记录 + /api/health 真实探活 503
             emitted.clear();
             var router = new com.yifulu.market.trigger.ApiRouter(loggedSupport, f.identity, f.fulfill, f.suppliers,
-                    f.ops, f.query, f.jobs, f.commands);
+                    f.evidenceCases, f.query, f.jobs, f.commands);
 
             var okCat = router.handle(new com.yifulu.market.api.Transport.Request("GET", "/api/categories", Map.of(),
                     Map.of("x-request-id", "trace-upstream-2026"), "", "127.0.0.1"));
@@ -3693,7 +3704,7 @@ public final class CoreVerification {
 
             emitted.clear();
             var npeRouter = new com.yifulu.market.trigger.ApiRouter(loggedSupport, f.identity, f.fulfill, f.suppliers,
-                    f.ops, null, f.jobs, f.commands);
+                    f.evidenceCases, null, f.jobs, f.commands);
             var npeRes = npeRouter.handle(new com.yifulu.market.api.Transport.Request("GET", "/api/categories",
                     Map.of(), Map.of("x-request-id", "req-npe-500"), "", "127.0.0.1"));
             eq(npeRes.status(), 500);
@@ -4158,7 +4169,8 @@ public final class CoreVerification {
             reject("RATE_LIMITED", () -> keyBoundLimiter.acquire(hugePrefix + "_A", 1));
             yes(keyBoundLimiter.maxStoredKeyLengthForTest() <= com.yifulu.market.trigger.LruRateLimiter.MAX_KEY_LENGTH);
 
-            var router = new com.yifulu.market.trigger.ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.ops,
+            var router = new com.yifulu.market.trigger.ApiRouter(f.s, f.identity, f.fulfill, f.suppliers,
+                    f.evidenceCases,
                     f.query, f.jobs, f.commands);
             var buyerSession = f.identity.register("pr52_buyer", "StrongPass!123456");
             var disabledSession = f.identity.register("pr52_disabled", "StrongPass!123456");
@@ -4515,14 +4527,7 @@ public final class CoreVerification {
                 }
             };
             var probedSupport = new CaseSupport(instrumentedUow, f.json, f.s.security, f.time, f.s.settings);
-            var probedOps = new OperationsCases(probedSupport, new BlobPort() {
-                public String store(String id, byte[] b) {
-                    return id;
-                }
-                public byte[] read(String key) {
-                    return new byte[0];
-                }
-            });
+            var probedReconciliation = new ReconciliationCases(probedSupport);
 
             // 2) P0-03 跨日支付 + 退款双流账期对账（11-20 历史单 + 11-26 支付 + 11-27 部分退款）
             f.time.value = Instant.parse("2026-11-20T09:00:00Z");
@@ -4553,7 +4558,7 @@ public final class CoreVerification {
 
             Arrays.fill(metrics, 0);
             String idemNov26 = f.key();
-            var reconNov26 = probedOps.reconcile(FINANCE, idemNov26, new Commands.Reconcile(
+            var reconNov26 = probedReconciliation.reconcile(FINANCE, idemNov26, new Commands.Reconcile(
                     f.merchant.id(),
                     "T+1-2026-11-26",
                     List.of(new Commands.StatementRow(
@@ -4587,7 +4592,7 @@ public final class CoreVerification {
 
             // 幂等重放直接命中回执，不重跑只读扫描；篡改载荷复用同一幂等键返回 IDEMPOTENCY_CONFLICT 且零扫描
             Arrays.fill(metrics, 0);
-            var replayNov26 = probedOps.reconcile(FINANCE, idemNov26, new Commands.Reconcile(
+            var replayNov26 = probedReconciliation.reconcile(FINANCE, idemNov26, new Commands.Reconcile(
                     f.merchant.id(),
                     "T+1-2026-11-26",
                     List.of(new Commands.StatementRow(
@@ -4608,15 +4613,16 @@ public final class CoreVerification {
             eq(metrics[1], 0);
 
             Arrays.fill(metrics, 0);
-            reject("IDEMPOTENCY_CONFLICT", () -> probedOps.reconcile(FINANCE, idemNov26, new Commands.Reconcile(
-                    f.merchant.id(), "T+1-2026-11-26-MUTATED", List.of(), nov26Start, nov27Start, "TEST",
-                    pNov26.payeeRef())));
+            reject("IDEMPOTENCY_CONFLICT",
+                    () -> probedReconciliation.reconcile(FINANCE, idemNov26, new Commands.Reconcile(
+                            f.merchant.id(), "T+1-2026-11-26-MUTATED", List.of(), nov26Start, nov27Start, "TEST",
+                            pNov26.payeeRef())));
             eq(metrics[0], 0);
             eq(metrics[1], 0);
 
             // 未授权买家与已停用财务账号在入参校验/扫描前即被拦截（FORBIDDEN / ACCOUNT_DISABLED，零扫描）
             Arrays.fill(metrics, 0);
-            reject("FORBIDDEN", () -> probedOps.reconcile(BUYER, f.key(),
+            reject("FORBIDDEN", () -> probedReconciliation.reconcile(BUYER, f.key(),
                     new Commands.Reconcile("m_nonexistent", "UNAUTH", List.of(), nov26Start, null, null, null)));
             eq(metrics[0], 0);
             eq(metrics[1], 0);
@@ -4626,13 +4632,13 @@ public final class CoreVerification {
             f.identity.changeStatus(ADMIN, f.key(),
                     new Commands.UserStatusChange(disabledFinReg.userId(), false, "停用风控核验"));
             Arrays.fill(metrics, 0);
-            reject("ACCOUNT_DISABLED", () -> probedOps.reconcile(new Actor(disabledFinReg.userId()), f.key(),
+            reject("ACCOUNT_DISABLED", () -> probedReconciliation.reconcile(new Actor(disabledFinReg.userId()), f.key(),
                     new Commands.Reconcile("m_nonexistent", "DISABLED", List.of(), nov26Start, null, null, null)));
             eq(metrics[0], 0);
             eq(metrics[1], 0);
 
             // 11-27 日账单仅含跨日退款流水：100% 匹配，不因原支付单在 11-26 而报错
-            var reconNov27 = probedOps.reconcile(FINANCE, f.key(), new Commands.Reconcile(
+            var reconNov27 = probedReconciliation.reconcile(FINANCE, f.key(), new Commands.Reconcile(
                     f.merchant.id(),
                     "T+1-2026-11-27",
                     List.of(new Commands.StatementRow(
@@ -4655,12 +4661,12 @@ public final class CoreVerification {
             eq(reconNov27.comparedRows(), 1);
 
             // 11-27 退款差异检测：缺失、金额不符、未知外部退款
-            var missRefund = probedOps.reconcile(FINANCE, f.key(), new Commands.Reconcile(
+            var missRefund = probedReconciliation.reconcile(FINANCE, f.key(), new Commands.Reconcile(
                     f.merchant.id(), "T+1-2026-11-27-EMPTY", List.of(), nov27Start, nov28Start, "TEST", null));
             eq(missRefund.status(), "MISMATCH_DETECTED");
             eq(missRefund.mismatches(), List.of("EXTERNAL_REFUND_MISSING:" + rfNov27.id()));
 
-            var badRefund = probedOps.reconcile(FINANCE, f.key(), new Commands.Reconcile(
+            var badRefund = probedReconciliation.reconcile(FINANCE, f.key(), new Commands.Reconcile(
                     f.merchant.id(),
                     "T+1-2026-11-27-BAD",
                     List.of(
@@ -4676,7 +4682,7 @@ public final class CoreVerification {
                     List.of("REFUND_AMOUNT_MISMATCH:" + rfNov27.id(), "UNKNOWN_EXTERNAL_REFUND:RF_GHOST_999"));
 
             // SUMMARY 复合行（paidCents>0 && refundedCents>0 + providerRefundNo）在双日窗口内自动拆分为收+退双流核对
-            var summaryBoth = probedOps.reconcile(FINANCE, f.key(), new Commands.Reconcile(
+            var summaryBoth = probedReconciliation.reconcile(FINANCE, f.key(), new Commands.Reconcile(
                     f.merchant.id(),
                     "SUMMARY-SPLIT-NOV26-27",
                     List.of(new Commands.StatementRow(
@@ -4698,11 +4704,11 @@ public final class CoreVerification {
             eq(summaryBoth.comparedRows(), 2);
 
             // SUMMARY 行在账期模式下禁止 0 金额空行，且含退款金额时必须显式提供 providerRefundNo
-            reject("STATEMENT_AMOUNT_INVALID", () -> probedOps.reconcile(FINANCE, f.key(),
+            reject("STATEMENT_AMOUNT_INVALID", () -> probedReconciliation.reconcile(FINANCE, f.key(),
                     new Commands.Reconcile(f.merchant.id(), "SUMMARY-ZERO",
                             List.of(new Commands.StatementRow("TX_NOV26_001", 0, 0, "SUMMARY", null, null, null, null)),
                             nov26Start, nov27Start, "TEST", null)));
-            reject("INVALID_REFUND_NO", () -> probedOps.reconcile(FINANCE, f.key(),
+            reject("INVALID_REFUND_NO", () -> probedReconciliation.reconcile(FINANCE, f.key(),
                     new Commands.Reconcile(f.merchant.id(), "SUMMARY-REF-NO-MISSING",
                             List.of(new Commands.StatementRow("TX_NOV26_001", 0, rfNov27.amountCents(), "SUMMARY",
                                     "TEST", null, null, null)),
@@ -4715,7 +4721,7 @@ public final class CoreVerification {
             var rfPending2 = f.after.requestRefund(SELLER, f.key(), new Commands.AfterSalesId(afterCase2.id()));
             var rfNov27Second = f.after.confirmRefund(FINANCE, f.key(),
                     new Commands.RefundConfirm(rfPending2.id(), "RF_NOV27_002", rfPending2.amountCents()));
-            var dualPartialRefunds = probedOps.reconcile(FINANCE, f.key(), new Commands.Reconcile(
+            var dualPartialRefunds = probedReconciliation.reconcile(FINANCE, f.key(), new Commands.Reconcile(
                     f.merchant.id(),
                     "T+1-2026-11-27-TWO-REFUNDS",
                     List.of(
@@ -4734,15 +4740,15 @@ public final class CoreVerification {
             eq(dualPartialRefunds.comparedRows(), 2);
 
             // 3) 窗口边界、>35 天拦截、occurredAt 越界拦截与 5,000 行上限验证（含 HTTP 422 状态码核实）
-            reject("INVALID_RECONCILIATION_WINDOW", () -> probedOps.reconcile(FINANCE, f.key(),
+            reject("INVALID_RECONCILIATION_WINDOW", () -> probedReconciliation.reconcile(FINANCE, f.key(),
                     new Commands.Reconcile(f.merchant.id(), "HALF-WIN", List.of(), nov26Start, null, null, null)));
-            reject("INVALID_RECONCILIATION_WINDOW", () -> probedOps.reconcile(FINANCE, f.key(),
+            reject("INVALID_RECONCILIATION_WINDOW", () -> probedReconciliation.reconcile(FINANCE, f.key(),
                     new Commands.Reconcile(f.merchant.id(), "ZERO-WIN", List.of(), nov26Start, nov26Start, null,
                             null)));
-            reject("INVALID_RECONCILIATION_WINDOW", () -> probedOps.reconcile(FINANCE, f.key(),
+            reject("INVALID_RECONCILIATION_WINDOW", () -> probedReconciliation.reconcile(FINANCE, f.key(),
                     new Commands.Reconcile(f.merchant.id(), "OVER-35D", List.of(), nov26Start,
                             nov26Start.plus(Duration.ofDays(35)).plusSeconds(1), null, null)));
-            reject("STATEMENT_ROW_OUT_OF_WINDOW", () -> probedOps.reconcile(FINANCE, f.key(),
+            reject("STATEMENT_ROW_OUT_OF_WINDOW", () -> probedReconciliation.reconcile(FINANCE, f.key(),
                     new Commands.Reconcile(f.merchant.id(), "OUT-OF-WIN",
                             List.of(new Commands.StatementRow("TX_NOV26_001", pNov26.amountCents(), 0, "PAYMENT", null,
                                     null, null, nov27Start)),
@@ -4753,7 +4759,7 @@ public final class CoreVerification {
                 sixHundredRows.add(new Commands.StatementRow("EXT_BULK_" + i, 100, 0, "PAYMENT", "TEST", null, null,
                         null));
             }
-            var bulk600 = probedOps.reconcile(FINANCE, f.key(), new Commands.Reconcile(
+            var bulk600 = probedReconciliation.reconcile(FINANCE, f.key(), new Commands.Reconcile(
                     f.merchant.id(), "BULK-600", sixHundredRows, nov28Start, nov28Start.plus(Duration.ofDays(1)),
                     "TEST", null));
             eq(bulk600.mismatches().size(), 600);
@@ -4762,10 +4768,11 @@ public final class CoreVerification {
             for (int i = 0; i < 5_001; i++) {
                 overLimitRows.add(new Commands.StatementRow("EXT_OVER_" + i, 100, 0));
             }
-            reject("STATEMENT_ROW_LIMIT", () -> probedOps.reconcile(FINANCE, f.key(),
+            reject("STATEMENT_ROW_LIMIT", () -> probedReconciliation.reconcile(FINANCE, f.key(),
                     new Commands.Reconcile(f.merchant.id(), "OVER-5000", overLimitRows)));
 
-            var router = new com.yifulu.market.trigger.ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.ops,
+            var router = new com.yifulu.market.trigger.ApiRouter(f.s, f.identity, f.fulfill, f.suppliers,
+                    f.evidenceCases,
                     f.query, f.jobs, f.commands);
             var finReg = f.identity.register("fin_pr53", "SafePass#20261127");
             f.identity.grant(ADMIN, f.key(), new Commands.RoleChange(finReg.userId(), Set.of("FINANCE")));
@@ -4799,7 +4806,7 @@ public final class CoreVerification {
                     voucher.id(), true, "SHARED_NO_777", pSharedBankPend.amountCents(), pSharedBankPend.payeeRef(),
                     f.time.instant()));
 
-            var ambiguous = probedOps.reconcile(FINANCE, f.key(), new Commands.Reconcile(
+            var ambiguous = probedReconciliation.reconcile(FINANCE, f.key(), new Commands.Reconcile(
                     f.merchant.id(),
                     "UNSCOPED-SHARED",
                     List.of(new Commands.StatementRow("SHARED_NO_777", pSharedTest.amountCents(), 0)),
@@ -4810,7 +4817,7 @@ public final class CoreVerification {
             eq(ambiguous.status(), "MISMATCH_DETECTED");
             yes(ambiguous.mismatches().contains("AMBIGUOUS_TRADE_NO:SHARED_NO_777"));
 
-            var scopedBankOnly = probedOps.reconcile(FINANCE, f.key(), new Commands.Reconcile(
+            var scopedBankOnly = probedReconciliation.reconcile(FINANCE, f.key(), new Commands.Reconcile(
                     f.merchant.id(),
                     "SCOPED-BANK",
                     List.of(new Commands.StatementRow("SHARED_NO_777", pSharedBankPend.amountCents(), 0)),
@@ -4821,7 +4828,7 @@ public final class CoreVerification {
             yes(scopedBankOnly.mismatches().isEmpty());
             eq(scopedBankOnly.comparedPayments(), 1);
 
-            var scopedDualChannel = probedOps.reconcile(FINANCE, f.key(), new Commands.Reconcile(
+            var scopedDualChannel = probedReconciliation.reconcile(FINANCE, f.key(), new Commands.Reconcile(
                     f.merchant.id(),
                     "SCOPED-DUAL",
                     List.of(
@@ -5196,7 +5203,7 @@ public final class CoreVerification {
 
                     var adminRouter = new com.yifulu.market.trigger.ApiRouter(
                             fRotate.s, fRotate.identity, fRotate.fulfill, fRotate.suppliers,
-                            fRotate.ops, fRotate.query, fRotate.jobs, fRotate.commands);
+                            fRotate.evidenceCases, fRotate.query, fRotate.jobs, fRotate.commands);
                     fRotate.identity.bootstrap("rot_admin_54", "RotAdmin#Passw0rd_2026!");
                     var adminSession = fRotate.identity.login("rot_admin_54", "RotAdmin#Passw0rd_2026!");
                     var buyerSession = fRotate.identity.register("rot_buyer_54", "RotBuyer#Passw0rd_2026!");
@@ -5418,7 +5425,7 @@ public final class CoreVerification {
 
             // 2) Account deletion (identity.deleteAccount) obligations & statutory retention
             var router = new com.yifulu.market.trigger.ApiRouter(f.s, f.identity, f.fulfill, f.suppliers,
-                    f.ops, f.query, f.jobs, f.commands);
+                    f.evidenceCases, f.query, f.jobs, f.commands);
             reject("LAST_ADMIN_CANNOT_BE_REMOVED",
                     () -> f.identity.deleteAccount(ADMIN, f.key(), new Commands.AccountDelete("DELETE")));
             reject("MERCHANT_OR_SUPPLIER_ACCOUNT_CANNOT_SELF_DELETE",
@@ -5605,7 +5612,7 @@ public final class CoreVerification {
                     Set.of(MarketScene.WHOLESALE), Set.of(SellerType.SELF_OPERATED), false);
             var modeAFixture = new Fixture(f.db, modeASettings);
             var modeARouter = new com.yifulu.market.trigger.ApiRouter(modeAFixture.s, modeAFixture.identity,
-                    modeAFixture.fulfill, modeAFixture.suppliers, modeAFixture.ops, modeAFixture.query,
+                    modeAFixture.fulfill, modeAFixture.suppliers, modeAFixture.evidenceCases, modeAFixture.query,
                     modeAFixture.jobs, modeAFixture.commands);
             var modeAHealth = modeARouter.handle(new com.yifulu.market.api.Transport.Request("GET", "/api/health",
                     Map.of(), Map.of(), "", "127.0.0.1"));
@@ -5629,7 +5636,7 @@ public final class CoreVerification {
                     new Commands.AppointmentCreate(preLot.id(), f.time.instant().plus(Duration.ofHours(5)), "禁预约")));
             reject("SCENE_NOT_ENABLED", () -> modeAFixture.appointments.appointmentReply(SELLER, modeAFixture.key(),
                     new Commands.AppointmentReply(preApt.id(), "回复", true)));
-            reject("NOT_FOUND", () -> modeAFixture.ops.publicProductEvidence(preLot.id(), preLotImgId));
+            reject("NOT_FOUND", () -> modeAFixture.evidenceCases.publicProductEvidence(preLot.id(), preLotImgId));
             modeAFixture.listings.suspendListing(SELLER, modeAFixture.key(),
                     new Commands.ListingSuspend(preLot.id(), "下架测试"));
             reject("SCENE_NOT_ENABLED", () -> modeAFixture.listings.reviseClearance(SELLER, modeAFixture.key(),
@@ -5658,7 +5665,7 @@ public final class CoreVerification {
                     modeAFixture.key(),
                     new Commands.MerchantReview(candMer.id(), true, "尝试批为工厂", "payee-fac", SellerType.FACTORY)));
             reject("SELLER_TYPE_NOT_ENABLED", () -> modeAFixture.query.shop(thirdPartyMer.id()));
-            reject("NOT_FOUND", () -> modeAFixture.ops.publicProductEvidence(tpOffer.id(), tpImg.id()));
+            reject("NOT_FOUND", () -> modeAFixture.evidenceCases.publicProductEvidence(tpOffer.id(), tpImg.id()));
             reject("SELLER_TYPE_NOT_ENABLED", () -> modeAFixture.listings.reprice(OTHER, modeAFixture.key(),
                     new Commands.Reprice(tpOffer.id(), tpOffer.version(), 2, 1,
                             List.of(new WholesaleOffer.Tier(1, 850)))));
@@ -5943,21 +5950,25 @@ public final class CoreVerification {
                 Instant cstNov26 = OffsetDateTime.parse("2026-11-26T00:00:00+08:00").toInstant();
                 Instant cstNov27 = OffsetDateTime.parse("2026-11-27T00:00:00+08:00").toInstant();
                 Instant cstNov28 = OffsetDateTime.parse("2026-11-28T00:00:00+08:00").toInstant();
-                var d1BankRecon = liveFixture.ops.reconcile(FINANCE, liveFixture.key(), new Commands.Reconcile(
-                        liveFixture.merchant.id(), "LIVE-BANK-NOV26",
-                        List.of(
-                                new Commands.StatementRow("BANK_LIVE_PAY_56", liveClaim.amountCents(), 0, "PAYMENT",
-                                        "BANK", liveOrd.payeeRef(), null, liveClaim.paidAt()),
-                                new Commands.StatementRow("BANK_LIVE_PAY_56", 0, liveRfDone.amountCents(), "REFUND",
-                                        "BANK", liveOrd.payeeRef(), "BANK_LIVE_RF_OK_56", bankRefundSuccessAt)),
-                        cstNov26, cstNov27, "BANK", liveOrd.payeeRef()));
+                var d1BankRecon = liveFixture.reconciliation.reconcile(FINANCE, liveFixture.key(),
+                        new Commands.Reconcile(
+                                liveFixture.merchant.id(), "LIVE-BANK-NOV26",
+                                List.of(
+                                        new Commands.StatementRow("BANK_LIVE_PAY_56", liveClaim.amountCents(), 0,
+                                                "PAYMENT",
+                                                "BANK", liveOrd.payeeRef(), null, liveClaim.paidAt()),
+                                        new Commands.StatementRow("BANK_LIVE_PAY_56", 0, liveRfDone.amountCents(),
+                                                "REFUND",
+                                                "BANK", liveOrd.payeeRef(), "BANK_LIVE_RF_OK_56", bankRefundSuccessAt)),
+                                cstNov26, cstNov27, "BANK", liveOrd.payeeRef()));
                 eq(d1BankRecon.status(), "MATCHED");
                 eq(d1BankRecon.comparedPayments(), 1);
                 eq(d1BankRecon.comparedRefunds(), 1);
 
-                var d2BankRecon = liveFixture.ops.reconcile(FINANCE, liveFixture.key(), new Commands.Reconcile(
-                        liveFixture.merchant.id(), "LIVE-BANK-NOV27", List.of(), cstNov27, cstNov28, "BANK",
-                        liveOrd.payeeRef()));
+                var d2BankRecon = liveFixture.reconciliation.reconcile(FINANCE, liveFixture.key(),
+                        new Commands.Reconcile(
+                                liveFixture.merchant.id(), "LIVE-BANK-NOV27", List.of(), cstNov27, cstNov28, "BANK",
+                                liveOrd.payeeRef()));
                 eq(d2BankRecon.status(), "MATCHED");
                 eq(d2BankRecon.comparedRefunds(), 0);
             }
@@ -6012,7 +6023,7 @@ public final class CoreVerification {
                         "BANK", scalePayee, String.format("SC56_RF_%04d", i), scaleStart.plusSeconds(20_000 + i)));
             }
             long t0 = System.nanoTime();
-            var recon5k = f.ops.reconcile(FINANCE, f.key(), new Commands.Reconcile(
+            var recon5k = f.reconciliation.reconcile(FINANCE, f.key(), new Commands.Reconcile(
                     f.merchant.id(), "CORE-5K-PR56", scaleRows, scaleStart, scaleEnd, "BANK", scalePayee));
             long elapsedMs = (System.nanoTime() - t0) / 1_000_000L;
             eq(recon5k.status(), "MATCHED");
@@ -6023,7 +6034,7 @@ public final class CoreVerification {
             yes(elapsedMs < 5_000L);
 
             // Wildcard overlap DUPLICATE_STATEMENT_ROW & AMBIGUOUS_TRADE_NO parity
-            reject("DUPLICATE_STATEMENT_ROW", () -> f.ops.reconcile(FINANCE, f.key(), new Commands.Reconcile(
+            reject("DUPLICATE_STATEMENT_ROW", () -> f.reconciliation.reconcile(FINANCE, f.key(), new Commands.Reconcile(
                     f.merchant.id(), "DUP-WILDCARD-PR56",
                     List.of(
                             new Commands.StatementRow("SAME_TX_1", 1000, 0, "PAYMENT", "BANK", null, null,
@@ -6033,7 +6044,8 @@ public final class CoreVerification {
                     scaleStart, scaleEnd, null, null)));
 
             // ApiRouter preflight for /api/commands/finance.reconcile (auth, RBAC, 2MiB limit, 30/min rate limit)
-            var router = new com.yifulu.market.trigger.ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.ops,
+            var router = new com.yifulu.market.trigger.ApiRouter(f.s, f.identity, f.fulfill, f.suppliers,
+                    f.evidenceCases,
                     f.query, f.jobs, f.commands);
             var unauthPre = router.preflight("POST", "/api/commands/finance.reconcile",
                     Map.of("content-length", "800000"), 800_000L, "10.0.0.56");
@@ -6484,7 +6496,8 @@ public final class CoreVerification {
             var unconfWxId = new IdentityCases(f.s,
                     new com.yifulu.market.infrastructure.integration.WechatIdentityAdapter("", "", f.json),
                     f.authorization);
-            var demoRouter = new com.yifulu.market.trigger.ApiRouter(f.s, unconfWxId, f.fulfill, f.suppliers, f.ops,
+            var demoRouter = new com.yifulu.market.trigger.ApiRouter(f.s, unconfWxId, f.fulfill, f.suppliers,
+                    f.evidenceCases,
                     f.query, f.jobs, f.commands);
             var demoHealthRes = demoRouter.handle(new com.yifulu.market.api.Transport.Request(
                     "GET", "/api/health", Map.of(), Map.of(), "", "127.0.0.1"));
@@ -6498,7 +6511,7 @@ public final class CoreVerification {
                     f.authorization);
             var liveSupport62 = new CaseSupport(new MemoryUnitOfWork(), f.json, f.s.security, f.time, validLiveBank);
             var liveRouter62 = new com.yifulu.market.trigger.ApiRouter(liveSupport62, confWxId, f.fulfill, f.suppliers,
-                    f.ops, f.query, f.jobs, f.commands);
+                    f.evidenceCases, f.query, f.jobs, f.commands);
             var liveHealthRes = liveRouter62.handle(new com.yifulu.market.api.Transport.Request(
                     "GET", "/api/health", Map.of(), Map.of(), "", "127.0.0.1"));
             String liveHealthBody = new String(liveHealthRes.body(), java.nio.charset.StandardCharsets.UTF_8);

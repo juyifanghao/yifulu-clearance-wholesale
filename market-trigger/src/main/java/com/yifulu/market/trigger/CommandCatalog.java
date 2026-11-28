@@ -22,7 +22,8 @@ public final class CommandCatalog {
             PaymentCases payments,
             FulfillmentCases fulfillment,
             AfterSalesCases afterSales,
-            OperationsCases operations,
+            EvidenceCases evidence,
+            ReconciliationCases reconciliation,
             IdentityCases identity,
             AuthorizationCases authorization,
             SupplierCases suppliers,
@@ -36,7 +37,7 @@ public final class CommandCatalog {
         result.addAll(PaymentCommandRegistry.commands(payments, afterSales));
         result.addAll(FulfillmentCommandRegistry.commands(fulfillment, wechatShipping));
         result.addAll(AfterSalesCommandRegistry.commands(afterSales));
-        result.addAll(GovernanceCommandRegistry.commands(operations, identity, authorization));
+        result.addAll(GovernanceCommandRegistry.commands(evidence, reconciliation, identity, authorization));
         result.addAll(InvoiceCommandRegistry.commands(invoices));
         return new CommandCatalog(result);
     }

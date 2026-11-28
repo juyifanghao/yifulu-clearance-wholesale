@@ -62,7 +62,7 @@ public final class ApiRouter {
     private final IdentityCases identity;
     private final FulfillmentCases fulfillment;
     private final SupplierCases suppliers;
-    private final OperationsCases operations;
+    private final EvidenceCases evidenceCases;
     private final QueryFacade queries;
     private final ReliabilityJobs jobs;
     private HealthProbe healthProbe = HealthProbe.ALWAYS_UP;
@@ -121,18 +121,18 @@ public final class ApiRouter {
 
     public record WechatCode(String code) {}
 
-    public ApiRouter(CaseSupport s, IdentityCases identity, FulfillmentCases fulfillment, OperationsCases operations,
+    public ApiRouter(CaseSupport s, IdentityCases identity, FulfillmentCases fulfillment, EvidenceCases evidenceCases,
             QueryFacade queries, ReliabilityJobs jobs, CommandCatalog catalog) {
-        this(s, identity, fulfillment, new SupplierCases(s), operations, queries, jobs, catalog);
+        this(s, identity, fulfillment, new SupplierCases(s), evidenceCases, queries, jobs, catalog);
     }
 
     public ApiRouter(CaseSupport s, IdentityCases identity, FulfillmentCases fulfillment, SupplierCases suppliers,
-            OperationsCases operations, QueryFacade queries, ReliabilityJobs jobs, CommandCatalog catalog) {
+            EvidenceCases evidenceCases, QueryFacade queries, ReliabilityJobs jobs, CommandCatalog catalog) {
         this.s = s;
         this.identity = identity;
         this.fulfillment = fulfillment;
         this.suppliers = suppliers;
-        this.operations = operations;
+        this.evidenceCases = evidenceCases;
         this.queries = queries;
         this.jobs = jobs;
         this.authIpLimits = new LruRateLimiter(s.clock);
@@ -449,9 +449,9 @@ public final class ApiRouter {
                 String[] parts = r.path().substring(11).split("/");
                 if (parts.length != 2)
                     throw new BusinessException("NOT_FOUND");
-                var e = operations.publicProductEvidence(parts[0], parts[1]);
+                var e = evidenceCases.publicProductEvidence(parts[0], parts[1]);
                 return completeSuccess(r, actorId, requestId, startNanos,
-                        new Response(200, e.mediaType(), operations.readBlob(e),
+                        new Response(200, e.mediaType(), evidenceCases.readBlob(e),
                                 Map.of("Cache-Control", "no-store", "X-Content-Type-Options", "nosniff")));
             }
             // 演示模拟支付入口：仅模拟器装配时开放，未启用时一律 404。
@@ -573,20 +573,20 @@ public final class ApiRouter {
                 String[] parts = r.path().substring("/api/order-media/".length()).split("/");
                 if (parts.length != 2)
                     throw new BusinessException("NOT_FOUND");
-                var file = operations.orderProductEvidence(actor, parts[0], parts[1]);
+                var file = evidenceCases.orderProductEvidence(actor, parts[0], parts[1]);
                 return completeSuccess(r, actorId, requestId, startNanos,
-                        new Response(200, file.mediaType(), operations.readBlob(file),
+                        new Response(200, file.mediaType(), evidenceCases.readBlob(file),
                                 Map.of("Cache-Control", "private, no-store", "X-Content-Type-Options", "nosniff")));
             }
             if (r.method().equals("GET") && r.path().startsWith("/api/evidence/")) {
-                var evidence = operations.authorizedEvidence(actor, r.path().substring(14));
+                var evidence = evidenceCases.authorizedEvidence(actor, r.path().substring(14));
                 var headers = new LinkedHashMap<String, String>();
                 headers.put("Cache-Control", "no-store");
                 headers.put("X-Content-Type-Options", "nosniff");
                 if (evidence.mediaType().equals("application/pdf"))
                     headers.put("Content-Disposition", "attachment; filename=\"" + evidence.id() + ".pdf\"");
                 return completeSuccess(r, actorId, requestId, startNanos,
-                        new Response(200, evidence.mediaType(), operations.readBlob(evidence), headers));
+                        new Response(200, evidence.mediaType(), evidenceCases.readBlob(evidence), headers));
             }
             if (r.method().equals("POST") && r.path().startsWith("/api/commands/")) {
                 String cmdName = r.path().substring(14);

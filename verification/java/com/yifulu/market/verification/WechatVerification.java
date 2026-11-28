@@ -1076,7 +1076,7 @@ public final class WechatVerification {
             Instant nov27Start = OffsetDateTime.parse("2026-11-27T00:00:00+08:00").toInstant();
             Instant nov28Start = OffsetDateTime.parse("2026-11-28T00:00:00+08:00").toInstant();
 
-            var nov26Recon = f.ops.reconcile(FINANCE, f.key(), new Commands.Reconcile(
+            var nov26Recon = f.reconciliation.reconcile(FINANCE, f.key(), new Commands.Reconcile(
                     f.merchant.id(),
                     "WX-CST-20261126",
                     List.of(
@@ -1090,7 +1090,7 @@ public final class WechatVerification {
             eq(nov26Recon.comparedRefunds(), 1);
             yes(nov26Recon.mismatches().isEmpty());
 
-            var nov27Recon = f.ops.reconcile(FINANCE, f.key(), new Commands.Reconcile(
+            var nov27Recon = f.reconciliation.reconcile(FINANCE, f.key(), new Commands.Reconcile(
                     f.merchant.id(),
                     "WX-CST-20261127",
                     List.of(),
@@ -1250,7 +1250,8 @@ public final class WechatVerification {
             var port = new FakePort();
             var pay = new PaymentCases(f.s, port);
             var wx = new WechatPaymentCases(f.s, pay, f.after, port);
-            var router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.ops, f.query, f.jobs, f.commands);
+            var router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs,
+                    f.commands);
             router.enableWechat(wx);
 
             var buyerCred = f.identity.register("w040_buyer_" + UUID.randomUUID().toString().substring(0, 6),
@@ -1469,7 +1470,7 @@ public final class WechatVerification {
             eq(syncAfter.providerTraceId(), "rid_pr61_ok");
 
             // ApiRouter.sanitize strips payerOpenId from HTTP responses, and SnapshotUpcasters defaults legacy missing field
-            var router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.ops, f.query, jobsWithShip,
+            var router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, jobsWithShip,
                     f.commands);
             var adminCred = f.identity.register("w041_adm_" + UUID.randomUUID().toString().substring(0, 6),
                     "StrongPass#2026!");
@@ -1548,7 +1549,7 @@ public final class WechatVerification {
             eq(f.get(InventoryItem.class, offer.id()).reserved(), 0);
             eq(f.get(InventoryItem.class, offer.id()).available(), 18);
 
-            // 4) OperationsCases.upload cleans up orphan .bin if transaction fails; ApiRouter cross-IP login failure limiter
+            // 4) EvidenceCases.upload cleans up orphan .bin if transaction fails; ApiRouter cross-IP login failure limiter
             Path blobDir;
             try {
                 blobDir = Files.createTempDirectory("w041-blobs");
@@ -1570,10 +1571,11 @@ public final class WechatVerification {
                         });
                     }
                 };
-                var failOps = new OperationsCases(
+                var failingEvidenceCases = new EvidenceCases(
                         new CaseSupport(failOnceUow, JSON, f.s.security, f.time, f.s.settings), realBlobs);
                 try {
-                    failOps.upload(BUYER, f.key(), new Commands.EvidenceUpload("image/png", PNG, "PAYMENT"));
+                    failingEvidenceCases.upload(BUYER, f.key(),
+                            new Commands.EvidenceUpload("image/png", PNG, "PAYMENT"));
                     throw new AssertionError("Expected upload commit failure");
                 } catch (IllegalStateException expected) {
                     eq(expected.getMessage(), "SIMULATED_COMMIT_FAILURE");
