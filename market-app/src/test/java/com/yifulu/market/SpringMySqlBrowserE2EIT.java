@@ -1,5 +1,7 @@
 package com.yifulu.market;
 
+import java.io.IOException;
+import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -54,10 +56,11 @@ class SpringMySqlBrowserE2EIT {
         if (!finished) {
             proc.destroyForcibly();
             proc.waitFor(10, TimeUnit.SECONDS);
+            printLogTail(transcript);
             throw new IllegalStateException("live-behavioral-e2e.cjs --spring-mysql timed out after 8 minutes");
         }
         if (proc.exitValue() != 0)
-            System.err.println(Files.readString(transcript, StandardCharsets.UTF_8));
+            printLogTail(transcript);
         assertEquals(0, proc.exitValue(), "Spring Boot + MySQL + Chrome E2E failed with exit code " + proc.exitValue());
 
         assertTrue(Files.isRegularFile(summaryFile), "Missing summary file: " + summaryFile);
@@ -66,6 +69,18 @@ class SpringMySqlBrowserE2EIT {
         assertTrue(summaryJson.contains("\"failed\": 0"), "Summary must record failed=0:\n" + summaryJson);
         assertTrue(summaryJson.matches("(?s).*\"passed\"\\s*:\\s*(?:9|[1-9]\\d+).*"),
                 "Summary must record passed >= 9:\n" + summaryJson);
+    }
+
+    private static void printLogTail(Path transcript) {
+        try (var log = new RandomAccessFile(transcript.toFile(), "r")) {
+            long length = log.length();
+            byte[] tail = new byte[(int) Math.min(length, 16 * 1024L)];
+            log.seek(length - tail.length);
+            log.readFully(tail);
+            System.err.println(new String(tail, StandardCharsets.UTF_8));
+        } catch (IOException failure) {
+            System.err.println("Unable to read browser log: " + failure.getMessage());
+        }
     }
 
     private static Path resolveRepoRoot() {
