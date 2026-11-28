@@ -1,7 +1,9 @@
 package com.yifulu.market.domain.operations;
 import com.yifulu.market.domain.shared.*;
+import com.yifulu.market.types.Checks;
 import java.time.Instant;
 import java.util.*;
+import static com.yifulu.market.types.BusinessException.require;
 /** 内部可靠性记录；不把凭证、地址、令牌原文放入事件或审计。 */
 public final class Records {
     private Records() {
@@ -38,9 +40,14 @@ public final class Records {
     @AggregateCode("Appointment")
     public record Appointment(String id, long version, String ownerId, String merchantId, String lotId,
             Instant requestedAt, String message, String state, String reply) implements Aggregate {
+        public Appointment respond(boolean accept, String replyText) {
+            require(state.equals("REQUESTED"), "APPOINTMENT_ALREADY_REPLIED");
+            Checks.text(replyText, "REPLY", 1000);
+            return new Appointment(id, version + 1, ownerId, merchantId, lotId, requestedAt, message,
+                    accept ? "ACCEPTED" : "DECLINED", replyText);
+        }
         public Appointment cancel() {
-            com.yifulu.market.types.BusinessException.require(
-                    Set.of("REQUESTED", "ACCEPTED").contains(state), "INVALID_APPOINTMENT_STATE");
+            require(Set.of("REQUESTED", "ACCEPTED").contains(state), "INVALID_APPOINTMENT_STATE");
             return new Appointment(id, version + 1, ownerId, merchantId, lotId, requestedAt, message, "CANCELLED",
                     reply);
         }
