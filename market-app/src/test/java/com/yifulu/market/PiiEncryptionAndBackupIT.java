@@ -5,6 +5,11 @@ import com.yifulu.market.api.Transport.Response;
 import com.yifulu.market.app.RuntimeWiring;
 import com.yifulu.market.app.spring.MarketFlywayMigrator;
 import com.yifulu.market.cases.Commands;
+import com.yifulu.market.cases.EvidenceCases;
+import com.yifulu.market.domain.shared.Actor;
+import com.yifulu.market.domain.shared.BlobPort;
+import com.yifulu.market.infrastructure.persistence.RestoreIntegrityVerifier;
+import com.yifulu.market.infrastructure.storage.LocalBlobStore;
 import com.yifulu.market.domain.fulfillment.FulfillmentDispatch;
 import com.yifulu.market.domain.fulfillment.Shipment;
 import com.yifulu.market.domain.invoice.InvoiceProfile;
@@ -117,6 +122,19 @@ class PiiEncryptionAndBackupIT {
                     MarketFlywayMigrator.migrate(initPool, DiagnosticLogPort.NOOP, "classpath:db/migration");
                 }
 
+                Path mysqlBinDir = resolveMysqlBinDir();
+                assertZeroEvidenceBackup(primaryJdbcUrl, user, password, workDir, mysqlBinDir);
+                Path emptyEvidenceCopy = workDir.resolve("empty-evidence-copy");
+                assertThrows(IllegalStateException.class, () -> RestoreIntegrityVerifier.verify(
+                        primaryJdbcUrl, user, password, emptyEvidenceCopy, Map.of()));
+                assertFalse(Files.exists(emptyEvidenceCopy));
+                Files.createDirectory(emptyEvidenceCopy);
+                var emptyInventory = RestoreIntegrityVerifier.verify(primaryJdbcUrl, user, password,
+                        emptyEvidenceCopy, Map.of());
+                assertEquals(0L, emptyInventory.verifiedEvidenceBlobs());
+                assertEquals(List.of(), emptyInventory.unreferencedEvidenceFiles());
+                assertEquals(List.of(), emptyInventory.interruptedEvidenceFiles());
+
                 String adminLogin = "wt54_admin_" + suffix;
                 String adminPass = "Wt54#StrongAdminPass_2026!";
                 String sellerLogin = "wt54_seller_" + suffix;
@@ -125,12 +143,14 @@ class PiiEncryptionAndBackupIT {
                 String reviewerLogin = "wt54_reviewer_" + suffix;
                 String userPass = "Wt54#MemberPassw0rd_2026!";
 
+                String buyerId;
                 String orderId;
                 String quoteId;
                 String dispatchId;
                 String profileId;
                 String invoiceReqId;
                 String voucherId;
+                String paymentStorageKey;
                 byte[] expectedEvidenceBytes = Base64.getDecoder().decode(PNG_BASE64);
 
                 // 1) 使用 k1 密钥环通过真实 RuntimeWiring + ApiRouter 写入全链路业务数据与私有证据
@@ -140,6 +160,7 @@ class PiiEncryptionAndBackupIT {
                     var adminAuth = rt.identity.login(adminLogin, adminPass);
                     var sellerAuth = rt.identity.register(sellerLogin, userPass);
                     var buyerAuth = rt.identity.register(buyerLogin, userPass);
+                    buyerId = buyerAuth.userId();
                     var financeAuth = rt.identity.register(financeLogin, userPass);
                     var reviewerAuth = rt.identity.register(reviewerLogin, userPass);
 
@@ -208,6 +229,7 @@ class PiiEncryptionAndBackupIT {
                     Evidence payEv = invokeCmdAs(rt, buyerAuth.token(), "evidence.upload",
                             new Commands.EvidenceUpload("image/png", PNG_BASE64, "PAYMENT"), Evidence.class);
                     assertEquals(expectedEvidenceBytes.length, payEv.sizeBytes());
+                    paymentStorageKey = rt.support.uow.readOnly(tx -> tx.get(Evidence.class, payEv.id()).storageKey());
                     PaymentVoucher voucher = invokeCmdAs(rt, buyerAuth.token(), "payment.voucher",
                             new Commands.VoucherSubmit(payOrder.id(), List.of(payEv.id()),
                                     "MYSQL_PAYER_NOTE_招行回单号554433"),
@@ -522,9 +544,36 @@ class PiiEncryptionAndBackupIT {
                     assertFalse(uowK2.readOnly(tx -> tx.query(CommandReceipt.class, Repository.Query.all())).isEmpty());
                 }
 
+                Path evidenceDirectory = dataDir.resolve("private-evidence");
+                var offlineEnv = runtimeEnv(primaryJdbcUrl, user, password, dataDir,
+                        "k2:" + KEY_2_HEX, "k2", null, null);
+                var crash = new ProcessBuilder(ProcessHandle.current().info().command().orElseThrow(),
+                        "-cp", System.getProperty("java.class.path"), InterruptedUpload.class.getName(), buyerId);
+                crash.environment().putAll(offlineEnv);
+                Path crashLog = workDir.resolve("interrupted-upload.log");
+                var publisher = crash.redirectErrorStream(true).redirectOutput(crashLog.toFile()).start();
+                try {
+                    assertTrue(publisher.waitFor(60, java.util.concurrent.TimeUnit.SECONDS));
+                    assertEquals(42, publisher.exitValue(), Files.readString(crashLog));
+                } finally {
+                    if (publisher.isAlive())
+                        publisher.destroyForcibly().waitFor();
+                }
+                String unpublishedKey = Files.readString(workDir.resolve("published-key"));
+                String partialKey = "file_00000000000000000000000000000001.part";
+                Files.write(evidenceDirectory.resolve(partialKey), new byte[]{1});
+                var inventory = RestoreIntegrityVerifier.verify(primaryJdbcUrl, user, password, evidenceDirectory,
+                        offlineEnv);
+                assertEquals(3L, inventory.verifiedEvidenceBlobs());
+                var inventoryReport = (Map<?, ?>) codec.parse(codec.encode(inventory));
+                assertEquals(List.of(unpublishedKey), inventoryReport.get("unreferencedEvidenceFiles"));
+                assertEquals(List.of(partialKey), inventoryReport.get("interruptedEvidenceFiles"));
+                assertTrue(java.util.Arrays.equals(expectedEvidenceBytes,
+                        Files.readAllBytes(evidenceDirectory.resolve(unpublishedKey))));
+                assertEquals(1L, Files.size(evidenceDirectory.resolve(partialKey)));
+
                 // 4) S03 备份加密、密钥分离阻断、恶意 SQL 逃逸阻断与多密钥只读恢复演练闭环
-                Path mysqlBinDir = resolveMysqlBinDir();
-                if (mysqlBinDir != null) {
+                {
                     Path repoRoot = resolveRepoRoot();
                     Path encryptedBundle = workDir.resolve("backups/wt54-backup.bundle.zip.enc");
                     String javaCp = System.getProperty("java.class.path");
@@ -572,7 +621,7 @@ class PiiEncryptionAndBackupIT {
                             "backup_market.py must reject non-existent --data-dir");
 
                     Path emptyDataDir = workDir.resolve("empty-runtime-data");
-                    Files.createDirectories(emptyDataDir);
+                    Files.createDirectories(emptyDataDir.resolve("private-evidence"));
                     ProcessBuilder zeroEvidencePb = new ProcessBuilder(
                             resolvePythonBinary(),
                             repoRoot.resolve("tools/backup_market.py").toString(),
@@ -594,26 +643,16 @@ class PiiEncryptionAndBackupIT {
                             "backup_market.py must fail when DB has Evidence records but private-evidence blobs are missing");
 
                     // 4b) 正常使用独立 BACKUP_ENCRYPTION_KEY 生成加密备份包（含字面量 '; use 380V; DROP DATABASE fake;' 商品说明）
-                    ProcessBuilder backupPb = new ProcessBuilder(
-                            resolvePythonBinary(),
-                            repoRoot.resolve("tools/backup_market.py").toString(),
-                            "--jdbc-url", primaryJdbcUrl,
-                            "--user", user,
-                            "--password-env", "MYSQL_TEST_PASSWORD",
-                            "--data-dir", dataDir.toString(),
-                            "--out", encryptedBundle.toString(),
-                            "--mysql-bin", mysqlBinDir.toString());
-                    backupPb.directory(repoRoot.toFile());
-                    var bEnv = backupPb.environment();
-                    bEnv.put("MYSQL_TEST_PASSWORD", password == null ? "" : password);
-                    bEnv.put("PII_KEYS", "k1:" + KEY_1_HEX + ",k2:" + KEY_2_HEX);
-                    bEnv.put("BACKUP_ENCRYPTION_KEY", BACKUP_KEY_HEX);
-                    bEnv.put("JAVA_CLASSPATH", javaCp);
+                    ProcessBuilder backupPb = backupCommand(primaryJdbcUrl, user, password, dataDir,
+                            encryptedBundle, mysqlBinDir);
                     Process bProc = backupPb.start();
                     String bStdout = new String(bProc.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
                     String bStderr = new String(bProc.getErrorStream().readAllBytes(), StandardCharsets.UTF_8);
                     assertEquals(0, bProc.waitFor(), "backup_market.py failed: " + bStderr + "\n" + bStdout);
                     assertTrue(Files.isRegularFile(encryptedBundle) && Files.size(encryptedBundle) > 64);
+                    var backupReport = (Map<?, ?>) codec.parse(bStdout.strip());
+                    assertEquals(3L, ((Number) backupReport.get("dbEvidenceCount")).longValue());
+                    assertEquals(4L, ((Number) backupReport.get("evidenceBlobCount")).longValue());
 
                     String rawEncLatin = new String(Files.readAllBytes(encryptedBundle), StandardCharsets.ISO_8859_1);
                     assertFalse(rawEncLatin.contains("CREATE TABLE"));
@@ -851,6 +890,8 @@ class PiiEncryptionAndBackupIT {
                     assertEquals("RESTORE_VERIFIED", restoreReport.get("status"), rStdout);
                     assertEquals(Boolean.TRUE, restoreReport.get("manifestChecksumsVerified"), rStdout);
                     assertEquals(3L, ((Number) restoreReport.get("verifiedEvidenceBlobs")).longValue(), rStdout);
+                    assertEquals(List.of(unpublishedKey), restoreReport.get("unreferencedEvidenceFiles"), rStdout);
+                    assertEquals(List.of(), restoreReport.get("interruptedEvidenceFiles"), rStdout);
                     assertTrue(((Number) restoreReport.get("encryptedRows")).longValue() >= 14L, rStdout);
                     assertEquals(
                             ((Number) restoreReport.get("totalSnapshotRows")).longValue(),
@@ -865,6 +906,36 @@ class PiiEncryptionAndBackupIT {
                             assertEquals(0, rs.getInt(1), "restore_verify.py must drop temporary schema in finally");
                         }
                     }
+                    Path badData = Files.createDirectory(workDir.resolve("mismatched-data"));
+                    Path badFiles = Files.createDirectory(badData.resolve("private-evidence"));
+                    try (var entries = Files.newDirectoryStream(evidenceDirectory, "*.bin")) {
+                        for (Path entry : entries) {
+                            if (!entry.getFileName().toString().equals(paymentStorageKey))
+                                Files.copy(entry, badFiles.resolve(entry.getFileName()));
+                        }
+                    }
+                    byte[] wrongBytes = expectedEvidenceBytes.clone();
+                    assertTrue(Files.isRegularFile(badFiles.resolve(unpublishedKey)));
+                    try (var entries = Files.list(badFiles)) {
+                        assertEquals(3L, entries.count());
+                    }
+                    wrongBytes[0] ^= 1;
+                    Path rejected = workDir.resolve("rejected-evidence.enc");
+                    org.junit.jupiter.api.Assertions.assertAll(
+                            () -> assertBackupMismatch(primaryJdbcUrl, user, password, badData, rejected, mysqlBinDir,
+                                    "Missing archived Evidence", paymentStorageKey),
+                            () -> {
+                                Files.write(badFiles.resolve(paymentStorageKey), wrongBytes);
+                                assertBackupMismatch(primaryJdbcUrl, user, password, badData,
+                                        workDir.resolve("rejected-hash.enc"), mysqlBinDir,
+                                        "Evidence SHA-256 mismatch", paymentStorageKey);
+                            },
+                            () -> {
+                                Files.write(badFiles.resolve(paymentStorageKey), new byte[]{1});
+                                assertBackupMismatch(primaryJdbcUrl, user, password, badData,
+                                        workDir.resolve("rejected-size.enc"), mysqlBinDir,
+                                        "Evidence size mismatch", paymentStorageKey);
+                            });
                 }
             } finally {
                 try (Statement st = admin.createStatement()) {
@@ -1112,6 +1183,37 @@ class PiiEncryptionAndBackupIT {
         zos.closeEntry();
     }
 
+    // Exit only in the forked test JVM, at the real file publication boundary.
+    public static final class InterruptedUpload {
+        public static void main(String[] args) throws Exception {
+            var env = System.getenv();
+            Path dataDir = Path.of(env.get("DATA_DIR"));
+            var store = new LocalBlobStore(dataDir.resolve("private-evidence"));
+            try (var runtime = new RuntimeWiring(env)) {
+                var interruptedStore = new BlobPort() {
+                    public String store(String fileId, byte[] content) {
+                        String key = store.store(fileId, content);
+                        try {
+                            Files.writeString(dataDir.resolveSibling("published-key"), key);
+                        } catch (java.io.IOException failure) {
+                            throw new java.io.UncheckedIOException(failure);
+                        }
+                        Runtime.getRuntime().halt(42);
+                        throw new AssertionError("Unreachable after halt");
+                    }
+                    public byte[] read(String key) {
+                        return store.read(key);
+                    }
+                    public void deleteIfExists(String key) {
+                        store.deleteIfExists(key);
+                    }
+                };
+                new EvidenceCases(runtime.support, interruptedStore).upload(new Actor(args[0]), "interrupt-upload",
+                        new Commands.EvidenceUpload("image/png", PNG_BASE64, "PRODUCT"));
+            }
+        }
+    }
+
     private static Map<String, String> runtimeEnv(
             String jdbcUrl,
             String user,
@@ -1211,6 +1313,56 @@ class PiiEncryptionAndBackupIT {
         throw new IllegalStateException("Cannot locate repository root from " + cwd);
     }
 
+    private static void assertBackupMismatch(String jdbcUrl, String user, String password, Path dataDir,
+            Path output, Path mysqlBinDir, String reason, String storageKey) throws Exception {
+        Process backup = backupCommand(jdbcUrl, user, password, dataDir, output, mysqlBinDir)
+                .redirectErrorStream(true).start();
+        String diagnostic = new String(backup.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        assertNotEquals(0, backup.waitFor(), diagnostic);
+        assertTrue(diagnostic.contains(reason + ": " + storageKey), diagnostic);
+        assertFalse(Files.exists(output));
+    }
+
+    private static ProcessBuilder backupCommand(String jdbcUrl, String user, String password, Path dataDir,
+            Path output, Path mysqlBinDir) {
+        Path repoRoot = resolveRepoRoot();
+        var pb = new ProcessBuilder(resolvePythonBinary(), repoRoot.resolve("tools/backup_market.py").toString(),
+                "--jdbc-url", jdbcUrl, "--user", user, "--password-env", "MYSQL_TEST_PASSWORD",
+                "--data-dir", dataDir.toString(), "--out", output.toString(), "--mysql-bin", mysqlBinDir.toString());
+        pb.directory(repoRoot.toFile());
+        pb.environment().put("MYSQL_TEST_PASSWORD", password == null ? "" : password);
+        pb.environment().put("PII_KEYS", "k1:" + KEY_1_HEX + ",k2:" + KEY_2_HEX);
+        pb.environment().put("BACKUP_ENCRYPTION_KEY", BACKUP_KEY_HEX);
+        pb.environment().put("JAVA_CLASSPATH", System.getProperty("java.class.path"));
+        return pb;
+    }
+
+    private static void assertZeroEvidenceBackup(String jdbcUrl, String user, String password, Path workDir,
+            Path mysqlBinDir) throws Exception {
+        Path dataDir = Files.createDirectory(workDir.resolve("zero-evidence-data"));
+        Path evidenceDir = Files.createDirectory(dataDir.resolve("private-evidence"));
+        Path archive = workDir.resolve("zero-evidence.enc");
+        Process empty = backupCommand(jdbcUrl, user, password, dataDir, archive, mysqlBinDir)
+                .redirectErrorStream(true).start();
+        String output = new String(empty.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        assertEquals(0, empty.waitFor(), output);
+        var report = (Map<?, ?>) new RecordJsonCodec().parse(output.strip());
+        assertEquals("ENCRYPTED_BACKUP_READY", report.get("status"));
+        assertEquals(0L, ((Number) report.get("dbEvidenceCount")).longValue());
+        assertEquals(0L, ((Number) report.get("evidenceBlobCount")).longValue());
+        assertTrue(Files.size(archive) > 64);
+
+        Files.delete(evidenceDir);
+        Path rejected = workDir.resolve("missing-evidence.enc");
+        Process missing = backupCommand(jdbcUrl, user, password, dataDir, rejected, mysqlBinDir)
+                .redirectErrorStream(true).start();
+        String diagnostic = new String(missing.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        assertNotEquals(0, missing.waitFor(), diagnostic);
+        assertTrue(diagnostic.contains("Evidence directory does not exist or is not a directory"), diagnostic);
+        assertFalse(Files.exists(rejected));
+        assertFalse(Files.exists(evidenceDir));
+    }
+
     private static Path resolveMysqlBinDir() {
         List<String> candidates = new ArrayList<>();
         String envDir = System.getenv("MYSQL_BIN_DIR");
@@ -1236,7 +1388,7 @@ class PiiEncryptionAndBackupIT {
                 return p;
             }
         }
-        return null;
+        throw new IllegalStateException("MySQL backup integration requires mysql and mysqldump; set MYSQL_BIN_DIR");
     }
 
     private static String resolvePythonBinary() {
