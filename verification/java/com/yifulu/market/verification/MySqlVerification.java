@@ -156,6 +156,11 @@ public final class MySqlVerification {
                     eq(fixture.get(InventoryItem.class, stockId).reserved(), 2);
             }
         });
+        check("M020_payment_capture_second_line_failure_rolls_back", () -> {
+            try (var f = new Fixture(db)) {
+                PaymentReservationVerification.secondLineFailure(f);
+            }
+        });
         check("M008_new_connection_reloads_exact_version", () -> {
             var fresh = new JdbcUnitOfWork(url, user, password, codec);
             eq(fresh.transact(tx -> tx.get(InventoryItem.class, prefix)).version(), 2L);

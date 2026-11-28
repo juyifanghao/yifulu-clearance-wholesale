@@ -1,4 +1,6 @@
 package com.yifulu.market.cases;
+import com.yifulu.market.domain.inventory.adapter.repository.PaymentReservationRepository;
+import java.util.function.Function;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.domain.fulfillment.FulfillmentDispatch;
 import com.yifulu.market.domain.fulfillment.Shipment;
@@ -15,7 +17,9 @@ import static com.yifulu.market.types.BusinessException.require;
 public final class AfterSalesCases {
     private static final Set<String> TERMINAL_CASE_STATES = Set.of("CLOSED", "REFUNDED");
     private final CaseSupport s;
-    public AfterSalesCases(CaseSupport s) {
+    private final Function<Repository, PaymentReservationRepository> reservations;
+    public AfterSalesCases(CaseSupport s, Function<Repository, PaymentReservationRepository> reservations) {
+        this.reservations = reservations;
         this.s = s;
     }
     public AfterSalesCase open(Actor a, String key, Commands.AfterSalesOpen c) {
@@ -341,14 +345,10 @@ public final class AfterSalesCases {
             var allocation = new RefundBudget.Allocation(budget.heldQty(), budget.heldCents(), budget.freightHeld());
             updatedOrder = order.exceptionRefunded(budget.confirm(allocation));
             tx.save(updatedOrder, order.version());
-            var hold = tx.getForUpdate(com.yifulu.market.domain.inventory.StockReservation.class, order.id());
-            if (hold.state().equals("RESERVED")) {
-                for (var e : new TreeMap<>(hold.quantities()).entrySet()) {
-                    var stock = tx.getForUpdate(InventoryItem.class, e.getKey());
-                    tx.save(stock.release(e.getValue()), stock.version());
-                }
-                tx.save(hold.release(), hold.version());
-            }
+            var inventory = reservations.apply(tx);
+            var hold = inventory.lock(order.id());
+            if (hold.state().equals("RESERVED"))
+                inventory.release(hold);
         }
         syncSupplierDispatchesOnRefund(tx, a, updatedOrder);
         for (var cancelEntry : cancelledReadyByShipment.entrySet()) {
