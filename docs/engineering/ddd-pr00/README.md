@@ -9,7 +9,7 @@
 | 场景 | 当前调用及事务边界 |
 |---|---|
 | 预览与下单 | MarketController → ApiRouter → CommerceCommandRegistry → CheckoutCases.preview/place → CaseSupport.write → UnitOfWork.transact → JDBC 快照、回执和 Outbox → ApiRouter.ok。预览校验可售，place 复核依赖版本、按 stockId 排序锁库存并预留。 |
-| 银行与微信收款 | PaymentCommandRegistry → PaymentCases；微信专用路由 → WechatPaymentCases → WechatPayPort。渠道事实处理再更新支付、订单、库存和派单，通道查询失败继续走既有补偿。 |
+| 银行与微信收款 | PaymentCommandRegistry → PaymentCases；微信专用路由 → WechatPaymentCases → WechatPayPort。同一事实可直接返回。符合状态、付款时刻及预留有效期条件才确认库存并派单；迟到款保留支付事实并将订单转为支付异常。未知关单可能向调用者返回错误，后续 sweep 再查渠道。 |
 | 售后与退款 | AfterSalesCommandRegistry 或微信回调 → AfterSalesCases.applyRefundFact → RefundBudget、TradeOrder、Shipment、InventoryItem、RefundOrder、发票及代发任务；事务提交后由 Outbox 投递。 |
 | 读模型 | ApiRouter → QueryFacade → ResourceQueryService → ReadAccessPolicy、ReadRepository → 按角色投影列表或详情。命令回执的返回路径独立。 |
 
@@ -18,8 +18,8 @@
 ### 01　买家命令返回内部成本（高）
 
 触发条件：代发成交行固化了非空供应成本，预览或下单成功。幂等命中会恢复旧结果，再走同一响应边界。
-影响：成本可随首响和旧回执进入买家 JSON。R408 证明内部样本为 1200 分、买家查询被遮蔽。命令分支和回执分支为静态追踪。
-处理：按用例投影买家 DTO。保持回执内部快照，重放后应用同一投影。订单取消等同返回类型及微信关单需逐项核查，商家查询保留其既有权限。
+影响：成本可随首响和旧回执进入买家 JSON。R408 证明内部样本为 1200 分、买家订单详情被遮蔽。售后列表的嵌套订单是另一条输出路径。命令分支和回执分支为静态追踪。
+处理：按用例投影买家 DTO。保持回执内部快照，重放后应用同一投影。首批覆盖买家取消、微信关单和售后列表嵌套订单，商家查询保留其既有权限。
 
 证据：[CommerceCommandRegistry.java L25](../../../market-trigger/src/main/java/com/yifulu/market/trigger/CommerceCommandRegistry.java#L25) `new CommandSpec<>("checkout.preview", Commands.Preview.class, checkout::preview),`；[CheckoutCases.java L137](../../../market-case/src/main/java/com/yifulu/market/cases/CheckoutCases.java#L137) `offer.supplierCostCents()));`；[ApiRouter.java L602](../../../market-trigger/src/main/java/com/yifulu/market/trigger/ApiRouter.java#L602) `Object out = handler.invoke(actor, r.headers().get("idempotency-key"), payload);`；[ApiRouter.java L881](../../../market-trigger/src/main/java/com/yifulu/market/trigger/ApiRouter.java#L881) `return json(200, Map.of("requestId", id, "data", sanitize(s.codec.parse(s.codec.encode(value)))));`；[CaseSupport.java L153](../../../market-case/src/main/java/com/yifulu/market/cases/CaseSupport.java#L153) `return codec.decodeSnapshot(prior.resultJson(), type);`；[ResourceQueryService.java L480](../../../market-case/src/main/java/com/yifulu/market/cases/ResourceQueryService.java#L480) `private TradeOrder maskOrderSupplierCost(TradeOrder order) {`。
 
@@ -43,7 +43,7 @@
 
 触发条件：重命名历史命令的返回类型，或改请求字段后重复相同业务命令。
 影响：旧回执可能出现类型或指纹冲突。审计、Outbox 和评审记录可能出现两个类型标识。
-处理：固定回执、审计和事件类型字典，保留旧指纹算法和旧载荷解码，逐条核对消费者。
+处理：固定用户、内部命令码和幂等键构成的回执身份，另保留供应商发货的供应商与外部运单键、授权前置及冲突后回读。固定审计和事件类型字典，保留旧指纹算法和旧载荷解码，逐条核对消费者。
 
 证据：[CaseSupport.java L119](../../../market-case/src/main/java/com/yifulu/market/cases/CaseSupport.java#L119) `String fingerprint = security.hash(codec.encode(payload));`；[CaseSupport.java L152](../../../market-case/src/main/java/com/yifulu/market/cases/CaseSupport.java#L152) `require(prior.resultType().equals(type.getSimpleName()), "IDEMPOTENCY_TYPE_CONFLICT");`；[CaseSupport.java L156](../../../market-case/src/main/java/com/yifulu/market/cases/CaseSupport.java#L156) `tx.save(new OutboxEvent(id("evt"), 0, aggregate.merchantId(), eventType, aggregate.getClass().getSimpleName(),`；[PaymentCases.java L231](../../../market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java#L231) `s.recordReview(tx, a, confirmed.merchantId(), PaymentOrder.class.getSimpleName(),`。
 
@@ -67,7 +67,7 @@
 
 触发条件：确认部分退款、部分发货、自提待交付或在途售后。
 影响：修改数量归属可能影响退款余额、可补库存和发货记录。当前代码的排序和锁序属于现行业务保障。
-处理：先提取无 I/O 的分配结果；保留原事务和写序；用不可整除金额、并发确认、重复事实和库存额度反例校验。
+处理：申请阶段的金额比例、尾差和运费已由 RefundBudget.reserve 确定。确认阶段提取履约数量分配，消费已持有 allocation；保留原事务和写序；用不可整除金额、并发确认、重复事实和库存额度反例校验。
 
 证据：[AfterSalesCases.java L293](../../../market-case/src/main/java/com/yifulu/market/cases/AfterSalesCases.java#L293) `private RefundOrder applyRefundFact(Repository tx, Actor a, RefundOrder refund, long amount, String external,`；[AfterSalesCases.java L339](../../../market-case/src/main/java/com/yifulu/market/cases/AfterSalesCases.java#L339) `int fromUnshipped = Math.min(confirmedQty, genuinelyUnshipped);`；[AfterSalesCases.java L365](../../../market-case/src/main/java/com/yifulu/market/cases/AfterSalesCases.java#L365) `int fromInTransit = Math.min(rem, inTransitAvail);`；[AfterSalesCases.java L376](../../../market-case/src/main/java/com/yifulu/market/cases/AfterSalesCases.java#L376) `tx.save(stock.recordRefundAllowance(quotaEntry.getValue()), stock.version());`；[AfterSalesCases.java L446](../../../market-case/src/main/java/com/yifulu/market/cases/AfterSalesCases.java#L446) `result.sort(Comparator.comparing(Shipment::id));`。
 
@@ -141,3 +141,14 @@
 - 真实 Chrome + Spring + MySQL 环境 B001–B009 为 8/9，B005 失败。这一轮完整 mysql-it 构建失败。CI 后续独立执行的结果需要另外记录。
 - 正式源码和契约扫描覆盖整棵树。字段反射覆盖静态 record 成员；动态 Map、字符串快照以及不同身份的所有组合尚未逐项运行。上述缺陷结论区分执行观测和静态追踪。
 - 本批仅交付审计。真实支付、生产部署和业务签收没有执行。
+- 本地控制台重建、生成物 diff、客户端检查、HTTP 重启、spawn 浏览器与交付检查未在本次基线命令中单独验收。CI 应按 quality-gate.yml 逐步记录，合并门禁仍包括 CI 成功和审查通过。
+
+## 独立审查补充证据
+
+- 售后嵌套单的所有者分支。[ResourceQueryService L413](../../../market-case/src/main/java/com/yifulu/market/cases/ResourceQueryService.java#L413) `if (order != null && !order.ownerId().equals(actor.userId())) {`
+- 买家撤单。[PaymentCases L285](../../../market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java#L285) `public TradeOrder cancel(Actor a, String key, Commands.OrderId c) {`
+- 微信关单。[WechatPaymentCases L169](../../../market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java#L169) `public TradeOrder close(Actor a, String id) {`
+- 常规回执定位。[CaseSupport L120](../../../market-case/src/main/java/com/yifulu/market/cases/CaseSupport.java#L120) `String receiptId = security.hash(actor.userId() + "\n" + command + "\n" + key);`
+- 供应商发货独立回执。[FulfillmentCases L114](../../../market-case/src/main/java/com/yifulu/market/cases/FulfillmentCases.java#L114) `var prior = tx.find(CommandReceipt.class, receiptId);`
+- 先持有退款金额分配。[RefundBudget L62](../../../market-domain/src/main/java/com/yifulu/market/domain/trade/RefundBudget.java#L62) `public Reserved reserve(List<OrderLine> lines, Map<String, Integer> requested, boolean freight, long freightTotal) {`
+- 生成器 [ApiSchemaExporter.java L104](../../../verification/java/com/yifulu/market/verification/ApiSchemaExporter.java#L104) 使用无字段约束的 data。

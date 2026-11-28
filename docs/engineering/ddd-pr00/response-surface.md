@@ -12,8 +12,8 @@
 | ClearanceLot | 2 | disclosure, disclosure.condition, disclosure.defects, disclosure.manufactureYear, disclosure.publicLocation, disclosure.images, disclosure.handoverTerms, disclosure.afterSalesTerms, disclosure.policyVersion, disclosure.ownershipDeclaration, supplierId, supplierSkuCode, supplierCostCents |
 | Evidence | 1 | storageKey |
 | InventoryItem | 1 | 未命中所列主题 |
-| InvoiceProfile | 2 | bankName, bankAccount, registerAddress, registerPhone |
-| InvoiceRequest | 4 | bankName, bankAccount, registerAddress, registerPhone, evidenceId, redFlushEvidenceId |
+| InvoiceProfile | 2 | taxId, email, bankName, bankAccount, registerAddress, registerPhone |
+| InvoiceRequest | 4 | taxId, email, bankName, bankAccount, registerAddress, registerPhone, evidenceId, redFlushEvidenceId |
 | Listing | 3 | 未命中所列主题 |
 | Merchant | 7 | members, payeeRef |
 | MixedBatchPolicy | 1 | 未命中所列主题 |
@@ -32,6 +32,8 @@
 | UserAccount | 3 | passwordHash, openId |
 | WechatShippingSync | 1 | payerOpenId |
 | WholesaleOffer | 3 | supplierId, supplierSkuCode, supplierCostCents |
+
+当前通用 JSON 递归裁剪 passwordHash、openId、payerOpenId、pickupHash、storageKey、resultJson、apiKeyHash。反射表含这些已裁剪项。发票税号、邮箱、地址及账户出现在发票主体的合法业务流中；需要按买家所有权、财务权限分别验收。
 
 ## 路由分支定位
 
