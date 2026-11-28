@@ -1,0 +1,282 @@
+[INFO] Scanning for projects...
+[INFO] ------------------------------------------------------------------------
+[INFO] Reactor Build Order:
+[INFO]
+[INFO] Yifulu independent clearance and wholesale marketplace             [pom]
+[INFO] market-types                                                       [jar]
+[INFO] market-api                                                         [jar]
+[INFO] market-domain                                                      [jar]
+[INFO] market-case                                                        [jar]
+[INFO] market-infrastructure                                              [jar]
+[INFO] market-trigger                                                     [jar]
+[INFO] market-app                                                         [jar]
+[INFO]
+[INFO] ---------------< com.yifulu:yifulu-clearance-wholesale >----------------
+[INFO] Building Yifulu independent clearance and wholesale marketplace 2.1.0-candidate [1/8]
+[INFO]   from pom.xml
+[INFO] --------------------------------[ pom ]---------------------------------
+[INFO]
+[INFO] --- spotless-maven-plugin:2.44.4:check (spotless-check) @ yifulu-clearance-wholesale ---
+[INFO] Index file does not exist. Fallback to an empty index
+[INFO] Spotless.Java is keeping 5 files clean - 0 needs changes to be clean, 5 were already clean, 0 were skipped because caching determined they were already clean
+[INFO]
+[INFO] ----------------------< com.yifulu:market-types >-----------------------
+[INFO] Building market-types 2.1.0-candidate                              [2/8]
+[INFO]   from market-types\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO]
+[INFO] --- maven-resources-plugin:3.3.1:resources (default-resources) @ market-types ---
+[INFO] skip non existing resourceDirectory G:\develop\1688-platform\.worktrees\ddd-r2-acceptance\.build\r2-audit-1795852383095\market-types\src\main\resources
+[INFO] skip non existing resourceDirectory G:\develop\1688-platform\.worktrees\ddd-r2-acceptance\.build\r2-audit-1795852383095\market-types\src\main\resources
+[INFO]
+[INFO] --- maven-compiler-plugin:3.14.1:compile (default-compile) @ market-types ---
+[INFO] Recompiling the module because of changed source code.
+[INFO] Compiling 4 source files with javac [debug parameters release 17] to target\classes
+[INFO]
+[INFO] --- maven-resources-plugin:3.3.1:testResources (default-testResources) @ market-types ---
+[INFO] skip non existing resourceDirectory G:\develop\1688-platform\.worktrees\ddd-r2-acceptance\.build\r2-audit-1795852383095\market-types\src\test\resources
+[INFO]
+[INFO] --- maven-compiler-plugin:3.14.1:testCompile (default-testCompile) @ market-types ---
+[INFO] No sources to compile
+[INFO]
+[INFO] --- maven-surefire-plugin:3.5.6:test (default-test) @ market-types ---
+[INFO] No tests to run.
+[INFO]
+[INFO] --- maven-jar-plugin:3.4.2:jar (default-jar) @ market-types ---
+[INFO] Building jar: G:\develop\1688-platform\.worktrees\ddd-r2-acceptance\.build\r2-audit-1795852383095\market-types\target\market-types-2.1.0-candidate.jar
+[INFO]
+[INFO] --- spotless-maven-plugin:2.44.4:check (spotless-check) @ market-types ---
+[INFO] Index file does not exist. Fallback to an empty index
+[INFO] Spotless.Java is keeping 4 files clean - 0 needs changes to be clean, 4 were already clean, 0 were skipped because caching determined they were already clean
+[INFO]
+[INFO] -----------------------< com.yifulu:market-api >------------------------
+[INFO] Building market-api 2.1.0-candidate                                [3/8]
+[INFO]   from market-api\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO]
+[INFO] --- maven-resources-plugin:3.3.1:resources (default-resources) @ market-api ---
+[INFO] skip non existing resourceDirectory G:\develop\1688-platform\.worktrees\ddd-r2-acceptance\.build\r2-audit-1795852383095\market-api\src\main\resources
+[INFO] skip non existing resourceDirectory G:\develop\1688-platform\.worktrees\ddd-r2-acceptance\.build\r2-audit-1795852383095\market-api\src\main\resources
+[INFO]
+[INFO] --- maven-compiler-plugin:3.14.1:compile (default-compile) @ market-api ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 9 source files with javac [debug parameters release 17] to target\classes
+[INFO]
+[INFO] --- maven-resources-plugin:3.3.1:testResources (default-testResources) @ market-api ---
+[INFO] skip non existing resourceDirectory G:\develop\1688-platform\.worktrees\ddd-r2-acceptance\.build\r2-audit-1795852383095\market-api\src\test\resources
+[INFO]
+[INFO] --- maven-compiler-plugin:3.14.1:testCompile (default-testCompile) @ market-api ---
+[INFO] No sources to compile
+[INFO]
+[INFO] --- maven-surefire-plugin:3.5.6:test (default-test) @ market-api ---
+[INFO] No tests to run.
+[INFO]
+[INFO] --- maven-jar-plugin:3.4.2:jar (default-jar) @ market-api ---
+[INFO] Building jar: G:\develop\1688-platform\.worktrees\ddd-r2-acceptance\.build\r2-audit-1795852383095\market-api\target\market-api-2.1.0-candidate.jar
+[INFO]
+[INFO] --- spotless-maven-plugin:2.44.4:check (spotless-check) @ market-api ---
+[INFO] Index file does not exist. Fallback to an empty index
+[INFO] Spotless.Java is keeping 9 files clean - 0 needs changes to be clean, 9 were already clean, 0 were skipped because caching determined they were already clean
+[INFO]
+[INFO] ----------------------< com.yifulu:market-domain >----------------------
+[INFO] Building market-domain 2.1.0-candidate                             [4/8]
+[INFO]   from market-domain\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO]
+[INFO] --- maven-resources-plugin:3.3.1:resources (default-resources) @ market-domain ---
+[INFO] skip non existing resourceDirectory G:\develop\1688-platform\.worktrees\ddd-r2-acceptance\.build\r2-audit-1795852383095\market-domain\src\main\resources
+[INFO] skip non existing resourceDirectory G:\develop\1688-platform\.worktrees\ddd-r2-acceptance\.build\r2-audit-1795852383095\market-domain\src\main\resources
+[INFO]
+[INFO] --- maven-compiler-plugin:3.14.1:compile (default-compile) @ market-domain ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 64 source files with javac [debug parameters release 17] to target\classes
+[INFO]
+[INFO] --- maven-resources-plugin:3.3.1:testResources (default-testResources) @ market-domain ---
+[INFO] skip non existing resourceDirectory G:\develop\1688-platform\.worktrees\ddd-r2-acceptance\.build\r2-audit-1795852383095\market-domain\src\test\resources
+[INFO]
+[INFO] --- maven-compiler-plugin:3.14.1:testCompile (default-testCompile) @ market-domain ---
+[INFO] No sources to compile
+[INFO]
+[INFO] --- maven-surefire-plugin:3.5.6:test (default-test) @ market-domain ---
+[INFO] No tests to run.
+[INFO]
+[INFO] --- maven-jar-plugin:3.4.2:jar (default-jar) @ market-domain ---
+[INFO] Building jar: G:\develop\1688-platform\.worktrees\ddd-r2-acceptance\.build\r2-audit-1795852383095\market-domain\target\market-domain-2.1.0-candidate.jar
+[INFO]
+[INFO] --- spotless-maven-plugin:2.44.4:check (spotless-check) @ market-domain ---
+[INFO] Index file does not exist. Fallback to an empty index
+[INFO] Spotless.Java is keeping 64 files clean - 0 needs changes to be clean, 64 were already clean, 0 were skipped because caching determined they were already clean
+[INFO]
+[INFO] -----------------------< com.yifulu:market-case >-----------------------
+[INFO] Building market-case 2.1.0-candidate                               [5/8]
+[INFO]   from market-case\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO]
+[INFO] --- maven-resources-plugin:3.3.1:resources (default-resources) @ market-case ---
+[INFO] skip non existing resourceDirectory G:\develop\1688-platform\.worktrees\ddd-r2-acceptance\.build\r2-audit-1795852383095\market-case\src\main\resources
+[INFO] skip non existing resourceDirectory G:\develop\1688-platform\.worktrees\ddd-r2-acceptance\.build\r2-audit-1795852383095\market-case\src\main\resources
+[INFO]
+[INFO] --- maven-compiler-plugin:3.14.1:compile (default-compile) @ market-case ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 34 source files with javac [debug parameters release 17] to target\classes
+[INFO]
+[INFO] --- maven-resources-plugin:3.3.1:testResources (default-testResources) @ market-case ---
+[INFO] skip non existing resourceDirectory G:\develop\1688-platform\.worktrees\ddd-r2-acceptance\.build\r2-audit-1795852383095\market-case\src\test\resources
+[INFO]
+[INFO] --- maven-compiler-plugin:3.14.1:testCompile (default-testCompile) @ market-case ---
+[INFO] No sources to compile
+[INFO]
+[INFO] --- maven-surefire-plugin:3.5.6:test (default-test) @ market-case ---
+[INFO] No tests to run.
+[INFO]
+[INFO] --- maven-jar-plugin:3.4.2:jar (default-jar) @ market-case ---
+[INFO] Building jar: G:\develop\1688-platform\.worktrees\ddd-r2-acceptance\.build\r2-audit-1795852383095\market-case\target\market-case-2.1.0-candidate.jar
+[INFO]
+[INFO] --- spotless-maven-plugin:2.44.4:check (spotless-check) @ market-case ---
+[INFO] Index file does not exist. Fallback to an empty index
+[INFO] Spotless.Java is keeping 34 files clean - 0 needs changes to be clean, 34 were already clean, 0 were skipped because caching determined they were already clean
+[INFO]
+[INFO] ------------------< com.yifulu:market-infrastructure >------------------
+[INFO] Building market-infrastructure 2.1.0-candidate                     [6/8]
+[INFO]   from market-infrastructure\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO]
+[INFO] --- maven-resources-plugin:3.3.1:resources (default-resources) @ market-infrastructure ---
+[INFO] skip non existing resourceDirectory G:\develop\1688-platform\.worktrees\ddd-r2-acceptance\.build\r2-audit-1795852383095\market-infrastructure\src\main\resources
+[INFO] skip non existing resourceDirectory G:\develop\1688-platform\.worktrees\ddd-r2-acceptance\.build\r2-audit-1795852383095\market-infrastructure\src\main\resources
+[INFO]
+[INFO] --- maven-compiler-plugin:3.14.1:compile (default-compile) @ market-infrastructure ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 20 source files with javac [debug parameters release 17] to target\classes
+[INFO]
+[INFO] --- maven-resources-plugin:3.3.1:testResources (default-testResources) @ market-infrastructure ---
+[INFO] skip non existing resourceDirectory G:\develop\1688-platform\.worktrees\ddd-r2-acceptance\.build\r2-audit-1795852383095\market-infrastructure\src\test\resources
+[INFO]
+[INFO] --- maven-compiler-plugin:3.14.1:testCompile (default-testCompile) @ market-infrastructure ---
+[INFO] No sources to compile
+[INFO]
+[INFO] --- maven-surefire-plugin:3.5.6:test (default-test) @ market-infrastructure ---
+[INFO] No tests to run.
+[INFO]
+[INFO] --- maven-jar-plugin:3.4.2:jar (default-jar) @ market-infrastructure ---
+[INFO] Building jar: G:\develop\1688-platform\.worktrees\ddd-r2-acceptance\.build\r2-audit-1795852383095\market-infrastructure\target\market-infrastructure-2.1.0-candidate.jar
+[INFO]
+[INFO] --- spotless-maven-plugin:2.44.4:check (spotless-check) @ market-infrastructure ---
+[INFO] Index file does not exist. Fallback to an empty index
+[INFO] Spotless.Java is keeping 20 files clean - 0 needs changes to be clean, 20 were already clean, 0 were skipped because caching determined they were already clean
+[INFO]
+[INFO] ---------------------< com.yifulu:market-trigger >----------------------
+[INFO] Building market-trigger 2.1.0-candidate                            [7/8]
+[INFO]   from market-trigger\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO]
+[INFO] --- maven-resources-plugin:3.3.1:resources (default-resources) @ market-trigger ---
+[INFO] skip non existing resourceDirectory G:\develop\1688-platform\.worktrees\ddd-r2-acceptance\.build\r2-audit-1795852383095\market-trigger\src\main\resources
+[INFO] skip non existing resourceDirectory G:\develop\1688-platform\.worktrees\ddd-r2-acceptance\.build\r2-audit-1795852383095\market-trigger\src\main\resources
+[INFO]
+[INFO] --- maven-compiler-plugin:3.14.1:compile (default-compile) @ market-trigger ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 15 source files with javac [debug parameters release 17] to target\classes
+[INFO]
+[INFO] --- maven-resources-plugin:3.3.1:testResources (default-testResources) @ market-trigger ---
+[INFO] skip non existing resourceDirectory G:\develop\1688-platform\.worktrees\ddd-r2-acceptance\.build\r2-audit-1795852383095\market-trigger\src\test\resources
+[INFO]
+[INFO] --- maven-compiler-plugin:3.14.1:testCompile (default-testCompile) @ market-trigger ---
+[INFO] No sources to compile
+[INFO]
+[INFO] --- maven-surefire-plugin:3.5.6:test (default-test) @ market-trigger ---
+[INFO] No tests to run.
+[INFO]
+[INFO] --- maven-jar-plugin:3.4.2:jar (default-jar) @ market-trigger ---
+[INFO] Building jar: G:\develop\1688-platform\.worktrees\ddd-r2-acceptance\.build\r2-audit-1795852383095\market-trigger\target\market-trigger-2.1.0-candidate.jar
+[INFO]
+[INFO] --- spotless-maven-plugin:2.44.4:check (spotless-check) @ market-trigger ---
+[INFO] Index file does not exist. Fallback to an empty index
+[INFO] Spotless.Java is keeping 15 files clean - 0 needs changes to be clean, 15 were already clean, 0 were skipped because caching determined they were already clean
+[INFO]
+[INFO] -----------------------< com.yifulu:market-app >------------------------
+[INFO] Building market-app 2.1.0-candidate                                [8/8]
+[INFO]   from market-app\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO]
+[INFO] --- maven-resources-plugin:3.3.1:resources (default-resources) @ market-app ---
+[INFO] Copying 2 resources from src\main\resources to target\classes
+[INFO] Copying 4 resources from ..\db\migration to target\classes\db\migration
+[INFO]
+[INFO] --- maven-compiler-plugin:3.14.1:compile (default-compile) @ market-app ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 9 source files with javac [debug parameters release 17] to target\classes
+[INFO]
+[INFO] --- build-helper-maven-plugin:3.6.0:add-test-source (verification-sources) @ market-app ---
+[INFO] Test Source directory: G:\develop\1688-platform\.worktrees\ddd-r2-acceptance\.build\r2-audit-1795852383095\market-app\..\verification\java added.
+[INFO]
+[INFO] --- maven-resources-plugin:3.3.1:testResources (default-testResources) @ market-app ---
+[INFO] Copying 1 resource from src\test\resources to target\test-classes
+[INFO]
+[INFO] --- maven-compiler-plugin:3.14.1:testCompile (default-testCompile) @ market-app ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 20 source files with javac [debug parameters release 17] to target\test-classes
+[INFO] /G:/develop/1688-platform/.worktrees/ddd-r2-acceptance/.build/r2-audit-1795852383095/verification/java/com/yifulu/market/verification/ApiSchemaExporter.java: ĳЩ�����ļ�ʹ����δ�����򲻰�ȫ�Ĳ�����
+[INFO] /G:/develop/1688-platform/.worktrees/ddd-r2-acceptance/.build/r2-audit-1795852383095/verification/java/com/yifulu/market/verification/ApiSchemaExporter.java: �й���ϸ��Ϣ, ��ʹ�� -Xlint:unchecked ���±��롣
+[INFO]
+[INFO] --- maven-surefire-plugin:3.5.6:test (default-test) @ market-app ---
+[INFO] Using auto detected provider org.apache.maven.surefire.junitplatform.JUnitPlatformProvider
+[INFO]
+[INFO] -------------------------------------------------------
+[INFO]  T E S T S
+[INFO] -------------------------------------------------------
+[INFO] Running com.yifulu.market.AggregateCodeCompatibilityTest
+[INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.122 s -- in com.yifulu.market.AggregateCodeCompatibilityTest
+[INFO] Running com.yifulu.market.app.spring.MarketApplicationTests
+[INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 3.776 s -- in com.yifulu.market.app.spring.MarketApplicationTests
+[INFO] Running com.yifulu.market.CheckoutPricingRulesTest
+[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.004 s -- in com.yifulu.market.CheckoutPricingRulesTest
+[INFO] Running com.yifulu.market.OfflineVerificationTest
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 10.19 s -- in com.yifulu.market.OfflineVerificationTest
+[INFO] Running com.yifulu.market.RefundFulfillmentAllocationTest
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.005 s -- in com.yifulu.market.RefundFulfillmentAllocationTest
+[INFO] Running com.yifulu.market.trigger.BuyerTradeResponseTest
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.010 s -- in com.yifulu.market.trigger.BuyerTradeResponseTest
+[INFO] Running com.yifulu.market.verification.CheckoutHttpContractTest
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.068 s -- in com.yifulu.market.verification.CheckoutHttpContractTest
+[INFO] Running com.yifulu.market.verification.StableReceiptTypeTest
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.006 s -- in com.yifulu.market.verification.StableReceiptTypeTest
+[INFO] Running com.yifulu.market.ArchitectureTest
+[INFO] Tests run: 6, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 1.642 s -- in com.yifulu.market.ArchitectureTest
+[INFO]
+[INFO] Results:
+[INFO]
+[INFO] Tests run: 19, Failures: 0, Errors: 0, Skipped: 0
+[INFO]
+[INFO]
+[INFO] --- maven-jar-plugin:3.4.2:jar (default-jar) @ market-app ---
+[INFO] Building jar: G:\develop\1688-platform\.worktrees\ddd-r2-acceptance\.build\r2-audit-1795852383095\market-app\target\market-app-2.1.0-candidate.jar
+[INFO]
+[INFO] --- spring-boot-maven-plugin:3.5.16:repackage (repackage) @ market-app ---
+[INFO] Replacing main artifact G:\develop\1688-platform\.worktrees\ddd-r2-acceptance\.build\r2-audit-1795852383095\market-app\target\market-app-2.1.0-candidate.jar with repackaged archive, adding nested dependencies in BOOT-INF/.
+[INFO] The original artifact has been renamed to G:\develop\1688-platform\.worktrees\ddd-r2-acceptance\.build\r2-audit-1795852383095\market-app\target\market-app-2.1.0-candidate.jar.original
+[INFO]
+[INFO] --- spring-boot-maven-plugin:3.5.16:repackage (default) @ market-app ---
+[INFO] Replacing main artifact G:\develop\1688-platform\.worktrees\ddd-r2-acceptance\.build\r2-audit-1795852383095\market-app\target\market-app-2.1.0-candidate.jar with repackaged archive, adding nested dependencies in BOOT-INF/.
+[INFO] The original artifact has been renamed to G:\develop\1688-platform\.worktrees\ddd-r2-acceptance\.build\r2-audit-1795852383095\market-app\target\market-app-2.1.0-candidate.jar.original
+[INFO]
+[INFO] --- spotless-maven-plugin:2.44.4:check (spotless-check) @ market-app ---
+[INFO] Index file does not exist. Fallback to an empty index
+[INFO] Spotless.Java is keeping 24 files clean - 0 needs changes to be clean, 24 were already clean, 0 were skipped because caching determined they were already clean
+[INFO] ------------------------------------------------------------------------
+[INFO] Reactor Summary for Yifulu independent clearance and wholesale marketplace 2.1.0-candidate:
+[INFO]
+[INFO] Yifulu independent clearance and wholesale marketplace SUCCESS [  1.692 s]
+[INFO] market-types ....................................... SUCCESS [  1.016 s]
+[INFO] market-api ......................................... SUCCESS [  0.356 s]
+[INFO] market-domain ...................................... SUCCESS [  1.187 s]
+[INFO] market-case ........................................ SUCCESS [  1.692 s]
+[INFO] market-infrastructure .............................. SUCCESS [  0.804 s]
+[INFO] market-trigger ..................................... SUCCESS [  0.729 s]
+[INFO] market-app ......................................... SUCCESS [ 21.815 s]
+[INFO] ------------------------------------------------------------------------
+[INFO] BUILD SUCCESS
+[INFO] ------------------------------------------------------------------------
+[INFO] Total time:  29.533 s
+[INFO] Finished at: 2026-11-28T15:53:36+08:00
+[INFO] ------------------------------------------------------------------------
