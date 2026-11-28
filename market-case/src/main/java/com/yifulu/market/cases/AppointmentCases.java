@@ -65,18 +65,7 @@ public final class AppointmentCases {
                     var old = tx.get(Appointment.class, command.appointmentId());
                     var merchant = tx.get(Merchant.class, old.merchantId());
                     s.requireSellerTypeAllowed(merchant.sellerType());
-                    require(old.state().equals("REQUESTED"), "APPOINTMENT_ALREADY_REPLIED");
-                    Checks.text(command.reply(), "REPLY", 1000);
-                    var appointment = new Appointment(
-                            old.id(),
-                            old.version() + 1,
-                            old.ownerId(),
-                            old.merchantId(),
-                            old.lotId(),
-                            old.requestedAt(),
-                            old.message(),
-                            command.accept() ? "ACCEPTED" : "DECLINED",
-                            command.reply());
+                    var appointment = old.respond(command.accept(), command.reply());
                     tx.save(appointment, old.version());
                     s.emit(tx, actor, "ViewingAppointmentReplied", appointment);
                     return appointment;
