@@ -1,0 +1,110 @@
+Picked up JAVA_TOOL_OPTIONS: -Xmx256m -XX:ActiveProcessorCount=2 -XX:+UseSerialGC
+[INFO] Scanning for projects...
+[INFO] ------------------------------------------------------------------------
+[INFO] Reactor Build Order:
+[INFO]
+[INFO] Yifulu independent clearance and wholesale marketplace             [pom]
+[INFO] market-types                                                       [jar]
+[INFO] market-api                                                         [jar]
+[INFO] market-domain                                                      [jar]
+[INFO] market-case                                                        [jar]
+[INFO] market-infrastructure                                              [jar]
+[INFO] market-trigger                                                     [jar]
+[INFO] market-app                                                         [jar]
+[INFO]
+[INFO] ---------------< com.yifulu:yifulu-clearance-wholesale >----------------
+[INFO] Building Yifulu independent clearance and wholesale marketplace 2.1.0-candidate [1/8]
+[INFO]   from pom.xml
+[INFO] --------------------------------[ pom ]---------------------------------
+[INFO]
+[INFO] --- maven-dependency-plugin:3.8.1:tree (default-cli) @ yifulu-clearance-wholesale ---
+[INFO] com.yifulu:yifulu-clearance-wholesale:pom:2.1.0-candidate
+[INFO]
+[INFO] ----------------------< com.yifulu:market-types >-----------------------
+[INFO] Building market-types 2.1.0-candidate                              [2/8]
+[INFO]   from market-types\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO]
+[INFO] --- maven-dependency-plugin:3.8.1:tree (default-cli) @ market-types ---
+[INFO] com.yifulu:market-types:jar:2.1.0-candidate
+[INFO]
+[INFO] -----------------------< com.yifulu:market-api >------------------------
+[INFO] Building market-api 2.1.0-candidate                                [3/8]
+[INFO]   from market-api\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO]
+[INFO] --- maven-dependency-plugin:3.8.1:tree (default-cli) @ market-api ---
+[INFO] com.yifulu:market-api:jar:2.1.0-candidate
+[INFO] \- com.yifulu:market-types:jar:2.1.0-candidate:compile
+[INFO]
+[INFO] ----------------------< com.yifulu:market-domain >----------------------
+[INFO] Building market-domain 2.1.0-candidate                             [4/8]
+[INFO]   from market-domain\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO]
+[INFO] --- maven-dependency-plugin:3.8.1:tree (default-cli) @ market-domain ---
+[INFO] com.yifulu:market-domain:jar:2.1.0-candidate
+[INFO] \- com.yifulu:market-types:jar:2.1.0-candidate:compile
+[INFO]
+[INFO] -----------------------< com.yifulu:market-case >-----------------------
+[INFO] Building market-case 2.1.0-candidate                               [5/8]
+[INFO]   from market-case\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO]
+[INFO] --- maven-dependency-plugin:3.8.1:tree (default-cli) @ market-case ---
+[INFO] com.yifulu:market-case:jar:2.1.0-candidate
+[INFO] \- com.yifulu:market-domain:jar:2.1.0-candidate:compile
+[INFO]    \- com.yifulu:market-types:jar:2.1.0-candidate:compile
+[INFO]
+[INFO] ------------------< com.yifulu:market-infrastructure >------------------
+[INFO] Building market-infrastructure 2.1.0-candidate                     [6/8]
+[INFO]   from market-infrastructure\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO]
+[INFO] --- maven-dependency-plugin:3.8.1:tree (default-cli) @ market-infrastructure ---
+[INFO] com.yifulu:market-infrastructure:jar:2.1.0-candidate
+[INFO] \- com.yifulu:market-domain:jar:2.1.0-candidate:compile
+[INFO]    \- com.yifulu:market-types:jar:2.1.0-candidate:compile
+[INFO]
+[INFO] ---------------------< com.yifulu:market-trigger >----------------------
+[INFO] Building market-trigger 2.1.0-candidate                            [7/8]
+[INFO]   from market-trigger\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO]
+[INFO] --- maven-dependency-plugin:3.8.1:tree (default-cli) @ market-trigger ---
+[INFO] com.yifulu:market-trigger:jar:2.1.0-candidate
+[INFO] +- com.yifulu:market-case:jar:2.1.0-candidate:compile
+[INFO] |  \- com.yifulu:market-domain:jar:2.1.0-candidate:compile
+[INFO] \- com.yifulu:market-api:jar:2.1.0-candidate:compile
+[INFO]    \- com.yifulu:market-types:jar:2.1.0-candidate:compile
+[INFO]
+[INFO] -----------------------< com.yifulu:market-app >------------------------
+[INFO] Building market-app 2.1.0-candidate                                [8/8]
+[INFO]   from market-app\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO]
+[INFO] --- maven-dependency-plugin:3.8.1:tree (default-cli) @ market-app ---
+[INFO] com.yifulu:market-app:jar:2.1.0-candidate
+[INFO] +- com.yifulu:market-trigger:jar:2.1.0-candidate:compile
+[INFO] |  +- com.yifulu:market-case:jar:2.1.0-candidate:compile
+[INFO] |  \- com.yifulu:market-api:jar:2.1.0-candidate:compile
+[INFO] |     \- com.yifulu:market-types:jar:2.1.0-candidate:compile
+[INFO] \- com.yifulu:market-infrastructure:jar:2.1.0-candidate:compile
+[INFO]    \- com.yifulu:market-domain:jar:2.1.0-candidate:compile
+[INFO] ------------------------------------------------------------------------
+[INFO] Reactor Summary for Yifulu independent clearance and wholesale marketplace 2.1.0-candidate:
+[INFO]
+[INFO] Yifulu independent clearance and wholesale marketplace SUCCESS [  0.654 s]
+[INFO] market-types ....................................... SUCCESS [  0.004 s]
+[INFO] market-api ......................................... SUCCESS [  0.008 s]
+[INFO] market-domain ...................................... SUCCESS [  0.005 s]
+[INFO] market-case ........................................ SUCCESS [  0.009 s]
+[INFO] market-infrastructure .............................. SUCCESS [  0.005 s]
+[INFO] market-trigger ..................................... SUCCESS [  0.030 s]
+[INFO] market-app ......................................... SUCCESS [  0.192 s]
+[INFO] ------------------------------------------------------------------------
+[INFO] BUILD SUCCESS
+[INFO] ------------------------------------------------------------------------
+[INFO] Total time:  1.198 s
+[INFO] Finished at: 2026-11-28T15:53:05+08:00
+[INFO] ------------------------------------------------------------------------

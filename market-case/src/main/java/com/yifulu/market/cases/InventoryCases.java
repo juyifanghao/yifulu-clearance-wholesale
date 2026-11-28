@@ -7,20 +7,20 @@ import static com.yifulu.market.types.BusinessException.require;
 
 /** 库存调整。 */
 public final class InventoryCases {
-    private final CaseSupport s;
+    private final CaseSupport caseSupport;
 
     public InventoryCases(CaseSupport support) {
-        this.s = support;
+        this.caseSupport = support;
     }
 
     public InventoryItem stock(Actor actor, String key, Commands.StockAdjust command) {
-        return s.write(
+        return caseSupport.write(
                 actor,
                 "AdjustStock",
                 key,
                 command,
                 InventoryItem.class,
-                tx -> s.merchant(
+                tx -> caseSupport.merchant(
                         tx,
                         actor,
                         tx.get(InventoryItem.class, command.stockId()).merchantId(),
@@ -31,7 +31,7 @@ public final class InventoryCases {
                     require(item.version() == command.expectedVersion(), "VERSION_CONFLICT");
                     var next = item.adjust(command.delta());
                     tx.save(next, item.version());
-                    s.emit(tx, actor, "StockAdjusted", next);
+                    caseSupport.emit(tx, actor, "StockAdjusted", next);
                     return next;
                 });
     }
