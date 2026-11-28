@@ -346,7 +346,7 @@ export interface CommandResponsesQuotation {
 }
 
 export interface CommandResponsesReconciliation {
-  channel: string;
+  channel: string | null;
   comparedPayments: number;
   comparedRefunds: number;
   comparedRows: number;
@@ -355,7 +355,7 @@ export interface CommandResponsesReconciliation {
   merchantId: string;
   mismatches: Array<string>;
   ownerId: string;
-  payeeRef: string;
+  payeeRef: string | null;
   periodEnd: string | null;
   periodStart: string | null;
   sourceReference: string;

@@ -1769,6 +1769,7 @@ window.MARKET_CONTRACTS = {
       "additionalProperties": false,
       "properties": {
         "channel": {
+          "nullable": true,
           "type": "string"
         },
         "comparedPayments": {
@@ -1804,6 +1805,7 @@ window.MARKET_CONTRACTS = {
           "type": "string"
         },
         "payeeRef": {
+          "nullable": true,
           "type": "string"
         },
         "periodEnd": {

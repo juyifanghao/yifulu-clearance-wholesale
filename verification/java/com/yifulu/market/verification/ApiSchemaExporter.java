@@ -77,7 +77,8 @@ public final class ApiSchemaExporter {
             case "CommandResponsesPaymentVoucher" -> Set.of("reviewedBy", "bankReference", "payerNote").contains(field);
             case "CommandResponsesRefundOrder" -> Set.of("providerRefundNo", "confirmedAt", "authorizedAt",
                     "providerRefundedAt", "afterSalesId", "authorizedBy").contains(field);
-            case "CommandResponsesReconciliation" -> Set.of("periodStart", "periodEnd").contains(field);
+            case "CommandResponsesReconciliation" ->
+                Set.of("periodStart", "periodEnd", "channel", "payeeRef").contains(field);
             case "CommandResponsesWechatShippingSync" -> Set.of("syncedAt", "nextAttemptAt").contains(field);
             case "ReadResponsesDispatchLine", "CommandResponsesWholesaleOffer", "CommandResponsesClearanceLot" ->
                 field.equals("supplierCostCents");

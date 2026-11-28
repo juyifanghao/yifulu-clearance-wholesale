@@ -47,12 +47,21 @@
 
 发票抬头保留 `e25b22d` 的权限差异。平台范围列表拒绝 ADMIN，ADMIN 可以按 ID 查看他人抬头，保存及删除仍要求抬头本人。商家商品列表的批发编辑权限允许读取 `_detail`，读取 `_inventory` 另需库存读、库存调整权限或 ADMIN。微信关单按订单归属在买家和财务 DTO 之间选取，OpenAPI 保留已发布的 `oneOf`；这两个分支的 HTTP 首响与跨角色验证仍是缺口。
 
+[写命令逐主体实测记录](command-http-matrix.csv) 的每一行列出命令、JUnit 测试 ID、场景、主体、请求阶段、HTTP 状态、业务结果和已断言字段。测试直接调用生产 `ApiRouter.handle`，在内存仓储中准备已审核商品、有效成员绑定、订单、收退款和发票。每个成功命令的实际 JSON 都按发布契约递归核对对象键、数组元素和已出现的字典值类型，业务用例另行断言业务字段值。字典业务键和字符串内部语义以具体用例为限。
+
+- `first` 和 `replay` 使用原请求、相同会话及幂等键，成功回放要求整份 `data` 相同。普通回执还在该业务场景结束时重试一次，见 `replay-after-workflow`。例如停用供应商、调整商品价格、确认退款、发票红冲后回读早期版本。
+- `different-role-first`、`other-merchant-first` 在原主体首次成功前检查拒绝。后续 `different-role`、`other-merchant` 使用另一主体的有效会话和相同业务载荷、幂等键。购物车、普通上传和新建抬头等按主体创建资源的命令返回各自的所有者和不同 ID。全局权限的测试中，另一商家老板的身份只验证该角色缺少相应权限。主体为 `target-merchant-staff` 时具备 CATALOG、FULFILLMENT、AFTERSALES 预设；同店低权限成员只具备库存读取权限。
+- `revoked` 行的 `ACCOUNT_DISABLED` 表示原账号已停用。其他用例实际移除商家成员权限、平台角色或分配供应商的成员资格。账号自助注销首响成功后原会话已撤销，同键重试得到 401。实际的权限撤销点、业务阶段和外部适配器替身见对应测试方法。
+- `aftersales.review` 的商家审核同键回放成功。平台客服首次仲裁将 DISPUTED 改为 APPROVED，随即以原有效会话、相同载荷和键重试得到 403。普通写回执的 guard 按当前售后状态选择权限，此时要求商家审核权限。该角色的正常回放仍有缺口。
+- 无渠道或收款方筛选的 `finance.reconcile` 首响及回放都保留 `channel: null`、`payeeRef: null`。两个键仍为必需字段。导出器和生成的客户端类型已与此既有响应对齐。
+
 在仓库根目录运行以下本地检查。Maven 生成 Surefire XML，离线验证编译契约清单，最后一条命令按维度统计单元格。它逐视图比较编译后的响应模型，按操作检查注册表、OpenAPI 和媒体类型，并在测试报告中逐一查找 PASS 或 STATUS 引用。测试 ID 对应哪些业务断言仍需随测试变更复核。
 
 ```sh
 mvn -o spotless:check test
 python tools/verify.py
 python tools/check_response_coverage.py --classes .build --reports market-app/target/surefire-reports
+python tools/check_command_http_matrix.py --reports market-app/target/surefire-reports
 ```
 
 ## 资源详情与行字段
