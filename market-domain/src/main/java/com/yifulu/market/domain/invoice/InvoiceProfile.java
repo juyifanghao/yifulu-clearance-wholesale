@@ -1,5 +1,6 @@
 package com.yifulu.market.domain.invoice;
 
+import com.yifulu.market.domain.shared.AggregateCode;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.types.Checks;
 import java.time.Instant;
@@ -7,6 +8,7 @@ import java.util.Set;
 import static com.yifulu.market.types.BusinessException.require;
 
 /** 买家发票抬头档案，仅归属买家本人；开票申请时会固化抬头快照而不受后续抬头修改影响。 */
+@AggregateCode("InvoiceProfile")
 public record InvoiceProfile(
         String id,
         long version,

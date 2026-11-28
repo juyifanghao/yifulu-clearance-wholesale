@@ -1,5 +1,6 @@
 package com.yifulu.market.domain.merchant;
 
+import com.yifulu.market.domain.shared.AggregateCode;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.types.Checks;
 import java.time.Instant;
@@ -10,6 +11,7 @@ import java.util.Objects;
  * 网点是所属商家的交付地点，不是独立经营主体或收款方；停用后不再出现在公开读模型或新结算中，
  * 已下单交易保留下单时的网点名称、地址与联系方式快照。
  */
+@AggregateCode("PickupPoint")
 public record PickupPoint(
         String id,
         long version,

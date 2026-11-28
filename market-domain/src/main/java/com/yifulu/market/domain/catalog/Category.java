@@ -1,5 +1,6 @@
 package com.yifulu.market.domain.catalog;
 
+import com.yifulu.market.domain.shared.AggregateCode;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.domain.shared.MarketScene;
 import com.yifulu.market.types.Checks;
@@ -7,6 +8,7 @@ import java.util.*;
 import static com.yifulu.market.types.BusinessException.require;
 
 /** 服务端受控商品类目字典；统一前后端类目编码、中文名称与适用市场场景。 */
+@AggregateCode("Category")
 public record Category(
         String id,
         long version,

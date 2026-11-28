@@ -5,6 +5,7 @@ import java.time.Instant;
 import java.util.*;
 import static com.yifulu.market.types.BusinessException.require;
 /** 清仓批次只维护物理组成/销售定义；可售、预占、已售数量由 InventoryItem 唯一维护。 */
+@AggregateCode("ClearanceLot")
 public record ClearanceLot(String id, long version, String merchantId, String title, String category,
         String saleMode, List<AssetLine> assets, long unitOrLotPriceCents,
         boolean negotiable, Disclosure disclosure, Set<DeliveryMethod> deliveryMethods,

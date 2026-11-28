@@ -6,10 +6,13 @@ import java.util.*;
 public final class Records {
     private Records() {
     }
+    @AggregateCode("CommandReceipt")
     public record CommandReceipt(String id, long version, String ownerId, String command, String fingerprint,
             String resultType, String resultJson, Instant createdAt) implements Aggregate {}
+    @AggregateCode("AuditEntry")
     public record AuditEntry(String id, long version, String ownerId, String merchantId, String command,
             String targetType, String targetId, String requestKey, Instant occurredAt) implements Aggregate {}
+    @AggregateCode("OutboxEvent")
     public record OutboxEvent(String id, long version, String merchantId, String eventType, String aggregateType,
             String aggregateId, long aggregateVersion, String actorId, Instant occurredAt, Map<String, String> payload,
             String state, int attempts, Instant nextAttemptAt) implements Aggregate {
@@ -26,10 +29,13 @@ public final class Records {
                     now.plusSeconds(Math.min(3600, 1L << Math.min(attempts + 1, 12))));
         }
     }
+    @AggregateCode("InboxEntry")
     public record InboxEntry(String id, long version, String ownerId, String merchantId, String eventType,
             String targetId, Instant occurredAt) implements Aggregate {}
+    @AggregateCode("Evidence")
     public record Evidence(String id, long version, String ownerId, String mediaType, String sha256, long sizeBytes,
             String storageKey, String purpose, Instant createdAt) implements Aggregate {}
+    @AggregateCode("Appointment")
     public record Appointment(String id, long version, String ownerId, String merchantId, String lotId,
             Instant requestedAt, String message, String state, String reply) implements Aggregate {
         public Appointment cancel() {
@@ -39,6 +45,7 @@ public final class Records {
                     reply);
         }
     }
+    @AggregateCode("Reconciliation")
     public record Reconciliation(
             String id,
             long version,
@@ -93,6 +100,7 @@ public final class Records {
         }
     }
     /** 不可变审核快照记录：后续主体资料或商品修订不会覆盖已发生审核时的目标快照与理由。 */
+    @AggregateCode("ReviewRecord")
     public record ReviewRecord(String id, long version, String ownerId, String merchantId, String targetType,
             String targetId, long targetVersion, String decision, String reason, String snapshotJson,
             Instant reviewedAt) implements Aggregate {

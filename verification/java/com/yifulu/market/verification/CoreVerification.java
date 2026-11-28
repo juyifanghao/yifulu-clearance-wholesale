@@ -4882,7 +4882,7 @@ public final class CoreVerification {
                 unionClassified.addAll(nonSensitiveAllowlist);
                 Set<String> allRegisteredNames = new HashSet<>();
                 for (var cls : AggregateTypes.ALL) {
-                    allRegisteredNames.add(cls.getSimpleName());
+                    allRegisteredNames.add(AggregateTypes.name(cls));
                 }
                 eq(allRegisteredNames.size(), 37);
                 eq(unionClassified, allRegisteredNames);

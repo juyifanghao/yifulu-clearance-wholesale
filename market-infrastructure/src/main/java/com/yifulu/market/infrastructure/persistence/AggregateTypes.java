@@ -24,14 +24,19 @@ public final class AggregateTypes {
             Shipment.class, FulfillmentDispatch.class, WechatShippingSync.class, AfterSalesCase.class,
             CommandReceipt.class, AuditEntry.class, OutboxEvent.class, InboxEntry.class, Evidence.class,
             Appointment.class, Reconciliation.class, ReviewRecord.class, InvoiceProfile.class, InvoiceRequest.class);
+    private static final Map<String, Class<? extends Aggregate>> BY_CODE = ALL.stream().collect(
+            java.util.stream.Collectors.toUnmodifiableMap(Aggregate::typeCode, type -> type));
+
     public static String name(Class<?> type) {
         if (ALL.stream().noneMatch(x -> x == type))
             throw new IllegalArgumentException("Unregistered aggregate");
-        return type.getSimpleName();
+        return Aggregate.typeCode(type);
     }
     public static Class<? extends Aggregate> type(String name) {
-        return ALL.stream().filter(x -> x.getSimpleName().equals(name)).findFirst()
-                .orElseThrow(() -> new IllegalArgumentException("Unregistered aggregate"));
+        var type = name == null ? null : BY_CODE.get(name);
+        if (type == null)
+            throw new IllegalArgumentException("Unregistered aggregate");
+        return type;
     }
     private AggregateTypes() {
     }
