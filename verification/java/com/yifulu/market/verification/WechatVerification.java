@@ -1566,8 +1566,12 @@ public final class WechatVerification {
                     @Override
                     public <T> T transact(Function<Repository, T> work) {
                         return f.db.transact(tx -> {
-                            work.apply(tx);
-                            throw new IllegalStateException("SIMULATED_COMMIT_FAILURE");
+                            T result = work.apply(tx);
+                            if (result instanceof Evidence evidence) {
+                                eq(Files.isRegularFile(blobDir.resolve(evidence.storageKey())), true);
+                                throw new IllegalStateException("SIMULATED_COMMIT_FAILURE");
+                            }
+                            return result;
                         });
                     }
                 };
