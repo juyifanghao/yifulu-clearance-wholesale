@@ -5,6 +5,7 @@ import com.yifulu.market.infrastructure.adapter.port.wechat.WechatPaySimulator;
 import com.yifulu.market.infrastructure.adapter.port.wechat.WechatShippingAdapter;
 import com.yifulu.market.infrastructure.adapter.repository.TransactionalPaymentReservationRepository;
 import com.yifulu.market.infrastructure.adapter.repository.TransactionalCheckoutStockRepository;
+import com.yifulu.market.infrastructure.adapter.repository.TransactionalShipmentRecordingRepository;
 import com.yifulu.market.cases.*;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.domain.identity.*;
@@ -114,7 +115,7 @@ public final class CoreVerification {
             checkout = new CheckoutCases(s, TransactionalCheckoutStockRepository::new);
             pay = new PaymentCases(s, null, TransactionalPaymentReservationRepository::new);
             suppliers = new SupplierCases(s);
-            fulfill = new FulfillmentCases(s);
+            fulfill = new FulfillmentCases(s, TransactionalShipmentRecordingRepository::new);
             after = new AfterSalesCases(s, TransactionalPaymentReservationRepository::new);
             reconciliation = new ReconciliationCases(s);
             evidenceCases = new EvidenceCases(s, new BlobPort() {

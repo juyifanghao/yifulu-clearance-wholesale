@@ -6,6 +6,7 @@ import com.yifulu.market.infrastructure.adapter.port.wechat.WechatShippingAdapte
 import com.yifulu.market.infrastructure.gateway.wechat.WechatV3Gateway;
 import com.yifulu.market.infrastructure.adapter.repository.TransactionalPaymentReservationRepository;
 import com.yifulu.market.infrastructure.adapter.repository.TransactionalCheckoutStockRepository;
+import com.yifulu.market.infrastructure.adapter.repository.TransactionalShipmentRecordingRepository;
 import com.yifulu.market.cases.*;
 import com.yifulu.market.domain.fulfillment.WechatShippingPort;
 import com.yifulu.market.domain.shared.*;
@@ -128,7 +129,7 @@ public final class RuntimeWiring implements AutoCloseable {
             var checkout = new CheckoutCases(support, TransactionalCheckoutStockRepository::new);
             var payments = new PaymentCases(support, gateway, TransactionalPaymentReservationRepository::new);
             var suppliers = new SupplierCases(support);
-            var fulfillment = new FulfillmentCases(support);
+            var fulfillment = new FulfillmentCases(support, TransactionalShipmentRecordingRepository::new);
             var afterSales = new AfterSalesCases(support, TransactionalPaymentReservationRepository::new);
             var evidence = new EvidenceCases(support, blobStore);
             var reconciliation = new ReconciliationCases(support);
