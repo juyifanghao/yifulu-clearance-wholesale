@@ -1,5 +1,6 @@
 package com.yifulu.market.verification;
 import com.yifulu.market.infrastructure.adapter.repository.TransactionalCheckoutStockRepository;
+import com.yifulu.market.infrastructure.adapter.repository.TransactionalShipmentRecordingRepository;
 import com.yifulu.market.cases.*;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.domain.identity.*;
@@ -110,7 +111,7 @@ public final class CoreVerification {
             checkout = new CheckoutCases(s, TransactionalCheckoutStockRepository::new);
             pay = new PaymentCases(s);
             suppliers = new SupplierCases(s);
-            fulfill = new FulfillmentCases(s);
+            fulfill = new FulfillmentCases(s, TransactionalShipmentRecordingRepository::new);
             after = new AfterSalesCases(s);
             reconciliation = new ReconciliationCases(s);
             evidenceCases = new EvidenceCases(s, new BlobPort() {

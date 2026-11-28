@@ -1,6 +1,7 @@
 package com.yifulu.market.cases;
 
 import com.yifulu.market.domain.fulfillment.FulfillmentDispatch;
+import com.yifulu.market.domain.fulfillment.adapter.repository.ShipmentRecordingRepository;
 import com.yifulu.market.domain.fulfillment.Shipment;
 import com.yifulu.market.domain.fulfillment.WechatShippingSync;
 import com.yifulu.market.domain.merchant.Supplier;
@@ -13,6 +14,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.*;
+import java.util.function.Function;
 import static com.yifulu.market.types.BusinessException.require;
 
 /** 发货、自提、收货、供应商门户/API回传发货与单号更正；禁止跨履约主体混装同一包裹。 */
@@ -21,6 +23,7 @@ public final class FulfillmentCases {
     private static final int MAX_PICKUP_FAILURES = 8;
     private static final int MAX_PICKUP_LRU_ENTRIES = 10_000;
     private final CaseSupport s;
+    private final Function<Repository, ShipmentRecordingRepository> shipmentRecording;
     private final LinkedHashMap<String, List<PickupAttemptSlot>> pickupFailures = new LinkedHashMap<>(128, 0.75f, true);
 
     private static final class PickupAttemptSlot {
@@ -31,7 +34,8 @@ public final class FulfillmentCases {
         }
     }
 
-    public FulfillmentCases(CaseSupport support) {
+    public FulfillmentCases(CaseSupport support, Function<Repository, ShipmentRecordingRepository> shipmentRecording) {
+        this.shipmentRecording = shipmentRecording;
         this.s = support;
     }
 
@@ -185,7 +189,8 @@ public final class FulfillmentCases {
             Instant pickupExpiresAt,
             String trackingSource,
             String externalShipmentNo) {
-        var order = tx.getForUpdate(TradeOrder.class, orderId);
+        var recording = shipmentRecording.apply(tx);
+        var order = recording.lockOrder(orderId);
         var next = order.ship(quantities);
 
         // 校验同一包裹不可混装不同履约主体（公司仓与供应商，或供应商A与供应商B）
@@ -201,16 +206,8 @@ public final class FulfillmentCases {
                         "MIXED_FULFILLMENT_OWNER_IN_SHIPMENT");
             }
         }
-        String dispatchId = "";
-        if (fulfillmentMode == FulfillmentMode.SUPPLIER_DROPSHIP) {
-            var optDispatchId = tx.claimOwner("orderSupplierDispatch", order.id() + ":" + supplierId);
-            if (optDispatchId.isPresent()) {
-                dispatchId = optDispatchId.get();
-                var dispatch = tx.getForUpdate(FulfillmentDispatch.class, dispatchId);
-                var nextDispatch = dispatch.recordShipped(quantities, order.refundBudget().unshippedRefundedQty());
-                tx.save(nextDispatch, dispatch.version());
-            }
-        }
+        String dispatchId = fulfillmentMode == FulfillmentMode.SUPPLIER_DROPSHIP
+                ? recording.recordSupplierShipment(order, supplierId, quantities) : "";
 
         String id = s.id("ship");
         DeliveryMethod method = order.delivery().method();
@@ -245,8 +242,7 @@ public final class FulfillmentCases {
                 method == DeliveryMethod.SHIP ? "SHIPPED" : "READY",
                 fulfillmentMode, supplierId, dispatchId, trackingSource, carrierCode, externalShipmentNo,
                 0, "", "");
-        tx.save(shipment, -1);
-        tx.save(next, order.version());
+        recording.insertShipmentAndUpdateOrder(shipment, next, order.version());
         s.emit(tx, actor, method == DeliveryMethod.SHIP ? "GoodsShipped" : "PickupPrepared", shipment);
         return shipment;
     }
