@@ -169,16 +169,16 @@ public final class RestoreIntegrityVerifier {
         String dbUser = null;
         String dbPassword = null;
         Path evidenceDir = null;
-        for (int i = 0; i < args.length; i += 2) {
-            if (i + 1 >= args.length) {
-                throw new IllegalArgumentException("Missing value for flag: " + args[i]);
+        for (int flagIndex = 0; flagIndex < args.length; flagIndex += 2) {
+            if (flagIndex + 1 >= args.length) {
+                throw new IllegalArgumentException("Missing value for flag: " + args[flagIndex]);
             }
-            switch (args[i]) {
-                case "--jdbc-url" -> jdbcUrl = args[i + 1];
-                case "--user" -> dbUser = args[i + 1];
-                case "--password-env" -> dbPassword = System.getenv(args[i + 1]);
-                case "--evidence-dir" -> evidenceDir = Path.of(args[i + 1]);
-                default -> throw new IllegalArgumentException("Unknown flag: " + args[i]);
+            switch (args[flagIndex]) {
+                case "--jdbc-url" -> jdbcUrl = args[flagIndex + 1];
+                case "--user" -> dbUser = args[flagIndex + 1];
+                case "--password-env" -> dbPassword = System.getenv(args[flagIndex + 1]);
+                case "--evidence-dir" -> evidenceDir = Path.of(args[flagIndex + 1]);
+                default -> throw new IllegalArgumentException("Unknown flag: " + args[flagIndex]);
             }
         }
         if (jdbcUrl == null || dbUser == null || evidenceDir == null) {

@@ -83,6 +83,17 @@ def check_contracts_and_sdd():
     )
 
 
+def check_http_contract_coverage(require_results):
+    command = [sys.executable, str(R / 'tools/check_response_coverage.py')]
+    if require_results or os.environ.get('CI', '').lower() == 'true':
+        reports = str(R / 'market-app/target/surefire-reports')
+        subprocess.run(command + ['--reports', reports, '--classes', str(R / '.build')], cwd=R, check=True)
+        subprocess.run([sys.executable, str(R / 'tools/check_command_http_matrix.py'), '--reports', reports],
+                       cwd=R, check=True)
+    else:
+        subprocess.run(command, cwd=R, check=True)
+
+
 def check_dockerfile_version():
     _, root_ver = pom_version(R / 'pom.xml')
     app_art, app_ver = pom_version(R / 'market-app/pom.xml')
@@ -387,13 +398,14 @@ def main() -> int:
         )
 
     check(
-        'Resolved Case names and domain dependencies',
+        'Resolved production names and domain dependencies',
         lambda: subprocess.run(
             [sys.executable, str(R / 'tools/naming/audit.py'), '--java-only', '--check'],
             cwd=R,
             check=True,
         ),
     )
+    check('HTTP route, actor and response coverage', lambda: check_http_contract_coverage(args.require_results))
     check('OpenAPI commands / paths / SDD registry sync', check_contracts_and_sdd)
     check('Dockerfile jar matches POM version', check_dockerfile_version)
     check('Git and Docker secret .env.* ignore rules', check_secret_ignore_hygiene)

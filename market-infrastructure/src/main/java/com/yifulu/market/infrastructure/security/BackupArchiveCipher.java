@@ -282,15 +282,15 @@ public final class BackupArchiveCipher {
         Path inPath = null;
         Path outPath = null;
         String aad = null;
-        for (int i = 1; i < args.length; i += 2) {
-            if (i + 1 >= args.length) {
-                throw new IllegalArgumentException("Missing value for flag: " + args[i]);
+        for (int flagIndex = 1; flagIndex < args.length; flagIndex += 2) {
+            if (flagIndex + 1 >= args.length) {
+                throw new IllegalArgumentException("Missing value for flag: " + args[flagIndex]);
             }
-            switch (args[i]) {
-                case "--in" -> inPath = Path.of(args[i + 1]);
-                case "--out" -> outPath = Path.of(args[i + 1]);
-                case "--aad" -> aad = args[i + 1];
-                default -> throw new IllegalArgumentException("Unknown flag: " + args[i]);
+            switch (args[flagIndex]) {
+                case "--in" -> inPath = Path.of(args[flagIndex + 1]);
+                case "--out" -> outPath = Path.of(args[flagIndex + 1]);
+                case "--aad" -> aad = args[flagIndex + 1];
+                default -> throw new IllegalArgumentException("Unknown flag: " + args[flagIndex]);
             }
         }
         if (inPath == null || outPath == null) {

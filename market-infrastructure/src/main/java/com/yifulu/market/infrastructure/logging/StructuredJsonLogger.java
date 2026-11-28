@@ -223,7 +223,7 @@ public final class StructuredJsonLogger implements DiagnosticLogPort {
         }
         if (value instanceof Map<?, ?> map) {
             var nested = new LinkedHashMap<String, Object>();
-            map.forEach((k, v) -> {
+            map.forEach((k, entryValue) -> {
                 if (k == null) {
                     return;
                 }
@@ -231,7 +231,7 @@ public final class StructuredJsonLogger implements DiagnosticLogPort {
                 if (isSensitiveKey(keyStr)) {
                     nested.put(keyStr, "[REDACTED]");
                 } else {
-                    nested.put(keyStr, sanitizeValue(v, depth + 1));
+                    nested.put(keyStr, sanitizeValue(entryValue, depth + 1));
                 }
             });
             return nested;

@@ -130,6 +130,7 @@ def check(reports, classes):
                         require(name in passed, f"Missing passing execution for {key} {dimension}: {name}")
                     states.add(state)
                 status = "PASS" if "PASS" in states else "STATUS"
+            require(status in {"PASS", "NA"}, f"Incomplete {dimension} contract at {key}: {cell}")
             summary[(row["kind"], dimension)][status] += 1
     require(expected == seen, f"Missing rows: {expected - seen}")
     print("rows", dict(Counter(row["kind"] for row in rows)))

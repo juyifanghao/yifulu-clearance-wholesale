@@ -64,21 +64,22 @@ public final class FileUnitOfWork extends MemoryUnitOfWork {
                 advanceUpdatedSeqFloor(maxUpdatedAt);
                 ((Map<String, Object>) root.get("claims")).forEach((k, v) -> claims.put(k, (String) v));
             }
-        } catch (Exception e) {
+        } catch (Exception initializationFailure) {
             try {
                 if (lock != null && lock.isValid())
                     lock.release();
                 if (lockChannel != null && lockChannel.isOpen())
                     lockChannel.close();
             } catch (Exception close) {
-                e.addSuppressed(close);
+                initializationFailure.addSuppressed(close);
             }
-            if (e instanceof IllegalStateException ise
+            if (initializationFailure instanceof IllegalStateException ise
                     && (AggregateEnvelopeCipher.FAILURE_CODE.equals(ise.getMessage())
                             || AggregateEnvelopeCipher.PLAINTEXT_FORBIDDEN_CODE.equals(ise.getMessage()))) {
                 throw ise;
             }
-            throw new IllegalStateException("Cannot open local database (never auto-reset corrupt data)", e);
+            throw new IllegalStateException("Cannot open local database (never auto-reset corrupt data)",
+                    initializationFailure);
         }
     }
 
@@ -91,22 +92,22 @@ public final class FileUnitOfWork extends MemoryUnitOfWork {
             var sortedAggs = next.values().stream()
                     .sorted(Comparator.comparing(a -> AggregateTypes.name(a.getClass()) + ":" + a.id()))
                     .toList();
-            for (Aggregate a : sortedAggs) {
-                String typeName = AggregateTypes.name(a.getClass());
-                String key = typeName + ":" + a.id();
+            for (Aggregate snapshotAggregate : sortedAggs) {
+                String typeName = AggregateTypes.name(snapshotAggregate.getClass());
+                String key = typeName + ":" + snapshotAggregate.id();
                 Aggregate prev = data.get(key);
                 Object storedVal;
-                if (Objects.equals(prev, a) && rawValues.containsKey(key)) {
+                if (Objects.equals(prev, snapshotAggregate) && rawValues.containsKey(key)) {
                     storedVal = rawValues.get(key);
                 } else if (cipher.isSensitiveType(typeName)) {
-                    storedVal = cipher.encryptToMap(typeName, a.id(), codec.encode(a));
+                    storedVal = cipher.encryptToMap(typeName, snapshotAggregate.id(), codec.encode(snapshotAggregate));
                 } else {
-                    storedVal = a;
+                    storedVal = snapshotAggregate;
                 }
                 nextRaw.put(key, storedVal);
                 var row = new LinkedHashMap<String, Object>(4);
                 row.put("type", typeName);
-                row.put("id", a.id());
+                row.put("id", snapshotAggregate.id());
                 row.put("updatedAtMs", nextUpdatedAt.getOrDefault(key, 0L));
                 row.put("value", storedVal);
                 rows.add(row);
@@ -162,23 +163,23 @@ public final class FileUnitOfWork extends MemoryUnitOfWork {
                 .sorted(Comparator.comparing(a -> AggregateTypes.name(a.getClass()) + ":" + a.id()))
                 .toList();
         int updated = 0;
-        for (Aggregate a : sortedAggs) {
-            String typeName = AggregateTypes.name(a.getClass());
-            String key = typeName + ":" + a.id();
+        for (Aggregate rotationCandidate : sortedAggs) {
+            String typeName = AggregateTypes.name(rotationCandidate.getClass());
+            String key = typeName + ":" + rotationCandidate.id();
             Object storedVal = nextRaw.get(key);
             if (updated < batchLimit && cipher.isSensitiveType(typeName) && cipher.needsReencryptionValue(storedVal)) {
-                storedVal = cipher.encryptToMap(typeName, a.id(), codec.encode(a));
+                storedVal = cipher.encryptToMap(typeName, rotationCandidate.id(), codec.encode(rotationCandidate));
                 nextRaw.put(key, storedVal);
                 updated++;
             } else if (storedVal == null) {
                 storedVal = cipher.isSensitiveType(typeName)
-                        ? cipher.encryptToMap(typeName, a.id(), codec.encode(a))
-                        : a;
+                        ? cipher.encryptToMap(typeName, rotationCandidate.id(), codec.encode(rotationCandidate))
+                        : rotationCandidate;
                 nextRaw.put(key, storedVal);
             }
             var row = new LinkedHashMap<String, Object>(4);
             row.put("type", typeName);
-            row.put("id", a.id());
+            row.put("id", rotationCandidate.id());
             row.put("updatedAtMs", updatedAt.getOrDefault(key, 0L));
             row.put("value", storedVal);
             rows.add(row);
