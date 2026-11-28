@@ -1,5 +1,6 @@
 package com.yifulu.market.domain.merchant;
 
+import com.yifulu.market.domain.shared.AggregateCode;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.types.Checks;
 import java.time.Instant;
@@ -9,6 +10,7 @@ import java.util.Objects;
  * 商家公开店铺展示资料（与需平台审核的主体营业资质、收款引用解耦）。
  * id 与 merchantId 一致，一商家对应一店铺展示档案。
  */
+@AggregateCode("Storefront")
 public record Storefront(
         String id,
         long version,

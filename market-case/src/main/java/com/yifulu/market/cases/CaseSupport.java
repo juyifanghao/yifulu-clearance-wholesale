@@ -130,10 +130,10 @@ public final class CaseSupport {
                     return replayReceipt(prior.get(), fingerprint, type);
                 }
                 T result = action.apply(tx);
-                tx.save(new CommandReceipt(receiptId, 0, actor.userId(), command, fingerprint, type.getSimpleName(),
+                tx.save(new CommandReceipt(receiptId, 0, actor.userId(), command, fingerprint, Aggregate.typeCode(type),
                         codec.encode(result), now()), -1);
                 tx.save(new AuditEntry(id("audit"), 0, actor.userId(), result.merchantId(), command,
-                        type.getSimpleName(), result.id(), security.hash(key), now()), -1);
+                        Aggregate.typeCode(type), result.id(), security.hash(key), now()), -1);
                 return result;
             });
         } catch (BusinessException ex) {
@@ -149,11 +149,12 @@ public final class CaseSupport {
     }
     private <T extends Aggregate> T replayReceipt(CommandReceipt prior, String fingerprint, Class<T> type) {
         require(prior.fingerprint().equals(fingerprint), "IDEMPOTENCY_CONFLICT");
-        require(prior.resultType().equals(type.getSimpleName()), "IDEMPOTENCY_TYPE_CONFLICT");
+        require(prior.resultType().equals(Aggregate.typeCode(type)), "IDEMPOTENCY_TYPE_CONFLICT");
         return codec.decodeSnapshot(prior.resultJson(), type);
     }
     public void emit(Repository tx, Actor actor, String eventType, Aggregate aggregate) {
-        tx.save(new OutboxEvent(id("evt"), 0, aggregate.merchantId(), eventType, aggregate.getClass().getSimpleName(),
+        tx.save(new OutboxEvent(id("evt"), 0, aggregate.merchantId(), eventType,
+                Aggregate.typeCode(aggregate.getClass()),
                 aggregate.id(), aggregate.version(), actor.userId(), now(), Map.of("ownerId", aggregate.ownerId()),
                 "NEW", 0, now()), -1);
     }

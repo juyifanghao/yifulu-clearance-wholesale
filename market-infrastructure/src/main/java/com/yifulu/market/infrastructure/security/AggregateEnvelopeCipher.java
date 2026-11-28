@@ -365,7 +365,7 @@ public final class AggregateEnvelopeCipher {
     }
 
     public boolean isSensitive(Class<? extends Aggregate> type) {
-        return type != null && SENSITIVE_TYPES.contains(type.getSimpleName());
+        return type != null && SENSITIVE_TYPES.contains(Aggregate.typeCode(type));
     }
 
     public boolean isSensitiveType(String aggregateType) {

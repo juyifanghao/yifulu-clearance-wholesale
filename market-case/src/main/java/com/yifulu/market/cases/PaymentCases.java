@@ -174,7 +174,7 @@ public final class PaymentCases {
                     }
                     tx.save(next, voucher.version());
                     if (normalizedNote != null) {
-                        s.recordReview(tx, a, payment.merchantId(), PaymentVoucher.class.getSimpleName(),
+                        s.recordReview(tx, a, payment.merchantId(), Aggregate.typeCode(PaymentVoucher.class),
                                 next.id(), voucher.version(),
                                 c.approve() ? "VOUCHER_VERIFIED" : "VOUCHER_REJECTED",
                                 normalizedNote, voucher);
@@ -228,7 +228,7 @@ public final class PaymentCases {
                         confirmed = applyFact(tx, a, p, c.amountCents(), c.payeeRef(), bankReference, c.receivedAt());
                     }
                     if (!wasSucceeded) {
-                        s.recordReview(tx, a, confirmed.merchantId(), PaymentOrder.class.getSimpleName(),
+                        s.recordReview(tx, a, confirmed.merchantId(), Aggregate.typeCode(PaymentOrder.class),
                                 confirmed.id(), confirmed.version(), "BANK_CLAIMED",
                                 normalizedNote != null ? normalizedNote : bankReference, confirmed);
                     }

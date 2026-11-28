@@ -107,7 +107,7 @@ public final class Round4TradeAuthVerification {
 
             @Override
             public <T extends Aggregate> Optional<T> findForUpdate(Class<T> type, String id) {
-                locks.add(type.getSimpleName() + ":" + id);
+                locks.add(Aggregate.typeCode(type) + ":" + id);
                 return tx.findForUpdate(type, id);
             }
 

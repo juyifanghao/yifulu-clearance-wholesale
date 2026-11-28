@@ -1,5 +1,6 @@
 package com.yifulu.market.domain.fulfillment;
 
+import com.yifulu.market.domain.shared.AggregateCode;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.types.Checks;
 import java.time.Instant;
@@ -10,6 +11,7 @@ import static com.yifulu.market.types.BusinessException.require;
  * 微信小程序发货信息同步状态聚合（按 shipmentId 一对一幂等记录）。
  * Outbox 消费仅落库 PENDING/SKIPPED，外部微信 API 调用一律在事务外异步 sweep 执行。
  */
+@AggregateCode("WechatShippingSync")
 public record WechatShippingSync(
         String id,
         long version,

@@ -1,5 +1,6 @@
 package com.yifulu.market.domain.merchant;
 
+import com.yifulu.market.domain.shared.AggregateCode;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.types.Checks;
 import java.util.*;
@@ -9,6 +10,7 @@ import static com.yifulu.market.types.BusinessException.require;
  * 商家（含公司自营）下属的代发/供货供应商档案。
  * 区别于对买家独立卖货的 Merchant：Supplier 不直接对买家收款，仅参与履约代发与线下对账。
  */
+@AggregateCode("Supplier")
 public record Supplier(
         String id,
         long version,

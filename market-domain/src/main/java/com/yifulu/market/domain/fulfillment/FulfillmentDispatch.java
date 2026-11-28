@@ -1,5 +1,6 @@
 package com.yifulu.market.domain.fulfillment;
 
+import com.yifulu.market.domain.shared.AggregateCode;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.domain.shared.MarketScene;
 import com.yifulu.market.types.Checks;
@@ -12,6 +13,7 @@ import static com.yifulu.market.types.BusinessException.require;
  * 仅包含归属该供应商的商品明细和收货信息，不包含买家支付总价及其他供应商商品。
  * ownerId 复用为 supplierId，以便在聚合快照表上按 supplierId 索引查询（买家不可读取此视图）。
  */
+@AggregateCode("FulfillmentDispatch")
 public record FulfillmentDispatch(
         String id,
         long version,

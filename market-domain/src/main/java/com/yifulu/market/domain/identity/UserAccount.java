@@ -1,8 +1,10 @@
 package com.yifulu.market.domain.identity;
+import com.yifulu.market.domain.shared.AggregateCode;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.types.*;
 import java.util.*;
 /** platformRoles 仅保留旧快照兼容；运行时授权统一来自 RoleBinding。 */
+@AggregateCode("UserAccount")
 public record UserAccount(String id, long version, String login, String passwordHash, String openId,
         Set<String> platformRoles, boolean enabled) implements Aggregate {
     public UserAccount {

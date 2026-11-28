@@ -1,11 +1,13 @@
 package com.yifulu.market.domain.identity;
 
+import com.yifulu.market.domain.shared.AggregateCode;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.types.Checks;
 import java.util.*;
 import static com.yifulu.market.types.BusinessException.require;
 
 /** 数据库中的角色定义；权限码仍由 PermissionCatalog 约束。 */
+@AggregateCode("RoleDefinition")
 public record RoleDefinition(String id, long version, String scopeType, String scopeId,
         String code, String name, Set<String> permissions, boolean enabled) implements Aggregate {
     public RoleDefinition {
