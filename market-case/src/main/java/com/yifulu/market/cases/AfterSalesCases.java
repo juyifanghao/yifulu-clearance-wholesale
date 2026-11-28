@@ -2,7 +2,6 @@ package com.yifulu.market.cases;
 import com.yifulu.market.domain.inventory.adapter.repository.PaymentReservationRepository;
 import java.util.function.Function;
 import com.yifulu.market.domain.shared.*;
-import com.yifulu.market.domain.fulfillment.FulfillmentDispatch;
 import com.yifulu.market.domain.fulfillment.Shipment;
 import com.yifulu.market.domain.inventory.InventoryItem;
 import com.yifulu.market.domain.merchant.*;
@@ -350,7 +349,7 @@ public final class AfterSalesCases {
             if (hold.state().equals("RESERVED"))
                 inventory.release(hold);
         }
-        syncSupplierDispatchesOnRefund(tx, a, updatedOrder);
+        SupplierDispatchSettlement.onRefund(s, tx, a, updatedOrder);
         for (var cancelEntry : cancelledReadyByShipment.entrySet()) {
             var sh = tx.getForUpdate(Shipment.class, cancelEntry.getKey());
             var updatedSh = sh.reduceOrCancelReadyPickup(cancelEntry.getValue());
@@ -412,28 +411,5 @@ public final class AfterSalesCases {
             cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
         } while (cursor != null);
         return result;
-    }
-    private void syncSupplierDispatchesOnRefund(Repository tx, Actor a, TradeOrder updatedOrder) {
-        var supplierIds = new TreeSet<String>();
-        for (var line : updatedOrder.lines()) {
-            if (line.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP && !line.supplierId().isBlank())
-                supplierIds.add(line.supplierId());
-        }
-        for (String supplierId : supplierIds) {
-            var dispIdOpt = tx.claimOwner("orderSupplierDispatch", updatedOrder.id() + ":" + supplierId);
-            if (dispIdOpt.isEmpty())
-                continue;
-            var dispatchOpt = tx.findForUpdate(FulfillmentDispatch.class, dispIdOpt.get());
-            if (dispatchOpt.isEmpty())
-                continue;
-            var dispatch = dispatchOpt.get();
-            var synced = dispatch.syncWithRefunded(updatedOrder.refundBudget().unshippedRefundedQty());
-            if (synced != dispatch) {
-                tx.save(synced, dispatch.version());
-                s.emit(tx, a, synced.state().equals("CANCELLED")
-                        ? "FulfillmentDispatchCancelled"
-                        : "FulfillmentDispatchCompleted", synced);
-            }
-        }
     }
 }
