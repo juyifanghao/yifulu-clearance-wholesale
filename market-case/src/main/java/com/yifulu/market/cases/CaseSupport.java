@@ -122,26 +122,27 @@ public final class CaseSupport {
             Consumer<ReadRepository> guard, Function<Repository, T> action,
             BiConsumer<ReadRepository, T> receiptGuard) {
         var receipt = receiptIdentity(actor, command, key, payload);
-        boolean[] authorized = {false};
+        boolean[] mayRecover = {false};
         try {
             return uow.transact(tx -> {
-                authorized[0] = false;
+                mayRecover[0] = false;
                 user(tx, actor);
+                var prior = tx.find(CommandReceipt.class, receipt.id());
+                if (prior.isPresent())
+                    return authorizedReplay(tx, prior.get(), receipt, type, guard, receiptGuard);
+                // A concurrent decision may change the execution guard before it is evaluated.
+                // Only an independently authorized, committed receipt can recover that failure.
+                mayRecover[0] = receiptGuard != null;
                 guard.accept(tx);
-                authorized[0] = true;
-                return executeWithReceipt(tx, actor, command, key, receipt, type, action);
+                mayRecover[0] = true;
+                return executeAndRecord(tx, actor, command, key, receipt, type, action);
             });
         } catch (BusinessException ex) {
-            if (authorized[0] && !ex.code().equals("IDEMPOTENCY_CONFLICT")
+            if (mayRecover[0] && !ex.code().equals("IDEMPOTENCY_CONFLICT")
                     && !ex.code().equals("IDEMPOTENCY_TYPE_CONFLICT")) {
                 var committed = uow.readOnly(tx -> tx.find(CommandReceipt.class, receipt.id()).map(prior -> {
                     user(tx, actor);
-                    if (receiptGuard == null)
-                        guard.accept(tx);
-                    T result = replayReceipt(prior, receipt.fingerprint(), type);
-                    if (receiptGuard != null)
-                        receiptGuard.accept(tx, result);
-                    return result;
+                    return authorizedReplay(tx, prior, receipt, type, guard, receiptGuard);
                 }));
                 if (committed.isPresent()) {
                     return committed.get();
@@ -168,12 +169,29 @@ public final class CaseSupport {
         var prior = priorResult(tx, receipt, type);
         if (prior.isPresent())
             return prior.get();
+        return executeAndRecord(tx, actor, command, key, receipt, type, action);
+    }
+
+    private <T extends Aggregate> T executeAndRecord(Repository tx, Actor actor, String command, String key,
+            ReceiptIdentity receipt, Class<T> type, Function<Repository, T> action) {
         T result = action.apply(tx);
         tx.save(new CommandReceipt(receipt.id(), 0, actor.userId(), command, receipt.fingerprint(),
                 Aggregate.typeCode(type), codec.encode(result), now()), -1);
         tx.save(new AuditEntry(id("audit"), 0, actor.userId(), result.merchantId(), command,
                 Aggregate.typeCode(type), result.id(), security.hash(key), now()), -1);
         return result;
+    }
+
+    <T extends Aggregate> T authorizedReplay(ReadRepository tx, CommandReceipt prior, ReceiptIdentity receipt,
+            Class<T> type, Consumer<ReadRepository> guard, BiConsumer<ReadRepository, T> receiptGuard) {
+        if (receiptGuard == null || !prior.resultType().equals(Aggregate.typeCode(type))) {
+            guard.accept(tx);
+            return replayReceipt(prior, receipt.fingerprint(), type);
+        }
+        T committed = codec.decodeSnapshot(prior.resultJson(), type);
+        receiptGuard.accept(tx, committed);
+        require(prior.fingerprint().equals(receipt.fingerprint()), "IDEMPOTENCY_CONFLICT");
+        return committed;
     }
 
     private <T extends Aggregate> T replayReceipt(CommandReceipt prior, String fingerprint, Class<T> type) {

@@ -113,9 +113,17 @@ public final class AfterSalesCases {
             s.emit(tx, a, eventName, next);
             return next;
         }, (tx, decision) -> {
-            var current = tx.get(AfterSalesCase.class, c.afterSalesId());
+            var current = tx.get(AfterSalesCase.class, decision.id());
             var history = decision.timeline();
-            require(!history.isEmpty(), "FORBIDDEN");
+            if (history.isEmpty()) {
+                // Pre-timeline ReviewAfterSales receipts: the merchant reviewed APPLIED v0 once.
+                // Each later review followed a REJECTED -> DISPUTED pair (decision v3, v5, ...).
+                long version = decision.version();
+                require(version >= 1 && version % 2 == 1
+                        && Set.of("REJECTED", "APPROVED", "RETURN_REQUIRED").contains(decision.state()), "FORBIDDEN");
+                authorizeReviewer(tx, a, current, version > 1);
+                return;
+            }
             // The winning decision may have closed the dispute. Its timeline identifies
             // the reviewing side; membership, independence and permissions come from this snapshot.
             var reviewer = history.get(history.size() - 1);

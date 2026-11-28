@@ -76,13 +76,7 @@ public final class AuthorizationCases {
 
     public RoleBinding bind(Actor actor, String key, Commands.RoleBindingChange command) {
         return s.write(actor, "ChangeRoleBinding", key, command, RoleBinding.class,
-                tx -> {
-                    authorizeScope(tx, actor, command.scopeType(), command.scopeId());
-                    var targetUser = tx.get(UserAccount.class, command.userId());
-                    if (command.enabled()) {
-                        require(targetUser.enabled(), "ACCOUNT_DISABLED");
-                    }
-                },
+                tx -> authorizeScope(tx, actor, command.scopeType(), command.scopeId()),
                 tx -> {
                     var lockedUser = tx.getForUpdate(UserAccount.class, command.userId());
                     if (command.enabled()) {
@@ -150,7 +144,7 @@ public final class AuthorizationCases {
                     }
                     s.emit(tx, actor, command.enabled() ? "RoleBound" : "RoleUnbound", next);
                     return next;
-                });
+                }, (tx, binding) -> authorizeScope(tx, actor, binding.scopeType(), binding.scopeId()));
     }
 
     /**

@@ -88,6 +88,16 @@ public final class FulfillmentCases {
                 .orElseThrow(() -> new BusinessException("NOT_FOUND"));
     }
 
+    private Shipment replayShipment(ReadRepository tx, Supplier supplier, CommandReceipt prior,
+            CaseSupport.ReceiptIdentity receipt, String requestedDispatch) {
+        return s.authorizedReplay(tx, prior, receipt, Shipment.class,
+                repo -> ownedDispatch(repo, supplier, requestedDispatch), (repo, shipment) -> {
+                    require(shipment.supplierId().equals(supplier.id()), "NOT_FOUND");
+                    var dispatch = ownedDispatch(repo, supplier, shipment.dispatchId());
+                    require(dispatch.merchantId().equals(shipment.merchantId()), "NOT_FOUND");
+                });
+    }
+
     /**
      * 供应商外部 ERP / 打单系统通过 API 密钥回传物流单号。
      * 按 (supplierId, externalShipmentNo) 幂等；不依赖人员登录态。
@@ -109,10 +119,10 @@ public final class FulfillmentCases {
                 authorized[0] = false;
                 var supplier = authenticatedSupplier(tx, normalizedId, candidateHash);
                 authorized[0] = true;
-                var prior = s.priorResult(tx, receipt, Shipment.class);
-                var dispatch = ownedDispatch(tx, supplier, c.dispatchId());
+                var prior = tx.find(CommandReceipt.class, receiptId);
                 if (prior.isPresent())
-                    return prior.get();
+                    return replayShipment(tx, supplier, prior.get(), receipt, c.dispatchId());
+                var dispatch = ownedDispatch(tx, supplier, c.dispatchId());
                 require(c.quantities() != null && !c.quantities().isEmpty(), "EMPTY_SHIPMENT");
                 for (String lineId : c.quantities().keySet())
                     dispatch.line(lineId);
@@ -131,13 +141,9 @@ public final class FulfillmentCases {
         } catch (BusinessException ex) {
             if (authorized[0] && !ex.code().equals("IDEMPOTENCY_CONFLICT")
                     && !ex.code().equals("IDEMPOTENCY_TYPE_CONFLICT")) {
-                var committed = s.uow.readOnly(tx -> {
-                    var supplier = authenticatedSupplier(tx, normalizedId, candidateHash);
-                    var prior = s.priorResult(tx, receipt, Shipment.class);
-                    if (prior.isPresent())
-                        ownedDispatch(tx, supplier, c.dispatchId());
-                    return prior;
-                });
+                var committed = s.uow.readOnly(tx -> tx.find(CommandReceipt.class, receiptId)
+                        .map(prior -> replayShipment(tx, authenticatedSupplier(tx, normalizedId, candidateHash), prior,
+                                receipt, c.dispatchId())));
                 if (committed.isPresent())
                     return committed.get();
             }
