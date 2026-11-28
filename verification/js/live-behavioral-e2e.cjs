@@ -2214,7 +2214,7 @@ async function main() {
     // =========================================================================
     await runCase(
       "B008",
-      "独立路由（#market/product|shop）F5刷新恢复、浏览器前进后退与未保存抽屉 Escape 拦截保护",
+      "独立路由（#market/product|shop）F5刷新恢复、浏览器后退与未保存抽屉 Escape 拦截保护",
       async () => {
         const ctx = await createAuthedContext(browser, fx.selfSeller.token);
         const page = await ctx.newPage();
@@ -2240,7 +2240,7 @@ async function main() {
 
         // Navigate to Shop view -> URL becomes #market/shop/<merchantId> -> Browser Back returns to Product!
         await page.getByRole("button", { name: /进店逛逛|进入店铺|查看本店/ }).first().click();
-        await page.waitForTimeout(400);
+        await page.waitForURL((url) => url.hash === `#market/shop/${encodeURIComponent(fx.selfMerchant.id)}`);
         assert(
           page.url().includes(`#market/shop/${encodeURIComponent(fx.selfMerchant.id)}`),
           `进入店铺后URL应更新为 #market/shop/:id，实际: ${page.url()}`,
@@ -2253,27 +2253,27 @@ async function main() {
         );
 
         // Dirty-form close guard in Merchant OffersPage -> 发布批发商品
-        await page.goto(`${server.baseUrl}/console/#merchant`, {
-          waitUntil: "networkidle",
-        });
-        await page.getByText("商品与报价").first().click();
-        await page.getByRole("button", { name: /发布批发商品/ }).click();
+        await page.getByRole("navigation", { name: "买家快捷导航" })
+          .getByRole("button", { name: "卖家中心", exact: true }).click();
+        await page.waitForURL((url) => url.hash === "#merchant");
+        const merchantNav = page.getByRole("navigation", { name: "商家工作台导航" });
+        await merchantNav.getByRole("button", { name: "商品与报价", exact: true }).click();
+        await page.getByRole("button", { name: "发布批发商品", exact: true }).click();
 
-        const createDialog = page.getByRole("dialog");
+        const createDialog = page.getByRole("dialog", { name: "发布批发商品", exact: true });
         await createDialog.waitFor({ timeout: 8000 });
-        const firstInput = createDialog
-          .locator("input:not([type='file']):not([type='checkbox']):not([type='radio'])")
-          .first();
-        await firstInput.fill("未保存的测试批发新品标题");
+        await createDialog.getByRole("textbox", { name: "批发商品标题", exact: true })
+          .fill("未保存的测试批发新品标题");
 
         // Press Escape -> Drawer MUST NOT close immediately when dirty!
         await page.keyboard.press("Escape");
-        await page.waitForTimeout(250);
+        const dirtyAlert = createDialog.getByRole("alert").filter({ hasText: /放弃|未保存/ });
+        await dirtyAlert.waitFor();
         assert(
           await createDialog.isVisible(),
           "抽屉存在未保存输入时按 Escape 必须拦截并保留抽屉，防止误丢表单",
         );
-        const dialogText = await createDialog.innerText();
+        const dialogText = await dirtyAlert.innerText();
         assert(
           dialogText.includes("放弃") || dialogText.includes("未保存"),
           "按 Escape 后应展示未保存确认提示条",

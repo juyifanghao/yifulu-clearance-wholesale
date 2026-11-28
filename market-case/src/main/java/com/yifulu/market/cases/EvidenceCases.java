@@ -1,5 +1,6 @@
 package com.yifulu.market.cases;
 import com.yifulu.market.domain.shared.*;
+import com.yifulu.market.domain.identity.UserAccount;
 import com.yifulu.market.domain.trade.*;
 import com.yifulu.market.domain.merchant.*;
 import com.yifulu.market.domain.operations.Records.*;
@@ -32,43 +33,84 @@ public final class EvidenceCases {
                 || (command.purpose().equals("INVOICE") && command.mediaType().equals("application/pdf") && pdf),
                 "UNSUPPORTED_FILE_TYPE");
         String checksum = caseSupport.security.hashBytes(bytes);
-        String[] createdId = {null};
-        String[] createdStorage = {null};
+        var receipt = caseSupport.receiptIdentity(actor, "UploadEvidence", key,
+                Map.of("hash", checksum, "purpose", command.purpose(), "mediaType", command.mediaType()));
+        var prior = caseSupport.uow.transact(tx -> {
+            authorizeUpload(tx, actor, command.purpose());
+            return caseSupport.priorResult(tx, receipt, Evidence.class);
+        });
+        if (prior.isPresent())
+            return prior.get();
+
+        String evidenceId = caseSupport.id("file");
+        String storageKey = blobs.store(evidenceId, bytes);
+        Evidence result;
         try {
-            return caseSupport.write(actor, "UploadEvidence", key,
-                    Map.of("hash", checksum, "purpose", command.purpose(), "mediaType", command.mediaType()),
-                    Evidence.class,
-                    tx -> {
-                        if (command.purpose().equals("INVOICE")) {
-                            caseSupport.platformAny(tx, actor,
-                                    Set.of("platform.payment.verify", "platform.reconciliation.read"));
-                        }
-                    }, tx -> {
-                        caseSupport.lockActiveUser(tx, actor);
-                        String id = caseSupport.id("file");
-                        String storage = blobs.store(id, bytes);
-                        createdId[0] = id;
-                        createdStorage[0] = storage;
-                        var evidence = new Evidence(id, 0, actor.userId(), command.mediaType(), checksum, bytes.length,
-                                storage,
-                                command.purpose(), caseSupport.now());
-                        tx.save(evidence, -1);
-                        return evidence;
-                    });
-        } catch (RuntimeException ex) {
-            if (createdId[0] != null && createdStorage[0] != null) {
-                boolean persisted = false;
+            result = caseSupport.uow.transact(tx -> {
+                authorizeUpload(tx, actor, command.purpose());
+                return caseSupport.executeWithReceipt(tx, actor, "UploadEvidence", key, receipt, Evidence.class,
+                        repository -> {
+                            var evidence = new Evidence(evidenceId, 0, actor.userId(), command.mediaType(), checksum,
+                                    bytes.length, storageKey, command.purpose(), caseSupport.now());
+                            repository.save(evidence, -1);
+                            return evidence;
+                        });
+            });
+        } catch (RuntimeException failure) {
+            var outcome = publicationOutcome(actor, evidenceId, failure);
+            if (outcome == PublicationOutcome.ROLLED_BACK) {
                 try {
-                    persisted = caseSupport.uow.readOnly(tx -> tx.find(Evidence.class, createdId[0]).isPresent());
-                } catch (RuntimeException ignored) {
-                }
-                if (!persisted) {
-                    blobs.deleteIfExists(createdStorage[0]);
+                    discardUnreferencedFile(evidenceId, storageKey);
+                } catch (RuntimeException cleanupFailure) {
+                    if (cleanupFailure != failure)
+                        failure.addSuppressed(cleanupFailure);
                 }
             }
-            throw ex;
+            throw failure;
+        }
+        // Another upload with the same command key committed during file publication.
+        if (!result.id().equals(evidenceId))
+            discardUnreferencedFile(evidenceId, storageKey);
+        return result;
+    }
+
+    private void authorizeUpload(Repository tx, Actor actor, String purpose) {
+        caseSupport.lockActiveUser(tx, actor);
+        if (purpose.equals("INVOICE"))
+            caseSupport.access.requirePlatformAnyForPublication(tx, actor,
+                    Set.of("platform.payment.verify", "platform.reconciliation.read"));
+    }
+
+    private enum PublicationOutcome {
+        COMMITTED, ROLLED_BACK, UNKNOWN
+    }
+
+    private PublicationOutcome publicationOutcome(Actor actor, String evidenceId, RuntimeException originalFailure) {
+        try {
+            return caseSupport.uow.transact(tx -> {
+                // Wait for the publishing transaction to release this account row before classifying absence.
+                tx.getForUpdate(UserAccount.class, actor.userId());
+                return tx.find(Evidence.class, evidenceId).isPresent()
+                        ? PublicationOutcome.COMMITTED
+                        : PublicationOutcome.ROLLED_BACK;
+            });
+        } catch (RuntimeException verificationFailure) {
+            if (verificationFailure != originalFailure)
+                originalFailure.addSuppressed(verificationFailure);
+            caseSupport.log.warn("evidence.publication_unknown", Map.of("evidenceId", evidenceId));
+            return PublicationOutcome.UNKNOWN;
         }
     }
+
+    private void discardUnreferencedFile(String evidenceId, String storageKey) {
+        try {
+            blobs.deleteIfExists(storageKey);
+        } catch (RuntimeException cleanupFailure) {
+            caseSupport.log.error("evidence.file_cleanup_failed", Map.of("evidenceId", evidenceId), cleanupFailure);
+            throw cleanupFailure;
+        }
+    }
+
     public Evidence authorizedEvidence(Actor actor, String id) {
         return caseSupport.uow.readOnly(tx -> {
             caseSupport.user(tx, actor);

@@ -1,5 +1,11 @@
 package com.yifulu.market.verification;
+import com.yifulu.market.infrastructure.gateway.dto.GatewayHttpResponse;
+import com.yifulu.market.infrastructure.adapter.port.logistics.LogisticsAdapterFactory;
+import com.yifulu.market.infrastructure.adapter.port.wechat.WechatPaySimulator;
+import com.yifulu.market.infrastructure.adapter.port.wechat.WechatShippingAdapter;
+import com.yifulu.market.infrastructure.adapter.repository.TransactionalPaymentReservationRepository;
 import com.yifulu.market.infrastructure.adapter.repository.TransactionalCheckoutStockRepository;
+import com.yifulu.market.infrastructure.adapter.repository.TransactionalShipmentRecordingRepository;
 import com.yifulu.market.cases.*;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.domain.identity.*;
@@ -15,7 +21,6 @@ import com.yifulu.market.domain.fulfillment.*;
 import com.yifulu.market.domain.aftersales.*;
 import com.yifulu.market.domain.invoice.*;
 import com.yifulu.market.domain.operations.Records.*;
-import com.yifulu.market.infrastructure.integration.*;
 import com.yifulu.market.infrastructure.json.*;
 import com.yifulu.market.infrastructure.persistence.*;
 import com.yifulu.market.infrastructure.security.*;
@@ -108,10 +113,10 @@ public final class CoreVerification {
             quotations = new QuotationCases(s);
             appointments = new AppointmentCases(s);
             checkout = new CheckoutCases(s, TransactionalCheckoutStockRepository::new);
-            pay = new PaymentCases(s);
+            pay = new PaymentCases(s, null, TransactionalPaymentReservationRepository::new);
             suppliers = new SupplierCases(s);
-            fulfill = new FulfillmentCases(s);
-            after = new AfterSalesCases(s);
+            fulfill = new FulfillmentCases(s, TransactionalShipmentRecordingRepository::new);
+            after = new AfterSalesCases(s, TransactionalPaymentReservationRepository::new);
             reconciliation = new ReconciliationCases(s);
             evidenceCases = new EvidenceCases(s, new BlobPort() {
                 public String store(String id, byte[] b) {
@@ -121,14 +126,20 @@ public final class CoreVerification {
                 public byte[] read(String key) {
                     return files.get(key).clone();
                 }
+                public void deleteIfExists(String key) {
+                    files.remove(key);
+                }
             });
             invoices = new InvoiceCases(s);
             wechatShipping = new WechatShippingSyncCases(s,
-                    new com.yifulu.market.infrastructure.integration.WechatShippingAdapter(false, "", "", json, time,
+                    new com.yifulu.market.infrastructure.adapter.port.wechat.WechatShippingAdapter(false, "", "", json,
+                            time,
                             null));
             logistics = new LogisticsQueryCases(s,
-                    com.yifulu.market.infrastructure.integration.LogisticsAdapterFactory.unconfiguredTracking(),
-                    com.yifulu.market.infrastructure.integration.LogisticsAdapterFactory.unconfiguredWaybill());
+                    com.yifulu.market.infrastructure.adapter.port.logistics.LogisticsAdapterFactory
+                            .unconfiguredTracking(),
+                    com.yifulu.market.infrastructure.adapter.port.logistics.LogisticsAdapterFactory
+                            .unconfiguredWaybill());
             query = new QueryFacade(s);
             jobs = new ReliabilityJobs(s, pay);
             jobs.attachWechatShipping(wechatShipping);
@@ -664,6 +675,8 @@ public final class CoreVerification {
                     new Commands.TestPayment(p.id(), 1, p.payeeRef(), "ref")));
             eq(f.get(PaymentOrder.class, p.id()).state(), "PENDING");
         });
+        test("payment_capture_deadline_and_late_reversal", PaymentReservationVerification::deadlineAndReversal);
+        test("payment_capture_second_line_failure_rolls_back", PaymentReservationVerification::secondLineFailure);
         test("T044 duplicate_payment_fact_one_capture", f -> {
             var x = f.offer(1, 1, 5);
             var o = f.order(x.id(), 1);
@@ -2656,25 +2669,28 @@ public final class CoreVerification {
             eq(calls.get(2).logisticsType(), 4);
         });
         test("T139_wechat_shipping_adapter_token_cache_payload_and_fail_closed", f -> {
-            var unconf = new com.yifulu.market.infrastructure.integration.WechatShippingAdapter(false, "wx123", "sec",
+            var unconf = new com.yifulu.market.infrastructure.adapter.port.wechat.WechatShippingAdapter(false, "wx123",
+                    "sec",
                     f.json, f.time, null);
             yes(!unconf.configured());
             reject("WECHAT_SHIPPING_NOT_CONFIGURED", () -> unconf.upload(new WechatShippingPort.UploadCommand("o1",
                     "s1", "4200001", "op1", 1, "SF", "SF123", "测试货品", "138****5678", true, f.time.instant())));
             var tokenCalls = new AtomicInteger();
             var captured = new ArrayList<String>();
-            com.yifulu.market.infrastructure.integration.WechatShippingAdapter.Wire wire = (method, url, headers,
+            com.yifulu.market.infrastructure.adapter.port.wechat.WechatShippingAdapter.Wire wire = (method, url,
+                    headers,
                     body) -> {
                 if (url.contains("stable_token")) {
                     tokenCalls.incrementAndGet();
-                    return new com.yifulu.market.infrastructure.integration.WechatShippingAdapter.HttpResponseData(200,
+                    return new GatewayHttpResponse(200,
                             "{\"access_token\":\"tok_abc\",\"expires_in\":7200}");
                 }
                 captured.add(body);
-                return new com.yifulu.market.infrastructure.integration.WechatShippingAdapter.HttpResponseData(200,
+                return new GatewayHttpResponse(200,
                         "{\"errcode\":0,\"errmsg\":\"ok\",\"rid\":\"rid_live_test\"}");
             };
-            var adapter = new com.yifulu.market.infrastructure.integration.WechatShippingAdapter(true, "wx_app_1",
+            var adapter = new com.yifulu.market.infrastructure.adapter.port.wechat.WechatShippingAdapter(true,
+                    "wx_app_1",
                     "wx_sec_1", f.json, f.time, wire);
             yes(adapter.configured());
             var r1 = adapter.upload(new WechatShippingPort.UploadCommand("o1", "s1", "4200001", "op1", 1, "SF", "SF123",
@@ -2724,9 +2740,9 @@ public final class CoreVerification {
         });
         test("T141_logistics_tracking_and_waybill_adapters_fail_closed_and_http_json", f -> {
             // 默认 NONE 严格 fail-closed
-            var noneT = com.yifulu.market.infrastructure.integration.LogisticsAdapterFactory
+            var noneT = com.yifulu.market.infrastructure.adapter.port.logistics.LogisticsAdapterFactory
                     .trackingFromEnvironment(Map.of(), false, f.json, f.time, null);
-            var noneW = com.yifulu.market.infrastructure.integration.LogisticsAdapterFactory
+            var noneW = com.yifulu.market.infrastructure.adapter.port.logistics.LogisticsAdapterFactory
                     .waybillFromEnvironment(Map.of(), false, f.json, null);
             yes(!noneT.configured());
             yes(!noneW.configured());
@@ -2736,7 +2752,7 @@ public final class CoreVerification {
             // LIVE_MODE 拒绝非 HTTPS 物流网关
             boolean rejectedHttp = false;
             try {
-                com.yifulu.market.infrastructure.integration.LogisticsAdapterFactory.trackingFromEnvironment(
+                com.yifulu.market.infrastructure.adapter.port.logistics.LogisticsAdapterFactory.trackingFromEnvironment(
                         Map.of("LOGISTICS_TRACKING_PROVIDER", "HTTP_JSON", "LOGISTICS_TRACKING_ENDPOINT",
                                 "http://insecure.local/track", "LOGISTICS_TRACKING_API_KEY", "k1"),
                         true, f.json, f.time, null);
@@ -2745,21 +2761,22 @@ public final class CoreVerification {
             }
             yes(rejectedHttp);
             // HTTP_JSON 注入 Wire 正常解析轨迹与面单
-            com.yifulu.market.infrastructure.integration.LogisticsAdapterFactory.Wire tWire = (m, u, h,
-                    b) -> new com.yifulu.market.infrastructure.integration.LogisticsAdapterFactory.HttpResponseData(200,
+            com.yifulu.market.infrastructure.adapter.port.logistics.LogisticsAdapterFactory.Wire tWire = (m, u, h,
+                    b) -> new GatewayHttpResponse(200,
                             "{\"state\":\"IN_TRANSIT\",\"events\":[{\"time\":\"2026-11-15T01:00:00Z\",\"status\":\"COLLECTED\",\"description\":\"顺丰已揽收\",\"location\":\"杭州\"}]}");
-            var tPort = com.yifulu.market.infrastructure.integration.LogisticsAdapterFactory.trackingFromEnvironment(
-                    Map.of("LOGISTICS_TRACKING_PROVIDER", "HTTP_JSON", "LOGISTICS_TRACKING_ENDPOINT",
-                            "https://logistics.example/track", "LOGISTICS_TRACKING_API_KEY", "key1"),
-                    true, f.json, f.time, tWire);
+            var tPort = com.yifulu.market.infrastructure.adapter.port.logistics.LogisticsAdapterFactory
+                    .trackingFromEnvironment(
+                            Map.of("LOGISTICS_TRACKING_PROVIDER", "HTTP_JSON", "LOGISTICS_TRACKING_ENDPOINT",
+                                    "https://logistics.example/track", "LOGISTICS_TRACKING_API_KEY", "key1"),
+                            true, f.json, f.time, tWire);
             var tr = tPort.query("SF", "SF100", "5678");
             eq(tr.state(), "IN_TRANSIT");
             eq(tr.events().size(), 1);
             eq(tr.events().get(0).location(), "杭州");
-            com.yifulu.market.infrastructure.integration.LogisticsAdapterFactory.Wire wWire = (m, u, h,
-                    b) -> new com.yifulu.market.infrastructure.integration.LogisticsAdapterFactory.HttpResponseData(200,
+            com.yifulu.market.infrastructure.adapter.port.logistics.LogisticsAdapterFactory.Wire wWire = (m, u, h,
+                    b) -> new GatewayHttpResponse(200,
                             "{\"waybillId\":\"wb_001\",\"carrierCode\":\"SF\",\"trackingNo\":\"SF888001\",\"printPayload\":\"ZPL^XA^XZ\"}");
-            var wPort = com.yifulu.market.infrastructure.integration.LogisticsAdapterFactory
+            var wPort = com.yifulu.market.infrastructure.adapter.port.logistics.LogisticsAdapterFactory
                     .waybillFromEnvironment(Map.of("WAYBILL_PROVIDER", "HTTP_JSON", "WAYBILL_ENDPOINT",
                             "https://waybill.example", "WAYBILL_API_KEY", "key2"), true, f.json, wWire);
             var wb = wPort.create(new WaybillPort.WaybillRequest("m1", "o1", "SF", "发", "13800000001", "杭州", "收",
@@ -3123,7 +3140,9 @@ public final class CoreVerification {
 
             // 1) 代发订单全额退款确认后，PENDING FulfillmentDispatch 自动转为 CANCELLED
             var order1 = f.order(dropOffer.id(), 3);
-            f.paid(order1);
+            var payment = f.paid(order1);
+            f.pay.testConfirm(FINANCE, f.key(), new Commands.TestPayment(payment.id(), payment.amountCents(),
+                    payment.payeeRef(), payment.providerTradeNo()));
             var dispatches = f.query.list(OTHER, "dispatches", "supplier", null, null, null, null).items();
             eq(dispatches.size(), 1);
             String disp1Id = ((FulfillmentDispatch) dispatches.get(0)).id();
@@ -3137,7 +3156,13 @@ public final class CoreVerification {
             f.after.confirmRefund(FINANCE, f.key(),
                     new Commands.RefundConfirm(ref.id(), "REF-DISP-150", ref.amountCents()));
             eq(f.get(TradeOrder.class, order1.id()).state(), "CLOSED");
-            eq(f.get(FulfillmentDispatch.class, disp1Id).state(), "CANCELLED");
+            var cancelledDispatch = f.get(FulfillmentDispatch.class, disp1Id);
+            eq(cancelledDispatch.state(), "CANCELLED");
+            long eventCount = f.count(OutboxEvent.class);
+            f.after.confirmRefund(FINANCE, f.key(),
+                    new Commands.RefundConfirm(ref.id(), "REF-DISP-150", ref.amountCents()));
+            eq(f.get(FulfillmentDispatch.class, disp1Id), cancelledDispatch);
+            eq(f.count(OutboxEvent.class), eventCount);
 
             // 2) 超过 120 条自营仓包裹后，供应商 shipments 分页仍可在单页扫描内精确返回代发包裹
             var whOffer = f.offer(1, 1, 200);
@@ -3618,17 +3643,19 @@ public final class CoreVerification {
             // 2) WechatShippingAdapter: 拆单末包保持 delivery_mode=2 + is_all_delivered=true，截断秒，URL 编码 token
             var captured = new ArrayList<String>();
             var capturedUrls = new ArrayList<String>();
-            com.yifulu.market.infrastructure.integration.WechatShippingAdapter.Wire wire = (method, url, headers,
+            com.yifulu.market.infrastructure.adapter.port.wechat.WechatShippingAdapter.Wire wire = (method, url,
+                    headers,
                     body) -> {
                 if (url.contains("stable_token"))
-                    return new com.yifulu.market.infrastructure.integration.WechatShippingAdapter.HttpResponseData(200,
+                    return new GatewayHttpResponse(200,
                             "{\"access_token\":\"tok+a/b=c\",\"expires_in\":7200}");
                 capturedUrls.add(url);
                 captured.add(body);
-                return new com.yifulu.market.infrastructure.integration.WechatShippingAdapter.HttpResponseData(200,
+                return new GatewayHttpResponse(200,
                         "{\"errcode\":0,\"errmsg\":\"ok\",\"rid\":\"rid_split\"}");
             };
-            var adapter = new com.yifulu.market.infrastructure.integration.WechatShippingAdapter(true, "wx_app_p0",
+            var adapter = new com.yifulu.market.infrastructure.adapter.port.wechat.WechatShippingAdapter(true,
+                    "wx_app_p0",
                     "wx_sec_p0", f.json, f.time, wire);
             var splitFinal = new WechatShippingPort.UploadCommand("o_split", "s_split_2", "tx_split", "op_1", 1, "SF",
                     "SF888", "分包裹尾单", "138****0000", true, true, f.time.instant().plusNanos(987_654_321L));
@@ -3837,7 +3864,7 @@ public final class CoreVerification {
             try {
                 // 1) Path 1: 微信支付售后退款 — Finance A 发起 requestRefund -> Finance A 执行 executeRefund 被拒，Finance B 执行成功
                 var simPort = new WechatPaySimulator(simDir.resolve("wx-sim.json"), f.json, f.time);
-                var wxPay = new PaymentCases(f.s, simPort);
+                var wxPay = new PaymentCases(f.s, simPort, TransactionalPaymentReservationRepository::new);
                 var wx = new WechatPaymentCases(f.s, wxPay, f.after, simPort);
                 var item = f.offer(1, 1, 20);
                 var wxOrd = f.order(item.id(), 2);
@@ -3932,7 +3959,7 @@ public final class CoreVerification {
                         throw new BusinessException("UNUSED");
                     }
                 };
-                var lateWxPayCases = new PaymentCases(f.s, lateWxPort);
+                var lateWxPayCases = new PaymentCases(f.s, lateWxPort, TransactionalPaymentReservationRepository::new);
                 var lateWxCases = new WechatPaymentCases(f.s, lateWxPayCases, f.after, lateWxPort);
                 var lateWxOrd = f.order(item.id(), 1);
                 var lateWxPay = lateWxPayCases.create(BUYER, f.key(),
@@ -4120,7 +4147,7 @@ public final class CoreVerification {
                     Duration.ofDays(7), Duration.ofHours(12), Duration.ofHours(24));
             var longHoldSupport = new CaseSupport(f.db, f.json, f.s.security, f.time, longHoldSettings);
             var longCheckout = new CheckoutCases(longHoldSupport, TransactionalCheckoutStockRepository::new);
-            var longPay = new PaymentCases(longHoldSupport);
+            var longPay = new PaymentCases(longHoldSupport, null, TransactionalPaymentReservationRepository::new);
             var longQuote = longCheckout.preview(BUYER, f.key(),
                     new Commands.Preview(List.of(new Commands.Selection(offer.id(), 1, "")), delivery("SHIP")));
             var o4 = longCheckout.place(BUYER, f.key(), new Commands.PlaceOrder(longQuote.id()));
@@ -5804,7 +5831,7 @@ public final class CoreVerification {
                     "LOCAL_TEST_ONLY", "LOCAL_TEST_ONLY", Duration.ofMinutes(30), Duration.ofMinutes(5),
                     Duration.ofDays(7));
             var bankDisabledPay = new PaymentCases(new CaseSupport(f.db, f.json, f.s.security, f.time,
-                    bankDisabledSettings));
+                    bankDisabledSettings), null, TransactionalPaymentReservationRepository::new);
             reject("BANK_CHANNEL_DISABLED", () -> bankDisabledPay.claimBank(FINANCE, f.key(),
                     new Commands.BankClaim(ord1.id(), "BANK_DISABLED_01", ord1.totalCents(), ord1.payeeRef(),
                             arrived1, null)));
@@ -6190,7 +6217,7 @@ public final class CoreVerification {
                 throw new RuntimeException(e);
             }
             var simPay = new WechatPaySimulator(wxSimDir.resolve("wx.json"), tf.json, tf.time);
-            var wxPayments = new PaymentCases(tf.s, simPay);
+            var wxPayments = new PaymentCases(tf.s, simPay, TransactionalPaymentReservationRepository::new);
             var wxCases = new WechatPaymentCases(tf.s, wxPayments, tf.after, simPay);
             var offer = tf.offer(2, 2, 50);
             var lot = tf.lot("PIECE", 5);
@@ -6477,7 +6504,7 @@ public final class CoreVerification {
                     throw new UnsupportedOperationException();
                 }
             };
-            var wxRealPayments = new PaymentCases(tf.s, wxRealPort);
+            var wxRealPayments = new PaymentCases(tf.s, wxRealPort, TransactionalPaymentReservationRepository::new);
             var wxRealCases = new WechatPaymentCases(tf.s, wxRealPayments, tf.after, wxRealPort);
             String wxBuyerId = "usr_pr57_wx_late";
             String realOpenId = "wx_real_openid_pr57_9988";
@@ -6547,7 +6574,7 @@ public final class CoreVerification {
 
             // 2) /api/health exposes bankPayee (simulated in demo, authoritative in live) & wechatLogin flag
             var unconfWxId = new IdentityCases(f.s,
-                    new com.yifulu.market.infrastructure.integration.WechatIdentityAdapter("", "", f.json),
+                    new com.yifulu.market.infrastructure.adapter.port.wechat.WechatIdentityAdapter("", "", f.json),
                     f.authorization);
             var demoRouter = new com.yifulu.market.trigger.ApiRouter(f.s, unconfWxId, f.fulfill, f.suppliers,
                     f.evidenceCases,
@@ -6560,7 +6587,8 @@ public final class CoreVerification {
             yes(demoHealthBody.contains("\"simulated\":true"));
 
             var confWxId = new IdentityCases(f.s,
-                    new com.yifulu.market.infrastructure.integration.WechatIdentityAdapter("wx123", "sec456", f.json),
+                    new com.yifulu.market.infrastructure.adapter.port.wechat.WechatIdentityAdapter("wx123", "sec456",
+                            f.json),
                     f.authorization);
             var liveSupport62 = new CaseSupport(new MemoryUnitOfWork(), f.json, f.s.security, f.time, validLiveBank);
             var liveRouter62 = new com.yifulu.market.trigger.ApiRouter(liveSupport62, confWxId, f.fulfill, f.suppliers,

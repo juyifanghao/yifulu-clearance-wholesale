@@ -386,6 +386,14 @@ def main() -> int:
             ),
         )
 
+    check(
+        'Resolved Case names and domain dependencies',
+        lambda: subprocess.run(
+            [sys.executable, str(R / 'tools/naming/audit.py'), '--java-only', '--check'],
+            cwd=R,
+            check=True,
+        ),
+    )
     check('OpenAPI commands / paths / SDD registry sync', check_contracts_and_sdd)
     check('Dockerfile jar matches POM version', check_dockerfile_version)
     check('Git and Docker secret .env.* ignore rules', check_secret_ignore_hygiene)

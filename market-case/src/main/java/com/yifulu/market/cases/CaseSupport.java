@@ -115,9 +115,7 @@ public final class CaseSupport {
     }
     public <T extends Aggregate> T write(Actor actor, String command, String key, Object payload, Class<T> type,
             Consumer<Repository> guard, Function<Repository, T> action) {
-        Checks.text(key, "IDEMPOTENCY_KEY", 100);
-        String fingerprint = security.hash(codec.encode(payload));
-        String receiptId = security.hash(actor.userId() + "\n" + command + "\n" + key);
+        var receipt = receiptIdentity(actor, command, key, payload);
         boolean[] authorized = {false};
         try {
             return uow.transact(tx -> {
@@ -125,28 +123,45 @@ public final class CaseSupport {
                 user(tx, actor);
                 guard.accept(tx);
                 authorized[0] = true;
-                var prior = tx.find(CommandReceipt.class, receiptId);
-                if (prior.isPresent()) {
-                    return replayReceipt(prior.get(), fingerprint, type);
-                }
-                T result = action.apply(tx);
-                tx.save(new CommandReceipt(receiptId, 0, actor.userId(), command, fingerprint, Aggregate.typeCode(type),
-                        codec.encode(result), now()), -1);
-                tx.save(new AuditEntry(id("audit"), 0, actor.userId(), result.merchantId(), command,
-                        Aggregate.typeCode(type), result.id(), security.hash(key), now()), -1);
-                return result;
+                return executeWithReceipt(tx, actor, command, key, receipt, type, action);
             });
         } catch (BusinessException ex) {
             if (authorized[0] && !ex.code().equals("IDEMPOTENCY_CONFLICT")
                     && !ex.code().equals("IDEMPOTENCY_TYPE_CONFLICT")) {
-                var committed = uow.readOnly(tx -> tx.find(CommandReceipt.class, receiptId));
+                var committed = uow.readOnly(tx -> priorResult(tx, receipt, type));
                 if (committed.isPresent()) {
-                    return replayReceipt(committed.get(), fingerprint, type);
+                    return committed.get();
                 }
             }
             throw ex;
         }
     }
+    record ReceiptIdentity(String id, String fingerprint) {}
+
+    ReceiptIdentity receiptIdentity(Actor actor, String command, String key, Object payload) {
+        Checks.text(key, "IDEMPOTENCY_KEY", 100);
+        String fingerprint = security.hash(codec.encode(payload));
+        return new ReceiptIdentity(security.hash(actor.userId() + "\n" + command + "\n" + key), fingerprint);
+    }
+
+    <T extends Aggregate> Optional<T> priorResult(ReadRepository tx, ReceiptIdentity receipt, Class<T> type) {
+        return tx.find(CommandReceipt.class, receipt.id())
+                .map(prior -> replayReceipt(prior, receipt.fingerprint(), type));
+    }
+
+    <T extends Aggregate> T executeWithReceipt(Repository tx, Actor actor, String command, String key,
+            ReceiptIdentity receipt, Class<T> type, Function<Repository, T> action) {
+        var prior = priorResult(tx, receipt, type);
+        if (prior.isPresent())
+            return prior.get();
+        T result = action.apply(tx);
+        tx.save(new CommandReceipt(receipt.id(), 0, actor.userId(), command, receipt.fingerprint(),
+                Aggregate.typeCode(type), codec.encode(result), now()), -1);
+        tx.save(new AuditEntry(id("audit"), 0, actor.userId(), result.merchantId(), command,
+                Aggregate.typeCode(type), result.id(), security.hash(key), now()), -1);
+        return result;
+    }
+
     private <T extends Aggregate> T replayReceipt(CommandReceipt prior, String fingerprint, Class<T> type) {
         require(prior.fingerprint().equals(fingerprint), "IDEMPOTENCY_CONFLICT");
         require(prior.resultType().equals(Aggregate.typeCode(type)), "IDEMPOTENCY_TYPE_CONFLICT");

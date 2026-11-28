@@ -14,17 +14,17 @@ import static com.yifulu.market.types.BusinessException.require;
 
 /** 批发进货车；清仓只允许直接购买。 */
 public final class CartCases {
-    private final CaseSupport s;
+    private final CaseSupport caseSupport;
 
     public CartCases(CaseSupport support) {
-        this.s = support;
+        this.caseSupport = support;
     }
 
-    public Cart cart(Actor actor, String key, Commands.CartChange command) {
-        return s.write(actor, "ChangeCart", key, command, Cart.class, tx -> {
+    public Cart cart(Actor buyer, String key, Commands.CartChange command) {
+        return caseSupport.write(buyer, "ChangeCart", key, command, Cart.class, tx -> {
         }, tx -> {
-            s.lockActiveUser(tx, actor);
-            var old = tx.findForUpdate(Cart.class, actor.userId()).orElse(null);
+            caseSupport.lockActiveUser(tx, buyer);
+            var old = tx.findForUpdate(Cart.class, buyer.userId()).orElse(null);
             long version = old == null ? -1 : old.version();
             require(version == command.expectedVersion(), "VERSION_CONFLICT");
             String listingId = Checks.text(command.listingId(), "LISTING", 80);
@@ -34,10 +34,10 @@ public final class CartCases {
                     throw new BusinessException("CLEARANCE_DIRECT_BUY_ONLY");
                 }
                 Cart next = old == null
-                        ? new Cart(actor.userId(), 0, actor.userId(), List.of())
+                        ? new Cart(buyer.userId(), 0, buyer.userId(), List.of())
                         : old.change(listingId, "", 0, 0L, null);
                 tx.save(next, version);
-                s.emit(tx, actor, "CartUpdated", next);
+                caseSupport.emit(tx, buyer, "CartUpdated", next);
                 return next;
             }
             Checks.qty(command.quantity());
@@ -58,27 +58,27 @@ public final class CartCases {
                 Cart next = old.change(
                         listingId, existingItem.merchantId(), existingItem.quantity(), seenVer, Boolean.FALSE);
                 tx.save(next, version);
-                s.emit(tx, actor, "CartUpdated", next);
+                caseSupport.emit(tx, buyer, "CartUpdated", next);
                 return next;
             }
             var listing = tx.get(Listing.class, listingId);
             if (listing.scene().equals("CLEARANCE")) {
-                s.requireSceneEnabled("CLEARANCE");
+                caseSupport.requireSceneEnabled("CLEARANCE");
                 throw new BusinessException("CLEARANCE_DIRECT_BUY_ONLY");
             }
             var offer = tx.get(WholesaleOffer.class, listing.targetId());
-            s.requireSceneEnabled(listing.scene());
+            caseSupport.requireSceneEnabled(listing.scene());
             listing.purchasable();
             var merchant = tx.get(Merchant.class, offer.merchantId());
             merchant.sell(offer.category());
-            s.requireSellerTypeAllowed(merchant.sellerType());
+            caseSupport.requireSellerTypeAllowed(merchant.sellerType());
             validateOfferQuantity(tx, offer, command.quantity());
             Cart next;
             if (old == null) {
                 next = new Cart(
-                        actor.userId(),
+                        buyer.userId(),
                         0,
-                        actor.userId(),
+                        buyer.userId(),
                         List.of(new Cart.Item(
                                 listing.id(),
                                 offer.merchantId(),
@@ -94,18 +94,18 @@ public final class CartCases {
                         command.selected());
             }
             tx.save(next, version);
-            s.emit(tx, actor, "CartUpdated", next);
+            caseSupport.emit(tx, buyer, "CartUpdated", next);
             return next;
         });
     }
 
-    public Cart batchCart(Actor actor, String key, Commands.CartBatchChange command) {
-        return s.write(actor, "BatchChangeCart", key, command, Cart.class, tx -> {
+    public Cart batchCart(Actor buyer, String key, Commands.CartBatchChange command) {
+        return caseSupport.write(buyer, "BatchChangeCart", key, command, Cart.class, tx -> {
         }, tx -> {
-            s.lockActiveUser(tx, actor);
+            caseSupport.lockActiveUser(tx, buyer);
             require(command.items() != null && !command.items().isEmpty() && command.items().size() <= 100,
                     "INVALID_CART_BATCH");
-            var old = tx.findForUpdate(Cart.class, actor.userId()).orElse(null);
+            var old = tx.findForUpdate(Cart.class, buyer.userId()).orElse(null);
             long oldVersion = old == null ? -1L : old.version();
             if (command.expectedVersion() != null) {
                 require(oldVersion == command.expectedVersion(), "VERSION_CONFLICT");
@@ -157,26 +157,26 @@ public final class CartCases {
                 }
                 var listing = tx.get(Listing.class, listingId);
                 if (listing.scene().equals("CLEARANCE")) {
-                    s.requireSceneEnabled("CLEARANCE");
+                    caseSupport.requireSceneEnabled("CLEARANCE");
                     throw new BusinessException("CLEARANCE_DIRECT_BUY_ONLY");
                 }
-                s.requireSceneEnabled(listing.scene());
+                caseSupport.requireSceneEnabled(listing.scene());
                 var offer = tx.get(WholesaleOffer.class, listing.targetId());
                 listing.purchasable();
                 var merchant = tx.get(Merchant.class, offer.merchantId());
                 merchant.sell(offer.category());
-                s.requireSellerTypeAllowed(merchant.sellerType());
+                caseSupport.requireSellerTypeAllowed(merchant.sellerType());
                 validateOfferQuantity(tx, offer, nextQty);
                 working.put(listing.id(),
                         new Cart.Item(listing.id(), offer.merchantId(), nextQty, listing.contentVersion(), selected));
             }
             var next = new Cart(
-                    actor.userId(),
+                    buyer.userId(),
                     old == null ? 0L : oldVersion + 1L,
-                    actor.userId(),
+                    buyer.userId(),
                     List.copyOf(working.values()));
             tx.save(next, oldVersion);
-            s.emit(tx, actor, "CartUpdated", next);
+            caseSupport.emit(tx, buyer, "CartUpdated", next);
             return next;
         });
     }
@@ -184,11 +184,11 @@ public final class CartCases {
     private void validateOfferQuantity(Repository tx, WholesaleOffer offer, int quantity) {
         boolean waiveMinimum = !offer.mixedGroupId().isBlank()
                 && tx.find(MixedBatchPolicy.class, offer.mixedGroupId())
-                        .map(p -> p.enabled()
-                                && p.merchantId().equals(offer.merchantId())
-                                && p.waiveSkuMinimum()
-                                && (!p.thresholdType().equals("QUANTITY")
-                                        || p.quantityUnit().equals(offer.unit())))
+                        .map(batchPolicy -> batchPolicy.enabled()
+                                && batchPolicy.merchantId().equals(offer.merchantId())
+                                && batchPolicy.waiveSkuMinimum()
+                                && (!batchPolicy.thresholdType().equals("QUANTITY")
+                                        || batchPolicy.quantityUnit().equals(offer.unit())))
                         .orElse(false);
         offer.unitPrice(quantity, waiveMinimum);
     }

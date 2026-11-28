@@ -1,6 +1,7 @@
 package com.yifulu.market.cases;
 
 import com.yifulu.market.domain.fulfillment.FulfillmentDispatch;
+import com.yifulu.market.domain.fulfillment.adapter.repository.ShipmentRecordingRepository;
 import com.yifulu.market.domain.fulfillment.Shipment;
 import com.yifulu.market.domain.fulfillment.WechatShippingSync;
 import com.yifulu.market.domain.merchant.Supplier;
@@ -13,6 +14,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.*;
+import java.util.function.Function;
 import static com.yifulu.market.types.BusinessException.require;
 
 /** 发货、自提、收货、供应商门户/API回传发货与单号更正；禁止跨履约主体混装同一包裹。 */
@@ -20,7 +22,8 @@ public final class FulfillmentCases {
     private static final long PICKUP_WINDOW_MS = 5 * 60 * 1000L;
     private static final int MAX_PICKUP_FAILURES = 8;
     private static final int MAX_PICKUP_LRU_ENTRIES = 10_000;
-    private final CaseSupport s;
+    private final CaseSupport caseSupport;
+    private final Function<Repository, ShipmentRecordingRepository> shipmentRecording;
     private final LinkedHashMap<String, List<PickupAttemptSlot>> pickupFailures = new LinkedHashMap<>(128, 0.75f, true);
 
     private static final class PickupAttemptSlot {
@@ -31,33 +34,37 @@ public final class FulfillmentCases {
         }
     }
 
-    public FulfillmentCases(CaseSupport support) {
-        this.s = support;
+    public FulfillmentCases(CaseSupport support, Function<Repository, ShipmentRecordingRepository> shipmentRecording) {
+        this.shipmentRecording = shipmentRecording;
+        this.caseSupport = support;
     }
 
-    public Shipment ship(Actor a, String key, Commands.Ship c) {
-        return s.write(a, "CreateShipment", key, c, Shipment.class,
-                tx -> s.merchant(tx, a, tx.get(TradeOrder.class, c.orderId()).merchantId(), "merchant.order.ship"),
-                tx -> createOrderShipment(tx, a, c.orderId(), c.quantities(), c.carrier(), c.carrierCode(),
-                        c.trackingNo(), c.pickupLocation(), c.pickupExpiresAt(), "OPS_MANUAL", ""));
+    public Shipment ship(Actor merchantOperator, String key, Commands.Ship command) {
+        return caseSupport.write(merchantOperator, "CreateShipment", key, command, Shipment.class,
+                tx -> caseSupport.merchant(tx, merchantOperator,
+                        tx.get(TradeOrder.class, command.orderId()).merchantId(), "merchant.order.ship"),
+                tx -> createOrderShipment(tx, merchantOperator, command.orderId(), command.quantities(),
+                        command.carrier(), command.carrierCode(),
+                        command.trackingNo(), command.pickupLocation(), command.pickupExpiresAt(), "OPS_MANUAL", ""));
     }
 
     /** 供应商门户账号对自己名下代发单录入单号。 */
-    public Shipment dispatchShip(Actor a, String key, Commands.DispatchShip c) {
-        return s.write(a, "SupplierPortalShip", key, c, Shipment.class,
+    public Shipment dispatchShip(Actor supplierOperator, String key, Commands.DispatchShip command) {
+        return caseSupport.write(supplierOperator, "SupplierPortalShip", key, command, Shipment.class,
                 tx -> {
-                    var dispatch = tx.get(FulfillmentDispatch.class, c.dispatchId());
-                    s.supplier(tx, a, dispatch.supplierId());
+                    var dispatch = tx.get(FulfillmentDispatch.class, command.dispatchId());
+                    caseSupport.supplier(tx, supplierOperator, dispatch.supplierId());
                 },
                 tx -> {
-                    var dispatch = tx.get(FulfillmentDispatch.class, c.dispatchId());
-                    require(c.quantities() != null && !c.quantities().isEmpty(), "EMPTY_SHIPMENT");
-                    for (String lineId : c.quantities().keySet())
+                    var dispatch = tx.get(FulfillmentDispatch.class, command.dispatchId());
+                    require(command.quantities() != null && !command.quantities().isEmpty(), "EMPTY_SHIPMENT");
+                    for (String lineId : command.quantities().keySet())
                         dispatch.line(lineId);
                     var order = tx.get(TradeOrder.class, dispatch.orderId());
                     require(order.delivery().method() == DeliveryMethod.SHIP, "DROPSHIP_PICKUP_NOT_SUPPORTED");
-                    return createOrderShipment(tx, a, dispatch.orderId(), c.quantities(), c.carrier(), c.carrierCode(),
-                            c.trackingNo(), null, null, "SUPPLIER_PORTAL", "");
+                    return createOrderShipment(tx, supplierOperator, dispatch.orderId(), command.quantities(),
+                            command.carrier(), command.carrierCode(),
+                            command.trackingNo(), null, null, "SUPPLIER_PORTAL", "");
                 });
     }
 
@@ -69,8 +76,8 @@ public final class FulfillmentCases {
         if (trimmedId.length() > 120 || rawApiKey.length() > 512) {
             throw new BusinessException("UNAUTHORIZED");
         }
-        byte[] candidateHash = s.security.hash(rawApiKey.strip()).getBytes(StandardCharsets.UTF_8);
-        return s.uow.readOnly(tx -> {
+        byte[] candidateHash = caseSupport.security.hash(rawApiKey.strip()).getBytes(StandardCharsets.UTF_8);
+        return caseSupport.uow.readOnly(tx -> {
             var supplier = tx.find(Supplier.class, trimmedId)
                     .orElseThrow(() -> new BusinessException("UNAUTHORIZED"));
             if (supplier.apiKeyHash().isBlank() || !MessageDigest.isEqual(
@@ -88,23 +95,23 @@ public final class FulfillmentCases {
      * 供应商外部 ERP / 打单系统通过 API 密钥回传物流单号。
      * 按 (supplierId, externalShipmentNo) 幂等；不依赖人员登录态。
      */
-    public Shipment supplierApiShip(String supplierId, String rawApiKey, Commands.SupplierApiShip c) {
+    public Shipment supplierApiShip(String supplierId, String rawApiKey, Commands.SupplierApiShip command) {
         if (supplierId == null || supplierId.isBlank() || rawApiKey == null || rawApiKey.isBlank()) {
             throw new BusinessException("UNAUTHORIZED");
         }
-        Checks.text(c.dispatchId(), "DISPATCH_ID", 80);
-        String extNo = Checks.text(c.externalShipmentNo(), "EXTERNAL_SHIPMENT_NO", 100);
-        String fingerprint = s.security.hash(s.codec.encode(c));
-        String receiptId = s.security.hash("SUPPLIER_API\n" + supplierId.strip() + "\n" + extNo);
+        Checks.text(command.dispatchId(), "DISPATCH_ID", 80);
+        String extNo = Checks.text(command.externalShipmentNo(), "EXTERNAL_SHIPMENT_NO", 100);
+        String fingerprint = caseSupport.security.hash(caseSupport.codec.encode(command));
+        String receiptId = caseSupport.security.hash("SUPPLIER_API\n" + supplierId.strip() + "\n" + extNo);
         boolean[] authorized = {false};
         try {
-            return s.uow.transact(tx -> {
+            return caseSupport.uow.transact(tx -> {
                 authorized[0] = false;
                 var supplier = tx.find(Supplier.class, supplierId.strip())
                         .orElseThrow(() -> new BusinessException("UNAUTHORIZED"));
                 if (supplier.apiKeyHash().isBlank() || !MessageDigest.isEqual(
                         supplier.apiKeyHash().getBytes(StandardCharsets.UTF_8),
-                        s.security.hash(rawApiKey.strip()).getBytes(StandardCharsets.UTF_8))) {
+                        caseSupport.security.hash(rawApiKey.strip()).getBytes(StandardCharsets.UTF_8))) {
                     throw new BusinessException("UNAUTHORIZED");
                 }
                 if (!supplier.active()) {
@@ -114,32 +121,33 @@ public final class FulfillmentCases {
                 var prior = tx.find(CommandReceipt.class, receiptId);
                 if (prior.isPresent()) {
                     require(prior.get().fingerprint().equals(fingerprint), "IDEMPOTENCY_CONFLICT");
-                    return s.codec.decodeSnapshot(prior.get().resultJson(), Shipment.class);
+                    return caseSupport.codec.decodeSnapshot(prior.get().resultJson(), Shipment.class);
                 }
-                var dispatch = tx.find(FulfillmentDispatch.class, c.dispatchId())
+                var dispatch = tx.find(FulfillmentDispatch.class, command.dispatchId())
                         .orElseThrow(() -> new BusinessException("NOT_FOUND"));
                 require(dispatch.supplierId().equals(supplier.id()), "NOT_FOUND");
-                require(c.quantities() != null && !c.quantities().isEmpty(), "EMPTY_SHIPMENT");
-                for (String lineId : c.quantities().keySet())
+                require(command.quantities() != null && !command.quantities().isEmpty(), "EMPTY_SHIPMENT");
+                for (String lineId : command.quantities().keySet())
                     dispatch.line(lineId);
                 var order = tx.get(TradeOrder.class, dispatch.orderId());
                 require(order.delivery().method() == DeliveryMethod.SHIP, "DROPSHIP_PICKUP_NOT_SUPPORTED");
                 Actor apiActor = new Actor("supplier:" + supplier.id());
-                var shipment = createOrderShipment(tx, apiActor, dispatch.orderId(), c.quantities(),
-                        c.carrier(), c.carrierCode(), c.trackingNo(), null, null, "SUPPLIER_API", extNo);
+                var shipment = createOrderShipment(tx, apiActor, dispatch.orderId(), command.quantities(),
+                        command.carrier(), command.carrierCode(), command.trackingNo(), null, null, "SUPPLIER_API",
+                        extNo);
                 tx.save(new CommandReceipt(receiptId, 0, apiActor.userId(), "SupplierApiShip", fingerprint,
-                        Aggregate.typeCode(Shipment.class), s.codec.encode(shipment), s.now()), -1);
-                tx.save(new AuditEntry(s.id("audit"), 0, apiActor.userId(), shipment.merchantId(),
+                        Aggregate.typeCode(Shipment.class), caseSupport.codec.encode(shipment), caseSupport.now()), -1);
+                tx.save(new AuditEntry(caseSupport.id("audit"), 0, apiActor.userId(), shipment.merchantId(),
                         "SupplierApiShip", Aggregate.typeCode(Shipment.class), shipment.id(),
-                        s.security.hash(extNo), s.now()), -1);
+                        caseSupport.security.hash(extNo), caseSupport.now()), -1);
                 return shipment;
             });
         } catch (BusinessException ex) {
             if (authorized[0] && !ex.code().equals("IDEMPOTENCY_CONFLICT")) {
-                var committed = s.uow.readOnly(tx -> tx.find(CommandReceipt.class, receiptId));
+                var committed = caseSupport.uow.readOnly(tx -> tx.find(CommandReceipt.class, receiptId));
                 if (committed.isPresent()) {
                     require(committed.get().fingerprint().equals(fingerprint), "IDEMPOTENCY_CONFLICT");
-                    return s.codec.decodeSnapshot(committed.get().resultJson(), Shipment.class);
+                    return caseSupport.codec.decodeSnapshot(committed.get().resultJson(), Shipment.class);
                 }
             }
             throw ex;
@@ -147,28 +155,30 @@ public final class FulfillmentCases {
     }
 
     /** 买家签收前允许运营或对应代发供应商更正一次单号，并写审计与 Outbox 事件。 */
-    public Shipment correctTracking(Actor a, String key, Commands.CorrectTracking c) {
-        return s.write(a, "CorrectShipmentTracking", key, c, Shipment.class,
+    public Shipment correctTracking(Actor trackingOperator, String key, Commands.CorrectTracking command) {
+        return caseSupport.write(trackingOperator, "CorrectShipmentTracking", key, command, Shipment.class,
                 tx -> {
-                    var shipment = tx.get(Shipment.class, c.shipmentId());
-                    boolean ops = s.hasMerchantPermission(tx, a, shipment.merchantId(), "merchant.order.ship");
+                    var shipment = tx.get(Shipment.class, command.shipmentId());
+                    boolean ops = caseSupport.hasMerchantPermission(tx, trackingOperator, shipment.merchantId(),
+                            "merchant.order.ship");
                     boolean sup = shipment.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP
-                            && s.isActiveSupplierMember(tx, a, shipment.supplierId());
+                            && caseSupport.isActiveSupplierMember(tx, trackingOperator, shipment.supplierId());
                     require(ops || sup, "FORBIDDEN");
                 },
                 tx -> {
-                    Checks.text(c.reason(), "REASON", 500);
-                    var old = tx.getForUpdate(Shipment.class, c.shipmentId());
-                    var next = old.correctTracking(c.carrier(), c.carrierCode(), c.trackingNo());
+                    Checks.text(command.reason(), "REASON", 500);
+                    var old = tx.getForUpdate(Shipment.class, command.shipmentId());
+                    var next = old.correctTracking(command.carrier(), command.carrierCode(), command.trackingNo());
                     tx.save(next, old.version());
                     String syncId = WechatShippingSync.idForShipment(next.id());
                     tx.findForUpdate(WechatShippingSync.class, syncId).ifPresent(existingSync -> {
                         String expressCompany = WechatShippingSync.resolveExpressCompany(
                                 next.carrierCode(), next.carrier());
-                        var requeued = existingSync.updateCorrectedTracking(expressCompany, next.trackingNo(), s.now());
+                        var requeued = existingSync.updateCorrectedTracking(expressCompany, next.trackingNo(),
+                                caseSupport.now());
                         tx.save(requeued, existingSync.version());
                     });
-                    s.emit(tx, a, "ShipmentTrackingCorrected", next);
+                    caseSupport.emit(tx, trackingOperator, "ShipmentTrackingCorrected", next);
                     return next;
                 });
     }
@@ -185,6 +195,7 @@ public final class FulfillmentCases {
             Instant pickupExpiresAt,
             String trackingSource,
             String externalShipmentNo) {
+        var recording = shipmentRecording.apply(tx);
         var order = tx.getForUpdate(TradeOrder.class, orderId);
         var next = order.ship(quantities);
 
@@ -201,18 +212,12 @@ public final class FulfillmentCases {
                         "MIXED_FULFILLMENT_OWNER_IN_SHIPMENT");
             }
         }
-        String dispatchId = "";
-        if (fulfillmentMode == FulfillmentMode.SUPPLIER_DROPSHIP) {
-            var optDispatchId = tx.claimOwner("orderSupplierDispatch", order.id() + ":" + supplierId);
-            if (optDispatchId.isPresent()) {
-                dispatchId = optDispatchId.get();
-                var dispatch = tx.getForUpdate(FulfillmentDispatch.class, dispatchId);
-                var nextDispatch = dispatch.recordShipped(quantities, order.refundBudget().unshippedRefundedQty());
-                tx.save(nextDispatch, dispatch.version());
-            }
-        }
+        String dispatchId = fulfillmentMode == FulfillmentMode.SUPPLIER_DROPSHIP
+                ? recording.recordSupplierShipment(order.id(), supplierId, quantities,
+                        order.refundBudget().unshippedRefundedQty())
+                : "";
 
-        String id = s.id("ship");
+        String id = caseSupport.id("ship");
         DeliveryMethod method = order.delivery().method();
         String hash = "";
         String carrier = rawCarrier;
@@ -237,86 +242,86 @@ public final class FulfillmentCases {
             } else {
                 pickupLocation = Checks.text(requestedLocation, "PICKUP_LOCATION", 500);
             }
-            require(pickupExpiresAt != null && pickupExpiresAt.isAfter(s.now()), "INVALID_PICKUP_EXPIRY");
-            hash = s.security.hash(s.security.pickupCode(id));
+            require(pickupExpiresAt != null && pickupExpiresAt.isAfter(caseSupport.now()), "INVALID_PICKUP_EXPIRY");
+            hash = caseSupport.security.hash(caseSupport.security.pickupCode(id));
         }
         var shipment = new Shipment(id, 0, order.ownerId(), order.merchantId(), order.id(), method,
                 quantities, Map.of(), carrier, trackingNo, pickupLocation, pickupExpiresAt, hash,
                 method == DeliveryMethod.SHIP ? "SHIPPED" : "READY",
                 fulfillmentMode, supplierId, dispatchId, trackingSource, carrierCode, externalShipmentNo,
                 0, "", "");
-        tx.save(shipment, -1);
+        recording.insertShipment(shipment);
         tx.save(next, order.version());
-        s.emit(tx, actor, method == DeliveryMethod.SHIP ? "GoodsShipped" : "PickupPrepared", shipment);
+        caseSupport.emit(tx, actor, method == DeliveryMethod.SHIP ? "GoodsShipped" : "PickupPrepared", shipment);
         return shipment;
     }
 
-    public Shipment receive(Actor a, String key, Commands.Receive c) {
-        return s.write(a, "ConfirmGoodsReceipt", key, c, Shipment.class,
-                tx -> s.owner(a, tx.get(Shipment.class, c.shipmentId())),
+    public Shipment receive(Actor buyer, String key, Commands.Receive command) {
+        return caseSupport.write(buyer, "ConfirmGoodsReceipt", key, command, Shipment.class,
+                tx -> caseSupport.owner(buyer, tx.get(Shipment.class, command.shipmentId())),
                 tx -> {
-                    s.lockActiveUser(tx, a);
-                    var peek = tx.get(Shipment.class, c.shipmentId());
+                    caseSupport.lockActiveUser(tx, buyer);
+                    var peek = tx.get(Shipment.class, command.shipmentId());
                     var order = tx.getForUpdate(TradeOrder.class, peek.orderId());
-                    var old = tx.getForUpdate(Shipment.class, c.shipmentId());
-                    var result = old.receive(c.cumulative());
+                    var old = tx.getForUpdate(Shipment.class, command.shipmentId());
+                    var result = old.receive(command.cumulative());
                     if (result.shipment() == old)
                         return old;
                     var next = order.receiveDelta(result.delta());
                     tx.save(next, order.version());
                     tx.save(result.shipment(), old.version());
-                    s.emit(tx, a, "GoodsReceived", result.shipment());
+                    caseSupport.emit(tx, buyer, "GoodsReceived", result.shipment());
                     return result.shipment();
                 });
     }
 
-    public String pickupCode(Actor a, String shipmentId) {
-        return s.uow.readOnly(tx -> {
-            s.user(tx, a);
+    public String pickupCode(Actor buyer, String shipmentId) {
+        return caseSupport.uow.readOnly(tx -> {
+            caseSupport.user(tx, buyer);
             var shipment = tx.get(Shipment.class, shipmentId);
-            s.owner(a, shipment);
+            caseSupport.owner(buyer, shipment);
             require(shipment.method() == DeliveryMethod.PICKUP
                     && shipment.state().equals("READY")
-                    && s.now().isBefore(shipment.pickupExpiresAt()), "PICKUP_CODE_UNAVAILABLE");
+                    && caseSupport.now().isBefore(shipment.pickupExpiresAt()), "PICKUP_CODE_UNAVAILABLE");
             var order = tx.get(TradeOrder.class, shipment.orderId());
             validatePickupOrderState(order, shipment);
-            return s.security.pickupCode(shipment.id());
+            return caseSupport.security.pickupCode(shipment.id());
         });
     }
 
-    public String verifyPickupAccessForLookup(Actor a, String rawMerchantId) {
+    public String verifyPickupAccessForLookup(Actor pickupOperator, String rawMerchantId) {
         String merchantId = Checks.text(rawMerchantId, "MERCHANT", 80);
-        s.uow.readOnly(tx -> {
-            s.user(tx, a);
-            s.merchant(tx, a, merchantId, "merchant.pickup.verify");
+        caseSupport.uow.readOnly(tx -> {
+            caseSupport.user(tx, pickupOperator);
+            caseSupport.merchant(tx, pickupOperator, merchantId, "merchant.pickup.verify");
             return null;
         });
         return merchantId;
     }
 
-    public String verifyPickupAccessForShipment(Actor a, String rawShipmentId) {
+    public String verifyPickupAccessForShipment(Actor pickupOperator, String rawShipmentId) {
         String shipmentId = Checks.text(rawShipmentId, "SHIPMENT", 80);
-        return s.uow.readOnly(tx -> {
-            s.user(tx, a);
+        return caseSupport.uow.readOnly(tx -> {
+            caseSupport.user(tx, pickupOperator);
             var shipment = tx.get(Shipment.class, shipmentId);
-            s.merchant(tx, a, shipment.merchantId(), "merchant.pickup.verify");
+            caseSupport.merchant(tx, pickupOperator, shipment.merchantId(), "merchant.pickup.verify");
             return shipment.merchantId();
         });
     }
 
-    public Map<String, Object> lookupPickupByCode(Actor a, String rawMerchantId, String rawCode) {
-        String merchantId = verifyPickupAccessForLookup(a, rawMerchantId);
-        Runnable releaseSlot = reservePickupAttempt(a.userId() + "|" + merchantId);
+    public Map<String, Object> lookupPickupByCode(Actor pickupOperator, String rawMerchantId, String rawCode) {
+        String merchantId = verifyPickupAccessForLookup(pickupOperator, rawMerchantId);
+        Runnable releaseSlot = reservePickupAttempt(pickupOperator.userId() + "|" + merchantId);
         boolean invalidCode = false;
         try {
-            return s.uow.readOnly(tx -> {
-                s.user(tx, a);
-                s.merchant(tx, a, merchantId, "merchant.pickup.verify");
+            return caseSupport.uow.readOnly(tx -> {
+                caseSupport.user(tx, pickupOperator);
+                caseSupport.merchant(tx, pickupOperator, merchantId, "merchant.pickup.verify");
                 String code = rawCode == null ? "" : rawCode.strip();
                 if (!code.matches("\\d{8}")) {
                     throw new BusinessException("INVALID_PICKUP_CODE");
                 }
-                byte[] targetHash = s.security.hash(code).getBytes(StandardCharsets.UTF_8);
+                byte[] targetHash = caseSupport.security.hash(code).getBytes(StandardCharsets.UTF_8);
                 Shipment matched = null;
                 String cursor = null;
                 do {
@@ -336,7 +341,7 @@ public final class FulfillmentCases {
                     throw new BusinessException("INVALID_PICKUP_CODE");
                 }
                 require(matched.state().equals("READY"), "PICKUP_ALREADY_USED_OR_UNAVAILABLE");
-                require(s.now().isBefore(matched.pickupExpiresAt()), "PICKUP_CODE_EXPIRED");
+                require(caseSupport.now().isBefore(matched.pickupExpiresAt()), "PICKUP_CODE_EXPIRED");
                 var order = tx.get(TradeOrder.class, matched.orderId());
                 validatePickupOrderState(order, matched);
                 var lines = new ArrayList<Map<String, Object>>();
@@ -377,33 +382,34 @@ public final class FulfillmentCases {
         }
     }
 
-    public Shipment pickup(Actor a, String key, Commands.Pickup c) {
-        if (c == null) {
+    public Shipment pickup(Actor pickupOperator, String key, Commands.Pickup command) {
+        if (command == null) {
             throw new IllegalArgumentException("Missing pickup payload");
         }
-        String merchantId = verifyPickupAccessForShipment(a, c.shipmentId());
-        String normalizedCode = c.code() == null ? "" : c.code().strip();
-        Runnable releaseSlot = reservePickupAttempt(a.userId() + "|" + merchantId);
+        String merchantId = verifyPickupAccessForShipment(pickupOperator, command.shipmentId());
+        String normalizedCode = command.code() == null ? "" : command.code().strip();
+        Runnable releaseSlot = reservePickupAttempt(pickupOperator.userId() + "|" + merchantId);
         boolean invalidCode = false;
         try {
-            return s.write(a, "VerifyPickupCode", key,
-                    new Commands.Pickup(c.shipmentId(), s.security.hash(normalizedCode)),
+            return caseSupport.write(pickupOperator, "VerifyPickupCode", key,
+                    new Commands.Pickup(command.shipmentId(), caseSupport.security.hash(normalizedCode)),
                     Shipment.class,
-                    tx -> s.merchant(tx, a, tx.get(Shipment.class, c.shipmentId()).merchantId(),
+                    tx -> caseSupport.merchant(tx, pickupOperator,
+                            tx.get(Shipment.class, command.shipmentId()).merchantId(),
                             "merchant.pickup.verify"),
                     tx -> {
-                        var peek = tx.get(Shipment.class, c.shipmentId());
+                        var peek = tx.get(Shipment.class, command.shipmentId());
                         var order = tx.getForUpdate(TradeOrder.class, peek.orderId());
-                        var old = tx.getForUpdate(Shipment.class, c.shipmentId());
+                        var old = tx.getForUpdate(Shipment.class, command.shipmentId());
                         require(old.method() == DeliveryMethod.PICKUP && old.state().equals("READY"),
                                 "PICKUP_ALREADY_USED_OR_UNAVAILABLE");
                         validatePickupOrderState(order, old);
-                        Shipment next = old.handover(s.security.hash(normalizedCode), s.now());
+                        Shipment next = old.handover(caseSupport.security.hash(normalizedCode), caseSupport.now());
                         var completed = order.receiveDelta(old.quantities());
                         tx.save(next, old.version());
                         tx.save(completed, order.version());
-                        s.emit(tx, a, "GoodsHandedOver", next);
-                        s.emit(tx, a, "GoodsReceived", next);
+                        caseSupport.emit(tx, pickupOperator, "GoodsHandedOver", next);
+                        caseSupport.emit(tx, pickupOperator, "GoodsReceived", next);
                         return next;
                     });
         } catch (BusinessException ex) {
@@ -419,7 +425,7 @@ public final class FulfillmentCases {
     }
 
     private synchronized Runnable reservePickupAttempt(String key) {
-        long nowMs = s.now().toEpochMilli();
+        long nowMs = caseSupport.now().toEpochMilli();
         List<PickupAttemptSlot> list = pickupFailures.get(key);
         if (list != null) {
             list.removeIf(slot -> nowMs - slot.timestampMs >= PICKUP_WINDOW_MS);
@@ -452,7 +458,7 @@ public final class FulfillmentCases {
             return;
         }
         list.remove(slot);
-        long nowMs = s.now().toEpochMilli();
+        long nowMs = caseSupport.now().toEpochMilli();
         list.removeIf(item -> nowMs - item.timestampMs >= PICKUP_WINDOW_MS);
         if (list.isEmpty()) {
             pickupFailures.remove(key);
