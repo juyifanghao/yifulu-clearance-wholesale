@@ -1,12 +1,14 @@
 package com.yifulu.market.infrastructure.storage;
 
 import com.yifulu.market.domain.shared.BlobPort;
+import java.io.IOException;
 import java.nio.ByteBuffer;
-import java.nio.channels.SeekableByteChannel;
+import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.FileAttribute;
 import java.nio.file.attribute.PosixFileAttributeView;
 import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
@@ -39,16 +41,36 @@ public final class LocalBlobStore implements BlobPort {
     private final long minFreeBytes;
     private final boolean posixSupported;
     private final boolean readOnlyVerification;
+    private final FileOperations files;
+
+    static class FileOperations {
+        void writeAndForce(FileChannel channel, byte[] bytes) throws IOException {
+            ByteBuffer buffer = ByteBuffer.wrap(bytes);
+            while (buffer.hasRemaining()) {
+                channel.write(buffer);
+            }
+            channel.force(true);
+        }
+
+        void deleteIfExists(Path file) throws IOException {
+            Files.deleteIfExists(file);
+        }
+    }
 
     public LocalBlobStore(Path root) {
         this(root, DEFAULT_MIN_FREE_BYTES);
     }
 
     public LocalBlobStore(Path root, long minFreeBytes) {
-        this(root, minFreeBytes, false);
+        this(root, minFreeBytes, new FileOperations());
     }
 
-    private LocalBlobStore(Path root, long minFreeBytes, boolean readOnlyVerification) {
+    LocalBlobStore(Path root, long minFreeBytes, FileOperations files) {
+        this(root, minFreeBytes, false, files);
+    }
+
+    private LocalBlobStore(Path root, long minFreeBytes, boolean readOnlyVerification, FileOperations files) {
+        this.files = Objects.requireNonNull(files, "files");
         Objects.requireNonNull(root, "root");
         if (minFreeBytes < 0)
             throw new IllegalArgumentException("minFreeBytes must be >= 0");
@@ -86,20 +108,14 @@ public final class LocalBlobStore implements BlobPort {
      * 不执行 {@code createDirectories}，不修改目录权限，且禁止调用 {@link #store(String, byte[])}。
      */
     public static LocalBlobStore forReadOnlyVerification(Path root) {
-        return new LocalBlobStore(root, 0L, true);
+        return new LocalBlobStore(root, 0L, true, new FileOperations());
     }
 
-    private static boolean detectPosixSupport(Path target) {
-        try {
-            return Files.getFileStore(target).supportsFileAttributeView("posix")
-                    && Files.getFileAttributeView(target, PosixFileAttributeView.class,
-                            LinkOption.NOFOLLOW_LINKS) != null;
-        } catch (Exception e) {
-            return false;
-        }
+    private static boolean detectPosixSupport(Path target) throws IOException {
+        return Files.getFileStore(target).supportsFileAttributeView(PosixFileAttributeView.class);
     }
 
-    private static void setPosixPermissionsNoFollow(Path target, Set<PosixFilePermission> perms) throws Exception {
+    private static void setPosixPermissionsNoFollow(Path target, Set<PosixFilePermission> perms) throws IOException {
         if (Files.isSymbolicLink(target))
             throw new IllegalArgumentException("Symlink rejected");
         PosixFileAttributeView view = Files.getFileAttributeView(
@@ -131,30 +147,52 @@ public final class LocalBlobStore implements BlobPort {
         String key = id + ".bin";
         try {
             Path target = path(key);
-            if (posixSupported) {
-                try (SeekableByteChannel ch = Files.newByteChannel(
-                        target,
-                        EnumSet.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE),
-                        PosixFilePermissions.asFileAttribute(FILE_POSIX_PERMS))) {
-                    ByteBuffer buf = ByteBuffer.wrap(bytes);
-                    while (buf.hasRemaining()) {
-                        ch.write(buf);
-                    }
-                }
-                setPosixPermissionsNoFollow(target, FILE_POSIX_PERMS);
-            } else {
-                Files.write(target, bytes, StandardOpenOption.CREATE_NEW);
-            }
+            publish(target, target.resolveSibling(id + ".part"), bytes);
             return key;
-        } catch (Exception e) {
-            throw new IllegalStateException("Evidence storage failed", e);
+        } catch (Exception failure) {
+            throw new IllegalStateException("Evidence storage failed", failure);
+        }
+    }
+
+    private void publish(Path target, Path part, byte[] bytes) throws IOException {
+        boolean ownsPart = false;
+        boolean published = false;
+        try {
+            FileAttribute<?>[] attributes = posixSupported
+                    ? new FileAttribute<?>[]{PosixFilePermissions.asFileAttribute(FILE_POSIX_PERMS)}
+                    : new FileAttribute<?>[0];
+            try (FileChannel channel = FileChannel.open(part,
+                    EnumSet.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE), attributes)) {
+                ownsPart = true;
+                if (posixSupported)
+                    setPosixPermissionsNoFollow(part, FILE_POSIX_PERMS);
+                files.writeAndForce(channel, bytes);
+            }
+            // 硬链接一次发布完整文件，并在目标已存在时失败。
+            Files.createLink(target, part);
+            published = true;
+            files.deleteIfExists(part);
+        } catch (IOException | RuntimeException failure) {
+            if (published)
+                cleanupAfterFailure(target, failure);
+            if (ownsPart)
+                cleanupAfterFailure(part, failure);
+            throw failure;
+        }
+    }
+
+    private void cleanupAfterFailure(Path file, Exception failure) {
+        try {
+            files.deleteIfExists(file);
+        } catch (Exception cleanupFailure) {
+            failure.addSuppressed(cleanupFailure);
         }
     }
 
     @Override
     public byte[] read(String key) {
-        try {
-            return Files.readAllBytes(path(key));
+        try (var input = Files.newInputStream(path(key), LinkOption.NOFOLLOW_LINKS)) {
+            return input.readAllBytes();
         } catch (Exception e) {
             throw new IllegalStateException("Evidence missing", e);
         }
@@ -165,8 +203,9 @@ public final class LocalBlobStore implements BlobPort {
         if (readOnlyVerification)
             throw new UnsupportedOperationException("Read-only verification LocalBlobStore forbids deleteIfExists()");
         try {
-            Files.deleteIfExists(path(key));
-        } catch (Exception ignored) {
+            files.deleteIfExists(path(key));
+        } catch (Exception failure) {
+            throw new IllegalStateException("Evidence deletion failed", failure);
         }
     }
 
