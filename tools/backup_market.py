@@ -213,23 +213,24 @@ def write_mysql_defaults_file(path: Path, host: str, port: int, user: str, passw
 
 
 def archive_private_evidence(evidence_dir: Path, tar_gz_path: Path) -> dict[str, dict[str, int | str]]:
+    if evidence_dir.is_symlink():
+        raise ValueError(f"Symlink evidence directory rejected: {evidence_dir}")
+    if not evidence_dir.is_dir():
+        raise ValueError(f"Evidence directory does not exist or is not a directory: {evidence_dir}")
     manifest_files: dict[str, dict[str, int | str]] = {}
     with tarfile.open(tar_gz_path, "w:gz") as tar:
-        if evidence_dir.exists():
-            if evidence_dir.is_symlink():
-                raise ValueError(f"Symlink evidence directory rejected: {evidence_dir}")
-            for item in sorted(evidence_dir.iterdir(), key=lambda p: p.name):
-                if item.is_symlink():
-                    raise ValueError(f"Symlink evidence file rejected: {item}")
-                if not item.is_file():
-                    continue
-                if not re.fullmatch(r"file_[0-9a-f]{32}\.bin", item.name):
-                    continue
-                tar.add(item, arcname=item.name, recursive=False)
-                manifest_files[item.name] = {
-                    "sha256": sha256_file(item),
-                    "sizeBytes": item.stat().st_size,
-                }
+        for item in sorted(evidence_dir.iterdir(), key=lambda p: p.name):
+            if item.is_symlink():
+                raise ValueError(f"Symlink evidence file rejected: {item}")
+            if not item.is_file():
+                continue
+            if not re.fullmatch(r"file_[0-9a-f]{32}\.bin", item.name):
+                continue
+            tar.add(item, arcname=item.name, recursive=False)
+            manifest_files[item.name] = {
+                "sha256": sha256_file(item),
+                "sizeBytes": item.stat().st_size,
+            }
     return manifest_files
 
 

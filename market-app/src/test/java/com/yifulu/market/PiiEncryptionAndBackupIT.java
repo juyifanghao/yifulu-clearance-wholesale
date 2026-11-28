@@ -122,6 +122,8 @@ class PiiEncryptionAndBackupIT {
                     MarketFlywayMigrator.migrate(initPool, DiagnosticLogPort.NOOP, "classpath:db/migration");
                 }
 
+                Path mysqlBinDir = resolveMysqlBinDir();
+                assertZeroEvidenceBackup(primaryJdbcUrl, user, password, workDir, mysqlBinDir);
                 Path emptyEvidenceCopy = workDir.resolve("empty-evidence-copy");
                 assertThrows(IllegalStateException.class, () -> RestoreIntegrityVerifier.verify(
                         primaryJdbcUrl, user, password, emptyEvidenceCopy, Map.of()));
@@ -569,8 +571,7 @@ class PiiEncryptionAndBackupIT {
                 assertEquals(1L, Files.size(evidenceDirectory.resolve(partialKey)));
 
                 // 4) S03 备份加密、密钥分离阻断、恶意 SQL 逃逸阻断与多密钥只读恢复演练闭环
-                Path mysqlBinDir = resolveMysqlBinDir();
-                if (mysqlBinDir != null) {
+                {
                     Path repoRoot = resolveRepoRoot();
                     Path encryptedBundle = workDir.resolve("backups/wt54-backup.bundle.zip.enc");
                     String javaCp = System.getProperty("java.class.path");
@@ -618,7 +619,7 @@ class PiiEncryptionAndBackupIT {
                             "backup_market.py must reject non-existent --data-dir");
 
                     Path emptyDataDir = workDir.resolve("empty-runtime-data");
-                    Files.createDirectories(emptyDataDir);
+                    Files.createDirectories(emptyDataDir.resolve("private-evidence"));
                     ProcessBuilder zeroEvidencePb = new ProcessBuilder(
                             resolvePythonBinary(),
                             repoRoot.resolve("tools/backup_market.py").toString(),
@@ -640,21 +641,8 @@ class PiiEncryptionAndBackupIT {
                             "backup_market.py must fail when DB has Evidence records but private-evidence blobs are missing");
 
                     // 4b) 正常使用独立 BACKUP_ENCRYPTION_KEY 生成加密备份包（含字面量 '; use 380V; DROP DATABASE fake;' 商品说明）
-                    ProcessBuilder backupPb = new ProcessBuilder(
-                            resolvePythonBinary(),
-                            repoRoot.resolve("tools/backup_market.py").toString(),
-                            "--jdbc-url", primaryJdbcUrl,
-                            "--user", user,
-                            "--password-env", "MYSQL_TEST_PASSWORD",
-                            "--data-dir", dataDir.toString(),
-                            "--out", encryptedBundle.toString(),
-                            "--mysql-bin", mysqlBinDir.toString());
-                    backupPb.directory(repoRoot.toFile());
-                    var bEnv = backupPb.environment();
-                    bEnv.put("MYSQL_TEST_PASSWORD", password == null ? "" : password);
-                    bEnv.put("PII_KEYS", "k1:" + KEY_1_HEX + ",k2:" + KEY_2_HEX);
-                    bEnv.put("BACKUP_ENCRYPTION_KEY", BACKUP_KEY_HEX);
-                    bEnv.put("JAVA_CLASSPATH", javaCp);
+                    ProcessBuilder backupPb = backupCommand(primaryJdbcUrl, user, password, dataDir,
+                            encryptedBundle, mysqlBinDir);
                     Process bProc = backupPb.start();
                     String bStdout = new String(bProc.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
                     String bStderr = new String(bProc.getErrorStream().readAllBytes(), StandardCharsets.UTF_8);
@@ -1290,6 +1278,46 @@ class PiiEncryptionAndBackupIT {
         throw new IllegalStateException("Cannot locate repository root from " + cwd);
     }
 
+    private static ProcessBuilder backupCommand(String jdbcUrl, String user, String password, Path dataDir,
+            Path output, Path mysqlBinDir) {
+        Path repoRoot = resolveRepoRoot();
+        var pb = new ProcessBuilder(resolvePythonBinary(), repoRoot.resolve("tools/backup_market.py").toString(),
+                "--jdbc-url", jdbcUrl, "--user", user, "--password-env", "MYSQL_TEST_PASSWORD",
+                "--data-dir", dataDir.toString(), "--out", output.toString(), "--mysql-bin", mysqlBinDir.toString());
+        pb.directory(repoRoot.toFile());
+        pb.environment().put("MYSQL_TEST_PASSWORD", password == null ? "" : password);
+        pb.environment().put("PII_KEYS", "k1:" + KEY_1_HEX + ",k2:" + KEY_2_HEX);
+        pb.environment().put("BACKUP_ENCRYPTION_KEY", BACKUP_KEY_HEX);
+        pb.environment().put("JAVA_CLASSPATH", System.getProperty("java.class.path"));
+        return pb;
+    }
+
+    private static void assertZeroEvidenceBackup(String jdbcUrl, String user, String password, Path workDir,
+            Path mysqlBinDir) throws Exception {
+        Path dataDir = Files.createDirectory(workDir.resolve("zero-evidence-data"));
+        Path evidenceDir = Files.createDirectory(dataDir.resolve("private-evidence"));
+        Path archive = workDir.resolve("zero-evidence.enc");
+        Process empty = backupCommand(jdbcUrl, user, password, dataDir, archive, mysqlBinDir)
+                .redirectErrorStream(true).start();
+        String output = new String(empty.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        assertEquals(0, empty.waitFor(), output);
+        var report = (Map<?, ?>) new RecordJsonCodec().parse(output.strip());
+        assertEquals("ENCRYPTED_BACKUP_READY", report.get("status"));
+        assertEquals(0L, ((Number) report.get("dbEvidenceCount")).longValue());
+        assertEquals(0L, ((Number) report.get("evidenceBlobCount")).longValue());
+        assertTrue(Files.size(archive) > 64);
+
+        Files.delete(evidenceDir);
+        Path rejected = workDir.resolve("missing-evidence.enc");
+        Process missing = backupCommand(jdbcUrl, user, password, dataDir, rejected, mysqlBinDir)
+                .redirectErrorStream(true).start();
+        String diagnostic = new String(missing.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        assertNotEquals(0, missing.waitFor(), diagnostic);
+        assertTrue(diagnostic.contains("Evidence directory does not exist or is not a directory"), diagnostic);
+        assertFalse(Files.exists(rejected));
+        assertFalse(Files.exists(evidenceDir));
+    }
+
     private static Path resolveMysqlBinDir() {
         List<String> candidates = new ArrayList<>();
         String envDir = System.getenv("MYSQL_BIN_DIR");
@@ -1315,7 +1343,7 @@ class PiiEncryptionAndBackupIT {
                 return p;
             }
         }
-        return null;
+        throw new IllegalStateException("MySQL backup integration requires mysql and mysqldump; set MYSQL_BIN_DIR");
     }
 
     private static String resolvePythonBinary() {
