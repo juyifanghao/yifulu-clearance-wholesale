@@ -5,6 +5,11 @@ import com.yifulu.market.api.Transport.Response;
 import com.yifulu.market.app.RuntimeWiring;
 import com.yifulu.market.app.spring.MarketFlywayMigrator;
 import com.yifulu.market.cases.Commands;
+import com.yifulu.market.cases.EvidenceCases;
+import com.yifulu.market.domain.shared.Actor;
+import com.yifulu.market.domain.shared.BlobPort;
+import com.yifulu.market.infrastructure.persistence.RestoreIntegrityVerifier;
+import com.yifulu.market.infrastructure.storage.LocalBlobStore;
 import com.yifulu.market.domain.fulfillment.FulfillmentDispatch;
 import com.yifulu.market.domain.fulfillment.Shipment;
 import com.yifulu.market.domain.invoice.InvoiceProfile;
@@ -117,6 +122,17 @@ class PiiEncryptionAndBackupIT {
                     MarketFlywayMigrator.migrate(initPool, DiagnosticLogPort.NOOP, "classpath:db/migration");
                 }
 
+                Path emptyEvidenceCopy = workDir.resolve("empty-evidence-copy");
+                assertThrows(IllegalStateException.class, () -> RestoreIntegrityVerifier.verify(
+                        primaryJdbcUrl, user, password, emptyEvidenceCopy, Map.of()));
+                assertFalse(Files.exists(emptyEvidenceCopy));
+                Files.createDirectory(emptyEvidenceCopy);
+                var emptyInventory = RestoreIntegrityVerifier.verify(primaryJdbcUrl, user, password,
+                        emptyEvidenceCopy, Map.of());
+                assertEquals(0L, emptyInventory.verifiedEvidenceBlobs());
+                assertEquals(List.of(), emptyInventory.unreferencedEvidenceFiles());
+                assertEquals(List.of(), emptyInventory.interruptedEvidenceFiles());
+
                 String adminLogin = "wt54_admin_" + suffix;
                 String adminPass = "Wt54#StrongAdminPass_2026!";
                 String sellerLogin = "wt54_seller_" + suffix;
@@ -125,6 +141,7 @@ class PiiEncryptionAndBackupIT {
                 String reviewerLogin = "wt54_reviewer_" + suffix;
                 String userPass = "Wt54#MemberPassw0rd_2026!";
 
+                String buyerId;
                 String orderId;
                 String quoteId;
                 String dispatchId;
@@ -140,6 +157,7 @@ class PiiEncryptionAndBackupIT {
                     var adminAuth = rt.identity.login(adminLogin, adminPass);
                     var sellerAuth = rt.identity.register(sellerLogin, userPass);
                     var buyerAuth = rt.identity.register(buyerLogin, userPass);
+                    buyerId = buyerAuth.userId();
                     var financeAuth = rt.identity.register(financeLogin, userPass);
                     var reviewerAuth = rt.identity.register(reviewerLogin, userPass);
 
@@ -522,6 +540,34 @@ class PiiEncryptionAndBackupIT {
                     assertFalse(uowK2.readOnly(tx -> tx.query(CommandReceipt.class, Repository.Query.all())).isEmpty());
                 }
 
+                Path evidenceDirectory = dataDir.resolve("private-evidence");
+                var offlineEnv = runtimeEnv(primaryJdbcUrl, user, password, dataDir,
+                        "k2:" + KEY_2_HEX, "k2", null, null);
+                var crash = new ProcessBuilder(ProcessHandle.current().info().command().orElseThrow(),
+                        "-cp", System.getProperty("java.class.path"), InterruptedUpload.class.getName(), buyerId);
+                crash.environment().putAll(offlineEnv);
+                Path crashLog = workDir.resolve("interrupted-upload.log");
+                var publisher = crash.redirectErrorStream(true).redirectOutput(crashLog.toFile()).start();
+                try {
+                    assertTrue(publisher.waitFor(60, java.util.concurrent.TimeUnit.SECONDS));
+                    assertEquals(42, publisher.exitValue(), Files.readString(crashLog));
+                } finally {
+                    if (publisher.isAlive())
+                        publisher.destroyForcibly().waitFor();
+                }
+                String unpublishedKey = Files.readString(workDir.resolve("published-key"));
+                String partialKey = "file_00000000000000000000000000000001.part";
+                Files.write(evidenceDirectory.resolve(partialKey), new byte[]{1});
+                var inventory = RestoreIntegrityVerifier.verify(primaryJdbcUrl, user, password, evidenceDirectory,
+                        offlineEnv);
+                assertEquals(3L, inventory.verifiedEvidenceBlobs());
+                var inventoryReport = (Map<?, ?>) codec.parse(codec.encode(inventory));
+                assertEquals(List.of(unpublishedKey), inventoryReport.get("unreferencedEvidenceFiles"));
+                assertEquals(List.of(partialKey), inventoryReport.get("interruptedEvidenceFiles"));
+                assertTrue(java.util.Arrays.equals(expectedEvidenceBytes,
+                        Files.readAllBytes(evidenceDirectory.resolve(unpublishedKey))));
+                assertEquals(1L, Files.size(evidenceDirectory.resolve(partialKey)));
+
                 // 4) S03 备份加密、密钥分离阻断、恶意 SQL 逃逸阻断与多密钥只读恢复演练闭环
                 Path mysqlBinDir = resolveMysqlBinDir();
                 if (mysqlBinDir != null) {
@@ -851,6 +897,8 @@ class PiiEncryptionAndBackupIT {
                     assertEquals("RESTORE_VERIFIED", restoreReport.get("status"), rStdout);
                     assertEquals(Boolean.TRUE, restoreReport.get("manifestChecksumsVerified"), rStdout);
                     assertEquals(3L, ((Number) restoreReport.get("verifiedEvidenceBlobs")).longValue(), rStdout);
+                    assertEquals(List.of(unpublishedKey), restoreReport.get("unreferencedEvidenceFiles"), rStdout);
+                    assertEquals(List.of(), restoreReport.get("interruptedEvidenceFiles"), rStdout);
                     assertTrue(((Number) restoreReport.get("encryptedRows")).longValue() >= 14L, rStdout);
                     assertEquals(
                             ((Number) restoreReport.get("totalSnapshotRows")).longValue(),
@@ -1110,6 +1158,34 @@ class PiiEncryptionAndBackupIT {
         zos.putNextEntry(new ZipEntry(name));
         zos.write(bytes);
         zos.closeEntry();
+    }
+
+    // Exit only in the forked test JVM, at the real file publication boundary.
+    public static final class InterruptedUpload {
+        public static void main(String[] args) throws Exception {
+            var env = System.getenv();
+            Path dataDir = Path.of(env.get("DATA_DIR"));
+            var store = new LocalBlobStore(dataDir.resolve("private-evidence"));
+            try (var runtime = new RuntimeWiring(env)) {
+                var interruptedStore = new BlobPort() {
+                    public String store(String fileId, byte[] content) {
+                        String key = store.store(fileId, content);
+                        try {
+                            Files.writeString(dataDir.resolveSibling("published-key"), key);
+                        } catch (java.io.IOException failure) {
+                            throw new java.io.UncheckedIOException(failure);
+                        }
+                        Runtime.getRuntime().halt(42);
+                        throw new AssertionError("Unreachable after halt");
+                    }
+                    public byte[] read(String key) {
+                        return store.read(key);
+                    }
+                };
+                new EvidenceCases(runtime.support, interruptedStore).upload(new Actor(args[0]), "interrupt-upload",
+                        new Commands.EvidenceUpload("image/png", PNG_BASE64, "PRODUCT"));
+            }
+        }
     }
 
     private static Map<String, String> runtimeEnv(
