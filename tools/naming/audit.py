@@ -1,5 +1,6 @@
 """Inventory the current checkout. Run from the repository root after Maven tests."""
 import argparse
+from collections import Counter
 import csv
 import hashlib
 import os
@@ -72,6 +73,21 @@ def summaries():
             and s["editable"] == "true"]
 
 
+def source_counts():
+    def counts(name):
+        with (OUT / name).open(encoding="utf-8", newline="") as stream:
+            return Counter(r["path"] for r in csv.DictReader(stream, delimiter="\t") if r.get("kind") != "parse-recovery")
+    symbols = counts("symbols.tsv") + counts("other-symbols.tsv")
+    findings = counts("findings.tsv") + counts("other-names.tsv")
+    with (OUT / "source-counts.tsv").open("w", encoding="utf-8", newline="") as stream:
+        writer = csv.writer(stream, delimiter="\t", lineterminator="\n")
+        writer.writerow(["path", "parser", "symbolEntries", "namingCandidates", "syntaxRecoveryNodes"])
+        for file in rows(OUT / "files.tsv"):
+            if file["parser"] != "resource":
+                path = file["path"]
+                writer.writerow([path, file["parser"], symbols[path], findings[path], file["syntaxRecoveryNodes"] or "0"])
+
+
 def main():
     global OUT
     parser = argparse.ArgumentParser(description=__doc__)
@@ -93,6 +109,7 @@ def main():
     if not args.java_only:
         from other_sources import inventory
         inventory(ROOT, OUT, files)
+        source_counts()
     print(f"{len(violations)} gated Case declarations; reports in {OUT}")
     if args.compare:
         for name in ("bindings.sha256", "contracts.sha256", "migrations.sha256"):
