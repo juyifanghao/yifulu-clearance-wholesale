@@ -2214,7 +2214,7 @@ async function main() {
     // =========================================================================
     await runCase(
       "B008",
-      "独立路由（#market/product|shop）F5刷新恢复、浏览器前进后退与未保存抽屉 Escape 拦截保护",
+      "独立路由（#market/product|shop）F5刷新恢复、浏览器后退与未保存抽屉 Escape 拦截保护",
       async () => {
         const ctx = await createAuthedContext(browser, fx.selfSeller.token);
         const page = await ctx.newPage();
