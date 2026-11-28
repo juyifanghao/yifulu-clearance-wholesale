@@ -75,30 +75,27 @@ public final class AfterSalesCases {
                     return after;
                 });
     }
+    private void authorizeReviewer(ReadRepository tx, Actor a, AfterSalesCase after, boolean platform) {
+        if (platform) {
+            s.platform(tx, a, "platform.aftersales.decide");
+            require(!after.ownerId().equals(a.userId()) && !s.isMerchantMember(tx, a, after.merchantId()),
+                    "SELF_ARBITRATION_FORBIDDEN");
+        } else {
+            s.merchant(tx, a, after.merchantId(), "merchant.aftersales.review");
+            require(!after.ownerId().equals(a.userId()), "SELF_APPROVAL_FORBIDDEN");
+        }
+    }
+
     public AfterSalesCase review(Actor a, String key, Commands.AfterSalesReview c) {
         return s.write(a, "ReviewAfterSales", key, c, AfterSalesCase.class, tx -> {
             var after = tx.get(AfterSalesCase.class, c.afterSalesId());
-            if (after.state().equals("DISPUTED")) {
-                s.platform(tx, a, "platform.aftersales.decide");
-                require(!after.ownerId().equals(a.userId()) && !s.isMerchantMember(tx, a, after.merchantId()),
-                        "SELF_ARBITRATION_FORBIDDEN");
-            } else {
-                s.merchant(tx, a, after.merchantId(), "merchant.aftersales.review");
-                require(!after.ownerId().equals(a.userId()), "SELF_APPROVAL_FORBIDDEN");
-            }
+            authorizeReviewer(tx, a, after, after.state().equals("DISPUTED"));
         }, tx -> {
             var peek = tx.get(AfterSalesCase.class, c.afterSalesId());
             TradeOrder lockedOrder = !c.approve() ? tx.getForUpdate(TradeOrder.class, peek.orderId()) : null;
             var old = tx.getForUpdate(AfterSalesCase.class, c.afterSalesId());
             boolean isPlatform = old.state().equals("DISPUTED");
-            if (isPlatform) {
-                s.platform(tx, a, "platform.aftersales.decide");
-                require(!old.ownerId().equals(a.userId()) && !s.isMerchantMember(tx, a, old.merchantId()),
-                        "SELF_ARBITRATION_FORBIDDEN");
-            } else {
-                s.merchant(tx, a, old.merchantId(), "merchant.aftersales.review");
-                require(!old.ownerId().equals(a.userId()), "SELF_APPROVAL_FORBIDDEN");
-            }
+            authorizeReviewer(tx, a, old, isPlatform);
             var entry = new AfterSalesCase.TimelineEntry(s.now(), a.userId(), isPlatform ? "PLATFORM" : "MERCHANT",
                     isPlatform
                             ? (c.approve() ? "PLATFORM_ARBITRATED_APPROVE" : "PLATFORM_ARBITRATED_REJECT")
@@ -115,6 +112,17 @@ public final class AfterSalesCases {
                     : next.state().equals("CLOSED") ? "AfterSalesClosed" : "AfterSalesRejected";
             s.emit(tx, a, eventName, next);
             return next;
+        }, (tx, decision) -> {
+            var current = tx.get(AfterSalesCase.class, c.afterSalesId());
+            var history = decision.timeline();
+            require(!history.isEmpty(), "FORBIDDEN");
+            // The winning decision may have closed the dispute. Its timeline identifies
+            // the reviewing side; membership, independence and permissions come from this snapshot.
+            var reviewer = history.get(history.size() - 1);
+            require(reviewer.actorId().equals(a.userId())
+                    && Set.of("MERCHANT", "PLATFORM").contains(reviewer.actorRole()),
+                    "FORBIDDEN");
+            authorizeReviewer(tx, a, current, reviewer.actorRole().equals("PLATFORM"));
         });
     }
     public AfterSalesCase dispute(Actor a, String key, Commands.AfterSalesDispute c) {

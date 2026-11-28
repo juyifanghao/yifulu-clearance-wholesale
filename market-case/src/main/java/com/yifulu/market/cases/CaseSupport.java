@@ -114,7 +114,13 @@ public final class CaseSupport {
         access.owner(actor, value);
     }
     public <T extends Aggregate> T write(Actor actor, String command, String key, Object payload, Class<T> type,
-            Consumer<Repository> guard, Function<Repository, T> action) {
+            Consumer<ReadRepository> guard, Function<Repository, T> action) {
+        return write(actor, command, key, payload, type, guard, action, null);
+    }
+
+    <T extends Aggregate> T write(Actor actor, String command, String key, Object payload, Class<T> type,
+            Consumer<ReadRepository> guard, Function<Repository, T> action,
+            BiConsumer<ReadRepository, T> receiptGuard) {
         var receipt = receiptIdentity(actor, command, key, payload);
         boolean[] authorized = {false};
         try {
@@ -128,7 +134,15 @@ public final class CaseSupport {
         } catch (BusinessException ex) {
             if (authorized[0] && !ex.code().equals("IDEMPOTENCY_CONFLICT")
                     && !ex.code().equals("IDEMPOTENCY_TYPE_CONFLICT")) {
-                var committed = uow.readOnly(tx -> priorResult(tx, receipt, type));
+                var committed = uow.readOnly(tx -> tx.find(CommandReceipt.class, receipt.id()).map(prior -> {
+                    user(tx, actor);
+                    if (receiptGuard == null)
+                        guard.accept(tx);
+                    T result = replayReceipt(prior, receipt.fingerprint(), type);
+                    if (receiptGuard != null)
+                        receiptGuard.accept(tx, result);
+                    return result;
+                }));
                 if (committed.isPresent()) {
                     return committed.get();
                 }

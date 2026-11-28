@@ -70,18 +70,22 @@ public final class FulfillmentCases {
             throw new BusinessException("UNAUTHORIZED");
         }
         byte[] candidateHash = s.security.hash(rawApiKey.strip()).getBytes(StandardCharsets.UTF_8);
-        return s.uow.readOnly(tx -> {
-            var supplier = tx.find(Supplier.class, trimmedId)
-                    .orElseThrow(() -> new BusinessException("UNAUTHORIZED"));
-            if (supplier.apiKeyHash().isBlank() || !MessageDigest.isEqual(
-                    supplier.apiKeyHash().getBytes(StandardCharsets.UTF_8), candidateHash)) {
-                throw new BusinessException("UNAUTHORIZED");
-            }
-            if (!supplier.active()) {
-                throw new BusinessException("SUPPLIER_DISABLED");
-            }
-            return supplier.id();
-        });
+        return s.uow.readOnly(tx -> authenticatedSupplier(tx, trimmedId, candidateHash).id());
+    }
+
+    private Supplier authenticatedSupplier(ReadRepository tx, String id, byte[] candidateHash) {
+        var supplier = tx.find(Supplier.class, id).orElseThrow(() -> new BusinessException("UNAUTHORIZED"));
+        if (supplier.apiKeyHash().isBlank() || !MessageDigest.isEqual(
+                supplier.apiKeyHash().getBytes(StandardCharsets.UTF_8), candidateHash))
+            throw new BusinessException("UNAUTHORIZED");
+        require(supplier.active(), "SUPPLIER_DISABLED");
+        return supplier;
+    }
+
+    private FulfillmentDispatch ownedDispatch(ReadRepository tx, Supplier supplier, String dispatchId) {
+        return tx.find(FulfillmentDispatch.class, dispatchId)
+                .filter(dispatch -> dispatch.supplierId().equals(supplier.id()))
+                .orElseThrow(() -> new BusinessException("NOT_FOUND"));
     }
 
     /**
@@ -95,30 +99,20 @@ public final class FulfillmentCases {
         Checks.text(c.dispatchId(), "DISPATCH_ID", 80);
         String extNo = Checks.text(c.externalShipmentNo(), "EXTERNAL_SHIPMENT_NO", 100);
         String fingerprint = s.security.hash(s.codec.encode(c));
-        String receiptId = s.security.hash("SUPPLIER_API\n" + supplierId.strip() + "\n" + extNo);
+        String normalizedId = supplierId.strip();
+        byte[] candidateHash = s.security.hash(rawApiKey.strip()).getBytes(StandardCharsets.UTF_8);
+        String receiptId = s.security.hash("SUPPLIER_API\n" + normalizedId + "\n" + extNo);
+        var receipt = new CaseSupport.ReceiptIdentity(receiptId, fingerprint);
         boolean[] authorized = {false};
         try {
             return s.uow.transact(tx -> {
                 authorized[0] = false;
-                var supplier = tx.find(Supplier.class, supplierId.strip())
-                        .orElseThrow(() -> new BusinessException("UNAUTHORIZED"));
-                if (supplier.apiKeyHash().isBlank() || !MessageDigest.isEqual(
-                        supplier.apiKeyHash().getBytes(StandardCharsets.UTF_8),
-                        s.security.hash(rawApiKey.strip()).getBytes(StandardCharsets.UTF_8))) {
-                    throw new BusinessException("UNAUTHORIZED");
-                }
-                if (!supplier.active()) {
-                    throw new BusinessException("SUPPLIER_DISABLED");
-                }
+                var supplier = authenticatedSupplier(tx, normalizedId, candidateHash);
                 authorized[0] = true;
-                var prior = tx.find(CommandReceipt.class, receiptId);
-                if (prior.isPresent()) {
-                    require(prior.get().fingerprint().equals(fingerprint), "IDEMPOTENCY_CONFLICT");
-                    return s.codec.decodeSnapshot(prior.get().resultJson(), Shipment.class);
-                }
-                var dispatch = tx.find(FulfillmentDispatch.class, c.dispatchId())
-                        .orElseThrow(() -> new BusinessException("NOT_FOUND"));
-                require(dispatch.supplierId().equals(supplier.id()), "NOT_FOUND");
+                var prior = s.priorResult(tx, receipt, Shipment.class);
+                var dispatch = ownedDispatch(tx, supplier, c.dispatchId());
+                if (prior.isPresent())
+                    return prior.get();
                 require(c.quantities() != null && !c.quantities().isEmpty(), "EMPTY_SHIPMENT");
                 for (String lineId : c.quantities().keySet())
                     dispatch.line(lineId);
@@ -135,12 +129,17 @@ public final class FulfillmentCases {
                 return shipment;
             });
         } catch (BusinessException ex) {
-            if (authorized[0] && !ex.code().equals("IDEMPOTENCY_CONFLICT")) {
-                var committed = s.uow.readOnly(tx -> tx.find(CommandReceipt.class, receiptId));
-                if (committed.isPresent()) {
-                    require(committed.get().fingerprint().equals(fingerprint), "IDEMPOTENCY_CONFLICT");
-                    return s.codec.decodeSnapshot(committed.get().resultJson(), Shipment.class);
-                }
+            if (authorized[0] && !ex.code().equals("IDEMPOTENCY_CONFLICT")
+                    && !ex.code().equals("IDEMPOTENCY_TYPE_CONFLICT")) {
+                var committed = s.uow.readOnly(tx -> {
+                    var supplier = authenticatedSupplier(tx, normalizedId, candidateHash);
+                    var prior = s.priorResult(tx, receipt, Shipment.class);
+                    if (prior.isPresent())
+                        ownedDispatch(tx, supplier, c.dispatchId());
+                    return prior;
+                });
+                if (committed.isPresent())
+                    return committed.get();
             }
             throw ex;
         }

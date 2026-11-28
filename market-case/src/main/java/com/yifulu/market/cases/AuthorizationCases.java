@@ -328,12 +328,12 @@ public final class AuthorizationCases {
         return "bind_" + s.security.hash(userId + "|" + scopeType + "|" + scopeId + "|ROLE|" + roleId).substring(0, 40);
     }
 
-    private void authorizeRole(Repository tx, Actor actor, String roleId) {
+    private void authorizeRole(ReadRepository tx, Actor actor, String roleId) {
         var role = tx.get(RoleDefinition.class, roleId);
         authorizeScope(tx, actor, role.scopeType(), role.scopeId());
     }
 
-    private void authorizeScope(Repository tx, Actor actor, String scopeType, String scopeId) {
+    private void authorizeScope(ReadRepository tx, Actor actor, String scopeType, String scopeId) {
         require(Set.of("PLATFORM", "MERCHANT").contains(scopeType), "INVALID_ROLE_SCOPE");
         if (scopeType.equals("PLATFORM"))
             s.role(tx, actor, "ADMIN");
