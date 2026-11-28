@@ -6,7 +6,7 @@ import com.yifulu.market.domain.shared.UnitOfWork;
 import java.util.Map;
 
 public final class PlatformMaintenanceCases {
-    public record RotationResult(int reencrypted, String activeKeyId, long remainingUnencrypted,
+    public record RotationResult(int batchLimit, int reencrypted, String activeKeyId, long remainingUnencrypted,
             long remainingStaleKey) {}
 
     private final CaseSupport support;
@@ -26,13 +26,14 @@ public final class PlatformMaintenanceCases {
         return support.uow.piiEncryptionStatus();
     }
 
-    public RotationResult reencrypt(Actor actor, int batchLimit) {
+    public RotationResult reencrypt(Actor actor, int requestedBatchLimit) {
         requireAdministrator(actor);
+        int batchLimit = Math.max(1, Math.min(1000, requestedBatchLimit));
         int reencrypted = support.uow.reencryptSensitiveAggregates(batchLimit);
-        var st = support.uow.piiEncryptionStatus();
-        String activeKeyId = st.activeKeyId();
-        long remainingUnencrypted = st.unencryptedCount();
-        long remainingStaleKey = st.staleKeyCount();
+        var encryptionStatus = support.uow.piiEncryptionStatus();
+        String activeKeyId = encryptionStatus.activeKeyId();
+        long remainingUnencrypted = encryptionStatus.unencryptedCount();
+        long remainingStaleKey = encryptionStatus.staleKeyCount();
         support.uow.transact(tx -> {
             tx.save(new AuditEntry(
                     support.id("audit"),
@@ -55,6 +56,6 @@ public final class PlatformMaintenanceCases {
                 "activeKeyId", activeKeyId,
                 "remainingUnencrypted", remainingUnencrypted,
                 "remainingStaleKey", remainingStaleKey));
-        return new RotationResult(reencrypted, activeKeyId, remainingUnencrypted, remainingStaleKey);
+        return new RotationResult(batchLimit, reencrypted, activeKeyId, remainingUnencrypted, remainingStaleKey);
     }
 }

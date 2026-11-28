@@ -650,7 +650,7 @@ public final class ApiRouter {
                 var out = new LinkedHashMap<String, Object>(8);
                 out.put("reencrypted", rotation.reencrypted());
                 out.put("activeKeyId", rotation.activeKeyId());
-                out.put("batchLimit", batchLimit);
+                out.put("batchLimit", rotation.batchLimit());
                 out.put("remainingUnencrypted", rotation.remainingUnencrypted());
                 out.put("remainingStaleKey", rotation.remainingStaleKey());
                 return completeSuccess(r, actorId, requestId, startNanos, ok(out, requestId));
@@ -798,8 +798,7 @@ public final class ApiRouter {
         if (queryVal != null && bodyVal != null && !queryVal.equals(bodyVal)) {
             throw new IllegalArgumentException("Conflicting batchLimit in query and body");
         }
-        int raw = bodyVal != null ? bodyVal : (queryVal != null ? queryVal : 200);
-        return Math.max(1, Math.min(1000, raw));
+        return bodyVal != null ? bodyVal : (queryVal != null ? queryVal : 200);
     }
 
     private static Response withRequestId(Response res, String requestId) {
