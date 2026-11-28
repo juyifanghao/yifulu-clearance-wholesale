@@ -176,24 +176,24 @@ public final class TrustedProxyResolver {
         return parseIpv4(input);
     }
 
-    private static String unwrapBrackets(String s) {
-        if (s == null || s.isEmpty()) {
+    private static String unwrapBrackets(String addressLiteral) {
+        if (addressLiteral == null || addressLiteral.isEmpty()) {
             return null;
         }
-        if (s.startsWith("[")) {
-            if (!s.endsWith("]") || s.length() < 4) {
+        if (addressLiteral.startsWith("[")) {
+            if (!addressLiteral.endsWith("]") || addressLiteral.length() < 4) {
                 return null;
             }
-            String inner = s.substring(1, s.length() - 1);
+            String inner = addressLiteral.substring(1, addressLiteral.length() - 1);
             if (inner.indexOf('[') >= 0 || inner.indexOf(']') >= 0 || inner.indexOf(':') < 0) {
                 return null;
             }
             return inner;
         }
-        if (s.indexOf('[') >= 0 || s.indexOf(']') >= 0) {
+        if (addressLiteral.indexOf('[') >= 0 || addressLiteral.indexOf(']') >= 0) {
             return null;
         }
-        return s;
+        return addressLiteral;
     }
 
     private static boolean isValidZoneId(String zone) {
@@ -222,8 +222,8 @@ public final class TrustedProxyResolver {
             return null;
         }
         byte[] out = new byte[4];
-        for (int i = 0; i < 4; i++) {
-            String part = parts[i];
+        for (int octetIndex = 0; octetIndex < 4; octetIndex++) {
+            String part = parts[octetIndex];
             if (part.isEmpty() || part.length() > 3 || !allDigits(part)) {
                 return null;
             }
@@ -234,24 +234,25 @@ public final class TrustedProxyResolver {
             if (val > 255) {
                 return null;
             }
-            out[i] = (byte) val;
+            out[octetIndex] = (byte) val;
         }
         return out;
     }
 
-    private static byte[] parseIpv6Raw(String s) {
-        if (s.length() < 2 || s.length() > 45) {
+    private static byte[] parseIpv6Raw(String ipv6Literal) {
+        if (ipv6Literal.length() < 2 || ipv6Literal.length() > 45) {
             return null;
         }
-        if ((s.startsWith(":") && !s.startsWith("::")) || (s.endsWith(":") && !s.endsWith("::"))) {
+        if ((ipv6Literal.startsWith(":") && !ipv6Literal.startsWith("::"))
+                || (ipv6Literal.endsWith(":") && !ipv6Literal.endsWith("::"))) {
             return null;
         }
-        int doubleColon = s.indexOf("::");
-        if (doubleColon >= 0 && s.indexOf("::", doubleColon + 2) >= 0) {
+        int doubleColon = ipv6Literal.indexOf("::");
+        if (doubleColon >= 0 && ipv6Literal.indexOf("::", doubleColon + 2) >= 0) {
             return null;
         }
-        String leftStr = doubleColon >= 0 ? s.substring(0, doubleColon) : s;
-        String rightStr = doubleColon >= 0 ? s.substring(doubleColon + 2) : null;
+        String leftStr = doubleColon >= 0 ? ipv6Literal.substring(0, doubleColon) : ipv6Literal;
+        String rightStr = doubleColon >= 0 ? ipv6Literal.substring(doubleColon + 2) : null;
 
         String[] leftTokens = leftStr.isEmpty() ? new String[0] : leftStr.split(":", -1);
         String[] rightTokens = (rightStr == null || rightStr.isEmpty()) ? new String[0] : rightStr.split(":", -1);

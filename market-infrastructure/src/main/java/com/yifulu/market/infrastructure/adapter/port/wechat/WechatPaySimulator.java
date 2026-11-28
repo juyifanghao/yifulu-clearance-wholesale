@@ -106,56 +106,62 @@ public final class WechatPaySimulator implements WechatPaySimulatorPort {
     public boolean configured(String merchant, String payee) {
         return merchant != null && !merchant.isBlank() && payee != null && !payee.isBlank();
     }
-    public synchronized Prepay prepay(PayRequest r) {
-        require(configured(r.merchantId(), r.payeeRef()), "WECHAT_PAY_NOT_CONFIGURED");
-        require(r.amountCents() > 0, "INVALID_AMOUNT");
-        require(r.expiresAt() != null && r.expiresAt().isAfter(clock.instant()), "ORDER_NOT_PAYABLE");
-        require(r.outTradeNo() != null && r.outTradeNo().matches("[A-Za-z0-9_-]{1,64}"), "INVALID_PROVIDER_ORDER_NO");
-        String openId = r.openId() == null ? "" : r.openId();
-        var old = trades.get(r.outTradeNo());
+    public synchronized Prepay prepay(PayRequest prepayRequest) {
+        require(configured(prepayRequest.merchantId(), prepayRequest.payeeRef()), "WECHAT_PAY_NOT_CONFIGURED");
+        require(prepayRequest.amountCents() > 0, "INVALID_AMOUNT");
+        require(prepayRequest.expiresAt() != null && prepayRequest.expiresAt().isAfter(clock.instant()),
+                "ORDER_NOT_PAYABLE");
+        require(prepayRequest.outTradeNo() != null && prepayRequest.outTradeNo().matches("[A-Za-z0-9_-]{1,64}"),
+                "INVALID_PROVIDER_ORDER_NO");
+        String openId = prepayRequest.openId() == null ? "" : prepayRequest.openId();
+        var old = trades.get(prepayRequest.outTradeNo());
         if (old == null) {
-            trades.put(r.outTradeNo(), new Trade(r.outTradeNo(), r.merchantId(), r.payeeRef(), r.amountCents(), openId,
-                    "NOTPAY", null, null, r.expiresAt(), 0));
+            trades.put(prepayRequest.outTradeNo(),
+                    new Trade(prepayRequest.outTradeNo(), prepayRequest.merchantId(), prepayRequest.payeeRef(),
+                            prepayRequest.amountCents(), openId,
+                            "NOTPAY", null, null, prepayRequest.expiresAt(), 0));
             persist();
         } else {
-            require(old.merchantId().equals(r.merchantId()) && old.payeeRef().equals(r.payeeRef())
-                    && old.amountCents() == r.amountCents(), "WECHAT_OUT_TRADE_NO_USED");
+            require(old.merchantId().equals(prepayRequest.merchantId())
+                    && old.payeeRef().equals(prepayRequest.payeeRef())
+                    && old.amountCents() == prepayRequest.amountCents(), "WECHAT_OUT_TRADE_NO_USED");
             require(Set.of("NOTPAY", "PAYERROR").contains(old.state()),
                     old.state().equals("SUCCESS") ? "WECHAT_ORDER_PAID" : "WECHAT_ORDER_CLOSED");
             if (!old.state().equals("NOTPAY")) {
-                trades.put(r.outTradeNo(), with(old, "NOTPAY", null, null, old.failedAttempts()));
+                trades.put(prepayRequest.outTradeNo(), with(old, "NOTPAY", null, null, old.failedAttempts()));
                 persist();
             }
         }
         String nonce = UUID.randomUUID().toString().replace("-", "");
         // signType/paySign 故意不是合法微信签名：即便被误传给 wx.requestPayment 也不可能发起真实扣款。
         return new Prepay(Long.toString(clock.instant().getEpochSecond()), nonce,
-                "prepay_id=" + PREFIX + r.outTradeNo(), "SIMULATED", "SIMULATED-NOT-A-WECHAT-SIGNATURE");
+                "prepay_id=" + PREFIX + prepayRequest.outTradeNo(), "SIMULATED", "SIMULATED-NOT-A-WECHAT-SIGNATURE");
     }
     public synchronized void simulatePayment(String merchant, String payee, String no, String outcome) {
         String target = normalizeOutcome(outcome);
         var existing = trades.get(no);
         require(existing != null, "WECHAT_SIMULATOR_PREPAY_REQUIRED");
-        var t = trade(merchant, payee, no);
-        if (t.state().equals("SUCCESS")) {
+        var simulatedTrade = trade(merchant, payee, no);
+        if (simulatedTrade.state().equals("SUCCESS")) {
             require(target.equals("SUCCESS"), "WECHAT_ORDER_PAID");
             return;
         }
-        if (t.state().equals("CLOSED")) {
+        if (simulatedTrade.state().equals("CLOSED")) {
             require(target.equals("CLOSED"), "WECHAT_SIMULATOR_TRADE_CLOSED");
             return;
         }
-        require(Set.of("NOTPAY", "PAYERROR").contains(t.state()), "WECHAT_SIMULATOR_TRADE_CLOSED");
+        require(Set.of("NOTPAY", "PAYERROR").contains(simulatedTrade.state()), "WECHAT_SIMULATOR_TRADE_CLOSED");
         if (target.equals("CLOSED")) {
-            trades.put(no, with(t, "CLOSED", null, null, t.failedAttempts()));
+            trades.put(no, with(simulatedTrade, "CLOSED", null, null, simulatedTrade.failedAttempts()));
             persist();
             return;
         }
-        require(clock.instant().isBefore(t.expiresAt()), "ORDER_NOT_PAYABLE");
+        require(clock.instant().isBefore(simulatedTrade.expiresAt()), "ORDER_NOT_PAYABLE");
         trades.put(no,
                 target.equals("SUCCESS")
-                        ? with(t, "SUCCESS", token("TX_"), clock.instant(), t.failedAttempts())
-                        : with(t, "PAYERROR", null, null, t.failedAttempts() + 1));
+                        ? with(simulatedTrade, "SUCCESS", token("TX_"), clock.instant(),
+                                simulatedTrade.failedAttempts())
+                        : with(simulatedTrade, "PAYERROR", null, null, simulatedTrade.failedAttempts() + 1));
         persist();
     }
     public synchronized void sealUncreatedClosed(String merchant, String payee, String no, long amountCents) {
@@ -181,26 +187,31 @@ public final class WechatPaySimulator implements WechatPaySimulatorPort {
         }
     }
     /** 模拟退款立即返回 SUCCESS；同一 out_refund_no 幂等返回原结果，超额或参数不符拒绝。 */
-    public synchronized RefundFact refund(RefundRequest r) {
-        var t = trade(r.merchantId(), r.payeeRef(), r.outTradeNo());
-        require(t.state().equals("SUCCESS"), "WECHAT_TRADE_NOT_PAID");
-        require(Objects.equals(t.transactionId(), r.transactionId()) && t.amountCents() == r.totalCents(),
+    public synchronized RefundFact refund(RefundRequest refundRequest) {
+        var originalTrade = trade(refundRequest.merchantId(), refundRequest.payeeRef(), refundRequest.outTradeNo());
+        require(originalTrade.state().equals("SUCCESS"), "WECHAT_TRADE_NOT_PAID");
+        require(Objects.equals(originalTrade.transactionId(), refundRequest.transactionId())
+                && originalTrade.amountCents() == refundRequest.totalCents(),
                 "WECHAT_REFUND_PARAM_MISMATCH");
-        var old = refunds.get(r.outRefundNo());
+        var old = refunds.get(refundRequest.outRefundNo());
         if (old != null) {
-            require(old.outTradeNo().equals(r.outTradeNo()) && old.refundCents() == r.refundCents(),
+            require(old.outTradeNo().equals(refundRequest.outTradeNo())
+                    && old.refundCents() == refundRequest.refundCents(),
                     "WECHAT_REFUND_PARAM_MISMATCH");
-            return fact(t, old);
+            return fact(originalTrade, old);
         }
-        require(r.outRefundNo() != null && r.outRefundNo().matches("[A-Za-z0-9_-]{1,64}"), "INVALID_PROVIDER_ORDER_NO");
-        long used = refunds.values().stream().filter(x -> x.outTradeNo().equals(r.outTradeNo()))
+        require(refundRequest.outRefundNo() != null && refundRequest.outRefundNo().matches("[A-Za-z0-9_-]{1,64}"),
+                "INVALID_PROVIDER_ORDER_NO");
+        long used = refunds.values().stream().filter(x -> x.outTradeNo().equals(refundRequest.outTradeNo()))
                 .mapToLong(Refund::refundCents).sum();
-        require(r.refundCents() > 0 && used + r.refundCents() <= t.amountCents(), "WECHAT_REFUND_AMOUNT_EXCEEDED");
-        var created = new Refund(r.outRefundNo(), r.outTradeNo(), token("REFUND_"), r.refundCents(), "SUCCESS",
+        require(refundRequest.refundCents() > 0 && used + refundRequest.refundCents() <= originalTrade.amountCents(),
+                "WECHAT_REFUND_AMOUNT_EXCEEDED");
+        var created = new Refund(refundRequest.outRefundNo(), refundRequest.outTradeNo(), token("REFUND_"),
+                refundRequest.refundCents(), "SUCCESS",
                 clock.instant());
         refunds.put(created.outRefundNo(), created);
         persist();
-        return fact(t, created);
+        return fact(originalTrade, created);
     }
     public synchronized RefundFact queryRefund(String merchant, String payee, String no) {
         var r = refunds.get(no);

@@ -33,34 +33,34 @@ public final class RecordJsonCodec implements Codec {
         return b.toString();
     }
 
-    private void write(Object v, StringBuilder b, int depth) {
+    private void write(Object value, StringBuilder jsonOutput, int depth) {
         if (depth > 64)
             throw new BusinessException("JSON_TOO_DEEP");
-        if (v == null) {
-            b.append("null");
+        if (value == null) {
+            jsonOutput.append("null");
             return;
         }
-        if (v instanceof Enum<?> e) {
-            quote(e.name(), b);
+        if (value instanceof Enum<?> e) {
+            quote(e.name(), jsonOutput);
             return;
         }
-        if (v instanceof String || v instanceof Character || v instanceof Instant) {
-            quote(v.toString(), b);
+        if (value instanceof String || value instanceof Character || value instanceof Instant) {
+            quote(value.toString(), jsonOutput);
             return;
         }
-        if (v instanceof Boolean) {
-            b.append(v);
+        if (value instanceof Boolean) {
+            jsonOutput.append(value);
             return;
         }
-        if (v instanceof Number n) {
+        if (value instanceof Number n) {
             if (n instanceof Double || n instanceof Float) {
                 throw new BusinessException("FLOATING_POINT_NOT_ALLOWED");
             }
-            b.append(n);
+            jsonOutput.append(n);
             return;
         }
-        if (v instanceof Map<?, ?> map) {
-            b.append('{');
+        if (value instanceof Map<?, ?> map) {
+            jsonOutput.append('{');
             boolean first = true;
             var sorted = new TreeMap<String, Object>();
             map.forEach((k, x) -> {
@@ -70,65 +70,65 @@ public final class RecordJsonCodec implements Codec {
             });
             for (var e : sorted.entrySet()) {
                 if (!first)
-                    b.append(',');
+                    jsonOutput.append(',');
                 first = false;
-                quote(e.getKey(), b);
-                b.append(':');
-                write(e.getValue(), b, depth + 1);
+                quote(e.getKey(), jsonOutput);
+                jsonOutput.append(':');
+                write(e.getValue(), jsonOutput, depth + 1);
             }
-            b.append('}');
+            jsonOutput.append('}');
             return;
         }
-        if (v instanceof Iterable<?> values) {
-            b.append('[');
+        if (value instanceof Iterable<?> values) {
+            jsonOutput.append('[');
             boolean first = true;
             List<Object> list = new ArrayList<>();
             values.forEach(list::add);
-            if (v instanceof Set<?>)
+            if (value instanceof Set<?>)
                 list.sort(Comparator.comparing(this::encode));
             for (Object x : list) {
                 if (!first)
-                    b.append(',');
+                    jsonOutput.append(',');
                 first = false;
-                write(x, b, depth + 1);
+                write(x, jsonOutput, depth + 1);
             }
-            b.append(']');
+            jsonOutput.append(']');
             return;
         }
-        if (v.getClass().isRecord()) {
+        if (value.getClass().isRecord()) {
             var map = new TreeMap<String, Object>();
             try {
-                for (var c : v.getClass().getRecordComponents()) {
-                    map.put(c.getName(), c.getAccessor().invoke(v));
+                for (var c : value.getClass().getRecordComponents()) {
+                    map.put(c.getName(), c.getAccessor().invoke(value));
                 }
             } catch (ReflectiveOperationException e) {
                 throw new IllegalStateException(e);
             }
-            write(map, b, depth + 1);
+            write(map, jsonOutput, depth + 1);
             return;
         }
         throw new BusinessException("UNSUPPORTED_JSON_TYPE");
     }
 
-    private void quote(String s, StringBuilder b) {
-        b.append('"');
+    private void quote(String s, StringBuilder jsonOutput) {
+        jsonOutput.append('"');
         for (int i = 0; i < s.length(); i++) {
-            char c = s.charAt(i);
-            switch (c) {
-                case '"' -> b.append("\\\"");
-                case '\\' -> b.append("\\\\");
-                case '\n' -> b.append("\\n");
-                case '\r' -> b.append("\\r");
-                case '\t' -> b.append("\\t");
+            char character = s.charAt(i);
+            switch (character) {
+                case '"' -> jsonOutput.append("\\\"");
+                case '\\' -> jsonOutput.append("\\\\");
+                case '\n' -> jsonOutput.append("\\n");
+                case '\r' -> jsonOutput.append("\\r");
+                case '\t' -> jsonOutput.append("\\t");
                 default -> {
-                    if (c < 32 || Character.isSurrogate(c))
-                        b.append(String.format("\\u%04x", (int) c));
+                    if (character < 32 || Character.isSurrogate(character))
+                        jsonOutput.append(String.format("\\u%04x", (int) character));
                     else
-                        b.append(c);
+                        jsonOutput.append(character);
                 }
             }
         }
-        b.append('"');
+        jsonOutput.append('"');
     }
 
     @Override
@@ -195,22 +195,22 @@ public final class RecordJsonCodec implements Codec {
             }
             throw new BusinessException("UNSUPPORTED_GENERIC_TYPE");
         }
-        Class<?> c = (Class<?>) type;
-        if (c == Object.class)
+        Class<?> targetClass = (Class<?>) type;
+        if (targetClass == Object.class)
             return value;
-        if (c == String.class) {
+        if (targetClass == String.class) {
             if (!(value instanceof String))
                 throw new BusinessException("JSON_EXPECTED_STRING");
             return value;
         }
-        if (c.isEnum()) {
+        if (targetClass.isEnum()) {
             if (!(value instanceof String rawEnum))
                 throw new BusinessException("JSON_EXPECTED_STRING");
             String normalized = rawEnum.strip();
             if (normalized.isEmpty()) {
                 return null;
             }
-            Object[] constants = c.getEnumConstants();
+            Object[] constants = targetClass.getEnumConstants();
             for (Object constant : constants) {
                 if (((Enum<?>) constant).name().equals(normalized)) {
                     return constant;
@@ -219,33 +219,34 @@ public final class RecordJsonCodec implements Codec {
             if (constants != null && constants.length > 0 && constants[0] instanceof CodedEnum coded) {
                 throw new BusinessException(coded.invalidCode());
             }
-            throw new BusinessException("INVALID_ENUM_" + c.getSimpleName().toUpperCase(Locale.ROOT));
+            throw new BusinessException("INVALID_ENUM_" + targetClass.getSimpleName().toUpperCase(Locale.ROOT));
         }
-        if (c == boolean.class || c == Boolean.class) {
+        if (targetClass == boolean.class || targetClass == Boolean.class) {
             if (!(value instanceof Boolean))
                 throw new BusinessException("JSON_EXPECTED_BOOLEAN");
             return value;
         }
-        if (c == long.class || c == Long.class || c == int.class || c == Integer.class) {
+        if (targetClass == long.class || targetClass == Long.class || targetClass == int.class
+                || targetClass == Integer.class) {
             try {
                 var n = value instanceof Number ? new BigDecimal(value.toString()) : null;
                 if (n == null)
                     throw new ArithmeticException();
-                if (c == int.class || c == Integer.class)
+                if (targetClass == int.class || targetClass == Integer.class)
                     return n.intValueExact();
                 return n.longValueExact();
             } catch (ArithmeticException e) {
                 throw new BusinessException("JSON_INTEGER_REQUIRED");
             }
         }
-        if (c == Instant.class) {
+        if (targetClass == Instant.class) {
             try {
                 return Instant.parse((String) value);
             } catch (Exception e) {
                 throw new BusinessException("INVALID_INSTANT");
             }
         }
-        if (c.isRecord()) {
+        if (targetClass.isRecord()) {
             if (!(value instanceof Map<?, ?> rawMap))
                 throw new BusinessException("JSON_EXPECTED_OBJECT");
             var stringKeyed = new LinkedHashMap<String, Object>();
@@ -254,37 +255,37 @@ public final class RecordJsonCodec implements Codec {
                     throw new BusinessException("JSON_MAP_KEY");
                 stringKeyed.put(sk, v);
             });
-            Map<String, Object> m = upcasters.apply(c, stringKeyed);
-            var components = c.getRecordComponents();
+            Map<String, Object> upcastFields = upcasters.apply(targetClass, stringKeyed);
+            var components = targetClass.getRecordComponents();
             Set<String> names = new HashSet<>();
             for (var rc : components)
                 names.add(rc.getName());
             if (!snapshotMode) {
-                for (String key : m.keySet()) {
+                for (String key : upcastFields.keySet()) {
                     if (!names.contains(key))
                         throw new BusinessException("UNKNOWN_FIELD_" + key);
                 }
             }
             Object[] parameters = new Object[components.length];
             Class<?>[] signature = new Class<?>[components.length];
-            for (int i = 0; i < components.length; i++) {
-                var rc = components[i];
-                signature[i] = rc.getType();
-                boolean keyPresent = m.containsKey(rc.getName());
-                Object rawField = m.get(rc.getName());
-                if (!keyPresent && snapshotMode && signature[i].isPrimitive()) {
-                    parameters[i] = defaultPrimitiveValue(signature[i]);
+            for (int componentIndex = 0; componentIndex < components.length; componentIndex++) {
+                var rc = components[componentIndex];
+                signature[componentIndex] = rc.getType();
+                boolean keyPresent = upcastFields.containsKey(rc.getName());
+                Object rawField = upcastFields.get(rc.getName());
+                if (!keyPresent && snapshotMode && signature[componentIndex].isPrimitive()) {
+                    parameters[componentIndex] = defaultPrimitiveValue(signature[componentIndex]);
                 } else {
-                    parameters[i] = convertType(rawField, rc.getGenericType(), snapshotMode);
+                    parameters[componentIndex] = convertType(rawField, rc.getGenericType(), snapshotMode);
                 }
             }
             try {
-                return c.getDeclaredConstructor(signature).newInstance(parameters);
+                return targetClass.getDeclaredConstructor(signature).newInstance(parameters);
             } catch (InvocationTargetException e) {
                 if (e.getCause() instanceof BusinessException ex)
                     throw ex;
                 if (e.getCause() instanceof RuntimeException ex)
-                    throw new BusinessException("INVALID_RECORD_" + c.getSimpleName());
+                    throw new BusinessException("INVALID_RECORD_" + targetClass.getSimpleName());
                 throw new IllegalStateException(e);
             } catch (ReflectiveOperationException e) {
                 throw new IllegalStateException(e);
@@ -304,24 +305,24 @@ public final class RecordJsonCodec implements Codec {
     }
 
     private static final class Parser {
-        final String s;
-        int p;
+        final String jsonText;
+        int offset;
 
         Parser(String s) {
-            this.s = s;
+            this.jsonText = s;
         }
 
         Object all() {
             Object v = value(0);
             space();
-            if (p != s.length())
+            if (offset != jsonText.length())
                 bad();
             return v;
         }
 
         void space() {
-            while (p < s.length() && " \n\r\t".indexOf(s.charAt(p)) >= 0)
-                p++;
+            while (offset < jsonText.length() && " \n\r\t".indexOf(jsonText.charAt(offset)) >= 0)
+                offset++;
         }
 
         void bad() {
@@ -332,39 +333,39 @@ public final class RecordJsonCodec implements Codec {
             if (depth > 64)
                 throw new BusinessException("JSON_TOO_DEEP");
             space();
-            if (p >= s.length()) {
+            if (offset >= jsonText.length()) {
                 bad();
                 return null;
             }
-            char c = s.charAt(p);
-            if (c == '"')
+            char leadingChar = jsonText.charAt(offset);
+            if (leadingChar == '"')
                 return string();
-            if (c == '{') {
-                p++;
-                var m = new LinkedHashMap<String, Object>();
+            if (leadingChar == '{') {
+                offset++;
+                var objectFields = new LinkedHashMap<String, Object>();
                 space();
                 if (take('}'))
-                    return m;
+                    return objectFields;
                 while (true) {
                     space();
-                    if (p >= s.length() || s.charAt(p) != '"')
+                    if (offset >= jsonText.length() || jsonText.charAt(offset) != '"')
                         bad();
                     String key = string();
                     space();
                     if (!take(':'))
                         bad();
-                    if (m.containsKey(key))
+                    if (objectFields.containsKey(key))
                         throw new BusinessException("DUPLICATE_JSON_FIELD");
-                    m.put(key, value(depth + 1));
+                    objectFields.put(key, value(depth + 1));
                     space();
                     if (take('}'))
-                        return m;
+                        return objectFields;
                     if (!take(','))
                         bad();
                 }
             }
-            if (c == '[') {
-                p++;
+            if (leadingChar == '[') {
+                offset++;
                 var list = new ArrayList<>();
                 space();
                 if (take(']'))
@@ -380,22 +381,22 @@ public final class RecordJsonCodec implements Codec {
                         bad();
                 }
             }
-            if (s.startsWith("true", p)) {
-                p += 4;
+            if (jsonText.startsWith("true", offset)) {
+                offset += 4;
                 return true;
             }
-            if (s.startsWith("false", p)) {
-                p += 5;
+            if (jsonText.startsWith("false", offset)) {
+                offset += 5;
                 return false;
             }
-            if (s.startsWith("null", p)) {
-                p += 4;
+            if (jsonText.startsWith("null", offset)) {
+                offset += 4;
                 return null;
             }
-            int start = p;
-            while (p < s.length() && "-+0123456789.eE".indexOf(s.charAt(p)) >= 0)
-                p++;
-            String n = s.substring(start, p);
+            int start = offset;
+            while (offset < jsonText.length() && "-+0123456789.eE".indexOf(jsonText.charAt(offset)) >= 0)
+                offset++;
+            String n = jsonText.substring(start, offset);
             if (n.length() > 80 || !n.matches("-?(0|[1-9][0-9]*)(\\.[0-9]+)?([eE][+-]?[0-9]+)?"))
                 bad();
             try {
@@ -407,8 +408,8 @@ public final class RecordJsonCodec implements Codec {
         }
 
         boolean take(char c) {
-            if (p < s.length() && s.charAt(p) == c) {
-                p++;
+            if (offset < jsonText.length() && jsonText.charAt(offset) == c) {
+                offset++;
                 return true;
             }
             return false;
@@ -417,38 +418,39 @@ public final class RecordJsonCodec implements Codec {
         String string() {
             if (!take('"'))
                 bad();
-            StringBuilder b = new StringBuilder();
-            while (p < s.length()) {
-                char c = s.charAt(p++);
-                if (c == '"')
-                    return b.toString();
-                if (c < 32)
+            StringBuilder decodedString = new StringBuilder();
+            while (offset < jsonText.length()) {
+                char character = jsonText.charAt(offset++);
+                if (character == '"')
+                    return decodedString.toString();
+                if (character < 32)
                     bad();
-                if (c == '\\') {
-                    if (p >= s.length())
+                if (character == '\\') {
+                    if (offset >= jsonText.length())
                         bad();
-                    char e = s.charAt(p++);
+                    char e = jsonText.charAt(offset++);
                     switch (e) {
-                        case '"', '\\', '/' -> b.append(e);
-                        case 'b' -> b.append('\b');
-                        case 'f' -> b.append('\f');
-                        case 'n' -> b.append('\n');
-                        case 'r' -> b.append('\r');
-                        case 't' -> b.append('\t');
+                        case '"', '\\', '/' -> decodedString.append(e);
+                        case 'b' -> decodedString.append('\b');
+                        case 'f' -> decodedString.append('\f');
+                        case 'n' -> decodedString.append('\n');
+                        case 'r' -> decodedString.append('\r');
+                        case 't' -> decodedString.append('\t');
                         case 'u' -> {
-                            if (p + 4 > s.length())
+                            if (offset + 4 > jsonText.length())
                                 bad();
                             try {
-                                b.append((char) Integer.parseInt(s.substring(p, p + 4), 16));
+                                decodedString
+                                        .append((char) Integer.parseInt(jsonText.substring(offset, offset + 4), 16));
                             } catch (NumberFormatException x) {
                                 bad();
                             }
-                            p += 4;
+                            offset += 4;
                         }
                         default -> bad();
                     }
                 } else
-                    b.append(c);
+                    decodedString.append(character);
             }
             bad();
             return null;

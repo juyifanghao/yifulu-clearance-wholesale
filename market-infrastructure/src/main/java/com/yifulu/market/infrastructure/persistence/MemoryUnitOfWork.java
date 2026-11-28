@@ -78,31 +78,31 @@ public class MemoryUnitOfWork implements UnitOfWork {
             return queryNewestPage(type, q).items();
         }
         @Override
-        public <T extends Aggregate> NewestPage<T> queryNewestPage(Class<T> type, Query q) {
+        public <T extends Aggregate> NewestPage<T> queryNewestPage(Class<T> type, Query pageQuery) {
             Long cursorTs = null;
             String cursorId = null;
-            if (q.afterId() != null) {
-                var composite = CompositeCursor.tryParse(q.afterId());
+            if (pageQuery.afterId() != null) {
+                var composite = CompositeCursor.tryParse(pageQuery.afterId());
                 if (composite.isPresent()) {
                     cursorTs = composite.get().updatedAtMs();
                     cursorId = composite.get().aggregateId();
                 } else {
-                    T anchor = find(type, q.afterId()).orElse(null);
+                    T anchor = find(type, pageQuery.afterId()).orElse(null);
                     if (anchor == null
-                            || (q.ownerId() != null && !anchor.ownerId().equals(q.ownerId()))
-                            || (q.merchantId() != null && !anchor.merchantId().equals(q.merchantId()))
-                            || (q.state() != null && !anchor.state().equals(q.state())))
+                            || (pageQuery.ownerId() != null && !anchor.ownerId().equals(pageQuery.ownerId()))
+                            || (pageQuery.merchantId() != null && !anchor.merchantId().equals(pageQuery.merchantId()))
+                            || (pageQuery.state() != null && !anchor.state().equals(pageQuery.state())))
                         return new NewestPage<>(List.of(), null);
-                    cursorTs = updatedAt.getOrDefault(key(type, q.afterId()), 0L);
-                    cursorId = q.afterId();
+                    cursorTs = updatedAt.getOrDefault(key(type, pageQuery.afterId()), 0L);
+                    cursorId = pageQuery.afterId();
                 }
             }
             final Long resolvedCursorTs = cursorTs;
             final String resolvedCursorId = cursorId;
             var entries = data.values().stream().filter(type::isInstance).map(type::cast)
-                    .filter(a -> q.ownerId() == null || a.ownerId().equals(q.ownerId()))
-                    .filter(a -> q.merchantId() == null || a.merchantId().equals(q.merchantId()))
-                    .filter(a -> q.state() == null || a.state().equals(q.state()))
+                    .filter(a -> pageQuery.ownerId() == null || a.ownerId().equals(pageQuery.ownerId()))
+                    .filter(a -> pageQuery.merchantId() == null || a.merchantId().equals(pageQuery.merchantId()))
+                    .filter(a -> pageQuery.state() == null || a.state().equals(pageQuery.state()))
                     .filter(a -> {
                         if (resolvedCursorTs == null)
                             return true;
@@ -113,66 +113,66 @@ public class MemoryUnitOfWork implements UnitOfWork {
                     .sorted(Comparator.<T>comparingLong(a -> updatedAt.getOrDefault(key(type, a.id()), 0L))
                             .reversed()
                             .thenComparing(Aggregate::id))
-                    .limit(q.limit())
+                    .limit(pageQuery.limit())
                     .map(a -> new NewestEntry<>(a, updatedAt.getOrDefault(key(type, a.id()), 0L)))
                     .toList();
-            String nextCursor = entries.size() < q.limit() || entries.isEmpty()
+            String nextCursor = entries.size() < pageQuery.limit() || entries.isEmpty()
                     ? null
                     : entries.get(entries.size() - 1).cursor();
             return new NewestPage<>(entries, nextCursor);
         }
-        public List<String> searchCatalogIds(CatalogQuery q) {
-            String kw = q.keyword() == null ? null : q.keyword().toLowerCase(Locale.ROOT);
+        public List<String> searchCatalogIds(CatalogQuery catalogQuery) {
+            String kw = catalogQuery.keyword() == null ? null : catalogQuery.keyword().toLowerCase(Locale.ROOT);
             return data.values().stream().filter(Listing.class::isInstance).map(Listing.class::cast)
                     .filter(l -> l.state().equals("PUBLISHED"))
-                    .filter(l -> q.afterId() == null || l.id().compareTo(q.afterId()) > 0)
-                    .filter(l -> q.scene() == null || l.scene().equals(q.scene()))
-                    .filter(l -> q.merchantId() == null || l.merchantId().equals(q.merchantId()))
-                    .filter(l -> {
-                        var m = find(Merchant.class, l.merchantId()).orElse(null);
+                    .filter(l -> catalogQuery.afterId() == null || l.id().compareTo(catalogQuery.afterId()) > 0)
+                    .filter(l -> catalogQuery.scene() == null || l.scene().equals(catalogQuery.scene()))
+                    .filter(l -> catalogQuery.merchantId() == null || l.merchantId().equals(catalogQuery.merchantId()))
+                    .filter(listing -> {
+                        var m = find(Merchant.class, listing.merchantId()).orElse(null);
                         if (m == null || !m.state().equals("ACTIVE"))
                             return false;
-                        if (l.scene().equals("CLEARANCE")) {
-                            if (q.spuId() != null)
+                        if (listing.scene().equals("CLEARANCE")) {
+                            if (catalogQuery.spuId() != null)
                                 return false;
-                            var lot = find(ClearanceLot.class, l.targetId()).orElse(null);
-                            if (lot == null || !q.activeAt().isBefore(lot.expiresAt()))
+                            var lot = find(ClearanceLot.class, listing.targetId()).orElse(null);
+                            if (lot == null || !catalogQuery.activeAt().isBefore(lot.expiresAt()))
                                 return false;
-                            if (q.category() != null && !lot.category().equals(q.category()))
+                            if (catalogQuery.category() != null && !lot.category().equals(catalogQuery.category()))
                                 return false;
-                            if (q.saleMode() != null && !lot.saleMode().equals(q.saleMode()))
+                            if (catalogQuery.saleMode() != null && !lot.saleMode().equals(catalogQuery.saleMode()))
                                 return false;
                             return kw == null || lot.title().toLowerCase(Locale.ROOT).contains(kw);
                         } else {
-                            if (q.saleMode() != null)
+                            if (catalogQuery.saleMode() != null)
                                 return false;
-                            var off = find(WholesaleOffer.class, l.targetId()).orElse(null);
+                            var off = find(WholesaleOffer.class, listing.targetId()).orElse(null);
                             if (off == null)
                                 return false;
-                            if (q.category() != null && !off.category().equals(q.category()))
+                            if (catalogQuery.category() != null && !off.category().equals(catalogQuery.category()))
                                 return false;
-                            if (q.spuId() != null && !off.spuId().equals(q.spuId()))
+                            if (catalogQuery.spuId() != null && !off.spuId().equals(catalogQuery.spuId()))
                                 return false;
                             return kw == null || off.title().toLowerCase(Locale.ROOT).contains(kw)
                                     || off.skuCode().toLowerCase(Locale.ROOT).contains(kw);
                         }
                     })
                     .sorted(Comparator.comparing(Listing::id))
-                    .limit(q.limit())
+                    .limit(catalogQuery.limit())
                     .map(Listing::id)
                     .toList();
         }
-        public void save(Aggregate a, long expected) {
+        public void save(Aggregate aggregate, long expected) {
             if (readOnly)
                 throw new UnsupportedOperationException("READ_ONLY_TRANSACTION");
-            String key = key(a.getClass(), a.id());
+            String key = key(aggregate.getClass(), aggregate.id());
             Aggregate old = data.get(key);
             if (expected == -1) {
-                BusinessException.require(old == null && a.version() == 0, "DUPLICATE_OR_BAD_INSERT");
+                BusinessException.require(old == null && aggregate.version() == 0, "DUPLICATE_OR_BAD_INSERT");
             } else
-                BusinessException.require(old != null && old.version() == expected && a.version() > expected,
+                BusinessException.require(old != null && old.version() == expected && aggregate.version() > expected,
                         "VERSION_CONFLICT");
-            data.put(key, a);
+            data.put(key, aggregate);
             updatedAt.put(key, nextUpdatedSeq());
         }
         public Optional<String> claimOwner(String ns, String key) {
