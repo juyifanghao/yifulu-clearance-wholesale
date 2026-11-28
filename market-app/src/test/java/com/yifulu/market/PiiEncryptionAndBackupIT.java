@@ -1181,6 +1181,9 @@ class PiiEncryptionAndBackupIT {
                     public byte[] read(String key) {
                         return store.read(key);
                     }
+                    public void deleteIfExists(String key) {
+                        store.deleteIfExists(key);
+                    }
                 };
                 new EvidenceCases(runtime.support, interruptedStore).upload(new Actor(args[0]), "interrupt-upload",
                         new Commands.EvidenceUpload("image/png", PNG_BASE64, "PRODUCT"));
