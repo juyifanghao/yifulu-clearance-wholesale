@@ -6,6 +6,7 @@ import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.types.*;
 import java.time.Clock;
 import java.util.*;
+import java.util.function.Function;
 import static com.yifulu.market.types.BusinessException.require;
 
 /** 统一解析平台、商家和动态角色授权；业务用例不得自行拼接权限判断。 */
@@ -39,6 +40,13 @@ public final class AccessPolicy {
 
     public void platformAny(ReadRepository tx, Actor actor, Set<String> permissions) {
         require(hasPlatformAny(tx, actor, permissions), "FORBIDDEN");
+    }
+
+    /** Caller holds the account lock. Keep the contributing role definitions stable through publication. */
+    void requirePlatformAnyForPublication(Repository tx, Actor actor, Set<String> permissions) {
+        var granted = dynamicPermissions(tx, actor.userId(), "PLATFORM", "",
+                roleId -> tx.findForUpdate(RoleDefinition.class, roleId));
+        require(permissions.stream().anyMatch(granted::contains), "FORBIDDEN");
     }
 
     public boolean hasPlatformPermission(ReadRepository tx, Actor actor, String permission) {
@@ -243,14 +251,22 @@ public final class AccessPolicy {
     }
 
     private Set<String> dynamicPermissions(ReadRepository tx, String userId, String scopeType, String scopeId) {
+        return dynamicPermissions(tx, userId, scopeType, scopeId, roleId -> tx.find(RoleDefinition.class, roleId));
+    }
+
+    private Set<String> dynamicPermissions(ReadRepository tx, String userId, String scopeType, String scopeId,
+            Function<String, Optional<RoleDefinition>> loadRole) {
         var result = new TreeSet<String>();
         String prefix = scopeType.equals("PLATFORM") ? "platform." : "merchant.";
-        for (var binding : activeBindings(tx, userId, scopeType, scopeId)) {
-            var role = tx.find(RoleDefinition.class, binding.roleId());
+        var roleIds = new TreeSet<String>();
+        for (var binding : activeBindings(tx, userId, scopeType, scopeId))
+            roleIds.add(binding.roleId());
+        for (String roleId : roleIds) {
+            var role = loadRole.apply(roleId);
             if (role.isPresent()
                     && role.get().enabled()
                     && role.get().scopeType().equals(scopeType)
-                    && role.get().scopeId().equals(binding.scopeId())) {
+                    && role.get().scopeId().equals(scopeId)) {
                 for (String permission : role.get().permissions()) {
                     if (PermissionCatalog.ALL.contains(permission) && permission.startsWith(prefix)) {
                         result.add(permission);

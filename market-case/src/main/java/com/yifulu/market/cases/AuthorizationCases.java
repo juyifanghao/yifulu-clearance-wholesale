@@ -252,6 +252,9 @@ public final class AuthorizationCases {
         for (String code : desired) {
             require(PermissionCatalog.isPreset(scopeType, code), "INVALID_ROLE_CODE");
         }
+        // Bootstrap and legacy migration also replace bindings. Serialize them with invoice publication.
+        if (scopeType.equals("PLATFORM"))
+            tx.getForUpdate(UserAccount.class, userId);
         int changed = 0;
         Set<String> seen = new HashSet<>();
         String cursor = null;

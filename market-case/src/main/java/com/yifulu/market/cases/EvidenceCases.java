@@ -77,7 +77,8 @@ public final class EvidenceCases {
     private void authorizeUpload(Repository tx, Actor actor, String purpose) {
         caseSupport.lockActiveUser(tx, actor);
         if (purpose.equals("INVOICE"))
-            caseSupport.platformAny(tx, actor, Set.of("platform.payment.verify", "platform.reconciliation.read"));
+            caseSupport.access.requirePlatformAnyForPublication(tx, actor,
+                    Set.of("platform.payment.verify", "platform.reconciliation.read"));
     }
 
     private enum PublicationOutcome {
