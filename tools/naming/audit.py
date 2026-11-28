@@ -48,7 +48,12 @@ def maven_command():
 
 def resolved_classpath():
     reports = ROOT / "market-app/target/surefire-reports"
+    # A report predating a reactor dependency change cannot describe this checkout.
+    poms = [ROOT / "pom.xml", *ROOT.glob("market-*/pom.xml")]
+    latest_pom = max(pom.stat().st_mtime_ns for pom in poms)
     for report in sorted(reports.glob("TEST-*.xml")):
+        if report.stat().st_mtime_ns < latest_pom:
+            continue
         try:
             root = ET.parse(report)
         except ET.ParseError:
@@ -84,7 +89,7 @@ def audit_java(files):
 def severity(s):
     if not s["path"].startswith("market-") or "/src/main/" not in s["path"]:
         return ""
-    if s["kind"] not in {"LOCAL_VARIABLE", "FIELD", "PARAMETER", "BINDING_VARIABLE", "RESOURCE_VARIABLE"}:
+    if s["kind"] not in {"LOCAL_VARIABLE", "FIELD", "PARAMETER", "BINDING_VARIABLE", "RESOURCE_VARIABLE", "EXCEPTION_PARAMETER"}:
         return ""
     if len(s["name"]) != 1 or int(s["uses"]) == 0:
         return ""

@@ -180,13 +180,13 @@ public final class WechatPaymentCases {
         WechatPayPort.PaymentFact fact;
         try {
             fact = port.query(paymentOrder.merchantId(), paymentOrder.payeeRef(), out(paymentOrder.id()));
-        } catch (BusinessException e) {
-            if (simulator() && e.code().equals("WECHAT_HTTP_404")) {
+        } catch (BusinessException paymentQueryFailure) {
+            if (simulator() && paymentQueryFailure.code().equals("WECHAT_HTTP_404")) {
                 ((WechatPaySimulatorPort) port).sealUncreatedClosed(paymentOrder.merchantId(), paymentOrder.payeeRef(),
                         out(paymentOrder.id()),
                         paymentOrder.amountCents());
                 fact = port.query(paymentOrder.merchantId(), paymentOrder.payeeRef(), out(paymentOrder.id()));
-            } else if (!simulator() && e.code().equals("WECHAT_HTTP_404")) {
+            } else if (!simulator() && paymentQueryFailure.code().equals("WECHAT_HTTP_404")) {
                 var currentSnap = caseSupport.uow.readOnly(tx -> tx.get(PaymentOrder.class, paymentOrder.id()));
                 if (currentSnap.state().equals("SUCCEEDED"))
                     return caseSupport.uow.readOnly(tx -> tx.get(TradeOrder.class, paymentOrder.orderId()));
@@ -208,7 +208,7 @@ public final class WechatPaymentCases {
                     return closeUncreatedVerified(paymentOrder);
                 }
             } else
-                throw e;
+                throw paymentQueryFailure;
         }
         if (fact.tradeState().equals("SUCCESS")) {
             applyPayment(fact);
@@ -350,7 +350,7 @@ public final class WechatPaymentCases {
         // 同一 out_refund_no 的重复请求为同一退款意图；超时后仍不更换单号。
         try {
             return applyRefund(port.refund(request));
-        } catch (BusinessException e) {
+        } catch (BusinessException refundSubmissionFailure) {
             caseSupport.uow.transact(tx -> {
                 var current = tx.getForUpdate(RefundOrder.class, refundOrder.id());
                 if (!current.state().equals("SUCCEEDED") && !current.state().equals("UNKNOWN")
@@ -361,7 +361,7 @@ public final class WechatPaymentCases {
                 }
                 return null;
             });
-            throw e;
+            throw refundSubmissionFailure;
         }
     }
     private RefundOrder applyRefund(WechatPayPort.RefundFact refundFact) {

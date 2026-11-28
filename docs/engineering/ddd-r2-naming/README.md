@@ -2,7 +2,7 @@
 
 ## 主线重放（36e51c6）
 
-以包含 #76、#81、#82、#84、#87、#88、#90 的主线业务实现为起点，重新解析构造器、字段、局部声明和实际引用，重放 181 项。供应商派单付款、退款方法中的 `s/a` 分别对应 `caseSupport/recordingActor`。对账、微信补偿、发货登记及供应商派单的实现保留各自已合并的拆分。下文的旧位置和数量描述原切片。
+以包含 #76、#81、#82、#84、#87、#88、#90 的主线业务实现为起点，重新解析构造器、字段、局部声明和实际引用，重放 181 项。供应商派单付款、退款方法中的 `s/a` 分别对应 `caseSupport/recordingActor`。对账、微信补偿、发货登记及供应商派单的实现保留各自已合并的拆分。另经独立复核，门禁纳入异常参数，微信支付查询与退款提交的两个跨段落异常分别命名为 `paymentQueryFailure` 和 `refundSubmissionFailure`。下文的旧位置和数量描述原切片。
 
 #76 已合入的 `PaymentCapture.canConfirmReservation(TradeOrder, StockReservation, Instant)` 同时核对订单与库存预留。主线改名前扫描已经包含 `payment -> trade` 和 `payment -> inventory`；两条有向边列入门禁基线，其余新增边仍须评审。
 
