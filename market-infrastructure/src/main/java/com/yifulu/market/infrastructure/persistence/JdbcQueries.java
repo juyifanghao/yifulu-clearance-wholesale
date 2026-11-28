@@ -1,0 +1,269 @@
+package com.yifulu.market.infrastructure.persistence;
+import com.yifulu.market.domain.shared.*;
+import com.yifulu.market.domain.shared.Repository.CatalogQuery;
+import com.yifulu.market.domain.shared.Repository.Query;
+import java.sql.*;
+import java.util.*;
+import static com.yifulu.market.infrastructure.persistence.JdbcUnitOfWork.sqlError;
+
+class JdbcQueries implements ReadRepository {
+    final Connection connection;
+    final JdbcSnapshotMapper snapshots;
+
+    JdbcQueries(Connection connection, JdbcSnapshotMapper snapshots) {
+        this.connection = connection;
+        this.snapshots = snapshots;
+    }
+
+    @Override
+    public <T extends Aggregate> Optional<T> find(Class<T> type, String id) {
+        return selectById(type, id, false);
+    }
+    final <T extends Aggregate> Optional<T> selectById(Class<T> type, String id, boolean forUpdate) {
+        String typeName = AggregateTypes.name(type);
+        String sql = "SELECT payload FROM aggregate_snapshot WHERE aggregate_type=? AND aggregate_id=?"
+                + (forUpdate ? " FOR UPDATE" : "");
+        try (var p = connection.prepareStatement(sql)) {
+            p.setString(1, typeName);
+            p.setString(2, id);
+            try (var r = p.executeQuery()) {
+                return r.next()
+                        ? Optional.of(snapshots.decode(type, typeName, id, r.getString(1)))
+                        : Optional.empty();
+            }
+        } catch (SQLException e) {
+            throw sqlError(e);
+        }
+    }
+    @Override
+    public <T extends Aggregate> Map<String, T> findAll(Class<T> type, Collection<String> ids) {
+        String typeName = AggregateTypes.name(type);
+        if (ids == null || ids.isEmpty())
+            return Map.of();
+        var uniqueIds = new ArrayList<String>();
+        var seen = new HashSet<String>();
+        for (String id : ids) {
+            if (id != null && !id.isBlank() && seen.add(id))
+                uniqueIds.add(id);
+        }
+        if (uniqueIds.isEmpty())
+            return Map.of();
+        var fetched = new HashMap<String, T>(uniqueIds.size());
+        for (int start = 0; start < uniqueIds.size(); start += 200) {
+            List<String> chunk = uniqueIds.subList(start, Math.min(start + 200, uniqueIds.size()));
+            String placeholders = String.join(",", Collections.nCopies(chunk.size(), "?"));
+            String sql = "SELECT aggregate_id, payload FROM aggregate_snapshot WHERE aggregate_type=? AND aggregate_id IN ("
+                    + placeholders + ")";
+            try (var p = connection.prepareStatement(sql)) {
+                p.setString(1, typeName);
+                for (int i = 0; i < chunk.size(); i++)
+                    p.setString(i + 2, chunk.get(i));
+                try (var r = p.executeQuery()) {
+                    while (r.next()) {
+                        String rowId = r.getString(1);
+                        fetched.put(rowId, snapshots.decode(type, typeName, rowId, r.getString(2)));
+                    }
+                }
+            } catch (SQLException e) {
+                throw sqlError(e);
+            }
+        }
+        var ordered = new LinkedHashMap<String, T>(fetched.size());
+        for (String id : uniqueIds) {
+            T val = fetched.get(id);
+            if (val != null)
+                ordered.put(id, val);
+        }
+        return Collections.unmodifiableMap(ordered);
+    }
+    @Override
+    public <T extends Aggregate> List<T> query(Class<T> type, Query q) {
+        String typeName = AggregateTypes.name(type);
+        StringBuilder sql = new StringBuilder(
+                "SELECT aggregate_id, payload FROM aggregate_snapshot WHERE aggregate_type=?");
+        var args = new ArrayList<String>();
+        args.add(typeName);
+        if (q.ownerId() != null) {
+            sql.append(" AND owner_id=?");
+            args.add(q.ownerId());
+        }
+        if (q.merchantId() != null) {
+            sql.append(" AND merchant_id=?");
+            args.add(q.merchantId());
+        }
+        if (q.state() != null) {
+            sql.append(" AND aggregate_state=?");
+            args.add(q.state());
+        }
+        if (q.afterId() != null) {
+            sql.append(" AND aggregate_id>?");
+            args.add(q.afterId());
+        }
+        sql.append(" ORDER BY aggregate_id LIMIT ?");
+        try (var p = connection.prepareStatement(sql.toString())) {
+            for (int i = 0; i < args.size(); i++)
+                p.setString(i + 1, args.get(i));
+            p.setInt(args.size() + 1, q.limit());
+            try (var r = p.executeQuery()) {
+                var out = new ArrayList<T>();
+                while (r.next())
+                    out.add(snapshots.decode(type, typeName, r.getString(1), r.getString(2)));
+                return out;
+            }
+        } catch (SQLException e) {
+            throw sqlError(e);
+        }
+    }
+    @Override
+    public <T extends Aggregate> List<T> queryNewest(Class<T> type, Query q) {
+        return queryNewestPage(type, q).items();
+    }
+    @Override
+    public <T extends Aggregate> NewestPage<T> queryNewestPage(Class<T> type, Query q) {
+        String typeName = AggregateTypes.name(type);
+        Long cursorUpdatedAtMs = null;
+        String cursorId = null;
+        if (q.afterId() != null) {
+            var composite = CompositeCursor.tryParse(q.afterId());
+            if (composite.isPresent()) {
+                cursorUpdatedAtMs = composite.get().updatedAtMs();
+                cursorId = composite.get().aggregateId();
+            } else {
+                StringBuilder cSql = new StringBuilder(
+                        "SELECT updated_at_ms FROM aggregate_snapshot WHERE aggregate_type=? AND aggregate_id=?");
+                var cArgs = new ArrayList<Object>();
+                cArgs.add(typeName);
+                cArgs.add(q.afterId());
+                if (q.ownerId() != null) {
+                    cSql.append(" AND owner_id=?");
+                    cArgs.add(q.ownerId());
+                }
+                if (q.merchantId() != null) {
+                    cSql.append(" AND merchant_id=?");
+                    cArgs.add(q.merchantId());
+                }
+                if (q.state() != null) {
+                    cSql.append(" AND aggregate_state=?");
+                    cArgs.add(q.state());
+                }
+                try (var cp = connection.prepareStatement(cSql.toString())) {
+                    for (int i = 0; i < cArgs.size(); i++)
+                        cp.setObject(i + 1, cArgs.get(i));
+                    try (var cr = cp.executeQuery()) {
+                        if (!cr.next())
+                            return new NewestPage<>(List.of(), null);
+                        cursorUpdatedAtMs = cr.getLong(1);
+                        cursorId = q.afterId();
+                    }
+                } catch (SQLException e) {
+                    throw sqlError(e);
+                }
+            }
+        }
+        StringBuilder sql = new StringBuilder(
+                "SELECT aggregate_id, payload, updated_at_ms FROM aggregate_snapshot WHERE aggregate_type=?");
+        var args = new ArrayList<Object>();
+        args.add(typeName);
+        if (q.ownerId() != null) {
+            sql.append(" AND owner_id=?");
+            args.add(q.ownerId());
+        }
+        if (q.merchantId() != null) {
+            sql.append(" AND merchant_id=?");
+            args.add(q.merchantId());
+        }
+        if (q.state() != null) {
+            sql.append(" AND aggregate_state=?");
+            args.add(q.state());
+        }
+        if (cursorUpdatedAtMs != null) {
+            sql.append(" AND updated_at_ms<=? AND (updated_at_ms<? OR aggregate_id>?)");
+            args.add(cursorUpdatedAtMs);
+            args.add(cursorUpdatedAtMs);
+            args.add(cursorId);
+        }
+        sql.append(" ORDER BY updated_at_ms DESC, aggregate_id ASC LIMIT ?");
+        args.add(q.limit());
+        try (var p = connection.prepareStatement(sql.toString())) {
+            for (int i = 0; i < args.size(); i++)
+                p.setObject(i + 1, args.get(i));
+            try (var r = p.executeQuery()) {
+                var entries = new ArrayList<NewestEntry<T>>();
+                while (r.next()) {
+                    T decoded = snapshots.decode(type, typeName, r.getString(1), r.getString(2));
+                    entries.add(new NewestEntry<>(decoded, r.getLong(3)));
+                }
+                String nextCursor = entries.size() < q.limit() || entries.isEmpty()
+                        ? null
+                        : entries.get(entries.size() - 1).cursor();
+                return new NewestPage<>(List.copyOf(entries), nextCursor);
+            }
+        } catch (SQLException e) {
+            throw sqlError(e);
+        }
+    }
+    @Override
+    public List<String> searchCatalogIds(CatalogQuery q) {
+        StringBuilder sql = new StringBuilder(
+                "SELECT listing_id FROM catalog_projection WHERE listing_state='PUBLISHED' AND merchant_state='ACTIVE' AND (expires_at_ms IS NULL OR expires_at_ms>?)");
+        var args = new ArrayList<Object>();
+        args.add(q.activeAt().toEpochMilli());
+        if (q.scene() != null) {
+            sql.append(" AND scene=?");
+            args.add(q.scene());
+        }
+        if (q.category() != null) {
+            sql.append(" AND category=?");
+            args.add(q.category());
+        }
+        if (q.merchantId() != null) {
+            sql.append(" AND merchant_id=?");
+            args.add(q.merchantId());
+        }
+        if (q.spuId() != null) {
+            sql.append(" AND spu_id=?");
+            args.add(q.spuId());
+        }
+        if (q.saleMode() != null) {
+            sql.append(" AND sale_mode=?");
+            args.add(q.saleMode());
+        }
+        if (q.keyword() != null) {
+            String escaped = "%" + q.keyword().replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%";
+            sql.append(" AND (title LIKE ? ESCAPE '!' OR sku_code LIKE ? ESCAPE '!')");
+            args.add(escaped);
+            args.add(escaped);
+        }
+        if (q.afterId() != null) {
+            sql.append(" AND listing_id>?");
+            args.add(q.afterId());
+        }
+        sql.append(" ORDER BY listing_id LIMIT ?");
+        args.add(q.limit());
+        try (var p = connection.prepareStatement(sql.toString())) {
+            for (int i = 0; i < args.size(); i++)
+                p.setObject(i + 1, args.get(i));
+            try (var r = p.executeQuery()) {
+                var out = new ArrayList<String>();
+                while (r.next())
+                    out.add(r.getString(1));
+                return out;
+            }
+        } catch (SQLException e) {
+            throw sqlError(e);
+        }
+    }
+    @Override
+    public Optional<String> claimOwner(String ns, String key) {
+        String sql = "SELECT owner_id FROM unique_claim WHERE claim_namespace=? AND claim_key=?";
+        try (var p = connection.prepareStatement(sql)) {
+            p.setString(1, ns);
+            p.setString(2, key);
+            try (var r = p.executeQuery()) {
+                return r.next() ? Optional.of(r.getString(1)) : Optional.empty();
+            }
+        } catch (SQLException e) {
+            throw sqlError(e);
+        }
+    }
+}
