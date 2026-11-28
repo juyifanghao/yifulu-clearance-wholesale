@@ -308,6 +308,13 @@ public final class CoreVerification {
             var first = router.handle(request);
             eq(first.status(), 200);
             var prior = (Map<?, ?>) f.json.parse(new String(first.body(), java.nio.charset.StandardCharsets.UTF_8));
+            var metadata = (Map<?, ?>) prior.get("data");
+            eq(metadata.keySet(),
+                    Set.of("id", "version", "ownerId", "mediaType", "sha256", "sizeBytes", "purpose", "createdAt"));
+            eq(metadata.get("ownerId"), account.userId());
+            eq(metadata.get("mediaType"), "application/pdf");
+            eq(metadata.get("purpose"), "INVOICE");
+            eq(metadata.get("sha256"), f.get(Evidence.class, (String) metadata.get("id")).sha256());
             var allowed = router.handle(request);
             eq(allowed.status(), 200);
             var replay = (Map<?, ?>) f.json.parse(new String(allowed.body(), java.nio.charset.StandardCharsets.UTF_8));
