@@ -59,6 +59,8 @@ public final class ApiRouter {
     }
 
     private final CaseSupport s;
+    private final PlatformMaintenanceCases maintenance;
+    private final ReconciliationCases reconciliation;
     private final IdentityCases identity;
     private final FulfillmentCases fulfillment;
     private final SupplierCases suppliers;
@@ -129,6 +131,8 @@ public final class ApiRouter {
     public ApiRouter(CaseSupport s, IdentityCases identity, FulfillmentCases fulfillment, SupplierCases suppliers,
             EvidenceCases evidenceCases, QueryFacade queries, ReliabilityJobs jobs, CommandCatalog catalog) {
         this.s = s;
+        this.maintenance = new PlatformMaintenanceCases(s);
+        this.reconciliation = new ReconciliationCases(s);
         this.identity = identity;
         this.fulfillment = fulfillment;
         this.suppliers = suppliers;
@@ -274,11 +278,7 @@ public final class ApiRouter {
             }
             Actor actor = identity.authenticate(auth.substring(7));
             actorRef[0] = actor.userId();
-            s.uow.readOnly(tx -> {
-                s.user(tx, actor);
-                s.platform(tx, actor, "platform.reconciliation.read");
-                return null;
-            });
+            reconciliation.requireReconciliationAccess(actor);
             reconcileLimits.acquire(actor.userId(), RECONCILE_LIMIT_PER_MIN);
             reconcileIpLimits.acquire(normalizeIpKey(clientIp), RECONCILE_IP_LIMIT_PER_MIN);
             return Optional.empty();
@@ -620,10 +620,7 @@ public final class ApiRouter {
                 return completeSuccess(r, actorId, requestId, startNanos, ok(out, requestId));
             }
             if (r.method().equals("POST") && r.path().equals("/api/admin/run-jobs")) {
-                s.uow.readOnly(tx -> {
-                    s.role(tx, actor, "ADMIN");
-                    return null;
-                });
+                maintenance.requireAdministrator(actor);
                 return completeSuccess(r, actorId, requestId, startNanos,
                         ok(Map.of("expiredOrders", jobs.expire(), "deliveredEvents", jobs.dispatch(), "wechatSweep",
                                 wechat != null
@@ -636,12 +633,7 @@ public final class ApiRouter {
                                 requestId));
             }
             if (r.method().equals("GET") && r.path().equals("/api/admin/pii-encryption-status")) {
-                s.uow.readOnly(tx -> {
-                    s.user(tx, actor);
-                    s.role(tx, actor, "ADMIN");
-                    return null;
-                });
-                var st = s.uow.piiEncryptionStatus();
+                var st = maintenance.encryptionStatus(actor);
                 var out = new LinkedHashMap<String, Object>(8);
                 out.put("sensitiveTypeCount", st.sensitiveTypeCount());
                 out.put("unencryptedCount", st.unencryptedCount());
@@ -652,45 +644,15 @@ public final class ApiRouter {
                 return completeSuccess(r, actorId, requestId, startNanos, ok(out, requestId));
             }
             if (r.method().equals("POST") && r.path().equals("/api/admin/reencrypt-pii")) {
-                s.uow.readOnly(tx -> {
-                    s.user(tx, actor);
-                    s.role(tx, actor, "ADMIN");
-                    return null;
-                });
+                maintenance.requireAdministrator(actor);
                 int batchLimit = parseReencryptBatchLimit(r);
-                int reencrypted = s.uow.reencryptSensitiveAggregates(batchLimit);
-                var st = s.uow.piiEncryptionStatus();
-                String activeKeyId = st.activeKeyId();
-                long remainingUnencrypted = st.unencryptedCount();
-                long remainingStaleKey = st.staleKeyCount();
-                s.uow.transact(tx -> {
-                    tx.save(new com.yifulu.market.domain.operations.Records.AuditEntry(
-                            s.id("audit"),
-                            0,
-                            actor.userId(),
-                            "",
-                            "ReencryptSensitiveAggregates",
-                            "AggregateSnapshot",
-                            activeKeyId,
-                            "batchLimit=" + batchLimit + ",reencrypted=" + reencrypted
-                                    + ",remainingUnencrypted=" + remainingUnencrypted
-                                    + ",remainingStaleKey=" + remainingStaleKey,
-                            s.now()), -1);
-                    return null;
-                });
-                s.log.info("security.pii.reencrypted", Map.of(
-                        "actorId", actor.userId(),
-                        "batchLimit", batchLimit,
-                        "reencrypted", reencrypted,
-                        "activeKeyId", activeKeyId,
-                        "remainingUnencrypted", remainingUnencrypted,
-                        "remainingStaleKey", remainingStaleKey));
+                var rotation = maintenance.reencrypt(actor, batchLimit);
                 var out = new LinkedHashMap<String, Object>(8);
-                out.put("reencrypted", reencrypted);
-                out.put("activeKeyId", activeKeyId);
-                out.put("batchLimit", batchLimit);
-                out.put("remainingUnencrypted", remainingUnencrypted);
-                out.put("remainingStaleKey", remainingStaleKey);
+                out.put("reencrypted", rotation.reencrypted());
+                out.put("activeKeyId", rotation.activeKeyId());
+                out.put("batchLimit", rotation.batchLimit());
+                out.put("remainingUnencrypted", rotation.remainingUnencrypted());
+                out.put("remainingStaleKey", rotation.remainingStaleKey());
                 return completeSuccess(r, actorId, requestId, startNanos, ok(out, requestId));
             }
             throw new BusinessException("NOT_FOUND");
@@ -836,8 +798,7 @@ public final class ApiRouter {
         if (queryVal != null && bodyVal != null && !queryVal.equals(bodyVal)) {
             throw new IllegalArgumentException("Conflicting batchLimit in query and body");
         }
-        int raw = bodyVal != null ? bodyVal : (queryVal != null ? queryVal : 200);
-        return Math.max(1, Math.min(1000, raw));
+        return bodyVal != null ? bodyVal : (queryVal != null ? queryVal : 200);
     }
 
     private static Response withRequestId(Response res, String requestId) {

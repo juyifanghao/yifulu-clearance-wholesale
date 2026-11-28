@@ -19,6 +19,14 @@ public final class ReconciliationCases {
     public ReconciliationCases(CaseSupport support) {
         this.caseSupport = support;
     }
+    public void requireReconciliationAccess(Actor actor) {
+        caseSupport.uow.readOnly(tx -> {
+            caseSupport.user(tx, actor);
+            caseSupport.platform(tx, actor, "platform.reconciliation.read");
+            return null;
+        });
+    }
+
     public Reconciliation reconcile(Actor actor, String idempotencyKey, Commands.Reconcile command) {
         Checks.text(idempotencyKey, "IDEMPOTENCY_KEY", 100);
         require(command != null, "INVALID_RECONCILE_REQUEST");
