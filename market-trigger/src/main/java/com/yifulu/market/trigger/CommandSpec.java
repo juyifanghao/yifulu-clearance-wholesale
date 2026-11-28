@@ -2,6 +2,8 @@ package com.yifulu.market.trigger;
 
 import com.yifulu.market.api.dto.HttpData;
 import com.yifulu.market.domain.shared.Actor;
+import com.yifulu.market.types.BusinessException;
+import com.yifulu.market.types.Codec;
 import java.util.function.Function;
 
 /** The case enforces access. The response projection runs after execution or receipt replay. */
@@ -48,6 +50,20 @@ public final class CommandSpec<C> {
 
     public Class<C> type() {
         return type;
+    }
+
+    C decodeRequest(Codec codec, String body) {
+        if (type == publishedType)
+            return codec.decode(body, type);
+        Object fields = codec.parse(body);
+        try {
+            return codec.convert(fields, type);
+        } catch (BusinessException dtoError) {
+            // A later wire error can mask an earlier nested constructor error in the published contract.
+            // Check that order only on rejection. A successful legacy conversion cannot admit the request.
+            codec.convert(fields, publishedType);
+            throw dtoError;
+        }
     }
 
     /** Historical schema identity and command-registry javaType; HTTP decoding uses type(). */

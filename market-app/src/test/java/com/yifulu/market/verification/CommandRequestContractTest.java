@@ -1,5 +1,6 @@
 package com.yifulu.market.verification;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yifulu.market.api.Transport.Request;
 import com.yifulu.market.cases.Commands;
 import com.yifulu.market.domain.catalog.ClearanceLot;
@@ -14,6 +15,8 @@ import java.lang.reflect.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import static com.yifulu.market.verification.CoreVerification.*;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -239,6 +242,35 @@ class CommandRequestContractTest {
                     "{\"expectedVersion\":0,\"priceCents\":1,\"negotiable\":true,\"deliveryFeeCents\":0,\"disclosure\":{\"condition\":\"INVALID\"}}",
                     "INVALID_CONDITION");
             assertEquals(receipts, f.count(CommandReceipt.class));
+        }
+    }
+
+    record ErrorPair(String route, Map<String, Object> body, Map<String, Object> repairFirst,
+            Map<String, Object> repairSecond, String firstCode, String secondCode) {
+        Map<String, Object> repaired(Map<String, Object> patch) {
+            var result = new LinkedHashMap<>(body);
+            result.putAll(patch);
+            return result;
+        }
+    }
+
+    static ErrorPair[] doubleFaults() throws Exception {
+        try (var stream = CommandRequestContractTest.class.getResourceAsStream("/request-contracts/dual-errors.json")) {
+            assertNotNull(stream);
+            return new ObjectMapper().readValue(stream, ErrorPair[].class);
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource("doubleFaults")
+    void reportsHistoricalFirstErrorWhenTwoFieldsAreInvalid(ErrorPair pair) {
+        try (var f = new Fixture()) {
+            var http = new Http(f);
+            long before = f.count(CommandReceipt.class);
+            http.rejected(pair.route(), f.json.encode(pair.body()), pair.firstCode());
+            http.rejected(pair.route(), f.json.encode(pair.repaired(pair.repairFirst())), pair.secondCode());
+            http.rejected(pair.route(), f.json.encode(pair.repaired(pair.repairSecond())), pair.firstCode());
+            assertEquals(before, f.count(CommandReceipt.class));
         }
     }
 }

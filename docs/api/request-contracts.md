@@ -22,4 +22,20 @@
 
 测试资源 `request-contracts/e347345-checkout-preview.json` 保留了父提交 `e347345` 通过 HTTP 首次执行时的合成请求、幂等键和原始回执。回归测试直接导入这份回执，使用含空白和省略字段的原始请求重放，并用同键修改数量验证 409。
 
-多处输入同时无效时，严格 DTO 解码先于领域构造器校验。例如 `clearance.revise` 同时传入无效的 `disclosure.condition` 和 `deliveryMethods`，旧入口先返回 `INVALID_CONDITION`，新入口先返回 `INVALID_DELIVERY`。两者均为 HTTP 422，均在调用 Case 之前拒绝请求。
+## 多处输入同时无效时的首错
+
+映射入口只解析一次 JSON。DTO 转换成功时，Trigger 继续构造原 Case 命令。DTO 转换报错时，Trigger 对同一份已解析字段执行历史类型的严格转换，让较早的嵌套值错误仍能优先返回。如果历史转换成功，入口仍返回 DTO 的拒绝原因。此路径不调用 Case。
+
+以下各行均由旧版 `e347345` 的 HTTP 路由实测。回归测试对每行发送三次请求：双错并存、只修第一处、只修第二处。三次均应返回 422，最后一次再次返回第一处错误，回执数保持不变。样本存于 `request-contracts/dual-errors.json`。
+
+| 命令 | 同时无效的两处输入（按历史校验顺序） | 双错首码 | 修正第一处后的错误码 |
+| --- | --- | --- | --- |
+| `merchant.review` | approve 类型、sellerType 枚举 | `JSON_EXPECTED_BOOLEAN` | `INVALID_SELLER_TYPE` |
+| `merchant.sellerType` | sellerType 枚举、reason 类型 | `INVALID_SELLER_TYPE` | `JSON_EXPECTED_STRING` |
+| `category.save` | scenes 枚举、sortOrder 类型 | `INVALID_SCENE` | `JSON_INTEGER_REQUIRED` |
+| `clearance.create` | 资产行 quantity 为零、expiresAt 格式 | `INVALID_QUANTITY` | `INVALID_INSTANT` |
+| `clearance.revise` | disclosure.condition 枚举、deliveryMethods 枚举 | `INVALID_CONDITION` | `INVALID_DELIVERY` |
+| `wholesale.create` | 阶梯 unitPriceCents 为零、fulfillmentMode 枚举 | `PRICE_MUST_BE_POSITIVE` | `INVALID_FULFILLMENT_MODE` |
+| `wholesale.revise` | deliveryMethods 枚举、fulfillmentMode 枚举 | `INVALID_DELIVERY` | `INVALID_FULFILLMENT_MODE` |
+| `wholesale.reprice` | 第一个阶梯 unitPriceCents 为零、第二个阶梯 threshold 类型 | `PRICE_MUST_BE_POSITIVE` | `JSON_INTEGER_REQUIRED` |
+| `checkout.preview` | 快递地址为空、fromCart 类型 | `INVALID_ADDRESS` | `JSON_EXPECTED_BOOLEAN` |

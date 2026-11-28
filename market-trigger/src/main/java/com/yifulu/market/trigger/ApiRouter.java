@@ -619,7 +619,7 @@ public final class ApiRouter {
                     reconcileLimits.acquire(actor.userId(), RECONCILE_LIMIT_PER_MIN);
                     reconcileIpLimits.acquire(normalizeIpKey(r.remoteAddress()), RECONCILE_IP_LIMIT_PER_MIN);
                 }
-                Object payload = s.codec.decode(r.body(), handler.type());
+                Object payload = handler.decodeRequest(s.codec, r.body());
                 if (cmdName.equals("shipment.pickup")) {
                     if (!(payload instanceof Commands.Pickup pickupCmd))
                         throw new IllegalArgumentException("Missing pickup payload");
