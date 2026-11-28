@@ -1,6 +1,8 @@
 package com.yifulu.market;
 
 import com.tngtech.archunit.core.importer.ImportOption;
+import static com.tngtech.archunit.core.domain.JavaClass.Predicates.equivalentTo;
+import static com.tngtech.archunit.core.domain.JavaClass.Predicates.resideInAnyPackage;
 import com.tngtech.archunit.junit.AnalyzeClasses;
 import com.tngtech.archunit.junit.ArchTest;
 import com.tngtech.archunit.lang.ArchRule;
@@ -8,6 +10,9 @@ import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.domain.shared.AggregateCode;
+import com.yifulu.market.domain.shared.ReadRepository;
+import com.yifulu.market.domain.shared.Repository;
+import com.yifulu.market.domain.shared.UnitOfWork;
 
 @AnalyzeClasses(packages = "com.yifulu.market", importOptions = ImportOption.DoNotIncludeTests.class)
 class ArchitectureTest {
@@ -26,7 +31,10 @@ class ArchitectureTest {
     @ArchTest
     static final ArchRule value_objects_do_not_access_repositories_or_ports = noClasses()
             .that().resideInAPackage("..domain.*.model.valobj..")
-            .should().dependOnClassesThat().resideInAnyPackage("..adapter.repository..", "..adapter.port..");
+            .should().dependOnClassesThat(resideInAnyPackage("..adapter.repository..", "..adapter.port..")
+                    .or(equivalentTo(ReadRepository.class))
+                    .or(equivalentTo(Repository.class))
+                    .or(equivalentTo(UnitOfWork.class)));
 
     @ArchTest
     static final ArchRule domain_is_framework_free = noClasses()
