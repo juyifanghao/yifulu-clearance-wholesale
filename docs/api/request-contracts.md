@@ -20,4 +20,6 @@
 
 `CommandRequestContractTest` 递归比对注册请求的字段、类型、集合和枚举，并通过同一 HTTP 路由复用 9 个原 Case 回执。新执行的结算预览还覆盖缺省字段、规范化后的同键重放及修改数量后的幂等冲突。
 
+测试资源 `request-contracts/e347345-checkout-preview.json` 保留了父提交 `e347345` 通过 HTTP 首次执行时的合成请求、幂等键和原始回执。回归测试直接导入这份回执，使用含空白和省略字段的原始请求重放，并用同键修改数量验证 409。
+
 多处输入同时无效时，严格 DTO 解码先于领域构造器校验。例如 `clearance.revise` 同时传入无效的 `disclosure.condition` 和 `deliveryMethods`，旧入口先返回 `INVALID_CONDITION`，新入口先返回 `INVALID_DELIVERY`。两者均为 HTTP 422，均在调用 Case 之前拒绝请求。

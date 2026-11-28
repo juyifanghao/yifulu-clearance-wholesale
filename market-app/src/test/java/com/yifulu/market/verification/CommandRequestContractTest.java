@@ -181,6 +181,34 @@ class CommandRequestContractTest {
     }
 
     @Test
+    void replaysFrozenHttpReceiptFromE347345AndRejectsChangedQuantity() throws Exception {
+        try (var f = new Fixture();
+                var stream = getClass().getResourceAsStream("/request-contracts/e347345-checkout-preview.json")) {
+            assertNotNull(stream);
+            var sample = (Map<?, ?>) f.json.parse(new String(stream.readAllBytes(), StandardCharsets.UTF_8));
+            var receipt = f.json.convert(sample.get("receipt"), CommandReceipt.class);
+            var key = (String) sample.get("key");
+            var wire = (String) sample.get("wire");
+            f.db.transact(tx -> {
+                tx.save(receipt, -1);
+                return null;
+            });
+            long receipts = f.count(CommandReceipt.class);
+            var http = new Http(f);
+            var data = (Map<?, ?>) http.post("checkout.preview", BUYER, key, wire, 200).get("data");
+            var historical = (Map<?, ?>) f.json.parse(receipt.resultJson());
+            assertEquals(historical.get("id"), data.get("id"));
+            assertEquals(historical.get("totalCents"), data.get("totalCents"));
+            assertEquals(historical.get("delivery"), data.get("delivery"));
+            var changed = wire.replace("\"quantity\":2", "\"quantity\":1");
+            assertNotEquals(wire, changed);
+            assertEquals("IDEMPOTENCY_CONFLICT", http.post("checkout.preview", BUYER, key, changed, 409).get("code"));
+            assertEquals(receipts, f.count(CommandReceipt.class));
+            assertEquals(receipt, f.get(CommandReceipt.class, receipt.id()));
+        }
+    }
+
+    @Test
     void strictInputAndNestedConstructorErrorsSurviveTheHttpBoundary() {
         try (var f = new Fixture()) {
             var h = new Http(f);
