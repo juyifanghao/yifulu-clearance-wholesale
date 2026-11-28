@@ -3,6 +3,7 @@ import com.yifulu.market.domain.shared.*;
 import java.time.Instant;
 import java.util.*;
 /** 已持久化的短期结算快照。不是锁货，提交时必须复核所有绑定版本。 */
+@AggregateCode("CheckoutQuote")
 public record CheckoutQuote(String id, long version, String ownerId, String merchantId, String scene,
         List<OrderLine> lines,
         List<LinePricing> pricingBreakdown, Delivery delivery, long goodsCents, long freightCents, long totalCents,

@@ -5,6 +5,7 @@ import com.yifulu.market.types.*;
 import java.time.Instant;
 import java.util.*;
 import static com.yifulu.market.types.BusinessException.require;
+@AggregateCode("AfterSalesCase")
 public record AfterSalesCase(String id, long version, String ownerId, String merchantId, String orderId, String type,
         RefundBudget.Allocation allocation, String reason, List<String> evidenceIds,
         String state, String decisionReason, String returnCarrier, String returnTracking,

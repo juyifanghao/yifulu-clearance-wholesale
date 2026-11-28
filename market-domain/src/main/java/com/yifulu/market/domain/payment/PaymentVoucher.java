@@ -4,6 +4,7 @@ import com.yifulu.market.types.*;
 import java.time.Instant;
 import java.util.*;
 /** 文件引用与银行到账事实分离。图片提交只能产生 SUBMITTED 状态。 */
+@AggregateCode("PaymentVoucher")
 public record PaymentVoucher(String id, long version, String ownerId, String merchantId, String paymentId,
         List<String> evidenceIds,
         String payerNote, String state, String reviewedBy, String bankReference,

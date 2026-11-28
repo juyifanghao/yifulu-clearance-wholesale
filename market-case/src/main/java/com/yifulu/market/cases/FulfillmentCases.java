@@ -128,9 +128,9 @@ public final class FulfillmentCases {
                 var shipment = createOrderShipment(tx, apiActor, dispatch.orderId(), c.quantities(),
                         c.carrier(), c.carrierCode(), c.trackingNo(), null, null, "SUPPLIER_API", extNo);
                 tx.save(new CommandReceipt(receiptId, 0, apiActor.userId(), "SupplierApiShip", fingerprint,
-                        Shipment.class.getSimpleName(), s.codec.encode(shipment), s.now()), -1);
+                        Aggregate.typeCode(Shipment.class), s.codec.encode(shipment), s.now()), -1);
                 tx.save(new AuditEntry(s.id("audit"), 0, apiActor.userId(), shipment.merchantId(),
-                        "SupplierApiShip", Shipment.class.getSimpleName(), shipment.id(),
+                        "SupplierApiShip", Aggregate.typeCode(Shipment.class), shipment.id(),
                         s.security.hash(extNo), s.now()), -1);
                 return shipment;
             });

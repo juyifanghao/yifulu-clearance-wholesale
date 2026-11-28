@@ -10,6 +10,7 @@ import static com.yifulu.market.types.BusinessException.require;
  * 它不同于 vNext 按商品/Offer 划分的库存与履约经营模式（SELF_OPERATED / THIRD_PARTY_MANAGED / THIRD_PARTY_DIRECT），
  * 也不单独构成真实收款通道启用依据。selfOperated 为兼容旧快照保留并始终由 sellerType 派生。
  */
+@AggregateCode("Merchant")
 public record Merchant(String id, long version, String ownerId, String legalName, String qualificationRef,
         Set<String> categories, Map<String, Set<String>> members, String state, String reason,
         String payeeRef, boolean selfOperated, SellerType sellerType) implements Aggregate {

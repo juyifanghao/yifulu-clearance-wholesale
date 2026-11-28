@@ -4,6 +4,7 @@ import com.yifulu.market.types.*;
 import java.util.*;
 import static com.yifulu.market.types.BusinessException.require;
 /** 一个可售 SKU 的供货政策；spuId 用于同商品多规格分组，offerId 是库存与订单引用。 */
+@AggregateCode("WholesaleOffer")
 public record WholesaleOffer(String id, long version, String merchantId, String spuId, String skuCode,
         String title, String category, String unit, int minOrderQty, int purchaseStep,
         List<Tier> tiers, String mixedGroupId, Set<DeliveryMethod> deliveryMethods, long deliveryFeeCents,

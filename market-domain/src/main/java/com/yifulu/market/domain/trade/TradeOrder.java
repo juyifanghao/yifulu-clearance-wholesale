@@ -5,6 +5,7 @@ import java.time.Instant;
 import java.util.*;
 import static com.yifulu.market.types.BusinessException.require;
 /** 一单一商家一场景，付款/履约/售后用独立事实表达。交易状态不承载所有枚举组合。 */
+@AggregateCode("TradeOrder")
 public record TradeOrder(String id, long version, String ownerId, String merchantId, String scene,
         List<OrderLine> lines,
         long goodsCents, long freightCents, long totalCents, Delivery delivery, String payeeRef,

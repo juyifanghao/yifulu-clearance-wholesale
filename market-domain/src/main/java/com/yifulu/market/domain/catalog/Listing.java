@@ -4,6 +4,7 @@ import com.yifulu.market.types.*;
 import java.time.Instant;
 import static com.yifulu.market.types.BusinessException.require;
 /** 审核状态与库存可售状态分离。审核绑定内容版本，禁止 TOCTOU 放行旧版。 */
+@AggregateCode("Listing")
 public record Listing(String id, long version, String merchantId, String scene, String targetId, long contentVersion,
         String state, String reviewReason, Instant publishedAt, String stockId) implements Aggregate {
     public Listing {
