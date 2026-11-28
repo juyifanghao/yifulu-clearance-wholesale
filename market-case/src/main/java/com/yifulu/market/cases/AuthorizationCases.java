@@ -252,6 +252,9 @@ public final class AuthorizationCases {
         for (String code : desired) {
             require(PermissionCatalog.isPreset(scopeType, code), "INVALID_ROLE_CODE");
         }
+        // Bootstrap and legacy migration also replace bindings. Serialize them with invoice publication.
+        if (scopeType.equals("PLATFORM"))
+            tx.getForUpdate(UserAccount.class, userId);
         int changed = 0;
         Set<String> seen = new HashSet<>();
         String cursor = null;
@@ -275,14 +278,14 @@ public final class AuthorizationCases {
             }
             cursor = page.size() == 200 ? page.get(page.size() - 1).id() : null;
         } while (cursor != null);
-        for (String code : desired) {
-            if (!seen.contains(code)) {
-                ensurePresetRole(tx, scopeType, target, code);
-                String roleId = presetRoleId(scopeType, target, code);
-                String bindingId = presetBindingId(userId, scopeType, target, code);
-                tx.save(new RoleBinding(bindingId, 0, userId, scopeType, target, roleId, true), -1);
-                changed++;
-            }
+        // A legacy definition may need repair here. Take multiple definition write locks in publication order.
+        var missingRoles = desired.stream().filter(code -> !seen.contains(code))
+                .sorted(Comparator.comparing(code -> presetRoleId(scopeType, target, code))).toList();
+        for (String code : missingRoles) {
+            var role = ensurePresetRole(tx, scopeType, target, code);
+            String bindingId = presetBindingId(userId, scopeType, target, code);
+            tx.save(new RoleBinding(bindingId, 0, userId, scopeType, target, role.id(), true), -1);
+            changed++;
         }
         if (changed > 0) {
             s.bumpPermissionRevision(tx, scopeType, target);

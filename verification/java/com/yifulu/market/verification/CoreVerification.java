@@ -1,4 +1,5 @@
 package com.yifulu.market.verification;
+import com.yifulu.market.infrastructure.adapter.repository.TransactionalPaymentReservationRepository;
 import com.yifulu.market.infrastructure.adapter.repository.TransactionalCheckoutStockRepository;
 import com.yifulu.market.cases.*;
 import com.yifulu.market.domain.shared.*;
@@ -108,10 +109,10 @@ public final class CoreVerification {
             quotations = new QuotationCases(s);
             appointments = new AppointmentCases(s);
             checkout = new CheckoutCases(s, TransactionalCheckoutStockRepository::new);
-            pay = new PaymentCases(s);
+            pay = new PaymentCases(s, null, TransactionalPaymentReservationRepository::new);
             suppliers = new SupplierCases(s);
             fulfill = new FulfillmentCases(s);
-            after = new AfterSalesCases(s);
+            after = new AfterSalesCases(s, TransactionalPaymentReservationRepository::new);
             reconciliation = new ReconciliationCases(s);
             evidenceCases = new EvidenceCases(s, new BlobPort() {
                 public String store(String id, byte[] b) {
@@ -120,6 +121,9 @@ public final class CoreVerification {
                 }
                 public byte[] read(String key) {
                     return files.get(key).clone();
+                }
+                public void deleteIfExists(String key) {
+                    files.remove(key);
                 }
             });
             invoices = new InvoiceCases(s);
@@ -615,6 +619,8 @@ public final class CoreVerification {
                     new Commands.TestPayment(p.id(), 1, p.payeeRef(), "ref")));
             eq(f.get(PaymentOrder.class, p.id()).state(), "PENDING");
         });
+        test("payment_capture_deadline_and_late_reversal", PaymentReservationVerification::deadlineAndReversal);
+        test("payment_capture_second_line_failure_rolls_back", PaymentReservationVerification::secondLineFailure);
         test("T044 duplicate_payment_fact_one_capture", f -> {
             var x = f.offer(1, 1, 5);
             var o = f.order(x.id(), 1);
@@ -3784,7 +3790,7 @@ public final class CoreVerification {
             try {
                 // 1) Path 1: 微信支付售后退款 — Finance A 发起 requestRefund -> Finance A 执行 executeRefund 被拒，Finance B 执行成功
                 var simPort = new WechatPaySimulator(simDir.resolve("wx-sim.json"), f.json, f.time);
-                var wxPay = new PaymentCases(f.s, simPort);
+                var wxPay = new PaymentCases(f.s, simPort, TransactionalPaymentReservationRepository::new);
                 var wx = new WechatPaymentCases(f.s, wxPay, f.after, simPort);
                 var item = f.offer(1, 1, 20);
                 var wxOrd = f.order(item.id(), 2);
@@ -3879,7 +3885,7 @@ public final class CoreVerification {
                         throw new BusinessException("UNUSED");
                     }
                 };
-                var lateWxPayCases = new PaymentCases(f.s, lateWxPort);
+                var lateWxPayCases = new PaymentCases(f.s, lateWxPort, TransactionalPaymentReservationRepository::new);
                 var lateWxCases = new WechatPaymentCases(f.s, lateWxPayCases, f.after, lateWxPort);
                 var lateWxOrd = f.order(item.id(), 1);
                 var lateWxPay = lateWxPayCases.create(BUYER, f.key(),
@@ -4067,7 +4073,7 @@ public final class CoreVerification {
                     Duration.ofDays(7), Duration.ofHours(12), Duration.ofHours(24));
             var longHoldSupport = new CaseSupport(f.db, f.json, f.s.security, f.time, longHoldSettings);
             var longCheckout = new CheckoutCases(longHoldSupport, TransactionalCheckoutStockRepository::new);
-            var longPay = new PaymentCases(longHoldSupport);
+            var longPay = new PaymentCases(longHoldSupport, null, TransactionalPaymentReservationRepository::new);
             var longQuote = longCheckout.preview(BUYER, f.key(),
                     new Commands.Preview(List.of(new Commands.Selection(offer.id(), 1, "")), delivery("SHIP")));
             var o4 = longCheckout.place(BUYER, f.key(), new Commands.PlaceOrder(longQuote.id()));
@@ -5751,7 +5757,7 @@ public final class CoreVerification {
                     "LOCAL_TEST_ONLY", "LOCAL_TEST_ONLY", Duration.ofMinutes(30), Duration.ofMinutes(5),
                     Duration.ofDays(7));
             var bankDisabledPay = new PaymentCases(new CaseSupport(f.db, f.json, f.s.security, f.time,
-                    bankDisabledSettings));
+                    bankDisabledSettings), null, TransactionalPaymentReservationRepository::new);
             reject("BANK_CHANNEL_DISABLED", () -> bankDisabledPay.claimBank(FINANCE, f.key(),
                     new Commands.BankClaim(ord1.id(), "BANK_DISABLED_01", ord1.totalCents(), ord1.payeeRef(),
                             arrived1, null)));
@@ -6137,7 +6143,7 @@ public final class CoreVerification {
                 throw new RuntimeException(e);
             }
             var simPay = new WechatPaySimulator(wxSimDir.resolve("wx.json"), tf.json, tf.time);
-            var wxPayments = new PaymentCases(tf.s, simPay);
+            var wxPayments = new PaymentCases(tf.s, simPay, TransactionalPaymentReservationRepository::new);
             var wxCases = new WechatPaymentCases(tf.s, wxPayments, tf.after, simPay);
             var offer = tf.offer(2, 2, 50);
             var lot = tf.lot("PIECE", 5);
@@ -6424,7 +6430,7 @@ public final class CoreVerification {
                     throw new UnsupportedOperationException();
                 }
             };
-            var wxRealPayments = new PaymentCases(tf.s, wxRealPort);
+            var wxRealPayments = new PaymentCases(tf.s, wxRealPort, TransactionalPaymentReservationRepository::new);
             var wxRealCases = new WechatPaymentCases(tf.s, wxRealPayments, tf.after, wxRealPort);
             String wxBuyerId = "usr_pr57_wx_late";
             String realOpenId = "wx_real_openid_pr57_9988";

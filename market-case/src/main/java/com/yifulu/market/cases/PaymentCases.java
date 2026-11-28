@@ -1,4 +1,7 @@
 package com.yifulu.market.cases;
+import com.yifulu.market.domain.inventory.adapter.repository.PaymentReservationRepository;
+import java.util.function.Function;
+import com.yifulu.market.domain.payment.service.PaymentCapture;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.domain.identity.UserAccount;
 import com.yifulu.market.domain.merchant.*;
@@ -17,10 +20,10 @@ import static com.yifulu.market.types.BusinessException.require;
 public final class PaymentCases {
     private final CaseSupport s;
     private final WechatPayPort wechat;
-    public PaymentCases(CaseSupport s) {
-        this(s, null);
-    }
-    public PaymentCases(CaseSupport s, WechatPayPort wechat) {
+    private final Function<Repository, PaymentReservationRepository> reservations;
+    public PaymentCases(CaseSupport s, WechatPayPort wechat,
+            Function<Repository, PaymentReservationRepository> reservations) {
+        this.reservations = reservations;
         this.s = s;
         this.wechat = wechat;
     }
@@ -262,14 +265,10 @@ public final class PaymentCases {
         }
         var confirmed = p.confirm(amount, payee, external, paidAt);
         tx.save(confirmed, p.version());
-        var hold = tx.getForUpdate(StockReservation.class, order.id());
-        if ((order.state().equals("PENDING_PAYMENT") || order.state().equals("CLOSING"))
-                && hold.state().equals("RESERVED") && !paidAt.isAfter(order.expiresAt())) {
-            for (var e : new TreeMap<>(hold.quantities()).entrySet()) {
-                var item = tx.getForUpdate(InventoryItem.class, e.getKey());
-                tx.save(item.confirm(e.getValue()), item.version());
-            }
-            tx.save(hold.confirm(), hold.version());
+        var inventory = reservations.apply(tx);
+        var hold = inventory.lock(order.id());
+        if (PaymentCapture.canConfirmReservation(order, hold, paidAt)) {
+            inventory.confirm(hold);
             var paid = order.paid();
             tx.save(paid, order.version());
             createSupplierDispatches(tx, a, paid);
@@ -354,13 +353,10 @@ public final class PaymentCases {
         }
     }
     TradeOrder cancelAndRelease(Repository tx, Actor a, TradeOrder order) {
-        var hold = tx.getForUpdate(StockReservation.class, order.id());
+        var inventory = reservations.apply(tx);
+        var hold = inventory.lock(order.id());
         require(hold.state().equals("RESERVED"), "RESERVATION_NOT_ACTIVE");
-        for (var e : new TreeMap<>(hold.quantities()).entrySet()) {
-            var item = tx.getForUpdate(InventoryItem.class, e.getKey());
-            tx.save(item.release(e.getValue()), item.version());
-        }
-        tx.save(hold.release(), hold.version());
+        inventory.release(hold);
         var cancelled = order.cancel();
         tx.save(cancelled, order.version());
         s.emit(tx, a, "StockReleased", cancelled);
