@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.util.*;
 import static com.yifulu.market.types.BusinessException.require;
 /** 一订单一预占清单；TAKE_ALL 的对应库存单位为 1 个固定批次，不是剩余件数。 */
+@AggregateCode("StockReservation")
 public record StockReservation(String id, long version, String ownerId, String merchantId,
         Map<String, Integer> quantities, Instant expiresAt, String state) implements Aggregate {
     public StockReservation {

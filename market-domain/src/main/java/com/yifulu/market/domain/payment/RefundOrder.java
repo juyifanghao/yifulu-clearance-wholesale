@@ -3,6 +3,7 @@ import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.types.*;
 import java.time.Instant;
 /** 持久化退款意图；网络超时 UNKNOWN 不允许换单号重退。 */
+@AggregateCode("RefundOrder")
 public record RefundOrder(String id, long version, String ownerId, String merchantId, String orderId, String paymentId,
         String afterSalesId, long amountCents, String state, String providerRefundNo,
         Instant confirmedAt, String requestedBy, String authorizedBy, Instant authorizedAt,

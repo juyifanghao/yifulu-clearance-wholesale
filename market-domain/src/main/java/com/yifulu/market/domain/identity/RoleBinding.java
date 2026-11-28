@@ -1,11 +1,13 @@
 package com.yifulu.market.domain.identity;
 
+import com.yifulu.market.domain.shared.AggregateCode;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.types.Checks;
 import java.util.Set;
 import static com.yifulu.market.types.BusinessException.require;
 
 /** 用户在平台或某个商家的角色绑定。ownerId 是被授权用户，merchantId 是数据作用域。 */
+@AggregateCode("RoleBinding")
 public record RoleBinding(String id, long version, String ownerId, String scopeType, String scopeId,
         String roleId, boolean enabled) implements Aggregate {
     public RoleBinding {

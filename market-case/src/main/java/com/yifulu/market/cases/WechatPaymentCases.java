@@ -273,7 +273,7 @@ public final class WechatPaymentCases {
                 tx.save(authorized, r.version());
                 tx.claim("wxRefund", out(authorized.id()), authorized.id());
                 tx.save(new AuditEntry(s.id("audit"), 0, a.userId(), authorized.merchantId(),
-                        "WechatRefundAuthorized", RefundOrder.class.getSimpleName(), authorized.id(),
+                        "WechatRefundAuthorized", Aggregate.typeCode(RefundOrder.class), authorized.id(),
                         "finance-maker-checker-approved", s.now()), -1);
                 s.emit(tx, a, "WechatRefundAuthorized", authorized);
                 return authorized;
@@ -387,7 +387,8 @@ public final class WechatPaymentCases {
         });
     }
     private void audit(Repository tx, String action, Aggregate a) {
-        tx.save(new AuditEntry(s.id("audit"), 0, SYSTEM.userId(), a.merchantId(), action, a.getClass().getSimpleName(),
+        tx.save(new AuditEntry(s.id("audit"), 0, SYSTEM.userId(), a.merchantId(), action,
+                Aggregate.typeCode(a.getClass()),
                 a.id(), simulator() ? "simulated-provider-fact-demo-only-not-real-funds" : "verified-provider-fact",
                 s.now()), -1);
     }

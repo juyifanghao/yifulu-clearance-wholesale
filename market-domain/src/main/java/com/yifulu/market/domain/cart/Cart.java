@@ -4,6 +4,7 @@ import com.yifulu.market.types.*;
 import java.util.*;
 import static com.yifulu.market.types.BusinessException.require;
 /** 进货车仅保存批发采购意图与勾选态。跨商家可存放，结算必须选择一个商家；清仓直购不进车。 */
+@AggregateCode("Cart")
 public record Cart(String id, long version, String ownerId, List<Item> items) implements Aggregate {
     public record Item(String listingId, String merchantId, int quantity, long seenVersion, Boolean selected) {
         public Item {

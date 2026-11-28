@@ -4,6 +4,7 @@ import com.yifulu.market.types.*;
 import java.time.Instant;
 import java.util.*;
 import static com.yifulu.market.types.BusinessException.require;
+@AggregateCode("Shipment")
 public record Shipment(String id, long version, String ownerId, String merchantId, String orderId,
         DeliveryMethod method,
         Map<String, Integer> quantities, Map<String, Integer> received, String carrier, String trackingNo,
