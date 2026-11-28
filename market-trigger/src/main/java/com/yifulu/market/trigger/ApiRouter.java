@@ -499,14 +499,16 @@ public final class ApiRouter {
                 return completeSuccess(r, actorId, requestId, startNanos, ok(queries.cartView(actor), requestId));
             if (r.method().equals("GET") && r.path().equals("/api/query")) {
                 String scope = r.query().getOrDefault("scope", "buyer");
-                var page = queries.list(actor, r.query().getOrDefault("view", "orders"), scope,
+                var view = ReadView.of(r.query().getOrDefault("view", "orders"));
+                boolean enrich = "true".equalsIgnoreCase(r.query().get("enrich"));
+                var page = queries.list(actor, view.view(), scope,
                         r.query().get("merchantId"), r.query().get("supplierId"), r.query().get("cursor"),
                         r.query().get("state"), r.query().get("orderId"),
-                        "true".equalsIgnoreCase(r.query().get("enrich")));
+                        enrich);
                 return completeSuccess(r, actorId, requestId, startNanos,
-                        ok(!Set.of("platform", "merchant", "supplier").contains(scope)
-                                ? TradeResponseMapper.forBuyer(page)
-                                : page, requestId));
+                        ok(ReadContracts.pageWith(ReadContracts.row(view,
+                                !Set.of("platform", "merchant", "supplier").contains(scope), enrich))
+                                .apply(ReadContracts.page(page)), requestId));
             }
             if (r.method().equals("POST") && r.path().startsWith("/api/suppliers/") && r.path().endsWith("/api-key")) {
                 String supplierId = r.path().substring("/api/suppliers/".length(),
@@ -536,7 +538,8 @@ public final class ApiRouter {
                 if (parts.length != 2)
                     throw new BusinessException("NOT_FOUND");
                 return completeSuccess(r, actorId, requestId, startNanos,
-                        ok(queries.resource(actor, parts[0], parts[1], aggregate -> (Object) aggregate,
+                        ok(queries.resource(actor, parts[0], parts[1],
+                                aggregate -> ReadContracts.resource(ReadView.of(parts[0]), false).apply(aggregate),
                                 TradeResponseMapper::from), requestId));
             }
             if (r.method().equals("POST") && r.path().equals("/api/pickup-code/lookup")) {

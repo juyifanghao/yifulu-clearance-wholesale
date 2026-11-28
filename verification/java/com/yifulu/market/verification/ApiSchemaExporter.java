@@ -145,6 +145,28 @@ public final class ApiSchemaExporter {
                     Map.of("type", "string", "minLength", 1, "maxLength", 100))));
         return op;
     }
+    private static Object readSchema(boolean page) {
+        var models = new LinkedHashSet<Object>();
+        for (var view : com.yifulu.market.cases.ReadView.values()) {
+            for (boolean buyer : List.of(true, false)) {
+                var plain = com.yifulu.market.trigger.ReadContracts.resource(view, buyer).schema(ApiSchemaExporter::schema);
+                models.add(plain);
+                if (page) {
+                    var enriched = com.yifulu.market.trigger.ReadContracts.row(view, buyer, true).schema(ApiSchemaExporter::schema);
+                    if (!plain.equals(enriched)) {
+                        String name = "Enriched" + view.name() + (buyer ? "Buyer" : "Staff");
+                        definitions.put(name, enriched);
+                        models.add(Map.of("$ref", "#/components/schemas/" + name));
+                    }
+                }
+            }
+        }
+        var row = Map.of("anyOf", List.copyOf(models));
+        return page ? Map.of("type", "object", "required", List.of("items", "nextCursor"),
+                "additionalProperties", false, "properties", Map.of("items", Map.of("type", "array", "items", row),
+                        "nextCursor", Map.of("type", "string", "nullable", true))) : row;
+    }
+
     public static void main(String[] args) throws Exception {
         Path out = Path.of(args.length == 0 ? "docs/api/openapi.json" : args[0]);
         var paths = new TreeMap<String, Object>();
@@ -173,6 +195,7 @@ public final class ApiSchemaExporter {
             for (String path : List.of("/api/health", "/api/categories", "/api/me", "/api/dashboard", "/api/cart",
                     "/api/catalog", "/api/query")) {
                 var op = operation(null, false);
+                if (path.equals("/api/query")) op.put("responses", response(readSchema(true)));
                 if (path.equals("/api/health") || path.equals("/api/categories") || path.equals("/api/catalog"))
                     op.put("security", List.of());
                 if (path.equals("/api/categories") || path.equals("/api/dashboard") || path.equals("/api/catalog")
@@ -208,6 +231,7 @@ public final class ApiSchemaExporter {
                 if (path.startsWith("/api/media/") || path.startsWith("/api/catalog/")
                         || path.startsWith("/api/shops/"))
                     op.put("security", List.of());
+                if (path.startsWith("/api/resources/")) op.put("responses", response(readSchema(false)));
                 if (path.startsWith("/api/evidence/"))
                     op.put("responses",
                             Map.of("200", Map.of("description", "授权文件二进制（JPEG/PNG/电子发票PDF），非JSON envelope", "content",

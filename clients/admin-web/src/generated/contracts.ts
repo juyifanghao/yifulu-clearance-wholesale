@@ -1113,6 +1113,164 @@ export interface Disclosure {
   publicLocation: string;
 }
 
+export interface EnrichedAFTER_SALESBuyer {
+  _order?: TradeOrderResponseDTO;
+  _refund?: CommandResponsesRefundOrder;
+  allocation?: CommandResponsesAllocation;
+  createdAt?: string;
+  decisionReason?: string;
+  evidenceIds?: Array<string>;
+  id?: string;
+  merchantId?: string;
+  orderId?: string;
+  ownerId?: string;
+  reason?: string;
+  returnCarrier?: string;
+  returnTracking?: string;
+  reviewDeadline?: string;
+  state?: string;
+  timeline?: Array<CommandResponsesTimelineEntry>;
+  type?: string;
+  version?: number;
+}
+
+export interface EnrichedAFTER_SALESStaff {
+  _order?: FinanceOrderResponseDTO;
+  _refund?: CommandResponsesRefundOrder;
+  allocation?: CommandResponsesAllocation;
+  createdAt?: string;
+  decisionReason?: string;
+  evidenceIds?: Array<string>;
+  id?: string;
+  merchantId?: string;
+  orderId?: string;
+  ownerId?: string;
+  reason?: string;
+  returnCarrier?: string;
+  returnTracking?: string;
+  reviewDeadline?: string;
+  state?: string;
+  timeline?: Array<CommandResponsesTimelineEntry>;
+  type?: string;
+  version?: number;
+}
+
+export interface EnrichedLISTINGSBuyer {
+  _detail?: unknown;
+  _inventory?: CommandResponsesInventoryItem;
+  _merchantActive?: boolean;
+  _merchantName?: string;
+  _sellerType?: string;
+  contentVersion?: number;
+  id?: string;
+  merchantId?: string;
+  publishedAt?: string;
+  reviewReason?: string;
+  scene?: string;
+  state?: string;
+  stockId?: string;
+  targetId?: string;
+  version?: number;
+}
+
+export interface EnrichedLISTINGSStaff {
+  _detail?: unknown;
+  _inventory?: CommandResponsesInventoryItem;
+  _merchantActive?: boolean;
+  _merchantName?: string;
+  _sellerType?: string;
+  contentVersion?: number;
+  id?: string;
+  merchantId?: string;
+  publishedAt?: string;
+  reviewReason?: string;
+  scene?: string;
+  state?: string;
+  stockId?: string;
+  targetId?: string;
+  version?: number;
+}
+
+export interface EnrichedMERCHANTSBuyer {
+  _logoRef?: string;
+  _pickupAddress?: string;
+  _pickupPointCount?: number;
+  _servicePhone?: string;
+  _shopName?: string;
+  _storefront?: CommandResponsesStorefront;
+  categories?: Array<string>;
+  id?: string;
+  legalName?: string;
+  members?: Record<string, Array<string>>;
+  ownerId?: string;
+  payeeRef?: string;
+  qualificationRef?: string;
+  reason?: string;
+  selfOperated?: boolean;
+  sellerType?: string;
+  state?: string;
+  version?: number;
+}
+
+export interface EnrichedMERCHANTSStaff {
+  _logoRef?: string;
+  _pickupAddress?: string;
+  _pickupPointCount?: number;
+  _servicePhone?: string;
+  _shopName?: string;
+  _storefront?: CommandResponsesStorefront;
+  categories?: Array<string>;
+  id?: string;
+  legalName?: string;
+  members?: Record<string, Array<string>>;
+  ownerId?: string;
+  payeeRef?: string;
+  qualificationRef?: string;
+  reason?: string;
+  selfOperated?: boolean;
+  sellerType?: string;
+  state?: string;
+  version?: number;
+}
+
+export interface EnrichedQUOTESBuyer {
+  _lot?: { "assets"?: Array<CommandResponsesAssetLine>; "category"?: string; "deliveryFeeCents"?: number; "deliveryMethods"?: Array<string>; "disclosure"?: CommandResponsesDisclosure; "expiresAt"?: string; "fulfillmentMode"?: string; "id"?: string; "merchantId"?: string; "negotiable"?: boolean; "saleMode"?: string; "title"?: string; "unitOrLotPriceCents"?: number; "version"?: number };
+  _lotTitle?: string;
+  _lotUnit?: string;
+  expiresAt?: string;
+  goodsTotalCents?: number;
+  id?: string;
+  lotId?: string;
+  lotVersion?: number;
+  merchantId?: string;
+  message?: string;
+  orderId?: string;
+  ownerId?: string;
+  quantity?: number;
+  saleMode?: string;
+  state?: string;
+  version?: number;
+}
+
+export interface EnrichedQUOTESStaff {
+  _lot?: CommandResponsesClearanceLot;
+  _lotTitle?: string;
+  _lotUnit?: string;
+  expiresAt?: string;
+  goodsTotalCents?: number;
+  id?: string;
+  lotId?: string;
+  lotVersion?: number;
+  merchantId?: string;
+  message?: string;
+  orderId?: string;
+  ownerId?: string;
+  quantity?: number;
+  saleMode?: string;
+  state?: string;
+  version?: number;
+}
+
 export interface FinanceOrderLineResponseDTO {
   contentVersion: number;
   disclosureSnapshot: string;
@@ -1170,6 +1328,83 @@ export interface LinePricingResponseDTO {
 }
 
 export type MarketScene = "CLEARANCE" | "WHOLESALE";
+
+export interface ReadResponsesAuditEntry {
+  command: string;
+  id: string;
+  merchantId: string;
+  occurredAt: string;
+  ownerId: string;
+  requestKey: string;
+  targetId: string;
+  targetType: string;
+  version: number;
+}
+
+export interface ReadResponsesDispatchLine {
+  lineId: string;
+  listingId: string;
+  quantity: number;
+  supplierCostCents: number;
+  supplierSkuCode: string;
+  title: string;
+}
+
+export interface ReadResponsesFulfillmentDispatch {
+  address: string;
+  createdAt: string;
+  id: string;
+  lines: Array<ReadResponsesDispatchLine>;
+  merchantId: string;
+  orderId: string;
+  phone: string;
+  receiver: string;
+  scene: string;
+  shipped: Record<string, number>;
+  state: string;
+  supplierId: string;
+  version: number;
+}
+
+export interface ReadResponsesInboxEntry {
+  eventType: string;
+  id: string;
+  merchantId: string;
+  occurredAt: string;
+  ownerId: string;
+  targetId: string;
+  version: number;
+}
+
+export interface ReadResponsesOutboxEvent {
+  actorId: string;
+  aggregateId: string;
+  aggregateType: string;
+  aggregateVersion: number;
+  attempts: number;
+  eventType: string;
+  id: string;
+  merchantId: string;
+  nextAttemptAt: string;
+  occurredAt: string;
+  payload: Record<string, string>;
+  state: string;
+  version: number;
+}
+
+export interface ReadResponsesReviewRecord {
+  decision: string;
+  id: string;
+  merchantId: string;
+  ownerId: string;
+  reason: string;
+  reviewedAt: string;
+  snapshotJson: string;
+  targetId: string;
+  targetType: string;
+  targetVersion: number;
+  version: number;
+}
 
 export interface RefundBudgetResponseDTO {
   freightHeld: number;

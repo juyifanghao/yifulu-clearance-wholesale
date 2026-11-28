@@ -38,6 +38,31 @@ public final class Round4TradeAuthVerification {
     private Round4TradeAuthVerification() {
     }
 
+    private static void verifyAfterSalesResponse(Fixture f, Actor actor, TradeOrder order, boolean merchant) {
+        String token = f.key();
+        f.db.transact(tx -> {
+            tx.save(new com.yifulu.market.domain.identity.Session(f.s.security.hash(token), 0, actor.userId(),
+                    f.time.instant().plusSeconds(300), false), -1);
+            return null;
+        });
+        var router = new com.yifulu.market.trigger.ApiRouter(f.s, f.identity, f.fulfill, f.suppliers,
+                f.evidenceCases, f.query, f.jobs, f.commands);
+        var response = router.handle(new com.yifulu.market.api.Transport.Request("GET", "/api/query",
+                Map.of("view", "aftersales", "scope", merchant ? "merchant" : "buyer", "merchantId", order.merchantId(),
+                        "enrich", "true", "orderId", order.id()), Map.of("authorization", "Bearer " + token), "", "local"));
+        eq(response.status(), 200);
+        var body = (Map<?, ?>) f.json.parse(new String(response.body(), java.nio.charset.StandardCharsets.UTF_8));
+        var page = (Map<?, ?>) body.get("data");
+        var row = (Map<?, ?>) ((List<?>) page.get("items")).get(0);
+        var nested = (Map<?, ?>) row.get("_order");
+        var line = (Map<?, ?>) ((List<?>) nested.get("lines")).get(0);
+        for (var field : List.of("supplierId", "supplierSkuCode", "supplierCostCents")) {
+            eq(line.containsKey(field), merchant);
+        }
+        if (merchant) eq(((Number) line.get("supplierCostCents")).longValue(), 1200L);
+        eq(nested.get("id"), order.id());
+    }
+
     private static void r4Check(String name, Runnable run) {
         try {
             run.run();
@@ -711,6 +736,8 @@ public final class Round4TradeAuthVerification {
                 var sellerNestedOrder = (TradeOrder) ((Map<?, ?>) sellerAfterSales.items().get(0)).get("_order");
                 eq(buyerNestedOrder.lines().get(0).supplierCostCents(), null);
                 eq(sellerNestedOrder.lines().get(0).supplierCostCents(), 1200L);
+                verifyAfterSalesResponse(f, BUYER, dropOrder, false);
+                verifyAfterSalesResponse(f, SELLER, dropOrder, true);
                 f.after.review(SELLER, f.key(), new Commands.AfterSalesReview(retDrop.id(), true, "同意退2箱"));
                 f.after.returnGoods(BUYER, f.key(), new Commands.ReturnGoods(retDrop.id(), "顺丰", "SF-RET-S4"));
                 f.after.inspect(SELLER, f.key(), new Commands.ReturnInspect(retDrop.id(), "验货通过"));
