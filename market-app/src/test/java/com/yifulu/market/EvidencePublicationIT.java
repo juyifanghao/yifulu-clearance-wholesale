@@ -6,18 +6,18 @@ import com.yifulu.market.cases.Commands;
 import com.yifulu.market.cases.EvidenceCases;
 import com.yifulu.market.cases.IdentityCases;
 import com.yifulu.market.cases.Settings;
+import com.yifulu.market.domain.identity.RoleDefinition;
 import com.yifulu.market.domain.operations.Records.AuditEntry;
 import com.yifulu.market.domain.operations.Records.CommandReceipt;
 import com.yifulu.market.domain.operations.Records.Evidence;
 import com.yifulu.market.domain.shared.Actor;
+import com.yifulu.market.domain.shared.BlobPort;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.infrastructure.json.RecordJsonCodec;
 import com.yifulu.market.infrastructure.persistence.JdbcUnitOfWork;
 import com.yifulu.market.infrastructure.security.SecurityAdapter;
 import com.yifulu.market.infrastructure.storage.LocalBlobStore;
 import com.yifulu.market.types.BusinessException;
-import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
 import java.nio.file.Files;
@@ -31,6 +31,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -107,6 +108,12 @@ class EvidencePublicationIT {
 
     private static Commands.EvidenceUpload image(String purpose) {
         return new Commands.EvidenceUpload("image/png", Base64.getEncoder().encodeToString(PNG), purpose);
+    }
+
+    private static Commands.EvidenceUpload otherPaymentImage() {
+        return new Commands.EvidenceUpload("image/png",
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4d9sFAAT4Ah4PGRg8AAAAAElFTkSuQmCC",
+                "PAYMENT");
     }
 
     // An independent connection observes committed rows even when the uploader cannot reconnect.
@@ -187,24 +194,89 @@ class EvidencePublicationIT {
 
     @Test
     void simultaneousIdenticalUploadsConvergeOnOneOriginalPublication() throws Exception {
-        var ready = new CountDownLatch(2);
+        assertPublicationRace(image("PAYMENT"), false);
+    }
+
+    @Test
+    void simultaneousConflictingUploadsKeepOnlyTheWinnerAndItsOriginalAudit() throws Exception {
+        assertPublicationRace(otherPaymentImage(), true);
+    }
+
+    // The two uploads have already missed the receipt and published distinct complete files.
+    // Let one transaction commit, then resume the other in the final replay/conflict branch.
+    private void assertPublicationRace(Commands.EvidenceUpload secondCommand, boolean conflict) throws Exception {
+        var winner = new PublishedFileGate();
+        var loser = new PublishedFileGate();
         var pool = Executors.newFixedThreadPool(2);
         try {
-            var command = image("PAYMENT");
-            java.util.concurrent.Callable<Evidence> send = () -> {
-                var client = uploader(connections);
-                ready.countDown();
-                assertTrue(ready.await(10, TimeUnit.SECONDS));
-                return client.upload(actor, KEY, command);
-            };
-            var first = pool.submit(send);
-            var second = pool.submit(send);
+            var first = pool.submit(() -> winner.client().upload(actor, KEY, image("PAYMENT")));
+            var second = pool.submit(() -> loser.client().upload(actor, KEY, secondCommand));
+            Path winningPath = winner.awaitFile();
+            Path losingPath = loser.awaitFile();
+            assertNotEquals(winningPath, losingPath);
+            assertEquals(Set.of(winningPath, losingPath), Set.copyOf(storedFiles()));
+            assertArrayEquals(PNG, Files.readAllBytes(winningPath));
+            assertArrayEquals(Base64.getDecoder().decode(secondCommand.base64()), Files.readAllBytes(losingPath));
+            assertEquals(new Rows(List.of(), List.of(), List.of()), committed());
+
+            winner.resume.countDown();
             var result = first.get(20, TimeUnit.SECONDS);
-            assertEquals(result, second.get(20, TimeUnit.SECONDS));
-            assertPublished(result, "PAYMENT");
+            assertEquals(winningPath, files.resolve(result.storageKey()));
+            var original = committed();
+            loser.resume.countDown();
+            if (conflict) {
+                var denied = assertThrows(ExecutionException.class, () -> second.get(20, TimeUnit.SECONDS));
+                assertEquals("IDEMPOTENCY_CONFLICT",
+                        assertInstanceOf(BusinessException.class, denied.getCause()).code());
+            } else {
+                assertEquals(result, second.get(20, TimeUnit.SECONDS));
+            }
+            assertEquals(original, assertPublished(result, "PAYMENT"));
+            assertFalse(Files.exists(losingPath));
         } finally {
+            winner.resume.countDown();
+            loser.resume.countDown();
             pool.shutdownNow();
             assertTrue(pool.awaitTermination(20, TimeUnit.SECONDS));
+        }
+    }
+
+    private final class PublishedFileGate implements BlobPort {
+        private final LocalBlobStore delegate = new LocalBlobStore(files);
+        private final CountDownLatch published = new CountDownLatch(1);
+        private final CountDownLatch resume = new CountDownLatch(1);
+        private String storageKey;
+
+        EvidenceCases client() {
+            return new EvidenceCases(support(new JdbcUnitOfWork(connections, codec)), this);
+        }
+
+        Path awaitFile() throws InterruptedException {
+            assertTrue(published.await(20, TimeUnit.SECONDS), "Upload did not reach file publication");
+            return files.resolve(storageKey);
+        }
+
+        @Override
+        public String store(String id, byte[] bytes) {
+            storageKey = delegate.store(id, bytes);
+            published.countDown();
+            try {
+                assertTrue(resume.await(30, TimeUnit.SECONDS), "Final upload transaction was never released");
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new AssertionError("Interrupted after file publication", e);
+            }
+            return storageKey;
+        }
+
+        @Override
+        public byte[] read(String key) {
+            return delegate.read(key);
+        }
+
+        @Override
+        public void deleteIfExists(String key) {
+            delegate.deleteIfExists(key);
         }
     }
 
@@ -213,9 +285,7 @@ class EvidencePublicationIT {
         var original = uploads.upload(actor, KEY, image("PAYMENT"));
         var rows = assertPublished(original, "PAYMENT");
         // Same purpose and media type, different synthetic one-pixel image.
-        var conflict = new Commands.EvidenceUpload("image/png",
-                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4d9sFAAT4Ah4PGRg8AAAAAElFTkSuQmCC",
-                "PAYMENT");
+        var conflict = otherPaymentImage();
         assertEquals("IDEMPOTENCY_CONFLICT",
                 assertThrows(BusinessException.class, () -> uploads.upload(actor, KEY, conflict)).code());
         assertEquals(rows, assertPublished(original, "PAYMENT"));
@@ -234,27 +304,100 @@ class EvidencePublicationIT {
     }
 
     @Test
+    void customRoleRevokedAfterPublicationPreventsFinalInvoiceWrite() throws Exception {
+        var grant = grantCustomInvoiceRole();
+        assertRevocationBeforeFinalWrite(
+                () -> revokeInvoicePermission(new AuthorizationCases(support(observer)), grant));
+    }
+
+    @Test
     void revocationBetweenFilePublicationAndFinalWritePreventsInvoiceCommit() throws Exception {
         var administrator = grantFinance();
-        var revoked = new AtomicBoolean();
-        var client = uploader(() -> {
-            // Commit a separate actor's role change before opening the final upload transaction.
-            try (var entries = Files.walk(files)) {
-                var published = entries.filter(Files::isRegularFile).findFirst();
-                if (published.isPresent() && revoked.compareAndSet(false, true)) {
-                    assertArrayEquals(PNG, Files.readAllBytes(published.get()));
-                    identity.grant(administrator, "revoke-finance", new Commands.RoleChange(actor.userId(), Set.of()));
-                }
-            } catch (IOException e) {
-                throw new UncheckedIOException(e);
+        assertRevocationBeforeFinalWrite(() -> identity.grant(administrator, "revoke-finance",
+                new Commands.RoleChange(actor.userId(), Set.of())));
+    }
+
+    private void assertRevocationBeforeFinalWrite(Runnable revoke) throws Exception {
+        var gate = new PublishedFileGate();
+        var pool = Executors.newSingleThreadExecutor();
+        try {
+            var upload = pool.submit(() -> gate.client().upload(actor, KEY, image("INVOICE")));
+            assertArrayEquals(PNG, Files.readAllBytes(gate.awaitFile()));
+            revoke.run();
+            gate.resume.countDown();
+            var denied = assertThrows(ExecutionException.class, () -> upload.get(20, TimeUnit.SECONDS));
+            assertEquals("FORBIDDEN", assertInstanceOf(BusinessException.class, denied.getCause()).code());
+            assertEquals(new Rows(List.of(), List.of(), List.of()), committed());
+            assertEquals(List.of(), storedFiles());
+        } finally {
+            gate.resume.countDown();
+            pool.shutdownNow();
+            assertTrue(pool.awaitTermination(20, TimeUnit.SECONDS));
+        }
+    }
+
+    @Test
+    void customRoleEditWaitsForAuthorizedInvoiceCommitThenRejectsReplay() throws Exception {
+        var grant = grantCustomInvoiceRole();
+        var beforeCommit = new CountDownLatch(1);
+        var allowCommit = new CountDownLatch(1);
+        var client = uploader(() -> atEvidenceCommit(connections.open(), (physical, evidenceId) -> {
+            beforeCommit.countDown();
+            assertTrue(allowCommit.await(30, TimeUnit.SECONDS), "Invoice commit gate timed out");
+        }));
+        JdbcUnitOfWork.ConnectionFactory editConnections = () -> {
+            var physical = connections.open();
+            try (var stmt = physical.createStatement()) {
+                stmt.execute("SET SESSION innodb_lock_wait_timeout=2");
+                return physical;
+            } catch (SQLException | RuntimeException | Error e) {
+                physical.close();
+                throw e;
             }
-            return connections.open();
-        });
-        var denied = assertThrows(BusinessException.class, () -> client.upload(actor, KEY, image("INVOICE")));
-        assertTrue(revoked.get(), "The permission change must commit before the final write");
-        assertEquals("FORBIDDEN", denied.code());
-        assertEquals(new Rows(List.of(), List.of(), List.of()), committed());
-        assertEquals(List.of(), storedFiles());
+        };
+        var editor = new AuthorizationCases(support(new JdbcUnitOfWork(editConnections, codec)));
+        var pool = Executors.newSingleThreadExecutor();
+        try {
+            var invoice = image("INVOICE");
+            var upload = pool.submit(() -> client.upload(actor, KEY, invoice));
+            assertTrue(beforeCommit.await(20, TimeUnit.SECONDS), "Invoice write did not reach commit");
+            // The real role UPDATE must encounter the upload's lock. MySQL 1205 is positive evidence
+            // of contention, independent of JVM scheduling or server lock-monitor configuration.
+            var blocked = assertThrows(BusinessException.class, () -> revokeInvoicePermission(editor, grant),
+                    "Custom role revocation committed before the final invoice transaction released its lock");
+            assertEquals("DATABASE_RETRYABLE_CONFLICT", blocked.code());
+            assertEquals(1205, assertInstanceOf(SQLException.class, blocked.getCause()).getErrorCode());
+            allowCommit.countDown();
+            var original = upload.get(20, TimeUnit.SECONDS);
+            revokeInvoicePermission(editor, grant);
+            var persisted = assertPublished(original, "INVOICE");
+            assertEquals("FORBIDDEN",
+                    assertThrows(BusinessException.class, () -> uploads.upload(actor, KEY, invoice)).code());
+            assertEquals(persisted, assertPublished(original, "INVOICE"));
+        } finally {
+            allowCommit.countDown();
+            pool.shutdownNow();
+            assertTrue(pool.awaitTermination(20, TimeUnit.SECONDS));
+        }
+    }
+
+    private record InvoiceGrant(Actor administrator, RoleDefinition role) {}
+
+    private InvoiceGrant grantCustomInvoiceRole() {
+        var administrator = new Actor(identity.bootstrap("publication_admin", PASSWORD).id());
+        var roles = new AuthorizationCases(support(observer));
+        var role = roles.create(administrator, "create-custom", new Commands.RoleCreate("PLATFORM", "",
+                "INVOICE_UPLOADER", "Invoice uploader", Set.of("platform.payment.verify")));
+        roles.bind(administrator, "bind-custom",
+                new Commands.RoleBindingChange(actor.userId(), role.id(), "PLATFORM", "", true));
+        return new InvoiceGrant(administrator, role);
+    }
+
+    private void revokeInvoicePermission(AuthorizationCases editor, InvoiceGrant grant) {
+        var updated = editor.update(grant.administrator(), "edit-custom",
+                new Commands.RoleUpdate(grant.role().id(), grant.role().name(), Set.of(), true));
+        assertTrue(updated.enabled());
+        assertTrue(updated.permissions().isEmpty());
     }
 
     private Actor grantFinance() {
@@ -281,45 +424,48 @@ class EvidencePublicationIT {
         public Connection open() throws SQLException {
             if (failure == Failure.LOST_ACK && fired.get())
                 throw new SQLException("Synthetic readback outage", "08006");
-            var physical = connections.open();
-            return (Connection) Proxy.newProxyInstance(Connection.class.getClassLoader(),
-                    new Class<?>[]{Connection.class},
-                    (proxy, method, args) -> {
-                        // Each fault test starts with zero Evidence rows. Inspect this physical transaction's
-                        // uncommitted view, so preflight transactions cannot consume the fault.
-                        String evidenceId = method.getName().equals("commit")
-                                ? evidenceIdInTransaction(physical)
-                                : null;
-                        if (evidenceId != null) {
-                            publicationAttempts.incrementAndGet();
-                            if (fired.compareAndSet(false, true)) {
-                                firstEvidenceId = evidenceId;
-                                assertEquals(1, storedFiles().size(),
-                                        "Expected a complete file at the commit boundary");
-                                if (failure == Failure.LOST_ACK) {
-                                    physical.commit();
-                                    throw new SQLException("Synthetic lost commit acknowledgement", "08006");
-                                }
-                                physical.rollback();
-                                if (failure == Failure.DEADLOCK)
-                                    throw new SQLException("Synthetic deadlock victim", "40001", 1213);
-                                throw new SQLException("Synthetic explicit rollback", "40000");
-                            }
-                        }
-                        try {
-                            return method.invoke(physical, args);
-                        } catch (InvocationTargetException e) {
-                            throw e.getCause();
-                        }
-                    });
+            return atEvidenceCommit(connections.open(), (physical, evidenceId) -> {
+                publicationAttempts.incrementAndGet();
+                if (!fired.compareAndSet(false, true))
+                    return;
+                firstEvidenceId = evidenceId;
+                assertEquals(1, storedFiles().size(), "Expected a complete file at the commit boundary");
+                if (failure == Failure.LOST_ACK) {
+                    physical.commit();
+                    throw new SQLException("Synthetic lost commit acknowledgement", "08006");
+                }
+                physical.rollback();
+                if (failure == Failure.DEADLOCK)
+                    throw new SQLException("Synthetic deadlock victim", "40001", 1213);
+                throw new SQLException("Synthetic explicit rollback", "40000");
+            });
         }
+    }
 
-        private String evidenceIdInTransaction(Connection connection) throws SQLException {
-            try (var stmt = connection.prepareStatement(
-                    "SELECT aggregate_id FROM aggregate_snapshot WHERE aggregate_type='Evidence' LIMIT 1");
-                    var rows = stmt.executeQuery()) {
-                return rows.next() ? rows.getString(1) : null;
-            }
-        }
+    @FunctionalInterface
+    private interface EvidenceCommitHook {
+        void beforeCommit(Connection physical, String evidenceId) throws Exception;
+    }
+
+    private Connection atEvidenceCommit(Connection physical, EvidenceCommitHook hook) {
+        return (Connection) Proxy.newProxyInstance(Connection.class.getClassLoader(), new Class<?>[]{Connection.class},
+                (proxy, method, args) -> {
+                    // Hooked uploads start in an empty schema; only the final write sees its own Evidence.
+                    if (method.getName().equals("commit")) {
+                        String evidenceId;
+                        try (var stmt = physical.prepareStatement(
+                                "SELECT aggregate_id FROM aggregate_snapshot WHERE aggregate_type='Evidence' LIMIT 1");
+                                var rows = stmt.executeQuery()) {
+                            evidenceId = rows.next() ? rows.getString(1) : null;
+                        }
+                        if (evidenceId != null)
+                            hook.beforeCommit(physical, evidenceId);
+                    }
+                    try {
+                        return method.invoke(physical, args);
+                    } catch (InvocationTargetException e) {
+                        throw e.getCause();
+                    }
+                });
     }
 }
