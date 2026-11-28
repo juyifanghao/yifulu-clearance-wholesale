@@ -1,4 +1,9 @@
 package com.yifulu.market.app;
+import com.yifulu.market.infrastructure.adapter.port.logistics.LogisticsAdapterFactory;
+import com.yifulu.market.infrastructure.adapter.port.wechat.WechatIdentityAdapter;
+import com.yifulu.market.infrastructure.adapter.port.wechat.WechatPaySimulator;
+import com.yifulu.market.infrastructure.adapter.port.wechat.WechatShippingAdapter;
+import com.yifulu.market.infrastructure.gateway.wechat.WechatV3Gateway;
 import com.yifulu.market.infrastructure.adapter.repository.TransactionalPaymentReservationRepository;
 import com.yifulu.market.infrastructure.adapter.repository.TransactionalCheckoutStockRepository;
 import com.yifulu.market.cases.*;
@@ -9,7 +14,6 @@ import com.yifulu.market.infrastructure.logging.*;
 import com.yifulu.market.infrastructure.persistence.*;
 import com.yifulu.market.infrastructure.security.*;
 import com.yifulu.market.infrastructure.storage.*;
-import com.yifulu.market.infrastructure.integration.*;
 import com.yifulu.market.trigger.*;
 import java.nio.file.*;
 import java.time.*;

@@ -1,4 +1,4 @@
-package com.yifulu.market.infrastructure.integration;
+package com.yifulu.market.infrastructure.gateway.wechat;
 import com.yifulu.market.types.BusinessException;
 import java.nio.charset.StandardCharsets;
 import java.security.*;

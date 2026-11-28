@@ -1,4 +1,11 @@
 package com.yifulu.market.verification;
+import com.yifulu.market.infrastructure.adapter.port.wechat.WechatPaySimulator;
+import com.yifulu.market.infrastructure.adapter.port.wechat.WechatShippingAdapter;
+import com.yifulu.market.infrastructure.config.WechatPayAccountConfig;
+import com.yifulu.market.infrastructure.gateway.dto.GatewayHttpResponse;
+import com.yifulu.market.infrastructure.gateway.dto.WechatPayWireResponse;
+import com.yifulu.market.infrastructure.gateway.wechat.WechatV3Crypto;
+import com.yifulu.market.infrastructure.gateway.wechat.WechatV3Gateway;
 import com.yifulu.market.infrastructure.adapter.repository.TransactionalPaymentReservationRepository;
 import com.yifulu.market.api.Transport.Request;
 import com.yifulu.market.cases.*;
@@ -11,7 +18,6 @@ import com.yifulu.market.domain.inventory.*;
 import com.yifulu.market.domain.operations.Records.*;
 import com.yifulu.market.domain.payment.*;
 import com.yifulu.market.domain.trade.*;
-import com.yifulu.market.infrastructure.integration.*;
 import com.yifulu.market.infrastructure.json.*;
 import com.yifulu.market.infrastructure.storage.LocalBlobStore;
 import com.yifulu.market.trigger.ApiRouter;
@@ -89,8 +95,8 @@ public final class WechatVerification {
         cipher.updateAAD("transaction".getBytes(StandardCharsets.UTF_8));
         return Base64.getEncoder().encodeToString(cipher.doFinal(text.getBytes(StandardCharsets.UTF_8)));
     }
-    static WechatV3Gateway.Account spec(String mode) {
-        return new WechatV3Gateway.Account("a1", "merchant", "payee", mode, "wx-new", "wx-provider", "1900000001",
+    static WechatPayAccountConfig spec(String mode) {
+        return new WechatPayAccountConfig("a1", "merchant", "payee", mode, "wx-new", "wx-provider", "1900000001",
                 mode.equals("PARTNER") ? "1900000002" : "", "SERIAL", tmp.resolve("merchant.pem").toString(), "WX_KEY",
                 Map.of("PUB_KEY_ID_TEST", tmp.resolve("provider.pem").toString()),
                 "https://example.invalid/api/wechat/notify/a1", "https://example.invalid/api/wechat/notify/a1",
@@ -100,9 +106,9 @@ public final class WechatVerification {
         return new WechatV3Gateway(List.of(spec(mode)), Map.of("WX_KEY", APIKEY, "WECHAT_APP_ID", "wx-new"), JSON,
                 CLOCK, wire);
     }
-    static WechatV3Gateway.WireResponse response(Object value) {
+    static WechatPayWireResponse response(Object value) {
         String body = JSON.encode(value);
-        return new WechatV3Gateway.WireResponse(200, signed(body), body);
+        return new WechatPayWireResponse(200, signed(body), body);
     }
     static Map<String, Object> payment(String mode) {
         var map = new LinkedHashMap<String, Object>();
@@ -316,7 +322,7 @@ public final class WechatVerification {
         });
         check("W010_response_signature_required", () -> {
             var g = gateway("DIRECT",
-                    (m, p, h, b) -> new WechatV3Gateway.WireResponse(200, Map.of(), "{\"prepay_id\":\"x\"}"));
+                    (m, p, h, b) -> new WechatPayWireResponse(200, Map.of(), "{\"prepay_id\":\"x\"}"));
             reject("WECHAT_SIGNATURE_INVALID", () -> g.prepay(new WechatPayPort.PayRequest("merchant", "payee",
                     "TRADE1", 1000, "x", "x", CLOCK.instant().plusSeconds(1000))));
         });
@@ -716,7 +722,7 @@ public final class WechatVerification {
             eq(f.get(RefundOrder.class, ref.id()).state(), "SUCCEEDED");
             // WechatV3Gateway: 未签名 502 返回 WECHAT_HTTP_502 而非签名错误；time_expire 截断到秒
             var g502 = gateway("DIRECT",
-                    (m, path, h, b) -> new WechatV3Gateway.WireResponse(502, Map.of(), "Bad Gateway"));
+                    (m, path, h, b) -> new WechatPayWireResponse(502, Map.of(), "Bad Gateway"));
             reject("WECHAT_HTTP_502", () -> g502.query("merchant", "payee", "TRADE502"));
             var capturedBody = new String[1];
             var gPrepay = gateway("DIRECT", (m, path, h, b) -> {
@@ -759,7 +765,7 @@ public final class WechatVerification {
         });
         test("W037_pr51_real_gateway_unprepaid_404_closes_safely_while_inflight_or_5xx_holds_stock", f -> {
             wechatUser(f);
-            var account = new WechatV3Gateway.Account("a_w037", f.merchant.id(), f.merchant.payeeRef(), "DIRECT",
+            var account = new WechatPayAccountConfig("a_w037", f.merchant.id(), f.merchant.payeeRef(), "DIRECT",
                     "wx-new", "", "1900000001", "", "SERIAL", tmp.resolve("merchant.pem").toString(), "WX_KEY",
                     Map.of("PUB_KEY_ID_TEST", tmp.resolve("provider.pem").toString()),
                     "https://example.invalid/api/wechat/notify/a_w037",
@@ -771,11 +777,11 @@ public final class WechatVerification {
             var wx = new WechatPaymentCases(f.s, pay, f.after, gw);
             var jobs = new ReliabilityJobs(f.s, pay);
             yes(!wx.simulator());
-            BiFunction<Integer, String, WechatV3Gateway.WireResponse> signedAtClock = (status, body) -> {
+            BiFunction<Integer, String, WechatPayWireResponse> signedAtClock = (status, body) -> {
                 String ts = Long.toString(f.time.instant().getEpochSecond());
                 String nonce = "nonce-w036";
                 String sig = WechatV3Crypto.sign(providerKey.getPrivate(), ts + "\n" + nonce + "\n" + body + "\n");
-                return new WechatV3Gateway.WireResponse(status,
+                return new WechatPayWireResponse(status,
                         Map.of("wechatpay-serial", "PUB_KEY_ID_TEST", "wechatpay-timestamp", ts, "wechatpay-nonce",
                                 nonce, "wechatpay-signature", sig),
                         body);
@@ -794,7 +800,7 @@ public final class WechatVerification {
             eq(f.get(TradeOrder.class, o1.id()).state(), "CLOSING");
             eq(f.get(StockReservation.class, o1.id()).state(), "RESERVED");
 
-            wireRef.set((m, path, h, b) -> new WechatV3Gateway.WireResponse(404, Map.of(), notExistBody));
+            wireRef.set((m, path, h, b) -> new WechatPayWireResponse(404, Map.of(), notExistBody));
             reject("WECHAT_SIGNATURE_INVALID", () -> wx.close(BUYER, p1.id()));
             eq(f.get(TradeOrder.class, o1.id()).state(), "CLOSING");
             eq(f.get(StockReservation.class, o1.id()).state(), "RESERVED");
@@ -832,7 +838,7 @@ public final class WechatVerification {
             eq(f.get(InventoryItem.class, offer.id()).reserved(), 2);
 
             f.time.add(111);
-            wireRef.set((m, path, h, b) -> new WechatV3Gateway.WireResponse(502, Map.of(), "Bad Gateway"));
+            wireRef.set((m, path, h, b) -> new WechatPayWireResponse(502, Map.of(), "Bad Gateway"));
             reject("WECHAT_HTTP_502", () -> wx.close(BUYER, p2.id()));
             eq(wx.sweep().get("failures"), 1);
             eq(f.get(TradeOrder.class, o2.id()).state(), "CLOSING");
@@ -948,7 +954,7 @@ public final class WechatVerification {
         });
         test("W038_pr56_wechat_refund_rfc3339_offset_time_cross_day_reconcile", f -> {
             wechatUser(f);
-            var account = new WechatV3Gateway.Account("a_w038", f.merchant.id(), f.merchant.payeeRef(), "DIRECT",
+            var account = new WechatPayAccountConfig("a_w038", f.merchant.id(), f.merchant.payeeRef(), "DIRECT",
                     "wx-new", "", "1900000001", "", "SERIAL", tmp.resolve("merchant.pem").toString(), "WX_KEY",
                     Map.of("PUB_KEY_ID_TEST", tmp.resolve("provider.pem").toString()),
                     "https://example.invalid/api/wechat/notify/a_w038",
@@ -958,11 +964,11 @@ public final class WechatVerification {
                     f.time, (m, path, h, b) -> wireRef.get().send(m, path, h, b));
             var pay = new PaymentCases(f.s, gw, TransactionalPaymentReservationRepository::new);
             var wx = new WechatPaymentCases(f.s, pay, f.after, gw);
-            BiFunction<Integer, String, WechatV3Gateway.WireResponse> signedAtClock = (status, body) -> {
+            BiFunction<Integer, String, WechatPayWireResponse> signedAtClock = (status, body) -> {
                 String ts = Long.toString(f.time.instant().getEpochSecond());
                 String nonce = "nonce-w038";
                 String sig = WechatV3Crypto.sign(providerKey.getPrivate(), ts + "\n" + nonce + "\n" + body + "\n");
-                return new WechatV3Gateway.WireResponse(status,
+                return new WechatPayWireResponse(status,
                         Map.of("wechatpay-serial", "PUB_KEY_ID_TEST", "wechatpay-timestamp", ts, "wechatpay-nonce",
                                 nonce, "wechatpay-signature", sig),
                         body);
@@ -1138,7 +1144,7 @@ public final class WechatVerification {
                 Files.writeString(certFile, certPem, StandardCharsets.UTF_8);
                 eq(WechatV3Crypto.publicKey(certPem), providerKey.getPublic());
 
-                var certAccount = new WechatV3Gateway.Account("a_cert", f.merchant.id(), f.merchant.payeeRef(),
+                var certAccount = new WechatPayAccountConfig("a_cert", f.merchant.id(), f.merchant.payeeRef(),
                         "DIRECT", "wx-new", "", "1900000001", "", "SERIAL", tmp.resolve("merchant.pem").toString(),
                         "WX_KEY", Map.of("PUB_KEY_ID_TEST", certFile.toString()),
                         "https://example.invalid/api/wechat/notify/a_cert",
@@ -1149,11 +1155,11 @@ public final class WechatVerification {
                 var pay = new PaymentCases(f.s, gw, TransactionalPaymentReservationRepository::new);
                 var wx = new WechatPaymentCases(f.s, pay, f.after, gw);
 
-                BiFunction<Integer, String, WechatV3Gateway.WireResponse> signedAtClock = (status, body) -> {
+                BiFunction<Integer, String, WechatPayWireResponse> signedAtClock = (status, body) -> {
                     String ts = Long.toString(f.time.instant().getEpochSecond());
                     String nonce = "nonce-w039";
                     String sig = WechatV3Crypto.sign(providerKey.getPrivate(), ts + "\n" + nonce + "\n" + body + "\n");
-                    return new WechatV3Gateway.WireResponse(status,
+                    return new WechatPayWireResponse(status,
                             Map.of("wechatpay-serial", "PUB_KEY_ID_TEST", "wechatpay-timestamp", ts,
                                     "wechatpay-nonce", nonce, "wechatpay-signature", sig),
                             body);
@@ -1416,18 +1422,18 @@ public final class WechatVerification {
                             boolean forced = Boolean.TRUE.equals(req.get("force_refresh"));
                             tokenCalls.add(forced);
                             String tok = forced ? "fresh_tok_v2" : "stale_tok_v1";
-                            return new WechatShippingAdapter.HttpResponseData(200,
+                            return new GatewayHttpResponse(200,
                                     "{\"access_token\":\"" + tok + "\",\"expires_in\":7200}");
                         }
                         int callNo = uploadCalls.incrementAndGet();
                         if (callNo == 1 && url.contains("stale_tok_v1")) {
-                            return new WechatShippingAdapter.HttpResponseData(200,
+                            return new GatewayHttpResponse(200,
                                     "{\"errcode\":40001,\"errmsg\":\"invalid credential\"}");
                         }
                         var req = (Map<?, ?>) JSON.parse(body);
                         var payer = (Map<?, ?>) req.get("payer");
                         uploadedOpenIds.add((String) payer.get("openid"));
-                        return new WechatShippingAdapter.HttpResponseData(200,
+                        return new GatewayHttpResponse(200,
                                 "{\"errcode\":0,\"errmsg\":\"ok\",\"rid\":\"rid_pr61_ok\"}");
                     });
             var shippingCases = new WechatShippingSyncCases(f.s, shippingAdapter);
@@ -1636,11 +1642,11 @@ public final class WechatVerification {
             var shippingAdapter = new WechatShippingAdapter(true, "wx-app-63", "wx-sec-63", JSON, f.time,
                     (method, url, headers, body) -> {
                         if (url.contains("stable_token")) {
-                            return new WechatShippingAdapter.HttpResponseData(200,
+                            return new GatewayHttpResponse(200,
                                     "{\"access_token\":\"tok_pr63\",\"expires_in\":7200}");
                         }
                         uploadedPayloads.add((Map<?, ?>) JSON.parse(body));
-                        return new WechatShippingAdapter.HttpResponseData(200,
+                        return new GatewayHttpResponse(200,
                                 "{\"errcode\":0,\"errmsg\":\"ok\",\"rid\":\"rid_pr63_ok\"}");
                     });
             var shippingCases = new WechatShippingSyncCases(f.s, shippingAdapter);
