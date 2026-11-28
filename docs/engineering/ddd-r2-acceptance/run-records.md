@@ -142,6 +142,9 @@
 原件 `E:/Temp/ddd-r2-restore-758ba1e-integration-full.log` · SHA-256 `0aa2ea553c8ae6b7b31e3d92fd260cc9dabe6422e3a71a1f367d157c7838556d`。
 
 ~~~text
+597  [INFO] Tests run: 31, Failures: 0, Errors: 0, Skipped: 0
+859  [INFO] Tests run: 10, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 6.042 s -- in com.yifulu.market.EvidencePublicationIT
+987  RESULT passed=21 failed=0 storage=MySQL
 1056  [INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 44.09 s -- in com.yifulu.market.SpringMySqlBrowserE2EIT
 1062  [INFO] Tests run: 16, Failures: 0, Errors: 0, Skipped: 0
 1082  [INFO] BUILD SUCCESS
@@ -213,3 +216,18 @@ B001 PASS、B002 PASS、B003 PASS、B004 PASS、B005 PASS、B006 PASS、B007 PAS
 ## Q　旧版接受了三份应拒绝的归档
 
 原件 `E:/Temp/restore-reference-1795850758359/cd01044-red.log` · SHA-256 `9779a12ffdc8ecf026b831fa6164f0557714f68dd6daf7c7c7c4e8927ac8cd06`。L291、293、295 分别记录 rejected-evidence.enc、rejected-hash.enc、rejected-size.enc，三次状态均为 ENCRYPTED_BACKUP_READY。紧随各行的断言记录实际退出码为 0；L375 汇总 1 项测试失败。修复版同一组三个负例见 J，旧包恢复见 K。
+
+## R　核心改动集成真实 MySQL
+
+原件 `E:/Temp/ddd-r2-core-check-mysql-final.log` · SHA-256 `103f99d2941c4cf697b40814afdeed785b37df6a0c26afe8f6d882656497183d`。L606 记录向回环地址上的 MySQL 8.0 测试库连接。L950–971 的 22 个 PASS 含单独命名的供应商场景和两个名称不同的 M014。
+
+~~~text
+581  [INFO] Tests run: 31, Failures: 0, Errors: 0, Skipped: 0
+958  PASS M020_payment_capture_second_line_failure_rolls_back
+959  PASS supplier_shipment_late_failure_rolls_back_and_concurrent_callback_records_once
+972  RESULT passed=22 failed=0 storage=MySQL
+973  [INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 7.631 s -- in com.yifulu.market.MySqlIT
+1041  [INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 42.29 s -- in com.yifulu.market.SpringMySqlBrowserE2EIT
+1047  [INFO] Tests run: 16, Failures: 0, Errors: 0, Skipped: 0
+1067  [INFO] BUILD SUCCESS
+~~~
