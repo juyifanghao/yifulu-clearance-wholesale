@@ -187,7 +187,7 @@ public final class ApiSchemaExporter {
         try (var f = new CoreVerification.Fixture()) {
             f.commands.commands().forEach(spec -> {
                 String name = spec.name();
-                var type = spec.type();
+                var type = spec.publishedType();
                 var op = operation(schema(type), true);
                 op.put("responses", response(responseModel(spec.responseType())));
                 op.put("x-access", spec.access());

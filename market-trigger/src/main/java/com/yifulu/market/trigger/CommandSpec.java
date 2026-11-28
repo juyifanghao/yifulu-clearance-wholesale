@@ -13,14 +13,17 @@ public final class CommandSpec<C> {
 
     private final String name;
     private final Class<C> type;
+    private final Class<?> publishedType;
     private final String access;
     private final Class<? extends HttpData> responseType;
     private final Handler<C, ? extends HttpData> handler;
 
-    private CommandSpec(String name, Class<C> type, String access, Class<? extends HttpData> responseType,
+    private CommandSpec(String name, Class<C> type, Class<?> publishedType, String access,
+            Class<? extends HttpData> responseType,
             Handler<C, ? extends HttpData> handler) {
         this.name = name;
         this.type = type;
+        this.publishedType = publishedType;
         this.access = access;
         this.responseType = responseType;
         this.handler = handler;
@@ -28,8 +31,15 @@ public final class CommandSpec<C> {
 
     static <C, R, D extends HttpData> CommandSpec<C> of(String name, Class<C> type, Handler<C, R> handler,
             String access, Class<D> responseType, Function<R, D> projection) {
-        return new CommandSpec<>(name, type, access, responseType,
+        return new CommandSpec<>(name, type, type, access, responseType,
                 (actor, key, payload) -> projection.apply(handler.apply(actor, key, payload)));
+    }
+
+    static <I, C, R, D extends HttpData> CommandSpec<I> mapped(String name, Class<I> requestType,
+            Class<C> publishedType, Function<I, C> toCommand, Handler<C, R> handler, String access,
+            Class<D> responseType, Function<R, D> projection) {
+        return new CommandSpec<>(name, requestType, publishedType, access, responseType,
+                (actor, key, payload) -> projection.apply(handler.apply(actor, key, toCommand.apply(payload))));
     }
 
     public String name() {
@@ -38,6 +48,11 @@ public final class CommandSpec<C> {
 
     public Class<C> type() {
         return type;
+    }
+
+    /** Historical schema identity and command-registry javaType; HTTP decoding uses type(). */
+    public Class<?> publishedType() {
+        return publishedType;
     }
 
     public String access() {

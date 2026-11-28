@@ -14,11 +14,12 @@ public final class MerchantCommandRegistry {
                 CommandSpec.of("merchant.apply", Commands.MerchantApply.class, merchant::apply,
                         "authenticated applicant; seller mode guard", CommandResponses.Merchant.class,
                         CommandResponseMapper::from),
-                CommandSpec.of("merchant.review", Commands.MerchantReview.class, merchant::reviewMerchant,
+                CommandSpec.mapped("merchant.review", CommandRequests.MerchantReviewRequestDTO.class,
+                        Commands.MerchantReview.class, CommandRequestMapper::from, merchant::reviewMerchant,
                         "platform.merchant.review; merchant conflict checks", CommandResponses.Merchant.class,
                         CommandResponseMapper::from),
-                CommandSpec.of("merchant.sellerType", Commands.MerchantSellerTypeChange.class,
-                        merchant::changeSellerType,
+                CommandSpec.mapped("merchant.sellerType", CommandRequests.MerchantSellerTypeChangeRequestDTO.class,
+                        Commands.MerchantSellerTypeChange.class, CommandRequestMapper::from, merchant::changeSellerType,
                         "platform.merchant.review; merchant conflict checks", CommandResponses.Merchant.class,
                         CommandResponseMapper::from),
                 CommandSpec.of("merchant.resubmit", Commands.MerchantResubmit.class, merchant::resubmitMerchant,
@@ -42,7 +43,8 @@ public final class MerchantCommandRegistry {
                         CommandResponses.PickupPoint.class, CommandResponseMapper::from),
                 CommandSpec.of("merchant.member", Commands.MemberChange.class, merchant::member,
                         "merchant.staff.manage", CommandResponses.Merchant.class, CommandResponseMapper::from),
-                CommandSpec.of("category.save", Commands.CategorySave.class, merchant::saveCategory,
+                CommandSpec.mapped("category.save", CommandRequests.CategorySaveRequestDTO.class,
+                        Commands.CategorySave.class, CommandRequestMapper::from, merchant::saveCategory,
                         "platform.catalog.manage", CommandResponses.Category.class, CommandResponseMapper::from));
     }
 }
