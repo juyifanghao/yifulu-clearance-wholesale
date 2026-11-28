@@ -187,6 +187,22 @@ class PiiEncryptionAndBackupIT {
                             new Commands.PlaceOrder(quoteId)), TradeOrderResponseDTO.class);
                     orderId = order.id();
 
+                    var supportAuth = rt.identity.register("wt54_support_" + suffix, userPass);
+                    invokeCmd(rt, adminAuth.token(), "platform.roles",
+                            new Commands.RoleChange(supportAuth.userId(), Set.of("SUPPORT")));
+                    var detail = queryData(rt, supportAuth.token(), "/api/resources/orders/" + orderId, Map.of());
+                    var page = queryData(rt, supportAuth.token(), "/api/query",
+                            Map.of("view", "orders", "scope", "platform"));
+                    var listed = ((List<?>) page.get("items")).stream().map(Map.class::cast)
+                            .filter(item -> order.id().equals(item.get("id"))).findFirst().orElseThrow();
+                    assertEquals(detail.get("lines"), listed.get("lines"));
+                    var line = (Map<?, ?>) ((List<?>) detail.get("lines")).get(0);
+                    assertEquals(sup.id(), line.get("supplierId"));
+                    assertEquals("CX-SKU-88", line.get("supplierSkuCode"));
+                    assertTrue(line.containsKey("supplierCostCents"));
+                    assertEquals(null, line.get("supplierCostCents"));
+                    assertEquals("136****9876", ((Map<?, ?>) detail.get("delivery")).get("phone"));
+
                     PaymentOrder payOrder = invokeCmdAs(rt, buyerAuth.token(), "payment.create",
                             new Commands.PaymentCreate(orderId, "BANK"), PaymentOrder.class);
                     Evidence payEv = invokeCmdAs(rt, buyerAuth.token(), "evidence.upload",
@@ -1123,6 +1139,14 @@ class PiiEncryptionAndBackupIT {
             env.put("BOOTSTRAP_ADMIN_PASSWORD", bootstrapPassword);
         }
         return env;
+    }
+
+    private static Map<?, ?> queryData(RuntimeWiring runtime, String token, String path, Map<String, String> query) {
+        var response = runtime.router.handle(new Request("GET", path, query,
+                Map.of("authorization", "Bearer " + token), "", "127.0.0.1"));
+        assertEquals(200, response.status());
+        var envelope = (Map<?, ?>) runtime.support.codec.parse(new String(response.body(), StandardCharsets.UTF_8));
+        return (Map<?, ?>) envelope.get("data");
     }
 
     @SuppressWarnings("unchecked")

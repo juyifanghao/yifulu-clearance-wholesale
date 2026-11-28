@@ -56,9 +56,7 @@ public final class ResourceQueryService {
                         || s.platformRoles(tx, actor).contains("ADMIN")
                         || s.hasPlatformPermission(tx, actor, "platform.reconciliation.read");
                 if (!order.ownerId().equals(actor.userId()) && !merchantReader) {
-                    return canSeeSupplierCost
-                            ? visible.apply(maskOrder(order, false))
-                            : restrictedOrder.apply(maskOrder(order, true));
+                    return visible.apply(maskOrder(order, !canSeeSupplierCost));
                 }
                 if (!canSeeSupplierCost) {
                     return restrictedOrder.apply(order);
