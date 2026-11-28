@@ -123,6 +123,39 @@ public final class MySqlVerification {
                 eq(f.get(TradeOrder.class, order.id()).paymentState(), "PAID");
             }
         });
+        check("M019_checkout_second_stock_failure_rolls_back_first_stock_and_quote_claim", () -> {
+            try (var fixture = new Fixture(db)) {
+                var firstOffer = fixture.offer(1, 1, 10);
+                var secondOffer = fixture.offer(1, 1, 10);
+                var quote = fixture.checkout.preview(BUYER, fixture.key(), new Commands.Preview(List.of(
+                        new Commands.Selection(firstOffer.id(), 2, ""),
+                        new Commands.Selection(secondOffer.id(), 2, "")),
+                        delivery("SHIP")));
+                var stockIds = quote.lines().stream().map(OrderLine::stockId).sorted().toList();
+                var firstStock = fixture.get(InventoryItem.class, stockIds.get(0));
+                var secondStock = fixture.get(InventoryItem.class, stockIds.get(1));
+                fixture.inventory.stock(SELLER, fixture.key(),
+                        new Commands.StockAdjust(secondStock.id(), secondStock.version(), -10, "stock count"));
+                var placeOrder = new Commands.PlaceOrder(quote.id());
+                String idempotencyKey = fixture.key();
+                long receiptsBefore = fixture.count(CommandReceipt.class);
+                long eventsBefore = fixture.count(OutboxEvent.class);
+                long ordersBefore = fixture.count(TradeOrder.class);
+                reject("OUT_OF_STOCK", () -> fixture.checkout.place(BUYER, idempotencyKey, placeOrder));
+                eq(fixture.get(InventoryItem.class, firstStock.id()), firstStock);
+                yes(db.transact(tx -> tx.claimOwner("checkoutQuote", quote.id())).isEmpty());
+                eq(fixture.count(CommandReceipt.class), receiptsBefore);
+                eq(fixture.count(OutboxEvent.class), eventsBefore);
+                eq(fixture.count(TradeOrder.class), ordersBefore);
+                var depletedStock = fixture.get(InventoryItem.class, secondStock.id());
+                fixture.inventory.stock(SELLER, fixture.key(),
+                        new Commands.StockAdjust(secondStock.id(), depletedStock.version(), 2, "stock count"));
+                var order = fixture.checkout.place(BUYER, idempotencyKey, placeOrder);
+                eq(fixture.checkout.place(BUYER, idempotencyKey, placeOrder).id(), order.id());
+                for (String stockId : stockIds)
+                    eq(fixture.get(InventoryItem.class, stockId).reserved(), 2);
+            }
+        });
         check("M008_new_connection_reloads_exact_version", () -> {
             var fresh = new JdbcUnitOfWork(url, user, password, codec);
             eq(fresh.transact(tx -> tx.get(InventoryItem.class, prefix)).version(), 2L);
