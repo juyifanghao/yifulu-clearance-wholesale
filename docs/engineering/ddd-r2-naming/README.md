@@ -16,9 +16,25 @@
 
 [新增生产文件覆盖表](merge-preview-coverage.tsv) 登记了 20 个新增 Java 文件的声明数和改名前 P2/P3 数量。10 项在 `JdbcQueries`、`JdbcRepository`、`JdbcCatalogProjection`，4 项在 `SupplierDispatchSettlement`。支付领域服务、其仓储接口和适配器，以及新 API DTO、请求/响应映射与历史快照类在本规则下均为 0。结算辅助类的两个 `recordingActor` 分别随付款创建、退款同步的代发事件落款。
 
-[14 项试合并改名计划](merge-preview-plan.tsv) 绑定完整文件摘要、所属声明、类型和 ordinal，附原始行号、严重度和引用数。已在试合并树实跑该计划，核对 4 个文件的绑定和受保护契约，并在格式化后确认这 20 个新增文件的候选归零。在正式合并树生成改名前报告后，可执行 `python tools/naming/rename.py --apply docs/engineering/ddd-r2-naming/merge-preview-plan.tsv`。如文件已有后续修改或已部分改名，重新生成计划，按当前绑定复核仍需处理的行。合并冲突涉及旧 `JdbcUnitOfWork.Tx` 时，按拆分后的类定位原方法。
+[14 项试合并改名计划](merge-preview-plan.tsv) 绑定完整文件摘要、所属声明、类型和 ordinal，附原始行号、严重度和引用数。已在试合并树实跑该计划，核对 4 个文件的绑定和受保护契约，并在格式化后确认这 20 个新增文件的候选归零。这份计划对应上述三个功能头。集成其他版本时，从实际业务树重新生成模板并核对声明。
 
 同次试合并另检出两条新增领域边。首处均位于 `market-domain/src/main/java/com/yifulu/market/domain/payment/service/PaymentCapture.java:12`，参数 `StockReservation` 引入 `payment → inventory`，参数 `TradeOrder` 引入 `payment → trade`。新增边保持门禁失败，交由领域变更评审。
+
+### #82、#88 已改名后的重放
+
+以 #86 `08a8dda` 为起点，依次试合并 #88 `9aa4752`、#82 `d1e1735`、#80 `e347345`，使用后继分支 `eef278e` 的分析器。在此业务树上直接合并后继提交时，`git merge-tree` 报告微信网关、`JdbcUnitOfWork`、`ApiRouter` 三个文件冲突。排练从业务实现重新生成声明模板，按当前文件摘要、声明及引用重放改名。[47 项重放记录](merge-replay-82-88.tsv) 含业务树上的路径、行号、类型、声明者、命名依据对应的原名与新名、严重度及引用数。
+
+| 位置 | 对原 63 项的处置 |
+|---|---|
+| #82 `gateway/wechat/WechatV3Gateway.java:39` 等 | 10 个旧声明随配置、凭据和渠道报文的拆分已获业务名，完整保留业务树文件。迁入 `adapter/port/wechat` 的模拟支付和发货适配器另有 6 个声明，分别按各自绑定重放。 |
+| #77 / #88 JDBC | 原 `Tx.c` 由拆分类的 `connection` 承担。原 `syncProjection` 的 5 个短名在现有投影协调器和 DAO 中已经消失。保留 #88 的协调器、DAO 和 PO 原文件；在 `JdbcQueries:80/122/206`、`JdbcRepository:29/37` 及 `JdbcUnitOfWork:151` 重放余下 6 项。 |
+| #80 `ApiRouter.java:60/129/187/325/840` | 按新路由器的字段、构造器和三个方法参数重放 5 项；保留新增 handler 和 DTO。 |
+
+共重放 17 个文件的 47 项。Spotless 后，`audit.py --java-only --check --compare` 返回 0，候选从 47 降到 0。两侧绑定摘要均为 `5aae93096f241e4f57e6f35046799612926f24c2fc60da69da8ce47631309cc2`，受保护契约摘要均为 `a32378c6d53cfddf266d41999530fcff7653614f5a72480d29f66cd980115617`。
+
+将 #80 更新至 `211953f` 后，新增变更均在测试、验证和文档中。对带有上述重放的组合树串行执行离线 `mvn clean verify`，35 个测试全部通过，随后生产 Java 命名和领域依赖门禁通过。
+
+#78 `a17855b` 将清仓批次、发货单和批发报价移入各自的 `model/aggregate` 包，#87 `a64ea4c` 的 `SupplierDispatchSettlement.onPayment/onRefund` 仍含 `CaseSupport s` 和 `Actor a`。这是另外两个分支的源码核对，合入时须再用新路径生成模板。
 
 ## 首轮快照（0435034 与替代基线）
 
