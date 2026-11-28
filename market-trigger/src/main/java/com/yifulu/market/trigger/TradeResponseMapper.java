@@ -1,8 +1,6 @@
 package com.yifulu.market.trigger;
 
 import com.yifulu.market.api.dto.*;
-import com.yifulu.market.cases.ReadPage;
-import java.util.*;
 import com.yifulu.market.domain.trade.*;
 
 /** 命令执行与幂等重放共用的买家交易披露边界。 */
@@ -135,16 +133,4 @@ final class TradeResponseMapper {
                 line.supplierSkuCode(), line.supplierCostCents());
     }
 
-    static ReadPage forBuyer(ReadPage page) {
-        return new ReadPage(page.items().stream().map(item -> {
-            if (item instanceof TradeOrder order)
-                return from(order);
-            if (item instanceof Map<?, ?> row && row.get("_order") instanceof TradeOrder order) {
-                var projected = new LinkedHashMap<Object, Object>(row);
-                projected.put("_order", from(order));
-                return projected;
-            }
-            return item;
-        }).toList(), page.nextCursor());
-    }
 }

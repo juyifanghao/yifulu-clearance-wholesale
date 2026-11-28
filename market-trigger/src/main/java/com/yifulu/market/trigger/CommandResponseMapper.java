@@ -116,7 +116,8 @@ final class CommandResponseMapper {
                 value.unitOrLotPriceCents(),
                 value.negotiable(),
                 from(value.disclosure()),
-                value.deliveryMethods().stream().map(Enum::name).collect(java.util.stream.Collectors.toUnmodifiableSet()),
+                value.deliveryMethods().stream().map(Enum::name)
+                        .collect(java.util.stream.Collectors.toUnmodifiableSet()),
                 value.deliveryFeeCents(),
                 value.expiresAt(),
                 value.fulfillmentMode().name(),
@@ -499,7 +500,8 @@ final class CommandResponseMapper {
                 value.purchaseStep(),
                 value.tiers().stream().map(CommandResponseMapper::from).toList(),
                 value.mixedGroupId(),
-                value.deliveryMethods().stream().map(Enum::name).collect(java.util.stream.Collectors.toUnmodifiableSet()),
+                value.deliveryMethods().stream().map(Enum::name)
+                        .collect(java.util.stream.Collectors.toUnmodifiableSet()),
                 value.deliveryFeeCents(),
                 value.description(),
                 value.images(),

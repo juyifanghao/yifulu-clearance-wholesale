@@ -49,7 +49,8 @@ public final class Round4TradeAuthVerification {
                 f.evidenceCases, f.query, f.jobs, f.commands);
         var response = router.handle(new com.yifulu.market.api.Transport.Request("GET", "/api/query",
                 Map.of("view", "aftersales", "scope", merchant ? "merchant" : "buyer", "merchantId", order.merchantId(),
-                        "enrich", "true", "orderId", order.id()), Map.of("authorization", "Bearer " + token), "", "local"));
+                        "enrich", "true", "orderId", order.id()),
+                Map.of("authorization", "Bearer " + token), "", "local"));
         eq(response.status(), 200);
         var body = (Map<?, ?>) f.json.parse(new String(response.body(), java.nio.charset.StandardCharsets.UTF_8));
         var page = (Map<?, ?>) body.get("data");
@@ -59,7 +60,8 @@ public final class Round4TradeAuthVerification {
         for (var field : List.of("supplierId", "supplierSkuCode", "supplierCostCents")) {
             eq(line.containsKey(field), merchant);
         }
-        if (merchant) eq(((Number) line.get("supplierCostCents")).longValue(), 1200L);
+        if (merchant)
+            eq(((Number) line.get("supplierCostCents")).longValue(), 1200L);
         eq(nested.get("id"), order.id());
     }
 

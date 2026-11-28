@@ -38,7 +38,8 @@ public final class ResponseShape {
     static final ResponseShape TEXT = scalar(String.class, "string");
     static final ResponseShape FLAG = scalar(Boolean.class, "boolean");
     static final ResponseShape INTEGER = new ResponseShape(value -> {
-        if (value instanceof Integer || value instanceof Long) return value;
+        if (value instanceof Integer || value instanceof Long)
+            return value;
         throw new IllegalStateException("Expected an integer response field");
     }, s -> Map.of("type", "integer", "format", "int64"));
     static final ResponseShape TIME = new ResponseShape(Instant.class::cast, s -> s.apply(Instant.class));
@@ -48,7 +49,8 @@ public final class ResponseShape {
         return new ResponseShape(v -> {
             if (v instanceof Set<?> set) {
                 var result = new LinkedHashSet<>();
-                for (var item : set) result.add(element.apply(item));
+                for (var item : set)
+                    result.add(element.apply(item));
                 return result;
             }
             return ((List<?>) v).stream().map(element::apply).toList();
@@ -63,12 +65,37 @@ public final class ResponseShape {
         }, schemas -> Map.of("type", "object", "additionalProperties", element.schema(schemas)));
     }
 
+    ResponseShape nullable() {
+        return new ResponseShape(project, schemas -> {
+            var base = (Map<?, ?>) schema(schemas);
+            if (base.containsKey("type")) {
+                var result = new LinkedHashMap<Object, Object>(base);
+                result.put("nullable", true);
+                return result;
+            }
+            // OAS 3.0 Reference Objects ignore sibling keywords.
+            return Map.of("anyOf", List.of(base, Map.of("type", "object", "nullable", true,
+                    "enum", Collections.singletonList(null))));
+        });
+    }
+
     static Fields fields() {
         return new Fields();
     }
 
     static final class Fields {
         private final Map<String, ResponseShape> properties = new LinkedHashMap<>();
+
+        private final Set<String> required = new TreeSet<>();
+
+        Fields require(String names) {
+            for (var name : names.split(" ")) {
+                if (!properties.containsKey(name))
+                    throw new IllegalArgumentException("Unknown response field " + name);
+                required.add(name);
+            }
+            return this;
+        }
 
         Fields add(ResponseShape shape, String names) {
             for (var name : names.split(" ")) {
@@ -80,17 +107,27 @@ public final class ResponseShape {
 
         ResponseShape build() {
             var fields = Map.copyOf(properties);
+            var requiredFields = List.copyOf(required);
             return new ResponseShape(v -> {
                 var source = (Map<?, ?>) v;
+                if (!source.keySet().containsAll(requiredFields))
+                    throw new IllegalStateException("Missing required response field");
                 var result = new LinkedHashMap<String, Object>();
                 fields.forEach((name, shape) -> {
-                    if (source.containsKey(name)) result.put(name, shape.apply(source.get(name)));
+                    if (source.containsKey(name))
+                        result.put(name, shape.apply(source.get(name)));
                 });
                 return result;
             }, schemas -> {
                 var props = new TreeMap<String, Object>();
                 fields.forEach((name, shape) -> props.put(name, shape.schema(schemas)));
-                return Map.of("type", "object", "properties", props, "additionalProperties", false);
+                var schema = new LinkedHashMap<String, Object>();
+                schema.put("type", "object");
+                schema.put("properties", props);
+                schema.put("additionalProperties", false);
+                if (!requiredFields.isEmpty())
+                    schema.put("required", requiredFields);
+                return schema;
             });
         }
     }
@@ -99,7 +136,8 @@ public final class ResponseShape {
         var allowed = List.of(variants);
         return new ResponseShape(v -> {
             var shape = select.apply(v);
-            if (!allowed.contains(shape)) throw new IllegalStateException("Unpublished response variant");
+            if (!allowed.contains(shape))
+                throw new IllegalStateException("Unpublished response variant");
             return shape.apply(v);
         }, schemas -> Map.of("anyOf", allowed.stream().map(shape -> shape.schema(schemas)).toList()));
     }

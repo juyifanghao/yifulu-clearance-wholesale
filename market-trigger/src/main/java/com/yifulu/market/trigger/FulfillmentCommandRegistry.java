@@ -17,12 +17,16 @@ public final class FulfillmentCommandRegistry {
                 CommandSpec.of("shipment.receive", Commands.Receive.class, fulfillment::receive,
                         "authenticated; own resource", CommandResponses.Shipment.class, CommandResponseMapper::from),
                 CommandSpec.of("shipment.pickup", Commands.Pickup.class, fulfillment::pickup,
-                        "merchant.pickup.verify; shipment merchant and valid pickup code", CommandResponses.Shipment.class, CommandResponseMapper::from),
+                        "merchant.pickup.verify; shipment merchant and valid pickup code",
+                        CommandResponses.Shipment.class, CommandResponseMapper::from),
                 CommandSpec.of("shipment.correctTracking", Commands.CorrectTracking.class, fulfillment::correctTracking,
-                        "merchant.order.ship or active member of assigned supplier", CommandResponses.Shipment.class, CommandResponseMapper::from),
+                        "merchant.order.ship or active member of assigned supplier", CommandResponses.Shipment.class,
+                        CommandResponseMapper::from),
                 CommandSpec.of("dispatch.ship", Commands.DispatchShip.class, fulfillment::dispatchShip,
-                        "active member of assigned supplier", CommandResponses.Shipment.class, CommandResponseMapper::from),
+                        "active member of assigned supplier", CommandResponses.Shipment.class,
+                        CommandResponseMapper::from),
                 CommandSpec.of("wechatShipping.retry", Commands.WechatShippingRetry.class, wechatShipping::retry,
-                        "platform.payment.verify", CommandResponses.WechatShippingSync.class, CommandResponseMapper::from));
+                        "platform.payment.verify", CommandResponses.WechatShippingSync.class,
+                        CommandResponseMapper::from));
     }
 }

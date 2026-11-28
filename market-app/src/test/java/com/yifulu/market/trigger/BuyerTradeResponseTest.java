@@ -39,10 +39,19 @@ class BuyerTradeResponseTest {
         assertEquals("fixture-sku", financeLine.supplierSkuCode());
         assertEquals(125L, financeLine.supplierCostCents());
         var afterSales = new com.yifulu.market.cases.ReadPage(List.of(Map.of("_order", restoredOrder)), "next");
-        var buyerPage = TradeResponseMapper.forBuyer(afterSales);
-        assertEquals("next", buyerPage.nextCursor());
-        var nested = ((Map<?, ?>) buyerPage.items().get(0)).get("_order");
+        var shape = ReadContracts.row(com.yifulu.market.cases.ReadView.AFTER_SALES, true, true);
+        var buyerPage = (Map<?, ?>) ReadContracts.pageWith(shape).apply(ReadContracts.page(afterSales));
+        assertEquals("next", buyerPage.get("nextCursor"));
+        var nested = ((Map<?, ?>) ((List<?>) buyerPage.get("items")).get(0)).get("_order");
         assertEquals(TradeResponseMapper.from(restoredOrder), nested);
         assertEquals(125L, restoredOrder.lines().get(0).supplierCostCents());
+    }
+
+    @Test
+    void declaredMapFieldsAndDictionaryValuesControlTheEntireTree() {
+        var shape = ResponseShape.fields().add(ResponseShape.dictionary(ResponseShape.TEXT), "specs").build();
+        assertEquals(Map.of("specs", Map.of("size", "L")), shape.apply(Map.of(
+                "unpublished", List.of(1), "specs", Map.of("size", "L"))));
+        assertThrows(ClassCastException.class, () -> shape.apply(Map.of("specs", Map.of("size", List.of("L")))));
     }
 }

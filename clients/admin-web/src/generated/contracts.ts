@@ -1114,8 +1114,8 @@ export interface Disclosure {
 }
 
 export interface EnrichedAFTER_SALESBuyer {
-  _order?: TradeOrderResponseDTO;
-  _refund?: CommandResponsesRefundOrder;
+  _order?: TradeOrderResponseDTO | null;
+  _refund?: CommandResponsesRefundOrder | null;
   allocation?: CommandResponsesAllocation;
   createdAt?: string;
   decisionReason?: string;
@@ -1125,8 +1125,8 @@ export interface EnrichedAFTER_SALESBuyer {
   orderId?: string;
   ownerId?: string;
   reason?: string;
-  returnCarrier?: string;
-  returnTracking?: string;
+  returnCarrier?: string | null;
+  returnTracking?: string | null;
   reviewDeadline?: string;
   state?: string;
   timeline?: Array<CommandResponsesTimelineEntry>;
@@ -1135,8 +1135,8 @@ export interface EnrichedAFTER_SALESBuyer {
 }
 
 export interface EnrichedAFTER_SALESStaff {
-  _order?: FinanceOrderResponseDTO;
-  _refund?: CommandResponsesRefundOrder;
+  _order?: FinanceOrderResponseDTO | null;
+  _refund?: CommandResponsesRefundOrder | null;
   allocation?: CommandResponsesAllocation;
   createdAt?: string;
   decisionReason?: string;
@@ -1146,8 +1146,8 @@ export interface EnrichedAFTER_SALESStaff {
   orderId?: string;
   ownerId?: string;
   reason?: string;
-  returnCarrier?: string;
-  returnTracking?: string;
+  returnCarrier?: string | null;
+  returnTracking?: string | null;
   reviewDeadline?: string;
   state?: string;
   timeline?: Array<CommandResponsesTimelineEntry>;
@@ -1156,15 +1156,15 @@ export interface EnrichedAFTER_SALESStaff {
 }
 
 export interface EnrichedLISTINGSBuyer {
-  _detail?: unknown;
-  _inventory?: CommandResponsesInventoryItem;
+  _detail?: CommandResponsesWholesaleOffer | CommandResponsesClearanceLot | null;
+  _inventory?: CommandResponsesInventoryItem | null;
   _merchantActive?: boolean;
   _merchantName?: string;
-  _sellerType?: string;
+  _sellerType?: string | null;
   contentVersion?: number;
   id?: string;
   merchantId?: string;
-  publishedAt?: string;
+  publishedAt?: string | null;
   reviewReason?: string;
   scene?: string;
   state?: string;
@@ -1174,15 +1174,15 @@ export interface EnrichedLISTINGSBuyer {
 }
 
 export interface EnrichedLISTINGSStaff {
-  _detail?: unknown;
-  _inventory?: CommandResponsesInventoryItem;
+  _detail?: CommandResponsesWholesaleOffer | CommandResponsesClearanceLot | null;
+  _inventory?: CommandResponsesInventoryItem | null;
   _merchantActive?: boolean;
   _merchantName?: string;
-  _sellerType?: string;
+  _sellerType?: string | null;
   contentVersion?: number;
   id?: string;
   merchantId?: string;
-  publishedAt?: string;
+  publishedAt?: string | null;
   reviewReason?: string;
   scene?: string;
   state?: string;
@@ -1197,7 +1197,7 @@ export interface EnrichedMERCHANTSBuyer {
   _pickupPointCount?: number;
   _servicePhone?: string;
   _shopName?: string;
-  _storefront?: CommandResponsesStorefront;
+  _storefront?: CommandResponsesStorefront | null;
   categories?: Array<string>;
   id?: string;
   legalName?: string;
@@ -1218,7 +1218,7 @@ export interface EnrichedMERCHANTSStaff {
   _pickupPointCount?: number;
   _servicePhone?: string;
   _shopName?: string;
-  _storefront?: CommandResponsesStorefront;
+  _storefront?: CommandResponsesStorefront | null;
   categories?: Array<string>;
   id?: string;
   legalName?: string;
@@ -1234,7 +1234,7 @@ export interface EnrichedMERCHANTSStaff {
 }
 
 export interface EnrichedQUOTESBuyer {
-  _lot?: { "assets"?: Array<CommandResponsesAssetLine>; "category"?: string; "deliveryFeeCents"?: number; "deliveryMethods"?: Array<string>; "disclosure"?: CommandResponsesDisclosure; "expiresAt"?: string; "fulfillmentMode"?: string; "id"?: string; "merchantId"?: string; "negotiable"?: boolean; "saleMode"?: string; "title"?: string; "unitOrLotPriceCents"?: number; "version"?: number };
+  _lot?: { "assets"?: Array<CommandResponsesAssetLine>; "category"?: string; "deliveryFeeCents"?: number; "deliveryMethods"?: Array<string>; "disclosure"?: CommandResponsesDisclosure; "expiresAt"?: string; "fulfillmentMode"?: string; "id"?: string; "merchantId"?: string; "negotiable"?: boolean; "saleMode"?: string; "title"?: string; "unitOrLotPriceCents"?: number; "version"?: number } | null;
   _lotTitle?: string;
   _lotUnit?: string;
   expiresAt?: string;
@@ -1244,7 +1244,7 @@ export interface EnrichedQUOTESBuyer {
   lotVersion?: number;
   merchantId?: string;
   message?: string;
-  orderId?: string;
+  orderId?: string | null;
   ownerId?: string;
   quantity?: number;
   saleMode?: string;
@@ -1253,7 +1253,7 @@ export interface EnrichedQUOTESBuyer {
 }
 
 export interface EnrichedQUOTESStaff {
-  _lot?: CommandResponsesClearanceLot;
+  _lot?: CommandResponsesClearanceLot | null;
   _lotTitle?: string;
   _lotUnit?: string;
   expiresAt?: string;
@@ -1263,7 +1263,7 @@ export interface EnrichedQUOTESStaff {
   lotVersion?: number;
   merchantId?: string;
   message?: string;
-  orderId?: string;
+  orderId?: string | null;
   ownerId?: string;
   quantity?: number;
   saleMode?: string;
@@ -1345,7 +1345,7 @@ export interface ReadResponsesDispatchLine {
   lineId: string;
   listingId: string;
   quantity: number;
-  supplierCostCents: number;
+  supplierCostCents: number | null;
   supplierSkuCode: string;
   title: string;
 }
@@ -1376,6 +1376,12 @@ export interface ReadResponsesInboxEntry {
   version: number;
 }
 
+export interface ReadResponsesLoginResult {
+  platformRoles: Array<string>;
+  token: string;
+  userId: string;
+}
+
 export interface ReadResponsesOutboxEvent {
   actorId: string;
   aggregateId: string;
@@ -1392,6 +1398,14 @@ export interface ReadResponsesOutboxEvent {
   version: number;
 }
 
+export interface ReadResponsesPrepay {
+  nonceStr: string;
+  packageValue: string;
+  paySign: string;
+  signType: string;
+  timeStamp: string;
+}
+
 export interface ReadResponsesReviewRecord {
   decision: string;
   id: string;
@@ -1404,6 +1418,30 @@ export interface ReadResponsesReviewRecord {
   targetType: string;
   targetVersion: number;
   version: number;
+}
+
+export interface ReadResponsesTrackingEvent {
+  description: string;
+  location: string;
+  status: string;
+  time: string;
+}
+
+export interface ReadResponsesTrackingResult {
+  carrierCode: string;
+  events: Array<ReadResponsesTrackingEvent>;
+  fetchedAt: string;
+  provider: string;
+  state: string;
+  trackingNo: string;
+}
+
+export interface ReadResponsesWaybillResult {
+  carrierCode: string;
+  printPayload: string;
+  provider: string;
+  trackingNo: string;
+  waybillId: string;
 }
 
 export interface RefundBudgetResponseDTO {

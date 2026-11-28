@@ -278,6 +278,9 @@ public final class CoreVerification {
         });
     }
     public static void main(String[] args) throws Exception {
+        passed = 0;
+        failed = 0;
+        failures.clear();
         test("HTTP_command_response_contracts", f -> {
             for (var command : f.commands.commands()) {
                 CommandContractVerification.verifyType(command.responseType());
@@ -292,9 +295,6 @@ public final class CoreVerification {
             eq(((Map<?, ?>) first).keySet(), Set.of("id", "version", "login", "platformRoles", "enabled"));
             eq(f.json.parse(f.json.encode(spec.invoke(ADMIN, idem, payload))), first);
         });
-        passed = 0;
-        failed = 0;
-        failures.clear();
         check("T001 Money_nonnegative_and_overflow", () -> {
             reject("INVALID_AMOUNT", () -> new Money(-1));
             eq(new Money(105).multiply(3).cents(), 315L);

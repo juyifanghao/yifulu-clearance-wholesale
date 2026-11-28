@@ -13,11 +13,14 @@ public final class InvoiceCommandRegistry {
     public static List<CommandSpec<?>> commands(InvoiceCases invoices) {
         return List.of(
                 CommandSpec.of("invoice.profileSave", Commands.InvoiceProfileSave.class, invoices::saveProfile,
-                        "authenticated; own resource", CommandResponses.InvoiceProfile.class, CommandResponseMapper::from),
+                        "authenticated; own resource", CommandResponses.InvoiceProfile.class,
+                        CommandResponseMapper::from),
                 CommandSpec.of("invoice.profileDelete", Commands.InvoiceProfileDelete.class, invoices::deleteProfile,
-                        "authenticated; own resource", CommandResponses.InvoiceProfile.class, CommandResponseMapper::from),
+                        "authenticated; own resource", CommandResponses.InvoiceProfile.class,
+                        CommandResponseMapper::from),
                 CommandSpec.of("invoice.request", Commands.InvoiceRequestCreate.class, invoices::request,
-                        "authenticated; own resource", CommandResponses.InvoiceRequest.class, CommandResponseMapper::from),
+                        "authenticated; own resource", CommandResponses.InvoiceRequest.class,
+                        CommandResponseMapper::from),
                 CommandSpec.of("invoice.issue", Commands.InvoiceIssue.class, invoices::issue,
                         "platform.payment.verify", CommandResponses.InvoiceRequest.class, CommandResponseMapper::from),
                 CommandSpec.of("invoice.reject", Commands.InvoiceReject.class, invoices::reject,

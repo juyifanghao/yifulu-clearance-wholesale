@@ -50,75 +50,120 @@ public final class ReadContracts {
     private ReadContracts() {
     }
 
-    static final ResponseShape MERCHANT = model(Merchant.class, CommandResponses.Merchant.class, CommandResponseMapper::from);
-    static final ResponseShape STOREFRONT = model(Storefront.class, CommandResponses.Storefront.class, CommandResponseMapper::from);
-    static final ResponseShape PICKUP_POINT = model(PickupPoint.class, CommandResponses.PickupPoint.class, CommandResponseMapper::from);
-    static final ResponseShape SUPPLIER = model(Supplier.class, CommandResponses.Supplier.class, CommandResponseMapper::from);
-    static final ResponseShape CATEGORY = model(Category.class, CommandResponses.Category.class, CommandResponseMapper::from);
-    static final ResponseShape REVIEW_RECORD = model(ReviewRecord.class, ReadResponses.ReviewRecord.class, ReadModelMapper::from);
-    static final ResponseShape ROLE_DEFINITION = model(RoleDefinition.class, CommandResponses.RoleDefinition.class, CommandResponseMapper::from);
-    static final ResponseShape ROLE_BINDING = model(RoleBinding.class, CommandResponses.RoleBinding.class, CommandResponseMapper::from);
-    static final ResponseShape LISTING = model(Listing.class, CommandResponses.Listing.class, CommandResponseMapper::from);
-    static final ResponseShape CLEARANCE_LOT = model(ClearanceLot.class, CommandResponses.ClearanceLot.class, CommandResponseMapper::from);
-    static final ResponseShape WHOLESALE_OFFER = model(WholesaleOffer.class, CommandResponses.WholesaleOffer.class, CommandResponseMapper::from);
-    static final ResponseShape MIXED_BATCH_POLICY = model(MixedBatchPolicy.class, CommandResponses.MixedBatchPolicy.class, CommandResponseMapper::from);
-    static final ResponseShape INVENTORY_ITEM = model(InventoryItem.class, CommandResponses.InventoryItem.class, CommandResponseMapper::from);
-    static final ResponseShape QUOTATION = model(Quotation.class, CommandResponses.Quotation.class, CommandResponseMapper::from);
-    static final ResponseShape APPOINTMENT = model(Appointment.class, CommandResponses.Appointment.class, CommandResponseMapper::from);
-    static final ResponseShape PAYMENT_ORDER = model(PaymentOrder.class, CommandResponses.PaymentOrder.class, CommandResponseMapper::from);
-    static final ResponseShape PAYMENT_VOUCHER = model(PaymentVoucher.class, CommandResponses.PaymentVoucher.class, CommandResponseMapper::from);
-    static final ResponseShape REFUND_ORDER = model(RefundOrder.class, CommandResponses.RefundOrder.class, CommandResponseMapper::from);
-    static final ResponseShape SHIPMENT = model(Shipment.class, CommandResponses.Shipment.class, CommandResponseMapper::from);
-    static final ResponseShape FULFILLMENT_DISPATCH = model(FulfillmentDispatch.class, ReadResponses.FulfillmentDispatch.class, ReadModelMapper::from);
-    static final ResponseShape WECHAT_SHIPPING_SYNC = model(WechatShippingSync.class, CommandResponses.WechatShippingSync.class, CommandResponseMapper::from);
-    static final ResponseShape AFTER_SALES_CASE = model(AfterSalesCase.class, CommandResponses.AfterSalesCase.class, CommandResponseMapper::from);
-    static final ResponseShape INVOICE_PROFILE = model(InvoiceProfile.class, CommandResponses.InvoiceProfile.class, CommandResponseMapper::from);
-    static final ResponseShape INVOICE_REQUEST = model(InvoiceRequest.class, CommandResponses.InvoiceRequest.class, CommandResponseMapper::from);
-    static final ResponseShape RECONCILIATION = model(Reconciliation.class, CommandResponses.Reconciliation.class, CommandResponseMapper::from);
-    static final ResponseShape INBOX_ENTRY = model(InboxEntry.class, ReadResponses.InboxEntry.class, ReadModelMapper::from);
-    static final ResponseShape AUDIT_ENTRY = model(AuditEntry.class, ReadResponses.AuditEntry.class, ReadModelMapper::from);
-    static final ResponseShape OUTBOX_EVENT = model(OutboxEvent.class, ReadResponses.OutboxEvent.class, ReadModelMapper::from);
+    static final ResponseShape MERCHANT = model(Merchant.class, CommandResponses.Merchant.class,
+            CommandResponseMapper::from);
+    static final ResponseShape STOREFRONT = model(Storefront.class, CommandResponses.Storefront.class,
+            CommandResponseMapper::from);
+    static final ResponseShape PICKUP_POINT = model(PickupPoint.class, CommandResponses.PickupPoint.class,
+            CommandResponseMapper::from);
+    static final ResponseShape SUPPLIER = model(Supplier.class, CommandResponses.Supplier.class,
+            CommandResponseMapper::from);
+    static final ResponseShape CATEGORY = model(Category.class, CommandResponses.Category.class,
+            CommandResponseMapper::from);
+    static final ResponseShape REVIEW_RECORD = model(ReviewRecord.class, ReadResponses.ReviewRecord.class,
+            ReadModelMapper::from);
+    static final ResponseShape ROLE_DEFINITION = model(RoleDefinition.class, CommandResponses.RoleDefinition.class,
+            CommandResponseMapper::from);
+    static final ResponseShape ROLE_BINDING = model(RoleBinding.class, CommandResponses.RoleBinding.class,
+            CommandResponseMapper::from);
+    static final ResponseShape LISTING = model(Listing.class, CommandResponses.Listing.class,
+            CommandResponseMapper::from);
+    static final ResponseShape CLEARANCE_LOT = model(ClearanceLot.class, CommandResponses.ClearanceLot.class,
+            CommandResponseMapper::from);
+    static final ResponseShape WHOLESALE_OFFER = model(WholesaleOffer.class, CommandResponses.WholesaleOffer.class,
+            CommandResponseMapper::from);
+    static final ResponseShape MIXED_BATCH_POLICY = model(MixedBatchPolicy.class,
+            CommandResponses.MixedBatchPolicy.class, CommandResponseMapper::from);
+    static final ResponseShape INVENTORY_ITEM = model(InventoryItem.class, CommandResponses.InventoryItem.class,
+            CommandResponseMapper::from);
+    static final ResponseShape QUOTATION = model(Quotation.class, CommandResponses.Quotation.class,
+            CommandResponseMapper::from);
+    static final ResponseShape APPOINTMENT = model(Appointment.class, CommandResponses.Appointment.class,
+            CommandResponseMapper::from);
+    static final ResponseShape PAYMENT_ORDER = model(PaymentOrder.class, CommandResponses.PaymentOrder.class,
+            CommandResponseMapper::from);
+    static final ResponseShape PAYMENT_VOUCHER = model(PaymentVoucher.class, CommandResponses.PaymentVoucher.class,
+            CommandResponseMapper::from);
+    static final ResponseShape REFUND_ORDER = model(RefundOrder.class, CommandResponses.RefundOrder.class,
+            CommandResponseMapper::from);
+    static final ResponseShape SHIPMENT = model(Shipment.class, CommandResponses.Shipment.class,
+            CommandResponseMapper::from);
+    static final ResponseShape FULFILLMENT_DISPATCH = model(FulfillmentDispatch.class,
+            ReadResponses.FulfillmentDispatch.class, ReadModelMapper::from);
+    static final ResponseShape WECHAT_SHIPPING_SYNC = model(WechatShippingSync.class,
+            CommandResponses.WechatShippingSync.class, CommandResponseMapper::from);
+    static final ResponseShape AFTER_SALES_CASE = model(AfterSalesCase.class, CommandResponses.AfterSalesCase.class,
+            CommandResponseMapper::from);
+    static final ResponseShape INVOICE_PROFILE = model(InvoiceProfile.class, CommandResponses.InvoiceProfile.class,
+            CommandResponseMapper::from);
+    static final ResponseShape INVOICE_REQUEST = model(InvoiceRequest.class, CommandResponses.InvoiceRequest.class,
+            CommandResponseMapper::from);
+    static final ResponseShape RECONCILIATION = model(Reconciliation.class, CommandResponses.Reconciliation.class,
+            CommandResponseMapper::from);
+    static final ResponseShape INBOX_ENTRY = model(InboxEntry.class, ReadResponses.InboxEntry.class,
+            ReadModelMapper::from);
+    static final ResponseShape AUDIT_ENTRY = model(AuditEntry.class, ReadResponses.AuditEntry.class,
+            ReadModelMapper::from);
+    static final ResponseShape OUTBOX_EVENT = model(OutboxEvent.class, ReadResponses.OutboxEvent.class,
+            ReadModelMapper::from);
     static final ResponseShape ITEM = model(Item.class, CommandResponses.Item.class, CommandResponseMapper::from);
-    static final ResponseShape ASSET_LINE = model(AssetLine.class, CommandResponses.AssetLine.class, CommandResponseMapper::from);
+    static final ResponseShape ASSET_LINE = model(AssetLine.class, CommandResponses.AssetLine.class,
+            CommandResponseMapper::from);
     static final ResponseShape TIER = model(Tier.class, CommandResponses.Tier.class, CommandResponseMapper::from);
-    static final ResponseShape TIMELINE_ENTRY = model(TimelineEntry.class, CommandResponses.TimelineEntry.class, CommandResponseMapper::from);
-    static final ResponseShape ALLOCATION = model(Allocation.class, CommandResponses.Allocation.class, CommandResponseMapper::from);
-    static final ResponseShape DISCLOSURE = model(Disclosure.class, CommandResponses.Disclosure.class, CommandResponseMapper::from);
-    static final ResponseShape LOGIN_RESULT = model(LoginResult.class, ReadResponses.LoginResult.class, ReadModelMapper::from);
+    static final ResponseShape TIMELINE_ENTRY = model(TimelineEntry.class, CommandResponses.TimelineEntry.class,
+            CommandResponseMapper::from);
+    static final ResponseShape ALLOCATION = model(Allocation.class, CommandResponses.Allocation.class,
+            CommandResponseMapper::from);
+    static final ResponseShape DISCLOSURE = model(Disclosure.class, CommandResponses.Disclosure.class,
+            CommandResponseMapper::from);
+    static final ResponseShape LOGIN_RESULT = model(LoginResult.class, ReadResponses.LoginResult.class,
+            ReadModelMapper::from);
     static final ResponseShape PREPAY = model(Prepay.class, ReadResponses.Prepay.class, ReadModelMapper::from);
-    static final ResponseShape TRACKING_RESULT = model(TrackingResult.class, ReadResponses.TrackingResult.class, ReadModelMapper::from);
-    static final ResponseShape WAYBILL_RESULT = model(WaybillResult.class, ReadResponses.WaybillResult.class, ReadModelMapper::from);
+    static final ResponseShape TRACKING_RESULT = model(TrackingResult.class, ReadResponses.TrackingResult.class,
+            ReadModelMapper::from);
+    static final ResponseShape WAYBILL_RESULT = model(WaybillResult.class, ReadResponses.WaybillResult.class,
+            ReadModelMapper::from);
 
-    static final ResponseShape BUYER_ORDER = model(TradeOrder.class, TradeOrderResponseDTO.class, TradeResponseMapper::from);
-    static final ResponseShape VISIBLE_ORDER = model(TradeOrder.class, FinanceOrderResponseDTO.class, TradeResponseMapper::forFinance);
+    static final ResponseShape BUYER_ORDER = model(TradeOrder.class, TradeOrderResponseDTO.class,
+            TradeResponseMapper::from);
+    static final ResponseShape VISIBLE_ORDER = model(TradeOrder.class, FinanceOrderResponseDTO.class,
+            TradeResponseMapper::forFinance);
     static final ResponseShape TEXTS = list(TEXT);
     static final ResponseShape PUBLIC_LOT = fields()
-            .add(TEXT, "id merchantId title category saleMode").add(INTEGER, "version unitOrLotPriceCents deliveryFeeCents")
+            .add(TEXT, "id merchantId title category saleMode")
+            .add(INTEGER, "version unitOrLotPriceCents deliveryFeeCents")
             .add(list(ASSET_LINE), "assets").add(FLAG, "negotiable").add(DISCLOSURE, "disclosure")
             .add(list(ENUM), "deliveryMethods").add(TIME, "expiresAt").add(ENUM, "fulfillmentMode").build();
 
-    private static final ResponseShape LISTING_DETAIL = alternatives(v -> v instanceof WholesaleOffer ? WHOLESALE_OFFER : CLEARANCE_LOT,
+    private static final ResponseShape LISTING_DETAIL = alternatives(
+            v -> v instanceof WholesaleOffer ? WHOLESALE_OFFER : CLEARANCE_LOT,
             WHOLESALE_OFFER, CLEARANCE_LOT);
     private static final ResponseShape ENRICHED_LISTING = fields()
-            .add(TEXT, "id merchantId scene targetId state reviewReason stockId _merchantName _sellerType")
-            .add(INTEGER, "version contentVersion").add(TIME, "publishedAt").add(LISTING_DETAIL, "_detail")
-            .add(INVENTORY_ITEM, "_inventory").add(FLAG, "_merchantActive").build();
+            .add(TEXT, "id merchantId scene targetId state reviewReason stockId _merchantName")
+            .add(TEXT.nullable(), "_sellerType")
+            .add(INTEGER, "version contentVersion").add(TIME.nullable(), "publishedAt")
+            .add(LISTING_DETAIL.nullable(), "_detail")
+            .add(INVENTORY_ITEM.nullable(), "_inventory").add(FLAG, "_merchantActive").build();
     private static final ResponseShape ENRICHED_MERCHANT = fields()
-            .add(TEXT, "id ownerId legalName qualificationRef state reason payeeRef _shopName _servicePhone _pickupAddress _logoRef")
+            .add(TEXT,
+                    "id ownerId legalName qualificationRef state reason payeeRef _shopName _servicePhone _pickupAddress _logoRef")
             .add(INTEGER, "version _pickupPointCount").add(TEXTS, "categories").add(dictionary(TEXTS), "members")
-            .add(FLAG, "selfOperated").add(ENUM, "sellerType").add(STOREFRONT, "_storefront").build();
+            .add(FLAG, "selfOperated").add(ENUM, "sellerType").add(STOREFRONT.nullable(), "_storefront").build();
 
     private static ResponseShape enrichedQuote(boolean buyer) {
-        return fields().add(TEXT, "id ownerId merchantId lotId saleMode message state orderId _lotTitle _lotUnit")
+        return fields().add(TEXT, "id ownerId merchantId lotId saleMode message state _lotTitle _lotUnit")
+                .add(TEXT.nullable(), "orderId")
                 .add(INTEGER, "version lotVersion quantity goodsTotalCents").add(TIME, "expiresAt")
-                .add(buyer ? PUBLIC_LOT : CLEARANCE_LOT, "_lot").build();
+                .add((buyer ? PUBLIC_LOT : CLEARANCE_LOT).nullable(), "_lot").build();
     }
 
     private static ResponseShape enrichedAfterSales(boolean buyer) {
-        return fields().add(TEXT, "id ownerId merchantId orderId type reason state decisionReason returnCarrier returnTracking")
+        return fields().add(TEXT, "id ownerId merchantId orderId type reason state decisionReason")
+                .add(TEXT.nullable(), "returnCarrier returnTracking")
                 .add(INTEGER, "version").add(ALLOCATION, "allocation").add(TEXTS, "evidenceIds")
                 .add(TIME, "createdAt reviewDeadline").add(list(TIMELINE_ENTRY), "timeline")
-                .add(buyer ? BUYER_ORDER : VISIBLE_ORDER, "_order").add(REFUND_ORDER, "_refund").build();
+                .add((buyer ? BUYER_ORDER : VISIBLE_ORDER).nullable(), "_order").add(REFUND_ORDER.nullable(), "_refund")
+                .build();
     }
 
     public static ResponseShape resource(ReadView view, boolean buyer) {
@@ -156,7 +201,8 @@ public final class ReadContracts {
     }
 
     public static ResponseShape row(ReadView view, boolean buyer, boolean enrich) {
-        if (!enrich) return resource(view, buyer);
+        if (!enrich)
+            return resource(view, buyer);
         return switch (view) {
             case LISTINGS -> ENRICHED_LISTING;
             case MERCHANTS -> ENRICHED_MERCHANT;
@@ -174,6 +220,6 @@ public final class ReadContracts {
     }
 
     public static ResponseShape pageWith(ResponseShape rows) {
-        return fields().add(list(rows), "items").add(TEXT, "nextCursor").build();
+        return fields().add(list(rows), "items").add(TEXT.nullable(), "nextCursor").require("items nextCursor").build();
     }
 }

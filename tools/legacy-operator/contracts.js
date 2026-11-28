@@ -4727,10 +4727,32 @@ window.MARKET_CONTRACTS = {
       "additionalProperties": false,
       "properties": {
         "_order": {
-          "$ref": "#/components/schemas/TradeOrderResponseDTO"
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/TradeOrderResponseDTO"
+            },
+            {
+              "enum": [
+                null
+              ],
+              "nullable": true,
+              "type": "object"
+            }
+          ]
         },
         "_refund": {
-          "$ref": "#/components/schemas/CommandResponsesRefundOrder"
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/CommandResponsesRefundOrder"
+            },
+            {
+              "enum": [
+                null
+              ],
+              "nullable": true,
+              "type": "object"
+            }
+          ]
         },
         "allocation": {
           "$ref": "#/components/schemas/CommandResponsesAllocation"
@@ -4764,9 +4786,11 @@ window.MARKET_CONTRACTS = {
           "type": "string"
         },
         "returnCarrier": {
+          "nullable": true,
           "type": "string"
         },
         "returnTracking": {
+          "nullable": true,
           "type": "string"
         },
         "reviewDeadline": {
@@ -4796,10 +4820,32 @@ window.MARKET_CONTRACTS = {
       "additionalProperties": false,
       "properties": {
         "_order": {
-          "$ref": "#/components/schemas/FinanceOrderResponseDTO"
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/FinanceOrderResponseDTO"
+            },
+            {
+              "enum": [
+                null
+              ],
+              "nullable": true,
+              "type": "object"
+            }
+          ]
         },
         "_refund": {
-          "$ref": "#/components/schemas/CommandResponsesRefundOrder"
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/CommandResponsesRefundOrder"
+            },
+            {
+              "enum": [
+                null
+              ],
+              "nullable": true,
+              "type": "object"
+            }
+          ]
         },
         "allocation": {
           "$ref": "#/components/schemas/CommandResponsesAllocation"
@@ -4833,9 +4879,11 @@ window.MARKET_CONTRACTS = {
           "type": "string"
         },
         "returnCarrier": {
+          "nullable": true,
           "type": "string"
         },
         "returnTracking": {
+          "nullable": true,
           "type": "string"
         },
         "reviewDeadline": {
@@ -4867,15 +4915,37 @@ window.MARKET_CONTRACTS = {
         "_detail": {
           "anyOf": [
             {
-              "$ref": "#/components/schemas/CommandResponsesWholesaleOffer"
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/CommandResponsesWholesaleOffer"
+                },
+                {
+                  "$ref": "#/components/schemas/CommandResponsesClearanceLot"
+                }
+              ]
             },
             {
-              "$ref": "#/components/schemas/CommandResponsesClearanceLot"
+              "enum": [
+                null
+              ],
+              "nullable": true,
+              "type": "object"
             }
           ]
         },
         "_inventory": {
-          "$ref": "#/components/schemas/CommandResponsesInventoryItem"
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/CommandResponsesInventoryItem"
+            },
+            {
+              "enum": [
+                null
+              ],
+              "nullable": true,
+              "type": "object"
+            }
+          ]
         },
         "_merchantActive": {
           "type": "boolean"
@@ -4884,6 +4954,7 @@ window.MARKET_CONTRACTS = {
           "type": "string"
         },
         "_sellerType": {
+          "nullable": true,
           "type": "string"
         },
         "contentVersion": {
@@ -4898,6 +4969,7 @@ window.MARKET_CONTRACTS = {
         },
         "publishedAt": {
           "format": "date-time",
+          "nullable": true,
           "type": "string"
         },
         "reviewReason": {
@@ -4928,15 +5000,37 @@ window.MARKET_CONTRACTS = {
         "_detail": {
           "anyOf": [
             {
-              "$ref": "#/components/schemas/CommandResponsesWholesaleOffer"
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/CommandResponsesWholesaleOffer"
+                },
+                {
+                  "$ref": "#/components/schemas/CommandResponsesClearanceLot"
+                }
+              ]
             },
             {
-              "$ref": "#/components/schemas/CommandResponsesClearanceLot"
+              "enum": [
+                null
+              ],
+              "nullable": true,
+              "type": "object"
             }
           ]
         },
         "_inventory": {
-          "$ref": "#/components/schemas/CommandResponsesInventoryItem"
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/CommandResponsesInventoryItem"
+            },
+            {
+              "enum": [
+                null
+              ],
+              "nullable": true,
+              "type": "object"
+            }
+          ]
         },
         "_merchantActive": {
           "type": "boolean"
@@ -4945,6 +5039,7 @@ window.MARKET_CONTRACTS = {
           "type": "string"
         },
         "_sellerType": {
+          "nullable": true,
           "type": "string"
         },
         "contentVersion": {
@@ -4959,6 +5054,7 @@ window.MARKET_CONTRACTS = {
         },
         "publishedAt": {
           "format": "date-time",
+          "nullable": true,
           "type": "string"
         },
         "reviewReason": {
@@ -5003,7 +5099,18 @@ window.MARKET_CONTRACTS = {
           "type": "string"
         },
         "_storefront": {
-          "$ref": "#/components/schemas/CommandResponsesStorefront"
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/CommandResponsesStorefront"
+            },
+            {
+              "enum": [
+                null
+              ],
+              "nullable": true,
+              "type": "object"
+            }
+          ]
         },
         "categories": {
           "items": {
@@ -5074,7 +5181,18 @@ window.MARKET_CONTRACTS = {
           "type": "string"
         },
         "_storefront": {
-          "$ref": "#/components/schemas/CommandResponsesStorefront"
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/CommandResponsesStorefront"
+            },
+            {
+              "enum": [
+                null
+              ],
+              "nullable": true,
+              "type": "object"
+            }
+          ]
         },
         "categories": {
           "items": {
@@ -5130,6 +5248,7 @@ window.MARKET_CONTRACTS = {
       "properties": {
         "_lot": {
           "additionalProperties": false,
+          "nullable": true,
           "properties": {
             "assets": {
               "items": {
@@ -5217,6 +5336,7 @@ window.MARKET_CONTRACTS = {
           "type": "string"
         },
         "orderId": {
+          "nullable": true,
           "type": "string"
         },
         "ownerId": {
@@ -5243,7 +5363,18 @@ window.MARKET_CONTRACTS = {
       "additionalProperties": false,
       "properties": {
         "_lot": {
-          "$ref": "#/components/schemas/CommandResponsesClearanceLot"
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/CommandResponsesClearanceLot"
+            },
+            {
+              "enum": [
+                null
+              ],
+              "nullable": true,
+              "type": "object"
+            }
+          ]
         },
         "_lotTitle": {
           "type": "string"
@@ -5276,6 +5407,7 @@ window.MARKET_CONTRACTS = {
           "type": "string"
         },
         "orderId": {
+          "nullable": true,
           "type": "string"
         },
         "ownerId": {
@@ -5605,6 +5737,7 @@ window.MARKET_CONTRACTS = {
         },
         "supplierCostCents": {
           "format": "int64",
+          "nullable": true,
           "type": "integer"
         },
         "supplierSkuCode": {
@@ -5732,6 +5865,30 @@ window.MARKET_CONTRACTS = {
       ],
       "type": "object"
     },
+    "ReadResponsesLoginResult": {
+      "additionalProperties": false,
+      "properties": {
+        "platformRoles": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "token": {
+          "type": "string"
+        },
+        "userId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "token",
+        "userId",
+        "platformRoles"
+      ],
+      "type": "object"
+    },
     "ReadResponsesOutboxEvent": {
       "additionalProperties": false,
       "properties": {
@@ -5800,6 +5957,34 @@ window.MARKET_CONTRACTS = {
       ],
       "type": "object"
     },
+    "ReadResponsesPrepay": {
+      "additionalProperties": false,
+      "properties": {
+        "nonceStr": {
+          "type": "string"
+        },
+        "packageValue": {
+          "type": "string"
+        },
+        "paySign": {
+          "type": "string"
+        },
+        "signType": {
+          "type": "string"
+        },
+        "timeStamp": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "timeStamp",
+        "nonceStr",
+        "packageValue",
+        "signType",
+        "paySign"
+      ],
+      "type": "object"
+    },
     "ReadResponsesReviewRecord": {
       "additionalProperties": false,
       "properties": {
@@ -5852,6 +6037,96 @@ window.MARKET_CONTRACTS = {
         "reason",
         "snapshotJson",
         "reviewedAt"
+      ],
+      "type": "object"
+    },
+    "ReadResponsesTrackingEvent": {
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "location": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "time": {
+          "format": "date-time",
+          "type": "string"
+        }
+      },
+      "required": [
+        "time",
+        "status",
+        "description",
+        "location"
+      ],
+      "type": "object"
+    },
+    "ReadResponsesTrackingResult": {
+      "additionalProperties": false,
+      "properties": {
+        "carrierCode": {
+          "type": "string"
+        },
+        "events": {
+          "items": {
+            "$ref": "#/components/schemas/ReadResponsesTrackingEvent"
+          },
+          "type": "array",
+          "uniqueItems": false
+        },
+        "fetchedAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "trackingNo": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "provider",
+        "carrierCode",
+        "trackingNo",
+        "state",
+        "events",
+        "fetchedAt"
+      ],
+      "type": "object"
+    },
+    "ReadResponsesWaybillResult": {
+      "additionalProperties": false,
+      "properties": {
+        "carrierCode": {
+          "type": "string"
+        },
+        "printPayload": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "trackingNo": {
+          "type": "string"
+        },
+        "waybillId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "provider",
+        "waybillId",
+        "carrierCode",
+        "trackingNo",
+        "printPayload"
       ],
       "type": "object"
     },

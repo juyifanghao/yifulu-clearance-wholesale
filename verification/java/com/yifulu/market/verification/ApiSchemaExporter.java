@@ -68,7 +68,8 @@ public final class ApiSchemaExporter {
         return switch (model) {
             case "CommandResponsesAfterSalesCase" -> Set.of("returnCarrier", "returnTracking").contains(field);
             case "CommandResponsesListing" -> field.equals("publishedAt");
-            case "CommandResponsesShipment" -> Set.of("pickupExpiresAt", "pickupLocation", "carrier", "trackingNo").contains(field);
+            case "CommandResponsesShipment" ->
+                Set.of("pickupExpiresAt", "pickupLocation", "carrier", "trackingNo").contains(field);
             case "CommandResponsesInvoiceRequest" -> Set.of("issuedAt", "redFlushedAt").contains(field);
             case "CommandResponsesQuotation" -> Set.of("expiresAt", "orderId").contains(field);
             case "CommandResponsesPaymentOrder" -> Set.of("providerTradeNo", "paidAt", "voucherDeadlineAt",
@@ -78,7 +79,8 @@ public final class ApiSchemaExporter {
                     "providerRefundedAt", "afterSalesId", "authorizedBy").contains(field);
             case "CommandResponsesReconciliation" -> Set.of("periodStart", "periodEnd").contains(field);
             case "CommandResponsesWechatShippingSync" -> Set.of("syncedAt", "nextAttemptAt").contains(field);
-            case "CommandResponsesWholesaleOffer", "CommandResponsesClearanceLot" -> field.equals("supplierCostCents");
+            case "ReadResponsesDispatchLine", "CommandResponsesWholesaleOffer", "CommandResponsesClearanceLot" ->
+                field.equals("supplierCostCents");
             default -> false;
         };
     }
@@ -128,7 +130,7 @@ public final class ApiSchemaExporter {
     static Map<String, Object> response(Object dataSchema) {
         return Map
                 .of("200",
-                        Map.of("description", "成功，data按用例返回领域/读模型；passwordHash/openId等敏感键已裁剪", "content",
+                        Map.of("description", "成功，data 使用当前操作的响应契约", "content",
                                 Map.of("application/json", Map.of("schema",
                                         Map.of("type", "object", "required", List.of("requestId", "data"), "properties",
                                                 Map.of("requestId", Map.of("type", "string"), "data", dataSchema))))),
@@ -145,14 +147,21 @@ public final class ApiSchemaExporter {
                     Map.of("type", "string", "minLength", 1, "maxLength", 100))));
         return op;
     }
+    private static Object responseModel(Class<?> type) {
+        CommandContractVerification.verifyType(type);
+        return schema(type);
+    }
+
     private static Object readSchema(boolean page) {
         var models = new LinkedHashSet<Object>();
         for (var view : com.yifulu.market.cases.ReadView.values()) {
             for (boolean buyer : List.of(true, false)) {
-                var plain = com.yifulu.market.trigger.ReadContracts.resource(view, buyer).schema(ApiSchemaExporter::schema);
+                var plain = com.yifulu.market.trigger.ReadContracts.resource(view, buyer)
+                        .schema(ApiSchemaExporter::responseModel);
                 models.add(plain);
                 if (page) {
-                    var enriched = com.yifulu.market.trigger.ReadContracts.row(view, buyer, true).schema(ApiSchemaExporter::schema);
+                    var enriched = com.yifulu.market.trigger.ReadContracts.row(view, buyer, true)
+                            .schema(ApiSchemaExporter::responseModel);
                     if (!plain.equals(enriched)) {
                         String name = "Enriched" + view.name() + (buyer ? "Buyer" : "Staff");
                         definitions.put(name, enriched);
@@ -162,9 +171,12 @@ public final class ApiSchemaExporter {
             }
         }
         var row = Map.of("anyOf", List.copyOf(models));
-        return page ? Map.of("type", "object", "required", List.of("items", "nextCursor"),
-                "additionalProperties", false, "properties", Map.of("items", Map.of("type", "array", "items", row),
-                        "nextCursor", Map.of("type", "string", "nullable", true))) : row;
+        return page
+                ? Map.of("type", "object", "required", List.of("items", "nextCursor"),
+                        "additionalProperties", false, "properties",
+                        Map.of("items", Map.of("type", "array", "items", row),
+                                "nextCursor", Map.of("type", "string", "nullable", true)))
+                : row;
     }
 
     public static void main(String[] args) throws Exception {
@@ -176,7 +188,7 @@ public final class ApiSchemaExporter {
                 String name = spec.name();
                 var type = spec.type();
                 var op = operation(schema(type), true);
-                op.put("responses", response(schema(spec.responseType())));
+                op.put("responses", response(responseModel(spec.responseType())));
                 op.put("x-access", spec.access());
                 op.put("operationId", name.replace('.', '_'));
                 op.put("summary", name);
@@ -195,7 +207,10 @@ public final class ApiSchemaExporter {
             for (String path : List.of("/api/health", "/api/categories", "/api/me", "/api/dashboard", "/api/cart",
                     "/api/catalog", "/api/query")) {
                 var op = operation(null, false);
-                if (path.equals("/api/query")) op.put("responses", response(readSchema(true)));
+                if (path.equals("/api/query")) {
+                    op.put("x-access", "ReadAccessPolicy.listScope by view and scope, with per-row visibility");
+                    op.put("responses", response(readSchema(true)));
+                }
                 if (path.equals("/api/health") || path.equals("/api/categories") || path.equals("/api/catalog"))
                     op.put("security", List.of());
                 if (path.equals("/api/categories") || path.equals("/api/dashboard") || path.equals("/api/catalog")
@@ -231,7 +246,18 @@ public final class ApiSchemaExporter {
                 if (path.startsWith("/api/media/") || path.startsWith("/api/catalog/")
                         || path.startsWith("/api/shops/"))
                     op.put("security", List.of());
-                if (path.startsWith("/api/resources/")) op.put("responses", response(readSchema(false)));
+                switch (path) {
+                    case "/api/resources/{view}/{id}" -> op.put("x-access",
+                            "ReadAccessPolicy.authorizeResource by view, resource ownership, tenant and permissions");
+                    case "/api/evidence/{id}" ->
+                        op.put("x-access", "evidence purpose, ownership or authorized associated resource");
+                    case "/api/media/{listingId}/{evidenceId}" ->
+                        op.put("x-access", "public catalog eligibility and image referenced by listing");
+                    case "/api/order-media/{orderId}/{evidenceId}" -> op.put("x-access",
+                            "order owner, merchant.order.read, merchant.order.ship, merchant.pickup.verify, merchant.aftersales.read or merchant.aftersales.review or platform.order.read/aftersales.decide; image linked by order snapshot");
+                }
+                if (path.startsWith("/api/resources/"))
+                    op.put("responses", response(readSchema(false)));
                 if (path.startsWith("/api/evidence/"))
                     op.put("responses",
                             Map.of("200", Map.of("description", "授权文件二进制（JPEG/PNG/电子发票PDF），非JSON envelope", "content",
@@ -306,6 +332,7 @@ public final class ApiSchemaExporter {
             var notification = operation(
                     Map.of("type", "object", "description", "微信V3原始JSON，必须原样验证HTTP头签名后解密resource。"), false);
             notification.put("security", List.of());
+            notification.put("x-access", "configured payment account and verified WeChat notification");
             var headers = new ArrayList<Object>();
             headers.add(
                     Map.of("name", "accountKey", "in", "path", "required", true, "schema", Map.of("type", "string")));
@@ -317,6 +344,44 @@ public final class ApiSchemaExporter {
                     Map.of("description", "不可信或处理失败；微信可按协议重试")));
             paths.put("/api/wechat/notify/{accountKey}", Map.of("post", notification));
         }
+        for (var endpoint : com.yifulu.market.trigger.SpecialContract.values()) {
+            var methods = (Map<?, ?>) paths.get(endpoint.path);
+            var op = (Map<String, Object>) methods.get(endpoint.method.toLowerCase(Locale.ROOT));
+            op.put("x-access", endpoint.access);
+            Object data = endpoint.response.schema(ApiSchemaExporter::responseModel);
+            if (endpoint == com.yifulu.market.trigger.SpecialContract.CLOSE) {
+                // Preserve the published disjoint buyer/finance oneOf.
+                continue;
+            }
+            var responses = new LinkedHashMap<>(response(data));
+            if (endpoint == com.yifulu.market.trigger.SpecialContract.HEALTH)
+                responses.put("503", responses.get("200"));
+            if (endpoint == com.yifulu.market.trigger.SpecialContract.REPORT) {
+                var success = new LinkedHashMap<>((Map<String, Object>) responses.get("200"));
+                var content = new LinkedHashMap<>((Map<String, Object>) success.get("content"));
+                content.put("text/csv", Map.of("schema", Map.of("type", "string")));
+                success.put("content", content);
+                responses.put("200", success);
+            }
+            op.put("responses", responses);
+        }
+        paths.forEach((path, methods) -> ((Map<?, ?>) methods).forEach((method, operation) -> {
+            var op = (Map<?, ?>) operation;
+            if (!(op.get("x-access") instanceof String access) || access.isBlank())
+                throw new IllegalStateException("Missing access contract for " + method + " " + path);
+            var responses = (Map<?, ?>) op.get("responses");
+            if (responses.containsKey("204"))
+                return;
+            var success = (Map<?, ?>) responses.get("200");
+            var content = (Map<?, ?>) success.get("content");
+            if (content.containsKey("application/json")) {
+                var media = (Map<?, ?>) content.get("application/json");
+                var envelope = (Map<?, ?>) media.get("schema");
+                var props = (Map<?, ?>) envelope.get("properties");
+                if (!(props.get("data") instanceof Map<?, ?> data) || data.isEmpty())
+                    throw new IllegalStateException("Missing success contract for " + method + " " + path);
+            }
+        }));
         var doc = Map.of("openapi", "3.0.3", "info",
                 Map.of("title", "易富路独立清仓/批发候选API", "version", "2.1.0-candidate", "description",
                         "生成自已注册命令和record；业务资格、状态机详见SDD。金额整数分，quantity销售单位。此文件不表示外部通道验收通过。"),
