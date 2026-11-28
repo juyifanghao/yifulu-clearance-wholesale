@@ -1,5 +1,8 @@
 package com.yifulu.market.verification;
 import com.yifulu.market.trigger.ApiRouter;
+import com.yifulu.market.api.dto.CheckoutPreviewResponseDTO;
+import com.yifulu.market.api.dto.TradeOrderResponseDTO;
+import com.yifulu.market.api.dto.FinanceOrderResponseDTO;
 import com.yifulu.market.infrastructure.json.RecordJsonCodec;
 import java.lang.reflect.*;
 import java.nio.file.*;
@@ -68,6 +71,7 @@ public final class ApiSchemaExporter {
             case "CommandsPickupPointCreate" -> field.equals("businessHours");
             case "CommandsPickupPointUpdate" -> field.equals("businessHours") || field.equals("enabled");
             case "CommandsCartItemMutation" -> Set.of("quantity", "delta", "selected").contains(field);
+            case "FinanceOrderLineResponseDTO" -> field.equals("supplierCostCents");
             case "CommandsCartBatchChange" -> field.equals("expectedVersion");
             case "CommandsPreview" -> field.equals("pickupPointId") || field.equals("fromCart");
             case "CommandsShip" -> Set.of("pickupLocation", "carrierCode").contains(field);
@@ -101,18 +105,18 @@ public final class ApiSchemaExporter {
             default -> false;
         };
     }
-    static Map<String, Object> response() {
+    static Map<String, Object> response(Object dataSchema) {
         return Map
                 .of("200",
                         Map.of("description", "成功，data按用例返回领域/读模型；passwordHash/openId等敏感键已裁剪", "content",
                                 Map.of("application/json", Map.of("schema",
                                         Map.of("type", "object", "required", List.of("requestId", "data"), "properties",
-                                                Map.of("requestId", Map.of("type", "string"), "data", Map.of()))))),
+                                                Map.of("requestId", Map.of("type", "string"), "data", dataSchema))))),
                         "default", Map.of("description", "错误：401/403/404/409/422/429/503/500；查看code和requestId"));
     }
     static Map<String, Object> operation(Object input, boolean idem) {
         var op = new LinkedHashMap<String, Object>();
-        op.put("responses", response());
+        op.put("responses", response(Map.of()));
         if (input != null)
             op.put("requestBody",
                     Map.of("required", true, "content", Map.of("application/json", Map.of("schema", input))));
@@ -129,6 +133,13 @@ public final class ApiSchemaExporter {
             var router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.ops, f.query, f.jobs, f.commands);
             router.commandTypes().forEach((name, type) -> {
                 var op = operation(schema(type), true);
+                if (name.equals("checkout.preview")) {
+                    op.put("responses", response(schema(CheckoutPreviewResponseDTO.class)));
+                } else if (Set.of("order.place", "order.cancel").contains(name)) {
+                    op.put("responses", response(schema(TradeOrderResponseDTO.class)));
+                }
+                if (name.equals("payment.closeUnpaid"))
+                    op.put("responses", response(schema(FinanceOrderResponseDTO.class)));
                 op.put("operationId", name.replace('.', '_'));
                 op.put("summary", name);
                 op.put("tags", List.of(name.substring(0, name.indexOf('.'))));
@@ -196,10 +207,15 @@ public final class ApiSchemaExporter {
                                             Map.of("schema", Map.of("type", "string", "format", "binary"))))));
                 paths.put(path, Map.of("get", op));
             }
-            for (String action : List.of("prepay", "query", "close", "refund"))
-                paths.put("/api/wechat/" + action, Map.of("post", operation(schema(
-                        action.equals("refund") ? ApiRouter.RefundReference.class : ApiRouter.PaymentReference.class),
-                        false)));
+            for (String action : List.of("prepay", "query", "close", "refund")) {
+                var op = operation(schema(action.equals("refund")
+                        ? ApiRouter.RefundReference.class
+                        : ApiRouter.PaymentReference.class), false);
+                if (action.equals("close"))
+                    op.put("responses", response(Map.of("oneOf",
+                            List.of(schema(TradeOrderResponseDTO.class), schema(FinanceOrderResponseDTO.class)))));
+                paths.put("/api/wechat/" + action, Map.of("post", op));
+            }
             var abnormalResolve = operation(schema(ApiRouter.AbnormalRefundResolution.class), true);
             abnormalResolve.put("summary", "微信原路退款终态异常(ABNORMAL/CLOSED)经双人复核登记线下打款凭证收口");
             paths.put("/api/wechat/refund-abnormal-resolve", Map.of("post", abnormalResolve));

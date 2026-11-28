@@ -1,5 +1,6 @@
 package com.yifulu.market.domain.identity;
 
+import com.yifulu.market.domain.shared.AggregateCode;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.types.Checks;
 import java.time.Instant;
@@ -7,6 +8,7 @@ import java.util.Set;
 import static com.yifulu.market.types.BusinessException.require;
 
 /** 权限与成员变更的单调递增修订号（按 PLATFORM 或具体 MERCHANT 作用域独立计数）。 */
+@AggregateCode("PermissionRevision")
 public record PermissionRevision(
         String id,
         long version,

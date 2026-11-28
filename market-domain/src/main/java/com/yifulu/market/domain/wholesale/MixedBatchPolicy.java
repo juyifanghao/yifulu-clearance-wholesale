@@ -4,6 +4,7 @@ import com.yifulu.market.types.*;
 import java.util.*;
 import static com.yifulu.market.types.BusinessException.require;
 /** 同商家显式混批；数量门槛禁止混合“件/箱/台”等单位；金额门槛不含运费。 */
+@AggregateCode("MixedBatchPolicy")
 public record MixedBatchPolicy(String id, long version, String merchantId, String thresholdType, long minimum,
         boolean waiveSkuMinimum, String quantityUnit, boolean enabled) implements Aggregate {
     public MixedBatchPolicy {

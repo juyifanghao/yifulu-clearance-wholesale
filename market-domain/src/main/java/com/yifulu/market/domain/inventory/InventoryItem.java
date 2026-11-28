@@ -3,6 +3,7 @@ import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.types.*;
 import static com.yifulu.market.types.BusinessException.require;
 /** onHand 是未售出的实物销售单位（包括预占），付款后 onHand 减少，sold 增加。 */
+@AggregateCode("InventoryItem")
 public record InventoryItem(String id, long version, String merchantId, int onHand, int reserved, int sold,
         boolean replenishable, int refundRestockQuota) implements Aggregate {
     public InventoryItem {

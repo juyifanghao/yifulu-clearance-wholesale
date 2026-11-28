@@ -5,6 +5,7 @@ import java.time.Instant;
 import java.util.Set;
 import static com.yifulu.market.types.BusinessException.require;
 /** 一次报价绑定买家、批次/披露版本、销售模式、数量与含义明确的商品总价，不含运费。 */
+@AggregateCode("Quotation")
 public record Quotation(String id, long version, String ownerId, String merchantId, String lotId, long lotVersion,
         String saleMode, int quantity, long goodsTotalCents, String message, String state, Instant expiresAt,
         String orderId) implements Aggregate {

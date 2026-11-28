@@ -107,7 +107,7 @@ public final class Round4TradeAuthVerification {
 
             @Override
             public <T extends Aggregate> Optional<T> findForUpdate(Class<T> type, String id) {
-                locks.add(type.getSimpleName() + ":" + id);
+                locks.add(Aggregate.typeCode(type) + ":" + id);
                 return tx.findForUpdate(type, id);
             }
 
@@ -703,6 +703,14 @@ public final class Round4TradeAuthVerification {
                 var ev = f.proof(BUYER, "AFTERSALES");
                 var retDrop = f.after.open(BUYER, f.key(), new Commands.AfterSalesOpen(
                         dropOrder.id(), "RETURN_REFUND", Map.of(drop.id(), 2), false, "退回2箱", List.of(ev.id())));
+                var buyerAfterSales = f.query.list(BUYER, "aftersales", "buyer", null, null, null, null,
+                        dropOrder.id(), true);
+                var sellerAfterSales = f.query.list(SELLER, "aftersales", "merchant", f.merchant.id(), null, null,
+                        null, dropOrder.id(), true);
+                var buyerNestedOrder = (TradeOrder) ((Map<?, ?>) buyerAfterSales.items().get(0)).get("_order");
+                var sellerNestedOrder = (TradeOrder) ((Map<?, ?>) sellerAfterSales.items().get(0)).get("_order");
+                eq(buyerNestedOrder.lines().get(0).supplierCostCents(), null);
+                eq(sellerNestedOrder.lines().get(0).supplierCostCents(), 1200L);
                 f.after.review(SELLER, f.key(), new Commands.AfterSalesReview(retDrop.id(), true, "同意退2箱"));
                 f.after.returnGoods(BUYER, f.key(), new Commands.ReturnGoods(retDrop.id(), "顺丰", "SF-RET-S4"));
                 f.after.inspect(SELLER, f.key(), new Commands.ReturnInspect(retDrop.id(), "验货通过"));

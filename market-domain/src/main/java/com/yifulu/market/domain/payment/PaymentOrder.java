@@ -5,6 +5,7 @@ import java.time.Instant;
 import java.util.Objects;
 import static com.yifulu.market.types.BusinessException.require;
 /** 业务支付事实；外部交易号用 (channel,payeeRef,providerTradeNo) 唯一认领。 */
+@AggregateCode("PaymentOrder")
 public record PaymentOrder(String id, long version, String ownerId, String merchantId, String orderId, String channel,
         String payeeRef, long amountCents, String state, String providerTradeNo, Instant paidAt,
         long refundedCents, Instant voucherDeadlineAt, Instant verificationDeadlineAt,

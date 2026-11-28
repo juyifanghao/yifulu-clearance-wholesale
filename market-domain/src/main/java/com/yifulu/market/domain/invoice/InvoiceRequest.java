@@ -1,5 +1,6 @@
 package com.yifulu.market.domain.invoice;
 
+import com.yifulu.market.domain.shared.AggregateCode;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.types.Checks;
 import java.time.Instant;
@@ -10,6 +11,7 @@ import static com.yifulu.market.types.BusinessException.require;
  * 自营订单开票申请与开具/红冲记录。
  * 金额由服务端按订单净已付金额权威计算；已开具订单若发生退款，系统在退款事实落账同一事务内自动标记为 RED_FLUSH_REQUIRED。
  */
+@AggregateCode("InvoiceRequest")
 public record InvoiceRequest(
         String id,
         long version,
