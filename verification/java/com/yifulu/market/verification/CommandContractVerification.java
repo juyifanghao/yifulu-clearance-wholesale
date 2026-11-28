@@ -47,7 +47,8 @@ final class CommandContractVerification {
             eq(expiries.get(pending.id()), null);
             eq(expiries.get(issued.id()), deadline.toString());
 
-            var schema = (Map<?, ?>) ReadContracts.row(ReadView.QUOTES, buyer, true).schema(ApiSchemaExporter::schema);
+            var schema = (Map<?, ?>) new ReadContracts(f.json).row(ReadView.QUOTES, buyer, true)
+                    .schema(ApiSchemaExporter::schema);
             var properties = (Map<?, ?>) schema.get("properties");
             eq(properties.get("expiresAt"), Map.of("type", "string", "format", "date-time", "nullable", true));
             yes(((List<?>) schema.get("required")).contains("expiresAt"));

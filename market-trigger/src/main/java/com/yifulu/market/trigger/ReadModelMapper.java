@@ -1,6 +1,8 @@
 package com.yifulu.market.trigger;
 
 import com.yifulu.market.api.dto.ReadResponses;
+import com.yifulu.market.types.Codec;
+import java.util.Map;
 import com.yifulu.market.cases.IdentityCases.LoginResult;
 import com.yifulu.market.domain.fulfillment.FulfillmentDispatch;
 import com.yifulu.market.domain.fulfillment.FulfillmentDispatch.DispatchLine;
@@ -44,7 +46,7 @@ final class ReadModelMapper {
                 value.supplierCostCents());
     }
 
-    static ReadResponses.ReviewRecord from(ReviewRecord value) {
+    static ReadResponses.ReviewRecord from(ReviewRecord value, Codec codec) {
         return new ReadResponses.ReviewRecord(
                 value.id(),
                 value.version(),
@@ -55,7 +57,7 @@ final class ReadModelMapper {
                 value.targetVersion(),
                 value.decision(),
                 value.reason(),
-                value.snapshotJson(),
+                HttpEnvelope.reviewSnapshot(codec, value.targetType(), value.snapshotJson()),
                 value.reviewedAt());
     }
 
@@ -94,7 +96,7 @@ final class ReadModelMapper {
                 value.aggregateVersion(),
                 value.actorId(),
                 value.occurredAt(),
-                value.payload(),
+                value.payload().containsKey("ownerId") ? Map.of("ownerId", value.payload().get("ownerId")) : Map.of(),
                 value.state(),
                 value.attempts(),
                 value.nextAttemptAt());

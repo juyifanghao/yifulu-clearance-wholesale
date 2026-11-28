@@ -132,7 +132,7 @@ public final class CoreVerification {
             query = new QueryFacade(s);
             jobs = new ReliabilityJobs(s, pay);
             jobs.attachWechatShipping(wechatShipping);
-            commands = com.yifulu.market.trigger.CommandCatalog.standard(merchantCases, listings, inventory, cart,
+            commands = com.yifulu.market.trigger.CommandCatalog.standard(json, merchantCases, listings, inventory, cart,
                     quotations, appointments, checkout, pay, fulfill, after, evidenceCases, reconciliation, identity,
                     authorization, suppliers,
                     invoices, wechatShipping);

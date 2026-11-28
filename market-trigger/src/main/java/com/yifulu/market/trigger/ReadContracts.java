@@ -3,6 +3,7 @@ package com.yifulu.market.trigger;
 import com.yifulu.market.api.dto.*;
 import com.yifulu.market.cases.ReadPage;
 import com.yifulu.market.cases.ReadView;
+import com.yifulu.market.types.Codec;
 import java.util.*;
 import static com.yifulu.market.trigger.ResponseShape.*;
 import com.yifulu.market.cases.IdentityCases.LoginResult;
@@ -47,7 +48,17 @@ import com.yifulu.market.domain.wholesale.WholesaleOffer.Tier;
 
 /** Projections are applied to the already-authorized, possibly masked case result. */
 public final class ReadContracts {
-    private ReadContracts() {
+    final TradeResponseMapper trade;
+    private final ResponseShape buyerOrder;
+    private final ResponseShape visibleOrder;
+    private final ResponseShape reviewRecord;
+
+    public ReadContracts(Codec codec) {
+        trade = new TradeResponseMapper(codec);
+        buyerOrder = model(TradeOrder.class, TradeOrderResponseDTO.class, trade::from);
+        visibleOrder = model(TradeOrder.class, FinanceOrderResponseDTO.class, trade::forFinance);
+        reviewRecord = model(ReviewRecord.class, ReadResponses.ReviewRecord.class,
+                review -> ReadModelMapper.from(review, codec));
     }
 
     static final ResponseShape MERCHANT = model(Merchant.class, CommandResponses.Merchant.class,
@@ -60,8 +71,6 @@ public final class ReadContracts {
             CommandResponseMapper::from);
     static final ResponseShape CATEGORY = model(Category.class, CommandResponses.Category.class,
             CommandResponseMapper::from);
-    static final ResponseShape REVIEW_RECORD = model(ReviewRecord.class, ReadResponses.ReviewRecord.class,
-            ReadModelMapper::from);
     static final ResponseShape ROLE_DEFINITION = model(RoleDefinition.class, CommandResponses.RoleDefinition.class,
             CommandResponseMapper::from);
     static final ResponseShape ROLE_BINDING = model(RoleBinding.class, CommandResponses.RoleBinding.class,
@@ -124,10 +133,6 @@ public final class ReadContracts {
     static final ResponseShape WAYBILL_RESULT = model(WaybillResult.class, ReadResponses.WaybillResult.class,
             ReadModelMapper::from);
 
-    static final ResponseShape BUYER_ORDER = model(TradeOrder.class, TradeOrderResponseDTO.class,
-            TradeResponseMapper::from);
-    static final ResponseShape VISIBLE_ORDER = model(TradeOrder.class, FinanceOrderResponseDTO.class,
-            TradeResponseMapper::forFinance);
     static final ResponseShape TEXTS = list(TEXT);
     static final ResponseShape PUBLIC_LOT = fields()
             .add(TEXT, "id merchantId title category saleMode")
@@ -158,24 +163,24 @@ public final class ReadContracts {
                 .add((buyer ? PUBLIC_LOT : CLEARANCE_LOT).nullable(), "_lot").build();
     }
 
-    private static ResponseShape enrichedAfterSales(boolean buyer) {
+    private ResponseShape enrichedAfterSales(boolean buyer) {
         return fields().add(TEXT, "id ownerId merchantId orderId type reason state decisionReason")
                 .add(TEXT.nullable(), "returnCarrier returnTracking")
                 .add(INTEGER, "version").add(ALLOCATION, "allocation").add(TEXTS, "evidenceIds")
                 .add(TIME, "createdAt reviewDeadline").add(list(TIMELINE_ENTRY), "timeline")
-                .add((buyer ? BUYER_ORDER : VISIBLE_ORDER).nullable(), "_order").add(REFUND_ORDER.nullable(), "_refund")
+                .add((buyer ? buyerOrder : visibleOrder).nullable(), "_order").add(REFUND_ORDER.nullable(), "_refund")
                 .build();
     }
 
-    public static ResponseShape resource(ReadView view, boolean buyer) {
+    public ResponseShape resource(ReadView view, boolean buyer) {
         return switch (view) {
-            case ORDERS -> buyer ? BUYER_ORDER : VISIBLE_ORDER;
+            case ORDERS -> buyer ? buyerOrder : visibleOrder;
             case MERCHANTS -> MERCHANT;
             case STOREFRONTS -> STOREFRONT;
             case PICKUP_POINTS -> PICKUP_POINT;
             case SUPPLIERS -> SUPPLIER;
             case CATEGORIES -> CATEGORY;
-            case REVIEWS -> REVIEW_RECORD;
+            case REVIEWS -> reviewRecord;
             case ROLES -> ROLE_DEFINITION;
             case ROLE_BINDINGS -> ROLE_BINDING;
             case LISTINGS -> LISTING;
@@ -201,7 +206,7 @@ public final class ReadContracts {
         };
     }
 
-    public static ResponseShape row(ReadView view, boolean buyer, boolean enrich) {
+    public ResponseShape row(ReadView view, boolean buyer, boolean enrich) {
         if (!enrich)
             return resource(view, buyer);
         return switch (view) {

@@ -44,7 +44,28 @@
 - 平台订单列表和非买家、非商家读者的订单详情按查询服务遮盖配送信息。获得商家订单权限、ADMIN 或平台对账权限会影响供应商成本可见性。买家订单 DTO 省略供应商字段；受限的平台订单仍沿用包含可空成本的行结构。多重身份按原查询分支选择。
 - shipments 的平台列表还接受售后裁决权限，详情的平台分支要求订单读取权限。供应商只能读分配给自己的代发包裹和派单。供应商派单视图中的行成本可为 null。
 - 商品详情的审核权限按实际场景判定。enrich 的库存要求 ADMIN 或当前商家的库存读/调整权限。报价的买家扩展只交付公开批次披露，售后的关联订单沿用查询服务对当前读者的处理。
-- 写命令和专用路由的访问条件由 OpenAPI 中各操作的 `x-access` 描述；交易状态、独立审批和对象归属仍由对应 case 检查。角色权限集合、商品规格、行数量等字典保留业务键并约束值类型。协议验证无法据此证明某个运行时自定义角色持有哪些权限，也无法判定字符串内容（含历史快照和外部打印载荷）的业务含义。
+- 写命令和专用路由的访问条件由 OpenAPI 中各操作的 `x-access` 描述；交易状态、独立审批和对象归属仍由对应 case 检查。角色权限集合、商品规格、行数量等字典保留业务键并约束值类型。协议验证无法据此证明某个运行时自定义角色持有哪些权限，也无法判定字符串内容（例如外部打印载荷）的业务含义。
+
+## 字符串中的历史 JSON
+
+订单行的 `disclosureSnapshot` 和审核记录的 `snapshotJson` 在 HTTP 中均为字符串。投影读取已保存的文本，按外层订单场景或审核目标选取下表字段。旧文档缺失的字段保持缺失，已知字段显式的 `null` 保留。跳过未知字段、类型错误的值和数组中的无效元素。根类型错误、解析失败或未知场景/目标返回字符串 `"{}"`。这套规则只用于响应。
+
+| 生产者和场景 | 允许字段及嵌套结构 |
+| --- | --- |
+| `CheckoutCases` 清仓订单、预览 | `id version merchantId title category saleMode assets unitOrLotPriceCents negotiable disclosure deliveryMethods deliveryFeeCents expiresAt fulfillmentMode`。每项资产含 `assetRef name quantity unit`。披露含 `condition defects manufactureYear publicLocation images handoverTerms afterSalesTerms policyVersion ownershipDeclaration`。图片和交付方式是字符串数组。 |
+| `CheckoutCases` 批发订单、预览 | `id version merchantId spuId skuCode title category unit minOrderQty purchaseStep tiers mixedGroupId deliveryMethods deliveryFeeCents description images specs fulfillmentMode`。每档价格含 `threshold unitPriceCents`。规格保留任意业务键及其字符串值。图片和交付方式是字符串数组。 |
+| `ListingLifecycleCases.reviewListing` 审核清仓或批发内容 | `CLEARANCE_LISTING`、`WHOLESALE_LISTING` 各自采用对应的商品结构，另含审核当时的 `supplierId supplierSkuCode supplierCostCents`。 |
+| `MerchantOnboardingCases` 入驻审核、变更卖家类型、暂停、恢复 | `MERCHANT` 含变更前的 `id version ownerId legalName qualificationRef categories members state reason payeeRef selfOperated sellerType`。类目是字符串数组。历史成员表保留账号键及其角色字符串数组。 |
+| `PaymentCases.verifyBank` 凭证核验留痕 | `PaymentVoucher` 含核验前的 `id version ownerId merchantId paymentId evidenceIds payerNote state reviewedBy bankReference submittedAt`。凭证引用是字符串数组。 |
+| `PaymentCases.claimBank` 银行到账认领 | `PaymentOrder` 含确认后的 `id version ownerId merchantId orderId channel payeeRef amountCents state providerTradeNo paidAt refundedCents voucherDeadlineAt verificationDeadlineAt prepayRequestedAt`。银行认领使用银行流水号，微信付款人标识不属于该响应。 |
+
+提交 `1a3d339` 将结算生产者从整份商品记录改为 `publicDisclosureMap()`。例如早期清仓披露可以缺少权属声明，批发快照可以缺少规格或履约方式。小程序的交易快照弹窗读取成交时的清仓披露或批发规格和价规，商城、商家工作台及小程序从快照提取首图。买家写命令、回执重放和订单读视图均输出同一公开商品结构。外层订单行继续依当前角色省略、遮盖或提供供应商成本。审核记录经 `ReadAccessPolicy` 授权后由列表、详情读取，平台审核/审计权限及目标商家相应权限见上表；买家没有自己的审核记录视图。审核快照保留当次审核的资质、供货或凭证字段。
+
+### 其他载荷
+
+- `OutboxEvent.payload` 的历史及现行生产者 `CaseSupport.emit` 写入 `ownerId`，`ReliabilityJobs` 用它定位收件人。ADMIN 的 outbox 列表和详情仅投影这个键，空载荷仍为空对象。
+- 面单适配器 `HTTP_JSON` 从承运商 JSON 信封提取 `printPayload` 字符串，内容可以是 ZPL。模拟器自行编码标签 JSON。面单响应均逐字返回原字符串。微信预支付返回各自签名字段，通知原始报文用于入站验签。证据下载的二进制内容走独立响应。
+- 订单行数量、金额分摊及绑定版本的字典以行或资源标识为键；商品规格、旧成员角色表也使用业务键。字段许可约束值的结构，无法判断业务字符串本身的含义。变更角色授权或增加历史生产者需另外审核。库内快照、命令回执及指纹继续使用原编码路径。
 
 ## 写回执的授权时间点
 

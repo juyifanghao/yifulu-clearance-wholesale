@@ -153,14 +153,15 @@ public final class ApiSchemaExporter {
     }
 
     private static Object readSchema(boolean page) {
+        var reads = new com.yifulu.market.trigger.ReadContracts(new RecordJsonCodec());
         var models = new LinkedHashSet<Object>();
         for (var view : com.yifulu.market.cases.ReadView.values()) {
             for (boolean buyer : List.of(true, false)) {
-                var plain = com.yifulu.market.trigger.ReadContracts.resource(view, buyer)
+                var plain = reads.resource(view, buyer)
                         .schema(ApiSchemaExporter::responseModel);
                 models.add(plain);
                 if (page) {
-                    var enriched = com.yifulu.market.trigger.ReadContracts.row(view, buyer, true)
+                    var enriched = reads.row(view, buyer, true)
                             .schema(ApiSchemaExporter::responseModel);
                     if (!plain.equals(enriched)) {
                         String name = "Enriched" + view.name() + (buyer ? "Buyer" : "Staff");

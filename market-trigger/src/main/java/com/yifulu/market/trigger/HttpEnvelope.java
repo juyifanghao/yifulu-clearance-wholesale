@@ -25,6 +25,14 @@ final class HttpEnvelope {
         return new HttpEnvelope(Map.of("requestId", requestId, "code", code, "message", code));
     }
 
+    static String disclosureSnapshot(Codec codec, String scene, String raw) {
+        return codec.encode(HistoricalSnapshot.disclosure(codec, scene, raw));
+    }
+
+    static String reviewSnapshot(Codec codec, String targetType, String raw) {
+        return codec.encode(HistoricalSnapshot.review(codec, targetType, raw));
+    }
+
     byte[] encode(Codec codec) {
         return codec.encode(fields).getBytes(StandardCharsets.UTF_8);
     }

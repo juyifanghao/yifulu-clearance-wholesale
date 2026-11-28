@@ -1,0 +1,147 @@
+package com.yifulu.market.trigger;
+
+import com.yifulu.market.types.BusinessException;
+import com.yifulu.market.types.Codec;
+import java.math.BigDecimal;
+import java.util.*;
+
+/** HTTP projections of frozen JSON documents. Route context selects the producer's shape. */
+final class HistoricalSnapshot {
+    private HistoricalSnapshot() {
+    }
+
+    private interface Shape {
+        Object project(Object value);
+    }
+
+    private static final Shape TEXT = value -> value instanceof String ? value : null;
+    private static final Shape FLAG = value -> value instanceof Boolean ? value : null;
+    private static final Shape INTEGER = value -> {
+        if (value instanceof Long || value instanceof Integer)
+            return value;
+        if (value instanceof BigDecimal number) {
+            try {
+                return number.longValueExact();
+            } catch (ArithmeticException outsideIntegerRange) {
+                return null;
+            }
+        }
+        return null;
+    };
+
+    private static Shape list(Shape item) {
+        return value -> {
+            if (!(value instanceof List<?> source))
+                return null;
+            return source.stream().map(item::project).filter(Objects::nonNull).toList();
+        };
+    }
+
+    private static Shape dictionary(Shape item) {
+        return value -> {
+            if (!(value instanceof Map<?, ?> source))
+                return null;
+            var result = new LinkedHashMap<String, Object>();
+            source.forEach((key, entry) -> {
+                Object projected = item.project(entry);
+                if (key instanceof String name && projected != null)
+                    result.put(name, projected);
+            });
+            return result;
+        };
+    }
+
+    private static final class Fields implements Shape {
+        private final Map<String, Shape> allowed = new LinkedHashMap<>();
+
+        Fields add(Shape shape, String names) {
+            for (String name : names.split(" "))
+                allowed.put(name, shape);
+            return this;
+        }
+
+        @Override
+        public Map<String, Object> project(Object value) {
+            if (!(value instanceof Map<?, ?> source))
+                return null;
+            var result = new LinkedHashMap<String, Object>();
+            allowed.forEach((name, shape) -> {
+                if (source.containsKey(name)) {
+                    Object original = source.get(name);
+                    Object projected = shape.project(original);
+                    if (original == null || projected != null)
+                        result.put(name, projected);
+                }
+            });
+            return result;
+        }
+    }
+
+    private static final Shape TEXTS = list(TEXT);
+    private static final Shape ASSET = new Fields().add(TEXT, "assetRef name unit").add(INTEGER, "quantity");
+    private static final Shape DISCLOSURE = new Fields()
+            .add(TEXT,
+                    "condition defects publicLocation handoverTerms afterSalesTerms policyVersion ownershipDeclaration")
+            .add(INTEGER, "manufactureYear").add(TEXTS, "images");
+    private static final Shape TIER = new Fields().add(INTEGER, "threshold unitPriceCents");
+
+    private static Fields clearance() {
+        return new Fields().add(TEXT, "id merchantId title category saleMode expiresAt fulfillmentMode")
+                .add(INTEGER, "version unitOrLotPriceCents deliveryFeeCents").add(FLAG, "negotiable")
+                .add(list(ASSET), "assets").add(DISCLOSURE, "disclosure").add(TEXTS, "deliveryMethods");
+    }
+
+    private static Fields wholesale() {
+        return new Fields()
+                .add(TEXT, "id merchantId spuId skuCode title category unit mixedGroupId description fulfillmentMode")
+                .add(INTEGER, "version minOrderQty purchaseStep deliveryFeeCents").add(list(TIER), "tiers")
+                .add(TEXTS, "images deliveryMethods").add(dictionary(TEXT), "specs");
+    }
+
+    private static Fields listingReview(Fields content) {
+        return content.add(TEXT, "supplierId supplierSkuCode").add(INTEGER, "supplierCostCents");
+    }
+
+    private static final Fields PUBLIC_LOT = clearance();
+    private static final Fields PUBLIC_OFFER = wholesale();
+    private static final Map<String, Fields> REVIEWS = Map.of(
+            "CLEARANCE_LISTING", listingReview(clearance()),
+            "WHOLESALE_LISTING", listingReview(wholesale()),
+            "MERCHANT", new Fields().add(TEXT, "id ownerId legalName qualificationRef state reason payeeRef sellerType")
+                    .add(INTEGER, "version").add(FLAG, "selfOperated").add(TEXTS, "categories")
+                    .add(dictionary(TEXTS), "members"),
+            "PaymentVoucher",
+            new Fields()
+                    .add(TEXT, "id ownerId merchantId paymentId payerNote state reviewedBy bankReference submittedAt")
+                    .add(INTEGER, "version").add(TEXTS, "evidenceIds"),
+            "PaymentOrder",
+            new Fields().add(TEXT,
+                    "id ownerId merchantId orderId channel payeeRef state providerTradeNo paidAt voucherDeadlineAt verificationDeadlineAt prepayRequestedAt")
+                    .add(INTEGER, "version amountCents refundedCents"));
+
+    static Map<String, Object> disclosure(Codec codec, String scene, String raw) {
+        Fields shape = scene == null ? null : switch (scene) {
+            case "CLEARANCE" -> PUBLIC_LOT;
+            case "WHOLESALE" -> PUBLIC_OFFER;
+            default -> null;
+        };
+        return project(codec, shape, raw);
+    }
+
+    static Map<String, Object> review(Codec codec, String targetType, String raw) {
+        return project(codec, targetType == null ? null : REVIEWS.get(targetType), raw);
+    }
+
+    private static Map<String, Object> project(Codec codec, Fields shape, String raw) {
+        if (shape == null)
+            return Map.of();
+        Object source;
+        try {
+            source = codec.parse(raw);
+        } catch (BusinessException invalidDocument) {
+            return Map.of();
+        }
+        var projected = shape.project(source);
+        return projected == null ? Map.of() : projected;
+    }
+}

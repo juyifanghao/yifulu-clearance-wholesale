@@ -58,6 +58,7 @@ public final class ApiRouter {
     }
 
     private final CaseSupport s;
+    private final ReadContracts reads;
     private final IdentityCases identity;
     private final FulfillmentCases fulfillment;
     private final SupplierCases suppliers;
@@ -128,6 +129,7 @@ public final class ApiRouter {
     public ApiRouter(CaseSupport s, IdentityCases identity, FulfillmentCases fulfillment, SupplierCases suppliers,
             EvidenceCases evidenceCases, QueryFacade queries, ReliabilityJobs jobs, CommandCatalog catalog) {
         this.s = s;
+        reads = new ReadContracts(s.codec);
         this.identity = identity;
         this.fulfillment = fulfillment;
         this.suppliers = suppliers;
@@ -479,8 +481,8 @@ public final class ApiRouter {
                     case "/api/wechat/close" -> {
                         var closed = wechat.close(actor, s.codec.decode(r.body(), PaymentReference.class).paymentId());
                         result = closed.ownerId().equals(actor.userId())
-                                ? TradeResponseMapper.from(closed)
-                                : TradeResponseMapper.forFinance(closed);
+                                ? reads.trade.from(closed)
+                                : reads.trade.forFinance(closed);
                     }
                     case "/api/wechat/refund" -> result = wechat.executeRefund(actor,
                             s.codec.decode(r.body(), RefundReference.class).refundId());
@@ -517,7 +519,7 @@ public final class ApiRouter {
                         r.query().get("state"), r.query().get("orderId"),
                         enrich);
                 return completeSuccess(r, actorId, requestId, startNanos,
-                        ok(ReadContracts.pageWith(ReadContracts.row(view,
+                        ok(ReadContracts.pageWith(reads.row(view,
                                 !Set.of("platform", "merchant", "supplier").contains(scope), enrich)),
                                 ReadContracts.page(page), requestId));
             }
@@ -551,9 +553,9 @@ public final class ApiRouter {
                     throw new BusinessException("NOT_FOUND");
                 return completeSuccess(r, actorId, requestId, startNanos,
                         ok(queries.resource(actor, parts[0], parts[1],
-                                aggregate -> (HttpData) ReadContracts.resource(ReadView.of(parts[0]), false)
+                                aggregate -> (HttpData) reads.resource(ReadView.of(parts[0]), false)
                                         .apply(aggregate),
-                                TradeResponseMapper::from), requestId));
+                                reads.trade::from), requestId));
             }
             if (r.method().equals("POST") && r.path().equals("/api/pickup-code/lookup")) {
                 var payload = s.codec.decode(r.body(), Commands.PickupLookup.class);

@@ -8,12 +8,13 @@ public final class PaymentCommandRegistry {
     private PaymentCommandRegistry() {
     }
 
-    public static List<CommandSpec<?>> commands(
+    static List<CommandSpec<?>> commands(
+            TradeResponseMapper trade,
             PaymentCases payments,
             AfterSalesCases afterSales) {
         return List.of(
                 CommandSpec.of("order.cancel", Commands.OrderId.class, payments::cancel,
-                        "authenticated; own resource", TradeOrderResponseDTO.class, TradeResponseMapper::from),
+                        "authenticated; own resource", TradeOrderResponseDTO.class, trade::from),
                 CommandSpec.of("payment.create", Commands.PaymentCreate.class, payments::create,
                         "authenticated; own resource", CommandResponses.PaymentOrder.class,
                         CommandResponseMapper::from),
@@ -31,7 +32,7 @@ public final class PaymentCommandRegistry {
                         CommandResponseMapper::from),
                 CommandSpec.of("payment.closeUnpaid", Commands.CloseUnpaid.class, payments::confirmUnpaid,
                         "platform.payment.verify; maker/checker and channel guards", FinanceOrderResponseDTO.class,
-                        TradeResponseMapper::forFinance),
+                        trade::forFinance),
                 CommandSpec.of("payment.reverseLate", Commands.LatePaymentRefund.class, afterSales::resolveLatePayment,
                         "platform.payment.verify; maker/checker and channel guards", CommandResponses.RefundOrder.class,
                         CommandResponseMapper::from));

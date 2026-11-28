@@ -30,6 +30,25 @@ class CheckoutHttpContractTest {
         }
     }
 
+    @Test
+    void bothCurrentCheckoutProducersKeepEveryPublishedDisclosureFieldOnReplay() {
+        try (var f = new CoreVerification.Fixture()) {
+            var buyer = f.identity.register("snapshot_contract", "ContractPass#1234");
+            var router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs,
+                    f.commands);
+            var lot = f.lot("PIECE", 5);
+            var offer = f.offer(1, 1, 5);
+            var snapshots = Map.of(lot.id(), lot.publicDisclosureMap(), offer.id(), offer.publicDisclosureMap());
+            snapshots.forEach((id, published) -> {
+                var preview = executeTwice(f, router, buyer.token(), "checkout.preview",
+                        new Commands.Preview(List.of(new Commands.Selection(id, 1, "")),
+                                CoreVerification.delivery("SHIP")));
+                var line = (Map<?, ?>) ((List<?>) preview.get("lines")).get(0);
+                assertEquals(f.json.encode(published), assertInstanceOf(String.class, line.get("disclosureSnapshot")));
+            });
+        }
+    }
+
     private static Map<?, ?> executeTwice(CoreVerification.Fixture fixture, ApiRouter router,
             String token, String command, Object payload) {
         var request = new Request("POST", "/api/commands/" + command, Map.of(),

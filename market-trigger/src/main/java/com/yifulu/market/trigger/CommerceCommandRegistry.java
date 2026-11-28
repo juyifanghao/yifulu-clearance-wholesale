@@ -8,7 +8,8 @@ public final class CommerceCommandRegistry {
     private CommerceCommandRegistry() {
     }
 
-    public static List<CommandSpec<?>> commands(
+    static List<CommandSpec<?>> commands(
+            TradeResponseMapper trade,
             CartCases cart,
             QuotationCases quotations,
             AppointmentCases appointments,
@@ -35,8 +36,8 @@ public final class CommerceCommandRegistry {
                         "owner or merchant.quote.reply or merchant.clearance.edit", CommandResponses.Appointment.class,
                         CommandResponseMapper::from),
                 CommandSpec.of("checkout.preview", Commands.Preview.class, checkout::preview,
-                        "authenticated; own resource", CheckoutPreviewResponseDTO.class, TradeResponseMapper::from),
+                        "authenticated; own resource", CheckoutPreviewResponseDTO.class, trade::from),
                 CommandSpec.of("order.place", Commands.PlaceOrder.class, checkout::place,
-                        "authenticated; own resource", TradeOrderResponseDTO.class, TradeResponseMapper::from));
+                        "authenticated; own resource", TradeOrderResponseDTO.class, trade::from));
     }
 }
