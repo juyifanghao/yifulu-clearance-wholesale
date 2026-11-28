@@ -2,6 +2,9 @@ package com.yifulu.market.verification;
 import com.yifulu.market.cases.*;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.domain.inventory.*;
+import com.yifulu.market.domain.fulfillment.FulfillmentDispatch;
+import com.yifulu.market.domain.fulfillment.Shipment;
+import com.yifulu.market.domain.wholesale.WholesaleOffer;
 import com.yifulu.market.domain.payment.*;
 import com.yifulu.market.domain.trade.*;
 import com.yifulu.market.domain.operations.Records.*;
@@ -154,6 +157,61 @@ public final class MySqlVerification {
                 eq(fixture.checkout.place(BUYER, idempotencyKey, placeOrder).id(), order.id());
                 for (String stockId : stockIds)
                     eq(fixture.get(InventoryItem.class, stockId).reserved(), 2);
+            }
+        });
+        check("supplier_shipment_late_failure_rolls_back_and_concurrent_callback_records_once", () -> {
+            try (var f = new Fixture(db)) {
+                var supplier = f.suppliers.create(SELLER, f.key(),
+                        new Commands.SupplierCreate(f.merchant.id(), "ERP supplier", "Contact", "13933330001", ""));
+                String apiKey = (String) f.suppliers.rotateApiKey(SELLER, supplier.id()).get("apiKey");
+                var image = f.proof(SELLER, "PRODUCT");
+                var offer = f.listings.wholesale(SELLER, f.key(), new Commands.WholesaleCreate(
+                        f.merchant.id(), f.key(), f.key(), "Dropship item", "GENERAL", "box", 1, 1,
+                        List.of(new WholesaleOffer.Tier(1, 1600)), "", Set.of(DeliveryMethod.SHIP), 0, "item",
+                        List.of(image.id()), 5, Map.of(), "SUPPLIER_DROPSHIP", supplier.id(), "ERP-1", 1000L));
+                f.listings.reviewListing(REVIEWER, f.key(),
+                        new Commands.ListingReview(offer.id(), offer.version(), true, "ok"));
+                var order = f.order(offer.id(), 1);
+                f.paid(order);
+                var paid = f.get(TradeOrder.class, order.id());
+                String dispatchId = db.readOnly(tx -> tx.claimOwner("orderSupplierDispatch",
+                        order.id() + ":" + supplier.id()).orElseThrow());
+                var dispatch = f.get(FulfillmentDispatch.class, dispatchId);
+                var quantities = Map.of(offer.id(), 1);
+                var invalid = new Commands.SupplierApiShip(dispatchId, "parcel", quantities, "Carrier", "SF", "");
+                reject("INVALID_TRACKING", () -> f.fulfill.supplierApiShip(supplier.id(), apiKey, invalid));
+                eq(f.get(FulfillmentDispatch.class, dispatchId), dispatch);
+                eq(f.get(TradeOrder.class, order.id()), paid);
+
+                var valid = new Commands.SupplierApiShip(dispatchId, "parcel", quantities, "Carrier", "SF", "SF-123");
+                var start = new CyclicBarrier(2);
+                var pool = Executors.newFixedThreadPool(2);
+                try {
+                    Callable<Shipment> callback = () -> {
+                        start.await(10, TimeUnit.SECONDS);
+                        return f.fulfill.supplierApiShip(supplier.id(), apiKey, valid);
+                    };
+                    var first = pool.submit(callback);
+                    var second = pool.submit(callback);
+                    var shipment = first.get(10, TimeUnit.SECONDS);
+                    eq(second.get(10, TimeUnit.SECONDS), shipment);
+                    eq(f.get(Shipment.class, shipment.id()).dispatchId(), dispatchId);
+                } catch (Exception e) {
+                    throw new AssertionError(e);
+                } finally {
+                    pool.shutdownNow();
+                }
+                var shippedOrder = f.get(TradeOrder.class, order.id());
+                var shippedDispatch = f.get(FulfillmentDispatch.class, dispatchId);
+                eq(shippedOrder.shipped(), quantities);
+                eq(shippedDispatch.shipped(), quantities);
+                eq(shippedOrder.version(), paid.version() + 1);
+                eq(shippedDispatch.version(), dispatch.version() + 1);
+            }
+        });
+        check("M020_payment_capture_second_line_failure_rolls_back", () -> {
+            try (var f = new Fixture(db)) {
+                PaymentReservationVerification.secondLineFailure(f);
             }
         });
         check("M008_new_connection_reloads_exact_version", () -> {

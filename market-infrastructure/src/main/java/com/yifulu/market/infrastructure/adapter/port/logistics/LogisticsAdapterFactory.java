@@ -1,4 +1,5 @@
-package com.yifulu.market.infrastructure.integration;
+package com.yifulu.market.infrastructure.adapter.port.logistics;
+import com.yifulu.market.infrastructure.gateway.dto.GatewayHttpResponse;
 
 import com.yifulu.market.domain.fulfillment.*;
 import com.yifulu.market.types.*;
@@ -15,10 +16,8 @@ import java.util.*;
  */
 public final class LogisticsAdapterFactory {
     public interface Wire {
-        HttpResponseData send(String method, String url, Map<String, String> headers, String body);
+        GatewayHttpResponse send(String method, String url, Map<String, String> headers, String body);
     }
-
-    public record HttpResponseData(int status, String body) {}
 
     private LogisticsAdapterFactory() {
     }
@@ -230,7 +229,7 @@ public final class LogisticsAdapterFactory {
                         .method(method, HttpRequest.BodyPublishers.ofString(body == null ? "" : body));
                 headers.forEach(builder::header);
                 var r = client.send(builder.build(), HttpResponse.BodyHandlers.ofString());
-                return new HttpResponseData(r.statusCode(), r.body());
+                return new GatewayHttpResponse(r.statusCode(), r.body());
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 throw new BusinessException("LOGISTICS_PROVIDER_UNAVAILABLE");

@@ -27,11 +27,11 @@ public final class ResourceQueryService {
     private static final Set<String> NEWEST_FIRST_VIEWS = Set.of(
             "orders", "payments", "vouchers", "refunds", "aftersales",
             "invoices", "reviews", "audit", "reconciliation", "shipments", "dispatches");
-    private final CaseSupport s;
+    private final CaseSupport caseSupport;
     private final ReadAccessPolicy access;
 
     public ResourceQueryService(CaseSupport support, ReadAccessPolicy access) {
-        this.s = support;
+        this.caseSupport = support;
         this.access = access;
     }
 
@@ -41,20 +41,20 @@ public final class ResourceQueryService {
 
     public <T> T resource(Actor actor, String kind, String id, Function<Aggregate, T> visible,
             Function<TradeOrder, T> restrictedOrder) {
-        return s.uow.readOnly(tx -> {
-            s.user(tx, actor);
+        return caseSupport.uow.readOnly(tx -> {
+            caseSupport.user(tx, actor);
             Class<? extends Aggregate> type = ReadView.of(kind).type();
             Aggregate target = tx.get(type, id);
             access.authorizeResource(tx, actor, target, kind);
             if (target instanceof TradeOrder order) {
-                boolean merchantReader = s.hasMerchantAny(
+                boolean merchantReader = caseSupport.hasMerchantAny(
                         tx,
                         actor,
                         order.merchantId(),
                         Set.of("merchant.order.read", "merchant.order.ship", "merchant.pickup.verify"));
                 boolean canSeeSupplierCost = merchantReader
-                        || s.platformRoles(tx, actor).contains("ADMIN")
-                        || s.hasPlatformPermission(tx, actor, "platform.reconciliation.read");
+                        || caseSupport.platformRoles(tx, actor).contains("ADMIN")
+                        || caseSupport.hasPlatformPermission(tx, actor, "platform.reconciliation.read");
                 if (!order.ownerId().equals(actor.userId()) && !merchantReader) {
                     return visible.apply(maskOrder(order, !canSeeSupplierCost));
                 }
@@ -63,9 +63,9 @@ public final class ResourceQueryService {
                 }
             }
             if (target instanceof FulfillmentDispatch dispatch
-                    && !s.platformRoles(tx, actor).contains("ADMIN")
-                    && !s.hasPlatformPermission(tx, actor, "platform.reconciliation.read")
-                    && !s.hasMerchantAny(tx, actor, dispatch.merchantId(),
+                    && !caseSupport.platformRoles(tx, actor).contains("ADMIN")
+                    && !caseSupport.hasPlatformPermission(tx, actor, "platform.reconciliation.read")
+                    && !caseSupport.hasMerchantAny(tx, actor, dispatch.merchantId(),
                             Set.of("merchant.order.read", "merchant.order.ship"))) {
                 return visible.apply(dispatch.forSupplierView());
             }
@@ -104,8 +104,8 @@ public final class ResourceQueryService {
             String state,
             String orderId,
             boolean enrich) {
-        return s.uow.readOnly(tx -> {
-            s.user(tx, actor);
+        return caseSupport.uow.readOnly(tx -> {
+            caseSupport.user(tx, actor);
             Class<? extends Aggregate> type = ReadView.of(view).type();
             var listScope = access.listScope(tx, actor, view, scope, merchantId, supplierId);
             String filterOrderId = blank(orderId);
@@ -113,7 +113,7 @@ public final class ResourceQueryService {
             if ("supplier".equals(scope)) {
                 Set<String> allowedSuppliers = (supplierId != null && !supplierId.isBlank())
                         ? Set.of(supplierId.strip())
-                        : s.activeSupplierIds(tx, actor);
+                        : caseSupport.activeSupplierIds(tx, actor);
                 if (view.equals("dispatches")) {
                     return scanFiltered(
                             tx,
@@ -147,11 +147,11 @@ public final class ResourceQueryService {
 
             boolean filterReviewerScene = view.equals("listings")
                     && "platform".equals(scope)
-                    && !s.hasPlatformPermission(tx, actor, "platform.catalog.manage");
+                    && !caseSupport.hasPlatformPermission(tx, actor, "platform.catalog.manage");
             boolean clearanceAllowed = filterReviewerScene
-                    && s.hasPlatformPermission(tx, actor, "platform.clearance.review");
+                    && caseSupport.hasPlatformPermission(tx, actor, "platform.clearance.review");
             boolean wholesaleAllowed = filterReviewerScene
-                    && s.hasPlatformPermission(tx, actor, "platform.wholesale.review");
+                    && caseSupport.hasPlatformPermission(tx, actor, "platform.wholesale.review");
             boolean maskPlatformOrder = view.equals("orders") && "platform".equals(scope);
 
             Predicate<Aggregate> predicate = row -> {
@@ -162,12 +162,12 @@ public final class ResourceQueryService {
                         return false;
                 }
                 if (filterOrderId != null) {
-                    if (row instanceof PaymentOrder p)
-                        return p.orderId().equals(filterOrderId);
+                    if (row instanceof PaymentOrder paymentOrder)
+                        return paymentOrder.orderId().equals(filterOrderId);
                     if (row instanceof Shipment sh)
                         return sh.orderId().equals(filterOrderId);
-                    if (row instanceof RefundOrder r)
-                        return r.orderId().equals(filterOrderId);
+                    if (row instanceof RefundOrder refundOrder)
+                        return refundOrder.orderId().equals(filterOrderId);
                     if (row instanceof InvoiceRequest inv)
                         return inv.orderId().equals(filterOrderId);
                     if (row instanceof AfterSalesCase as)
@@ -180,8 +180,8 @@ public final class ResourceQueryService {
 
             boolean maskBuyerCost = view.equals("orders")
                     && !"merchant".equals(scope)
-                    && !s.platformRoles(tx, actor).contains("ADMIN")
-                    && !s.hasPlatformPermission(tx, actor, "platform.reconciliation.read");
+                    && !caseSupport.platformRoles(tx, actor).contains("ADMIN")
+                    && !caseSupport.hasPlatformPermission(tx, actor, "platform.reconciliation.read");
 
             ReadPage page = scanFiltered(
                     tx,
@@ -224,9 +224,9 @@ public final class ResourceQueryService {
         String scanCursor = blank(cursor);
         String nextCursor = null;
         while (accepted.size() < limit) {
-            var q = new Repository.Query(ownerId, merchantId, blank(state), scanCursor, 100);
+            var pageQuery = new Repository.Query(ownerId, merchantId, blank(state), scanCursor, 100);
             if (newestFirst) {
-                var page = tx.queryNewestPage(type, q);
+                var page = tx.queryNewestPage(type, pageQuery);
                 var entries = page.entries();
                 if (entries.isEmpty()) {
                     nextCursor = null;
@@ -253,7 +253,7 @@ public final class ResourceQueryService {
                 }
                 scanCursor = entries.get(entries.size() - 1).cursor();
             } else {
-                var batch = tx.query(type, q);
+                var batch = tx.query(type, pageQuery);
                 if (batch.isEmpty()) {
                     nextCursor = null;
                     break;
@@ -287,7 +287,7 @@ public final class ResourceQueryService {
         var wholesaleIds = new ArrayList<String>();
         var clearanceIds = new ArrayList<String>();
         var merchantIds = new LinkedHashSet<String>();
-        boolean isAdmin = s.platformRoles(tx, actor).contains("ADMIN");
+        boolean isAdmin = caseSupport.platformRoles(tx, actor).contains("ADMIN");
         var invPermByMerchant = new HashMap<String, Boolean>();
         var allowedStockIds = new ArrayList<String>();
         for (Object raw : page.items()) {
@@ -299,7 +299,7 @@ public final class ResourceQueryService {
                 clearanceIds.add(listing.targetId());
             merchantIds.add(listing.merchantId());
             boolean canReadInv = invPermByMerchant.computeIfAbsent(listing.merchantId(),
-                    mId -> isAdmin || s.hasMerchantAny(tx, actor, mId,
+                    mId -> isAdmin || caseSupport.hasMerchantAny(tx, actor, mId,
                             Set.of("merchant.inventory.read", "merchant.inventory.adjust")));
             if (canReadInv)
                 allowedStockIds.add(listing.stockId());
@@ -342,9 +342,9 @@ public final class ResourceQueryService {
         var merchants = new ArrayList<Merchant>(page.items().size());
         var merchantIds = new LinkedHashSet<String>();
         for (Object raw : page.items()) {
-            var m = (Merchant) raw;
-            merchants.add(m);
-            merchantIds.add(m.id());
+            var merchant = (Merchant) raw;
+            merchants.add(merchant);
+            merchantIds.add(merchant.id());
         }
         var storefronts = tx.findAll(Storefront.class, merchantIds);
         var pickupCounts = new HashMap<String, Integer>();
@@ -359,15 +359,15 @@ public final class ResourceQueryService {
         } while (ppCursor != null);
 
         var enriched = new ArrayList<Object>(merchants.size());
-        for (var m : merchants) {
-            var row = recordToMap(m);
-            var sf = storefronts.get(m.id());
+        for (var merchant : merchants) {
+            var row = recordToMap(merchant);
+            var sf = storefronts.get(merchant.id());
             row.put("_storefront", sf);
-            row.put("_shopName", sf != null && !sf.shopName().isBlank() ? sf.shopName() : m.legalName());
+            row.put("_shopName", sf != null && !sf.shopName().isBlank() ? sf.shopName() : merchant.legalName());
             row.put("_servicePhone", sf != null ? sf.servicePhone() : "");
             row.put("_pickupAddress", sf != null ? sf.pickupAddress() : "");
             row.put("_logoRef", sf != null ? sf.logoRef() : "");
-            row.put("_pickupPointCount", pickupCounts.getOrDefault(m.id(), 0));
+            row.put("_pickupPointCount", pickupCounts.getOrDefault(merchant.id(), 0));
             enriched.add(row);
         }
         return new ReadPage(enriched, page.nextCursor());
@@ -377,16 +377,16 @@ public final class ResourceQueryService {
         var quotes = new ArrayList<Quotation>(page.items().size());
         var lotIds = new LinkedHashSet<String>();
         for (Object raw : page.items()) {
-            var q = (Quotation) raw;
-            quotes.add(q);
-            lotIds.add(q.lotId());
+            var quotation = (Quotation) raw;
+            quotes.add(quotation);
+            lotIds.add(quotation.lotId());
         }
         var lots = tx.findAll(ClearanceLot.class, lotIds);
         boolean buyerScope = !"platform".equals(scope) && !"merchant".equals(scope);
         var enriched = new ArrayList<Object>(quotes.size());
-        for (var q : quotes) {
-            var row = recordToMap(q);
-            var lot = lots.get(q.lotId());
+        for (var quotation : quotes) {
+            var row = recordToMap(quotation);
+            var lot = lots.get(quotation.lotId());
             String unit = lot != null && !lot.assets().isEmpty()
                     ? (lot.saleMode().equals("TAKE_ALL") ? "批" : lot.assets().get(0).unit())
                     : "批";
@@ -417,7 +417,7 @@ public final class ResourceQueryService {
             var order = orders.get(as.orderId());
             if (order != null) {
                 boolean merchantReader = canSeeRawOrderByMerchant.computeIfAbsent(order.merchantId(),
-                        merchantId -> s.hasMerchantAny(tx, actor, merchantId,
+                        merchantId -> caseSupport.hasMerchantAny(tx, actor, merchantId,
                                 Set.of("merchant.order.read", "merchant.order.ship", "merchant.pickup.verify")));
                 if (!merchantReader) {
                     if (order.ownerId().equals(actor.userId())) {
@@ -434,11 +434,11 @@ public final class ResourceQueryService {
         return new ReadPage(enriched, page.nextCursor());
     }
 
-    private static LinkedHashMap<String, Object> recordToMap(Record r) {
+    private static LinkedHashMap<String, Object> recordToMap(Record record) {
         var map = new LinkedHashMap<String, Object>();
         try {
-            for (var c : r.getClass().getRecordComponents())
-                map.put(c.getName(), c.getAccessor().invoke(r));
+            for (var c : record.getClass().getRecordComponents())
+                map.put(c.getName(), c.getAccessor().invoke(record));
         } catch (ReflectiveOperationException e) {
             throw new IllegalStateException(e);
         }

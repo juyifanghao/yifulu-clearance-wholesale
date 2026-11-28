@@ -24,10 +24,10 @@ public final class CheckoutCases {
         this.stockRepository = stockRepository;
         this.caseSupport = caseSupport;
     }
-    public CheckoutQuote preview(Actor actor, String idempotencyKey, Commands.Preview command) {
-        return caseSupport.write(actor, "PreviewCheckout", idempotencyKey, command, CheckoutQuote.class, tx -> {
+    public CheckoutQuote preview(Actor buyer, String idempotencyKey, Commands.Preview command) {
+        return caseSupport.write(buyer, "PreviewCheckout", idempotencyKey, command, CheckoutQuote.class, tx -> {
         }, tx -> {
-            caseSupport.lockActiveUser(tx, actor);
+            caseSupport.lockActiveUser(tx, buyer);
             require(command.selections() != null && !command.selections().isEmpty()
                     && command.selections().size() <= 50,
                     "INVALID_SELECTIONS");
@@ -77,7 +77,7 @@ public final class CheckoutCases {
                 String quotationId = selection.quotationId() == null ? "" : selection.quotationId();
                 if (!quotationId.isBlank()) {
                     var quotation = tx.get(Quotation.class, quotationId);
-                    quotation.validate(actor.userId(), lot.id(), lot.version(), lot.saleMode(), selection.quantity(),
+                    quotation.validate(buyer.userId(), lot.id(), lot.version(), lot.saleMode(), selection.quantity(),
                             caseSupport.now());
                     goodsTotalCents = quotation.goodsTotalCents();
                     versions.put("quotation:" + quotation.id(), quotation.version());
@@ -194,20 +194,20 @@ public final class CheckoutCases {
             }
             long goodsTotalCents = lines.stream().mapToLong(OrderLine::goodsCents).reduce(0, Math::addExact);
             long freightCents = freight.totalCents(resolvedDelivery.method());
-            var quote = new CheckoutQuote(caseSupport.id("checkout"), 0, actor.userId(), merchantId, scene, lines,
+            var quote = new CheckoutQuote(caseSupport.id("checkout"), 0, buyer.userId(), merchantId, scene, lines,
                     pricing,
                     resolvedDelivery, goodsTotalCents, freightCents, Math.addExact(goodsTotalCents, freightCents),
                     versions, merchant.payeeRef(),
                     expiry, Boolean.TRUE.equals(command.fromCart()));
             tx.save(quote, -1);
-            caseSupport.emit(tx, actor, "CheckoutPriceQuoted", quote);
+            caseSupport.emit(tx, buyer, "CheckoutPriceQuoted", quote);
             return quote;
         });
     }
-    public TradeOrder place(Actor actor, String idempotencyKey, Commands.PlaceOrder command) {
-        return caseSupport.write(actor, "PlaceTradeOrder", idempotencyKey, command, TradeOrder.class,
-                tx -> caseSupport.owner(actor, tx.get(CheckoutQuote.class, command.checkoutQuoteId())), tx -> {
-                    caseSupport.lockActiveUser(tx, actor);
+    public TradeOrder place(Actor buyer, String idempotencyKey, Commands.PlaceOrder command) {
+        return caseSupport.write(buyer, "PlaceTradeOrder", idempotencyKey, command, TradeOrder.class,
+                tx -> caseSupport.owner(buyer, tx.get(CheckoutQuote.class, command.checkoutQuoteId())), tx -> {
+                    caseSupport.lockActiveUser(tx, buyer);
                     var quote = tx.get(CheckoutQuote.class, command.checkoutQuoteId());
                     caseSupport.requireSceneEnabled(quote.scene());
                     require(caseSupport.now().isBefore(quote.expiresAt()), "CHECKOUT_QUOTE_EXPIRED");
@@ -249,7 +249,7 @@ public final class CheckoutCases {
                         if (!line.quotationId().isBlank()) {
                             var quotation = tx.getForUpdate(Quotation.class, line.quotationId());
                             var lot = tx.get(ClearanceLot.class, line.stockId());
-                            quotation.validate(actor.userId(), lot.id(), lot.version(), lot.saleMode(), line.quantity(),
+                            quotation.validate(buyer.userId(), lot.id(), lot.version(), lot.saleMode(), line.quantity(),
                                     caseSupport.now());
                             tx.claim("quotationUse", quotation.id(), orderId);
                             var consumedQuotation = quotation.consume(orderId);
@@ -258,16 +258,16 @@ public final class CheckoutCases {
                     }
                     validateBoundVersions(tx, quote, false);
                     Instant deadline = caseSupport.now().plus(caseSupport.settings.reservationTtl());
-                    var order = new TradeOrder(orderId, 0, actor.userId(), merchant.id(), quote.scene(), quote.lines(),
+                    var order = new TradeOrder(orderId, 0, buyer.userId(), merchant.id(), quote.scene(), quote.lines(),
                             quote.goodsCents(), quote.freightCents(), quote.totalCents(), quote.delivery(),
                             quote.payeeRef(), "PENDING_PAYMENT", "UNPAID", Map.of(), Map.of(), RefundBudget.empty(),
                             caseSupport.now(), deadline);
-                    tx.save(new StockReservation(orderId, 0, actor.userId(), merchant.id(), reservedQuantityByStockId,
+                    tx.save(new StockReservation(orderId, 0, buyer.userId(), merchant.id(), reservedQuantityByStockId,
                             deadline,
                             "RESERVED"), -1);
                     tx.save(order, -1);
                     if (quote.fromCart()) {
-                        var cartOpt = tx.findForUpdate(Cart.class, actor.userId());
+                        var cartOpt = tx.findForUpdate(Cart.class, buyer.userId());
                         if (cartOpt.isPresent()) {
                             var oldCart = cartOpt.get();
                             var orderedByListing = new HashMap<String, Integer>();
@@ -277,14 +277,14 @@ public final class CheckoutCases {
                             var nextCart = oldCart.deductOrdered(orderedByListing);
                             if (nextCart != oldCart) {
                                 tx.save(nextCart, oldCart.version());
-                                caseSupport.emit(tx, actor, "CartUpdated", nextCart);
+                                caseSupport.emit(tx, buyer, "CartUpdated", nextCart);
                             }
                         }
                     }
-                    caseSupport.emit(tx, actor,
+                    caseSupport.emit(tx, buyer,
                             quote.scene().equals("CLEARANCE") ? "ClearanceStockReserved" : "WholesaleStockReserved",
                             order);
-                    caseSupport.emit(tx, actor, "TradeOrderCreated", order);
+                    caseSupport.emit(tx, buyer, "TradeOrderCreated", order);
                     return order;
                 });
     }
