@@ -16,6 +16,8 @@ import java.util.Collections;
 import java.util.EnumSet;
 import java.util.Objects;
 import java.util.Set;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 /**
  * 私有文件目录不挂载到静态资源。文件访问必须先完成 Evidence 权限检查。
@@ -28,6 +30,7 @@ import java.util.Set;
  * {@code backup_market.py} AES-256-GCM 离机加密归档（S03），不在应用层重复构建单文件加密系统。
  */
 public final class LocalBlobStore implements BlobPort {
+    private static final Logger LOGGER = Logger.getLogger(LocalBlobStore.class.getName());
     public static final long DEFAULT_MIN_FREE_BYTES = 16L * 1024 * 1024;
     public static final Set<PosixFilePermission> DIR_POSIX_PERMS = Collections.unmodifiableSet(EnumSet.of(
             PosixFilePermission.OWNER_READ,
@@ -156,7 +159,6 @@ public final class LocalBlobStore implements BlobPort {
 
     private void publish(Path target, Path part, byte[] bytes) throws IOException {
         boolean ownsPart = false;
-        boolean published = false;
         try {
             FileAttribute<?>[] attributes = posixSupported
                     ? new FileAttribute<?>[]{PosixFilePermissions.asFileAttribute(FILE_POSIX_PERMS)}
@@ -170,22 +172,28 @@ public final class LocalBlobStore implements BlobPort {
             }
             // 硬链接一次发布完整文件，并在目标已存在时失败。
             Files.createLink(target, part);
-            published = true;
+        } catch (IOException | RuntimeException failure) {
+            if (ownsPart)
+                cleanupUnpublishedPart(part, failure);
+            throw failure;
+        }
+
+        // 链接已发布。由调用方决定是否回滚稳定文件，遗留临时名交给离线盘点。
+        try {
             files.deleteIfExists(part);
         } catch (IOException | RuntimeException failure) {
-            if (published)
-                cleanupAfterFailure(target, failure);
-            if (ownsPart)
-                cleanupAfterFailure(part, failure);
-            throw failure;
+            LOGGER.log(Level.WARNING, "Evidence published; temporary link cleanup failed: " + part.getFileName(),
+                    failure);
         }
     }
 
-    private void cleanupAfterFailure(Path file, Exception failure) {
+    private void cleanupUnpublishedPart(Path part, Exception failure) {
         try {
-            files.deleteIfExists(file);
-        } catch (Exception cleanupFailure) {
-            failure.addSuppressed(cleanupFailure);
+            files.deleteIfExists(part);
+        } catch (IOException | RuntimeException cleanupFailure) {
+            failure.addSuppressed(cleanupFailure == failure
+                    ? new IOException("Temporary file cleanup also failed: " + part.getFileName())
+                    : cleanupFailure);
         }
     }
 

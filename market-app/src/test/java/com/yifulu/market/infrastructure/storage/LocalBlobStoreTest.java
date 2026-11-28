@@ -1,5 +1,6 @@
 package com.yifulu.market.infrastructure.storage;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
@@ -8,11 +9,16 @@ import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.logging.Logger;
+import java.util.logging.SimpleFormatter;
+import java.util.logging.StreamHandler;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import static org.junit.jupiter.api.Assertions.*;
@@ -150,26 +156,91 @@ class LocalBlobStoreTest {
     }
 
     @Test
-    void failedUnlinkAfterPublicationRollsBackTheOwnedNames() throws Exception {
+    void publishedKeySurvivesBothUnlinkFailuresAndDiagnosesThePart() throws Exception {
+        var unlinkFailure = new IOException("synthetic unlink failure");
+        var deletionAttempts = new ArrayList<Path>();
         var store = new LocalBlobStore(root, 0, new LocalBlobStore.FileOperations() {
-            boolean firstUnlink = true;
+            @Override
+            void deleteIfExists(Path file) throws IOException {
+                deletionAttempts.add(file);
+                throw unlinkFailure;
+            }
+        });
+        var diagnostics = new ByteArrayOutputStream();
+        var handler = new StreamHandler(diagnostics, new SimpleFormatter());
+        var logger = Logger.getLogger(LocalBlobStore.class.getName());
+        logger.addHandler(handler);
+        String key;
+        try {
+            key = store.store(ID, DATA);
+        } finally {
+            logger.removeHandler(handler);
+            handler.close();
+        }
+
+        assertEquals(BIN, key);
+        var part = root.resolve(PART);
+        var stable = root.resolve(key);
+        assertEquals(List.of(part), deletionAttempts);
+        assertTrue(diagnostics.toString().contains(PART));
+        assertTrue(diagnostics.toString().contains(unlinkFailure.getMessage()));
+        assertTrue(Files.isSameFile(stable, part));
+        assertArrayEquals(DATA, LocalBlobStore.forReadOnlyVerification(root).read(key));
+        if (store.isPosixSupported()) {
+            assertEquals("rwx------", PosixFilePermissions.toString(Files.getPosixFilePermissions(root)));
+            assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(stable)));
+            assertEquals(Files.getPosixFilePermissions(stable), Files.getPosixFilePermissions(part));
+        }
+        var rollbackFailure = assertThrows(IllegalStateException.class, () -> store.deleteIfExists(key));
+        assertSame(unlinkFailure, rollbackFailure.getCause());
+        assertEquals(List.of(part, stable), deletionAttempts);
+        assertTrue(Files.isSameFile(stable, part));
+        assertArrayEquals(DATA, store.read(key));
+
+        new LocalBlobStore(root).deleteIfExists(key);
+        assertFalse(Files.exists(stable));
+        assertArrayEquals(DATA, Files.readAllBytes(part));
+    }
+
+    @Test
+    void repeatedWriteAndCleanupExceptionKeepsOriginalCause() throws Exception {
+        var diskFailure = new IOException("synthetic filesystem failure");
+        var store = new LocalBlobStore(root, 0, new LocalBlobStore.FileOperations() {
+            @Override
+            void writeAndForce(FileChannel channel, byte[] bytes) throws IOException {
+                channel.write(ByteBuffer.wrap(bytes, 0, 1));
+                throw diskFailure;
+            }
 
             @Override
             void deleteIfExists(Path file) throws IOException {
-                if (firstUnlink) {
-                    firstUnlink = false;
-                    assertEquals(root.resolve(PART), file);
-                    assertTrue(Files.isSameFile(root.resolve(BIN), file));
-                    assertArrayEquals(DATA, Files.readAllBytes(root.resolve(BIN)));
-                    throw new IOException("unlink failed");
-                }
-                super.deleteIfExists(file);
+                assertEquals(root.resolve(PART), file);
+                throw diskFailure;
             }
         });
         var failure = assertThrows(IllegalStateException.class, () -> store.store(ID, DATA));
-        assertEquals("unlink failed", failure.getCause().getMessage());
-        assertFalse(Files.exists(root.resolve(PART)));
+        assertSame(diskFailure, failure.getCause());
+        assertEquals(1, diskFailure.getSuppressed().length);
+        assertTrue(diskFailure.getSuppressed()[0].getMessage().contains(PART));
         assertFalse(Files.exists(root.resolve(BIN)));
+        assertArrayEquals(new byte[]{DATA[0]}, Files.readAllBytes(root.resolve(PART)));
+    }
+
+    @Test
+    void ambiguousUnlinkDoesNotRetryAgainstAReusedPartName() throws Exception {
+        var store = new LocalBlobStore(root, 0, new LocalBlobStore.FileOperations() {
+            @Override
+            void deleteIfExists(Path file) throws IOException {
+                assertEquals(root.resolve(PART), file);
+                super.deleteIfExists(file);
+                Files.write(file, new byte[]{71}, java.nio.file.StandardOpenOption.CREATE_NEW);
+                throw new IOException("unlink acknowledgement lost");
+            }
+        });
+        assertEquals(BIN, store.store(ID, DATA));
+        assertArrayEquals(DATA, store.read(BIN));
+        assertArrayEquals(new byte[]{71}, Files.readAllBytes(root.resolve(PART)));
+        assertFalse(Files.isSameFile(root.resolve(BIN), root.resolve(PART)));
     }
 
     @Test
