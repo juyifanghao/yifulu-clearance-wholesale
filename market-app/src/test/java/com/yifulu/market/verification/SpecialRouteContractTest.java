@@ -8,7 +8,7 @@ import com.yifulu.market.domain.payment.PaymentOrder;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.domain.trade.TradeOrder;
 import com.yifulu.market.domain.wholesale.WholesaleOffer;
-import com.yifulu.market.infrastructure.integration.LogisticsAdapterFactory;
+import com.yifulu.market.infrastructure.adapter.port.logistics.LogisticsAdapterFactory;
 import com.yifulu.market.trigger.ApiRouter;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;

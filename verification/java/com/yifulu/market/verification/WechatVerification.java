@@ -1075,7 +1075,7 @@ public final class WechatVerification {
             var router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs,
                     f.commands);
             // A second configured merchant trusts the same fixture provider but has a different merchant number.
-            var otherAccount = new WechatV3Gateway.Account("other", "other-shop", "other-payee", "DIRECT",
+            var otherAccount = new WechatPayAccountConfig("other", "other-shop", "other-payee", "DIRECT",
                     "wx-new", "", "1900000002", "", "SERIAL", tmp.resolve("merchant.pem").toString(), "WX_KEY",
                     Map.of("PUB_KEY_ID_TEST", tmp.resolve("provider.pem").toString()),
                     "https://example.invalid/api/wechat/notify/other",
