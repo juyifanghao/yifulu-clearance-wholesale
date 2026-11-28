@@ -19,4 +19,4 @@ public record CheckoutPreviewResponseDTO(
         Map<String, Long> boundVersions,
         String payeeRef,
         Instant expiresAt,
-        boolean fromCart) {}
+        boolean fromCart) implements HttpData {}

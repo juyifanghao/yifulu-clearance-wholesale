@@ -3,8 +3,6 @@ package com.yifulu.market.trigger;
 import com.yifulu.market.api.Transport.*;
 import com.yifulu.market.cases.*;
 import com.yifulu.market.domain.shared.*;
-import com.yifulu.market.domain.trade.CheckoutQuote;
-import com.yifulu.market.domain.trade.TradeOrder;
 import com.yifulu.market.types.*;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -611,12 +609,6 @@ public final class ApiRouter {
                     return completeSuccess(r, actorId, requestId, startNanos, ok(out, requestId));
                 }
                 Object out = handler.invoke(actor, r.headers().get("idempotency-key"), payload);
-                if (out instanceof CheckoutQuote quote)
-                    out = TradeResponseMapper.from(quote);
-                if (out instanceof TradeOrder order)
-                    out = cmdName.equals("payment.closeUnpaid")
-                            ? TradeResponseMapper.forFinance(order)
-                            : TradeResponseMapper.from(order);
                 return completeSuccess(r, actorId, requestId, startNanos, ok(out, requestId));
             }
             if (r.method().equals("POST") && r.path().equals("/api/admin/run-jobs")) {

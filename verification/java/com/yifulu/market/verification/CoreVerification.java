@@ -278,6 +278,20 @@ public final class CoreVerification {
         });
     }
     public static void main(String[] args) throws Exception {
+        test("HTTP_command_response_contracts", f -> {
+            for (var command : f.commands.commands()) {
+                CommandContractVerification.verifyType(command.responseType());
+                yes(!command.access().isBlank());
+            }
+            var account = f.identity.register("contract_subject", "ContractPass#1234");
+            var spec = f.commands.commands().stream().filter(c -> c.name().equals("platform.roles"))
+                    .findFirst().orElseThrow();
+            var payload = new Commands.RoleChange(account.userId(), Set.of("SUPPORT"));
+            String idem = f.key();
+            var first = f.json.parse(f.json.encode(spec.invoke(ADMIN, idem, payload)));
+            eq(((Map<?, ?>) first).keySet(), Set.of("id", "version", "login", "platformRoles", "enabled"));
+            eq(f.json.parse(f.json.encode(spec.invoke(ADMIN, idem, payload))), first);
+        });
         passed = 0;
         failed = 0;
         failures.clear();

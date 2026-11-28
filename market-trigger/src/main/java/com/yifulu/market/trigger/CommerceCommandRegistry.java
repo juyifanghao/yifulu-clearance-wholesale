@@ -1,5 +1,6 @@
 package com.yifulu.market.trigger;
 
+import com.yifulu.market.api.dto.*;
 import com.yifulu.market.cases.*;
 import java.util.List;
 
@@ -13,16 +14,27 @@ public final class CommerceCommandRegistry {
             AppointmentCases appointments,
             CheckoutCases checkout) {
         return List.of(
-                new CommandSpec<>("cart.change", Commands.CartChange.class, cart::cart),
-                new CommandSpec<>("cart.batchChange", Commands.CartBatchChange.class, cart::batchCart),
-                new CommandSpec<>("quotation.request", Commands.QuoteRequest.class, quotations::requestQuote),
-                new CommandSpec<>("quotation.issue", Commands.QuoteIssue.class, quotations::issueQuote),
-                new CommandSpec<>("quotation.accept", Commands.QuoteId.class, quotations::acceptQuote),
-                new CommandSpec<>("quotation.withdraw", Commands.QuoteId.class, quotations::withdrawQuote),
-                new CommandSpec<>("appointment.request", Commands.AppointmentCreate.class, appointments::appointment),
-                new CommandSpec<>("appointment.reply", Commands.AppointmentReply.class, appointments::appointmentReply),
-                new CommandSpec<>("appointment.cancel", Commands.AppointmentId.class, appointments::cancelAppointment),
-                new CommandSpec<>("checkout.preview", Commands.Preview.class, checkout::preview),
-                new CommandSpec<>("order.place", Commands.PlaceOrder.class, checkout::place));
+                CommandSpec.of("cart.change", Commands.CartChange.class, cart::cart,
+                        "authenticated; own resource", CommandResponses.Cart.class, CommandResponseMapper::from),
+                CommandSpec.of("cart.batchChange", Commands.CartBatchChange.class, cart::batchCart,
+                        "authenticated; own resource", CommandResponses.Cart.class, CommandResponseMapper::from),
+                CommandSpec.of("quotation.request", Commands.QuoteRequest.class, quotations::requestQuote,
+                        "authenticated; own resource", CommandResponses.Quotation.class, CommandResponseMapper::from),
+                CommandSpec.of("quotation.issue", Commands.QuoteIssue.class, quotations::issueQuote,
+                        "merchant.quote.reply", CommandResponses.Quotation.class, CommandResponseMapper::from),
+                CommandSpec.of("quotation.accept", Commands.QuoteId.class, quotations::acceptQuote,
+                        "authenticated; own resource", CommandResponses.Quotation.class, CommandResponseMapper::from),
+                CommandSpec.of("quotation.withdraw", Commands.QuoteId.class, quotations::withdrawQuote,
+                        "owner or merchant.quote.reply", CommandResponses.Quotation.class, CommandResponseMapper::from),
+                CommandSpec.of("appointment.request", Commands.AppointmentCreate.class, appointments::appointment,
+                        "authenticated; own resource", CommandResponses.Appointment.class, CommandResponseMapper::from),
+                CommandSpec.of("appointment.reply", Commands.AppointmentReply.class, appointments::appointmentReply,
+                        "merchant.quote.reply or merchant.clearance.edit", CommandResponses.Appointment.class, CommandResponseMapper::from),
+                CommandSpec.of("appointment.cancel", Commands.AppointmentId.class, appointments::cancelAppointment,
+                        "owner or merchant.quote.reply or merchant.clearance.edit", CommandResponses.Appointment.class, CommandResponseMapper::from),
+                CommandSpec.of("checkout.preview", Commands.Preview.class, checkout::preview,
+                        "authenticated; own resource", CheckoutPreviewResponseDTO.class, TradeResponseMapper::from),
+                CommandSpec.of("order.place", Commands.PlaceOrder.class, checkout::place,
+                        "authenticated; own resource", TradeOrderResponseDTO.class, TradeResponseMapper::from));
     }
 }

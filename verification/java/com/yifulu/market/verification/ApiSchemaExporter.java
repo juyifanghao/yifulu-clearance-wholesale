@@ -49,12 +49,13 @@ public final class ApiSchemaExporter {
             for (var component : c.getRecordComponents()) {
                 Object v = schema(component.getGenericType());
                 boolean optional = isOptional(name, component.getName());
-                if (optional) {
+                if (optional || nullableResponse(name, component.getName())) {
                     var nullable = new LinkedHashMap<String, Object>();
                     nullable.putAll((Map<String, Object>) v);
                     nullable.put("nullable", true);
                     v = nullable;
-                } else
+                }
+                if (!optional)
                     required.add(component.getName());
                 props.put(component.getName(), v);
             }
@@ -63,6 +64,25 @@ public final class ApiSchemaExporter {
         }
         return Map.of("$ref", "#/components/schemas/" + name);
     }
+    private static boolean nullableResponse(String model, String field) {
+        return switch (model) {
+            case "CommandResponsesAfterSalesCase" -> Set.of("returnCarrier", "returnTracking").contains(field);
+            case "CommandResponsesListing" -> field.equals("publishedAt");
+            case "CommandResponsesShipment" -> Set.of("pickupExpiresAt", "pickupLocation", "carrier", "trackingNo").contains(field);
+            case "CommandResponsesInvoiceRequest" -> Set.of("issuedAt", "redFlushedAt").contains(field);
+            case "CommandResponsesQuotation" -> Set.of("expiresAt", "orderId").contains(field);
+            case "CommandResponsesPaymentOrder" -> Set.of("providerTradeNo", "paidAt", "voucherDeadlineAt",
+                    "verificationDeadlineAt", "prepayRequestedAt").contains(field);
+            case "CommandResponsesPaymentVoucher" -> Set.of("reviewedBy", "bankReference", "payerNote").contains(field);
+            case "CommandResponsesRefundOrder" -> Set.of("providerRefundNo", "confirmedAt", "authorizedAt",
+                    "providerRefundedAt", "afterSalesId", "authorizedBy").contains(field);
+            case "CommandResponsesReconciliation" -> Set.of("periodStart", "periodEnd").contains(field);
+            case "CommandResponsesWechatShippingSync" -> Set.of("syncedAt", "nextAttemptAt").contains(field);
+            case "CommandResponsesWholesaleOffer", "CommandResponsesClearanceLot" -> field.equals("supplierCostCents");
+            default -> false;
+        };
+    }
+
     static boolean isOptional(String schemaName, String field) {
         if (Set.of("manufactureYear", "quotationId", "ownershipDeclaration", "specs", "selected").contains(field))
             return true;
@@ -130,17 +150,12 @@ public final class ApiSchemaExporter {
         var paths = new TreeMap<String, Object>();
         var commands = new TreeMap<String, Object>();
         try (var f = new CoreVerification.Fixture()) {
-            var router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs,
-                    f.commands);
-            router.commandTypes().forEach((name, type) -> {
+            f.commands.commands().forEach(spec -> {
+                String name = spec.name();
+                var type = spec.type();
                 var op = operation(schema(type), true);
-                if (name.equals("checkout.preview")) {
-                    op.put("responses", response(schema(CheckoutPreviewResponseDTO.class)));
-                } else if (Set.of("order.place", "order.cancel").contains(name)) {
-                    op.put("responses", response(schema(TradeOrderResponseDTO.class)));
-                }
-                if (name.equals("payment.closeUnpaid"))
-                    op.put("responses", response(schema(FinanceOrderResponseDTO.class)));
+                op.put("responses", response(schema(spec.responseType())));
+                op.put("x-access", spec.access());
                 op.put("operationId", name.replace('.', '_'));
                 op.put("summary", name);
                 op.put("tags", List.of(name.substring(0, name.indexOf('.'))));
