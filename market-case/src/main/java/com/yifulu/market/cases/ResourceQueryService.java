@@ -410,12 +410,17 @@ public final class ResourceQueryService {
         for (var as : cases) {
             var row = recordToMap(as);
             var order = orders.get(as.orderId());
-            if (order != null && !order.ownerId().equals(actor.userId())) {
+            if (order != null) {
                 boolean merchantReader = canSeeRawOrderByMerchant.computeIfAbsent(order.merchantId(),
-                        mId -> s.hasMerchantAny(tx, actor, mId,
+                        merchantId -> s.hasMerchantAny(tx, actor, merchantId,
                                 Set.of("merchant.order.read", "merchant.order.ship", "merchant.pickup.verify")));
-                if (!merchantReader)
-                    order = maskOrder(order);
+                if (!merchantReader) {
+                    if (order.ownerId().equals(actor.userId())) {
+                        order = maskOrderSupplierCost(order);
+                    } else {
+                        order = maskOrder(order);
+                    }
+                }
             }
             row.put("_order", order);
             row.put("_refund", refunds.get("refund_" + as.id()));

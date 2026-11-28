@@ -3,6 +3,8 @@ package com.yifulu.market.trigger;
 import com.yifulu.market.api.Transport.*;
 import com.yifulu.market.cases.*;
 import com.yifulu.market.domain.shared.*;
+import com.yifulu.market.domain.trade.CheckoutQuote;
+import com.yifulu.market.domain.trade.TradeOrder;
 import com.yifulu.market.types.*;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -471,7 +473,8 @@ public final class ApiRouter {
                     case "/api/wechat/query" ->
                         result = wechat.query(actor, s.codec.decode(r.body(), PaymentReference.class).paymentId());
                     case "/api/wechat/close" ->
-                        result = wechat.close(actor, s.codec.decode(r.body(), PaymentReference.class).paymentId());
+                        result = TradeResponseMapper.from(
+                                wechat.close(actor, s.codec.decode(r.body(), PaymentReference.class).paymentId()));
                     case "/api/wechat/refund" -> result = wechat.executeRefund(actor,
                             s.codec.decode(r.body(), RefundReference.class).refundId());
                     case "/api/wechat/refund-abnormal-resolve" -> {
@@ -600,6 +603,10 @@ public final class ApiRouter {
                     return completeSuccess(r, actorId, requestId, startNanos, ok(out, requestId));
                 }
                 Object out = handler.invoke(actor, r.headers().get("idempotency-key"), payload);
+                if (out instanceof CheckoutQuote quote)
+                    out = TradeResponseMapper.from(quote);
+                if (out instanceof TradeOrder order)
+                    out = TradeResponseMapper.from(order);
                 return completeSuccess(r, actorId, requestId, startNanos, ok(out, requestId));
             }
             if (r.method().equals("POST") && r.path().equals("/api/admin/run-jobs")) {

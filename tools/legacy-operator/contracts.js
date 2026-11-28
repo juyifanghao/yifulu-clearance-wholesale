@@ -473,6 +473,146 @@ window.MARKET_CONTRACTS = {
       ],
       "type": "object"
     },
+    "BuyerOrderLineResponseDTO": {
+      "additionalProperties": false,
+      "properties": {
+        "contentVersion": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "disclosureSnapshot": {
+          "type": "string"
+        },
+        "fulfillmentMode": {
+          "type": "string"
+        },
+        "goodsCents": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "lineId": {
+          "type": "string"
+        },
+        "listingId": {
+          "type": "string"
+        },
+        "priceBasis": {
+          "type": "string"
+        },
+        "quantity": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "quotationId": {
+          "nullable": true,
+          "type": "string"
+        },
+        "stockId": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "lineId",
+        "listingId",
+        "stockId",
+        "contentVersion",
+        "title",
+        "quantity",
+        "goodsCents",
+        "priceBasis",
+        "disclosureSnapshot",
+        "fulfillmentMode"
+      ],
+      "type": "object"
+    },
+    "CheckoutPreviewResponseDTO": {
+      "additionalProperties": false,
+      "properties": {
+        "boundVersions": {
+          "additionalProperties": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "type": "object"
+        },
+        "delivery": {
+          "$ref": "#/components/schemas/DeliveryResponseDTO"
+        },
+        "expiresAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "freightCents": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "fromCart": {
+          "type": "boolean"
+        },
+        "goodsCents": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "id": {
+          "type": "string"
+        },
+        "lines": {
+          "items": {
+            "$ref": "#/components/schemas/BuyerOrderLineResponseDTO"
+          },
+          "type": "array",
+          "uniqueItems": false
+        },
+        "merchantId": {
+          "type": "string"
+        },
+        "ownerId": {
+          "type": "string"
+        },
+        "payeeRef": {
+          "type": "string"
+        },
+        "pricingBreakdown": {
+          "items": {
+            "$ref": "#/components/schemas/LinePricingResponseDTO"
+          },
+          "type": "array",
+          "uniqueItems": false
+        },
+        "scene": {
+          "type": "string"
+        },
+        "totalCents": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "version": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "ownerId",
+        "merchantId",
+        "scene",
+        "lines",
+        "pricingBreakdown",
+        "delivery",
+        "goodsCents",
+        "freightCents",
+        "totalCents",
+        "boundVersions",
+        "payeeRef",
+        "expiresAt",
+        "fromCart"
+      ],
+      "type": "object"
+    },
     "ClearanceLotAssetLine": {
       "additionalProperties": false,
       "properties": {
@@ -2626,6 +2766,46 @@ window.MARKET_CONTRACTS = {
       ],
       "type": "string"
     },
+    "DeliveryResponseDTO": {
+      "additionalProperties": false,
+      "properties": {
+        "address": {
+          "type": "string"
+        },
+        "method": {
+          "type": "string"
+        },
+        "phone": {
+          "type": "string"
+        },
+        "pickupPointHours": {
+          "type": "string"
+        },
+        "pickupPointId": {
+          "type": "string"
+        },
+        "pickupPointName": {
+          "type": "string"
+        },
+        "pickupPointPhone": {
+          "type": "string"
+        },
+        "receiver": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "method",
+        "receiver",
+        "phone",
+        "address",
+        "pickupPointId",
+        "pickupPointName",
+        "pickupPointPhone",
+        "pickupPointHours"
+      ],
+      "type": "object"
+    },
     "Disclosure": {
       "additionalProperties": false,
       "properties": {
@@ -2682,12 +2862,144 @@ window.MARKET_CONTRACTS = {
       ],
       "type": "string"
     },
+    "LinePricingResponseDTO": {
+      "additionalProperties": false,
+      "properties": {
+        "explanation": {
+          "type": "string"
+        },
+        "goodsCents": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "lineId": {
+          "type": "string"
+        },
+        "listingId": {
+          "type": "string"
+        },
+        "matchedTierThreshold": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "minOrderQty": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "mixedGroupId": {
+          "type": "string"
+        },
+        "purchaseStep": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "quantity": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "ruleCode": {
+          "type": "string"
+        },
+        "scene": {
+          "type": "string"
+        },
+        "unitPriceCents": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "waiveSkuMinimum": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "lineId",
+        "listingId",
+        "scene",
+        "ruleCode",
+        "quantity",
+        "minOrderQty",
+        "purchaseStep",
+        "matchedTierThreshold",
+        "unitPriceCents",
+        "goodsCents",
+        "mixedGroupId",
+        "waiveSkuMinimum",
+        "explanation"
+      ],
+      "type": "object"
+    },
     "MarketScene": {
       "enum": [
         "CLEARANCE",
         "WHOLESALE"
       ],
       "type": "string"
+    },
+    "RefundBudgetResponseDTO": {
+      "additionalProperties": false,
+      "properties": {
+        "freightHeld": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "freightPaid": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "heldCents": {
+          "additionalProperties": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "type": "object"
+        },
+        "heldQty": {
+          "additionalProperties": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "type": "object"
+        },
+        "inTransitRefundedQty": {
+          "additionalProperties": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "type": "object"
+        },
+        "paidCents": {
+          "additionalProperties": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "type": "object"
+        },
+        "paidQty": {
+          "additionalProperties": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "type": "object"
+        },
+        "unshippedRefundedQty": {
+          "additionalProperties": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "heldQty",
+        "paidQty",
+        "heldCents",
+        "paidCents",
+        "freightHeld",
+        "freightPaid",
+        "unshippedRefundedQty",
+        "inTransitRefundedQty"
+      ],
+      "type": "object"
     },
     "SellerType": {
       "enum": [
@@ -2696,6 +3008,104 @@ window.MARKET_CONTRACTS = {
         "MERCHANT"
       ],
       "type": "string"
+    },
+    "TradeOrderResponseDTO": {
+      "additionalProperties": false,
+      "properties": {
+        "createdAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "delivery": {
+          "$ref": "#/components/schemas/DeliveryResponseDTO"
+        },
+        "expiresAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "freightCents": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "goodsCents": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "id": {
+          "type": "string"
+        },
+        "lines": {
+          "items": {
+            "$ref": "#/components/schemas/BuyerOrderLineResponseDTO"
+          },
+          "type": "array",
+          "uniqueItems": false
+        },
+        "merchantId": {
+          "type": "string"
+        },
+        "ownerId": {
+          "type": "string"
+        },
+        "payeeRef": {
+          "type": "string"
+        },
+        "paymentState": {
+          "type": "string"
+        },
+        "received": {
+          "additionalProperties": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "type": "object"
+        },
+        "refundBudget": {
+          "$ref": "#/components/schemas/RefundBudgetResponseDTO"
+        },
+        "scene": {
+          "type": "string"
+        },
+        "shipped": {
+          "additionalProperties": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "type": "object"
+        },
+        "state": {
+          "type": "string"
+        },
+        "totalCents": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "version": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "ownerId",
+        "merchantId",
+        "scene",
+        "lines",
+        "goodsCents",
+        "freightCents",
+        "totalCents",
+        "delivery",
+        "payeeRef",
+        "state",
+        "paymentState",
+        "shipped",
+        "received",
+        "refundBudget",
+        "createdAt",
+        "expiresAt"
+      ],
+      "type": "object"
     },
     "WholesaleOfferTier": {
       "additionalProperties": false,

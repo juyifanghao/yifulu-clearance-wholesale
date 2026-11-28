@@ -35,6 +35,38 @@ export interface ApiRouterWechatCode {
   code: string;
 }
 
+export interface BuyerOrderLineResponseDTO {
+  contentVersion: number;
+  disclosureSnapshot: string;
+  fulfillmentMode: string;
+  goodsCents: number;
+  lineId: string;
+  listingId: string;
+  priceBasis: string;
+  quantity: number;
+  quotationId?: string | null;
+  stockId: string;
+  title: string;
+}
+
+export interface CheckoutPreviewResponseDTO {
+  boundVersions: Record<string, number>;
+  delivery: DeliveryResponseDTO;
+  expiresAt: string;
+  freightCents: number;
+  fromCart: boolean;
+  goodsCents: number;
+  id: string;
+  lines: Array<BuyerOrderLineResponseDTO>;
+  merchantId: string;
+  ownerId: string;
+  payeeRef: string;
+  pricingBreakdown: Array<LinePricingResponseDTO>;
+  scene: string;
+  totalCents: number;
+  version: number;
+}
+
 export interface ClearanceLotAssetLine {
   assetRef: string;
   name: string;
@@ -612,6 +644,17 @@ export interface Delivery {
 
 export type DeliveryMethod = "SHIP" | "PICKUP";
 
+export interface DeliveryResponseDTO {
+  address: string;
+  method: string;
+  phone: string;
+  pickupPointHours: string;
+  pickupPointId: string;
+  pickupPointName: string;
+  pickupPointPhone: string;
+  receiver: string;
+}
+
 export interface Disclosure {
   afterSalesTerms: string;
   condition: string;
@@ -626,9 +669,57 @@ export interface Disclosure {
 
 export type FulfillmentMode = "COMPANY_WAREHOUSE" | "SUPPLIER_DROPSHIP";
 
+export interface LinePricingResponseDTO {
+  explanation: string;
+  goodsCents: number;
+  lineId: string;
+  listingId: string;
+  matchedTierThreshold: number;
+  minOrderQty: number;
+  mixedGroupId: string;
+  purchaseStep: number;
+  quantity: number;
+  ruleCode: string;
+  scene: string;
+  unitPriceCents: number;
+  waiveSkuMinimum: boolean;
+}
+
 export type MarketScene = "CLEARANCE" | "WHOLESALE";
 
+export interface RefundBudgetResponseDTO {
+  freightHeld: number;
+  freightPaid: number;
+  heldCents: Record<string, number>;
+  heldQty: Record<string, number>;
+  inTransitRefundedQty: Record<string, number>;
+  paidCents: Record<string, number>;
+  paidQty: Record<string, number>;
+  unshippedRefundedQty: Record<string, number>;
+}
+
 export type SellerType = "SELF_OPERATED" | "FACTORY" | "MERCHANT";
+
+export interface TradeOrderResponseDTO {
+  createdAt: string;
+  delivery: DeliveryResponseDTO;
+  expiresAt: string;
+  freightCents: number;
+  goodsCents: number;
+  id: string;
+  lines: Array<BuyerOrderLineResponseDTO>;
+  merchantId: string;
+  ownerId: string;
+  payeeRef: string;
+  paymentState: string;
+  received: Record<string, number>;
+  refundBudget: RefundBudgetResponseDTO;
+  scene: string;
+  shipped: Record<string, number>;
+  state: string;
+  totalCents: number;
+  version: number;
+}
 
 export interface WholesaleOfferTier {
   threshold: number;
