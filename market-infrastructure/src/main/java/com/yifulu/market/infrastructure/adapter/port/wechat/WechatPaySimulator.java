@@ -1,4 +1,4 @@
-package com.yifulu.market.infrastructure.integration;
+package com.yifulu.market.infrastructure.adapter.port.wechat;
 import com.yifulu.market.domain.payment.WechatPaySimulatorPort;
 import com.yifulu.market.types.*;
 import java.nio.ByteBuffer;

@@ -11,31 +11,31 @@ import static com.yifulu.market.types.BusinessException.require;
 
 /** 清仓看货预约。 */
 public final class AppointmentCases {
-    private final CaseSupport s;
+    private final CaseSupport caseSupport;
 
     public AppointmentCases(CaseSupport support) {
-        this.s = support;
+        this.caseSupport = support;
     }
 
-    public Appointment appointment(Actor actor, String key, Commands.AppointmentCreate command) {
-        return s.write(actor, "RequestViewingAppointment", key, command, Appointment.class, tx -> {
+    public Appointment appointment(Actor buyer, String key, Commands.AppointmentCreate command) {
+        return caseSupport.write(buyer, "RequestViewingAppointment", key, command, Appointment.class, tx -> {
         }, tx -> {
-            s.lockActiveUser(tx, actor);
-            s.requireSceneEnabled("CLEARANCE");
+            caseSupport.lockActiveUser(tx, buyer);
+            caseSupport.requireSceneEnabled("CLEARANCE");
             var lot = tx.get(ClearanceLot.class, command.lotId());
             tx.get(Listing.class, lot.id()).purchasable();
             var merchant = tx.get(Merchant.class, lot.merchantId());
             merchant.sell(lot.category());
-            s.requireSellerTypeAllowed(merchant.sellerType());
-            require(s.now().isBefore(lot.expiresAt()), "LISTING_EXPIRED");
+            caseSupport.requireSellerTypeAllowed(merchant.sellerType());
+            require(caseSupport.now().isBefore(lot.expiresAt()), "LISTING_EXPIRED");
             require(
-                    command.requestedAt().isAfter(s.now()) && command.requestedAt().isBefore(lot.expiresAt()),
+                    command.requestedAt().isAfter(caseSupport.now()) && command.requestedAt().isBefore(lot.expiresAt()),
                     "INVALID_APPOINTMENT_TIME");
             Checks.text(command.message(), "MESSAGE", 1000);
             var appointment = new Appointment(
-                    s.id("apt"),
+                    caseSupport.id("apt"),
                     0,
-                    actor.userId(),
+                    buyer.userId(),
                     lot.merchantId(),
                     lot.id(),
                     command.requestedAt(),
@@ -43,37 +43,37 @@ public final class AppointmentCases {
                     "REQUESTED",
                     "");
             tx.save(appointment, -1);
-            s.emit(tx, actor, "ViewingAppointmentRequested", appointment);
+            caseSupport.emit(tx, buyer, "ViewingAppointmentRequested", appointment);
             return appointment;
         });
     }
 
-    public Appointment appointmentReply(Actor actor, String key, Commands.AppointmentReply command) {
-        return s.write(
-                actor,
+    public Appointment appointmentReply(Actor merchantOperator, String key, Commands.AppointmentReply command) {
+        return caseSupport.write(
+                merchantOperator,
                 "ReplyViewingAppointment",
                 key,
                 command,
                 Appointment.class,
-                tx -> s.merchantAny(
+                tx -> caseSupport.merchantAny(
                         tx,
-                        actor,
+                        merchantOperator,
                         tx.get(Appointment.class, command.appointmentId()).merchantId(),
                         Set.of("merchant.quote.reply", "merchant.clearance.edit")),
                 tx -> {
-                    s.requireSceneEnabled("CLEARANCE");
+                    caseSupport.requireSceneEnabled("CLEARANCE");
                     var old = tx.get(Appointment.class, command.appointmentId());
                     var merchant = tx.get(Merchant.class, old.merchantId());
-                    s.requireSellerTypeAllowed(merchant.sellerType());
+                    caseSupport.requireSellerTypeAllowed(merchant.sellerType());
                     var appointment = old.respond(command.accept(), command.reply());
                     tx.save(appointment, old.version());
-                    s.emit(tx, actor, "ViewingAppointmentReplied", appointment);
+                    caseSupport.emit(tx, merchantOperator, "ViewingAppointmentReplied", appointment);
                     return appointment;
                 });
     }
 
     public Appointment cancelAppointment(Actor actor, String key, Commands.AppointmentId command) {
-        return s.write(
+        return caseSupport.write(
                 actor,
                 "CancelViewingAppointment",
                 key,
@@ -82,7 +82,7 @@ public final class AppointmentCases {
                 tx -> {
                     var apt = tx.get(Appointment.class, command.appointmentId());
                     if (!apt.ownerId().equals(actor.userId())) {
-                        s.merchantAny(
+                        caseSupport.merchantAny(
                                 tx,
                                 actor,
                                 apt.merchantId(),
@@ -92,9 +92,9 @@ public final class AppointmentCases {
                 tx -> {
                     var aptPeek = tx.get(Appointment.class, command.appointmentId());
                     if (aptPeek.ownerId().equals(actor.userId())) {
-                        s.lockActiveUser(tx, actor);
+                        caseSupport.lockActiveUser(tx, actor);
                     } else {
-                        s.merchantAny(
+                        caseSupport.merchantAny(
                                 tx,
                                 actor,
                                 aptPeek.merchantId(),
@@ -103,7 +103,7 @@ public final class AppointmentCases {
                     var old = tx.getForUpdate(Appointment.class, command.appointmentId());
                     var next = old.cancel();
                     tx.save(next, old.version());
-                    s.emit(tx, actor, "ViewingAppointmentCancelled", next);
+                    caseSupport.emit(tx, actor, "ViewingAppointmentCancelled", next);
                     return next;
                 });
     }

@@ -1,0 +1,90 @@
+package com.yifulu.market.infrastructure.dao;
+
+import com.yifulu.market.infrastructure.dao.po.CatalogProjectionPO;
+import java.sql.Connection;
+import java.sql.SQLException;
+import java.sql.Types;
+
+/** Executes projection writes on the snapshot transaction's connection. */
+public final class CatalogProjectionDao {
+    private final Connection connection;
+
+    public CatalogProjectionDao(Connection connection) {
+        this.connection = connection;
+    }
+
+    public void updateMerchantState(String merchantId, String state) throws SQLException {
+        try (var statement = connection
+                .prepareStatement("UPDATE catalog_projection SET merchant_state=? WHERE merchant_id=?")) {
+            statement.setString(1, state);
+            statement.setString(2, merchantId);
+            statement.executeUpdate();
+        }
+    }
+
+    public void updateAvailableQuantity(String listingId, int availableQty) throws SQLException {
+        try (var statement = connection
+                .prepareStatement("UPDATE catalog_projection SET available_qty=? WHERE listing_id=?")) {
+            statement.setInt(1, availableQty);
+            statement.setString(2, listingId);
+            statement.executeUpdate();
+        }
+    }
+
+    public void updateClearance(String listingId, String category, String saleMode, long priceCents, long expiresAtMs,
+            String title) throws SQLException {
+        try (var statement = connection.prepareStatement(
+                "UPDATE catalog_projection SET category=?,sale_mode=?,price_cents=?,expires_at_ms=?,title=? WHERE listing_id=?")) {
+            statement.setString(1, category);
+            statement.setString(2, saleMode);
+            statement.setLong(3, priceCents);
+            statement.setLong(4, expiresAtMs);
+            statement.setString(5, title);
+            statement.setString(6, listingId);
+            statement.executeUpdate();
+        }
+    }
+
+    public void updateWholesale(String listingId, String category, String spuId, String skuCode, long priceCents,
+            String title) throws SQLException {
+        try (var statement = connection.prepareStatement(
+                "UPDATE catalog_projection SET category=?,spu_id=?,sku_code=?,price_cents=?,title=? WHERE listing_id=?")) {
+            statement.setString(1, category);
+            statement.setString(2, spuId);
+            statement.setString(3, skuCode);
+            statement.setLong(4, priceCents);
+            statement.setString(5, title);
+            statement.setString(6, listingId);
+            statement.executeUpdate();
+        }
+    }
+
+    public void upsert(CatalogProjectionPO row) throws SQLException {
+        String upsert = "INSERT INTO catalog_projection(listing_id,scene,merchant_id,category,spu_id,"
+                + "sku_code,sale_mode,price_cents,available_qty,listing_state,merchant_state,expires_at_ms,"
+                + "title) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE scene=VALUES(scene),"
+                + "merchant_id=VALUES(merchant_id),category=VALUES(category),spu_id=VALUES(spu_id),"
+                + "sku_code=VALUES(sku_code),sale_mode=VALUES(sale_mode),price_cents=VALUES(price_cents),"
+                + "listing_state=VALUES(listing_state),expires_at_ms=VALUES(expires_at_ms),"
+                + "title=VALUES(title)";
+        try (var statement = connection.prepareStatement(upsert)) {
+            statement.setString(1, row.listingId());
+            statement.setString(2, row.scene());
+            statement.setString(3, row.merchantId());
+            statement.setString(4, row.category());
+            statement.setString(5, row.spuId());
+            statement.setString(6, row.skuCode());
+            statement.setString(7, row.saleMode());
+            statement.setLong(8, row.priceCents());
+            statement.setInt(9, row.availableQty());
+            statement.setString(10, row.listingState());
+            statement.setString(11, row.merchantState());
+            if (row.expiresAtMs() == null)
+                statement.setNull(12, Types.BIGINT);
+            else
+                statement.setLong(12, row.expiresAtMs());
+            statement.setString(13, row.title());
+            statement.executeUpdate();
+        }
+    }
+}

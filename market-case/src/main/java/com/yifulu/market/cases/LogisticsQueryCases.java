@@ -14,12 +14,12 @@ import static com.yifulu.market.types.BusinessException.require;
 
 /** 物流轨迹查询与电子面单取号用例（统一鉴权与 fail-closed 转发）。 */
 public final class LogisticsQueryCases {
-    private final CaseSupport s;
+    private final CaseSupport caseSupport;
     private final LogisticsTrackingPort tracking;
     private final WaybillPort waybill;
 
     public LogisticsQueryCases(CaseSupport support, LogisticsTrackingPort tracking, WaybillPort waybill) {
-        this.s = support;
+        this.caseSupport = support;
         this.tracking = tracking;
         this.waybill = waybill;
     }
@@ -40,7 +40,7 @@ public final class LogisticsQueryCases {
         return waybill != null && waybill.configured();
     }
 
-    public LogisticsTrackingPort.TrackingResult shipmentTracking(Actor a, String shipmentId) {
+    public LogisticsTrackingPort.TrackingResult shipmentTracking(Actor trackingViewer, String shipmentId) {
         record QueryInput(
                 String carrier,
                 String trackingNo,
@@ -48,16 +48,16 @@ public final class LogisticsQueryCases {
                 String receiverAddress,
                 Instant shippedAt,
                 boolean received) {}
-        var input = s.uow.readOnly(tx -> {
-            s.user(tx, a);
+        var input = caseSupport.uow.readOnly(tx -> {
+            caseSupport.user(tx, trackingViewer);
             var shipment = tx.get(Shipment.class, Checks.text(shipmentId, "SHIPMENT", 80));
-            boolean allowed = shipment.ownerId().equals(a.userId())
-                    || s.hasMerchantAny(tx, a, shipment.merchantId(),
+            boolean allowed = shipment.ownerId().equals(trackingViewer.userId())
+                    || caseSupport.hasMerchantAny(tx, trackingViewer, shipment.merchantId(),
                             Set.of("merchant.order.read", "merchant.order.ship", "merchant.aftersales.read"))
                     || (shipment.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP
                             && !shipment.supplierId().isEmpty()
-                            && s.isActiveSupplierMember(tx, a, shipment.supplierId()))
-                    || s.hasPlatformAny(tx, a,
+                            && caseSupport.isActiveSupplierMember(tx, trackingViewer, shipment.supplierId()))
+                    || caseSupport.hasPlatformAny(tx, trackingViewer,
                             Set.of("platform.order.read", "platform.aftersales.decide", "platform.payment.verify"));
             require(allowed, "NOT_FOUND");
             require(shipment.method() == DeliveryMethod.SHIP, "PICKUP_HAS_NO_TRACKING");
@@ -85,18 +85,18 @@ public final class LogisticsQueryCases {
                 input.received());
     }
 
-    public WaybillPort.WaybillResult issueWaybill(Actor a, Commands.WaybillIssue c) {
-        Checks.notNull(c, "WAYBILL_ISSUE");
-        String carrierCode = Checks.text(c.carrierCode(), "CARRIER_CODE", 40);
-        String supplierId = c.supplierId() == null ? "" : c.supplierId().strip();
-        String dispatchId = c.dispatchId() == null ? "" : c.dispatchId().strip();
+    public WaybillPort.WaybillResult issueWaybill(Actor fulfillmentOperator, Commands.WaybillIssue command) {
+        Checks.notNull(command, "WAYBILL_ISSUE");
+        String carrierCode = Checks.text(command.carrierCode(), "CARRIER_CODE", 40);
+        String supplierId = command.supplierId() == null ? "" : command.supplierId().strip();
+        String dispatchId = command.dispatchId() == null ? "" : command.dispatchId().strip();
 
-        WaybillPort.WaybillRequest req = s.uow.readOnly(tx -> {
-            s.user(tx, a);
+        WaybillPort.WaybillRequest req = caseSupport.uow.readOnly(tx -> {
+            caseSupport.user(tx, fulfillmentOperator);
             if (!supplierId.isEmpty() || !dispatchId.isEmpty()) {
                 String supId = Checks.text(supplierId, "SUPPLIER", 80);
                 String dispId = Checks.text(dispatchId, "DISPATCH", 80);
-                var supplier = s.supplier(tx, a, supId);
+                var supplier = caseSupport.supplier(tx, fulfillmentOperator, supId);
                 var dispatch = tx.get(FulfillmentDispatch.class, dispId);
                 require(dispatch.supplierId().equals(supId), "NOT_FOUND");
                 require(dispatch.state().equals("PENDING") || dispatch.state().equals("PARTIALLY_SHIPPED"),
@@ -115,9 +115,9 @@ public final class LogisticsQueryCases {
                         dispatch.address(),
                         itemSummary);
             }
-            String merchantId = Checks.text(c.merchantId(), "MERCHANT", 80);
-            String orderId = Checks.text(c.orderId(), "ORDER", 80);
-            Merchant merchant = s.merchant(tx, a, merchantId, "merchant.order.ship");
+            String merchantId = Checks.text(command.merchantId(), "MERCHANT", 80);
+            String orderId = Checks.text(command.orderId(), "ORDER", 80);
+            Merchant merchant = caseSupport.merchant(tx, fulfillmentOperator, merchantId, "merchant.order.ship");
             var order = tx.get(TradeOrder.class, orderId);
             require(order.merchantId().equals(merchantId), "NOT_FOUND");
             require(order.paymentState().equals("PAID"), "PAYMENT_NOT_CONFIRMED");
