@@ -387,7 +387,7 @@ def main() -> int:
         )
 
     check(
-        'Resolved Case names and domain dependencies',
+        'Resolved production names and domain dependencies',
         lambda: subprocess.run(
             [sys.executable, str(R / 'tools/naming/audit.py'), '--java-only', '--check'],
             cwd=R,
