@@ -1297,10 +1297,18 @@ public final class WechatVerification {
             var ref = f.after.requestRefund(finMaker, f.key(), new Commands.AfterSalesId(as.id()));
 
             // 1) Network timeout -> UNKNOWN: manual offline resolve MUST be rejected (REFUND_NOT_ABNORMAL)
+            var requests = new ArrayList<String>();
+            var queryError = new AtomicReference<>("WECHAT_HTTP_502");
             var timeoutRefPort = new FakePort() {
                 @Override
                 public RefundFact refund(RefundRequest r) {
+                    requests.add("send:" + r.outRefundNo());
                     throw new BusinessException("WECHAT_RESULT_UNKNOWN");
+                }
+                @Override
+                public RefundFact queryRefund(String merchant, String payee, String refundNo) {
+                    requests.add("query:" + refundNo);
+                    throw new BusinessException(queryError.get());
                 }
             };
             var wxTimeout = new WechatPaymentCases(f.s, pay, f.after, timeoutRefPort);
@@ -1308,6 +1316,16 @@ public final class WechatVerification {
             eq(f.get(RefundOrder.class, ref.id()).state(), "UNKNOWN");
             reject("REFUND_NOT_ABNORMAL", () -> wx.resolveAbnormalRefund(
                     finChecker, f.key(), ref.id(), "OFFLINE-PREMATURE", ref.amountCents(), f.time.instant()));
+
+            String originalRefundNo = f.s.security.hash(ref.id()).substring(0, 32);
+            eq(wxTimeout.sweep().get("failures"), 1);
+            eq(requests, List.of("send:" + originalRefundNo, "query:" + originalRefundNo));
+            queryError.set("WECHAT_HTTP_404");
+            eq(wxTimeout.sweep().get("failures"), 1);
+            eq(requests, List.of("send:" + originalRefundNo, "query:" + originalRefundNo,
+                    "query:" + originalRefundNo, "send:" + originalRefundNo));
+            eq(f.get(RefundOrder.class, ref.id()).state(), "UNKNOWN");
+            eq(f.get(PaymentOrder.class, p.id()).refundedCents(), 0L);
 
             // 2) WeChat queryRefund returns ABNORMAL -> transitions to ABNORMAL, emits WechatRefundAbnormal, alerts sweep
             port.refund = new WechatPayPort.RefundFact(p.merchantId(), p.payeeRef(),
