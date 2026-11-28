@@ -1,14 +1,11 @@
 package com.yifulu.market.verification;
 
 import com.yifulu.market.api.Transport.Request;
-import com.yifulu.market.api.dto.BuyerOrderLineResponseDTO;
 import com.yifulu.market.cases.Commands;
 import com.yifulu.market.domain.trade.TradeOrder;
 import com.yifulu.market.trigger.ApiRouter;
-import java.lang.reflect.RecordComponent;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
-import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -65,9 +62,8 @@ class CheckoutHttpContractTest {
                 .get("data");
         assertEquals(firstData, replayData);
         var line = (Map<?, ?>) ((List<?>) firstData.get("lines")).get(0);
-        var publishedKeys = Arrays.stream(BuyerOrderLineResponseDTO.class.getRecordComponents())
-                .map(RecordComponent::getName).collect(Collectors.toSet());
-        assertEquals(publishedKeys, line.keySet());
+        assertEquals(Set.of("lineId", "listingId", "stockId", "contentVersion", "title", "quantity",
+                "goodsCents", "priceBasis", "disclosureSnapshot", "quotationId", "fulfillmentMode"), line.keySet());
         return firstData;
     }
 }

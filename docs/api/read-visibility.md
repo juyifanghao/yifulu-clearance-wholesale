@@ -36,6 +36,25 @@
 
 普通商家分支按指定商家过滤。供应商派单和包裹分支要求指定供应商的有效成员资格，省略供应商时按当前有效成员关系列表过滤。平台商品列表按可审核场景过滤；平台自提点列表支持指定商家。公共商品目录、类目和店铺走各自的专用路由。异常 scope 值沿用既有分支顺序，不从此表推导新权限。
 
+## 逐路由执行证据
+
+[机器可读覆盖表](response-coverage.csv) 的主键是 `kind, method, path, view`。表中有 73 项注册命令、32 条专用路由、29 个列表和 29 个详情。后两组分别展开同一个列表和详情入口，共对应 107 个 HTTP 操作。字段许可基线为 `e347345`。主体、授权源和模型列描述生产契约；每项动态断言另列测试 ID 和实际观测范围。
+
+- `allowed_models` 引用 OpenAPI 的组件名，`inline:` 标识该操作成功信封的内联 `data` 结构。列表行列出 `items[]` 允许的模型。各响应码和媒体类型见 `success_formats`，包括面向同一已授权供应商对账报表的 CSV 分支。
+- `first` 为成功首响；`replay` 为原请求回执重放（供应商业务单号及渠道通知按其业务身份识别重复）；`cross_role` 记录不同角色或业务关系的可见性；`cross_merchant` 要求有两个商家身份或已归属两个商家的资源；`revoked` 要求权限、绑定、账号或凭证变更后重新发起请求。普通同键测试只覆盖正常回执路径，异常回查的独立修复及其交错测试另见本页末节。
+- `PASS:<ID>` 表示在生产路由上验证了 `observed_scope` 所列的数据或拒绝结果；一项字段断言只为所列场景提供证据。`STATUS:<ID>` 只为该维度的响应状态提供证据。重复请求两次均为 200 而未比较返回数据的测试也归入 STATUS。多个证据用竖线分隔。
+- `NA:<原因>` 表示协议无此维度（如 GET 没有命令回执）。`GAP` 表示尚未关联到在本分支执行且足以核对该维度的 HTTP 测试。`case_witness` 提供已执行的用例层补充证据，单独计数。例如 T124 验证了供应商回传的重放、冲突、禁用和密钥撤销，T160 验证了财务双人复核。数据库锁调度、真实渠道、浏览器、自定义权限任意组合及业务字符串内容均超出本表的执行范围。
+
+发票抬头保留 `e25b22d` 的权限差异。平台范围列表拒绝 ADMIN，ADMIN 可以按 ID 查看他人抬头，保存及删除仍要求抬头本人。商家商品列表的批发编辑权限允许读取 `_detail`，读取 `_inventory` 另需库存读、库存调整权限或 ADMIN。微信关单按订单归属在买家和财务 DTO 之间选取，OpenAPI 保留已发布的 `oneOf`；这两个分支的 HTTP 首响与跨角色验证仍是缺口。
+
+在仓库根目录运行以下本地检查。Maven 生成 Surefire XML，离线验证编译契约清单，最后一条命令按维度统计单元格。它逐视图比较编译后的响应模型，按操作检查注册表、OpenAPI 和媒体类型，并在测试报告中逐一查找 PASS 或 STATUS 引用。测试 ID 对应哪些业务断言仍需随测试变更复核。
+
+```sh
+mvn -o spotless:check test
+python tools/verify.py
+python tools/check_response_coverage.py --classes .build --reports market-app/target/surefire-reports
+```
+
 ## 资源详情与行字段
 
 `GET /api/resources/{view}/{id}` 按实际资源判断，没有 scope 参数。有效账号本人拥有的资源可以读取，但 suppliers、dispatches、reviews、reconciliation、audit、outbox、roles、roleBindings 排除这条捷径。ADMIN 可读详情。其余授权由 `ReadAccessPolicy.authorizeResource` 针对资源类型、所属商家及场景裁决。以下差异影响客户端。
