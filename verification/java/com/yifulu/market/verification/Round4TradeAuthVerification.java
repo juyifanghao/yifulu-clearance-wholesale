@@ -565,7 +565,7 @@ public final class Round4TradeAuthVerification {
                 var finTemp = f.identity.register("r4_fin_temp", "SafePass_123456!");
                 Actor finTempActor = new Actor(finTemp.userId());
                 f.identity.grant(ADMIN, f.key(), new Commands.RoleChange(finTemp.userId(), Set.of("FINANCE")));
-                var recon = f.ops.reconcile(finTempActor, f.key(),
+                var recon = f.reconciliation.reconcile(finTempActor, f.key(),
                         new Commands.Reconcile(f.merchant.id(), "R4-RECON-1", List.of()));
                 eq(recon.ownerId(), finTemp.userId());
                 eq(f.query.resource(finTempActor, "reconciliation", recon.id()).id(), recon.id());
@@ -907,10 +907,10 @@ public final class Round4TradeAuthVerification {
             var invPdf = f.invoicePdf(finStaff);
             f.invoices.issue(finStaff, f.key(),
                     new Commands.InvoiceIssue(invReq.id(), "INV-NO-2026-63", invPdf.id()));
-            eq(f.ops.authorizedEvidence(finStaff, invPdf.id()).id(), invPdf.id());
-            eq(f.ops.authorizedEvidence(BUYER, invPdf.id()).id(), invPdf.id());
+            eq(f.evidenceCases.authorizedEvidence(finStaff, invPdf.id()).id(), invPdf.id());
+            eq(f.evidenceCases.authorizedEvidence(BUYER, invPdf.id()).id(), invPdf.id());
             f.identity.grant(ADMIN, f.key(), new Commands.RoleChange(finStaff.userId(), Set.of()));
-            reject("NOT_FOUND", () -> f.ops.authorizedEvidence(finStaff, invPdf.id()));
+            reject("NOT_FOUND", () -> f.evidenceCases.authorizedEvidence(finStaff, invPdf.id()));
 
             // 6) [Neon P2-4] Platform dashboard pendingRefunds includes ABNORMAL state
             f.db.transact(tx -> {

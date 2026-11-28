@@ -624,7 +624,7 @@ public final class MySqlVerification {
                 var d2 = java.time.Instant.parse("2026-11-27T00:00:00Z");
                 var d3 = java.time.Instant.parse("2026-11-28T00:00:00Z");
 
-                var recPay = f.ops.reconcile(FINANCE, f.key(), new Commands.Reconcile(
+                var recPay = f.reconciliation.reconcile(FINANCE, f.key(), new Commands.Reconcile(
                         f.merchant.id(),
                         "MYSQL-D1-" + prefix,
                         List.of(new Commands.StatementRow("MY_TX_" + prefix, paid.amountCents(), 0, "PAYMENT", "TEST",
@@ -635,7 +635,7 @@ public final class MySqlVerification {
                 eq(recPay.comparedPayments(), 1);
                 eq(recPay.comparedRefunds(), 0);
 
-                var recRef = f.ops.reconcile(FINANCE, f.key(), new Commands.Reconcile(
+                var recRef = f.reconciliation.reconcile(FINANCE, f.key(), new Commands.Reconcile(
                         f.merchant.id(),
                         "MYSQL-D2-" + prefix,
                         List.of(new Commands.StatementRow(null, 0, rfDone.amountCents(), "REFUND", "TEST",
@@ -753,7 +753,7 @@ public final class MySqlVerification {
                 }
                 eq(rows5k.size(), 5_000);
 
-                var recon5k = f.ops.reconcile(FINANCE, f.key(), new Commands.Reconcile(
+                var recon5k = f.reconciliation.reconcile(FINANCE, f.key(), new Commands.Reconcile(
                         f.merchant.id(), "MYSQL-5K-" + prefix, rows5k, winStart, winEnd, "BANK", reconPayee));
                 eq(recon5k.status(), "MATCHED");
                 eq(recon5k.comparedPayments(), 4_500);

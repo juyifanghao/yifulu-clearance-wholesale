@@ -125,7 +125,8 @@ public final class RuntimeWiring implements AutoCloseable {
             var suppliers = new SupplierCases(support);
             var fulfillment = new FulfillmentCases(support);
             var afterSales = new AfterSalesCases(support);
-            var operations = new OperationsCases(support, blobStore);
+            var evidence = new EvidenceCases(support, blobStore);
+            var reconciliation = new ReconciliationCases(support);
             var invoices = new InvoiceCases(support);
             var queries = new QueryFacade(support);
             wechatShipping = new WechatShippingSyncCases(support,
@@ -141,9 +142,10 @@ public final class RuntimeWiring implements AutoCloseable {
                     ? new WechatPaymentCases(support, payments, afterSales, gateway)
                     : null;
             var commandCatalog = CommandCatalog.standard(merchant, listing, inventory, cart, quotations, appointments,
-                    checkout, payments, fulfillment, afterSales, operations, identity, authorization, suppliers,
+                    checkout, payments, fulfillment, afterSales, evidence, reconciliation, identity, authorization,
+                    suppliers,
                     invoices, wechatShipping);
-            router = new ApiRouter(support, identity, fulfillment, suppliers, operations, queries, jobs,
+            router = new ApiRouter(support, identity, fulfillment, suppliers, evidence, queries, jobs,
                     commandCatalog);
             router.enableHealthProbe(new ApiRouter.HealthProbe() {
                 @Override
