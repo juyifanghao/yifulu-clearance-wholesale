@@ -41,7 +41,8 @@ aftersales.review,com.yifulu.market.verification.CommandActorMatrixTest#paidOrde
 aftersales.review,com.yifulu.market.verification.CommandActorMatrixTest#paidOrderShipmentReturnAndInvoice,target-merchant-staff/RETURN_REQUIRED,target-merchant-staff,replay-after-workflow,200,200,same-data
 aftersales.review,com.yifulu.market.verification.CommandActorMatrixTest#paidOrderShipmentReturnAndInvoice,target-merchant-staff/RETURN_REQUIRED,target-merchant-staff,revoked,403,FORBIDDEN,error-only
 aftersales.review,com.yifulu.market.verification.CommandActorMatrixTest#platformArbitrationReceiptAfterDisputeIsResolved,disputed-platform-decision,support,first,200,200,state|timeline.actorRole|timeline.actorId
-aftersales.review,com.yifulu.market.verification.CommandActorMatrixTest#platformArbitrationReceiptAfterDisputeIsResolved,disputed-platform-decision,support,replay,403,FORBIDDEN,current-state-guard
+aftersales.review,com.yifulu.market.verification.CommandActorMatrixTest#platformArbitrationReceiptAfterDisputeIsResolved,disputed-platform-decision,support,replay,200,200,same-data
+aftersales.review,com.yifulu.market.verification.CommandActorMatrixTest#platformArbitrationReceiptAfterDisputeIsResolved,disputed-platform-decision,support,revoked,403,FORBIDDEN,platform-role-removed
 aftersales.review,com.yifulu.market.verification.CommandActorMatrixTest#platformArbitrationReceiptAfterDisputeIsResolved,disputed-platform-decision,target-merchant-inventory-reader,different-role,403,FORBIDDEN,error-only
 aftersales.withdraw,com.yifulu.market.verification.CommandActorMatrixTest#appealWithdrawalLateReversalAndRejectedInvoice,buyer/CLOSED,buyer,first,200,200,orderId|state
 aftersales.withdraw,com.yifulu.market.verification.CommandActorMatrixTest#appealWithdrawalLateReversalAndRejectedInvoice,buyer/CLOSED,buyer,replay,200,200,same-data

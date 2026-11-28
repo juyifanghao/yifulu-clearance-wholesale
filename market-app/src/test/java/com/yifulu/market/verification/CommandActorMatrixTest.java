@@ -709,9 +709,14 @@ class CommandActorMatrixTest {
             assertEquals(SUPPORT.userId(), entry.get("actorId"));
             s.witness(req, SUPPORT, "first", "200", "state|timeline.actorRole|timeline.actorId");
             long count = f.count(CommandReceipt.class);
-            s.denied(req, "FORBIDDEN");
+            assertEquals(result, s.data(req), "same adjudicator must receive the original decision");
             assertEquals(count, f.count(CommandReceipt.class));
-            s.witness(req, SUPPORT, "replay", "FORBIDDEN", "current-state-guard");
+            s.witness(req, SUPPORT, "replay", "200", "same-data");
+            f.identity.grant(ADMIN, f.key(), new RoleChange(SUPPORT.userId(), Set.of()));
+            long afterRevocation = f.count(CommandReceipt.class);
+            s.denied(req, "FORBIDDEN");
+            assertEquals(afterRevocation, f.count(CommandReceipt.class));
+            s.witness(req, SUPPORT, "revoked", "FORBIDDEN", "platform-role-removed");
         }
     }
 
