@@ -21,7 +21,8 @@ final class CommandContractVerification {
         var second = f.quotations.requestQuote(BUYER, f.key(), request);
         Instant deadline = f.time.instant().plusSeconds(3600);
         var issued = f.quotations.issueQuote(SELLER, f.key(), new Commands.QuoteIssue(second.id(), 1000, deadline));
-        var router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs, f.commands);
+        var router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs,
+                f.commands);
         for (var actor : List.of(BUYER, SELLER)) {
             boolean buyer = actor.equals(BUYER);
             String token = f.s.security.token();
@@ -31,7 +32,8 @@ final class CommandContractVerification {
             });
             var response = router.handle(new Request("GET", "/api/query",
                     Map.of("view", "quotes", "enrich", "true", "scope", buyer ? "buyer" : "merchant",
-                            "merchantId", lot.merchantId()), Map.of("authorization", "Bearer " + token), "", "local"));
+                            "merchantId", lot.merchantId()),
+                    Map.of("authorization", "Bearer " + token), "", "local"));
             eq(response.status(), 200);
             var body = (Map<?, ?>) f.json.parse(new String(response.body(), StandardCharsets.UTF_8));
             var page = (Map<?, ?>) body.get("data");
