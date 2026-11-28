@@ -128,7 +128,7 @@ public final class AfterSalesCases {
             var history = decision.timeline();
             if (history.isEmpty()) {
                 // Pre-timeline ReviewAfterSales receipts: the merchant reviewed APPLIED v0 once.
-                // Each later review followed a REJECTED -> DISPUTED pair (decision v3, v5, ...).
+                // Each later review followed reviewer REJECTED -> DISPUTED pair (decision v3, v5, ...).
                 long version = decision.version();
                 require(version >= 1 && version % 2 == 1
                         && Set.of("REJECTED", "APPROVED", "RETURN_REQUIRED").contains(decision.state()), "FORBIDDEN");
