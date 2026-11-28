@@ -57,12 +57,12 @@ public final class ReconciliationCases {
                 });
     }
 
-    private ReconSnapshot computeReconciliation(ReadRepository tx, Commands.Reconcile c) {
-        tx.get(Merchant.class, c.merchantId());
-        String sourceRef = Checks.text(c.sourceReference(), "STATEMENT_SOURCE", 300);
-        require(c.rows() != null && c.rows().size() <= STATEMENT_ROW_LIMIT, "STATEMENT_ROW_LIMIT");
-        Instant periodStart = c.periodStart();
-        Instant periodEnd = c.periodEnd();
+    private ReconSnapshot computeReconciliation(ReadRepository tx, Commands.Reconcile command) {
+        tx.get(Merchant.class, command.merchantId());
+        String sourceRef = Checks.text(command.sourceReference(), "STATEMENT_SOURCE", 300);
+        require(command.rows() != null && command.rows().size() <= STATEMENT_ROW_LIMIT, "STATEMENT_ROW_LIMIT");
+        Instant periodStart = command.periodStart();
+        Instant periodEnd = command.periodEnd();
         require((periodStart == null) == (periodEnd == null), "INVALID_RECONCILIATION_WINDOW");
         boolean windowed = periodStart != null;
         if (windowed) {
@@ -71,10 +71,10 @@ public final class ReconciliationCases {
                             && Duration.between(periodStart, periodEnd).compareTo(MAX_RECONCILIATION_WINDOW) <= 0,
                     "INVALID_RECONCILIATION_WINDOW");
         }
-        String filterChannel = normalizeReconcileChannel(c.channel());
-        String filterPayee = normalizePayeeRef(c.payeeRef());
+        String filterChannel = normalizeReconcileChannel(command.channel());
+        String filterPayee = normalizePayeeRef(command.payeeRef());
         boolean hasExplicitLedgerEntry = false;
-        for (var row : c.rows()) {
+        for (var row : command.rows()) {
             require(row != null, "INVALID_STATEMENT_ROW");
             Checks.amount(row.paidCents());
             Checks.amount(row.refundedCents());
@@ -93,20 +93,20 @@ public final class ReconciliationCases {
         }
         boolean ledgerMode = windowed || hasExplicitLedgerEntry;
         if (!ledgerMode) {
-            return computeLegacySummaryReconciliation(tx, c, sourceRef, filterChannel, filterPayee);
+            return computeLegacySummaryReconciliation(tx, command, sourceRef, filterChannel, filterPayee);
         }
-        return computeLedgerReconciliation(tx, c, sourceRef, periodStart, periodEnd, windowed, filterChannel,
+        return computeLedgerReconciliation(tx, command, sourceRef, periodStart, periodEnd, windowed, filterChannel,
                 filterPayee);
     }
 
     private ReconSnapshot computeLegacySummaryReconciliation(
             ReadRepository tx,
-            Commands.Reconcile c,
+            Commands.Reconcile command,
             String sourceRef,
             String filterChannel,
             String filterPayee) {
-        var externalRows = new ExternalRowIndex<ScopedSummaryRow>(c.rows().size());
-        for (var row : c.rows()) {
+        var externalRows = new ExternalRowIndex<ScopedSummaryRow>(command.rows().size());
+        for (var row : command.rows()) {
             String tradeNo = Checks.text(row.providerTradeNo(), "TRADE_NO", 160);
             require(row.refundedCents() <= row.paidCents(), "STATEMENT_AMOUNT_INVALID");
             String effChannel = effectiveScope(normalizeReconcileChannel(row.channel()), filterChannel);
@@ -120,12 +120,13 @@ public final class ReconciliationCases {
         String cursor = null;
         do {
             var page = tx.query(PaymentOrder.class,
-                    new Repository.Query(null, c.merchantId(), "SUCCEEDED", cursor, 100));
-            for (var p : page) {
-                if (matchesScope(p.channel(), p.payeeRef(), filterChannel, filterPayee)) {
-                    inScopePayments.add(p);
-                    paymentIndex.add(p.providerTradeNo(), p.channel(), p.payeeRef(), p);
-                    orderIds.add(p.orderId());
+                    new Repository.Query(null, command.merchantId(), "SUCCEEDED", cursor, 100));
+            for (var paymentOrder : page) {
+                if (matchesScope(paymentOrder.channel(), paymentOrder.payeeRef(), filterChannel, filterPayee)) {
+                    inScopePayments.add(paymentOrder);
+                    paymentIndex.add(paymentOrder.providerTradeNo(), paymentOrder.channel(), paymentOrder.payeeRef(),
+                            paymentOrder);
+                    orderIds.add(paymentOrder.orderId());
                 }
             }
             cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
@@ -138,28 +139,30 @@ public final class ReconciliationCases {
             List<PaymentOrder> matches = paymentIndex.matching(ext.externalNo, ext.channel, ext.payeeRef);
             if (matches.size() > 1) {
                 ext.consumed = true;
-                for (var p : matches)
-                    ambiguousPaymentIds.add(p.id());
+                for (var paymentOrder : matches)
+                    ambiguousPaymentIds.add(paymentOrder.id());
                 problems.add("AMBIGUOUS_TRADE_NO:" + ext.externalNo);
             }
         }
-        for (var p : inScopePayments) {
-            if (!ambiguousPaymentIds.contains(p.id())) {
-                ScopedSummaryRow matched = externalRows.consume(p.channel(), p.payeeRef(), p.providerTradeNo());
+        for (var paymentOrder : inScopePayments) {
+            if (!ambiguousPaymentIds.contains(paymentOrder.id())) {
+                ScopedSummaryRow matched = externalRows.consume(paymentOrder.channel(), paymentOrder.payeeRef(),
+                        paymentOrder.providerTradeNo());
                 if (matched == null)
-                    problems.add("EXTERNAL_MISSING:" + p.id());
-                else if (matched.paidCents != p.amountCents() || matched.refundedCents != p.refundedCents())
-                    problems.add("AMOUNT_MISMATCH:" + p.id());
+                    problems.add("EXTERNAL_MISSING:" + paymentOrder.id());
+                else if (matched.paidCents != paymentOrder.amountCents()
+                        || matched.refundedCents != paymentOrder.refundedCents())
+                    problems.add("AMOUNT_MISMATCH:" + paymentOrder.id());
             }
-            var order = orders.get(p.orderId());
+            var order = orders.get(paymentOrder.orderId());
             if (order != null && order.state().equals("PAYMENT_EXCEPTION"))
                 problems.add("PAYMENT_EXCEPTION:" + order.id());
         }
         externalRows.ordered.stream()
                 .filter(ext -> !ext.consumed)
-                .sorted(Comparator.comparing((ScopedSummaryRow r) -> r.externalNo)
-                        .thenComparing(r -> Objects.toString(r.channel, ""))
-                        .thenComparing(r -> Objects.toString(r.payeeRef, "")))
+                .sorted(Comparator.comparing((ScopedSummaryRow summaryRow) -> summaryRow.externalNo)
+                        .thenComparing(summaryRow -> Objects.toString(summaryRow.channel, ""))
+                        .thenComparing(summaryRow -> Objects.toString(summaryRow.payeeRef, "")))
                 .forEach(ext -> problems.add("UNKNOWN_EXTERNAL:" + ext.externalNo));
 
         return new ReconSnapshot(sourceRef, problems, inScopePayments.size(), null, null, filterChannel, filterPayee,
@@ -168,16 +171,16 @@ public final class ReconciliationCases {
 
     private ReconSnapshot computeLedgerReconciliation(
             ReadRepository tx,
-            Commands.Reconcile c,
+            Commands.Reconcile command,
             String sourceRef,
             Instant periodStart,
             Instant periodEnd,
             boolean windowed,
             String filterChannel,
             String filterPayee) {
-        var externalPayments = new ExternalRowIndex<ScopedLedgerRow>(c.rows().size());
-        var externalRefunds = new ExternalRowIndex<ScopedLedgerRow>(Math.min(c.rows().size(), 256));
-        for (var row : c.rows()) {
+        var externalPayments = new ExternalRowIndex<ScopedLedgerRow>(command.rows().size());
+        var externalRefunds = new ExternalRowIndex<ScopedLedgerRow>(Math.min(command.rows().size(), 256));
+        for (var row : command.rows()) {
             String entryType = normalizeEntryType(row.entryType());
             String effChannel = effectiveScope(normalizeReconcileChannel(row.channel()), filterChannel);
             String effPayee = effectiveScope(normalizePayeeRef(row.payeeRef()), filterPayee);
@@ -220,14 +223,15 @@ public final class ReconciliationCases {
         String pCursor = null;
         do {
             var page = tx.query(PaymentOrder.class,
-                    new Repository.Query(null, c.merchantId(), "SUCCEEDED", pCursor, 100));
-            for (var p : page) {
-                if (matchesScope(p.channel(), p.payeeRef(), filterChannel, filterPayee)
-                        && (!windowed || inWindow(p.paidAt(), periodStart, periodEnd))) {
-                    allPayments.put(p.id(), p);
-                    periodPayments.add(p);
-                    paymentIndex.add(p.providerTradeNo(), p.channel(), p.payeeRef(), p);
-                    orderIds.add(p.orderId());
+                    new Repository.Query(null, command.merchantId(), "SUCCEEDED", pCursor, 100));
+            for (var paymentOrder : page) {
+                if (matchesScope(paymentOrder.channel(), paymentOrder.payeeRef(), filterChannel, filterPayee)
+                        && (!windowed || inWindow(paymentOrder.paidAt(), periodStart, periodEnd))) {
+                    allPayments.put(paymentOrder.id(), paymentOrder);
+                    periodPayments.add(paymentOrder);
+                    paymentIndex.add(paymentOrder.providerTradeNo(), paymentOrder.channel(), paymentOrder.payeeRef(),
+                            paymentOrder);
+                    orderIds.add(paymentOrder.orderId());
                 }
             }
             pCursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
@@ -238,13 +242,15 @@ public final class ReconciliationCases {
         String rCursor = null;
         do {
             var page = tx.query(RefundOrder.class,
-                    new Repository.Query(null, c.merchantId(), "SUCCEEDED", rCursor, 100));
-            for (var r : page) {
-                Instant occurredAt = r.providerRefundedAt() != null ? r.providerRefundedAt() : r.confirmedAt();
+                    new Repository.Query(null, command.merchantId(), "SUCCEEDED", rCursor, 100));
+            for (var refundOrder : page) {
+                Instant occurredAt = refundOrder.providerRefundedAt() != null
+                        ? refundOrder.providerRefundedAt()
+                        : refundOrder.confirmedAt();
                 if (!windowed || inWindow(occurredAt, periodStart, periodEnd)) {
-                    candidateRefunds.add(r);
-                    if (!allPayments.containsKey(r.paymentId()))
-                        missingPaymentIds.add(r.paymentId());
+                    candidateRefunds.add(refundOrder);
+                    if (!allPayments.containsKey(refundOrder.paymentId()))
+                        missingPaymentIds.add(refundOrder.paymentId());
                 }
             }
             rCursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
@@ -254,11 +260,11 @@ public final class ReconciliationCases {
 
         var periodRefunds = new ArrayList<RefundOrder>();
         var refundIndex = new InternalScopeIndex<RefundOrder>();
-        for (var r : candidateRefunds) {
-            PaymentOrder parent = allPayments.get(r.paymentId());
+        for (var refundOrder : candidateRefunds) {
+            PaymentOrder parent = allPayments.get(refundOrder.paymentId());
             if (parent != null && matchesScope(parent.channel(), parent.payeeRef(), filterChannel, filterPayee)) {
-                periodRefunds.add(r);
-                refundIndex.add(r.providerRefundNo(), parent.channel(), parent.payeeRef(), r);
+                periodRefunds.add(refundOrder);
+                refundIndex.add(refundOrder.providerRefundNo(), parent.channel(), parent.payeeRef(), refundOrder);
             }
         }
 
@@ -270,28 +276,29 @@ public final class ReconciliationCases {
             List<PaymentOrder> matches = paymentIndex.matching(ext.externalNo, ext.channel, ext.payeeRef);
             if (matches.size() > 1) {
                 ext.consumed = true;
-                for (var p : matches)
-                    ambiguousPaymentIds.add(p.id());
+                for (var paymentOrder : matches)
+                    ambiguousPaymentIds.add(paymentOrder.id());
                 problems.add("AMBIGUOUS_TRADE_NO:" + ext.externalNo);
             }
         }
-        for (var p : periodPayments) {
-            if (!ambiguousPaymentIds.contains(p.id())) {
-                ScopedLedgerRow matched = externalPayments.consume(p.channel(), p.payeeRef(), p.providerTradeNo());
+        for (var paymentOrder : periodPayments) {
+            if (!ambiguousPaymentIds.contains(paymentOrder.id())) {
+                ScopedLedgerRow matched = externalPayments.consume(paymentOrder.channel(), paymentOrder.payeeRef(),
+                        paymentOrder.providerTradeNo());
                 if (matched == null)
-                    problems.add("EXTERNAL_MISSING:" + p.id());
-                else if (matched.amountCents != p.amountCents())
-                    problems.add("AMOUNT_MISMATCH:" + p.id());
+                    problems.add("EXTERNAL_MISSING:" + paymentOrder.id());
+                else if (matched.amountCents != paymentOrder.amountCents())
+                    problems.add("AMOUNT_MISMATCH:" + paymentOrder.id());
             }
-            var order = orders.get(p.orderId());
+            var order = orders.get(paymentOrder.orderId());
             if (order != null && order.state().equals("PAYMENT_EXCEPTION"))
                 problems.add("PAYMENT_EXCEPTION:" + order.id());
         }
         externalPayments.ordered.stream()
                 .filter(ext -> !ext.consumed)
-                .sorted(Comparator.comparing((ScopedLedgerRow r) -> r.externalNo)
-                        .thenComparing(r -> Objects.toString(r.channel, ""))
-                        .thenComparing(r -> Objects.toString(r.payeeRef, "")))
+                .sorted(Comparator.comparing((ScopedLedgerRow ledgerRow) -> ledgerRow.externalNo)
+                        .thenComparing(ledgerRow -> Objects.toString(ledgerRow.channel, ""))
+                        .thenComparing(ledgerRow -> Objects.toString(ledgerRow.payeeRef, "")))
                 .forEach(ext -> problems.add("UNKNOWN_EXTERNAL:" + ext.externalNo));
 
         var ambiguousRefundIds = new HashSet<String>();
@@ -299,28 +306,28 @@ public final class ReconciliationCases {
             List<RefundOrder> matches = refundIndex.matching(ext.externalNo, ext.channel, ext.payeeRef);
             if (matches.size() > 1) {
                 ext.consumed = true;
-                for (var r : matches)
-                    ambiguousRefundIds.add(r.id());
+                for (var refundOrder : matches)
+                    ambiguousRefundIds.add(refundOrder.id());
                 problems.add("AMBIGUOUS_REFUND_NO:" + ext.externalNo);
             }
         }
-        for (var r : periodRefunds) {
-            if (!ambiguousRefundIds.contains(r.id())) {
-                var parent = allPayments.get(r.paymentId());
+        for (var refundOrder : periodRefunds) {
+            if (!ambiguousRefundIds.contains(refundOrder.id())) {
+                var parent = allPayments.get(refundOrder.paymentId());
                 ScopedLedgerRow matched = parent == null
                         ? null
-                        : externalRefunds.consume(parent.channel(), parent.payeeRef(), r.providerRefundNo());
+                        : externalRefunds.consume(parent.channel(), parent.payeeRef(), refundOrder.providerRefundNo());
                 if (matched == null)
-                    problems.add("EXTERNAL_REFUND_MISSING:" + r.id());
-                else if (matched.amountCents != r.amountCents())
-                    problems.add("REFUND_AMOUNT_MISMATCH:" + r.id());
+                    problems.add("EXTERNAL_REFUND_MISSING:" + refundOrder.id());
+                else if (matched.amountCents != refundOrder.amountCents())
+                    problems.add("REFUND_AMOUNT_MISMATCH:" + refundOrder.id());
             }
         }
         externalRefunds.ordered.stream()
                 .filter(ext -> !ext.consumed)
-                .sorted(Comparator.comparing((ScopedLedgerRow r) -> r.externalNo)
-                        .thenComparing(r -> Objects.toString(r.channel, ""))
-                        .thenComparing(r -> Objects.toString(r.payeeRef, "")))
+                .sorted(Comparator.comparing((ScopedLedgerRow ledgerRow) -> ledgerRow.externalNo)
+                        .thenComparing(ledgerRow -> Objects.toString(ledgerRow.channel, ""))
+                        .thenComparing(ledgerRow -> Objects.toString(ledgerRow.payeeRef, "")))
                 .forEach(ext -> problems.add("UNKNOWN_EXTERNAL_REFUND:" + ext.externalNo));
 
         int comparedPayments = periodPayments.size();
@@ -419,34 +426,34 @@ public final class ReconciliationCases {
         Set<String> seenPayees;
 
         void add(R row) {
-            String c = row.channel;
-            String p = row.payeeRef;
+            String channel = row.channel;
+            String payeeRef = row.payeeRef;
             require(globalWildcard == null, "DUPLICATE_STATEMENT_ROW");
-            if (c == null && p == null) {
+            if (channel == null && payeeRef == null) {
                 require(!hasAnyRow, "DUPLICATE_STATEMENT_ROW");
                 globalWildcard = row;
-            } else if (c != null && p == null) {
+            } else if (channel != null && payeeRef == null) {
                 require((payeeWildcards == null || payeeWildcards.isEmpty())
-                        && (seenChannels == null || !seenChannels.contains(c)), "DUPLICATE_STATEMENT_ROW");
+                        && (seenChannels == null || !seenChannels.contains(channel)), "DUPLICATE_STATEMENT_ROW");
                 if (channelWildcards == null)
                     channelWildcards = new HashMap<>(4);
                 if (seenChannels == null)
                     seenChannels = new HashSet<>(4);
-                channelWildcards.put(c, row);
-                seenChannels.add(c);
-            } else if (c == null) {
+                channelWildcards.put(channel, row);
+                seenChannels.add(channel);
+            } else if (channel == null) {
                 require((channelWildcards == null || channelWildcards.isEmpty())
-                        && (seenPayees == null || !seenPayees.contains(p)), "DUPLICATE_STATEMENT_ROW");
+                        && (seenPayees == null || !seenPayees.contains(payeeRef)), "DUPLICATE_STATEMENT_ROW");
                 if (payeeWildcards == null)
                     payeeWildcards = new HashMap<>(4);
                 if (seenPayees == null)
                     seenPayees = new HashSet<>(4);
-                payeeWildcards.put(p, row);
-                seenPayees.add(p);
+                payeeWildcards.put(payeeRef, row);
+                seenPayees.add(payeeRef);
             } else {
-                var pair = new ScopePair(c, p);
-                require((channelWildcards == null || !channelWildcards.containsKey(c))
-                        && (payeeWildcards == null || !payeeWildcards.containsKey(p))
+                var pair = new ScopePair(channel, payeeRef);
+                require((channelWildcards == null || !channelWildcards.containsKey(channel))
+                        && (payeeWildcards == null || !payeeWildcards.containsKey(payeeRef))
                         && (exactRows == null || !exactRows.containsKey(pair)), "DUPLICATE_STATEMENT_ROW");
                 if (exactRows == null)
                     exactRows = new HashMap<>(4);
@@ -455,8 +462,8 @@ public final class ReconciliationCases {
                 if (seenPayees == null)
                     seenPayees = new HashSet<>(4);
                 exactRows.put(pair, row);
-                seenChannels.add(c);
-                seenPayees.add(p);
+                seenChannels.add(channel);
+                seenPayees.add(payeeRef);
             }
             hasAnyRow = true;
         }
