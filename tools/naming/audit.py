@@ -1,9 +1,11 @@
-"""Inventory the current checkout. Run from the repository root after Maven tests."""
+"""Inventory the current checkout. Reuse Surefire dependencies or resolve them from the Maven reactor."""
 import argparse
 from collections import Counter
 import csv
 import hashlib
 import os
+import shutil
+import tempfile
 from pathlib import Path
 import subprocess
 import sys
@@ -23,16 +25,56 @@ def rows(path):
         return list(csv.DictReader(stream, delimiter="\t"))
 
 
-def audit_java(files):
+def external_jars(classpath):
+    paths = [p for p in classpath.split(os.pathsep)
+             if p.endswith(".jar") and not Path(p).name.startswith("market-")]
+    return paths if paths and all(Path(p).is_file() for p in paths) else []
+
+
+def maven_command():
+    name = "mvn.cmd" if os.name == "nt" else "mvn"
+    wrapper = ROOT / ("mvnw.cmd" if os.name == "nt" else "mvnw")
+    if wrapper.is_file():
+        return str(wrapper)
+    installed = shutil.which(name)
+    if installed:
+        return installed
+    for variable in ("MAVEN_HOME", "M2_HOME"):
+        home = os.environ.get(variable)
+        if home and (Path(home) / "bin" / name).is_file():
+            return str(Path(home) / "bin" / name)
+    sys.exit("Maven is required to resolve the test classpath in this checkout.")
+
+
+def resolved_classpath():
     reports = ROOT / "market-app/target/surefire-reports"
-    report = next(iter(sorted(reports.glob("TEST-*.xml"))), None)
-    if report is None:
-        sys.exit("Run Maven test in this checkout first (market-app Surefire classpath required).")
-    prop = ET.parse(report).find(".//property[@name='java.class.path']")
-    jars = [p for p in prop.attrib["value"].split(os.pathsep)
-            if p.endswith(".jar") and not Path(p).name.startswith("market-")]
-    if not jars or not all(Path(p).is_file() for p in jars):
-        sys.exit("Stale Maven classpath. Rerun Maven test in this checkout.")
+    for report in sorted(reports.glob("TEST-*.xml")):
+        try:
+            root = ET.parse(report)
+        except ET.ParseError:
+            continue
+        prop = root.find(".//property[@name='java.class.path']")
+        if prop is not None:
+            jars = external_jars(prop.get("value", ""))
+            if jars:
+                print("Naming classpath from market-app Surefire.", flush=True)
+                return jars
+    # Compile reactor modules so Maven can resolve sibling dependencies without a local install.
+    # The reactor runs serially and market-app writes its test-scope classpath last.
+    print("Resolving naming classpath with Maven (compile and test-scope dependencies).", flush=True)
+    with tempfile.TemporaryDirectory(dir=OUT) as directory:
+        destination = Path(directory) / "classpath.txt"
+        subprocess.run([maven_command(), "-B", "-ntp", "-T1", "-pl", "market-app", "-am", "compile",
+                        "org.apache.maven.plugins:maven-dependency-plugin:3.8.1:build-classpath",
+                        "-DincludeScope=test", f"-Dmdep.outputFile={destination}"], cwd=ROOT, check=True)
+        jars = external_jars(destination.read_text(encoding="utf-8").strip())
+        if not jars:
+            sys.exit("Maven returned an empty or unusable external test classpath.")
+        return jars
+
+
+def audit_java(files):
+    jars = resolved_classpath()
     (OUT / "classpath.txt").write_text(os.pathsep.join(jars), encoding="utf-8")
     (OUT / "java-files.txt").write_text("\n".join(f for f in files if f.endswith(".java")), encoding="utf-8")
     subprocess.run(["java", "-Xms16m", "-Xmx320m", "-XX:+UseSerialGC", "-XX:ActiveProcessorCount=2",

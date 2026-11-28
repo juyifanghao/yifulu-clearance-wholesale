@@ -37,7 +37,7 @@ P2/P3 是**命名审查优先级**。对生产 Java 中有使用点的单字母�
 
 ## 在合并后的工作树重跑
 
-在目标树根目录使用 JDK 17、Maven 和 Python 3.10+。全仓分析从该树的 Git 文件列表及未忽略的新文件发现源码。外部 Java 依赖来自该树 Maven 测试生成的 Surefire classpath，项目内 Java 源码重新解析。工具在 Maven 退出后才启动，Java 分析进程的堆上限为 320 MiB。
+在目标树根目录使用 JDK 17、Maven 和 Python 3.10+。全仓分析从该树的 Git 文件列表及未忽略的新文件发现源码。已有 Maven 测试结果时复用该树的 Surefire classpath。干净检出直接执行 `python tools/check_delivery.py`；命名检查自动调用 Maven 的 `compile` 和 `dependency:build-classpath` 解析测试作用域依赖，然后用 javac 重新解析源码。该路径不执行 Maven 测试或 verify。已缓存依赖和插件时可通过 Maven 离线配置运行。Java 分析进程的堆上限为 320 MiB。
 
 ```sh
 mvn -B -ntp clean verify
