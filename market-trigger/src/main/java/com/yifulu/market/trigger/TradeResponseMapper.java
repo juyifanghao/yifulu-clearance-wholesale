@@ -68,10 +68,10 @@ final class TradeResponseMapper {
         budget.pendingAttribution().values()
                 .forEach(lines -> lines.forEach((line, pending) -> pending.sources().keySet().forEach(source -> {
                     if (RefundBudget.UNSHIPPED.equals(source))
-                        unshipped.merge(line, pending.possible(source), Math::addExact);
+                        unshipped.computeIfAbsent(line, key -> budget.frozenAt(key, source));
                     else if (!RefundBudget.RECEIVED.equals(source))
                         parcels.computeIfAbsent(source, id -> new java.util.TreeMap<>())
-                                .merge(line, pending.possible(source), Math::addExact);
+                                .computeIfAbsent(line, key -> budget.frozenAt(key, source));
                 })));
         return new RefundBudgetResponseDTO(
                 budget.heldQty(),

@@ -547,8 +547,8 @@ class CommandActorMatrixTest {
             var orderJson = mapper.valueToTree(s.f.json.parse(new String(buyerDetail.body(), StandardCharsets.UTF_8)));
             var budget = orderJson.path("data").path("refundBudget");
             assertFalse(budget.has("pendingAttribution"));
-            assertEquals(2, budget.path("frozenUnshippedQty").required(history.line()).intValue());
-            assertEquals(2,
+            assertEquals(1, budget.path("frozenUnshippedQty").required(history.line()).intValue());
+            assertEquals(1,
                     budget.path("frozenByShipment").path(history.parcel().id()).required(history.line()).intValue());
             var review = new Request("GET", "/api/query", Map.of("view", "aftersales", "scope", "platform",
                     "enrich", "true", "orderId", history.order().id()), Map.of(), "", "local");

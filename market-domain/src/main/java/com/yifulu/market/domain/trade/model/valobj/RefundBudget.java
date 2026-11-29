@@ -97,8 +97,16 @@ public record RefundBudget(Map<String, Integer> heldQty, Map<String, Integer> pa
                 .mapToInt(PendingLine::quantity).sum();
     }
     public int frozenAt(String line, String source) {
-        return pendingAttribution.values().stream().map(lines -> lines.get(line)).filter(Objects::nonNull)
-                .mapToInt(pending -> pending.possible(source)).sum();
+        int possible = 0;
+        int capacity = 0;
+        for (var lines : pendingAttribution.values()) {
+            var pending = lines.get(line);
+            if (pending != null) {
+                possible = Math.addExact(possible, pending.possible(source));
+                capacity = Math.max(capacity, pending.sources().getOrDefault(source, 0));
+            }
+        }
+        return Math.min(possible, capacity);
     }
     public int confirmedReceived(String line) {
         return paidQty.getOrDefault(line, 0) - unshippedRefundedQty.getOrDefault(line, 0)
@@ -130,9 +138,13 @@ public record RefundBudget(Map<String, Integer> heldQty, Map<String, Integer> pa
         int available = capacity - count;
         for (var entry : pending.entrySet()) {
             var other = entry.getValue().get(line);
-            if (other == null || other.sources().getOrDefault(source, 0) <= available) continue;
+            if (other == null || other.sources().getOrDefault(source, 0) <= available)
+                continue;
             var candidates = new TreeMap<>(other.sources());
-            if (available == 0) candidates.remove(source); else candidates.put(source, available);
+            if (available == 0)
+                candidates.remove(source);
+            else
+                candidates.put(source, available);
             require(candidates.values().stream().mapToLong(Integer::longValue).sum() >= other.quantity(),
                     "HISTORICAL_REFUND_QUANTITY_EXCEEDED");
             var revised = new TreeMap<>(entry.getValue());
