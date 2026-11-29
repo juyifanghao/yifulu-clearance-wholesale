@@ -1,4 +1,5 @@
 package com.yifulu.market.cases;
+import com.yifulu.market.api.dto.ScalarRequests;
 
 import com.yifulu.market.domain.inventory.InventoryItem;
 import com.yifulu.market.domain.shared.*;
@@ -13,7 +14,7 @@ public final class InventoryCases {
         this.caseSupport = support;
     }
 
-    public InventoryItem stock(Actor actor, String key, Commands.StockAdjust command) {
+    public InventoryItem stock(Actor actor, String key, ScalarRequests.StockAdjust command) {
         return caseSupport.write(
                 actor,
                 "AdjustStock",

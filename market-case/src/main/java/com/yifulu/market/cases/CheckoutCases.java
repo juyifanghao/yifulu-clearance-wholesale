@@ -1,4 +1,5 @@
 package com.yifulu.market.cases;
+import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.domain.cart.Cart;
 import com.yifulu.market.domain.merchant.*;
@@ -204,7 +205,7 @@ public final class CheckoutCases {
             return quote;
         });
     }
-    public TradeOrder place(Actor buyer, String idempotencyKey, Commands.PlaceOrder command) {
+    public TradeOrder place(Actor buyer, String idempotencyKey, ScalarRequests.PlaceOrder command) {
         return caseSupport.write(buyer, "PlaceTradeOrder", idempotencyKey, command, TradeOrder.class,
                 tx -> caseSupport.owner(buyer, tx.get(CheckoutQuote.class, command.checkoutQuoteId())), tx -> {
                     caseSupport.lockActiveUser(tx, buyer);

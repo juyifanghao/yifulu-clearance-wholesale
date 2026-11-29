@@ -1,7 +1,6 @@
 package com.yifulu.market.trigger;
 
 import com.yifulu.market.api.dto.*;
-import com.yifulu.market.cases.Commands;
 import com.yifulu.market.cases.InvoiceCases;
 import java.util.List;
 
@@ -12,20 +11,24 @@ public final class InvoiceCommandRegistry {
 
     public static List<CommandSpec<?>> commands(InvoiceCases invoices) {
         return List.of(
-                CommandSpec.of("invoice.profileSave", Commands.InvoiceProfileSave.class, invoices::saveProfile,
+                CommandSpec.of("invoice.profileSave", ScalarRequests.InvoiceProfileSave.class, "InvoiceProfileSave",
+                        invoices::saveProfile,
                         "authenticated; own resource", CommandResponses.InvoiceProfile.class,
                         CommandResponseMapper::from),
-                CommandSpec.of("invoice.profileDelete", Commands.InvoiceProfileDelete.class, invoices::deleteProfile,
+                CommandSpec.of("invoice.profileDelete", ScalarRequests.InvoiceProfileDelete.class,
+                        "InvoiceProfileDelete", invoices::deleteProfile,
                         "authenticated; own resource", CommandResponses.InvoiceProfile.class,
                         CommandResponseMapper::from),
-                CommandSpec.of("invoice.request", Commands.InvoiceRequestCreate.class, invoices::request,
+                CommandSpec.of("invoice.request", ScalarRequests.InvoiceRequestCreate.class, "InvoiceRequestCreate",
+                        invoices::request,
                         "authenticated; own resource", CommandResponses.InvoiceRequest.class,
                         CommandResponseMapper::from),
-                CommandSpec.of("invoice.issue", Commands.InvoiceIssue.class, invoices::issue,
+                CommandSpec.of("invoice.issue", ScalarRequests.InvoiceIssue.class, "InvoiceIssue", invoices::issue,
                         "platform.payment.verify", CommandResponses.InvoiceRequest.class, CommandResponseMapper::from),
-                CommandSpec.of("invoice.reject", Commands.InvoiceReject.class, invoices::reject,
+                CommandSpec.of("invoice.reject", ScalarRequests.InvoiceReject.class, "InvoiceReject", invoices::reject,
                         "platform.payment.verify", CommandResponses.InvoiceRequest.class, CommandResponseMapper::from),
-                CommandSpec.of("invoice.markRedFlushed", Commands.InvoiceMarkRedFlushed.class, invoices::markRedFlushed,
+                CommandSpec.of("invoice.markRedFlushed", ScalarRequests.InvoiceMarkRedFlushed.class,
+                        "InvoiceMarkRedFlushed", invoices::markRedFlushed,
                         "platform.payment.verify", CommandResponses.InvoiceRequest.class, CommandResponseMapper::from));
     }
 }

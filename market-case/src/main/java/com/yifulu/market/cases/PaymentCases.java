@@ -1,4 +1,5 @@
 package com.yifulu.market.cases;
+import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.domain.inventory.adapter.repository.PaymentReservationRepository;
 import java.util.function.Function;
 import com.yifulu.market.domain.payment.service.PaymentCapture;
@@ -24,7 +25,7 @@ public final class PaymentCases {
         this.caseSupport = caseSupport;
         this.wechat = wechat;
     }
-    public PaymentOrder create(Actor buyer, String key, Commands.PaymentCreate command) {
+    public PaymentOrder create(Actor buyer, String key, ScalarRequests.PaymentCreate command) {
         return caseSupport.write(buyer, "CreatePaymentOrder", key, command, PaymentOrder.class,
                 tx -> caseSupport.owner(buyer, tx.get(TradeOrder.class, command.orderId())), tx -> {
                     caseSupport.lockActiveUser(tx, buyer);
@@ -66,7 +67,7 @@ public final class PaymentCases {
                     return paymentOrder;
                 });
     }
-    public PaymentVoucher voucher(Actor buyer, String key, Commands.VoucherSubmit command) {
+    public PaymentVoucher voucher(Actor buyer, String key, ScalarRequests.VoucherSubmit command) {
         return caseSupport.write(buyer, "SubmitPaymentVoucher", key, command, PaymentVoucher.class,
                 tx -> caseSupport.owner(buyer, tx.get(PaymentOrder.class, command.paymentId())), tx -> {
                     caseSupport.lockActiveUser(tx, buyer);
@@ -148,7 +149,7 @@ public final class PaymentCases {
         } while (cursor != null);
         return false;
     }
-    public PaymentVoucher verifyBank(Actor voucherReviewer, String key, Commands.BankVerify command) {
+    public PaymentVoucher verifyBank(Actor voucherReviewer, String key, ScalarRequests.BankVerify command) {
         return caseSupport.write(voucherReviewer, "VerifyBankReceipt", key, command, PaymentVoucher.class,
                 tx -> caseSupport.platform(tx, voucherReviewer, "platform.payment.verify"), tx -> {
                     Checks.notNull(command, "BANK_VERIFY");
@@ -191,7 +192,7 @@ public final class PaymentCases {
                     return next;
                 });
     }
-    public PaymentOrder claimBank(Actor bankClaimOperator, String key, Commands.BankClaim command) {
+    public PaymentOrder claimBank(Actor bankClaimOperator, String key, ScalarRequests.BankClaim command) {
         return caseSupport.write(bankClaimOperator, "ClaimBankPayment", key, command, PaymentOrder.class,
                 tx -> caseSupport.platform(tx, bankClaimOperator, "platform.payment.verify"), tx -> {
                     Checks.notNull(command, "BANK_CLAIM");
@@ -248,7 +249,7 @@ public final class PaymentCases {
                     return confirmed;
                 });
     }
-    public PaymentOrder testConfirm(Actor financeOperator, String key, Commands.TestPayment command) {
+    public PaymentOrder testConfirm(Actor financeOperator, String key, ScalarRequests.TestPayment command) {
         return caseSupport.write(financeOperator, "ConfirmTestPayment", key, command, PaymentOrder.class,
                 tx -> caseSupport.platform(tx, financeOperator, "platform.payment.verify"), tx -> {
                     require(!caseSupport.settings.liveMode() && caseSupport.settings.testPaymentEnabled(),
@@ -295,7 +296,7 @@ public final class PaymentCases {
         caseSupport.emit(tx, recordingActor, "PaymentConfirmed", confirmed);
         return confirmed;
     }
-    public TradeOrder cancel(Actor buyer, String key, Commands.OrderId command) {
+    public TradeOrder cancel(Actor buyer, String key, ScalarRequests.OrderId command) {
         return caseSupport.write(buyer, "CancelTradeOrder", key, command, TradeOrder.class,
                 tx -> caseSupport.owner(buyer, tx.get(TradeOrder.class, command.orderId())), tx -> {
                     caseSupport.lockActiveUser(tx, buyer);
@@ -314,7 +315,7 @@ public final class PaymentCases {
                     return cancelAndRelease(tx, buyer, order);
                 });
     }
-    public TradeOrder confirmUnpaid(Actor financeOperator, String key, Commands.CloseUnpaid command) {
+    public TradeOrder confirmUnpaid(Actor financeOperator, String key, ScalarRequests.CloseUnpaid command) {
         return caseSupport.write(financeOperator, "ConfirmUnpaidAndClose", key, command, TradeOrder.class,
                 tx -> caseSupport.platform(tx, financeOperator, "platform.payment.verify"), tx -> {
                     Checks.text(command.bankCheckReference(), "CLOSE_EVIDENCE", 200);

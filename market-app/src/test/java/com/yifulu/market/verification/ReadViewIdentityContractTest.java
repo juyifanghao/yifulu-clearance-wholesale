@@ -1,4 +1,5 @@
 package com.yifulu.market.verification;
+import com.yifulu.market.api.dto.ScalarRequests;
 
 import com.yifulu.market.api.Transport.Request;
 import com.yifulu.market.cases.*;
@@ -31,7 +32,7 @@ class ReadViewIdentityContractTest {
     @BeforeAll
     void setUp() {
         var secondSeller = new Actor(f.identity.register("view_second_seller", "ContractPass#1234").userId());
-        var other = f.merchantCases.apply(secondSeller, f.key(), new Commands.MerchantApply("Other merchant",
+        var other = f.merchantCases.apply(secondSeller, f.key(), new ScalarRequests.MerchantApply("Other merchant",
                 f.proof(secondSeller, "QUALIFICATION").id(), Set.of("GENERAL", "EQUIPMENT")));
         f.merchantCases.reviewMerchant(REVIEWER, f.key(),
                 new Commands.MerchantReview(other.id(), true, "approved", "other-payee"));
@@ -44,7 +45,7 @@ class ReadViewIdentityContractTest {
             t.rows.put("categories", new ReadTenantFixture.Row(category.id(), "name", category.name()));
         }
         outsider = f.identity.register("view_outsider", "ContractPass#1234");
-        var roleManager = f.authorization.create(ADMIN, f.key(), new Commands.RoleCreate("PLATFORM", "",
+        var roleManager = f.authorization.create(ADMIN, f.key(), new ScalarRequests.RoleCreate("PLATFORM", "",
                 "VIEW_ROLE_MANAGER", "Role manager", Set.of("platform.role.manage")));
         platformBinding(outsider, roleManager.id(), true);
         adminRole = f.query.list(ADMIN, "roles", "platform", null, null, null).items().stream()
@@ -86,7 +87,7 @@ class ReadViewIdentityContractTest {
             denyDetail(a.staff, view, b.rows.get(view));
         }
         f.authorization.bind(a.seller, f.key(),
-                new Commands.RoleBindingChange(a.staff.userId(), a.readerRole, "MERCHANT", a.merchant, false));
+                new ScalarRequests.RoleBindingChange(a.staff.userId(), a.readerRole, "MERCHANT", a.merchant, false));
         live(a.staff);
         for (var view : MERCHANT_VIEWS) {
             deny(a.staff, merchant(view, a), 403);
@@ -97,7 +98,7 @@ class ReadViewIdentityContractTest {
     @Test
     void platformViewsSpanBothMerchantsOnlyWhileAuthorized() {
         var reader = f.identity.register("view_platform", "ContractPass#1234");
-        var role = f.authorization.create(ADMIN, f.key(), new Commands.RoleCreate("PLATFORM", "", "VIEW_PLATFORM",
+        var role = f.authorization.create(ADMIN, f.key(), new ScalarRequests.RoleCreate("PLATFORM", "", "VIEW_PLATFORM",
                 "Read platform rows",
                 Set.of("platform.catalog.manage", "platform.merchant.review", "platform.payment.verify",
                         "platform.reconciliation.read", "platform.audit.read")));
@@ -198,7 +199,8 @@ class ReadViewIdentityContractTest {
     @Test
     void supplierListAndDetailFollowCurrentMembershipAndMaskDispatchCost() {
         var member = f.identity.register("view_supplier", "ContractPass#1234");
-        f.suppliers.setMembers(a.seller, f.key(), new Commands.SupplierMembersSet(a.supplier, Set.of(member.userId())));
+        f.suppliers.setMembers(a.seller, f.key(),
+                new ScalarRequests.SupplierMembersSet(a.supplier, Set.of(member.userId())));
         for (var view : List.of("shipments", "dispatches")) {
             var query = Map.of("view", view, "scope", "supplier", "supplierId", a.supplier);
             var expected = a.rows.get(view);
@@ -218,7 +220,7 @@ class ReadViewIdentityContractTest {
             denyDetail(member, view, b.rows.get(view));
             deny(outsider, query, 403);
         }
-        f.suppliers.setMembers(a.seller, f.key(), new Commands.SupplierMembersSet(a.supplier, Set.of()));
+        f.suppliers.setMembers(a.seller, f.key(), new ScalarRequests.SupplierMembersSet(a.supplier, Set.of()));
         live(member);
         for (var view : List.of("dispatches", "shipments")) {
             deny(member, Map.of("view", view, "scope", "supplier", "supplierId", a.supplier), 403);
@@ -231,7 +233,7 @@ class ReadViewIdentityContractTest {
     }
     private void platformBinding(LoginResult reader, String role, boolean enabled) {
         f.authorization.bind(ADMIN, f.key(),
-                new Commands.RoleBindingChange(reader.userId(), role, "PLATFORM", "", enabled));
+                new ScalarRequests.RoleBindingChange(reader.userId(), role, "PLATFORM", "", enabled));
     }
     private void live(LoginResult user) {
         envelope(user, "/api/me", Map.of(), 200);

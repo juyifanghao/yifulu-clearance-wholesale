@@ -1,4 +1,5 @@
 package com.yifulu.market.cases;
+import com.yifulu.market.api.dto.ScalarRequests;
 
 import com.yifulu.market.domain.invoice.InvoiceProfile;
 import com.yifulu.market.domain.invoice.InvoiceRequest;
@@ -21,7 +22,7 @@ public final class InvoiceCases {
         return "inv_" + orderId;
     }
 
-    public InvoiceProfile saveProfile(Actor profileOwner, String key, Commands.InvoiceProfileSave command) {
+    public InvoiceProfile saveProfile(Actor profileOwner, String key, ScalarRequests.InvoiceProfileSave command) {
         return caseSupport.write(profileOwner, "SaveInvoiceProfile", key, command, InvoiceProfile.class, tx -> {
         }, tx -> {
             caseSupport.lockActiveUser(tx, profileOwner);
@@ -45,7 +46,7 @@ public final class InvoiceCases {
         });
     }
 
-    public InvoiceProfile deleteProfile(Actor profileOwner, String key, Commands.InvoiceProfileDelete command) {
+    public InvoiceProfile deleteProfile(Actor profileOwner, String key, ScalarRequests.InvoiceProfileDelete command) {
         return caseSupport.write(profileOwner, "DeleteInvoiceProfile", key, command, InvoiceProfile.class, tx -> {
         }, tx -> {
             caseSupport.lockActiveUser(tx, profileOwner);
@@ -58,7 +59,7 @@ public final class InvoiceCases {
         });
     }
 
-    public InvoiceRequest request(Actor buyer, String key, Commands.InvoiceRequestCreate command) {
+    public InvoiceRequest request(Actor buyer, String key, ScalarRequests.InvoiceRequestCreate command) {
         return caseSupport.write(buyer, "RequestInvoice", key, command, InvoiceRequest.class, tx -> {
         }, tx -> {
             caseSupport.lockActiveUser(tx, buyer);
@@ -131,7 +132,7 @@ public final class InvoiceCases {
         });
     }
 
-    public InvoiceRequest issue(Actor invoiceIssuer, String key, Commands.InvoiceIssue command) {
+    public InvoiceRequest issue(Actor invoiceIssuer, String key, ScalarRequests.InvoiceIssue command) {
         return caseSupport.write(invoiceIssuer, "IssueInvoice", key, command, InvoiceRequest.class,
                 tx -> caseSupport.platform(tx, invoiceIssuer, "platform.payment.verify"), tx -> {
                     var peek = tx.get(InvoiceRequest.class, Checks.text(command.invoiceId(), "INVOICE", 80));
@@ -159,7 +160,7 @@ public final class InvoiceCases {
                 });
     }
 
-    public InvoiceRequest reject(Actor invoiceReviewer, String key, Commands.InvoiceReject command) {
+    public InvoiceRequest reject(Actor invoiceReviewer, String key, ScalarRequests.InvoiceReject command) {
         return caseSupport.write(invoiceReviewer, "RejectInvoice", key, command, InvoiceRequest.class,
                 tx -> caseSupport.platform(tx, invoiceReviewer, "platform.payment.verify"), tx -> {
                     var current = tx.getForUpdate(InvoiceRequest.class,
@@ -174,7 +175,8 @@ public final class InvoiceCases {
                 });
     }
 
-    public InvoiceRequest markRedFlushed(Actor invoiceOperator, String key, Commands.InvoiceMarkRedFlushed command) {
+    public InvoiceRequest markRedFlushed(Actor invoiceOperator, String key,
+            ScalarRequests.InvoiceMarkRedFlushed command) {
         return caseSupport.write(invoiceOperator, "MarkInvoiceRedFlushed", key, command, InvoiceRequest.class,
                 tx -> caseSupport.platform(tx, invoiceOperator, "platform.payment.verify"), tx -> {
                     var current = tx.getForUpdate(InvoiceRequest.class,

@@ -1,4 +1,5 @@
 package com.yifulu.market.cases;
+import com.yifulu.market.api.dto.ScalarRequests;
 
 import com.yifulu.market.domain.fulfillment.*;
 import com.yifulu.market.domain.merchant.Merchant;
@@ -85,7 +86,7 @@ public final class LogisticsQueryCases {
                 input.received());
     }
 
-    public WaybillPort.WaybillResult issueWaybill(Actor fulfillmentOperator, Commands.WaybillIssue command) {
+    public WaybillPort.WaybillResult issueWaybill(Actor fulfillmentOperator, ScalarRequests.WaybillIssue command) {
         Checks.notNull(command, "WAYBILL_ISSUE");
         String carrierCode = Checks.text(command.carrierCode(), "CARRIER_CODE", 40);
         String supplierId = command.supplierId() == null ? "" : command.supplierId().strip();

@@ -1,4 +1,5 @@
 package com.yifulu.market.cases;
+import com.yifulu.market.api.dto.ScalarRequests;
 
 import com.yifulu.market.domain.catalog.*;
 import com.yifulu.market.domain.merchant.Merchant;
@@ -14,7 +15,7 @@ public final class QuotationCases {
         this.caseSupport = support;
     }
 
-    public Quotation requestQuote(Actor buyer, String key, Commands.QuoteRequest command) {
+    public Quotation requestQuote(Actor buyer, String key, ScalarRequests.QuoteRequest command) {
         return caseSupport.write(buyer, "RequestClearanceQuote", key, command, Quotation.class, tx -> {
         }, tx -> {
             caseSupport.lockActiveUser(tx, buyer);
@@ -47,7 +48,7 @@ public final class QuotationCases {
         });
     }
 
-    public Quotation issueQuote(Actor merchantOperator, String key, Commands.QuoteIssue command) {
+    public Quotation issueQuote(Actor merchantOperator, String key, ScalarRequests.QuoteIssue command) {
         return caseSupport.write(
                 merchantOperator,
                 "IssueClearanceQuote",
@@ -78,7 +79,7 @@ public final class QuotationCases {
                 });
     }
 
-    public Quotation acceptQuote(Actor buyer, String key, Commands.QuoteId command) {
+    public Quotation acceptQuote(Actor buyer, String key, ScalarRequests.QuoteId command) {
         return caseSupport.write(
                 buyer,
                 "AcceptClearanceQuote",
@@ -100,7 +101,7 @@ public final class QuotationCases {
                 });
     }
 
-    public Quotation withdrawQuote(Actor actor, String key, Commands.QuoteId command) {
+    public Quotation withdrawQuote(Actor actor, String key, ScalarRequests.QuoteId command) {
         return caseSupport.write(
                 actor,
                 "WithdrawClearanceQuote",

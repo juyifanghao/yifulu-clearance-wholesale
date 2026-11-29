@@ -1,4 +1,5 @@
 package com.yifulu.market.cases;
+import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.domain.identity.UserAccount;
 import com.yifulu.market.domain.trade.*;
@@ -14,7 +15,7 @@ public final class EvidenceCases {
         this.caseSupport = caseSupport;
         this.blobs = blobs;
     }
-    public Evidence upload(Actor actor, String key, Commands.EvidenceUpload command) {
+    public Evidence upload(Actor actor, String key, ScalarRequests.EvidenceUpload command) {
         Checks.text(command.base64(), "FILE", 3_000_000);
         require(Set.of("QUALIFICATION", "PRODUCT", "PAYMENT", "AFTERSALES", "INVOICE").contains(command.purpose()),
                 "INVALID_EVIDENCE_PURPOSE");

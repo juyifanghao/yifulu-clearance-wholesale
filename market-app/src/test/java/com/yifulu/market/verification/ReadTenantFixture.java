@@ -1,4 +1,5 @@
 package com.yifulu.market.verification;
+import com.yifulu.market.api.dto.ScalarRequests;
 
 import com.yifulu.market.cases.Commands;
 import com.yifulu.market.cases.IdentityCases.LoginResult;
@@ -29,20 +30,21 @@ final class ReadTenantFixture {
         var customer = new Actor(buyer.userId());
         f.merchantCases.changeSellerType(REVIEWER, f.key(),
                 new Commands.MerchantSellerTypeChange(merchant, "SELF_OPERATED", "fixture"));
-        var role = f.authorization.create(seller, f.key(), new Commands.RoleCreate("MERCHANT", merchant,
+        var role = f.authorization.create(seller, f.key(), new ScalarRequests.RoleCreate("MERCHANT", merchant,
                 "VIEW_READER", "View reader", Set.of("merchant.order.read", "merchant.staff.manage",
                         "merchant.inventory.read", "merchant.quote.read", "merchant.aftersales.read")));
         readerRole = role.id();
         var binding = f.authorization.bind(seller, f.key(),
-                new Commands.RoleBindingChange(staff.userId(), role.id(), "MERCHANT", merchant, true));
+                new ScalarRequests.RoleBindingChange(staff.userId(), role.id(), "MERCHANT", merchant, true));
         row("roles", role.id(), "scopeId", merchant);
         row("roleBindings", binding.id(), "roleId", role.id());
         row("merchants", merchant, "ownerId", seller.userId());
         row("storefronts", merchant, "merchantId", merchant);
         var point = f.merchantCases.createPickupPoint(seller, f.key(),
-                new Commands.PickupPointCreate(merchant, label + " pickup", label + " address", "13800000000"));
+                new ScalarRequests.PickupPointCreate(merchant, label + " pickup", label + " address", "13800000000"));
         row("pickupPoints", point.id(), "address", point.address());
-        var partner = f.suppliers.create(seller, f.key(), new Commands.SupplierCreate(merchant, label, "", "", ""));
+        var partner = f.suppliers.create(seller, f.key(),
+                new ScalarRequests.SupplierCreate(merchant, label, "", "", ""));
         supplier = partner.id();
         row("suppliers", supplier, "merchantId", merchant);
         var photo = f.proof(seller, "PRODUCT");
@@ -51,7 +53,7 @@ final class ReadTenantFixture {
                 "", Set.of(DeliveryMethod.SHIP), 0, "fixture", List.of(photo.id()), 20, Map.of(),
                 "SUPPLIER_DROPSHIP", supplier, "fixture-sku", 300L));
         f.listings.reviewListing(REVIEWER, f.key(),
-                new Commands.ListingReview(offer.id(), offer.version(), true, "approved"));
+                new ScalarRequests.ListingReview(offer.id(), offer.version(), true, "approved"));
         row("listings", offer.id(), "targetId", offer.id());
         row("offers", offer.id(), "skuCode", offer.skuCode());
         row("inventory", offer.id(), "merchantId", merchant);
@@ -65,45 +67,47 @@ final class ReadTenantFixture {
                         "pickup", "inspection", "fixture"),
                 Set.of(DeliveryMethod.SHIP), 0, f.time.instant().plusSeconds(86400)));
         f.listings.reviewListing(REVIEWER, f.key(),
-                new Commands.ListingReview(lot.id(), lot.version(), true, "approved"));
+                new ScalarRequests.ListingReview(lot.id(), lot.version(), true, "approved"));
         row("lots", lot.id(), "merchantId", merchant);
-        var mixed = f.listings.mixed(seller, f.key(), new Commands.MixedCreate(merchant, "QUANTITY", 2, true, "unit"));
+        var mixed = f.listings.mixed(seller, f.key(),
+                new ScalarRequests.MixedCreate(merchant, "QUANTITY", 2, true, "unit"));
         row("mixed", mixed.id(), "merchantId", merchant);
-        var quote = f.quotations.requestQuote(customer, f.key(), new Commands.QuoteRequest(lot.id(), 1, "inquiry"));
+        var quote = f.quotations.requestQuote(customer, f.key(),
+                new ScalarRequests.QuoteRequest(lot.id(), 1, "inquiry"));
         row("quotes", quote.id(), "lotId", lot.id());
         var appointment = f.appointments.appointment(customer, f.key(),
-                new Commands.AppointmentCreate(lot.id(), f.time.instant().plusSeconds(600), "visit"));
+                new ScalarRequests.AppointmentCreate(lot.id(), f.time.instant().plusSeconds(600), "visit"));
         row("appointments", appointment.id(), "lotId", lot.id());
 
         var order = f.checkout.place(customer, f.key(),
-                new Commands.PlaceOrder(f.preview(customer, offer.id(), 3).id()));
+                new ScalarRequests.PlaceOrder(f.preview(customer, offer.id(), 3).id()));
         var paid = f.paid(order);
         row("orders", order.id(), "merchantId", merchant);
         row("payments", paid.id(), "orderId", order.id());
-        var profile = f.invoices.saveProfile(customer, f.key(), new Commands.InvoiceProfileSave(null, "NORMAL",
+        var profile = f.invoices.saveProfile(customer, f.key(), new ScalarRequests.InvoiceProfileSave(null, "NORMAL",
                 "PERSONAL", label + " buyer", "", label + "@example.org", "", "", "", ""));
         row("invoiceProfiles", profile.id(), "title", profile.title());
         var invoice = f.invoices.request(customer, f.key(),
-                Commands.InvoiceRequestCreate.fromProfile(order.id(), profile.id()));
+                ScalarRequests.InvoiceRequestCreate.fromProfile(order.id(), profile.id()));
         row("invoices", invoice.id(), "orderId", order.id());
-        var shipment = f.fulfill.ship(seller, f.key(), new Commands.Ship(order.id(), Map.of(offer.id(), 1),
+        var shipment = f.fulfill.ship(seller, f.key(), new ScalarRequests.Ship(order.id(), Map.of(offer.id(), 1),
                 "fixture carrier", label + "-tracking", null, null));
         row("shipments", shipment.id(), "trackingNo", shipment.trackingNo());
         row("dispatches", shipment.dispatchId(), "supplierId", supplier);
-        var after = f.after.open(customer, f.key(), new Commands.AfterSalesOpen(order.id(), "REFUND_ONLY",
+        var after = f.after.open(customer, f.key(), new ScalarRequests.AfterSalesOpen(order.id(), "REFUND_ONLY",
                 Map.of(offer.id(), 1), false, "fixture refund", List.of(f.proof(customer, "AFTERSALES").id())));
-        f.after.review(seller, f.key(), new Commands.AfterSalesReview(after.id(), true, "approved"));
-        var refund = f.after.requestRefund(seller, f.key(), new Commands.AfterSalesId(after.id()));
+        f.after.review(seller, f.key(), new ScalarRequests.AfterSalesReview(after.id(), true, "approved"));
+        var refund = f.after.requestRefund(seller, f.key(), new ScalarRequests.AfterSalesId(after.id()));
         row("aftersales", after.id(), "orderId", order.id());
         row("refunds", refund.id(), "paymentId", paid.id());
         var bankOrder = f.checkout.place(customer, f.key(),
-                new Commands.PlaceOrder(f.preview(customer, offer.id(), 1).id()));
-        var bank = f.pay.create(customer, f.key(), new Commands.PaymentCreate(bankOrder.id(), "BANK"));
-        var voucher = f.pay.voucher(customer, f.key(), new Commands.VoucherSubmit(bank.id(),
+                new ScalarRequests.PlaceOrder(f.preview(customer, offer.id(), 1).id()));
+        var bank = f.pay.create(customer, f.key(), new ScalarRequests.PaymentCreate(bankOrder.id(), "BANK"));
+        var voucher = f.pay.voucher(customer, f.key(), new ScalarRequests.VoucherSubmit(bank.id(),
                 List.of(f.proof(customer, "PAYMENT").id()), label + " payment"));
         row("vouchers", voucher.id(), "paymentId", bank.id());
         var recon = f.reconciliation.reconcile(FINANCE, f.key(),
-                new Commands.Reconcile(merchant, label + " statement", List.of()));
+                new ScalarRequests.Reconcile(merchant, label + " statement", List.of()));
         row("reconciliation", recon.id(), "sourceReference", recon.sourceReference());
         f.jobs.dispatch();
         var tenantRows = new Repository.Query(null, merchant, null, null, 100);

@@ -1,4 +1,5 @@
 package com.yifulu.market.cases;
+import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.domain.inventory.adapter.repository.PaymentReservationRepository;
 import java.util.function.Function;
 import com.yifulu.market.domain.shared.*;
@@ -21,7 +22,7 @@ public final class AfterSalesCases {
         this.reservations = reservations;
         this.caseSupport = caseSupport;
     }
-    public AfterSalesCase open(Actor buyer, String key, Commands.AfterSalesOpen command) {
+    public AfterSalesCase open(Actor buyer, String key, ScalarRequests.AfterSalesOpen command) {
         return caseSupport.write(buyer, "OpenAfterSalesCase", key, command, AfterSalesCase.class,
                 tx -> caseSupport.owner(buyer, tx.get(TradeOrder.class, command.orderId())), tx -> {
                     caseSupport.lockActiveUser(tx, buyer);
@@ -95,7 +96,7 @@ public final class AfterSalesCases {
         }
     }
 
-    public AfterSalesCase review(Actor reviewer, String key, Commands.AfterSalesReview command) {
+    public AfterSalesCase review(Actor reviewer, String key, ScalarRequests.AfterSalesReview command) {
         return caseSupport.write(reviewer, "ReviewAfterSales", key, command, AfterSalesCase.class, tx -> {
             var after = tx.get(AfterSalesCase.class, command.afterSalesId());
             authorizeReviewer(tx, reviewer, after, after.state().equals("DISPUTED"));
@@ -144,7 +145,7 @@ public final class AfterSalesCases {
             authorizeReviewer(tx, reviewer, current, decisionEntry.actorRole().equals("PLATFORM"));
         });
     }
-    public AfterSalesCase dispute(Actor buyer, String key, Commands.AfterSalesDispute command) {
+    public AfterSalesCase dispute(Actor buyer, String key, ScalarRequests.AfterSalesDispute command) {
         return caseSupport.write(buyer, "DisputeAfterSales", key, command, AfterSalesCase.class,
                 tx -> caseSupport.owner(buyer, tx.get(AfterSalesCase.class, command.afterSalesId())), tx -> {
                     caseSupport.lockActiveUser(tx, buyer);
@@ -159,7 +160,7 @@ public final class AfterSalesCases {
                     return next;
                 });
     }
-    public AfterSalesCase withdraw(Actor buyer, String key, Commands.AfterSalesId command) {
+    public AfterSalesCase withdraw(Actor buyer, String key, ScalarRequests.AfterSalesId command) {
         return caseSupport.write(buyer, "WithdrawAfterSales", key, command, AfterSalesCase.class,
                 tx -> caseSupport.owner(buyer, tx.get(AfterSalesCase.class, command.afterSalesId())), tx -> {
                     caseSupport.lockActiveUser(tx, buyer);
@@ -176,7 +177,7 @@ public final class AfterSalesCases {
                     return next;
                 });
     }
-    public AfterSalesCase returnGoods(Actor buyer, String key, Commands.ReturnGoods command) {
+    public AfterSalesCase returnGoods(Actor buyer, String key, ScalarRequests.ReturnGoods command) {
         return caseSupport.write(buyer, "SubmitReturnShipment", key, command, AfterSalesCase.class,
                 tx -> caseSupport.owner(buyer, tx.get(AfterSalesCase.class, command.afterSalesId())), tx -> {
                     caseSupport.lockActiveUser(tx, buyer);
@@ -190,7 +191,7 @@ public final class AfterSalesCases {
                     return next;
                 });
     }
-    public AfterSalesCase inspect(Actor returnInspector, String key, Commands.ReturnInspect command) {
+    public AfterSalesCase inspect(Actor returnInspector, String key, ScalarRequests.ReturnInspect command) {
         return caseSupport.write(returnInspector, "InspectReturnedGoods", key, command, AfterSalesCase.class, tx -> {
             var after = tx.get(AfterSalesCase.class, command.afterSalesId());
             caseSupport.merchant(tx, returnInspector, after.merchantId(), "merchant.aftersales.review");
@@ -208,7 +209,7 @@ public final class AfterSalesCases {
             return next;
         });
     }
-    public RefundOrder requestRefund(Actor refundRequester, String key, Commands.AfterSalesId command) {
+    public RefundOrder requestRefund(Actor refundRequester, String key, ScalarRequests.AfterSalesId command) {
         return caseSupport.write(refundRequester, "RequestRefund", key, command, RefundOrder.class, tx -> {
             var after = tx.get(AfterSalesCase.class, command.afterSalesId());
             if (caseSupport.hasMerchantPermission(tx, refundRequester, after.merchantId(), "merchant.refund.request")) {
@@ -244,7 +245,7 @@ public final class AfterSalesCases {
             return refund;
         });
     }
-    public RefundOrder resolveLatePayment(Actor financeOperator, String key, Commands.LatePaymentRefund command) {
+    public RefundOrder resolveLatePayment(Actor financeOperator, String key, ScalarRequests.LatePaymentRefund command) {
         return caseSupport.write(financeOperator, "ReverseLatePayment", key, command, RefundOrder.class,
                 tx -> caseSupport.platform(tx, financeOperator, "platform.payment.verify"), tx -> {
                     Checks.text(command.reason(), "REASON", 1000);
@@ -271,9 +272,9 @@ public final class AfterSalesCases {
                     return refund;
                 });
     }
-    public RefundOrder confirmRefund(Actor refundApprover, String key, Commands.RefundConfirm command) {
-        Commands.RefundConfirm normalized = command != null && command.externalReference() != null
-                ? new Commands.RefundConfirm(command.refundId(), command.externalReference().trim(),
+    public RefundOrder confirmRefund(Actor refundApprover, String key, ScalarRequests.RefundConfirm command) {
+        ScalarRequests.RefundConfirm normalized = command != null && command.externalReference() != null
+                ? new ScalarRequests.RefundConfirm(command.refundId(), command.externalReference().trim(),
                         command.amountCents(),
                         command.refundedAt())
                 : command;

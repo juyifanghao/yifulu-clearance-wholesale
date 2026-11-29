@@ -1,4 +1,6 @@
 package com.yifulu.market.trigger;
+import com.yifulu.market.api.dto.DedicatedRequests;
+import com.yifulu.market.api.dto.ScalarRequests;
 
 import com.yifulu.market.api.Transport.*;
 import com.yifulu.market.api.dto.HttpData;
@@ -91,18 +93,6 @@ public final class ApiRouter {
         this.logistics = service;
     }
 
-    public record PaymentReference(String paymentId) {}
-
-    public record RefundReference(String refundId) {}
-
-    public record AbnormalRefundResolution(
-            String refundId, String offlineReference, long amountCents, Instant refundedAt) {}
-
-    public record ReencryptPiiRequest(Integer batchLimit) {}
-
-    /** 仅演示：outcome=SUCCESS|CLOSED|FAIL|PAYERROR。 */
-    public record SimulatedPayment(String paymentId, String outcome) {}
-
     private final Map<String, CommandSpec<?>> handlers = new LinkedHashMap<>();
     private final LruRateLimiter authIpLimits;
     private final LruRateLimiter authAccountLimits;
@@ -118,10 +108,6 @@ public final class ApiRouter {
     private final LruRateLimiter reconcileIpLimits;
     private final LruRateLimiter.SlidingFailureBucket pickupActorFailures;
     private final LruRateLimiter.SlidingFailureBucket pickupIpFailures;
-
-    public record Credentials(String login, String password) {}
-
-    public record WechatCode(String code) {}
 
     public ApiRouter(CaseSupport s, IdentityCases identity, FulfillmentCases fulfillment, EvidenceCases evidenceCases,
             QueryFacade queries, ReliabilityJobs jobs, CommandCatalog catalog) {
@@ -355,7 +341,7 @@ public final class ApiRouter {
                 String verifiedSupplierId = authenticateSupplierWithProtection(ipKey, supplierId, supplierKey);
                 actorId = "supplier:" + verifiedSupplierId;
                 supplierShipLimits.acquire("sup:" + verifiedSupplierId, SUPPLIER_ID_LIMIT_PER_MIN);
-                var payload = caseSupport.codec.decode(request.body(), Commands.SupplierApiShip.class);
+                var payload = caseSupport.codec.decode(request.body(), ScalarRequests.SupplierApiShip.class);
                 var shipment = fulfillment.supplierApiShip(verifiedSupplierId, supplierKey, payload);
                 return completeSuccess(request, actorId, requestId, startNanos,
                         ok(SpecialContract.SHIP, shipment, requestId));
@@ -365,14 +351,14 @@ public final class ApiRouter {
                 authIpLimits.acquire(ipKey, AUTH_IP_LIMIT_PER_MIN);
                 Object result;
                 if (request.method().equals("POST") && request.path().equals("/api/auth/register")) {
-                    var c = caseSupport.codec.decode(request.body(), Credentials.class);
+                    var c = caseSupport.codec.decode(request.body(), DedicatedRequests.Credentials.class);
                     if (c == null)
                         throw new IllegalArgumentException("Invalid credentials payload");
                     String loginKey = ipKey + "|" + normalizeLoginKey(c.login());
                     authAccountLimits.acquire(loginKey, AUTH_ACCOUNT_LIMIT_PER_MIN);
                     result = identity.register(c.login(), c.password());
                 } else if (request.method().equals("POST") && request.path().equals("/api/auth/login")) {
-                    var c = caseSupport.codec.decode(request.body(), Credentials.class);
+                    var c = caseSupport.codec.decode(request.body(), DedicatedRequests.Credentials.class);
                     if (c == null)
                         throw new IllegalArgumentException("Invalid credentials payload");
                     String normLogin = normalizeLoginKey(c.login());
@@ -380,7 +366,8 @@ public final class ApiRouter {
                     authAccountLimits.acquire(loginKey, AUTH_ACCOUNT_LIMIT_PER_MIN);
                     result = authenticateUserWithProtection(normLogin, c.login(), c.password());
                 } else if (request.method().equals("POST") && request.path().equals("/api/auth/wechat")) {
-                    result = identity.wechat(caseSupport.codec.decode(request.body(), WechatCode.class).code());
+                    result = identity.wechat(
+                            caseSupport.codec.decode(request.body(), DedicatedRequests.WechatCode.class).code());
                 } else if (request.method().equals("POST") && request.path().equals("/api/auth/logout")) {
                     identity.logout(token(request));
                     result = Map.of("loggedOut", true);
@@ -478,26 +465,31 @@ public final class ApiRouter {
                 Object result;
                 switch (request.path()) {
                     case "/api/wechat/simulator/pay" -> {
-                        var c = caseSupport.codec.decode(request.body(), SimulatedPayment.class);
+                        var c = caseSupport.codec.decode(request.body(), DedicatedRequests.SimulatedPayment.class);
                         result = wechat.simulate(actor, c.paymentId(), c.outcome());
                     }
                     case "/api/wechat/prepay" ->
                         result = wechat.prepare(actor,
-                                caseSupport.codec.decode(request.body(), PaymentReference.class).paymentId());
+                                caseSupport.codec.decode(request.body(), DedicatedRequests.PaymentReference.class)
+                                        .paymentId());
                     case "/api/wechat/query" ->
                         result = wechat.query(actor,
-                                caseSupport.codec.decode(request.body(), PaymentReference.class).paymentId());
+                                caseSupport.codec.decode(request.body(), DedicatedRequests.PaymentReference.class)
+                                        .paymentId());
                     case "/api/wechat/close" -> {
                         var closed = wechat.close(actor,
-                                caseSupport.codec.decode(request.body(), PaymentReference.class).paymentId());
+                                caseSupport.codec.decode(request.body(), DedicatedRequests.PaymentReference.class)
+                                        .paymentId());
                         result = closed.ownerId().equals(actor.userId())
                                 ? reads.trade.from(closed)
                                 : reads.trade.forFinance(closed);
                     }
                     case "/api/wechat/refund" -> result = wechat.executeRefund(actor,
-                            caseSupport.codec.decode(request.body(), RefundReference.class).refundId());
+                            caseSupport.codec.decode(request.body(), DedicatedRequests.RefundReference.class)
+                                    .refundId());
                     case "/api/wechat/refund-abnormal-resolve" -> {
-                        var c = caseSupport.codec.decode(request.body(), AbnormalRefundResolution.class);
+                        var c = caseSupport.codec.decode(request.body(),
+                                DedicatedRequests.AbnormalRefundResolution.class);
                         if (c == null)
                             throw new IllegalArgumentException("Missing abnormal refund resolution payload");
                         result = wechat.resolveAbnormalRefund(actor, request.headers().get("idempotency-key"),
@@ -571,7 +563,7 @@ public final class ApiRouter {
                                 reads.trade::from), requestId));
             }
             if (request.method().equals("POST") && request.path().equals("/api/pickup-code/lookup")) {
-                var payload = caseSupport.codec.decode(request.body(), Commands.PickupLookup.class);
+                var payload = caseSupport.codec.decode(request.body(), ScalarRequests.PickupLookup.class);
                 if (payload == null)
                     throw new IllegalArgumentException("Missing pickup lookup payload");
                 String merchantId = fulfillment.verifyPickupAccessForLookup(actor, payload.merchantId());
@@ -599,7 +591,7 @@ public final class ApiRouter {
             if (request.method().equals("POST") && request.path().equals("/api/waybills/issue")) {
                 if (logistics == null)
                     throw new BusinessException("WAYBILL_NOT_CONFIGURED");
-                var payload = caseSupport.codec.decode(request.body(), Commands.WaybillIssue.class);
+                var payload = caseSupport.codec.decode(request.body(), ScalarRequests.WaybillIssue.class);
                 return completeSuccess(request, actorId, requestId, startNanos,
                         ok(SpecialContract.WAYBILL, logistics.issueWaybill(actor, payload), requestId));
             }
@@ -637,7 +629,7 @@ public final class ApiRouter {
                 }
                 Object payload = handler.decodeRequest(caseSupport.codec, request.body());
                 if (cmdName.equals("shipment.pickup")) {
-                    if (!(payload instanceof Commands.Pickup pickupCmd))
+                    if (!(payload instanceof ScalarRequests.Pickup pickupCmd))
                         throw new IllegalArgumentException("Missing pickup payload");
                     String merchantId = fulfillment.verifyPickupAccessForShipment(actor, pickupCmd.shipmentId());
                     HttpData out = executePickupProtected(actor.userId(), request.remoteAddress(), merchantId,
@@ -824,7 +816,8 @@ public final class ApiRouter {
         }
         Integer bodyVal = null;
         if (request.body() != null && !request.body().isBlank()) {
-            ReencryptPiiRequest req = caseSupport.codec.decode(request.body(), ReencryptPiiRequest.class);
+            DedicatedRequests.ReencryptPiiRequest req = caseSupport.codec.decode(request.body(),
+                    DedicatedRequests.ReencryptPiiRequest.class);
             bodyVal = req.batchLimit();
         }
         if (queryVal != null && bodyVal != null && !queryVal.equals(bodyVal)) {

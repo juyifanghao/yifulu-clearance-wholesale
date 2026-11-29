@@ -1,4 +1,5 @@
 package com.yifulu.market.cases;
+import com.yifulu.market.api.dto.ScalarRequests;
 
 import com.yifulu.market.domain.catalog.ClearanceLot;
 import com.yifulu.market.domain.catalog.Listing;
@@ -17,7 +18,7 @@ public final class AppointmentCases {
         this.caseSupport = support;
     }
 
-    public Appointment appointment(Actor buyer, String key, Commands.AppointmentCreate command) {
+    public Appointment appointment(Actor buyer, String key, ScalarRequests.AppointmentCreate command) {
         return caseSupport.write(buyer, "RequestViewingAppointment", key, command, Appointment.class, tx -> {
         }, tx -> {
             caseSupport.lockActiveUser(tx, buyer);
@@ -48,7 +49,7 @@ public final class AppointmentCases {
         });
     }
 
-    public Appointment appointmentReply(Actor merchantOperator, String key, Commands.AppointmentReply command) {
+    public Appointment appointmentReply(Actor merchantOperator, String key, ScalarRequests.AppointmentReply command) {
         return caseSupport.write(
                 merchantOperator,
                 "ReplyViewingAppointment",
@@ -72,7 +73,7 @@ public final class AppointmentCases {
                 });
     }
 
-    public Appointment cancelAppointment(Actor actor, String key, Commands.AppointmentId command) {
+    public Appointment cancelAppointment(Actor actor, String key, ScalarRequests.AppointmentId command) {
         return caseSupport.write(
                 actor,
                 "CancelViewingAppointment",

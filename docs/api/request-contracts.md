@@ -10,17 +10,25 @@
 
 这 9 个命令在 `market-api` 的 `CommandRequests` 中定义 HTTP 输入。Trigger 严格解码后构造原有 Case 命令。交付、披露、资产行和阶梯仍调用领域构造器做值校验和规范化。Case 继续对规范化后的命令 JSON 计算回执指纹，业务命令码、actor 和幂等键沿用原路径。
 
-其余 64 个注册入口复用既有请求类型。它们使用标量、时间、标量集合或仅由这些类型组成的嵌套行，例如购物车变更行和对账单行。同形请求继续共享，如报价接受和撤回都用 `Commands.QuoteId`。
+其余 64 个注册入口在 `market-api` 的 `ScalarRequests` 中定义输入。Case 直接接收同一个值，包含购物车变更行和对账单行。暂停和恢复商户共用 `MerchantStatusReason`，报价接受和撤回共用 `QuoteId`，售后撤回与申请退款共用 `AfterSalesId`。该模块仅依赖 `market-types`。
 
-专用 POST 路由中，注册和登录共用 `Credentials`，微信预支付、查询和关单共用 `PaymentReference`。微信登录、支付模拟、退款、异常退款处置和 PII 重加密使用标量输入。供应商发货、提货码核查和面单申请继续使用 `SupplierApiShip`、`PickupLookup`、`WaybillIssue`。微信通知把原始报文交给验签入口。登出、供应商密钥签发及运行后台任务通过路径、会话或请求头取参。
+专用 POST 路由的 7 种纯 HTTP 请求归属 `market-api/DedicatedRequests`。注册和登录共用 `Credentials`，微信预支付、查询和关单共用 `PaymentReference`。微信登录、支付模拟、退款、异常退款处置和 PII 重加密使用标量输入。供应商发货、提货码核查和面单申请与 Case 共享 `ScalarRequests` 中的 `SupplierApiShip`、`PickupLookup`、`WaybillIssue`。微信通知把原始报文交给验签入口。登出、供应商密钥签发及运行后台任务通过路径、会话或请求头取参。
 
 ## 固定的 javaType 和 schema 名称
 
-`CommandSpec.type()` 是路由传给严格解码器的实际 HTTP 类型。`publishedType()` 保留已发布的 Case 类型，导出器据此生成原有 `javaType` 和 OpenAPI 组件引用。例如 `checkout.preview` 仍发布 `com.yifulu.market.cases.Commands$Preview` 和 `#/components/schemas/CommandsPreview`。未来若移动该 Case 类型，须先显式保留这两个已发布标识。客户端继续依赖相同的字段、枚举值、可空标记和组件名。
+每个注册项分别声明解码类和固定的发布名。`type()` 供严格解码，`publishedType()` 提供原 schema 的结构，`publishedName()` 保留原命令后缀。导出器由固定前缀和发布名组合出 `com.yifulu.market.cases.Commands$Preview`、`CommandsPreview` 等标识。两个实际使用 `MerchantStatusReason` 的命令继续分别发布 `MerchantSuspend` 和 `MerchantRestore`。专用路由和嵌套行保留原有 `ApiRouter…`、`Commands…` 组件引用。该兼容承诺涵盖 HTTP、生成客户端和元数据；用反射加载旧 Case 标量类的 JVM 调用者需要迁移。
 
-`CommandRequestContractTest` 递归比对注册请求的字段、类型、集合和枚举，并通过同一 HTTP 路由复用 9 个原 Case 回执。新执行的结算预览还覆盖缺省字段、规范化后的同键重放及修改数量后的幂等冲突。
+## 回放与拒绝矩阵
 
-测试资源 `request-contracts/e347345-checkout-preview.json` 保留了父提交 `e347345` 通过 HTTP 首次执行时的合成请求、幂等键和原始回执。回归测试直接导入这份回执，使用含空白和省略字段的原始请求重放，并用同键修改数量验证 409。
+| 范围 | 历史来源 | 可复核的断言 |
+| --- | --- | --- |
+| 9 个领域映射入口 | `e347345` 真实 HTTP 写入的 9 份合成回执、原始请求与完整响应数据 | 临时目录打开文件库，按原 actor、key 和 wire 重放，逐条比对完整 data，全部回执及指纹保持相等。预览保留空白和省略字段，同键改变数量返回 409 |
+| 同一批 9 个入口的多错输入 | `e347345` 的 27 次 HTTP 观察 | 每个入口分别保留双错、仅修第一处、仅修第二处的 422 错误，见下表 |
+| 64 个标量入口 | `743f401` 的 192 次 HTTP 拒绝及旧发布名 | 按入口比对错类型、修第一字段（单字段改发数组）、未知字段及回执总数，详见 [标量矩阵](../../market-app/src/test/resources/request-contracts/743f401-scalar-errors.csv) |
+| 全部 73 个命令 | 当前公共 HTTP 入口的角色与状态用例 | 首次执行、回放、鉴权和响应字段由 [HTTP 矩阵](command-http-matrix.csv) 及 `check_command_http_matrix.py` 核对 |
+| 旧 73 份独立文件快照 | 本地 `743f401` 公共 HTTP 写入 | 本轮额外回放得到 72 份相同 data，原会话已注销的一份返回 401，73 份库的完整回执列表逐一相等。此项使用本地合成快照 |
+
+`CommandRequestContractTest` 随 `mvn clean verify` 运行。九种历史输入在 [HTTP 样本](../../market-app/src/test/resources/request-contracts/e347345-replay-http.json) 中，配套的[最小文件库](../../market-app/src/test/resources/request-contracts/e347345-replay-store.json)保留九条原回执和鉴权所需的两个商家、一个清仓批次、一个批发报价。所有字段来自合成测试，本地测试密钥加密的商家已还原为明文快照。测试运行时签发临时会话。五个发布产物可用 `python tools/verify.py` 重新导出，再与堆叠基底比较。
 
 ## 多处输入同时无效时的首错
 

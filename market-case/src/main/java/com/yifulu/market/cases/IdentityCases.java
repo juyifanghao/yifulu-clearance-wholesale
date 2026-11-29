@@ -1,4 +1,5 @@
 package com.yifulu.market.cases;
+import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.domain.aftersales.AfterSalesCase;
 import com.yifulu.market.domain.cart.Cart;
 import com.yifulu.market.domain.identity.*;
@@ -131,7 +132,7 @@ public final class IdentityCases {
             return null;
         });
     }
-    public UserAccount grant(Actor actor, String key, Commands.RoleChange cmd) {
+    public UserAccount grant(Actor actor, String key, ScalarRequests.RoleChange cmd) {
         return caseSupport.write(actor, "GrantRoles", key, cmd, UserAccount.class,
                 tx -> caseSupport.role(tx, actor, "ADMIN"), tx -> {
                     require(Set.of("REVIEWER", "FINANCE", "SUPPORT").containsAll(cmd.roles()),
@@ -147,7 +148,7 @@ public final class IdentityCases {
                     return user;
                 });
     }
-    public UserAccount changeStatus(Actor actor, String key, Commands.UserStatusChange cmd) {
+    public UserAccount changeStatus(Actor actor, String key, ScalarRequests.UserStatusChange cmd) {
         return caseSupport.write(actor, "ChangeUserStatus", key, cmd, UserAccount.class,
                 tx -> caseSupport.role(tx, actor, "ADMIN"), tx -> {
                     Checks.text(cmd.reason(), "REASON", 500);
@@ -163,7 +164,7 @@ public final class IdentityCases {
                     return updated;
                 });
     }
-    public UserAccount deleteAccount(Actor actor, String key, Commands.AccountDelete cmd) {
+    public UserAccount deleteAccount(Actor actor, String key, ScalarRequests.AccountDelete cmd) {
         return caseSupport.write(actor, "DeleteAccount", key, cmd, UserAccount.class, tx -> {
         }, tx -> {
             require(cmd != null && "DELETE".equals(cmd.confirmation()), "INVALID_CONFIRMATION");

@@ -2,6 +2,7 @@ package com.yifulu.market.verification;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yifulu.market.api.Transport.Request;
+import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.cases.Commands;
 import com.yifulu.market.domain.catalog.ClearanceLot;
 import com.yifulu.market.domain.catalog.Disclosure;
@@ -11,10 +12,15 @@ import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.domain.wholesale.WholesaleOffer;
 import com.yifulu.market.trigger.ApiRouter;
 import com.yifulu.market.types.CodedEnum;
+import com.yifulu.market.infrastructure.json.RecordJsonCodec;
+import com.yifulu.market.infrastructure.persistence.FileUnitOfWork;
+import java.io.*;
 import java.lang.reflect.*;
+import java.nio.file.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import static com.yifulu.market.verification.CoreVerification.*;
@@ -28,8 +34,8 @@ class CommandRequestContractTest {
             for (var spec : f.commands.commands()) {
                 if (spec.type() != spec.publishedType()) {
                     mapped.add(spec.name());
-                    assertEquals("com.yifulu.market.api.dto", spec.type().getPackageName());
                 }
+                assertEquals("com.yifulu.market.api.dto", spec.type().getPackageName(), spec.name());
                 assertWireShape(spec.publishedType(), spec.type());
             }
             assertEquals(Set.of("merchant.review", "merchant.sellerType", "category.save", "clearance.create",
@@ -74,7 +80,7 @@ class CommandRequestContractTest {
     void allNineHttpRequestsReuseReceiptsWrittenWithTheOriginalCaseCommands() {
         try (var f = new Fixture()) {
             var http = new Http(f);
-            var pending = f.merchantCases.apply(OTHER, f.key(), new Commands.MerchantApply("申请方",
+            var pending = f.merchantCases.apply(OTHER, f.key(), new ScalarRequests.MerchantApply("申请方",
                     f.proof(OTHER, "QUALIFICATION").id(), Set.of("GENERAL")));
             http.replay("merchant.review", REVIEWER, new Commands.MerchantReview(pending.id(), true, "通过", "payee"),
                     f.merchantCases::reviewMerchant);
@@ -183,31 +189,78 @@ class CommandRequestContractTest {
         }
     }
 
+    record HistoricalRequest(String route, String actor, String key, String wire, String receiptId,
+            Map<String, Object> data) {}
+
+    private static InputStream resource(String name) {
+        return Objects
+                .requireNonNull(CommandRequestContractTest.class.getResourceAsStream("/request-contracts/" + name));
+    }
+
     @Test
-    void replaysFrozenHttpReceiptFromE347345AndRejectsChangedQuantity() throws Exception {
-        try (var f = new Fixture();
-                var stream = getClass().getResourceAsStream("/request-contracts/e347345-checkout-preview.json")) {
-            assertNotNull(stream);
-            var sample = (Map<?, ?>) f.json.parse(new String(stream.readAllBytes(), StandardCharsets.UTF_8));
-            var receipt = f.json.convert(sample.get("receipt"), CommandReceipt.class);
-            var key = (String) sample.get("key");
-            var wire = (String) sample.get("wire");
-            f.db.transact(tx -> {
-                tx.save(receipt, -1);
-                return null;
-            });
-            long receipts = f.count(CommandReceipt.class);
+    void replaysAllNineFrozenHttpRequestsFromE347345(@TempDir Path directory) throws Exception {
+        Path store = directory.resolve("business.json");
+        try (var seed = resource("e347345-replay-store.json")) {
+            Files.copy(seed, store);
+        }
+        try (var f = new Fixture(new FileUnitOfWork(store, new RecordJsonCodec()));
+                var stream = resource("e347345-replay-http.json")) {
+            var samples = new ObjectMapper().readValue(stream, HistoricalRequest[].class);
+            var receipts = f.db.readOnly(tx -> tx.query(CommandReceipt.class, Repository.Query.all()));
+            assertEquals(9, receipts.size());
             var http = new Http(f);
-            var data = (Map<?, ?>) http.post("checkout.preview", BUYER, key, wire, 200).get("data");
-            var historical = (Map<?, ?>) f.json.parse(receipt.resultJson());
-            assertEquals(historical.get("id"), data.get("id"));
-            assertEquals(historical.get("totalCents"), data.get("totalCents"));
-            assertEquals(historical.get("delivery"), data.get("delivery"));
-            var changed = wire.replace("\"quantity\":2", "\"quantity\":1");
-            assertNotEquals(wire, changed);
-            assertEquals("IDEMPOTENCY_CONFLICT", http.post("checkout.preview", BUYER, key, changed, 409).get("code"));
-            assertEquals(receipts, f.count(CommandReceipt.class));
-            assertEquals(receipt, f.get(CommandReceipt.class, receipt.id()));
+            var routes = new HashSet<String>();
+            for (var sample : samples) {
+                assertTrue(routes.add(sample.route()));
+                var actor = new Actor(sample.actor());
+                var receipt = f.get(CommandReceipt.class, sample.receiptId());
+                assertEquals(receipt.id(),
+                        f.s.security.hash(actor.userId() + "\n" + receipt.command() + "\n" + sample.key()));
+                var reply = http.post(sample.route(), actor, sample.key(), sample.wire(), 200);
+                assertEquals(f.json.encode(sample.data()), f.json.encode(reply.get("data")), sample.route());
+                if (sample.route().equals("checkout.preview")) {
+                    String changed = sample.wire().replace("\"quantity\":2", "\"quantity\":1");
+                    assertNotEquals(sample.wire(), changed);
+                    assertEquals("IDEMPOTENCY_CONFLICT",
+                            http.post(sample.route(), actor, sample.key(), changed, 409).get("code"));
+                }
+            }
+            assertEquals(Set.of("merchant.review", "merchant.sellerType", "category.save", "clearance.create",
+                    "clearance.revise", "wholesale.create", "wholesale.revise", "wholesale.reprice",
+                    "checkout.preview"), routes);
+            assertEquals(receipts, f.db.readOnly(tx -> tx.query(CommandReceipt.class, Repository.Query.all())));
+        }
+    }
+
+    @Test
+    void scalarCommandsKeepTheirHistoricalFirstErrorsAndPublishedNames() throws Exception {
+        try (var f = new Fixture();
+                var stream = resource("743f401-scalar-errors.csv");
+                var reader = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8))) {
+            var http = new Http(f);
+            long before = f.count(CommandReceipt.class);
+            var routes = new HashSet<String>();
+            for (var row : reader.lines().skip(1).toList()) {
+                var cells = row.split(",");
+                assertTrue(routes.add(cells[0]));
+                var spec = f.commands.commands().stream().filter(value -> value.name().equals(cells[0])).findFirst()
+                        .orElseThrow();
+                assertEquals(cells[1], spec.publishedName());
+                var fields = spec.type().getRecordComponents();
+                var invalid = new LinkedHashMap<String, Object>();
+                for (var field : fields) {
+                    boolean isBoolean = field.getType() == boolean.class || field.getType() == Boolean.class;
+                    invalid.put(field.getName(), isBoolean ? 1 : true);
+                }
+                http.rejected(spec.name(), f.json.encode(invalid), cells[2]);
+                invalid.put(fields[0].getName(), fields[0].getType() == String.class ? "placeholder" : null);
+                http.rejected(spec.name(), fields.length > 1 ? f.json.encode(invalid) : "[]", cells[3]);
+                http.rejected(spec.name(), "{\"unknownWireField\":true}", cells[4]);
+            }
+            assertEquals(64, routes.size());
+            assertEquals(f.commands.commands().stream().filter(spec -> spec.type() == spec.publishedType())
+                    .map(spec -> spec.name()).collect(java.util.stream.Collectors.toSet()), routes);
+            assertEquals(before, f.count(CommandReceipt.class));
         }
     }
 
