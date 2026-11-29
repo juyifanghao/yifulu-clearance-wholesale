@@ -1,14 +1,17 @@
 package com.yifulu.market.infrastructure.json;
 
 import com.yifulu.market.domain.cart.model.aggregate.Cart;
+import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.fulfillment.model.aggregate.WechatShippingSync;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.operations.model.aggregate.Records;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
 import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
 import com.yifulu.market.domain.trade.model.aggregate.CheckoutQuote;
+import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.domain.trade.model.entity.OrderLine;
 import com.yifulu.market.domain.trade.model.valobj.RefundBudget;
+import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
 import java.util.*;
 import java.util.function.UnaryOperator;
 
@@ -29,6 +32,10 @@ public final class SnapshotUpcasters {
         return builder()
                 .register(Cart.Item.class, renameField("offerId", "listingId"))
                 .register(CheckoutQuote.class, defaultField("fromCart", Boolean.FALSE))
+                .register(CheckoutQuote.class, defaultField("sellerType", ""))
+                .register(TradeOrder.class, defaultField("sellerType", ""))
+                .register(WholesaleOffer.class, clearWarehouseResiduals())
+                .register(ClearanceLot.class, clearWarehouseResiduals())
                 .register(InventoryItem.class, defaultField("refundRestockQuota", Integer.valueOf(0)))
                 .register(RefundBudget.class, defaultField("unshippedRefundedQty", Map.of()))
                 .register(RefundBudget.class, defaultField("inTransitRefundedQty", Map.of()))
@@ -122,6 +129,28 @@ public final class SnapshotUpcasters {
             }
             var migrated = new LinkedHashMap<>(map);
             migrated.put(fieldName, defaultValue);
+            return migrated;
+        };
+    }
+
+    private static UnaryOperator<Map<String, Object>> clearWarehouseResiduals() {
+        return map -> {
+            Object rawMode = map.get("fulfillmentMode");
+            boolean isWarehouse = rawMode == null || "COMPANY_WAREHOUSE".equals(String.valueOf(rawMode));
+            Object rawSupplier = map.get("supplierId");
+            boolean emptySupplier = rawSupplier == null || String.valueOf(rawSupplier).isBlank();
+            if (!isWarehouse || !emptySupplier) {
+                return map;
+            }
+            Object rawSku = map.get("supplierSkuCode");
+            Object rawCost = map.get("supplierCostCents");
+            boolean hasResidualSku = rawSku instanceof String skuStr && !skuStr.isBlank();
+            if (!hasResidualSku && rawCost == null) {
+                return map;
+            }
+            var migrated = new LinkedHashMap<>(map);
+            migrated.put("supplierSkuCode", "");
+            migrated.put("supplierCostCents", null);
             return migrated;
         };
     }

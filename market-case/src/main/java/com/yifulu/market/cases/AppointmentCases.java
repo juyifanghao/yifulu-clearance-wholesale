@@ -3,10 +3,14 @@ import com.yifulu.market.api.dto.ScalarRequests;
 
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.catalog.model.aggregate.Listing;
+import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
+import com.yifulu.market.domain.merchant.model.aggregate.Supplier;
 import com.yifulu.market.domain.operations.model.aggregate.Records.Appointment;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
+import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
+import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Checks;
 import java.util.Set;
 import static com.yifulu.market.types.BusinessException.require;
@@ -32,10 +36,23 @@ public final class AppointmentCases {
                     caseSupport.lockActiveUser(tx, buyer);
                     caseSupport.requireSceneEnabled("CLEARANCE");
                     var lot = tx.get(ClearanceLot.class, command.lotId());
-                    tx.get(Listing.class, lot.id()).purchasable();
+                    var listing = tx.get(Listing.class, lot.id());
+                    listing.purchasable();
                     var merchant = tx.get(Merchant.class, lot.merchantId());
                     merchant.sell(lot.category());
                     caseSupport.requireSellerTypeAllowed(merchant.sellerType());
+                    caseSupport.requireCategory(tx, lot.category(), "CLEARANCE");
+                    if (lot.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP) {
+                        var supplier = tx.find(Supplier.class, lot.supplierId())
+                                .orElseThrow(() -> new BusinessException("SUPPLIER_DISABLED"));
+                        require(supplier.merchantId().equals(lot.merchantId()) && supplier.active(),
+                                "SUPPLIER_DISABLED");
+                    }
+                    var stock = tx.get(InventoryItem.class, listing.stockId());
+                    require(stock.available() > 0,
+                            lot.saleMode().equals("TAKE_ALL") && stock.sold() > 0
+                                    ? "LOT_ALREADY_SOLD"
+                                    : "OUT_OF_STOCK");
                     require(caseSupport.now().isBefore(lot.expiresAt()), "LISTING_EXPIRED");
                     require(
                             command.requestedAt().isAfter(caseSupport.now())
@@ -60,6 +77,16 @@ public final class AppointmentCases {
                     caseSupport.owner(buyer, committed);
                     caseSupport.requireSceneEnabled("CLEARANCE");
                     caseSupport.requireSellerTypeAllowed(tx.get(Merchant.class, committed.merchantId()).sellerType());
+                    var committedLot = tx.find(ClearanceLot.class, committed.lotId());
+                    if (committedLot.isPresent()) {
+                        caseSupport.requireCategory(tx, committedLot.get().category(), "CLEARANCE");
+                        if (committedLot.get().fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP) {
+                            var supplier = tx.find(Supplier.class, committedLot.get().supplierId())
+                                    .orElseThrow(() -> new BusinessException("SUPPLIER_DISABLED"));
+                            require(supplier.merchantId().equals(committedLot.get().merchantId()) && supplier.active(),
+                                    "SUPPLIER_DISABLED");
+                        }
+                    }
                 });
     }
 

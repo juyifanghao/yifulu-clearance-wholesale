@@ -163,6 +163,8 @@ const enums = {
     MERCHANT_INACTIVE: "店铺暂停接单",
     SCENE_NOT_ENABLED: "当前板块暂未开放",
     SELLER_TYPE_NOT_ENABLED: "当前卖家类型暂未开放",
+    CATEGORY_NOT_ALLOWED: "商品类目已停用",
+    SUPPLIER_DISABLED: "供货渠道暂停服务",
     OUT_OF_STOCK: "超出库存",
     MIXED_THRESHOLD_NOT_MET: "未达混批门槛",
     BELOW_MINIMUM: "未达到起批量",

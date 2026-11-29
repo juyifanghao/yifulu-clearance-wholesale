@@ -176,7 +176,8 @@ public final class ListingLifecycleCases {
                             command.supplierCostCents());
                     tx.claim(
                             "merchantSku",
-                            caseSupport.security.hash(command.merchantId() + ":" + command.skuCode()),
+                            caseSupport.security.hash(
+                                    offer.merchantId() + ":" + offer.skuCode().strip().toUpperCase(Locale.ROOT)),
                             offer.id());
                     tx.save(offer, -1);
                     tx.save(
@@ -221,6 +222,20 @@ public final class ListingLifecycleCases {
             if (command.approve()) {
                 caseSupport.requireSceneEnabled(listing.scene());
                 caseSupport.requireSellerTypeAllowed(tx.get(Merchant.class, listing.merchantId()).sellerType());
+                if (listing.scene().equals("CLEARANCE")) {
+                    var lot = tx.find(ClearanceLot.class, listing.targetId());
+                    if (lot.isPresent()) {
+                        caseSupport.requireCategory(tx, lot.get().category(), "CLEARANCE");
+                        validateSupplier(tx, listing.merchantId(), lot.get().fulfillmentMode(), lot.get().supplierId());
+                    }
+                } else {
+                    var offer = tx.find(WholesaleOffer.class, listing.targetId());
+                    if (offer.isPresent()) {
+                        caseSupport.requireCategory(tx, offer.get().category(), "WHOLESALE");
+                        validateSupplier(tx, listing.merchantId(), offer.get().fulfillmentMode(),
+                                offer.get().supplierId());
+                    }
+                }
             }
         }, tx -> {
             var listingPeek = tx.get(Listing.class, command.listingId());
@@ -237,6 +252,20 @@ public final class ListingLifecycleCases {
                     : tx.get(WholesaleOffer.class, listing.targetId());
             long current = ((Aggregate) content).version();
             require(current == command.expectedContentVersion(), "CONTENT_VERSION_CONFLICT");
+            if (command.approve()) {
+                if (listing.scene().equals("CLEARANCE")) {
+                    var lot = (ClearanceLot) content;
+                    merchant.sell(lot.category());
+                    caseSupport.requireCategory(tx, lot.category(), "CLEARANCE");
+                    require(caseSupport.now().isBefore(lot.expiresAt()), "LISTING_EXPIRED");
+                    validateSupplier(tx, listing.merchantId(), lot.fulfillmentMode(), lot.supplierId());
+                } else {
+                    var offer = (WholesaleOffer) content;
+                    merchant.sell(offer.category());
+                    caseSupport.requireCategory(tx, offer.category(), "WHOLESALE");
+                    validateSupplier(tx, listing.merchantId(), offer.fulfillmentMode(), offer.supplierId());
+                }
+            }
             var next = listing.review(command.approve(), command.reason(), current, caseSupport.now());
             tx.save(next, listing.version());
             caseSupport.recordReview(
@@ -285,15 +314,43 @@ public final class ListingLifecycleCases {
                     listing.scene().equals("CLEARANCE") ? "merchant.clearance.edit" : "merchant.wholesale.edit");
             caseSupport.requireSceneEnabled(listing.scene());
             caseSupport.requireSellerTypeAllowed(merchant.sellerType());
+            if (listing.scene().equals("CLEARANCE")) {
+                var lot = tx.find(ClearanceLot.class, listing.targetId());
+                if (lot.isPresent()) {
+                    caseSupport.requireCategory(tx, lot.get().category(), "CLEARANCE");
+                    validateSupplier(tx, listing.merchantId(), lot.get().fulfillmentMode(), lot.get().supplierId());
+                }
+            } else {
+                var offer = tx.find(WholesaleOffer.class, listing.targetId());
+                if (offer.isPresent()) {
+                    caseSupport.requireCategory(tx, offer.get().category(), "WHOLESALE");
+                    validateSupplier(tx, listing.merchantId(), offer.get().fulfillmentMode(), offer.get().supplierId());
+                }
+            }
         }, tx -> {
             var listingPeek = tx.get(Listing.class, command.listingId());
-            tx.getForUpdate(InventoryItem.class, listingPeek.stockId());
+            var stock = tx.getForUpdate(InventoryItem.class, listingPeek.stockId());
             var listing = tx.getForUpdate(Listing.class, command.listingId());
             caseSupport.requireSceneEnabled(listing.scene());
-            caseSupport.requireSellerTypeAllowed(tx.get(Merchant.class, listing.merchantId()).sellerType());
-            long version = listing.scene().equals("CLEARANCE")
-                    ? tx.get(ClearanceLot.class, listing.targetId()).version()
-                    : tx.get(WholesaleOffer.class, listing.targetId()).version();
+            var merchant = tx.get(Merchant.class, listing.merchantId());
+            require(merchant.state().equals("ACTIVE"), "MERCHANT_NOT_ACTIVE");
+            caseSupport.requireSellerTypeAllowed(merchant.sellerType());
+            long version;
+            if (listing.scene().equals("CLEARANCE")) {
+                var lot = tx.get(ClearanceLot.class, listing.targetId());
+                merchant.sell(lot.category());
+                caseSupport.requireCategory(tx, lot.category(), "CLEARANCE");
+                require(caseSupport.now().isBefore(lot.expiresAt()), "LISTING_EXPIRED");
+                require(!lot.saleMode().equals("TAKE_ALL") || stock.sold() == 0, "LOT_ALREADY_SOLD");
+                validateSupplier(tx, listing.merchantId(), lot.fulfillmentMode(), lot.supplierId());
+                version = lot.version();
+            } else {
+                var offer = tx.get(WholesaleOffer.class, listing.targetId());
+                merchant.sell(offer.category());
+                caseSupport.requireCategory(tx, offer.category(), "WHOLESALE");
+                validateSupplier(tx, listing.merchantId(), offer.fulfillmentMode(), offer.supplierId());
+                version = offer.version();
+            }
             var next = listing.resubmit(version);
             tx.save(next, listing.version());
             caseSupport.emit(tx, actor, "ListingResubmitted", next);
@@ -313,6 +370,8 @@ public final class ListingLifecycleCases {
                     var merchant = caseSupport.merchant(tx, actor, offer.merchantId(), "merchant.wholesale.edit");
                     caseSupport.requireSceneEnabled("WHOLESALE");
                     caseSupport.requireSellerTypeAllowed(merchant.sellerType());
+                    caseSupport.requireCategory(tx, offer.category(), "WHOLESALE");
+                    validateSupplier(tx, offer.merchantId(), offer.fulfillmentMode(), offer.supplierId());
                 },
                 tx -> {
                     caseSupport.requireSceneEnabled("WHOLESALE");
@@ -321,7 +380,11 @@ public final class ListingLifecycleCases {
                     var listing = tx.getForUpdate(Listing.class, command.offerId());
                     var old = tx.getForUpdate(WholesaleOffer.class, command.offerId());
                     require(old.version() == command.expectedVersion(), "VERSION_CONFLICT");
-                    caseSupport.requireSellerTypeAllowed(tx.get(Merchant.class, old.merchantId()).sellerType());
+                    var merchant = tx.get(Merchant.class, old.merchantId());
+                    merchant.sell(old.category());
+                    caseSupport.requireSellerTypeAllowed(merchant.sellerType());
+                    caseSupport.requireCategory(tx, old.category(), "WHOLESALE");
+                    validateSupplier(tx, old.merchantId(), old.fulfillmentMode(), old.supplierId());
                     var next = old.reprice(command.minOrderQty(), command.purchaseStep(), command.tiers());
                     tx.save(next, old.version());
                     tx.save(
@@ -354,6 +417,7 @@ public final class ListingLifecycleCases {
                     var merchant = caseSupport.merchant(tx, actor, lot.merchantId(), "merchant.clearance.edit");
                     caseSupport.requireSceneEnabled("CLEARANCE");
                     caseSupport.requireSellerTypeAllowed(merchant.sellerType());
+                    caseSupport.requireCategory(tx, lot.category(), "CLEARANCE");
                 },
                 tx -> {
                     caseSupport.requireSceneEnabled("CLEARANCE");
@@ -365,6 +429,7 @@ public final class ListingLifecycleCases {
                     var merchant = tx.get(Merchant.class, old.merchantId());
                     merchant.sell(old.category());
                     caseSupport.requireSellerTypeAllowed(merchant.sellerType());
+                    caseSupport.requireCategory(tx, old.category(), "CLEARANCE");
                     require(!listing.state().equals("PUBLISHED"), "SUSPEND_BEFORE_REVISION");
                     require(stock.reserved() == 0, "RESERVED_LOT_CANNOT_CHANGE");
                     require(!old.saleMode().equals("TAKE_ALL") || stock.sold() == 0, "LOT_ALREADY_SOLD");
@@ -376,12 +441,16 @@ public final class ListingLifecycleCases {
                     String resolvedSupplier = command.supplierId() == null
                             ? (resolvedMode == FulfillmentMode.COMPANY_WAREHOUSE ? "" : old.supplierId())
                             : command.supplierId().strip();
-                    String resolvedSku = command.supplierSkuCode() == null
-                            ? old.supplierSkuCode()
-                            : command.supplierSkuCode().strip();
-                    Long resolvedCost = command.supplierCostCents() == null
-                            ? old.supplierCostCents()
-                            : command.supplierCostCents();
+                    String resolvedSku = resolvedMode == FulfillmentMode.COMPANY_WAREHOUSE
+                            ? (command.supplierSkuCode() == null ? "" : command.supplierSkuCode().strip())
+                            : (command.supplierSkuCode() == null
+                                    ? old.supplierSkuCode()
+                                    : command.supplierSkuCode().strip());
+                    Long resolvedCost = resolvedMode == FulfillmentMode.COMPANY_WAREHOUSE
+                            ? command.supplierCostCents()
+                            : (command.supplierCostCents() == null
+                                    ? old.supplierCostCents()
+                                    : command.supplierCostCents());
                     validateSupplier(tx, old.merchantId(), resolvedMode, resolvedSupplier);
                     var next = new ClearanceLot(
                             old.id(),
@@ -432,6 +501,7 @@ public final class ListingLifecycleCases {
                     var merchant = caseSupport.merchant(tx, actor, offer.merchantId(), "merchant.wholesale.edit");
                     caseSupport.requireSceneEnabled("WHOLESALE");
                     caseSupport.requireSellerTypeAllowed(merchant.sellerType());
+                    caseSupport.requireCategory(tx, offer.category(), "WHOLESALE");
                 },
                 tx -> {
                     caseSupport.requireSceneEnabled("WHOLESALE");
@@ -443,6 +513,7 @@ public final class ListingLifecycleCases {
                     var merchant = tx.get(Merchant.class, old.merchantId());
                     merchant.sell(old.category());
                     caseSupport.requireSellerTypeAllowed(merchant.sellerType());
+                    caseSupport.requireCategory(tx, old.category(), "WHOLESALE");
                     require(!listing.state().equals("PUBLISHED"), "SUSPEND_BEFORE_REVISION");
                     caseSupport.validation.productImages(tx, actor, command.images());
                     FulfillmentMode resolvedMode = command.fulfillmentMode() == null
@@ -482,7 +553,7 @@ public final class ListingLifecycleCases {
                 });
     }
 
-    private void validateSupplier(Repository tx, String merchantId, FulfillmentMode fulfillmentMode,
+    private void validateSupplier(ReadRepository tx, String merchantId, FulfillmentMode fulfillmentMode,
             String supplierId) {
         FulfillmentMode mode = fulfillmentMode == null ? FulfillmentMode.COMPANY_WAREHOUSE : fulfillmentMode;
         if (mode == FulfillmentMode.SUPPLIER_DROPSHIP) {

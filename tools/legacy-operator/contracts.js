@@ -5565,6 +5565,9 @@ window.MARKET_CONTRACTS = {
         "scene": {
           "type": "string"
         },
+        "sellerType": {
+          "type": "string"
+        },
         "shipped": {
           "additionalProperties": {
             "format": "int32",
@@ -5602,7 +5605,8 @@ window.MARKET_CONTRACTS = {
         "received",
         "refundBudget",
         "createdAt",
-        "expiresAt"
+        "expiresAt",
+        "sellerType"
       ],
       "type": "object"
     },
@@ -6271,6 +6275,9 @@ window.MARKET_CONTRACTS = {
         "scene": {
           "type": "string"
         },
+        "sellerType": {
+          "type": "string"
+        },
         "shipped": {
           "additionalProperties": {
             "format": "int32",
@@ -6308,7 +6315,8 @@ window.MARKET_CONTRACTS = {
         "received",
         "refundBudget",
         "createdAt",
-        "expiresAt"
+        "expiresAt",
+        "sellerType"
       ],
       "type": "object"
     },

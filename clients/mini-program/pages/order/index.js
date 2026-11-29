@@ -432,7 +432,7 @@ Page({
           ? (invEntry.reason && invEntry.reason.message) ||
             "电子发票状态加载失败，请点击重试"
           : "";
-      let merchantSellerType = "";
+      let merchantSellerType = (o && o.sellerType) || "";
       let shopServicePhone = "";
       if (o && o.merchantId) {
         try {
@@ -440,11 +440,13 @@ Page({
             "/api/shops/" + encodeURIComponent(o.merchantId),
           );
           if (shop) {
-            merchantSellerType = shop.sellerType || "";
+            if (!merchantSellerType) {
+              merchantSellerType = shop.sellerType || "";
+            }
             shopServicePhone = shop.servicePhone || "";
           }
         } catch (ignored) {
-          merchantSellerType = "";
+          // keep snapshotted o.sellerType when storefront lookup is unavailable
         }
       }
       const simulator = Boolean(

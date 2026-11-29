@@ -152,6 +152,7 @@ export interface CartMixedProgress {
   shortfall: number;
   satisfied: boolean;
   waiveSkuMinimum: boolean;
+  skuMinimumWaived?: boolean;
   quantityUnit?: string;
   unitConflict?: boolean;
 }
@@ -223,7 +224,9 @@ export interface CheckoutLinePricing {
   unitPriceCents: number;
   goodsCents: number;
   mixedGroupId?: string;
+  waiveSkuMinimum?: boolean;
   waivedSkuMinimum?: boolean;
+  explanation?: string;
   explain?: string;
 }
 
@@ -311,6 +314,7 @@ export interface BuyerOrder {
   };
   createdAt?: string;
   expiresAt?: string;
+  sellerType?: string;
 }
 
 export interface BuyerShipment {

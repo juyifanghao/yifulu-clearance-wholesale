@@ -1,13 +1,11 @@
 package com.yifulu.market.cases;
 
-import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.trade.model.entity.OrderLine;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
-import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
 import java.util.*;
 
 /** Supplier dispatch changes committed with the payment or refund that triggered them. */
@@ -35,13 +33,7 @@ final class SupplierDispatchSettlement {
             tx.claim("orderSupplierDispatch", claimKey, dispatchId);
             var dispatchLines = new ArrayList<FulfillmentDispatch.DispatchLine>();
             for (var line : entry.getValue()) {
-                Long cost = line.supplierCostCents() != null
-                        ? line.supplierCostCents()
-                        : (order.scene().equals("CLEARANCE")
-                                ? tx.find(ClearanceLot.class, line.stockId()).map(ClearanceLot::supplierCostCents)
-                                        .orElse(null)
-                                : tx.find(WholesaleOffer.class, line.stockId()).map(WholesaleOffer::supplierCostCents)
-                                        .orElse(null));
+                Long cost = line.supplierCostCents();
                 dispatchLines.add(new FulfillmentDispatch.DispatchLine(
                         line.lineId(), line.listingId(), line.title(), line.supplierSkuCode(), line.quantity(), cost));
             }

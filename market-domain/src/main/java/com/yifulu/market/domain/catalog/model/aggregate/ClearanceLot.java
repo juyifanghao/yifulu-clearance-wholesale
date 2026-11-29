@@ -32,7 +32,10 @@ public record ClearanceLot(String id, long version, String merchantId, String ti
         require(Set.of("PIECE", "TAKE_ALL").contains(saleMode), "INVALID_SALE_MODE");
         assets = List.copyOf(assets);
         require(!assets.isEmpty() && assets.size() <= 100, "INVALID_ASSET_LINES");
-        require(assets.stream().map(AssetLine::assetRef).distinct().count() == assets.size(), "DUPLICATE_ASSET");
+        require(assets.stream()
+                .map(asset -> asset.assetRef().strip().toUpperCase(Locale.ROOT))
+                .distinct()
+                .count() == assets.size(), "DUPLICATE_ASSET");
         require(!saleMode.equals("PIECE") || assets.size() == 1, "PIECE_REQUIRES_HOMOGENEOUS_ASSET");
         Checks.amount(unitOrLotPriceCents);
         require(unitOrLotPriceCents > 0, "PRICE_MUST_BE_POSITIVE");
@@ -51,6 +54,8 @@ public record ClearanceLot(String id, long version, String merchantId, String ti
             require(!deliveryMethods.contains(DeliveryMethod.PICKUP), "DROPSHIP_PICKUP_NOT_SUPPORTED");
         } else {
             require(supplierId.isEmpty(), "WAREHOUSE_SUPPLIER_NOT_ALLOWED");
+            require(supplierSkuCode.isEmpty(), "WAREHOUSE_SUPPLIER_NOT_ALLOWED");
+            require(supplierCostCents == null, "WAREHOUSE_SUPPLIER_NOT_ALLOWED");
         }
         if (supplierCostCents != null)
             Checks.amount(supplierCostCents);

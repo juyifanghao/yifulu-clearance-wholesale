@@ -1303,6 +1303,7 @@ export interface FinanceOrderResponseDTO {
   received: Record<string, number>;
   refundBudget: RefundBudgetResponseDTO;
   scene: string;
+  sellerType: string;
   shipped: Record<string, number>;
   state: string;
   totalCents: number;
@@ -1472,6 +1473,7 @@ export interface TradeOrderResponseDTO {
   received: Record<string, number>;
   refundBudget: RefundBudgetResponseDTO;
   scene: string;
+  sellerType: string;
   shipped: Record<string, number>;
   state: string;
   totalCents: number;

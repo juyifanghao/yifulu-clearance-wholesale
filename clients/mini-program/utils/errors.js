@@ -42,7 +42,10 @@ const MESSAGES = {
   LOT_ALREADY_SOLD: "该清仓批次已售罄",
   MERCHANT_NOT_ACTIVE: "该店铺暂停接单",
   INVALID_MERCHANT_STATE: "该店铺暂不可交易",
-  CATEGORY_NOT_ALLOWED: "该店铺暂未开通此类目",
+  CATEGORY_NOT_ALLOWED: "该商品类目暂未开放交易",
+  SUPPLIER_DISABLED: "该商品供货渠道暂停服务，暂不可购买",
+  PC_STOREFRONT_DISABLED: "网页端买家商城暂未开放，请使用微信小程序选购",
+  QUOTE_BELOW_MIN_UNIT_PRICE: "议价总金额折算单价不能低于 0.01 元",
   CLEARANCE_DIRECT_BUY_ONLY: "清仓商品请直接下单",
   CART_LIMIT: "进货车已满（最多 100 款），请先清理",
   INVALID_CART_BATCH: "进货车信息已更新，请刷新重试",
@@ -203,7 +206,7 @@ function fromResponse(status, body) {
   error.requestId = value.requestId || "";
   error.ref = code + (error.requestId ? " · " + error.requestId : "");
   error.loginRequired = status === 401 && code !== "INVALID_CREDENTIALS";
-  error.forbidden = status === 403;
+  error.forbidden = status === 403 && code !== "SUPPLIER_DISABLED";
   return error;
 }
 

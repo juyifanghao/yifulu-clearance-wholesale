@@ -111,7 +111,8 @@ final class TradeResponseMapper {
                 order.received(),
                 from(order.refundBudget()),
                 order.createdAt(),
-                order.expiresAt());
+                order.expiresAt(),
+                order.sellerType());
     }
     FinanceOrderResponseDTO forFinance(TradeOrder order) {
         return new FinanceOrderResponseDTO(
@@ -132,7 +133,8 @@ final class TradeResponseMapper {
                 order.received(),
                 from(order.refundBudget()),
                 order.createdAt(),
-                order.expiresAt());
+                order.expiresAt(),
+                order.sellerType());
     }
 
     private FinanceOrderLineResponseDTO financeLine(String scene, OrderLine line) {

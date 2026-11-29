@@ -62,6 +62,8 @@ public record WholesaleOffer(String id, long version, String merchantId, String 
             require(!deliveryMethods.contains(DeliveryMethod.PICKUP), "DROPSHIP_PICKUP_NOT_SUPPORTED");
         } else {
             require(supplierId.isEmpty(), "WAREHOUSE_SUPPLIER_NOT_ALLOWED");
+            require(supplierSkuCode.isEmpty(), "WAREHOUSE_SUPPLIER_NOT_ALLOWED");
+            require(supplierCostCents == null, "WAREHOUSE_SUPPLIER_NOT_ALLOWED");
         }
         if (supplierCostCents != null)
             Checks.amount(supplierCostCents);
@@ -144,8 +146,12 @@ public record WholesaleOffer(String id, long version, String merchantId, String 
         String resolvedSupplier = nextSupplierId == null
                 ? (resolvedMode == FulfillmentMode.COMPANY_WAREHOUSE ? "" : supplierId)
                 : nextSupplierId.strip();
-        String resolvedSku = nextSupplierSkuCode == null ? supplierSkuCode : nextSupplierSkuCode.strip();
-        Long resolvedCost = nextSupplierCostCents == null ? supplierCostCents : nextSupplierCostCents;
+        String resolvedSku = resolvedMode == FulfillmentMode.COMPANY_WAREHOUSE
+                ? (nextSupplierSkuCode == null ? "" : nextSupplierSkuCode.strip())
+                : (nextSupplierSkuCode == null ? supplierSkuCode : nextSupplierSkuCode.strip());
+        Long resolvedCost = resolvedMode == FulfillmentMode.COMPANY_WAREHOUSE
+                ? nextSupplierCostCents
+                : (nextSupplierCostCents == null ? supplierCostCents : nextSupplierCostCents);
         return new WholesaleOffer(id, version + 1, merchantId, spuId, skuCode, newTitle, category, unit, minOrderQty,
                 purchaseStep, tiers, mixedGroupId, methods, feeCents, newDescription, newImages,
                 newSpecs == null ? specs : newSpecs, resolvedMode, resolvedSupplier, resolvedSku, resolvedCost);
