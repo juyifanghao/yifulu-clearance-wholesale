@@ -420,6 +420,8 @@ export interface PlatformRefundItem {
   requestedBy?: string;
   authorizedBy?: string | null;
   authorizedAt?: string | null;
+  settlementChannel?: string;
+  providerStatus?: string;
 }
 
 export interface PlatformReconciliationItem {

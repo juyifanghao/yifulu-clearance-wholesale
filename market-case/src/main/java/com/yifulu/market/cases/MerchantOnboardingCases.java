@@ -86,15 +86,19 @@ public final class MerchantOnboardingCases {
             }
         }, tx -> {
             var merchant = tx.getForUpdate(Merchant.class, command.merchantId());
+            String normalizedPayee = "";
             if (command.approve()) {
-                Checks.text(command.payeeRef(), "PAYEE_REF", 120);
+                normalizedPayee = Checks.text(command.payeeRef(), "PAYEE_REF", 120);
                 SellerType resolvedType = command.sellerType() == null ? SellerType.MERCHANT : command.sellerType();
                 caseSupport.requireSellerTypeAllowed(resolvedType);
+                tx.claim("merchantPayee",
+                        caseSupport.security.hash(normalizedPayee.toUpperCase(java.util.Locale.ROOT)),
+                        merchant.id());
             }
             var next = merchant.review(
                     command.approve(),
                     command.reason(),
-                    command.payeeRef() == null ? "" : command.payeeRef(),
+                    normalizedPayee,
                     command.sellerType());
             tx.save(next, merchant.version());
             if (command.approve() && tx.find(Storefront.class, merchant.id()).isEmpty()) {

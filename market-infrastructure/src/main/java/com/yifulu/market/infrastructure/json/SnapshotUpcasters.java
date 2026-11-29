@@ -41,11 +41,13 @@ public final class SnapshotUpcasters {
                 .register(RefundBudget.class, defaultField("inTransitRefundedQty", Map.of()))
                 .register(OrderLine.class, defaultField("supplierCostCents", null))
                 .register(RefundOrder.class, defaultField("requestedBy", ""))
+                .register(RefundOrder.class, defaultField("settlementChannel", ""))
+                .register(RefundOrder.class, defaultField("providerStatus", ""))
                 .register(RefundOrder.class, map -> {
                     if (map.get("providerRefundedAt") != null) {
                         return map;
                     }
-                    Object fallback = map.get("confirmedAt");
+                    Object fallback = "SUCCEEDED".equals(map.get("state")) ? map.get("confirmedAt") : null;
                     if (fallback == null && map.containsKey("providerRefundedAt")) {
                         return map;
                     }

@@ -29,9 +29,9 @@ final class PaymentReservationVerification {
         var lateFact = new ScalarRequests.TestPayment(second.id(), second.amountCents(), second.payeeRef(), f.key());
         f.pay.testConfirm(FINANCE, f.key(), lateFact);
         eq(f.get(TradeOrder.class, late.id()).state(), "PAYMENT_EXCEPTION");
-        eq(f.get(StockReservation.class, late.id()).state(), "RESERVED");
+        eq(f.get(StockReservation.class, late.id()).state(), "RELEASED");
         var stock = f.get(InventoryItem.class, offer.id());
-        eq(stock.reserved(), 2);
+        eq(stock.reserved(), 0);
         eq(stock.sold(), 2);
         var refund = f.after.resolveLatePayment(FINANCE, f.key(),
                 new ScalarRequests.LatePaymentRefund(late.id(), "late"));

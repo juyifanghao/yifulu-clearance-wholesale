@@ -872,6 +872,7 @@ public final class Round4TradeAuthVerification {
             Actor buyerA = new Actor(buyerAReg.userId());
             Actor buyerB = new Actor(buyerBReg.userId());
 
+            f.makeSelfOperated();
             var ordersA = new ArrayList<TradeOrder>();
             for (int i = 0; i < 102; i++) {
                 var q = f.checkout.preview(buyerA, f.key(),

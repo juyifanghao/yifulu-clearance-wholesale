@@ -767,6 +767,7 @@ public final class MySqlVerification {
         });
         check("M018_pr56_bank_late_claim_and_5k_reconcile_mysql", () -> {
             try (var f = new CoreVerification.Fixture(db)) {
+                f.makeSelfOperated();
                 var offer = f.offer(1, 1, 10);
                 f.time.value = java.time.Instant.parse("2026-11-25T09:00:00Z");
 

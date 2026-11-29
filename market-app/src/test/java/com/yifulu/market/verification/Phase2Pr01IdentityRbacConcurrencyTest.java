@@ -69,6 +69,7 @@ class Phase2Pr01IdentityRbacConcurrencyTest {
             assertEquals("SUCCEEDED", confirmedTest.state());
 
             // 2. verifyBank + invoice.issue + refund.confirm receipts recorded by independent FINANCE
+            f.makeSelfOperated();
             var ordBank = f.order(offer.id(), 2);
             var payBank = f.pay.create(BUYER, f.key(), new PaymentCreate(ordBank.id(), "BANK"));
             var voucherEv = List.of(f.proof(BUYER, "PAYMENT").id());

@@ -41,6 +41,11 @@ public final class AfterSalesCommandRegistry {
                 CommandSpec.of("refund.confirm", ScalarRequests.RefundConfirm.class, "RefundConfirm",
                         afterSales::confirmRefund,
                         "platform.payment.verify; maker/checker and channel guards", CommandResponses.RefundOrder.class,
+                        CommandResponseMapper::from),
+                CommandSpec.of("refund.cancel", ScalarRequests.RefundCancel.class, "RefundCancel",
+                        afterSales::cancelRefund,
+                        "platform.payment.verify; independent of owner and merchant",
+                        CommandResponses.RefundOrder.class,
                         CommandResponseMapper::from));
     }
 }

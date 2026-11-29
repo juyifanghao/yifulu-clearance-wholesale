@@ -150,6 +150,8 @@ public final class ScalarRequests {
         }
     }
 
+    public record RefundCancel(String refundId, String reason) {}
+
     public record EvidenceUpload(String mediaType, String base64, String purpose) {}
 
     public record StatementRow(

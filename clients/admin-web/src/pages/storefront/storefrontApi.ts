@@ -93,6 +93,8 @@ const BUYER_ERROR_MESSAGES: Record<string, string> = {
   PAYMENT_ALREADY_CONFIRMED: "该笔款项已确认到账",
   WECHAT_PAY_NOT_CONFIGURED: "当前环境尚未开启微信支付收款通道",
   BANK_CHANNEL_DISABLED: "当前环境尚未开启对公转账通道",
+  BANK_SELF_OPERATED_ONLY: "对公银行转账仅限易富路自营订单使用，第三方商家订单请使用在线支付",
+  REFUND_CANCEL_STATE_CONFLICT: "当前退款单状态不支持取消（仅待执行或微信已确认关闭的零出金退款可取消）",
   PICKUP_CODE_UNAVAILABLE: "门店备货完成后将自动生成自提核销码",
   PICKUP_HAS_NO_TRACKING: "门店自提订单凭自提码当面交接，无需快递运单",
   LOGISTICS_TRACKING_NOT_CONFIGURED: "包裹已由快递承运发出，请凭运单号核查配送进度",

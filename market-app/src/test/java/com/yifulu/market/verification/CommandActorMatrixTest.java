@@ -378,6 +378,7 @@ class CommandActorMatrixTest {
     void bankPaymentFinanceAndOwnerBranches() {
         try (var s = new Scenario()) {
             var f = s.f;
+            f.makeSelfOperated();
             var offer = f.offer(1, 1, 20);
             var o = f.order(offer.id(), 1);
             var pay = f.pay.create(BUYER, f.key(), new PaymentCreate(o.id(), "BANK"));
@@ -500,8 +501,12 @@ class CommandActorMatrixTest {
             f.jobs.expire();
             f.pay.testConfirm(FINANCE, f.key(),
                     new TestPayment(payment.id(), payment.amountCents(), payment.payeeRef(), "matrix-late"));
-            s.write(FINANCE_CHECKER, "payment.reverseLate", new LatePaymentRefund(late.id(), "late receipt"),
+            var lateRef = s.write(FINANCE_CHECKER, "payment.reverseLate",
+                    new LatePaymentRefund(late.id(), "late receipt"),
                     Map.of("orderId", late.id(), "amountCents", payment.amountCents()), "FORBIDDEN");
+            s.write(FINANCE, "refund.cancel",
+                    new RefundCancel((String) lateRef.get("id"), "cancel unremitted late refund"),
+                    Map.of("id", lateRef.get("id"), "state", "CANCELLED"), "FORBIDDEN");
             s.revokeAndCheck();
         }
     }
@@ -528,6 +533,7 @@ class CommandActorMatrixTest {
                             offer.tiers(), "", Set.of(DeliveryMethod.SHIP), 0, "Fixture", offer.images(), 10, Map.of(),
                             "SUPPLIER_DROPSHIP", supplier.id(), "factory-sku", 300L));
             f.listings.reviewListing(REVIEWER, f.key(), new ListingReview(drop.id(), 0, true, "checked"));
+            f.makeSelfOperated();
             var closing = f.order(drop.id(), 1);
             var bank = f.pay.create(BUYER, f.key(), new PaymentCreate(closing.id(), "BANK"));
             var cancelled = s.write(BUYER, "order.cancel", new OrderId(closing.id()),

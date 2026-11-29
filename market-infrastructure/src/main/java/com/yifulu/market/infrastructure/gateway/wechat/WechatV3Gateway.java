@@ -36,6 +36,7 @@ public final class WechatV3Gateway implements WechatPayPort {
         this.clock = clock;
         this.wire = wire;
         var parties = new HashSet<String>();
+        var wechatReceivers = new HashSet<String>();
         for (WechatPayAccountConfig accountConfig : accountConfigs) {
             require(Set.of("DIRECT", "PARTNER").contains(accountConfig.mode()), "UNSUPPORTED_WECHAT_MODE");
             Checks.text(accountConfig.approvalReference(), "FUNDS_APPROVAL_REFERENCE", 300);
@@ -72,6 +73,10 @@ public final class WechatV3Gateway implements WechatPayPort {
                 require(accounts.putIfAbsent(accountConfig.key(), credentials) == null
                         && parties.add(accountConfig.merchantId() + ":" + accountConfig.payeeRef()),
                         "DUPLICATE_ACCOUNT_MAPPING");
+                String receiverKey = accountConfig.mode().equals("DIRECT")
+                        ? "DIRECT:" + accountConfig.mchId()
+                        : "PARTNER:" + accountConfig.mchId() + ":" + accountConfig.subMchId();
+                require(wechatReceivers.add(receiverKey), "DUPLICATE_WECHAT_RECEIVER");
             } catch (java.io.IOException e) {
                 throw new IllegalArgumentException("Cannot read configured WeChat key files", e);
             }
@@ -257,6 +262,7 @@ public final class WechatV3Gateway implements WechatPayPort {
         else
             require(accountConfig.mchId().equals(channelPayload.get("sp_mchid"))
                     && accountConfig.subMchId().equals(channelPayload.get("sub_mchid"))
+                    && accountConfig.spAppId().equals(channelPayload.get("sp_appid"))
                     && accountConfig.appId().equals(channelPayload.get("sub_appid")), "WECHAT_ACCOUNT_MISMATCH");
         String state = string(channelPayload, "trade_state");
         boolean succeeded = state.equals("SUCCESS");
@@ -270,10 +276,14 @@ public final class WechatV3Gateway implements WechatPayPort {
         var payer = channelPayload.get("payer") instanceof Map<?, ?>
                 ? map(channelPayload.get("payer"))
                 : Map.<String, Object>of();
+        String payerKey = accountConfig.mode().equals("DIRECT") ? "openid" : "sub_openid";
+        String transactionId = succeeded
+                ? string(channelPayload, "transaction_id")
+                : optionalString(channelPayload, "transaction_id");
         return new PaymentFact(accountConfig.merchantId(), accountConfig.payeeRef(),
                 string(channelPayload, "out_trade_no"),
-                (String) channelPayload.get("transaction_id"),
-                (String) payer.get(accountConfig.mode().equals("DIRECT") ? "openid" : "sub_openid"), totalCents,
+                transactionId,
+                optionalString(payer, payerKey), totalCents,
                 currency, state, resolveSuccessTime(channelPayload, succeeded));
     }
     private RefundFact refundFact(MerchantCredentials credentials, Map<String, Object> channelPayload) {
@@ -333,6 +343,14 @@ public final class WechatV3Gateway implements WechatPayPort {
         Object v = m.get(key);
         require(v instanceof String && !((String) v).isBlank(), "WECHAT_RESPONSE_INVALID");
         return (String) v;
+    }
+    private static String optionalString(Map<String, Object> payload, String key) {
+        Object rawValue = payload.get(key);
+        if (rawValue == null) {
+            return null;
+        }
+        require(rawValue instanceof String, "WECHAT_RESPONSE_INVALID");
+        return (String) rawValue;
     }
     private static long number(Map<String, Object> m, String key) {
         try {

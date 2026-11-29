@@ -497,6 +497,14 @@ quotation.withdraw,com.yifulu.market.verification.CommandActorMatrixTest#appoint
 quotation.withdraw,com.yifulu.market.verification.CommandActorMatrixTest#appointmentAndQuotationFollowOwnerAndMerchant,buyer/WITHDRAWN,other-active-merchant-owner,other-merchant-first,403,FORBIDDEN,error-only
 quotation.withdraw,com.yifulu.market.verification.CommandActorMatrixTest#appointmentAndQuotationFollowOwnerAndMerchant,buyer/WITHDRAWN,target-merchant-inventory-reader,different-role,403,FORBIDDEN,error-only
 quotation.withdraw,com.yifulu.market.verification.CommandActorMatrixTest#appointmentAndQuotationFollowOwnerAndMerchant,buyer/WITHDRAWN,target-merchant-inventory-reader,different-role-first,403,FORBIDDEN,error-only
+refund.cancel,com.yifulu.market.verification.CommandActorMatrixTest#appealWithdrawalLateReversalAndRejectedInvoice,finance/CANCELLED,finance,first,200,200,id|state
+refund.cancel,com.yifulu.market.verification.CommandActorMatrixTest#appealWithdrawalLateReversalAndRejectedInvoice,finance/CANCELLED,finance,replay,200,200,same-data
+refund.cancel,com.yifulu.market.verification.CommandActorMatrixTest#appealWithdrawalLateReversalAndRejectedInvoice,finance/CANCELLED,finance,replay-after-workflow,200,200,same-data
+refund.cancel,com.yifulu.market.verification.CommandActorMatrixTest#appealWithdrawalLateReversalAndRejectedInvoice,finance/CANCELLED,finance,revoked,403,FORBIDDEN,error-only
+refund.cancel,com.yifulu.market.verification.CommandActorMatrixTest#appealWithdrawalLateReversalAndRejectedInvoice,finance/CANCELLED,other-active-merchant-owner,other-merchant,403,FORBIDDEN,error-only
+refund.cancel,com.yifulu.market.verification.CommandActorMatrixTest#appealWithdrawalLateReversalAndRejectedInvoice,finance/CANCELLED,other-active-merchant-owner,other-merchant-first,403,FORBIDDEN,error-only
+refund.cancel,com.yifulu.market.verification.CommandActorMatrixTest#appealWithdrawalLateReversalAndRejectedInvoice,finance/CANCELLED,target-merchant-inventory-reader,different-role,403,FORBIDDEN,error-only
+refund.cancel,com.yifulu.market.verification.CommandActorMatrixTest#appealWithdrawalLateReversalAndRejectedInvoice,finance/CANCELLED,target-merchant-inventory-reader,different-role-first,403,FORBIDDEN,error-only
 refund.confirm,com.yifulu.market.verification.CommandActorMatrixTest#alternativeMerchantAndPlatformApprovals,finance_checker/SUCCEEDED,finance,different-role,403,MAKER_CHECKER_REQUIRED,requester-cannot-confirm
 refund.confirm,com.yifulu.market.verification.CommandActorMatrixTest#alternativeMerchantAndPlatformApprovals,finance_checker/SUCCEEDED,finance_checker,business-fields,200,200,requestedBy|authorizedBy
 refund.confirm,com.yifulu.market.verification.CommandActorMatrixTest#alternativeMerchantAndPlatformApprovals,finance_checker/SUCCEEDED,finance_checker,first,200,200,authorizedBy|state

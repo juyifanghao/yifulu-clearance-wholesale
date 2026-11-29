@@ -429,16 +429,21 @@ export function PaymentsSection({
           const showBankVerify =
             payment.channel === "BANK" &&
             (payment.state === "PENDING" ||
-              (payment.state === "CLOSED" && voucher?.state === "SUBMITTED"));
+              (payment.state === "CLOSED" &&
+                (voucher?.state === "SUBMITTED" || voucher?.state === "CLOSED")));
           const showBankClaim =
             payment.channel === "BANK" &&
             (payment.state === "CLOSED" || payment.state === "PENDING") &&
-            (!voucher || voucher.state !== "SUBMITTED");
+            (!voucher ||
+              (voucher.state !== "SUBMITTED" &&
+                !(payment.state === "CLOSED" && voucher.state === "CLOSED")));
           const bankDisabledReason = !canVerify
             ? "当前账号暂无财务核验权限"
             : blocked
               ? "不能核验本人或所属商家的转账凭证"
-              : !voucher || voucher.state !== "SUBMITTED"
+              : !voucher ||
+                  (voucher.state !== "SUBMITTED" &&
+                    !(payment.state === "CLOSED" && voucher.state === "CLOSED"))
                 ? "买家尚未提交转账水单"
                 : bankTransferDisabledReason;
           return (

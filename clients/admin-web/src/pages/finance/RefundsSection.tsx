@@ -61,6 +61,8 @@ export function RefundsSection({
   const [offlineAmountYuan, setOfflineAmountYuan] = useState("");
   const [offlineRefundedAt, setOfflineRefundedAt] = useState("");
   const [initialOfflineRefundedAt, setInitialOfflineRefundedAt] = useState("");
+  const [cancelModal, setCancelModal] = useState<PlatformRefundItem | null>(null);
+  const [cancelReasonInput, setCancelReasonInput] = useState("");
   const [actionBusy, setActionBusy] = useState(false);
   const [modalError, setModalError] = useState("");
 
@@ -227,6 +229,41 @@ export function RefundsSection({
     }
   };
 
+  const openCancelRefund = (refund: PlatformRefundItem) => {
+    setModalError("");
+    setCancelReasonInput("");
+    setCancelModal(refund);
+  };
+
+  const submitCancelRefund = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!cancelModal) return;
+    const trimmedReason = cancelReasonInput.trim();
+    if (!trimmedReason) {
+      setModalError("请填写取消零出金退款单的核实原因");
+      return;
+    }
+    setActionBusy(true);
+    setModalError("");
+    try {
+      if (api.isLive()) {
+        await api.runCommand("refund.cancel", {
+          refundId: cancelModal.id,
+          reason: trimmedReason,
+        });
+        await onMutated();
+      }
+      onNotify("已取消零出金退款单并释放订单冻结退款预算", "success");
+      setCancelModal(null);
+    } catch (cause) {
+      setModalError(
+        cause instanceof Error ? cause.message : "取消退款单失败",
+      );
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
   return (
     <>
       <div className="data-table finance-refunds-table">
@@ -359,6 +396,16 @@ export function RefundsSection({
                     >
                       登记线下退款收口
                     </button>
+                    {refund.providerStatus === "CLOSED" && (
+                      <button
+                        type="button"
+                        className="link-button"
+                        disabled={!canVerify || blocked}
+                        onClick={() => openCancelRefund(refund)}
+                      >
+                        取消零出金退款
+                      </button>
+                    )}
                     {selfRequestedBlocked && (
                       <small className="warning-text">
                         本人发起的退款需另一位财务复核
@@ -380,6 +427,16 @@ export function RefundsSection({
                           : "执行微信退款"
                         : "确认退款完成"}
                     </button>
+                    {refund.state === "REQUESTED" && (
+                      <button
+                        type="button"
+                        className="link-button"
+                        disabled={!canVerify || blocked}
+                        onClick={() => openCancelRefund(refund)}
+                      >
+                        取消退款单
+                      </button>
+                    )}
                     {selfRequestedBlocked && (
                       <small className="warning-text">
                         本人发起的退款需另一位财务复核
@@ -666,6 +723,64 @@ export function RefundsSection({
                 disabled={actionBusy}
               >
                 {actionBusy ? "提交收口中…" : "确认登记线下退款收口"}
+              </button>
+            </div>
+          </form>
+        )}
+      </ModalDialog>
+
+      <ModalDialog
+        open={Boolean(cancelModal)}
+        dirty={Boolean(cancelReasonInput.trim())}
+        busy={actionBusy}
+        title="取消零出金退款单并释放冻结额度"
+        subtitle={
+          cancelModal
+            ? `退款单：${cancelModal.id} · 订单：${cancelModal.orderId}`
+            : undefined
+        }
+        onClose={() => !actionBusy && setCancelModal(null)}
+      >
+        {cancelModal && (
+          <form onSubmit={submitCancelRefund}>
+            <div className="section-tip tip-orange">
+              <Icon name="alert" size={17} />
+              <span>
+                仅确认外部渠道未发生任何真实退款划扣（待执行或微信已确认关闭）时可取消；取消后将关闭关联售后单并释放订单冻结退款预算。
+              </span>
+            </div>
+            <label className="form-field mt-10">
+              <span>
+                取消核实说明 <em>*</em>
+              </span>
+              <textarea
+                rows={2}
+                value={cancelReasonInput}
+                onChange={(e) => setCancelReasonInput(e.target.value)}
+                placeholder="填写核实零出金及买卖双方协商取消原因"
+              />
+            </label>
+            {modalError && (
+              <div className="form-error mt-10">
+                <Icon name="alert" size={15} />
+                <span>{modalError}</span>
+              </div>
+            )}
+            <div className="modal-form-actions">
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={actionBusy}
+                onClick={() => setCancelModal(null)}
+              >
+                返回
+              </button>
+              <button
+                type="submit"
+                className="btn btn-primary"
+                disabled={actionBusy}
+              >
+                {actionBusy ? "取消处理中…" : "确认取消并释放预算"}
               </button>
             </div>
           </form>

@@ -492,7 +492,10 @@ Page({
           });
         }
       }
-      const bankEnabled = Boolean(h.bankTransfer);
+      const isBankEligible =
+        Boolean(rawPayment && rawPayment.channel === "BANK") ||
+        merchantSellerType === "SELF_OPERATED";
+      const bankEnabled = Boolean(h.bankTransfer) && isBankEligible;
       const isLiveMode = Boolean(h.liveMode);
       const bankPayee = bankEnabled
         ? h.bankPayee && h.bankPayee.accountName
@@ -533,7 +536,7 @@ Page({
         shopServicePhone,
         logisticsTrackingConfigured: Boolean(h.logisticsTrackingConfigured),
         liveMode: Boolean(h.liveMode),
-        bank: Boolean(h.bankTransfer),
+        bank: bankEnabled,
         // 演示模拟通道独立展示，绝不触发 wx.requestPayment，也不冒充真实微信收银台。
         simulator,
         wechat: Boolean(h.wechatPayments) && !simulator,

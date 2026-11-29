@@ -569,7 +569,15 @@ export function CheckoutModal({
   const liveWechatEnabled = Boolean(
     health?.wechatPayments && !simulatorAllowed,
   );
-  const bankEnabled = Boolean(health?.bankTransfer);
+  const effectiveSellerType =
+    placedOrder?.sellerType ||
+    shop?.sellerType ||
+    details[0]?.sellerType ||
+    "MERCHANT";
+  const bankEnabled =
+    Boolean(health?.bankTransfer) &&
+    (existingPayment?.channel === "BANK" ||
+      effectiveSellerType === "SELF_OPERATED");
   const isDemoEnv = health?.liveMode === false;
   const resolvedBankPayee =
     health?.bankPayee ??

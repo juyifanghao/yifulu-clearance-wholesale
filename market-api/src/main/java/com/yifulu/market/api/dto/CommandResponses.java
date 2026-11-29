@@ -367,7 +367,9 @@ public final class CommandResponses {
             String requestedBy,
             String authorizedBy,
             Instant authorizedAt,
-            Instant providerRefundedAt) implements HttpData {}
+            Instant providerRefundedAt,
+            String settlementChannel,
+            String providerStatus) implements HttpData {}
 
     public record Quotation(
             String id,

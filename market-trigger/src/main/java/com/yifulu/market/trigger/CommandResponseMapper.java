@@ -454,7 +454,9 @@ final class CommandResponseMapper {
                 value.requestedBy(),
                 value.authorizedBy(),
                 value.authorizedAt(),
-                value.providerRefundedAt());
+                value.providerRefundedAt(),
+                value.settlementChannel(),
+                value.providerStatus());
     }
 
     static CommandResponses.Quotation from(Quotation value) {

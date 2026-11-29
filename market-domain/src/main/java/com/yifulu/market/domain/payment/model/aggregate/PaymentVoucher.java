@@ -16,9 +16,17 @@ public record PaymentVoucher(String id, long version, String ownerId, String mer
     }
     public PaymentVoucher review(String financeUser, String ref, boolean approved) {
         BusinessException.require(!ownerId.equals(financeUser), "MAKER_CHECKER_REQUIRED");
-        BusinessException.require(state.equals("SUBMITTED"), "VOUCHER_ALREADY_REVIEWED");
+        BusinessException.require(
+                state.equals("SUBMITTED") || (approved && state.equals("CLOSED")), "VOUCHER_ALREADY_REVIEWED");
         String normalizedRef = Checks.text(ref, "BANK_REFERENCE", 160);
         return new PaymentVoucher(id, version + 1, ownerId, merchantId, paymentId, evidenceIds, payerNote,
                 approved ? "VERIFIED" : "REJECTED", financeUser, normalizedRef, submittedAt);
+    }
+    public PaymentVoucher close(String financeUser, String reasonRef) {
+        BusinessException.require(!ownerId.equals(financeUser), "MAKER_CHECKER_REQUIRED");
+        BusinessException.require(state.equals("SUBMITTED"), "VOUCHER_ALREADY_REVIEWED");
+        String normalizedRef = Checks.text(reasonRef, "BANK_REFERENCE", 160);
+        return new PaymentVoucher(id, version + 1, ownerId, merchantId, paymentId, evidenceIds, payerNote, "CLOSED",
+                financeUser, normalizedRef, submittedAt);
     }
 }
