@@ -63,6 +63,8 @@ export interface Product {
   stock: number;
   /** True when current actor lacks inventory read permission for this listing. */
   stockRestricted?: boolean;
+  refundRestockQuota?: number;
+  frozenLegacyRestockQuota?: number;
   sold: number;
   updatedAt: string;
   cover: string;
@@ -222,6 +224,9 @@ export interface OrderLineItem {
   title: string;
   quantity: number;
   shipped: number;
+  unshippedRefundedQty?: number;
+  frozenUnshippedQty?: number;
+  fulfillmentMode?: "COMPANY_WAREHOUSE" | "SUPPLIER_DROPSHIP";
   received: number;
   amount: number;
   imageUrl?: string;
@@ -274,6 +279,7 @@ export interface AfterSalesItem {
   returnCarrier?: string;
   returnTracking?: string;
   evidenceIds?: string[];
+  legacyRestockLines?: { id: string; title: string; quantity: number }[];
   timeline?: AfterSalesTimelineItem[];
 }
 
@@ -560,6 +566,10 @@ export interface FulfillmentDispatchItem {
   phone?: string | null;
   address?: string | null;
   lines: FulfillmentDispatchLine[];
+  refunded?: Record<string, number>;
+  pendingAttributionQty?: Record<string, number>;
+  pendingUnshippedQty?: Record<string, number>;
+  shippableQty?: Record<string, number>;
   shipped?: Record<string, number>;
   createdAt?: string | null;
   updatedAt?: string | null;
@@ -594,6 +604,9 @@ export interface SupplierReconciliationRow {
   lineId: string;
   title: string;
   supplierSkuCode?: string | null;
+  pendingAttributionQty: number;
+  pendingUnshippedQty: number;
+  shippableQty: number;
   orderedQty: number;
   shippedQty: number;
   receivedQty: number;
@@ -615,6 +628,9 @@ export interface SupplierReconciliationReport {
   generatedAt: string;
   summary: {
     rowCount: number;
+    pendingAttributionQty: number;
+    pendingUnshippedQty: number;
+    shippableQty: number;
     orderedQty: number;
     shippedQty: number;
     receivedQty: number;

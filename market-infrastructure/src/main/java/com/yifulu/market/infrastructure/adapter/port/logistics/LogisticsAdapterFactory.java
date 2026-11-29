@@ -195,11 +195,18 @@ public final class LogisticsAdapterFactory {
         }
 
         @Override
-        @SuppressWarnings("unchecked")
         public WaybillResult create(WaybillRequest request) {
-            var resp = wire.send("POST", endpoint + "/create",
-                    Map.of("Content-Type", "application/json", "Authorization", "Bearer " + apiKey),
-                    codec.encode(request));
+            return create(request, null);
+        }
+
+        @Override
+        @SuppressWarnings("unchecked")
+        public WaybillResult create(WaybillRequest request, String requestReference) {
+            var headers = new java.util.HashMap<>(
+                    Map.of("Content-Type", "application/json", "Authorization", "Bearer " + apiKey));
+            if (requestReference != null)
+                headers.put("Idempotency-Key", requestReference);
+            var resp = wire.send("POST", endpoint + "/create", headers, codec.encode(request));
             BusinessException.require(resp.status() == 200, "WAYBILL_PROVIDER_UNAVAILABLE");
             var parsed = (Map<String, Object>) codec.parse(resp.body());
             String waybillId = Checks.text((String) parsed.get("waybillId"), "WAYBILL_ID", 100);

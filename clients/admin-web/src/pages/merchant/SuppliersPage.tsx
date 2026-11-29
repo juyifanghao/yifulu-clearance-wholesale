@@ -29,6 +29,7 @@ import {
   type QueryErrorInfo,
 } from "../../utils/useRequestEpoch";
 import {
+  dispatchQuantity,
   formatMerchantError,
   isAbortError,
   loadMerchantDispatchesPage,
@@ -84,6 +85,9 @@ const exportOfflineReconciliationCsv = (
     "下单数量",
     "已发数量",
     "签收数量",
+    "已付待核实数量",
+    "其中未发候选冻结量",
+    "安全可发数量",
     "派单状态",
     "已发参考成本(元)",
     "签收参考成本(元)",
@@ -98,6 +102,9 @@ const exportOfflineReconciliationCsv = (
     row.orderedQty,
     row.shippedQty,
     row.receivedQty,
+    row.pendingAttributionQty,
+    row.pendingUnshippedQty,
+    row.shippableQty,
     dispatchStateText[row.dispatchState] ?? row.dispatchState,
     row.shippedCostCents != null
       ? (row.shippedCostCents / 100).toFixed(2)
@@ -115,6 +122,9 @@ const exportOfflineReconciliationCsv = (
         sup.name,
         "当前暂无代发结算流水",
         "",
+        0,
+        0,
+        0,
         0,
         0,
         0,
@@ -917,7 +927,7 @@ export function SuppliersPage({
               </div>
               {filteredDispatches.map((d) => {
                 const totalQty = d.lines.reduce(
-                  (sum, l) => sum + l.quantity,
+                  (sum, l) => sum + dispatchQuantity(d, l),
                   0,
                 );
                 const shippedQty = d.lines.reduce(
@@ -946,11 +956,11 @@ export function SuppliersPage({
                     </span>
                     <span>
                       <b>
-                        已发 {shippedQty} / 应发 {totalQty} 件
+                        已发 {shippedQty} / 应发 {totalQty} 件 · 已付待核实 {Object.values(d.pendingAttributionQty ?? {}).reduce((a, b) => a + b, 0)} 件 · 安全可发 {Object.values(d.shippableQty ?? {}).reduce((a, b) => a + b, 0)} 件
                       </b>
                       <small>
                         {d.lines
-                          .map((l) => `${l.title} × ${l.quantity}`)
+                          .map((l) => `${l.title} × ${dispatchQuantity(d, l)}`)
                           .join("；")}
                       </small>
                     </span>
@@ -1018,6 +1028,7 @@ export function SuppliersPage({
                 <span>
                   <b>
                     {row.orderedQty} / {row.shippedQty} / {row.receivedQty}
+                    · 已付待核实 {row.pendingAttributionQty} · 安全可发 {row.shippableQty}
                   </b>
                   <small>
                     {dispatchStateText[row.dispatchState] ?? row.dispatchState}

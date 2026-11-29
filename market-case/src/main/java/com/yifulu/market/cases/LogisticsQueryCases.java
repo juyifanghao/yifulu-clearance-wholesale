@@ -11,7 +11,11 @@ import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
+import com.yifulu.market.domain.trade.model.entity.OrderLine;
+import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Checks;
+import com.yifulu.market.domain.shared.Repository;
+import com.yifulu.market.domain.operations.model.aggregate.Records.CommandReceipt;
 import java.time.Instant;
 import java.util.Set;
 import static com.yifulu.market.types.BusinessException.require;
@@ -90,67 +94,139 @@ public final class LogisticsQueryCases {
     }
 
     public WaybillPort.WaybillResult issueWaybill(Actor fulfillmentOperator, ScalarRequests.WaybillIssue command) {
+        return issueWaybill(fulfillmentOperator, null, command);
+    }
+
+    private record WaybillReservation(String reference, WaybillPort.WaybillRequest request,
+            WaybillPort.WaybillResult replay) {}
+
+    private record WaybillContext(WaybillPort.WaybillRequest request, TradeOrder order, FulfillmentDispatch dispatch) {
+        boolean handles(OrderLine line) {
+            if (dispatch == null)
+                return line.fulfillmentMode() == FulfillmentMode.COMPANY_WAREHOUSE;
+            return line.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP
+                    && dispatch.supplierId().equals(line.supplierId());
+        }
+
+        long shippedQuantity() {
+            return order.lines().stream().filter(this::handles)
+                    .mapToLong(line -> order.shipped().getOrDefault(line.lineId(), 0)).sum();
+        }
+
+        void requireShippable() {
+            require(order.paymentState().equals("PAID"), "PAYMENT_NOT_CONFIRMED");
+            require(order.state().equals("ACTIVE"), "ORDER_NOT_FULFILLABLE");
+            require(order.delivery().method() == DeliveryMethod.SHIP, "INVALID_DELIVERY");
+            require(order.refundBudget().held() == 0, "AFTERSALES_BLOCKS_NEW_SHIPMENT");
+            require(order.lines().stream().filter(this::handles)
+                    .anyMatch(line -> order.shippableQuantity(line.lineId()) > 0),
+                    "NO_REMAINING_SHIPMENT");
+            if (dispatch != null)
+                require(Set.of("PENDING", "PARTIALLY_SHIPPED").contains(dispatch.state()), "DISPATCH_NOT_SHIPPABLE");
+        }
+    }
+
+    public WaybillPort.WaybillResult issueWaybill(Actor fulfillmentOperator, String key,
+            ScalarRequests.WaybillIssue command) {
         Checks.notNull(command, "WAYBILL_ISSUE");
+        var issue = caseSupport.uow.transact(tx -> {
+            caseSupport.lockActiveUser(tx, fulfillmentOperator);
+            var context = waybillRequest(tx, fulfillmentOperator, command);
+            String requestKey = key == null
+                    ? caseSupport.security.hash(caseSupport.codec.encode(command) + ":" + context.shippedQuantity())
+                    : key;
+            var identity = caseSupport.receiptIdentity(fulfillmentOperator, "IssueWaybill", requestKey, command);
+            var prior = tx.findForUpdate(CommandReceipt.class, identity.id());
+            if (prior.isPresent()) {
+                var receipt = prior.get();
+                require(receipt.fingerprint().equals(identity.fingerprint()), "IDEMPOTENCY_CONFLICT");
+                require(receipt.resultType().equals("WaybillResult"), "WAYBILL_OUTCOME_UNKNOWN");
+                return new WaybillReservation(identity.id(), null,
+                        caseSupport.codec.decode(receipt.resultJson(), WaybillPort.WaybillResult.class));
+            }
+            context.requireShippable();
+            require(waybillConfigured(), "WAYBILL_NOT_CONFIGURED");
+            tx.save(new CommandReceipt(identity.id(), 0, fulfillmentOperator.userId(), "IssueWaybill",
+                    identity.fingerprint(),
+                    "WaybillPending", caseSupport.codec.encode(command), caseSupport.now()), -1);
+            return new WaybillReservation(identity.id(), context.request(), null);
+        });
+        if (issue.replay() != null)
+            return issue.replay();
+        WaybillPort.WaybillResult issued;
+        try {
+            issued = waybill.create(issue.request(), issue.reference());
+        } catch (RuntimeException unavailable) {
+            throw new BusinessException("WAYBILL_OUTCOME_UNKNOWN");
+        }
+        caseSupport.uow.transact(tx -> {
+            var receipt = tx.getForUpdate(CommandReceipt.class, issue.reference());
+            tx.save(new CommandReceipt(receipt.id(), receipt.version() + 1, receipt.ownerId(), receipt.command(),
+                    receipt.fingerprint(), "WaybillResult", caseSupport.codec.encode(issued), receipt.createdAt()),
+                    receipt.version());
+            return null;
+        });
+        return caseSupport.uow.transact(tx -> {
+            caseSupport.lockActiveUser(tx, fulfillmentOperator);
+            waybillRequest(tx, fulfillmentOperator, command);
+            return issued;
+        });
+    }
+
+    private WaybillContext waybillRequest(Repository tx, Actor fulfillmentOperator,
+            ScalarRequests.WaybillIssue command) {
         String carrierCode = Checks.text(command.carrierCode(), "CARRIER_CODE", 40);
         String supplierId = command.supplierId() == null ? "" : command.supplierId().strip();
         String dispatchId = command.dispatchId() == null ? "" : command.dispatchId().strip();
 
-        WaybillPort.WaybillRequest req = caseSupport.uow.readOnly(tx -> {
-            caseSupport.user(tx, fulfillmentOperator);
-            if (!supplierId.isEmpty() || !dispatchId.isEmpty()) {
-                String supId = Checks.text(supplierId, "SUPPLIER", 80);
-                String dispId = Checks.text(dispatchId, "DISPATCH", 80);
-                var supplier = caseSupport.supplier(tx, fulfillmentOperator, supId);
-                var dispatch = tx.get(FulfillmentDispatch.class, dispId);
-                require(dispatch.supplierId().equals(supId), "NOT_FOUND");
-                require(dispatch.state().equals("PENDING") || dispatch.state().equals("PARTIALLY_SHIPPED"),
-                        "DISPATCH_NOT_SHIPPABLE");
-                String itemSummary = dispatch.lines().get(0).title()
-                        + (dispatch.lines().size() > 1 ? " 等" + dispatch.lines().size() + "款代发商品" : "");
-                return new WaybillPort.WaybillRequest(
-                        dispatch.merchantId(),
-                        dispatch.orderId(),
-                        carrierCode,
-                        supplier.name(),
-                        supplier.contactPhone(),
-                        "源头合作厂家直发仓",
-                        dispatch.receiver(),
-                        dispatch.phone(),
-                        dispatch.address(),
-                        itemSummary);
-            }
-            String merchantId = Checks.text(command.merchantId(), "MERCHANT", 80);
-            String orderId = Checks.text(command.orderId(), "ORDER", 80);
-            Merchant merchant = caseSupport.merchant(tx, fulfillmentOperator, merchantId, "merchant.order.ship");
-            var order = tx.get(TradeOrder.class, orderId);
-            require(order.merchantId().equals(merchantId), "NOT_FOUND");
-            require(order.paymentState().equals("PAID"), "PAYMENT_NOT_CONFIRMED");
-            require(order.delivery().method() == DeliveryMethod.SHIP, "INVALID_DELIVERY");
-            var storefront = tx.find(Storefront.class, merchantId).orElse(null);
-            String senderName = storefront != null && !storefront.shopName().isBlank()
-                    ? storefront.shopName()
-                    : merchant.legalName();
-            String senderPhone = storefront != null && !storefront.servicePhone().isBlank()
-                    ? storefront.servicePhone()
-                    : "400-800-1688";
-            String senderAddr = storefront != null && !storefront.pickupAddress().isBlank()
-                    ? storefront.pickupAddress()
-                    : "商家自有中心仓";
-            String itemSummary = order.lines().get(0).title()
-                    + (order.lines().size() > 1 ? " 等" + order.lines().size() + "项批发商品" : "");
-            return new WaybillPort.WaybillRequest(
-                    merchantId,
-                    orderId,
+        if (!supplierId.isEmpty() || !dispatchId.isEmpty()) {
+            String supId = Checks.text(supplierId, "SUPPLIER", 80);
+            String dispId = Checks.text(dispatchId, "DISPATCH", 80);
+            var supplier = caseSupport.supplier(tx, fulfillmentOperator, supId);
+            var dispatch = tx.get(FulfillmentDispatch.class, dispId);
+            require(dispatch.supplierId().equals(supId), "NOT_FOUND");
+            var order = tx.getForUpdate(TradeOrder.class, dispatch.orderId());
+            String itemSummary = dispatch.lines().get(0).title()
+                    + (dispatch.lines().size() > 1 ? " 等" + dispatch.lines().size() + "款代发商品" : "");
+            return new WaybillContext(new WaybillPort.WaybillRequest(
+                    dispatch.merchantId(),
+                    dispatch.orderId(),
                     carrierCode,
-                    senderName,
-                    senderPhone,
-                    senderAddr,
-                    order.delivery().receiver(),
-                    order.delivery().phone(),
-                    order.delivery().address(),
-                    itemSummary);
-        });
-        require(waybillConfigured(), "WAYBILL_NOT_CONFIGURED");
-        return waybill.create(req);
+                    supplier.name(),
+                    supplier.contactPhone(),
+                    "源头合作厂家直发仓",
+                    dispatch.receiver(),
+                    dispatch.phone(),
+                    dispatch.address(),
+                    itemSummary), order, dispatch);
+        }
+        String merchantId = Checks.text(command.merchantId(), "MERCHANT", 80);
+        String orderId = Checks.text(command.orderId(), "ORDER", 80);
+        Merchant merchant = caseSupport.merchant(tx, fulfillmentOperator, merchantId, "merchant.order.ship");
+        var order = tx.getForUpdate(TradeOrder.class, orderId);
+        require(order.merchantId().equals(merchantId), "NOT_FOUND");
+        var storefront = tx.find(Storefront.class, merchantId).orElse(null);
+        String senderName = storefront != null && !storefront.shopName().isBlank()
+                ? storefront.shopName()
+                : merchant.legalName();
+        String senderPhone = storefront != null && !storefront.servicePhone().isBlank()
+                ? storefront.servicePhone()
+                : "400-800-1688";
+        String senderAddr = storefront != null && !storefront.pickupAddress().isBlank()
+                ? storefront.pickupAddress()
+                : "商家自有中心仓";
+        String itemSummary = order.lines().get(0).title()
+                + (order.lines().size() > 1 ? " 等" + order.lines().size() + "项批发商品" : "");
+        return new WaybillContext(new WaybillPort.WaybillRequest(
+                merchantId,
+                orderId,
+                carrierCode,
+                senderName,
+                senderPhone,
+                senderAddr,
+                order.delivery().receiver(),
+                order.delivery().phone(),
+                order.delivery().address(),
+                itemSummary), order, null);
     }
 }

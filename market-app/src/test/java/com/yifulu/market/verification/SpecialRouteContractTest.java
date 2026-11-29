@@ -289,7 +289,7 @@ class SpecialRouteContractTest {
         var outsider = user("ship_outsider");
         var secondOwner = user("ship_other_owner");
         openShop(secondOwner);
-        var order = f.order(f.offer(1, 1, 3).id(), 1);
+        var order = f.order(f.offer(1, 1, 3).id(), 2);
         f.paid(order);
         var shipment = f.ship(order, 1);
         enableSimulatedLogistics();
@@ -300,7 +300,8 @@ class SpecialRouteContractTest {
         assertEquals(shipment.trackingNo(), tracking.get("trackingNo"));
         var event = (Map<?, ?>) ((List<?>) tracking.get("events")).get(0);
         assertEquals(Set.of("time", "status", "description", "location"), event.keySet());
-        var issued = fields(post(waybill, staff, issue));
+        String batchKey = f.key();
+        var issued = fields(keyedWaybill(staff, issue, batchKey));
         assertEquals("SF", issued.get("carrierCode"));
         assertEquals("SIMULATOR", issued.get("provider"));
         assertEquals(Set.of("provider", "waybillId", "carrierCode", "trackingNo", "printPayload"), issued.keySet());
@@ -308,6 +309,9 @@ class SpecialRouteContractTest {
         assertEquals(issued.get("trackingNo"), label.get("trackingNo"));
         assertEquals(order.delivery().phone(), label.get("receiverPhone"));
         assertEquals(order.delivery().address(), label.get("receiverAddress"));
+        f.ship(order, 1);
+        assertEquals(issued, fields(keyedWaybill(staff, issue, batchKey)));
+        denied(post(waybill, staff, new ScalarRequests.WaybillIssue(shop, order.id(), "", "", "OTHER")), 422);
         var scope = Map.of("scope", "merchant", "merchantId", shop);
         var dashboard = fields(call("GET", "/api/dashboard", scope, staff, null));
         assertEquals(shop, dashboard.get("merchantId"));
@@ -316,9 +320,35 @@ class SpecialRouteContractTest {
         member(staff, Set.of());
         for (var account : List.of(staff, outsider, secondOwner)) {
             denied(get(track, account), 404);
+            denied(keyedWaybill(account, issue, batchKey), 403);
             denied(post(waybill, account, issue), 403);
             denied(call("GET", "/api/dashboard", scope, account, null), 403);
         }
+    }
+
+    private Response keyedWaybill(User operator, ScalarRequests.WaybillIssue request, String batchKey) {
+        return router.handle(new Request("POST", "/api/waybills/issue", Map.of(),
+                Map.of("authorization", "Bearer " + operator.token(), "idempotency-key", batchKey),
+                f.json.encode(request), "local"));
+    }
+
+    @Test
+    void legacyWaybillRequestsFollowTheWarehouseShippingProgress() {
+        var operator = user("legacy_shipper");
+        member(operator, Set.of("FULFILLMENT"));
+        var order = f.order(f.offer(1, 1, 3).id(), 2);
+        f.paid(order);
+        enableSimulatedLogistics();
+        var request = new ScalarRequests.WaybillIssue(shop, order.id(), "", "", "SF");
+        String path = "/api/waybills/issue";
+        var first = fields(post(path, operator, request));
+        assertEquals(first, fields(post(path, operator, request)));
+        f.ship(order, 1);
+        var second = fields(post(path, operator, request));
+        assertNotEquals(first.get("trackingNo"), second.get("trackingNo"));
+        assertEquals(second, fields(post(path, operator, request)));
+        f.ship(order, 1);
+        denied(post(path, operator, request), 422);
     }
 
     private void enableSimulatedLogistics() {
@@ -352,7 +382,9 @@ class SpecialRouteContractTest {
                 "SUPPLIER_DROPSHIP", supplier.id(), "REPORT-SKU", 1250L));
         f.listings.reviewListing(REVIEWER, f.key(),
                 new ScalarRequests.ListingReview(item.id(), item.version(), true, "ok"));
-        var order = order(buyer, item.id(), "SHIP");
+        var quote = f.checkout.preview(buyer.actor(), f.key(),
+                new Commands.Preview(List.of(new Commands.Selection(item.id(), 2, "")), delivery("SHIP")));
+        var order = f.checkout.place(buyer.actor(), f.key(), new ScalarRequests.PlaceOrder(quote.id()));
         f.paid(order);
         var dispatch = (FulfillmentDispatch) f.query
                 .list(SELLER, "dispatches", "merchant", shop, supplier.id(), null, null).items().get(0);
@@ -367,12 +399,16 @@ class SpecialRouteContractTest {
         assertEquals("SF", label.get("carrierCode"));
         assertEquals(order.delivery().phone(),
                 ((Map<?, ?>) f.json.parse((String) label.get("printPayload"))).get("receiverPhone"));
+        assertEquals(label, fields(post("/api/waybills/issue", worker, factoryWaybill)));
         var req = supplierRequest(supplier.id(), key, payload);
         var shipped = fields(router.handle(req));
         assertEquals(dispatch.id(), shipped.get("dispatchId"));
         assertEquals(order.id(), shipped.get("orderId"));
         assertEquals("JD12345", shipped.get("trackingNo"));
         assertFalse(shipped.containsKey("pickupHash"));
+        var secondLabel = fields(post("/api/waybills/issue", worker, factoryWaybill));
+        assertNotEquals(label.get("trackingNo"), secondLabel.get("trackingNo"));
+        assertEquals(secondLabel, fields(post("/api/waybills/issue", worker, factoryWaybill)));
         String trackingPath = "/api/shipments/" + shipped.get("id") + "/tracking";
         for (var reader : List.of(worker, buyer)) {
             assertEquals("JD12345", fields(get(trackingPath, reader)).get("trackingNo"));

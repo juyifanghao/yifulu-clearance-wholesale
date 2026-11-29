@@ -99,6 +99,10 @@ public final class ApiSchemaExporter {
     }
 
     static boolean isOptional(String schemaName, String field) {
+        if (schemaName.equals("CommandsAfterSalesReview") && field.equals("returnDisposition"))
+            return true;
+        if (schemaName.equals("CommandsAfterSalesOpen") && Set.of("refundPool", "shipmentId").contains(field))
+            return true;
         if (Set.of("manufactureYear", "quotationId", "ownershipDeclaration", "specs", "selected").contains(field))
             return true;
         return switch (schemaName) {
@@ -323,6 +327,9 @@ public final class ApiSchemaExporter {
             pickupLookup.put("summary", "门店按8位提货码查询待核销自提包裹预览");
             paths.put("/api/pickup-code/lookup", Map.of("post", pickupLookup));
             var waybillIssue = operation(schema(ScalarRequests.WaybillIssue.class), false);
+            waybillIssue.put("parameters", List.of(Map.of("name", "Idempotency-Key", "in", "header", "required", false,
+                    "schema", Map.of("type", "string", "maxLength", 100), "description",
+                    "同一发货批次重试沿用同键。旧客户端省略时按请求内容和同一发货方的累计已发件数去重")));
             waybillIssue.put("summary", "按订单或代发派单申请电子面单号与热敏打单载荷（未配置返回503；SIMULATOR仅限LIVE_MODE=false）");
             paths.put("/api/waybills/issue", Map.of("post", waybillIssue));
             var rotateKey = operation(null, false);

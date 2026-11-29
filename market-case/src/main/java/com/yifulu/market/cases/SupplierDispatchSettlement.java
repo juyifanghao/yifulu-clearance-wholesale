@@ -60,7 +60,10 @@ final class SupplierDispatchSettlement {
                 tx.save(synced, dispatch.version());
                 caseSupport.emit(tx, recordingActor, synced.state().equals("CANCELLED")
                         ? "FulfillmentDispatchCancelled"
-                        : "FulfillmentDispatchCompleted", synced);
+                        : synced.state().equals("SHIPPED")
+                                ? "FulfillmentDispatchCompleted"
+                                : "FulfillmentDispatchAdjusted",
+                        synced);
             }
         }
     }

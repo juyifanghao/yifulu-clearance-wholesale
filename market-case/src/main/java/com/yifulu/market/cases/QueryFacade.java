@@ -77,6 +77,17 @@ public final class QueryFacade {
         return resources.resource(actor, kind, id, visible, restrictedOrder);
     }
 
+    public <T> T resource(Actor actor, String kind, String id, java.util.function.Function<Aggregate, T> visible,
+            java.util.function.Function<com.yifulu.market.domain.trade.model.aggregate.TradeOrder, T> restrictedOrder,
+            java.util.function.Function<SupplierDispatchView, T> dispatchView) {
+        return resources.resource(actor, kind, id, visible, restrictedOrder, dispatchView);
+    }
+
+    public ReadPage listForResponse(Actor actor, String view, String scope, String merchantId, String supplierId,
+            String cursor, String state, String orderId, boolean enrich) {
+        return resources.list(actor, view, scope, merchantId, supplierId, cursor, state, orderId, enrich, v -> v);
+    }
+
     public ReadPage list(
             Actor actor,
             String view,

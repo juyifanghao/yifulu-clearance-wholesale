@@ -103,6 +103,7 @@ export const MERCHANT_ERROR_MESSAGES: Record<string, string> = {
   MERCHANT_NOT_ACTIVE: "当前店铺未处于营业状态，暂不可执行该操作",
   CATEGORY_NOT_ALLOWED: "所选分类不在当前店铺已核准的经营范围内",
   UNIQUE_CLAIM_CONFLICT: "店内规格货号已被占用，请更换货号后重试",
+  WAYBILL_OUTCOME_UNKNOWN: "渠道取号结果待核实，请联系物流运营查询本次申请后再处理",
   IDEMPOTENCY_CONFLICT: "检测到重复请求且内容不一致，请核对后重新提交",
   VERSION_CONFLICT: "商品或单据刚刚已更新，请刷新列表后重新提交",
   SUSPEND_BEFORE_REVISION: "在售商品请先下架后再保存资料修改",
@@ -391,6 +392,7 @@ export interface InventorySnapshot {
   onHand: number;
   reserved: number;
   sold: number;
+  refundRestockQuota: number;
   replenishable: boolean;
 }
 
@@ -464,6 +466,8 @@ export interface ClearanceLotRecord {
   onHand: number;
   reserved: number;
   sold: number;
+  refundRestockQuota?: number;
+  frozenLegacyRestockQuota?: number;
   inventoryVersion: number;
   imageUrl?: string;
 }
@@ -944,6 +948,7 @@ export async function loadInventoryItem(
     onHand: Number(raw.onHand ?? 0),
     reserved: Number(raw.reserved ?? 0),
     sold: Number(raw.sold ?? 0),
+    refundRestockQuota: Number(raw.refundRestockQuota ?? 0),
     replenishable: Boolean(raw.replenishable),
   };
 }
@@ -976,6 +981,7 @@ export async function adjustMerchantStock(
     onHand: Number(raw?.onHand ?? 0),
     reserved: Number(raw?.reserved ?? 0),
     sold: Number(raw?.sold ?? 0),
+    refundRestockQuota: Number(raw?.refundRestockQuota ?? 0),
     replenishable: Boolean(raw?.replenishable ?? true),
   };
 }
@@ -1090,6 +1096,8 @@ export async function loadMerchantClearanceLotsPage(
       onHand: hasInventory ? Number(inventory.onHand ?? 0) : 0,
       reserved: hasInventory ? Number(inventory.reserved ?? 0) : 0,
       sold: hasInventory ? Number(inventory.sold ?? 0) : 0,
+      frozenLegacyRestockQuota: hasInventory ? Number(inventory.frozenLegacyRestockQuota ?? 0) : undefined,
+      refundRestockQuota: hasInventory ? Number(inventory.refundRestockQuota ?? 0) : undefined,
       inventoryVersion: hasInventory ? Number(inventory.version ?? 0) : 0,
       imageUrl: (() => {
         const imgs = Array.isArray(lot.disclosure?.images)
@@ -1425,6 +1433,9 @@ export function mapTradeOrderToOrder(
       stockId: String(line?.stockId ?? prior?.stockId ?? ""),
       title: String(line?.title ?? prior?.title ?? "订单商品"),
       quantity: Number(line?.quantity ?? 0),
+      fulfillmentMode: line.fulfillmentMode,
+      unshippedRefundedQty: Number(raw.refundBudget?.unshippedRefundedQty?.[lineId] ?? 0),
+      frozenUnshippedQty: Number(raw.refundBudget?.frozenUnshippedQty?.[lineId] ?? 0),
       shipped: Number(shippedMap[lineId] ?? 0),
       received: Number(receivedMap[lineId] ?? 0),
       amount: Number(line?.goodsCents ?? 0) / 100,
@@ -1433,7 +1444,7 @@ export function mapTradeOrderToOrder(
     };
   });
 
-  const totalQuantity = orderLines.reduce((sum, l) => sum + l.quantity, 0);
+  const totalQuantity = orderLines.reduce((sum, l) => sum + l.quantity - (l.unshippedRefundedQty ?? 0), 0);
   const shippedQuantity = orderLines.reduce((sum, l) => sum + l.shipped, 0);
   const paymentState = String(raw?.paymentState ?? "");
   const status: Order["status"] =
@@ -1714,6 +1725,13 @@ export async function verifyMerchantPickupCode(
     method: "PICKUP",
     state: "RECEIVED",
   };
+}
+
+export function dispatchQuantity(
+  dispatch: FulfillmentDispatchItem,
+  line: FulfillmentDispatchItem["lines"][number],
+): number {
+  return line.quantity - (dispatch.refunded?.[line.lineId] ?? 0);
 }
 
 export async function loadSupplierDispatchesPage(

@@ -3418,6 +3418,53 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
       assert(loginWxml.includes("dev && !healthLoaded"), "login/index.wxml must guard dev before healthLoaded");
     },
   );
+  await test("C045", "买家按包裹净量签收并将指定包裹提交给售后", async () => {
+    const commands = [];
+    const api = {
+      command: async (name, payload) => {
+        commands.push({ name, payload: JSON.parse(JSON.stringify(payload)) });
+        return { id: "refund" };
+      },
+    };
+    const page = mockPage("order", api, { showModal: ({ success }) => success({ confirm: true }) });
+    page.load = async () => {};
+    const first = { id: "first", quantities: { chair: 3, desk: 1 }, received: { chair: 1 } };
+    const second = { id: "second", quantities: { chair: 2 } };
+    page.setData({
+      order: { shipped: { chair: 5, desk: 1 }, refundBudget: { inTransitRefundedQty: { chair: 1 } } },
+      shipments: [first, second],
+    });
+    const event = { currentTarget: { dataset: { id: first.id } } };
+    await page.receive(event);
+    assert.deepStrictEqual(commands.pop(), {
+      name: "shipment.receive", payload: { shipmentId: "first", cumulative: { desk: 1 } },
+    });
+    first.inTransitRefunded = { chair: 1 };
+    await page.receive(event);
+    assert.deepStrictEqual(commands.pop(), {
+      name: "shipment.receive", payload: { shipmentId: "first", cumulative: { chair: 2, desk: 1 } },
+    });
+
+    page.data.order.refundBudget.frozenByShipment = { first: { chair: 1 } };
+    await page.receive(event);
+    assert.deepStrictEqual(commands.pop(), {
+      name: "shipment.receive", payload: { shipmentId: "first", cumulative: { desk: 1 } },
+    });
+    const after = mockPage("aftersales", api);
+    after.load = async () => {};
+    after.setData({
+      orderId: "order", type: "REFUND_ONLY", rows: [{ id: "chair", quantity: 1 }],
+      reason: "在途包裹退款", evidenceIds: ["proof"], includeFreight: false,
+      refundTargets: [{ value: "first" }, { value: "second" }], refundTargetIndex: 1,
+    });
+    await after.submit();
+    assert.deepStrictEqual(commands.pop(), {
+      name: "aftersales.open", payload: {
+        orderId: "order", type: "REFUND_ONLY", quantities: { chair: 1 }, includeFreight: false,
+        reason: "在途包裹退款", evidenceIds: ["proof"], refundPool: "PRE_RECEIPT", shipmentId: "second",
+      },
+    });
+  });
   const result = {
     passed: pass,
     failed: fail,

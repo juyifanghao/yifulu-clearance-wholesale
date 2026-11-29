@@ -4,7 +4,7 @@ import com.yifulu.market.api.dto.ReadResponses;
 import com.yifulu.market.types.Codec;
 import java.util.Map;
 import com.yifulu.market.cases.IdentityCases.LoginResult;
-import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch;
+import com.yifulu.market.cases.SupplierDispatchView;
 import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch.DispatchLine;
 import com.yifulu.market.domain.fulfillment.adapter.port.LogisticsTrackingPort.TrackingEvent;
 import com.yifulu.market.domain.fulfillment.adapter.port.LogisticsTrackingPort.TrackingResult;
@@ -19,7 +19,8 @@ final class ReadModelMapper {
     private ReadModelMapper() {
     }
 
-    static ReadResponses.FulfillmentDispatch from(FulfillmentDispatch value) {
+    static ReadResponses.FulfillmentDispatch from(SupplierDispatchView view) {
+        var value = view.dispatch();
         return new ReadResponses.FulfillmentDispatch(
                 value.id(),
                 value.version(),
@@ -33,7 +34,8 @@ final class ReadModelMapper {
                 value.address(),
                 value.shipped(),
                 value.state(),
-                value.createdAt());
+                value.createdAt(), value.refunded(), view.pendingAttributionQty(), view.pendingUnshippedQty(),
+                view.shippableQty());
     }
 
     static ReadResponses.DispatchLine from(DispatchLine value) {

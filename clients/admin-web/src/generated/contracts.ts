@@ -80,6 +80,7 @@ export interface CommandResponsesAfterSalesCase {
   decisionReason: string;
   evidenceIds: Array<string>;
   id: string;
+  legacyRestockSource: boolean;
   merchantId: string;
   orderId: string;
   ownerId: string;
@@ -180,6 +181,7 @@ export interface CommandResponsesEvidence {
 }
 
 export interface CommandResponsesInventoryItem {
+  frozenLegacyRestockQuota: number;
   id: string;
   merchantId: string;
   onHand: number;
@@ -411,6 +413,7 @@ export interface CommandResponsesShipment {
   externalShipmentNo: string;
   fulfillmentMode: string;
   id: string;
+  inTransitRefunded: Record<string, number>;
   merchantId: string;
   method: string;
   orderId: string;
@@ -541,6 +544,8 @@ export interface CommandsAfterSalesOpen {
   orderId: string;
   quantities: Record<string, number>;
   reason: string;
+  refundPool?: string | null;
+  shipmentId?: string | null;
   type: string;
 }
 
@@ -548,6 +553,7 @@ export interface CommandsAfterSalesReview {
   afterSalesId: string;
   approve: boolean;
   reason: string;
+  returnDisposition?: string | null;
 }
 
 export interface CommandsAppointmentCreate {
@@ -564,6 +570,22 @@ export interface CommandsAppointmentReply {
   accept: boolean;
   appointmentId: string;
   reply: string;
+}
+
+export interface CommandsAttributeHistoricalRefund {
+  lineId: string;
+  quantity: number;
+  reason: string;
+  shipmentId: string;
+}
+
+export interface CommandsAttributeRefundSource {
+  afterSalesId: string;
+  evidenceId: string;
+  lineId: string;
+  quantity: number;
+  reason: string;
+  source: string;
 }
 
 export interface CommandsBankClaim {
@@ -673,6 +695,12 @@ export interface CommandsEvidenceUpload {
   base64: string;
   mediaType: string;
   purpose: string;
+}
+
+export interface CommandsExtendPickup {
+  pickupExpiresAt: string;
+  reason: string;
+  shipmentId: string;
 }
 
 export interface CommandsInvoiceIssue {
@@ -1028,6 +1056,15 @@ export interface CommandsUserStatusChange {
   userId: string;
 }
 
+export interface CommandsVerifyLegacyRestockUnit {
+  afterSalesId: string;
+  lineId: string;
+  physicalEvidenceId: string;
+  physicalUnitRef: string;
+  reason: string;
+  unitNumber: number;
+}
+
 export interface CommandsVoucherSubmit {
   evidenceIds: Array<string>;
   payerNote: string;
@@ -1128,6 +1165,7 @@ export interface EnrichedAFTER_SALESBuyer {
   decisionReason?: string;
   evidenceIds?: Array<string>;
   id?: string;
+  legacyRestockSource?: boolean;
   merchantId?: string;
   orderId?: string;
   ownerId?: string;
@@ -1144,11 +1182,13 @@ export interface EnrichedAFTER_SALESBuyer {
 export interface EnrichedAFTER_SALESStaff {
   _order?: FinanceOrderResponseDTO | null;
   _refund?: CommandResponsesRefundOrder | null;
+  _refundSourceOptions?: Record<string, Record<string, number>>;
   allocation?: CommandResponsesAllocation;
   createdAt?: string;
   decisionReason?: string;
   evidenceIds?: Array<string>;
   id?: string;
+  legacyRestockSource?: boolean;
   merchantId?: string;
   orderId?: string;
   ownerId?: string;
@@ -1365,9 +1405,13 @@ export interface ReadResponsesFulfillmentDispatch {
   lines: Array<ReadResponsesDispatchLine>;
   merchantId: string;
   orderId: string;
+  pendingAttributionQty: Record<string, number>;
+  pendingUnshippedQty: Record<string, number>;
   phone: string;
   receiver: string;
+  refunded: Record<string, number>;
   scene: string;
+  shippableQty: Record<string, number>;
   shipped: Record<string, number>;
   state: string;
   supplierId: string;
@@ -1455,6 +1499,8 @@ export interface ReadResponsesWaybillResult {
 export interface RefundBudgetResponseDTO {
   freightHeld: number;
   freightPaid: number;
+  frozenByShipment: Record<string, Record<string, number>>;
+  frozenUnshippedQty: Record<string, number>;
   heldCents: Record<string, number>;
   heldQty: Record<string, number>;
   inTransitRefundedQty: Record<string, number>;
@@ -1493,6 +1539,7 @@ export interface WholesaleOfferTier {
 }
 
 export const COMMAND_NAMES = [
+  "aftersales.attributeRefundSource",
   "aftersales.dispute",
   "aftersales.inspect",
   "aftersales.open",
@@ -1513,6 +1560,7 @@ export const COMMAND_NAMES = [
   "finance.reconcile",
   "identity.deleteAccount",
   "inventory.adjust",
+  "inventory.verifyLegacyRestockUnit",
   "invoice.issue",
   "invoice.markRedFlushed",
   "invoice.profileDelete",
@@ -1553,8 +1601,10 @@ export const COMMAND_NAMES = [
   "role.binding",
   "role.create",
   "role.update",
+  "shipment.attributeHistoricalRefund",
   "shipment.correctTracking",
   "shipment.create",
+  "shipment.extendPickup",
   "shipment.pickup",
   "shipment.receive",
   "supplier.create",
@@ -1572,6 +1622,7 @@ export const COMMAND_NAMES = [
 export type CommandName = (typeof COMMAND_NAMES)[number];
 
 export interface CommandPayloads {
+  "aftersales.attributeRefundSource": CommandsAttributeRefundSource;
   "aftersales.dispute": CommandsAfterSalesDispute;
   "aftersales.inspect": CommandsReturnInspect;
   "aftersales.open": CommandsAfterSalesOpen;
@@ -1592,6 +1643,7 @@ export interface CommandPayloads {
   "finance.reconcile": CommandsReconcile;
   "identity.deleteAccount": CommandsAccountDelete;
   "inventory.adjust": CommandsStockAdjust;
+  "inventory.verifyLegacyRestockUnit": CommandsVerifyLegacyRestockUnit;
   "invoice.issue": CommandsInvoiceIssue;
   "invoice.markRedFlushed": CommandsInvoiceMarkRedFlushed;
   "invoice.profileDelete": CommandsInvoiceProfileDelete;
@@ -1632,8 +1684,10 @@ export interface CommandPayloads {
   "role.binding": CommandsRoleBindingChange;
   "role.create": CommandsRoleCreate;
   "role.update": CommandsRoleUpdate;
+  "shipment.attributeHistoricalRefund": CommandsAttributeHistoricalRefund;
   "shipment.correctTracking": CommandsCorrectTracking;
   "shipment.create": CommandsShip;
+  "shipment.extendPickup": CommandsExtendPickup;
   "shipment.pickup": CommandsPickup;
   "shipment.receive": CommandsReceive;
   "supplier.create": CommandsSupplierCreate;

@@ -277,15 +277,61 @@ public final class FulfillmentCases {
                     var peek = tx.get(Shipment.class, command.shipmentId());
                     var order = tx.getForUpdate(TradeOrder.class, peek.orderId());
                     var old = tx.getForUpdate(Shipment.class, command.shipmentId());
+                    if (!order.state().equals("ACTIVE") && command.cumulative() != null
+                            && command.cumulative().entrySet().stream().anyMatch(entry -> entry.getValue() != null
+                                    && entry.getValue() > old.received().getOrDefault(entry.getKey(), 0)))
+                        throw new BusinessException("ORDER_NOT_ACTIVE");
                     var result = old.receive(command.cumulative());
                     if (result.shipment() == old)
                         return old;
-                    var next = order.receiveDelta(result.delta());
+                    if (result.delta().entrySet().stream().anyMatch(e -> e.getValue() > 0
+                            && order.refundBudget().inTransitRefundedQty().getOrDefault(e.getKey(), 0) > 0)) {
+                        var shipments = OrderShipments.list(tx, order);
+                        var attribution = new TreeMap<String, Integer>();
+                        for (var delta : result.delta().entrySet()) {
+                            if (delta.getValue() <= 0)
+                                continue;
+                            var history = OrderShipments.refundBalance(order, shipments, delta.getKey());
+                            history.requireIdentifiable();
+                            if (history.unassigned() > 0 && old.id().equals(history.soleShipmentId()))
+                                attribution.put(delta.getKey(), history.unassigned());
+                        }
+                        if (!attribution.isEmpty())
+                            result = old.refundInTransit(attribution).receive(command.cumulative());
+                    }
+                    var next = order.receiveDelta(result.delta(), old.id(), old.quantities(), old.received(),
+                            result.shipment().inTransitRefunded());
                     tx.save(next, order.version());
                     tx.save(result.shipment(), old.version());
                     caseSupport.emit(tx, buyer, "GoodsReceived", result.shipment());
                     return result.shipment();
                 });
+    }
+
+    public Shipment attributeHistoricalRefund(Actor operator, String key,
+            ScalarRequests.AttributeHistoricalRefund command) {
+        return caseSupport.write(operator, "AttributeHistoricalRefund", key, command, Shipment.class, tx -> {
+            caseSupport.platform(tx, operator, "platform.aftersales.decide");
+            var shipment = tx.get(Shipment.class, command.shipmentId());
+            require(!shipment.ownerId().equals(operator.userId()) &&
+                    !caseSupport.isMerchantMember(tx, operator, shipment.merchantId()), "SELF_ARBITRATION_FORBIDDEN");
+        }, tx -> {
+            var peek = tx.get(Shipment.class, command.shipmentId());
+            var order = tx.getForUpdate(TradeOrder.class, peek.orderId());
+            var shipment = tx.getForUpdate(Shipment.class, peek.id());
+            var line = order.line(command.lineId());
+            int quantity = Checks.qty(command.quantity());
+            String reason = Checks.text(command.reason(), "ATTRIBUTION_REASON", 500);
+            var history = OrderShipments.refundBalance(order, OrderShipments.list(tx, order), line.lineId());
+            require(quantity <= history.unassigned(), "HISTORICAL_REFUND_QUANTITY_EXCEEDED");
+            var updated = shipment.refundInTransit(Map.of(line.lineId(), quantity));
+            tx.save(updated, shipment.version());
+            caseSupport.recordReview(tx, operator, order.merchantId(), "Shipment", shipment.id(), updated.version(),
+                    "HISTORICAL_REFUND_ATTRIBUTED", reason, Map.of("orderId", order.id(), "lineId", line.lineId(),
+                            "quantity", quantity, "remainingUnassigned", history.unassigned() - quantity));
+            caseSupport.emit(tx, operator, "HistoricalShipmentRefundAttributed", updated);
+            return updated;
+        });
     }
 
     public String pickupCode(Actor buyer, String shipmentId) {
@@ -300,6 +346,19 @@ public final class FulfillmentCases {
             validatePickupOrderState(order, shipment);
             return caseSupport.security.pickupCode(shipment.id());
         });
+    }
+    public Shipment extendPickup(Actor operator, String key, ScalarRequests.ExtendPickup command) {
+        return caseSupport.write(operator, "ExtendPickup", key, command, Shipment.class,
+                tx -> caseSupport.merchant(tx, operator, tx.get(Shipment.class, command.shipmentId()).merchantId(),
+                        "merchant.order.ship"),
+                tx -> {
+                    Checks.text(command.reason(), "REASON", 500);
+                    var shipment = tx.getForUpdate(Shipment.class, command.shipmentId());
+                    var extended = shipment.extendPickup(command.pickupExpiresAt(), caseSupport.now());
+                    tx.save(extended, shipment.version());
+                    caseSupport.emit(tx, operator, "PickupExtended", extended);
+                    return extended;
+                });
     }
 
     public String verifyPickupAccessForLookup(Actor pickupOperator, String rawMerchantId) {
@@ -370,7 +429,8 @@ public final class FulfillmentCases {
                     row.put("receivedQty", order.received().getOrDefault(line.lineId(), 0));
                     lines.add(row);
                 }
-                boolean willCompleteOrder = order.receiveDelta(matched.quantities()).state().equals("COMPLETED");
+                boolean willCompleteOrder = order.receiveDelta(matched.quantities(), matched.id(), matched.quantities(),
+                        matched.received(), matched.inTransitRefunded()).state().equals("COMPLETED");
                 var out = new LinkedHashMap<String, Object>();
                 out.put("shipmentId", matched.id());
                 out.put("orderId", order.id());
@@ -418,7 +478,8 @@ public final class FulfillmentCases {
                                 "PICKUP_ALREADY_USED_OR_UNAVAILABLE");
                         validatePickupOrderState(order, old);
                         Shipment next = old.handover(caseSupport.security.hash(normalizedCode), caseSupport.now());
-                        var completed = order.receiveDelta(old.quantities());
+                        var completed = order.receiveDelta(old.quantities(), old.id(), old.quantities(), old.received(),
+                                old.inTransitRefunded());
                         tx.save(next, old.version());
                         tx.save(completed, order.version());
                         caseSupport.emit(tx, pickupOperator, "GoodsHandedOver", next);
@@ -482,10 +543,7 @@ public final class FulfillmentCases {
         require(order.refundBudget().held() == 0, "AFTERSALES_BLOCKS_HANDOVER");
         require(order.state().equals("ACTIVE"), "ORDER_NOT_ACTIVE");
         for (var e : shipment.quantities().entrySet()) {
-            var line = order.line(e.getKey());
-            int received = order.received().getOrDefault(line.lineId(), 0);
-            int unshippedRefunded = order.refundBudget().unshippedRefundedQty().getOrDefault(line.lineId(), 0);
-            require(Math.addExact(received, e.getValue()) <= line.quantity() - unshippedRefunded, "OVER_RECEIPT");
+            require(e.getValue() <= order.receivableQuantity(e.getKey(), shipment.id(), e.getValue()), "OVER_RECEIPT");
         }
     }
 }

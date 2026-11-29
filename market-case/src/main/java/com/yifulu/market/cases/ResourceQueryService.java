@@ -43,6 +43,11 @@ public final class ResourceQueryService {
 
     public <T> T resource(Actor actor, String kind, String id, Function<Aggregate, T> visible,
             Function<TradeOrder, T> restrictedOrder) {
+        return resource(actor, kind, id, visible, restrictedOrder, view -> visible.apply(view.dispatch()));
+    }
+
+    public <T> T resource(Actor actor, String kind, String id, Function<Aggregate, T> visible,
+            Function<TradeOrder, T> restrictedOrder, Function<SupplierDispatchView, T> dispatchView) {
         return caseSupport.uow.readOnly(tx -> {
             caseSupport.user(tx, actor);
             Class<? extends Aggregate> type = ReadView.of(kind).type();
@@ -64,12 +69,15 @@ public final class ResourceQueryService {
                     return restrictedOrder.apply(order);
                 }
             }
-            if (target instanceof FulfillmentDispatch dispatch
-                    && !caseSupport.platformRoles(tx, actor).contains("ADMIN")
-                    && !caseSupport.hasPlatformPermission(tx, actor, "platform.reconciliation.read")
-                    && !caseSupport.hasMerchantAny(tx, actor, dispatch.merchantId(),
-                            Set.of("merchant.order.read", "merchant.order.ship"))) {
-                return visible.apply(dispatch.forSupplierView());
+            if (target instanceof FulfillmentDispatch dispatch) {
+                if (!caseSupport.platformRoles(tx, actor).contains("ADMIN")
+                        && !caseSupport.hasPlatformPermission(tx, actor, "platform.reconciliation.read")
+                        && !caseSupport.hasMerchantAny(tx, actor, dispatch.merchantId(),
+                                Set.of("merchant.order.read", "merchant.order.ship"))) {
+                    dispatch = dispatch.forSupplierView();
+                }
+                return dispatchView.apply(
+                        SupplierDispatchView.of(dispatch, tx.find(TradeOrder.class, dispatch.orderId()).orElse(null)));
             }
             return visible.apply(target);
         });
@@ -106,6 +114,12 @@ public final class ResourceQueryService {
             String state,
             String orderId,
             boolean enrich) {
+        return list(actor, view, scope, merchantId, supplierId, cursor, state, orderId, enrich,
+                SupplierDispatchView::dispatch);
+    }
+
+    ReadPage list(Actor actor, String view, String scope, String merchantId, String supplierId, String cursor,
+            String state, String orderId, boolean enrich, Function<SupplierDispatchView, ?> dispatchView) {
         return caseSupport.uow.readOnly(tx -> {
             caseSupport.user(tx, actor);
             Class<? extends Aggregate> type = ReadView.of(view).type();
@@ -117,7 +131,7 @@ public final class ResourceQueryService {
                         ? Set.of(supplierId.strip())
                         : caseSupport.activeSupplierIds(tx, actor);
                 if (view.equals("dispatches")) {
-                    return scanFiltered(
+                    var page = scanFiltered(
                             tx,
                             FulfillmentDispatch.class,
                             listScope.ownerId(),
@@ -129,6 +143,7 @@ public final class ResourceQueryService {
                             d -> allowedSuppliers.contains(d.supplierId())
                                     && (filterOrderId == null || d.orderId().equals(filterOrderId)),
                             FulfillmentDispatch::forSupplierView);
+                    return projectDispatchPage(tx, page, dispatchView);
                 }
                 if (view.equals("shipments")) {
                     return scanFiltered(
@@ -198,6 +213,8 @@ public final class ResourceQueryService {
                     row -> maskPlatformOrder
                             ? maskOrder((TradeOrder) row, maskBuyerCost)
                             : (maskBuyerCost ? maskOrderSupplierCost((TradeOrder) row) : row));
+            if (view.equals("dispatches"))
+                return projectDispatchPage(tx, page, dispatchView);
             if (!enrich || page.items().isEmpty()) {
                 return page;
             }
@@ -205,10 +222,20 @@ public final class ResourceQueryService {
                 case "listings" -> enrichListings(tx, actor, page);
                 case "merchants" -> enrichMerchants(tx, page);
                 case "quotes" -> enrichQuotes(tx, scope, page);
-                case "aftersales" -> enrichAfterSales(tx, actor, page);
+                case "aftersales" -> enrichAfterSales(tx, actor, page, "platform".equals(scope));
                 default -> page;
             };
         });
+    }
+
+    private static ReadPage projectDispatchPage(ReadRepository tx, ReadPage page,
+            Function<SupplierDispatchView, ?> mapper) {
+        var dispatches = page.items().stream().map(FulfillmentDispatch.class::cast).toList();
+        var orderIds = dispatches.stream().map(FulfillmentDispatch::orderId).distinct().toList();
+        var orders = tx.findAll(TradeOrder.class, orderIds);
+        return new ReadPage(
+                dispatches.stream().map(d -> SupplierDispatchView.of(d, orders.get(d.orderId()))).map(mapper).toList(),
+                page.nextCursor());
     }
 
     private static <T extends Aggregate, R> ReadPage scanFiltered(
@@ -400,7 +427,7 @@ public final class ResourceQueryService {
         return new ReadPage(enriched, page.nextCursor());
     }
 
-    private ReadPage enrichAfterSales(ReadRepository tx, Actor actor, ReadPage page) {
+    private ReadPage enrichAfterSales(ReadRepository tx, Actor actor, ReadPage page, boolean platform) {
         var cases = new ArrayList<AfterSalesCase>(page.items().size());
         var orderIds = new LinkedHashSet<String>();
         var refundIds = new LinkedHashSet<String>();
@@ -417,6 +444,22 @@ public final class ResourceQueryService {
         for (var as : cases) {
             var row = recordToMap(as);
             var order = orders.get(as.orderId());
+            var options = new TreeMap<String, Map<String, Integer>>();
+            if (platform && order != null && order.refundBudget().pendingAttribution().containsKey(as.id())
+                    && order.merchantId().equals(as.merchantId())
+                    && order.ownerId().equals(as.ownerId()) && !as.ownerId().equals(actor.userId())
+                    && !caseSupport.isMerchantMember(tx, actor, as.merchantId())
+                    && caseSupport.hasPlatformPermission(tx, actor, "platform.aftersales.decide")) {
+                var shipments = OrderShipments.list(tx, order);
+                for (var pending : order.refundBudget().pendingAttribution().get(as.id()).entrySet()) {
+                    String line = pending.getKey();
+                    var limits = HistoricalRefundAllocation.capacities(order, line, shipments);
+                    limits.replaceAll((source, capacity) -> Math.min(capacity, pending.getValue().possible(source)));
+                    limits.values().removeIf(capacity -> capacity <= 0);
+                    options.put(line, limits);
+                }
+            }
+            row.put("_refundSourceOptions", options);
             if (order != null) {
                 boolean merchantReader = canSeeRawOrderByMerchant.computeIfAbsent(order.merchantId(),
                         merchantId -> caseSupport.hasMerchantAny(tx, actor, merchantId,

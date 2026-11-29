@@ -58,6 +58,37 @@ import {
 } from "./BuyerCenterModals";
 import { BuyerAddressBookPanel } from "./BuyerAddressBookPanel";
 
+function receiptQuantities(order: BuyerOrder, parcels: BuyerShipment[], parcel: BuyerShipment) {
+  const cumulative: Record<string, number> = {};
+  const blocked: string[] = [];
+  for (const [line, sent] of Object.entries(parcel.quantities)) {
+    let net = sent - (parcel.inTransitRefunded?.[line] ?? 0);
+    if (net <= (parcel.received?.[line] ?? 0)) continue;
+    const historicTotal = order.refundBudget?.inTransitRefundedQty?.[line] ?? 0;
+    if (historicTotal > 0) {
+      const assigned = parcels.reduce((sum, p) => sum + (p.inTransitRefunded?.[line] ?? 0), 0);
+      const missing = historicTotal - assigned;
+      if (missing > 0) {
+        const sentTotal = parcels.reduce((sum, p) => sum + (p.quantities[line] ?? 0), 0);
+        const candidates = parcels.filter(p => (p.quantities[line] ?? 0) >
+          (p.received?.[line] ?? 0) + (p.inTransitRefunded?.[line] ?? 0));
+        if (candidates.length !== 1 || sentTotal !== order.shipped?.[line]) {
+          blocked.push(line);
+          continue;
+        }
+        net -= missing;
+      }
+    }
+    const frozen = order.refundBudget?.frozenByShipment?.[parcel.id]?.[line] ?? 0;
+    if (frozen > 0) {
+      blocked.push(line);
+      net -= frozen;
+    }
+    if (net > (parcel.received?.[line] ?? 0)) cumulative[line] = net;
+  }
+  return { cumulative, blocked };
+}
+
 function formatSpacedCode(code: string): string {
   const clean = code.trim();
   if (clean.length === 8) {
@@ -443,11 +474,11 @@ export function BuyerCenterView({
     }
   };
 
-  const handleConfirmReceive = async (shipment: BuyerShipment) => {
+  const handleConfirmReceive = async (shipment: BuyerShipment, cumulative: Record<string, number>) => {
     setActionBusyId(shipment.id);
     try {
-      await storefrontApi.receiveShipment(shipment.id, shipment.quantities);
-      onNotify("已确认签收，交易完成", "success");
+      await storefrontApi.receiveShipment(shipment.id, cumulative);
+      onNotify("已登记本次签收", "success");
       await loadAll();
       onDataChanged?.();
     } catch (cause) {
@@ -976,6 +1007,7 @@ export function BuyerCenterView({
 
                         {orderShipments.map((sh) => {
                           const code = pickupCodes[sh.id];
+                          const receipt = receiptQuantities(order, orderShipments, sh);
                           return (
                             <div key={sh.id} className="sf-shipment-strip">
                               {sh.method === "PICKUP" && sh.state === "READY" ? (
@@ -1063,13 +1095,14 @@ export function BuyerCenterView({
                                         物流轨迹
                                       </button>
                                     )}
-                                    {sh.state !== "RECEIVED" && (
+                                    {receipt.blocked.length > 0 && <small>部分商品的历史退款正在核实包裹归属</small>}
+                                    {sh.method === "SHIP" && Object.keys(receipt.cumulative).length > 0 && (
                                       <InlinePopconfirm
-                                        prompt="确认已验收无误？"
+                                        prompt={receipt.blocked.length ? "仅确认无争议商品已验收？" : "确认已验收无误？"}
                                         disabled={actionBusyId === sh.id}
                                         triggerClassName="sf-btn sf-btn-primary sf-btn-sm"
                                         onConfirm={() =>
-                                          void handleConfirmReceive(sh)
+                                          void handleConfirmReceive(sh, receipt.cumulative)
                                         }
                                       >
                                         {actionBusyId === sh.id
@@ -1580,7 +1613,7 @@ export function BuyerCenterView({
                           <div className="sf-af-actions">
                             {(af.state === "APPLIED" ||
                               af.state === "REJECTED" ||
-                              af.state === "DISPUTED") && (
+                              af.state === "DISPUTED" || af.state === "RETURN_REQUIRED" || af.state === "APPROVED") && (
                               <InlinePopconfirm
                                 prompt="确认撤回售后？"
                                 triggerClassName="sf-btn sf-btn-ghost sf-btn-sm"
@@ -2124,6 +2157,7 @@ export function BuyerCenterView({
 
       <AfterSalesOpenModal
         order={afOrder}
+        shipments={shipments}
         onClose={() => setAfOrder(null)}
         onSubmitted={async () => {
           onTabChange("aftersales");
@@ -2147,11 +2181,13 @@ function lineBudgetRemainingQty(
 
 function AfterSalesOpenModal({
   order,
+  shipments,
   onClose,
   onSubmitted,
   onNotify,
 }: {
   order: BuyerOrder | null;
+  shipments: BuyerShipment[];
   onClose: () => void;
   onSubmitted: () => Promise<void>;
   onNotify: (text: string, tone?: "success" | "info" | "warning") => void;
@@ -2160,6 +2196,7 @@ function AfterSalesOpenModal({
     "REFUND_ONLY",
   );
   const [afReason, setAfReason] = useState("");
+  const [refundTarget, setRefundTarget] = useState("");
   const [afQtys, setAfQtys] = useState<Record<string, string>>({});
   const [afFiles, setAfFiles] = useState<File[]>([]);
   const [afIncludeFreight, setAfIncludeFreight] = useState(false);
@@ -2196,6 +2233,7 @@ function AfterSalesOpenModal({
     if (!order) return;
     setAfType("REFUND_ONLY");
     setAfReason("");
+    setRefundTarget("");
     setAfFiles([]);
     setModalError("");
     const defaults: Record<string, string> = {};
@@ -2222,7 +2260,7 @@ function AfterSalesOpenModal({
     return order.lines.every((line) => {
       const rem = lineBudgetRemainingQty(order, line.lineId, line.quantity);
       const val = Math.floor(Number(afQtys[line.lineId] ?? "0") || 0);
-      return rem === line.quantity && val === line.quantity;
+      return val === rem && rem === line.quantity - Number(order.refundBudget?.paidQty?.[line.lineId] ?? 0);
     });
   }, [afQtys, order, refundableFreightCents, totalShippedQty]);
 
@@ -2299,6 +2337,11 @@ function AfterSalesOpenModal({
       await storefrontApi.openAfterSales({
         orderId: order.id,
         type: afType,
+        ...(afType === "REFUND_ONLY" && refundTarget
+          ? refundTarget === "POST_RECEIPT" || refundTarget === "PRE_RECEIPT"
+            ? { refundPool: refundTarget }
+            : { refundPool: "PRE_RECEIPT", shipmentId: refundTarget }
+          : {}),
         quantities,
         includeFreight: Boolean(canIncludeFreight && afIncludeFreight),
         reason: afReason.trim(),
@@ -2369,6 +2412,21 @@ function AfterSalesOpenModal({
 
           <div className="sf-block-field">
             <span>申请数量 *</span>
+            {afType === "REFUND_ONLY" && totalShippedQty > 0 && (
+              <label>退款对应的货物
+                <select value={refundTarget} onChange={(event) => setRefundTarget(event.target.value)}>
+                  <option value="">自动识别唯一来源</option>
+                  <option value="PRE_RECEIPT">未签收商品</option>
+                  {totalReceivedQty > 0 && <option value="POST_RECEIPT">已签收商品</option>}
+                  {shipments.filter(parcel => parcel.orderId === order.id && parcel.method === "SHIP"
+                    && Object.entries(parcel.quantities).some(([line, qty]) => qty >
+                      (parcel.received?.[line] ?? 0) + (parcel.inTransitRefunded?.[line] ?? 0)))
+                    .map(parcel => <option key={parcel.id} value={parcel.id}>
+                      在途包裹 · {parcel.carrier} {parcel.trackingNo || parcel.id}
+                    </option>)}
+                </select>
+              </label>
+            )}
             <div className="sf-af-lines-picker">
               {order.lines.map((line) => {
                 const rem = lineBudgetRemainingQty(

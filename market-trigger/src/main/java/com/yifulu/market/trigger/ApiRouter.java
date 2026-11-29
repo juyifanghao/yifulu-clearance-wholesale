@@ -525,7 +525,7 @@ public final class ApiRouter {
                 String scope = request.query().getOrDefault("scope", "buyer");
                 var view = ReadView.of(request.query().getOrDefault("view", "orders"));
                 boolean enrich = "true".equalsIgnoreCase(request.query().get("enrich"));
-                var page = queries.list(actor, view.view(), scope,
+                var page = queries.listForResponse(actor, view.view(), scope,
                         request.query().get("merchantId"), request.query().get("supplierId"),
                         request.query().get("cursor"),
                         request.query().get("state"), request.query().get("orderId"),
@@ -568,7 +568,7 @@ public final class ApiRouter {
                         ok(queries.resource(actor, parts[0], parts[1],
                                 aggregate -> (HttpData) reads.resource(ReadView.of(parts[0]), false)
                                         .apply(aggregate),
-                                reads.trade::from), requestId));
+                                reads.trade::from, ReadModelMapper::from), requestId));
             }
             if (request.method().equals("POST") && request.path().equals("/api/pickup-code/lookup")) {
                 var payload = caseSupport.codec.decode(request.body(), ScalarRequests.PickupLookup.class);
@@ -601,7 +601,9 @@ public final class ApiRouter {
                     throw new BusinessException("WAYBILL_NOT_CONFIGURED");
                 var payload = caseSupport.codec.decode(request.body(), ScalarRequests.WaybillIssue.class);
                 return completeSuccess(request, actorId, requestId, startNanos,
-                        ok(SpecialContract.WAYBILL, logistics.issueWaybill(actor, payload), requestId));
+                        ok(SpecialContract.WAYBILL,
+                                logistics.issueWaybill(actor, request.headers().get("idempotency-key"), payload),
+                                requestId));
             }
             if (request.method().equals("GET") && request.path().startsWith("/api/order-media/")) {
                 String[] parts = request.path().substring("/api/order-media/".length()).split("/");

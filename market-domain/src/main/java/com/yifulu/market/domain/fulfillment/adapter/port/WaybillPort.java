@@ -8,6 +8,10 @@ public interface WaybillPort {
 
     WaybillResult create(WaybillRequest request);
 
+    default WaybillResult create(WaybillRequest request, String requestReference) {
+        return create(request);
+    }
+
     void cancel(String waybillId, String reason);
 
     record WaybillRequest(

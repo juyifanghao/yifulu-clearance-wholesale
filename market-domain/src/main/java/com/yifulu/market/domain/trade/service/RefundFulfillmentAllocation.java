@@ -40,19 +40,22 @@ public record RefundFulfillmentAllocation(Map<String, Integer> unshippedByLine, 
         var inTransitByLine = new TreeMap<String, Integer>();
         var cancelledByLine = new TreeMap<String, Integer>();
         var cancelledByShipment = new TreeMap<String, Map<String, Integer>>();
-        var orderedPickups = new TreeMap<>(readyPickupQuantities);
+        var orderedPickups = readyPickupQuantities instanceof java.util.SortedMap<?, ?>
+                ? readyPickupQuantities
+                : new TreeMap<>(readyPickupQuantities);
         for (var allocation : confirmedQuantities.entrySet()) {
             String lineId = allocation.getKey();
             int shipped = order.shipped().getOrDefault(lineId, 0);
-            int priorUnshippedRefunds = order.refundBudget().unshippedRefundedQty().getOrDefault(lineId, 0);
-            int genuinelyUnshipped = Math.max(0, order.line(lineId).quantity() - shipped - priorUnshippedRefunds);
+            int genuinelyUnshipped = order.shippableQuantity(lineId);
             int fromUnshipped = Math.min(allocation.getValue(), genuinelyUnshipped);
             int remaining = allocation.getValue() - fromUnshipped;
             int fromPickup = 0;
             for (var shipment : orderedPickups.entrySet()) {
                 if (remaining <= 0)
                     break;
-                int cancelled = Math.min(remaining, shipment.getValue().getOrDefault(lineId, 0));
+                int available = shipment.getValue().getOrDefault(lineId, 0)
+                        - order.refundBudget().frozenAt(lineId, shipment.getKey());
+                int cancelled = Math.min(remaining, Math.max(0, available));
                 if (cancelled > 0) {
                     cancelledByShipment.computeIfAbsent(shipment.getKey(), id -> new TreeMap<>()).put(lineId,
                             cancelled);

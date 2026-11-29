@@ -31,7 +31,7 @@ public record WechatShippingSync(
         Instant nextAttemptAt,
         Instant syncedAt,
         Instant updatedAt,
-        String payerOpenId) implements Aggregate {
+        String payerOpenId, boolean reportedSplitDelivery) implements Aggregate {
     public static final Set<String> STATES = Set.of(
             "PENDING", "SYNCED", "SKIPPED_NON_WECHAT", "SKIPPED_NOT_CONFIGURED", "FAILED", "DEAD");
 
@@ -79,16 +79,37 @@ public record WechatShippingSync(
                 nextAttemptAt, syncedAt, updatedAt, "");
     }
 
+    public WechatShippingSync(String id, long version, String buyerUserId, String merchantId, String orderId,
+            String shipmentId, String paymentId, String transactionId, int logisticsType, String expressCompany,
+            String trackingNo, String state, int attempts, String lastError, String providerTraceId,
+            Instant nextAttemptAt, Instant syncedAt, Instant updatedAt, String payerOpenId) {
+        this(id, version, buyerUserId, merchantId, orderId, shipmentId, paymentId, transactionId, logisticsType,
+                expressCompany, trackingNo, state, attempts, lastError, providerTraceId, nextAttemptAt, syncedAt,
+                updatedAt, payerOpenId, false);
+    }
+
     public static String idForShipment(String shipmentId) {
         return "wxship_" + shipmentId;
     }
 
+    /** Pin the outbound mode before I/O; success, attempts and provider trace still belong to the reply. */
+    public WechatShippingSync beginSplitDelivery(Instant now) {
+        require(logisticsType == 1 && Set.of("PENDING", "FAILED").contains(state), "WECHAT_SHIPPING_NOT_RETRYABLE");
+        return new WechatShippingSync(id, version + 1, buyerUserId, merchantId, orderId, shipmentId, paymentId,
+                transactionId, logisticsType, expressCompany, trackingNo, state, attempts, lastError, providerTraceId,
+                nextAttemptAt, syncedAt, now, payerOpenId, true);
+    }
+
     public WechatShippingSync markSynced(String traceId, Instant now) {
+        return markSynced(traceId, now, reportedSplitDelivery);
+    }
+    public WechatShippingSync markSynced(String traceId, Instant now, boolean splitDelivery) {
         require(Set.of("PENDING", "FAILED").contains(state), "WECHAT_SHIPPING_NOT_RETRYABLE");
         return new WechatShippingSync(
                 id, version + 1, buyerUserId, merchantId, orderId, shipmentId, paymentId, transactionId,
                 logisticsType, expressCompany, trackingNo, "SYNCED", attempts + 1, "",
-                traceId == null ? "" : traceId.strip(), now, now, now, payerOpenId);
+                traceId == null ? "" : traceId.strip(), now, now, now, payerOpenId,
+                reportedSplitDelivery || splitDelivery);
     }
 
     public WechatShippingSync markFailed(String error, Instant now) {
@@ -102,7 +123,7 @@ public record WechatShippingSync(
         return new WechatShippingSync(
                 id, version + 1, buyerUserId, merchantId, orderId, shipmentId, paymentId, transactionId,
                 logisticsType, expressCompany, trackingNo, nextState, nextAttempts, msg,
-                providerTraceId, now.plusSeconds(delaySeconds), syncedAt, now, payerOpenId);
+                providerTraceId, now.plusSeconds(delaySeconds), syncedAt, now, payerOpenId, reportedSplitDelivery);
     }
 
     public WechatShippingSync resetForRetry(Instant now) {
@@ -110,17 +131,28 @@ public record WechatShippingSync(
         return new WechatShippingSync(
                 id, version + 1, buyerUserId, merchantId, orderId, shipmentId, paymentId, transactionId,
                 logisticsType, expressCompany, trackingNo, "PENDING", 0, "",
-                providerTraceId, now, syncedAt, now, payerOpenId);
+                providerTraceId, now, syncedAt, now, payerOpenId, reportedSplitDelivery);
     }
 
     public WechatShippingSync updateCorrectedTracking(String nextExpressCompany, String nextTrackingNo, Instant now) {
+        return requeueTracking(nextExpressCompany, nextTrackingNo, now, reportedSplitDelivery);
+    }
+
+    public WechatShippingSync requeueFinalDelivery(Instant now) {
+        // A successful express report made before the refund completed delivery was partial.
+        return requeueTracking(expressCompany, trackingNo, now,
+                reportedSplitDelivery || logisticsType == 1 && syncedAt != null);
+    }
+
+    private WechatShippingSync requeueTracking(String nextExpressCompany, String nextTrackingNo, Instant now,
+            boolean splitDelivery) {
         String resolvedCompany = nextExpressCompany == null ? "" : nextExpressCompany.strip();
         String resolvedTracking = nextTrackingNo == null ? "" : nextTrackingNo.strip();
         String nextState = state.equals("SKIPPED_NON_WECHAT") ? "SKIPPED_NON_WECHAT" : "PENDING";
         return new WechatShippingSync(
                 id, version + 1, buyerUserId, merchantId, orderId, shipmentId, paymentId, transactionId,
                 logisticsType, resolvedCompany, resolvedTracking, nextState, 0, "",
-                providerTraceId, now, syncedAt, now, payerOpenId);
+                providerTraceId, now, syncedAt, now, payerOpenId, splitDelivery);
     }
 
     public static String resolveExpressCompany(String carrierCode, String carrierName) {

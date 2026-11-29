@@ -46,6 +46,10 @@ public final class ListingCommandRegistry {
                 CommandSpec.of("listing.resubmit", ScalarRequests.ListingResubmit.class, "ListingResubmit",
                         listings::resubmitListing,
                         "scene-specific merchant edit", CommandResponses.Listing.class, CommandResponseMapper::from),
+                CommandSpec.of("inventory.verifyLegacyRestockUnit", VerifyLegacyRestockUnit.class,
+                        "VerifyLegacyRestockUnit",
+                        inventory::verifyLegacyRestockUnit, "platform.aftersales.decide",
+                        CommandResponses.InventoryItem.class, CommandResponseMapper::from),
                 CommandSpec.of("inventory.adjust", ScalarRequests.StockAdjust.class, "StockAdjust", inventory::stock,
                         "merchant.inventory.adjust", CommandResponses.InventoryItem.class,
                         CommandResponseMapper::from));

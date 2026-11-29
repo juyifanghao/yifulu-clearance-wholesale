@@ -1,5 +1,10 @@
 window.MARKET_CONTRACTS = {
   "commands": {
+    "aftersales.attributeRefundSource": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsAttributeRefundSource"
+      }
+    },
     "aftersales.dispute": {
       "schema": {
         "$ref": "#/components/schemas/CommandsAfterSalesDispute"
@@ -98,6 +103,11 @@ window.MARKET_CONTRACTS = {
     "inventory.adjust": {
       "schema": {
         "$ref": "#/components/schemas/CommandsStockAdjust"
+      }
+    },
+    "inventory.verifyLegacyRestockUnit": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsVerifyLegacyRestockUnit"
       }
     },
     "invoice.issue": {
@@ -300,6 +310,11 @@ window.MARKET_CONTRACTS = {
         "$ref": "#/components/schemas/CommandsRoleUpdate"
       }
     },
+    "shipment.attributeHistoricalRefund": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsAttributeHistoricalRefund"
+      }
+    },
     "shipment.correctTracking": {
       "schema": {
         "$ref": "#/components/schemas/CommandsCorrectTracking"
@@ -308,6 +323,11 @@ window.MARKET_CONTRACTS = {
     "shipment.create": {
       "schema": {
         "$ref": "#/components/schemas/CommandsShip"
+      }
+    },
+    "shipment.extendPickup": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsExtendPickup"
       }
     },
     "shipment.pickup": {
@@ -666,6 +686,9 @@ window.MARKET_CONTRACTS = {
         "id": {
           "type": "string"
         },
+        "legacyRestockSource": {
+          "type": "boolean"
+        },
         "merchantId": {
           "type": "string"
         },
@@ -724,7 +747,8 @@ window.MARKET_CONTRACTS = {
         "returnTracking",
         "createdAt",
         "reviewDeadline",
-        "timeline"
+        "timeline",
+        "legacyRestockSource"
       ],
       "type": "object"
     },
@@ -1088,6 +1112,10 @@ window.MARKET_CONTRACTS = {
     "CommandResponsesInventoryItem": {
       "additionalProperties": false,
       "properties": {
+        "frozenLegacyRestockQuota": {
+          "format": "int32",
+          "type": "integer"
+        },
         "id": {
           "type": "string"
         },
@@ -1126,7 +1154,8 @@ window.MARKET_CONTRACTS = {
         "reserved",
         "sold",
         "replenishable",
-        "refundRestockQuota"
+        "refundRestockQuota",
+        "frozenLegacyRestockQuota"
       ],
       "type": "object"
     },
@@ -2044,6 +2073,13 @@ window.MARKET_CONTRACTS = {
         "id": {
           "type": "string"
         },
+        "inTransitRefunded": {
+          "additionalProperties": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "type": "object"
+        },
         "merchantId": {
           "type": "string"
         },
@@ -2129,7 +2165,8 @@ window.MARKET_CONTRACTS = {
         "externalShipmentNo",
         "trackingCorrectionCount",
         "previousCarrier",
-        "previousTrackingNo"
+        "previousTrackingNo",
+        "inTransitRefunded"
       ],
       "type": "object"
     },
@@ -2587,6 +2624,14 @@ window.MARKET_CONTRACTS = {
         "reason": {
           "type": "string"
         },
+        "refundPool": {
+          "nullable": true,
+          "type": "string"
+        },
+        "shipmentId": {
+          "nullable": true,
+          "type": "string"
+        },
         "type": {
           "type": "string"
         }
@@ -2611,6 +2656,10 @@ window.MARKET_CONTRACTS = {
           "type": "boolean"
         },
         "reason": {
+          "type": "string"
+        },
+        "returnDisposition": {
+          "nullable": true,
           "type": "string"
         }
       },
@@ -2671,6 +2720,64 @@ window.MARKET_CONTRACTS = {
         "appointmentId",
         "reply",
         "accept"
+      ],
+      "type": "object"
+    },
+    "CommandsAttributeHistoricalRefund": {
+      "additionalProperties": false,
+      "properties": {
+        "lineId": {
+          "type": "string"
+        },
+        "quantity": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "shipmentId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "shipmentId",
+        "lineId",
+        "quantity",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "CommandsAttributeRefundSource": {
+      "additionalProperties": false,
+      "properties": {
+        "afterSalesId": {
+          "type": "string"
+        },
+        "evidenceId": {
+          "type": "string"
+        },
+        "lineId": {
+          "type": "string"
+        },
+        "quantity": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "afterSalesId",
+        "lineId",
+        "source",
+        "quantity",
+        "evidenceId",
+        "reason"
       ],
       "type": "object"
     },
@@ -3102,6 +3209,27 @@ window.MARKET_CONTRACTS = {
         "mediaType",
         "base64",
         "purpose"
+      ],
+      "type": "object"
+    },
+    "CommandsExtendPickup": {
+      "additionalProperties": false,
+      "properties": {
+        "pickupExpiresAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "shipmentId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "shipmentId",
+        "pickupExpiresAt",
+        "reason"
       ],
       "type": "object"
     },
@@ -4376,6 +4504,39 @@ window.MARKET_CONTRACTS = {
       ],
       "type": "object"
     },
+    "CommandsVerifyLegacyRestockUnit": {
+      "additionalProperties": false,
+      "properties": {
+        "afterSalesId": {
+          "type": "string"
+        },
+        "lineId": {
+          "type": "string"
+        },
+        "physicalEvidenceId": {
+          "type": "string"
+        },
+        "physicalUnitRef": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "unitNumber": {
+          "format": "int32",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "afterSalesId",
+        "lineId",
+        "unitNumber",
+        "physicalUnitRef",
+        "physicalEvidenceId",
+        "reason"
+      ],
+      "type": "object"
+    },
     "CommandsVoucherSubmit": {
       "additionalProperties": false,
       "properties": {
@@ -4804,6 +4965,9 @@ window.MARKET_CONTRACTS = {
         "id": {
           "type": "string"
         },
+        "legacyRestockSource": {
+          "type": "boolean"
+        },
         "merchantId": {
           "type": "string"
         },
@@ -4878,6 +5042,16 @@ window.MARKET_CONTRACTS = {
             }
           ]
         },
+        "_refundSourceOptions": {
+          "additionalProperties": {
+            "additionalProperties": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": "object"
+          },
+          "type": "object"
+        },
         "allocation": {
           "$ref": "#/components/schemas/CommandResponsesAllocation"
         },
@@ -4896,6 +5070,9 @@ window.MARKET_CONTRACTS = {
         },
         "id": {
           "type": "string"
+        },
+        "legacyRestockSource": {
+          "type": "boolean"
         },
         "merchantId": {
           "type": "string"
@@ -5826,14 +6003,42 @@ window.MARKET_CONTRACTS = {
         "orderId": {
           "type": "string"
         },
+        "pendingAttributionQty": {
+          "additionalProperties": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "type": "object"
+        },
+        "pendingUnshippedQty": {
+          "additionalProperties": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "type": "object"
+        },
         "phone": {
           "type": "string"
         },
         "receiver": {
           "type": "string"
         },
+        "refunded": {
+          "additionalProperties": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "type": "object"
+        },
         "scene": {
           "type": "string"
+        },
+        "shippableQty": {
+          "additionalProperties": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "type": "object"
         },
         "shipped": {
           "additionalProperties": {
@@ -5866,7 +6071,11 @@ window.MARKET_CONTRACTS = {
         "address",
         "shipped",
         "state",
-        "createdAt"
+        "createdAt",
+        "refunded",
+        "pendingAttributionQty",
+        "pendingUnshippedQty",
+        "shippableQty"
       ],
       "type": "object"
     },
@@ -6184,6 +6393,23 @@ window.MARKET_CONTRACTS = {
           "format": "int64",
           "type": "integer"
         },
+        "frozenByShipment": {
+          "additionalProperties": {
+            "additionalProperties": {
+              "format": "int32",
+              "type": "integer"
+            },
+            "type": "object"
+          },
+          "type": "object"
+        },
+        "frozenUnshippedQty": {
+          "additionalProperties": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "type": "object"
+        },
         "heldCents": {
           "additionalProperties": {
             "format": "int64",
@@ -6235,7 +6461,9 @@ window.MARKET_CONTRACTS = {
         "freightHeld",
         "freightPaid",
         "unshippedRefundedQty",
-        "inTransitRefundedQty"
+        "inTransitRefundedQty",
+        "frozenUnshippedQty",
+        "frozenByShipment"
       ],
       "type": "object"
     },

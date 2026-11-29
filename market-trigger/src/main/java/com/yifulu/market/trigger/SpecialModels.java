@@ -126,13 +126,13 @@ final class SpecialModels {
                     "dispatchId merchantId supplierId supplierName orderId scene lineId title supplierSkuCode dispatchState orderState paymentState trackingSummary")
             .add(TIME, "createdAt")
             .add(INTEGER,
-                    "orderedQty shippedQty receivedQty refundedQty netShippedQty netReceivedQty refundedCents heldRefundCents")
+                    "orderedQty shippedQty receivedQty refundedQty netShippedQty netReceivedQty pendingAttributionQty pendingUnshippedQty shippableQty refundedCents heldRefundCents")
             .add(INTEGER.nullable(), "unitCostCents shippedCostCents receivedCostCents")
             .build();
 
     static final ResponseShape REPORT_TOTAL = fields()
             .add(INTEGER,
-                    "rowCount orderedQty shippedQty receivedQty refundedQty netShippedQty netReceivedQty estimatedShippedCostCents estimatedReceivedCostCents refundedOrderCount")
+                    "rowCount orderedQty shippedQty receivedQty refundedQty netShippedQty netReceivedQty pendingAttributionQty pendingUnshippedQty shippableQty estimatedShippedCostCents estimatedReceivedCostCents refundedOrderCount")
             .build();
 
     static final ResponseShape REPORT = fields()

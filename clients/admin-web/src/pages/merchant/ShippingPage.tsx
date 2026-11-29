@@ -11,6 +11,7 @@ import { api } from "../../services/api";
 import type {
   HealthStatus,
   Order,
+  OrderLineItem,
   Product,
   ToastMessage,
   WaybillIssueResult,
@@ -50,6 +51,13 @@ import {
 
 type ShippingTab = "WAIT" | "PARTIAL" | "PICKUP_WAIT" | "SHIPPED" | "DONE";
 type DrawerMode = "detail" | "ship";
+
+const warehouseLines = (order: Order) =>
+  (order.lines ?? []).filter((line) => line.fulfillmentMode !== "SUPPLIER_DROPSHIP");
+
+const quantityToShip = (line: OrderLineItem) => line.quantity - (line.unshippedRefundedQty ?? 0);
+
+const availableToShip = (line: OrderLineItem) => Math.max(0, quantityToShip(line) - line.shipped - (line.frozenUnshippedQty ?? 0));
 
 const tabForOrder = (order: Order): ShippingTab => {
   if (order.status === "待发货") return "WAIT";
@@ -261,7 +269,7 @@ export function ShippingPage({
         byId.set(extra.id, extra);
       }
     }
-    return Array.from(byId.values());
+    return Array.from(byId.values()).filter((order) => !order.lines?.length || warehouseLines(order).length > 0);
   }, [orders, pagedOrders]);
 
   const reloadFulfillment = useCallback(async () => {
@@ -522,8 +530,8 @@ export function ShippingPage({
       return;
     }
     const active = Object.fromEntries(
-      (order.lines ?? [])
-        .map((line) => [line.id, Math.max(0, line.quantity - line.shipped)])
+      warehouseLines(order)
+        .map((line) => [line.id, availableToShip(line)])
         .filter(([, qty]) => Number(qty) > 0),
     );
     if (Object.keys(active).length === 0) {
@@ -1002,9 +1010,9 @@ export function ShippingPage({
                 <span>快捷操作</span>
               </div>
               {filtered.map((order) => {
-                const lines = order.lines ?? [];
+                const lines = warehouseLines(order);
                 const total = lines.reduce(
-                  (sum, line) => sum + line.quantity,
+                  (sum, line) => sum + quantityToShip(line),
                   0,
                 );
                 const shipped = lines.reduce(
@@ -1083,8 +1091,7 @@ export function ShippingPage({
                       className="shipping-row-actions"
                       onClick={(event) => event.stopPropagation()}
                     >
-                      {order.status === "待发货" ||
-                      order.status === "部分发货" ? (
+                      {(order.status === "待发货" || order.status === "部分发货") && lines.some(line => availableToShip(line) > 0) ? (
                         order.delivery === "自提" && !readyPickupShipment ? (
                           <button
                             type="button"
@@ -1230,7 +1237,7 @@ export function ShippingPage({
               );
               setDrawerMode("detail");
             }}
-            onTrackingCorrected={async (corrected) => {
+            onShipmentUpdated={async (corrected) => {
               if (api.isLive()) {
                 await reloadFulfillment();
               } else {
@@ -1265,7 +1272,7 @@ function OrderDrawer({
   health,
   onModeChange,
   onShipmentCreated,
-  onTrackingCorrected,
+  onShipmentUpdated,
   onPickupVerified,
   onNotify,
   onClose,
@@ -1282,16 +1289,17 @@ function OrderDrawer({
     order: Order,
     mockPickupShipment?: MerchantShipment,
   ) => Promise<void> | void;
-  onTrackingCorrected: (shipment: MerchantShipment) => Promise<void> | void;
+  onShipmentUpdated: (shipment: MerchantShipment) => Promise<void> | void;
   onPickupVerified: (shipment: MerchantShipment) => Promise<void> | void;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
   onClose: () => void;
 }) {
-  const lines = order.lines ?? [];
+  const lines = warehouseLines(order);
+  const [extension, setExtension] = useState({ shipmentId: "", expiresAt: "", reason: "" });
   const [splitShipping, setSplitShipping] = useState(false);
   const [quantities, setQuantities] = useState<Record<string, number>>(
     Object.fromEntries(
-      lines.map((line) => [line.id, Math.max(0, line.quantity - line.shipped)]),
+      lines.map((line) => [line.id, availableToShip(line)]),
     ),
   );
   const [carrier, setCarrier] = useState("顺丰速运");
@@ -1358,7 +1366,7 @@ function OrderDrawer({
         merchantId: order.merchantId,
         orderId: order.id,
         carrierCode: resolvedCode,
-      });
+      }, lines.reduce((total, line) => total + line.shipped, 0));
       setTrackingNo(res.trackingNo);
       setIssuedWaybill(res);
       onNotify(
@@ -1411,9 +1419,9 @@ function OrderDrawer({
     }
   };
 
-  const total = lines.reduce((sum, line) => sum + line.quantity, 0);
+  const total = lines.reduce((sum, line) => sum + quantityToShip(line), 0);
   const shipped = lines.reduce((sum, line) => sum + line.shipped, 0);
-  const remaining = Math.max(0, total - shipped);
+  const remaining = lines.reduce((sum, line) => sum + availableToShip(line), 0);
 
   const dirty =
     (mode === "ship" && Boolean(trackingNo.trim())) ||
@@ -1444,7 +1452,7 @@ function OrderDrawer({
     }
     for (const line of lines) {
       const value = Number(quantities[line.id] ?? 0);
-      const max = line.quantity - line.shipped;
+      const max = availableToShip(line);
       if (!Number.isInteger(value) || value < 0 || value > max) {
         setError(`“${line.title}”本次发货数量超出可发范围`);
         return;
@@ -1557,7 +1565,7 @@ function OrderDrawer({
             trackingNo: correctTrackingNo.trim(),
             trackingCorrectionCount: (shipment.trackingCorrectionCount ?? 0) + 1,
           };
-      await onTrackingCorrected(updatedShipment);
+      await onShipmentUpdated(updatedShipment);
       setCorrectingShipmentId(null);
       onNotify("物流运单号已更正", "success");
     } catch (cause) {
@@ -1719,8 +1727,9 @@ function OrderDrawer({
                   <span>
                     <b>{line.title}</b>
                     <small>
-                      应发 {line.quantity.toLocaleString()} · 已发{" "}
+                      应发 {quantityToShip(line).toLocaleString()} · 已发{" "}
                       {line.shipped.toLocaleString()}
+                      {(line.frozenUnshippedQty ?? 0) > 0 && ` · 待核实暂缓发货 ${line.frozenUnshippedQty} 件`}
                       {line.received > 0
                         ? ` · 已签收 ${line.received.toLocaleString()}`
                         : ""}
@@ -1858,6 +1867,29 @@ function OrderDrawer({
                               .replace("T", " ")
                               .slice(0, 16)}
                           </small>
+                        )}
+
+                        {api.isLive() && canShip && shipment.method === "PICKUP" && shipment.state === "READY" && (
+                          extension.shipmentId !== shipment.id
+                            ? <button type="button" onClick={() => setExtension({shipmentId: shipment.id, expiresAt: "", reason: ""})}>延长自提期限</button>
+                            : <div className="merchant-pickup-verify-box">
+                                <label>新截止时间<input type="datetime-local" value={extension.expiresAt}
+                                  onChange={e => setExtension({...extension, expiresAt: e.target.value})} /></label>
+                                <label>延期原因<input value={extension.reason}
+                                  onChange={e => setExtension({...extension, reason: e.target.value})} /></label>
+                                <button type="button" disabled={busy || !extension.reason.trim() || !extension.expiresAt}
+                                  onClick={async () => {
+                                    setBusy(true);
+                                    try {
+                                      const expiresAt = new Date(extension.expiresAt).toISOString();
+                                      await api.runCommand("shipment.extendPickup", {shipmentId: shipment.id, pickupExpiresAt: expiresAt, reason: extension.reason.trim()});
+                                      await onShipmentUpdated({...shipment, pickupExpiresAt: expiresAt});
+                                      setExtension({shipmentId: "", expiresAt: "", reason: ""});
+                                      onNotify("自提期限已更新，原提货码继续有效", "success");
+                                    } catch (cause) { onNotify(formatMerchantError(cause, "自提延期失败"), "warning"); }
+                                    finally { setBusy(false); }
+                                  }}>确认延期</button>
+                              </div>
                         )}
 
                         {isEditingCorrect && (
@@ -2088,7 +2120,7 @@ function OrderDrawer({
             <div className="split-ship-box">
               <div className="split-ship-summary">
                 <span>
-                  本次默认整单齐发：共 <b>{remaining.toLocaleString()}</b> 件
+                  本次可发：共 <b>{remaining.toLocaleString()}</b> 件
                 </span>
                 <button
                   type="button"
@@ -2101,7 +2133,7 @@ function OrderDrawer({
               {splitShipping && (
                 <div className="shipment-quantity-list mt-10">
                   {lines.map((line) => {
-                    const max = line.quantity - line.shipped;
+                    const max = availableToShip(line);
                     return (
                       <label key={line.id}>
                         <span>

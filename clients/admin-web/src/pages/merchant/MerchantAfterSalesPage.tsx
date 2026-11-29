@@ -747,7 +747,8 @@ function AfterSalesCaseDrawer({
     }
   };
 
-  const handleInspect = async (alsoRequestRefund = false) => {
+  const handleInspect = async (decision: "accept" | "reject" | "acceptAndRefund") => {
+    const alsoRequestRefund = decision === "acceptAndRefund";
     if (!canReview) {
       setError("当前岗位无退货验货权限");
       return;
@@ -762,17 +763,18 @@ function AfterSalesCaseDrawer({
       if (api.isLive()) {
         await inspectMerchantReturn({
           afterSalesId: detail.id,
+          approved: decision !== "reject",
           note: inspectNote.trim(),
         });
         if (alsoRequestRefund && canRefundRequest) {
           await requestMerchantRefund(detail.id);
         }
       } else {
-        onMockMutate(alsoRequestRefund ? "REFUNDING" : "APPROVED", inspectNote);
+        onMockMutate(decision === "reject" ? "REJECTED" : alsoRequestRefund ? "REFUNDING" : "APPROVED", inspectNote);
       }
       await onChanged();
       onNotify(
-        alsoRequestRefund
+        decision === "reject" ? "已记录验货拒收，买家可提交申诉" : alsoRequestRefund
           ? "验货通过并已生成正式退款单"
           : "退货验货已完成，现在可发起退款申请",
         "success",
@@ -1057,16 +1059,20 @@ function AfterSalesCaseDrawer({
                 type="button"
                 className="supplier-outline-button"
                 disabled={!canReview || busyAction !== null}
-                onClick={() => void handleInspect(false)}
+                onClick={() => void handleInspect("accept")}
               >
                 {busyAction === "inspect" ? "提交中…" : "仅确认验货通过"}
+              </button>
+              <button type="button" className="supplier-outline-button"
+                disabled={!canReview || busyAction !== null} onClick={() => void handleInspect("reject")}>
+                拒收并记录原因
               </button>
               {canRefundRequest && (
                 <button
                   type="button"
                   className="supplier-primary-button"
                   disabled={!canReview || busyAction !== null}
-                  onClick={() => void handleInspect(true)}
+                  onClick={() => void handleInspect("acceptAndRefund")}
                 >
                   {busyAction === "inspect-refund"
                     ? "处理中…"

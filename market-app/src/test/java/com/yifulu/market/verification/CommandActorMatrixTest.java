@@ -512,6 +512,75 @@ class CommandActorMatrixTest {
     }
 
     @Test
+    void legacyRestockVerification() {
+        try (var s = new Scenario()) {
+            var history = LegacyClearanceRestockTest.prepare(s.f);
+            var request = new Request("GET", "/api/query", Map.of("scope", "platform", "view", "aftersales",
+                    "orderId", history.order(), "enrich", "true"), Map.of(), "", "local");
+            var response = s.router.handle(s.as(request, SUPPORT));
+            assertEquals(200, response.status());
+            var body = (Map<?, ?>) s.f.json.parse(new String(response.body(), StandardCharsets.UTF_8));
+            var data = (Map<?, ?>) body.get("data");
+            var rows = (List<?>) data.get("items");
+            assertEquals(1, rows.size());
+            var source = (Map<?, ?>) rows.get(0);
+            assertEquals(history.source(), source.get("id"));
+            assertEquals(Boolean.TRUE, source.get("legacyRestockSource"));
+            assertEquals("CLEARANCE", ((Map<?, ?>) source.get("_order")).get("scene"));
+            s.write(SUPPORT, "inventory.verifyLegacyRestockUnit",
+                    history.unit(1, "TAG-A", LegacyClearanceRestockTest.photo(s.f, 1)),
+                    Map.of("id", history.stock(), "refundRestockQuota", 1, "frozenLegacyRestockQuota", 1), "FORBIDDEN");
+            s.revokeAndCheck();
+        }
+    }
+
+    @Test
+    void historicalRefundSourceAttribution() {
+        try (var s = new Scenario()) {
+            var history = HistoricalRefundSourceTest.prepare(s.f, 2, 1);
+            var command = history.command(0, "UNSHIPPED");
+            var detail = new Request("GET", "/api/resources/orders/" + history.order().id(), Map.of(), Map.of(), "",
+                    "local");
+            var buyerDetail = s.router.handle(s.as(detail, BUYER));
+            assertEquals(200, buyerDetail.status());
+            var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+            var orderJson = mapper.valueToTree(s.f.json.parse(new String(buyerDetail.body(), StandardCharsets.UTF_8)));
+            var budget = orderJson.path("data").path("refundBudget");
+            assertFalse(budget.has("pendingAttribution"));
+            assertEquals(2, budget.path("frozenUnshippedQty").required(history.line()).intValue());
+            assertEquals(2,
+                    budget.path("frozenByShipment").path(history.parcel().id()).required(history.line()).intValue());
+            var review = new Request("GET", "/api/query", Map.of("view", "aftersales", "scope", "platform",
+                    "enrich", "true", "orderId", history.order().id()), Map.of(), "", "local");
+            var response = s.router.handle(s.as(review, SUPPORT));
+            assertEquals(200, response.status());
+            var rows = mapper.valueToTree(s.f.json.parse(new String(response.body(), StandardCharsets.UTF_8)))
+                    .path("data").path("items");
+            assertEquals(2, rows.size());
+            for (var row : rows) {
+                var options = row.required("_refundSourceOptions").required(history.line());
+                assertEquals(1, options.required("UNSHIPPED").intValue());
+                assertEquals(1, options.required(history.parcel().id()).intValue());
+            }
+            s.write(SUPPORT, "aftersales.attributeRefundSource", command,
+                    Map.of("id", command.afterSalesId(), "state", "REFUNDED"), "FORBIDDEN");
+            s.revokeAndCheck();
+        }
+    }
+
+    @Test
+    void historicalRefundAttribution() {
+        try (var s = new Scenario()) {
+            var history = HistoricalShipmentRefundTest.prepare(s.f, true);
+            s.write(SUPPORT, "shipment.attributeHistoricalRefund",
+                    new AttributeHistoricalRefund(history.second().id(), history.line(), 1, "核对原始单据"),
+                    Map.of("orderId", history.order().id(), "inTransitRefunded", Map.of(history.line(), 1)),
+                    "FORBIDDEN");
+            s.revokeAndCheck();
+        }
+    }
+
+    @Test
     void pickupAndSupplierDispatch() {
         try (var s = new Scenario()) {
             var f = s.f;
@@ -520,6 +589,9 @@ class CommandActorMatrixTest {
             f.paid(order);
             var shipment = f.ship(order, 1);
             String code = f.fulfill.pickupCode(BUYER, shipment.id());
+            var extendedExpiry = shipment.pickupExpiresAt().plusSeconds(3600);
+            s.write(s.staff, "shipment.extendPickup", new ExtendPickup(shipment.id(), extendedExpiry, "买家预约延期"),
+                    Map.of("orderId", order.id(), "pickupExpiresAt", extendedExpiry.toString()), "FORBIDDEN");
             s.write(s.staff, "shipment.pickup", new Pickup(shipment.id(), code),
                     Map.of("orderId", order.id(), "received", shipment.quantities()), "FORBIDDEN");
             var supplier = f.suppliers.create(SELLER, f.key(), new SupplierCreate(s.shop, "Local factory", "", "", ""));

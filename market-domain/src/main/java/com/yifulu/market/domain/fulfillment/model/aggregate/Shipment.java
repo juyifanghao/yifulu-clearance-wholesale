@@ -13,7 +13,20 @@ public record Shipment(String id, long version, String ownerId, String merchantI
         String pickupLocation, Instant pickupExpiresAt, String pickupHash, String state,
         FulfillmentMode fulfillmentMode, String supplierId, String dispatchId, String trackingSource,
         String carrierCode, String externalShipmentNo, Integer trackingCorrectionCount,
-        String previousCarrier, String previousTrackingNo) implements Aggregate {
+        String previousCarrier, String previousTrackingNo,
+        Map<String, Integer> inTransitRefunded) implements Aggregate {
+    public Shipment(String id, long version, String ownerId, String merchantId, String orderId, DeliveryMethod method,
+            Map<String, Integer> quantities, Map<String, Integer> received, String carrier, String trackingNo,
+            String pickupLocation, Instant pickupExpiresAt, String pickupHash, String state,
+            FulfillmentMode fulfillmentMode, String supplierId, String dispatchId, String trackingSource,
+            String carrierCode, String externalShipmentNo, Integer trackingCorrectionCount,
+            String previousCarrier, String previousTrackingNo) {
+        this(id, version, ownerId, merchantId, orderId, method, quantities, received, carrier, trackingNo,
+                pickupLocation, pickupExpiresAt, pickupHash, state, fulfillmentMode, supplierId, dispatchId,
+                trackingSource,
+                carrierCode, externalShipmentNo, trackingCorrectionCount, previousCarrier, previousTrackingNo,
+                Map.of());
+    }
     public static final Set<String> TRACKING_SOURCES = Set.of("OPS_MANUAL", "SUPPLIER_PORTAL", "SUPPLIER_API",
             "E_WAYBILL");
     public record Receipt(Shipment shipment, Map<String, Integer> delta) {}
@@ -21,6 +34,10 @@ public record Shipment(String id, long version, String ownerId, String merchantI
         require(method != null, "INVALID_DELIVERY");
         quantities = Map.copyOf(quantities);
         received = Map.copyOf(received);
+        inTransitRefunded = inTransitRefunded == null ? Map.of() : Map.copyOf(inTransitRefunded);
+        for (var refund : inTransitRefunded.entrySet())
+            require(refund.getValue() > 0 && refund.getValue() <= quantities.getOrDefault(refund.getKey(), 0)
+                    - received.getOrDefault(refund.getKey(), 0), "INVALID_SHIPMENT_REFUND_QUANTITY");
         require(!quantities.isEmpty(), "EMPTY_SHIPMENT");
         quantities.values().forEach(Checks::qty);
         fulfillmentMode = fulfillmentMode == null ? FulfillmentMode.COMPANY_WAREHOUSE : fulfillmentMode;
@@ -61,19 +78,35 @@ public record Shipment(String id, long version, String ownerId, String merchantI
         cumulative.forEach((line, qty) -> {
             require(quantities.containsKey(line), "INVALID_SHIPMENT_LINE");
             int old = received.getOrDefault(line, 0);
-            require(qty >= old && qty <= quantities.get(line), "INVALID_RECEIPT_QUANTITY");
+            require(qty != null && qty >= old && qty <= quantities.get(line), "INVALID_RECEIPT_QUANTITY");
+            require(qty <= quantities.get(line) - inTransitRefunded.getOrDefault(line, 0), "OVER_RECEIPT");
             next.put(line, qty);
             delta.put(line, qty - old);
         });
         if (delta.values().stream().allMatch(x -> x == 0))
             return new Receipt(this, delta);
         boolean done = quantities.entrySet().stream()
-                .allMatch(e -> next.getOrDefault(e.getKey(), 0).equals(e.getValue()));
+                .allMatch(e -> next.getOrDefault(e.getKey(), 0) + inTransitRefunded.getOrDefault(e.getKey(), 0) == e
+                        .getValue());
         return new Receipt(new Shipment(id, version + 1, ownerId, merchantId, orderId, method, quantities, next,
                 carrier, trackingNo, pickupLocation, pickupExpiresAt, pickupHash,
                 done ? "RECEIVED" : "PARTIALLY_RECEIVED",
                 fulfillmentMode, supplierId, dispatchId, trackingSource, carrierCode, externalShipmentNo,
-                trackingCorrectionCount, previousCarrier, previousTrackingNo), delta);
+                trackingCorrectionCount, previousCarrier, previousTrackingNo, inTransitRefunded), delta);
+    }
+    public Shipment refundInTransit(Map<String, Integer> delta) {
+        require(method == DeliveryMethod.SHIP, "INVALID_REFUND_SHIPMENT");
+        var refunds = new TreeMap<>(inTransitRefunded);
+        delta.forEach((line, qty) -> refunds.merge(line, Checks.qty(qty), Math::addExact));
+        boolean settled = quantities.entrySet().stream().allMatch(line -> received.getOrDefault(line.getKey(), 0)
+                + refunds.getOrDefault(line.getKey(), 0) == line.getValue());
+        String nextState = settled
+                ? (received.values().stream().anyMatch(qty -> qty > 0) ? "RECEIVED" : "REFUNDED")
+                : state;
+        return new Shipment(id, version + 1, ownerId, merchantId, orderId, method, quantities, received, carrier,
+                trackingNo, pickupLocation, pickupExpiresAt, pickupHash, nextState, fulfillmentMode, supplierId,
+                dispatchId, trackingSource, carrierCode, externalShipmentNo, trackingCorrectionCount, previousCarrier,
+                previousTrackingNo, refunds);
     }
     public Shipment handover(String hash, Instant now) {
         require(method == DeliveryMethod.PICKUP && state.equals("READY"), "PICKUP_ALREADY_USED_OR_UNAVAILABLE");
@@ -84,6 +117,15 @@ public record Shipment(String id, long version, String ownerId, String merchantI
                 trackingNo, pickupLocation, pickupExpiresAt, pickupHash, "RECEIVED",
                 fulfillmentMode, supplierId, dispatchId, trackingSource, carrierCode, externalShipmentNo,
                 trackingCorrectionCount, previousCarrier, previousTrackingNo);
+    }
+    public Shipment extendPickup(Instant expiresAt, Instant now) {
+        require(method == DeliveryMethod.PICKUP && state.equals("READY"), "PICKUP_ALREADY_USED_OR_UNAVAILABLE");
+        require(expiresAt != null && expiresAt.isAfter(now) && expiresAt.isAfter(pickupExpiresAt),
+                "INVALID_PICKUP_EXPIRY");
+        return new Shipment(id, version + 1, ownerId, merchantId, orderId, method, quantities, received,
+                carrier, trackingNo, pickupLocation, expiresAt, pickupHash, state, fulfillmentMode, supplierId,
+                dispatchId, trackingSource, carrierCode, externalShipmentNo, trackingCorrectionCount, previousCarrier,
+                previousTrackingNo);
     }
     /** 未核销的待自提包裹因售后退款扣减待提件数；全部退完时作废为 CANCELLED 并清空提货哈希。 */
     public Shipment reduceOrCancelReadyPickup(Map<String, Integer> cancelledQty) {
@@ -137,7 +179,7 @@ public record Shipment(String id, long version, String ownerId, String merchantI
         return new Shipment(id, version + 1, ownerId, merchantId, orderId, method, quantities, received,
                 resolvedCarrier, resolvedTracking, pickupLocation, pickupExpiresAt, pickupHash, state,
                 fulfillmentMode, supplierId, dispatchId, trackingSource, resolvedCode, externalShipmentNo,
-                trackingCorrectionCount + 1, carrier, trackingNo);
+                trackingCorrectionCount + 1, carrier, trackingNo, inTransitRefunded);
     }
     public static String inferCarrierCode(String carrierName) {
         if (carrierName == null || carrierName.isBlank())

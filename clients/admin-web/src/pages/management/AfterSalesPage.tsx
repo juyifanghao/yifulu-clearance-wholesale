@@ -1,4 +1,7 @@
 import { useState, type FormEvent } from "react";
+import { LegacyRestockReview } from "../../components/LegacyRestockReview";
+import { HistoricalRefundAttribution } from "../../components/HistoricalRefundAttribution";
+import { RefundSourceReview } from "../../components/RefundSourceReview";
 import { api } from "../../services/api";
 import type {
   AfterSalesItem,
@@ -67,6 +70,8 @@ export function AfterSalesPage({
   const [typeFilter, setTypeFilter] = useState("全部类型");
   const [activeCase, setActiveCase] = useState<AfterSalesItem | null>(null);
   const [decisionApprove, setDecisionApprove] = useState(true);
+  const [returnDisposition, setReturnDisposition] = useState<"ACCEPT_RETURN" | "REQUIRE_RESHIP">("ACCEPT_RETURN");
+  const decidingReturnedGoods = activeCase?.type === "RETURN_REFUND" && activeCase.rawState === "DISPUTED" && Boolean(activeCase.returnTracking);
   const [decisionReason, setDecisionReason] = useState("");
   const [caseBusy, setCaseBusy] = useState(false);
   const [caseError, setCaseError] = useState("");
@@ -150,6 +155,7 @@ export function AfterSalesPage({
     setCaseError("");
     setDecisionApprove(true);
     setDecisionReason("");
+    setReturnDisposition("ACCEPT_RETURN");
     setActiveCase(item);
   };
 
@@ -170,6 +176,7 @@ export function AfterSalesPage({
           {
             afterSalesId: activeCase.id,
             approve: decisionApprove,
+            ...(decisionApprove && decidingReturnedGoods ? { returnDisposition } : {}),
             reason: decisionReason.trim(),
           },
         );
@@ -180,7 +187,7 @@ export function AfterSalesPage({
         };
       } else {
         const nextState = decisionApprove
-          ? activeCase.type === "RETURN_REFUND"
+          ? activeCase.type === "RETURN_REFUND" && !(decidingReturnedGoods && returnDisposition === "ACCEPT_RETURN")
             ? "RETURN_REQUIRED"
             : "APPROVED"
           : activeCase.rawState === "DISPUTED"
@@ -531,6 +538,18 @@ export function AfterSalesPage({
               </div>
             )}
 
+            {api.isLive() && isPlatform && canDecide && !isSelfArbitration(activeCase) &&
+              !!activeCase.legacyRestockLines?.length && <LegacyRestockReview key={activeCase.id}
+                afterSalesId={activeCase.id} lines={activeCase.legacyRestockLines} />}
+            {api.isLive() && isPlatform && canDecide && !isSelfArbitration(activeCase) &&
+              activeCase.type === "REFUND_ONLY" && activeCase.rawState === "REFUNDED" && (
+                <div key={activeCase.id}>
+                  <RefundSourceReview orderId={activeCase.order} afterSalesId={activeCase.id}
+                    evidenceIds={activeCase.evidenceIds ?? []} />
+                  <HistoricalRefundAttribution orderId={activeCase.order} />
+                </div>
+            )}
+
             {isPlatform && activeCase.rawState === "DISPUTED" && (
               <form
                 className="arbitration-box mt-14"
@@ -569,6 +588,17 @@ export function AfterSalesPage({
                     驳回申诉
                   </button>
                 </div>
+                {decisionApprove && decidingReturnedGoods && (
+                  <label className="form-field mt-10">
+                    <span>退货裁决</span>
+                    <select value={returnDisposition} onChange={(event) =>
+                      setReturnDisposition(event.target.value === "REQUIRE_RESHIP" ? "REQUIRE_RESHIP" : "ACCEPT_RETURN")
+                    }>
+                      <option value="ACCEPT_RETURN">认定原退货有效，允许退款</option>
+                      <option value="REQUIRE_RESHIP">要求买家在七天内重新寄回</option>
+                    </select>
+                  </label>
+                )}
                 <div className="mt-12">
                   <PresetReasonPills
                     options={

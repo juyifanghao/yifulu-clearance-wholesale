@@ -108,7 +108,8 @@
           {{trackingByShipment[item.id] && !trackingByShipment[item.id].loading ? '刷新物流' : '查看物流'}}
         </button>
       </block>
-      <button wx:if="{{item.method === 'SHIP' && item.state !== 'RECEIVED'}}" class="primary" data-id="{{item.id}}" bindtap="receive" disabled="{{busy}}">确认收货</button>
+      <text wx:if="{{item.awaitingRefundReview}}">部分商品的历史退款正在核实包裹归属</text>
+      <button wx:if="{{item.canReceive}}" class="primary" data-id="{{item.id}}" bindtap="receive" disabled="{{busy}}">确认收货</button>
       <button wx:if="{{item.method === 'PICKUP' && item.state === 'READY'}}" class="primary" data-id="{{item.id}}" bindtap="code" disabled="{{busy}}">查看提货码</button>
     </view>
 
