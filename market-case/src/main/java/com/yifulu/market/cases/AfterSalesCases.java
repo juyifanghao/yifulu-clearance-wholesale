@@ -388,7 +388,7 @@ public final class AfterSalesCases {
             tx.save(updatedOrder, order.version());
             var inventory = reservations.apply(tx);
             var hold = inventory.lock(order.id());
-            if (hold.state().equals("RESERVED"))
+            if (hold.isReserved())
                 inventory.release(hold);
         }
         SupplierDispatchSettlement.onRefund(caseSupport, tx, recordingActor, updatedOrder);

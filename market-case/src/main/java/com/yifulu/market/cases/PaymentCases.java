@@ -1,7 +1,6 @@
 package com.yifulu.market.cases;
 import com.yifulu.market.domain.inventory.adapter.repository.PaymentReservationRepository;
 import java.util.function.Function;
-import com.yifulu.market.domain.payment.service.PaymentCapture;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.domain.identity.UserAccount;
 import com.yifulu.market.domain.merchant.*;
@@ -113,7 +112,7 @@ public final class PaymentCases {
         if (extendedOrder != order)
             tx.save(extendedOrder, order.version());
         var hold = tx.getForUpdate(StockReservation.class, order.id());
-        if (hold.state().equals("RESERVED")) {
+        if (hold.isReserved()) {
             var extendedHold = hold.extendDeadline(target);
             if (extendedHold != hold)
                 tx.save(extendedHold, hold.version());
@@ -281,7 +280,7 @@ public final class PaymentCases {
         tx.save(confirmed, paymentOrder.version());
         var inventory = reservations.apply(tx);
         var hold = inventory.lock(order.id());
-        if (PaymentCapture.canConfirmReservation(order, hold, paidAt)) {
+        if (hold.isReserved() && order.acceptsPaymentAt(paidAt)) {
             inventory.confirm(hold);
             var paid = order.paid();
             tx.save(paid, order.version());
@@ -334,7 +333,7 @@ public final class PaymentCases {
     TradeOrder cancelAndRelease(Repository tx, Actor cancellingActor, TradeOrder order) {
         var inventory = reservations.apply(tx);
         var hold = inventory.lock(order.id());
-        require(hold.state().equals("RESERVED"), "RESERVATION_NOT_ACTIVE");
+        require(hold.isReserved(), "RESERVATION_NOT_ACTIVE");
         inventory.release(hold);
         var cancelled = order.cancel();
         tx.save(cancelled, order.version());

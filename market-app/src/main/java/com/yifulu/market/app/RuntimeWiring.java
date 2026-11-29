@@ -9,6 +9,7 @@ import com.yifulu.market.infrastructure.adapter.repository.TransactionalCheckout
 import com.yifulu.market.infrastructure.adapter.repository.TransactionalShipmentRecordingRepository;
 import com.yifulu.market.cases.*;
 import com.yifulu.market.domain.fulfillment.WechatShippingPort;
+import com.yifulu.market.domain.catalog.CatalogUnitOfWork;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.infrastructure.json.*;
 import com.yifulu.market.infrastructure.logging.*;
@@ -33,7 +34,7 @@ public final class RuntimeWiring implements AutoCloseable {
     public final WechatShippingSyncCases wechatShipping;
     public final LogisticsQueryCases logistics;
     public final DiagnosticLogPort log;
-    private final UnitOfWork uow;
+    private final CatalogUnitOfWork uow;
     private final String activePiiKeyId;
     private final BlobPort blobStore;
     private final Object healthCacheLock = new Object();
@@ -134,7 +135,7 @@ public final class RuntimeWiring implements AutoCloseable {
             var evidence = new EvidenceCases(support, blobStore);
             var reconciliation = new ReconciliationCases(support);
             var invoices = new InvoiceCases(support);
-            var queries = new QueryFacade(support);
+            var queries = new QueryFacade(support, uow);
             wechatShipping = new WechatShippingSyncCases(support,
                     shippingPortOverride != null
                             ? shippingPortOverride

@@ -12,16 +12,19 @@ public record StockReservation(String id, long version, String ownerId, String m
         require(!quantities.isEmpty(), "EMPTY_RESERVATION");
         quantities.values().forEach(com.yifulu.market.types.Checks::qty);
     }
+    public boolean isReserved() {
+        return state.equals("RESERVED");
+    }
     public StockReservation confirm() {
-        require(state.equals("RESERVED"), "RESERVATION_NOT_ACTIVE");
+        require(isReserved(), "RESERVATION_NOT_ACTIVE");
         return new StockReservation(id, version + 1, ownerId, merchantId, quantities, expiresAt, "CONFIRMED");
     }
     public StockReservation release() {
-        require(state.equals("RESERVED"), "RESERVATION_NOT_ACTIVE");
+        require(isReserved(), "RESERVATION_NOT_ACTIVE");
         return new StockReservation(id, version + 1, ownerId, merchantId, quantities, expiresAt, "RELEASED");
     }
     public StockReservation extendDeadline(Instant candidateExpiresAt) {
-        require(state.equals("RESERVED"), "RESERVATION_NOT_ACTIVE");
+        require(isReserved(), "RESERVATION_NOT_ACTIVE");
         com.yifulu.market.types.Checks.notNull(candidateExpiresAt, "EXPIRES_AT");
         if (!candidateExpiresAt.isAfter(expiresAt))
             return this;
