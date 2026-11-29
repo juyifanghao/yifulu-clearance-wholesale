@@ -9,9 +9,7 @@ invoice -> shared
 merchant -> identity
 merchant -> shared
 operations -> shared
-payment -> inventory
 payment -> shared
-payment -> trade
 quotation -> shared
 trade -> catalog
 trade -> shared

@@ -44,6 +44,9 @@ public record TradeOrder(String id, long version, String ownerId, String merchan
         return new TradeOrder(id, version + 1, ownerId, merchantId, scene, lines, goodsCents, freightCents, totalCents,
                 delivery, payeeRef, st, pay, s, r, budget, createdAt, expiresAt);
     }
+    public boolean acceptsPaymentAt(Instant paidAt) {
+        return (state.equals("PENDING_PAYMENT") || state.equals("CLOSING")) && !paidAt.isAfter(expiresAt);
+    }
     public TradeOrder paid() {
         require((state.equals("PENDING_PAYMENT") || state.equals("CLOSING")) && paymentState.equals("UNPAID"),
                 "ORDER_NOT_PAYABLE");
