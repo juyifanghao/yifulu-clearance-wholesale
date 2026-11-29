@@ -1,5 +1,6 @@
 package com.yifulu.market.trigger;
 
+import com.yifulu.market.api.dto.*;
 import com.yifulu.market.cases.Commands;
 import com.yifulu.market.cases.MerchantOnboardingCases;
 import java.util.List;
@@ -10,19 +11,38 @@ public final class MerchantCommandRegistry {
 
     public static List<CommandSpec<?>> commands(MerchantOnboardingCases merchant) {
         return List.of(
-                new CommandSpec<>("merchant.apply", Commands.MerchantApply.class, merchant::apply),
-                new CommandSpec<>("merchant.review", Commands.MerchantReview.class, merchant::reviewMerchant),
-                new CommandSpec<>("merchant.sellerType", Commands.MerchantSellerTypeChange.class,
-                        merchant::changeSellerType),
-                new CommandSpec<>("merchant.resubmit", Commands.MerchantResubmit.class, merchant::resubmitMerchant),
-                new CommandSpec<>("merchant.suspend", Commands.MerchantSuspend.class, merchant::suspendMerchant),
-                new CommandSpec<>("merchant.restore", Commands.MerchantRestore.class, merchant::restoreMerchant),
-                new CommandSpec<>("merchant.storefront", Commands.StorefrontSave.class, merchant::saveStorefront),
-                new CommandSpec<>("merchant.pickupPointCreate", Commands.PickupPointCreate.class,
-                        merchant::createPickupPoint),
-                new CommandSpec<>("merchant.pickupPointUpdate", Commands.PickupPointUpdate.class,
-                        merchant::updatePickupPoint),
-                new CommandSpec<>("merchant.member", Commands.MemberChange.class, merchant::member),
-                new CommandSpec<>("category.save", Commands.CategorySave.class, merchant::saveCategory));
+                CommandSpec.of("merchant.apply", Commands.MerchantApply.class, merchant::apply,
+                        "authenticated applicant; seller mode guard", CommandResponses.Merchant.class,
+                        CommandResponseMapper::from),
+                CommandSpec.of("merchant.review", Commands.MerchantReview.class, merchant::reviewMerchant,
+                        "platform.merchant.review; merchant conflict checks", CommandResponses.Merchant.class,
+                        CommandResponseMapper::from),
+                CommandSpec.of("merchant.sellerType", Commands.MerchantSellerTypeChange.class,
+                        merchant::changeSellerType,
+                        "platform.merchant.review; merchant conflict checks", CommandResponses.Merchant.class,
+                        CommandResponseMapper::from),
+                CommandSpec.of("merchant.resubmit", Commands.MerchantResubmit.class, merchant::resubmitMerchant,
+                        "merchant owner; seller mode guard", CommandResponses.Merchant.class,
+                        CommandResponseMapper::from),
+                CommandSpec.of("merchant.suspend", Commands.MerchantSuspend.class, merchant::suspendMerchant,
+                        "platform.merchant.review; merchant conflict checks", CommandResponses.Merchant.class,
+                        CommandResponseMapper::from),
+                CommandSpec.of("merchant.restore", Commands.MerchantRestore.class, merchant::restoreMerchant,
+                        "platform.merchant.review; merchant conflict checks", CommandResponses.Merchant.class,
+                        CommandResponseMapper::from),
+                CommandSpec.of("merchant.storefront", Commands.StorefrontSave.class, merchant::saveStorefront,
+                        "merchant.shop.edit", CommandResponses.Storefront.class, CommandResponseMapper::from),
+                CommandSpec.of("merchant.pickupPointCreate", Commands.PickupPointCreate.class,
+                        merchant::createPickupPoint,
+                        "merchant.shop.edit or merchant.order.ship or merchant.pickup.verify",
+                        CommandResponses.PickupPoint.class, CommandResponseMapper::from),
+                CommandSpec.of("merchant.pickupPointUpdate", Commands.PickupPointUpdate.class,
+                        merchant::updatePickupPoint,
+                        "merchant.shop.edit or merchant.order.ship or merchant.pickup.verify",
+                        CommandResponses.PickupPoint.class, CommandResponseMapper::from),
+                CommandSpec.of("merchant.member", Commands.MemberChange.class, merchant::member,
+                        "merchant.staff.manage", CommandResponses.Merchant.class, CommandResponseMapper::from),
+                CommandSpec.of("category.save", Commands.CategorySave.class, merchant::saveCategory,
+                        "platform.catalog.manage", CommandResponses.Category.class, CommandResponseMapper::from));
     }
 }

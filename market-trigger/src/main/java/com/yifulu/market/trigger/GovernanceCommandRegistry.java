@@ -1,5 +1,6 @@
 package com.yifulu.market.trigger;
 
+import com.yifulu.market.api.dto.*;
 import com.yifulu.market.cases.*;
 import java.util.List;
 
@@ -13,13 +14,26 @@ public final class GovernanceCommandRegistry {
             IdentityCases identity,
             AuthorizationCases authorization) {
         return List.of(
-                new CommandSpec<>("evidence.upload", Commands.EvidenceUpload.class, evidence::upload),
-                new CommandSpec<>("finance.reconcile", Commands.Reconcile.class, reconciliation::reconcile),
-                new CommandSpec<>("platform.roles", Commands.RoleChange.class, identity::grant),
-                new CommandSpec<>("platform.userStatus", Commands.UserStatusChange.class, identity::changeStatus),
-                new CommandSpec<>("identity.deleteAccount", Commands.AccountDelete.class, identity::deleteAccount),
-                new CommandSpec<>("role.create", Commands.RoleCreate.class, authorization::create),
-                new CommandSpec<>("role.update", Commands.RoleUpdate.class, authorization::update),
-                new CommandSpec<>("role.binding", Commands.RoleBindingChange.class, authorization::bind));
+                CommandSpec.of("evidence.upload", Commands.EvidenceUpload.class, evidence::upload,
+                        "authenticated uploader; invoice evidence requires finance permission",
+                        CommandResponses.Evidence.class, CommandResponseMapper::from),
+                CommandSpec.of("finance.reconcile", Commands.Reconcile.class, reconciliation::reconcile,
+                        "platform.reconciliation.read; merchant and period filters",
+                        CommandResponses.Reconciliation.class, CommandResponseMapper::from),
+                CommandSpec.of("platform.roles", Commands.RoleChange.class, identity::grant,
+                        "ADMIN", CommandResponses.UserAccount.class, CommandResponseMapper::from),
+                CommandSpec.of("platform.userStatus", Commands.UserStatusChange.class, identity::changeStatus,
+                        "ADMIN", CommandResponses.UserAccount.class, CommandResponseMapper::from),
+                CommandSpec.of("identity.deleteAccount", Commands.AccountDelete.class, identity::deleteAccount,
+                        "authenticated; own resource", CommandResponses.UserAccount.class, CommandResponseMapper::from),
+                CommandSpec.of("role.create", Commands.RoleCreate.class, authorization::create,
+                        "PLATFORM: ADMIN; MERCHANT: merchant.staff.manage within grant scope",
+                        CommandResponses.RoleDefinition.class, CommandResponseMapper::from),
+                CommandSpec.of("role.update", Commands.RoleUpdate.class, authorization::update,
+                        "PLATFORM: ADMIN; MERCHANT: merchant.staff.manage within grant scope",
+                        CommandResponses.RoleDefinition.class, CommandResponseMapper::from),
+                CommandSpec.of("role.binding", Commands.RoleBindingChange.class, authorization::bind,
+                        "PLATFORM: ADMIN; MERCHANT: merchant.staff.manage within grant scope",
+                        CommandResponses.RoleBinding.class, CommandResponseMapper::from));
     }
 }

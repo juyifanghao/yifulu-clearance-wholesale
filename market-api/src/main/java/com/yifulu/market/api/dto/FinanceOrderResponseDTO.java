@@ -22,4 +22,4 @@ public record FinanceOrderResponseDTO(
         Map<String, Integer> received,
         RefundBudgetResponseDTO refundBudget,
         Instant createdAt,
-        Instant expiresAt) {}
+        Instant expiresAt) implements HttpData {}

@@ -143,7 +143,7 @@ public final class CoreVerification {
             query = new QueryFacade(s, db);
             jobs = new ReliabilityJobs(s, pay);
             jobs.attachWechatShipping(wechatShipping);
-            commands = com.yifulu.market.trigger.CommandCatalog.standard(merchantCases, listings, inventory, cart,
+            commands = com.yifulu.market.trigger.CommandCatalog.standard(json, merchantCases, listings, inventory, cart,
                     quotations, appointments, checkout, pay, fulfill, after, evidenceCases, reconciliation, identity,
                     authorization, suppliers,
                     invoices, wechatShipping);
@@ -292,6 +292,55 @@ public final class CoreVerification {
         passed = 0;
         failed = 0;
         failures.clear();
+        test("HTTP_command_response_contracts", f -> {
+            for (var command : f.commands.commands()) {
+                CommandContractVerification.verifyType(command.responseType());
+                yes(!command.access().isBlank());
+            }
+            var account = f.identity.register("contract_subject", "ContractPass#1234");
+            var spec = f.commands.commands().stream().filter(c -> c.name().equals("platform.roles"))
+                    .findFirst().orElseThrow();
+            var payload = new Commands.RoleChange(account.userId(), Set.of("SUPPORT"));
+            String idem = f.key();
+            var first = f.json.parse(f.json.encode(spec.invoke(ADMIN, idem, payload)));
+            eq(((Map<?, ?>) first).keySet(), Set.of("id", "version", "login", "platformRoles", "enabled"));
+            eq(f.json.parse(f.json.encode(spec.invoke(ADMIN, idem, payload))), first);
+        });
+        test("HTTP_enriched_quote_expiry_matches_contract", CommandContractVerification::verifyEnrichedQuoteExpiry);
+        test("HTTP_invoice_receipt_rechecks_current_permission_on_normal_replay", f -> {
+            var account = f.identity.register("receipt_scope", "ContractPass#1234");
+            f.identity.grant(ADMIN, f.key(), new Commands.RoleChange(account.userId(), Set.of("FINANCE")));
+            var router = new com.yifulu.market.trigger.ApiRouter(f.s, f.identity, f.fulfill, f.suppliers,
+                    f.evidenceCases, f.query, f.jobs, f.commands);
+            var request = new com.yifulu.market.api.Transport.Request("POST", "/api/commands/evidence.upload", Map.of(),
+                    Map.of("authorization", "Bearer " + account.token(), "idempotency-key", f.key()),
+                    f.json.encode(new Commands.EvidenceUpload("application/pdf", PDF, "INVOICE")), "local");
+            int before = f.files.size();
+            var first = router.handle(request);
+            eq(first.status(), 200);
+            var prior = (Map<?, ?>) f.json.parse(new String(first.body(), java.nio.charset.StandardCharsets.UTF_8));
+            var metadata = (Map<?, ?>) prior.get("data");
+            eq(metadata.keySet(),
+                    Set.of("id", "version", "ownerId", "mediaType", "sha256", "sizeBytes", "purpose", "createdAt"));
+            eq(metadata.get("ownerId"), account.userId());
+            eq(metadata.get("mediaType"), "application/pdf");
+            eq(metadata.get("purpose"), "INVOICE");
+            eq(metadata.get("sha256"), f.get(Evidence.class, (String) metadata.get("id")).sha256());
+            var allowed = router.handle(request);
+            eq(allowed.status(), 200);
+            var replay = (Map<?, ?>) f.json.parse(new String(allowed.body(), java.nio.charset.StandardCharsets.UTF_8));
+            eq(replay.get("data"), prior.get("data"));
+            eq(f.files.size(), before + 1);
+            f.identity.grant(ADMIN, f.key(), new Commands.RoleChange(account.userId(), Set.of()));
+            long receiptCount = f.count(CommandReceipt.class);
+            var denied = router.handle(request);
+            eq(denied.status(), 403);
+            var error = (Map<?, ?>) f.json.parse(new String(denied.body(), java.nio.charset.StandardCharsets.UTF_8));
+            eq(error.get("code"), "FORBIDDEN");
+            yes(!error.containsKey("data"));
+            eq(f.count(CommandReceipt.class), receiptCount);
+            eq(f.files.size(), before + 1);
+        });
         check("T001 Money_nonnegative_and_overflow", () -> {
             reject("INVALID_AMOUNT", () -> new Money(-1));
             eq(new Money(105).multiply(3).cents(), 315L);
@@ -2102,6 +2151,7 @@ public final class CoreVerification {
             reject("IDEMPOTENCY_CONFLICT", () -> f.fulfill.supplierApiShip(sup.id(), apiKey,
                     new Commands.SupplierApiShip(disp.id(), "ERP-PKG-1001", Map.of(drop.id(), 2), "京东物流", "JD",
                             "JD-9999")));
+            long shipmentCount = f.count(Shipment.class);
             // 停用供应商时错误密钥仍先返回 UNAUTHORIZED（不泄露状态），正确密钥返回 SUPPLIER_DISABLED
             f.suppliers.setState(SELLER, f.key(), new Commands.SupplierStateChange(sup.id(), "DISABLED", "测试停用"));
             reject("UNAUTHORIZED", () -> f.fulfill.supplierApiShip(sup.id(), "wrong-key",
@@ -2110,9 +2160,12 @@ public final class CoreVerification {
             reject("SUPPLIER_DISABLED", () -> f.fulfill.supplierApiShip(sup.id(), apiKey,
                     new Commands.SupplierApiShip(disp.id(), "ERP-PKG-DISABLED", Map.of(drop.id(), 2), "京东物流", "JD",
                             "JD-9998")));
+            reject("SUPPLIER_DISABLED", () -> f.fulfill.supplierApiShip(sup.id(), apiKey, req));
             f.suppliers.setState(SELLER, f.key(), new Commands.SupplierStateChange(sup.id(), "ACTIVE", "恢复启用"));
             // 吊销密钥后立即拒绝
             f.suppliers.revokeApiKey(SELLER, f.key(), new Commands.SupplierId(sup.id()));
+            reject("UNAUTHORIZED", () -> f.fulfill.supplierApiShip(sup.id(), apiKey, req));
+            eq(f.count(Shipment.class), shipmentCount);
             reject("UNAUTHORIZED", () -> f.fulfill.supplierApiShip(sup.id(), apiKey,
                     new Commands.SupplierApiShip(disp.id(), "ERP-PKG-1002", Map.of(drop.id(), 2), "京东物流", "JD",
                             "JD-9999")));

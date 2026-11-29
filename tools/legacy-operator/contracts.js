@@ -638,6 +638,1876 @@ window.MARKET_CONTRACTS = {
       ],
       "type": "object"
     },
+    "CommandResponsesAfterSalesCase": {
+      "additionalProperties": false,
+      "properties": {
+        "allocation": {
+          "$ref": "#/components/schemas/CommandResponsesAllocation"
+        },
+        "createdAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "decisionReason": {
+          "type": "string"
+        },
+        "evidenceIds": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": false
+        },
+        "id": {
+          "type": "string"
+        },
+        "merchantId": {
+          "type": "string"
+        },
+        "orderId": {
+          "type": "string"
+        },
+        "ownerId": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "returnCarrier": {
+          "nullable": true,
+          "type": "string"
+        },
+        "returnTracking": {
+          "nullable": true,
+          "type": "string"
+        },
+        "reviewDeadline": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "timeline": {
+          "items": {
+            "$ref": "#/components/schemas/CommandResponsesTimelineEntry"
+          },
+          "type": "array",
+          "uniqueItems": false
+        },
+        "type": {
+          "type": "string"
+        },
+        "version": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "ownerId",
+        "merchantId",
+        "orderId",
+        "type",
+        "allocation",
+        "reason",
+        "evidenceIds",
+        "state",
+        "decisionReason",
+        "returnCarrier",
+        "returnTracking",
+        "createdAt",
+        "reviewDeadline",
+        "timeline"
+      ],
+      "type": "object"
+    },
+    "CommandResponsesAllocation": {
+      "additionalProperties": false,
+      "properties": {
+        "cents": {
+          "additionalProperties": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "type": "object"
+        },
+        "freightCents": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "quantities": {
+          "additionalProperties": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "quantities",
+        "cents",
+        "freightCents"
+      ],
+      "type": "object"
+    },
+    "CommandResponsesAppointment": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "lotId": {
+          "type": "string"
+        },
+        "merchantId": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "ownerId": {
+          "type": "string"
+        },
+        "reply": {
+          "type": "string"
+        },
+        "requestedAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "version": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "ownerId",
+        "merchantId",
+        "lotId",
+        "requestedAt",
+        "message",
+        "state",
+        "reply"
+      ],
+      "type": "object"
+    },
+    "CommandResponsesAssetLine": {
+      "additionalProperties": false,
+      "properties": {
+        "assetRef": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "quantity": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "unit": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "assetRef",
+        "name",
+        "quantity",
+        "unit"
+      ],
+      "type": "object"
+    },
+    "CommandResponsesCart": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/components/schemas/CommandResponsesItem"
+          },
+          "type": "array",
+          "uniqueItems": false
+        },
+        "ownerId": {
+          "type": "string"
+        },
+        "version": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "ownerId",
+        "items"
+      ],
+      "type": "object"
+    },
+    "CommandResponsesCategory": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "parentCode": {
+          "type": "string"
+        },
+        "scenes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "sortOrder": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "version": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "code",
+        "name",
+        "parentCode",
+        "scenes",
+        "sortOrder",
+        "enabled"
+      ],
+      "type": "object"
+    },
+    "CommandResponsesClearanceLot": {
+      "additionalProperties": false,
+      "properties": {
+        "assets": {
+          "items": {
+            "$ref": "#/components/schemas/CommandResponsesAssetLine"
+          },
+          "type": "array",
+          "uniqueItems": false
+        },
+        "category": {
+          "type": "string"
+        },
+        "deliveryFeeCents": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "deliveryMethods": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "disclosure": {
+          "$ref": "#/components/schemas/CommandResponsesDisclosure"
+        },
+        "expiresAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "fulfillmentMode": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "merchantId": {
+          "type": "string"
+        },
+        "negotiable": {
+          "type": "boolean"
+        },
+        "saleMode": {
+          "type": "string"
+        },
+        "supplierCostCents": {
+          "format": "int64",
+          "nullable": true,
+          "type": "integer"
+        },
+        "supplierId": {
+          "type": "string"
+        },
+        "supplierSkuCode": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "unitOrLotPriceCents": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "version": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "merchantId",
+        "title",
+        "category",
+        "saleMode",
+        "assets",
+        "unitOrLotPriceCents",
+        "negotiable",
+        "disclosure",
+        "deliveryMethods",
+        "deliveryFeeCents",
+        "expiresAt",
+        "fulfillmentMode",
+        "supplierId",
+        "supplierSkuCode",
+        "supplierCostCents"
+      ],
+      "type": "object"
+    },
+    "CommandResponsesDisclosure": {
+      "additionalProperties": false,
+      "properties": {
+        "afterSalesTerms": {
+          "type": "string"
+        },
+        "condition": {
+          "type": "string"
+        },
+        "defects": {
+          "type": "string"
+        },
+        "handoverTerms": {
+          "type": "string"
+        },
+        "images": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": false
+        },
+        "manufactureYear": {
+          "format": "int32",
+          "nullable": true,
+          "type": "integer"
+        },
+        "ownershipDeclaration": {
+          "nullable": true,
+          "type": "string"
+        },
+        "policyVersion": {
+          "type": "string"
+        },
+        "publicLocation": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "condition",
+        "defects",
+        "publicLocation",
+        "images",
+        "handoverTerms",
+        "afterSalesTerms",
+        "policyVersion"
+      ],
+      "type": "object"
+    },
+    "CommandResponsesEvidence": {
+      "additionalProperties": false,
+      "properties": {
+        "createdAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "mediaType": {
+          "type": "string"
+        },
+        "ownerId": {
+          "type": "string"
+        },
+        "purpose": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "sizeBytes": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "version": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "ownerId",
+        "mediaType",
+        "sha256",
+        "sizeBytes",
+        "purpose",
+        "createdAt"
+      ],
+      "type": "object"
+    },
+    "CommandResponsesInventoryItem": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "merchantId": {
+          "type": "string"
+        },
+        "onHand": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "refundRestockQuota": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "replenishable": {
+          "type": "boolean"
+        },
+        "reserved": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "sold": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "version": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "merchantId",
+        "onHand",
+        "reserved",
+        "sold",
+        "replenishable",
+        "refundRestockQuota"
+      ],
+      "type": "object"
+    },
+    "CommandResponsesInvoiceProfile": {
+      "additionalProperties": false,
+      "properties": {
+        "bankAccount": {
+          "type": "string"
+        },
+        "bankName": {
+          "type": "string"
+        },
+        "buyerKind": {
+          "type": "string"
+        },
+        "email": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "invoiceType": {
+          "type": "string"
+        },
+        "ownerId": {
+          "type": "string"
+        },
+        "registerAddress": {
+          "type": "string"
+        },
+        "registerPhone": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "taxId": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "updatedAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "version": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "ownerId",
+        "invoiceType",
+        "buyerKind",
+        "title",
+        "taxId",
+        "email",
+        "bankName",
+        "bankAccount",
+        "registerAddress",
+        "registerPhone",
+        "state",
+        "updatedAt"
+      ],
+      "type": "object"
+    },
+    "CommandResponsesInvoiceRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "amountCents": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "bankAccount": {
+          "type": "string"
+        },
+        "bankName": {
+          "type": "string"
+        },
+        "buyerKind": {
+          "type": "string"
+        },
+        "createdAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "email": {
+          "type": "string"
+        },
+        "evidenceId": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "invoiceNo": {
+          "type": "string"
+        },
+        "invoiceType": {
+          "type": "string"
+        },
+        "issuedAt": {
+          "format": "date-time",
+          "nullable": true,
+          "type": "string"
+        },
+        "issuedBy": {
+          "type": "string"
+        },
+        "merchantId": {
+          "type": "string"
+        },
+        "orderId": {
+          "type": "string"
+        },
+        "ownerId": {
+          "type": "string"
+        },
+        "redFlushEvidenceId": {
+          "type": "string"
+        },
+        "redFlushInvoiceNo": {
+          "type": "string"
+        },
+        "redFlushReason": {
+          "type": "string"
+        },
+        "redFlushedAt": {
+          "format": "date-time",
+          "nullable": true,
+          "type": "string"
+        },
+        "redFlushedBy": {
+          "type": "string"
+        },
+        "registerAddress": {
+          "type": "string"
+        },
+        "registerPhone": {
+          "type": "string"
+        },
+        "rejectReason": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "taxId": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "updatedAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "version": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "ownerId",
+        "merchantId",
+        "orderId",
+        "amountCents",
+        "invoiceType",
+        "buyerKind",
+        "title",
+        "taxId",
+        "email",
+        "bankName",
+        "bankAccount",
+        "registerAddress",
+        "registerPhone",
+        "state",
+        "invoiceNo",
+        "evidenceId",
+        "issuedBy",
+        "issuedAt",
+        "rejectReason",
+        "redFlushReason",
+        "redFlushInvoiceNo",
+        "redFlushEvidenceId",
+        "redFlushedBy",
+        "redFlushedAt",
+        "createdAt",
+        "updatedAt"
+      ],
+      "type": "object"
+    },
+    "CommandResponsesItem": {
+      "additionalProperties": false,
+      "properties": {
+        "listingId": {
+          "type": "string"
+        },
+        "merchantId": {
+          "type": "string"
+        },
+        "quantity": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "seenVersion": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "selected": {
+          "nullable": true,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "listingId",
+        "merchantId",
+        "quantity",
+        "seenVersion"
+      ],
+      "type": "object"
+    },
+    "CommandResponsesListing": {
+      "additionalProperties": false,
+      "properties": {
+        "contentVersion": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "id": {
+          "type": "string"
+        },
+        "merchantId": {
+          "type": "string"
+        },
+        "publishedAt": {
+          "format": "date-time",
+          "nullable": true,
+          "type": "string"
+        },
+        "reviewReason": {
+          "type": "string"
+        },
+        "scene": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "stockId": {
+          "type": "string"
+        },
+        "targetId": {
+          "type": "string"
+        },
+        "version": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "merchantId",
+        "scene",
+        "targetId",
+        "contentVersion",
+        "state",
+        "reviewReason",
+        "publishedAt",
+        "stockId"
+      ],
+      "type": "object"
+    },
+    "CommandResponsesMerchant": {
+      "additionalProperties": false,
+      "properties": {
+        "categories": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "id": {
+          "type": "string"
+        },
+        "legalName": {
+          "type": "string"
+        },
+        "members": {
+          "additionalProperties": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "uniqueItems": true
+          },
+          "type": "object"
+        },
+        "ownerId": {
+          "type": "string"
+        },
+        "payeeRef": {
+          "type": "string"
+        },
+        "qualificationRef": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "selfOperated": {
+          "type": "boolean"
+        },
+        "sellerType": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "version": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "ownerId",
+        "legalName",
+        "qualificationRef",
+        "categories",
+        "members",
+        "state",
+        "reason",
+        "payeeRef",
+        "selfOperated",
+        "sellerType"
+      ],
+      "type": "object"
+    },
+    "CommandResponsesMixedBatchPolicy": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "merchantId": {
+          "type": "string"
+        },
+        "minimum": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "quantityUnit": {
+          "type": "string"
+        },
+        "thresholdType": {
+          "type": "string"
+        },
+        "version": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "waiveSkuMinimum": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "merchantId",
+        "thresholdType",
+        "minimum",
+        "waiveSkuMinimum",
+        "quantityUnit",
+        "enabled"
+      ],
+      "type": "object"
+    },
+    "CommandResponsesPaymentOrder": {
+      "additionalProperties": false,
+      "properties": {
+        "amountCents": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "channel": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "merchantId": {
+          "type": "string"
+        },
+        "orderId": {
+          "type": "string"
+        },
+        "ownerId": {
+          "type": "string"
+        },
+        "paidAt": {
+          "format": "date-time",
+          "nullable": true,
+          "type": "string"
+        },
+        "payeeRef": {
+          "type": "string"
+        },
+        "prepayRequestedAt": {
+          "format": "date-time",
+          "nullable": true,
+          "type": "string"
+        },
+        "providerTradeNo": {
+          "nullable": true,
+          "type": "string"
+        },
+        "refundedCents": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "state": {
+          "type": "string"
+        },
+        "verificationDeadlineAt": {
+          "format": "date-time",
+          "nullable": true,
+          "type": "string"
+        },
+        "version": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "voucherDeadlineAt": {
+          "format": "date-time",
+          "nullable": true,
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "ownerId",
+        "merchantId",
+        "orderId",
+        "channel",
+        "payeeRef",
+        "amountCents",
+        "state",
+        "providerTradeNo",
+        "paidAt",
+        "refundedCents",
+        "voucherDeadlineAt",
+        "verificationDeadlineAt",
+        "prepayRequestedAt"
+      ],
+      "type": "object"
+    },
+    "CommandResponsesPaymentVoucher": {
+      "additionalProperties": false,
+      "properties": {
+        "bankReference": {
+          "nullable": true,
+          "type": "string"
+        },
+        "evidenceIds": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": false
+        },
+        "id": {
+          "type": "string"
+        },
+        "merchantId": {
+          "type": "string"
+        },
+        "ownerId": {
+          "type": "string"
+        },
+        "payerNote": {
+          "nullable": true,
+          "type": "string"
+        },
+        "paymentId": {
+          "type": "string"
+        },
+        "reviewedBy": {
+          "nullable": true,
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "submittedAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "version": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "ownerId",
+        "merchantId",
+        "paymentId",
+        "evidenceIds",
+        "payerNote",
+        "state",
+        "reviewedBy",
+        "bankReference",
+        "submittedAt"
+      ],
+      "type": "object"
+    },
+    "CommandResponsesPickupPoint": {
+      "additionalProperties": false,
+      "properties": {
+        "address": {
+          "type": "string"
+        },
+        "businessHours": {
+          "type": "string"
+        },
+        "contactPhone": {
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "merchantId": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "updatedAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "version": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "merchantId",
+        "name",
+        "address",
+        "contactPhone",
+        "businessHours",
+        "enabled",
+        "updatedAt"
+      ],
+      "type": "object"
+    },
+    "CommandResponsesQuotation": {
+      "additionalProperties": false,
+      "properties": {
+        "expiresAt": {
+          "format": "date-time",
+          "nullable": true,
+          "type": "string"
+        },
+        "goodsTotalCents": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "id": {
+          "type": "string"
+        },
+        "lotId": {
+          "type": "string"
+        },
+        "lotVersion": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "merchantId": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "orderId": {
+          "nullable": true,
+          "type": "string"
+        },
+        "ownerId": {
+          "type": "string"
+        },
+        "quantity": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "saleMode": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "version": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "ownerId",
+        "merchantId",
+        "lotId",
+        "lotVersion",
+        "saleMode",
+        "quantity",
+        "goodsTotalCents",
+        "message",
+        "state",
+        "expiresAt",
+        "orderId"
+      ],
+      "type": "object"
+    },
+    "CommandResponsesReconciliation": {
+      "additionalProperties": false,
+      "properties": {
+        "channel": {
+          "nullable": true,
+          "type": "string"
+        },
+        "comparedPayments": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "comparedRefunds": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "comparedRows": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "createdAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "merchantId": {
+          "type": "string"
+        },
+        "mismatches": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": false
+        },
+        "ownerId": {
+          "type": "string"
+        },
+        "payeeRef": {
+          "nullable": true,
+          "type": "string"
+        },
+        "periodEnd": {
+          "format": "date-time",
+          "nullable": true,
+          "type": "string"
+        },
+        "periodStart": {
+          "format": "date-time",
+          "nullable": true,
+          "type": "string"
+        },
+        "sourceReference": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "version": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "ownerId",
+        "merchantId",
+        "createdAt",
+        "sourceReference",
+        "mismatches",
+        "comparedRows",
+        "periodStart",
+        "periodEnd",
+        "channel",
+        "payeeRef",
+        "comparedPayments",
+        "comparedRefunds",
+        "status"
+      ],
+      "type": "object"
+    },
+    "CommandResponsesRefundOrder": {
+      "additionalProperties": false,
+      "properties": {
+        "afterSalesId": {
+          "nullable": true,
+          "type": "string"
+        },
+        "amountCents": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "authorizedAt": {
+          "format": "date-time",
+          "nullable": true,
+          "type": "string"
+        },
+        "authorizedBy": {
+          "nullable": true,
+          "type": "string"
+        },
+        "confirmedAt": {
+          "format": "date-time",
+          "nullable": true,
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "merchantId": {
+          "type": "string"
+        },
+        "orderId": {
+          "type": "string"
+        },
+        "ownerId": {
+          "type": "string"
+        },
+        "paymentId": {
+          "type": "string"
+        },
+        "providerRefundNo": {
+          "nullable": true,
+          "type": "string"
+        },
+        "providerRefundedAt": {
+          "format": "date-time",
+          "nullable": true,
+          "type": "string"
+        },
+        "requestedBy": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "version": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "ownerId",
+        "merchantId",
+        "orderId",
+        "paymentId",
+        "afterSalesId",
+        "amountCents",
+        "state",
+        "providerRefundNo",
+        "confirmedAt",
+        "requestedBy",
+        "authorizedBy",
+        "authorizedAt",
+        "providerRefundedAt"
+      ],
+      "type": "object"
+    },
+    "CommandResponsesRoleBinding": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "ownerId": {
+          "type": "string"
+        },
+        "roleId": {
+          "type": "string"
+        },
+        "scopeId": {
+          "type": "string"
+        },
+        "scopeType": {
+          "type": "string"
+        },
+        "version": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "ownerId",
+        "scopeType",
+        "scopeId",
+        "roleId",
+        "enabled"
+      ],
+      "type": "object"
+    },
+    "CommandResponsesRoleDefinition": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "permissions": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "scopeId": {
+          "type": "string"
+        },
+        "scopeType": {
+          "type": "string"
+        },
+        "version": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "scopeType",
+        "scopeId",
+        "code",
+        "name",
+        "permissions",
+        "enabled"
+      ],
+      "type": "object"
+    },
+    "CommandResponsesShipment": {
+      "additionalProperties": false,
+      "properties": {
+        "carrier": {
+          "nullable": true,
+          "type": "string"
+        },
+        "carrierCode": {
+          "type": "string"
+        },
+        "dispatchId": {
+          "type": "string"
+        },
+        "externalShipmentNo": {
+          "type": "string"
+        },
+        "fulfillmentMode": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "merchantId": {
+          "type": "string"
+        },
+        "method": {
+          "type": "string"
+        },
+        "orderId": {
+          "type": "string"
+        },
+        "ownerId": {
+          "type": "string"
+        },
+        "pickupExpiresAt": {
+          "format": "date-time",
+          "nullable": true,
+          "type": "string"
+        },
+        "pickupLocation": {
+          "nullable": true,
+          "type": "string"
+        },
+        "previousCarrier": {
+          "type": "string"
+        },
+        "previousTrackingNo": {
+          "type": "string"
+        },
+        "quantities": {
+          "additionalProperties": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "type": "object"
+        },
+        "received": {
+          "additionalProperties": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "type": "object"
+        },
+        "state": {
+          "type": "string"
+        },
+        "supplierId": {
+          "type": "string"
+        },
+        "trackingCorrectionCount": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "trackingNo": {
+          "nullable": true,
+          "type": "string"
+        },
+        "trackingSource": {
+          "type": "string"
+        },
+        "version": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "ownerId",
+        "merchantId",
+        "orderId",
+        "method",
+        "quantities",
+        "received",
+        "carrier",
+        "trackingNo",
+        "pickupLocation",
+        "pickupExpiresAt",
+        "state",
+        "fulfillmentMode",
+        "supplierId",
+        "dispatchId",
+        "trackingSource",
+        "carrierCode",
+        "externalShipmentNo",
+        "trackingCorrectionCount",
+        "previousCarrier",
+        "previousTrackingNo"
+      ],
+      "type": "object"
+    },
+    "CommandResponsesStorefront": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "intro": {
+          "type": "string"
+        },
+        "logoRef": {
+          "type": "string"
+        },
+        "merchantId": {
+          "type": "string"
+        },
+        "ownerId": {
+          "type": "string"
+        },
+        "pickupAddress": {
+          "type": "string"
+        },
+        "servicePhone": {
+          "type": "string"
+        },
+        "shopName": {
+          "type": "string"
+        },
+        "updatedAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "version": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "ownerId",
+        "merchantId",
+        "shopName",
+        "logoRef",
+        "intro",
+        "servicePhone",
+        "pickupAddress",
+        "updatedAt"
+      ],
+      "type": "object"
+    },
+    "CommandResponsesSupplier": {
+      "additionalProperties": false,
+      "properties": {
+        "apiKeyPrefix": {
+          "type": "string"
+        },
+        "contactName": {
+          "type": "string"
+        },
+        "contactPhone": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "memberUserIds": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "merchantId": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "version": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "merchantId",
+        "name",
+        "contactName",
+        "contactPhone",
+        "state",
+        "memberUserIds",
+        "apiKeyPrefix",
+        "note"
+      ],
+      "type": "object"
+    },
+    "CommandResponsesTier": {
+      "additionalProperties": false,
+      "properties": {
+        "threshold": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "unitPriceCents": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "threshold",
+        "unitPriceCents"
+      ],
+      "type": "object"
+    },
+    "CommandResponsesTimelineEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "type": "string"
+        },
+        "actorId": {
+          "type": "string"
+        },
+        "actorRole": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        },
+        "occurredAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "targetState": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "occurredAt",
+        "actorId",
+        "actorRole",
+        "action",
+        "targetState",
+        "note"
+      ],
+      "type": "object"
+    },
+    "CommandResponsesUserAccount": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "login": {
+          "type": "string"
+        },
+        "platformRoles": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "version": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "login",
+        "platformRoles",
+        "enabled"
+      ],
+      "type": "object"
+    },
+    "CommandResponsesWechatShippingSync": {
+      "additionalProperties": false,
+      "properties": {
+        "attempts": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "buyerUserId": {
+          "type": "string"
+        },
+        "expressCompany": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "lastError": {
+          "type": "string"
+        },
+        "logisticsType": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "merchantId": {
+          "type": "string"
+        },
+        "nextAttemptAt": {
+          "format": "date-time",
+          "nullable": true,
+          "type": "string"
+        },
+        "orderId": {
+          "type": "string"
+        },
+        "paymentId": {
+          "type": "string"
+        },
+        "providerTraceId": {
+          "type": "string"
+        },
+        "shipmentId": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "syncedAt": {
+          "format": "date-time",
+          "nullable": true,
+          "type": "string"
+        },
+        "trackingNo": {
+          "type": "string"
+        },
+        "transactionId": {
+          "type": "string"
+        },
+        "updatedAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "version": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "buyerUserId",
+        "merchantId",
+        "orderId",
+        "shipmentId",
+        "paymentId",
+        "transactionId",
+        "logisticsType",
+        "expressCompany",
+        "trackingNo",
+        "state",
+        "attempts",
+        "lastError",
+        "providerTraceId",
+        "nextAttemptAt",
+        "syncedAt",
+        "updatedAt"
+      ],
+      "type": "object"
+    },
+    "CommandResponsesWholesaleOffer": {
+      "additionalProperties": false,
+      "properties": {
+        "category": {
+          "type": "string"
+        },
+        "deliveryFeeCents": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "deliveryMethods": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "description": {
+          "type": "string"
+        },
+        "fulfillmentMode": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "images": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": false
+        },
+        "merchantId": {
+          "type": "string"
+        },
+        "minOrderQty": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "mixedGroupId": {
+          "type": "string"
+        },
+        "purchaseStep": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "skuCode": {
+          "type": "string"
+        },
+        "specs": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "nullable": true,
+          "type": "object"
+        },
+        "spuId": {
+          "type": "string"
+        },
+        "supplierCostCents": {
+          "format": "int64",
+          "nullable": true,
+          "type": "integer"
+        },
+        "supplierId": {
+          "type": "string"
+        },
+        "supplierSkuCode": {
+          "type": "string"
+        },
+        "tiers": {
+          "items": {
+            "$ref": "#/components/schemas/CommandResponsesTier"
+          },
+          "type": "array",
+          "uniqueItems": false
+        },
+        "title": {
+          "type": "string"
+        },
+        "unit": {
+          "type": "string"
+        },
+        "version": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "merchantId",
+        "spuId",
+        "skuCode",
+        "title",
+        "category",
+        "unit",
+        "minOrderQty",
+        "purchaseStep",
+        "tiers",
+        "mixedGroupId",
+        "deliveryMethods",
+        "deliveryFeeCents",
+        "description",
+        "images",
+        "fulfillmentMode",
+        "supplierId",
+        "supplierSkuCode",
+        "supplierCostCents"
+      ],
+      "type": "object"
+    },
     "CommandsAccountDelete": {
       "additionalProperties": false,
       "properties": {
@@ -2855,6 +4725,721 @@ window.MARKET_CONTRACTS = {
       ],
       "type": "object"
     },
+    "EnrichedAFTER_SALESBuyer": {
+      "additionalProperties": false,
+      "properties": {
+        "_order": {
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/TradeOrderResponseDTO"
+            },
+            {
+              "enum": [
+                null
+              ],
+              "nullable": true,
+              "type": "object"
+            }
+          ]
+        },
+        "_refund": {
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/CommandResponsesRefundOrder"
+            },
+            {
+              "enum": [
+                null
+              ],
+              "nullable": true,
+              "type": "object"
+            }
+          ]
+        },
+        "allocation": {
+          "$ref": "#/components/schemas/CommandResponsesAllocation"
+        },
+        "createdAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "decisionReason": {
+          "type": "string"
+        },
+        "evidenceIds": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "merchantId": {
+          "type": "string"
+        },
+        "orderId": {
+          "type": "string"
+        },
+        "ownerId": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "returnCarrier": {
+          "nullable": true,
+          "type": "string"
+        },
+        "returnTracking": {
+          "nullable": true,
+          "type": "string"
+        },
+        "reviewDeadline": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "timeline": {
+          "items": {
+            "$ref": "#/components/schemas/CommandResponsesTimelineEntry"
+          },
+          "type": "array"
+        },
+        "type": {
+          "type": "string"
+        },
+        "version": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "EnrichedAFTER_SALESStaff": {
+      "additionalProperties": false,
+      "properties": {
+        "_order": {
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/FinanceOrderResponseDTO"
+            },
+            {
+              "enum": [
+                null
+              ],
+              "nullable": true,
+              "type": "object"
+            }
+          ]
+        },
+        "_refund": {
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/CommandResponsesRefundOrder"
+            },
+            {
+              "enum": [
+                null
+              ],
+              "nullable": true,
+              "type": "object"
+            }
+          ]
+        },
+        "allocation": {
+          "$ref": "#/components/schemas/CommandResponsesAllocation"
+        },
+        "createdAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "decisionReason": {
+          "type": "string"
+        },
+        "evidenceIds": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "merchantId": {
+          "type": "string"
+        },
+        "orderId": {
+          "type": "string"
+        },
+        "ownerId": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "returnCarrier": {
+          "nullable": true,
+          "type": "string"
+        },
+        "returnTracking": {
+          "nullable": true,
+          "type": "string"
+        },
+        "reviewDeadline": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "timeline": {
+          "items": {
+            "$ref": "#/components/schemas/CommandResponsesTimelineEntry"
+          },
+          "type": "array"
+        },
+        "type": {
+          "type": "string"
+        },
+        "version": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "EnrichedLISTINGSBuyer": {
+      "additionalProperties": false,
+      "properties": {
+        "_detail": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/CommandResponsesWholesaleOffer"
+                },
+                {
+                  "$ref": "#/components/schemas/CommandResponsesClearanceLot"
+                }
+              ]
+            },
+            {
+              "enum": [
+                null
+              ],
+              "nullable": true,
+              "type": "object"
+            }
+          ]
+        },
+        "_inventory": {
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/CommandResponsesInventoryItem"
+            },
+            {
+              "enum": [
+                null
+              ],
+              "nullable": true,
+              "type": "object"
+            }
+          ]
+        },
+        "_merchantActive": {
+          "type": "boolean"
+        },
+        "_merchantName": {
+          "type": "string"
+        },
+        "_sellerType": {
+          "nullable": true,
+          "type": "string"
+        },
+        "contentVersion": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "id": {
+          "type": "string"
+        },
+        "merchantId": {
+          "type": "string"
+        },
+        "publishedAt": {
+          "format": "date-time",
+          "nullable": true,
+          "type": "string"
+        },
+        "reviewReason": {
+          "type": "string"
+        },
+        "scene": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "stockId": {
+          "type": "string"
+        },
+        "targetId": {
+          "type": "string"
+        },
+        "version": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "EnrichedLISTINGSStaff": {
+      "additionalProperties": false,
+      "properties": {
+        "_detail": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/CommandResponsesWholesaleOffer"
+                },
+                {
+                  "$ref": "#/components/schemas/CommandResponsesClearanceLot"
+                }
+              ]
+            },
+            {
+              "enum": [
+                null
+              ],
+              "nullable": true,
+              "type": "object"
+            }
+          ]
+        },
+        "_inventory": {
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/CommandResponsesInventoryItem"
+            },
+            {
+              "enum": [
+                null
+              ],
+              "nullable": true,
+              "type": "object"
+            }
+          ]
+        },
+        "_merchantActive": {
+          "type": "boolean"
+        },
+        "_merchantName": {
+          "type": "string"
+        },
+        "_sellerType": {
+          "nullable": true,
+          "type": "string"
+        },
+        "contentVersion": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "id": {
+          "type": "string"
+        },
+        "merchantId": {
+          "type": "string"
+        },
+        "publishedAt": {
+          "format": "date-time",
+          "nullable": true,
+          "type": "string"
+        },
+        "reviewReason": {
+          "type": "string"
+        },
+        "scene": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "stockId": {
+          "type": "string"
+        },
+        "targetId": {
+          "type": "string"
+        },
+        "version": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "EnrichedMERCHANTSBuyer": {
+      "additionalProperties": false,
+      "properties": {
+        "_logoRef": {
+          "type": "string"
+        },
+        "_pickupAddress": {
+          "type": "string"
+        },
+        "_pickupPointCount": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "_servicePhone": {
+          "type": "string"
+        },
+        "_shopName": {
+          "type": "string"
+        },
+        "_storefront": {
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/CommandResponsesStorefront"
+            },
+            {
+              "enum": [
+                null
+              ],
+              "nullable": true,
+              "type": "object"
+            }
+          ]
+        },
+        "categories": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "legalName": {
+          "type": "string"
+        },
+        "members": {
+          "additionalProperties": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "type": "object"
+        },
+        "ownerId": {
+          "type": "string"
+        },
+        "payeeRef": {
+          "type": "string"
+        },
+        "qualificationRef": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "selfOperated": {
+          "type": "boolean"
+        },
+        "sellerType": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "version": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "EnrichedMERCHANTSStaff": {
+      "additionalProperties": false,
+      "properties": {
+        "_logoRef": {
+          "type": "string"
+        },
+        "_pickupAddress": {
+          "type": "string"
+        },
+        "_pickupPointCount": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "_servicePhone": {
+          "type": "string"
+        },
+        "_shopName": {
+          "type": "string"
+        },
+        "_storefront": {
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/CommandResponsesStorefront"
+            },
+            {
+              "enum": [
+                null
+              ],
+              "nullable": true,
+              "type": "object"
+            }
+          ]
+        },
+        "categories": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "legalName": {
+          "type": "string"
+        },
+        "members": {
+          "additionalProperties": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "type": "object"
+        },
+        "ownerId": {
+          "type": "string"
+        },
+        "payeeRef": {
+          "type": "string"
+        },
+        "qualificationRef": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "selfOperated": {
+          "type": "boolean"
+        },
+        "sellerType": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "version": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "EnrichedQUOTESBuyer": {
+      "additionalProperties": false,
+      "properties": {
+        "_lot": {
+          "additionalProperties": false,
+          "nullable": true,
+          "properties": {
+            "assets": {
+              "items": {
+                "$ref": "#/components/schemas/CommandResponsesAssetLine"
+              },
+              "type": "array"
+            },
+            "category": {
+              "type": "string"
+            },
+            "deliveryFeeCents": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "deliveryMethods": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "disclosure": {
+              "$ref": "#/components/schemas/CommandResponsesDisclosure"
+            },
+            "expiresAt": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "fulfillmentMode": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "merchantId": {
+              "type": "string"
+            },
+            "negotiable": {
+              "type": "boolean"
+            },
+            "saleMode": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "unitOrLotPriceCents": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "version": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          "type": "object"
+        },
+        "_lotTitle": {
+          "type": "string"
+        },
+        "_lotUnit": {
+          "type": "string"
+        },
+        "expiresAt": {
+          "format": "date-time",
+          "nullable": true,
+          "type": "string"
+        },
+        "goodsTotalCents": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "id": {
+          "type": "string"
+        },
+        "lotId": {
+          "type": "string"
+        },
+        "lotVersion": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "merchantId": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "orderId": {
+          "nullable": true,
+          "type": "string"
+        },
+        "ownerId": {
+          "type": "string"
+        },
+        "quantity": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "saleMode": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "version": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "expiresAt"
+      ],
+      "type": "object"
+    },
+    "EnrichedQUOTESStaff": {
+      "additionalProperties": false,
+      "properties": {
+        "_lot": {
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/CommandResponsesClearanceLot"
+            },
+            {
+              "enum": [
+                null
+              ],
+              "nullable": true,
+              "type": "object"
+            }
+          ]
+        },
+        "_lotTitle": {
+          "type": "string"
+        },
+        "_lotUnit": {
+          "type": "string"
+        },
+        "expiresAt": {
+          "format": "date-time",
+          "nullable": true,
+          "type": "string"
+        },
+        "goodsTotalCents": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "id": {
+          "type": "string"
+        },
+        "lotId": {
+          "type": "string"
+        },
+        "lotVersion": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "merchantId": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "orderId": {
+          "nullable": true,
+          "type": "string"
+        },
+        "ownerId": {
+          "type": "string"
+        },
+        "quantity": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "saleMode": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "version": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "expiresAt"
+      ],
+      "type": "object"
+    },
     "FinanceOrderLineResponseDTO": {
       "additionalProperties": false,
       "properties": {
@@ -3100,6 +5685,460 @@ window.MARKET_CONTRACTS = {
         "WHOLESALE"
       ],
       "type": "string"
+    },
+    "ReadResponsesAuditEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "merchantId": {
+          "type": "string"
+        },
+        "occurredAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "ownerId": {
+          "type": "string"
+        },
+        "requestKey": {
+          "type": "string"
+        },
+        "targetId": {
+          "type": "string"
+        },
+        "targetType": {
+          "type": "string"
+        },
+        "version": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "ownerId",
+        "merchantId",
+        "command",
+        "targetType",
+        "targetId",
+        "requestKey",
+        "occurredAt"
+      ],
+      "type": "object"
+    },
+    "ReadResponsesDispatchLine": {
+      "additionalProperties": false,
+      "properties": {
+        "lineId": {
+          "type": "string"
+        },
+        "listingId": {
+          "type": "string"
+        },
+        "quantity": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "supplierCostCents": {
+          "format": "int64",
+          "nullable": true,
+          "type": "integer"
+        },
+        "supplierSkuCode": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "lineId",
+        "listingId",
+        "title",
+        "supplierSkuCode",
+        "quantity",
+        "supplierCostCents"
+      ],
+      "type": "object"
+    },
+    "ReadResponsesFulfillmentDispatch": {
+      "additionalProperties": false,
+      "properties": {
+        "address": {
+          "type": "string"
+        },
+        "createdAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "lines": {
+          "items": {
+            "$ref": "#/components/schemas/ReadResponsesDispatchLine"
+          },
+          "type": "array",
+          "uniqueItems": false
+        },
+        "merchantId": {
+          "type": "string"
+        },
+        "orderId": {
+          "type": "string"
+        },
+        "phone": {
+          "type": "string"
+        },
+        "receiver": {
+          "type": "string"
+        },
+        "scene": {
+          "type": "string"
+        },
+        "shipped": {
+          "additionalProperties": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "type": "object"
+        },
+        "state": {
+          "type": "string"
+        },
+        "supplierId": {
+          "type": "string"
+        },
+        "version": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "merchantId",
+        "orderId",
+        "supplierId",
+        "scene",
+        "lines",
+        "receiver",
+        "phone",
+        "address",
+        "shipped",
+        "state",
+        "createdAt"
+      ],
+      "type": "object"
+    },
+    "ReadResponsesInboxEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "eventType": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "merchantId": {
+          "type": "string"
+        },
+        "occurredAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "ownerId": {
+          "type": "string"
+        },
+        "targetId": {
+          "type": "string"
+        },
+        "version": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "ownerId",
+        "merchantId",
+        "eventType",
+        "targetId",
+        "occurredAt"
+      ],
+      "type": "object"
+    },
+    "ReadResponsesLoginResult": {
+      "additionalProperties": false,
+      "properties": {
+        "platformRoles": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "token": {
+          "type": "string"
+        },
+        "userId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "token",
+        "userId",
+        "platformRoles"
+      ],
+      "type": "object"
+    },
+    "ReadResponsesOutboxEvent": {
+      "additionalProperties": false,
+      "properties": {
+        "actorId": {
+          "type": "string"
+        },
+        "aggregateId": {
+          "type": "string"
+        },
+        "aggregateType": {
+          "type": "string"
+        },
+        "aggregateVersion": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "attempts": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "eventType": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "merchantId": {
+          "type": "string"
+        },
+        "nextAttemptAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "occurredAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "payload": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "state": {
+          "type": "string"
+        },
+        "version": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "merchantId",
+        "eventType",
+        "aggregateType",
+        "aggregateId",
+        "aggregateVersion",
+        "actorId",
+        "occurredAt",
+        "payload",
+        "state",
+        "attempts",
+        "nextAttemptAt"
+      ],
+      "type": "object"
+    },
+    "ReadResponsesPrepay": {
+      "additionalProperties": false,
+      "properties": {
+        "nonceStr": {
+          "type": "string"
+        },
+        "packageValue": {
+          "type": "string"
+        },
+        "paySign": {
+          "type": "string"
+        },
+        "signType": {
+          "type": "string"
+        },
+        "timeStamp": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "timeStamp",
+        "nonceStr",
+        "packageValue",
+        "signType",
+        "paySign"
+      ],
+      "type": "object"
+    },
+    "ReadResponsesReviewRecord": {
+      "additionalProperties": false,
+      "properties": {
+        "decision": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "merchantId": {
+          "type": "string"
+        },
+        "ownerId": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "reviewedAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "snapshotJson": {
+          "type": "string"
+        },
+        "targetId": {
+          "type": "string"
+        },
+        "targetType": {
+          "type": "string"
+        },
+        "targetVersion": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "version": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "ownerId",
+        "merchantId",
+        "targetType",
+        "targetId",
+        "targetVersion",
+        "decision",
+        "reason",
+        "snapshotJson",
+        "reviewedAt"
+      ],
+      "type": "object"
+    },
+    "ReadResponsesTrackingEvent": {
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "location": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "time": {
+          "format": "date-time",
+          "type": "string"
+        }
+      },
+      "required": [
+        "time",
+        "status",
+        "description",
+        "location"
+      ],
+      "type": "object"
+    },
+    "ReadResponsesTrackingResult": {
+      "additionalProperties": false,
+      "properties": {
+        "carrierCode": {
+          "type": "string"
+        },
+        "events": {
+          "items": {
+            "$ref": "#/components/schemas/ReadResponsesTrackingEvent"
+          },
+          "type": "array",
+          "uniqueItems": false
+        },
+        "fetchedAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "trackingNo": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "provider",
+        "carrierCode",
+        "trackingNo",
+        "state",
+        "events",
+        "fetchedAt"
+      ],
+      "type": "object"
+    },
+    "ReadResponsesWaybillResult": {
+      "additionalProperties": false,
+      "properties": {
+        "carrierCode": {
+          "type": "string"
+        },
+        "printPayload": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "trackingNo": {
+          "type": "string"
+        },
+        "waybillId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "provider",
+        "waybillId",
+        "carrierCode",
+        "trackingNo",
+        "printPayload"
+      ],
+      "type": "object"
     },
     "RefundBudgetResponseDTO": {
       "additionalProperties": false,
