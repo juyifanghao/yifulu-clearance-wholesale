@@ -24,6 +24,9 @@ def schema_name(ref: str) -> str:
 def type_expr(schema: dict) -> str:
     if "$ref" in schema:
         base = schema_name(schema["$ref"])
+    elif "anyOf" in schema or "oneOf" in schema:
+        variants = schema.get("anyOf", schema.get("oneOf", []))
+        base = " | ".join(dict.fromkeys(type_expr(variant) for variant in variants))
     elif "enum" in schema:
         base = " | ".join(json.dumps(value, ensure_ascii=False) for value in schema["enum"])
     else:
@@ -51,7 +54,7 @@ def type_expr(schema: dict) -> str:
                 base = "Record<string, unknown>"
         else:
             base = "unknown"
-    if schema.get("nullable") and "null" not in base:
+    if schema.get("nullable") and base != "null":
         return base + " | null"
     return base
 

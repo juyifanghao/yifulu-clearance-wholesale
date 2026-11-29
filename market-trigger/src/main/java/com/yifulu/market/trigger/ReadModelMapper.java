@@ -1,0 +1,147 @@
+package com.yifulu.market.trigger;
+
+import com.yifulu.market.api.dto.ReadResponses;
+import com.yifulu.market.types.Codec;
+import java.util.Map;
+import com.yifulu.market.cases.IdentityCases.LoginResult;
+import com.yifulu.market.domain.fulfillment.FulfillmentDispatch;
+import com.yifulu.market.domain.fulfillment.FulfillmentDispatch.DispatchLine;
+import com.yifulu.market.domain.fulfillment.LogisticsTrackingPort.TrackingEvent;
+import com.yifulu.market.domain.fulfillment.LogisticsTrackingPort.TrackingResult;
+import com.yifulu.market.domain.fulfillment.WaybillPort.WaybillResult;
+import com.yifulu.market.domain.operations.Records.AuditEntry;
+import com.yifulu.market.domain.operations.Records.InboxEntry;
+import com.yifulu.market.domain.operations.Records.OutboxEvent;
+import com.yifulu.market.domain.operations.Records.ReviewRecord;
+import com.yifulu.market.domain.payment.WechatPayPort.Prepay;
+
+final class ReadModelMapper {
+    private ReadModelMapper() {
+    }
+
+    static ReadResponses.FulfillmentDispatch from(FulfillmentDispatch value) {
+        return new ReadResponses.FulfillmentDispatch(
+                value.id(),
+                value.version(),
+                value.merchantId(),
+                value.orderId(),
+                value.supplierId(),
+                value.scene(),
+                value.lines().stream().map(ReadModelMapper::from).toList(),
+                value.receiver(),
+                value.phone(),
+                value.address(),
+                value.shipped(),
+                value.state(),
+                value.createdAt());
+    }
+
+    static ReadResponses.DispatchLine from(DispatchLine value) {
+        return new ReadResponses.DispatchLine(
+                value.lineId(),
+                value.listingId(),
+                value.title(),
+                value.supplierSkuCode(),
+                value.quantity(),
+                value.supplierCostCents());
+    }
+
+    static ReadResponses.ReviewRecord from(ReviewRecord value, Codec codec) {
+        return new ReadResponses.ReviewRecord(
+                value.id(),
+                value.version(),
+                value.ownerId(),
+                value.merchantId(),
+                value.targetType(),
+                value.targetId(),
+                value.targetVersion(),
+                value.decision(),
+                value.reason(),
+                HttpEnvelope.reviewSnapshot(codec, value.targetType(), value.snapshotJson()),
+                value.reviewedAt());
+    }
+
+    static ReadResponses.AuditEntry from(AuditEntry value) {
+        return new ReadResponses.AuditEntry(
+                value.id(),
+                value.version(),
+                value.ownerId(),
+                value.merchantId(),
+                value.command(),
+                value.targetType(),
+                value.targetId(),
+                value.requestKey(),
+                value.occurredAt());
+    }
+
+    static ReadResponses.InboxEntry from(InboxEntry value) {
+        return new ReadResponses.InboxEntry(
+                value.id(),
+                value.version(),
+                value.ownerId(),
+                value.merchantId(),
+                value.eventType(),
+                value.targetId(),
+                value.occurredAt());
+    }
+
+    static ReadResponses.OutboxEvent from(OutboxEvent value) {
+        return new ReadResponses.OutboxEvent(
+                value.id(),
+                value.version(),
+                value.merchantId(),
+                value.eventType(),
+                value.aggregateType(),
+                value.aggregateId(),
+                value.aggregateVersion(),
+                value.actorId(),
+                value.occurredAt(),
+                value.payload().containsKey("ownerId") ? Map.of("ownerId", value.payload().get("ownerId")) : Map.of(),
+                value.state(),
+                value.attempts(),
+                value.nextAttemptAt());
+    }
+
+    static ReadResponses.LoginResult from(LoginResult value) {
+        return new ReadResponses.LoginResult(
+                value.token(),
+                value.userId(),
+                value.platformRoles());
+    }
+
+    static ReadResponses.Prepay from(Prepay value) {
+        return new ReadResponses.Prepay(
+                value.timeStamp(),
+                value.nonceStr(),
+                value.packageValue(),
+                value.signType(),
+                value.paySign());
+    }
+
+    static ReadResponses.WaybillResult from(WaybillResult value) {
+        return new ReadResponses.WaybillResult(
+                value.provider(),
+                value.waybillId(),
+                value.carrierCode(),
+                value.trackingNo(),
+                value.printPayload());
+    }
+
+    static ReadResponses.TrackingResult from(TrackingResult value) {
+        return new ReadResponses.TrackingResult(
+                value.provider(),
+                value.carrierCode(),
+                value.trackingNo(),
+                value.state(),
+                value.events().stream().map(ReadModelMapper::from).toList(),
+                value.fetchedAt());
+    }
+
+    static ReadResponses.TrackingEvent from(TrackingEvent value) {
+        return new ReadResponses.TrackingEvent(
+                value.time(),
+                value.status(),
+                value.description(),
+                value.location());
+    }
+}

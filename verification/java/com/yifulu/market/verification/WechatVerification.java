@@ -1070,10 +1070,44 @@ public final class WechatVerification {
             String notifyTs = Long.toString(f.time.instant().getEpochSecond());
             String notifySig = WechatV3Crypto.sign(providerKey.getPrivate(),
                     notifyTs + "\nnonce-w038-cb\n" + notifyBody + "\n");
-            wx.notification("a_w038", Map.of("wechatpay-serial", "PUB_KEY_ID_TEST", "wechatpay-timestamp", notifyTs,
-                    "wechatpay-nonce", "nonce-w038-cb", "wechatpay-signature", notifySig), notifyBody);
-
+            var notifyHeaders = Map.of("wechatpay-serial", "PUB_KEY_ID_TEST", "wechatpay-timestamp", notifyTs,
+                    "wechatpay-nonce", "nonce-w038-cb", "wechatpay-signature", notifySig);
+            var router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs,
+                    f.commands);
+            // A second configured merchant trusts the same fixture provider but has a different merchant number.
+            var otherAccount = new WechatPayAccountConfig("other", "other-shop", "other-payee", "DIRECT",
+                    "wx-new", "", "1900000002", "", "SERIAL", tmp.resolve("merchant.pem").toString(), "WX_KEY",
+                    Map.of("PUB_KEY_ID_TEST", tmp.resolve("provider.pem").toString()),
+                    "https://example.invalid/api/wechat/notify/other",
+                    "https://example.invalid/api/wechat/notify/other",
+                    "TEST-CONTRACT-NOT-REAL-APPROVAL");
+            var callbackEnv = Map.of("WX_KEY", APIKEY, "WECHAT_APP_ID", "wx-new");
+            var both = new WechatV3Gateway(List.of(account, otherAccount), callbackEnv, JSON, f.time, wireRef.get());
+            router.enableWechat(new WechatPaymentCases(f.s, pay, f.after, both));
+            var callback = new Request("POST", "/api/wechat/notify/a_w038", Map.of(), notifyHeaders, notifyBody,
+                    "local");
+            var wrongAccount = router.handle(new Request("POST", "/api/wechat/notify/other", Map.of(), notifyHeaders,
+                    notifyBody, "local"));
+            eq(wrongAccount.status(), 422);
+            eq(((Map<?, ?>) JSON.parse(new String(wrongAccount.body(), StandardCharsets.UTF_8))).get("code"),
+                    "WECHAT_ACCOUNT_MISMATCH");
+            var accepted = router.handle(callback);
+            eq(accepted.status(), 204);
+            eq(accepted.body().length, 0);
             var done = f.get(RefundOrder.class, rfReq.id());
+            var refundedPayment = f.get(PaymentOrder.class, p.id());
+            var repeated = router.handle(callback);
+            eq(repeated.status(), 204);
+            eq(repeated.body().length, 0);
+            eq(f.get(RefundOrder.class, rfReq.id()), done);
+            eq(f.get(PaymentOrder.class, p.id()), refundedPayment);
+            var remaining = new WechatV3Gateway(List.of(otherAccount), callbackEnv, JSON, f.time, wireRef.get());
+            router.enableWechat(new WechatPaymentCases(f.s, pay, f.after, remaining));
+            var removedAccount = router.handle(callback);
+            eq(removedAccount.status(), 503);
+            eq(((Map<?, ?>) JSON.parse(new String(removedAccount.body(), StandardCharsets.UTF_8))).get("code"),
+                    "WECHAT_ACCOUNT_NOT_CONFIGURED");
+            eq(f.get(RefundOrder.class, rfReq.id()), done);
             eq(done.state(), "SUCCEEDED");
             eq(done.authorizedAt(), Instant.parse("2026-11-26T15:58:00Z"));
             eq(done.providerRefundedAt(), Instant.parse("2026-11-26T15:59:10Z"));
@@ -1361,6 +1395,18 @@ public final class WechatVerification {
             eq(router.handle(new Request("POST", "/api/wechat/refund-abnormal-resolve", Map.of(),
                     Map.of("authorization", "Bearer " + finMakerCred.token(), "idempotency-key", f.key()),
                     resolveBody, "127.0.0.1")).status(), 403);
+            var otherStoreUser = f.identity.register("w040_other_store", "StrongPass#2026!");
+            var otherOwner = new Actor(otherStoreUser.userId());
+            var otherStore = f.merchantCases.apply(otherOwner, f.key(), new Commands.MerchantApply("Other store",
+                    f.proof(otherOwner, "QUALIFICATION").id(), Set.of("GENERAL")));
+            f.merchantCases.reviewMerchant(REVIEWER, f.key(), new Commands.MerchantReview(otherStore.id(), true,
+                    "approved", "other-payee"));
+            var otherDenied = router.handle(new Request("POST", "/api/wechat/refund-abnormal-resolve", Map.of(),
+                    Map.of("authorization", "Bearer " + otherStoreUser.token(), "idempotency-key", f.key()),
+                    resolveBody, "local"));
+            eq(otherDenied.status(), 403);
+            eq(((Map<?, ?>) JSON.parse(new String(otherDenied.body(), StandardCharsets.UTF_8))).get("code"),
+                    "FORBIDDEN");
             String wrongAmtBody = JSON.encode(new ApiRouter.AbnormalRefundResolution(
                     ref.id(), "OFFLINE-CMB-20261127-01", ref.amountCents() - 1, f.time.instant()));
             eq(router.handle(new Request("POST", "/api/wechat/refund-abnormal-resolve", Map.of(),
@@ -1376,10 +1422,22 @@ public final class WechatVerification {
                     Map.of("authorization", "Bearer " + finCheckerCred.token(), "idempotency-key", idemKey),
                     resolveBody, "127.0.0.1"));
             eq(replayRes.status(), 200);
+            eq(data(okRes), data(replayRes));
+            eq(data(okRes).get("id"), ref.id());
+            eq(data(okRes).get("providerRefundNo"), "OFFLINE-CMB-20261127-01");
+            eq(data(okRes).get("requestedBy"), finMaker.userId());
+            eq(data(okRes).get("authorizedBy"), finChecker.userId());
             var conflictRes = router.handle(new Request("POST", "/api/wechat/refund-abnormal-resolve", Map.of(),
                     Map.of("authorization", "Bearer " + finCheckerCred.token(), "idempotency-key", idemKey),
                     wrongAmtBody, "127.0.0.1"));
             eq(conflictRes.status(), 409);
+
+            f.identity.grant(ADMIN, f.key(), new Commands.RoleChange(finChecker.userId(), Set.of()));
+            var revoked = router.handle(new Request("POST", "/api/wechat/refund-abnormal-resolve", Map.of(),
+                    Map.of("authorization", "Bearer " + finCheckerCred.token(), "idempotency-key", idemKey),
+                    resolveBody, "local"));
+            eq(revoked.status(), 403);
+            eq(((Map<?, ?>) JSON.parse(new String(revoked.body(), StandardCharsets.UTF_8))).get("code"), "FORBIDDEN");
 
             var resolvedRef = f.get(RefundOrder.class, ref.id());
             eq(resolvedRef.state(), "SUCCEEDED");

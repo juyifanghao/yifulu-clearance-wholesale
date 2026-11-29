@@ -1,16 +1,18 @@
 package com.yifulu.market.trigger;
 
 import com.yifulu.market.api.dto.*;
-import com.yifulu.market.cases.ReadPage;
-import java.util.*;
 import com.yifulu.market.domain.trade.*;
+import com.yifulu.market.types.Codec;
 
 /** 命令执行与幂等重放共用的买家交易披露边界。 */
 final class TradeResponseMapper {
-    private TradeResponseMapper() {
+    private final Codec codec;
+
+    TradeResponseMapper(Codec codec) {
+        this.codec = codec;
     }
 
-    private static BuyerOrderLineResponseDTO from(OrderLine line) {
+    private BuyerOrderLineResponseDTO from(String scene, OrderLine line) {
         return new BuyerOrderLineResponseDTO(
                 line.lineId(),
                 line.listingId(),
@@ -20,7 +22,7 @@ final class TradeResponseMapper {
                 line.quantity(),
                 line.goodsCents(),
                 line.priceBasis(),
-                line.disclosureSnapshot(),
+                HttpEnvelope.disclosureSnapshot(codec, scene, line.disclosureSnapshot()),
                 line.quotationId(),
                 line.fulfillmentMode().name());
     }
@@ -66,14 +68,14 @@ final class TradeResponseMapper {
                 budget.inTransitRefundedQty());
     }
 
-    static CheckoutPreviewResponseDTO from(CheckoutQuote quote) {
+    CheckoutPreviewResponseDTO from(CheckoutQuote quote) {
         return new CheckoutPreviewResponseDTO(
                 quote.id(),
                 quote.version(),
                 quote.ownerId(),
                 quote.merchantId(),
                 quote.scene(),
-                quote.lines().stream().map(TradeResponseMapper::from).toList(),
+                quote.lines().stream().map(line -> from(quote.scene(), line)).toList(),
                 quote.pricingBreakdown().stream().map(TradeResponseMapper::from).toList(),
                 from(quote.delivery()),
                 quote.goodsCents(),
@@ -85,14 +87,14 @@ final class TradeResponseMapper {
                 quote.fromCart());
     }
 
-    static TradeOrderResponseDTO from(TradeOrder order) {
+    TradeOrderResponseDTO from(TradeOrder order) {
         return new TradeOrderResponseDTO(
                 order.id(),
                 order.version(),
                 order.ownerId(),
                 order.merchantId(),
                 order.scene(),
-                order.lines().stream().map(TradeResponseMapper::from).toList(),
+                order.lines().stream().map(line -> from(order.scene(), line)).toList(),
                 order.goodsCents(),
                 order.freightCents(),
                 order.totalCents(),
@@ -106,14 +108,14 @@ final class TradeResponseMapper {
                 order.createdAt(),
                 order.expiresAt());
     }
-    static FinanceOrderResponseDTO forFinance(TradeOrder order) {
+    FinanceOrderResponseDTO forFinance(TradeOrder order) {
         return new FinanceOrderResponseDTO(
                 order.id(),
                 order.version(),
                 order.ownerId(),
                 order.merchantId(),
                 order.scene(),
-                order.lines().stream().map(TradeResponseMapper::financeLine).toList(),
+                order.lines().stream().map(line -> financeLine(order.scene(), line)).toList(),
                 order.goodsCents(),
                 order.freightCents(),
                 order.totalCents(),
@@ -128,23 +130,12 @@ final class TradeResponseMapper {
                 order.expiresAt());
     }
 
-    private static FinanceOrderLineResponseDTO financeLine(OrderLine line) {
+    private FinanceOrderLineResponseDTO financeLine(String scene, OrderLine line) {
         return new FinanceOrderLineResponseDTO(line.lineId(), line.listingId(), line.stockId(),
                 line.contentVersion(), line.title(), line.quantity(), line.goodsCents(), line.priceBasis(),
-                line.disclosureSnapshot(), line.quotationId(), line.fulfillmentMode().name(), line.supplierId(),
+                HttpEnvelope.disclosureSnapshot(codec, scene, line.disclosureSnapshot()), line.quotationId(),
+                line.fulfillmentMode().name(), line.supplierId(),
                 line.supplierSkuCode(), line.supplierCostCents());
     }
 
-    static ReadPage forBuyer(ReadPage page) {
-        return new ReadPage(page.items().stream().map(item -> {
-            if (item instanceof TradeOrder order)
-                return from(order);
-            if (item instanceof Map<?, ?> row && row.get("_order") instanceof TradeOrder order) {
-                var projected = new LinkedHashMap<Object, Object>(row);
-                projected.put("_order", from(order));
-                return projected;
-            }
-            return item;
-        }).toList(), page.nextCursor());
-    }
 }

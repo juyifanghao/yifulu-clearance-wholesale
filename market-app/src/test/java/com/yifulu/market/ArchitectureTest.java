@@ -9,6 +9,19 @@ import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 @AnalyzeClasses(packages = "com.yifulu.market", importOptions = ImportOption.DoNotIncludeTests.class)
 class ArchitectureTest {
     @ArchTest
+    static final ArchRule only_projected_envelopes_encode_trigger_json = noClasses()
+            .that().resideInAPackage("com.yifulu.market.trigger..")
+            .and().doNotHaveFullyQualifiedName("com.yifulu.market.trigger.HttpEnvelope")
+            .should().callMethod(com.yifulu.market.types.Codec.class, "encode", Object.class);
+
+    @ArchTest
+    static final ArchRule http_dtos_do_not_embed_internal_models = noClasses()
+            .that().resideInAPackage("com.yifulu.market.api.dto..")
+            .should().dependOnClassesThat().resideInAnyPackage(
+                    "com.yifulu.market.domain..", "com.yifulu.market.cases..", "com.yifulu.market.infrastructure..",
+                    "com.yifulu.market.trigger..", "com.yifulu.market.app..");
+
+    @ArchTest
     static final ArchRule triggers_cannot_open_transactions_or_use_repositories = noClasses()
             .that().resideInAPackage("com.yifulu.market.trigger..")
             .should().dependOnClassesThat().haveFullyQualifiedName("com.yifulu.market.domain.shared.UnitOfWork")

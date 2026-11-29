@@ -1,0 +1,113 @@
+package com.yifulu.market.api.dto;
+
+import java.time.Instant;
+import java.util.*;
+
+public final class ReadResponses {
+    private ReadResponses() {
+    }
+
+    public record FulfillmentDispatch(
+            String id,
+            long version,
+            String merchantId,
+            String orderId,
+            String supplierId,
+            String scene,
+            List<DispatchLine> lines,
+            String receiver,
+            String phone,
+            String address,
+            Map<String, Integer> shipped,
+            String state,
+            Instant createdAt) implements HttpData {}
+
+    public record DispatchLine(
+            String lineId,
+            String listingId,
+            String title,
+            String supplierSkuCode,
+            int quantity,
+            Long supplierCostCents) implements HttpData {}
+
+    public record ReviewRecord(
+            String id,
+            long version,
+            String ownerId,
+            String merchantId,
+            String targetType,
+            String targetId,
+            long targetVersion,
+            String decision,
+            String reason,
+            String snapshotJson,
+            Instant reviewedAt) implements HttpData {}
+
+    public record AuditEntry(
+            String id,
+            long version,
+            String ownerId,
+            String merchantId,
+            String command,
+            String targetType,
+            String targetId,
+            String requestKey,
+            Instant occurredAt) implements HttpData {}
+
+    public record InboxEntry(
+            String id,
+            long version,
+            String ownerId,
+            String merchantId,
+            String eventType,
+            String targetId,
+            Instant occurredAt) implements HttpData {}
+
+    public record OutboxEvent(
+            String id,
+            long version,
+            String merchantId,
+            String eventType,
+            String aggregateType,
+            String aggregateId,
+            long aggregateVersion,
+            String actorId,
+            Instant occurredAt,
+            Map<String, String> payload,
+            String state,
+            int attempts,
+            Instant nextAttemptAt) implements HttpData {}
+
+    public record LoginResult(
+            String token,
+            String userId,
+            Set<String> platformRoles) implements HttpData {}
+
+    public record Prepay(
+            String timeStamp,
+            String nonceStr,
+            String packageValue,
+            String signType,
+            String paySign) implements HttpData {}
+
+    public record WaybillResult(
+            String provider,
+            String waybillId,
+            String carrierCode,
+            String trackingNo,
+            String printPayload) implements HttpData {}
+
+    public record TrackingResult(
+            String provider,
+            String carrierCode,
+            String trackingNo,
+            String state,
+            List<TrackingEvent> events,
+            Instant fetchedAt) implements HttpData {}
+
+    public record TrackingEvent(
+            Instant time,
+            String status,
+            String description,
+            String location) implements HttpData {}
+}
