@@ -1,4 +1,5 @@
 package com.yifulu.market.verification;
+import com.yifulu.market.api.dto.ScalarRequests;
 
 import com.yifulu.market.api.Transport.Request;
 import com.yifulu.market.cases.Commands;
@@ -21,7 +22,7 @@ class CheckoutHttpContractTest {
                     CoreVerification.delivery("SHIP"));
             var quote = executeTwice(fixture, router, buyer.token(), "checkout.preview", preview);
             var order = executeTwice(fixture, router, buyer.token(), "order.place",
-                    new Commands.PlaceOrder((String) quote.get("id")));
+                    new ScalarRequests.PlaceOrder((String) quote.get("id")));
             assertEquals(quote.get("totalCents"), order.get("totalCents"));
             assertEquals(1, fixture.count(TradeOrder.class));
         }

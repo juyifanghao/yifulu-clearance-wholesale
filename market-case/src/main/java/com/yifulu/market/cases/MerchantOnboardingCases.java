@@ -1,4 +1,5 @@
 package com.yifulu.market.cases;
+import com.yifulu.market.api.dto.ScalarRequests;
 
 import com.yifulu.market.domain.catalog.Category;
 import com.yifulu.market.domain.identity.PermissionCatalog;
@@ -21,7 +22,7 @@ public final class MerchantOnboardingCases {
         this.authorization = authorization;
     }
 
-    public Merchant apply(Actor actor, String key, Commands.MerchantApply command) {
+    public Merchant apply(Actor actor, String key, ScalarRequests.MerchantApply command) {
         return caseSupport.write(actor, "ApplyMerchant", key, command, Merchant.class, tx -> {
         }, tx -> {
             caseSupport.lockActiveUser(tx, actor);
@@ -127,7 +128,7 @@ public final class MerchantOnboardingCases {
         });
     }
 
-    public Merchant resubmitMerchant(Actor actor, String key, Commands.MerchantResubmit command) {
+    public Merchant resubmitMerchant(Actor actor, String key, ScalarRequests.MerchantResubmit command) {
         return caseSupport.write(actor, "ResubmitMerchant", key, command, Merchant.class, tx -> {
             caseSupport.owner(actor, tx.get(Merchant.class, command.merchantId()));
         }, tx -> {
@@ -152,7 +153,7 @@ public final class MerchantOnboardingCases {
         });
     }
 
-    public Merchant suspendMerchant(Actor actor, String key, Commands.MerchantSuspend command) {
+    public Merchant suspendMerchant(Actor actor, String key, ScalarRequests.MerchantStatusReason command) {
         return caseSupport.write(actor, "SuspendMerchant", key, command, Merchant.class, tx -> {
             caseSupport.platform(tx, actor, "platform.merchant.review");
             var merchant = tx.get(Merchant.class, command.merchantId());
@@ -176,7 +177,7 @@ public final class MerchantOnboardingCases {
         });
     }
 
-    public Merchant restoreMerchant(Actor actor, String key, Commands.MerchantRestore command) {
+    public Merchant restoreMerchant(Actor actor, String key, ScalarRequests.MerchantStatusReason command) {
         return caseSupport.write(actor, "RestoreMerchant", key, command, Merchant.class, tx -> {
             caseSupport.platform(tx, actor, "platform.merchant.review");
             var merchant = tx.get(Merchant.class, command.merchantId());
@@ -201,7 +202,7 @@ public final class MerchantOnboardingCases {
         });
     }
 
-    public Storefront saveStorefront(Actor actor, String key, Commands.StorefrontSave command) {
+    public Storefront saveStorefront(Actor actor, String key, ScalarRequests.StorefrontSave command) {
         return caseSupport.write(
                 actor,
                 "SaveStorefront",
@@ -243,7 +244,7 @@ public final class MerchantOnboardingCases {
                 });
     }
 
-    public PickupPoint createPickupPoint(Actor actor, String key, Commands.PickupPointCreate command) {
+    public PickupPoint createPickupPoint(Actor actor, String key, ScalarRequests.PickupPointCreate command) {
         return caseSupport.write(
                 actor,
                 "CreatePickupPoint",
@@ -274,7 +275,7 @@ public final class MerchantOnboardingCases {
                 });
     }
 
-    public PickupPoint updatePickupPoint(Actor actor, String key, Commands.PickupPointUpdate command) {
+    public PickupPoint updatePickupPoint(Actor actor, String key, ScalarRequests.PickupPointUpdate command) {
         return caseSupport.write(
                 actor,
                 "UpdatePickupPoint",
@@ -341,7 +342,7 @@ public final class MerchantOnboardingCases {
                 });
     }
 
-    public Merchant member(Actor actor, String key, Commands.MemberChange command) {
+    public Merchant member(Actor actor, String key, ScalarRequests.MemberChange command) {
         return caseSupport.write(
                 actor,
                 "ChangeMerchantMember",

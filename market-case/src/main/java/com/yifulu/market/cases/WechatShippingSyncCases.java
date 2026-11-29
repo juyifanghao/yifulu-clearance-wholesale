@@ -1,4 +1,5 @@
 package com.yifulu.market.cases;
+import com.yifulu.market.api.dto.ScalarRequests;
 
 import com.yifulu.market.domain.fulfillment.*;
 import com.yifulu.market.domain.identity.UserAccount;
@@ -145,7 +146,7 @@ public final class WechatShippingSyncCases {
         return Map.of("synced", synced, "failed", failed, "skipped", skipped);
     }
 
-    public WechatShippingSync retry(Actor financeOperator, String key, Commands.WechatShippingRetry command) {
+    public WechatShippingSync retry(Actor financeOperator, String key, ScalarRequests.WechatShippingRetry command) {
         return caseSupport.write(financeOperator, "RetryWechatShippingSync", key, command, WechatShippingSync.class,
                 tx -> caseSupport.platform(tx, financeOperator, "platform.payment.verify"),
                 tx -> {

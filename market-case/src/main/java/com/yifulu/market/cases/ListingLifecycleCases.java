@@ -1,4 +1,5 @@
 package com.yifulu.market.cases;
+import com.yifulu.market.api.dto.ScalarRequests;
 
 import com.yifulu.market.domain.catalog.*;
 import com.yifulu.market.domain.inventory.InventoryItem;
@@ -83,7 +84,7 @@ public final class ListingLifecycleCases {
                 });
     }
 
-    public MixedBatchPolicy mixed(Actor actor, String key, Commands.MixedCreate command) {
+    public MixedBatchPolicy mixed(Actor actor, String key, ScalarRequests.MixedCreate command) {
         return caseSupport.write(
                 actor,
                 "CreateMixedBatchPolicy",
@@ -190,7 +191,7 @@ public final class ListingLifecycleCases {
                 });
     }
 
-    public Listing reviewListing(Actor actor, String key, Commands.ListingReview command) {
+    public Listing reviewListing(Actor actor, String key, ScalarRequests.ListingReview command) {
         return caseSupport.write(actor, "ReviewListing", key, command, Listing.class, tx -> {
             caseSupport.platformAny(tx, actor, Set.of("platform.clearance.review", "platform.wholesale.review"));
             var listing = tx.get(Listing.class, command.listingId());
@@ -231,7 +232,7 @@ public final class ListingLifecycleCases {
         });
     }
 
-    public Listing suspendListing(Actor actor, String key, Commands.ListingSuspend command) {
+    public Listing suspendListing(Actor actor, String key, ScalarRequests.ListingSuspend command) {
         return caseSupport.write(actor, "SuspendListing", key, command, Listing.class, tx -> {
             var listing = tx.get(Listing.class, command.listingId());
             String merchantPermission = listing.scene().equals("CLEARANCE")
@@ -250,7 +251,7 @@ public final class ListingLifecycleCases {
         });
     }
 
-    public Listing resubmitListing(Actor actor, String key, Commands.ListingResubmit command) {
+    public Listing resubmitListing(Actor actor, String key, ScalarRequests.ListingResubmit command) {
         return caseSupport.write(actor, "ResubmitListing", key, command, Listing.class, tx -> {
             var listing = tx.get(Listing.class, command.listingId());
             caseSupport.merchant(

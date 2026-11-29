@@ -1,7 +1,7 @@
 package com.yifulu.market.verification;
+import com.yifulu.market.api.dto.ScalarRequests;
 
 import com.yifulu.market.api.Transport.Request;
-import com.yifulu.market.cases.Commands;
 import com.yifulu.market.cases.ReadView;
 import com.yifulu.market.domain.identity.Session;
 import com.yifulu.market.trigger.ApiRouter;
@@ -16,11 +16,12 @@ import static com.yifulu.market.verification.CoreVerification.*;
 final class CommandContractVerification {
     static void verifyEnrichedQuoteExpiry(Fixture f) {
         var lot = f.lot("PIECE", 5);
-        var request = new Commands.QuoteRequest(lot.id(), 1, "询价");
+        var request = new ScalarRequests.QuoteRequest(lot.id(), 1, "询价");
         var pending = f.quotations.requestQuote(BUYER, f.key(), request);
         var second = f.quotations.requestQuote(BUYER, f.key(), request);
         Instant deadline = f.time.instant().plusSeconds(3600);
-        var issued = f.quotations.issueQuote(SELLER, f.key(), new Commands.QuoteIssue(second.id(), 1000, deadline));
+        var issued = f.quotations.issueQuote(SELLER, f.key(),
+                new ScalarRequests.QuoteIssue(second.id(), 1000, deadline));
         var router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs,
                 f.commands);
         for (var actor : List.of(BUYER, SELLER)) {

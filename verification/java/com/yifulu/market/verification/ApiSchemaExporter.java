@@ -1,5 +1,6 @@
 package com.yifulu.market.verification;
-import com.yifulu.market.trigger.ApiRouter;
+import com.yifulu.market.api.dto.DedicatedRequests;
+import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.api.dto.CheckoutPreviewResponseDTO;
 import com.yifulu.market.api.dto.TradeOrderResponseDTO;
 import com.yifulu.market.api.dto.FinanceOrderResponseDTO;
@@ -12,6 +13,10 @@ import java.util.*;
 public final class ApiSchemaExporter {
     static final Map<String, Object> definitions = new TreeMap<>();
     static Object schema(Type type) {
+        return schema(type, null);
+    }
+
+    private static Object schema(Type type, String publishedName) {
         if (type instanceof ParameterizedType p) {
             Type[] a = p.getActualTypeArguments();
             if (p.getRawType() == Map.class)
@@ -39,9 +44,16 @@ public final class ApiSchemaExporter {
         }
         if (!c.isRecord())
             return Map.of("type", "object");
-        String name = c.getEnclosingClass() == null
-                ? c.getSimpleName()
-                : c.getEnclosingClass().getSimpleName() + c.getSimpleName();
+        String name = publishedName;
+        if (name == null) {
+            Class<?> owner = c.getEnclosingClass();
+            if (owner == DedicatedRequests.class)
+                name = "ApiRouter" + c.getSimpleName();
+            else if (owner == ScalarRequests.class)
+                name = "Commands" + c.getSimpleName();
+            else
+                name = owner == null ? c.getSimpleName() : owner.getSimpleName() + c.getSimpleName();
+        }
         if (!definitions.containsKey(name)) {
             var props = new LinkedHashMap<String, Object>();
             var required = new ArrayList<String>();
@@ -188,19 +200,23 @@ public final class ApiSchemaExporter {
         try (var f = new CoreVerification.Fixture()) {
             f.commands.commands().forEach(spec -> {
                 String name = spec.name();
-                var type = spec.type();
-                var op = operation(schema(type), true);
+                var type = spec.publishedType();
+                var input = schema(type, "Commands" + spec.publishedName());
+                var op = operation(input, true);
                 op.put("responses", response(responseModel(spec.responseType())));
                 op.put("x-access", spec.access());
                 op.put("operationId", name.replace('.', '_'));
                 op.put("summary", name);
                 op.put("tags", List.of(name.substring(0, name.indexOf('.'))));
                 paths.put("/api/commands/" + name, Map.of("post", op));
-                commands.put(name, Map.of("javaType", type.getName(), "schema", schema(type)));
+                commands.put(name, Map.of("javaType", "com.yifulu.market.cases.Commands$" + spec.publishedName(),
+                        "schema", input));
             });
             for (String action : List.of("register", "login", "wechat")) {
                 var op = operation(
-                        schema(action.equals("wechat") ? ApiRouter.WechatCode.class : ApiRouter.Credentials.class),
+                        schema(action.equals("wechat")
+                                ? DedicatedRequests.WechatCode.class
+                                : DedicatedRequests.Credentials.class),
                         false);
                 op.put("security", List.of());
                 paths.put("/api/auth/" + action, Map.of("post", op));
@@ -277,17 +293,17 @@ public final class ApiSchemaExporter {
             }
             for (String action : List.of("prepay", "query", "close", "refund")) {
                 var op = operation(schema(action.equals("refund")
-                        ? ApiRouter.RefundReference.class
-                        : ApiRouter.PaymentReference.class), false);
+                        ? DedicatedRequests.RefundReference.class
+                        : DedicatedRequests.PaymentReference.class), false);
                 if (action.equals("close"))
                     op.put("responses", response(Map.of("oneOf",
                             List.of(schema(TradeOrderResponseDTO.class), schema(FinanceOrderResponseDTO.class)))));
                 paths.put("/api/wechat/" + action, Map.of("post", op));
             }
-            var abnormalResolve = operation(schema(ApiRouter.AbnormalRefundResolution.class), true);
+            var abnormalResolve = operation(schema(DedicatedRequests.AbnormalRefundResolution.class), true);
             abnormalResolve.put("summary", "微信原路退款终态异常(ABNORMAL/CLOSED)经双人复核登记线下打款凭证收口");
             paths.put("/api/wechat/refund-abnormal-resolve", Map.of("post", abnormalResolve));
-            var simulated = operation(schema(ApiRouter.SimulatedPayment.class), false);
+            var simulated = operation(schema(DedicatedRequests.SimulatedPayment.class), false);
             simulated.put("summary", "仅演示：模拟微信支付渠道结果(SUCCESS/CLOSED/FAIL)");
             simulated.put("description",
                     "仅在LIVE_MODE=false且WECHAT_PAY_SIMULATOR_ENABLED=true时存在，否则404。仅限订单买家本人；更新模拟渠道状态并经WechatPaymentCases查单与事实校验入账，绝不直接改写TradeOrder。模拟结果不是真实资金凭证。");
@@ -296,17 +312,17 @@ public final class ApiSchemaExporter {
             var piiStatusOp = operation(null, false);
             piiStatusOp.put("summary", "查询敏感聚合快照信封加密与存量明文迁移状态（仅ADMIN）");
             paths.put("/api/admin/pii-encryption-status", Map.of("get", piiStatusOp));
-            var reencryptPii = operation(schema(ApiRouter.ReencryptPiiRequest.class), false);
+            var reencryptPii = operation(schema(DedicatedRequests.ReencryptPiiRequest.class), false);
             reencryptPii.put("requestBody", Map.of("required", false, "content",
-                    Map.of("application/json", Map.of("schema", schema(ApiRouter.ReencryptPiiRequest.class)))));
+                    Map.of("application/json", Map.of("schema", schema(DedicatedRequests.ReencryptPiiRequest.class)))));
             reencryptPii.put("parameters", List.of(Map.of("name", "batchLimit", "in", "query", "required", false,
                     "schema", Map.of("type", "integer", "format", "int32"))));
             reencryptPii.put("summary", "按当前PII_ACTIVE_KEY_ID在线CAS批量重加密敏感聚合快照（仅ADMIN）");
             paths.put("/api/admin/reencrypt-pii", Map.of("post", reencryptPii));
-            var pickupLookup = operation(schema(com.yifulu.market.cases.Commands.PickupLookup.class), false);
+            var pickupLookup = operation(schema(ScalarRequests.PickupLookup.class), false);
             pickupLookup.put("summary", "门店按8位提货码查询待核销自提包裹预览");
             paths.put("/api/pickup-code/lookup", Map.of("post", pickupLookup));
-            var waybillIssue = operation(schema(com.yifulu.market.cases.Commands.WaybillIssue.class), false);
+            var waybillIssue = operation(schema(ScalarRequests.WaybillIssue.class), false);
             waybillIssue.put("summary", "按订单或代发派单申请电子面单号与热敏打单载荷（未配置返回503；SIMULATOR仅限LIVE_MODE=false）");
             paths.put("/api/waybills/issue", Map.of("post", waybillIssue));
             var rotateKey = operation(null, false);
@@ -314,7 +330,7 @@ public final class ApiSchemaExporter {
                     Map.of("name", "supplierId", "in", "path", "required", true, "schema", Map.of("type", "string"))));
             rotateKey.put("summary", "签发或轮换供应商回传 API 密钥（仅本次返回明文，不落库）");
             paths.put("/api/suppliers/{supplierId}/api-key", Map.of("post", rotateKey));
-            var supApiShip = operation(schema(com.yifulu.market.cases.Commands.SupplierApiShip.class), false);
+            var supApiShip = operation(schema(ScalarRequests.SupplierApiShip.class), false);
             supApiShip.put("security", List.of());
             supApiShip.put("summary", "供应商外部 ERP / 打单系统回调回传物流单号（按 externalShipmentNo 幂等）");
             supApiShip.put("parameters", List.of(

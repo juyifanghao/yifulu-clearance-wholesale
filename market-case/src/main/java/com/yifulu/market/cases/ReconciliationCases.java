@@ -1,4 +1,5 @@
 package com.yifulu.market.cases;
+import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.domain.payment.*;
 import com.yifulu.market.domain.payment.service.StatementMatching;
@@ -27,7 +28,7 @@ public final class ReconciliationCases {
         });
     }
 
-    public Reconciliation reconcile(Actor actor, String idempotencyKey, Commands.Reconcile command) {
+    public Reconciliation reconcile(Actor actor, String idempotencyKey, ScalarRequests.Reconcile command) {
         Checks.text(idempotencyKey, "IDEMPOTENCY_KEY", 100);
         require(command != null, "INVALID_RECONCILE_REQUEST");
         String receiptId = caseSupport.security.hash(actor.userId() + "\nReconcilePaymentStatement\n" + idempotencyKey);
@@ -66,7 +67,7 @@ public final class ReconciliationCases {
                 });
     }
 
-    private ReconSnapshot computeReconciliation(ReadRepository tx, Commands.Reconcile command) {
+    private ReconSnapshot computeReconciliation(ReadRepository tx, ScalarRequests.Reconcile command) {
         tx.get(Merchant.class, command.merchantId());
         String sourceRef = Checks.text(command.sourceReference(), "STATEMENT_SOURCE", 300);
         require(command.rows() != null && command.rows().size() <= STATEMENT_ROW_LIMIT, "STATEMENT_ROW_LIMIT");
@@ -110,7 +111,7 @@ public final class ReconciliationCases {
 
     private ReconSnapshot computeLegacySummaryReconciliation(
             ReadRepository tx,
-            Commands.Reconcile command,
+            ScalarRequests.Reconcile command,
             String sourceRef,
             String filterChannel,
             String filterPayee) {
@@ -145,7 +146,7 @@ public final class ReconciliationCases {
 
     private ReconSnapshot computeLedgerReconciliation(
             ReadRepository tx,
-            Commands.Reconcile command,
+            ScalarRequests.Reconcile command,
             String sourceRef,
             Instant periodStart,
             Instant periodEnd,
@@ -279,7 +280,7 @@ public final class ReconciliationCases {
         return upper;
     }
 
-    private static String resolveRefundReference(Commands.StatementRow row) {
+    private static String resolveRefundReference(ScalarRequests.StatementRow row) {
         String rawRefundNo = nonBlank(row.providerRefundNo());
         if (rawRefundNo != null) {
             String rawTradeNo = nonBlank(row.providerTradeNo());

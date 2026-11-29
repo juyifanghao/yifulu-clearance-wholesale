@@ -1,4 +1,6 @@
 package com.yifulu.market.verification;
+import com.yifulu.market.api.dto.DedicatedRequests;
+import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.infrastructure.adapter.port.wechat.WechatPaySimulator;
 import com.yifulu.market.infrastructure.adapter.port.wechat.WechatShippingAdapter;
 import com.yifulu.market.infrastructure.config.WechatPayAccountConfig;
@@ -192,7 +194,7 @@ public final class WechatVerification {
         return sim(f, tmp.resolve("sim-" + UUID.randomUUID() + ".json"));
     }
     static PaymentOrder simPayment(Fixture f, Sim x, TradeOrder o) {
-        return x.pay().create(BUYER, f.key(), new Commands.PaymentCreate(o.id(), "WECHAT"));
+        return x.pay().create(BUYER, f.key(), new ScalarRequests.PaymentCreate(o.id(), "WECHAT"));
     }
     static Map<String, String> runtimeEnv(Path dir, String... pairs) {
         var env = new HashMap<String, String>(Map.of("STORE_BACKEND", "file", "DATA_DIR", dir.toString(),
@@ -359,7 +361,7 @@ public final class WechatVerification {
             var pay = new PaymentCases(f.s, port, TransactionalPaymentReservationRepository::new);
             var wx = new WechatPaymentCases(f.s, pay, f.after, port);
             var o = f.order(f.offer(1, 1, 10).id(), 1);
-            var p = pay.create(BUYER, f.key(), new Commands.PaymentCreate(o.id(), "WECHAT"));
+            var p = pay.create(BUYER, f.key(), new ScalarRequests.PaymentCreate(o.id(), "WECHAT"));
             wx.prepare(BUYER, p.id());
             eq(f.get(TradeOrder.class, o.id()).state(), "PENDING_PAYMENT");
         });
@@ -369,7 +371,7 @@ public final class WechatVerification {
             var pay = new PaymentCases(f.s, port, TransactionalPaymentReservationRepository::new);
             var wx = new WechatPaymentCases(f.s, pay, f.after, port);
             var o = f.order(f.offer(1, 1, 10).id(), 1);
-            var p = pay.create(BUYER, f.key(), new Commands.PaymentCreate(o.id(), "WECHAT"));
+            var p = pay.create(BUYER, f.key(), new ScalarRequests.PaymentCreate(o.id(), "WECHAT"));
             port.fact = fact(f, p);
             wx.query(BUYER, p.id());
             wx.query(BUYER, p.id());
@@ -382,7 +384,7 @@ public final class WechatVerification {
             var pay = new PaymentCases(f.s, port, TransactionalPaymentReservationRepository::new);
             var wx = new WechatPaymentCases(f.s, pay, f.after, port);
             var o = f.order(f.offer(1, 1, 10).id(), 1);
-            var p = pay.create(BUYER, f.key(), new Commands.PaymentCreate(o.id(), "WECHAT"));
+            var p = pay.create(BUYER, f.key(), new ScalarRequests.PaymentCreate(o.id(), "WECHAT"));
             var v = fact(f, p);
             port.fact = new WechatPayPort.PaymentFact(v.merchantId(), v.payeeRef(), v.outTradeNo(), v.transactionId(),
                     "attacker", v.totalCents(), "CNY", "SUCCESS", v.paidAt());
@@ -396,7 +398,7 @@ public final class WechatVerification {
             var pay = new PaymentCases(f.s, port, TransactionalPaymentReservationRepository::new);
             var wx = new WechatPaymentCases(f.s, pay, f.after, port);
             var o = f.order(f.offer(1, 1, 10).id(), 1);
-            var p = pay.create(BUYER, f.key(), new Commands.PaymentCreate(o.id(), "WECHAT"));
+            var p = pay.create(BUYER, f.key(), new ScalarRequests.PaymentCreate(o.id(), "WECHAT"));
             reject("WECHAT_RESULT_UNKNOWN", () -> wx.prepare(BUYER, p.id()));
             eq(f.get(PaymentOrder.class, p.id()).state(), "PENDING");
         });
@@ -406,8 +408,8 @@ public final class WechatVerification {
             var pay = new PaymentCases(f.s, port, TransactionalPaymentReservationRepository::new);
             var wx = new WechatPaymentCases(f.s, pay, f.after, port);
             var o = f.order(f.offer(1, 1, 10).id(), 1);
-            var p = pay.create(BUYER, f.key(), new Commands.PaymentCreate(o.id(), "WECHAT"));
-            pay.cancel(BUYER, f.key(), new Commands.OrderId(o.id()));
+            var p = pay.create(BUYER, f.key(), new ScalarRequests.PaymentCreate(o.id(), "WECHAT"));
+            pay.cancel(BUYER, f.key(), new ScalarRequests.OrderId(o.id()));
             port.fact = new WechatPayPort.PaymentFact(p.merchantId(), p.payeeRef(),
                     f.s.security.hash(p.id()).substring(0, 32), null, null, p.amountCents(), "CNY", "NOTPAY", null);
             wx.close(BUYER, p.id());
@@ -419,12 +421,12 @@ public final class WechatVerification {
             var pay = new PaymentCases(f.s, port, TransactionalPaymentReservationRepository::new);
             var wx = new WechatPaymentCases(f.s, pay, f.after, port);
             var o = f.order(f.offer(1, 1, 10).id(), 1);
-            var p = pay.create(BUYER, f.key(), new Commands.PaymentCreate(o.id(), "WECHAT"));
+            var p = pay.create(BUYER, f.key(), new ScalarRequests.PaymentCreate(o.id(), "WECHAT"));
             port.fact = fact(f, p);
             wx.query(BUYER, p.id());
             var as = f.refund(o, 1);
-            f.after.review(SELLER, f.key(), new Commands.AfterSalesReview(as.id(), true, "已核实"));
-            var ref = f.after.requestRefund(FINANCE, f.key(), new Commands.AfterSalesId(as.id()));
+            f.after.review(SELLER, f.key(), new ScalarRequests.AfterSalesReview(as.id(), true, "已核实"));
+            var ref = f.after.requestRefund(FINANCE, f.key(), new ScalarRequests.AfterSalesId(as.id()));
             reject("MAKER_CHECKER_REQUIRED", () -> wx.executeRefund(FINANCE, ref.id()));
             var executing = wx.executeRefund(FINANCE_CHECKER, ref.id());
             eq(executing.state(), "EXECUTING");
@@ -572,7 +574,7 @@ public final class WechatVerification {
             var o1 = f.order(f.offer(1, 1, 10).id(), 1);
             var p1 = simPayment(f, x, o1);
             x.wx().prepare(BUYER, p1.id());
-            f.pay.cancel(BUYER, f.key(), new Commands.OrderId(o1.id()));
+            f.pay.cancel(BUYER, f.key(), new ScalarRequests.OrderId(o1.id()));
             eq(x.wx().simulate(BUYER, p1.id(), "CLOSED").state(), "CLOSED");
             eq(f.get(TradeOrder.class, o1.id()).state(), "CANCELLED");
             reject("ORDER_NOT_PAYABLE", () -> x.wx().simulate(BUYER, p1.id(), "SUCCESS"));
@@ -583,11 +585,11 @@ public final class WechatVerification {
             x.wx().prepare(BUYER, p2.id());
             x.wx().simulate(BUYER, p2.id(), "CLOSED");
             reject("WECHAT_SIMULATOR_TRADE_CLOSED", () -> x.wx().simulate(BUYER, p2.id(), "SUCCESS"));
-            f.pay.cancel(BUYER, f.key(), new Commands.OrderId(o2.id()));
+            f.pay.cancel(BUYER, f.key(), new ScalarRequests.OrderId(o2.id()));
             eq(x.wx().close(BUYER, p2.id()).state(), "CANCELLED");
             var o3 = f.order(f.offer(1, 1, 10).id(), 1);
             var p3 = simPayment(f, x, o3);
-            f.pay.cancel(BUYER, f.key(), new Commands.OrderId(o3.id()));
+            f.pay.cancel(BUYER, f.key(), new ScalarRequests.OrderId(o3.id()));
             eq(x.wx().close(BUYER, p3.id()).state(), "CANCELLED");
             var o4 = f.order(f.offer(1, 1, 10).id(), 1);
             var p4 = simPayment(f, x, o4);
@@ -614,13 +616,13 @@ public final class WechatVerification {
             x.wx().prepare(BUYER, p.id());
             x.wx().simulate(BUYER, p.id(), "SUCCESS");
             var as = f.refund(o, 1);
-            f.after.review(SELLER, f.key(), new Commands.AfterSalesReview(as.id(), true, "已核实"));
-            var ref = f.after.requestRefund(FINANCE, f.key(), new Commands.AfterSalesId(as.id()));
+            f.after.review(SELLER, f.key(), new ScalarRequests.AfterSalesReview(as.id(), true, "已核实"));
+            var ref = f.after.requestRefund(FINANCE, f.key(), new ScalarRequests.AfterSalesId(as.id()));
             reject("MAKER_CHECKER_REQUIRED", () -> f.after.confirmRefund(FINANCE, f.key(),
-                    new Commands.RefundConfirm(ref.id(), "MANUAL-NOT-ALLOWED", ref.amountCents())));
+                    new ScalarRequests.RefundConfirm(ref.id(), "MANUAL-NOT-ALLOWED", ref.amountCents())));
             reject("MAKER_CHECKER_REQUIRED", () -> x.wx().executeRefund(FINANCE, ref.id()));
             reject("REFUND_CHANNEL_ADAPTER_REQUIRED", () -> f.after.confirmRefund(FINANCE_CHECKER, f.key(),
-                    new Commands.RefundConfirm(ref.id(), "MANUAL-NOT-ALLOWED", ref.amountCents())));
+                    new ScalarRequests.RefundConfirm(ref.id(), "MANUAL-NOT-ALLOWED", ref.amountCents())));
             eq(x.wx().executeRefund(FINANCE_CHECKER, ref.id()).state(), "SUCCEEDED");
             eq(x.wx().executeRefund(FINANCE_CHECKER, ref.id()).state(), "SUCCEEDED");
             var done = f.get(RefundOrder.class, ref.id());
@@ -634,18 +636,18 @@ public final class WechatVerification {
             x.wx().prepare(BUYER, p2.id());
             x.wx().simulate(BUYER, p2.id(), "SUCCESS");
             var as2 = f.refund(o2, 1);
-            f.after.review(SELLER, f.key(), new Commands.AfterSalesReview(as2.id(), true, "已核实"));
-            var ref2 = f.after.requestRefund(SELLER, f.key(), new Commands.AfterSalesId(as2.id()));
+            f.after.review(SELLER, f.key(), new ScalarRequests.AfterSalesReview(as2.id(), true, "已核实"));
+            var ref2 = f.after.requestRefund(SELLER, f.key(), new ScalarRequests.AfterSalesId(as2.id()));
             // 商家发起的 REQUESTED 退款未经财务授权前，后台 sweep 绝不能绕过四眼原则自动出金
             x.wx().sweep();
             eq(f.get(RefundOrder.class, ref2.id()).state(), "REQUESTED");
             // 商家成员调用 executeRefund 无财务权限被拒；即使同时拥有财务权限也必须被四眼原则拦截
             reject("FORBIDDEN", () -> x.wx().executeRefund(SELLER, ref2.id()));
             f.merchantCases.member(SELLER, f.key(),
-                    new Commands.MemberChange(f.merchant.id(), FINANCE.userId(), Set.of("AFTERSALES")));
+                    new ScalarRequests.MemberChange(f.merchant.id(), FINANCE.userId(), Set.of("AFTERSALES")));
             reject("MAKER_CHECKER_REQUIRED", () -> x.wx().executeRefund(FINANCE, ref2.id()));
             f.merchantCases.member(SELLER, f.key(),
-                    new Commands.MemberChange(f.merchant.id(), FINANCE.userId(), Set.of()));
+                    new ScalarRequests.MemberChange(f.merchant.id(), FINANCE.userId(), Set.of()));
             // 解除关联后由独立财务授权执行，完成退款
             eq(x.wx().executeRefund(FINANCE, ref2.id()).state(), "SUCCEEDED");
             eq(f.get(RefundOrder.class, ref2.id()).state(), "SUCCEEDED");
@@ -671,7 +673,7 @@ public final class WechatVerification {
             var wx = new WechatPaymentCases(f.s, pay, f.after, port);
             yes(!wx.simulator());
             var o = f.order(f.offer(1, 1, 10).id(), 1);
-            var p = pay.create(BUYER, f.key(), new Commands.PaymentCreate(o.id(), "WECHAT"));
+            var p = pay.create(BUYER, f.key(), new ScalarRequests.PaymentCreate(o.id(), "WECHAT"));
             reject("WECHAT_LOGIN_REQUIRED", () -> wx.prepare(BUYER, p.id()));
             reject("NOT_FOUND", () -> wx.simulate(BUYER, p.id(), "SUCCESS"));
         });
@@ -698,12 +700,12 @@ public final class WechatVerification {
             var pay = new PaymentCases(f.s, port, TransactionalPaymentReservationRepository::new);
             var wx = new WechatPaymentCases(f.s, pay, f.after, port);
             var o = f.order(f.offer(1, 1, 10).id(), 1);
-            var p = pay.create(BUYER, f.key(), new Commands.PaymentCreate(o.id(), "WECHAT"));
+            var p = pay.create(BUYER, f.key(), new ScalarRequests.PaymentCreate(o.id(), "WECHAT"));
             port.fact = fact(f, p);
             wx.query(BUYER, p.id());
             var as = f.refund(o, 1);
-            f.after.review(SELLER, f.key(), new Commands.AfterSalesReview(as.id(), true, "同意退款"));
-            var ref = f.after.requestRefund(SELLER, f.key(), new Commands.AfterSalesId(as.id()));
+            f.after.review(SELLER, f.key(), new ScalarRequests.AfterSalesReview(as.id(), true, "同意退款"));
+            var ref = f.after.requestRefund(SELLER, f.key(), new ScalarRequests.AfterSalesId(as.id()));
             // 未授权 REQUESTED 退款，sweep 不得触碰
             wx.sweep();
             eq(f.get(RefundOrder.class, ref.id()).state(), "REQUESTED");
@@ -740,7 +742,7 @@ public final class WechatVerification {
             var wx = new WechatPaymentCases(f.s, pay, f.after, port);
             var offer = f.offer(1, 1, 10);
             var lateOrd = f.order(offer.id(), 1);
-            var latePay = pay.create(BUYER, f.key(), new Commands.PaymentCreate(lateOrd.id(), "WECHAT"));
+            var latePay = pay.create(BUYER, f.key(), new ScalarRequests.PaymentCreate(lateOrd.id(), "WECHAT"));
             f.time.add(1801);
             f.jobs.expire();
             eq(f.get(TradeOrder.class, lateOrd.id()).state(), "CLOSING");
@@ -750,7 +752,7 @@ public final class WechatVerification {
             wx.query(BUYER, latePay.id());
             eq(f.get(TradeOrder.class, lateOrd.id()).state(), "PAYMENT_EXCEPTION");
             var lateRef = f.after.resolveLatePayment(FINANCE, f.key(),
-                    new Commands.LatePaymentRefund(lateOrd.id(), "微信迟到款冲正需双人复核"));
+                    new ScalarRequests.LatePaymentRefund(lateOrd.id(), "微信迟到款冲正需双人复核"));
             eq(lateRef.requestedBy(), FINANCE.userId());
             reject("MAKER_CHECKER_REQUIRED", () -> wx.executeRefund(FINANCE, lateRef.id()));
             port.refund = new WechatPayPort.RefundFact(latePay.merchantId(), latePay.payeeRef(),
@@ -793,7 +795,7 @@ public final class WechatVerification {
             var o1 = f.order(offer.id(), 2);
             eq(f.get(InventoryItem.class, offer.id()).available(), 3);
             eq(f.get(InventoryItem.class, offer.id()).reserved(), 2);
-            var p1 = pay.create(BUYER, f.key(), new Commands.PaymentCreate(o1.id(), "WECHAT"));
+            var p1 = pay.create(BUYER, f.key(), new ScalarRequests.PaymentCreate(o1.id(), "WECHAT"));
             eq(p1.prepayRequestedAt(), null);
             f.time.add(1801);
             jobs.expire();
@@ -818,7 +820,7 @@ public final class WechatVerification {
             // 2) 已调用 prepare（含外呼超时前已先落库 prepayRequestedAt）：10s (<120s) 在途窗口内遇 404 拒绝关单保库存；
             //    推进 +121s 后遇 502/网络故障仍保库存，收到验签 404 双重确认后安全收口释放库存
             var o2 = f.order(offer.id(), 2);
-            var p2 = pay.create(BUYER, f.key(), new Commands.PaymentCreate(o2.id(), "WECHAT"));
+            var p2 = pay.create(BUYER, f.key(), new ScalarRequests.PaymentCreate(o2.id(), "WECHAT"));
             Instant prepayAt = f.time.instant();
             wireRef.set((m, path, h, b) -> {
                 throw new BusinessException("WECHAT_RESULT_UNKNOWN");
@@ -826,7 +828,7 @@ public final class WechatVerification {
             reject("WECHAT_RESULT_UNKNOWN", () -> wx.prepare(BUYER, p2.id()));
             eq(f.get(PaymentOrder.class, p2.id()).prepayRequestedAt(), prepayAt);
 
-            pay.cancel(BUYER, f.key(), new Commands.OrderId(o2.id()));
+            pay.cancel(BUYER, f.key(), new ScalarRequests.OrderId(o2.id()));
             eq(f.get(TradeOrder.class, o2.id()).state(), "CLOSING");
             f.time.add(10);
             wireRef.set((m, path, h, b) -> signedAtClock.apply(404, notExistBody));
@@ -863,8 +865,8 @@ public final class WechatVerification {
 
             // 3) 最终一致性护栏：首次查单 404，关单后复查若发现上游实已 SUCCESS，必须转为已付款确认库存而非误取消
             var o3 = f.order(offer.id(), 1);
-            var p3 = pay.create(BUYER, f.key(), new Commands.PaymentCreate(o3.id(), "WECHAT"));
-            pay.cancel(BUYER, f.key(), new Commands.OrderId(o3.id()));
+            var p3 = pay.create(BUYER, f.key(), new ScalarRequests.PaymentCreate(o3.id(), "WECHAT"));
+            pay.cancel(BUYER, f.key(), new ScalarRequests.OrderId(o3.id()));
             var queryCount = new AtomicInteger();
             String outNo3 = f.s.security.hash(p3.id()).substring(0, 32);
             wireRef.set((m, path, h, b) -> {
@@ -892,8 +894,8 @@ public final class WechatVerification {
             // 4) 二次查单分支闭环：404 -> close(204) -> USERPAYING 报 PAYMENT_RESULT_UNKNOWN 保库存；
             //    404 -> close(204) -> CLOSED 校验商户/金额防篡改后正常关闭并释放锁库
             var o4 = f.order(offer.id(), 1);
-            var p4 = pay.create(BUYER, f.key(), new Commands.PaymentCreate(o4.id(), "WECHAT"));
-            pay.cancel(BUYER, f.key(), new Commands.OrderId(o4.id()));
+            var p4 = pay.create(BUYER, f.key(), new ScalarRequests.PaymentCreate(o4.id(), "WECHAT"));
+            pay.cancel(BUYER, f.key(), new ScalarRequests.OrderId(o4.id()));
             String outNo4 = f.s.security.hash(p4.id()).substring(0, 32);
 
             var qUserPaying = new AtomicInteger();
@@ -978,7 +980,7 @@ public final class WechatVerification {
             f.time.value = Instant.parse("2026-11-26T12:00:00Z"); // 2026-11-26 20:00:00+08:00
             var offer = f.offer(1, 1, 10);
             var ord = f.order(offer.id(), 2);
-            var p = pay.create(BUYER, f.key(), new Commands.PaymentCreate(ord.id(), "WECHAT"));
+            var p = pay.create(BUYER, f.key(), new ScalarRequests.PaymentCreate(ord.id(), "WECHAT"));
             String outTradeNo = f.s.security.hash(p.id()).substring(0, 32);
 
             wireRef.set((m, path, h, b) -> {
@@ -1015,8 +1017,8 @@ public final class WechatVerification {
             // 2) Cross-midnight WeChat refund: refunded 2026-11-26T23:59:10+08:00, confirmed 2026-11-27T00:05:00+08:00
             f.ship(ord, 2);
             var afterCase = f.refund(ord, 1);
-            f.after.review(SELLER, f.key(), new Commands.AfterSalesReview(afterCase.id(), true, "同意退1件"));
-            var rfReq = f.after.requestRefund(FINANCE, f.key(), new Commands.AfterSalesId(afterCase.id()));
+            f.after.review(SELLER, f.key(), new ScalarRequests.AfterSalesReview(afterCase.id(), true, "同意退1件"));
+            var rfReq = f.after.requestRefund(FINANCE, f.key(), new ScalarRequests.AfterSalesId(afterCase.id()));
             String outRefundNo = f.s.security.hash(rfReq.id()).substring(0, 32);
 
             f.time.value = Instant.parse("2026-11-26T15:58:00Z"); // 2026-11-26 23:58:00+08:00
@@ -1117,13 +1119,13 @@ public final class WechatVerification {
             Instant nov27Start = OffsetDateTime.parse("2026-11-27T00:00:00+08:00").toInstant();
             Instant nov28Start = OffsetDateTime.parse("2026-11-28T00:00:00+08:00").toInstant();
 
-            var nov26Recon = f.reconciliation.reconcile(FINANCE, f.key(), new Commands.Reconcile(
+            var nov26Recon = f.reconciliation.reconcile(FINANCE, f.key(), new ScalarRequests.Reconcile(
                     f.merchant.id(),
                     "WX-CST-20261126",
                     List.of(
-                            new Commands.StatementRow("WXTX_W038_01", p.amountCents(), 0, "PAYMENT", "WECHAT",
+                            new ScalarRequests.StatementRow("WXTX_W038_01", p.amountCents(), 0, "PAYMENT", "WECHAT",
                                     f.merchant.payeeRef(), null, paidRes.paidAt()),
-                            new Commands.StatementRow("WXTX_W038_01", 0, done.amountCents(), "REFUND", "WECHAT",
+                            new ScalarRequests.StatementRow("WXTX_W038_01", 0, done.amountCents(), "REFUND", "WECHAT",
                                     f.merchant.payeeRef(), "WXRF_W038_01", done.providerRefundedAt())),
                     nov26Start, nov27Start, "WECHAT", f.merchant.payeeRef()));
             eq(nov26Recon.status(), "MATCHED");
@@ -1131,7 +1133,7 @@ public final class WechatVerification {
             eq(nov26Recon.comparedRefunds(), 1);
             yes(nov26Recon.mismatches().isEmpty());
 
-            var nov27Recon = f.reconciliation.reconcile(FINANCE, f.key(), new Commands.Reconcile(
+            var nov27Recon = f.reconciliation.reconcile(FINANCE, f.key(), new ScalarRequests.Reconcile(
                     f.merchant.id(),
                     "WX-CST-20261127",
                     List.of(),
@@ -1222,7 +1224,7 @@ public final class WechatVerification {
                 // 2) prepare() rejects <60s left before marking prepayRequestedAt
                 var offer = f.offer(1, 1, 10);
                 var nearOrd = f.order(offer.id(), 1);
-                var nearPay = pay.create(BUYER, f.key(), new Commands.PaymentCreate(nearOrd.id(), "WECHAT"));
+                var nearPay = pay.create(BUYER, f.key(), new ScalarRequests.PaymentCreate(nearOrd.id(), "WECHAT"));
                 f.time.value = nearOrd.expiresAt().minusSeconds(45);
                 reject("ORDER_NOT_PAYABLE", () -> wx.prepare(BUYER, nearPay.id()));
                 eq(f.get(PaymentOrder.class, nearPay.id()).prepayRequestedAt(), null);
@@ -1230,7 +1232,7 @@ public final class WechatVerification {
                 // 3) Real WeChat APIv3 NOTPAY & CLOSED queries without amount field succeed in query() and closeVerified()
                 f.time.value = Instant.parse("2026-11-27T09:00:00Z");
                 var ordClose = f.order(offer.id(), 2);
-                var payClose = pay.create(BUYER, f.key(), new Commands.PaymentCreate(ordClose.id(), "WECHAT"));
+                var payClose = pay.create(BUYER, f.key(), new ScalarRequests.PaymentCreate(ordClose.id(), "WECHAT"));
                 String outNo = f.s.security.hash(payClose.id()).substring(0, 32);
 
                 wireRef.set((m, path, h, b) -> {
@@ -1257,7 +1259,7 @@ public final class WechatVerification {
                 });
                 reject("WECHAT_RESPONSE_INVALID", () -> wx.query(BUYER, payClose.id()));
 
-                pay.cancel(BUYER, f.key(), new Commands.OrderId(ordClose.id()));
+                pay.cancel(BUYER, f.key(), new ScalarRequests.OrderId(ordClose.id()));
                 var closedState = new AtomicBoolean(false);
                 wireRef.set((m, path, h, b) -> {
                     if (m.equals("POST") && path.endsWith("/close")) {
@@ -1309,9 +1311,9 @@ public final class WechatVerification {
             var finCheckerCred = f.identity.register("w040_fin2_" + UUID.randomUUID().toString().substring(0, 6),
                     "StrongPass#2026!");
             f.identity.grant(ADMIN, f.key(),
-                    new Commands.RoleChange(finMakerCred.userId(), Set.of("FINANCE")));
+                    new ScalarRequests.RoleChange(finMakerCred.userId(), Set.of("FINANCE")));
             f.identity.grant(ADMIN, f.key(),
-                    new Commands.RoleChange(finCheckerCred.userId(), Set.of("FINANCE")));
+                    new ScalarRequests.RoleChange(finCheckerCred.userId(), Set.of("FINANCE")));
             Actor finMaker = new Actor(finMakerCred.userId());
             Actor finChecker = new Actor(finCheckerCred.userId());
 
@@ -1319,22 +1321,22 @@ public final class WechatVerification {
             var quote = f.checkout.preview(w040Buyer, f.key(), new Commands.Preview(
                     List.of(new Commands.Selection(offer.id(), 2, "")),
                     new Delivery("SHIP", "买方收货人", "13800138000", "上海市浦东新区世纪大道100号")));
-            var ord = f.checkout.place(w040Buyer, f.key(), new Commands.PlaceOrder(quote.id()));
-            var p = pay.create(w040Buyer, f.key(), new Commands.PaymentCreate(ord.id(), "WECHAT"));
+            var ord = f.checkout.place(w040Buyer, f.key(), new ScalarRequests.PlaceOrder(quote.id()));
+            var p = pay.create(w040Buyer, f.key(), new ScalarRequests.PaymentCreate(ord.id(), "WECHAT"));
             port.fact = new WechatPayPort.PaymentFact(p.merchantId(), p.payeeRef(),
                     f.s.security.hash(p.id()).substring(0, 32), "WXTX_W040_01", "openid-w040",
                     p.amountCents(), "CNY", "SUCCESS", f.time.instant());
             wx.query(w040Buyer, p.id());
-            var sh = f.fulfill.ship(SELLER, f.key(), new Commands.Ship(
+            var sh = f.fulfill.ship(SELLER, f.key(), new ScalarRequests.Ship(
                     ord.id(), Map.of(ord.lines().get(0).lineId(), 2), "顺丰", "SF_W040_1", "", null, "SF"));
             f.fulfill.receive(w040Buyer, f.key(),
-                    new Commands.Receive(sh.id(), Map.of(ord.lines().get(0).lineId(), 2)));
+                    new ScalarRequests.Receive(sh.id(), Map.of(ord.lines().get(0).lineId(), 2)));
 
-            var as = f.after.open(w040Buyer, f.key(), new Commands.AfterSalesOpen(
+            var as = f.after.open(w040Buyer, f.key(), new ScalarRequests.AfterSalesOpen(
                     ord.id(), "REFUND_ONLY", Map.of(ord.lines().get(0).lineId(), 1), false, "包装破损协商退1件",
                     List.of(f.proof(w040Buyer, "AFTERSALES").id())));
-            f.after.review(SELLER, f.key(), new Commands.AfterSalesReview(as.id(), true, "同意退1件"));
-            var ref = f.after.requestRefund(finMaker, f.key(), new Commands.AfterSalesId(as.id()));
+            f.after.review(SELLER, f.key(), new ScalarRequests.AfterSalesReview(as.id(), true, "同意退1件"));
+            var ref = f.after.requestRefund(finMaker, f.key(), new ScalarRequests.AfterSalesId(as.id()));
 
             // 1) Network timeout -> UNKNOWN: manual offline resolve MUST be rejected (REFUND_NOT_ABNORMAL)
             var requests = new ArrayList<String>();
@@ -1381,13 +1383,13 @@ public final class WechatVerification {
 
             // Account deletion & re-executing channel refund are blocked while ABNORMAL
             reject("ACCOUNT_HAS_ACTIVE_OBLIGATIONS",
-                    () -> f.identity.deleteAccount(w040Buyer, f.key(), new Commands.AccountDelete("DELETE")));
+                    () -> f.identity.deleteAccount(w040Buyer, f.key(), new ScalarRequests.AccountDelete("DELETE")));
             reject("WECHAT_REFUND_ABNORMAL", () -> wx.executeRefund(finChecker, ref.id()));
             reject("REFUND_CHANNEL_ADAPTER_REQUIRED", () -> f.after.confirmRefund(finChecker, f.key(),
-                    new Commands.RefundConfirm(ref.id(), "MANUAL-DIRECT", ref.amountCents())));
+                    new ScalarRequests.RefundConfirm(ref.id(), "MANUAL-DIRECT", ref.amountCents())));
 
             // 3) HTTP POST /api/wechat/refund-abnormal-resolve enforces permission + Maker-Checker + amount + idempotency
-            String resolveBody = JSON.encode(new ApiRouter.AbnormalRefundResolution(
+            String resolveBody = JSON.encode(new DedicatedRequests.AbnormalRefundResolution(
                     ref.id(), "  OFFLINE-CMB-20261127-01  ", ref.amountCents(), f.time.instant()));
             eq(router.handle(new Request("POST", "/api/wechat/refund-abnormal-resolve", Map.of(),
                     Map.of("authorization", "Bearer " + buyerCred.token(), "idempotency-key", f.key()),
@@ -1397,7 +1399,7 @@ public final class WechatVerification {
                     resolveBody, "127.0.0.1")).status(), 403);
             var otherStoreUser = f.identity.register("w040_other_store", "StrongPass#2026!");
             var otherOwner = new Actor(otherStoreUser.userId());
-            var otherStore = f.merchantCases.apply(otherOwner, f.key(), new Commands.MerchantApply("Other store",
+            var otherStore = f.merchantCases.apply(otherOwner, f.key(), new ScalarRequests.MerchantApply("Other store",
                     f.proof(otherOwner, "QUALIFICATION").id(), Set.of("GENERAL")));
             f.merchantCases.reviewMerchant(REVIEWER, f.key(), new Commands.MerchantReview(otherStore.id(), true,
                     "approved", "other-payee"));
@@ -1407,7 +1409,7 @@ public final class WechatVerification {
             eq(otherDenied.status(), 403);
             eq(((Map<?, ?>) JSON.parse(new String(otherDenied.body(), StandardCharsets.UTF_8))).get("code"),
                     "FORBIDDEN");
-            String wrongAmtBody = JSON.encode(new ApiRouter.AbnormalRefundResolution(
+            String wrongAmtBody = JSON.encode(new DedicatedRequests.AbnormalRefundResolution(
                     ref.id(), "OFFLINE-CMB-20261127-01", ref.amountCents() - 1, f.time.instant()));
             eq(router.handle(new Request("POST", "/api/wechat/refund-abnormal-resolve", Map.of(),
                     Map.of("authorization", "Bearer " + finCheckerCred.token(), "idempotency-key", f.key()),
@@ -1432,7 +1434,7 @@ public final class WechatVerification {
                     wrongAmtBody, "127.0.0.1"));
             eq(conflictRes.status(), 409);
 
-            f.identity.grant(ADMIN, f.key(), new Commands.RoleChange(finChecker.userId(), Set.of()));
+            f.identity.grant(ADMIN, f.key(), new ScalarRequests.RoleChange(finChecker.userId(), Set.of()));
             var revoked = router.handle(new Request("POST", "/api/wechat/refund-abnormal-resolve", Map.of(),
                     Map.of("authorization", "Bearer " + finCheckerCred.token(), "idempotency-key", idemKey),
                     resolveBody, "local"));
@@ -1450,16 +1452,16 @@ public final class WechatVerification {
                             && ref.id().equals(ae.targetId())));
 
             // Buyer can now cleanly delete account after all obligations are settled
-            f.identity.deleteAccount(w040Buyer, f.key(), new Commands.AccountDelete("DELETE"));
+            f.identity.deleteAccount(w040Buyer, f.key(), new ScalarRequests.AccountDelete("DELETE"));
 
             // Also verify WeChat CLOSED refund maps to ABNORMAL
             var ord2 = f.order(offer.id(), 1);
-            var p2 = pay.create(BUYER, f.key(), new Commands.PaymentCreate(ord2.id(), "WECHAT"));
+            var p2 = pay.create(BUYER, f.key(), new ScalarRequests.PaymentCreate(ord2.id(), "WECHAT"));
             port.fact = fact(f, p2);
             wx.query(BUYER, p2.id());
             var asClosed = f.refund(ord2, 1);
-            f.after.review(SELLER, f.key(), new Commands.AfterSalesReview(asClosed.id(), true, "同意退货款"));
-            var refClosed = f.after.requestRefund(FINANCE, f.key(), new Commands.AfterSalesId(asClosed.id()));
+            f.after.review(SELLER, f.key(), new ScalarRequests.AfterSalesReview(asClosed.id(), true, "同意退货款"));
+            var refClosed = f.after.requestRefund(FINANCE, f.key(), new ScalarRequests.AfterSalesId(asClosed.id()));
             port.refund = new WechatPayPort.RefundFact(p2.merchantId(), p2.payeeRef(),
                     f.s.security.hash(p2.id()).substring(0, 32), f.s.security.hash(refClosed.id()).substring(0, 32),
                     port.fact.transactionId(), "WXREF_CLOSED_01", p2.amountCents(), refClosed.amountCents(), "CNY",
@@ -1513,30 +1515,30 @@ public final class WechatVerification {
             Actor delBuyer = new Actor(delBuyerCred.userId());
             f.makeSelfOperated();
             var pp = f.merchantCases.createPickupPoint(SELLER, f.key(),
-                    new Commands.PickupPointCreate(f.merchant.id(), "直营自提仓", "杭州市萧山区金城路1号", "0571-88889999",
+                    new ScalarRequests.PickupPointCreate(f.merchant.id(), "直营自提仓", "杭州市萧山区金城路1号", "0571-88889999",
                             "09:00-18:00"));
             var offer = f.offer(1, 1, 20);
 
             var quote = f.checkout.preview(delBuyer, f.key(), new Commands.Preview(
                     List.of(new Commands.Selection(offer.id(), 1, "")),
                     new Delivery("PICKUP", "自提买家", "13900139000", null, pp.id(), null, null, null), pp.id(), false));
-            var ord = f.checkout.place(delBuyer, f.key(), new Commands.PlaceOrder(quote.id()));
-            var p = pay.create(delBuyer, f.key(), new Commands.PaymentCreate(ord.id(), "WECHAT"));
+            var ord = f.checkout.place(delBuyer, f.key(), new ScalarRequests.PlaceOrder(quote.id()));
+            var p = pay.create(delBuyer, f.key(), new ScalarRequests.PaymentCreate(ord.id(), "WECHAT"));
             wx.prepare(delBuyer, p.id());
             port.fact = new WechatPayPort.PaymentFact(p.merchantId(), p.payeeRef(),
                     f.s.security.hash(p.id()).substring(0, 32), "WXTX_W041_PICKUP", "openid-survives-delete",
                     p.amountCents(), "CNY", "SUCCESS", f.time.instant());
             wx.query(delBuyer, p.id());
 
-            var pickupShip = f.fulfill.ship(SELLER, f.key(), new Commands.Ship(
+            var pickupShip = f.fulfill.ship(SELLER, f.key(), new ScalarRequests.Ship(
                     ord.id(), Map.of(ord.lines().get(0).lineId(), 1), "", "", "",
                     f.time.instant().plusSeconds(3600), ""));
             String pickupCode = f.fulfill.pickupCode(delBuyer, pickupShip.id());
-            f.fulfill.pickup(SELLER, f.key(), new Commands.Pickup(pickupShip.id(), pickupCode));
+            f.fulfill.pickup(SELLER, f.key(), new ScalarRequests.Pickup(pickupShip.id(), pickupCode));
             eq(f.get(TradeOrder.class, ord.id()).state(), "COMPLETED");
 
             // Buyer immediately deletes account BEFORE ReliabilityJobs.dispatch() runs!
-            f.identity.deleteAccount(delBuyer, f.key(), new Commands.AccountDelete("DELETE"));
+            f.identity.deleteAccount(delBuyer, f.key(), new ScalarRequests.AccountDelete("DELETE"));
             eq(f.get(UserAccount.class, delBuyer.userId()).openId(), "");
 
             jobsWithShip.dispatch();
@@ -1558,7 +1560,7 @@ public final class WechatVerification {
             var adminCred = f.identity.register("w041_adm_" + UUID.randomUUID().toString().substring(0, 6),
                     "StrongPass#2026!");
             f.identity.grant(ADMIN, f.key(),
-                    new Commands.RoleChange(adminCred.userId(), Set.of("FINANCE")));
+                    new ScalarRequests.RoleChange(adminCred.userId(), Set.of("FINANCE")));
             var queryShipRes = router.handle(new Request("GET", "/api/query",
                     Map.of("view", "wechatShipping", "scope", "platform"),
                     Map.of("authorization", "Bearer " + adminCred.token()), "", "127.0.0.1"));
@@ -1575,36 +1577,36 @@ public final class WechatVerification {
 
             // 2) PaymentCases: trailing-whitespace external ref normalization + verifyBank lower-bound + claimBank WECHAT(CLOSED)->BANK
             var bOrd1 = f.order(offer.id(), 1);
-            var bPay1 = f.pay.create(BUYER, f.key(), new Commands.PaymentCreate(bOrd1.id(), "BANK"));
+            var bPay1 = f.pay.create(BUYER, f.key(), new ScalarRequests.PaymentCreate(bOrd1.id(), "BANK"));
             var bV1 = f.pay.voucher(BUYER, f.key(),
-                    new Commands.VoucherSubmit(bPay1.id(), List.of(f.proof(BUYER, "PAYMENT").id()), "水单1"));
+                    new ScalarRequests.VoucherSubmit(bPay1.id(), List.of(f.proof(BUYER, "PAYMENT").id()), "水单1"));
             reject("INVALID_BANK_RECEIVED_TIME", () -> f.pay.verifyBank(FINANCE, f.key(),
-                    new Commands.BankVerify(bV1.id(), true, "BNK-WS-61", bPay1.amountCents(), bPay1.payeeRef(),
+                    new ScalarRequests.BankVerify(bV1.id(), true, "BNK-WS-61", bPay1.amountCents(), bPay1.payeeRef(),
                             bOrd1.createdAt().minusSeconds(301))));
-            f.pay.verifyBank(FINANCE, f.key(), new Commands.BankVerify(
+            f.pay.verifyBank(FINANCE, f.key(), new ScalarRequests.BankVerify(
                     bV1.id(), true, "  BNK-WS-61  ", bPay1.amountCents(), bPay1.payeeRef(), f.time.instant()));
             eq(f.get(PaymentOrder.class, bPay1.id()).providerTradeNo(), "BNK-WS-61");
 
             var bOrd2 = f.order(offer.id(), 1);
-            reject("UNIQUE_CLAIM_CONFLICT", () -> f.pay.claimBank(FINANCE, f.key(), new Commands.BankClaim(
+            reject("UNIQUE_CLAIM_CONFLICT", () -> f.pay.claimBank(FINANCE, f.key(), new ScalarRequests.BankClaim(
                     bOrd2.id(), "BNK-WS-61", bOrd2.totalCents(), bOrd2.payeeRef(), f.time.instant(), "去空格防重")));
 
             // Buyer starts WECHAT payment, cancels & closes WECHAT, then wires corporate bank -> claimBank converts CLOSED WECHAT to BANK
             wechatUser(f);
             var switchOrd = f.order(offer.id(), 1);
-            var switchPay = pay.create(BUYER, f.key(), new Commands.PaymentCreate(switchOrd.id(), "WECHAT"));
+            var switchPay = pay.create(BUYER, f.key(), new ScalarRequests.PaymentCreate(switchOrd.id(), "WECHAT"));
             // While WECHAT is still PENDING, claimBank MUST reject with NOT_BANK_PAYMENT
-            reject("NOT_BANK_PAYMENT", () -> pay.claimBank(FINANCE, f.key(), new Commands.BankClaim(
+            reject("NOT_BANK_PAYMENT", () -> pay.claimBank(FINANCE, f.key(), new ScalarRequests.BankClaim(
                     switchOrd.id(), "BNK-SWITCH-01", switchOrd.totalCents(), switchOrd.payeeRef(), f.time.instant(),
                     "在途微信禁切对公")));
-            pay.cancel(BUYER, f.key(), new Commands.OrderId(switchOrd.id()));
+            pay.cancel(BUYER, f.key(), new ScalarRequests.OrderId(switchOrd.id()));
             port.fact = new WechatPayPort.PaymentFact(switchPay.merchantId(), switchPay.payeeRef(),
                     f.s.security.hash(switchPay.id()).substring(0, 32), null, null, -1L, "", "NOTPAY", null);
             wx.close(BUYER, switchPay.id());
             eq(f.get(PaymentOrder.class, switchPay.id()).state(), "CLOSED");
             eq(f.get(TradeOrder.class, switchOrd.id()).state(), "CANCELLED");
 
-            var switchedBankPay = pay.claimBank(FINANCE, f.key(), new Commands.BankClaim(
+            var switchedBankPay = pay.claimBank(FINANCE, f.key(), new ScalarRequests.BankClaim(
                     switchOrd.id(), "  BNK-SWITCH-01  ", switchOrd.totalCents(), switchOrd.payeeRef(),
                     f.time.instant(), "微信关单后企业电汇认领"));
             eq(switchedBankPay.channel(), "BANK");
@@ -1612,16 +1614,18 @@ public final class WechatVerification {
             eq(switchedBankPay.providerTradeNo(), "BNK-SWITCH-01");
             eq(f.get(TradeOrder.class, switchOrd.id()).state(), "PAYMENT_EXCEPTION");
             var switchLateRef = f.after.resolveLatePayment(FINANCE, f.key(),
-                    new Commands.LatePaymentRefund(switchOrd.id(), "电汇迟到款原路退回"));
+                    new ScalarRequests.LatePaymentRefund(switchOrd.id(), "电汇迟到款原路退回"));
             eq(f.after.confirmRefund(FINANCE_CHECKER, f.key(),
-                    new Commands.RefundConfirm(switchLateRef.id(), "BNK-SWITCH-REF-01", switchLateRef.amountCents(),
+                    new ScalarRequests.RefundConfirm(switchLateRef.id(), "BNK-SWITCH-REF-01",
+                            switchLateRef.amountCents(),
                             f.time.instant()))
                     .state(), "SUCCEEDED");
 
             // 3) ReliabilityJobs.expire() releases stock for buyer-cancelled (CLOSING) unvouchered BANK order after expiresAt
             var cancelBankOrd = f.order(offer.id(), 2);
-            var cancelBankPay = f.pay.create(BUYER, f.key(), new Commands.PaymentCreate(cancelBankOrd.id(), "BANK"));
-            f.pay.cancel(BUYER, f.key(), new Commands.OrderId(cancelBankOrd.id()));
+            var cancelBankPay = f.pay.create(BUYER, f.key(),
+                    new ScalarRequests.PaymentCreate(cancelBankOrd.id(), "BANK"));
+            f.pay.cancel(BUYER, f.key(), new ScalarRequests.OrderId(cancelBankOrd.id()));
             eq(f.get(TradeOrder.class, cancelBankOrd.id()).state(), "CLOSING");
             eq(f.get(StockReservation.class, cancelBankOrd.id()).state(), "RESERVED");
             f.time.value = f.get(TradeOrder.class, cancelBankOrd.id()).expiresAt().plusSeconds(1);
@@ -1662,7 +1666,7 @@ public final class WechatVerification {
                         new CaseSupport(failOnceUow, JSON, f.s.security, f.time, f.s.settings), realBlobs);
                 try {
                     failingEvidenceCases.upload(BUYER, f.key(),
-                            new Commands.EvidenceUpload("image/png", PNG, "PAYMENT"));
+                            new ScalarRequests.EvidenceUpload("image/png", PNG, "PAYMENT"));
                     throw new AssertionError("Expected upload commit failure");
                 } catch (IllegalStateException expected) {
                     eq(expected.getMessage(), "SIMULATED_COMMIT_FAILURE");
@@ -1679,13 +1683,13 @@ public final class WechatVerification {
             // Cross-IP per-account login failure SlidingFailureBucket: 25 valid logins pass, 20 wrong passwords from 20 IPs -> 21st 429
             String targetLogin = "w041_target_" + UUID.randomUUID().toString().substring(0, 6);
             f.identity.register(targetLogin, "CorrectHorse#2026!");
-            String okLoginBody = JSON.encode(new ApiRouter.Credentials(targetLogin, "CorrectHorse#2026!"));
+            String okLoginBody = JSON.encode(new DedicatedRequests.Credentials(targetLogin, "CorrectHorse#2026!"));
             for (int i = 1; i <= 25; i++) {
                 eq(router.handle(new Request("POST", "/api/auth/login", Map.of(), Map.of(), okLoginBody,
                         "10.20.0." + i)).status(), 200);
             }
             String badLoginBody = JSON
-                    .encode(new ApiRouter.Credentials("  " + targetLogin.toUpperCase(Locale.ROOT) + " ",
+                    .encode(new DedicatedRequests.Credentials("  " + targetLogin.toUpperCase(Locale.ROOT) + " ",
                             "WrongPassword#999"));
             for (int i = 1; i <= 20; i++) {
                 eq(router.handle(new Request("POST", "/api/auth/login", Map.of(), Map.of(), badLoginBody,
@@ -1718,7 +1722,7 @@ public final class WechatVerification {
             var offer = f.offer(1, 1, 30);
             var ord = f.order(offer.id(), 10);
             String lineId = ord.lines().get(0).lineId();
-            var p = pay.create(BUYER, f.key(), new Commands.PaymentCreate(ord.id(), "WECHAT"));
+            var p = pay.create(BUYER, f.key(), new ScalarRequests.PaymentCreate(ord.id(), "WECHAT"));
             wx.prepare(BUYER, p.id());
             port.fact = new WechatPayPort.PaymentFact(p.merchantId(), p.payeeRef(),
                     f.s.security.hash(p.id()).substring(0, 32), "WXTX_W042_01", "openid-test",
@@ -1727,16 +1731,16 @@ public final class WechatVerification {
 
             // Partial ship 5 of 10, buyer receives 5 and completes RETURN_REFUND for 5 -> 5 unshipped units remain!
             var ship1 = f.fulfill.ship(SELLER, f.key(),
-                    new Commands.Ship(ord.id(), Map.of(lineId, 5), "顺丰", "SF-W042-1", "", null, "SF"));
-            f.fulfill.receive(BUYER, f.key(), new Commands.Receive(ship1.id(), Map.of(lineId, 5)));
+                    new ScalarRequests.Ship(ord.id(), Map.of(lineId, 5), "顺丰", "SF-W042-1", "", null, "SF"));
+            f.fulfill.receive(BUYER, f.key(), new ScalarRequests.Receive(ship1.id(), Map.of(lineId, 5)));
             var afEv = f.proof(BUYER, "AFTERSALES");
             var retCase = f.after.open(BUYER, f.key(),
-                    new Commands.AfterSalesOpen(ord.id(), "RETURN_REFUND", Map.of(lineId, 5), false, "退回已收5件",
+                    new ScalarRequests.AfterSalesOpen(ord.id(), "RETURN_REFUND", Map.of(lineId, 5), false, "退回已收5件",
                             List.of(afEv.id())));
-            f.after.review(SELLER, f.key(), new Commands.AfterSalesReview(retCase.id(), true, "同意退货"));
-            f.after.returnGoods(BUYER, f.key(), new Commands.ReturnGoods(retCase.id(), "顺丰", "SF-RET-W042"));
-            f.after.inspect(SELLER, f.key(), new Commands.ReturnInspect(retCase.id(), "验货入库"));
-            var rfRet = f.after.requestRefund(SELLER, f.key(), new Commands.AfterSalesId(retCase.id()));
+            f.after.review(SELLER, f.key(), new ScalarRequests.AfterSalesReview(retCase.id(), true, "同意退货"));
+            f.after.returnGoods(BUYER, f.key(), new ScalarRequests.ReturnGoods(retCase.id(), "顺丰", "SF-RET-W042"));
+            f.after.inspect(SELLER, f.key(), new ScalarRequests.ReturnInspect(retCase.id(), "验货入库"));
+            var rfRet = f.after.requestRefund(SELLER, f.key(), new ScalarRequests.AfterSalesId(retCase.id()));
             port.refund = new WechatPayPort.RefundFact(p.merchantId(), p.payeeRef(),
                     f.s.security.hash(p.id()).substring(0, 32), f.s.security.hash(rfRet.id()).substring(0, 32),
                     "WXTX_W042_01", "WXREF_W042_RET", p.amountCents(), rfRet.amountCents(), "CNY", "SUCCESS");
@@ -1756,10 +1760,10 @@ public final class WechatVerification {
 
             // Refund 2 unshipped units via REFUND_ONLY + ship remaining 3 units -> 8 shipped + 2 unshippedRefunded == 10
             var unshipCase = f.after.open(BUYER, f.key(),
-                    new Commands.AfterSalesOpen(ord.id(), "REFUND_ONLY", Map.of(lineId, 2), false, "未发2件仅退款",
+                    new ScalarRequests.AfterSalesOpen(ord.id(), "REFUND_ONLY", Map.of(lineId, 2), false, "未发2件仅退款",
                             List.of(afEv.id())));
-            f.after.review(SELLER, f.key(), new Commands.AfterSalesReview(unshipCase.id(), true, "同意未发退款"));
-            var rfUnship = f.after.requestRefund(SELLER, f.key(), new Commands.AfterSalesId(unshipCase.id()));
+            f.after.review(SELLER, f.key(), new ScalarRequests.AfterSalesReview(unshipCase.id(), true, "同意未发退款"));
+            var rfUnship = f.after.requestRefund(SELLER, f.key(), new ScalarRequests.AfterSalesId(unshipCase.id()));
             port.refund = new WechatPayPort.RefundFact(p.merchantId(), p.payeeRef(),
                     f.s.security.hash(p.id()).substring(0, 32), f.s.security.hash(rfUnship.id()).substring(0, 32),
                     "WXTX_W042_01", "WXREF_W042_UNSHIP", p.amountCents(), rfUnship.amountCents(), "CNY", "SUCCESS");
@@ -1767,7 +1771,7 @@ public final class WechatVerification {
             eq(f.get(RefundOrder.class, rfUnship.id()).state(), "SUCCEEDED");
 
             f.fulfill.ship(SELLER, f.key(),
-                    new Commands.Ship(ord.id(), Map.of(lineId, 3), "顺丰", "SF-W042-2", "", null, "SF"));
+                    new ScalarRequests.Ship(ord.id(), Map.of(lineId, 3), "顺丰", "SF-W042-2", "", null, "SF"));
             jobsWithShip.dispatch();
             eq(shippingCases.sweep().get("synced"), 1);
             eq(uploadedPayloads.size(), 2);

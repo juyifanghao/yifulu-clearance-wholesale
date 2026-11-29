@@ -1,7 +1,7 @@
 package com.yifulu.market.verification;
+import com.yifulu.market.api.dto.ScalarRequests;
 
 import com.yifulu.market.api.Transport.Request;
-import com.yifulu.market.cases.Commands;
 import com.yifulu.market.domain.shared.Actor;
 import com.yifulu.market.trigger.ApiRouter;
 import java.nio.charset.StandardCharsets;
@@ -31,7 +31,7 @@ class DedicatedHttpContractTest {
             var actor = new Actor(user.userId());
             var lot = f.lot("TAKE_ALL", 1);
             var offer = f.offer(1, 1, 10);
-            f.cart.cart(actor, f.key(), new Commands.CartChange(offer.id(), 2, -1));
+            f.cart.cart(actor, f.key(), new ScalarRequests.CartChange(offer.id(), 2, -1));
             for (var listing : List.of(lot.id(), offer.id())) {
                 assertSameJson(f, router, "/api/catalog/" + listing, user.token(), f.query.detail(listing));
             }

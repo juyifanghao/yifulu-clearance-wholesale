@@ -1,4 +1,5 @@
 package com.yifulu.market.cases;
+import com.yifulu.market.api.dto.ScalarRequests;
 
 import com.yifulu.market.domain.identity.UserAccount;
 import com.yifulu.market.domain.merchant.Merchant;
@@ -17,7 +18,7 @@ public final class SupplierCases {
         this.caseSupport = support;
     }
 
-    public Supplier create(Actor actor, String key, Commands.SupplierCreate command) {
+    public Supplier create(Actor actor, String key, ScalarRequests.SupplierCreate command) {
         return caseSupport.write(actor, "CreateSupplier", key, command, Supplier.class,
                 tx -> caseSupport.merchant(tx, actor, command.merchantId(), "merchant.staff.manage"),
                 tx -> {
@@ -32,7 +33,7 @@ public final class SupplierCases {
                 });
     }
 
-    public Supplier update(Actor actor, String key, Commands.SupplierUpdate command) {
+    public Supplier update(Actor actor, String key, ScalarRequests.SupplierUpdate command) {
         return caseSupport.write(actor, "UpdateSupplier", key, command, Supplier.class,
                 tx -> caseSupport.merchant(tx, actor, tx.get(Supplier.class, command.supplierId()).merchantId(),
                         "merchant.staff.manage"),
@@ -47,7 +48,7 @@ public final class SupplierCases {
                 });
     }
 
-    public Supplier setState(Actor actor, String key, Commands.SupplierStateChange command) {
+    public Supplier setState(Actor actor, String key, ScalarRequests.SupplierStateChange command) {
         return caseSupport.write(actor, "ChangeSupplierState", key, command, Supplier.class,
                 tx -> caseSupport.merchant(tx, actor, tx.get(Supplier.class, command.supplierId()).merchantId(),
                         "merchant.staff.manage"),
@@ -62,7 +63,7 @@ public final class SupplierCases {
                 });
     }
 
-    public Supplier setMembers(Actor actor, String key, Commands.SupplierMembersSet command) {
+    public Supplier setMembers(Actor actor, String key, ScalarRequests.SupplierMembersSet command) {
         return caseSupport.write(actor, "SetSupplierMembers", key, command, Supplier.class,
                 tx -> caseSupport.merchant(tx, actor, tx.get(Supplier.class, command.supplierId()).merchantId(),
                         "merchant.staff.manage"),
@@ -86,7 +87,7 @@ public final class SupplierCases {
                 });
     }
 
-    public Supplier revokeApiKey(Actor actor, String key, Commands.SupplierId command) {
+    public Supplier revokeApiKey(Actor actor, String key, ScalarRequests.SupplierId command) {
         return caseSupport.write(actor, "RevokeSupplierApiKey", key, command, Supplier.class,
                 tx -> caseSupport.merchant(tx, actor, tx.get(Supplier.class, command.supplierId()).merchantId(),
                         "merchant.staff.manage"),

@@ -1,8 +1,8 @@
 package com.yifulu.market;
+import com.yifulu.market.api.dto.ScalarRequests;
 
 import com.yifulu.market.cases.AuthorizationCases;
 import com.yifulu.market.cases.CaseSupport;
-import com.yifulu.market.cases.Commands;
 import com.yifulu.market.cases.EvidenceCases;
 import com.yifulu.market.cases.IdentityCases;
 import com.yifulu.market.cases.Settings;
@@ -106,12 +106,12 @@ class EvidencePublicationIT {
         return new EvidenceCases(support(new JdbcUnitOfWork(factory, codec)), new LocalBlobStore(files));
     }
 
-    private static Commands.EvidenceUpload image(String purpose) {
-        return new Commands.EvidenceUpload("image/png", Base64.getEncoder().encodeToString(PNG), purpose);
+    private static ScalarRequests.EvidenceUpload image(String purpose) {
+        return new ScalarRequests.EvidenceUpload("image/png", Base64.getEncoder().encodeToString(PNG), purpose);
     }
 
-    private static Commands.EvidenceUpload otherPaymentImage() {
-        return new Commands.EvidenceUpload("image/png",
+    private static ScalarRequests.EvidenceUpload otherPaymentImage() {
+        return new ScalarRequests.EvidenceUpload("image/png",
                 "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4d9sFAAT4Ah4PGRg8AAAAAElFTkSuQmCC",
                 "PAYMENT");
     }
@@ -204,7 +204,7 @@ class EvidencePublicationIT {
 
     // The two uploads have already missed the receipt and published distinct complete files.
     // Let one transaction commit, then resume the other in the final replay/conflict branch.
-    private void assertPublicationRace(Commands.EvidenceUpload secondCommand, boolean conflict) throws Exception {
+    private void assertPublicationRace(ScalarRequests.EvidenceUpload secondCommand, boolean conflict) throws Exception {
         var winner = new PublishedFileGate();
         var loser = new PublishedFileGate();
         var pool = Executors.newFixedThreadPool(2);
@@ -297,7 +297,7 @@ class EvidencePublicationIT {
         var invoice = image("INVOICE");
         var original = uploads.upload(actor, KEY, invoice);
         var rows = assertPublished(original, "INVOICE");
-        identity.grant(administrator, "revoke-finance", new Commands.RoleChange(actor.userId(), Set.of()));
+        identity.grant(administrator, "revoke-finance", new ScalarRequests.RoleChange(actor.userId(), Set.of()));
         assertEquals("FORBIDDEN",
                 assertThrows(BusinessException.class, () -> uploads.upload(actor, KEY, invoice)).code());
         assertEquals(rows, assertPublished(original, "INVOICE"));
@@ -314,7 +314,7 @@ class EvidencePublicationIT {
     void revocationBetweenFilePublicationAndFinalWritePreventsInvoiceCommit() throws Exception {
         var administrator = grantFinance();
         assertRevocationBeforeFinalWrite(() -> identity.grant(administrator, "revoke-finance",
-                new Commands.RoleChange(actor.userId(), Set.of())));
+                new ScalarRequests.RoleChange(actor.userId(), Set.of())));
     }
 
     private void assertRevocationBeforeFinalWrite(Runnable revoke) throws Exception {
@@ -386,23 +386,24 @@ class EvidencePublicationIT {
     private InvoiceGrant grantCustomInvoiceRole() {
         var administrator = new Actor(identity.bootstrap("publication_admin", PASSWORD).id());
         var roles = new AuthorizationCases(support(observer));
-        var role = roles.create(administrator, "create-custom", new Commands.RoleCreate("PLATFORM", "",
+        var role = roles.create(administrator, "create-custom", new ScalarRequests.RoleCreate("PLATFORM", "",
                 "INVOICE_UPLOADER", "Invoice uploader", Set.of("platform.payment.verify")));
         roles.bind(administrator, "bind-custom",
-                new Commands.RoleBindingChange(actor.userId(), role.id(), "PLATFORM", "", true));
+                new ScalarRequests.RoleBindingChange(actor.userId(), role.id(), "PLATFORM", "", true));
         return new InvoiceGrant(administrator, role);
     }
 
     private void revokeInvoicePermission(AuthorizationCases editor, InvoiceGrant grant) {
         var updated = editor.update(grant.administrator(), "edit-custom",
-                new Commands.RoleUpdate(grant.role().id(), grant.role().name(), Set.of(), true));
+                new ScalarRequests.RoleUpdate(grant.role().id(), grant.role().name(), Set.of(), true));
         assertTrue(updated.enabled());
         assertTrue(updated.permissions().isEmpty());
     }
 
     private Actor grantFinance() {
         var administrator = new Actor(identity.bootstrap("publication_admin", PASSWORD).id());
-        identity.grant(administrator, "grant-finance", new Commands.RoleChange(actor.userId(), Set.of("FINANCE")));
+        identity.grant(administrator, "grant-finance",
+                new ScalarRequests.RoleChange(actor.userId(), Set.of("FINANCE")));
         return administrator;
     }
 

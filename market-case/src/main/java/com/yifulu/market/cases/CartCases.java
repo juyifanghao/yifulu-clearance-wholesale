@@ -1,4 +1,5 @@
 package com.yifulu.market.cases;
+import com.yifulu.market.api.dto.ScalarRequests;
 
 import com.yifulu.market.domain.cart.Cart;
 import com.yifulu.market.domain.catalog.*;
@@ -20,7 +21,7 @@ public final class CartCases {
         this.caseSupport = support;
     }
 
-    public Cart cart(Actor buyer, String key, Commands.CartChange command) {
+    public Cart cart(Actor buyer, String key, ScalarRequests.CartChange command) {
         return caseSupport.write(buyer, "ChangeCart", key, command, Cart.class, tx -> {
         }, tx -> {
             caseSupport.lockActiveUser(tx, buyer);
@@ -99,7 +100,7 @@ public final class CartCases {
         });
     }
 
-    public Cart batchCart(Actor buyer, String key, Commands.CartBatchChange command) {
+    public Cart batchCart(Actor buyer, String key, ScalarRequests.CartBatchChange command) {
         return caseSupport.write(buyer, "BatchChangeCart", key, command, Cart.class, tx -> {
         }, tx -> {
             caseSupport.lockActiveUser(tx, buyer);

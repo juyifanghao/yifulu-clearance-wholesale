@@ -1,0 +1,146 @@
+package com.yifulu.market.trigger;
+
+import com.yifulu.market.api.dto.CommandRequests;
+import com.yifulu.market.cases.Commands;
+import com.yifulu.market.domain.catalog.ClearanceLot;
+import com.yifulu.market.domain.catalog.Disclosure;
+import com.yifulu.market.domain.shared.*;
+import com.yifulu.market.domain.trade.Delivery;
+import com.yifulu.market.domain.wholesale.WholesaleOffer;
+import com.yifulu.market.types.BusinessException;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.function.Function;
+
+final class CommandRequestMapper {
+    private CommandRequestMapper() {
+    }
+
+    static Commands.MerchantReview from(CommandRequests.MerchantReviewRequestDTO r) {
+        if (r == null)
+            return null;
+        return new Commands.MerchantReview(r.merchantId(), r.approve(), r.reason(), r.payeeRef(),
+                enumValue(SellerType.class, r.sellerType()));
+    }
+
+    static Commands.MerchantSellerTypeChange from(CommandRequests.MerchantSellerTypeChangeRequestDTO r) {
+        if (r == null)
+            return null;
+        return new Commands.MerchantSellerTypeChange(r.merchantId(), enumValue(SellerType.class, r.sellerType()),
+                r.reason());
+    }
+
+    static Commands.CategorySave from(CommandRequests.CategorySaveRequestDTO r) {
+        if (r == null)
+            return null;
+        return new Commands.CategorySave(r.code(), r.name(), r.parentCode(), enumValues(MarketScene.class, r.scenes()),
+                r.sortOrder(), r.enabled());
+    }
+
+    static Commands.ClearanceCreate from(CommandRequests.ClearanceCreateRequestDTO r) {
+        if (r == null)
+            return null;
+        return new Commands.ClearanceCreate(r.merchantId(), r.title(), r.category(), r.saleMode(),
+                mapList(r.assets(), CommandRequestMapper::from), r.priceCents(), r.negotiable(), from(r.disclosure()),
+                enumValues(DeliveryMethod.class, r.deliveryMethods()), r.deliveryFeeCents(), r.expiresAt(),
+                enumValue(FulfillmentMode.class, r.fulfillmentMode()), r.supplierId(), r.supplierSkuCode(),
+                r.supplierCostCents());
+    }
+
+    static Commands.ClearanceRevise from(CommandRequests.ClearanceReviseRequestDTO r) {
+        if (r == null)
+            return null;
+        return new Commands.ClearanceRevise(r.lotId(), r.expectedVersion(), r.title(), r.priceCents(), r.negotiable(),
+                from(r.disclosure()), enumValues(DeliveryMethod.class, r.deliveryMethods()), r.deliveryFeeCents(),
+                r.expiresAt(), enumValue(FulfillmentMode.class, r.fulfillmentMode()), r.supplierId(),
+                r.supplierSkuCode(), r.supplierCostCents());
+    }
+
+    static Commands.WholesaleCreate from(CommandRequests.WholesaleCreateRequestDTO r) {
+        if (r == null)
+            return null;
+        return new Commands.WholesaleCreate(r.merchantId(), r.spuId(), r.skuCode(), r.title(), r.category(), r.unit(),
+                r.minOrderQty(), r.purchaseStep(), mapList(r.tiers(), CommandRequestMapper::from), r.mixedGroupId(),
+                enumValues(DeliveryMethod.class, r.deliveryMethods()), r.deliveryFeeCents(), r.description(),
+                r.images(), r.stock(), r.specs(), enumValue(FulfillmentMode.class, r.fulfillmentMode()), r.supplierId(),
+                r.supplierSkuCode(), r.supplierCostCents());
+    }
+
+    static Commands.WholesaleRevise from(CommandRequests.WholesaleReviseRequestDTO r) {
+        if (r == null)
+            return null;
+        return new Commands.WholesaleRevise(r.offerId(), r.expectedVersion(), r.title(), r.description(), r.images(),
+                enumValues(DeliveryMethod.class, r.deliveryMethods()), r.deliveryFeeCents(), r.specs(),
+                enumValue(FulfillmentMode.class, r.fulfillmentMode()), r.supplierId(), r.supplierSkuCode(),
+                r.supplierCostCents());
+    }
+
+    static Commands.Reprice from(CommandRequests.RepriceRequestDTO r) {
+        if (r == null)
+            return null;
+        return new Commands.Reprice(r.offerId(), r.expectedVersion(), r.minOrderQty(), r.purchaseStep(),
+                mapList(r.tiers(), CommandRequestMapper::from));
+    }
+
+    static Commands.Preview from(CommandRequests.PreviewRequestDTO r) {
+        if (r == null)
+            return null;
+        return new Commands.Preview(mapList(r.selections(), CommandRequestMapper::from), from(r.delivery()),
+                r.pickupPointId(), r.fromCart());
+    }
+
+    private static ClearanceLot.AssetLine from(CommandRequests.AssetLine r) {
+        if (r == null)
+            return null;
+        return new ClearanceLot.AssetLine(r.assetRef(), r.name(), r.quantity(), r.unit());
+    }
+
+    private static Disclosure from(CommandRequests.Disclosure r) {
+        if (r == null)
+            return null;
+        try {
+            return new Disclosure(r.condition(), r.defects(), r.manufactureYear(), r.publicLocation(), r.images(),
+                    r.handoverTerms(), r.afterSalesTerms(), r.policyVersion(), r.ownershipDeclaration());
+        } catch (NullPointerException ex) {
+            // Match the strict codec's error for null components rejected by the domain constructor.
+            throw new BusinessException("INVALID_RECORD_Disclosure");
+        }
+    }
+
+    private static WholesaleOffer.Tier from(CommandRequests.Tier r) {
+        if (r == null)
+            return null;
+        return new WholesaleOffer.Tier(r.threshold(), r.unitPriceCents());
+    }
+
+    private static Commands.Selection from(CommandRequests.Selection r) {
+        if (r == null)
+            return null;
+        return new Commands.Selection(r.listingId(), r.quantity(), r.quotationId());
+    }
+
+    private static Delivery from(CommandRequests.Delivery r) {
+        if (r == null)
+            return null;
+        return new Delivery(enumValue(DeliveryMethod.class, r.method()), r.receiver(), r.phone(), r.address(),
+                r.pickupPointId(), r.pickupPointName(), r.pickupPointPhone(), r.pickupPointHours());
+    }
+
+    private static <E extends Enum<E>> E enumValue(Class<E> type, Enum<?> value) {
+        return value == null ? null : Enum.valueOf(type, value.name());
+    }
+
+    private static <E extends Enum<E>> Set<E> enumValues(Class<E> type, Set<? extends Enum<?>> values) {
+        if (values == null)
+            return null;
+        var result = new LinkedHashSet<E>();
+        for (var value : values)
+            result.add(enumValue(type, value));
+        return result;
+    }
+
+    private static <T, R> List<R> mapList(List<T> values, Function<T, R> mapper) {
+        return values == null ? null : values.stream().map(mapper).toList();
+    }
+}
