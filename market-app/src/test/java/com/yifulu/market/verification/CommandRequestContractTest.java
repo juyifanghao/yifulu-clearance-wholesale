@@ -260,7 +260,7 @@ class CommandRequestContractTest {
                 http.rejected(spec.name(), fields.length > 1 ? f.json.encode(invalid) : "[]", cells[3]);
                 http.rejected(spec.name(), "{\"unknownWireField\":true}", cells[4]);
             }
-            assertEquals(64, routes.size());
+            assertEquals(65, routes.size());
             assertEquals(f.commands.commands().stream().filter(spec -> spec.type() == spec.publishedType())
                     .map(spec -> spec.name()).collect(java.util.stream.Collectors.toSet()), routes);
             assertEquals(before, f.count(CommandReceipt.class));

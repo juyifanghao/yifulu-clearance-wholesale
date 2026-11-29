@@ -235,7 +235,8 @@ public final class ReconciliationCases {
         var periodRefunds = new ArrayList<RefundOrder>();
         for (var refund : candidateRefunds) {
             PaymentOrder parent = allPayments.get(refund.paymentId());
-            if (parent != null && matchesScope(parent.channel(), parent.payeeRef(), filterChannel, filterPayee)) {
+            if (parent != null && matchesScope(refund.effectiveChannel(parent.channel()), parent.payeeRef(),
+                    filterChannel, filterPayee)) {
                 periodRefunds.add(refund);
             }
         }

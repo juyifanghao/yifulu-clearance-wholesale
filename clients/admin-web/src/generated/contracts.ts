@@ -376,7 +376,9 @@ export interface CommandResponsesRefundOrder {
   paymentId: string;
   providerRefundNo: string | null;
   providerRefundedAt: string | null;
+  providerStatus: string;
   requestedBy: string;
+  settlementChannel: string;
   state: string;
   version: number;
 }
@@ -868,6 +870,11 @@ export interface CommandsReconcile {
   periodStart?: string | null;
   rows: Array<CommandsStatementRow>;
   sourceReference: string;
+}
+
+export interface CommandsRefundCancel {
+  reason: string;
+  refundId: string;
 }
 
 export interface CommandsRefundConfirm {
@@ -1540,6 +1547,7 @@ export const COMMAND_NAMES = [
   "quotation.issue",
   "quotation.request",
   "quotation.withdraw",
+  "refund.cancel",
   "refund.confirm",
   "refund.request",
   "role.binding",
@@ -1618,6 +1626,7 @@ export interface CommandPayloads {
   "quotation.issue": CommandsQuoteIssue;
   "quotation.request": CommandsQuoteRequest;
   "quotation.withdraw": CommandsQuoteId;
+  "refund.cancel": CommandsRefundCancel;
   "refund.confirm": CommandsRefundConfirm;
   "refund.request": CommandsAfterSalesId;
   "role.binding": CommandsRoleBindingChange;

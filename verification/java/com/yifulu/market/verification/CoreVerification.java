@@ -214,6 +214,8 @@ public final class CoreVerification {
             return evidenceCases.upload(a, key(), new ScalarRequests.EvidenceUpload("application/pdf", PDF, "INVOICE"));
         }
         void makeSelfOperated() {
+            if (get(Merchant.class, merchant.id()).selfOperated())
+                return;
             merchant = merchantCases.changeSellerType(REVIEWER, key(),
                     new Commands.MerchantSellerTypeChange(merchant.id(), "SELF_OPERATED", "切换为自营测试"));
         }
@@ -691,6 +693,7 @@ public final class CoreVerification {
             }));
         });
         test("T041 voucher_upload_not_paid", f -> {
+            f.makeSelfOperated();
             var o = f.order(f.offer(1, 1, 5).id(), 1);
             var p = f.pay.create(BUYER, f.key(), new ScalarRequests.PaymentCreate(o.id(), "BANK"));
             var e = f.proof(BUYER, "PAYMENT");
@@ -698,6 +701,7 @@ public final class CoreVerification {
             eq(f.get(TradeOrder.class, o.id()).paymentState(), "UNPAID");
         });
         test("T042 non_finance_cannot_confirm_bank", f -> {
+            f.makeSelfOperated();
             var o = f.order(f.offer(1, 1, 5).id(), 1);
             var p = f.pay.create(BUYER, f.key(), new ScalarRequests.PaymentCreate(o.id(), "BANK"));
             var v = f.pay.voucher(BUYER, f.key(),
@@ -741,6 +745,7 @@ public final class CoreVerification {
             eq(f.get(InventoryItem.class, x.id()).available(), 1);
         });
         test("T047 unknown_bank_payment_must_not_release", f -> {
+            f.makeSelfOperated();
             var x = f.offer(1, 1, 5);
             var o = f.order(x.id(), 1);
             var p = f.pay.create(BUYER, f.key(), new ScalarRequests.PaymentCreate(o.id(), "BANK"));
@@ -755,6 +760,7 @@ public final class CoreVerification {
             eq(f.get(InventoryItem.class, x.id()).reserved(), 1);
         });
         test("T048 finance_checked_bank_close_releases", f -> {
+            f.makeSelfOperated();
             var x = f.offer(1, 1, 5);
             var o = f.order(x.id(), 1);
             var p = f.pay.create(BUYER, f.key(), new ScalarRequests.PaymentCreate(o.id(), "BANK"));
@@ -1704,6 +1710,7 @@ public final class CoreVerification {
             eq(c4.version(), 3L);
         });
         test("T111_bank_voucher_merchant_isolation_and_maker_checker_enforcement", f -> {
+            f.makeSelfOperated();
             var o = f.order(f.offer(1, 1, 5).id(), 2);
             var p = f.pay.create(BUYER, f.key(), new ScalarRequests.PaymentCreate(o.id(), "BANK"));
             var ev = f.proof(BUYER, "PAYMENT");
@@ -3351,6 +3358,7 @@ public final class CoreVerification {
             eq(f.evidenceCases.authorizedEvidence(BUYER, redPdf.id()).id(), redPdf.id());
         });
         test("T152_corporate_bank_payment_extends_reservation_to_72h_without_premature_closing", f -> {
+            f.makeSelfOperated();
             var offer = f.offer(1, 1, 10);
             var order = f.order(offer.id(), 2);
             Instant initialExpiry = order.expiresAt();
@@ -3751,6 +3759,7 @@ public final class CoreVerification {
                     new ScalarRequests.AfterSalesReview(selfAs.id(), true, "试图自己批准自己售后")));
 
             // 4) 订单刚进入 CLOSING 但收到有效期内按时支付且库存仍 RESERVED 时应正常成交，不误判 PAYMENT_EXCEPTION
+            f.makeSelfOperated();
             var o2 = f.order(offer.id(), 1);
             var p2 = f.pay.create(BUYER, f.key(), new ScalarRequests.PaymentCreate(o2.id(), "BANK"));
             Instant onTime = f.time.instant();
@@ -4026,6 +4035,7 @@ public final class CoreVerification {
                 yes(wxRefDone.authorizedAt() != null);
 
                 // 2) Path 2: 银行转账售后退款 — Finance A 发起 requestRefund -> Finance A 调用 confirmRefund 被拒，Finance B 复核成功
+                f.makeSelfOperated();
                 var bankOrd = f.order(item.id(), 2);
                 var bankPay = f.pay.create(BUYER, f.key(), new ScalarRequests.PaymentCreate(bankOrd.id(), "BANK"));
                 var voucher = f.pay.voucher(BUYER, f.key(),
@@ -4189,6 +4199,7 @@ public final class CoreVerification {
             eq(decodedLegacy.prepayRequestedAt(), null);
 
             // 1) 第一阶段上限：重复调用 payment.create(BANK)（换新幂等键）不得突破 createdAt + 24h；未传水单到期自动关单并释放锁库
+            f.makeSelfOperated();
             var offer = f.offer(1, 1, 5);
             var o1 = f.order(offer.id(), 2);
             eq(f.get(InventoryItem.class, offer.id()).available(), 3);
@@ -5022,6 +5033,7 @@ public final class CoreVerification {
             var pSharedTest = f.pay.testConfirm(FINANCE, f.key(), new ScalarRequests.TestPayment(
                     pSharedTestPend.id(), pSharedTestPend.amountCents(), pSharedTestPend.payeeRef(), "SHARED_NO_777"));
 
+            f.makeSelfOperated();
             var oSharedBank = f.order(offer.id(), 1);
             var pSharedBankPend = f.pay.create(BUYER, f.key(),
                     new ScalarRequests.PaymentCreate(oSharedBank.id(), "BANK"));
@@ -5964,6 +5976,7 @@ public final class CoreVerification {
         });
         test("T166_pr56_bank_late_claim_refund_provider_time_and_5k_reconcile", f -> {
             // 1) P0-01 Path A: BANK PaymentOrder created without voucher -> expire() closes PaymentOrder & releases stock
+            f.makeSelfOperated();
             var offer = f.offer(1, 1, 5);
             f.time.value = Instant.parse("2026-11-25T08:00:00Z");
             var ord1 = f.order(offer.id(), 2);
@@ -6147,7 +6160,7 @@ public final class CoreVerification {
             reject("PAYMENT_ALREADY_CONFIRMED", () -> f.pay.verifyBank(FINANCE, f.key(), new ScalarRequests.BankVerify(
                     voucher1.id(), false, "REJECT:不应在入账后驳回", payVoucher.amountCents(), payVoucher.payeeRef(),
                     null)));
-            eq(f.get(PaymentVoucher.class, voucher1.id()).state(), "SUBMITTED");
+            eq(f.get(PaymentVoucher.class, voucher1.id()).state(), "CLOSED");
 
             // 4) P1-01: liveMode BANK refund requires refundedAt, validates [paidAt, now+300s], & cross-day windowing
             var liveSettings = new Settings(true, Set.of("GENERAL", "EQUIPMENT", "PACKAGING"), true, false,
@@ -6156,6 +6169,7 @@ public final class CoreVerification {
                     EnumSet.allOf(MarketScene.class), EnumSet.allOf(SellerType.class), true,
                     "浙江易富路自营供应链有限公司", "招商银行杭州萧山支行", "5719088899990001");
             try (var liveFixture = new Fixture(new MemoryUnitOfWork(), liveSettings)) {
+                liveFixture.makeSelfOperated();
                 var liveOffer = liveFixture.offer(1, 1, 5);
                 liveFixture.time.value = OffsetDateTime.parse("2026-11-26T20:00:00+08:00").toInstant();
                 var liveOrd = liveFixture.order(liveOffer.id(), 1);

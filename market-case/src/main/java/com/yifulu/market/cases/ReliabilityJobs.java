@@ -86,13 +86,13 @@ public final class ReliabilityJobs {
                 final String after = cursor;
                 var page = caseSupport.uow.readOnly(tx -> tx.query(TradeOrder.class,
                         new Repository.Query(null, null, targetState, after, 100)));
-                var ids = page.stream().filter(tradeOrder -> !caseSupport.now().isBefore(tradeOrder.expiresAt()))
+                var ids = page.stream().filter(tradeOrder -> caseSupport.now().isAfter(tradeOrder.expiresAt()))
                         .map(TradeOrder::id).toList();
                 for (String id : ids) {
                     try {
                         boolean did = caseSupport.uow.transact(tx -> {
                             var order = tx.getForUpdate(TradeOrder.class, id);
-                            if (!order.state().equals(targetState) || caseSupport.now().isBefore(order.expiresAt()))
+                            if (!order.state().equals(targetState) || !caseSupport.now().isAfter(order.expiresAt()))
                                 return false;
                             var existingPayment = tx.findForUpdate(PaymentOrder.class, "pay_" + order.id());
                             if (existingPayment.isEmpty() || existingPayment.get().state().equals("CLOSED")) {
@@ -107,7 +107,7 @@ public final class ReliabilityJobs {
                             }
                             if (existingPayment.get().channel().equals("BANK")
                                     && existingPayment.get().state().equals("PENDING")
-                                    && !payments.hasVoucherSubmitted(tx, existingPayment.get())) {
+                                    && !payments.hasSubmittedVoucher(tx, existingPayment.get())) {
                                 tx.save(existingPayment.get().close(), existingPayment.get().version());
                                 payments.cancelAndRelease(tx, SYSTEM, order);
                                 return true;

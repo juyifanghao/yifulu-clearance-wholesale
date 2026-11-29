@@ -270,6 +270,11 @@ window.MARKET_CONTRACTS = {
         "$ref": "#/components/schemas/CommandsQuoteId"
       }
     },
+    "refund.cancel": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsRefundCancel"
+      }
+    },
     "refund.confirm": {
       "schema": {
         "$ref": "#/components/schemas/CommandsRefundConfirm"
@@ -1897,7 +1902,13 @@ window.MARKET_CONTRACTS = {
           "nullable": true,
           "type": "string"
         },
+        "providerStatus": {
+          "type": "string"
+        },
         "requestedBy": {
+          "type": "string"
+        },
+        "settlementChannel": {
           "type": "string"
         },
         "state": {
@@ -1923,7 +1934,9 @@ window.MARKET_CONTRACTS = {
         "requestedBy",
         "authorizedBy",
         "authorizedAt",
-        "providerRefundedAt"
+        "providerRefundedAt",
+        "settlementChannel",
+        "providerStatus"
       ],
       "type": "object"
     },
@@ -3783,6 +3796,22 @@ window.MARKET_CONTRACTS = {
         "merchantId",
         "sourceReference",
         "rows"
+      ],
+      "type": "object"
+    },
+    "CommandsRefundCancel": {
+      "additionalProperties": false,
+      "properties": {
+        "reason": {
+          "type": "string"
+        },
+        "refundId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "refundId",
+        "reason"
       ],
       "type": "object"
     },

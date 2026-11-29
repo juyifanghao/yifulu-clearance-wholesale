@@ -113,6 +113,10 @@ public record AfterSalesCase(String id, long version, String ownerId, String mer
         require(state.equals("REFUNDING"), "INVALID_AFTERSALES_STATE");
         return copy("REFUNDED", decisionReason, returnCarrier, returnTracking, reviewDeadline, entry);
     }
+    public AfterSalesCase cancelRefund(TimelineEntry entry) {
+        require(state.equals("REFUNDING"), "INVALID_AFTERSALES_STATE");
+        return copy("CLOSED", decisionReason, returnCarrier, returnTracking, reviewDeadline, entry);
+    }
     public AfterSalesCase withdraw() {
         return withdraw(null);
     }

@@ -58,7 +58,8 @@ public final class StatementMatching {
         for (var refund : refunds) {
             var parent = parentPayments.get(refund.paymentId());
             if (parent != null)
-                internal.add(refund.providerRefundNo(), parent.channel(), parent.payeeRef(), refund);
+                internal.add(refund.providerRefundNo(), refund.effectiveChannel(parent.channel()), parent.payeeRef(),
+                        refund);
         }
         var discrepancies = new ArrayList<String>();
         var consumed = new HashSet<Entry>();
@@ -69,7 +70,8 @@ public final class StatementMatching {
             var parent = parentPayments.get(refund.paymentId());
             Entry row = parent == null
                     ? null
-                    : consume(refund.providerRefundNo(), parent.channel(), parent.payeeRef(), consumed);
+                    : consume(refund.providerRefundNo(), refund.effectiveChannel(parent.channel()), parent.payeeRef(),
+                            consumed);
             if (row == null)
                 discrepancies.add("EXTERNAL_REFUND_MISSING:" + refund.id());
             else if (row.amountCents != refund.amountCents())

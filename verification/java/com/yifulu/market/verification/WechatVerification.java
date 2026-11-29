@@ -123,6 +123,7 @@ public final class WechatVerification {
             map.put("appid", "wx-new");
             map.put("mchid", "1900000001");
         } else {
+            map.put("sp_appid", "wx-provider");
             map.put("sub_appid", "wx-new");
             map.put("sp_mchid", "1900000001");
             map.put("sub_mchid", "1900000002");
@@ -1583,6 +1584,7 @@ public final class WechatVerification {
             eq(JSON.decodeSnapshot(legacySyncJson, WechatShippingSync.class).payerOpenId(), "");
 
             // 2) PaymentCases: trailing-whitespace external ref normalization + verifyBank lower-bound + claimBank WECHAT(CLOSED)->BANK
+            f.makeSelfOperated();
             var bOrd1 = f.order(offer.id(), 1);
             var bPay1 = f.pay.create(BUYER, f.key(), new ScalarRequests.PaymentCreate(bOrd1.id(), "BANK"));
             var bV1 = f.pay.voucher(BUYER, f.key(),

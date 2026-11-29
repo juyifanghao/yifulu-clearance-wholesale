@@ -55,6 +55,7 @@ const ALL = Object.freeze([
   "quotation.issue",
   "quotation.request",
   "quotation.withdraw",
+  "refund.cancel",
   "refund.confirm",
   "refund.request",
   "role.binding",

@@ -247,7 +247,7 @@ export function PlatformFinancePage({
   const lateRefundByOrderId = useMemo(() => {
     const map = new Map<string, PlatformRefundItem>();
     for (const r of refunds) {
-      if (!r.afterSalesId && r.id.startsWith("late_")) map.set(r.orderId, r);
+      if (!r.afterSalesId && r.id.startsWith("late_") && (map.get(r.orderId)?.state === "CANCELLED" || r.state !== "CANCELLED" || !map.has(r.orderId))) map.set(r.orderId, r);
     }
     return map;
   }, [refunds]);

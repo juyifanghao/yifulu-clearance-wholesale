@@ -262,8 +262,12 @@ public final class AfterSalesCases {
                             "MAKER_CHECKER_REQUIRED");
                     String id = "late_" + order.id();
                     var previous = tx.findForUpdate(RefundOrder.class, id);
-                    if (previous.isPresent())
+                    if (previous.isPresent() && !previous.get().state().equals("CANCELLED"))
                         return previous.get();
+                    if (previous.isPresent()) {
+                        id = "late_" + order.id() + "_" + caseSupport.id("retry");
+                    }
+                    require(order.refundBudget().held() == 0, "REFUND_IN_PROGRESS");
                     var payment = tx.get(PaymentOrder.class, "pay_" + order.id());
                     require(payment.state().equals("SUCCEEDED"), "PAYMENT_NOT_CONFIRMED");
                     var qty = new TreeMap<String, Integer>();
@@ -315,10 +319,52 @@ public final class AfterSalesCases {
                             : caseSupport.now();
                     return applyRefundFact(tx, refundApprover, refund, normalized.amountCents(), external,
                             refundApprover.userId(),
-                            providerRefundedAt);
+                            providerRefundedAt, payment.channel());
                 }, (tx, committed) -> {
                     caseSupport.platform(tx, refundApprover, "platform.payment.verify");
                     requireIndependentApprover(tx, refundApprover, committed);
+                });
+    }
+    public RefundOrder cancelRefund(Actor financeOperator, String key, ScalarRequests.RefundCancel command) {
+        return caseSupport.write(financeOperator, "CancelRefundOrder", key, command, RefundOrder.class,
+                tx -> caseSupport.platform(tx, financeOperator, "platform.payment.verify"), tx -> {
+                    Checks.notNull(command, "REFUND_CANCEL");
+                    String targetRefundId = Checks.text(command.refundId(), "REFUND_ID", 100);
+                    String reason = Checks.text(command.reason(), "REASON", 1000);
+                    var refundPeek = tx.get(RefundOrder.class, targetRefundId);
+                    var order = tx.getForUpdate(TradeOrder.class, refundPeek.orderId());
+                    var refund = tx.getForUpdate(RefundOrder.class, targetRefundId);
+                    require(!refund.ownerId().equals(financeOperator.userId())
+                            && !caseSupport.isMerchantMember(tx, financeOperator, refund.merchantId()),
+                            "MAKER_CHECKER_REQUIRED");
+                    if (refund.state().equals("CANCELLED"))
+                        return refund;
+                    var cancelled = refund.cancel(financeOperator.userId(), caseSupport.now());
+                    if (refund.afterSalesId() != null && !refund.afterSalesId().isBlank()) {
+                        var after = tx.getForUpdate(AfterSalesCase.class, refund.afterSalesId());
+                        tx.save(order.budget(order.refundBudget().release(after.allocation())), order.version());
+                        var entry = new AfterSalesCase.TimelineEntry(caseSupport.now(), financeOperator.userId(),
+                                "PLATFORM", "REFUND_CANCELLED", "CLOSED", reason);
+                        var closedCase = after.cancelRefund(entry);
+                        tx.save(closedCase, after.version());
+                        caseSupport.emit(tx, financeOperator, "AfterSalesClosed", closedCase);
+                    } else {
+                        var budget = order.refundBudget();
+                        var allocation = new RefundBudget.Allocation(budget.heldQty(), budget.heldCents(),
+                                budget.freightHeld());
+                        tx.save(order.budget(budget.release(allocation)), order.version());
+                    }
+                    tx.save(cancelled, refund.version());
+                    caseSupport.recordReview(tx, financeOperator, cancelled.merchantId(),
+                            Aggregate.typeCode(RefundOrder.class), cancelled.id(), refund.version(),
+                            "REFUND_CANCELLED", reason, refund);
+                    caseSupport.emit(tx, financeOperator, "RefundCancelled", cancelled);
+                    return cancelled;
+                }, (tx, committed) -> {
+                    caseSupport.platform(tx, financeOperator, "platform.payment.verify");
+                    require(!committed.ownerId().equals(financeOperator.userId())
+                            && !caseSupport.isMerchantMember(tx, financeOperator, committed.merchantId()),
+                            "MAKER_CHECKER_REQUIRED");
                 });
     }
     void requireIndependentApprover(ReadRepository tx, Actor refundApprover, RefundOrder refund) {
@@ -342,31 +388,38 @@ public final class AfterSalesCases {
         }
     }
     RefundOrder applyRefundFact(Repository tx, Actor recordingActor, RefundOrder refund, long amount, String external) {
-        return applyRefundFact(tx, recordingActor, refund, amount, external, null, caseSupport.now());
+        return applyRefundFact(tx, recordingActor, refund, amount, external, null, caseSupport.now(), null);
     }
     RefundOrder applyRefundFact(Repository tx, Actor recordingActor, RefundOrder refund, long amount, String external,
             Instant providerRefundedAt) {
-        return applyRefundFact(tx, recordingActor, refund, amount, external, null, providerRefundedAt);
+        return applyRefundFact(tx, recordingActor, refund, amount, external, null, providerRefundedAt, null);
     }
-    private RefundOrder applyRefundFact(Repository tx, Actor recordingActor, RefundOrder refund, long amount,
+    RefundOrder applyRefundFact(Repository tx, Actor recordingActor, RefundOrder refund, long amount,
             String external,
-            String directApproverId, Instant providerRefundedAt) {
+            String directApproverId, Instant providerRefundedAt, String settlementChannel) {
         external = Checks.text(external, "REFUND_REFERENCE", 160);
         var order = tx.getForUpdate(TradeOrder.class, refund.orderId());
         var payment = tx.getForUpdate(PaymentOrder.class, refund.paymentId());
         refund = tx.getForUpdate(RefundOrder.class, refund.id());
         require(amount == refund.amountCents(), "REFUND_FACT_MISMATCH");
+        String effectiveChannel = settlementChannel != null && !settlementChannel.isBlank()
+                ? settlementChannel.strip().toUpperCase(Locale.ROOT)
+                : payment.channel();
+        String claimRef = effectiveChannel.equals("WECHAT") ? external : external.toUpperCase(Locale.ROOT);
         tx.claim("refundProvider",
-                caseSupport.security.hash(payment.channel() + ":" + payment.payeeRef() + ":" + external),
+                caseSupport.security.hash(effectiveChannel + ":" + payment.payeeRef() + ":" + claimRef),
                 refund.id());
         if (refund.state().equals("SUCCEEDED")) {
-            require(external.equals(refund.providerRefundNo()), "REFUND_REFERENCE_MISMATCH");
+            require(effectiveChannel.equals("WECHAT")
+                    ? external.equals(refund.providerRefundNo())
+                    : external.equalsIgnoreCase(refund.providerRefundNo()),
+                    "REFUND_REFERENCE_MISMATCH");
             return refund;
         }
         Instant now = caseSupport.now();
         Instant effectiveRefundedAt = providerRefundedAt != null ? providerRefundedAt : now;
         var next = directApproverId != null
-                ? refund.confirm(external, amount, now, directApproverId, effectiveRefundedAt)
+                ? refund.confirm(external, amount, now, directApproverId, effectiveRefundedAt, effectiveChannel)
                 : refund.confirmChannel(external, amount, now, effectiveRefundedAt);
         tx.save(payment.refund(next.amountCents()), payment.version());
         TradeOrder updatedOrder;
