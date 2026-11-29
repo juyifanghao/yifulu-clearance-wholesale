@@ -22,14 +22,17 @@ public final class LegacyStockReview {
         String cursor = null;
         do {
             var rows = tx.query(type, new Repository.Query(null, merchant, state, cursor, 200));
-            if (!rows.isEmpty()) visitor.accept(rows);
+            if (!rows.isEmpty())
+                visitor.accept(rows);
             cursor = rows.size() == 200 ? rows.get(rows.size() - 1).id() : null;
         } while (cursor != null);
     }
 
     public static boolean legacyStockReviewRequired(ReadRepository tx, InventoryItem item) {
-        if (item.replenishable() || !item.legacySnapshot()) return false;
-        if (item.legacyStocktake() != null) return item.legacyStocktake().shortage();
+        if (item.replenishable() || !item.legacySnapshot())
+            return false;
+        if (item.legacyStocktake() != null)
+            return item.legacyStocktake().shortage();
         return pausedStockIds(tx, List.of(item)).contains(item.id());
     }
 
@@ -38,7 +41,8 @@ public final class LegacyStockReview {
         var paused = new HashSet<String>();
         var unresolved = new HashMap<String, List<InventoryItem>>();
         for (var item : items) {
-            if (item.replenishable() || !item.legacySnapshot()) continue;
+            if (item.replenishable() || !item.legacySnapshot())
+                continue;
             if (item.legacyStocktake() == null)
                 unresolved.computeIfAbsent(item.merchantId(), ignored -> new ArrayList<>()).add(item);
             else if (item.legacyStocktake().shortage())
@@ -46,17 +50,21 @@ public final class LegacyStockReview {
         }
         unresolved.forEach((merchant, stocks) -> {
             var histories = new HashMap<String, HistoricalGrants>();
-            for (var item : stocks) histories.put(item.id(), new HistoricalGrants());
+            for (var item : stocks)
+                histories.put(item.id(), new HistoricalGrants());
             loadMerchantHistory(tx, merchant, histories);
             for (var item : stocks)
-                if (histories.get(item.id()).requiresReview(item)) paused.add(item.id());
+                if (histories.get(item.id()).requiresReview(item))
+                    paused.add(item.id());
         });
         return Set.copyOf(paused);
     }
 
-    private static void loadMerchantHistory(ReadRepository tx, String merchant, Map<String, HistoricalGrants> histories) {
+    private static void loadMerchantHistory(ReadRepository tx, String merchant,
+            Map<String, HistoricalGrants> histories) {
         visitPages(tx, AfterSalesCase.class, merchant, "REFUNDED", sources -> {
-            var refunds = tx.findAll(RefundOrder.class, sources.stream().map(source -> "refund_" + source.id()).toList());
+            var refunds = tx.findAll(RefundOrder.class,
+                    sources.stream().map(source -> "refund_" + source.id()).toList());
             var confirmed = sources.stream().filter(source -> {
                 var refund = refunds.get("refund_" + source.id());
                 return refund != null && refund.state().equals("SUCCEEDED") && source.id().equals(refund.afterSalesId())
@@ -66,29 +74,38 @@ public final class LegacyStockReview {
             for (var source : confirmed) {
                 var order = orders.get(source.orderId());
                 require(order != null, "NOT_FOUND");
-                if (!order.scene().equals("CLEARANCE") || !merchant.equals(order.merchantId())) continue;
+                if (!order.scene().equals("CLEARANCE") || !merchant.equals(order.merchantId()))
+                    continue;
                 source.allocation().quantities().forEach((line, quantity) -> {
                     var history = histories.get(order.line(line).stockId());
-                    if (history != null) history.record(source, order, line, quantity);
+                    if (history != null)
+                        history.record(source, order, line, quantity);
                 });
             }
         });
-        if (histories.values().stream().noneMatch(history -> history.possiblyKept || history.kept > 0)) return;
+        if (histories.values().stream().noneMatch(history -> history.possiblyKept || history.kept > 0))
+            return;
         visitPages(tx, ReviewRecord.class, merchant, "LEGACY_RESTOCK_UNIT_VERIFIED", reviews -> {
             for (var review : reviews) {
                 var history = histories.get(review.targetId());
-                if (history != null && review.targetType().equals("InventoryItem")) history.verified++;
+                if (history != null && review.targetType().equals("InventoryItem"))
+                    history.verified++;
             }
         });
         var keptStocks = new HashSet<String>();
-        histories.forEach((id, history) -> { if (history.kept > 0) keptStocks.add(id); });
-        if (keptStocks.isEmpty()) return;
+        histories.forEach((id, history) -> {
+            if (history.kept > 0)
+                keptStocks.add(id);
+        });
+        if (keptStocks.isEmpty())
+            return;
         visitPages(tx, StockReservation.class, merchant, "CONFIRMED", holds -> {
             var orderIds = holds.stream().filter(hold -> !Collections.disjoint(hold.quantities().keySet(), keptStocks))
                     .map(StockReservation::id).toList();
             var orders = tx.findAll(TradeOrder.class, orderIds);
             for (var hold : holds) {
-                if (Collections.disjoint(hold.quantities().keySet(), keptStocks)) continue;
+                if (Collections.disjoint(hold.quantities().keySet(), keptStocks))
+                    continue;
                 var order = orders.get(hold.id());
                 require(order != null, "NOT_FOUND");
                 for (var line : order.lines()) {
@@ -112,13 +129,14 @@ public final class LegacyStockReview {
             if (source.legacyRestockSource()) {
                 granted += quantity;
                 if (refundOnly && order.shipped().getOrDefault(line, 0) > 0
-                        && order.refundBudget().paidQty().getOrDefault(line, 0)
-                                > order.refundBudget().unshippedRefundedQty().getOrDefault(line, 0))
+                        && order.refundBudget().paidQty().getOrDefault(line, 0) > order.refundBudget()
+                                .unshippedRefundedQty().getOrDefault(line, 0))
                     possiblyKept = true;
             }
             if (refundOnly) {
                 var target = source.refundTarget();
-                if (order.received().getOrDefault(line, 0) == order.line(line).quantity()) kept += quantity;
+                if (order.received().getOrDefault(line, 0) == order.line(line).quantity())
+                    kept += quantity;
                 else if (target != null)
                     kept += target.postReceipt().getOrDefault(line, 0) + target.inTransit().getOrDefault(line, 0);
             }

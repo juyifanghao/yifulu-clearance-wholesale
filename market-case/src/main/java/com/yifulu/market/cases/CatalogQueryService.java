@@ -105,6 +105,7 @@ public final class CatalogQueryService {
                         : null);
         return catalogReads.readCatalog(tx -> {
             var rows = new ArrayList<Object>(100);
+            var legacyAvailability = new ArrayList<LegacyAvailability>();
             String scanCursor = blank(cursor);
             String nextCursor = null;
             while (rows.size() < 100) {
@@ -124,7 +125,7 @@ public final class CatalogQueryService {
                 }
                 for (int i = 0; i < batchIds.size(); i++) {
                     String id = batchIds.get(i);
-                    var view = publicView(tx, tx.get(Listing.class, id));
+                    var view = publicView(tx, tx.get(Listing.class, id), legacyAvailability);
                     if (view != null) {
                         rows.add(view);
                         if (rows.size() == 100) {
@@ -143,6 +144,7 @@ public final class CatalogQueryService {
                 }
                 scanCursor = batchIds.get(batchIds.size() - 1);
             }
+            applyLegacyAvailability(tx, legacyAvailability);
             return new ReadPage(rows, nextCursor);
         });
     }
@@ -155,8 +157,10 @@ public final class CatalogQueryService {
             var merchant = tx.get(Merchant.class, listing.merchantId());
             require(merchant.state().equals("ACTIVE"), "NOT_FOUND");
             caseSupport.requireSellerTypeAllowed(merchant.sellerType());
-            var result = publicView(tx, listing);
+            var legacyAvailability = new ArrayList<LegacyAvailability>(1);
+            var result = publicView(tx, listing, legacyAvailability);
             require(result != null, "NOT_FOUND");
+            applyLegacyAvailability(tx, legacyAvailability);
             result.put("pickupPoints", enabledPickupPoints(tx, listing.merchantId()));
             if (listing.scene().equals("WHOLESALE")) {
                 String spuId = (String) result.get("spuId");
@@ -228,7 +232,22 @@ public final class CatalogQueryService {
         });
     }
 
-    private Map<String, Object> publicView(ReadRepository tx, Listing listing) {
+    private record LegacyAvailability(InventoryItem stock, Map<String, Object> row) {}
+
+    private static void applyLegacyAvailability(ReadRepository tx, List<LegacyAvailability> candidates) {
+        if (candidates.isEmpty())
+            return;
+        var paused = LegacyStockReview.pausedStockIds(tx, candidates.stream().map(LegacyAvailability::stock).toList());
+        for (var candidate : candidates) {
+            if (paused.contains(candidate.stock().id())) {
+                candidate.row().put("available", 0);
+                candidate.row().put("availability", "PAUSED");
+            }
+        }
+    }
+
+    private Map<String, Object> publicView(ReadRepository tx, Listing listing,
+            List<LegacyAvailability> legacyAvailability) {
         if (!caseSupport.settings.isSceneEnabled(listing.scene())) {
             return null;
         }
@@ -259,6 +278,8 @@ public final class CatalogQueryService {
                     || !dropshipSupplierActive(tx, listing.merchantId(), lot.fulfillmentMode(), lot.supplierId())) {
                 return null;
             }
+            if (stock.legacySnapshot() && !stock.replenishable())
+                legacyAvailability.add(new LegacyAvailability(stock, result));
             result.put("title", lot.title());
             result.put("category", lot.category());
             result.put("saleMode", lot.saleMode());
