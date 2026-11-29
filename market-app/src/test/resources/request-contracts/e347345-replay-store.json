@@ -1,0 +1,275 @@
+{
+  "schemaVersion": 2,
+  "claims": {},
+  "aggregates": [
+    {
+      "id": "lot_a5d6304674b447c5aff85bb264cbaa82",
+      "type": "ClearanceLot",
+      "updatedAtMs": 72,
+      "value": {
+        "assets": [
+          {
+            "assetRef": "asset-1",
+            "name": "桌",
+            "quantity": 3,
+            "unit": "件"
+          }
+        ],
+        "category": "GENERAL",
+        "deliveryFeeCents": 250,
+        "deliveryMethods": [
+          "PICKUP",
+          "SHIP"
+        ],
+        "disclosure": {
+          "afterSalesTerms": "验收",
+          "condition": "OTHER",
+          "defects": "无缺陷",
+          "handoverTerms": "到店",
+          "images": [
+            "file_51faee76ee0240f6baa2d8e71d5e065a"
+          ],
+          "manufactureYear": 2022,
+          "ownershipDeclaration": "商家承诺对处置资产享有合法处分权且无权属争议",
+          "policyVersion": "v1",
+          "publicLocation": "库区"
+        },
+        "expiresAt": "2026-11-16T00:00:00Z",
+        "fulfillmentMode": "COMPANY_WAREHOUSE",
+        "id": "lot_a5d6304674b447c5aff85bb264cbaa82",
+        "merchantId": "mer_a47ffed5d51c4d6299ad42090df7b169",
+        "negotiable": false,
+        "saleMode": "PIECE",
+        "supplierCostCents": null,
+        "supplierId": "",
+        "supplierSkuCode": "",
+        "title": "课桌",
+        "unitOrLotPriceCents": 5600,
+        "version": 1
+      }
+    },
+    {
+      "id": "16df4d72fa57c449844e1059265e0abe2bab7a2ca44ddcf8118a924dba658b03",
+      "type": "CommandReceipt",
+      "updatedAtMs": 88,
+      "value": {
+        "command": "ReviseWholesale",
+        "createdAt": "2026-11-15T00:00:00Z",
+        "fingerprint": "dd8dd805d852681719e06c76ebebb106b4410fcdc931af91e8121b2813900537",
+        "id": "16df4d72fa57c449844e1059265e0abe2bab7a2ca44ddcf8118a924dba658b03",
+        "ownerId": "seller",
+        "resultJson": "{\"category\":\"GENERAL\",\"deliveryFeeCents\":120,\"deliveryMethods\":[\"PICKUP\",\"SHIP\"],\"description\":\"绿色\",\"fulfillmentMode\":\"COMPANY_WAREHOUSE\",\"id\":\"off_88af77c3a7d94e8794667a414f7e90dd\",\"images\":[\"file_51faee76ee0240f6baa2d8e71d5e065a\"],\"merchantId\":\"mer_a47ffed5d51c4d6299ad42090df7b169\",\"minOrderQty\":1,\"mixedGroupId\":\"\",\"purchaseStep\":1,\"skuCode\":\"sku\",\"specs\":{\"color\":\"绿\"},\"spuId\":\"spu\",\"supplierCostCents\":null,\"supplierId\":\"\",\"supplierSkuCode\":\"\",\"tiers\":[{\"threshold\":1,\"unitPriceCents\":500},{\"threshold\":3,\"unitPriceCents\":475}],\"title\":\"胶带\",\"unit\":\"件\",\"version\":1}",
+        "resultType": "WholesaleOffer",
+        "version": 0
+      }
+    },
+    {
+      "id": "6690bfc0ed184dd35559c3bd0796363a132c8c3a689ba1a2110ad0e301e30c8c",
+      "type": "CommandReceipt",
+      "updatedAtMs": 69,
+      "value": {
+        "command": "CreateClearanceLot",
+        "createdAt": "2026-11-15T00:00:00Z",
+        "fingerprint": "543099abdb92d3d76e537da0cca35741bbe50ff312852b853322d86dd1f8d9dd",
+        "id": "6690bfc0ed184dd35559c3bd0796363a132c8c3a689ba1a2110ad0e301e30c8c",
+        "ownerId": "seller",
+        "resultJson": "{\"assets\":[{\"assetRef\":\"asset-1\",\"name\":\"桌\",\"quantity\":3,\"unit\":\"件\"}],\"category\":\"GENERAL\",\"deliveryFeeCents\":300,\"deliveryMethods\":[\"PICKUP\",\"SHIP\"],\"disclosure\":{\"afterSalesTerms\":\"验收\",\"condition\":\"OTHER\",\"defects\":\"无缺陷\",\"handoverTerms\":\"到店\",\"images\":[\"file_51faee76ee0240f6baa2d8e71d5e065a\"],\"manufactureYear\":2022,\"ownershipDeclaration\":\"商家承诺对处置资产享有合法处分权且无权属争议\",\"policyVersion\":\"v1\",\"publicLocation\":\"库区\"},\"expiresAt\":\"2026-11-16T00:00:00Z\",\"fulfillmentMode\":\"COMPANY_WAREHOUSE\",\"id\":\"lot_a5d6304674b447c5aff85bb264cbaa82\",\"merchantId\":\"mer_a47ffed5d51c4d6299ad42090df7b169\",\"negotiable\":true,\"saleMode\":\"PIECE\",\"supplierCostCents\":null,\"supplierId\":\"\",\"supplierSkuCode\":\"\",\"title\":\"一批桌椅\",\"unitOrLotPriceCents\":7700,\"version\":0}",
+        "resultType": "ClearanceLot",
+        "version": 0
+      }
+    },
+    {
+      "id": "7fdc642f1ed2dc3f58e78a63a0994df637cf5d9fab08ca12b729b9da1cfc6d0d",
+      "type": "CommandReceipt",
+      "updatedAtMs": 94,
+      "value": {
+        "command": "RepriceWholesaleOffer",
+        "createdAt": "2026-11-15T00:00:00Z",
+        "fingerprint": "e545fcd55bc3e76a53218aaf021526c850c6914c50367241a2a11bb9ad96b5e6",
+        "id": "7fdc642f1ed2dc3f58e78a63a0994df637cf5d9fab08ca12b729b9da1cfc6d0d",
+        "ownerId": "seller",
+        "resultJson": "{\"category\":\"GENERAL\",\"deliveryFeeCents\":120,\"deliveryMethods\":[\"PICKUP\",\"SHIP\"],\"description\":\"绿色\",\"fulfillmentMode\":\"COMPANY_WAREHOUSE\",\"id\":\"off_88af77c3a7d94e8794667a414f7e90dd\",\"images\":[\"file_51faee76ee0240f6baa2d8e71d5e065a\"],\"merchantId\":\"mer_a47ffed5d51c4d6299ad42090df7b169\",\"minOrderQty\":2,\"mixedGroupId\":\"\",\"purchaseStep\":1,\"skuCode\":\"sku\",\"specs\":{\"color\":\"绿\"},\"spuId\":\"spu\",\"supplierCostCents\":null,\"supplierId\":\"\",\"supplierSkuCode\":\"\",\"tiers\":[{\"threshold\":1,\"unitPriceCents\":500},{\"threshold\":3,\"unitPriceCents\":475}],\"title\":\"胶带\",\"unit\":\"件\",\"version\":2}",
+        "resultType": "WholesaleOffer",
+        "version": 0
+      }
+    },
+    {
+      "id": "88f13421c1014836b108787863d92a21d6b4137bf78cda9ba0093f8568ff289c",
+      "type": "CommandReceipt",
+      "updatedAtMs": 75,
+      "value": {
+        "command": "ReviseClearance",
+        "createdAt": "2026-11-15T00:00:00Z",
+        "fingerprint": "4b3e351d403f82fb7ba9c517e689a806a4738cdfc39d39c087d0ea57c90e1e79",
+        "id": "88f13421c1014836b108787863d92a21d6b4137bf78cda9ba0093f8568ff289c",
+        "ownerId": "seller",
+        "resultJson": "{\"assets\":[{\"assetRef\":\"asset-1\",\"name\":\"桌\",\"quantity\":3,\"unit\":\"件\"}],\"category\":\"GENERAL\",\"deliveryFeeCents\":250,\"deliveryMethods\":[\"PICKUP\",\"SHIP\"],\"disclosure\":{\"afterSalesTerms\":\"验收\",\"condition\":\"OTHER\",\"defects\":\"无缺陷\",\"handoverTerms\":\"到店\",\"images\":[\"file_51faee76ee0240f6baa2d8e71d5e065a\"],\"manufactureYear\":2022,\"ownershipDeclaration\":\"商家承诺对处置资产享有合法处分权且无权属争议\",\"policyVersion\":\"v1\",\"publicLocation\":\"库区\"},\"expiresAt\":\"2026-11-16T00:00:00Z\",\"fulfillmentMode\":\"COMPANY_WAREHOUSE\",\"id\":\"lot_a5d6304674b447c5aff85bb264cbaa82\",\"merchantId\":\"mer_a47ffed5d51c4d6299ad42090df7b169\",\"negotiable\":false,\"saleMode\":\"PIECE\",\"supplierCostCents\":null,\"supplierId\":\"\",\"supplierSkuCode\":\"\",\"title\":\"课桌\",\"unitOrLotPriceCents\":5600,\"version\":1}",
+        "resultType": "ClearanceLot",
+        "version": 0
+      }
+    },
+    {
+      "id": "94a57324b906e2b08555ea398667052cb09015cb1199ac753e2a3983bcfc0c9a",
+      "type": "CommandReceipt",
+      "updatedAtMs": 48,
+      "value": {
+        "command": "ReviewMerchant",
+        "createdAt": "2026-11-15T00:00:00Z",
+        "fingerprint": "385e333b82695274f0f806e8b4a524a6e423fb79964d78c6a7cb2fd461a619f9",
+        "id": "94a57324b906e2b08555ea398667052cb09015cb1199ac753e2a3983bcfc0c9a",
+        "ownerId": "reviewer",
+        "resultJson": "{\"categories\":[\"GENERAL\"],\"id\":\"mer_f15781ab843044969569954a557696e0\",\"legalName\":\"申请方\",\"members\":{},\"ownerId\":\"other\",\"payeeRef\":\"payee\",\"qualificationRef\":\"file_dfe8a0ae55dc4ad4a55cc4126c51e77f\",\"reason\":\"通过\",\"selfOperated\":false,\"sellerType\":\"MERCHANT\",\"state\":\"ACTIVE\",\"version\":1}",
+        "resultType": "Merchant",
+        "version": 0
+      }
+    },
+    {
+      "id": "a790eacffcc270fcd6a665bf63837789854dd73857401ace94ad134db87a5bef",
+      "type": "CommandReceipt",
+      "updatedAtMs": 54,
+      "value": {
+        "command": "ChangeMerchantSellerType",
+        "createdAt": "2026-11-15T00:00:00Z",
+        "fingerprint": "bc967b5d2e1ac2fb8ce889adf3c048701e4b9b02caf5dd60f8dd7eea8a319899",
+        "id": "a790eacffcc270fcd6a665bf63837789854dd73857401ace94ad134db87a5bef",
+        "ownerId": "reviewer",
+        "resultJson": "{\"categories\":[\"GENERAL\"],\"id\":\"mer_f15781ab843044969569954a557696e0\",\"legalName\":\"申请方\",\"members\":{},\"ownerId\":\"other\",\"payeeRef\":\"payee\",\"qualificationRef\":\"file_dfe8a0ae55dc4ad4a55cc4126c51e77f\",\"reason\":\"复核\",\"selfOperated\":true,\"sellerType\":\"SELF_OPERATED\",\"state\":\"ACTIVE\",\"version\":2}",
+        "resultType": "Merchant",
+        "version": 0
+      }
+    },
+    {
+      "id": "c7a0c2187496598fbaa98fe80a978397c41c12e7879e519f735d266c88812eeb",
+      "type": "CommandReceipt",
+      "updatedAtMs": 59,
+      "value": {
+        "command": "SaveCategory",
+        "createdAt": "2026-11-15T00:00:00Z",
+        "fingerprint": "cac6c31b287722001029d64a5e3e3d8557438ad32e5757befaa5257455cf6849",
+        "id": "c7a0c2187496598fbaa98fe80a978397c41c12e7879e519f735d266c88812eeb",
+        "ownerId": "admin",
+        "resultJson": "{\"code\":\"TOOLS\",\"enabled\":true,\"id\":\"TOOLS\",\"name\":\"工具\",\"parentCode\":\"\",\"scenes\":[\"CLEARANCE\",\"WHOLESALE\"],\"sortOrder\":2,\"version\":0}",
+        "resultType": "Category",
+        "version": 0
+      }
+    },
+    {
+      "id": "e31b38e2b748f3938a8de52f41c9d781e1143b5c1133480f976255f7931a5bb9",
+      "type": "CommandReceipt",
+      "updatedAtMs": 82,
+      "value": {
+        "command": "CreateWholesaleOffer",
+        "createdAt": "2026-11-15T00:00:00Z",
+        "fingerprint": "aa9b95d34eb2fb10eae003add06a7728c1b75c45031eecc2a12a0a73c546eb50",
+        "id": "e31b38e2b748f3938a8de52f41c9d781e1143b5c1133480f976255f7931a5bb9",
+        "ownerId": "seller",
+        "resultJson": "{\"category\":\"GENERAL\",\"deliveryFeeCents\":110,\"deliveryMethods\":[\"PICKUP\",\"SHIP\"],\"description\":\"蓝色\",\"fulfillmentMode\":\"COMPANY_WAREHOUSE\",\"id\":\"off_88af77c3a7d94e8794667a414f7e90dd\",\"images\":[\"file_51faee76ee0240f6baa2d8e71d5e065a\"],\"merchantId\":\"mer_a47ffed5d51c4d6299ad42090df7b169\",\"minOrderQty\":1,\"mixedGroupId\":\"\",\"purchaseStep\":1,\"skuCode\":\"sku\",\"specs\":{\"color\":\"蓝\"},\"spuId\":\"spu\",\"supplierCostCents\":null,\"supplierId\":\"\",\"supplierSkuCode\":\"\",\"tiers\":[{\"threshold\":1,\"unitPriceCents\":500},{\"threshold\":3,\"unitPriceCents\":475}],\"title\":\"胶带\",\"unit\":\"件\",\"version\":0}",
+        "resultType": "WholesaleOffer",
+        "version": 0
+      }
+    },
+    {
+      "id": "eaecab96e49dd215d4afa4e9487b2952379f7aea5a1b77568e8dc6548ed559de",
+      "type": "CommandReceipt",
+      "updatedAtMs": 113,
+      "value": {
+        "command": "PreviewCheckout",
+        "createdAt": "2026-11-15T00:00:00Z",
+        "fingerprint": "678d189b033e8671d5aefe7be5008cf9694021b9b62a13486197a34899a38002",
+        "id": "eaecab96e49dd215d4afa4e9487b2952379f7aea5a1b77568e8dc6548ed559de",
+        "ownerId": "buyer",
+        "resultJson": "{\"boundVersions\":{\"listing:off_21274835eb604d5dbeea46b162537a22\":1,\"merchant:mer_a47ffed5d51c4d6299ad42090df7b169\":1,\"wholesale:off_21274835eb604d5dbeea46b162537a22\":0},\"delivery\":{\"address\":\"仅用于验收的测试地址\",\"method\":\"SHIP\",\"phone\":\"13800000000\",\"pickupPointHours\":\"\",\"pickupPointId\":\"\",\"pickupPointName\":\"\",\"pickupPointPhone\":\"\",\"receiver\":\"synthetic receiver\"},\"expiresAt\":\"2026-11-15T00:05:00Z\",\"freightCents\":300,\"fromCart\":false,\"goodsCents\":2000,\"id\":\"checkout_b6a2454830e74988856bf7a575f64881\",\"lines\":[{\"contentVersion\":0,\"disclosureSnapshot\":\"{\\\"category\\\":\\\"GENERAL\\\",\\\"deliveryFeeCents\\\":300,\\\"deliveryMethods\\\":[\\\"PICKUP\\\",\\\"SHIP\\\"],\\\"description\\\":\\\"规格与价规说明\\\",\\\"fulfillmentMode\\\":\\\"COMPANY_WAREHOUSE\\\",\\\"id\\\":\\\"off_21274835eb604d5dbeea46b162537a22\\\",\\\"images\\\":[\\\"file_c3c7dbff2066402f87915fd54ac044de\\\"],\\\"merchantId\\\":\\\"mer_a47ffed5d51c4d6299ad42090df7b169\\\",\\\"minOrderQty\\\":1,\\\"mixedGroupId\\\":\\\"\\\",\\\"purchaseStep\\\":1,\\\"skuCode\\\":\\\"sku-7-0b68d5de\\\",\\\"specs\\\":{},\\\"spuId\\\":\\\"spu-7-0b68d5de\\\",\\\"tiers\\\":[{\\\"threshold\\\":1,\\\"unitPriceCents\\\":1000},{\\\"threshold\\\":50,\\\"unitPriceCents\\\":950},{\\\"threshold\\\":100,\\\"unitPriceCents\\\":900}],\\\"title\\\":\\\"测试批发商品\\\",\\\"unit\\\":\\\"件\\\",\\\"version\\\":0}\",\"fulfillmentMode\":\"COMPANY_WAREHOUSE\",\"goodsCents\":2000,\"lineId\":\"off_21274835eb604d5dbeea46b162537a22\",\"listingId\":\"off_21274835eb604d5dbeea46b162537a22\",\"priceBasis\":\"SKU_TIER_UNIT_1000\",\"quantity\":2,\"quotationId\":\"\",\"stockId\":\"off_21274835eb604d5dbeea46b162537a22\",\"supplierCostCents\":null,\"supplierId\":\"\",\"supplierSkuCode\":\"\",\"title\":\"测试批发商品\"}],\"merchantId\":\"mer_a47ffed5d51c4d6299ad42090df7b169\",\"ownerId\":\"buyer\",\"payeeRef\":\"test-payee\",\"pricingBreakdown\":[{\"explanation\":\"命中阶梯 >=1件 单价 1000 分（单SKU起批 1件，步进 1件）\",\"goodsCents\":2000,\"lineId\":\"off_21274835eb604d5dbeea46b162537a22\",\"listingId\":\"off_21274835eb604d5dbeea46b162537a22\",\"matchedTierThreshold\":1,\"minOrderQty\":1,\"mixedGroupId\":\"\",\"purchaseStep\":1,\"quantity\":2,\"ruleCode\":\"TIER_STANDARD\",\"scene\":\"WHOLESALE\",\"unitPriceCents\":1000,\"waiveSkuMinimum\":false}],\"scene\":\"WHOLESALE\",\"totalCents\":2300,\"version\":0}",
+        "resultType": "CheckoutQuote",
+        "version": 0
+      }
+    },
+    {
+      "id": "mer_a47ffed5d51c4d6299ad42090df7b169",
+      "type": "Merchant",
+      "updatedAtMs": 30,
+      "value": {
+        "categories": [
+          "EQUIPMENT",
+          "GENERAL",
+          "PACKAGING"
+        ],
+        "id": "mer_a47ffed5d51c4d6299ad42090df7b169",
+        "legalName": "测试清仓商家",
+        "members": {},
+        "ownerId": "seller",
+        "payeeRef": "test-payee",
+        "qualificationRef": "file_7e183c7975984f5ba21c2e5c87894cf1",
+        "reason": "人工审核测试资料",
+        "selfOperated": false,
+        "sellerType": "MERCHANT",
+        "state": "ACTIVE",
+        "version": 1
+      }
+    },
+    {
+      "id": "mer_f15781ab843044969569954a557696e0",
+      "type": "Merchant",
+      "updatedAtMs": 51,
+      "value": {
+        "categories": [
+          "GENERAL"
+        ],
+        "id": "mer_f15781ab843044969569954a557696e0",
+        "legalName": "申请方",
+        "members": {},
+        "ownerId": "other",
+        "payeeRef": "payee",
+        "qualificationRef": "file_dfe8a0ae55dc4ad4a55cc4126c51e77f",
+        "reason": "复核",
+        "selfOperated": true,
+        "sellerType": "SELF_OPERATED",
+        "state": "ACTIVE",
+        "version": 2
+      }
+    },
+    {
+      "id": "off_88af77c3a7d94e8794667a414f7e90dd",
+      "type": "WholesaleOffer",
+      "updatedAtMs": 91,
+      "value": {
+        "category": "GENERAL",
+        "deliveryFeeCents": 120,
+        "deliveryMethods": [
+          "PICKUP",
+          "SHIP"
+        ],
+        "description": "绿色",
+        "fulfillmentMode": "COMPANY_WAREHOUSE",
+        "id": "off_88af77c3a7d94e8794667a414f7e90dd",
+        "images": [
+          "file_51faee76ee0240f6baa2d8e71d5e065a"
+        ],
+        "merchantId": "mer_a47ffed5d51c4d6299ad42090df7b169",
+        "minOrderQty": 2,
+        "mixedGroupId": "",
+        "purchaseStep": 1,
+        "skuCode": "sku",
+        "specs": {
+          "color": "绿"
+        },
+        "spuId": "spu",
+        "supplierCostCents": null,
+        "supplierId": "",
+        "supplierSkuCode": "",
+        "tiers": [
+          {
+            "threshold": 1,
+            "unitPriceCents": 500
+          },
+          {
+            "threshold": 3,
+            "unitPriceCents": 475
+          }
+        ],
+        "title": "胶带",
+        "unit": "件",
+        "version": 2
+      }
+    }
+  ]
+}

@@ -1,0 +1,74 @@
+[
+  {
+    "route": "merchant.review",
+    "body": {"sellerType":"INVALID","approve":"yes"},
+    "repairFirst": {"approve":true},
+    "repairSecond": {"sellerType":"FACTORY"},
+    "firstCode": "JSON_EXPECTED_BOOLEAN",
+    "secondCode": "INVALID_SELLER_TYPE"
+  },
+  {
+    "route": "merchant.sellerType",
+    "body": {"reason":12,"sellerType":"INVALID"},
+    "repairFirst": {"sellerType":"FACTORY"},
+    "repairSecond": {"reason":"review"},
+    "firstCode": "INVALID_SELLER_TYPE",
+    "secondCode": "JSON_EXPECTED_STRING"
+  },
+  {
+    "route": "category.save",
+    "body": {"sortOrder":"two","enabled":true,"scenes":["INVALID"]},
+    "repairFirst": {"scenes":["WHOLESALE"]},
+    "repairSecond": {"sortOrder":2},
+    "firstCode": "INVALID_SCENE",
+    "secondCode": "JSON_INTEGER_REQUIRED"
+  },
+  {
+    "route": "clearance.create",
+    "body": {"expiresAt":"tomorrow","deliveryFeeCents":0,"priceCents":12,"negotiable":true,"assets":[{"assetRef":"a","name":"unit","unit":"box","quantity":0}]},
+    "repairFirst": {"assets":[{"assetRef":"a","name":"unit","unit":"box","quantity":1}]},
+    "repairSecond": {"expiresAt":"2026-11-01T00:00:00Z"},
+    "firstCode": "INVALID_QUANTITY",
+    "secondCode": "INVALID_INSTANT"
+  },
+  {
+    "route": "clearance.revise",
+    "body": {"deliveryMethods":["INVALID"],"expectedVersion":0,"priceCents":1,"negotiable":true,"deliveryFeeCents":0,"disclosure":{"condition":"INVALID","defects":"none","publicLocation":"warehouse","images":["img"],"handoverTerms":"pickup","afterSalesTerms":"policy","policyVersion":"v1"}},
+    "repairFirst": {"disclosure":{"condition":"OTHER","defects":"none","publicLocation":"warehouse","images":["img"],"handoverTerms":"pickup","afterSalesTerms":"policy","policyVersion":"v1"}},
+    "repairSecond": {"deliveryMethods":["SHIP"]},
+    "firstCode": "INVALID_CONDITION",
+    "secondCode": "INVALID_DELIVERY"
+  },
+  {
+    "route": "wholesale.create",
+    "body": {"fulfillmentMode":"INVALID","minOrderQty":1,"purchaseStep":1,"deliveryFeeCents":0,"stock":1,"tiers":[{"threshold":1,"unitPriceCents":0}]},
+    "repairFirst": {"tiers":[{"threshold":1,"unitPriceCents":1}]},
+    "repairSecond": {"fulfillmentMode":"COMPANY_WAREHOUSE"},
+    "firstCode": "PRICE_MUST_BE_POSITIVE",
+    "secondCode": "INVALID_FULFILLMENT_MODE"
+  },
+  {
+    "route": "wholesale.revise",
+    "body": {"fulfillmentMode":"INVALID","expectedVersion":0,"deliveryFeeCents":0,"deliveryMethods":["INVALID"]},
+    "repairFirst": {"deliveryMethods":["PICKUP"]},
+    "repairSecond": {"fulfillmentMode":"COMPANY_WAREHOUSE"},
+    "firstCode": "INVALID_DELIVERY",
+    "secondCode": "INVALID_FULFILLMENT_MODE"
+  },
+  {
+    "route": "wholesale.reprice",
+    "body": {"expectedVersion":0,"minOrderQty":1,"purchaseStep":1,"tiers":[{"threshold":1,"unitPriceCents":0},{"threshold":"two","unitPriceCents":2}]},
+    "repairFirst": {"tiers":[{"threshold":1,"unitPriceCents":5},{"threshold":"two","unitPriceCents":2}]},
+    "repairSecond": {"tiers":[{"threshold":1,"unitPriceCents":0},{"threshold":2,"unitPriceCents":2}]},
+    "firstCode": "PRICE_MUST_BE_POSITIVE",
+    "secondCode": "JSON_INTEGER_REQUIRED"
+  },
+  {
+    "route": "checkout.preview",
+    "body": {"fromCart":"yes","delivery":{"method":"SHIP","receiver":"buyer","phone":"123","address":""}},
+    "repairFirst": {"delivery":{"method":"SHIP","receiver":"buyer","phone":"123","address":"road"}},
+    "repairSecond": {"fromCart":true},
+    "firstCode": "INVALID_ADDRESS",
+    "secondCode": "JSON_EXPECTED_BOOLEAN"
+  }
+]

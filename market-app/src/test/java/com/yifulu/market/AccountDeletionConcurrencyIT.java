@@ -1,4 +1,5 @@
 package com.yifulu.market;
+import com.yifulu.market.api.dto.ScalarRequests;
 
 import com.yifulu.market.api.Transport.Request;
 import com.yifulu.market.api.Transport.Response;
@@ -138,15 +139,16 @@ class AccountDeletionConcurrencyIT {
                         var reviewerAuth = rt.identity.register("pr57_reviewer_" + suffix, USER_PASS);
 
                         invokeOk(rt, adminAuth.token(), "platform.roles",
-                                new Commands.RoleChange(financeAuth.userId(), Set.of("FINANCE")));
+                                new ScalarRequests.RoleChange(financeAuth.userId(), Set.of("FINANCE")));
                         invokeOk(rt, adminAuth.token(), "platform.roles",
-                                new Commands.RoleChange(reviewerAuth.userId(), Set.of("REVIEWER")));
+                                new ScalarRequests.RoleChange(reviewerAuth.userId(), Set.of("REVIEWER")));
 
                         // Self-operated merchant so invoice.request + wholesale + clearance are all supported
                         Evidence sellerQual = invokeAs(rt, sellerAuth.token(), "evidence.upload",
-                                new Commands.EvidenceUpload("image/png", PNG_BASE64, "QUALIFICATION"), Evidence.class);
+                                new ScalarRequests.EvidenceUpload("image/png", PNG_BASE64, "QUALIFICATION"),
+                                Evidence.class);
                         Merchant mer = invokeAs(rt, sellerAuth.token(), "merchant.apply",
-                                new Commands.MerchantApply("PR57并发互斥自营商行", sellerQual.id(),
+                                new ScalarRequests.MerchantApply("PR57并发互斥自营商行", sellerQual.id(),
                                         Set.of("GENERAL", "EQUIPMENT")),
                                 Merchant.class);
                         invokeOk(rt, reviewerAuth.token(), "merchant.review",
@@ -154,7 +156,7 @@ class AccountDeletionConcurrencyIT {
                                         "SELF_OPERATED"));
 
                         Evidence prodImg = invokeAs(rt, sellerAuth.token(), "evidence.upload",
-                                new Commands.EvidenceUpload("image/png", PNG_BASE64, "PRODUCT"), Evidence.class);
+                                new ScalarRequests.EvidenceUpload("image/png", PNG_BASE64, "PRODUCT"), Evidence.class);
                         WholesaleOffer offer = invokeAs(rt, sellerAuth.token(), "wholesale.create",
                                 new Commands.WholesaleCreate(
                                         mer.id(), "spu-pr57", "sku-pr57-main", "PR57高并发测试周转箱", "GENERAL", "件", 1, 1,
@@ -162,7 +164,7 @@ class AccountDeletionConcurrencyIT {
                                         "规格说明", List.of(prodImg.id()), 100),
                                 WholesaleOffer.class);
                         invokeOk(rt, reviewerAuth.token(), "listing.review",
-                                new Commands.ListingReview(offer.id(), offer.version(), true, "上架通过"));
+                                new ScalarRequests.ListingReview(offer.id(), offer.version(), true, "上架通过"));
 
                         ClearanceLot lot = invokeAs(rt, sellerAuth.token(), "clearance.create",
                                 new Commands.ClearanceCreate(
@@ -175,7 +177,7 @@ class AccountDeletionConcurrencyIT {
                                         rt.support.now().plus(Duration.ofDays(5))),
                                 ClearanceLot.class);
                         invokeOk(rt, reviewerAuth.token(), "listing.review",
-                                new Commands.ListingReview(lot.id(), lot.version(), true, "清仓上架通过"));
+                                new ScalarRequests.ListingReview(lot.id(), lot.version(), true, "清仓上架通过"));
 
                         // =========================================================================
                         // 1A. Barrier Test: deleteAccount (T1 wins) vs order.place (T2 blocked)
@@ -193,9 +195,9 @@ class AccountDeletionConcurrencyIT {
 
                             var pair = runDeleteFirstBarrier(executor, adminConn,
                                     () -> invokeRaw(rt, buyer.token(), "identity.deleteAccount",
-                                            new Commands.AccountDelete("DELETE")),
+                                            new ScalarRequests.AccountDelete("DELETE")),
                                     () -> invokeRaw(rt, buyer.token(), "order.place",
-                                            new Commands.PlaceOrder(quote.id())));
+                                            new ScalarRequests.PlaceOrder(quote.id())));
 
                             assertEquals(200, pair.deleteOutcome.status(), pair.deleteOutcome.body());
                             assertEquals(403, pair.competingOutcome.status(), pair.competingOutcome.body());
@@ -226,9 +228,9 @@ class AccountDeletionConcurrencyIT {
 
                             var pair = runCompetingFirstBarrier(executor, adminConn,
                                     () -> invokeRaw(rt, buyer.token(), "order.place",
-                                            new Commands.PlaceOrder(quote.id())),
+                                            new ScalarRequests.PlaceOrder(quote.id())),
                                     () -> invokeRaw(rt, buyer.token(), "identity.deleteAccount",
-                                            new Commands.AccountDelete("DELETE")));
+                                            new ScalarRequests.AccountDelete("DELETE")));
 
                             assertEquals(200, pair.competingOutcome.status(), pair.competingOutcome.body());
                             assertEquals(409, pair.deleteOutcome.status(), pair.deleteOutcome.body());
@@ -250,14 +252,15 @@ class AccountDeletionConcurrencyIT {
                             TradeOrder completedA = createCompletedOrder(rt, buyerA.token(), sellerAuth.token(),
                                     financeAuth.token(), offer.id(), 2);
                             Evidence afEvA = invokeAs(rt, buyerA.token(), "evidence.upload",
-                                    new Commands.EvidenceUpload("image/png", PNG_BASE64, "AFTERSALES"), Evidence.class);
+                                    new ScalarRequests.EvidenceUpload("image/png", PNG_BASE64, "AFTERSALES"),
+                                    Evidence.class);
                             String lineIdA = completedA.lines().get(0).lineId();
 
                             var pairA = runDeleteFirstBarrier(executor, adminConn,
                                     () -> invokeRaw(rt, buyerA.token(), "identity.deleteAccount",
-                                            new Commands.AccountDelete("DELETE")),
+                                            new ScalarRequests.AccountDelete("DELETE")),
                                     () -> invokeRaw(rt, buyerA.token(), "aftersales.open",
-                                            new Commands.AfterSalesOpen(completedA.id(), "REFUND_ONLY",
+                                            new ScalarRequests.AfterSalesOpen(completedA.id(), "REFUND_ONLY",
                                                     Map.of(lineIdA, 1), false, "并发售后A", List.of(afEvA.id()))));
 
                             assertEquals(200, pairA.deleteOutcome.status(), pairA.deleteOutcome.body());
@@ -272,15 +275,16 @@ class AccountDeletionConcurrencyIT {
                             TradeOrder completedB = createCompletedOrder(rt, buyerB.token(), sellerAuth.token(),
                                     financeAuth.token(), offer.id(), 2);
                             Evidence afEvB = invokeAs(rt, buyerB.token(), "evidence.upload",
-                                    new Commands.EvidenceUpload("image/png", PNG_BASE64, "AFTERSALES"), Evidence.class);
+                                    new ScalarRequests.EvidenceUpload("image/png", PNG_BASE64, "AFTERSALES"),
+                                    Evidence.class);
                             String lineIdB = completedB.lines().get(0).lineId();
 
                             var pairB = runCompetingFirstBarrier(executor, adminConn,
                                     () -> invokeRaw(rt, buyerB.token(), "aftersales.open",
-                                            new Commands.AfterSalesOpen(completedB.id(), "REFUND_ONLY",
+                                            new ScalarRequests.AfterSalesOpen(completedB.id(), "REFUND_ONLY",
                                                     Map.of(lineIdB, 1), false, "并发售后B", List.of(afEvB.id()))),
                                     () -> invokeRaw(rt, buyerB.token(), "identity.deleteAccount",
-                                            new Commands.AccountDelete("DELETE")));
+                                            new ScalarRequests.AccountDelete("DELETE")));
 
                             assertEquals(200, pairB.competingOutcome.status(), pairB.competingOutcome.body());
                             assertEquals(409, pairB.deleteOutcome.status(), pairB.deleteOutcome.body());
@@ -298,15 +302,16 @@ class AccountDeletionConcurrencyIT {
                             TradeOrder completedInvA = createCompletedOrder(rt, buyerInvA.token(), sellerAuth.token(),
                                     financeAuth.token(), offer.id(), 2);
                             InvoiceProfile profA = invokeAs(rt, buyerInvA.token(), "invoice.profileSave",
-                                    new Commands.InvoiceProfileSave(null, "NORMAL", "ENTERPRISE", "PR57发票抬头A",
+                                    new ScalarRequests.InvoiceProfileSave(null, "NORMAL", "ENTERPRISE", "PR57发票抬头A",
                                             "91330100MA27A0001X", "a@pr57.cn", "", "", "", ""),
                                     InvoiceProfile.class);
 
                             var pairInvA = runDeleteFirstBarrier(executor, adminConn,
                                     () -> invokeRaw(rt, buyerInvA.token(), "identity.deleteAccount",
-                                            new Commands.AccountDelete("DELETE")),
+                                            new ScalarRequests.AccountDelete("DELETE")),
                                     () -> invokeRaw(rt, buyerInvA.token(), "invoice.request",
-                                            Commands.InvoiceRequestCreate.fromProfile(completedInvA.id(), profA.id())));
+                                            ScalarRequests.InvoiceRequestCreate.fromProfile(completedInvA.id(),
+                                                    profA.id())));
 
                             assertEquals(200, pairInvA.deleteOutcome.status(), pairInvA.deleteOutcome.body());
                             assertEquals(403, pairInvA.competingOutcome.status(), pairInvA.competingOutcome.body());
@@ -319,15 +324,16 @@ class AccountDeletionConcurrencyIT {
                             TradeOrder completedInvB = createCompletedOrder(rt, buyerInvB.token(), sellerAuth.token(),
                                     financeAuth.token(), offer.id(), 2);
                             InvoiceProfile profB = invokeAs(rt, buyerInvB.token(), "invoice.profileSave",
-                                    new Commands.InvoiceProfileSave(null, "NORMAL", "ENTERPRISE", "PR57发票抬头B",
+                                    new ScalarRequests.InvoiceProfileSave(null, "NORMAL", "ENTERPRISE", "PR57发票抬头B",
                                             "91330100MA27B0002X", "b@pr57.cn", "", "", "", ""),
                                     InvoiceProfile.class);
 
                             var pairInvB = runCompetingFirstBarrier(executor, adminConn,
                                     () -> invokeRaw(rt, buyerInvB.token(), "invoice.request",
-                                            Commands.InvoiceRequestCreate.fromProfile(completedInvB.id(), profB.id())),
+                                            ScalarRequests.InvoiceRequestCreate.fromProfile(completedInvB.id(),
+                                                    profB.id())),
                                     () -> invokeRaw(rt, buyerInvB.token(), "identity.deleteAccount",
-                                            new Commands.AccountDelete("DELETE")));
+                                            new ScalarRequests.AccountDelete("DELETE")));
 
                             assertEquals(200, pairInvB.competingOutcome.status(), pairInvB.competingOutcome.body());
                             assertEquals(409, pairInvB.deleteOutcome.status(), pairInvB.deleteOutcome.body());
@@ -340,9 +346,10 @@ class AccountDeletionConcurrencyIT {
                             var buyerProfA = rt.identity.register("pr57_prof_a_" + suffix, USER_PASS);
                             var pairProfA = runDeleteFirstBarrier(executor, adminConn,
                                     () -> invokeRaw(rt, buyerProfA.token(), "identity.deleteAccount",
-                                            new Commands.AccountDelete("DELETE")),
+                                            new ScalarRequests.AccountDelete("DELETE")),
                                     () -> invokeRaw(rt, buyerProfA.token(), "invoice.profileSave",
-                                            new Commands.InvoiceProfileSave(null, "NORMAL", "ENTERPRISE", "并发孤儿抬头A",
+                                            new ScalarRequests.InvoiceProfileSave(null, "NORMAL", "ENTERPRISE",
+                                                    "并发孤儿抬头A",
                                                     "91330100MA27C0003X", "c@pr57.cn", "", "", "", "")));
                             assertEquals(200, pairProfA.deleteOutcome.status());
                             assertEquals(403, pairProfA.competingOutcome.status());
@@ -352,10 +359,11 @@ class AccountDeletionConcurrencyIT {
                             var buyerProfB = rt.identity.register("pr57_prof_b_" + suffix, USER_PASS);
                             var pairProfB = runCompetingFirstBarrier(executor, adminConn,
                                     () -> invokeRaw(rt, buyerProfB.token(), "invoice.profileSave",
-                                            new Commands.InvoiceProfileSave(null, "NORMAL", "ENTERPRISE", "并发先建后删抬头B",
+                                            new ScalarRequests.InvoiceProfileSave(null, "NORMAL", "ENTERPRISE",
+                                                    "并发先建后删抬头B",
                                                     "91330100MA27D0004X", "d@pr57.cn", "", "", "", "")),
                                     () -> invokeRaw(rt, buyerProfB.token(), "identity.deleteAccount",
-                                            new Commands.AccountDelete("DELETE")));
+                                            new ScalarRequests.AccountDelete("DELETE")));
                             assertEquals(200, pairProfB.competingOutcome.status());
                             assertEquals(200, pairProfB.deleteOutcome.status());
                             assertEquals(0, rt.support.uow.readOnly(tx -> tx.query(InvoiceProfile.class,
@@ -366,9 +374,9 @@ class AccountDeletionConcurrencyIT {
                             var buyerCartA = rt.identity.register("pr57_cart_a_" + suffix, USER_PASS);
                             var pairCartA = runDeleteFirstBarrier(executor, adminConn,
                                     () -> invokeRaw(rt, buyerCartA.token(), "identity.deleteAccount",
-                                            new Commands.AccountDelete("DELETE")),
+                                            new ScalarRequests.AccountDelete("DELETE")),
                                     () -> invokeRaw(rt, buyerCartA.token(), "cart.change",
-                                            new Commands.CartChange(offer.id(), 2, -1)));
+                                            new ScalarRequests.CartChange(offer.id(), 2, -1)));
                             assertEquals(200, pairCartA.deleteOutcome.status());
                             assertEquals(403, pairCartA.competingOutcome.status());
                             assertTrue(
@@ -377,9 +385,9 @@ class AccountDeletionConcurrencyIT {
                             var buyerCartB = rt.identity.register("pr57_cart_b_" + suffix, USER_PASS);
                             var pairCartB = runCompetingFirstBarrier(executor, adminConn,
                                     () -> invokeRaw(rt, buyerCartB.token(), "cart.change",
-                                            new Commands.CartChange(offer.id(), 2, -1)),
+                                            new ScalarRequests.CartChange(offer.id(), 2, -1)),
                                     () -> invokeRaw(rt, buyerCartB.token(), "identity.deleteAccount",
-                                            new Commands.AccountDelete("DELETE")));
+                                            new ScalarRequests.AccountDelete("DELETE")));
                             assertEquals(200, pairCartB.competingOutcome.status());
                             assertEquals(200, pairCartB.deleteOutcome.status());
                             assertEquals(0, rt.support.uow.readOnly(
@@ -392,14 +400,15 @@ class AccountDeletionConcurrencyIT {
                         {
                             var appUserA = rt.identity.register("pr57_mer_a_" + suffix, USER_PASS);
                             Evidence qualA = invokeAs(rt, appUserA.token(), "evidence.upload",
-                                    new Commands.EvidenceUpload("image/png", PNG_BASE64, "QUALIFICATION"),
+                                    new ScalarRequests.EvidenceUpload("image/png", PNG_BASE64, "QUALIFICATION"),
                                     Evidence.class);
 
                             var pairMerA = runDeleteFirstBarrier(executor, adminConn,
                                     () -> invokeRaw(rt, appUserA.token(), "identity.deleteAccount",
-                                            new Commands.AccountDelete("DELETE")),
+                                            new ScalarRequests.AccountDelete("DELETE")),
                                     () -> invokeRaw(rt, appUserA.token(), "merchant.apply",
-                                            new Commands.MerchantApply("并发入驻商行A", qualA.id(), Set.of("GENERAL"))));
+                                            new ScalarRequests.MerchantApply("并发入驻商行A", qualA.id(),
+                                                    Set.of("GENERAL"))));
 
                             assertEquals(200, pairMerA.deleteOutcome.status());
                             assertEquals(403, pairMerA.competingOutcome.status());
@@ -408,14 +417,14 @@ class AccountDeletionConcurrencyIT {
 
                             var appUserB = rt.identity.register("pr57_mer_b_" + suffix, USER_PASS);
                             Evidence qualB = invokeAs(rt, appUserB.token(), "evidence.upload",
-                                    new Commands.EvidenceUpload("image/png", PNG_BASE64, "QUALIFICATION"),
+                                    new ScalarRequests.EvidenceUpload("image/png", PNG_BASE64, "QUALIFICATION"),
                                     Evidence.class);
 
                             var pairMerB = runCompetingFirstBarrier(executor, adminConn,
                                     () -> invokeRaw(rt, appUserB.token(), "merchant.apply",
-                                            new Commands.MerchantApply("并发入驻商行B", qualB.id(), Set.of("GENERAL"))),
+                                            new ScalarRequests.MerchantApply("并发入驻商行B", qualB.id(), Set.of("GENERAL"))),
                                     () -> invokeRaw(rt, appUserB.token(), "identity.deleteAccount",
-                                            new Commands.AccountDelete("DELETE")));
+                                            new ScalarRequests.AccountDelete("DELETE")));
 
                             assertEquals(200, pairMerB.competingOutcome.status());
                             assertEquals(409, pairMerB.deleteOutcome.status());
@@ -433,10 +442,10 @@ class AccountDeletionConcurrencyIT {
                             String rejectedMerId = queryOwned(rt, Merchant.class, appUserB.userId()).get(0).id();
                             var pairResubB = runCompetingFirstBarrier(executor, adminConn,
                                     () -> invokeRaw(rt, appUserB.token(), "merchant.resubmit",
-                                            new Commands.MerchantResubmit(rejectedMerId, qualB.id(),
+                                            new ScalarRequests.MerchantResubmit(rejectedMerId, qualB.id(),
                                                     Set.of("GENERAL"))),
                                     () -> invokeRaw(rt, appUserB.token(), "identity.deleteAccount",
-                                            new Commands.AccountDelete("DELETE")));
+                                            new ScalarRequests.AccountDelete("DELETE")));
                             assertEquals(200, pairResubB.competingOutcome.status());
                             assertEquals(409, pairResubB.deleteOutcome.status());
                             assertEquals("MERCHANT_OR_SUPPLIER_ACCOUNT_CANNOT_SELF_DELETE",
@@ -450,9 +459,9 @@ class AccountDeletionConcurrencyIT {
                             var qUserA = rt.identity.register("pr57_qt_a_" + suffix, USER_PASS);
                             var pairQtA = runDeleteFirstBarrier(executor, adminConn,
                                     () -> invokeRaw(rt, qUserA.token(), "identity.deleteAccount",
-                                            new Commands.AccountDelete("DELETE")),
+                                            new ScalarRequests.AccountDelete("DELETE")),
                                     () -> invokeRaw(rt, qUserA.token(), "quotation.request",
-                                            new Commands.QuoteRequest(lot.id(), 1, "并发询价A")));
+                                            new ScalarRequests.QuoteRequest(lot.id(), 1, "并发询价A")));
                             assertEquals(200, pairQtA.deleteOutcome.status());
                             assertEquals(403, pairQtA.competingOutcome.status());
                             assertEquals("ACCOUNT_DISABLED", pairQtA.competingOutcome.code());
@@ -461,9 +470,9 @@ class AccountDeletionConcurrencyIT {
                             var qUserB = rt.identity.register("pr57_qt_b_" + suffix, USER_PASS);
                             var pairQtB = runCompetingFirstBarrier(executor, adminConn,
                                     () -> invokeRaw(rt, qUserB.token(), "quotation.request",
-                                            new Commands.QuoteRequest(lot.id(), 1, "并发询价B")),
+                                            new ScalarRequests.QuoteRequest(lot.id(), 1, "并发询价B")),
                                     () -> invokeRaw(rt, qUserB.token(), "identity.deleteAccount",
-                                            new Commands.AccountDelete("DELETE")));
+                                            new ScalarRequests.AccountDelete("DELETE")));
                             assertEquals(200, pairQtB.competingOutcome.status());
                             assertEquals(409, pairQtB.deleteOutcome.status());
                             assertEquals("ACCOUNT_HAS_ACTIVE_OBLIGATIONS", pairQtB.deleteOutcome.code());
@@ -473,9 +482,9 @@ class AccountDeletionConcurrencyIT {
                             var aptUserA = rt.identity.register("pr57_apt_a_" + suffix, USER_PASS);
                             var pairAptA = runDeleteFirstBarrier(executor, adminConn,
                                     () -> invokeRaw(rt, aptUserA.token(), "identity.deleteAccount",
-                                            new Commands.AccountDelete("DELETE")),
+                                            new ScalarRequests.AccountDelete("DELETE")),
                                     () -> invokeRaw(rt, aptUserA.token(), "appointment.request",
-                                            new Commands.AppointmentCreate(lot.id(),
+                                            new ScalarRequests.AppointmentCreate(lot.id(),
                                                     rt.support.now().plus(Duration.ofHours(6)), "并发预约A")));
                             assertEquals(200, pairAptA.deleteOutcome.status());
                             assertEquals(403, pairAptA.competingOutcome.status());
@@ -485,10 +494,10 @@ class AccountDeletionConcurrencyIT {
                             var aptUserB = rt.identity.register("pr57_apt_b_" + suffix, USER_PASS);
                             var pairAptB = runCompetingFirstBarrier(executor, adminConn,
                                     () -> invokeRaw(rt, aptUserB.token(), "appointment.request",
-                                            new Commands.AppointmentCreate(lot.id(),
+                                            new ScalarRequests.AppointmentCreate(lot.id(),
                                                     rt.support.now().plus(Duration.ofHours(6)), "并发预约B")),
                                     () -> invokeRaw(rt, aptUserB.token(), "identity.deleteAccount",
-                                            new Commands.AccountDelete("DELETE")));
+                                            new ScalarRequests.AccountDelete("DELETE")));
                             assertEquals(200, pairAptB.competingOutcome.status());
                             assertEquals(409, pairAptB.deleteOutcome.status());
                             assertEquals("ACCOUNT_HAS_ACTIVE_OBLIGATIONS", pairAptB.deleteOutcome.code());
@@ -499,15 +508,16 @@ class AccountDeletionConcurrencyIT {
                             // 5C & 5D. Seller quotation.issue re-issuing an EXPIRED ISSUED quote vs buyer deleteAccount!
                             var qIssUserA = rt.identity.register("pr57_qiss_a_" + suffix, USER_PASS);
                             Quotation expQA = invokeAs(rt, qIssUserA.token(), "quotation.request",
-                                    new Commands.QuoteRequest(lot.id(), 1, "过期报价互斥A"), Quotation.class);
+                                    new ScalarRequests.QuoteRequest(lot.id(), 1, "过期报价互斥A"), Quotation.class);
                             invokeOk(rt, sellerAuth.token(), "quotation.issue",
-                                    new Commands.QuoteIssue(expQA.id(), 12000L, rt.support.now().plusMillis(800)));
+                                    new ScalarRequests.QuoteIssue(expQA.id(), 12000L,
+                                            rt.support.now().plusMillis(800)));
                             Thread.sleep(900);
                             var pairQIssA = runDeleteFirstBarrier(executor, adminConn,
                                     () -> invokeRaw(rt, qIssUserA.token(), "identity.deleteAccount",
-                                            new Commands.AccountDelete("DELETE")),
+                                            new ScalarRequests.AccountDelete("DELETE")),
                                     () -> invokeRaw(rt, sellerAuth.token(), "quotation.issue",
-                                            new Commands.QuoteIssue(expQA.id(), 11800L,
+                                            new ScalarRequests.QuoteIssue(expQA.id(), 11800L,
                                                     rt.support.now().plus(Duration.ofHours(3)))));
                             assertEquals(200, pairQIssA.deleteOutcome.status(), pairQIssA.deleteOutcome.body());
                             assertEquals(403, pairQIssA.competingOutcome.status(), pairQIssA.competingOutcome.body());
@@ -515,16 +525,17 @@ class AccountDeletionConcurrencyIT {
 
                             var qIssUserB = rt.identity.register("pr57_qiss_b_" + suffix, USER_PASS);
                             Quotation expQB = invokeAs(rt, qIssUserB.token(), "quotation.request",
-                                    new Commands.QuoteRequest(lot.id(), 1, "过期报价互斥B"), Quotation.class);
+                                    new ScalarRequests.QuoteRequest(lot.id(), 1, "过期报价互斥B"), Quotation.class);
                             invokeOk(rt, sellerAuth.token(), "quotation.issue",
-                                    new Commands.QuoteIssue(expQB.id(), 12000L, rt.support.now().plusMillis(800)));
+                                    new ScalarRequests.QuoteIssue(expQB.id(), 12000L,
+                                            rt.support.now().plusMillis(800)));
                             Thread.sleep(900);
                             var pairQIssB = runCompetingFirstBarrier(executor, adminConn,
                                     () -> invokeRaw(rt, sellerAuth.token(), "quotation.issue",
-                                            new Commands.QuoteIssue(expQB.id(), 11500L,
+                                            new ScalarRequests.QuoteIssue(expQB.id(), 11500L,
                                                     rt.support.now().plus(Duration.ofHours(3)))),
                                     () -> invokeRaw(rt, qIssUserB.token(), "identity.deleteAccount",
-                                            new Commands.AccountDelete("DELETE")));
+                                            new ScalarRequests.AccountDelete("DELETE")));
                             assertEquals(200, pairQIssB.competingOutcome.status(), pairQIssB.competingOutcome.body());
                             assertEquals(409, pairQIssB.deleteOutcome.status(), pairQIssB.deleteOutcome.body());
                             assertEquals("ACCOUNT_HAS_ACTIVE_OBLIGATIONS", pairQIssB.deleteOutcome.code());
@@ -538,10 +549,10 @@ class AccountDeletionConcurrencyIT {
                                     rt, lateBuyerB.token(), financeAuth.token(), offer.id());
                             var pairLateB = runCompetingFirstBarrier(executor, adminConn,
                                     () -> invokeRaw(rt, financeAuth.token(), "payment.testConfirm",
-                                            new Commands.TestPayment(closedPayB.id(), closedPayB.amountCents(),
+                                            new ScalarRequests.TestPayment(closedPayB.id(), closedPayB.amountCents(),
                                                     closedPayB.payeeRef(), "LATE_TX_B_" + suffix)),
                                     () -> invokeRaw(rt, lateBuyerB.token(), "identity.deleteAccount",
-                                            new Commands.AccountDelete("DELETE")));
+                                            new ScalarRequests.AccountDelete("DELETE")));
                             assertEquals(200, pairLateB.competingOutcome.status(), pairLateB.competingOutcome.body());
                             assertEquals(409, pairLateB.deleteOutcome.status(), pairLateB.deleteOutcome.body());
                             assertEquals("ACCOUNT_HAS_ACTIVE_OBLIGATIONS", pairLateB.deleteOutcome.code());
@@ -556,9 +567,9 @@ class AccountDeletionConcurrencyIT {
                                     rt, lateBuyerA.token(), financeAuth.token(), offer.id());
                             var pairLateA = runDeleteFirstBarrier(executor, adminConn,
                                     () -> invokeRaw(rt, lateBuyerA.token(), "identity.deleteAccount",
-                                            new Commands.AccountDelete("DELETE")),
+                                            new ScalarRequests.AccountDelete("DELETE")),
                                     () -> invokeRaw(rt, financeAuth.token(), "payment.testConfirm",
-                                            new Commands.TestPayment(closedPayA.id(), closedPayA.amountCents(),
+                                            new ScalarRequests.TestPayment(closedPayA.id(), closedPayA.amountCents(),
                                                     closedPayA.payeeRef(), "LATE_TX_A_" + suffix)));
                             assertEquals(200, pairLateA.deleteOutcome.status(), pairLateA.deleteOutcome.body());
                             assertEquals(200, pairLateA.competingOutcome.status(), pairLateA.competingOutcome.body());
@@ -575,18 +586,19 @@ class AccountDeletionConcurrencyIT {
                                             shipDelivery()),
                                     CheckoutQuote.class);
                             TradeOrder claimOrder = invokeAs(rt, claimBuyer.token(), "order.place",
-                                    new Commands.PlaceOrder(claimQuote.id()), TradeOrder.class);
-                            invokeOk(rt, claimBuyer.token(), "order.cancel", new Commands.OrderId(claimOrder.id()));
+                                    new ScalarRequests.PlaceOrder(claimQuote.id()), TradeOrder.class);
+                            invokeOk(rt, claimBuyer.token(), "order.cancel",
+                                    new ScalarRequests.OrderId(claimOrder.id()));
                             assertEquals("CANCELLED",
                                     rt.support.uow.readOnly(tx -> tx.get(TradeOrder.class, claimOrder.id())).state());
 
                             var pairClaimB = runCompetingFirstBarrier(executor, adminConn,
                                     () -> invokeRaw(rt, financeAuth.token(), "payment.claimBank",
-                                            new Commands.BankClaim(claimOrder.id(), "LATE_BANK_CLAIM_" + suffix,
+                                            new ScalarRequests.BankClaim(claimOrder.id(), "LATE_BANK_CLAIM_" + suffix,
                                                     claimOrder.totalCents(), claimOrder.payeeRef(),
                                                     rt.support.now(), "并发对公补录测试")),
                                     () -> invokeRaw(rt, claimBuyer.token(), "identity.deleteAccount",
-                                            new Commands.AccountDelete("DELETE")));
+                                            new ScalarRequests.AccountDelete("DELETE")));
                             assertEquals(200, pairClaimB.competingOutcome.status(), pairClaimB.competingOutcome.body());
                             assertEquals(409, pairClaimB.deleteOutcome.status(), pairClaimB.deleteOutcome.body());
                             assertEquals("ACCOUNT_HAS_ACTIVE_OBLIGATIONS", pairClaimB.deleteOutcome.code());
@@ -609,7 +621,7 @@ class AccountDeletionConcurrencyIT {
                                             "多买家并发验证", List.of(prodImg.id()), 5),
                                     WholesaleOffer.class);
                             invokeOk(rt, reviewerAuth.token(), "listing.review",
-                                    new Commands.ListingReview(hotOffer.id(), hotOffer.version(), true, "爆款上架"));
+                                    new ScalarRequests.ListingReview(hotOffer.id(), hotOffer.version(), true, "爆款上架"));
 
                             // Hold UserAccount FOR UPDATE on an unrelated deleting buyer during the entire multi-buyer burst
                             var deletingOther = rt.identity.register("pr57_unrelated_del_" + suffix, USER_PASS);
@@ -622,7 +634,7 @@ class AccountDeletionConcurrencyIT {
                                 }, null, null));
                                 try {
                                     return invokeRaw(rt, deletingOther.token(), "identity.deleteAccount",
-                                            new Commands.AccountDelete("DELETE"));
+                                            new ScalarRequests.AccountDelete("DELETE"));
                                 } finally {
                                     TX_HOOK.remove();
                                 }
@@ -657,7 +669,7 @@ class AccountDeletionConcurrencyIT {
                                         try {
                                             assertTrue(startRace.await(5, TimeUnit.SECONDS));
                                             HttpOutcome out = invokeRaw(rt, tok, "order.place",
-                                                    new Commands.PlaceOrder(qId));
+                                                    new ScalarRequests.PlaceOrder(qId));
                                             if (out.status() == 200) {
                                                 placedOk.incrementAndGet();
                                             } else if (out.status() == 409 && "OUT_OF_STOCK".equals(out.code())) {
@@ -948,16 +960,16 @@ class AccountDeletionConcurrencyIT {
                 new Commands.Preview(List.of(new Commands.Selection(offerId, qty, "")), shipDelivery()),
                 CheckoutQuote.class);
         TradeOrder order = invokeAs(rt, buyerToken, "order.place",
-                new Commands.PlaceOrder(quote.id()), TradeOrder.class);
+                new ScalarRequests.PlaceOrder(quote.id()), TradeOrder.class);
         PaymentOrder pay = invokeAs(rt, buyerToken, "payment.create",
-                new Commands.PaymentCreate(order.id(), "TEST"), PaymentOrder.class);
+                new ScalarRequests.PaymentCreate(order.id(), "TEST"), PaymentOrder.class);
         invokeOk(rt, financeToken, "payment.testConfirm",
-                new Commands.TestPayment(pay.id(), pay.amountCents(), pay.payeeRef(), "TX_" + UUID.randomUUID()));
+                new ScalarRequests.TestPayment(pay.id(), pay.amountCents(), pay.payeeRef(), "TX_" + UUID.randomUUID()));
         String lineId = order.lines().get(0).lineId();
         Shipment shp = invokeAs(rt, sellerToken, "shipment.create",
-                new Commands.Ship(order.id(), Map.of(lineId, qty), "顺丰", "SF_" + UUID.randomUUID(), null, null),
+                new ScalarRequests.Ship(order.id(), Map.of(lineId, qty), "顺丰", "SF_" + UUID.randomUUID(), null, null),
                 Shipment.class);
-        invokeOk(rt, buyerToken, "shipment.receive", new Commands.Receive(shp.id(), Map.of(lineId, qty)));
+        invokeOk(rt, buyerToken, "shipment.receive", new ScalarRequests.Receive(shp.id(), Map.of(lineId, qty)));
         TradeOrder reloaded = rt.support.uow.readOnly(tx -> tx.get(TradeOrder.class, order.id()));
         assertEquals("COMPLETED", reloaded.state());
         return reloaded;
@@ -972,12 +984,12 @@ class AccountDeletionConcurrencyIT {
                 new Commands.Preview(List.of(new Commands.Selection(offerId, 1, "")), shipDelivery()),
                 CheckoutQuote.class);
         TradeOrder order = invokeAs(rt, buyerToken, "order.place",
-                new Commands.PlaceOrder(quote.id()), TradeOrder.class);
+                new ScalarRequests.PlaceOrder(quote.id()), TradeOrder.class);
         PaymentOrder pay = invokeAs(rt, buyerToken, "payment.create",
-                new Commands.PaymentCreate(order.id(), "TEST"), PaymentOrder.class);
-        invokeOk(rt, buyerToken, "order.cancel", new Commands.OrderId(order.id()));
+                new ScalarRequests.PaymentCreate(order.id(), "TEST"), PaymentOrder.class);
+        invokeOk(rt, buyerToken, "order.cancel", new ScalarRequests.OrderId(order.id()));
         invokeOk(rt, financeToken, "payment.closeUnpaid",
-                new Commands.CloseUnpaid(order.id(), pay.id(), "CLOSE-REF-" + UUID.randomUUID()));
+                new ScalarRequests.CloseUnpaid(order.id(), pay.id(), "CLOSE-REF-" + UUID.randomUUID()));
         assertEquals("CANCELLED", rt.support.uow.readOnly(tx -> tx.get(TradeOrder.class, order.id())).state());
         return pay;
     }

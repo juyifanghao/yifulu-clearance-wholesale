@@ -2,6 +2,7 @@ package com.yifulu.market.verification;
 
 import com.yifulu.market.api.Transport.Request;
 import com.yifulu.market.cases.Commands.*;
+import com.yifulu.market.api.dto.ScalarRequests.*;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.domain.catalog.*;
 import com.yifulu.market.domain.identity.Session;
@@ -427,9 +428,9 @@ class CommandActorMatrixTest {
                     Map.of("state", "ACTIVE", "payeeRef", "local-payee"), "FORBIDDEN");
             s.write(REVIEWER, "merchant.sellerType", new MerchantSellerTypeChange(id, "SELF_OPERATED", "new ownership"),
                     Map.of("selfOperated", true, "sellerType", "SELF_OPERATED"), "FORBIDDEN");
-            s.write(REVIEWER, "merchant.suspend", new MerchantSuspend(id, "paused"),
+            s.write(REVIEWER, "merchant.suspend", new MerchantStatusReason(id, "paused"),
                     Map.of("state", "SUSPENDED", "id", id), "FORBIDDEN");
-            s.write(REVIEWER, "merchant.restore", new MerchantRestore(id, "resumed"),
+            s.write(REVIEWER, "merchant.restore", new MerchantStatusReason(id, "resumed"),
                     Map.of("state", "ACTIVE", "id", id), "FORBIDDEN");
             s.revokeAndCheck();
         }

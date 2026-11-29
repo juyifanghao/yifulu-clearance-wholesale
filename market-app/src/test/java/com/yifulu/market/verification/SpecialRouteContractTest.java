@@ -1,4 +1,6 @@
 package com.yifulu.market.verification;
+import com.yifulu.market.api.dto.DedicatedRequests;
+import com.yifulu.market.api.dto.ScalarRequests;
 
 import com.yifulu.market.api.Transport.*;
 import com.yifulu.market.cases.*;
@@ -40,23 +42,23 @@ class SpecialRouteContractTest {
         return new User(new Actor(account.userId()), account.token());
     }
     private String openShop(User owner) {
-        var merchant = f.merchantCases.apply(owner.actor(), f.key(), new Commands.MerchantApply("Other shop",
+        var merchant = f.merchantCases.apply(owner.actor(), f.key(), new ScalarRequests.MerchantApply("Other shop",
                 f.proof(owner.actor(), "QUALIFICATION").id(), Set.of("GENERAL")));
         f.merchantCases.reviewMerchant(REVIEWER, f.key(),
                 new Commands.MerchantReview(merchant.id(), true, "ok", "other-payee"));
         return merchant.id();
     }
     private void member(User staff, Set<String> roles) {
-        f.merchantCases.member(SELLER, f.key(), new Commands.MemberChange(shop, staff.actor().userId(), roles));
+        f.merchantCases.member(SELLER, f.key(), new ScalarRequests.MemberChange(shop, staff.actor().userId(), roles));
     }
     private void finance(User user, boolean grant) {
         f.identity.grant(ADMIN, f.key(),
-                new Commands.RoleChange(user.actor().userId(), grant ? Set.of("FINANCE") : Set.of()));
+                new ScalarRequests.RoleChange(user.actor().userId(), grant ? Set.of("FINANCE") : Set.of()));
     }
     private TradeOrder order(User buyer, String listing, String method) {
         var quote = f.checkout.preview(buyer.actor(), f.key(),
                 new Commands.Preview(List.of(new Commands.Selection(listing, 1, "")), delivery(method)));
-        return f.checkout.place(buyer.actor(), f.key(), new Commands.PlaceOrder(quote.id()));
+        return f.checkout.place(buyer.actor(), f.key(), new ScalarRequests.PlaceOrder(quote.id()));
     }
     private Response call(String method, String path, Map<String, String> params, User user, Object body) {
         return router.handle(new Request(method, path, params,
@@ -102,7 +104,7 @@ class SpecialRouteContractTest {
 
     @Test
     void credentialsAndPersonalViewsFollowTheCurrentAccount() {
-        var credentials = new ApiRouter.Credentials("contract_login", PASSWORD);
+        var credentials = new DedicatedRequests.Credentials("contract_login", PASSWORD);
         var registered = loginResult(fields(post("/api/auth/register", null, credentials)));
         var logged = loginResult(fields(post("/api/auth/login", null, credentials)));
         assertEquals(registered.actor(), logged.actor());
@@ -119,7 +121,7 @@ class SpecialRouteContractTest {
         assertEquals(List.of("FULFILLMENT"), memberScope.get("roles"));
         assertEquals(true, ((Map<?, ?>) otherScopes.get(0)).get("owner"));
         var offer = f.offer(1, 1, 5);
-        f.cart.cart(logged.actor(), f.key(), new Commands.CartChange(offer.id(), 1, -1));
+        f.cart.cart(logged.actor(), f.key(), new ScalarRequests.CartChange(offer.id(), 1, -1));
         assertEquals(logged.actor().userId(), fields(get("/api/me", logged)).get("id"));
         assertEquals(other.actor().userId(), fields(get("/api/me", other)).get("id"));
         var cart = fields(get("/api/cart", logged));
@@ -143,7 +145,7 @@ class SpecialRouteContractTest {
         denied(get("/api/cart", logged), 401);
         assertEquals(other.actor().userId(), fields(get("/api/me", other)).get("id"));
         f.identity.changeStatus(ADMIN, f.key(),
-                new Commands.UserStatusChange(logged.actor().userId(), false, "disabled"));
+                new ScalarRequests.UserStatusChange(logged.actor().userId(), false, "disabled"));
         denied(post("/api/auth/login", null, credentials), 401);
     }
 
@@ -153,10 +155,10 @@ class SpecialRouteContractTest {
         var loginRouter = new ApiRouter(f.s, service, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs,
                 f.commands);
         var req = new Request("POST", "/api/auth/wechat", Map.of(), Map.of(),
-                f.json.encode(new ApiRouter.WechatCode("fixture-code")), "local");
+                f.json.encode(new DedicatedRequests.WechatCode("fixture-code")), "local");
         var owner = loginResult(fields(loginRouter.handle(req)));
         f.identity.changeStatus(ADMIN, f.key(),
-                new Commands.UserStatusChange(owner.actor().userId(), false, "disabled"));
+                new ScalarRequests.UserStatusChange(owner.actor().userId(), false, "disabled"));
         denied(loginRouter.handle(req), 403);
     }
 
@@ -170,7 +172,7 @@ class SpecialRouteContractTest {
                 "second-spu", "second-sku", "Second offer", "GENERAL", "unit", 1, 1, item.tiers(), "",
                 Set.of(DeliveryMethod.SHIP), 0, "spec", List.of(secondImg.id()), 2));
         f.listings.reviewListing(REVIEWER, f.key(),
-                new Commands.ListingReview(secondItem.id(), secondItem.version(), true, "ok"));
+                new ScalarRequests.ListingReview(secondItem.id(), secondItem.version(), true, "ok"));
         for (var product : List.of(item, secondItem)) {
             var page = fields(call("GET", "/api/catalog", Map.of("merchantId", product.merchantId()), null, null));
             var entries = (List<?>) page.get("items");
@@ -187,7 +189,7 @@ class SpecialRouteContractTest {
         assertTrue(categories.stream().anyMatch(v -> "GENERAL".equals(((Map<?, ?>) v).get("code"))));
         image(get("/api/media/" + item.id() + "/" + item.images().get(0), null), "no-store");
         denied(get("/api/media/" + item.id() + "/" + secondImg.id(), null), 404);
-        f.listings.suspendListing(SELLER, f.key(), new Commands.ListingSuspend(item.id(), "withdrawn"));
+        f.listings.suspendListing(SELLER, f.key(), new ScalarRequests.ListingSuspend(item.id(), "withdrawn"));
         denied(get("/api/catalog/" + item.id(), null), 422);
         denied(get("/api/media/" + item.id() + "/" + item.images().get(0), null), 422);
         assertEquals(List.of(),
@@ -215,12 +217,12 @@ class SpecialRouteContractTest {
         denied(get(path, staff), 404);
 
         f.paid(order);
-        var profile = f.invoices.saveProfile(buyer.actor(), f.key(), new Commands.InvoiceProfileSave(null,
+        var profile = f.invoices.saveProfile(buyer.actor(), f.key(), new ScalarRequests.InvoiceProfileSave(null,
                 "NORMAL", "ENTERPRISE", "Fixture company", "91330100MA27X66666", "owner@example.test", "", "", "", ""));
         var invoice = f.invoices.request(buyer.actor(), f.key(),
-                Commands.InvoiceRequestCreate.fromProfile(order.id(), profile.id()));
+                ScalarRequests.InvoiceRequestCreate.fromProfile(order.id(), profile.id()));
         var pdf = f.invoicePdf(FINANCE);
-        f.invoices.issue(FINANCE, f.key(), new Commands.InvoiceIssue(invoice.id(), "FIXTURE-001", pdf.id()));
+        f.invoices.issue(FINANCE, f.key(), new ScalarRequests.InvoiceIssue(invoice.id(), "FIXTURE-001", pdf.id()));
         String pdfPath = "/api/evidence/" + pdf.id();
         var download = get(pdfPath, buyer);
         assertEquals(200, download.status());
@@ -259,19 +261,20 @@ class SpecialRouteContractTest {
         assertEquals(f.fulfill.pickupCode(owner.actor(), shipment.id()), code);
         denied(get(path, outsider), 404);
         denied(get(path, secondOwner), 404);
-        var lookup = new Commands.PickupLookup(shop, code);
-        var role = f.authorization.create(SELLER, f.key(), new Commands.RoleCreate("MERCHANT", shop, "PICKUP_CONTRACT",
-                "Clerk", Set.of("merchant.pickup.verify")));
-        var binding = new Commands.RoleBindingChange(clerk.actor().userId(), role.id(), "MERCHANT", shop, true);
+        var lookup = new ScalarRequests.PickupLookup(shop, code);
+        var role = f.authorization.create(SELLER, f.key(),
+                new ScalarRequests.RoleCreate("MERCHANT", shop, "PICKUP_CONTRACT",
+                        "Clerk", Set.of("merchant.pickup.verify")));
+        var binding = new ScalarRequests.RoleBindingChange(clerk.actor().userId(), role.id(), "MERCHANT", shop, true);
         f.authorization.bind(SELLER, f.key(), binding);
         var view = fields(post("/api/pickup-code/lookup", clerk, lookup));
         assertEquals(f.json.parse(f.json.encode(f.fulfill.lookupPickupByCode(clerk.actor(), shop, code))), view);
         assertEquals(order.delivery().phone(), view.get("phone"));
         denied(post("/api/pickup-code/lookup", outsider, lookup), 403);
         denied(post("/api/pickup-code/lookup", secondOwner, lookup), 403);
-        denied(post("/api/pickup-code/lookup", secondOwner, new Commands.PickupLookup(second, code)), 422);
+        denied(post("/api/pickup-code/lookup", secondOwner, new ScalarRequests.PickupLookup(second, code)), 422);
         f.authorization.bind(SELLER, f.key(),
-                new Commands.RoleBindingChange(clerk.actor().userId(), role.id(), "MERCHANT", shop, false));
+                new ScalarRequests.RoleBindingChange(clerk.actor().userId(), role.id(), "MERCHANT", shop, false));
         denied(post("/api/pickup-code/lookup", clerk, lookup), 403);
         f.identity.logout(owner.token());
         denied(get(path, owner), 401);
@@ -290,7 +293,7 @@ class SpecialRouteContractTest {
         enableSimulatedLogistics();
         String track = "/api/shipments/" + shipment.id() + "/tracking";
         String waybill = "/api/waybills/issue";
-        var issue = new Commands.WaybillIssue(shop, order.id(), "", "", "SF");
+        var issue = new ScalarRequests.WaybillIssue(shop, order.id(), "", "", "SF");
         var tracking = fields(get(track, staff));
         assertEquals(shipment.trackingNo(), tracking.get("trackingNo"));
         var event = (Map<?, ?>) ((List<?>) tracking.get("events")).get(0);
@@ -335,27 +338,29 @@ class SpecialRouteContractTest {
         var buyer = user("report_buyer");
         var otherOwner = user("other_factory");
         var otherShop = openShop(otherOwner);
-        var supplier = f.suppliers.create(SELLER, f.key(), new Commands.SupplierCreate(shop, "Factory", "", "", ""));
+        var supplier = f.suppliers.create(SELLER, f.key(),
+                new ScalarRequests.SupplierCreate(shop, "Factory", "", "", ""));
         var other = f.suppliers.create(otherOwner.actor(), f.key(),
-                new Commands.SupplierCreate(otherShop, "Second", "", "", ""));
+                new ScalarRequests.SupplierCreate(otherShop, "Second", "", "", ""));
         var key = (String) f.suppliers.rotateApiKey(SELLER, supplier.id()).get("apiKey");
         var otherKey = (String) f.suppliers.rotateApiKey(otherOwner.actor(), other.id()).get("apiKey");
         var item = f.listings.wholesale(SELLER, f.key(), new Commands.WholesaleCreate(shop, "spu", "sku",
                 "Test product", "GENERAL", "unit", 1, 1, List.of(new WholesaleOffer.Tier(1, 1600)), "",
                 Set.of(DeliveryMethod.SHIP), 0, "spec", List.of(f.proof(SELLER, "PRODUCT").id()), 4, Map.of(),
                 "SUPPLIER_DROPSHIP", supplier.id(), "REPORT-SKU", 1250L));
-        f.listings.reviewListing(REVIEWER, f.key(), new Commands.ListingReview(item.id(), item.version(), true, "ok"));
+        f.listings.reviewListing(REVIEWER, f.key(),
+                new ScalarRequests.ListingReview(item.id(), item.version(), true, "ok"));
         var order = order(buyer, item.id(), "SHIP");
         f.paid(order);
         var dispatch = (FulfillmentDispatch) f.query
                 .list(SELLER, "dispatches", "merchant", shop, supplier.id(), null, null).items().get(0);
-        var payload = new Commands.SupplierApiShip(dispatch.id(), "external-1", Map.of(item.id(), 1), "JD", "JD",
+        var payload = new ScalarRequests.SupplierApiShip(dispatch.id(), "external-1", Map.of(item.id(), 1), "JD", "JD",
                 "JD12345");
         enableSimulatedLogistics();
         var worker = user("factory_worker");
         f.suppliers.setMembers(SELLER, f.key(),
-                new Commands.SupplierMembersSet(supplier.id(), Set.of(worker.actor().userId())));
-        var factoryWaybill = new Commands.WaybillIssue("", "", supplier.id(), dispatch.id(), "SF");
+                new ScalarRequests.SupplierMembersSet(supplier.id(), Set.of(worker.actor().userId())));
+        var factoryWaybill = new ScalarRequests.WaybillIssue("", "", supplier.id(), dispatch.id(), "SF");
         var label = fields(post("/api/waybills/issue", worker, factoryWaybill));
         assertEquals("SF", label.get("carrierCode"));
         assertEquals(order.delivery().phone(),
@@ -370,15 +375,15 @@ class SpecialRouteContractTest {
         for (var reader : List.of(worker, buyer)) {
             assertEquals("JD12345", fields(get(trackingPath, reader)).get("trackingNo"));
         }
-        f.suppliers.setMembers(SELLER, f.key(), new Commands.SupplierMembersSet(supplier.id(), Set.of()));
+        f.suppliers.setMembers(SELLER, f.key(), new ScalarRequests.SupplierMembersSet(supplier.id(), Set.of()));
         denied(get(trackingPath, worker), 404);
         denied(post("/api/waybills/issue", worker, factoryWaybill), 403);
         assertEquals(shipped, fields(router.handle(req)));
         denied(router.handle(supplierRequest(other.id(), otherKey, payload)), 404);
-        var changed = new Commands.SupplierApiShip(dispatch.id(), "external-1", payload.quantities(), "JD", "JD",
+        var changed = new ScalarRequests.SupplierApiShip(dispatch.id(), "external-1", payload.quantities(), "JD", "JD",
                 "JD99999");
         denied(router.handle(supplierRequest(supplier.id(), key, changed)), 409);
-        f.suppliers.revokeApiKey(SELLER, f.key(), new Commands.SupplierId(supplier.id()));
+        f.suppliers.revokeApiKey(SELLER, f.key(), new ScalarRequests.SupplierId(supplier.id()));
         denied(router.handle(req), 401);
         assertEquals(1, f.count(Shipment.class));
 
@@ -425,10 +430,10 @@ class SpecialRouteContractTest {
         finance(checker, true);
         var item = f.offer(1, 1, 5);
         var order = order(owner, item.id(), "SHIP");
-        var pay = sim.pay().create(owner.actor(), f.key(), new Commands.PaymentCreate(order.id(), "WECHAT"));
-        var reference = new ApiRouter.PaymentReference(pay.id());
+        var pay = sim.pay().create(owner.actor(), f.key(), new ScalarRequests.PaymentCreate(order.id(), "WECHAT"));
+        var reference = new DedicatedRequests.PaymentReference(pay.id());
         String prepay = "/api/wechat/prepay", query = "/api/wechat/query", simulate = "/api/wechat/simulator/pay";
-        var outcome = new ApiRouter.SimulatedPayment(pay.id(), "SUCCESS");
+        var outcome = new DedicatedRequests.SimulatedPayment(pay.id(), "SUCCESS");
         var prepared = fields(post(prepay, owner, reference));
         assertEquals(Set.of("timeStamp", "nonceStr", "packageValue", "signType", "paySign"), prepared.keySet());
         assertFalse(((String) prepared.get("packageValue")).isBlank());
@@ -449,23 +454,23 @@ class SpecialRouteContractTest {
 
         for (var account : List.of(owner, checker)) {
             var closing = order(owner, item.id(), "SHIP");
-            var p = sim.pay().create(owner.actor(), f.key(), new Commands.PaymentCreate(closing.id(), "WECHAT"));
+            var p = sim.pay().create(owner.actor(), f.key(), new ScalarRequests.PaymentCreate(closing.id(), "WECHAT"));
             sim.wx().prepare(owner.actor(), p.id());
-            sim.pay().cancel(owner.actor(), f.key(), new Commands.OrderId(closing.id()));
-            var result = fields(post("/api/wechat/close", account, new ApiRouter.PaymentReference(p.id())));
+            sim.pay().cancel(owner.actor(), f.key(), new ScalarRequests.OrderId(closing.id()));
+            var result = fields(post("/api/wechat/close", account, new DedicatedRequests.PaymentReference(p.id())));
             assertEquals(closing.id(), result.get("id"));
             assertEquals("CANCELLED", result.get("state"));
             var line = (Map<?, ?>) ((List<?>) result.get("lines")).get(0);
             assertEquals(account == checker, line.containsKey("supplierCostCents"));
         }
 
-        var after = f.after.open(owner.actor(), f.key(), new Commands.AfterSalesOpen(order.id(), "REFUND_ONLY",
+        var after = f.after.open(owner.actor(), f.key(), new ScalarRequests.AfterSalesOpen(order.id(), "REFUND_ONLY",
                 Map.of(item.id(), 1), false, "fixture", List.of(f.proof(owner.actor(), "AFTERSALES").id())));
-        f.after.review(SELLER, f.key(), new Commands.AfterSalesReview(after.id(), true, "ok"));
+        f.after.review(SELLER, f.key(), new ScalarRequests.AfterSalesReview(after.id(), true, "ok"));
         var maker = user("refund_maker");
         finance(maker, true);
-        var refund = f.after.requestRefund(maker.actor(), f.key(), new Commands.AfterSalesId(after.id()));
-        var refundRef = new ApiRouter.RefundReference(refund.id());
+        var refund = f.after.requestRefund(maker.actor(), f.key(), new ScalarRequests.AfterSalesId(after.id()));
+        var refundRef = new DedicatedRequests.RefundReference(refund.id());
         String refundPath = "/api/wechat/refund";
         denied(post(refundPath, maker, refundRef), 403);
         denied(post(refundPath, otherOwner, refundRef), 403);

@@ -1,4 +1,5 @@
 package com.yifulu.market.cases;
+import com.yifulu.market.api.dto.ScalarRequests;
 
 import com.yifulu.market.domain.identity.*;
 import com.yifulu.market.domain.merchant.Merchant;
@@ -14,7 +15,7 @@ public final class AuthorizationCases {
         this.caseSupport = support;
     }
 
-    public RoleDefinition create(Actor actor, String key, Commands.RoleCreate command) {
+    public RoleDefinition create(Actor actor, String key, ScalarRequests.RoleCreate command) {
         return caseSupport.write(actor, "CreateRole", key, command, RoleDefinition.class,
                 tx -> authorizeScope(tx, actor, command.scopeType(), command.scopeId()),
                 tx -> {
@@ -56,7 +57,7 @@ public final class AuthorizationCases {
                 });
     }
 
-    public RoleDefinition update(Actor actor, String key, Commands.RoleUpdate command) {
+    public RoleDefinition update(Actor actor, String key, ScalarRequests.RoleUpdate command) {
         return caseSupport.write(actor, "UpdateRole", key, command, RoleDefinition.class,
                 tx -> authorizeRole(tx, actor, command.roleId()),
                 tx -> {
@@ -75,7 +76,7 @@ public final class AuthorizationCases {
                 });
     }
 
-    public RoleBinding bind(Actor actor, String key, Commands.RoleBindingChange command) {
+    public RoleBinding bind(Actor actor, String key, ScalarRequests.RoleBindingChange command) {
         return caseSupport.write(actor, "ChangeRoleBinding", key, command, RoleBinding.class,
                 tx -> authorizeScope(tx, actor, command.scopeType(), command.scopeId()),
                 tx -> {

@@ -1,4 +1,5 @@
 package com.yifulu.market;
+import com.yifulu.market.api.dto.ScalarRequests;
 
 import com.yifulu.market.api.Transport.Request;
 import com.yifulu.market.api.Transport.Response;
@@ -165,27 +166,29 @@ class PiiEncryptionAndBackupIT {
                     var reviewerAuth = rt.identity.register(reviewerLogin, userPass);
 
                     invokeCmd(rt, adminAuth.token(), "platform.roles",
-                            new Commands.RoleChange(financeAuth.userId(), Set.of("FINANCE")));
+                            new ScalarRequests.RoleChange(financeAuth.userId(), Set.of("FINANCE")));
                     invokeCmd(rt, adminAuth.token(), "platform.roles",
-                            new Commands.RoleChange(reviewerAuth.userId(), Set.of("REVIEWER")));
+                            new ScalarRequests.RoleChange(reviewerAuth.userId(), Set.of("REVIEWER")));
 
                     Evidence qualEv = invokeCmdAs(rt, sellerAuth.token(), "evidence.upload",
-                            new Commands.EvidenceUpload("image/png", PNG_BASE64, "QUALIFICATION"), Evidence.class);
+                            new ScalarRequests.EvidenceUpload("image/png", PNG_BASE64, "QUALIFICATION"),
+                            Evidence.class);
                     Merchant mer = invokeCmdAs(rt, sellerAuth.token(), "merchant.apply",
-                            new Commands.MerchantApply("宁波密文自营贸易有限公司", qualEv.id(), Set.of("GENERAL")),
+                            new ScalarRequests.MerchantApply("宁波密文自营贸易有限公司", qualEv.id(), Set.of("GENERAL")),
                             Merchant.class);
                     invokeCmd(rt, reviewerAuth.token(), "merchant.review",
                             new Commands.MerchantReview(mer.id(), true, "资质核验通过", "payee-wt54-corp", "SELF_OPERATED"));
 
-                    invokeCmd(rt, sellerAuth.token(), "merchant.pickupPointCreate", new Commands.PickupPointCreate(
-                            mer.id(), "鄞州密文直营店", "宁波市鄞州区天童南路666号直营仓", "0574-88776655", "09:00-18:00"));
+                    invokeCmd(rt, sellerAuth.token(), "merchant.pickupPointCreate",
+                            new ScalarRequests.PickupPointCreate(
+                                    mer.id(), "鄞州密文直营店", "宁波市鄞州区天童南路666号直营仓", "0574-88776655", "09:00-18:00"));
                     Supplier sup = invokeCmdAs(rt, sellerAuth.token(), "supplier.create",
-                            new Commands.SupplierCreate(mer.id(), "慈溪代发精密厂", "MYSQL_SUP_林工", "13857409988",
+                            new ScalarRequests.SupplierCreate(mer.id(), "慈溪代发精密厂", "MYSQL_SUP_林工", "13857409988",
                                     "代发保密协议9911"),
                             Supplier.class);
 
                     Evidence prodEv = invokeCmdAs(rt, sellerAuth.token(), "evidence.upload",
-                            new Commands.EvidenceUpload("image/png", PNG_BASE64, "PRODUCT"), Evidence.class);
+                            new ScalarRequests.EvidenceUpload("image/png", PNG_BASE64, "PRODUCT"), Evidence.class);
                     WholesaleOffer offer = invokeCmdAs(rt, sellerAuth.token(), "wholesale.create",
                             new Commands.WholesaleCreate(
                                     mer.id(), "spu-mysql-54", "sku-mysql-54", "高强密封周转箱", "GENERAL", "只", 1, 1,
@@ -195,7 +198,7 @@ class PiiEncryptionAndBackupIT {
                                     "SUPPLIER_DROPSHIP", sup.id(), "CX-SKU-88", 2100L),
                             WholesaleOffer.class);
                     invokeCmd(rt, reviewerAuth.token(), "listing.review",
-                            new Commands.ListingReview(offer.id(), offer.version(), true, "上架通过"));
+                            new ScalarRequests.ListingReview(offer.id(), offer.version(), true, "上架通过"));
 
                     var quote = rt.support.codec.convert(invokeCmd(rt, buyerAuth.token(), "checkout.preview",
                             new Commands.Preview(
@@ -205,12 +208,12 @@ class PiiEncryptionAndBackupIT {
                             CheckoutPreviewResponseDTO.class);
                     quoteId = quote.id();
                     var order = rt.support.codec.convert(invokeCmd(rt, buyerAuth.token(), "order.place",
-                            new Commands.PlaceOrder(quoteId)), TradeOrderResponseDTO.class);
+                            new ScalarRequests.PlaceOrder(quoteId)), TradeOrderResponseDTO.class);
                     orderId = order.id();
 
                     var supportAuth = rt.identity.register("wt54_support_" + suffix, userPass);
                     invokeCmd(rt, adminAuth.token(), "platform.roles",
-                            new Commands.RoleChange(supportAuth.userId(), Set.of("SUPPORT")));
+                            new ScalarRequests.RoleChange(supportAuth.userId(), Set.of("SUPPORT")));
                     var detail = queryData(rt, supportAuth.token(), "/api/resources/orders/" + orderId, Map.of());
                     var page = queryData(rt, supportAuth.token(), "/api/query",
                             Map.of("view", "orders", "scope", "platform"));
@@ -225,17 +228,17 @@ class PiiEncryptionAndBackupIT {
                     assertEquals("136****9876", ((Map<?, ?>) detail.get("delivery")).get("phone"));
 
                     PaymentOrder payOrder = invokeCmdAs(rt, buyerAuth.token(), "payment.create",
-                            new Commands.PaymentCreate(orderId, "BANK"), PaymentOrder.class);
+                            new ScalarRequests.PaymentCreate(orderId, "BANK"), PaymentOrder.class);
                     Evidence payEv = invokeCmdAs(rt, buyerAuth.token(), "evidence.upload",
-                            new Commands.EvidenceUpload("image/png", PNG_BASE64, "PAYMENT"), Evidence.class);
+                            new ScalarRequests.EvidenceUpload("image/png", PNG_BASE64, "PAYMENT"), Evidence.class);
                     assertEquals(expectedEvidenceBytes.length, payEv.sizeBytes());
                     paymentStorageKey = rt.support.uow.readOnly(tx -> tx.get(Evidence.class, payEv.id()).storageKey());
                     PaymentVoucher voucher = invokeCmdAs(rt, buyerAuth.token(), "payment.voucher",
-                            new Commands.VoucherSubmit(payOrder.id(), List.of(payEv.id()),
+                            new ScalarRequests.VoucherSubmit(payOrder.id(), List.of(payEv.id()),
                                     "MYSQL_PAYER_NOTE_招行回单号554433"),
                             PaymentVoucher.class);
                     voucherId = voucher.id();
-                    invokeCmd(rt, financeAuth.token(), "payment.verifyBank", new Commands.BankVerify(
+                    invokeCmd(rt, financeAuth.token(), "payment.verifyBank", new ScalarRequests.BankVerify(
                             voucherId, true, "MYSQL_BANK_REF_CMB_2026112788", payOrder.amountCents(),
                             payOrder.payeeRef(), rt.support.now()));
 
@@ -245,19 +248,19 @@ class PiiEncryptionAndBackupIT {
                     dispatchId = dispatches.get(0).id();
 
                     invokeCmdAs(rt, sellerAuth.token(), "shipment.create",
-                            new Commands.Ship(orderId, Map.of(order.lines().get(0).lineId(), 2),
+                            new ScalarRequests.Ship(orderId, Map.of(order.lines().get(0).lineId(), 2),
                                     "顺丰", "SF_MYSQL_TRACK_7001", "", null, "SF"),
                             Shipment.class);
 
                     InvoiceProfile profile = invokeCmdAs(rt, buyerAuth.token(), "invoice.profileSave",
-                            new Commands.InvoiceProfileSave(
+                            new ScalarRequests.InvoiceProfileSave(
                                     null, "SPECIAL", "ENTERPRISE", "嘉兴智造采购有限公司", "91330402MA28A7766K",
                                     "ap-mysql@jx-corp.cn", "建设银行嘉兴分行", "33050163800099887766",
                                     "嘉兴市秀洲区昌盛中路512号", "0573-82223344"),
                             InvoiceProfile.class);
                     profileId = profile.id();
                     InvoiceRequest invReq = invokeCmdAs(rt, buyerAuth.token(), "invoice.request",
-                            Commands.InvoiceRequestCreate.fromProfile(orderId, profileId), InvoiceRequest.class);
+                            ScalarRequests.InvoiceRequestCreate.fromProfile(orderId, profileId), InvoiceRequest.class);
                     invoiceReqId = invReq.id();
                 }
 
@@ -429,7 +432,7 @@ class PiiEncryptionAndBackupIT {
                     var buyerAuth2 = rtRotate.identity.login(buyerLogin, userPass);
 
                     InvoiceProfile updatedProf = invokeCmdAs(rtRotate, buyerAuth2.token(), "invoice.profileSave",
-                            new Commands.InvoiceProfileSave(
+                            new ScalarRequests.InvoiceProfileSave(
                                     profileId, "SPECIAL", "ENTERPRISE", "嘉兴智造采购集团（轮换期并发更新）",
                                     "91330402MA28A7766K", "ap-mysql@jx-corp.cn", "建设银行嘉兴分行",
                                     "33050163800099887766", "嘉兴市秀洲区昌盛中路512号", "0573-82223344"),
@@ -1209,7 +1212,7 @@ class PiiEncryptionAndBackupIT {
                     }
                 };
                 new EvidenceCases(runtime.support, interruptedStore).upload(new Actor(args[0]), "interrupt-upload",
-                        new Commands.EvidenceUpload("image/png", PNG_BASE64, "PRODUCT"));
+                        new ScalarRequests.EvidenceUpload("image/png", PNG_BASE64, "PRODUCT"));
             }
         }
     }

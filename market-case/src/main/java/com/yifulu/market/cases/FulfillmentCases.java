@@ -1,4 +1,5 @@
 package com.yifulu.market.cases;
+import com.yifulu.market.api.dto.ScalarRequests;
 
 import com.yifulu.market.domain.fulfillment.FulfillmentDispatch;
 import com.yifulu.market.domain.fulfillment.adapter.repository.ShipmentRecordingRepository;
@@ -39,7 +40,7 @@ public final class FulfillmentCases {
         this.caseSupport = support;
     }
 
-    public Shipment ship(Actor merchantOperator, String key, Commands.Ship command) {
+    public Shipment ship(Actor merchantOperator, String key, ScalarRequests.Ship command) {
         return caseSupport.write(merchantOperator, "CreateShipment", key, command, Shipment.class,
                 tx -> caseSupport.merchant(tx, merchantOperator,
                         tx.get(TradeOrder.class, command.orderId()).merchantId(), "merchant.order.ship"),
@@ -49,7 +50,7 @@ public final class FulfillmentCases {
     }
 
     /** 供应商门户账号对自己名下代发单录入单号。 */
-    public Shipment dispatchShip(Actor supplierOperator, String key, Commands.DispatchShip command) {
+    public Shipment dispatchShip(Actor supplierOperator, String key, ScalarRequests.DispatchShip command) {
         return caseSupport.write(supplierOperator, "SupplierPortalShip", key, command, Shipment.class,
                 tx -> {
                     var dispatch = tx.get(FulfillmentDispatch.class, command.dispatchId());
@@ -112,7 +113,7 @@ public final class FulfillmentCases {
      * 供应商外部 ERP / 打单系统通过 API 密钥回传物流单号。
      * 按 (supplierId, externalShipmentNo) 幂等；不依赖人员登录态。
      */
-    public Shipment supplierApiShip(String supplierId, String rawApiKey, Commands.SupplierApiShip command) {
+    public Shipment supplierApiShip(String supplierId, String rawApiKey, ScalarRequests.SupplierApiShip command) {
         if (supplierId == null || supplierId.isBlank() || rawApiKey == null || rawApiKey.isBlank()) {
             throw new BusinessException("UNAUTHORIZED");
         }
@@ -163,7 +164,7 @@ public final class FulfillmentCases {
     }
 
     /** 买家签收前允许运营或对应代发供应商更正一次单号，并写审计与 Outbox 事件。 */
-    public Shipment correctTracking(Actor trackingOperator, String key, Commands.CorrectTracking command) {
+    public Shipment correctTracking(Actor trackingOperator, String key, ScalarRequests.CorrectTracking command) {
         return caseSupport.write(trackingOperator, "CorrectShipmentTracking", key, command, Shipment.class,
                 tx -> {
                     var shipment = tx.get(Shipment.class, command.shipmentId());
@@ -264,7 +265,7 @@ public final class FulfillmentCases {
         return shipment;
     }
 
-    public Shipment receive(Actor buyer, String key, Commands.Receive command) {
+    public Shipment receive(Actor buyer, String key, ScalarRequests.Receive command) {
         return caseSupport.write(buyer, "ConfirmGoodsReceipt", key, command, Shipment.class,
                 tx -> caseSupport.owner(buyer, tx.get(Shipment.class, command.shipmentId())),
                 tx -> {
@@ -390,7 +391,7 @@ public final class FulfillmentCases {
         }
     }
 
-    public Shipment pickup(Actor pickupOperator, String key, Commands.Pickup command) {
+    public Shipment pickup(Actor pickupOperator, String key, ScalarRequests.Pickup command) {
         if (command == null) {
             throw new IllegalArgumentException("Missing pickup payload");
         }
@@ -400,7 +401,7 @@ public final class FulfillmentCases {
         boolean invalidCode = false;
         try {
             return caseSupport.write(pickupOperator, "VerifyPickupCode", key,
-                    new Commands.Pickup(command.shipmentId(), caseSupport.security.hash(normalizedCode)),
+                    new ScalarRequests.Pickup(command.shipmentId(), caseSupport.security.hash(normalizedCode)),
                     Shipment.class,
                     tx -> caseSupport.merchant(tx, pickupOperator,
                             tx.get(Shipment.class, command.shipmentId()).merchantId(),

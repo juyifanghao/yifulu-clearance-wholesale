@@ -1,4 +1,5 @@
 package com.yifulu.market.verification;
+import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.cases.*;
 import com.yifulu.market.domain.catalog.CatalogReadRepository;
 import com.yifulu.market.domain.catalog.Listing;
@@ -122,8 +123,8 @@ public final class MySqlVerification {
                 var offer = f.offer(1, 1, 10);
                 var quote = f.preview(BUYER, offer.id(), 2);
                 String key = f.key();
-                var order = f.checkout.place(BUYER, key, new Commands.PlaceOrder(quote.id()));
-                eq(f.checkout.place(BUYER, key, new Commands.PlaceOrder(quote.id())).id(), order.id());
+                var order = f.checkout.place(BUYER, key, new ScalarRequests.PlaceOrder(quote.id()));
+                eq(f.checkout.place(BUYER, key, new ScalarRequests.PlaceOrder(quote.id())).id(), order.id());
                 eq(f.get(StockReservation.class, order.id()).state(), "RESERVED");
                 f.paid(order);
                 eq(f.get(TradeOrder.class, order.id()).paymentState(), "PAID");
@@ -141,8 +142,8 @@ public final class MySqlVerification {
                 var firstStock = fixture.get(InventoryItem.class, stockIds.get(0));
                 var secondStock = fixture.get(InventoryItem.class, stockIds.get(1));
                 fixture.inventory.stock(SELLER, fixture.key(),
-                        new Commands.StockAdjust(secondStock.id(), secondStock.version(), -10, "stock count"));
-                var placeOrder = new Commands.PlaceOrder(quote.id());
+                        new ScalarRequests.StockAdjust(secondStock.id(), secondStock.version(), -10, "stock count"));
+                var placeOrder = new ScalarRequests.PlaceOrder(quote.id());
                 String idempotencyKey = fixture.key();
                 long receiptsBefore = fixture.count(CommandReceipt.class);
                 long eventsBefore = fixture.count(OutboxEvent.class);
@@ -155,7 +156,7 @@ public final class MySqlVerification {
                 eq(fixture.count(TradeOrder.class), ordersBefore);
                 var depletedStock = fixture.get(InventoryItem.class, secondStock.id());
                 fixture.inventory.stock(SELLER, fixture.key(),
-                        new Commands.StockAdjust(secondStock.id(), depletedStock.version(), 2, "stock count"));
+                        new ScalarRequests.StockAdjust(secondStock.id(), depletedStock.version(), 2, "stock count"));
                 var order = fixture.checkout.place(BUYER, idempotencyKey, placeOrder);
                 eq(fixture.checkout.place(BUYER, idempotencyKey, placeOrder).id(), order.id());
                 for (String stockId : stockIds)
@@ -165,7 +166,8 @@ public final class MySqlVerification {
         check("supplier_shipment_late_failure_rolls_back_and_concurrent_callback_records_once", () -> {
             try (var f = new Fixture(db)) {
                 var supplier = f.suppliers.create(SELLER, f.key(),
-                        new Commands.SupplierCreate(f.merchant.id(), "ERP supplier", "Contact", "13933330001", ""));
+                        new ScalarRequests.SupplierCreate(f.merchant.id(), "ERP supplier", "Contact", "13933330001",
+                                ""));
                 String apiKey = (String) f.suppliers.rotateApiKey(SELLER, supplier.id()).get("apiKey");
                 var image = f.proof(SELLER, "PRODUCT");
                 var offer = f.listings.wholesale(SELLER, f.key(), new Commands.WholesaleCreate(
@@ -173,7 +175,7 @@ public final class MySqlVerification {
                         List.of(new WholesaleOffer.Tier(1, 1600)), "", Set.of(DeliveryMethod.SHIP), 0, "item",
                         List.of(image.id()), 5, Map.of(), "SUPPLIER_DROPSHIP", supplier.id(), "ERP-1", 1000L));
                 f.listings.reviewListing(REVIEWER, f.key(),
-                        new Commands.ListingReview(offer.id(), offer.version(), true, "ok"));
+                        new ScalarRequests.ListingReview(offer.id(), offer.version(), true, "ok"));
                 var order = f.order(offer.id(), 1);
                 f.paid(order);
                 var paid = f.get(TradeOrder.class, order.id());
@@ -181,12 +183,13 @@ public final class MySqlVerification {
                         order.id() + ":" + supplier.id()).orElseThrow());
                 var dispatch = f.get(FulfillmentDispatch.class, dispatchId);
                 var quantities = Map.of(offer.id(), 1);
-                var invalid = new Commands.SupplierApiShip(dispatchId, "parcel", quantities, "Carrier", "SF", "");
+                var invalid = new ScalarRequests.SupplierApiShip(dispatchId, "parcel", quantities, "Carrier", "SF", "");
                 reject("INVALID_TRACKING", () -> f.fulfill.supplierApiShip(supplier.id(), apiKey, invalid));
                 eq(f.get(FulfillmentDispatch.class, dispatchId), dispatch);
                 eq(f.get(TradeOrder.class, order.id()), paid);
 
-                var valid = new Commands.SupplierApiShip(dispatchId, "parcel", quantities, "Carrier", "SF", "SF-123");
+                var valid = new ScalarRequests.SupplierApiShip(dispatchId, "parcel", quantities, "Carrier", "SF",
+                        "SF-123");
                 var start = new CyclicBarrier(2);
                 var pool = Executors.newFixedThreadPool(2);
                 try {
@@ -302,9 +305,9 @@ public final class MySqlVerification {
                                 Set.of(com.yifulu.market.domain.shared.DeliveryMethod.SHIP), 0, "说明", List.of(img.id()),
                                 25, Map.of("规格", "60cm")));
                 f.listings.reviewListing(REVIEWER, f.key(),
-                        new Commands.ListingReview(w1.id(), w1.version(), true, "MySQL投影通过1"));
+                        new ScalarRequests.ListingReview(w1.id(), w1.version(), true, "MySQL投影通过1"));
                 f.listings.reviewListing(REVIEWER, f.key(),
-                        new Commands.ListingReview(w2.id(), w2.version(), true, "MySQL投影通过2"));
+                        new ScalarRequests.ListingReview(w2.id(), w2.version(), true, "MySQL投影通过2"));
                 connections.set(0);
                 var page1 = f.query.catalog("WHOLESALE", "PACKAGING", null, spu, null, f.merchant.id(), null);
                 eq(page1.items().size(), 2);
@@ -328,7 +331,7 @@ public final class MySqlVerification {
                     var ids = tx.searchCatalogIds(query);
                     eq(ids, listingIds);
                     f.merchantCases.suspendMerchant(REVIEWER, f.key(),
-                            new Commands.MerchantSuspend(f.merchant.id(), "MySQL投影冻结联动"));
+                            new ScalarRequests.MerchantStatusReason(f.merchant.id(), "MySQL投影冻结联动"));
                     eq(tx.get(Merchant.class, f.merchant.id()).state(), "ACTIVE");
                     eq(tx.findAll(Listing.class, ids).size(), 2);
                     eq(tx.searchCatalogIds(query), ids);
@@ -336,7 +339,7 @@ public final class MySqlVerification {
                 });
                 eq(f.query.catalog("WHOLESALE", "PACKAGING", null, spu, null, f.merchant.id(), null).items().size(), 0);
                 f.merchantCases.restoreMerchant(REVIEWER, f.key(),
-                        new Commands.MerchantRestore(f.merchant.id(), "MySQL投影解封联动"));
+                        new ScalarRequests.MerchantStatusReason(f.merchant.id(), "MySQL投影解封联动"));
                 eq(f.query.catalog("WHOLESALE", "PACKAGING", null, spu, null, f.merchant.id(), null).items().size(), 2);
             }
         });
@@ -362,7 +365,7 @@ public final class MySqlVerification {
                     yes(locked.await(5, TimeUnit.SECONDS));
                     long startNs = System.nanoTime();
                     var quote = f.preview(BUYER, offer.id(), 2);
-                    var placed = f.checkout.place(BUYER, f.key(), new Commands.PlaceOrder(quote.id()));
+                    var placed = f.checkout.place(BUYER, f.key(), new ScalarRequests.PlaceOrder(quote.id()));
                     long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNs);
                     eq(placed.state(), "PENDING_PAYMENT");
                     yes(elapsedMs < 2000);
@@ -390,7 +393,7 @@ public final class MySqlVerification {
                         jobs.add(pool.submit(() -> {
                             try {
                                 start.await(5, TimeUnit.SECONDS);
-                                var o = f.checkout.place(BUYER, sharedKey, new Commands.PlaceOrder(quote.id()));
+                                var o = f.checkout.place(BUYER, sharedKey, new ScalarRequests.PlaceOrder(quote.id()));
                                 orderIds.add(o.id());
                             } catch (Throwable e) {
                                 errors.add(e);
@@ -411,7 +414,7 @@ public final class MySqlVerification {
                 var otherOffer = f.offer(1, 1, 5);
                 var otherQuote = f.preview(BUYER, otherOffer.id(), 1);
                 reject("IDEMPOTENCY_CONFLICT",
-                        () -> f.checkout.place(BUYER, sharedKey, new Commands.PlaceOrder(otherQuote.id())));
+                        () -> f.checkout.place(BUYER, sharedKey, new ScalarRequests.PlaceOrder(otherQuote.id())));
             }
         });
         check("M014_catalog_projection_listing_update_never_overwrites_concurrent_stock", () -> {
@@ -436,7 +439,7 @@ public final class MySqlVerification {
                     }));
                     yes(stockUpdated.await(5, TimeUnit.SECONDS));
                     Future<?> listingTx = exec.submit(() -> f.listings.suspendListing(SELLER, f.key(),
-                            new Commands.ListingSuspend(offer.id(), "并发下架投影校验")));
+                            new ScalarRequests.ListingSuspend(offer.id(), "并发下架投影校验")));
                     Thread.sleep(200);
                     releaseStock.countDown();
                     stockTx.get(10, TimeUnit.SECONDS);
@@ -459,7 +462,7 @@ public final class MySqlVerification {
                         up.setString(1, offer.id());
                         eq(up.executeUpdate(), 1);
                     }
-                    f.listings.resubmitListing(SELLER, f.key(), new Commands.ListingResubmit(offer.id()));
+                    f.listings.resubmitListing(SELLER, f.key(), new ScalarRequests.ListingResubmit(offer.id()));
                     try (var conn = java.sql.DriverManager.getConnection(url, user, password);
                             var ps = conn.prepareStatement(
                                     "SELECT available_qty, listing_state, merchant_state FROM catalog_projection WHERE listing_id=?")) {
@@ -570,7 +573,7 @@ public final class MySqlVerification {
                                 new Repository.Query(null, "", "ACTIVE", null, 100))
                         .stream().filter(r -> r.code().equals("ADMIN")).findFirst().orElseThrow().id());
                 f.authorization.bind(ADMIN, f.key(),
-                        new Commands.RoleBindingChange(admin2Id, adminRoleId, "PLATFORM", "", true));
+                        new ScalarRequests.RoleBindingChange(admin2Id, adminRoleId, "PLATFORM", "", true));
                 Actor admin2 = new Actor(admin2Id);
                 var adminReady = new CountDownLatch(2);
                 var adminStart = new CountDownLatch(1);
@@ -584,7 +587,7 @@ public final class MySqlVerification {
                             adminReady.countDown();
                             adminStart.await(5, TimeUnit.SECONDS);
                             f.authorization.bind(ADMIN, f.key(),
-                                    new Commands.RoleBindingChange(admin2Id, adminRoleId, "PLATFORM", "", false));
+                                    new ScalarRequests.RoleBindingChange(admin2Id, adminRoleId, "PLATFORM", "", false));
                             unbound.incrementAndGet();
                         } catch (BusinessException e) {
                             if (Set.of("LAST_ADMIN_CANNOT_BE_REMOVED", "FORBIDDEN").contains(e.code()))
@@ -600,7 +603,8 @@ public final class MySqlVerification {
                             adminReady.countDown();
                             adminStart.await(5, TimeUnit.SECONDS);
                             f.authorization.bind(admin2, f.key(),
-                                    new Commands.RoleBindingChange(ADMIN.userId(), adminRoleId, "PLATFORM", "", false));
+                                    new ScalarRequests.RoleBindingChange(ADMIN.userId(), adminRoleId, "PLATFORM", "",
+                                            false));
                             unbound.incrementAndGet();
                         } catch (BusinessException e) {
                             if (Set.of("LAST_ADMIN_CANNOT_BE_REMOVED", "FORBIDDEN").contains(e.code()))
@@ -629,9 +633,9 @@ public final class MySqlVerification {
                         .contains("ADMIN");
                 if (!adminStillActive) {
                     f.authorization.bind(admin2, f.key(),
-                            new Commands.RoleBindingChange(ADMIN.userId(), adminRoleId, "PLATFORM", "", true));
+                            new ScalarRequests.RoleBindingChange(ADMIN.userId(), adminRoleId, "PLATFORM", "", true));
                     f.authorization.bind(ADMIN, f.key(),
-                            new Commands.RoleBindingChange(admin2Id, adminRoleId, "PLATFORM", "", false));
+                            new ScalarRequests.RoleBindingChange(admin2Id, adminRoleId, "PLATFORM", "", false));
                 }
                 // Concurrent AfterSalesCases.requestRefund with distinct keys must serialize and return same RefundOrder
                 var offer = f.offer(1, 1, 5);
@@ -639,9 +643,10 @@ public final class MySqlVerification {
                 f.paid(order);
                 var proof = f.proof(BUYER, "AFTERSALES");
                 var after = f.after.open(BUYER, f.key(),
-                        new Commands.AfterSalesOpen(order.id(), "REFUND_ONLY", Map.of(order.lines().get(0).lineId(), 1),
+                        new ScalarRequests.AfterSalesOpen(order.id(), "REFUND_ONLY",
+                                Map.of(order.lines().get(0).lineId(), 1),
                                 false, "并发退款申请测试", List.of(proof.id())));
-                f.after.review(SELLER, f.key(), new Commands.AfterSalesReview(after.id(), true, "同意退款"));
+                f.after.review(SELLER, f.key(), new ScalarRequests.AfterSalesReview(after.id(), true, "同意退款"));
                 var refundStart = new CountDownLatch(1);
                 var refundPool = Executors.newFixedThreadPool(4);
                 var refundIds = Collections.synchronizedSet(new HashSet<String>());
@@ -653,7 +658,7 @@ public final class MySqlVerification {
                         refundJobs.add(refundPool.submit(() -> {
                             try {
                                 refundStart.await(5, TimeUnit.SECONDS);
-                                var r = f.after.requestRefund(SELLER, k, new Commands.AfterSalesId(after.id()));
+                                var r = f.after.requestRefund(SELLER, k, new ScalarRequests.AfterSalesId(after.id()));
                                 refundIds.add(r.id());
                             } catch (Throwable e) {
                                 refundErrors.add(e);
@@ -673,15 +678,16 @@ public final class MySqlVerification {
 
                 // P0-01: Real MySQL row-locked dual-person maker-checker on platform-initiated refund & late-payment reversal
                 var after2 = f.after.open(BUYER, f.key(),
-                        new Commands.AfterSalesOpen(order.id(), "REFUND_ONLY", Map.of(order.lines().get(0).lineId(), 1),
+                        new ScalarRequests.AfterSalesOpen(order.id(), "REFUND_ONLY",
+                                Map.of(order.lines().get(0).lineId(), 1),
                                 false, "平台财务发起退款双人复核验证", List.of(proof.id())));
-                f.after.review(SELLER, f.key(), new Commands.AfterSalesReview(after2.id(), true, "同意余量退款"));
-                var finReq = f.after.requestRefund(FINANCE, f.key(), new Commands.AfterSalesId(after2.id()));
+                f.after.review(SELLER, f.key(), new ScalarRequests.AfterSalesReview(after2.id(), true, "同意余量退款"));
+                var finReq = f.after.requestRefund(FINANCE, f.key(), new ScalarRequests.AfterSalesId(after2.id()));
                 eq(finReq.requestedBy(), FINANCE.userId());
                 reject("MAKER_CHECKER_REQUIRED", () -> f.after.confirmRefund(FINANCE, f.key(),
-                        new Commands.RefundConfirm(finReq.id(), "MYSQL-SELF-BLOCK", finReq.amountCents())));
+                        new ScalarRequests.RefundConfirm(finReq.id(), "MYSQL-SELF-BLOCK", finReq.amountCents())));
                 var finDone = f.after.confirmRefund(FINANCE_CHECKER, f.key(),
-                        new Commands.RefundConfirm(finReq.id(), "MYSQL-DUAL-OK", finReq.amountCents()));
+                        new ScalarRequests.RefundConfirm(finReq.id(), "MYSQL-DUAL-OK", finReq.amountCents()));
                 eq(finDone.state(), "SUCCEEDED");
                 eq(finDone.requestedBy(), FINANCE.userId());
                 eq(finDone.authorizedBy(), FINANCE_CHECKER.userId());
@@ -697,26 +703,28 @@ public final class MySqlVerification {
                 var offer = f.offer(1, 1, 10);
                 f.time.value = java.time.Instant.parse("2026-11-26T08:15:00Z");
                 var ord = f.order(offer.id(), 2);
-                var pend = f.pay.create(BUYER, f.key(), new Commands.PaymentCreate(ord.id(), "TEST"));
+                var pend = f.pay.create(BUYER, f.key(), new ScalarRequests.PaymentCreate(ord.id(), "TEST"));
                 var paid = f.pay.testConfirm(FINANCE, f.key(),
-                        new Commands.TestPayment(pend.id(), pend.amountCents(), pend.payeeRef(), "MY_TX_" + prefix));
+                        new ScalarRequests.TestPayment(pend.id(), pend.amountCents(), pend.payeeRef(),
+                                "MY_TX_" + prefix));
                 f.ship(ord, 2);
 
                 f.time.value = java.time.Instant.parse("2026-11-27T13:45:00Z");
                 var after = f.refund(ord, 1);
-                f.after.review(SELLER, f.key(), new Commands.AfterSalesReview(after.id(), true, "MySQL跨日退1件"));
-                var rfReq = f.after.requestRefund(SELLER, f.key(), new Commands.AfterSalesId(after.id()));
+                f.after.review(SELLER, f.key(), new ScalarRequests.AfterSalesReview(after.id(), true, "MySQL跨日退1件"));
+                var rfReq = f.after.requestRefund(SELLER, f.key(), new ScalarRequests.AfterSalesId(after.id()));
                 var rfDone = f.after.confirmRefund(FINANCE, f.key(),
-                        new Commands.RefundConfirm(rfReq.id(), "MY_RF_" + prefix, rfReq.amountCents()));
+                        new ScalarRequests.RefundConfirm(rfReq.id(), "MY_RF_" + prefix, rfReq.amountCents()));
 
                 var d1 = java.time.Instant.parse("2026-11-26T00:00:00Z");
                 var d2 = java.time.Instant.parse("2026-11-27T00:00:00Z");
                 var d3 = java.time.Instant.parse("2026-11-28T00:00:00Z");
 
-                var recPay = f.reconciliation.reconcile(FINANCE, f.key(), new Commands.Reconcile(
+                var recPay = f.reconciliation.reconcile(FINANCE, f.key(), new ScalarRequests.Reconcile(
                         f.merchant.id(),
                         "MYSQL-D1-" + prefix,
-                        List.of(new Commands.StatementRow("MY_TX_" + prefix, paid.amountCents(), 0, "PAYMENT", "TEST",
+                        List.of(new ScalarRequests.StatementRow("MY_TX_" + prefix, paid.amountCents(), 0, "PAYMENT",
+                                "TEST",
                                 paid.payeeRef(), null, d1.plusSeconds(3600))),
                         d1, d2, "TEST", paid.payeeRef()));
                 yes(recPay.mismatches().isEmpty());
@@ -724,10 +732,10 @@ public final class MySqlVerification {
                 eq(recPay.comparedPayments(), 1);
                 eq(recPay.comparedRefunds(), 0);
 
-                var recRef = f.reconciliation.reconcile(FINANCE, f.key(), new Commands.Reconcile(
+                var recRef = f.reconciliation.reconcile(FINANCE, f.key(), new ScalarRequests.Reconcile(
                         f.merchant.id(),
                         "MYSQL-D2-" + prefix,
-                        List.of(new Commands.StatementRow(null, 0, rfDone.amountCents(), "REFUND", "TEST",
+                        List.of(new ScalarRequests.StatementRow(null, 0, rfDone.amountCents(), "REFUND", "TEST",
                                 paid.payeeRef(), "MY_RF_" + prefix, d2.plusSeconds(3600))),
                         d2, d3, "TEST", paid.payeeRef()));
                 yes(recRef.mismatches().isEmpty());
@@ -748,7 +756,7 @@ public final class MySqlVerification {
 
                 // 1) Unvouchered BANK order expires in MySQL -> claimBank -> reverseLate -> confirmRefund (cross-day refundedAt)
                 var lateOrd = f.order(offer.id(), 2);
-                var bankPay = f.pay.create(BUYER, f.key(), new Commands.PaymentCreate(lateOrd.id(), "BANK"));
+                var bankPay = f.pay.create(BUYER, f.key(), new ScalarRequests.PaymentCreate(lateOrd.id(), "BANK"));
                 eq(f.get(InventoryItem.class, offer.id()).available(), 8);
                 eq(f.get(InventoryItem.class, offer.id()).reserved(), 2);
 
@@ -761,7 +769,7 @@ public final class MySqlVerification {
                 eq(f.get(InventoryItem.class, offer.id()).reserved(), 0);
 
                 java.time.Instant wireArrivedAt = lateOrd.createdAt().plusSeconds(1800);
-                var claimed = f.pay.claimBank(FINANCE, f.key(), new Commands.BankClaim(
+                var claimed = f.pay.claimBank(FINANCE, f.key(), new ScalarRequests.BankClaim(
                         lateOrd.id(), "MY_BANK_CLAIM_" + prefix, lateOrd.totalCents(), lateOrd.payeeRef(),
                         wireArrivedAt, "MySQL公户无水单实收到账"));
                 eq(claimed.state(), "SUCCEEDED");
@@ -775,17 +783,17 @@ public final class MySqlVerification {
                 eq(f.get(InventoryItem.class, offer.id()).reserved(), 0);
 
                 var lateRef = f.after.resolveLatePayment(FINANCE, f.key(),
-                        new Commands.LatePaymentRefund(lateOrd.id(), "MySQL逾期无水单公户到账原路冲正"));
+                        new ScalarRequests.LatePaymentRefund(lateOrd.id(), "MySQL逾期无水单公户到账原路冲正"));
                 eq(lateRef.id(), "late_" + lateOrd.id());
                 reject("MAKER_CHECKER_REQUIRED", () -> f.after.confirmRefund(FINANCE, f.key(),
-                        new Commands.RefundConfirm(lateRef.id(), "MY_LATE_SELF_" + prefix, lateRef.amountCents(),
+                        new ScalarRequests.RefundConfirm(lateRef.id(), "MY_LATE_SELF_" + prefix, lateRef.amountCents(),
                                 f.time.instant())));
 
                 // Bank refunded at 2026-11-26T23:59:20+08:00 (15:59:20Z), confirmed at 2026-11-27T00:06:00+08:00 (16:06:00Z)
                 java.time.Instant bankRefundedAt = java.time.OffsetDateTime.parse("2026-11-26T23:59:20+08:00")
                         .toInstant();
                 f.time.value = java.time.OffsetDateTime.parse("2026-11-27T00:06:00+08:00").toInstant();
-                var refConfirmed = f.after.confirmRefund(FINANCE_CHECKER, f.key(), new Commands.RefundConfirm(
+                var refConfirmed = f.after.confirmRefund(FINANCE_CHECKER, f.key(), new ScalarRequests.RefundConfirm(
                         lateRef.id(), "MY_BANK_REF_" + prefix, lateRef.amountCents(), bankRefundedAt));
                 eq(refConfirmed.state(), "SUCCEEDED");
                 eq(refConfirmed.providerRefundedAt(), bankRefundedAt);
@@ -803,7 +811,7 @@ public final class MySqlVerification {
                 java.time.Instant winStart = java.time.Instant.parse("2026-12-01T00:00:00Z");
                 java.time.Instant winEnd = java.time.Instant.parse("2026-12-02T00:00:00Z");
                 String reconPayee = "payee_mysql_5k_" + prefix;
-                var rows5k = new ArrayList<Commands.StatementRow>(5_000);
+                var rows5k = new ArrayList<ScalarRequests.StatementRow>(5_000);
 
                 for (int batch = 0; batch < 9; batch++) {
                     final int b = batch;
@@ -831,18 +839,19 @@ public final class MySqlVerification {
                 }
                 for (int idx = 0; idx < 4_500; idx++) {
                     String txNo = String.format("MY5K_TX_%s_%04d", prefix, idx);
-                    rows5k.add(new Commands.StatementRow(txNo, 10_000L + idx, 0, "PAYMENT", "BANK", reconPayee, null,
-                            winStart.plusSeconds(60 + idx)));
+                    rows5k.add(
+                            new ScalarRequests.StatementRow(txNo, 10_000L + idx, 0, "PAYMENT", "BANK", reconPayee, null,
+                                    winStart.plusSeconds(60 + idx)));
                 }
                 for (int idx = 0; idx < 500; idx++) {
                     String txNo = String.format("MY5K_TX_%s_%04d", prefix, idx);
                     String rfNo = String.format("MY5K_RF_%s_%04d", prefix, idx);
-                    rows5k.add(new Commands.StatementRow(txNo, 0, 2_000L, "REFUND", "BANK", reconPayee, rfNo,
+                    rows5k.add(new ScalarRequests.StatementRow(txNo, 0, 2_000L, "REFUND", "BANK", reconPayee, rfNo,
                             winStart.plusSeconds(40_000 + idx)));
                 }
                 eq(rows5k.size(), 5_000);
 
-                var recon5k = f.reconciliation.reconcile(FINANCE, f.key(), new Commands.Reconcile(
+                var recon5k = f.reconciliation.reconcile(FINANCE, f.key(), new ScalarRequests.Reconcile(
                         f.merchant.id(), "MYSQL-5K-" + prefix, rows5k, winStart, winEnd, "BANK", reconPayee));
                 eq(recon5k.status(), "MATCHED");
                 eq(recon5k.comparedPayments(), 4_500);
