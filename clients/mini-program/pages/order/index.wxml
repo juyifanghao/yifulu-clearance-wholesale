@@ -39,9 +39,9 @@
     </view>
 
     <view wx:if="{{pickup}}" class="code-panel">
-      <view style="font-weight:700;font-size:28rpx">提货码</view>
+      <view style="font-weight:700;font-size:28rpx">包裹 {{pickupParcel}} 提货码</view>
       <view class="code-num">{{pickup}}</view>
-      <view class="muted">到店出示即可提货</view>
+      <view class="muted">到店出示后，请与门店核对本次交付数量</view>
       <view style="margin-top:14rpx">
         <text class="copy-pill" style="margin-left:0" bindtap="copyPickupCode">复制</text>
       </view>
@@ -110,7 +110,7 @@
       </block>
       <text wx:if="{{item.awaitingRefundReview}}">部分商品的历史退款正在核实包裹归属</text>
       <button wx:if="{{item.canReceive}}" class="primary" data-id="{{item.id}}" bindtap="receive" disabled="{{busy}}">确认收货</button>
-      <button wx:if="{{item.method === 'PICKUP' && item.state === 'READY'}}" class="primary" data-id="{{item.id}}" bindtap="code" disabled="{{busy}}">查看提货码</button>
+      <button wx:if="{{item.isPickup && item.state === 'READY' && item.pickupQty > 0}}" class="primary" data-id="{{item.id}}" bindtap="code" disabled="{{busy}}">待核销 {{item.pickupQty}} 件 · 查看提货码</button>
     </view>
 
     <view class="card">

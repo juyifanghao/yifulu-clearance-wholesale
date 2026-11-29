@@ -439,27 +439,54 @@ public final class ResourceQueryService {
         }
         var orders = tx.findAll(TradeOrder.class, orderIds);
         var refunds = tx.findAll(RefundOrder.class, refundIds);
+        var shipmentsByOrder = new HashMap<String, List<Shipment>>();
+        var openCasesByOrder = new HashMap<String, List<AfterSalesCase>>();
         var canSeeRawOrderByMerchant = new HashMap<String, Boolean>();
+        var stockReviewById = new HashMap<String, Map<String, Object>>();
         var enriched = new ArrayList<Object>(cases.size());
         for (var as : cases) {
             var row = recordToMap(as);
             var order = orders.get(as.orderId());
             var options = new TreeMap<String, Map<String, Integer>>();
-            if (platform && order != null && order.refundBudget().pendingAttribution().containsKey(as.id())
+            boolean independentReviewer = platform && order != null
                     && order.merchantId().equals(as.merchantId())
                     && order.ownerId().equals(as.ownerId()) && !as.ownerId().equals(actor.userId())
                     && !caseSupport.isMerchantMember(tx, actor, as.merchantId())
-                    && caseSupport.hasPlatformPermission(tx, actor, "platform.aftersales.decide")) {
-                var shipments = OrderShipments.list(tx, order);
-                for (var pending : order.refundBudget().pendingAttribution().get(as.id()).entrySet()) {
-                    String line = pending.getKey();
-                    var limits = HistoricalRefundAllocation.capacities(order, line, shipments);
-                    limits.replaceAll((source, capacity) -> Math.min(capacity, pending.getValue().possible(source)));
-                    limits.values().removeIf(capacity -> capacity <= 0);
-                    options.put(line, limits);
-                }
+                    && caseSupport.hasPlatformPermission(tx, actor, "platform.aftersales.decide");
+            if (independentReviewer && order.refundBudget().pendingAttribution().containsKey(as.id())) {
+                var sourceOrder = order;
+                var shipments = shipmentsByOrder.computeIfAbsent(order.id(),
+                        id -> OrderShipments.list(tx, sourceOrder));
+                var active = openCasesByOrder.computeIfAbsent(order.id(),
+                        id -> AfterSalesCases.listOpenCasesForOrder(tx, sourceOrder));
+                for (String line : order.refundBudget().pendingAttribution().get(as.id()).keySet())
+                    options.put(line, HistoricalRefundAllocation.options(order, line, shipments, active, as.id()));
             }
             row.put("_refundSourceOptions", options);
+            if (independentReviewer && as.legacyRestockSource() && order.scene().equals("CLEARANCE")) {
+                var reviews = new TreeMap<String, Map<String, Object>>();
+                for (String lineId : as.allocation().quantities().keySet()) {
+                    var stockId = order.line(lineId).stockId();
+                    var review = stockReviewById.computeIfAbsent(stockId, id -> {
+                        var stock = tx.get(InventoryItem.class, id);
+                        if (!stock.merchantId().equals(as.merchantId()))
+                            return Map.of();
+                        boolean required = LegacyStockReview.legacyStockReviewRequired(tx, stock);
+                        var count = stock.legacyStocktake();
+                        if (!required && count == null)
+                            return Map.of();
+                        return Map.of("stockId", id, "version", stock.version(), "countRequired", required,
+                                "onHand", stock.onHand(), "reserved", stock.reserved(),
+                                "releaseLimit",
+                                count == null ? 0 : Math.min(count.releaseLimit(), stock.frozenLegacyRestockQuota()),
+                                "pendingOrders",
+                                count == null ? List.of() : count.pendingOrders().stream().sorted().toList());
+                    });
+                    if (!review.isEmpty())
+                        reviews.put(lineId, review);
+                }
+                row.put("_legacyStockReviews", reviews);
+            }
             if (order != null) {
                 boolean merchantReader = canSeeRawOrderByMerchant.computeIfAbsent(order.merchantId(),
                         merchantId -> caseSupport.hasMerchantAny(tx, actor, merchantId,

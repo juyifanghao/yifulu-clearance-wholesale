@@ -1,0 +1,245 @@
+package com.yifulu.market.cases;
+
+import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
+import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
+import com.yifulu.market.domain.inventory.model.aggregate.StockReservation;
+import com.yifulu.market.domain.operations.model.aggregate.Records.ReviewRecord;
+import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
+import com.yifulu.market.domain.shared.*;
+import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
+import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
+import java.util.*;
+import java.util.function.Consumer;
+import static com.yifulu.market.types.BusinessException.require;
+
+/** Historical grants had order-line quantities, but positive adjustments had no source-unit identity. */
+public final class LegacyStockReview {
+    private LegacyStockReview() {
+    }
+
+    private static <T extends Aggregate> void visitPages(ReadRepository tx, Class<T> type, String merchant,
+            String state, Consumer<List<T>> visitor) {
+        String cursor = null;
+        do {
+            var rows = tx.query(type, new Repository.Query(null, merchant, state, cursor, 200));
+            if (!rows.isEmpty()) visitor.accept(rows);
+            cursor = rows.size() == 200 ? rows.get(rows.size() - 1).id() : null;
+        } while (cursor != null);
+    }
+
+    public static boolean legacyStockReviewRequired(ReadRepository tx, InventoryItem item) {
+        if (item.replenishable() || !item.legacySnapshot()) return false;
+        if (item.legacyStocktake() != null) return item.legacyStocktake().shortage();
+        return pausedStockIds(tx, List.of(item)).contains(item.id());
+    }
+
+    /** Uses the caller's read snapshot. Only unresolved legacy stock on this page needs historical evidence. */
+    public static Set<String> pausedStockIds(ReadRepository tx, Collection<InventoryItem> items) {
+        var paused = new HashSet<String>();
+        var unresolved = new HashMap<String, List<InventoryItem>>();
+        for (var item : items) {
+            if (item.replenishable() || !item.legacySnapshot()) continue;
+            if (item.legacyStocktake() == null)
+                unresolved.computeIfAbsent(item.merchantId(), ignored -> new ArrayList<>()).add(item);
+            else if (item.legacyStocktake().shortage())
+                paused.add(item.id());
+        }
+        unresolved.forEach((merchant, stocks) -> {
+            var histories = new HashMap<String, HistoricalGrants>();
+            for (var item : stocks) histories.put(item.id(), new HistoricalGrants());
+            loadMerchantHistory(tx, merchant, histories);
+            for (var item : stocks)
+                if (histories.get(item.id()).requiresReview(item)) paused.add(item.id());
+        });
+        return Set.copyOf(paused);
+    }
+
+    private static void loadMerchantHistory(ReadRepository tx, String merchant, Map<String, HistoricalGrants> histories) {
+        visitPages(tx, AfterSalesCase.class, merchant, "REFUNDED", sources -> {
+            var refunds = tx.findAll(RefundOrder.class, sources.stream().map(source -> "refund_" + source.id()).toList());
+            var confirmed = sources.stream().filter(source -> {
+                var refund = refunds.get("refund_" + source.id());
+                return refund != null && refund.state().equals("SUCCEEDED") && source.id().equals(refund.afterSalesId())
+                        && source.orderId().equals(refund.orderId()) && merchant.equals(refund.merchantId());
+            }).toList();
+            var orders = tx.findAll(TradeOrder.class, confirmed.stream().map(AfterSalesCase::orderId).toList());
+            for (var source : confirmed) {
+                var order = orders.get(source.orderId());
+                require(order != null, "NOT_FOUND");
+                if (!order.scene().equals("CLEARANCE") || !merchant.equals(order.merchantId())) continue;
+                source.allocation().quantities().forEach((line, quantity) -> {
+                    var history = histories.get(order.line(line).stockId());
+                    if (history != null) history.record(source, order, line, quantity);
+                });
+            }
+        });
+        if (histories.values().stream().noneMatch(history -> history.possiblyKept || history.kept > 0)) return;
+        visitPages(tx, ReviewRecord.class, merchant, "LEGACY_RESTOCK_UNIT_VERIFIED", reviews -> {
+            for (var review : reviews) {
+                var history = histories.get(review.targetId());
+                if (history != null && review.targetType().equals("InventoryItem")) history.verified++;
+            }
+        });
+        var keptStocks = new HashSet<String>();
+        histories.forEach((id, history) -> { if (history.kept > 0) keptStocks.add(id); });
+        if (keptStocks.isEmpty()) return;
+        visitPages(tx, StockReservation.class, merchant, "CONFIRMED", holds -> {
+            var orderIds = holds.stream().filter(hold -> !Collections.disjoint(hold.quantities().keySet(), keptStocks))
+                    .map(StockReservation::id).toList();
+            var orders = tx.findAll(TradeOrder.class, orderIds);
+            for (var hold : holds) {
+                if (Collections.disjoint(hold.quantities().keySet(), keptStocks)) continue;
+                var order = orders.get(hold.id());
+                require(order != null, "NOT_FOUND");
+                for (var line : order.lines()) {
+                    if (keptStocks.contains(line.stockId()) && hold.quantities().containsKey(line.stockId()))
+                        histories.get(line.stockId()).nonRefunded += line.quantity()
+                                - order.refundBudget().paidQty().getOrDefault(line.lineId(), 0);
+                }
+            }
+        });
+    }
+
+    private static final class HistoricalGrants {
+        long granted;
+        long verified;
+        long nonRefunded;
+        long kept;
+        boolean possiblyKept;
+
+        void record(AfterSalesCase source, TradeOrder order, String line, int quantity) {
+            boolean refundOnly = source.type().equals("REFUND_ONLY");
+            if (source.legacyRestockSource()) {
+                granted += quantity;
+                if (refundOnly && order.shipped().getOrDefault(line, 0) > 0
+                        && order.refundBudget().paidQty().getOrDefault(line, 0)
+                                > order.refundBudget().unshippedRefundedQty().getOrDefault(line, 0))
+                    possiblyKept = true;
+            }
+            if (refundOnly) {
+                var target = source.refundTarget();
+                if (order.received().getOrDefault(line, 0) == order.line(line).quantity()) kept += quantity;
+                else if (target != null)
+                    kept += target.postReceipt().getOrDefault(line, 0) + target.inTransit().getOrDefault(line, 0);
+            }
+        }
+
+        boolean requiresReview(InventoryItem item) {
+            // Spent credits leave no balance. Confirmed sales minus refunds plus proven kept goods
+            // gives a lower bound for sold after subtracting independently verified returns.
+            return (kept > 0 && nonRefunded + kept - verified > item.sold())
+                    || (possiblyKept && granted > item.frozenLegacyRestockQuota() + verified);
+        }
+    }
+
+    public static int legacyRestockReleaseLimit(ReadRepository tx, InventoryItem item) {
+        if (legacyStockReviewRequired(tx, item))
+            return 0;
+        var count = item.legacyStocktake();
+        return count == null
+                ? item.frozenLegacyRestockQuota()
+                : Math.min(item.frozenLegacyRestockQuota(), count.releaseLimit());
+    }
+
+    static void requireSaleAllowed(ReadRepository tx, InventoryItem item) {
+        require(!legacyStockReviewRequired(tx, item), "LEGACY_STOCK_REVIEW_REQUIRED");
+    }
+
+    private static boolean openLine(TradeOrder order, String stockId) {
+        return Set.of("PENDING_PAYMENT", "CLOSING", "ACTIVE").contains(order.state())
+                && order.lines().stream()
+                        .anyMatch(line -> line.stockId().equals(stockId)
+                                && line.quantity() > (long) order.received().getOrDefault(line.lineId(), 0)
+                                        + order.refundBudget().unshippedRefundedQty().getOrDefault(line.lineId(), 0)
+                                        + order.refundBudget().inTransitRefundedQty().getOrDefault(line.lineId(), 0));
+    }
+
+    private static boolean requiresOrderReview(ReadRepository tx, TradeOrder order, InventoryItem item) {
+        if (!openLine(order, item.id()))
+            return false;
+        var count = item.legacyStocktake();
+        return count == null ? legacyStockReviewRequired(tx, item) : count.pendingOrders().contains(order.id());
+    }
+
+    public static boolean legacyFulfillmentReviewRequired(ReadRepository tx, TradeOrder order, Set<String> stockIds) {
+        if (!order.scene().equals("CLEARANCE"))
+            return false;
+        return stockIds.stream().anyMatch(id -> requiresOrderReview(tx, order, tx.get(InventoryItem.class, id)));
+    }
+
+    public static void requireFulfillmentAllowed(Repository tx, TradeOrder order, Set<String> stockIds) {
+        if (!order.scene().equals("CLEARANCE"))
+            return;
+        for (String id : new TreeSet<>(stockIds))
+            require(!requiresOrderReview(tx, order, tx.getForUpdate(InventoryItem.class, id)),
+                    "LEGACY_FULFILLMENT_REVIEW_REQUIRED");
+    }
+
+    static int warehouseDemand(TradeOrder order, String stockId) {
+        int total = 0;
+        for (var line : order.lines()) {
+            if (!line.stockId().equals(stockId))
+                continue;
+            String id = line.lineId();
+            boolean pickup = order.delivery().method() == DeliveryMethod.PICKUP;
+            int leftWarehouse = (pickup ? order.received() : order.shipped()).getOrDefault(id, 0);
+            total = Math.addExact(total, Math.max(0, line.quantity() - leftWarehouse
+                    - order.refundBudget().unshippedRefundedQty().getOrDefault(id, 0)
+                    - (pickup ? order.refundBudget().inTransitRefundedQty().getOrDefault(id, 0) : 0)));
+        }
+        return total;
+    }
+
+    static void requireIndependentCounter(ReadRepository tx, InventoryItem stock, String operator) {
+        String cursor = null;
+        do {
+            var ownOrders = tx.query(TradeOrder.class,
+                    new Repository.Query(operator, stock.merchantId(), null, cursor, 200));
+            for (var order : ownOrders)
+                require(order.lines().stream().noneMatch(line -> line.stockId().equals(stock.id())),
+                        "SELF_ARBITRATION_FORBIDDEN");
+            cursor = ownOrders.size() == 200 ? ownOrders.get(ownOrders.size() - 1).id() : null;
+        } while (cursor != null);
+    }
+
+    static InventoryItem count(ReadRepository tx, InventoryItem item, int countedOnHand) {
+        require(countedOnHand >= 0 && countedOnHand <= 1_000_000, "INVALID_STOCK_COUNT");
+        var prior = item.legacyStocktake();
+        require(prior != null || legacyStockReviewRequired(tx, item), "NO_LEGACY_STOCK_REVIEW");
+        var pending = new TreeSet<String>();
+        long[] paidAtWarehouse = {0};
+        long[] pendingDemand = {0};
+        var currentOrders = new TreeSet<String>();
+        visitPages(tx, TradeOrder.class, item.merchantId(), null, orders -> orders.forEach(order -> {
+            if (!order.scene().equals("CLEARANCE") || !openLine(order, item.id()))
+                return;
+            currentOrders.add(order.id());
+            int needed = warehouseDemand(order, item.id());
+            if (prior == null || prior.pendingOrders().contains(order.id())) {
+                pending.add(order.id());
+                pendingDemand[0] += needed;
+            }
+            if (order.paymentState().equals("PAID"))
+                paidAtWarehouse[0] += needed;
+        }));
+        int unsold = (int) Math.max(0, countedOnHand - paidAtWarehouse[0]);
+        boolean shortage = countedOnHand < paidAtWarehouse[0] + item.reserved();
+        // reserved is already inside onHand.
+        // Assign uncommitted physical units to outstanding, independently earned intake credits first.
+        // Otherwise a phantom onHand and a still-usable credit could count the very same unit twice.
+        int corrected = Math.max(item.reserved(), Math.min(item.onHand(), unsold - item.refundRestockQuota()));
+        int limit = shortage
+                ? 0
+                : Math.min(item.frozenLegacyRestockQuota(),
+                        Math.max(0, unsold - corrected - item.refundRestockQuota()));
+        long commitments = paidAtWarehouse[0] + item.reserved();
+        if (shortage) {
+            pending.addAll(currentOrders);
+            pendingDemand[0] = commitments;
+        }
+        int orderCapacity = (int) Math.max(0, Math.min(pendingDemand[0],
+                countedOnHand - (commitments - pendingDemand[0]) - (corrected - item.reserved())));
+        return item.recordStocktake(corrected,
+                new InventoryItem.LegacyStocktake(shortage, limit, orderCapacity, pending));
+    }
+}

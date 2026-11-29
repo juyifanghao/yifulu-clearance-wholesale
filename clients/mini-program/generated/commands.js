@@ -22,6 +22,8 @@ const ALL = Object.freeze([
   "finance.reconcile",
   "identity.deleteAccount",
   "inventory.adjust",
+  "inventory.recordLegacyStocktake",
+  "inventory.verifyLegacyFulfillment",
   "inventory.verifyLegacyRestockUnit",
   "invoice.issue",
   "invoice.markRedFlushed",

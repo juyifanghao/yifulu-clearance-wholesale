@@ -125,6 +125,8 @@ const MESSAGES = {
   PICKUP_ALREADY_USED_OR_UNAVAILABLE: "该提货码已完成核销",
   PICKUP_REQUIRES_HANDOVER: "门店自提订单请到店出示提货码核销提货",
   AFTERSALES_BLOCKS_HANDOVER: "订单存在处理中的售后，暂不可核销提货",
+  LEGACY_FULFILLMENT_REVIEW_REQUIRED: "此清仓订单正在人工核实库存，暂不能交付",
+  LEGACY_STOCK_REVIEW_REQUIRED: "此清仓批次正在盘点，暂停售卖",
   INVOICE_SELF_OPERATED_ONLY: "仅平台自营订单支持在线申请电子发票",
   ORDER_NOT_INVOICABLE: "当前订单状态暂不支持申请开票",
   REFUND_IN_PROGRESS_BLOCKS_INVOICE: "订单存在处理中的退款，退款完成后可申请开票",

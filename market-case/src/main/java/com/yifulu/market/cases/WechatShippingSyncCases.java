@@ -124,26 +124,21 @@ public final class WechatShippingSyncCases {
                 skipped++;
                 continue;
             }
+            WechatShippingPort.UploadResult result = null;
             try {
-                var result = port.upload(prepared.command());
+                result = port.upload(prepared.command());
                 if (result.accepted()) {
+                    String traceId = result.providerTraceId();
                     boolean applied = caseSupport.uow.transact(tx -> {
                         var order = tx.getForUpdate(TradeOrder.class, item.orderId());
                         var current = tx.getForUpdate(WechatShippingSync.class, item.id());
                         if (current.version() != prepared.version()) {
-                            boolean staleTracking = !current.trackingNo().equals(prepared.command().trackingNo())
-                                    || !current.expressCompany().equals(prepared.command().expressCompany());
-                            boolean staleCompletion = !prepared.command().allDelivered() && goodsDispatched(order)
-                                    && siblingsSynced(tx, OrderShipments.list(tx, order), current.shipmentId());
-                            if ((staleTracking || staleCompletion)
-                                    && Set.of("PENDING", "FAILED", "SYNCED").contains(current.state()))
-                                tx.save(current.updateCorrectedTracking(current.expressCompany(), current.trackingNo(),
-                                        caseSupport.now()), current.version());
+                            requeueStaleReport(tx, order, current, prepared.command());
                             return false;
                         }
                         if (!Set.of("PENDING", "FAILED").contains(current.state()))
                             return false;
-                        var next = current.markSynced(result.providerTraceId(), caseSupport.now(),
+                        var next = current.markSynced(traceId, caseSupport.now(),
                                 prepared.command().splitDelivery());
                         tx.save(next, current.version());
                         caseSupport.emit(tx, SYSTEM, "WechatShippingSynced", next);
@@ -160,15 +155,14 @@ public final class WechatShippingSyncCases {
                     else
                         skipped++;
                 } else {
-                    if (recordFailure(item.id(), prepared.version(),
-                            "WECHAT_ERR_" + result.errCode() + ":" + result.errMsg()))
+                    if (recordFailure(item, prepared, "WECHAT_ERR_" + result.errCode() + ":" + result.errMsg(), false))
                         failed++;
                     else
                         skipped++;
                 }
             } catch (RuntimeException error) {
                 String code = error instanceof BusinessException be ? be.code() : error.getClass().getSimpleName();
-                if (recordFailure(item.id(), prepared.version(), code))
+                if (recordFailure(item, prepared, code, result == null || result.accepted()))
                     failed++;
                 else
                     skipped++;
@@ -257,13 +251,9 @@ public final class WechatShippingSyncCases {
         if (itemDesc.length() > 120)
             itemDesc = itemDesc.substring(0, 120);
         String maskedPhone = maskPhone(order.delivery().phone());
-        long attemptedVersion = sync.version();
-        if (splitDelivery && !sync.reportedSplitDelivery()) {
-            var started = sync.beginSplitDelivery(caseSupport.now());
-            tx.save(started, sync.version());
-            attemptedVersion = started.version();
-        }
-        return new PreparedUpload(attemptedVersion, new WechatShippingPort.UploadCommand(
+        var started = sync.beginUpload(splitDelivery, caseSupport.now());
+        tx.save(started, sync.version());
+        return new PreparedUpload(started.version(), new WechatShippingPort.UploadCommand(
                 order.id(), sync.shipmentId(), sync.transactionId(), payerOpenId,
                 sync.logisticsType(), sync.expressCompany(), sync.trackingNo(),
                 itemDesc, maskedPhone, allDelivered, splitDelivery, caseSupport.now()));
@@ -275,10 +265,30 @@ public final class WechatShippingSyncCases {
                         .map(other -> other.state().equals("SYNCED")).orElse(false));
     }
 
-    private boolean recordFailure(String syncId, long attemptedVersion, String error) {
+    private void requeueStaleReport(Repository tx, TradeOrder order, WechatShippingSync current,
+            WechatShippingPort.UploadCommand sent) {
+        if (!Set.of("PENDING", "FAILED", "SYNCED").contains(current.state()))
+            return;
+        if (!current.trackingNo().equals(sent.trackingNo()) || !current.expressCompany().equals(sent.expressCompany())
+                || !sent.allDelivered() && goodsDispatched(order)
+                        && siblingsSynced(tx, OrderShipments.list(tx, order), current.shipmentId())) {
+            tx.save(current.updateCorrectedTracking(current.expressCompany(), current.trackingNo(), caseSupport.now()),
+                    current.version());
+        }
+    }
+
+    private boolean recordFailure(WechatShippingSync item, PreparedUpload prepared, String error,
+            boolean possiblyAccepted) {
         return caseSupport.uow.transact(tx -> {
-            var current = tx.getForUpdate(WechatShippingSync.class, syncId);
-            if (current.version() != attemptedVersion || !Set.of("PENDING", "FAILED").contains(current.state()))
+            var order = possiblyAccepted ? tx.getForUpdate(TradeOrder.class, item.orderId()) : null;
+            var current = tx.getForUpdate(WechatShippingSync.class, item.id());
+            if (current.version() != prepared.version()) {
+                // A lost reply can follow a channel write, just like a delayed successful reply.
+                if (possiblyAccepted)
+                    requeueStaleReport(tx, order, current, prepared.command());
+                return false;
+            }
+            if (!Set.of("PENDING", "FAILED").contains(current.state()))
                 return false;
             var next = current.markFailed(error, caseSupport.now());
             tx.save(next, current.version());

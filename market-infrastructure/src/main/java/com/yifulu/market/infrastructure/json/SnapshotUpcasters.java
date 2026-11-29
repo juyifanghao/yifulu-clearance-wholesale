@@ -39,6 +39,10 @@ public final class SnapshotUpcasters {
                 .register(ClearanceLot.class, clearWarehouseResiduals())
                 .register(InventoryItem.class, defaultField("refundRestockQuota", Integer.valueOf(0)))
                 .register(InventoryItem.class, map -> {
+                    if (Boolean.FALSE.equals(map.get("replenishable"))
+                            && (!map.containsKey("legacySnapshot") || !map.containsKey("frozenLegacyRestockQuota"))) {
+                        map.put("legacySnapshot", true);
+                    }
                     if (!map.containsKey("frozenLegacyRestockQuota")
                             && Boolean.FALSE.equals(map.get("replenishable"))) {
                         map.put("frozenLegacyRestockQuota", map.get("refundRestockQuota"));

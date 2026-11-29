@@ -108,13 +108,28 @@ public record Shipment(String id, long version, String ownerId, String merchantI
                 dispatchId, trackingSource, carrierCode, externalShipmentNo, trackingCorrectionCount, previousCarrier,
                 previousTrackingNo, refunds);
     }
-    public Shipment handover(String hash, Instant now) {
+    /** READY parcels can already have a receipt for the undisputed part of the batch. */
+    public Map<String, Integer> outstandingPickupQuantities() {
+        var outstanding = new TreeMap<String, Integer>();
+        quantities.forEach((line, qty) -> {
+            int remaining = qty - received.getOrDefault(line, 0);
+            if (remaining > 0)
+                outstanding.put(line, remaining);
+        });
+        return outstanding;
+    }
+    public Shipment handover(Map<String, Integer> delta, Instant now) {
         require(method == DeliveryMethod.PICKUP && state.equals("READY"), "PICKUP_ALREADY_USED_OR_UNAVAILABLE");
         require(now.isBefore(pickupExpiresAt), "PICKUP_CODE_EXPIRED");
-        require(java.security.MessageDigest.isEqual(pickupHash.getBytes(java.nio.charset.StandardCharsets.UTF_8),
-                hash.getBytes(java.nio.charset.StandardCharsets.UTF_8)), "INVALID_PICKUP_CODE");
-        return new Shipment(id, version + 1, ownerId, merchantId, orderId, method, quantities, quantities, carrier,
-                trackingNo, pickupLocation, pickupExpiresAt, pickupHash, "RECEIVED",
+        require(!delta.isEmpty(), "OVER_RECEIPT");
+        var next = new TreeMap<>(received);
+        delta.forEach((line, count) -> {
+            int prior = received.getOrDefault(line, 0);
+            require(count != null && count > 0 && count <= quantities.getOrDefault(line, 0) - prior, "OVER_RECEIPT");
+            next.put(line, prior + count);
+        });
+        return new Shipment(id, version + 1, ownerId, merchantId, orderId, method, quantities, next, carrier,
+                trackingNo, pickupLocation, pickupExpiresAt, pickupHash, next.equals(quantities) ? "RECEIVED" : "READY",
                 fulfillmentMode, supplierId, dispatchId, trackingSource, carrierCode, externalShipmentNo,
                 trackingCorrectionCount, previousCarrier, previousTrackingNo);
     }
@@ -127,7 +142,7 @@ public record Shipment(String id, long version, String ownerId, String merchantI
                 dispatchId, trackingSource, carrierCode, externalShipmentNo, trackingCorrectionCount, previousCarrier,
                 previousTrackingNo);
     }
-    /** 未核销的待自提包裹因售后退款扣减待提件数；全部退完时作废为 CANCELLED 并清空提货哈希。 */
+    /** 退款只扣未交接数量。已有核销的包裹在剩余件数退完时保留实际交接记录。 */
     public Shipment reduceOrCancelReadyPickup(Map<String, Integer> cancelledQty) {
         require(method == DeliveryMethod.PICKUP && state.equals("READY"), "PICKUP_ALREADY_USED_OR_UNAVAILABLE");
         var nextQty = new TreeMap<>(quantities);
@@ -138,7 +153,8 @@ public record Shipment(String id, long version, String ownerId, String merchantI
                 if (cut <= 0)
                     continue;
                 int oldQty = nextQty.getOrDefault(cancelledQuantityEntry.getKey(), 0);
-                require(cut <= oldQty, "SHIPMENT_CANCEL_EXCEEDS_QUANTITY");
+                require(cut <= oldQty - received.getOrDefault(cancelledQuantityEntry.getKey(), 0),
+                        "SHIPMENT_CANCEL_EXCEEDS_QUANTITY");
                 if (cut == oldQty)
                     nextQty.remove(cancelledQuantityEntry.getKey());
                 else
@@ -155,7 +171,8 @@ public record Shipment(String id, long version, String ownerId, String merchantI
                     trackingCorrectionCount, previousCarrier, previousTrackingNo);
         }
         return new Shipment(id, version + 1, ownerId, merchantId, orderId, method, nextQty, received,
-                carrier, trackingNo, pickupLocation, pickupExpiresAt, pickupHash, "READY",
+                carrier, trackingNo, pickupLocation, pickupExpiresAt, pickupHash,
+                nextQty.equals(received) ? "RECEIVED" : "READY",
                 fulfillmentMode, supplierId, dispatchId, trackingSource, carrierCode, externalShipmentNo,
                 trackingCorrectionCount, previousCarrier, previousTrackingNo);
     }

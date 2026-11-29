@@ -14,6 +14,7 @@ import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.domain.trade.model.entity.OrderLine;
 import com.yifulu.market.domain.trade.model.valobj.RefundBudget;
 import com.yifulu.market.domain.trade.service.RefundFulfillmentAllocation;
+import com.yifulu.market.domain.trade.service.RefundSourceCapacity;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
 import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
@@ -420,7 +421,7 @@ public final class AfterSalesCases {
                 : refund.confirmChannel(external, amount, now, effectiveRefundedAt);
         tx.save(payment.refund(next.amountCents()), payment.version());
         TradeOrder updatedOrder;
-        Map<String, Map<String, Integer>> cancelledReadyByShipment = Map.of();
+
         if (refund.afterSalesId() != null) {
             var after = tx.getForUpdate(AfterSalesCase.class, refund.afterSalesId());
             require(after.orderId().equals(order.id()) && after.ownerId().equals(order.ownerId())
@@ -438,16 +439,13 @@ public final class AfterSalesCases {
                     pending = historical.pending();
                     byShipment.putAll(historical.parcels());
                 } else {
-                    fulfillment = RefundFulfillmentAllocation.forRefundOnly(order, target.unshipped(),
-                            readyPickupQuantities(tx, order));
-                    require(fulfillment.unshippedByLine().equals(target.unshipped()), "REFUND_HOLD_MISMATCH");
+                    fulfillment = settleReservedPreReceipt(tx, order, after);
                     fulfillment = new RefundFulfillmentAllocation(fulfillment.unshippedByLine(), target.inTransit(),
                             fulfillment.cancelledPickupByLine(), fulfillment.cancelledByShipment());
                     target.inTransit().forEach((line, quantity) -> byShipment
                             .computeIfAbsent(target.shipmentByLine().get(line), id -> new TreeMap<>())
                             .put(line, quantity));
                 }
-                cancelledReadyByShipment = fulfillment.cancelledByShipment();
             }
             recordReturnAllowance(tx, order, after.type().equals("RETURN_REFUND")
                     ? confirmedQuantities
@@ -464,16 +462,26 @@ public final class AfterSalesCases {
                     }
                 }
             }
-            updatedOrder = order.applyRefund(
-                    order.refundBudget().confirm(after.allocation(), fulfillment.unshippedByLine(),
-                            fulfillment.inTransitByLine()).withPending(after.id(), pending),
-                    fulfillment.cancelledPickupByLine());
-            tx.save(updatedOrder, order.version());
+            var budget = order.refundBudget().confirm(after.allocation(), fulfillment.unshippedByLine(),
+                    fulfillment.inTransitByLine()).withPending(after.id(), pending);
             for (var parcel : byShipment.entrySet()) {
                 var shipment = tx.getForUpdate(Shipment.class, parcel.getKey());
                 require(sameOrder(order, shipment), "INVALID_REFUND_SHIPMENT");
                 tx.save(shipment.refundInTransit(parcel.getValue()), shipment.version());
             }
+            for (var cancelEntry : fulfillment.cancelledByShipment().entrySet()) {
+                var sh = tx.getForUpdate(Shipment.class, cancelEntry.getKey());
+                var updatedSh = sh.reduceOrCancelReadyPickup(cancelEntry.getValue());
+                if (updatedSh != sh) {
+                    tx.save(updatedSh, sh.version());
+                    if (updatedSh.state().equals("CANCELLED")) {
+                        caseSupport.emit(tx, recordingActor, "PickupCancelled", updatedSh);
+                    }
+                }
+            }
+            updatedOrder = applyWithRemainingSources(tx, order, budget, fulfillment.cancelledPickupByLine(),
+                    confirmedQuantities.keySet());
+            tx.save(updatedOrder, order.version());
             var entry = new AfterSalesCase.TimelineEntry(caseSupport.now(), recordingActor.userId(),
                     recordingActor.userId().startsWith("system") ? "SYSTEM" : "PLATFORM", "REFUND_CONFIRMED",
                     "REFUNDED", external);
@@ -489,16 +497,7 @@ public final class AfterSalesCases {
                 inventory.release(hold);
         }
         SupplierDispatchSettlement.onRefund(caseSupport, tx, recordingActor, updatedOrder);
-        for (var cancelEntry : cancelledReadyByShipment.entrySet()) {
-            var sh = tx.getForUpdate(Shipment.class, cancelEntry.getKey());
-            var updatedSh = sh.reduceOrCancelReadyPickup(cancelEntry.getValue());
-            if (updatedSh != sh) {
-                tx.save(updatedSh, sh.version());
-                if (updatedSh.state().equals("CANCELLED")) {
-                    caseSupport.emit(tx, recordingActor, "PickupCancelled", updatedSh);
-                }
-            }
-        }
+
         WechatShippingSyncCases.refreshLastShipmentAfterRefund(tx, order, updatedOrder, now);
         tx.save(next, refund.version());
         tx.findForUpdate(com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest.class,
@@ -537,10 +536,12 @@ public final class AfterSalesCases {
                             "INVALID_ATTRIBUTION_EVIDENCE");
                     boolean parcel = !RefundBudget.RECEIVED.equals(source) && !RefundBudget.UNSHIPPED.equals(source);
                     boolean pickup = parcel && order.delivery().method() == DeliveryMethod.PICKUP;
-                    var capacities = HistoricalRefundAllocation.capacities(order, line, OrderShipments.list(tx, order));
+                    var shipments = OrderShipments.list(tx, order);
+                    var options = HistoricalRefundAllocation.options(order, line, shipments,
+                            listOpenCasesForOrder(tx, order), after.id());
+                    require(quantity <= options.getOrDefault(source, 0), "HISTORICAL_REFUND_QUANTITY_EXCEEDED");
                     var budget = order.refundBudget().attribute(after.id(), line, source, quantity, pickup,
-                            capacities.getOrDefault(source, 0));
-                    var updated = order.applyRefund(budget, pickup ? Map.of(line, quantity) : Map.of());
+                            HistoricalRefundAllocation.physical(order, line, shipments).getOrDefault(source, 0));
                     if (pickup || RefundBudget.UNSHIPPED.equals(source))
                         recordReturnAllowance(tx, order, Map.of(line, quantity));
                     if (parcel) {
@@ -553,6 +554,8 @@ public final class AfterSalesCases {
                         if (revised.state().equals("CANCELLED"))
                             caseSupport.emit(tx, operator, "PickupCancelled", revised);
                     }
+                    var updated = applyWithRemainingSources(tx, order, budget,
+                            pickup ? Map.of(line, quantity) : Map.of(), Set.of(line));
                     tx.save(updated, order.version());
                     SupplierDispatchSettlement.onRefund(caseSupport, tx, operator, updated);
                     WechatShippingSyncCases.refreshLastShipmentAfterRefund(tx, order, updated, caseSupport.now());
@@ -564,6 +567,19 @@ public final class AfterSalesCases {
                     caseSupport.emit(tx, operator, "HistoricalRefundSourceAttributed", revised);
                     return revised;
                 }, (tx, saved) -> authorizeReviewer(tx, operator, tx.get(AfterSalesCase.class, saved.id()), true));
+    }
+
+    private static TradeOrder applyWithRemainingSources(ReadRepository tx, TradeOrder order, RefundBudget budget,
+            Map<String, Integer> cancelled, Set<String> lines) {
+        var updated = order.applyRefund(budget, cancelled);
+        if (budget.pendingAttribution().isEmpty())
+            return updated;
+        var shipments = OrderShipments.list(tx, order);
+        for (String line : lines) {
+            if (budget.pendingQuantity(line) > 0)
+                budget = budget.limitSources(line, HistoricalRefundAllocation.physical(updated, line, shipments));
+        }
+        return budget == updated.refundBudget() ? updated : order.applyRefund(budget, cancelled);
     }
 
     private static boolean sameOrder(TradeOrder order, Shipment shipment) {
@@ -579,6 +595,23 @@ public final class AfterSalesCases {
             require(stock.merchantId().equals(order.merchantId()), "INVALID_REFUND_STOCK");
             tx.save(stock.recordRefundAllowance(quota.getValue()), stock.version());
         }
+    }
+
+    private RefundFulfillmentAllocation settleReservedPreReceipt(ReadRepository tx, TradeOrder order,
+            AfterSalesCase after) {
+        var reserved = after.refundTarget().unshipped();
+        var ready = readyPickupQuantities(tx, order);
+        if (reserved.keySet().stream().noneMatch(line -> order.refundBudget().pendingQuantity(line) > 0)) {
+            var result = RefundFulfillmentAllocation.forRefundOnly(order, reserved, ready);
+            require(result.unshippedByLine().equals(reserved), "REFUND_HOLD_MISMATCH");
+            return result;
+        }
+        var shipments = OrderShipments.list(tx, order);
+        var active = listOpenCasesForOrder(tx, order);
+        var capacities = new TreeMap<String, RefundSourceCapacity>();
+        reserved.keySet().forEach(line -> capacities.put(line,
+                HistoricalRefundAllocation.capacity(order, line, shipments, active, after.id())));
+        return RefundFulfillmentAllocation.forReservedPreReceipt(order, reserved, ready, capacities);
     }
 
     private Map<String, Map<String, Integer>> readyPickupQuantities(ReadRepository tx, TradeOrder order) {
@@ -603,14 +636,16 @@ public final class AfterSalesCases {
         readyShipments.forEach(shipment -> expiryByShipment.put(shipment.id(), shipment.pickupExpiresAt()));
         var quantitiesByShipment = new TreeMap<String, Map<String, Integer>>(
                 Comparator.comparing((String id) -> expiryByShipment.get(id)).thenComparing(Comparator.naturalOrder()));
-        readyShipments.forEach(shipment -> quantitiesByShipment.put(shipment.id(), shipment.quantities()));
+        readyShipments
+                .forEach(shipment -> quantitiesByShipment.put(shipment.id(), shipment.outstandingPickupQuantities()));
         return quantitiesByShipment;
     }
-    private List<AfterSalesCase> listOpenCasesForOrder(ReadRepository tx, TradeOrder order) {
+    static List<AfterSalesCase> listOpenCasesForOrder(ReadRepository tx, TradeOrder order) {
         var result = new ArrayList<AfterSalesCase>();
         String cursor = null;
         do {
-            var page = tx.query(AfterSalesCase.class, new Repository.Query(order.ownerId(), null, null, cursor, 100));
+            var page = tx.query(AfterSalesCase.class,
+                    new Repository.Query(order.ownerId(), order.merchantId(), null, cursor, 100));
             for (var ac : page) {
                 if (ac.orderId().equals(order.id()) && !TERMINAL_CASE_STATES.contains(ac.state())) {
                     result.add(ac);

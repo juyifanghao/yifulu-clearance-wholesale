@@ -95,6 +95,10 @@ python tools/check_command_http_matrix.py --reports market-app/target/surefire-r
 
 ### 其他载荷
 
+旧清仓盘点的订单清单仅供持有 `platform.aftersales.decide`、与原售后买卖双方独立的运营人员使用。平台售后查询指定 `enrich=true` 时，`_legacyStockReviews` 按售后行返回库存 ID、版本、在库及预占数量、可核实额度、是否需要实盘和待核订单 ID。买家及商家售后列表不包含此字段。盘点照片、实物标签和判定依据不进入库存命令响应。
+
+运营先在原售后页通过 `inventory.recordLegacyStocktake` 登记仓内实盘总数，再通过 `inventory.verifyLegacyFulfillment` 核实已有订单的实物。两个命令均要求当前库存版本、运营本人上传的售后凭证、核实理由和幂等键。仍有可核实的旧额度时，`inventory.verifyLegacyRestockUnit` 继续按原售后行、件序号及实物标签办理。
+
 - `OutboxEvent.payload` 的历史及现行生产者 `CaseSupport.emit` 写入 `ownerId`，`ReliabilityJobs` 用它定位收件人。ADMIN 的 outbox 列表和详情仅投影这个键，空载荷仍为空对象。
 - 面单适配器 `HTTP_JSON` 从承运商 JSON 信封提取 `printPayload` 字符串，内容可以是 ZPL。模拟器自行编码标签 JSON。面单响应均逐字返回原字符串。微信预支付返回各自签名字段，通知原始报文用于入站验签。证据下载的二进制内容走独立响应。
 - 订单行数量、金额分摊及绑定版本的字典以行或资源标识为键；商品规格、旧成员角色表也使用业务键。字段许可约束值的结构，无法判断业务字符串本身的含义。变更角色授权或增加历史生产者需另外审核。库内快照、命令回执及指纹继续使用原编码路径。

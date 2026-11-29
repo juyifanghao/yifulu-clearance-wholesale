@@ -135,22 +135,7 @@ public record RefundBudget(Map<String, Integer> heldQty, Map<String, Integer> pa
             pending.remove(caseId);
         else
             pending.put(caseId, lines);
-        int available = capacity - count;
-        for (var entry : pending.entrySet()) {
-            var other = entry.getValue().get(line);
-            if (other == null || other.sources().getOrDefault(source, 0) <= available)
-                continue;
-            var candidates = new TreeMap<>(other.sources());
-            if (available == 0)
-                candidates.remove(source);
-            else
-                candidates.put(source, available);
-            require(candidates.values().stream().mapToLong(Integer::longValue).sum() >= other.quantity(),
-                    "HISTORICAL_REFUND_QUANTITY_EXCEEDED");
-            var revised = new TreeMap<>(entry.getValue());
-            revised.put(line, new PendingLine(other.quantity(), candidates));
-            entry.setValue(revised);
-        }
+
         var beforeShipping = new TreeMap<>(unshippedRefundedQty);
         var afterShipping = new TreeMap<>(inTransitRefundedQty);
         if (pickup || UNSHIPPED.equals(source))
@@ -158,7 +143,36 @@ public record RefundBudget(Map<String, Integer> heldQty, Map<String, Integer> pa
         else if (!RECEIVED.equals(source))
             afterShipping.merge(line, count, Math::addExact);
         return new RefundBudget(heldQty, paidQty, heldCents, paidCents, freightHeld, freightPaid,
-                beforeShipping, afterShipping, pending);
+                beforeShipping, afterShipping, pending)
+                .limitSources(line, Map.of(source, capacity - count), Integer.MAX_VALUE);
+    }
+    /** A confirmed delivery/refund changes physical stock. No later allocation can use those units. */
+    public RefundBudget limitSources(String line, Map<String, Integer> physical) {
+        return limitSources(line, physical, 0);
+    }
+    private RefundBudget limitSources(String line, Map<String, Integer> physical, int otherSourceLimit) {
+        var pending = new TreeMap<>(pendingAttribution);
+        boolean changed = false;
+        for (var entry : pending.entrySet()) {
+            var previous = entry.getValue().get(line);
+            if (previous == null)
+                continue;
+            var sources = new TreeMap<>(previous.sources());
+            sources.replaceAll((id, cap) -> Math.min(cap, physical.getOrDefault(id, otherSourceLimit)));
+            sources.values().removeIf(cap -> cap == 0);
+            if (!sources.equals(previous.sources())) {
+                var lines = new TreeMap<>(entry.getValue());
+                require(sources.values().stream().mapToLong(Integer::longValue).sum() >= previous.quantity(),
+                        "HISTORICAL_REFUND_QUANTITY_EXCEEDED");
+                lines.put(line, new PendingLine(previous.quantity(), sources));
+                entry.setValue(lines);
+                changed = true;
+            }
+        }
+        return changed
+                ? new RefundBudget(heldQty, paidQty, heldCents, paidCents, freightHeld, freightPaid,
+                        unshippedRefundedQty, inTransitRefundedQty, pending)
+                : this;
     }
     public long held() {
         return heldCents.values().stream().mapToLong(Long::longValue).sum() + freightHeld;

@@ -248,6 +248,7 @@ export function saleModeLabelOf(mode: string | undefined | null): string {
 
 export function availabilityLabelOf(availability: string | undefined | null): string {
   if (availability === "AVAILABLE") return "现货在售";
+  if (availability === "PAUSED") return "暂停售卖";
   if (availability === "RESERVED") return "已被预订";
   if (availability === "SOLD_OUT") return "已售罄";
   return "现货在售";

@@ -1,9 +1,10 @@
 import { useState, type FormEvent } from "react";
 import { api } from "../services/api";
+import { LegacyStocktakeReview } from "./LegacyStocktakeReview";
 
 type RefundedLine = { id: string; title: string; quantity: number };
 
-export function LegacyRestockReview({ afterSalesId, lines }: { afterSalesId: string; lines: RefundedLine[] }) {
+export function LegacyRestockReview({ afterSalesId, orderId, lines }: { afterSalesId: string; orderId: string; lines: RefundedLine[] }) {
   const [lineId, setLineId] = useState(lines[0].id);
   const [unit, setUnit] = useState("");
   const [tag, setTag] = useState("");
@@ -32,7 +33,7 @@ export function LegacyRestockReview({ afterSalesId, lines }: { afterSalesId: str
     } finally { setBusy(false); }
   }
 
-  return <form className="drawer-sub-section form-grid" onSubmit={submit}>
+  return <><form className="drawer-sub-section form-grid" onSubmit={submit}>
     <h4>逐件核实旧清仓返仓额度</h4>
     <label>原售后商品行<select value={lineId} onChange={event => { setLineId(event.target.value); setUnit(""); }}>
       {lines.map(item => <option key={item.id} value={item.id}>{item.title} · {item.id}</option>)}
@@ -46,5 +47,5 @@ export function LegacyRestockReview({ afterSalesId, lines }: { afterSalesId: str
       onChange={event => setReason(event.target.value)} /></label>
     <button type="submit" disabled={busy || !proof || !tag.trim() || !reason.trim()}>确认释放一个销售单位的额度</button>
     {message && <p role="status">{message}</p>}
-  </form>;
+  </form><LegacyStocktakeReview key={lineId} lineId={lineId} orderId={orderId} afterSalesId={afterSalesId} /></>;
 }

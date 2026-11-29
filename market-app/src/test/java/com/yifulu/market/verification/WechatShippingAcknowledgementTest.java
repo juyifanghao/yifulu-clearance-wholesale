@@ -101,6 +101,87 @@ class WechatShippingAcknowledgementTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
+    void lostOldReplyAfterNewerAcceptanceRepairsOnlyChangedReport(boolean correctTracking) {
+        try (var f = new Fixture()) {
+            var order = f.order(f.offer(1, 1, 8).id(), 2);
+            f.paid(order);
+            var parcel = f.ship(order, 1);
+            var sync = entry(f, parcel);
+            insert(f, sync);
+            var channelTracking = new ArrayList<String>();
+            var provider = new Provider() {
+                @Override
+                public UploadResult upload(UploadCommand command) {
+                    boolean first = uploads.isEmpty();
+                    var reply = super.upload(command);
+                    channelTracking.add(command.trackingNo());
+                    if (first)
+                        throw new IllegalStateException("accepted, reply lost");
+                    return reply;
+                }
+            };
+            var newer = new WechatShippingSyncCases(f.s, provider);
+            String latest = correctTracking ? "SF-NEW" : parcel.trackingNo();
+            provider.duringFirst = old -> {
+                if (correctTracking)
+                    f.fulfill.correctTracking(SELLER, f.key(),
+                            new CorrectTracking(parcel.id(), "顺丰", "SF", latest, "换单"));
+                else
+                    f.time.add(300); // A worker can recover an abandoned upload of the same report.
+                assertEquals(1, newer.sweep().get("synced"));
+            };
+            assertEquals(1, new WechatShippingSyncCases(f.s, provider).sweep().get("skipped"));
+            assertEquals(List.of(latest, parcel.trackingNo()), channelTracking);
+            var afterLoss = f.get(WechatShippingSync.class, sync.id());
+            assertEquals("ack-2", afterLoss.providerTraceId());
+            assertEquals(latest, afterLoss.trackingNo());
+            assertEquals(correctTracking ? "PENDING" : "SYNCED", afterLoss.state());
+            assertEquals(correctTracking ? 1 : 0, newer.sweep().get("synced"));
+            assertEquals(correctTracking ? List.of(latest, parcel.trackingNo(), latest) : List.of(latest, latest),
+                    channelTracking);
+            assertTrue(provider.uploads.stream().allMatch(c -> c.splitDelivery() && !c.allDelivered()));
+            var repaired = f.get(WechatShippingSync.class, sync.id());
+            assertEquals("SYNCED", repaired.state());
+            assertEquals(correctTracking ? "ack-3" : "ack-2", repaired.providerTraceId());
+            assertEquals(Map.of("synced", 0, "skipped", 0, "failed", 0), newer.sweep());
+        }
+    }
+
+    @Test
+    void pendingSiblingAcknowledgedWhileFailedParcelUploadIsInFlightProducesOneFinalReport() {
+        try (var f = new Fixture()) {
+            var order = f.order(f.offer(1, 1, 8).id(), 4);
+            f.paid(order);
+            var first = entry(f, f.ship(order, 2));
+            var second = entry(f, f.ship(order, 2));
+            insert(f, first);
+            f.db.transact(tx -> {
+                tx.save(first.markFailed("prior failure", f.time.instant()), first.version());
+                return null;
+            });
+            f.time.add(10);
+            var provider = new Provider();
+            var workerA = new WechatShippingSyncCases(f.s, provider);
+            var workerB = new WechatShippingSyncCases(f.s, provider);
+            provider.duringFirst = command -> {
+                assertEquals(first.shipmentId(), command.shipmentId());
+                insert(f, second);
+                workerB.sweep(); // Scans PENDING before FAILED while the first partial upload is outstanding.
+            };
+            workerA.sweep();
+            workerA.sweep();
+            assertEquals(1, provider.uploads.stream().filter(WechatShippingPort.UploadCommand::allDelivered).count());
+            assertEquals(List.of(first.shipmentId(), second.shipmentId(), first.shipmentId()),
+                    provider.uploads.stream().map(WechatShippingPort.UploadCommand::shipmentId).toList());
+            assertTrue(provider.uploads.stream().allMatch(WechatShippingPort.UploadCommand::splitDelivery));
+            for (var sync : List.of(first, second))
+                assertEquals("SYNCED", f.get(WechatShippingSync.class, sync.id()).state());
+            assertEquals(Map.of("synced", 0, "skipped", 0, "failed", 0), workerB.sweep());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
     void legacyExpressSnapshotUsesPriorAcceptanceWhenRefundCompletesDelivery(boolean previouslyAccepted) {
         try (var f = new Fixture()) {
             var order = f.order(f.offer(1, 1, 5).id(), 2);

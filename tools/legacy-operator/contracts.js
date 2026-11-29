@@ -105,6 +105,16 @@ window.MARKET_CONTRACTS = {
         "$ref": "#/components/schemas/CommandsStockAdjust"
       }
     },
+    "inventory.recordLegacyStocktake": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsRecordLegacyStocktake"
+      }
+    },
+    "inventory.verifyLegacyFulfillment": {
+      "schema": {
+        "$ref": "#/components/schemas/CommandsVerifyLegacyFulfillment"
+      }
+    },
     "inventory.verifyLegacyRestockUnit": {
       "schema": {
         "$ref": "#/components/schemas/CommandsVerifyLegacyRestockUnit"
@@ -3927,6 +3937,36 @@ window.MARKET_CONTRACTS = {
       ],
       "type": "object"
     },
+    "CommandsRecordLegacyStocktake": {
+      "additionalProperties": false,
+      "properties": {
+        "countedOnHand": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "expectedVersion": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "physicalEvidenceId": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "stockId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "stockId",
+        "expectedVersion",
+        "countedOnHand",
+        "physicalEvidenceId",
+        "reason"
+      ],
+      "type": "object"
+    },
     "CommandsRefundCancel": {
       "additionalProperties": false,
       "properties": {
@@ -4504,6 +4544,35 @@ window.MARKET_CONTRACTS = {
       ],
       "type": "object"
     },
+    "CommandsVerifyLegacyFulfillment": {
+      "additionalProperties": false,
+      "properties": {
+        "expectedVersion": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "orderId": {
+          "type": "string"
+        },
+        "physicalEvidenceId": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "stockId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "stockId",
+        "expectedVersion",
+        "orderId",
+        "physicalEvidenceId",
+        "reason"
+      ],
+      "type": "object"
+    },
     "CommandsVerifyLegacyRestockUnit": {
       "additionalProperties": false,
       "properties": {
@@ -5014,6 +5083,43 @@ window.MARKET_CONTRACTS = {
     "EnrichedAFTER_SALESStaff": {
       "additionalProperties": false,
       "properties": {
+        "_legacyStockReviews": {
+          "additionalProperties": {
+            "additionalProperties": false,
+            "properties": {
+              "countRequired": {
+                "type": "boolean"
+              },
+              "onHand": {
+                "format": "int64",
+                "type": "integer"
+              },
+              "pendingOrders": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "releaseLimit": {
+                "format": "int64",
+                "type": "integer"
+              },
+              "reserved": {
+                "format": "int64",
+                "type": "integer"
+              },
+              "stockId": {
+                "type": "string"
+              },
+              "version": {
+                "format": "int64",
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          },
+          "type": "object"
+        },
         "_order": {
           "anyOf": [
             {

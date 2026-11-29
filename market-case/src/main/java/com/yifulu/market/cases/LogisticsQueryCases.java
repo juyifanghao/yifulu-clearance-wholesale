@@ -145,6 +145,9 @@ public final class LogisticsQueryCases {
                         caseSupport.codec.decode(receipt.resultJson(), WaybillPort.WaybillResult.class));
             }
             context.requireShippable();
+            var stocks = context.order().lines().stream().filter(context::handles)
+                    .map(OrderLine::stockId).collect(java.util.stream.Collectors.toSet());
+            LegacyStockReview.requireFulfillmentAllowed(tx, context.order(), stocks);
             require(waybillConfigured(), "WAYBILL_NOT_CONFIGURED");
             tx.save(new CommandReceipt(identity.id(), 0, fulfillmentOperator.userId(), "IssueWaybill",
                     identity.fingerprint(),

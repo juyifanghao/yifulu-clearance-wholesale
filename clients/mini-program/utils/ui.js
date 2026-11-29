@@ -135,6 +135,7 @@ function orderStateText(order) {
 const enums = {
   availability: {
     AVAILABLE: "有货",
+    PAUSED: "暂停售卖",
     RESERVED: "抢购中",
     SOLD_OUT: "已售罄",
   },

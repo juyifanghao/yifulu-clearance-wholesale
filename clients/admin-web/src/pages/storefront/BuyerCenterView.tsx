@@ -223,6 +223,7 @@ export function BuyerCenterView({
   const loadAll = useCallback(async () => {
     const { epoch } = nextEpoch();
     setLoading(true);
+    setPickupCodes({});
     setError("");
     try {
       const [
@@ -373,7 +374,7 @@ export function BuyerCenterView({
             codeMap[entry.value[0]] = entry.value[1];
           }
         }
-        setPickupCodes((prev) => ({ ...prev, ...codeMap }));
+        setPickupCodes(codeMap);
       }
     } catch (cause) {
       if (!isCurrent(epoch)) return;
@@ -1008,13 +1009,16 @@ export function BuyerCenterView({
                         {orderShipments.map((sh) => {
                           const code = pickupCodes[sh.id];
                           const receipt = receiptQuantities(order, orderShipments, sh);
+                          const pickupQty = heldRefundCents > 0 ? 0 : Object.entries(receipt.cumulative)
+                            .reduce((sum, [line, qty]) => sum + qty - (sh.received?.[line] ?? 0), 0);
                           return (
                             <div key={sh.id} className="sf-shipment-strip">
                               {sh.method === "PICKUP" && sh.state === "READY" ? (
                                 <div className="sf-pickup-code-card">
                                   <div className="sf-pickup-code-left">
                                     <span className="sf-pickup-code-badge">
-                                      门店已备妥 · 凭码取货
+                                      {code && pickupQty > 0 ? `本次可提 ${pickupQty} 件`
+                                        : pickupQty > 0 ? "取码核实本次可提数量" : "当前暂无可提数量"}
                                     </span>
                                     <p>
                                       提货点：
@@ -1022,6 +1026,7 @@ export function BuyerCenterView({
                                         order.delivery?.pickupPointName ||
                                         order.delivery?.address}
                                     </p>
+                                    {receipt.blocked.length > 0 && <small>其余待核实件数暂不可提</small>}
                                     {sh.pickupExpiresAt && (
                                       <small>
                                         请在{" "}
@@ -1034,7 +1039,7 @@ export function BuyerCenterView({
                                     <span className="sf-pickup-code-label">
                                       8位自提核销码
                                     </span>
-                                    {code ? (
+                                    {pickupQty === 0 ? null : code ? (
                                       <div className="sf-pickup-digits">
                                         <strong>{formatSpacedCode(code)}</strong>
                                         <button
@@ -1060,6 +1065,7 @@ export function BuyerCenterView({
                                                 [sh.id]: c,
                                               })),
                                             )
+                                            .catch((cause) => setError(translateStorefrontError(cause, "读取提货码失败")))
                                         }
                                       >
                                         查看自提码

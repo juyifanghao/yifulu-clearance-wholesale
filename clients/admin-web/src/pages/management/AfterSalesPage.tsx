@@ -540,7 +540,7 @@ export function AfterSalesPage({
 
             {api.isLive() && isPlatform && canDecide && !isSelfArbitration(activeCase) &&
               !!activeCase.legacyRestockLines?.length && <LegacyRestockReview key={activeCase.id}
-                afterSalesId={activeCase.id} lines={activeCase.legacyRestockLines} />}
+                afterSalesId={activeCase.id} orderId={activeCase.order} lines={activeCase.legacyRestockLines} />}
             {api.isLive() && isPlatform && canDecide && !isSelfArbitration(activeCase) &&
               activeCase.type === "REFUND_ONLY" && activeCase.rawState === "REFUNDED" && (
                 <div key={activeCase.id}>

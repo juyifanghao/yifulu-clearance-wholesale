@@ -92,12 +92,13 @@ public record WechatShippingSync(
         return "wxship_" + shipmentId;
     }
 
-    /** Pin the outbound mode before I/O; success, attempts and provider trace still belong to the reply. */
-    public WechatShippingSync beginSplitDelivery(Instant now) {
-        require(logisticsType == 1 && Set.of("PENDING", "FAILED").contains(state), "WECHAT_SHIPPING_NOT_RETRYABLE");
+    /** Reserve this report across workers until the reply, a correction, or recovery after a worker crash. */
+    public WechatShippingSync beginUpload(boolean splitDelivery, Instant now) {
+        require(Set.of("PENDING", "FAILED").contains(state) && !nextAttemptAt.isAfter(now),
+                "WECHAT_SHIPPING_NOT_RETRYABLE");
         return new WechatShippingSync(id, version + 1, buyerUserId, merchantId, orderId, shipmentId, paymentId,
                 transactionId, logisticsType, expressCompany, trackingNo, state, attempts, lastError, providerTraceId,
-                nextAttemptAt, syncedAt, now, payerOpenId, true);
+                now.plusSeconds(120), syncedAt, now, payerOpenId, reportedSplitDelivery || splitDelivery);
     }
 
     public WechatShippingSync markSynced(String traceId, Instant now) {

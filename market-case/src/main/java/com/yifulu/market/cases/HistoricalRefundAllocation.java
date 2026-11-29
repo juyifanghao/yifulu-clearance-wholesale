@@ -6,6 +6,7 @@ import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.domain.trade.model.valobj.RefundBudget;
 import com.yifulu.market.domain.trade.service.RefundFulfillmentAllocation;
+import com.yifulu.market.domain.trade.service.RefundSourceCapacity;
 import java.util.*;
 import static com.yifulu.market.types.BusinessException.require;
 
@@ -22,35 +23,11 @@ record HistoricalRefundAllocation(RefundFulfillmentAllocation fulfillment, Map<S
         var pending = new TreeMap<String, RefundBudget.PendingLine>();
         for (var item : after.allocation().quantities().entrySet()) {
             String line = item.getKey();
-            var sources = capacities(order, line, shipments);
-            for (var other : active) {
-                if (other.id().equals(after.id()))
-                    continue;
-                var target = other.refundTarget();
-                if (target == null) {
-                    if (other.type().equals("RETURN_REFUND"))
-                        sources.merge(RefundBudget.RECEIVED, -other.allocation().quantities().getOrDefault(line, 0),
-                                Integer::sum);
-                    continue;
-                }
-                sources.merge(RefundBudget.RECEIVED, -target.postReceipt().getOrDefault(line, 0), Integer::sum);
-                if (order.delivery().method() != DeliveryMethod.PICKUP)
-                    sources.merge(RefundBudget.UNSHIPPED, -target.unshipped().getOrDefault(line, 0), Integer::sum);
-                if (target.shipmentByLine().containsKey(line))
-                    sources.merge(target.shipmentByLine().get(line), -target.inTransit().get(line), Integer::sum);
-            }
-            sources.values().removeIf(n -> n <= 0);
-            long total = sources.values().stream().mapToLong(Integer::longValue).sum();
-            int quantity = item.getValue();
-            require(total >= quantity, "INCONSISTENT_HISTORICAL_REFUND");
-            int unresolved = quantity;
-            for (var source : sources.entrySet()) {
-                int certain = (int) Math.max(0L, quantity - (total - source.getValue()));
-                if (certain == 0)
-                    continue;
-                unresolved -= certain;
-                source.setValue(source.getValue() - certain);
+            var split = capacity(order, line, shipments, active, after.id()).split(item.getValue());
+            split.pending().ifPresent(value -> pending.put(line, value));
+            for (var source : split.certain().entrySet()) {
                 String id = source.getKey();
+                int certain = source.getValue();
                 if (id.equals(RefundBudget.RECEIVED))
                     continue;
                 if (id.equals(RefundBudget.UNSHIPPED)) {
@@ -64,26 +41,79 @@ record HistoricalRefundAllocation(RefundFulfillmentAllocation fulfillment, Map<S
                     parcels.computeIfAbsent(id, k -> new TreeMap<>()).put(line, certain);
                 }
             }
-            if (unresolved > 0) {
-                sources.values().removeIf(n -> n == 0);
-                pending.put(line, new RefundBudget.PendingLine(unresolved, sources));
-            }
         }
         return new HistoricalRefundAllocation(
                 new RefundFulfillmentAllocation(unshipped, transit, pickup, cancellations),
                 parcels, pending);
     }
 
-    static Map<String, Integer> capacities(TradeOrder order, String line, List<Shipment> shipments) {
-        var sources = new TreeMap<String, Integer>();
+    static Map<String, Integer> options(TradeOrder order, String line, List<Shipment> shipments,
+            List<AfterSalesCase> active, String caseId) {
+        var pending = order.refundBudget().pendingAttribution().getOrDefault(caseId, Map.of()).get(line);
+        return pending == null ? Map.of() : capacity(order, line, shipments, active, caseId).options(pending);
+    }
+
+    static Map<String, Integer> physical(TradeOrder order, String line, List<Shipment> shipments) {
+        var transit = OrderShipments.refundBalance(order, shipments, line);
+        var parcels = new TreeMap<>(transit.remainingByShipment());
+        if (transit.unassigned() > 0) {
+            int remaining = order.shipped().getOrDefault(line, 0) - order.received().getOrDefault(line, 0)
+                    - order.refundBudget().inTransitRefundedQty().getOrDefault(line, 0);
+            parcels.replaceAll((id, count) -> Math.min(count, remaining));
+        }
+        return physical(order, line, parcels);
+    }
+
+    private static Map<String, Integer> physical(TradeOrder order, String line, Map<String, Integer> parcels) {
+        var sources = new TreeMap<>(parcels);
         var budget = order.refundBudget();
         sources.put(RefundBudget.UNSHIPPED, order.line(line).quantity() - order.shipped().getOrDefault(line, 0)
                 - budget.unshippedRefundedQty().getOrDefault(line, 0));
         sources.put(RefundBudget.RECEIVED, order.received().getOrDefault(line, 0) - budget.confirmedReceived(line));
-        var balance = OrderShipments.refundBalance(order, shipments, line);
-        int overall = order.shipped().getOrDefault(line, 0) - order.received().getOrDefault(line, 0)
-                - budget.inTransitRefundedQty().getOrDefault(line, 0);
-        balance.remainingByShipment().forEach((id, count) -> sources.put(id, Math.min(count, overall)));
+        sources.values().removeIf(n -> n <= 0);
         return sources;
+    }
+
+    /** An unassigned old transit refund consumes one unit across its parcels, just as an
+     * active pickup hold consumes one unit across unshipped goods and ready parcels. */
+    static RefundSourceCapacity capacity(TradeOrder order, String line, List<Shipment> shipments,
+            List<AfterSalesCase> active, String caseId) {
+        var claims = new ArrayList<RefundBudget.PendingLine>();
+        var transit = OrderShipments.refundBalance(order, shipments, line);
+        var physical = physical(order, line, transit.remainingByShipment());
+        if (transit.unassigned() > 0)
+            claims.add(new RefundBudget.PendingLine(transit.unassigned(), transit.remainingByShipment()));
+        var pickup = new TreeMap<>(physical);
+        pickup.remove(RefundBudget.RECEIVED);
+        for (var other : active) {
+            if (other.id().equals(caseId))
+                continue;
+            var target = other.refundTarget();
+            if (target == null) {
+                if (other.type().equals("RETURN_REFUND"))
+                    reserve(physical, RefundBudget.RECEIVED, other.allocation().quantities().getOrDefault(line, 0));
+                continue;
+            }
+            reserve(physical, RefundBudget.RECEIVED, target.postReceipt().getOrDefault(line, 0));
+            int pre = target.unshipped().getOrDefault(line, 0);
+            if (pre > 0 && order.delivery().method() == DeliveryMethod.PICKUP)
+                claims.add(new RefundBudget.PendingLine(pre, pickup));
+            else
+                reserve(physical, RefundBudget.UNSHIPPED, pre);
+            reserve(physical, target.shipmentByLine().get(line), target.inTransit().getOrDefault(line, 0));
+        }
+        order.refundBudget().pendingAttribution().forEach((id, lines) -> {
+            if (!id.equals(caseId) && lines.containsKey(line))
+                claims.add(lines.get(line));
+        });
+        return new RefundSourceCapacity(physical, claims);
+    }
+
+    private static void reserve(Map<String, Integer> physical, String source, int quantity) {
+        if (quantity > 0) {
+            int left = physical.getOrDefault(source, 0) - quantity;
+            require(left >= 0, "INCONSISTENT_HISTORICAL_REFUND");
+            physical.put(source, left);
+        }
     }
 }

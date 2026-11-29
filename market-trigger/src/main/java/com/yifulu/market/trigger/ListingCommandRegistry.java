@@ -50,6 +50,12 @@ public final class ListingCommandRegistry {
                         "VerifyLegacyRestockUnit",
                         inventory::verifyLegacyRestockUnit, "platform.aftersales.decide",
                         CommandResponses.InventoryItem.class, CommandResponseMapper::from),
+                CommandSpec.of("inventory.recordLegacyStocktake", RecordLegacyStocktake.class, "RecordLegacyStocktake",
+                        inventory::recordLegacyStocktake, "platform.aftersales.decide",
+                        CommandResponses.InventoryItem.class, CommandResponseMapper::from),
+                CommandSpec.of("inventory.verifyLegacyFulfillment", VerifyLegacyFulfillment.class,
+                        "VerifyLegacyFulfillment", inventory::verifyLegacyFulfillment, "platform.aftersales.decide",
+                        CommandResponses.InventoryItem.class, CommandResponseMapper::from),
                 CommandSpec.of("inventory.adjust", ScalarRequests.StockAdjust.class, "StockAdjust", inventory::stock,
                         "merchant.inventory.adjust", CommandResponses.InventoryItem.class,
                         CommandResponseMapper::from));

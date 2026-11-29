@@ -433,6 +433,7 @@ Page({
   },
   noop() {},
   load() {
+    this.setData({ pickup: "" });
     return run(this, async () => {
       const orderFilter = { orderId: this.data.id };
       const [o, h, sh, pa, af, invSettled, profSettled] = await Promise.all([
@@ -490,6 +491,8 @@ Page({
         const receipt = receiptQuantities(o, orderShipments, parcel);
         parcel.receiptCumulative = receipt.cumulative;
         parcel.canReceive = parcel.method === "SHIP" && Object.keys(receipt.cumulative).length > 0;
+        parcel.pickupQty = calcOrderHeldRefundCents(o) > 0 ? 0 : Object.entries(receipt.cumulative).reduce(
+          (sum, [line, qty]) => sum + qty - (parcel.received?.[line] ?? 0), 0);
         parcel.awaitingRefundReview = receipt.blocked.length > 0;
       }
       const rawPayment = (pa || []).find((x) => x.orderId === o.id) || null;
@@ -923,11 +926,13 @@ Page({
     });
   },
   code(e) {
+    this.setData({ pickup: "" });
     return run(this, async () => {
-      const value = await api.request(
-        "/api/pickup-code/" + e.currentTarget.dataset.id,
-      );
-      this.setData({ pickup: value.code });
+      const id = e.currentTarget.dataset.id;
+      const parcel = this.data.shipments.find((shipment) => shipment.id === id);
+      if (!parcel || !parcel.pickupQty) return;
+      const value = await api.request("/api/pickup-code/" + id);
+      this.setData({ pickup: value.code, pickupParcel: parcel.shortNo });
     });
   },
   history(e) {

@@ -1,6 +1,8 @@
 package com.yifulu.market.verification;
 
 import com.yifulu.market.api.Transport.Request;
+import com.yifulu.market.api.dto.RecordLegacyStocktake;
+import com.yifulu.market.api.dto.VerifyLegacyFulfillment;
 import com.yifulu.market.cases.Commands.*;
 import com.yifulu.market.api.dto.ScalarRequests.*;
 import com.yifulu.market.domain.shared.*;
@@ -8,6 +10,7 @@ import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.domain.shared.model.valobj.MarketScene;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
+import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.identity.model.aggregate.Session;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
@@ -507,6 +510,53 @@ class CommandActorMatrixTest {
             s.write(FINANCE, "refund.cancel",
                     new RefundCancel((String) lateRef.get("id"), "cancel unremitted late refund"),
                     Map.of("id", lateRef.get("id"), "state", "CANCELLED"), "FORBIDDEN");
+            s.revokeAndCheck();
+        }
+    }
+
+    @Test
+    void legacyWarehouseCountAndOrderVerification() {
+        try (var s = new Scenario()) {
+            var history = LegacyClearanceRestockTest.prepare(s.f);
+            var outstanding = s.f.order(history.stock(), 1);
+            var suspect = s.f.db.transact(tx -> {
+                var prior = tx.getForUpdate(InventoryItem.class, history.stock());
+                // The old writer already moved one of its two blanket credits to stock.
+                var next = new InventoryItem(prior.id(), prior.version() + 1, prior.merchantId(),
+                        prior.onHand() + 1, prior.reserved(), prior.sold() - 1, false, 0, 1);
+                tx.save(next, prior.version());
+                return next;
+            });
+            String evidence = LegacyClearanceRestockTest.photo(s.f, 7);
+            s.write(SUPPORT, "inventory.recordLegacyStocktake",
+                    new RecordLegacyStocktake(suspect.id(), suspect.version(), 1, evidence, "核对预占实物与原单"),
+                    Map.of("id", suspect.id(), "onHand", 1, "reserved", 1, "frozenLegacyRestockQuota", 1), "FORBIDDEN");
+            var request = new Request("GET", "/api/query", Map.of("scope", "platform", "view", "aftersales",
+                    "orderId", history.order(), "enrich", "true"), Map.of(), "", "local");
+            var visible = s.router.handle(s.as(request, SUPPORT));
+            assertEquals(200, visible.status());
+            var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+            var rows = mapper.valueToTree(s.f.json.parse(new String(visible.body(), StandardCharsets.UTF_8)))
+                    .path("data").path("items");
+            var review = rows.required(0).required("_legacyStockReviews").required(history.line());
+            assertEquals(0, review.required("releaseLimit").intValue());
+            assertEquals(outstanding.id(), review.required("pendingOrders").required(0).textValue());
+            for (var entry : Map.of("buyer", BUYER, "merchant", SELLER).entrySet()) {
+                var scope = Map.of("scope", entry.getKey(), "view", "aftersales", "merchantId", suspect.merchantId(),
+                        "orderId", history.order(), "enrich", "true");
+                var response = s.router
+                        .handle(s.as(new Request("GET", "/api/query", scope, Map.of(), "", "local"), entry.getValue()));
+                assertEquals(200, response.status());
+                var cases = mapper.valueToTree(s.f.json.parse(new String(response.body(), StandardCharsets.UTF_8)))
+                        .path("data").path("items");
+                assertEquals(history.source(), cases.required(0).required("id").textValue());
+                assertFalse(cases.required(0).has("_legacyStockReviews"));
+            }
+            s.write(SUPPORT, "inventory.verifyLegacyFulfillment",
+                    new VerifyLegacyFulfillment(suspect.id(), review.required("version").longValue(), outstanding.id(),
+                            evidence, "逐件核实预占订单对应的实物"),
+                    Map.of("id", suspect.id(), "onHand", 1, "reserved", 1, "refundRestockQuota", 0), "FORBIDDEN");
+            assertTrue(s.f.get(InventoryItem.class, suspect.id()).legacyStocktake().pendingOrders().isEmpty());
             s.revokeAndCheck();
         }
     }

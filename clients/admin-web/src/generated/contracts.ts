@@ -900,6 +900,14 @@ export interface CommandsReconcile {
   sourceReference: string;
 }
 
+export interface CommandsRecordLegacyStocktake {
+  countedOnHand: number;
+  expectedVersion: number;
+  physicalEvidenceId: string;
+  reason: string;
+  stockId: string;
+}
+
 export interface CommandsRefundCancel {
   reason: string;
   refundId: string;
@@ -1056,6 +1064,14 @@ export interface CommandsUserStatusChange {
   userId: string;
 }
 
+export interface CommandsVerifyLegacyFulfillment {
+  expectedVersion: number;
+  orderId: string;
+  physicalEvidenceId: string;
+  reason: string;
+  stockId: string;
+}
+
 export interface CommandsVerifyLegacyRestockUnit {
   afterSalesId: string;
   lineId: string;
@@ -1180,6 +1196,7 @@ export interface EnrichedAFTER_SALESBuyer {
 }
 
 export interface EnrichedAFTER_SALESStaff {
+  _legacyStockReviews?: Record<string, { "countRequired"?: boolean; "onHand"?: number; "pendingOrders"?: Array<string>; "releaseLimit"?: number; "reserved"?: number; "stockId"?: string; "version"?: number }>;
   _order?: FinanceOrderResponseDTO | null;
   _refund?: CommandResponsesRefundOrder | null;
   _refundSourceOptions?: Record<string, Record<string, number>>;
@@ -1560,6 +1577,8 @@ export const COMMAND_NAMES = [
   "finance.reconcile",
   "identity.deleteAccount",
   "inventory.adjust",
+  "inventory.recordLegacyStocktake",
+  "inventory.verifyLegacyFulfillment",
   "inventory.verifyLegacyRestockUnit",
   "invoice.issue",
   "invoice.markRedFlushed",
@@ -1643,6 +1662,8 @@ export interface CommandPayloads {
   "finance.reconcile": CommandsReconcile;
   "identity.deleteAccount": CommandsAccountDelete;
   "inventory.adjust": CommandsStockAdjust;
+  "inventory.recordLegacyStocktake": CommandsRecordLegacyStocktake;
+  "inventory.verifyLegacyFulfillment": CommandsVerifyLegacyFulfillment;
   "inventory.verifyLegacyRestockUnit": CommandsVerifyLegacyRestockUnit;
   "invoice.issue": CommandsInvoiceIssue;
   "invoice.markRedFlushed": CommandsInvoiceMarkRedFlushed;

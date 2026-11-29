@@ -169,8 +169,12 @@ public final class ReadContracts {
                 .add(FLAG, "legacyRestockSource").add(INTEGER, "version").add(ALLOCATION, "allocation")
                 .add(TEXTS, "evidenceIds")
                 .add(TIME, "createdAt reviewDeadline").add(list(TIMELINE_ENTRY), "timeline");
-        if (!buyer)
+        if (!buyer) {
             columns.add(dictionary(dictionary(INTEGER)), "_refundSourceOptions");
+            var stockReview = fields().add(TEXT, "stockId").add(INTEGER, "version onHand reserved releaseLimit")
+                    .add(FLAG, "countRequired").add(TEXTS, "pendingOrders").build();
+            columns.add(dictionary(stockReview), "_legacyStockReviews");
+        }
         return columns
                 .add((buyer ? buyerOrder : visibleOrder).nullable(), "_order").add(REFUND_ORDER.nullable(), "_refund")
                 .build();

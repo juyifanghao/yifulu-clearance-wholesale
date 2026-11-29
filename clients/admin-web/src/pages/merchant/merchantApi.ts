@@ -144,6 +144,8 @@ export const MERCHANT_ERROR_MESSAGES: Record<string, string> = {
   PICKUP_CODE_EXPIRED: "自提有效期已过，当前提货码已失效",
   PICKUP_ALREADY_USED_OR_UNAVAILABLE: "该自提单已核销完成或当前不可核销",
   AFTERSALES_BLOCKS_HANDOVER: "当前订单存在处理中的售后申请，暂不可核销提货",
+  LEGACY_FULFILLMENT_REVIEW_REQUIRED: "此清仓订单需人工核实库存，暂不能交付",
+  LEGACY_STOCK_REVIEW_REQUIRED: "此清仓批次正在盘点，暂停售卖",
   INVALID_AFTERSALES_STATE: "售后单状态已更新，请刷新后查看最新进度",
   AFTERSALES_NOT_APPROVED: "售后单审核通过或验货完成后方可发起退款",
   PAYMENT_NOT_CONFIRMED: "关联订单尚未确认付款到账，无法发起退款",
@@ -1661,16 +1663,16 @@ export async function lookupPickupCode(
     }
     const ord = mockContext?.orders.find((o) => o.id === ready.orderId);
     const lines: PickupCodeLookupLine[] = (ord?.lines ?? [])
-      .filter((l) => (ready.quantities[l.id] ?? 0) > 0)
+      .filter((l) => (ready.quantities[l.id] ?? 0) > (ready.received[l.id] ?? 0))
       .map((l) => ({
         lineId: l.id,
         title: l.title,
-        shipmentQty: Number(ready.quantities[l.id] ?? 0),
+        shipmentQty: (ready.quantities[l.id] ?? 0) - (ready.received[l.id] ?? 0),
         orderedQty: l.quantity,
         receivedQty: l.received,
       }));
     const willComplete = (ord?.lines ?? []).every(
-      (l) => l.received + Number(ready.quantities[l.id] ?? 0) >= l.quantity,
+      (l) => l.received + (ready.quantities[l.id] ?? 0) - (ready.received[l.id] ?? 0) >= l.quantity,
     );
     return {
       shipmentId: ready.id,
@@ -1723,7 +1725,6 @@ export async function verifyMerchantPickupCode(
     ...mapMerchantShipment(raw),
     id: String(raw?.id ?? shipmentId),
     method: "PICKUP",
-    state: "RECEIVED",
   };
 }
 
