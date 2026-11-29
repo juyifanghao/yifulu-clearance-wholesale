@@ -65,7 +65,7 @@ public final class CoreVerification {
         }
     }
     static final class Fixture implements AutoCloseable {
-        final UnitOfWork db;
+        final CatalogUnitOfWork db;
         final RecordJsonCodec json = new RecordJsonCodec();
         final Time time = new Time();
         final CaseSupport s;
@@ -96,10 +96,10 @@ public final class CoreVerification {
         Fixture() {
             this(new MemoryUnitOfWork(), Settings.local());
         }
-        Fixture(UnitOfWork db) {
+        Fixture(CatalogUnitOfWork db) {
             this(db, Settings.local());
         }
-        Fixture(UnitOfWork db, Settings settings) {
+        Fixture(CatalogUnitOfWork db, Settings settings) {
             this.db = db;
             s = new CaseSupport(db, json, new SecurityAdapter("test-secret-only-not-a-production-credential-123456"),
                     time, settings);
@@ -141,7 +141,7 @@ public final class CoreVerification {
                             .unconfiguredTracking(),
                     com.yifulu.market.infrastructure.adapter.port.logistics.LogisticsAdapterFactory
                             .unconfiguredWaybill());
-            query = new QueryFacade(s);
+            query = new QueryFacade(s, db);
             jobs = new ReliabilityJobs(s, pay);
             jobs.attachWechatShipping(wechatShipping);
             commands = com.yifulu.market.trigger.CommandCatalog.standard(json, merchantCases, listings, inventory, cart,
@@ -3454,9 +3454,6 @@ public final class CoreVerification {
                         public <A extends Aggregate> List<A> query(Class<A> type, Repository.Query q) {
                             return delegate.query(type, q);
                         }
-                        public List<String> searchCatalogIds(Repository.CatalogQuery q) {
-                            return delegate.searchCatalogIds(q);
-                        }
                     }));
                 }
             };
@@ -4665,10 +4662,6 @@ public final class CoreVerification {
                             return tx.query(type, q);
                         }
                         @Override
-                        public List<String> searchCatalogIds(CatalogQuery q) {
-                            return tx.searchCatalogIds(q);
-                        }
-                        @Override
                         public void save(Aggregate aggregate, long expectedVersion) {
                             tx.save(aggregate, expectedVersion);
                         }
@@ -4702,10 +4695,6 @@ public final class CoreVerification {
                             if (type == RefundOrder.class)
                                 metrics[1]++;
                             return tx.query(type, q);
-                        }
-                        @Override
-                        public List<String> searchCatalogIds(Repository.CatalogQuery q) {
-                            return tx.searchCatalogIds(q);
                         }
                         @Override
                         public Optional<String> claimOwner(String namespace, String key) {
@@ -6323,10 +6312,6 @@ public final class CoreVerification {
                         @Override
                         public Optional<String> claimOwner(String namespace, String key) {
                             return delegate.claimOwner(namespace, key);
-                        }
-                        @Override
-                        public List<String> searchCatalogIds(CatalogQuery q) {
-                            return delegate.searchCatalogIds(q);
                         }
                         @Override
                         public void save(Aggregate aggregate, long expectedVersion) {

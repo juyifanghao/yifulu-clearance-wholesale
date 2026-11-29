@@ -6,9 +6,11 @@ import com.yifulu.market.api.dto.ScalarRequests.*;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.domain.catalog.*;
 import com.yifulu.market.domain.identity.Session;
+import com.yifulu.market.domain.identity.UserAccount;
 import com.yifulu.market.domain.wholesale.WholesaleOffer;
 import com.yifulu.market.domain.operations.Records.CommandReceipt;
 import com.yifulu.market.trigger.ApiRouter;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import org.junit.jupiter.api.Test;
@@ -134,6 +136,7 @@ class CommandActorMatrixTest {
             var result = data(req);
             firstResults.put(req, result);
             assertFalse(expected.isEmpty());
+            assertTrue(result.keySet().containsAll(expected.keySet()), name);
             expected.forEach((k, v) -> assertEquals(f.json.parse(f.json.encode(v)), result.get(k), name + "." + k));
             assertNotNull(result.get("id"), name);
             witness(req, who, "first", "200", String.join("|", new TreeSet<>(expected.keySet())));
@@ -400,6 +403,7 @@ class CommandActorMatrixTest {
                     new Reconcile(s.shop, "matrix statement",
                             List.of(new StatementRow("bank-first", o.totalCents(), 0))),
                     Map.of("sourceReference", "matrix statement", "merchantId", s.shop), "FORBIDDEN");
+            assertTrue(reconciliation.keySet().containsAll(Set.of("channel", "payeeRef")));
             assertNull(reconciliation.get("channel"));
             assertNull(reconciliation.get("payeeRef"));
             s.fields(FINANCE, "finance.reconcile", "unfiltered.channel=null|unfiltered.payeeRef=null");
@@ -620,11 +624,14 @@ class CommandActorMatrixTest {
             var req = s.as(new Request("POST", "/api/commands/identity.deleteAccount", Map.of(),
                     Map.of("idempotency-key", f.key()),
                     f.json.encode(new AccountDelete("DELETE")), "local"), BUYER);
+            var before = f.get(UserAccount.class, BUYER.userId());
             var result = s.data(req);
             assertEquals(Set.of("id", "version", "login", "enabled", "platformRoles"), result.keySet());
             assertEquals(BUYER.userId(), result.get("id"));
             assertEquals(false, result.get("enabled"));
-            assertTrue(((String) result.get("login")).startsWith("deleted_"));
+            assertEquals("deleted_" + BUYER.userId(), result.get("login"));
+            assertEquals(List.of(), result.get("platformRoles"));
+            assertEquals(BigDecimal.valueOf(before.version() + 1), result.get("version"));
             long count = f.count(CommandReceipt.class);
             s.witness(req, BUYER, "first", "200", "id|login|enabled|platformRoles|version");
             var replay = s.router.handle(req);

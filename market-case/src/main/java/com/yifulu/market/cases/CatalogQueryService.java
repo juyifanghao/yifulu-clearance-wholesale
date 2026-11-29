@@ -13,9 +13,11 @@ import static com.yifulu.market.types.BusinessException.require;
 /** 公共目录、店铺、商品详情和进货车读模型。 */
 public final class CatalogQueryService {
     private final CaseSupport caseSupport;
+    private final CatalogUnitOfWork catalogReads;
 
-    public CatalogQueryService(CaseSupport support) {
+    public CatalogQueryService(CaseSupport support, CatalogUnitOfWork catalogReads) {
         this.caseSupport = support;
+        this.catalogReads = Objects.requireNonNull(catalogReads);
     }
 
     public List<Category> categories(String scene) {
@@ -90,12 +92,12 @@ public final class CatalogQueryService {
                 : (caseSupport.settings.enabledScenes().size() == 1
                         ? caseSupport.settings.enabledScenes().iterator().next().name()
                         : null);
-        return caseSupport.uow.readOnly(tx -> {
+        return catalogReads.readCatalog(tx -> {
             var rows = new ArrayList<Object>(100);
             String scanCursor = blank(cursor);
             String nextCursor = null;
             while (rows.size() < 100) {
-                var batchIds = tx.searchCatalogIds(new Repository.CatalogQuery(
+                var batchIds = tx.searchCatalogIds(new CatalogReadRepository.CatalogQuery(
                         effectiveScene,
                         blank(category),
                         blank(merchant),
@@ -135,7 +137,7 @@ public final class CatalogQueryService {
     }
 
     public Map<String, Object> detail(String id) {
-        return caseSupport.uow.readOnly(tx -> {
+        return catalogReads.readCatalog(tx -> {
             var listing = tx.get(Listing.class, id);
             caseSupport.requireSceneEnabled(listing.scene());
             listing.purchasable();
@@ -151,7 +153,7 @@ public final class CatalogQueryService {
                 String sibCursor = null;
                 while (siblingIds.size() < 500) {
                     int batchLimit = Math.min(100, 500 - siblingIds.size());
-                    var pageIds = tx.searchCatalogIds(new Repository.CatalogQuery(
+                    var pageIds = tx.searchCatalogIds(new CatalogReadRepository.CatalogQuery(
                             "WHOLESALE",
                             null,
                             listing.merchantId(),

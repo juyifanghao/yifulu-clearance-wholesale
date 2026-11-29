@@ -1,12 +1,12 @@
 package com.yifulu.market.infrastructure.persistence;
 import com.yifulu.market.domain.shared.*;
-import com.yifulu.market.domain.shared.Repository.CatalogQuery;
+import com.yifulu.market.domain.catalog.CatalogReadRepository;
 import com.yifulu.market.domain.shared.Repository.Query;
 import java.sql.*;
 import java.util.*;
 import static com.yifulu.market.infrastructure.persistence.JdbcUnitOfWork.sqlError;
 
-class JdbcQueries implements ReadRepository {
+class JdbcQueries implements CatalogReadRepository {
     final Connection connection;
     final JdbcSnapshotMapper snapshots;
 

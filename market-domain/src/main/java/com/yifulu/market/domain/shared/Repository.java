@@ -1,7 +1,6 @@
 package com.yifulu.market.domain.shared;
-import java.time.Instant;
 import java.util.*;
-/** 聚合仓储契约。Query 对应 owner/merchant/state 索引；CatalogQuery 对应同步目录投影索引；禁止跨库写其他系统。 */
+/** 聚合仓储契约。Query 对应 owner/merchant/state 索引；禁止跨库写其他系统。 */
 public interface Repository extends ReadRepository {
     record Query(String ownerId, String merchantId, String state, String afterId, int limit) {
         public Query {
@@ -10,14 +9,6 @@ public interface Repository extends ReadRepository {
         }
         public static Query all() {
             return new Query(null, null, null, null, 500);
-        }
-    }
-    record CatalogQuery(String scene, String category, String merchantId, String spuId, String saleMode, String keyword,
-            Instant activeAt, String afterId, int limit) {
-        public CatalogQuery {
-            if (limit < 1 || limit > 200)
-                throw new IllegalArgumentException("limit");
-            Objects.requireNonNull(activeAt, "activeAt");
         }
     }
     /** 显式行级排他锁读取（仅用于高竞争热写聚合，如库存/订单/资金/购物车）；禁止对共享基础资料滥用锁读。 */

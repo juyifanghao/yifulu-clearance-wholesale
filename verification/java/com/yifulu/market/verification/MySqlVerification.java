@@ -1,6 +1,9 @@
 package com.yifulu.market.verification;
 import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.cases.*;
+import com.yifulu.market.domain.catalog.CatalogReadRepository;
+import com.yifulu.market.domain.catalog.Listing;
+import com.yifulu.market.domain.merchant.Merchant;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.domain.inventory.*;
 import com.yifulu.market.domain.fulfillment.FulfillmentDispatch;
@@ -279,7 +282,12 @@ public final class MySqlVerification {
             }
         });
         check("M011_mysql_catalog_projection_sync_rollback_and_over_100_pagination", () -> {
-            try (var f = new Fixture(db)) {
+            var connections = new AtomicInteger();
+            var catalogDb = new JdbcUnitOfWork(() -> {
+                connections.incrementAndGet();
+                return java.sql.DriverManager.getConnection(url, user, password);
+            }, codec);
+            try (var f = new Fixture(catalogDb)) {
                 for (int i = 0; i < 102; i++)
                     f.lot("PIECE", 2);
                 var img = f.proof(SELLER, "PRODUCT");
@@ -300,12 +308,35 @@ public final class MySqlVerification {
                         new ScalarRequests.ListingReview(w1.id(), w1.version(), true, "MySQL投影通过1"));
                 f.listings.reviewListing(REVIEWER, f.key(),
                         new ScalarRequests.ListingReview(w2.id(), w2.version(), true, "MySQL投影通过2"));
+                connections.set(0);
                 var page1 = f.query.catalog("WHOLESALE", "PACKAGING", null, spu, null, f.merchant.id(), null);
                 eq(page1.items().size(), 2);
+                eq(connections.get(), 1);
+                connections.set(0);
                 var detail = f.query.detail(w1.id());
                 eq(((List<?>) detail.get("siblingSkus")).size(), 2);
-                f.merchantCases.suspendMerchant(REVIEWER, f.key(),
-                        new ScalarRequests.MerchantStatusReason(f.merchant.id(), "MySQL投影冻结联动"));
+                eq(connections.get(), 1);
+
+                var listingIds = java.util.stream.Stream.of(w1.id(), w2.id()).sorted().toList();
+                var resumed = f.query.catalog("WHOLESALE", "PACKAGING", null, spu, null, f.merchant.id(),
+                        listingIds.get(0));
+                eq(resumed.items().stream().map(row -> ((Map<?, ?>) row).get("id")).toList(),
+                        List.of(listingIds.get(1)));
+                eq(resumed.nextCursor(), null);
+
+                // A second connection commits the suspension between the projection and aggregate reads.
+                catalogDb.readCatalog(tx -> {
+                    var query = new CatalogReadRepository.CatalogQuery("WHOLESALE", "PACKAGING", f.merchant.id(),
+                            spu, null, null, f.time.instant(), null, 100);
+                    var ids = tx.searchCatalogIds(query);
+                    eq(ids, listingIds);
+                    f.merchantCases.suspendMerchant(REVIEWER, f.key(),
+                            new ScalarRequests.MerchantStatusReason(f.merchant.id(), "MySQL投影冻结联动"));
+                    eq(tx.get(Merchant.class, f.merchant.id()).state(), "ACTIVE");
+                    eq(tx.findAll(Listing.class, ids).size(), 2);
+                    eq(tx.searchCatalogIds(query), ids);
+                    return null;
+                });
                 eq(f.query.catalog("WHOLESALE", "PACKAGING", null, spu, null, f.merchant.id(), null).items().size(), 0);
                 f.merchantCases.restoreMerchant(REVIEWER, f.key(),
                         new ScalarRequests.MerchantStatusReason(f.merchant.id(), "MySQL投影解封联动"));
@@ -873,6 +904,10 @@ public final class MySqlVerification {
                     new Repository.Query(ownerScope, null, null, null, 10)));
             eq(ascAll.stream().map(PaymentVoucher::id).toList(), List.of(id1, id2, id3, id4));
 
+            var ascTail = db.readOnly(tx -> tx.query(PaymentVoucher.class,
+                    new Repository.Query(ownerScope, null, null, id2, 10)));
+            eq(ascTail.stream().map(PaymentVoucher::id).toList(), List.of(id3, id4));
+
             // Composite cursor (<updatedAtMs>:<id>): mutating page-1 anchor before page 2 never repeats page-1 items
             var np1 = db.readOnly(tx -> tx.queryNewestPage(PaymentVoucher.class,
                     new Repository.Query(ownerScope, null, null, null, 2)));
@@ -904,6 +939,12 @@ public final class MySqlVerification {
             var crossTenantPage = db.readOnly(tx -> tx.queryNewest(PaymentVoucher.class,
                     new Repository.Query(ownerScope, null, null, otherId, 2)));
             eq(crossTenantPage.size(), 0);
+            for (String absentAnchor : List.of(prefix + "_missing", "invalid:" + prefix)) {
+                var empty = db.readOnly(tx -> tx.queryNewestPage(PaymentVoucher.class,
+                        new Repository.Query(ownerScope, null, null, absentAnchor, 2)));
+                eq(empty.items(), List.of());
+                eq(empty.nextCursor(), null);
+            }
         });
         System.out.println("RESULT passed=" + passed + " failed=" + failed + " storage=MySQL");
         if (failed > 0)

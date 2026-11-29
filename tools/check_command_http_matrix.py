@@ -5,6 +5,8 @@ import json
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+from check_response_coverage import check_na
+
 ROOT = Path(__file__).resolve().parents[1]
 LEDGER = ROOT / "docs/api/command-http-matrix.csv"
 SUITE = "com.yifulu.market.verification.CommandActorMatrixTest"
@@ -57,6 +59,7 @@ def check_route_references(rows):
             for column, phase in phases.items():
                 cell = route[column]
                 if cell.startswith("NA:"):
+                    check_na(route, column)
                     continue
                 executed = {r[1] for r in rows if r[0] == command and r[4] == phase
                             and (phase != "replay" or r[5] == "200")}

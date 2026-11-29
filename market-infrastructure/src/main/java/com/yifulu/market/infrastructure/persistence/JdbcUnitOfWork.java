@@ -1,4 +1,6 @@
 package com.yifulu.market.infrastructure.persistence;
+import com.yifulu.market.domain.catalog.CatalogReadRepository;
+import com.yifulu.market.domain.catalog.CatalogUnitOfWork;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.infrastructure.security.AggregateEnvelopeCipher;
 import com.yifulu.market.types.*;
@@ -7,7 +9,7 @@ import java.sql.*;
 import java.util.*;
 import java.util.function.*;
 /** MySQL 8 实现：聚合快照（含敏感聚合 AES-256-GCM 信封加密）+ 同步目录读投影 + 筛选索引 + 唯一认领；支持 DataSource 连接池与读写锁分离。 */
-public final class JdbcUnitOfWork implements UnitOfWork {
+public final class JdbcUnitOfWork implements CatalogUnitOfWork {
     @FunctionalInterface
     public interface ConnectionFactory {
         Connection open() throws SQLException;
@@ -94,7 +96,7 @@ public final class JdbcUnitOfWork implements UnitOfWork {
         }
     }
     @Override
-    public <T> T readOnly(Function<ReadRepository, T> work) {
+    public <T> T readCatalog(Function<CatalogReadRepository, T> work) {
         try (var connection = factory.open()) {
             connection.setAutoCommit(false);
             connection.setReadOnly(true);
