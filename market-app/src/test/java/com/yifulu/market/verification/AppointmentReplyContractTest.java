@@ -1,10 +1,10 @@
 package com.yifulu.market.verification;
 import com.yifulu.market.api.dto.ScalarRequests;
 
-import com.yifulu.market.domain.operations.Records.Appointment;
-import com.yifulu.market.domain.operations.Records.AuditEntry;
-import com.yifulu.market.domain.operations.Records.CommandReceipt;
-import com.yifulu.market.domain.operations.Records.OutboxEvent;
+import com.yifulu.market.domain.operations.model.aggregate.Records.Appointment;
+import com.yifulu.market.domain.operations.model.aggregate.Records.AuditEntry;
+import com.yifulu.market.domain.operations.model.aggregate.Records.CommandReceipt;
+import com.yifulu.market.domain.operations.model.aggregate.Records.OutboxEvent;
 import com.yifulu.market.domain.shared.Repository;
 import java.util.List;
 import java.util.HashMap;

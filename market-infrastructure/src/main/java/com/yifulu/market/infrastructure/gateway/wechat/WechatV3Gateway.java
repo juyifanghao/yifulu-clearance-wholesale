@@ -1,7 +1,7 @@
 package com.yifulu.market.infrastructure.gateway.wechat;
 import com.yifulu.market.infrastructure.config.WechatPayAccountConfig;
 import com.yifulu.market.infrastructure.gateway.dto.WechatPayWireResponse;
-import com.yifulu.market.domain.payment.WechatPayPort;
+import com.yifulu.market.domain.payment.adapter.port.WechatPayPort;
 import com.yifulu.market.types.*;
 import java.net.*;
 import java.net.http.*;

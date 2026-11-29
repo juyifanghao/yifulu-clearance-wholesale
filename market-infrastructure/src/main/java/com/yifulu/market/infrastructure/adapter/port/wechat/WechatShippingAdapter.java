@@ -1,7 +1,7 @@
 package com.yifulu.market.infrastructure.adapter.port.wechat;
 import com.yifulu.market.infrastructure.gateway.dto.GatewayHttpResponse;
 
-import com.yifulu.market.domain.fulfillment.WechatShippingPort;
+import com.yifulu.market.domain.fulfillment.adapter.port.WechatShippingPort;
 import com.yifulu.market.types.*;
 import java.io.IOException;
 import java.net.URI;

@@ -1,9 +1,10 @@
 package com.yifulu.market.cases;
 
-import com.yifulu.market.domain.cart.Cart;
-import com.yifulu.market.domain.catalog.Category;
-import com.yifulu.market.domain.catalog.CatalogUnitOfWork;
+import com.yifulu.market.domain.cart.model.aggregate.Cart;
+import com.yifulu.market.domain.catalog.model.aggregate.Category;
+import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
 import com.yifulu.market.domain.shared.*;
+import com.yifulu.market.domain.shared.model.valobj.Actor;
 import java.time.Instant;
 import java.util.*;
 
@@ -72,7 +73,7 @@ public final class QueryFacade {
     }
 
     public <T> T resource(Actor actor, String kind, String id, java.util.function.Function<Aggregate, T> visible,
-            java.util.function.Function<com.yifulu.market.domain.trade.TradeOrder, T> restrictedOrder) {
+            java.util.function.Function<com.yifulu.market.domain.trade.model.aggregate.TradeOrder, T> restrictedOrder) {
         return resources.resource(actor, kind, id, visible, restrictedOrder);
     }
 

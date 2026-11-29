@@ -1,17 +1,22 @@
 package com.yifulu.market.cases;
 import com.yifulu.market.api.dto.ScalarRequests;
-import com.yifulu.market.domain.aftersales.AfterSalesCase;
-import com.yifulu.market.domain.cart.Cart;
-import com.yifulu.market.domain.identity.*;
-import com.yifulu.market.domain.invoice.InvoiceProfile;
-import com.yifulu.market.domain.invoice.InvoiceRequest;
-import com.yifulu.market.domain.merchant.Merchant;
-import com.yifulu.market.domain.merchant.Supplier;
-import com.yifulu.market.domain.operations.Records;
-import com.yifulu.market.domain.payment.RefundOrder;
-import com.yifulu.market.domain.quotation.Quotation;
+import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
+import com.yifulu.market.domain.cart.model.aggregate.Cart;
+import com.yifulu.market.domain.identity.model.aggregate.PermissionRevision;
+import com.yifulu.market.domain.identity.model.aggregate.RoleBinding;
+import com.yifulu.market.domain.identity.model.aggregate.Session;
+import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
+import com.yifulu.market.domain.invoice.model.aggregate.InvoiceProfile;
+import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
+import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
+import com.yifulu.market.domain.merchant.model.aggregate.Supplier;
+import com.yifulu.market.domain.operations.model.aggregate.Records;
+import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
+import com.yifulu.market.domain.quotation.model.aggregate.Quotation;
 import com.yifulu.market.domain.shared.*;
-import com.yifulu.market.domain.trade.TradeOrder;
+import com.yifulu.market.domain.shared.adapter.port.WechatIdentityPort;
+import com.yifulu.market.domain.shared.model.valobj.Actor;
+import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.types.*;
 import java.util.*;
 import static com.yifulu.market.types.BusinessException.require;
@@ -292,7 +297,7 @@ public final class IdentityCases {
     }
     private boolean isClearanceLotAndMerchantActive(ReadRepository tx, String lotId, String merchantId,
             java.time.Instant now) {
-        var lotOpt = tx.find(com.yifulu.market.domain.catalog.ClearanceLot.class, lotId);
+        var lotOpt = tx.find(com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot.class, lotId);
         if (lotOpt.isEmpty() || !now.isBefore(lotOpt.get().expiresAt())) {
             return false;
         }

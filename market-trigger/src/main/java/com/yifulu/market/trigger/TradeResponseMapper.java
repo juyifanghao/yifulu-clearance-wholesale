@@ -1,7 +1,12 @@
 package com.yifulu.market.trigger;
 
 import com.yifulu.market.api.dto.*;
-import com.yifulu.market.domain.trade.*;
+import com.yifulu.market.domain.trade.model.aggregate.CheckoutQuote;
+import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
+import com.yifulu.market.domain.trade.model.entity.OrderLine;
+import com.yifulu.market.domain.trade.model.valobj.Delivery;
+import com.yifulu.market.domain.trade.model.valobj.LinePricing;
+import com.yifulu.market.domain.trade.model.valobj.RefundBudget;
 import com.yifulu.market.types.Codec;
 
 /** 命令执行与幂等重放共用的买家交易披露边界。 */

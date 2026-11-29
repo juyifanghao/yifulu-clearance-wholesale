@@ -3,13 +3,18 @@ import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.domain.inventory.adapter.repository.PaymentReservationRepository;
 import java.util.function.Function;
 import com.yifulu.market.domain.shared.*;
-import com.yifulu.market.domain.fulfillment.Shipment;
-import com.yifulu.market.domain.inventory.InventoryItem;
-import com.yifulu.market.domain.merchant.*;
-import com.yifulu.market.domain.trade.*;
+import com.yifulu.market.domain.shared.model.valobj.Actor;
+import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
+import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
+import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
+
+import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
+import com.yifulu.market.domain.trade.model.entity.OrderLine;
+import com.yifulu.market.domain.trade.model.valobj.RefundBudget;
 import com.yifulu.market.domain.trade.service.RefundFulfillmentAllocation;
-import com.yifulu.market.domain.payment.*;
-import com.yifulu.market.domain.aftersales.*;
+import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
+import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
+import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.types.*;
 import java.time.Instant;
 import java.util.*;
@@ -32,7 +37,8 @@ public final class AfterSalesCases {
                     require(command.quantities() != null && !command.quantities().isEmpty(), "EMPTY_REFUND");
                     caseSupport.evidence(tx, buyer, command.evidenceIds());
                     for (String id : command.evidenceIds())
-                        require(tx.get(com.yifulu.market.domain.operations.Records.Evidence.class, id).purpose()
+                        require(tx.get(com.yifulu.market.domain.operations.model.aggregate.Records.Evidence.class, id)
+                                .purpose()
                                 .equals("AFTERSALES"), "WRONG_EVIDENCE_PURPOSE");
                     if (command.includeFreight())
                         require(order.shipped().values().stream().allMatch(v -> v == 0)
@@ -404,7 +410,7 @@ public final class AfterSalesCases {
             }
         }
         tx.save(next, refund.version());
-        tx.findForUpdate(com.yifulu.market.domain.invoice.InvoiceRequest.class,
+        tx.findForUpdate(com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest.class,
                 InvoiceCases.invoiceIdForOrder(order.id()))
                 .ifPresent(inv -> {
                     if (inv.state().equals("ISSUED") || inv.state().equals("RED_FLUSH_REQUIRED")) {

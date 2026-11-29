@@ -1,7 +1,7 @@
 package com.yifulu.market.infrastructure.adapter.repository;
 
-import com.yifulu.market.domain.inventory.InventoryItem;
-import com.yifulu.market.domain.inventory.StockReservation;
+import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
+import com.yifulu.market.domain.inventory.model.aggregate.StockReservation;
 import com.yifulu.market.domain.inventory.adapter.repository.PaymentReservationRepository;
 import com.yifulu.market.domain.shared.Repository;
 import java.util.function.BiFunction;

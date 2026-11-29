@@ -1,6 +1,6 @@
 package com.yifulu.market.infrastructure.persistence;
 import com.yifulu.market.domain.shared.*;
-import com.yifulu.market.domain.catalog.CatalogReadRepository;
+import com.yifulu.market.domain.catalog.adapter.repository.CatalogReadRepository;
 import com.yifulu.market.domain.shared.Repository.Query;
 import java.sql.*;
 import java.util.*;

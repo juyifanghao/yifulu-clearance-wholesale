@@ -1,8 +1,11 @@
 package com.yifulu.market.cases;
 
-import com.yifulu.market.domain.catalog.Category;
-import com.yifulu.market.domain.operations.Records.Evidence;
+import com.yifulu.market.domain.catalog.model.aggregate.Category;
+import com.yifulu.market.domain.operations.model.aggregate.Records.Evidence;
 import com.yifulu.market.domain.shared.*;
+import com.yifulu.market.domain.shared.model.valobj.Actor;
+import com.yifulu.market.domain.shared.model.valobj.MarketScene;
+import com.yifulu.market.domain.shared.model.valobj.SellerType;
 import java.util.List;
 import static com.yifulu.market.types.BusinessException.require;
 

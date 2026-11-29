@@ -3,7 +3,7 @@ import com.yifulu.market.api.dto.ScalarRequests;
 
 import com.yifulu.market.api.Transport.Request;
 import com.yifulu.market.cases.ReadView;
-import com.yifulu.market.domain.identity.Session;
+import com.yifulu.market.domain.identity.model.aggregate.Session;
 import com.yifulu.market.trigger.ApiRouter;
 import com.yifulu.market.trigger.ReadContracts;
 import java.lang.reflect.*;

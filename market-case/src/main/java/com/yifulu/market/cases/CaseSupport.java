@@ -1,8 +1,14 @@
 package com.yifulu.market.cases;
 import com.yifulu.market.domain.shared.*;
-import com.yifulu.market.domain.identity.*;
-import com.yifulu.market.domain.merchant.*;
-import com.yifulu.market.domain.operations.Records.*;
+import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;
+import com.yifulu.market.domain.shared.adapter.port.SecurityPort;
+import com.yifulu.market.domain.shared.model.valobj.Actor;
+import com.yifulu.market.domain.shared.model.valobj.SellerType;
+import com.yifulu.market.domain.identity.model.aggregate.PermissionRevision;
+import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
+import com.yifulu.market.domain.identity.model.valobj.AccessContext;
+import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
+import com.yifulu.market.domain.operations.model.aggregate.Records.*;
 import com.yifulu.market.types.*;
 import java.time.*;
 import java.util.*;
@@ -101,7 +107,8 @@ public final class CaseSupport {
     public AccessContext accessContext(ReadRepository tx, Actor actor) {
         return access.accessContext(tx, actor);
     }
-    public com.yifulu.market.domain.merchant.Supplier supplier(ReadRepository tx, Actor actor, String supplierId) {
+    public com.yifulu.market.domain.merchant.model.aggregate.Supplier supplier(ReadRepository tx, Actor actor,
+            String supplierId) {
         return access.supplier(tx, actor, supplierId);
     }
     public boolean isActiveSupplierMember(ReadRepository tx, Actor actor, String supplierId) {

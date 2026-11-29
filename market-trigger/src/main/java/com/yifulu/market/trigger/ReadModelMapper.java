@@ -4,16 +4,16 @@ import com.yifulu.market.api.dto.ReadResponses;
 import com.yifulu.market.types.Codec;
 import java.util.Map;
 import com.yifulu.market.cases.IdentityCases.LoginResult;
-import com.yifulu.market.domain.fulfillment.FulfillmentDispatch;
-import com.yifulu.market.domain.fulfillment.FulfillmentDispatch.DispatchLine;
-import com.yifulu.market.domain.fulfillment.LogisticsTrackingPort.TrackingEvent;
-import com.yifulu.market.domain.fulfillment.LogisticsTrackingPort.TrackingResult;
-import com.yifulu.market.domain.fulfillment.WaybillPort.WaybillResult;
-import com.yifulu.market.domain.operations.Records.AuditEntry;
-import com.yifulu.market.domain.operations.Records.InboxEntry;
-import com.yifulu.market.domain.operations.Records.OutboxEvent;
-import com.yifulu.market.domain.operations.Records.ReviewRecord;
-import com.yifulu.market.domain.payment.WechatPayPort.Prepay;
+import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch;
+import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch.DispatchLine;
+import com.yifulu.market.domain.fulfillment.adapter.port.LogisticsTrackingPort.TrackingEvent;
+import com.yifulu.market.domain.fulfillment.adapter.port.LogisticsTrackingPort.TrackingResult;
+import com.yifulu.market.domain.fulfillment.adapter.port.WaybillPort.WaybillResult;
+import com.yifulu.market.domain.operations.model.aggregate.Records.AuditEntry;
+import com.yifulu.market.domain.operations.model.aggregate.Records.InboxEntry;
+import com.yifulu.market.domain.operations.model.aggregate.Records.OutboxEvent;
+import com.yifulu.market.domain.operations.model.aggregate.Records.ReviewRecord;
+import com.yifulu.market.domain.payment.adapter.port.WechatPayPort.Prepay;
 
 final class ReadModelMapper {
     private ReadModelMapper() {

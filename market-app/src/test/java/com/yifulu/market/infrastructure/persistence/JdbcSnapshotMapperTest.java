@@ -1,6 +1,6 @@
 package com.yifulu.market.infrastructure.persistence;
 
-import com.yifulu.market.domain.operations.Records.CommandReceipt;
+import com.yifulu.market.domain.operations.model.aggregate.Records.CommandReceipt;
 import com.yifulu.market.infrastructure.json.RecordJsonCodec;
 import com.yifulu.market.infrastructure.security.AggregateEnvelopeCipher;
 import org.junit.jupiter.api.Test;

@@ -1,5 +1,5 @@
 package com.yifulu.market.infrastructure.security;
-import com.yifulu.market.domain.shared.SecurityPort;
+import com.yifulu.market.domain.shared.adapter.port.SecurityPort;
 public final class SecurityAdapter implements SecurityPort {
     private final String pickupSecret;
     public SecurityAdapter(String pickupSecret) {

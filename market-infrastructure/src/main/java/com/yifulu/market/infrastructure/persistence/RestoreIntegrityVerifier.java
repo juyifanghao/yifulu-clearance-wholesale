@@ -1,6 +1,6 @@
 package com.yifulu.market.infrastructure.persistence;
 
-import com.yifulu.market.domain.operations.Records.Evidence;
+import com.yifulu.market.domain.operations.model.aggregate.Records.Evidence;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.infrastructure.json.RecordJsonCodec;

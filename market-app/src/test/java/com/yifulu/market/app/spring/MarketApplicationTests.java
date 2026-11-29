@@ -1,14 +1,14 @@
 package com.yifulu.market.app.spring;
 
 import com.yifulu.market.app.RuntimeWiring;
-import com.yifulu.market.domain.fulfillment.WechatShippingPort;
-import com.yifulu.market.domain.fulfillment.WechatShippingSync;
-import com.yifulu.market.domain.identity.UserAccount;
-import com.yifulu.market.domain.shared.DeliveryMethod;
-import com.yifulu.market.domain.trade.Delivery;
-import com.yifulu.market.domain.trade.OrderLine;
-import com.yifulu.market.domain.trade.RefundBudget;
-import com.yifulu.market.domain.trade.TradeOrder;
+import com.yifulu.market.domain.fulfillment.adapter.port.WechatShippingPort;
+import com.yifulu.market.domain.fulfillment.model.aggregate.WechatShippingSync;
+import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
+import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
+import com.yifulu.market.domain.trade.model.valobj.Delivery;
+import com.yifulu.market.domain.trade.model.entity.OrderLine;
+import com.yifulu.market.domain.trade.model.valobj.RefundBudget;
+import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -437,11 +437,11 @@ class MarketApplicationTests {
             var u = tx.getForUpdate(UserAccount.class, financeSession.userId());
             tx.save(new UserAccount(u.id(), u.version() + 1, u.login(), u.passwordHash(), u.openId(),
                     Set.of("FINANCE"), true), u.version());
-            if (tx.find(com.yifulu.market.domain.merchant.Merchant.class, merchantId).isEmpty()) {
-                tx.save(new com.yifulu.market.domain.merchant.Merchant(
+            if (tx.find(com.yifulu.market.domain.merchant.model.aggregate.Merchant.class, merchantId).isEmpty()) {
+                tx.save(new com.yifulu.market.domain.merchant.model.aggregate.Merchant(
                         merchantId, 0, buyerSession.userId(), "对账五千行压测商家", "qual-56", Set.of("GENERAL"),
                         Map.of(), "ACTIVE", "审批通过", "payee_spring_5k", false,
-                        com.yifulu.market.domain.shared.SellerType.MERCHANT), -1);
+                        com.yifulu.market.domain.shared.model.valobj.SellerType.MERCHANT), -1);
             }
             return null;
         });

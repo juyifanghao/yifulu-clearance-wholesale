@@ -1,7 +1,7 @@
 package com.yifulu.market.cases;
 
-import com.yifulu.market.domain.shared.MarketScene;
-import com.yifulu.market.domain.shared.SellerType;
+import com.yifulu.market.domain.shared.model.valobj.MarketScene;
+import com.yifulu.market.domain.shared.model.valobj.SellerType;
 import com.yifulu.market.types.BusinessException;
 import java.time.Duration;
 import java.util.*;
