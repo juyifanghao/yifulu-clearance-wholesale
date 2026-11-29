@@ -16,7 +16,7 @@
 
 ## 固定的 javaType 和 schema 名称
 
-每个注册项分别声明解码类和固定的发布名。`type()` 供严格解码，`publishedType()` 提供原 schema 的结构，`publishedName()` 保留原命令后缀。导出器由固定前缀和发布名组合出 `com.yifulu.market.cases.Commands$Preview`、`CommandsPreview` 等标识。两个实际使用 `MerchantStatusReason` 的命令继续分别发布 `MerchantSuspend` 和 `MerchantRestore`。专用路由和嵌套行保留原有 `ApiRouter…`、`Commands…` 组件引用。该兼容承诺涵盖 HTTP、生成客户端和元数据；用反射加载旧 Case 标量类的 JVM 调用者需要迁移。
+每个注册项分别声明解码类和固定的发布名。`type()` 供严格解码，`publishedType()` 提供原 schema 的结构，`publishedName()` 保留原命令后缀。导出器由固定前缀和发布名组合出 `com.yifulu.market.cases.Commands$Preview`、`CommandsPreview` 等标识。两个实际使用 `MerchantStatusReason` 的命令继续分别发布 `MerchantSuspend` 和 `MerchantRestore`。专用路由和嵌套行保留原有 `ApiRouter…`、`Commands…` 组件引用。`javaType` 是稳定的契约标识。兼容范围涵盖 HTTP wire、生成客户端与发布的元数据。本次迁移不提供 JVM 二进制兼容：已编译为引用旧 Case 标量类或旧方法签名的调用方需更新依赖并重新编译，按旧 FQN 反射加载类的代码也需迁移。
 
 ## 回放与拒绝矩阵
 
