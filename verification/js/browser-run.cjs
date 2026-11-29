@@ -187,9 +187,11 @@ class BrowserRun {
       try {
         await action();
         this.mark(name + "-done");
+        return true;
       } catch {
         failedStep ??= name;
         await this.failure(name + "-failed");
+        return false;
       }
     };
     if (this.failed) await this.snapshot("before-cleanup");
@@ -198,8 +200,9 @@ class BrowserRun {
       if (browser) await step("browser-close", () => browser.close());
     }
     const proc = this.proc;
+    let javaStopped = true;
     if (proc?.pid && proc.exitCode === null && proc.signalCode === null) {
-      await step("java-stop", async () => {
+      javaStopped = await step("java-stop", async () => {
         for (const [signal, ms] of [["SIGTERM", this.mode === "spawn" ? 2000 : 5000], ["SIGKILL", 2000]]) {
           if (proc.exitCode !== null || proc.signalCode !== null) break;
           const controller = new AbortController();
@@ -217,15 +220,23 @@ class BrowserRun {
       });
     }
     if (this.logFd !== undefined) await step("log-close", () => fs.closeSync(this.logFd));
-    if (this.dropSchema) await step("schema-drop", this.dropSchema);
-    if (this.failed) await this.snapshot("before-temp-remove");
-    if (this.tempRoot) await step("temp-remove", () => fs.rmSync(this.tempRoot, {
-      recursive: true, force: true, maxRetries: 3, retryDelay: 100,
-    }));
+    if (!javaStopped) {
+      // A failed signal or a closed socket does not establish that the writer has exited.
+      await this.snapshot("resources-retained", {
+        reason: "java-exit-unconfirmed", schemaRetained: Boolean(this.dropSchema),
+        tempRetained: Boolean(this.tempRoot),
+      });
+    } else {
+      if (this.dropSchema) await step("schema-drop", this.dropSchema);
+      if (this.failed) await this.snapshot("before-temp-remove");
+      if (this.tempRoot) await step("temp-remove", () => fs.rmSync(this.tempRoot, {
+        recursive: true, force: true, maxRetries: 3, retryDelay: 100,
+      }));
+    }
     this.save();
     if (this.failed) {
       console.error("Browser diagnostics: " + path.basename(this.file));
-      // Failsafe prints the transcript tail; hosted jobs have no artifact upload step.
+      // Direct CLI runs also expose the projected events on stderr.
       const first = this.events.find(entry => entry.log);
       const last = this.events.findLast(entry => entry.event === "before-temp-remove");
       const timeline = this.events.map(({ at, event, caseId, code, signal, sent, listener }) =>

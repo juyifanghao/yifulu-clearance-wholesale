@@ -1,8 +1,8 @@
 package com.yifulu.market;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.FileOutputStream;
 import java.io.IOException;
-import java.io.RandomAccessFile;
 import java.net.ConnectException;
 import java.net.InetSocketAddress;
 import java.net.Socket;
@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -47,11 +48,10 @@ class SpringMySqlBrowserE2EIT {
 
         ProcessBuilder pb = new ProcessBuilder("node", script.toString(), "--spring-mysql", "--supervised");
         pb.directory(repoRoot.toFile());
-        // The forked Maven test runner uses its native streams for a binary control protocol.
-        Path transcript = summaryFile.resolveSibling("browser-spring-mysql-e2e.log");
-        Files.createDirectories(transcript.getParent());
-        pb.redirectErrorStream(true);
-        pb.redirectOutput(transcript.toFile());
+        // Protocol/debug output can include headers, cookies and bodies, even before Node starts the runner.
+        Files.createDirectories(summaryFile.getParent());
+        pb.redirectOutput(ProcessBuilder.Redirect.DISCARD);
+        pb.redirectError(ProcessBuilder.Redirect.DISCARD);
         var env = pb.environment();
         env.put("ALLOW_TEST_DATABASE", "true");
         env.put("MYSQL_TEST_URL", baseJdbcUrl);
@@ -60,31 +60,19 @@ class SpringMySqlBrowserE2EIT {
 
         String runId = UUID.randomUUID().toString();
         env.put("BROWSER_SUPERVISOR_ID", runId);
-        Path diagnostics = transcript.resolveSibling("browser-spring-mysql-failure-" + runId + ".json");
+        Path diagnostics = summaryFile.resolveSibling("browser-spring-mysql-failure-" + runId + ".json");
         Process proc = pb.start();
-        try {
-            if (!proc.waitFor(8, TimeUnit.MINUTES)) {
-                stopRunner(proc, diagnostics, "deadline");
-                printLogTail(transcript);
-                throw new IllegalStateException("live-behavioral-e2e.cjs --spring-mysql timed out after 8 minutes");
-            }
-        } catch (InterruptedException interrupted) {
-            stopRunner(proc, diagnostics, "interrupted");
-            throw interrupted;
-        }
-        if (proc.exitValue() != 0) {
-            printLogTail(transcript);
-            if (Files.isRegularFile(diagnostics))
-                printLogTail(diagnostics);
-        }
+        awaitRunner(proc, diagnostics, TimeUnit.MINUTES.toMillis(8));
+        if (proc.exitValue() != 0)
+            printCheckpointStatus(diagnostics);
         assertEquals(0, proc.exitValue(), "Spring Boot + MySQL + Chrome E2E failed with exit code " + proc.exitValue());
 
         assertTrue(Files.isRegularFile(summaryFile), "Missing summary file: " + summaryFile);
         String summaryJson = Files.readString(summaryFile, StandardCharsets.UTF_8);
         assertTrue(summaryJson.contains("\"mode\": \"spring-mysql\""), "Summary must record mode=spring-mysql");
-        assertTrue(summaryJson.contains("\"failed\": 0"), "Summary must record failed=0:\n" + summaryJson);
+        assertTrue(summaryJson.contains("\"failed\": 0"), "Summary must record failed=0");
         assertTrue(summaryJson.matches("(?s).*\"passed\"\\s*:\\s*(?:9|[1-9]\\d+).*"),
-                "Summary must record passed >= 9:\n" + summaryJson);
+                "Summary must record passed >= 9");
         try {
             Files.deleteIfExists(diagnostics);
         } catch (IOException ignored) {
@@ -92,9 +80,65 @@ class SpringMySqlBrowserE2EIT {
         }
     }
 
+    static void awaitRunner(Process proc, Path diagnostics, long deadlineMs) throws InterruptedException {
+        boolean finished;
+        try {
+            finished = proc.waitFor(deadlineMs, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException first) {
+            try {
+                stopRunner(proc, diagnostics, "interrupted");
+            } catch (RuntimeException cleanupFailure) {
+                first.addSuppressed(cleanupFailure);
+            } finally {
+                Thread.currentThread().interrupt();
+            }
+            throw first;
+        }
+        if (!finished) {
+            var first = new IllegalStateException(
+                    "live-behavioral-e2e.cjs --spring-mysql timed out after " + deadlineMs + " ms");
+            try {
+                stopRunner(proc, diagnostics, "deadline");
+            } catch (RuntimeException cleanupFailure) {
+                first.addSuppressed(cleanupFailure);
+            }
+            throw first;
+        }
+    }
+
+    private static void printCheckpointStatus(Path diagnostics) {
+        // The filename is assigned by this supervisor, never derived from Node output.
+        String caseId = "unknown";
+        String firstFailedCase = "unknown";
+        boolean retained = false;
+        try {
+            var checkpoint = new ObjectMapper().readTree(diagnostics.toFile());
+            if (checkpoint != null) {
+                String lastCase = checkpoint.path("lastCaseStart").path("caseId").asText();
+                if (lastCase.matches("B00[1-9]"))
+                    caseId = lastCase;
+                for (var event : checkpoint.path("events")) {
+                    String kind = event.path("event").asText();
+                    if ("case-failed".equals(kind) && "unknown".equals(firstFailedCase)) {
+                        String id = event.path("caseId").asText();
+                        if (id.matches("B00[1-9]"))
+                            firstFailedCase = id;
+                    }
+                    retained |= "resources-retained".equals(kind);
+                }
+            }
+        } catch (IOException unavailable) {
+            System.err.println("Browser checkpoint " + diagnostics.getFileName() + " unavailable");
+            return;
+        }
+        System.err.println("Browser checkpoint " + diagnostics.getFileName() + " lastCase=" + caseId
+                + " firstFailedCase=" + firstFailedCase + " resourcesRetained=" + retained);
+    }
+
     private static String listener(Path diagnostics) {
         try (Socket socket = new Socket()) {
-            int port = new ObjectMapper().readTree(diagnostics.toFile()).path("port").asInt();
+            var checkpoint = new ObjectMapper().readTree(diagnostics.toFile());
+            int port = checkpoint == null ? 0 : checkpoint.path("port").asInt();
             if (port < 1 || port > 65535)
                 return "unavailable";
             socket.connect(new InetSocketAddress("127.0.0.1", port), 350);
@@ -108,7 +152,38 @@ class SpringMySqlBrowserE2EIT {
         }
     }
 
-    private static void stopRunner(Process proc, Path diagnostics, String reason) throws InterruptedException {
+    // An interrupt requests cancellation of the test. Once cleanup owns a process it must
+    // still complete its bounded waits and persist the first stop reason before returning.
+    private static final class CleanupWaits {
+        private String firstInterrupt;
+
+        void await(String phase, long millis, BooleanSupplier done) {
+            long end = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(millis);
+            while (!done.getAsBoolean()) {
+                long remaining = end - System.nanoTime();
+                if (remaining <= 0)
+                    return;
+                try {
+                    TimeUnit.NANOSECONDS.sleep(Math.min(remaining, TimeUnit.MILLISECONDS.toNanos(100)));
+                } catch (InterruptedException interrupted) {
+                    if (firstInterrupt == null)
+                        firstInterrupt = phase;
+                }
+            }
+        }
+    }
+
+    private static void stopRunner(Process proc, Path diagnostics, String reason) {
+        var waits = new CleanupWaits();
+        try {
+            stopRunner(proc, diagnostics, reason, waits);
+        } finally {
+            if (waits.firstInterrupt != null)
+                Thread.currentThread().interrupt();
+        }
+    }
+
+    private static void stopRunner(Process proc, Path diagnostics, String reason, CleanupWaits waits) {
         long started = System.currentTimeMillis();
         String beforeStop = listener(diagnostics);
         var descendants = new LinkedHashSet<>(proc.descendants().toList());
@@ -117,26 +192,18 @@ class SpringMySqlBrowserE2EIT {
         } catch (IOException ignored) {
             // The child may already have exited.
         }
-        boolean exitedDuringGrace = proc.waitFor(15, TimeUnit.SECONDS);
+        waits.await("node-grace", 15_000, () -> !proc.isAlive());
+        boolean exitedDuringGrace = !proc.isAlive();
         descendants.addAll(proc.descendants().toList());
         if (!exitedDuringGrace) {
             proc.destroyForcibly();
-            proc.waitFor(5, TimeUnit.SECONDS);
+            waits.await("node-force", 5_000, () -> !proc.isAlive());
         }
         for (ProcessHandle child : descendants) {
             if (child.isAlive())
                 child.destroyForcibly();
         }
-        var survivors = descendants.stream().filter(ProcessHandle::isAlive).toList();
-        if (!survivors.isEmpty()) {
-            try {
-                java.util.concurrent.CompletableFuture.allOf(survivors.stream()
-                        .map(ProcessHandle::onExit).toArray(java.util.concurrent.CompletableFuture[]::new))
-                        .get(3, TimeUnit.SECONDS);
-            } catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException ignored) {
-                // Report processes still alive at the end of the bounded wait.
-            }
-        }
+        waits.await("descendants", 3_000, () -> descendants.stream().noneMatch(ProcessHandle::isAlive));
         // On Windows the listener can briefly accept connections after the last process exits.
         // Keep every sample, including the first one, and bound the post-exit observation window.
         var samples = new ArrayList<String>();
@@ -147,36 +214,26 @@ class SpringMySqlBrowserE2EIT {
             samples.add("{\"atMs\":" + System.currentTimeMillis() + ",\"listener\":\"" + afterStop + "\"}");
             if ("refused".equals(afterStop) || "unavailable".equals(afterStop) || System.nanoTime() >= until)
                 break;
-            Thread.sleep(100);
+            waits.await("listener", 100, () -> false);
         }
         String report = "{\"reason\":\"" + reason + "\",\"startedMs\":" + started
                 + ",\"listenerBeforeStop\":\"" + beforeStop + "\",\"listenerAfterStop\":\"" + afterStop
                 + "\",\"postExitSamples\":" + samples
+                + ",\"firstCleanupInterrupt\":"
+                + (waits.firstInterrupt == null ? "null" : "\"" + waits.firstInterrupt + "\"")
                 + ",\"finishedMs\":" + System.currentTimeMillis() + ",\"nodePid\":" + proc.pid() + ",\"nodeExitCode\":"
                 + (proc.isAlive() ? "null" : proc.exitValue()) + ",\"exitedDuringGrace\":" + exitedDuringGrace
                 + ",\"observedDescendants\":" + descendants.stream().map(ProcessHandle::pid).toList()
                 + ",\"survivors\":"
                 + descendants.stream().filter(ProcessHandle::isAlive).map(ProcessHandle::pid).toList() + "}";
         System.err.println("BROWSER_SUPERVISOR_STOP " + report);
-        if (Files.isRegularFile(diagnostics))
-            printLogTail(diagnostics);
-        try {
-            Files.writeString(diagnostics.resolveSibling(diagnostics.getFileName() + ".supervisor.json"),
-                    report);
+        printCheckpointStatus(diagnostics);
+        // A concurrent interrupt must not close the report channel before it has been written.
+        try (var file = new FileOutputStream(
+                diagnostics.resolveSibling(diagnostics.getFileName() + ".supervisor.json").toFile())) {
+            file.write(report.getBytes(StandardCharsets.UTF_8));
         } catch (IOException ignored) {
             System.err.println("Unable to persist browser supervisor stop report");
-        }
-    }
-
-    private static void printLogTail(Path transcript) {
-        try (var log = new RandomAccessFile(transcript.toFile(), "r")) {
-            long length = log.length();
-            byte[] tail = new byte[(int) Math.min(length, 16 * 1024L)];
-            log.seek(length - tail.length);
-            log.readFully(tail);
-            System.err.println(new String(tail, StandardCharsets.UTF_8));
-        } catch (IOException failure) {
-            System.err.println("Unable to read browser log: " + failure.getMessage());
         }
     }
 
