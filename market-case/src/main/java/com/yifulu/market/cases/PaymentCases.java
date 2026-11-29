@@ -192,6 +192,11 @@ public final class PaymentCases {
                     caseSupport.emit(tx, voucherReviewer, command.approve() ? "VoucherVerified" : "VoucherRejected",
                             next);
                     return next;
+                }, (tx, committed) -> {
+                    caseSupport.platform(tx, voucherReviewer, "platform.payment.verify");
+                    require(!committed.ownerId().equals(voucherReviewer.userId())
+                            && !caseSupport.isMerchantMember(tx, voucherReviewer, committed.merchantId()),
+                            "MAKER_CHECKER_REQUIRED");
                 });
     }
     public PaymentOrder claimBank(Actor bankClaimOperator, String key, ScalarRequests.BankClaim command) {
@@ -249,6 +254,11 @@ public final class PaymentCases {
                                 normalizedNote != null ? normalizedNote : bankReference, confirmed);
                     }
                     return confirmed;
+                }, (tx, committed) -> {
+                    caseSupport.platform(tx, bankClaimOperator, "platform.payment.verify");
+                    require(!committed.ownerId().equals(bankClaimOperator.userId())
+                            && !caseSupport.isMerchantMember(tx, bankClaimOperator, committed.merchantId()),
+                            "MAKER_CHECKER_REQUIRED");
                 });
     }
     public PaymentOrder testConfirm(Actor financeOperator, String key, ScalarRequests.TestPayment command) {
@@ -261,9 +271,19 @@ public final class PaymentCases {
                     tx.getForUpdate(UserAccount.class, pPeek.ownerId());
                     tx.getForUpdate(TradeOrder.class, pPeek.orderId());
                     var paymentOrder = tx.getForUpdate(PaymentOrder.class, command.paymentId());
+                    require(!paymentOrder.ownerId().equals(financeOperator.userId())
+                            && !caseSupport.isMerchantMember(tx, financeOperator, paymentOrder.merchantId()),
+                            "MAKER_CHECKER_REQUIRED");
                     require(paymentOrder.channel().equals("TEST"), "NOT_TEST_PAYMENT");
                     return applyFact(tx, financeOperator, paymentOrder, command.amountCents(), command.payeeRef(),
                             tradeNo, caseSupport.now());
+                }, (tx, committed) -> {
+                    caseSupport.platform(tx, financeOperator, "platform.payment.verify");
+                    require(!caseSupport.settings.liveMode() && caseSupport.settings.testPaymentEnabled(),
+                            "TEST_CHANNEL_DISABLED");
+                    require(!committed.ownerId().equals(financeOperator.userId())
+                            && !caseSupport.isMerchantMember(tx, financeOperator, committed.merchantId()),
+                            "MAKER_CHECKER_REQUIRED");
                 });
     }
     /** 仅接收已经由可信适配器验证的事实；不提供任意前端调用入口。 */
@@ -332,6 +352,11 @@ public final class PaymentCases {
                     var closed = payment.close();
                     tx.save(closed, payment.version());
                     return cancelAndRelease(tx, financeOperator, order);
+                }, (tx, committed) -> {
+                    caseSupport.platform(tx, financeOperator, "platform.payment.verify");
+                    require(!financeOperator.userId().equals(committed.ownerId())
+                            && !caseSupport.isMerchantMember(tx, financeOperator, committed.merchantId()),
+                            "MAKER_CHECKER_REQUIRED");
                 });
     }
     TradeOrder cancelAndRelease(Repository tx, Actor cancellingActor, TradeOrder order) {

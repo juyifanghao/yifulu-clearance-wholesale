@@ -20,34 +20,47 @@ public final class AppointmentCases {
     }
 
     public Appointment appointment(Actor buyer, String key, ScalarRequests.AppointmentCreate command) {
-        return caseSupport.write(buyer, "RequestViewingAppointment", key, command, Appointment.class, tx -> {
-        }, tx -> {
-            caseSupport.lockActiveUser(tx, buyer);
-            caseSupport.requireSceneEnabled("CLEARANCE");
-            var lot = tx.get(ClearanceLot.class, command.lotId());
-            tx.get(Listing.class, lot.id()).purchasable();
-            var merchant = tx.get(Merchant.class, lot.merchantId());
-            merchant.sell(lot.category());
-            caseSupport.requireSellerTypeAllowed(merchant.sellerType());
-            require(caseSupport.now().isBefore(lot.expiresAt()), "LISTING_EXPIRED");
-            require(
-                    command.requestedAt().isAfter(caseSupport.now()) && command.requestedAt().isBefore(lot.expiresAt()),
-                    "INVALID_APPOINTMENT_TIME");
-            Checks.text(command.message(), "MESSAGE", 1000);
-            var appointment = new Appointment(
-                    caseSupport.id("apt"),
-                    0,
-                    buyer.userId(),
-                    lot.merchantId(),
-                    lot.id(),
-                    command.requestedAt(),
-                    command.message(),
-                    "REQUESTED",
-                    "");
-            tx.save(appointment, -1);
-            caseSupport.emit(tx, buyer, "ViewingAppointmentRequested", appointment);
-            return appointment;
-        });
+        return caseSupport.write(
+                buyer,
+                "RequestViewingAppointment",
+                key,
+                command,
+                Appointment.class,
+                tx -> {
+                },
+                tx -> {
+                    caseSupport.lockActiveUser(tx, buyer);
+                    caseSupport.requireSceneEnabled("CLEARANCE");
+                    var lot = tx.get(ClearanceLot.class, command.lotId());
+                    tx.get(Listing.class, lot.id()).purchasable();
+                    var merchant = tx.get(Merchant.class, lot.merchantId());
+                    merchant.sell(lot.category());
+                    caseSupport.requireSellerTypeAllowed(merchant.sellerType());
+                    require(caseSupport.now().isBefore(lot.expiresAt()), "LISTING_EXPIRED");
+                    require(
+                            command.requestedAt().isAfter(caseSupport.now())
+                                    && command.requestedAt().isBefore(lot.expiresAt()),
+                            "INVALID_APPOINTMENT_TIME");
+                    Checks.text(command.message(), "MESSAGE", 1000);
+                    var appointment = new Appointment(
+                            caseSupport.id("apt"),
+                            0,
+                            buyer.userId(),
+                            lot.merchantId(),
+                            lot.id(),
+                            command.requestedAt(),
+                            command.message(),
+                            "REQUESTED",
+                            "");
+                    tx.save(appointment, -1);
+                    caseSupport.emit(tx, buyer, "ViewingAppointmentRequested", appointment);
+                    return appointment;
+                },
+                (tx, committed) -> {
+                    caseSupport.owner(buyer, committed);
+                    caseSupport.requireSceneEnabled("CLEARANCE");
+                    caseSupport.requireSellerTypeAllowed(tx.get(Merchant.class, committed.merchantId()).sellerType());
+                });
     }
 
     public Appointment appointmentReply(Actor merchantOperator, String key, ScalarRequests.AppointmentReply command) {
@@ -57,16 +70,27 @@ public final class AppointmentCases {
                 key,
                 command,
                 Appointment.class,
-                tx -> caseSupport.merchantAny(
-                        tx,
-                        merchantOperator,
-                        tx.get(Appointment.class, command.appointmentId()).merchantId(),
-                        Set.of("merchant.quote.reply", "merchant.clearance.edit")),
+                tx -> {
+                    var existing = tx.get(Appointment.class, command.appointmentId());
+                    var merchant = caseSupport.merchantAny(
+                            tx,
+                            merchantOperator,
+                            existing.merchantId(),
+                            Set.of("merchant.quote.reply", "merchant.clearance.edit"));
+                    caseSupport.requireSceneEnabled("CLEARANCE");
+                    caseSupport.requireSellerTypeAllowed(merchant.sellerType());
+                    if (command.accept()) {
+                        require(merchant.state().equals("ACTIVE"), "MERCHANT_NOT_ACTIVE");
+                    }
+                },
                 tx -> {
                     caseSupport.requireSceneEnabled("CLEARANCE");
-                    var old = tx.get(Appointment.class, command.appointmentId());
+                    var old = tx.getForUpdate(Appointment.class, command.appointmentId());
                     var merchant = tx.get(Merchant.class, old.merchantId());
                     caseSupport.requireSellerTypeAllowed(merchant.sellerType());
+                    if (command.accept()) {
+                        require(merchant.state().equals("ACTIVE"), "MERCHANT_NOT_ACTIVE");
+                    }
                     var appointment = old.respond(command.accept(), command.reply());
                     tx.save(appointment, old.version());
                     caseSupport.emit(tx, merchantOperator, "ViewingAppointmentReplied", appointment);

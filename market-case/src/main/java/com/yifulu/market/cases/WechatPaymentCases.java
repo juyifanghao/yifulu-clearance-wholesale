@@ -331,6 +331,10 @@ public final class WechatPaymentCases {
                             effectiveRefundedAt);
                     caseSupport.emit(tx, financeOperator, "WechatAbnormalRefundResolvedOffline", resolved);
                     return resolved;
+                },
+                (tx, committed) -> {
+                    caseSupport.platform(tx, financeOperator, "platform.payment.verify");
+                    after.requireIndependentApprover(tx, financeOperator, committed);
                 });
     }
     private RefundOrder sendRefund(RefundOrder refundOrder) {

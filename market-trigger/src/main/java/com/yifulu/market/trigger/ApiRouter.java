@@ -352,6 +352,13 @@ public final class ApiRouter {
                 authIpLimits.acquire(ipKey, AUTH_IP_LIMIT_PER_MIN);
                 Object result;
                 if (request.method().equals("POST") && request.path().equals("/api/auth/register")) {
+                    if (!caseSupport.settings.pcStorefrontEnabled()) {
+                        String authHeader = request.headers().get("authorization");
+                        String bearer = authHeader != null && authHeader.startsWith("Bearer ")
+                                ? authHeader.substring(7).strip()
+                                : "";
+                        identity.authorizeRegistration(bearer);
+                    }
                     var c = caseSupport.codec.decode(request.body(), DedicatedRequests.Credentials.class);
                     if (c == null)
                         throw new IllegalArgumentException("Invalid credentials payload");
@@ -921,7 +928,7 @@ public final class ApiRouter {
         if (code.equals("NOT_FOUND"))
             return 404;
         if (code.contains("FORBIDDEN") || code.equals("MAKER_CHECKER_REQUIRED") || code.equals("ACCOUNT_DISABLED")
-                || code.equals("SUPPLIER_DISABLED"))
+                || code.equals("SUPPLIER_DISABLED") || code.equals("PC_STOREFRONT_DISABLED"))
             return 403;
         if (code.contains("CONFLICT") || code.contains("REPREVIEW") || code.equals("OUT_OF_STOCK")
                 || code.equals("IDEMPOTENCY_CONFLICT") || code.equals("ACCOUNT_HAS_ACTIVE_OBLIGATIONS")

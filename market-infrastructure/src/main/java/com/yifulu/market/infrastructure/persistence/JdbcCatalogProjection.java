@@ -34,7 +34,7 @@ final class JdbcCatalogProjection {
 
     private static CatalogProjectionPO listingRow(ReadRepository related, Listing listing) {
         String merchantState = related.find(Merchant.class, listing.merchantId()).map(Merchant::state).orElse("");
-        int availableQty = related.find(InventoryItem.class, listing.targetId()).map(InventoryItem::available)
+        int availableQty = related.find(InventoryItem.class, listing.stockId()).map(InventoryItem::available)
                 .orElse(0);
         String category = "", spuId = "", skuCode = "", saleMode = "", title = "";
         long priceCents = 0;

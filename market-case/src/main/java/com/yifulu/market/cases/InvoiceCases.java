@@ -157,6 +157,11 @@ public final class InvoiceCases {
                     tx.save(issued, current.version());
                     caseSupport.emit(tx, invoiceIssuer, "InvoiceIssued", issued);
                     return issued;
+                }, (tx, committed) -> {
+                    caseSupport.platform(tx, invoiceIssuer, "platform.payment.verify");
+                    require(!committed.ownerId().equals(invoiceIssuer.userId())
+                            && !caseSupport.isMerchantMember(tx, invoiceIssuer, committed.merchantId()),
+                            "MAKER_CHECKER_REQUIRED");
                 });
     }
 
@@ -172,6 +177,11 @@ public final class InvoiceCases {
                     tx.save(rejected, current.version());
                     caseSupport.emit(tx, invoiceReviewer, "InvoiceRejected", rejected);
                     return rejected;
+                }, (tx, committed) -> {
+                    caseSupport.platform(tx, invoiceReviewer, "platform.payment.verify");
+                    require(!committed.ownerId().equals(invoiceReviewer.userId())
+                            && !caseSupport.isMerchantMember(tx, invoiceReviewer, committed.merchantId()),
+                            "MAKER_CHECKER_REQUIRED");
                 });
     }
 
@@ -198,6 +208,11 @@ public final class InvoiceCases {
                     tx.save(flushed, current.version());
                     caseSupport.emit(tx, invoiceOperator, "InvoiceRedFlushed", flushed);
                     return flushed;
+                }, (tx, committed) -> {
+                    caseSupport.platform(tx, invoiceOperator, "platform.payment.verify");
+                    require(!committed.ownerId().equals(invoiceOperator.userId())
+                            && !caseSupport.isMerchantMember(tx, invoiceOperator, committed.merchantId()),
+                            "MAKER_CHECKER_REQUIRED");
                 });
     }
 }

@@ -2,6 +2,7 @@ package com.yifulu.market.cases;
 import com.yifulu.market.api.dto.ScalarRequests;
 
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
+import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.types.Checks;
@@ -22,14 +23,18 @@ public final class InventoryCases {
                 key,
                 command,
                 InventoryItem.class,
-                tx -> caseSupport.merchant(
-                        tx,
-                        actor,
-                        tx.get(InventoryItem.class, command.stockId()).merchantId(),
-                        "merchant.inventory.adjust"),
+                tx -> {
+                    var item = tx.get(InventoryItem.class, command.stockId());
+                    var merchant = caseSupport.merchant(tx, actor, item.merchantId(), "merchant.inventory.adjust");
+                    require(merchant.state().equals("ACTIVE"), "MERCHANT_NOT_ACTIVE");
+                    caseSupport.requireSellerTypeAllowed(merchant.sellerType());
+                },
                 tx -> {
                     Checks.text(command.reason(), "ADJUSTMENT_REASON", 500);
                     var item = tx.getForUpdate(InventoryItem.class, command.stockId());
+                    var merchant = tx.get(Merchant.class, item.merchantId());
+                    require(merchant.state().equals("ACTIVE"), "MERCHANT_NOT_ACTIVE");
+                    caseSupport.requireSellerTypeAllowed(merchant.sellerType());
                     require(item.version() == command.expectedVersion(), "VERSION_CONFLICT");
                     var next = item.adjust(command.delta());
                     tx.save(next, item.version());
