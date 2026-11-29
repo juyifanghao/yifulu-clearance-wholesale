@@ -31,10 +31,14 @@ public final class ListingLifecycleCases {
                 key,
                 command,
                 ClearanceLot.class,
-                tx -> caseSupport.merchant(tx, actor, command.merchantId(), "merchant.clearance.create"),
+                tx -> {
+                    var merchant = caseSupport.merchant(tx, actor, command.merchantId(), "merchant.clearance.create");
+                    caseSupport.requireSceneEnabled("CLEARANCE");
+                    caseSupport.requireSellerTypeAllowed(merchant.sellerType());
+                },
                 tx -> {
                     caseSupport.requireSceneEnabled("CLEARANCE");
-                    var merchant = tx.get(Merchant.class, command.merchantId());
+                    var merchant = tx.getForUpdate(Merchant.class, command.merchantId());
                     merchant.sell(command.category());
                     caseSupport.requireSellerTypeAllowed(merchant.sellerType());
                     caseSupport.requireCategory(tx, command.category(), "CLEARANCE");
@@ -95,7 +99,11 @@ public final class ListingLifecycleCases {
                 key,
                 command,
                 MixedBatchPolicy.class,
-                tx -> caseSupport.merchant(tx, actor, command.merchantId(), "merchant.wholesale.create"),
+                tx -> {
+                    var merchant = caseSupport.merchant(tx, actor, command.merchantId(), "merchant.wholesale.create");
+                    caseSupport.requireSceneEnabled("WHOLESALE");
+                    caseSupport.requireSellerTypeAllowed(merchant.sellerType());
+                },
                 tx -> {
                     caseSupport.requireSceneEnabled("WHOLESALE");
                     var merchant = tx.get(Merchant.class, command.merchantId());
@@ -123,10 +131,14 @@ public final class ListingLifecycleCases {
                 key,
                 command,
                 WholesaleOffer.class,
-                tx -> caseSupport.merchant(tx, actor, command.merchantId(), "merchant.wholesale.create"),
+                tx -> {
+                    var merchant = caseSupport.merchant(tx, actor, command.merchantId(), "merchant.wholesale.create");
+                    caseSupport.requireSceneEnabled("WHOLESALE");
+                    caseSupport.requireSellerTypeAllowed(merchant.sellerType());
+                },
                 tx -> {
                     caseSupport.requireSceneEnabled("WHOLESALE");
-                    var merchant = tx.get(Merchant.class, command.merchantId());
+                    var merchant = tx.getForUpdate(Merchant.class, command.merchantId());
                     merchant.sell(command.category());
                     caseSupport.requireSellerTypeAllowed(merchant.sellerType());
                     caseSupport.requireCategory(tx, command.category(), "WHOLESALE");
@@ -206,8 +218,14 @@ public final class ListingLifecycleCases {
                             ? "platform.clearance.review"
                             : "platform.wholesale.review");
             require(!caseSupport.isMerchantMember(tx, actor, listing.merchantId()), "SELF_APPROVAL_FORBIDDEN");
+            if (command.approve()) {
+                caseSupport.requireSceneEnabled(listing.scene());
+                caseSupport.requireSellerTypeAllowed(tx.get(Merchant.class, listing.merchantId()).sellerType());
+            }
         }, tx -> {
-            var listing = tx.get(Listing.class, command.listingId());
+            var listingPeek = tx.get(Listing.class, command.listingId());
+            tx.getForUpdate(InventoryItem.class, listingPeek.stockId());
+            var listing = tx.getForUpdate(Listing.class, command.listingId());
             var merchant = tx.get(Merchant.class, listing.merchantId());
             require(merchant.state().equals("ACTIVE"), "MERCHANT_NOT_ACTIVE");
             if (command.approve()) {
@@ -247,7 +265,9 @@ public final class ListingLifecycleCases {
                 require(!caseSupport.isMerchantMember(tx, actor, listing.merchantId()), "SELF_APPROVAL_FORBIDDEN");
             }
         }, tx -> {
-            var listing = tx.get(Listing.class, command.listingId());
+            var listingPeek = tx.get(Listing.class, command.listingId());
+            tx.getForUpdate(InventoryItem.class, listingPeek.stockId());
+            var listing = tx.getForUpdate(Listing.class, command.listingId());
             var next = listing.suspend(command.reason());
             tx.save(next, listing.version());
             caseSupport.emit(tx, actor, "ListingSuspended", next);
@@ -258,13 +278,17 @@ public final class ListingLifecycleCases {
     public Listing resubmitListing(Actor actor, String key, ScalarRequests.ListingResubmit command) {
         return caseSupport.write(actor, "ResubmitListing", key, command, Listing.class, tx -> {
             var listing = tx.get(Listing.class, command.listingId());
-            caseSupport.merchant(
+            var merchant = caseSupport.merchant(
                     tx,
                     actor,
                     listing.merchantId(),
                     listing.scene().equals("CLEARANCE") ? "merchant.clearance.edit" : "merchant.wholesale.edit");
+            caseSupport.requireSceneEnabled(listing.scene());
+            caseSupport.requireSellerTypeAllowed(merchant.sellerType());
         }, tx -> {
-            var listing = tx.get(Listing.class, command.listingId());
+            var listingPeek = tx.get(Listing.class, command.listingId());
+            tx.getForUpdate(InventoryItem.class, listingPeek.stockId());
+            var listing = tx.getForUpdate(Listing.class, command.listingId());
             caseSupport.requireSceneEnabled(listing.scene());
             caseSupport.requireSellerTypeAllowed(tx.get(Merchant.class, listing.merchantId()).sellerType());
             long version = listing.scene().equals("CLEARANCE")
@@ -284,21 +308,22 @@ public final class ListingLifecycleCases {
                 key,
                 command,
                 WholesaleOffer.class,
-                tx -> caseSupport.merchant(
-                        tx,
-                        actor,
-                        tx.get(WholesaleOffer.class, command.offerId()).merchantId(),
-                        "merchant.wholesale.edit"),
+                tx -> {
+                    var offer = tx.get(WholesaleOffer.class, command.offerId());
+                    var merchant = caseSupport.merchant(tx, actor, offer.merchantId(), "merchant.wholesale.edit");
+                    caseSupport.requireSceneEnabled("WHOLESALE");
+                    caseSupport.requireSellerTypeAllowed(merchant.sellerType());
+                },
                 tx -> {
                     caseSupport.requireSceneEnabled("WHOLESALE");
                     var listingPeek = tx.get(Listing.class, command.offerId());
                     tx.getForUpdate(InventoryItem.class, listingPeek.stockId());
-                    var old = tx.get(WholesaleOffer.class, command.offerId());
+                    var listing = tx.getForUpdate(Listing.class, command.offerId());
+                    var old = tx.getForUpdate(WholesaleOffer.class, command.offerId());
                     require(old.version() == command.expectedVersion(), "VERSION_CONFLICT");
                     caseSupport.requireSellerTypeAllowed(tx.get(Merchant.class, old.merchantId()).sellerType());
                     var next = old.reprice(command.minOrderQty(), command.purchaseStep(), command.tiers());
                     tx.save(next, old.version());
-                    var listing = tx.get(Listing.class, old.id());
                     tx.save(
                             new Listing(
                                     listing.id(),
@@ -324,21 +349,23 @@ public final class ListingLifecycleCases {
                 key,
                 command,
                 ClearanceLot.class,
-                tx -> caseSupport.merchant(
-                        tx,
-                        actor,
-                        tx.get(ClearanceLot.class, command.lotId()).merchantId(),
-                        "merchant.clearance.edit"),
+                tx -> {
+                    var lot = tx.get(ClearanceLot.class, command.lotId());
+                    var merchant = caseSupport.merchant(tx, actor, lot.merchantId(), "merchant.clearance.edit");
+                    caseSupport.requireSceneEnabled("CLEARANCE");
+                    caseSupport.requireSellerTypeAllowed(merchant.sellerType());
+                },
                 tx -> {
                     caseSupport.requireSceneEnabled("CLEARANCE");
-                    var old = tx.get(ClearanceLot.class, command.lotId());
+                    var listingPeek = tx.get(Listing.class, command.lotId());
+                    var stock = tx.getForUpdate(InventoryItem.class, listingPeek.stockId());
+                    var listing = tx.getForUpdate(Listing.class, command.lotId());
+                    var old = tx.getForUpdate(ClearanceLot.class, command.lotId());
                     require(old.version() == command.expectedVersion(), "VERSION_CONFLICT");
                     var merchant = tx.get(Merchant.class, old.merchantId());
                     merchant.sell(old.category());
                     caseSupport.requireSellerTypeAllowed(merchant.sellerType());
-                    var listing = tx.get(Listing.class, old.id());
                     require(!listing.state().equals("PUBLISHED"), "SUSPEND_BEFORE_REVISION");
-                    var stock = tx.getForUpdate(InventoryItem.class, old.id());
                     require(stock.reserved() == 0, "RESERVED_LOT_CANNOT_CHANGE");
                     require(!old.saleMode().equals("TAKE_ALL") || stock.sold() == 0, "LOT_ALREADY_SOLD");
                     require(command.expiresAt().isAfter(caseSupport.now()), "LISTING_EXPIRED");
@@ -400,19 +427,22 @@ public final class ListingLifecycleCases {
                 key,
                 command,
                 WholesaleOffer.class,
-                tx -> caseSupport.merchant(
-                        tx,
-                        actor,
-                        tx.get(WholesaleOffer.class, command.offerId()).merchantId(),
-                        "merchant.wholesale.edit"),
+                tx -> {
+                    var offer = tx.get(WholesaleOffer.class, command.offerId());
+                    var merchant = caseSupport.merchant(tx, actor, offer.merchantId(), "merchant.wholesale.edit");
+                    caseSupport.requireSceneEnabled("WHOLESALE");
+                    caseSupport.requireSellerTypeAllowed(merchant.sellerType());
+                },
                 tx -> {
                     caseSupport.requireSceneEnabled("WHOLESALE");
-                    var old = tx.get(WholesaleOffer.class, command.offerId());
+                    var listingPeek = tx.get(Listing.class, command.offerId());
+                    tx.getForUpdate(InventoryItem.class, listingPeek.stockId());
+                    var listing = tx.getForUpdate(Listing.class, command.offerId());
+                    var old = tx.getForUpdate(WholesaleOffer.class, command.offerId());
                     require(old.version() == command.expectedVersion(), "VERSION_CONFLICT");
                     var merchant = tx.get(Merchant.class, old.merchantId());
                     merchant.sell(old.category());
                     caseSupport.requireSellerTypeAllowed(merchant.sellerType());
-                    var listing = tx.get(Listing.class, old.id());
                     require(!listing.state().equals("PUBLISHED"), "SUSPEND_BEFORE_REVISION");
                     caseSupport.validation.productImages(tx, actor, command.images());
                     FulfillmentMode resolvedMode = command.fulfillmentMode() == null

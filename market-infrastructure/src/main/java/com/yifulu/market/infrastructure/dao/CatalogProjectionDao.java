@@ -4,6 +4,7 @@ import com.yifulu.market.infrastructure.dao.po.CatalogProjectionPO;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.Types;
+import java.util.ArrayList;
 
 /** Executes projection writes on the snapshot transaction's connection. */
 public final class CatalogProjectionDao {
@@ -14,11 +15,27 @@ public final class CatalogProjectionDao {
     }
 
     public void updateMerchantState(String merchantId, String state) throws SQLException {
-        try (var statement = connection
-                .prepareStatement("UPDATE catalog_projection SET merchant_state=? WHERE merchant_id=?")) {
-            statement.setString(1, state);
-            statement.setString(2, merchantId);
-            statement.executeUpdate();
+        var listingIds = new ArrayList<String>();
+        try (var query = connection.prepareStatement(
+                "SELECT listing_id FROM catalog_projection WHERE merchant_id=? ORDER BY listing_id")) {
+            query.setString(1, merchantId);
+            try (var rows = query.executeQuery()) {
+                while (rows.next()) {
+                    listingIds.add(rows.getString(1));
+                }
+            }
+        }
+        if (listingIds.isEmpty()) {
+            return;
+        }
+        try (var update = connection.prepareStatement(
+                "UPDATE catalog_projection SET merchant_state=? WHERE listing_id=?")) {
+            for (String listingId : listingIds) {
+                update.setString(1, state);
+                update.setString(2, listingId);
+                update.addBatch();
+            }
+            update.executeBatch();
         }
     }
 

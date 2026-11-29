@@ -276,6 +276,11 @@ public final class AfterSalesCases {
                     tx.save(refund, -1);
                     caseSupport.emit(tx, financeOperator, "LatePaymentRefundRequested", refund);
                     return refund;
+                }, (tx, committed) -> {
+                    caseSupport.platform(tx, financeOperator, "platform.payment.verify");
+                    require(!committed.ownerId().equals(financeOperator.userId())
+                            && !caseSupport.isMerchantMember(tx, financeOperator, committed.merchantId()),
+                            "MAKER_CHECKER_REQUIRED");
                 });
     }
     public RefundOrder confirmRefund(Actor refundApprover, String key, ScalarRequests.RefundConfirm command) {
@@ -311,9 +316,12 @@ public final class AfterSalesCases {
                     return applyRefundFact(tx, refundApprover, refund, normalized.amountCents(), external,
                             refundApprover.userId(),
                             providerRefundedAt);
+                }, (tx, committed) -> {
+                    caseSupport.platform(tx, refundApprover, "platform.payment.verify");
+                    requireIndependentApprover(tx, refundApprover, committed);
                 });
     }
-    void requireIndependentApprover(Repository tx, Actor refundApprover, RefundOrder refund) {
+    void requireIndependentApprover(ReadRepository tx, Actor refundApprover, RefundOrder refund) {
         require(!refund.ownerId().equals(refundApprover.userId())
                 && !caseSupport.isMerchantMember(tx, refundApprover, refund.merchantId()),
                 "MAKER_CHECKER_REQUIRED");

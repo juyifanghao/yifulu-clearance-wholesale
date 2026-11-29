@@ -64,6 +64,24 @@ public final class IdentityCases {
             return user;
         });
     }
+    public void authorizeRegistration(String token) {
+        if (caseSupport.settings.pcStorefrontEnabled()) {
+            return;
+        }
+        if (token == null || token.isBlank()) {
+            throw new BusinessException("PC_STOREFRONT_DISABLED");
+        }
+        Actor caller = authenticate(token);
+        caseSupport.uow.readOnly(tx -> {
+            var ctx = caseSupport.accessContext(tx, caller);
+            boolean canProvisionStaff = ctx.admin()
+                    || ctx.hasPlatformPermission("platform.role.manage")
+                    || ctx.merchants().values().stream()
+                            .anyMatch(scope -> scope.permissions().contains("merchant.staff.manage"));
+            require(canProvisionStaff, "PC_STOREFRONT_DISABLED");
+            return null;
+        });
+    }
     public LoginResult register(String login, String password) {
         String normalized = normalize(login);
         if (caseSupport.settings.liveMode() && isReservedLogin(normalized))
@@ -93,17 +111,30 @@ public final class IdentityCases {
         Checks.text(code, "WECHAT_CODE", 200);
         String openId = wechat.exchangeCode(code);
         Checks.text(openId, "OPENID", 160);
-        UserAccount user = caseSupport.uow.transact(tx -> {
-            var owner = tx.claimOwner("wechatOpenId", caseSupport.security.hash(openId));
-            if (owner.isPresent())
-                return tx.get(UserAccount.class, owner.get());
-            var u = new UserAccount(caseSupport.id("usr"), 0,
-                    "wx_" + caseSupport.security.hash(openId).substring(0, 32), "", openId,
-                    Set.of(), true);
-            tx.claim("wechatOpenId", caseSupport.security.hash(openId), u.id());
-            tx.save(u, -1);
-            return u;
-        });
+        String openIdHash = caseSupport.security.hash(openId);
+        UserAccount user;
+        try {
+            user = caseSupport.uow.transact(tx -> {
+                var owner = tx.claimOwner("wechatOpenId", openIdHash);
+                if (owner.isPresent())
+                    return tx.get(UserAccount.class, owner.get());
+                var created = new UserAccount(caseSupport.id("usr"), 0,
+                        "wx_" + openIdHash.substring(0, 32), "", openId,
+                        Set.of(), true);
+                tx.claim("wechatOpenId", openIdHash, created.id());
+                tx.save(created, -1);
+                return created;
+            });
+        } catch (BusinessException conflict) {
+            if (!"UNIQUE_CLAIM_CONFLICT".equals(conflict.code())) {
+                throw conflict;
+            }
+            user = caseSupport.uow.readOnly(tx -> {
+                String winnerId = tx.claimOwner("wechatOpenId", openIdHash)
+                        .orElseThrow(() -> conflict);
+                return tx.get(UserAccount.class, winnerId);
+            });
+        }
         require(user.enabled(), "ACCOUNT_DISABLED");
         return session(user);
     }

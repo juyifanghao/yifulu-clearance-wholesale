@@ -18,36 +18,48 @@ public final class QuotationCases {
     }
 
     public Quotation requestQuote(Actor buyer, String key, ScalarRequests.QuoteRequest command) {
-        return caseSupport.write(buyer, "RequestClearanceQuote", key, command, Quotation.class, tx -> {
-        }, tx -> {
-            caseSupport.lockActiveUser(tx, buyer);
-            caseSupport.requireSceneEnabled("CLEARANCE");
-            var lot = tx.get(ClearanceLot.class, command.lotId());
-            tx.get(Listing.class, lot.id()).purchasable();
-            var merchant = tx.get(Merchant.class, lot.merchantId());
-            merchant.sell(lot.category());
-            caseSupport.requireSellerTypeAllowed(merchant.sellerType());
-            require(lot.negotiable(), "NEGOTIATION_DISABLED");
-            lot.total(command.quantity());
-            require(caseSupport.now().isBefore(lot.expiresAt()), "LISTING_EXPIRED");
-            var quote = new Quotation(
-                    caseSupport.id("quote"),
-                    0,
-                    buyer.userId(),
-                    lot.merchantId(),
-                    lot.id(),
-                    lot.version(),
-                    lot.saleMode(),
-                    command.quantity(),
-                    0,
-                    command.message(),
-                    "REQUESTED",
-                    null,
-                    null);
-            tx.save(quote, -1);
-            caseSupport.emit(tx, buyer, "ClearanceQuoteRequested", quote);
-            return quote;
-        });
+        return caseSupport.write(
+                buyer,
+                "RequestClearanceQuote",
+                key,
+                command,
+                Quotation.class,
+                tx -> {
+                },
+                tx -> {
+                    caseSupport.lockActiveUser(tx, buyer);
+                    caseSupport.requireSceneEnabled("CLEARANCE");
+                    var lot = tx.get(ClearanceLot.class, command.lotId());
+                    tx.get(Listing.class, lot.id()).purchasable();
+                    var merchant = tx.get(Merchant.class, lot.merchantId());
+                    merchant.sell(lot.category());
+                    caseSupport.requireSellerTypeAllowed(merchant.sellerType());
+                    require(lot.negotiable(), "NEGOTIATION_DISABLED");
+                    lot.total(command.quantity());
+                    require(caseSupport.now().isBefore(lot.expiresAt()), "LISTING_EXPIRED");
+                    var quote = new Quotation(
+                            caseSupport.id("quote"),
+                            0,
+                            buyer.userId(),
+                            lot.merchantId(),
+                            lot.id(),
+                            lot.version(),
+                            lot.saleMode(),
+                            command.quantity(),
+                            0,
+                            command.message(),
+                            "REQUESTED",
+                            null,
+                            null);
+                    tx.save(quote, -1);
+                    caseSupport.emit(tx, buyer, "ClearanceQuoteRequested", quote);
+                    return quote;
+                },
+                (tx, committed) -> {
+                    caseSupport.owner(buyer, committed);
+                    caseSupport.requireSceneEnabled("CLEARANCE");
+                    caseSupport.requireSellerTypeAllowed(tx.get(Merchant.class, committed.merchantId()).sellerType());
+                });
     }
 
     public Quotation issueQuote(Actor merchantOperator, String key, ScalarRequests.QuoteIssue command) {
@@ -57,16 +69,24 @@ public final class QuotationCases {
                 key,
                 command,
                 Quotation.class,
-                tx -> caseSupport.merchant(
-                        tx,
-                        merchantOperator,
-                        tx.get(Quotation.class, command.quotationId()).merchantId(),
-                        "merchant.quote.reply"),
+                tx -> {
+                    var quote = tx.get(Quotation.class, command.quotationId());
+                    var merchant = caseSupport.merchant(
+                            tx,
+                            merchantOperator,
+                            quote.merchantId(),
+                            "merchant.quote.reply");
+                    require(!merchantOperator.userId().equals(quote.ownerId()), "SELF_APPROVAL_FORBIDDEN");
+                    caseSupport.requireSceneEnabled("CLEARANCE");
+                    caseSupport.requireSellerTypeAllowed(merchant.sellerType());
+                },
                 tx -> {
                     caseSupport.requireSceneEnabled("CLEARANCE");
                     var quotePeek = tx.get(Quotation.class, command.quotationId());
+                    require(!merchantOperator.userId().equals(quotePeek.ownerId()), "SELF_APPROVAL_FORBIDDEN");
                     caseSupport.lockActiveUser(tx, new Actor(quotePeek.ownerId()));
                     var quote = tx.getForUpdate(Quotation.class, command.quotationId());
+                    require(!merchantOperator.userId().equals(quote.ownerId()), "SELF_APPROVAL_FORBIDDEN");
                     var lot = tx.get(ClearanceLot.class, quote.lotId());
                     tx.get(Listing.class, lot.id()).purchasable();
                     var merchant = tx.get(Merchant.class, lot.merchantId());
@@ -88,7 +108,12 @@ public final class QuotationCases {
                 key,
                 command,
                 Quotation.class,
-                tx -> caseSupport.owner(buyer, tx.get(Quotation.class, command.quotationId())),
+                tx -> {
+                    var quote = tx.get(Quotation.class, command.quotationId());
+                    caseSupport.owner(buyer, quote);
+                    caseSupport.requireSceneEnabled("CLEARANCE");
+                    caseSupport.requireSellerTypeAllowed(tx.get(Merchant.class, quote.merchantId()).sellerType());
+                },
                 tx -> {
                     caseSupport.lockActiveUser(tx, buyer);
                     caseSupport.requireSceneEnabled("CLEARANCE");

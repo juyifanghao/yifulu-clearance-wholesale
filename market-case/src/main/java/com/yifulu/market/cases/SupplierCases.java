@@ -64,21 +64,44 @@ public final class SupplierCases {
     }
 
     public Supplier setMembers(Actor actor, String key, ScalarRequests.SupplierMembersSet command) {
-        return caseSupport.write(actor, "SetSupplierMembers", key, command, Supplier.class,
-                tx -> caseSupport.merchant(tx, actor, tx.get(Supplier.class, command.supplierId()).merchantId(),
-                        "merchant.staff.manage"),
+        return caseSupport.write(
+                actor,
+                "SetSupplierMembers",
+                key,
+                command,
+                Supplier.class,
+                tx -> {
+                    var existingSupplier = tx.get(Supplier.class, command.supplierId());
+                    var merchant = caseSupport.merchant(
+                            tx, actor, existingSupplier.merchantId(), "merchant.staff.manage");
+                    var requestedMembers = new TreeSet<String>();
+                    if (command.memberUserIds() != null) {
+                        for (String uid : command.memberUserIds()) {
+                            requestedMembers.add(Checks.text(uid, "USER_ID", 80));
+                        }
+                    }
+                    if (!existingSupplier.memberUserIds().containsAll(requestedMembers)) {
+                        require(merchant.state().equals("ACTIVE"), "MERCHANT_NOT_ACTIVE");
+                    }
+                },
                 tx -> {
                     var old = tx.get(Supplier.class, command.supplierId());
-                    require(tx.get(Merchant.class, old.merchantId()).state().equals("ACTIVE"), "MERCHANT_NOT_ACTIVE");
                     var sortedMembers = new TreeSet<String>();
                     if (command.memberUserIds() != null) {
                         for (String uid : command.memberUserIds()) {
                             sortedMembers.add(Checks.text(uid, "USER_ID", 80));
                         }
                     }
+                    boolean addingNewMember = !old.memberUserIds().containsAll(sortedMembers);
+                    if (addingNewMember) {
+                        require(tx.get(Merchant.class, old.merchantId()).state().equals("ACTIVE"),
+                                "MERCHANT_NOT_ACTIVE");
+                    }
                     for (String uid : sortedMembers) {
                         var account = tx.getForUpdate(UserAccount.class, uid);
-                        require(account.enabled(), "ACCOUNT_DISABLED");
+                        if (!old.hasMember(uid)) {
+                            require(account.enabled(), "ACCOUNT_DISABLED");
+                        }
                     }
                     var next = old.withMembers(sortedMembers);
                     tx.save(next, old.version());
