@@ -1,6 +1,6 @@
 package com.yifulu.market.verification;
 
-import com.yifulu.market.cases.Commands.*;
+import com.yifulu.market.api.dto.ScalarRequests.*;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.infrastructure.json.RecordJsonCodec;
 import com.yifulu.market.infrastructure.persistence.AggregateTypes;

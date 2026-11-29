@@ -68,14 +68,14 @@ def compile_revision(revision, directory, probe, recovery):
         infra = directory / "market-infrastructure/src/main/java/com/yifulu/market/infrastructure"
         extra = [infra / "security/BackupArchiveCipher.java", infra / "persistence/RestoreIntegrityVerifier.java"]
     scalar_requests = directory / "market-api/src/main/java/com/yifulu/market/api/dto/ScalarRequests.java"
-    if scalar_requests.is_file():
-        # #89 moved these same business inputs. Bind the test import to the actual revision's DTOs.
+    if not scalar_requests.is_file():
+        # Before #89 the same request records belonged to Commands. Adapt only the historical export.
         source = probe.read_text(encoding="utf-8")
-        old = "import com.yifulu.market.cases.Commands.*;"
-        if source.count(old) != 1:
+        current_import = "import com.yifulu.market.api.dto.ScalarRequests.*;"
+        if source.count(current_import) != 1:
             raise ValueError("Review historical command bindings in ModelMigrationProbe")
         probe = directory / probe.name
-        probe.write_text(source.replace(old, "import com.yifulu.market.api.dto.ScalarRequests.*;"), encoding="utf-8")
+        probe.write_text(source.replace(current_import, "import com.yifulu.market.cases.Commands.*;"), encoding="utf-8")
     roots = sorted(directory.glob("market-*/src/main/java")) + [directory / "verification/java"]
     classes = directory / "classes"
     classes.mkdir()
