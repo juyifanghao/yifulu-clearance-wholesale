@@ -54,8 +54,9 @@ async def probe(root, kind):
     runtime = root / kind
     runtime.mkdir()
     marker = "PRIVATE_" + secrets.token_hex(16)
+    java_options = os.environ.get("JAVA_TOOL_OPTIONS", "") + " -Dprobe.private=" + marker
     env = dict(os.environ, TMP=str(runtime), TMPDIR=str(runtime), TEMP=str(runtime),
-               JAVA_TOOL_OPTIONS="-Dprobe.private=" + marker, PLAYWRIGHT_MODULE_PATH=str(PLAYWRIGHT))
+               JAVA_TOOL_OPTIONS=java_options.strip(), PLAYWRIGHT_MODULE_PATH=str(PLAYWRIGHT))
     if kind == "early-exit":
         env["JAVA_TOOL_OPTIONS"] += " -XX:InvalidBrowserProbeOption"
     if kind == "case":
@@ -128,7 +129,7 @@ async def main():
         (root / JS).mkdir(parents=True)
         for name in ["browser-run.cjs", "live-behavioral-e2e.cjs"]:
             shutil.copy2(ROOT / JS / name, root / JS / name)
-        for folder in [Path(".build"), Path("market-app/src/main/resources/static")]:
+        for folder in [Path(".build/com"), Path("market-app/src/main/resources/static")]:
             shutil.copytree(ROOT / folder, root / folder)
         (root / "fault.cjs").write_text(SHIM, encoding="utf-8")
         for kind in ["early-exit", "case", "supervisor"]:
