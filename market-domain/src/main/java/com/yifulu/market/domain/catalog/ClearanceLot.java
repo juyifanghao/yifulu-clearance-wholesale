@@ -60,22 +60,22 @@ public record ClearanceLot(String id, long version, String merchantId, String ti
     }
     /** 供订单披露快照使用的脱敏视图：不向买家暴露内部供应商成本与货号。 */
     public Map<String, Object> publicDisclosureMap() {
-        var m = new LinkedHashMap<String, Object>();
-        m.put("id", id);
-        m.put("version", version);
-        m.put("merchantId", merchantId);
-        m.put("title", title);
-        m.put("category", category);
-        m.put("saleMode", saleMode);
-        m.put("assets", assets);
-        m.put("unitOrLotPriceCents", unitOrLotPriceCents);
-        m.put("negotiable", negotiable);
-        m.put("disclosure", disclosure);
-        m.put("deliveryMethods", deliveryMethods);
-        m.put("deliveryFeeCents", deliveryFeeCents);
-        m.put("expiresAt", expiresAt);
-        m.put("fulfillmentMode", fulfillmentMode);
-        return m;
+        var disclosureFields = new LinkedHashMap<String, Object>();
+        disclosureFields.put("id", id);
+        disclosureFields.put("version", version);
+        disclosureFields.put("merchantId", merchantId);
+        disclosureFields.put("title", title);
+        disclosureFields.put("category", category);
+        disclosureFields.put("saleMode", saleMode);
+        disclosureFields.put("assets", assets);
+        disclosureFields.put("unitOrLotPriceCents", unitOrLotPriceCents);
+        disclosureFields.put("negotiable", negotiable);
+        disclosureFields.put("disclosure", disclosure);
+        disclosureFields.put("deliveryMethods", deliveryMethods);
+        disclosureFields.put("deliveryFeeCents", deliveryFeeCents);
+        disclosureFields.put("expiresAt", expiresAt);
+        disclosureFields.put("fulfillmentMode", fulfillmentMode);
+        return disclosureFields;
     }
     public int sellableUnits() {
         return saleMode.equals("TAKE_ALL") ? 1 : assets.get(0).quantity();
