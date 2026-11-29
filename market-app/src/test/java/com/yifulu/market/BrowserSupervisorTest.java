@@ -45,6 +45,44 @@ class BrowserSupervisorTest {
         }
     }
 
+    @Test
+    void consoleDistinguishesTheFirstFailureFromCleanupAndFiltersUntrustedFields() throws Exception {
+        var checkpoint = new ObjectMapper().readTree("""
+                {"lastCaseStart":{"at":"02","caseId":"B009","listener":"accepted","browserConnected":true},
+                 "events":[
+                   {"event":"case-failed","at":"01","caseId":"B008","listener":"accepted","exitCode":null,
+                    "signal":null,"browserConnected":true,"log":{"message":"https://private-marker"},
+                    "failure":{"markers":["private-marker","Timeout","Timeout","Timeout private-marker"],
+                               "runnerLocations":["private-marker:42:7","1234567:99","42:7","12:4-private-marker"]}},
+                   {"event":"runner-failed","at":"03","failure":{"markers":["ECONNREFUSED"]}},
+                   {"event":"java-signal","signal":"SIGKILL","sent":false},{"event":"resources-retained","at":"04"},
+                   {"event":"node-exit","code":17}]}
+                """);
+        assertEquals("lastCase=B009 firstFailedCase=B008 resourcesRetained=true firstFailure=case-failed "
+                + "markers=[Timeout] listener=accepted javaExit=unobserved javaSignal=unobserved browserConnected=true"
+                + " source=42:7 | lastCaseStart=B009 listener=accepted javaExit=unknown javaSignal=unknown browserConnected=true"
+                + " | lastHost listenerSample=case-start listener=accepted javaExit=unknown javaSignal=unknown browserConnected=true",
+                SpringMySqlBrowserE2EIT.checkpointStatus(checkpoint));
+    }
+
+    @Test
+    void consoleOnlyAcceptsTypedValuesAndConfirmedJavaExit() throws Exception {
+        var checkpoint = new ObjectMapper().readTree("""
+                {"events":[{"event":"private-marker","code":17},
+                  {"event":"runner-failed","caseId":"B008-private-marker","listener":"refused-private-marker",
+                   "exitCode":"17","signal":"SIGKILL-private-marker","browserConnected":"true",
+                   "failure":{"markers":["ERR_CONNECTION_REFUSED","ECONNREFUSED","private-marker"]}},
+                  {"event":"java-exit","code":137,"signal":null},{"event":"browser-disconnected"},
+                  {"event":"before-temp-remove","listener":"refused","browserConnected":false},
+                  {"event":"node-exit","code":17}]}
+                """);
+        assertEquals("lastCase=unknown firstFailedCase=unknown resourcesRetained=false firstFailure=runner-failed "
+                + "markers=[ERR_CONNECTION_REFUSED, ECONNREFUSED] listener=unknown javaExit=unknown javaSignal=unknown browserConnected=unknown"
+                + " source=unknown | lastCaseStart=unknown listener=unknown javaExit=unknown javaSignal=unknown browserConnected=unknown"
+                + " | lastHost listenerSample=before-temp-remove listener=refused javaExitCode=137 javaSignal=unobserved browserConnected=false",
+                SpringMySqlBrowserE2EIT.checkpointStatus(checkpoint));
+    }
+
     private Process interruptDuringCleanup() throws Exception {
         Process node = mock(Process.class);
         when(node.descendants()).thenAnswer(call -> Stream.empty());

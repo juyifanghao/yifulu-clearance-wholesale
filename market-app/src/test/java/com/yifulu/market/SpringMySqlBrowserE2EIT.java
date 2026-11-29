@@ -1,6 +1,8 @@
 package com.yifulu.market;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.MissingNode;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.net.ConnectException;
@@ -12,6 +14,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
@@ -108,31 +111,108 @@ class SpringMySqlBrowserE2EIT {
 
     private static void printCheckpointStatus(Path diagnostics) {
         // The filename is assigned by this supervisor, never derived from Node output.
-        String caseId = "unknown";
-        String firstFailedCase = "unknown";
-        boolean retained = false;
         try {
             var checkpoint = new ObjectMapper().readTree(diagnostics.toFile());
-            if (checkpoint != null) {
-                String lastCase = checkpoint.path("lastCaseStart").path("caseId").asText();
-                if (lastCase.matches("B00[1-9]"))
-                    caseId = lastCase;
-                for (var event : checkpoint.path("events")) {
-                    String kind = event.path("event").asText();
-                    if ("case-failed".equals(kind) && "unknown".equals(firstFailedCase)) {
-                        String id = event.path("caseId").asText();
-                        if (id.matches("B00[1-9]"))
-                            firstFailedCase = id;
-                    }
-                    retained |= "resources-retained".equals(kind);
-                }
+            if (checkpoint != null && checkpoint.isObject()) {
+                System.err.println(
+                        "Browser checkpoint " + diagnostics.getFileName() + " " + checkpointStatus(checkpoint));
+                return;
             }
         } catch (IOException unavailable) {
-            System.err.println("Browser checkpoint " + diagnostics.getFileName() + " unavailable");
-            return;
+            // A parser exception can contain arbitrary fragments of the checkpoint.
         }
-        System.err.println("Browser checkpoint " + diagnostics.getFileName() + " lastCase=" + caseId
-                + " firstFailedCase=" + firstFailedCase + " resourcesRetained=" + retained);
+        System.err.println("Browser checkpoint " + diagnostics.getFileName() + " unavailable");
+    }
+
+    private static final Set<String> FAILURE_EVENTS = Set.of("case-failed", "runner-failed", "supervisor-closed",
+            "browser-close-failed", "java-stop-failed", "log-close-failed", "schema-drop-failed", "temp-remove-failed");
+    private static final Set<String> FAULT_MARKERS = Set.of("Timeout", "ERR_CONNECTION_REFUSED", "ECONNREFUSED");
+    private static final Set<String> CLEANUP_SAMPLES = Set.of("before-cleanup", "before-temp-remove",
+            "resources-retained");
+    private static final Set<String> LISTENERS = Set.of("accepted", "refused", "timeout", "error", "not-assigned");
+
+    static String checkpointStatus(JsonNode checkpoint) {
+        JsonNode lastStart = checkpoint.path("lastCaseStart");
+        JsonNode lastSample = lastStart;
+        JsonNode first = MissingNode.getInstance();
+        JsonNode javaExit = MissingNode.getInstance();
+        String lastSource = lastStart.isObject() ? "case-start" : "unknown";
+        String browser = connected(lastStart);
+        boolean retained = false;
+        for (var event : checkpoint.path("events")) {
+            String kind = event.path("event").asText();
+            boolean failure = FAILURE_EVENTS.contains(kind);
+            if (failure && first.isMissingNode())
+                first = event;
+            retained |= "resources-retained".equals(kind);
+            // Case starts are stored outside the ordered events array (both use Node's ISO UTC timestamps).
+            boolean sinceLastStart = event.path("at").asText().compareTo(lastStart.path("at").asText()) >= 0;
+            if ((failure || CLEANUP_SAMPLES.contains(kind)) && sinceLastStart) {
+                if (LISTENERS.contains(event.path("listener").asText())) {
+                    lastSample = event;
+                    lastSource = kind;
+                }
+                if (event.path("browserConnected").isBoolean())
+                    browser = connected(event);
+            }
+            if ("java-exit".equals(kind))
+                javaExit = event;
+            if (sinceLastStart && ("browser-connected".equals(kind) || "browser-disconnected".equals(kind)))
+                browser = Boolean.toString("browser-connected".equals(kind));
+        }
+        var markers = new LinkedHashSet<String>();
+        var reported = first.path("failure").path("markers");
+        if (reported.isArray())
+            for (var marker : reported)
+                if (FAULT_MARKERS.contains(marker.asText()))
+                    markers.add(marker.asText());
+        String source = "unknown";
+        var locations = first.path("failure").path("runnerLocations");
+        if (locations.isArray()) {
+            for (var location : locations) {
+                if (location.isTextual() && location.textValue().matches("[0-9]{1,6}:[0-9]{1,5}")) {
+                    source = location.textValue();
+                    break;
+                }
+            }
+        }
+        return "lastCase=" + caseId(lastStart) + " firstFailedCase=" + caseId(first) + " resourcesRetained=" + retained
+                + " firstFailure=" + first.path("event").asText("unknown") + " markers=" + markers + " "
+                + sampleState(first) + " source=" + source
+                + " | lastCaseStart=" + caseId(lastStart) + " " + sampleState(lastStart)
+                + " | lastHost listenerSample=" + lastSource + " "
+                + hostState(lastSample, javaExit.isMissingNode() ? lastSample.path("exitCode") : javaExit.path("code"),
+                        javaExit.isMissingNode() ? lastSample.path("signal") : javaExit.path("signal"),
+                        browser);
+    }
+
+    private static String caseId(JsonNode sample) {
+        String id = sample.path("caseId").asText();
+        return id.matches("B00[1-9]") ? id : "unknown";
+    }
+
+    private static String connected(JsonNode sample) {
+        var value = sample.path("browserConnected");
+        return value.isBoolean() ? Boolean.toString(value.booleanValue()) : "unknown";
+    }
+
+    private static String sampleState(JsonNode sample) {
+        return hostState(sample, sample.path("exitCode"), sample.path("signal"), connected(sample));
+    }
+
+    private static String hostState(JsonNode sample, JsonNode exit, JsonNode signal, String browser) {
+        String listener = sample.path("listener").asText();
+        if (!LISTENERS.contains(listener))
+            listener = "unknown";
+        String exitCode = exit.isIntegralNumber() && exit.canConvertToInt()
+                ? "javaExitCode=" + exit.intValue()
+                : exit.isNull() ? "javaExit=unobserved" : "javaExit=unknown";
+        String observedSignal = signal.asText();
+        if (!Set.of("SIGTERM", "SIGKILL", "SIGINT", "SIGHUP", "SIGQUIT", "SIGABRT", "SIGSEGV", "SIGBUS")
+                .contains(observedSignal))
+            observedSignal = signal.isNull() ? "unobserved" : "unknown";
+        return "listener=" + listener + " " + exitCode + " javaSignal=" + observedSignal
+                + " browserConnected=" + browser;
     }
 
     private static String listener(Path diagnostics) {
