@@ -135,6 +135,7 @@ class SpringMySqlBrowserE2EIT {
         JsonNode lastStart = checkpoint.path("lastCaseStart");
         JsonNode lastSample = lastStart;
         JsonNode first = MissingNode.getInstance();
+        JsonNode firstCaseFailure = MissingNode.getInstance();
         JsonNode javaExit = MissingNode.getInstance();
         String lastSource = lastStart.isObject() ? "case-start" : "unknown";
         String browser = connected(lastStart);
@@ -144,6 +145,8 @@ class SpringMySqlBrowserE2EIT {
             boolean failure = FAILURE_EVENTS.contains(kind);
             if (failure && first.isMissingNode())
                 first = event;
+            if ("case-failed".equals(kind) && firstCaseFailure.isMissingNode())
+                firstCaseFailure = event;
             retained |= "resources-retained".equals(kind);
             // Case starts are stored outside the ordered events array (both use Node's ISO UTC timestamps).
             boolean sinceLastStart = event.path("at").asText().compareTo(lastStart.path("at").asText()) >= 0;
@@ -176,7 +179,8 @@ class SpringMySqlBrowserE2EIT {
                 }
             }
         }
-        return "lastCase=" + caseId(lastStart) + " firstFailedCase=" + caseId(first) + " resourcesRetained=" + retained
+        return "lastCase=" + caseId(lastStart) + " firstFailedCase=" + caseId(firstCaseFailure) + " resourcesRetained="
+                + retained
                 + " firstFailure=" + first.path("event").asText("unknown") + " markers=" + markers + " "
                 + sampleState(first) + " source=" + source
                 + " | lastCaseStart=" + caseId(lastStart) + " " + sampleState(lastStart)

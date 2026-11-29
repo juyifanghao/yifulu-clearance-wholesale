@@ -66,6 +66,17 @@ class BrowserSupervisorTest {
     }
 
     @Test
+    void cleanupFailureAfterLastCaseDoesNotLabelItAsFailed() throws Exception {
+        var checkpoint = new ObjectMapper().readTree("""
+                {"lastCaseStart":{"caseId":"B009"},"events":[{"event":"schema-drop-failed","caseId":"B009"}]}
+                """);
+        String status = SpringMySqlBrowserE2EIT.checkpointStatus(checkpoint);
+        assertTrue(status.startsWith(
+                "lastCase=B009 firstFailedCase=unknown resourcesRetained=false firstFailure=schema-drop-failed "),
+                status);
+    }
+
+    @Test
     void consoleOnlyAcceptsTypedValuesAndConfirmedJavaExit() throws Exception {
         var checkpoint = new ObjectMapper().readTree("""
                 {"events":[{"event":"private-marker","code":17},
