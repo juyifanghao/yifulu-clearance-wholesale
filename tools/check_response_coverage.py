@@ -19,6 +19,77 @@ def require(condition, message):
         raise ValueError(message)
 
 
+# Reviewed exceptions are scoped to the operation and dimension. A new operation defaults to needing evidence.
+PUBLIC = {"/api/catalog", "/api/catalog/{listingId}", "/api/categories", "/api/health",
+          "/api/media/{listingId}/{evidenceId}", "/api/shops/{merchantId}"}
+ISSUE_SESSION = {"/api/auth/login", "/api/auth/register", "/api/auth/wechat"}
+PROVIDER = {"/api/supplier-api/shipments", "/api/wechat/notify/{accountKey}"}
+DELETE_ACCOUNT = "/api/commands/identity.deleteAccount"
+POST_WITHOUT_REPLAY = {
+    "/api/admin/reencrypt-pii": "Each batch selects current pending records and has no receipt.",
+    "/api/admin/run-jobs": "Each invocation runs the currently eligible jobs.",
+    "/api/auth/login": "Each successful login creates a new session.",
+    "/api/auth/logout": "Logout consumes the current session; reuse requires authentication and returns 401.",
+    "/api/auth/register": "Creates a new account and session; there is no command receipt.",
+    "/api/auth/wechat": "Code exchange issues a session and has no keyed result.",
+    "/api/pickup-code/lookup": "Lookup previews an eligible shipment; no redemption or command receipt.",
+    "/api/suppliers/{supplierId}/api-key": "Issuance rotates the current supplier credential.",
+    "/api/waybills/issue": "Provider issuance with no idempotency-key/receipt contract; repeat issuance has no promised original response.",
+    "/api/wechat/close": "Requires current CLOSING state and verifies current provider state; no original result receipt.",
+    "/api/wechat/prepay": "Provider prepay parameters are requested anew; no stored HTTP command receipt.",
+    "/api/wechat/query": "Fetches and applies current provider facts; no stored original HTTP result.",
+    "/api/wechat/refund": "Terminal state can be returned on repeat; no idempotency-key or command receipt on this operation.",
+    "/api/wechat/simulator/pay": "Duplicate simulated outcome is tested as a provider fact; no keyed application receipt.",
+    DELETE_ACCOUNT: "successful deletion revokes all owner sessions; original HTTP request repeated and denied 401",
+}
+GLOBAL_CATEGORY = "Catalog categories are shared platform codes with no merchant owner."
+PERSONAL_PROFILE = "An invoice profile belongs to a user account independently of merchant membership."
+ACCOUNT_TARGET = "The platform command acts on a user account across the platform."
+WITHOUT_MERCHANT = {
+    "/api/admin/pii-encryption-status": "Reports installation-wide encryption state.",
+    "/api/admin/reencrypt-pii": "The platform maintenance batch scans installation-wide records.",
+    "/api/admin/run-jobs": "The platform operator runs installation-wide jobs.",
+    **{path: "Session issuance authenticates an account independently of merchant membership." for path in ISSUE_SESSION},
+    "/api/auth/logout": "Logout targets the authenticated session.",
+    "/api/categories": GLOBAL_CATEGORY,
+    "/api/health": "Installation health is public and has no tenant scope.",
+    "/api/commands/category.save": GLOBAL_CATEGORY,
+    DELETE_ACCOUNT: "Self-deletion targets the authenticated account; merchant or supplier affiliation can prevent deletion.",
+    "/api/commands/invoice.profileDelete": PERSONAL_PROFILE,
+    "/api/commands/invoice.profileSave": PERSONAL_PROFILE,
+    "/api/commands/platform.roles": ACCOUNT_TARGET,
+    "/api/commands/platform.userStatus": ACCOUNT_TARGET,
+}
+
+
+def na_basis(row, dimension):
+    path = row["path"]
+    if dimension == "replay":
+        if row["method"] == "GET":
+            return "GET has no command receipt"
+        return POST_WITHOUT_REPLAY.get(path)
+    if dimension == "cross_merchant":
+        if row["kind"] in {"list", "detail"}:
+            return {"categories": GLOBAL_CATEGORY, "invoiceProfiles": PERSONAL_PROFILE}.get(row["view"])
+        return WITHOUT_MERCHANT.get(path)
+    if dimension in {"cross_role", "revoked"} and path in PUBLIC:
+        return "public route; no caller permission"
+    if dimension == "cross_role":
+        if path in ISSUE_SESSION:
+            return "session issuance has no role selector"
+        if path in PROVIDER:
+            return "provider/supplier credential is the principal; no user role"
+    if dimension == "revoked" and path == "/api/auth/register":
+        return "new account registration"
+    return None
+
+
+def check_na(row, dimension):
+    basis = na_basis(row, dimension)
+    require(basis and row[dimension] == "NA:" + basis,
+            f"Unsupported NA at {row['path']} {row['view']} {dimension}")
+
+
 def executed_ids(directory):
     reports = list(directory.glob("TEST-*.xml"))
     require(reports, f"No Surefire XML in {directory}")
@@ -118,7 +189,8 @@ def check(reports, classes):
             cell = row[dimension]
             if cell == "GAP":
                 status = "GAP"
-            elif cell.startswith("NA:") and cell[3:].strip():
+            elif cell.startswith("NA:"):
+                check_na(row, dimension)
                 status = "NA"
             else:
                 states = set()

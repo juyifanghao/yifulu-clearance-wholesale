@@ -6,6 +6,7 @@ import com.yifulu.market.cases.IdentityCases.LoginResult;
 import com.yifulu.market.domain.identity.RoleDefinition;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.trigger.ApiRouter;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import org.junit.jupiter.api.*;
@@ -73,12 +74,18 @@ class ReadViewIdentityContractTest {
             for (var tenant : List.of(a, b)) {
                 var query = merchant(view, tenant);
                 var rows = rows(tenant.staff, query);
-                checkRow(rows, tenant.rows.get(view));
+                var item = checkRow(rows, tenant.rows.get(view));
                 for (var row : rows) {
                     assertEquals(tenant.merchant,
                             row.get(Set.of("roles", "roleBindings").contains(view) ? "scopeId" : "merchantId"), view);
                 }
-                checkDetail(tenant.staff, view, tenant.rows.get(view));
+                var detail = checkDetail(tenant.staff, view, tenant.rows.get(view));
+                for (var record : List.of(item, detail)) {
+                    if ("orders".equals(view))
+                        orderLine(record, tenant, true);
+                    if ("dispatches".equals(view))
+                        dispatchLine(record, tenant, 300L);
+                }
                 deny(outsider, query, 403);
                 denyDetail(outsider, view, tenant.rows.get(view));
             }
@@ -158,10 +165,14 @@ class ReadViewIdentityContractTest {
                 "shipments", "aftersales", "invoices")) {
             for (var t : List.of(a, b)) {
                 var rows = rows(t.buyer, Map.of("view", view));
-                checkRow(rows, t.rows.get(view));
+                var item = checkRow(rows, t.rows.get(view));
                 assertTrue(rows.stream().noneMatch(row -> (t == a ? b : a).rows.get(view).id().equals(row.get("id"))),
                         view);
-                checkDetail(t.buyer, view, t.rows.get(view));
+                var detail = checkDetail(t.buyer, view, t.rows.get(view));
+                if ("orders".equals(view)) {
+                    orderLine(item, t, false);
+                    orderLine(detail, t, false);
+                }
                 denyDetail(t.buyer, view, (t == a ? b : a).rows.get(view));
             }
         }
@@ -207,12 +218,8 @@ class ReadViewIdentityContractTest {
             assertTrue(rows.stream().allMatch(item -> a.supplier.equals(item.get("supplierId"))), view);
             var detail = checkDetail(member, view, expected);
             if ("dispatches".equals(view)) {
-                for (var data : List.of(row, detail)) {
-                    var lines = (List<?>) data.get("lines");
-                    assertFalse(lines.isEmpty());
-                    for (var line : lines)
-                        assertNull(((Map<?, ?>) line).get("supplierCostCents"));
-                }
+                dispatchLine(row, a, null);
+                dispatchLine(detail, a, null);
             }
             deny(member, Map.of("view", view, "scope", "supplier", "supplierId", b.supplier), 403);
             denyDetail(member, view, b.rows.get(view));
@@ -224,6 +231,37 @@ class ReadViewIdentityContractTest {
             deny(member, Map.of("view", view, "scope", "supplier", "supplierId", a.supplier), 403);
             denyDetail(member, view, a.rows.get(view));
         }
+    }
+
+    private static Map<?, ?> onlyLine(Map<?, ?> record, ReadTenantFixture tenant) {
+        var lines = (List<?>) record.get("lines");
+        assertEquals(1, lines.size());
+        var line = (Map<?, ?>) lines.get(0);
+        assertEquals(tenant.rows.get("offers").id(), line.get("listingId"));
+        assertEquals(BigDecimal.valueOf(3), line.get("quantity"));
+        return line;
+    }
+
+    private static void orderLine(Map<?, ?> record, ReadTenantFixture tenant, boolean merchantReader) {
+        var line = onlyLine(record, tenant);
+        var keys = new HashSet<>(Set.of("lineId", "listingId", "stockId", "contentVersion", "title", "quantity",
+                "goodsCents", "priceBasis", "disclosureSnapshot", "quotationId", "fulfillmentMode"));
+        assertEquals("SUPPLIER_DROPSHIP", line.get("fulfillmentMode"));
+        if (merchantReader) {
+            keys.addAll(Set.of("supplierId", "supplierSkuCode", "supplierCostCents"));
+            assertEquals(tenant.supplier, line.get("supplierId"));
+            assertEquals("fixture-sku", line.get("supplierSkuCode"));
+            assertEquals(BigDecimal.valueOf(300), line.get("supplierCostCents"));
+        }
+        assertEquals(keys, line.keySet());
+    }
+
+    private static void dispatchLine(Map<?, ?> record, ReadTenantFixture tenant, Long cost) {
+        var line = onlyLine(record, tenant);
+        assertEquals(Set.of("lineId", "listingId", "title", "supplierSkuCode", "quantity", "supplierCostCents"),
+                line.keySet());
+        assertEquals("fixture-sku", line.get("supplierSkuCode"));
+        assertEquals(cost == null ? null : BigDecimal.valueOf(cost), line.get("supplierCostCents"));
     }
 
     private static Map<String, String> merchant(String view, ReadTenantFixture t) {
