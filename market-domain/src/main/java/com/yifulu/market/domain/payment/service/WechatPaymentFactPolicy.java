@@ -1,7 +1,7 @@
 package com.yifulu.market.domain.payment.service;
 
-import com.yifulu.market.domain.payment.PaymentOrder;
-import com.yifulu.market.domain.payment.WechatPayPort.PaymentFact;
+import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
+import com.yifulu.market.domain.payment.adapter.port.WechatPayPort.PaymentFact;
 import static com.yifulu.market.types.BusinessException.require;
 
 public final class WechatPaymentFactPolicy {

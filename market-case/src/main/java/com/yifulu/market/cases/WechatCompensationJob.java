@@ -1,8 +1,8 @@
 package com.yifulu.market.cases;
 
-import com.yifulu.market.domain.payment.PaymentOrder;
-import com.yifulu.market.domain.payment.RefundOrder;
-import com.yifulu.market.domain.payment.WechatPayPort;
+import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
+import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
+import com.yifulu.market.domain.payment.adapter.port.WechatPayPort;
 import com.yifulu.market.domain.shared.Repository;
 import java.util.*;
 import java.util.function.BiConsumer;

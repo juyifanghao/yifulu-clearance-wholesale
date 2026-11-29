@@ -1,12 +1,16 @@
 package com.yifulu.market.cases;
 import com.yifulu.market.api.dto.ScalarRequests;
 
-import com.yifulu.market.domain.fulfillment.*;
-import com.yifulu.market.domain.identity.UserAccount;
-import com.yifulu.market.domain.operations.Records.OutboxEvent;
-import com.yifulu.market.domain.payment.PaymentOrder;
+import com.yifulu.market.domain.fulfillment.adapter.port.WechatShippingPort;
+import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
+import com.yifulu.market.domain.fulfillment.model.aggregate.WechatShippingSync;
+import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
+import com.yifulu.market.domain.operations.model.aggregate.Records.OutboxEvent;
+import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
 import com.yifulu.market.domain.shared.*;
-import com.yifulu.market.domain.trade.TradeOrder;
+import com.yifulu.market.domain.shared.model.valobj.Actor;
+import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
+import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.types.*;
 import java.util.*;
 import static com.yifulu.market.types.BusinessException.require;

@@ -4,11 +4,14 @@ import com.yifulu.market.api.Transport.Request;
 import com.yifulu.market.cases.Commands.*;
 import com.yifulu.market.api.dto.ScalarRequests.*;
 import com.yifulu.market.domain.shared.*;
-import com.yifulu.market.domain.catalog.*;
-import com.yifulu.market.domain.identity.Session;
-import com.yifulu.market.domain.identity.UserAccount;
-import com.yifulu.market.domain.wholesale.WholesaleOffer;
-import com.yifulu.market.domain.operations.Records.CommandReceipt;
+import com.yifulu.market.domain.shared.model.valobj.Actor;
+import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
+import com.yifulu.market.domain.shared.model.valobj.MarketScene;
+import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
+import com.yifulu.market.domain.identity.model.aggregate.Session;
+import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
+import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
+import com.yifulu.market.domain.operations.model.aggregate.Records.CommandReceipt;
 import com.yifulu.market.trigger.ApiRouter;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
@@ -445,7 +448,7 @@ class CommandActorMatrixTest {
             s.tokens.put(operator, account.token());
             s.delegatedAdmin = operator;
             s.adminRole = f.query.list(ADMIN, "roles", "platform", null, null, null).items().stream()
-                    .map(com.yifulu.market.domain.identity.RoleDefinition.class::cast)
+                    .map(com.yifulu.market.domain.identity.model.aggregate.RoleDefinition.class::cast)
                     .filter(role -> role.code().equals("ADMIN")).findFirst().orElseThrow().id();
             f.authorization.bind(ADMIN, f.key(),
                     new RoleBindingChange(operator.userId(), s.adminRole, "PLATFORM", "", true));
@@ -544,7 +547,7 @@ class CommandActorMatrixTest {
                     "lines[].supplierId|lines[].supplierSkuCode|lines[].supplierCostCents");
             var trade = f.order(drop.id(), 1);
             f.paid(trade);
-            var dispatch = (com.yifulu.market.domain.fulfillment.FulfillmentDispatch) f.query
+            var dispatch = (com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch) f.query
                     .list(member, "dispatches", "supplier", null, null, null).items().get(0);
             var quantities = Map.of(trade.lines().get(0).lineId(), 1);
             var dispatched = s.write(member, "dispatch.ship",
@@ -579,7 +582,8 @@ class CommandActorMatrixTest {
             f.paid(order);
             var shipment = f.ship(order, 1);
             var now = f.time.instant();
-            var failed = new com.yifulu.market.domain.fulfillment.WechatShippingSync("wxship_" + shipment.id(), 0,
+            var failed = new com.yifulu.market.domain.fulfillment.model.aggregate.WechatShippingSync(
+                    "wxship_" + shipment.id(), 0,
                     BUYER.userId(), s.shop, order.id(), shipment.id(), "pay_" + order.id(), "simulated-txn", 1, "SF",
                     "local-tracking",
                     "FAILED", 3, "LOCAL_FAILURE", "", now, null, now, "private-fixture-openid");
@@ -587,7 +591,7 @@ class CommandActorMatrixTest {
                 tx.save(failed, -1);
                 return null;
             });
-            var port = new com.yifulu.market.domain.fulfillment.WechatShippingPort() {
+            var port = new com.yifulu.market.domain.fulfillment.adapter.port.WechatShippingPort() {
                 public boolean configured() {
                     return true;
                 }

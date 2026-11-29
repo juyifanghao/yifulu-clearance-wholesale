@@ -1,7 +1,7 @@
 package com.yifulu.market.trigger;
 
 import com.yifulu.market.api.dto.HttpData;
-import com.yifulu.market.domain.shared.Actor;
+import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Codec;
 import java.util.function.Function;

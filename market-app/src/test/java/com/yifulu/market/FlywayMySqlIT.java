@@ -1,7 +1,7 @@
 package com.yifulu.market;
 
 import com.yifulu.market.app.spring.MarketFlywayMigrator;
-import com.yifulu.market.domain.shared.DiagnosticLogPort;
+import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;
 import com.yifulu.market.infrastructure.json.RecordJsonCodec;
 import com.yifulu.market.infrastructure.logging.StructuredJsonLogger;
 import com.yifulu.market.infrastructure.persistence.JdbcUnitOfWork;

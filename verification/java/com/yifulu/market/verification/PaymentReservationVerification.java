@@ -2,11 +2,11 @@ package com.yifulu.market.verification;
 import com.yifulu.market.api.dto.ScalarRequests;
 
 import com.yifulu.market.cases.Commands;
-import com.yifulu.market.domain.inventory.InventoryItem;
-import com.yifulu.market.domain.inventory.StockReservation;
-import com.yifulu.market.domain.payment.PaymentOrder;
-import com.yifulu.market.domain.trade.OrderLine;
-import com.yifulu.market.domain.trade.TradeOrder;
+import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
+import com.yifulu.market.domain.inventory.model.aggregate.StockReservation;
+import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
+import com.yifulu.market.domain.trade.model.entity.OrderLine;
+import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import java.util.List;
 import static com.yifulu.market.verification.CoreVerification.*;
 

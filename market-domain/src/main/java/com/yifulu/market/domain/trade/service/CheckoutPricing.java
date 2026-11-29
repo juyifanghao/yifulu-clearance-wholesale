@@ -1,9 +1,9 @@
 package com.yifulu.market.domain.trade.service;
 
-import com.yifulu.market.domain.catalog.ClearanceLot;
-import com.yifulu.market.domain.trade.LinePricing;
-import com.yifulu.market.domain.trade.OrderLine;
-import com.yifulu.market.domain.wholesale.WholesaleOffer;
+import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
+import com.yifulu.market.domain.trade.model.valobj.LinePricing;
+import com.yifulu.market.domain.trade.model.entity.OrderLine;
+import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
 
 /** 报价快照中的行金额、命中规则与买家可见计算说明。 */
 public final class CheckoutPricing {

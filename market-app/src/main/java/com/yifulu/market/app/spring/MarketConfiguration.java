@@ -1,8 +1,8 @@
 package com.yifulu.market.app.spring;
 
 import com.yifulu.market.app.RuntimeWiring;
-import com.yifulu.market.domain.fulfillment.WechatShippingPort;
-import com.yifulu.market.domain.shared.DiagnosticLogPort;
+import com.yifulu.market.domain.fulfillment.adapter.port.WechatShippingPort;
+import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import java.util.Collections;

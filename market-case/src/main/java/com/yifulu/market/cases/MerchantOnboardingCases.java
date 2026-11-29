@@ -1,11 +1,15 @@
 package com.yifulu.market.cases;
 import com.yifulu.market.api.dto.ScalarRequests;
 
-import com.yifulu.market.domain.catalog.Category;
-import com.yifulu.market.domain.identity.PermissionCatalog;
-import com.yifulu.market.domain.merchant.*;
-import com.yifulu.market.domain.operations.Records.Evidence;
+import com.yifulu.market.domain.catalog.model.aggregate.Category;
+import com.yifulu.market.domain.identity.service.PermissionCatalog;
+import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
+import com.yifulu.market.domain.merchant.model.aggregate.PickupPoint;
+import com.yifulu.market.domain.merchant.model.aggregate.Storefront;
+import com.yifulu.market.domain.operations.model.aggregate.Records.Evidence;
 import com.yifulu.market.domain.shared.*;
+import com.yifulu.market.domain.shared.model.valobj.Actor;
+import com.yifulu.market.domain.shared.model.valobj.SellerType;
 import com.yifulu.market.types.Checks;
 import java.util.*;
 import static com.yifulu.market.types.BusinessException.require;
@@ -353,7 +357,7 @@ public final class MerchantOnboardingCases {
                 tx -> {
                     Set<String> desiredRoles = command.roles() == null ? Set.of() : Set.copyOf(command.roles());
                     var targetUser = tx.getForUpdate(
-                            com.yifulu.market.domain.identity.UserAccount.class, command.userId());
+                            com.yifulu.market.domain.identity.model.aggregate.UserAccount.class, command.userId());
                     if (!desiredRoles.isEmpty()) {
                         require(targetUser.enabled(), "ACCOUNT_DISABLED");
                     }

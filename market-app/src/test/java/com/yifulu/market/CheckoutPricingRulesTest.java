@@ -1,8 +1,8 @@
 package com.yifulu.market;
 
-import com.yifulu.market.domain.shared.DeliveryMethod;
+import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.domain.trade.service.CheckoutFreight;
-import com.yifulu.market.domain.wholesale.MixedBatchPolicy;
+import com.yifulu.market.domain.wholesale.model.aggregate.MixedBatchPolicy;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 

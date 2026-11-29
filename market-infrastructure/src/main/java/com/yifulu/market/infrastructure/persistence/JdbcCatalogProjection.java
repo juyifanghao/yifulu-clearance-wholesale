@@ -1,9 +1,10 @@
 package com.yifulu.market.infrastructure.persistence;
-import com.yifulu.market.domain.catalog.*;
-import com.yifulu.market.domain.inventory.*;
-import com.yifulu.market.domain.merchant.*;
+import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
+import com.yifulu.market.domain.catalog.model.aggregate.Listing;
+import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
+import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.shared.*;
-import com.yifulu.market.domain.wholesale.*;
+import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
 import com.yifulu.market.infrastructure.dao.CatalogProjectionDao;
 import com.yifulu.market.infrastructure.dao.po.CatalogProjectionPO;
 import java.sql.Connection;

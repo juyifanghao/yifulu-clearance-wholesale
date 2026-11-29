@@ -1,15 +1,19 @@
 package com.yifulu.market.cases;
 import com.yifulu.market.api.dto.ScalarRequests;
 
-import com.yifulu.market.domain.fulfillment.FulfillmentDispatch;
+import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch;
 import com.yifulu.market.domain.fulfillment.adapter.repository.ShipmentRecordingRepository;
-import com.yifulu.market.domain.fulfillment.Shipment;
-import com.yifulu.market.domain.fulfillment.WechatShippingSync;
-import com.yifulu.market.domain.merchant.Supplier;
-import com.yifulu.market.domain.operations.Records.AuditEntry;
-import com.yifulu.market.domain.operations.Records.CommandReceipt;
+import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
+import com.yifulu.market.domain.fulfillment.model.aggregate.WechatShippingSync;
+import com.yifulu.market.domain.merchant.model.aggregate.Supplier;
+import com.yifulu.market.domain.operations.model.aggregate.Records.AuditEntry;
+import com.yifulu.market.domain.operations.model.aggregate.Records.CommandReceipt;
 import com.yifulu.market.domain.shared.*;
-import com.yifulu.market.domain.trade.*;
+import com.yifulu.market.domain.shared.model.valobj.Actor;
+import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
+import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
+import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
+import com.yifulu.market.domain.trade.model.entity.OrderLine;
 import com.yifulu.market.types.*;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;

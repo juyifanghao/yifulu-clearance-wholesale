@@ -1,0 +1,114 @@
+package com.yifulu.market.domain.merchant.model.aggregate;
+import com.yifulu.market.domain.shared.*;
+import com.yifulu.market.domain.shared.model.valobj.SellerType;
+import com.yifulu.market.domain.identity.service.PermissionCatalog;
+import com.yifulu.market.types.*;
+import java.util.*;
+import static com.yifulu.market.types.BusinessException.require;
+/**
+ * 经营主体，不是强制的企业买家身份。members 仅保留旧快照迁移，运行时授权统一来自 RoleBinding。
+ * sellerType 为卖家身份与公开徽标类型（SELF_OPERATED 自营、FACTORY 工厂、MERCHANT 普通商家），仅由平台审核员设定；
+ * 它不同于 vNext 按商品/Offer 划分的库存与履约经营模式（SELF_OPERATED / THIRD_PARTY_MANAGED / THIRD_PARTY_DIRECT），
+ * 也不单独构成真实收款通道启用依据。selfOperated 为兼容旧快照保留并始终由 sellerType 派生。
+ */
+@AggregateCode("Merchant")
+public record Merchant(String id, long version, String ownerId, String legalName, String qualificationRef,
+        Set<String> categories, Map<String, Set<String>> members, String state, String reason,
+        String payeeRef, boolean selfOperated, SellerType sellerType) implements Aggregate {
+    public Merchant {
+        Checks.text(id, "ID", 80);
+        Checks.text(ownerId, "OWNER", 80);
+        Checks.text(legalName, "NAME", 120);
+        Checks.text(qualificationRef, "QUALIFICATION", 160);
+        categories = Set.copyOf(categories);
+        var copy = new TreeMap<String, Set<String>>();
+        members.forEach((k, v) -> copy.put(k, Set.copyOf(v)));
+        members = Collections.unmodifiableMap(copy);
+        require(Set.of("APPLIED", "ACTIVE", "REJECTED", "SUSPENDED").contains(state), "INVALID_MERCHANT_STATE");
+        sellerType = sellerType == null ? (selfOperated ? SellerType.SELF_OPERATED : SellerType.MERCHANT) : sellerType;
+        selfOperated = sellerType == SellerType.SELF_OPERATED;
+    }
+    public Merchant(String id, long version, String ownerId, String legalName, String qualificationRef,
+            Set<String> categories, Map<String, Set<String>> members, String state, String reason,
+            String payeeRef, boolean selfOperated, String rawSellerType) {
+        this(id, version, ownerId, legalName, qualificationRef, categories, members, state, reason, payeeRef,
+                selfOperated, SellerType.fromNullable(rawSellerType));
+    }
+    public Merchant(String id, long version, String ownerId, String legalName, String qualificationRef,
+            Set<String> categories, Map<String, Set<String>> members, String state, String reason,
+            String payeeRef, boolean selfOperated) {
+        this(id, version, ownerId, legalName, qualificationRef, categories, members, state, reason, payeeRef,
+                selfOperated, (SellerType) null);
+    }
+    @Override
+    public String merchantId() {
+        return id;
+    }
+    @Deprecated
+    public boolean permitted(String userId, String permission) {
+        return ownerId.equals(userId)
+                || PermissionCatalog.merchantAllows(members.getOrDefault(userId, Set.of()), permission);
+    }
+    @Deprecated
+    public Set<String> permissions(String userId) {
+        return PermissionCatalog.merchant(members.getOrDefault(userId, Set.of()), ownerId.equals(userId));
+    }
+    public void sell(String category) {
+        require(state.equals("ACTIVE"), "MERCHANT_NOT_ACTIVE");
+        require(categories.contains(category), "CATEGORY_NOT_ALLOWED");
+    }
+    public Merchant review(boolean approved, String note, String receivingRef, SellerType approvedSellerType) {
+        require(state.equals("APPLIED"), "INVALID_MERCHANT_STATE");
+        Checks.text(note, "REVIEW_REASON", 500);
+        SellerType nextType = !approved
+                ? SellerType.MERCHANT
+                : (approvedSellerType == null ? SellerType.MERCHANT : approvedSellerType);
+        return new Merchant(id, version + 1, ownerId, legalName, qualificationRef, categories, members,
+                approved ? "ACTIVE" : "REJECTED", note, receivingRef, nextType == SellerType.SELF_OPERATED, nextType);
+    }
+    public Merchant review(boolean approved, String note, String receivingRef, String approvedSellerType) {
+        return review(approved, note, receivingRef, SellerType.fromNullable(approvedSellerType));
+    }
+    public Merchant review(boolean approved, String note, String receivingRef) {
+        return review(approved, note, receivingRef, (SellerType) null);
+    }
+    public Merchant changeSellerType(SellerType nextSellerType, String note) {
+        require(state.equals("ACTIVE"), "MERCHANT_NOT_ACTIVE");
+        Checks.text(note, "REASON", 500);
+        require(nextSellerType != null, "INVALID_SELLER_TYPE");
+        require(nextSellerType != sellerType, "SELLER_TYPE_UNCHANGED");
+        return new Merchant(id, version + 1, ownerId, legalName, qualificationRef, categories, members, state, note,
+                payeeRef, nextSellerType == SellerType.SELF_OPERATED, nextSellerType);
+    }
+    public Merchant changeSellerType(String nextSellerType, String note) {
+        return changeSellerType(SellerType.parse(nextSellerType), note);
+    }
+    public Merchant resubmit(String qualifiedRef, Set<String> requestedCategories) {
+        require(state.equals("REJECTED"), "INVALID_MERCHANT_STATE");
+        return new Merchant(id, version + 1, ownerId, legalName, qualifiedRef, requestedCategories, members, "APPLIED",
+                "", payeeRef, false, SellerType.MERCHANT);
+    }
+    public Merchant suspend(String note) {
+        require(state.equals("ACTIVE"), "INVALID_MERCHANT_STATE");
+        Checks.text(note, "REASON", 500);
+        return new Merchant(id, version + 1, ownerId, legalName, qualificationRef, categories, members, "SUSPENDED",
+                note, payeeRef, selfOperated, sellerType);
+    }
+    public Merchant restore(String note) {
+        require(state.equals("SUSPENDED"), "INVALID_MERCHANT_STATE");
+        Checks.text(note, "REASON", 500);
+        return new Merchant(id, version + 1, ownerId, legalName, qualificationRef, categories, members, "ACTIVE", note,
+                payeeRef, selfOperated, sellerType);
+    }
+    @Deprecated
+    public Merchant member(String userId, Set<String> roles) {
+        require(Set.of("CATALOG", "FULFILLMENT", "AFTERSALES").containsAll(roles), "INVALID_MERCHANT_ROLE");
+        var map = new TreeMap<>(members);
+        if (roles.isEmpty())
+            map.remove(userId);
+        else
+            map.put(userId, roles);
+        return new Merchant(id, version + 1, ownerId, legalName, qualificationRef, categories, map, state, reason,
+                payeeRef, selfOperated, sellerType);
+    }
+}

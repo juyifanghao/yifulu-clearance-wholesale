@@ -6,6 +6,7 @@ import com.yifulu.market.api.Transport.*;
 import com.yifulu.market.api.dto.HttpData;
 import com.yifulu.market.cases.*;
 import com.yifulu.market.domain.shared.*;
+import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.types.*;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;

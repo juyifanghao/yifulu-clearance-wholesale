@@ -1,8 +1,13 @@
 package com.yifulu.market.cases;
-import com.yifulu.market.domain.catalog.*;
+import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
+import com.yifulu.market.domain.catalog.model.valobj.Disclosure;
 import com.yifulu.market.domain.shared.*;
-import com.yifulu.market.domain.wholesale.*;
-import com.yifulu.market.domain.trade.*;
+import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
+import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
+import com.yifulu.market.domain.shared.model.valobj.MarketScene;
+import com.yifulu.market.domain.shared.model.valobj.SellerType;
+import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
+import com.yifulu.market.domain.trade.model.valobj.Delivery;
 import java.time.Instant;
 import java.util.*;
 /** 用例命令。actorId/tenantId 不由请求体携带。金额全部为分，数量为整数销售单位。 */
@@ -99,11 +104,12 @@ public final class Commands {
     }
     /** 批次组成和销售模式不可在修订命令中变更。 */
     public record ClearanceRevise(String lotId, long expectedVersion, String title, long priceCents, boolean negotiable,
-            com.yifulu.market.domain.catalog.Disclosure disclosure, Set<DeliveryMethod> deliveryMethods,
+            com.yifulu.market.domain.catalog.model.valobj.Disclosure disclosure, Set<DeliveryMethod> deliveryMethods,
             long deliveryFeeCents, Instant expiresAt,
             FulfillmentMode fulfillmentMode, String supplierId, String supplierSkuCode, Long supplierCostCents) {
         public ClearanceRevise(String lotId, long expectedVersion, String title, long priceCents, boolean negotiable,
-                com.yifulu.market.domain.catalog.Disclosure disclosure, Set<DeliveryMethod> deliveryMethods,
+                com.yifulu.market.domain.catalog.model.valobj.Disclosure disclosure,
+                Set<DeliveryMethod> deliveryMethods,
                 long deliveryFeeCents, Instant expiresAt,
                 String rawFulfillmentMode, String supplierId, String supplierSkuCode, Long supplierCostCents) {
             this(lotId, expectedVersion, title, priceCents, negotiable, disclosure, deliveryMethods, deliveryFeeCents,
@@ -111,7 +117,8 @@ public final class Commands {
                     supplierCostCents);
         }
         public ClearanceRevise(String lotId, long expectedVersion, String title, long priceCents, boolean negotiable,
-                com.yifulu.market.domain.catalog.Disclosure disclosure, Set<DeliveryMethod> deliveryMethods,
+                com.yifulu.market.domain.catalog.model.valobj.Disclosure disclosure,
+                Set<DeliveryMethod> deliveryMethods,
                 long deliveryFeeCents, Instant expiresAt) {
             this(lotId, expectedVersion, title, priceCents, negotiable, disclosure, deliveryMethods, deliveryFeeCents,
                     expiresAt, (FulfillmentMode) null, null, null, null);

@@ -1,7 +1,8 @@
 package com.yifulu.market.infrastructure.adapter.port.logistics;
 import com.yifulu.market.infrastructure.gateway.dto.GatewayHttpResponse;
 
-import com.yifulu.market.domain.fulfillment.*;
+import com.yifulu.market.domain.fulfillment.adapter.port.LogisticsTrackingPort;
+import com.yifulu.market.domain.fulfillment.adapter.port.WaybillPort;
 import com.yifulu.market.types.*;
 import java.io.IOException;
 import java.net.URI;

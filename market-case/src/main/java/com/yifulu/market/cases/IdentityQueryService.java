@@ -1,6 +1,6 @@
 package com.yifulu.market.cases;
 
-import com.yifulu.market.domain.shared.Actor;
+import com.yifulu.market.domain.shared.model.valobj.Actor;
 import java.util.*;
 
 /** 当前身份与可进入工作空间。 */

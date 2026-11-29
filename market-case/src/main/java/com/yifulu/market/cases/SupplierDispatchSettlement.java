@@ -1,13 +1,13 @@
 package com.yifulu.market.cases;
 
-import com.yifulu.market.domain.catalog.ClearanceLot;
-import com.yifulu.market.domain.fulfillment.FulfillmentDispatch;
-import com.yifulu.market.domain.shared.Actor;
-import com.yifulu.market.domain.shared.FulfillmentMode;
+import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
+import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch;
+import com.yifulu.market.domain.shared.model.valobj.Actor;
+import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
 import com.yifulu.market.domain.shared.Repository;
-import com.yifulu.market.domain.trade.OrderLine;
-import com.yifulu.market.domain.trade.TradeOrder;
-import com.yifulu.market.domain.wholesale.WholesaleOffer;
+import com.yifulu.market.domain.trade.model.entity.OrderLine;
+import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
+import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
 import java.util.*;
 
 /** Supplier dispatch changes committed with the payment or refund that triggered them. */
