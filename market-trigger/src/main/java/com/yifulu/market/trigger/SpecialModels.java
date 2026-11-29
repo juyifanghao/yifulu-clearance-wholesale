@@ -58,7 +58,7 @@ final class SpecialModels {
     static final ResponseShape PROGRESS = fields()
             .add(TEXT, "mixedGroupId thresholdType quantityUnit")
             .add(INTEGER, "minimum current shortfall")
-            .add(FLAG, "satisfied waiveSkuMinimum unitConflict")
+            .add(FLAG, "satisfied waiveSkuMinimum skuMinimumWaived unitConflict")
             .build();
 
     static final ResponseShape CART_GROUP = fields()

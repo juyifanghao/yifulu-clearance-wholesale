@@ -4,8 +4,10 @@ import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.domain.cart.model.aggregate.Cart;
 import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
+import com.yifulu.market.domain.merchant.model.aggregate.Supplier;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
+import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
 import com.yifulu.market.domain.wholesale.model.aggregate.MixedBatchPolicy;
 import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
 import com.yifulu.market.types.BusinessException;
@@ -74,6 +76,8 @@ public final class CartCases {
             var merchant = tx.get(Merchant.class, offer.merchantId());
             merchant.sell(offer.category());
             caseSupport.requireSellerTypeAllowed(merchant.sellerType());
+            caseSupport.requireCategory(tx, offer.category(), "WHOLESALE");
+            requireActiveDropshipSupplier(tx, offer);
             validateOfferQuantity(tx, offer, command.quantity());
             Cart next;
             if (old == null) {
@@ -106,6 +110,11 @@ public final class CartCases {
                 if (targetListing.isPresent()) {
                     caseSupport.requireSellerTypeAllowed(
                             tx.get(Merchant.class, targetListing.get().merchantId()).sellerType());
+                    var targetOffer = tx.find(WholesaleOffer.class, targetListing.get().targetId());
+                    if (targetOffer.isPresent()) {
+                        caseSupport.requireCategory(tx, targetOffer.get().category(), "WHOLESALE");
+                        requireActiveDropshipSupplier(tx, targetOffer.get());
+                    }
                 }
             }
         });
@@ -178,6 +187,8 @@ public final class CartCases {
                 var merchant = tx.get(Merchant.class, offer.merchantId());
                 merchant.sell(offer.category());
                 caseSupport.requireSellerTypeAllowed(merchant.sellerType());
+                caseSupport.requireCategory(tx, offer.category(), "WHOLESALE");
+                requireActiveDropshipSupplier(tx, offer);
                 validateOfferQuantity(tx, offer, nextQty);
                 working.put(listing.id(),
                         new Cart.Item(listing.id(), offer.merchantId(), nextQty, listing.contentVersion(), selected));
@@ -202,6 +213,11 @@ public final class CartCases {
                         if (targetListing.isPresent()) {
                             caseSupport.requireSellerTypeAllowed(
                                     tx.get(Merchant.class, targetListing.get().merchantId()).sellerType());
+                            var targetOffer = tx.find(WholesaleOffer.class, targetListing.get().targetId());
+                            if (targetOffer.isPresent()) {
+                                caseSupport.requireCategory(tx, targetOffer.get().category(), "WHOLESALE");
+                                requireActiveDropshipSupplier(tx, targetOffer.get());
+                            }
                         }
                     }
                 }
@@ -218,6 +234,19 @@ public final class CartCases {
                                 && (!batchPolicy.thresholdType().equals("QUANTITY")
                                         || batchPolicy.quantityUnit().equals(offer.unit())))
                         .orElse(false);
+        if (waiveMinimum && quantity >= offer.minOrderQty()
+                && (quantity - offer.minOrderQty()) % offer.purchaseStep() == 0) {
+            offer.unitPrice(quantity, false);
+            return;
+        }
         offer.unitPrice(quantity, waiveMinimum);
+    }
+
+    private static void requireActiveDropshipSupplier(ReadRepository tx, WholesaleOffer offer) {
+        if (offer.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP) {
+            var supplier = tx.find(Supplier.class, offer.supplierId())
+                    .orElseThrow(() -> new BusinessException("SUPPLIER_DISABLED"));
+            require(supplier.merchantId().equals(offer.merchantId()) && supplier.active(), "SUPPLIER_DISABLED");
+        }
     }
 }

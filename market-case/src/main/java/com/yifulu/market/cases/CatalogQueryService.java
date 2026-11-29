@@ -10,8 +10,10 @@ import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.merchant.model.aggregate.PickupPoint;
 import com.yifulu.market.domain.merchant.model.aggregate.Storefront;
+import com.yifulu.market.domain.merchant.model.aggregate.Supplier;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
+import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
 import com.yifulu.market.domain.shared.model.valobj.SellerType;
 import com.yifulu.market.domain.wholesale.model.aggregate.MixedBatchPolicy;
 import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
@@ -50,10 +52,10 @@ public final class CatalogQueryService {
             } while (cursor != null);
             return categories.values().stream()
                     .filter(category -> scene == null || scene.isBlank()
-                            ? (category.enabled()
+                            ? (caseSupport.categoryAllowed(tx, category.code(), null)
                                     && caseSupport.settings.enabledScenes().stream()
                                             .anyMatch(sc -> category.supportsScene(sc.name())))
-                            : category.supportsScene(scene))
+                            : caseSupport.categoryAllowed(tx, category.code(), scene))
                     .sorted(Comparator.comparingInt(Category::sortOrder).thenComparing(Category::code))
                     .toList();
         });
@@ -191,6 +193,12 @@ public final class CatalogQueryService {
                     var stock = stocks.get(siblingListing.stockId());
                     if (offer == null || stock == null)
                         continue;
+                    if (!merchant.categories().contains(offer.category())
+                            || !caseSupport.categoryAllowed(tx, offer.category(), "WHOLESALE")
+                            || !dropshipSupplierActive(tx, listing.merchantId(), offer.fulfillmentMode(),
+                                    offer.supplierId())) {
+                        continue;
+                    }
                     var row = new LinkedHashMap<String, Object>();
                     row.put("listingId", siblingListing.id());
                     row.put("offerId", offer.id());
@@ -245,7 +253,10 @@ public final class CatalogQueryService {
                 stock.available() > 0 ? "AVAILABLE" : stock.reserved() > 0 ? "RESERVED" : "SOLD_OUT");
         if (listing.scene().equals("CLEARANCE")) {
             var lot = tx.get(ClearanceLot.class, listing.targetId());
-            if (!caseSupport.now().isBefore(lot.expiresAt())) {
+            if (!caseSupport.now().isBefore(lot.expiresAt())
+                    || !merchant.categories().contains(lot.category())
+                    || !caseSupport.categoryAllowed(tx, lot.category(), "CLEARANCE")
+                    || !dropshipSupplierActive(tx, listing.merchantId(), lot.fulfillmentMode(), lot.supplierId())) {
                 return null;
             }
             result.put("title", lot.title());
@@ -269,6 +280,11 @@ public final class CatalogQueryService {
             result.put("expiresAt", lot.expiresAt());
         } else {
             var offer = tx.get(WholesaleOffer.class, listing.targetId());
+            if (!merchant.categories().contains(offer.category())
+                    || !caseSupport.categoryAllowed(tx, offer.category(), "WHOLESALE")
+                    || !dropshipSupplierActive(tx, listing.merchantId(), offer.fulfillmentMode(), offer.supplierId())) {
+                return null;
+            }
             result.put("title", offer.title());
             result.put("category", offer.category());
             result.put("spuId", offer.spuId());
@@ -326,12 +342,18 @@ public final class CatalogQueryService {
                     if (!Boolean.TRUE.equals(item.selected())) {
                         continue;
                     }
-                    var offer = tx.find(WholesaleOffer.class, item.listingId());
                     var listing = tx.find(Listing.class, item.listingId());
+                    var offer = listing
+                            .filter(lst -> lst.scene().equals("WHOLESALE"))
+                            .flatMap(lst -> tx.find(WholesaleOffer.class, lst.targetId()));
                     if (merchantActive
                             && offer.isPresent()
                             && listing.isPresent()
-                            && listing.get().state().equals("PUBLISHED")) {
+                            && listing.get().state().equals("PUBLISHED")
+                            && merchant.get().categories().contains(offer.get().category())
+                            && caseSupport.categoryAllowed(tx, offer.get().category(), "WHOLESALE")
+                            && dropshipSupplierActive(tx, merchantId, offer.get().fulfillmentMode(),
+                                    offer.get().supplierId())) {
                         selectedQuantity.put(offer.get().id(), item.quantity());
                         if (!offer.get().mixedGroupId().isBlank()) {
                             selectedGroupOffers
@@ -356,15 +378,16 @@ public final class CatalogQueryService {
                             if (!policy.quantityUnit().equals(offer.unit())) {
                                 unitConflict = true;
                             } else {
-                                current = Math.addExact(current, quantity);
+                                current = Checks.addAmount(current, quantity);
                             }
                         } else {
-                            current = Math.addExact(
+                            current = Checks.addAmount(
                                     current,
-                                    Math.multiplyExact(offer.tierPrice(quantity), quantity));
+                                    Checks.multiplyAmount(offer.tierPrice(quantity), quantity));
                         }
                     }
                     boolean satisfied = !unitConflict && current >= policy.minimum();
+                    boolean skuMinimumWaived = satisfied && policy.waivesSkuMinimumFor(group.getValue().size());
                     if (satisfied) {
                         satisfiedPolicies.put(policy.id(), policy);
                     }
@@ -376,6 +399,7 @@ public final class CatalogQueryService {
                     progress.put("shortfall", satisfied ? 0L : Math.max(0L, policy.minimum() - current));
                     progress.put("satisfied", satisfied);
                     progress.put("waiveSkuMinimum", policy.waiveSkuMinimum());
+                    progress.put("skuMinimumWaived", skuMinimumWaived);
                     progress.put("quantityUnit", policy.quantityUnit());
                     progress.put("unitConflict", unitConflict);
                     mixedProgress.add(progress);
@@ -385,8 +409,10 @@ public final class CatalogQueryService {
                 long selectedGoodsCents = 0;
                 boolean allSelectedValid = true;
                 for (var item : entry.getValue()) {
-                    var offerOptional = tx.find(WholesaleOffer.class, item.listingId());
                     var listingOptional = tx.find(Listing.class, item.listingId());
+                    var offerOptional = listingOptional
+                            .filter(lst -> lst.scene().equals("WHOLESALE"))
+                            .flatMap(lst -> tx.find(WholesaleOffer.class, lst.targetId()));
                     var stockOptional = listingOptional.flatMap(
                             listing -> tx.find(InventoryItem.class, listing.stockId()));
                     var row = new LinkedHashMap<String, Object>();
@@ -408,11 +434,14 @@ public final class CatalogQueryService {
                     var offer = offerOptional.get();
                     var listing = listingOptional.get();
                     var stock = stockOptional.get();
-                    boolean published = merchantActive
-                            && listing.state().equals("PUBLISHED")
-                            && merchant.get().categories().contains(offer.category());
+                    boolean published = merchantActive && listing.state().equals("PUBLISHED");
+                    boolean categoryAllowed = merchant.isPresent()
+                            && merchant.get().categories().contains(offer.category())
+                            && caseSupport.categoryAllowed(tx, offer.category(), "WHOLESALE");
+                    boolean supplierActive = dropshipSupplierActive(
+                            tx, merchantId, offer.fulfillmentMode(), offer.supplierId());
                     long unitCents = offer.tierPrice(item.quantity());
-                    long subtotal = Math.multiplyExact(unitCents, item.quantity());
+                    long subtotal = Checks.multiplyAmount(unitCents, item.quantity());
                     boolean waive = !offer.mixedGroupId().isBlank()
                             && Boolean.TRUE.equals(item.selected())
                             && satisfiedPolicies.containsKey(offer.mixedGroupId())
@@ -430,6 +459,10 @@ public final class CatalogQueryService {
                         status = "SELLER_TYPE_NOT_ENABLED";
                     } else if (!published) {
                         status = "UNPUBLISHED";
+                    } else if (!categoryAllowed) {
+                        status = "CATEGORY_NOT_ALLOWED";
+                    } else if (!supplierActive) {
+                        status = "SUPPLIER_DISABLED";
                     } else if (stock.available() < item.quantity()) {
                         status = "OUT_OF_STOCK";
                     } else if (!offer.mixedGroupId().isBlank()
@@ -456,12 +489,13 @@ public final class CatalogQueryService {
                     row.put("available", stock.available());
                     row.put("mixedGroupId", offer.mixedGroupId());
                     row.put("purchasable",
-                            published && sceneEnabled && sellerTypeAllowed && stock.available() >= item.quantity());
+                            published && categoryAllowed && supplierActive && sceneEnabled && sellerTypeAllowed
+                                    && stock.available() >= item.quantity());
                     row.put("versionChanged", offer.version() != item.seenVersion());
                     row.put("statusCode", status);
                     if (Boolean.TRUE.equals(item.selected())) {
                         selectedCount++;
-                        selectedGoodsCents = Math.addExact(selectedGoodsCents, subtotal);
+                        selectedGoodsCents = Checks.addAmount(selectedGoodsCents, subtotal);
                         if (!status.equals("OK")) {
                             allSelectedValid = false;
                         }
@@ -478,7 +512,7 @@ public final class CatalogQueryService {
                 group.put("mixedProgress", mixedProgress);
                 group.put("selectedCount", selectedCount);
                 group.put("selectedGoodsCents", selectedGoodsCents);
-                group.put("canCheckout", selectedCount > 0 && allSelectedValid);
+                group.put("canCheckout", selectedCount > 0 && selectedCount <= 50 && allSelectedValid);
                 groups.add(group);
             }
             var result = new LinkedHashMap<String, Object>();
@@ -516,5 +550,15 @@ public final class CatalogQueryService {
 
     private static String blank(String value) {
         return value == null || value.isBlank() ? null : value;
+    }
+
+    private static boolean dropshipSupplierActive(ReadRepository tx, String merchantId,
+            FulfillmentMode fulfillmentMode, String supplierId) {
+        if (fulfillmentMode != FulfillmentMode.SUPPLIER_DROPSHIP) {
+            return true;
+        }
+        return tx.find(Supplier.class, supplierId)
+                .map(sup -> sup.merchantId().equals(merchantId) && sup.active())
+                .orElse(false);
     }
 }

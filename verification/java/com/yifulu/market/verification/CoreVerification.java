@@ -2466,12 +2466,16 @@ public final class CoreVerification {
                     new ScalarRequests.InvoiceProfileSave(null, "NORMAL", "ENTERPRISE", "原抬头公司", "91330100MA27X12345",
                             "inv@buyer.com", "", "", "", ""));
             var offer = f.offer(1, 1, 10);
-            var order = f.order(offer.id(), 2);
+            var thirdPartyOrder = f.order(offer.id(), 2);
             // 非自营商家拒绝
             reject("INVOICE_SELF_OPERATED_ONLY", () -> f.invoices.request(BUYER, f.key(),
-                    ScalarRequests.InvoiceRequestCreate.fromProfile(order.id(), prof.id())));
-            // 切换为自营，但未付款订单拒绝
+                    ScalarRequests.InvoiceRequestCreate.fromProfile(thirdPartyOrder.id(), prof.id())));
+            // 切换为自营后，历史第三方订单仍按成交快照拒绝；新自营未付款订单拒绝 ORDER_NOT_PAID
             f.makeSelfOperated();
+            f.paid(thirdPartyOrder);
+            reject("INVOICE_SELF_OPERATED_ONLY", () -> f.invoices.request(BUYER, f.key(),
+                    ScalarRequests.InvoiceRequestCreate.fromProfile(thirdPartyOrder.id(), prof.id())));
+            var order = f.order(offer.id(), 2);
             reject("ORDER_NOT_PAID", () -> f.invoices.request(BUYER, f.key(),
                     ScalarRequests.InvoiceRequestCreate.fromProfile(order.id(), prof.id())));
             // 付款后其他用户不可代申请

@@ -343,9 +343,26 @@ public final class MerchantOnboardingCases {
                 Category.class,
                 tx -> caseSupport.platform(tx, actor, "platform.catalog.manage"),
                 tx -> {
-                    if (command.parentCode() != null && !command.parentCode().isBlank()) {
-                        require(caseSupport.categoryAllowed(tx, command.parentCode(), null),
-                                "PARENT_CATEGORY_NOT_FOUND");
+                    String normalizedParent = command.parentCode() == null ? "" : command.parentCode().strip();
+                    if (!normalizedParent.isEmpty()) {
+                        var visitedCodes = new HashSet<String>();
+                        visitedCodes.add(command.code());
+                        String cursorCode = normalizedParent;
+                        while (!cursorCode.isEmpty()) {
+                            require(visitedCodes.add(cursorCode), "CATEGORY_CYCLE_DETECTED");
+                            var persistedParent = tx.find(Category.class, cursorCode);
+                            if (persistedParent.isPresent()) {
+                                var parentCat = persistedParent.get();
+                                if (command.enabled()) {
+                                    require(parentCat.enabled(), "PARENT_CATEGORY_NOT_FOUND");
+                                }
+                                cursorCode = parentCat.parentCode();
+                            } else {
+                                require(caseSupport.settings.categories().contains(cursorCode),
+                                        "PARENT_CATEGORY_NOT_FOUND");
+                                cursorCode = "";
+                            }
+                        }
                     }
                     var existing = tx.find(Category.class, command.code());
                     Category next = existing.isPresent()

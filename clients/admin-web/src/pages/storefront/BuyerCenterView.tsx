@@ -772,7 +772,7 @@ export function BuyerCenterView({
                     const shop = shopsById[order.merchantId];
                     const shopName = shop?.shopName || "认证源头商家";
                     const isSelfOperated =
-                      shop?.sellerType === "SELF_OPERATED";
+                      (order.sellerType || shop?.sellerType) === "SELF_OPERATED";
                     const orderShipments = shipments.filter(
                       (s) => s.orderId === order.id,
                     );

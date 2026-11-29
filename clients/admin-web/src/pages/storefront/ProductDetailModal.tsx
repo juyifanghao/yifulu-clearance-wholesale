@@ -305,7 +305,7 @@ export function ProductDetailModal({
       const metric =
         policy.thresholdType === "QUANTITY" ? totalQty : totalCents;
       mixSatisfied = metric >= policy.minimum;
-      waiveMin = mixSatisfied && policy.waiveSkuMinimum;
+      waiveMin = mixSatisfied && policy.waiveSkuMinimum && entries.length >= 2;
     }
 
     let addCartError = "";
@@ -332,8 +332,12 @@ export function ProductDetailModal({
           if (e.qty < min) {
             const msg = `规格「${skuLabelOf(e.sku)}」最低 ${min}${e.sku.unit} 起批`;
             buyNowError = buyNowError || msg;
-            if (!policy?.enabled) {
+            if (!policy?.enabled || !policy.waiveSkuMinimum) {
               addCartError = addCartError || msg;
+            } else if (e.qty % step !== 0) {
+              addCartError =
+                addCartError ||
+                `规格「${skuLabelOf(e.sku)}」加入进货单需按 ${step}${e.sku.unit} 的整数倍采购`;
             }
           } else if ((e.qty - min) % step !== 0) {
             const msg = `规格「${skuLabelOf(e.sku)}」需从 ${min}${e.sku.unit} 起按 ${step}${e.sku.unit} 递增`;

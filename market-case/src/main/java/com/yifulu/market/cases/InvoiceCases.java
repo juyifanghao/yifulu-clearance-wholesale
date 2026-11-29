@@ -66,7 +66,10 @@ public final class InvoiceCases {
             var order = tx.getForUpdate(TradeOrder.class, Checks.text(command.orderId(), "ORDER", 80));
             caseSupport.owner(buyer, order);
             var merchant = tx.get(Merchant.class, order.merchantId());
-            require(merchant.selfOperated(), "INVOICE_SELF_OPERATED_ONLY");
+            boolean isSelfOperatedOrder = !order.sellerType().isBlank()
+                    ? order.sellerType().equals("SELF_OPERATED")
+                    : merchant.selfOperated();
+            require(isSelfOperatedOrder, "INVOICE_SELF_OPERATED_ONLY");
             require(order.paymentState().equals("PAID"), "ORDER_NOT_PAID");
             require(!order.state().equals("CANCELLED") && !order.state().equals("PAYMENT_EXCEPTION"),
                     "ORDER_NOT_INVOICABLE");

@@ -487,7 +487,8 @@ public final class ResourceQueryService {
                 order.received(),
                 order.refundBudget(),
                 order.createdAt(),
-                order.expiresAt());
+                order.expiresAt(),
+                order.sellerType());
     }
 
     private TradeOrder maskOrderSupplierCost(TradeOrder order) {
@@ -513,7 +514,8 @@ public final class ResourceQueryService {
                 order.received(),
                 order.refundBudget(),
                 order.createdAt(),
-                order.expiresAt());
+                order.expiresAt(),
+                order.sellerType());
     }
 
     private static String maskPhone(String phone) {

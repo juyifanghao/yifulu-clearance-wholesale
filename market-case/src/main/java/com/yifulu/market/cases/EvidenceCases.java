@@ -3,9 +3,11 @@ import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.domain.shared.adapter.port.BlobPort;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
+import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
+import com.yifulu.market.domain.merchant.model.aggregate.Supplier;
 import com.yifulu.market.domain.operations.model.aggregate.Records.*;
 import com.yifulu.market.types.*;
 import java.util.*;
@@ -195,10 +197,26 @@ public final class EvidenceCases {
                 var lot = tx.get(com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot.class,
                         listing.targetId());
                 require(caseSupport.now().isBefore(lot.expiresAt()), "NOT_FOUND");
+                require(merchant.categories().contains(lot.category())
+                        && caseSupport.categoryAllowed(tx, lot.category(), "CLEARANCE"), "NOT_FOUND");
+                if (lot.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP) {
+                    var sup = tx.find(Supplier.class, lot.supplierId())
+                            .orElseThrow(() -> new BusinessException("NOT_FOUND"));
+                    require(sup.merchantId().equals(listing.merchantId()) && sup.active(), "NOT_FOUND");
+                }
                 imageIds = lot.disclosure().images();
-            } else
-                imageIds = tx.get(com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer.class,
-                        listing.targetId()).images();
+            } else {
+                var offer = tx.get(com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer.class,
+                        listing.targetId());
+                require(merchant.categories().contains(offer.category())
+                        && caseSupport.categoryAllowed(tx, offer.category(), "WHOLESALE"), "NOT_FOUND");
+                if (offer.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP) {
+                    var sup = tx.find(Supplier.class, offer.supplierId())
+                            .orElseThrow(() -> new BusinessException("NOT_FOUND"));
+                    require(sup.merchantId().equals(listing.merchantId()) && sup.active(), "NOT_FOUND");
+                }
+                imageIds = offer.images();
+            }
             require(imageIds.contains(evidenceId), "NOT_FOUND");
             var evidence = tx.get(Evidence.class, evidenceId);
             require(evidence.purpose().equals("PRODUCT"), "NOT_FOUND");

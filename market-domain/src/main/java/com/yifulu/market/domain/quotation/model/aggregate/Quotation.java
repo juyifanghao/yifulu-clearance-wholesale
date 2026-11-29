@@ -16,7 +16,9 @@ public record Quotation(String id, long version, String ownerId, String merchant
     }
     public Quotation issue(long amount, Instant expiry, Instant now) {
         require(state.equals("REQUESTED") || state.equals("ISSUED"), "INVALID_QUOTE_STATE");
+        Checks.amount(amount);
         require(amount > 0, "PRICE_MUST_BE_POSITIVE");
+        require(amount >= quantity, "QUOTE_BELOW_MIN_UNIT_PRICE");
         require(expiry.isAfter(now) && !expiry.isAfter(now.plusSeconds(7 * 86400)), "INVALID_QUOTE_EXPIRY");
         return new Quotation(id, version + 1, ownerId, merchantId, lotId, lotVersion, saleMode, quantity, amount,
                 message, "ISSUED", expiry, null);

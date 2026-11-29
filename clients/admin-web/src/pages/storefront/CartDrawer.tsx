@@ -36,15 +36,27 @@ function isVersionConflictError(cause: unknown): boolean {
 }
 
 function formatMixProgressText(progress: CartMixedProgress): string {
+  const waived =
+    progress.skuMinimumWaived ?? (progress.satisfied && progress.waiveSkuMinimum);
   if (progress.thresholdType === "QUANTITY") {
     const u = progress.quantityUnit || "件";
     if (progress.satisfied) {
-      return `同店混批已达标（已选 ${progress.current}/${progress.minimum}${u}${progress.waiveSkuMinimum ? "，已免单款起批量" : ""}）`;
+      const suffix = waived
+        ? "，已免单款起批量"
+        : progress.waiveSkuMinimum
+          ? "，满 2 款免单款起批量"
+          : "";
+      return `同店混批已达标（已选 ${progress.current}/${progress.minimum}${u}${suffix}）`;
     }
     return `同店混批凑单中：已选 ${progress.current}/${progress.minimum}${u}，还差 ${progress.shortfall}${u}`;
   }
   if (progress.satisfied) {
-    return `同店混批金额已达标（满 ¥${formatYuan(progress.minimum)}）`;
+    const suffix = waived
+      ? "，已免单款起批量"
+      : progress.waiveSkuMinimum
+        ? "，满 2 款免单款起批量"
+        : "";
+    return `同店混批金额已达标（满 ¥${formatYuan(progress.minimum)}${suffix}）`;
   }
   return `同店混批凑单：还差 ¥${formatYuan(progress.shortfall)}`;
 }
@@ -54,6 +66,10 @@ function isLineUnavailable(line: CartLineView): boolean {
     line.purchasable === false ||
     line.statusCode === "UNPUBLISHED" ||
     line.statusCode === "MERCHANT_INACTIVE" ||
+    line.statusCode === "SCENE_NOT_ENABLED" ||
+    line.statusCode === "SELLER_TYPE_NOT_ENABLED" ||
+    line.statusCode === "CATEGORY_NOT_ALLOWED" ||
+    line.statusCode === "SUPPLIER_DISABLED" ||
     (line.statusCode === "OUT_OF_STOCK" && (line.available ?? 0) <= 0)
   );
 }
@@ -64,12 +80,12 @@ function minAllowedForLine(
 ): number {
   const step = Math.max(1, line.purchaseStep || 1);
   const mixedSatisfied = Boolean(
-    line.mixedGroupId &&
+    line.selected &&
+      line.mixedGroupId &&
       group.mixedProgress.some(
         (p) =>
           p.mixedGroupId === line.mixedGroupId &&
-          p.satisfied &&
-          p.waiveSkuMinimum,
+          (p.skuMinimumWaived ?? (p.satisfied && p.waiveSkuMinimum)),
       ),
   );
   return mixedSatisfied ? step : Math.max(1, line.minOrderQty || 1);
@@ -429,10 +445,12 @@ export function CartDrawer({
                 const blockedHint =
                   group.selectedCount === 0
                     ? "请先勾选要结算的商品"
-                    : group.lines
-                        .filter((l) => l.selected && l.statusCode !== "OK")
-                        .map((l) => cartStatusLabelOf(l.statusCode))
-                        .find(Boolean) || "请调整数量满足起批规则";
+                    : group.selectedCount > 50
+                      ? "单笔订单最多支持结算 50 款商品，请分批勾选结算"
+                      : group.lines
+                          .filter((l) => l.selected && l.statusCode !== "OK")
+                          .map((l) => cartStatusLabelOf(l.statusCode))
+                          .find(Boolean) || "请调整数量满足起批规则";
 
                 return (
                   <section key={group.merchantId} className="sf-cart-group-card">

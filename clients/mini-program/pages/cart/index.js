@@ -9,6 +9,10 @@ function formatMixed(p) {
       text: "商品单位不同，暂不支持混批",
     };
   }
+  const waived =
+    p.skuMinimumWaived !== undefined
+      ? !!p.skuMinimumWaived
+      : !!(p.satisfied && p.waiveSkuMinimum);
   if (p.thresholdType === "QUANTITY") {
     const unit = p.quantityUnit || "件";
     return {
@@ -19,7 +23,11 @@ function formatMixed(p) {
           p.minimum +
           unit +
           "，享混批" +
-          (p.waiveSkuMinimum ? "（不限单款起批）" : "")
+          (waived
+            ? "（不限单款起批）"
+            : p.waiveSkuMinimum
+              ? "（满2款不限单款起批）"
+              : "")
         : "混批满 " + p.minimum + unit + "起订，还差 " + p.shortfall + unit,
     };
   }
@@ -30,7 +38,11 @@ function formatMixed(p) {
       ? "已满 ¥" +
         ui.money(p.minimum) +
         "，享混批" +
-        (p.waiveSkuMinimum ? "（不限单款起批）" : "")
+        (waived
+          ? "（不限单款起批）"
+          : p.waiveSkuMinimum
+            ? "（满2款不限单款起批）"
+            : "")
       : "混批满 ¥" + ui.money(p.minimum) + "起订，还差 ¥" + ui.money(p.shortfall),
   };
 }
@@ -61,13 +73,26 @@ function computeQuickFix(line, minQty, stepQty, unit) {
 
 function decorateGroup(group) {
   const mixedList = (group.mixedProgress || []).map(formatMixed);
-  const waiveSkuMinimum = (group.mixedProgress || []).some(
-    (p) => p.satisfied && p.waiveSkuMinimum,
+  const waiveSkuMinimum = (group.mixedProgress || []).some((p) =>
+    p.skuMinimumWaived !== undefined
+      ? !!p.skuMinimumWaived
+      : !!(p.satisfied && p.waiveSkuMinimum),
   );
   const lines = (group.lines || []).map((line) => {
     const statusCode = line.statusCode || "OK";
     const unit = line.unit || "件";
-    const minQty = waiveSkuMinimum
+    const lineWaived = Boolean(
+      line.selected &&
+        line.mixedGroupId &&
+        (group.mixedProgress || []).some(
+          (p) =>
+            p.mixedGroupId === line.mixedGroupId &&
+            (p.skuMinimumWaived !== undefined
+              ? !!p.skuMinimumWaived
+              : !!(p.satisfied && p.waiveSkuMinimum)),
+        ),
+    );
+    const minQty = lineWaived
       ? line.purchaseStep || 1
       : line.minOrderQty || 1;
     const stepQty = line.purchaseStep || 1;
@@ -108,14 +133,20 @@ function decorateGroup(group) {
         "MERCHANT_INACTIVE",
         "SCENE_NOT_ENABLED",
         "SELLER_TYPE_NOT_ENABLED",
+        "CATEGORY_NOT_ALLOWED",
+        "SUPPLIER_DISABLED",
       ].includes(statusCode),
     });
   });
   const allSelected = lines.length > 0 && lines.every((l) => l.selected);
   let checkoutHint = "";
   if (!group.canCheckout && group.selectedCount > 0) {
-    const problem = lines.find((l) => l.selected && l.statusText);
-    checkoutHint = (problem && problem.statusText) || "请先调整商品数量";
+    if (group.selectedCount > 50) {
+      checkoutHint = "单笔订单最多支持结算 50 款商品，请分批结算";
+    } else {
+      const problem = lines.find((l) => l.selected && l.statusText);
+      checkoutHint = (problem && problem.statusText) || "请先调整商品数量";
+    }
   }
   return {
     merchantId: group.merchantId,

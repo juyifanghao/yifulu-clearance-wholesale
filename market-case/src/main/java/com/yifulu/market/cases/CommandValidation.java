@@ -6,6 +6,7 @@ import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.model.valobj.MarketScene;
 import com.yifulu.market.domain.shared.model.valobj.SellerType;
+import java.util.HashSet;
 import java.util.List;
 import static com.yifulu.market.types.BusinessException.require;
 
@@ -23,11 +24,27 @@ public final class CommandValidation {
         if (code == null || code.isBlank()) {
             return false;
         }
-        var persisted = tx.find(Category.class, code);
-        if (persisted.isPresent()) {
-            return scene == null ? persisted.get().enabled() : persisted.get().supportsScene(scene);
+        String currentCode = code.strip();
+        var visited = new HashSet<String>();
+        boolean firstLevel = true;
+        while (!currentCode.isEmpty()) {
+            if (!visited.add(currentCode)) {
+                return false;
+            }
+            var persisted = tx.find(Category.class, currentCode);
+            if (persisted.isPresent()) {
+                var cat = persisted.get();
+                boolean allowed = firstLevel && scene != null ? cat.supportsScene(scene) : cat.enabled();
+                if (!allowed) {
+                    return false;
+                }
+                currentCode = cat.parentCode();
+            } else {
+                return settings.categories().contains(currentCode);
+            }
+            firstLevel = false;
         }
-        return settings.categories().contains(code);
+        return true;
     }
 
     public void requireCategory(ReadRepository tx, String code, String scene) {

@@ -209,13 +209,13 @@ public final class CheckoutCases {
                         command.delivery().phone(),
                         resolvedAddress);
             }
-            long goodsTotalCents = lines.stream().mapToLong(OrderLine::goodsCents).reduce(0, Math::addExact);
+            long goodsTotalCents = lines.stream().mapToLong(OrderLine::goodsCents).reduce(0L, Checks::addAmount);
             long freightCents = freight.totalCents(resolvedDelivery.method());
             var quote = new CheckoutQuote(caseSupport.id("checkout"), 0, buyer.userId(), merchantId, scene, lines,
                     pricing,
-                    resolvedDelivery, goodsTotalCents, freightCents, Math.addExact(goodsTotalCents, freightCents),
+                    resolvedDelivery, goodsTotalCents, freightCents, Checks.addAmount(goodsTotalCents, freightCents),
                     versions, merchant.payeeRef(),
-                    expiry, Boolean.TRUE.equals(command.fromCart()));
+                    expiry, Boolean.TRUE.equals(command.fromCart()), merchant.sellerType().name());
             tx.save(quote, -1);
             caseSupport.emit(tx, buyer, "CheckoutPriceQuoted", quote);
             return quote;
@@ -319,10 +319,13 @@ public final class CheckoutCases {
                     }
                     validateBoundVersions(tx, quote, false);
                     Instant deadline = caseSupport.now().plus(caseSupport.settings.reservationTtl());
+                    String resolvedSellerType = !quote.sellerType().isBlank()
+                            ? quote.sellerType()
+                            : merchant.sellerType().name();
                     var order = new TradeOrder(orderId, 0, buyer.userId(), merchant.id(), quote.scene(), quote.lines(),
                             quote.goodsCents(), quote.freightCents(), quote.totalCents(), quote.delivery(),
                             quote.payeeRef(), "PENDING_PAYMENT", "UNPAID", Map.of(), Map.of(), RefundBudget.empty(),
-                            caseSupport.now(), deadline);
+                            caseSupport.now(), deadline, resolvedSellerType);
                     tx.save(new StockReservation(orderId, 0, buyer.userId(), merchant.id(), reservedQuantityByStockId,
                             deadline,
                             "RESERVED"), -1);

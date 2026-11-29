@@ -29,9 +29,10 @@ public record MixedBatchPolicy(String id, long version, String merchantId, Strin
             long unitPriceCents = offer.unitPrice(quantity, skuMinimumWaived);
             if (thresholdType.equals("QUANTITY")) {
                 require(quantityUnit.equals(offer.unit()), "MIXED_UNIT_MISMATCH");
-                groupThresholdTotal = Math.addExact(groupThresholdTotal, quantity);
+                groupThresholdTotal = Checks.addAmount(groupThresholdTotal, quantity);
             } else
-                groupThresholdTotal = Math.addExact(groupThresholdTotal, Math.multiplyExact(unitPriceCents, quantity));
+                groupThresholdTotal = Checks.addAmount(groupThresholdTotal,
+                        Checks.multiplyAmount(unitPriceCents, quantity));
         }
         require(groupThresholdTotal >= minimum, "MIXED_THRESHOLD_NOT_MET");
     }

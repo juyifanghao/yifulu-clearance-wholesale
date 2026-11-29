@@ -1,10 +1,12 @@
 package com.yifulu.market.cases;
 import com.yifulu.market.api.dto.ScalarRequests;
 
+import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
+import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Checks;
 import static com.yifulu.market.types.BusinessException.require;
 
@@ -36,6 +38,12 @@ public final class InventoryCases {
                     require(merchant.state().equals("ACTIVE"), "MERCHANT_NOT_ACTIVE");
                     caseSupport.requireSellerTypeAllowed(merchant.sellerType());
                     require(item.version() == command.expectedVersion(), "VERSION_CONFLICT");
+                    if (command.delta() < 0 && !item.replenishable()) {
+                        var lotOpt = tx.find(ClearanceLot.class, item.id());
+                        if (lotOpt.isPresent() && lotOpt.get().saleMode().equals("TAKE_ALL")) {
+                            throw new BusinessException("TAKE_ALL_CANNOT_REDUCE_STOCK");
+                        }
+                    }
                     var next = item.adjust(command.delta());
                     tx.save(next, item.version());
                     caseSupport.emit(tx, actor, "StockAdjusted", next);

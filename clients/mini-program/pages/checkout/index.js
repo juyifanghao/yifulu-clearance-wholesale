@@ -537,10 +537,10 @@ Page({
       const lines = (q.lines || []).map((x) => {
         const p = pricingMap[x.lineId] || null;
         return Object.assign({}, x, {
-          thumb: thumbMap[x.lineId] || "",
+          thumb: thumbMap[x.listingId] || thumbMap[x.lineId] || "",
           goodsText: money(x.goodsCents),
           unitPriceText: p ? money(p.unitPriceCents) : "",
-          explain: p ? ui.humanizeExplain(p.explain) : "",
+          explain: p ? ui.humanizeExplain(p.explanation || p.explain) : "",
         });
       });
       const qDelivery = q.delivery || payload.delivery;

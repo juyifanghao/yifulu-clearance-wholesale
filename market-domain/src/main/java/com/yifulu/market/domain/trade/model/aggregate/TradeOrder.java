@@ -14,16 +14,19 @@ public record TradeOrder(String id, long version, String ownerId, String merchan
         List<OrderLine> lines,
         long goodsCents, long freightCents, long totalCents, Delivery delivery, String payeeRef,
         String state, String paymentState, Map<String, Integer> shipped, Map<String, Integer> received,
-        RefundBudget refundBudget, Instant createdAt, Instant expiresAt) implements Aggregate {
+        RefundBudget refundBudget, Instant createdAt, Instant expiresAt, String sellerType) implements Aggregate {
     public TradeOrder {
         lines = List.copyOf(lines);
         require(!lines.isEmpty() && lines.size() <= 50, "INVALID_ORDER_LINES");
         require(lines.stream().map(OrderLine::lineId).distinct().count() == lines.size(), "DUPLICATE_ORDER_LINE");
-        require(lines.stream().mapToLong(OrderLine::goodsCents).reduce(0, Math::addExact) == goodsCents,
-                "ORDER_AMOUNT_MISMATCH");
-        require(Math.addExact(goodsCents, freightCents) == totalCents, "ORDER_AMOUNT_MISMATCH");
+        Checks.amount(goodsCents);
+        Checks.amount(freightCents);
         Checks.amount(totalCents);
+        require(lines.stream().mapToLong(OrderLine::goodsCents).reduce(0L, Checks::addAmount) == goodsCents,
+                "ORDER_AMOUNT_MISMATCH");
+        require(Checks.addAmount(goodsCents, freightCents) == totalCents, "ORDER_AMOUNT_MISMATCH");
         MarketScene.parse(scene);
+        sellerType = sellerType == null ? "" : sellerType.strip();
         shipped = Map.copyOf(shipped);
         received = Map.copyOf(received);
         Checks.notNull(refundBudget, "REFUND_BUDGET");
@@ -34,7 +37,15 @@ public record TradeOrder(String id, long version, String ownerId, String merchan
             require(s >= 0 && u >= 0 && t >= 0 && s + u <= line.quantity() && r >= 0 && r + t <= s,
                     "FULFILLMENT_INVARIANT");
         }
-        require(refundBudget.held() + refundBudget.refunded() <= totalCents, "REFUND_AMOUNT_EXCEEDED");
+        require(Checks.addAmount(refundBudget.held(), refundBudget.refunded()) <= totalCents, "REFUND_AMOUNT_EXCEEDED");
+    }
+    public TradeOrder(String id, long version, String ownerId, String merchantId, String scene,
+            List<OrderLine> lines,
+            long goodsCents, long freightCents, long totalCents, Delivery delivery, String payeeRef,
+            String state, String paymentState, Map<String, Integer> shipped, Map<String, Integer> received,
+            RefundBudget refundBudget, Instant createdAt, Instant expiresAt) {
+        this(id, version, ownerId, merchantId, scene, lines, goodsCents, freightCents, totalCents, delivery, payeeRef,
+                state, paymentState, shipped, received, refundBudget, createdAt, expiresAt, "");
     }
     public MarketScene sceneEnum() {
         return MarketScene.parse(scene);
@@ -46,7 +57,7 @@ public record TradeOrder(String id, long version, String ownerId, String merchan
     private TradeOrder copy(String st, String pay, Map<String, Integer> s, Map<String, Integer> r,
             RefundBudget budget) {
         return new TradeOrder(id, version + 1, ownerId, merchantId, scene, lines, goodsCents, freightCents, totalCents,
-                delivery, payeeRef, st, pay, s, r, budget, createdAt, expiresAt);
+                delivery, payeeRef, st, pay, s, r, budget, createdAt, expiresAt, sellerType);
     }
     public boolean acceptsPaymentAt(Instant paidAt) {
         return (state.equals("PENDING_PAYMENT") || state.equals("CLOSING")) && !paidAt.isAfter(expiresAt);
@@ -63,7 +74,7 @@ public record TradeOrder(String id, long version, String ownerId, String merchan
             return this;
         return new TradeOrder(id, version + 1, ownerId, merchantId, scene, lines, goodsCents, freightCents, totalCents,
                 delivery, payeeRef, state, paymentState, shipped, received, refundBudget, createdAt,
-                candidateExpiresAt);
+                candidateExpiresAt, sellerType);
     }
     public TradeOrder paymentException() {
         require(!paymentState.equals("PAID"), "ORDER_ALREADY_PAID");
@@ -97,7 +108,7 @@ public record TradeOrder(String id, long version, String ownerId, String merchan
         require(paymentState.equals("PAID"), "ORDER_NOT_PAID");
         var next = new TreeMap<>(received);
         delta.forEach((id, qty) -> {
-            require(qty >= 0, "NEGATIVE_RECEIPT_DELTA");
+            require(qty != null && qty >= 0, "NEGATIVE_RECEIPT_DELTA");
             line(id);
             int total = Math.addExact(next.getOrDefault(id, 0), qty);
             int maxReceivable = shipped.getOrDefault(id, 0) - refundBudget.inTransitRefundedQty().getOrDefault(id, 0);
