@@ -260,7 +260,7 @@ class CommandRequestContractTest {
                 http.rejected(spec.name(), fields.length > 1 ? f.json.encode(invalid) : "[]", cells[3]);
                 http.rejected(spec.name(), "{\"unknownWireField\":true}", cells[4]);
             }
-            assertEquals(69, routes.size());
+            assertEquals(71, routes.size());
             assertEquals(f.commands.commands().stream().filter(spec -> spec.type() == spec.publishedType())
                     .map(spec -> spec.name()).collect(java.util.stream.Collectors.toSet()), routes);
             assertEquals(before, f.count(CommandReceipt.class));
@@ -278,6 +278,10 @@ class CommandRequestContractTest {
             h.rejected("category.save", "{\"scenes\":[\"CLEARANCE\",\" CLEARANCE \"]}", "DUPLICATE_SET_VALUE");
             h.rejected("category.save", "{\"scenes\":[\"OTHER\"]}", "INVALID_SCENE");
             h.rejected("checkout.preview", "{\"delivery\":{\"method\":\"DRONE\"}}", "INVALID_DELIVERY");
+            h.rejected("inventory.recordLegacyStocktake", "{\"stockId\":\"s\",\"expectedVersion\":1}",
+                    "JSON_REQUIRED_PRIMITIVE");
+            h.rejected("inventory.verifyLegacyFulfillment", "{\"stockId\":\"s\",\"orderId\":\"o\"}",
+                    "JSON_REQUIRED_PRIMITIVE");
             h.rejected("checkout.preview", "{\"delivery\":{\"method\":\"SHIP\",\"receiver\":\"a\",\"phone\":\"b\"}}",
                     "INVALID_ADDRESS");
             h.rejected("checkout.preview", "{\"selections\":[{\"quantity\":1.5}]}", "JSON_INTEGER_REQUIRED");
