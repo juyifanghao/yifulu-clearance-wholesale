@@ -163,6 +163,16 @@ python tools/check_delivery.py --require-results
 MySQL 和多实例验证需要单独提供 `*_test` 数据库。Mock 微信只验证密码协议和状态机，不代表实付。
 `ArchitectureTest` 会阻止 domain 依赖框架、case 反向依赖 trigger/infrastructure、trigger 直接持有持久化实现。
 
+### 浏览器失败取证
+
+2026-11-28 的两个 Spring/MySQL CI job 都在 B008 点击首个“商品与报价”匹配项时超过 30 秒，Node 最终退出 1。历史源码位置分别为 `5d8e9d24` 的 `live-behavioral-e2e.cjs:2248` 和 `53dcddc2` 的第 2259 行。日志未记录当时的页面、Java 退出码或监听状态，无法据此判定页面状态或 JVM 死因。另一次本地 `70afe73` 记录为 0/9，B008 导航报 `ERR_CONNECTION_REFUSED`。[第一个 job](https://github.com/ProfessorZJH/yifulu-clearance-wholesale/actions/runs/46110491861/job/140872699013) · [第二个 job](https://github.com/ProfessorZJH/yifulu-clearance-wholesale/actions/runs/46113020908/job/140880545337)
+
+`--spawn` 与 `--spring-mysql` 在失败时将 `browser-<mode>-failure-<UUID>.json` 写入 `verification/results/`。先看 `case-failed` 或 `runner-failed`，当场的 Java PID、退出码、信号、回环 TCP 探测和 Playwright 连接状态可与后续 `java-signal`、`java-exit` 的时间对照。TCP 接受连接只证明该端口当时可连接。日志从 Java 输出末尾最多读取 16 KiB，最多保留 16 条结构化事件，只允许时间、级别、已知日志来源和固定故障词。用 runner 源码行列定位原断言。诊断包排除任意日志正文、命令行、数据库参数、请求体、DOM 和凭据。
+
+Failsafe 的八分钟期限覆盖 Node、Chrome 和 Java。到期时父进程关闭控制管道，Node 保存现场并依次关闭浏览器、终止 Java、关闭日志、删除本次临时库和目录。父进程给 15 秒回收时间，随后强制终止尚存的子进程。同名 `.supervisor.json` 记录父进程观测的 Node 退出码、关停前后监听状态和最后仍存活的子进程 PID。Node 无响应时可读最近一次用例开始的检查点。缺少 `schema-drop-done` 或 `temp-remove-done` 时，对应清理尚未得到确认，可用本次记录的随机库名或临时目录名定位。正常通过全部 Failsafe 断言后移除检查点。CI 失败日志会打印脱敏现场，完整 JSON 保存在执行机结果目录。
+
+完成控制台构建及 `python tools/verify.py` 后，可用 Python 3.11+ 运行 `python verification/js/probe-browser-run.py`。它在独立临时目录串行验证 JVM 提前退出、单次 B008 导航被拒和父进程关闭控制管道，同时检查原始失败计数、密钥标记过滤、退出和端口释放。探针包保存到 `verification/results/diagnostic-probes/`。
+
 ## 8. 修改前自检
 
 1. 我改的是哪个聚合的权威状态？

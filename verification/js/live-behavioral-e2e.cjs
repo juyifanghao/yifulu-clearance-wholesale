@@ -21,7 +21,7 @@ const crypto = require("node:crypto");
 const fs = require("node:fs");
 const http = require("node:http");
 const net = require("node:net");
-const os = require("node:os");
+const { BrowserRun, describeFailure } = require("./browser-run.cjs");
 const path = require("node:path");
 const { spawn, spawnSync } = require("node:child_process");
 
@@ -391,13 +391,12 @@ async function payOrderViaSimulator(baseUrl, orderId, buyerToken) {
   return pay;
 }
 
-async function startSpawnedServer() {
-  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "yifulu-browser-e2e-"));
-  const dataDir = path.join(tempRoot, "data");
-  fs.mkdirSync(dataDir, { recursive: true });
-  const logPath = path.join(tempRoot, "server.log");
-  const logFd = fs.openSync(logPath, "a");
+async function startSpawnedServer(run) {
   const port = await findFreePort();
+  if (run.interrupted) throw Error("Parent stopped the run");
+  run.allocate("yifulu-browser-e2e-", "server.log");
+  const dataDir = path.join(run.tempRoot, "data");
+  fs.mkdirSync(dataDir, { recursive: true });
   const adminLogin = "e2e_admin";
   const adminPassword = `Adm_${crypto.randomBytes(12).toString("hex")}!9`;
   const baseUrl = `http://127.0.0.1:${port}`;
@@ -442,97 +441,29 @@ async function startSpawnedServer() {
     {
       cwd: ROOT,
       env,
-      stdio: ["ignore", logFd, logFd],
+      stdio: ["ignore", run.logFd, run.logFd],
     },
   );
 
+  run.watchJava(proc, port);
   for (let i = 0; i < 160; i++) {
-    if (proc.exitCode !== null || proc.signalCode !== null) {
-      const tail = fs.readFileSync(logPath, "utf8").slice(-2000);
-      throw new Error(
-        `LocalServer exited early (code=${proc.exitCode}, signal=${proc.signalCode}):\n${tail}`,
-      );
+    if (run.interrupted || run.spawnError || proc.exitCode !== null || proc.signalCode !== null) {
+      throw Error("LocalServer exited before readiness");
     }
     try {
       const health = await httpJson(baseUrl, "GET", "/api/health");
       if (health.status === 200 && health.body && health.body.status === "UP") {
-        return {
-          baseUrl,
-          adminLogin,
-          adminPassword,
-          stop: async () => {
-            await terminateChildProcess(proc, 2000);
-            try {
-              fs.closeSync(logFd);
-            } catch {
-              // ignore
-            }
-            try {
-              fs.rmSync(tempRoot, { recursive: true, force: true });
-            } catch {
-              // ignore Windows transient lock
-            }
-          },
-        };
+        return { baseUrl, adminLogin, adminPassword };
       }
     } catch {
       // wait
     }
     await new Promise((r) => setTimeout(r, 120));
   }
-  await terminateChildProcess(proc, 1000);
   throw new Error("LocalServer /api/health readiness timed out");
 }
 
-async function terminateChildProcess(proc, gracefulMs = 5000) {
-  if (!proc || proc.exitCode !== null || proc.signalCode !== null) {
-    return;
-  }
-  const waitClose = (timeoutMs) =>
-    new Promise((resolve) => {
-      if (proc.exitCode !== null || proc.signalCode !== null) {
-        resolve(true);
-        return;
-      }
-      let settled = false;
-      const onDone = () => {
-        if (!settled) {
-          settled = true;
-          clearTimeout(timer);
-          proc.removeListener("close", onDone);
-          proc.removeListener("exit", onDone);
-          resolve(true);
-        }
-      };
-      const timer = setTimeout(() => {
-        if (!settled) {
-          settled = true;
-          proc.removeListener("close", onDone);
-          proc.removeListener("exit", onDone);
-          resolve(false);
-        }
-      }, timeoutMs);
-      proc.once("close", onDone);
-      proc.once("exit", onDone);
-    });
-
-  try {
-    proc.kill("SIGTERM");
-  } catch {
-    // ignore if already dead
-  }
-  const graceful = await waitClose(gracefulMs);
-  if (!graceful && proc.exitCode === null && proc.signalCode === null) {
-    try {
-      proc.kill("SIGKILL");
-    } catch {
-      // ignore
-    }
-    await waitClose(2000);
-  }
-}
-
-async function startSpringMysqlServer() {
+async function startSpringMysqlServer(run) {
   const allow = process.env.ALLOW_TEST_DATABASE;
   const baseJdbcUrl = (process.env.MYSQL_TEST_URL || "").trim();
   const mysqlUser = (process.env.MYSQL_TEST_USER || "").trim();
@@ -561,170 +492,113 @@ async function startSpringMysqlServer() {
   const tempSchema = `yifulu_e2e_${crypto.randomBytes(6).toString("hex")}_test`;
   const targetJdbcUrl = `${jdbcPrefix}${tempSchema}${querySuffix}`;
 
-  const tempRoot = fs.mkdtempSync(
-    path.join(os.tmpdir(), "yifulu-spring-mysql-e2e-"),
-  );
+  const port = await findFreePort();
+  if (run.interrupted) throw Error("Parent stopped the run");
+  run.allocate("yifulu-spring-mysql-e2e-", "spring-server.log");
+  const tempRoot = run.tempRoot;
   const dataDir = path.join(tempRoot, "data");
   fs.mkdirSync(dataDir, { recursive: true });
-  const logPath = path.join(tempRoot, "spring-server.log");
-  const logFd = fs.openSync(logPath, "a");
+  const schemaHelper = prepareMysqlSchemaHelper(tempRoot, fatJar);
+  schemaHelper.execSchemaAction("create", tempSchema, baseJdbcUrl, mysqlUser, mysqlPassword);
+  run.mark("schema-created", { schema: tempSchema });
+  run.dropSchema = () => schemaHelper.execSchemaAction("drop", tempSchema, baseJdbcUrl, mysqlUser, mysqlPassword);
 
-  let schemaCreated = false;
-  let proc = null;
-  let schemaHelper = null;
+  const adminLogin = "e2e_spring_admin";
+  const adminPassword = `Adm_${crypto.randomBytes(12).toString("hex")}!9`;
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const staticUri = path
+    .join(ROOT, "market-app/src/main/resources/static")
+    .replace(/\\/g, "/");
 
-  const stop = async () => {
-    await terminateChildProcess(proc, 5000);
-    try {
-      fs.closeSync(logFd);
-    } catch {
-      // ignore
-    }
-    let dropError = null;
-    if (schemaCreated && schemaHelper) {
-      try {
-        schemaHelper.execSchemaAction(
-          "drop",
-          tempSchema,
-          baseJdbcUrl,
-          mysqlUser,
-          mysqlPassword,
-        );
-        schemaCreated = false;
-      } catch (err) {
-        dropError = err;
-      }
-    }
-    try {
-      fs.rmSync(tempRoot, { recursive: true, force: true });
-    } catch {
-      // ignore Windows transient lock
-    }
-    if (dropError) {
-      throw dropError;
-    }
+  const env = {
+    ...process.env,
+    PORT: String(port),
+    STORE_BACKEND: "mysql",
+    JDBC_URL: targetJdbcUrl,
+    DB_USER: mysqlUser,
+    DB_PASSWORD: mysqlPassword,
+    FLYWAY_ENABLED: "true",
+    DATA_DIR: dataDir,
+    DISK_MIN_FREE_BYTES: "1024",
+    PICKUP_SECRET: crypto.randomBytes(32).toString("hex"),
+    PII_KEYS: `k1:${crypto.randomBytes(32).toString("hex")}`,
+    PII_ACTIVE_KEY_ID: "k1",
+    PII_ALLOW_PLAINTEXT_READ: "false",
+    BOOTSTRAP_ADMIN_LOGIN: adminLogin,
+    BOOTSTRAP_ADMIN_PASSWORD: adminPassword,
+    LIVE_MODE: "false",
+    TEST_PAYMENTS_ENABLED: "true",
+    BANK_TRANSFER_ENABLED: "true",
+    WECHAT_PAY_ENABLED: "false",
+    WECHAT_PAY_SIMULATOR_ENABLED: "true",
+    WECHAT_SHIPPING_SIMULATOR_ENABLED: "true",
+    LOGISTICS_TRACKING_PROVIDER: "SIMULATOR",
+    WAYBILL_PROVIDER: "SIMULATOR",
+    ALLOWED_CATEGORIES:
+      "GENERAL,HARDWARE,APPAREL,OFFICE,PACKAGING,EQUIPMENT,DISPLAY",
+    ENABLED_SCENES: "CLEARANCE,WHOLESALE",
+    ALLOWED_SELLER_TYPES: "SELF_OPERATED,FACTORY,MERCHANT",
+    PC_STOREFRONT_ENABLED: "true",
+    WECHAT_MCH_ID: "",
+    WECHAT_PAY_ACCOUNTS_FILE: "",
+    FUNDS_APPROVAL_REF: "",
+    CATEGORY_APPROVAL_REF: "",
+    WECHAT_APP_ID: "",
+    WECHAT_APP_SECRET: "",
   };
 
-  try {
-    schemaHelper = prepareMysqlSchemaHelper(tempRoot, fatJar);
-    schemaHelper.execSchemaAction(
-      "create",
-      tempSchema,
-      baseJdbcUrl,
-      mysqlUser,
-      mysqlPassword,
-    );
-    schemaCreated = true;
+  const proc = spawn(
+    "java",
+    [
+      "-Dfile.encoding=UTF-8",
+      "-Dsun.stdout.encoding=UTF-8",
+      "-Dsun.stderr.encoding=UTF-8",
+      "-jar",
+      fatJar,
+      `--spring.web.resources.static-locations=file:///${staticUri.replace(/^\/+/, "")}/,classpath:/static/`,
+    ],
+    {
+      cwd: tempRoot,
+      env,
+      stdio: ["ignore", run.logFd, run.logFd],
+    },
+  );
 
-    const port = await findFreePort();
-    const adminLogin = "e2e_spring_admin";
-    const adminPassword = `Adm_${crypto.randomBytes(12).toString("hex")}!9`;
-    const baseUrl = `http://127.0.0.1:${port}`;
-    const staticUri = path
-      .join(ROOT, "market-app/src/main/resources/static")
-      .replace(/\\/g, "/");
-
-    const env = {
-      ...process.env,
-      PORT: String(port),
-      STORE_BACKEND: "mysql",
-      JDBC_URL: targetJdbcUrl,
-      DB_USER: mysqlUser,
-      DB_PASSWORD: mysqlPassword,
-      FLYWAY_ENABLED: "true",
-      DATA_DIR: dataDir,
-      DISK_MIN_FREE_BYTES: "1024",
-      PICKUP_SECRET: crypto.randomBytes(32).toString("hex"),
-      PII_KEYS: `k1:${crypto.randomBytes(32).toString("hex")}`,
-      PII_ACTIVE_KEY_ID: "k1",
-      PII_ALLOW_PLAINTEXT_READ: "false",
-      BOOTSTRAP_ADMIN_LOGIN: adminLogin,
-      BOOTSTRAP_ADMIN_PASSWORD: adminPassword,
-      LIVE_MODE: "false",
-      TEST_PAYMENTS_ENABLED: "true",
-      BANK_TRANSFER_ENABLED: "true",
-      WECHAT_PAY_ENABLED: "false",
-      WECHAT_PAY_SIMULATOR_ENABLED: "true",
-      WECHAT_SHIPPING_SIMULATOR_ENABLED: "true",
-      LOGISTICS_TRACKING_PROVIDER: "SIMULATOR",
-      WAYBILL_PROVIDER: "SIMULATOR",
-      ALLOWED_CATEGORIES:
-        "GENERAL,HARDWARE,APPAREL,OFFICE,PACKAGING,EQUIPMENT,DISPLAY",
-      ENABLED_SCENES: "CLEARANCE,WHOLESALE",
-      ALLOWED_SELLER_TYPES: "SELF_OPERATED,FACTORY,MERCHANT",
-      PC_STOREFRONT_ENABLED: "true",
-      WECHAT_MCH_ID: "",
-      WECHAT_PAY_ACCOUNTS_FILE: "",
-      FUNDS_APPROVAL_REF: "",
-      CATEGORY_APPROVAL_REF: "",
-      WECHAT_APP_ID: "",
-      WECHAT_APP_SECRET: "",
-    };
-
-    proc = spawn(
-      "java",
-      [
-        "-Dfile.encoding=UTF-8",
-        "-Dsun.stdout.encoding=UTF-8",
-        "-Dsun.stderr.encoding=UTF-8",
-        "-jar",
-        fatJar,
-        `--spring.web.resources.static-locations=file:///${staticUri.replace(/^\/+/, "")}/,classpath:/static/`,
-      ],
-      {
-        cwd: tempRoot,
-        env,
-        stdio: ["ignore", logFd, logFd],
-      },
-    );
-
-    for (let i = 0; i < 300; i++) {
-      if (proc.exitCode !== null || proc.signalCode !== null) {
-        const tail = fs.readFileSync(logPath, "utf8").slice(-3000);
-        throw new Error(
-          `Spring Boot fat-jar exited early (code=${proc.exitCode}, signal=${proc.signalCode}):\n${tail}`,
-        );
-      }
-      try {
-        const health = await httpJson(baseUrl, "GET", "/api/health");
-        const ready = await httpJson(
-          baseUrl,
-          "GET",
-          "/actuator/health/readiness",
-        );
-        if (
-          health.status === 200 &&
-          health.body &&
-          health.body.status === "UP" &&
-          health.body.storageStatus === "UP" &&
-          ready.status === 200 &&
-          ready.raw &&
-          ready.raw.status === "UP"
-        ) {
-          return {
-            baseUrl,
-            adminLogin,
-            adminPassword,
-            tempSchema,
-            fatJar: path.basename(fatJar),
-            stop,
-          };
-        }
-      } catch {
-        // wait
-      }
-      await new Promise((r) => setTimeout(r, 150));
+  run.watchJava(proc, port);
+  for (let i = 0; i < 300; i++) {
+    if (run.interrupted || run.spawnError || proc.exitCode !== null || proc.signalCode !== null) {
+      throw Error("Spring Boot fat-jar exited before readiness");
     }
-    const tail = fs.existsSync(logPath)
-      ? fs.readFileSync(logPath, "utf8").slice(-3000)
-      : "";
-    throw new Error(
-      `Spring Boot + MySQL /api/health & /actuator/health/readiness timed out:\n${tail}`,
-    );
-  } catch (err) {
-    await stop();
-    throw err;
+    try {
+      const health = await httpJson(baseUrl, "GET", "/api/health");
+      const ready = await httpJson(
+        baseUrl,
+        "GET",
+        "/actuator/health/readiness",
+      );
+      if (
+        health.status === 200 &&
+        health.body &&
+        health.body.status === "UP" &&
+        health.body.storageStatus === "UP" &&
+        ready.status === 200 &&
+        ready.raw &&
+        ready.raw.status === "UP"
+      ) {
+        return {
+          baseUrl,
+          adminLogin,
+          adminPassword,
+          tempSchema,
+          fatJar: path.basename(fatJar),
+        };
+      }
+    } catch {
+      // wait
+    }
+    await new Promise((r) => setTimeout(r, 150));
   }
+  throw Error("Spring Boot + MySQL /api/health & /actuator/health/readiness timed out");
 }
 
 async function createAuthedContext(browser, token) {
@@ -1170,11 +1044,17 @@ async function main() {
     process.exit(2);
   }
 
-  if (useSpawn) {
-    ensureBuiltArtifacts();
+  const run = new BrowserRun(useSpringMysql ? "spring-mysql" : "spawn", RESULTS_DIR,
+    process.argv.includes("--supervised") ? process.env.BROWSER_SUPERVISOR_ID : undefined);
+  if (process.argv.includes("--supervised")) {
+    // The Failsafe parent owns this pipe. EOF means deadline or parent death.
+    process.stdin.once("end", async () => {
+      run.interrupted = true;
+      await run.failure("supervisor-closed");
+      try { await run.cleanup(); } finally { process.exit(1); }
+    });
+    process.stdin.resume();
   }
-  const { chromium } = loadPlaywright();
-  const executablePath = resolveChromeExecutable();
 
   let server = null;
   let browser = null;
@@ -1183,6 +1063,8 @@ async function main() {
   let failed = 0;
 
   async function runCase(id, name, fn) {
+    if (run.interrupted) throw Error("Parent stopped the run");
+    await run.beginCase(id);
     const startedAt = Date.now();
     try {
       const evidence = await fn();
@@ -1197,7 +1079,8 @@ async function main() {
       console.log(`PASS ${id} ${name}`);
     } catch (err) {
       failed++;
-      const message = err instanceof Error ? err.stack || err.message : String(err);
+      await run.failure("case-failed", err);
+      const message = JSON.stringify(describeFailure(err));
       checks.push({
         id,
         name,
@@ -1210,13 +1093,20 @@ async function main() {
   }
 
   try {
+    if (useSpawn) ensureBuiltArtifacts();
+    const { chromium } = loadPlaywright();
+    const executablePath = resolveChromeExecutable();
     server = useSpringMysql
-      ? await startSpringMysqlServer()
-      : await startSpawnedServer();
-    browser = await chromium.launch({
+      ? await startSpringMysqlServer(run)
+      : await startSpawnedServer(run);
+    if (run.interrupted) throw Error("Parent stopped the run");
+    run.mark("server-ready");
+    run.launching = chromium.launch({
       ...(executablePath ? { executablePath } : {}),
       headless: true,
-    });
+    }).then(connected => run.watchBrowser(connected));
+    browser = await run.launching;
+    run.mark("fixture-start");
     const fx = await seedMultiRoleFixture(
       server.baseUrl,
       server.adminLogin,
@@ -2598,18 +2488,20 @@ async function main() {
         };
       },
     );
+  } catch (err) {
+    await run.failure("runner-failed", err);
+    throw err;
   } finally {
+    const alreadyFailed = run.failed;
     try {
-      if (browser) {
-        await browser.close();
-      }
-    } finally {
-      if (server) {
-        await server.stop();
-      }
+      await run.cleanup();
+    } catch (err) {
+      if (!alreadyFailed) throw err;
+      console.error("Additional browser cleanup failure");
     }
   }
 
+  if (run.interrupted) throw Error("Parent stopped the run");
   fs.mkdirSync(RESULTS_DIR, { recursive: true });
   const summary = {
     passed,
@@ -2630,6 +2522,6 @@ async function main() {
 }
 
 main().catch((err) => {
-  console.error(err);
+  console.error("Browser runner failed", describeFailure(err));
   process.exit(1);
 });
