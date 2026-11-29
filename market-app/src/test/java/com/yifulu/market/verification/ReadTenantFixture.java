@@ -3,11 +3,14 @@ import com.yifulu.market.api.dto.ScalarRequests;
 
 import com.yifulu.market.cases.Commands;
 import com.yifulu.market.cases.IdentityCases.LoginResult;
-import com.yifulu.market.domain.catalog.*;
-import com.yifulu.market.domain.fulfillment.WechatShippingSync;
-import com.yifulu.market.domain.operations.Records.*;
+import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
+import com.yifulu.market.domain.catalog.model.valobj.Disclosure;
+import com.yifulu.market.domain.fulfillment.model.aggregate.WechatShippingSync;
+import com.yifulu.market.domain.operations.model.aggregate.Records.*;
 import com.yifulu.market.domain.shared.*;
-import com.yifulu.market.domain.wholesale.WholesaleOffer;
+import com.yifulu.market.domain.shared.model.valobj.Actor;
+import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
+import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
 import java.util.*;
 import static com.yifulu.market.verification.CoreVerification.*;
 

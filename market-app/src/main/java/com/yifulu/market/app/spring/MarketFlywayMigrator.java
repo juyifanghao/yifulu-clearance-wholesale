@@ -1,6 +1,6 @@
 package com.yifulu.market.app.spring;
 
-import com.yifulu.market.domain.shared.DiagnosticLogPort;
+import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;

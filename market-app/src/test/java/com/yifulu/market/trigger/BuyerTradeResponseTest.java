@@ -1,7 +1,13 @@
 package com.yifulu.market.trigger;
 
 import com.yifulu.market.domain.shared.*;
-import com.yifulu.market.domain.trade.*;
+import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
+import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
+import com.yifulu.market.domain.trade.model.aggregate.CheckoutQuote;
+import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
+import com.yifulu.market.domain.trade.model.entity.OrderLine;
+import com.yifulu.market.domain.trade.model.valobj.Delivery;
+import com.yifulu.market.domain.trade.model.valobj.RefundBudget;
 import com.yifulu.market.infrastructure.json.RecordJsonCodec;
 import java.time.Instant;
 import java.util.*;

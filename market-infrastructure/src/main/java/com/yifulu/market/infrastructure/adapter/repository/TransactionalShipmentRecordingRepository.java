@@ -1,7 +1,7 @@
 package com.yifulu.market.infrastructure.adapter.repository;
 
-import com.yifulu.market.domain.fulfillment.FulfillmentDispatch;
-import com.yifulu.market.domain.fulfillment.Shipment;
+import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch;
+import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
 import com.yifulu.market.domain.fulfillment.adapter.repository.ShipmentRecordingRepository;
 import com.yifulu.market.domain.shared.Repository;
 import java.util.Map;

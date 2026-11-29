@@ -1,6 +1,6 @@
 package com.yifulu.market.domain.fulfillment.adapter.repository;
 
-import com.yifulu.market.domain.fulfillment.Shipment;
+import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
 import java.util.Map;
 
 public interface ShipmentRecordingRepository {

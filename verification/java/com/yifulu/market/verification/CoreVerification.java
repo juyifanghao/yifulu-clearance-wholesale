@@ -9,19 +9,51 @@ import com.yifulu.market.infrastructure.adapter.repository.TransactionalCheckout
 import com.yifulu.market.infrastructure.adapter.repository.TransactionalShipmentRecordingRepository;
 import com.yifulu.market.cases.*;
 import com.yifulu.market.domain.shared.*;
-import com.yifulu.market.domain.identity.*;
-import com.yifulu.market.domain.merchant.*;
-import com.yifulu.market.domain.catalog.*;
-import com.yifulu.market.domain.wholesale.*;
-import com.yifulu.market.domain.inventory.*;
-import com.yifulu.market.domain.cart.*;
-import com.yifulu.market.domain.trade.*;
-import com.yifulu.market.domain.quotation.*;
-import com.yifulu.market.domain.payment.*;
-import com.yifulu.market.domain.fulfillment.*;
-import com.yifulu.market.domain.aftersales.*;
-import com.yifulu.market.domain.invoice.*;
-import com.yifulu.market.domain.operations.Records.*;
+import com.yifulu.market.domain.shared.adapter.port.BlobPort;
+import com.yifulu.market.domain.shared.model.valobj.Actor;
+import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
+import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
+import com.yifulu.market.domain.shared.model.valobj.MarketScene;
+import com.yifulu.market.domain.shared.model.valobj.Money;
+import com.yifulu.market.domain.shared.model.valobj.SellerType;
+import com.yifulu.market.domain.identity.model.aggregate.PermissionRevision;
+import com.yifulu.market.domain.identity.model.aggregate.RoleBinding;
+import com.yifulu.market.domain.identity.model.aggregate.RoleDefinition;
+import com.yifulu.market.domain.identity.model.aggregate.Session;
+import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
+import com.yifulu.market.domain.identity.model.valobj.WorkspaceType;
+import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
+import com.yifulu.market.domain.merchant.model.aggregate.PickupPoint;
+import com.yifulu.market.domain.merchant.model.aggregate.Supplier;
+import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
+import com.yifulu.market.domain.catalog.model.aggregate.Category;
+import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
+import com.yifulu.market.domain.catalog.model.aggregate.Listing;
+import com.yifulu.market.domain.catalog.model.valobj.Disclosure;
+import com.yifulu.market.domain.wholesale.model.aggregate.MixedBatchPolicy;
+import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
+import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
+import com.yifulu.market.domain.inventory.model.aggregate.StockReservation;
+import com.yifulu.market.domain.cart.model.aggregate.Cart;
+import com.yifulu.market.domain.trade.model.aggregate.CheckoutQuote;
+import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
+import com.yifulu.market.domain.trade.model.entity.OrderLine;
+import com.yifulu.market.domain.trade.model.valobj.Delivery;
+import com.yifulu.market.domain.trade.model.valobj.RefundBudget;
+import com.yifulu.market.domain.quotation.model.aggregate.Quotation;
+import com.yifulu.market.domain.payment.adapter.port.WechatPayPort;
+import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
+import com.yifulu.market.domain.payment.model.aggregate.PaymentVoucher;
+import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
+import com.yifulu.market.domain.fulfillment.adapter.port.WaybillPort;
+import com.yifulu.market.domain.fulfillment.adapter.port.WechatShippingPort;
+import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch;
+import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
+import com.yifulu.market.domain.fulfillment.model.aggregate.WechatShippingSync;
+import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
+import com.yifulu.market.domain.invoice.model.aggregate.InvoiceProfile;
+import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
+import com.yifulu.market.domain.operations.model.aggregate.Records.*;
 import com.yifulu.market.infrastructure.json.*;
 import com.yifulu.market.infrastructure.persistence.*;
 import com.yifulu.market.infrastructure.security.*;
@@ -3648,8 +3680,10 @@ public final class CoreVerification {
                     new ScalarRequests.MemberChange(f.merchant.id(), BUYER.userId(), Set.of()));
 
             // 2) 预设平台 ADMIN 角色不可篡改/停用，且不可解绑最后一个有效管理员或绑定已停用用户
-            String adminRoleId = f.s.uow.readOnly(tx -> tx.query(com.yifulu.market.domain.identity.RoleDefinition.class,
-                    new Repository.Query(null, "", null, null, 100)).stream()
+            String adminRoleId = f.s.uow.readOnly(tx -> tx
+                    .query(com.yifulu.market.domain.identity.model.aggregate.RoleDefinition.class,
+                            new Repository.Query(null, "", null, null, 100))
+                    .stream()
                     .filter(r -> r.scopeType().equals("PLATFORM") && r.code().equals("ADMIN")).findFirst()
                     .orElseThrow().id());
             reject("PRESET_ROLE_IMMUTABLE", () -> f.authorization.update(ADMIN, f.key(),
@@ -3783,8 +3817,10 @@ public final class CoreVerification {
             var sh2 = f.fulfill.ship(SELLER, f.key(),
                     new ScalarRequests.Ship(ord.id(), Map.of(ordLineId, 1), "顺丰", "SF_SP_2", null, null));
             f.s.uow.transact(tx -> {
-                var buyerAcc = tx.get(com.yifulu.market.domain.identity.UserAccount.class, BUYER.userId());
-                tx.save(new com.yifulu.market.domain.identity.UserAccount(buyerAcc.id(), buyerAcc.version() + 1,
+                var buyerAcc = tx.get(com.yifulu.market.domain.identity.model.aggregate.UserAccount.class,
+                        BUYER.userId());
+                tx.save(new com.yifulu.market.domain.identity.model.aggregate.UserAccount(buyerAcc.id(),
+                        buyerAcc.version() + 1,
                         buyerAcc.login(), buyerAcc.passwordHash(), "openid_p0_starve", buyerAcc.platformRoles(),
                         buyerAcc.enabled()), buyerAcc.version());
                 Instant future = f.time.instant().plusSeconds(3600);
@@ -5732,7 +5768,8 @@ public final class CoreVerification {
                     () -> f.identity.deleteAccount(delActor, f.key(), new ScalarRequests.AccountDelete("DELETE")));
             f.after.confirmRefund(FINANCE, f.key(),
                     new ScalarRequests.RefundConfirm(refOrd.id(), "REF-PR55-1", refOrd.amountCents()));
-            eq(f.get(com.yifulu.market.domain.invoice.InvoiceRequest.class, invReq.id()).state(), "RED_FLUSH_REQUIRED");
+            eq(f.get(com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest.class, invReq.id()).state(),
+                    "RED_FLUSH_REQUIRED");
             reject("ACCOUNT_HAS_ACTIVE_OBLIGATIONS",
                     () -> f.identity.deleteAccount(delActor, f.key(), new ScalarRequests.AccountDelete("DELETE")));
 
@@ -5750,7 +5787,8 @@ public final class CoreVerification {
             yes(!tombstoned.enabled());
             eq(tombstoned.login(), "deleted_" + delReg.userId());
             eq(tombstoned.openId(), "");
-            eq(f.get(com.yifulu.market.domain.invoice.InvoiceProfile.class, invProf.id()).state(), "DELETED");
+            eq(f.get(com.yifulu.market.domain.invoice.model.aggregate.InvoiceProfile.class, invProf.id()).state(),
+                    "DELETED");
             eq(f.db.readOnly(tx -> tx.find(Cart.class, delReg.userId()).orElseThrow().items().size()), 0);
             // Old token is revoked (401) and old credentials cannot login
             var staleMe = router.handle(new com.yifulu.market.api.Transport.Request("GET", "/api/me", Map.of(),
@@ -5977,8 +6015,10 @@ public final class CoreVerification {
                             arrived1, null)));
 
             // Maker-checker: grant FINANCE to SELLER temporarily or test buyer/merchant-member rejection
-            String finRoleId = f.db.readOnly(tx -> tx.query(com.yifulu.market.domain.identity.RoleDefinition.class,
-                    Repository.Query.all())).stream()
+            String finRoleId = f.db
+                    .readOnly(tx -> tx.query(com.yifulu.market.domain.identity.model.aggregate.RoleDefinition.class,
+                            Repository.Query.all()))
+                    .stream()
                     .filter(r -> "PLATFORM".equals(r.scopeType()) && "FINANCE".equals(r.code()))
                     .findFirst().orElseThrow().id();
             f.authorization.bind(ADMIN, f.key(),

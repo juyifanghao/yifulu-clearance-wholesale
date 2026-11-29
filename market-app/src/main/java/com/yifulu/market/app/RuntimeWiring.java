@@ -8,9 +8,11 @@ import com.yifulu.market.infrastructure.adapter.repository.TransactionalPaymentR
 import com.yifulu.market.infrastructure.adapter.repository.TransactionalCheckoutStockRepository;
 import com.yifulu.market.infrastructure.adapter.repository.TransactionalShipmentRecordingRepository;
 import com.yifulu.market.cases.*;
-import com.yifulu.market.domain.fulfillment.WechatShippingPort;
-import com.yifulu.market.domain.catalog.CatalogUnitOfWork;
+import com.yifulu.market.domain.fulfillment.adapter.port.WechatShippingPort;
+import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
 import com.yifulu.market.domain.shared.*;
+import com.yifulu.market.domain.shared.adapter.port.BlobPort;
+import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;
 import com.yifulu.market.infrastructure.json.*;
 import com.yifulu.market.infrastructure.logging.*;
 import com.yifulu.market.infrastructure.persistence.*;
@@ -115,7 +117,7 @@ public final class RuntimeWiring implements AutoCloseable {
             if (bootstrapLogin != null && !bootstrapLogin.isBlank())
                 identity.bootstrap(bootstrapLogin, required(env, "BOOTSTRAP_ADMIN_PASSWORD"));
             authorization.migrateLegacyRoles();
-            com.yifulu.market.domain.payment.WechatPayPort gateway = wechatSimulator
+            com.yifulu.market.domain.payment.adapter.port.WechatPayPort gateway = wechatSimulator
                     ? new WechatPaySimulator(dataDir.resolve("wechat-pay-simulator.json"), codec, clock)
                     : WechatV3Gateway.fromEnvironment(env, codec, clock);
             long minDiskBytes = Long.parseLong(

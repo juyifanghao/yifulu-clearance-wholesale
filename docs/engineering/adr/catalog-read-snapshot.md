@@ -1,12 +1,12 @@
 # ADR：公开目录的搜索与商品组装共用读快照
 
-**决定（待合入）**　保留 `07718ec` 的目录专用读契约。2026-11-29 复核时，该提交直接基于主线 `4b6b0b2`。JDBC 和 Memory/File 在主线上都支持搜索。需要纠正的是通用接口允许调用方依赖一项可在运行时抛错的能力。第三轮只补本决策。
+**决定（已采纳，#96 于 `4c19e53` 合入主线）**　保留 `07718ec` 的目录专用读契约。2026-11-29 复核时，该提交直接基于主线 `4b6b0b2`。JDBC 和 Memory/File 在主线上都支持搜索。需要纠正的是通用接口允许调用方依赖一项可在运行时抛错的能力。第三轮只补本决策。
 
 ## 选择依据
 
-主线只有目录列表和详情调用 `searchCatalogIds`。通用读仓储却提供默认实现，抛出 `CATALOG_SEARCH_UNSUPPORTED`。把它改成通用抽象方法，会让对账等无关仓储也承担目录搜索。单独注入能自行开连接的搜索 DAO，则可能先读出挂牌 ID，再从另一个快照读到已冻结的商家。[通用读契约](../../../market-domain/src/main/java/com/yifulu/market/domain/shared/ReadRepository.java#L6) · [专用搜索方法](../../../market-domain/src/main/java/com/yifulu/market/domain/catalog/CatalogReadRepository.java#L19)
+主线只有目录列表和详情调用 `searchCatalogIds`。通用读仓储却提供默认实现，抛出 `CATALOG_SEARCH_UNSUPPORTED`。把它改成通用抽象方法，会让对账等无关仓储也承担目录搜索。单独注入能自行开连接的搜索 DAO，则可能先读出挂牌 ID，再从另一个快照读到已冻结的商家。[通用读契约](../../../market-domain/src/main/java/com/yifulu/market/domain/shared/ReadRepository.java#L6) · [专用搜索方法](../../../market-domain/src/main/java/com/yifulu/market/domain/catalog/adapter/repository/CatalogReadRepository.java#L19)
 
-目录回调同时提供搜索和聚合读取。列表在回调内筛选 ID 并组装商品。详情在回调内检查上架、场景、商家及卖家类型，再按商家和 SPU 搜同款并批量读 SKU 和库存。普通 `readOnly` 的回调仍只见 `ReadRepository`。[列表](../../../market-case/src/main/java/com/yifulu/market/cases/CatalogQueryService.java#L95) · [详情](../../../market-case/src/main/java/com/yifulu/market/cases/CatalogQueryService.java#L140) · [回调签名](../../../market-domain/src/main/java/com/yifulu/market/domain/catalog/CatalogUnitOfWork.java#L7)
+目录回调同时提供搜索和聚合读取。列表在回调内筛选 ID 并组装商品。详情在回调内检查上架、场景、商家及卖家类型，再按商家和 SPU 搜同款并批量读 SKU 和库存。普通 `readOnly` 的回调仍只见 `ReadRepository`。[列表](../../../market-case/src/main/java/com/yifulu/market/cases/CatalogQueryService.java#L95) · [详情](../../../market-case/src/main/java/com/yifulu/market/cases/CatalogQueryService.java#L140) · [回调签名](../../../market-domain/src/main/java/com/yifulu/market/domain/catalog/adapter/repository/CatalogUnitOfWork.java#L7)
 
 ## 五处边界及再拆条件
 

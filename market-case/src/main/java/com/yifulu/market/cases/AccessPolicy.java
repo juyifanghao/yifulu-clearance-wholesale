@@ -1,8 +1,17 @@
 package com.yifulu.market.cases;
 
-import com.yifulu.market.domain.identity.*;
-import com.yifulu.market.domain.merchant.*;
+import com.yifulu.market.domain.identity.model.aggregate.PermissionRevision;
+import com.yifulu.market.domain.identity.model.aggregate.RoleBinding;
+import com.yifulu.market.domain.identity.model.aggregate.RoleDefinition;
+import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
+import com.yifulu.market.domain.identity.model.valobj.AccessContext;
+import com.yifulu.market.domain.identity.model.valobj.MerchantScope;
+import com.yifulu.market.domain.identity.model.valobj.SupplierScope;
+import com.yifulu.market.domain.identity.service.PermissionCatalog;
+import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
+import com.yifulu.market.domain.merchant.model.aggregate.Supplier;
 import com.yifulu.market.domain.shared.*;
+import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.types.*;
 import java.time.Clock;
 import java.util.*;

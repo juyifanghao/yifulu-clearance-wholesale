@@ -1,17 +1,23 @@
 package com.yifulu.market.verification;
 import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.cases.*;
-import com.yifulu.market.domain.catalog.CatalogReadRepository;
-import com.yifulu.market.domain.catalog.Listing;
-import com.yifulu.market.domain.merchant.Merchant;
+import com.yifulu.market.domain.catalog.adapter.repository.CatalogReadRepository;
+import com.yifulu.market.domain.catalog.model.aggregate.Listing;
+import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.shared.*;
-import com.yifulu.market.domain.inventory.*;
-import com.yifulu.market.domain.fulfillment.FulfillmentDispatch;
-import com.yifulu.market.domain.fulfillment.Shipment;
-import com.yifulu.market.domain.wholesale.WholesaleOffer;
-import com.yifulu.market.domain.payment.*;
-import com.yifulu.market.domain.trade.*;
-import com.yifulu.market.domain.operations.Records.*;
+import com.yifulu.market.domain.shared.model.valobj.Actor;
+import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
+import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
+import com.yifulu.market.domain.inventory.model.aggregate.StockReservation;
+import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch;
+import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
+import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
+import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
+import com.yifulu.market.domain.payment.model.aggregate.PaymentVoucher;
+import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
+import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
+import com.yifulu.market.domain.trade.model.entity.OrderLine;
+import com.yifulu.market.domain.operations.model.aggregate.Records.*;
 import com.yifulu.market.infrastructure.json.*;
 import com.yifulu.market.infrastructure.persistence.*;
 import com.yifulu.market.types.*;
@@ -295,14 +301,20 @@ public final class MySqlVerification {
                 var w1 = f.listings.wholesale(SELLER, f.key(),
                         new Commands.WholesaleCreate(f.merchant.id(), spu, "SKU_" + prefix + "_1", "高强缠绕膜MySQL验证",
                                 "PACKAGING", "卷", 2, 2,
-                                List.of(new com.yifulu.market.domain.wholesale.WholesaleOffer.Tier(1, 1900)), "",
-                                Set.of(com.yifulu.market.domain.shared.DeliveryMethod.SHIP), 0, "说明", List.of(img.id()),
+                                List.of(new com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer.Tier(1,
+                                        1900)),
+                                "",
+                                Set.of(com.yifulu.market.domain.shared.model.valobj.DeliveryMethod.SHIP), 0, "说明",
+                                List.of(img.id()),
                                 30, Map.of("规格", "50cm")));
                 var w2 = f.listings.wholesale(SELLER, f.key(),
                         new Commands.WholesaleCreate(f.merchant.id(), spu, "SKU_" + prefix + "_2", "高强缠绕膜MySQL验证",
                                 "PACKAGING", "卷", 2, 2,
-                                List.of(new com.yifulu.market.domain.wholesale.WholesaleOffer.Tier(1, 2300)), "",
-                                Set.of(com.yifulu.market.domain.shared.DeliveryMethod.SHIP), 0, "说明", List.of(img.id()),
+                                List.of(new com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer.Tier(1,
+                                        2300)),
+                                "",
+                                Set.of(com.yifulu.market.domain.shared.model.valobj.DeliveryMethod.SHIP), 0, "说明",
+                                List.of(img.id()),
                                 25, Map.of("规格", "60cm")));
                 f.listings.reviewListing(REVIEWER, f.key(),
                         new ScalarRequests.ListingReview(w1.id(), w1.version(), true, "MySQL投影通过1"));
@@ -351,7 +363,8 @@ public final class MySqlVerification {
                 var exec = Executors.newSingleThreadExecutor();
                 try {
                     Future<?> holder = exec.submit(() -> db.transact(tx -> {
-                        tx.getForUpdate(com.yifulu.market.domain.merchant.Merchant.class, f.merchant.id());
+                        tx.getForUpdate(com.yifulu.market.domain.merchant.model.aggregate.Merchant.class,
+                                f.merchant.id());
                         locked.countDown();
                         try {
                             if (!release.await(5, TimeUnit.SECONDS))
@@ -524,7 +537,8 @@ public final class MySqlVerification {
             try (var f = new Fixture(db)) {
                 String legacyUid = "usr_legacy_" + prefix;
                 db.transact(tx -> {
-                    tx.save(new com.yifulu.market.domain.identity.UserAccount(legacyUid, 0, legacyUid, "", "",
+                    tx.save(new com.yifulu.market.domain.identity.model.aggregate.UserAccount(legacyUid, 0, legacyUid,
+                            "", "",
                             Set.of("SUPPORT"), true), -1);
                     return null;
                 });
@@ -535,7 +549,8 @@ public final class MySqlVerification {
                 var exec = Executors.newSingleThreadExecutor();
                 try {
                     Future<?> holder = exec.submit(() -> db.transact(tx -> {
-                        tx.getForUpdate(com.yifulu.market.domain.merchant.Merchant.class, f.merchant.id());
+                        tx.getForUpdate(com.yifulu.market.domain.merchant.model.aggregate.Merchant.class,
+                                f.merchant.id());
                         locked.countDown();
                         try {
                             if (!release.await(5, TimeUnit.SECONDS))
@@ -564,12 +579,13 @@ public final class MySqlVerification {
             try (var f = new Fixture(db)) {
                 String admin2Id = "usr_admin2_" + prefix;
                 db.transact(tx -> {
-                    tx.save(new com.yifulu.market.domain.identity.UserAccount(admin2Id, 0, admin2Id, "", "", Set.of(),
+                    tx.save(new com.yifulu.market.domain.identity.model.aggregate.UserAccount(admin2Id, 0, admin2Id, "",
+                            "", Set.of(),
                             true), -1);
                     return null;
                 });
                 String adminRoleId = db.readOnly(tx -> tx
-                        .query(com.yifulu.market.domain.identity.RoleDefinition.class,
+                        .query(com.yifulu.market.domain.identity.model.aggregate.RoleDefinition.class,
                                 new Repository.Query(null, "", "ACTIVE", null, 100))
                         .stream().filter(r -> r.code().equals("ADMIN")).findFirst().orElseThrow().id());
                 f.authorization.bind(ADMIN, f.key(),

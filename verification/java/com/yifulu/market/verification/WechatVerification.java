@@ -11,15 +11,20 @@ import com.yifulu.market.infrastructure.gateway.wechat.WechatV3Gateway;
 import com.yifulu.market.infrastructure.adapter.repository.TransactionalPaymentReservationRepository;
 import com.yifulu.market.api.Transport.Request;
 import com.yifulu.market.cases.*;
-import com.yifulu.market.domain.aftersales.AfterSalesCase;
-import com.yifulu.market.domain.fulfillment.WechatShippingPort;
-import com.yifulu.market.domain.fulfillment.WechatShippingSync;
+import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
+import com.yifulu.market.domain.fulfillment.adapter.port.WechatShippingPort;
+import com.yifulu.market.domain.fulfillment.model.aggregate.WechatShippingSync;
 import com.yifulu.market.domain.shared.*;
-import com.yifulu.market.domain.identity.*;
-import com.yifulu.market.domain.inventory.*;
-import com.yifulu.market.domain.operations.Records.*;
-import com.yifulu.market.domain.payment.*;
-import com.yifulu.market.domain.trade.*;
+import com.yifulu.market.domain.shared.model.valobj.Actor;
+import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
+import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
+import com.yifulu.market.domain.inventory.model.aggregate.StockReservation;
+import com.yifulu.market.domain.operations.model.aggregate.Records.*;
+import com.yifulu.market.domain.payment.adapter.port.WechatPayPort;
+import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
+import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
+import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
+import com.yifulu.market.domain.trade.model.valobj.Delivery;
 import com.yifulu.market.infrastructure.json.*;
 import com.yifulu.market.infrastructure.storage.LocalBlobStore;
 import com.yifulu.market.trigger.ApiRouter;
@@ -530,8 +535,9 @@ public final class WechatVerification {
             var queried = x.wx().query(BUYER, p.id());
             eq(queried.version(), paid.version());
             eq(f.get(TradeOrder.class, o.id()).version(), orderAfter.version());
-            var audits = f.db.readOnly(tx -> tx.query(com.yifulu.market.domain.operations.Records.AuditEntry.class,
-                    new Repository.Query(null, o.merchantId(), null, null, 50)));
+            var audits = f.db.readOnly(
+                    tx -> tx.query(com.yifulu.market.domain.operations.model.aggregate.Records.AuditEntry.class,
+                            new Repository.Query(null, o.merchantId(), null, null, 50)));
             yes(audits.stream().anyMatch(a -> a.command().equals("WechatPaymentVerified")
                     && a.requestKey().equals("simulated-provider-fact-demo-only-not-real-funds")));
         });
@@ -712,10 +718,11 @@ public final class WechatVerification {
             // 财务授权后进入 EXECUTING（模拟上游 PROCESSING），并留存财务审批人审计
             eq(wx.executeRefund(FINANCE, ref.id()).state(), "EXECUTING");
             var audits = f.query.list(ADMIN, "audit", "platform", null, null, null).items();
-            yes(audits.stream().anyMatch(x -> x instanceof com.yifulu.market.domain.operations.Records.AuditEntry ae
-                    && ae.command().equals("WechatRefundAuthorized")
-                    && ae.ownerId().equals(FINANCE.userId())
-                    && ae.targetId().equals(ref.id())));
+            yes(audits.stream().anyMatch(
+                    x -> x instanceof com.yifulu.market.domain.operations.model.aggregate.Records.AuditEntry ae
+                            && ae.command().equals("WechatRefundAuthorized")
+                            && ae.ownerId().equals(FINANCE.userId())
+                            && ae.targetId().equals(ref.id())));
             // 之后上游变为 SUCCESS，sweep 扫 EXECUTING 即可正常收口为 SUCCEEDED
             port.refund = new WechatPayPort.RefundFact(p.merchantId(), p.payeeRef(),
                     f.s.security.hash(p.id()).substring(0, 32), f.s.security.hash(ref.id()).substring(0, 32),

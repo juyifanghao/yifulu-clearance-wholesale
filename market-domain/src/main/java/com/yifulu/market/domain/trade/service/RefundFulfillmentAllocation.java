@@ -1,6 +1,6 @@
 package com.yifulu.market.domain.trade.service;
 
-import com.yifulu.market.domain.trade.TradeOrder;
+import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import java.util.Collections;
 import java.util.Map;
 import java.util.TreeMap;

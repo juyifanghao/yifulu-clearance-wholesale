@@ -2,7 +2,7 @@ package com.yifulu.market.verification;
 import com.yifulu.market.api.dto.ScalarRequests;
 
 import com.yifulu.market.api.Transport.Request;
-import com.yifulu.market.domain.shared.Actor;
+import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.trigger.ApiRouter;
 import java.nio.charset.StandardCharsets;
 import java.util.*;

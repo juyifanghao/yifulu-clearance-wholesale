@@ -1,14 +1,14 @@
 package com.yifulu.market.infrastructure.json;
 
-import com.yifulu.market.domain.cart.Cart;
-import com.yifulu.market.domain.fulfillment.WechatShippingSync;
-import com.yifulu.market.domain.inventory.InventoryItem;
-import com.yifulu.market.domain.operations.Records;
-import com.yifulu.market.domain.payment.PaymentOrder;
-import com.yifulu.market.domain.payment.RefundOrder;
-import com.yifulu.market.domain.trade.CheckoutQuote;
-import com.yifulu.market.domain.trade.OrderLine;
-import com.yifulu.market.domain.trade.RefundBudget;
+import com.yifulu.market.domain.cart.model.aggregate.Cart;
+import com.yifulu.market.domain.fulfillment.model.aggregate.WechatShippingSync;
+import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
+import com.yifulu.market.domain.operations.model.aggregate.Records;
+import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
+import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
+import com.yifulu.market.domain.trade.model.aggregate.CheckoutQuote;
+import com.yifulu.market.domain.trade.model.entity.OrderLine;
+import com.yifulu.market.domain.trade.model.valobj.RefundBudget;
 import java.util.*;
 import java.util.function.UnaryOperator;
 

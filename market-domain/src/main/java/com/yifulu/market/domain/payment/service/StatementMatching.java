@@ -1,7 +1,7 @@
 package com.yifulu.market.domain.payment.service;
 
-import com.yifulu.market.domain.payment.PaymentOrder;
-import com.yifulu.market.domain.payment.RefundOrder;
+import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
+import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
 import java.util.*;
 import java.util.function.Function;
 import static com.yifulu.market.types.BusinessException.require;
