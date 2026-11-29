@@ -1546,6 +1546,7 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
 
       const steps = [];
       let paid = false;
+      let frozenPickupUnits = 1;
       const orderPage = mockPage("order", {
         command: async (name, body) => {
           steps.push(["cmd", name, body]);
@@ -1576,6 +1577,7 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
             goodsCents: 6000,
             freightCents: 0,
             totalCents: 6000,
+            refundBudget: { frozenByShipment: { ship_p1: { l_1: frozenPickupUnits } } },
             lines: [
               {
                 lineId: "l_1",
@@ -1602,6 +1604,8 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
                 {
                   id: "ship_p1",
                   orderId: "ord_pickup_1",
+                  quantities: { l_1: 2 },
+                  received: {},
                   method: "PICKUP",
                   state: "READY",
                   pickupLocation: "城东直营店 · 杭州市上城区九堡88号",
@@ -1624,8 +1628,15 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
       assert.equal(orderPage.data.shipments.length, 1);
       assert.equal(orderPage.data.shipments[0].methodText, "门店自提");
       assert.equal(orderPage.data.shipments[0].stateText, "已备妥待自提");
+      assert.equal(orderPage.data.shipments[0].pickupQty, 1);
       await orderPage.code({ currentTarget: { dataset: { id: "ship_p1" } } });
       assert.equal(orderPage.data.pickup, "886622");
+      frozenPickupUnits = 2;
+      await orderPage.load();
+      assert.equal(orderPage.data.shipments[0].pickupQty, 0);
+      await orderPage.code({ currentTarget: { dataset: { id: "ship_p1" } } });
+      assert.equal(orderPage.data.pickup, "");
+      assert.equal(steps.filter(step => step[2] === "/api/pickup-code/ship_p1").length, 1);
 
       // 无 pickupPointName 的历史/回退自提单回退展示 delivery.address，且订单列表同步展示门店自提徽标
       const fallbackOrderPage = mockPage("order", {
@@ -2317,8 +2328,11 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
       assert(
         shipSrc.includes("备妥通知自提") &&
           shipSrc.includes("inline-pickup-verify") &&
-          shipSrc.includes("立即核销"),
-        "ShippingPage must provide 1-click pickup ready notification and inline 8-digit pickup code verification",
+          shipSrc.includes('aria-label="列表快捷提货码输入"') &&
+          shipSrc.includes("核对交付数量") &&
+          shipSrc.includes("onClick={() => void handleStationConfirmHandover()}") &&
+          shipSrc.includes("确认当面交付并核销"),
+        "ShippingPage must provide pickup ready notification, inline code lookup and explicit handover confirmation",
       );
 
       const ownedBackofficeFiles = [
