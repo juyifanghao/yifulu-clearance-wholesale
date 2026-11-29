@@ -8,7 +8,7 @@ import com.yifulu.market.types.*;
 import java.util.*;
 import java.util.function.Function;
 /** 真实事务快照的单进程测试实现。不是生产数据库，也不冒充 MySQL 测试。 */
-public class MemoryUnitOfWork implements UnitOfWork {
+public class MemoryUnitOfWork implements CatalogUnitOfWork {
     private static final java.util.concurrent.atomic.AtomicLong UPDATED_SEQ = new java.util.concurrent.atomic.AtomicLong(
             0L);
     protected static long nextUpdatedSeq() {
@@ -36,7 +36,7 @@ public class MemoryUnitOfWork implements UnitOfWork {
         return result;
     }
     @Override
-    public synchronized <T> T readOnly(Function<ReadRepository, T> work) {
+    public synchronized <T> T readCatalog(Function<CatalogReadRepository, T> work) {
         return work.apply(new Tx(data, claims, updatedAt, true));
     }
     @Override
@@ -48,7 +48,7 @@ public class MemoryUnitOfWork implements UnitOfWork {
                 activeEncryptionKeyId(),
                 true);
     }
-    protected static final class Tx implements Repository {
+    protected static final class Tx implements Repository, CatalogReadRepository {
         final Map<String, Aggregate> data;
         final Map<String, String> claims;
         final Map<String, Long> updatedAt;
@@ -121,6 +121,7 @@ public class MemoryUnitOfWork implements UnitOfWork {
                     : entries.get(entries.size() - 1).cursor();
             return new NewestPage<>(entries, nextCursor);
         }
+        @Override
         public List<String> searchCatalogIds(CatalogQuery catalogQuery) {
             String kw = catalogQuery.keyword() == null ? null : catalogQuery.keyword().toLowerCase(Locale.ROOT);
             return data.values().stream().filter(Listing.class::isInstance).map(Listing.class::cast)

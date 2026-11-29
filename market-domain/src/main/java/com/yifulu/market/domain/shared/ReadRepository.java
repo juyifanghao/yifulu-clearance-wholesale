@@ -72,8 +72,4 @@ public interface ReadRepository {
     default Optional<String> claimOwner(String namespace, String key) {
         throw new UnsupportedOperationException("CLAIM_OWNER_UNSUPPORTED");
     }
-
-    default List<String> searchCatalogIds(Repository.CatalogQuery query) {
-        throw new UnsupportedOperationException("CATALOG_SEARCH_UNSUPPORTED");
-    }
 }
