@@ -14,6 +14,11 @@ public final class LocalServer {
         var runtime = new RuntimeWiring(env);
         int port = Integer.parseInt(env.getOrDefault("PORT", "8080"));
         String host = env.getOrDefault("BIND_HOST", "127.0.0.1");
+        // The JDK drains unread request bytes when closing an exchange. A short drain can
+        // reset the connection while the client is still receiving an early rejection.
+        // Both settings are read at HttpServer initialization and apply only to this host.
+        System.getProperties().putIfAbsent("sun.net.httpserver.drainAmount", Integer.toString(512 * 1024));
+        System.getProperties().putIfAbsent("sun.net.httpserver.maxReqTime", "60");
         var server = HttpServer.create(new InetSocketAddress(host, port), 64);
         server.setExecutor(new ThreadPoolExecutor(4, 16, 60, TimeUnit.SECONDS, new ArrayBlockingQueue<>(200),
                 new ThreadPoolExecutor.CallerRunsPolicy()));
