@@ -6,9 +6,11 @@ import java.io.RandomAccessFile;
 import java.net.ConnectException;
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
@@ -99,6 +101,8 @@ class SpringMySqlBrowserE2EIT {
             return "accepted";
         } catch (ConnectException refused) {
             return "refused";
+        } catch (SocketTimeoutException timeout) {
+            return "timeout";
         } catch (IOException unavailable) {
             return "unavailable";
         }
@@ -133,9 +137,21 @@ class SpringMySqlBrowserE2EIT {
                 // Report processes still alive at the end of the bounded wait.
             }
         }
+        // On Windows the listener can briefly accept connections after the last process exits.
+        // Keep every sample, including the first one, and bound the post-exit observation window.
+        var samples = new ArrayList<String>();
+        String afterStop;
+        long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+        while (true) {
+            afterStop = listener(diagnostics);
+            samples.add("{\"atMs\":" + System.currentTimeMillis() + ",\"listener\":\"" + afterStop + "\"}");
+            if ("refused".equals(afterStop) || "unavailable".equals(afterStop) || System.nanoTime() >= until)
+                break;
+            Thread.sleep(100);
+        }
         String report = "{\"reason\":\"" + reason + "\",\"startedMs\":" + started
-                + ",\"listenerBeforeStop\":\"" + beforeStop + "\",\"listenerAfterStop\":\"" + listener(diagnostics)
-                + "\""
+                + ",\"listenerBeforeStop\":\"" + beforeStop + "\",\"listenerAfterStop\":\"" + afterStop
+                + "\",\"postExitSamples\":" + samples
                 + ",\"finishedMs\":" + System.currentTimeMillis() + ",\"nodePid\":" + proc.pid() + ",\"nodeExitCode\":"
                 + (proc.isAlive() ? "null" : proc.exitValue()) + ",\"exitedDuringGrace\":" + exitedDuringGrace
                 + ",\"observedDescendants\":" + descendants.stream().map(ProcessHandle::pid).toList()
