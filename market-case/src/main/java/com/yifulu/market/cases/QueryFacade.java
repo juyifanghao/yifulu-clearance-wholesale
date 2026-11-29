@@ -2,6 +2,7 @@ package com.yifulu.market.cases;
 
 import com.yifulu.market.domain.cart.Cart;
 import com.yifulu.market.domain.catalog.Category;
+import com.yifulu.market.domain.catalog.CatalogUnitOfWork;
 import com.yifulu.market.domain.shared.*;
 import java.time.Instant;
 import java.util.*;
@@ -14,9 +15,9 @@ public final class QueryFacade {
     private final ResourceQueryService resources;
     private final SupplierReconciliationQueryService supplierReconciliation;
 
-    public QueryFacade(CaseSupport support) {
+    public QueryFacade(CaseSupport support, CatalogUnitOfWork catalogReads) {
         this.identity = new IdentityQueryService(support);
-        this.catalog = new CatalogQueryService(support);
+        this.catalog = new CatalogQueryService(support, catalogReads);
         var access = new ReadAccessPolicy(support);
         this.dashboard = new DashboardQueryService(support);
         this.resources = new ResourceQueryService(support, access);
