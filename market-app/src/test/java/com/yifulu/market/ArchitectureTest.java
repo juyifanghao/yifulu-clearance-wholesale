@@ -12,6 +12,7 @@ import com.tngtech.archunit.core.importer.ImportOption;
 import com.tngtech.archunit.junit.AnalyzeClasses;
 import com.tngtech.archunit.junit.ArchTest;
 import com.tngtech.archunit.lang.ArchRule;
+import static com.tngtech.archunit.lang.conditions.ArchConditions.callMethod;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 
 @AnalyzeClasses(packages = "com.yifulu.market", importOptions = ImportOption.DoNotIncludeTests.class)
@@ -138,4 +139,40 @@ class ArchitectureTest {
                     "com.zaxxer..",
                     "jakarta..",
                     "com.yifulu.market.app.spring..");
+
+    /**
+     * Domain must be deterministic: time and identity enter through injected ports, never wall-clock/random.
+     * This keeps aggregates reproducible in replay, tests and historical migration.
+     */
+    @ArchTest
+    static final ArchRule domain_is_deterministic = noClasses()
+            .that()
+            .resideInAPackage("com.yifulu.market.domain..")
+            .should(callMethod(System.class, "currentTimeMillis")
+                    .or(callMethod(System.class, "nanoTime"))
+                    .or(callMethod(java.time.Instant.class, "now"))
+                    .or(callMethod(java.time.LocalDate.class, "now"))
+                    .or(callMethod(java.time.LocalDateTime.class, "now"))
+                    .or(callMethod(java.time.OffsetDateTime.class, "now"))
+                    .or(callMethod(java.time.ZonedDateTime.class, "now"))
+                    .or(callMethod(java.util.UUID.class, "randomUUID"))
+                    .or(callMethod(Math.class, "random")));
+
+    /** Domain has no SQL/network/file I/O dependencies; ports express all external effects. */
+    @ArchTest
+    static final ArchRule domain_has_no_io_dependencies = noClasses()
+            .that()
+            .resideInAPackage("com.yifulu.market.domain..")
+            .should()
+            .dependOnClassesThat()
+            .resideInAnyPackage("java.sql..", "javax.sql..", "java.net..", "java.io..", "java.nio.file..");
+
+    /** Case orchestration must not hold framework, SQL or file I/O; those belong to infrastructure. */
+    @ArchTest
+    static final ArchRule case_has_no_io_dependencies = noClasses()
+            .that()
+            .resideInAPackage("com.yifulu.market.cases..")
+            .should()
+            .dependOnClassesThat()
+            .resideInAnyPackage("java.sql..", "javax.sql..", "java.net..", "java.io..", "java.nio.file..");
 }

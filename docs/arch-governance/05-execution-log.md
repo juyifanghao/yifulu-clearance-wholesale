@@ -20,4 +20,17 @@
 
 ## 批次
 
-（按 BATCH-xx 追加）
+### BATCH-01 架构门禁补齐（已编码 / 已编译 / 测试通过，未合并）
+
+- **范围**
+  - `market-app/src/test/java/com/yifulu/market/ArchitectureTest.java`：新增
+    - `domain_is_deterministic`：domain 不得调用墙钟/随机源。
+    - `domain_has_no_io_dependencies`：domain 不得依赖 SQL/网络/文件 IO。
+    - `case_has_no_io_dependencies`：case 不得依赖 SQL/网络/文件 IO。
+  - `market-app/src/test/java/com/yifulu/market/AggregateRegistryTest.java`：每个具体 `Aggregate` 必须有非空 `@AggregateCode`、在 `AggregateTypes.ALL` 注册；注册表无重复且 `type(code)` 可回环。
+- **证据**
+  - `mvn -pl market-app -am test -Dtest=ArchitectureTest,AggregateRegistryTest`：Tests run 17, Failures 0, Errors 0（ArchUnit 15 + Registry 2）。
+  - `mvn spotless:apply`；`mvn -B -ntp test`：**241 tests, 0 failures, BUILD SUCCESS**。
+- **行为变化**：无（仅测试）。
+- **回滚**：删除两个测试文件中的新增规则。
+- **剩余风险**：尚未覆盖“每个 ReadView 都有授权规则”“summary 绑定 commit”；分别计划在 BATCH-06 / BATCH-05。
