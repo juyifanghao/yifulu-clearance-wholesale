@@ -1127,7 +1127,8 @@ export default function App() {
                 (r) =>
                   r.state === "REQUESTED" ||
                   r.state === "EXECUTING" ||
-                  r.state === "UNKNOWN",
+                  r.state === "UNKNOWN" ||
+                  r.state === "ABNORMAL",
               ).length
             : 0;
         const iCount =
@@ -1327,7 +1328,7 @@ export default function App() {
           orders={orderList}
           merchants={enrichedMerchants}
           afterSales={afterSalesList}
-          summary={dashboardSummary}
+          summary={dashboardSummary?.scope === "platform" ? dashboardSummary : null}
           permissions={permissions}
           windowValue={dashboardWindow}
           onWindowChange={api.isLive() ? setDashboardWindow : undefined}
@@ -1339,10 +1340,12 @@ export default function App() {
           orders={orderList}
           quotes={quoteList}
           afterSales={afterSalesList}
-          summary={dashboardSummary}
+          summary={dashboardSummary?.scope === "merchant" && dashboardSummary.merchantId === merchantId ? dashboardSummary : null}
           permissions={permissions}
           userName={userName}
           merchantName={merchantName}
+          windowValue={dashboardWindow}
+          onWindowChange={setDashboardWindow}
           onRefresh={retryWorkspaceLoad}
           onNavigate={onNavigate}
         />

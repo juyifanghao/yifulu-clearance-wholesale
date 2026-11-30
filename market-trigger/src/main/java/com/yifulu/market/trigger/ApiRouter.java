@@ -488,9 +488,7 @@ public final class ApiRouter {
                         var closed = wechat.close(actor,
                                 caseSupport.codec.decode(request.body(), DedicatedRequests.PaymentReference.class)
                                         .paymentId());
-                        result = closed.ownerId().equals(actor.userId())
-                                ? reads.trade.from(closed)
-                                : reads.trade.forFinance(closed);
+                        result = reads.trade.closedOrder(caseSupport, actor, closed);
                     }
                     case "/api/wechat/refund" -> result = wechat.executeRefund(actor,
                             caseSupport.codec.decode(request.body(), DedicatedRequests.RefundReference.class)

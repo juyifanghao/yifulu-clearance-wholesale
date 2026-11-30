@@ -713,6 +713,7 @@ export interface CommandsInvoiceIssue {
 }
 
 export interface CommandsInvoiceMarkRedFlushed {
+  actualRedAmountCents?: number | null;
   invoiceId: string;
   redFlushEvidenceId?: string | null;
   redFlushInvoiceNo: string;
@@ -1452,6 +1453,48 @@ export interface ReadResponsesInboxEntry {
   ownerId: string;
   targetId: string;
   version: number;
+}
+
+export interface ReadResponsesInvoice {
+  amountCents: number;
+  bankAccount: string;
+  bankName: string;
+  buyerKind: string;
+  createdAt: string;
+  email: string;
+  evidenceId: string;
+  history: Array<ReadResponsesInvoiceDocument>;
+  id: string;
+  invoiceNo: string;
+  invoiceType: string;
+  issuedAt: string | null;
+  issuedBy: string;
+  merchantId: string;
+  orderId: string;
+  ownerId: string;
+  redAmountVerificationRequired: boolean;
+  redFlushEvidenceId: string;
+  redFlushInvoiceNo: string;
+  redFlushReason: string;
+  redFlushedAt: string | null;
+  redFlushedBy: string;
+  registerAddress: string;
+  registerPhone: string;
+  rejectReason: string;
+  state: string;
+  taxId: string;
+  title: string;
+  updatedAt: string;
+  version: number;
+}
+
+export interface ReadResponsesInvoiceDocument {
+  amountCents: number | null;
+  blueInvoiceNo: string;
+  evidenceId: string;
+  number: string;
+  registeredAt: string;
+  verifiedAt: string | null;
 }
 
 export interface ReadResponsesLoginResult {

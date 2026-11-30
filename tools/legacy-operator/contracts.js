@@ -3278,6 +3278,11 @@ window.MARKET_CONTRACTS = {
     "CommandsInvoiceMarkRedFlushed": {
       "additionalProperties": false,
       "properties": {
+        "actualRedAmountCents": {
+          "format": "int64",
+          "nullable": true,
+          "type": "integer"
+        },
         "invoiceId": {
           "type": "string"
         },
@@ -6277,6 +6282,183 @@ window.MARKET_CONTRACTS = {
         "eventType",
         "targetId",
         "occurredAt"
+      ],
+      "type": "object"
+    },
+    "ReadResponsesInvoice": {
+      "additionalProperties": false,
+      "properties": {
+        "amountCents": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "bankAccount": {
+          "type": "string"
+        },
+        "bankName": {
+          "type": "string"
+        },
+        "buyerKind": {
+          "type": "string"
+        },
+        "createdAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "email": {
+          "type": "string"
+        },
+        "evidenceId": {
+          "type": "string"
+        },
+        "history": {
+          "items": {
+            "$ref": "#/components/schemas/ReadResponsesInvoiceDocument"
+          },
+          "type": "array",
+          "uniqueItems": false
+        },
+        "id": {
+          "type": "string"
+        },
+        "invoiceNo": {
+          "type": "string"
+        },
+        "invoiceType": {
+          "type": "string"
+        },
+        "issuedAt": {
+          "format": "date-time",
+          "nullable": true,
+          "type": "string"
+        },
+        "issuedBy": {
+          "type": "string"
+        },
+        "merchantId": {
+          "type": "string"
+        },
+        "orderId": {
+          "type": "string"
+        },
+        "ownerId": {
+          "type": "string"
+        },
+        "redAmountVerificationRequired": {
+          "type": "boolean"
+        },
+        "redFlushEvidenceId": {
+          "type": "string"
+        },
+        "redFlushInvoiceNo": {
+          "type": "string"
+        },
+        "redFlushReason": {
+          "type": "string"
+        },
+        "redFlushedAt": {
+          "format": "date-time",
+          "nullable": true,
+          "type": "string"
+        },
+        "redFlushedBy": {
+          "type": "string"
+        },
+        "registerAddress": {
+          "type": "string"
+        },
+        "registerPhone": {
+          "type": "string"
+        },
+        "rejectReason": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "taxId": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "updatedAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "version": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "ownerId",
+        "merchantId",
+        "orderId",
+        "amountCents",
+        "invoiceType",
+        "buyerKind",
+        "title",
+        "taxId",
+        "email",
+        "bankName",
+        "bankAccount",
+        "registerAddress",
+        "registerPhone",
+        "state",
+        "invoiceNo",
+        "evidenceId",
+        "issuedBy",
+        "issuedAt",
+        "rejectReason",
+        "redFlushReason",
+        "redFlushInvoiceNo",
+        "redFlushEvidenceId",
+        "redFlushedBy",
+        "redFlushedAt",
+        "createdAt",
+        "updatedAt",
+        "redAmountVerificationRequired",
+        "history"
+      ],
+      "type": "object"
+    },
+    "ReadResponsesInvoiceDocument": {
+      "additionalProperties": false,
+      "properties": {
+        "amountCents": {
+          "format": "int64",
+          "nullable": true,
+          "type": "integer"
+        },
+        "blueInvoiceNo": {
+          "type": "string"
+        },
+        "evidenceId": {
+          "type": "string"
+        },
+        "number": {
+          "type": "string"
+        },
+        "registeredAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "verifiedAt": {
+          "format": "date-time",
+          "nullable": true,
+          "type": "string"
+        }
+      },
+      "required": [
+        "number",
+        "blueInvoiceNo",
+        "evidenceId",
+        "amountCents",
+        "registeredAt",
+        "verifiedAt"
       ],
       "type": "object"
     },

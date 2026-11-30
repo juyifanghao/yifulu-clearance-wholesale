@@ -459,10 +459,16 @@ export interface DashboardSummary {
   scope: "platform" | "merchant";
   merchantId: string;
   window: string;
-  ordersCreated: number;
-  paidOrders: number;
-  paidGmvCents: number;
-  refundedCents: number;
+  ordersCreated?: number;
+  paidOrders?: number;
+  paidGmvCents?: number;
+  refundedCents?: number;
+  generatedAt: string;
+  windowStart: string;
+  ordersByState?: Record<string, number>;
+  paidByDay?: Record<string, { paidOrders: number; paidGmvCents: number }>;
+  pendingPaymentOrders?: number;
+  pendingBankVouchers?: number;
   publishedListings?: number;
   pendingListings?: number;
   lowStockItems?: number;
@@ -483,6 +489,8 @@ export interface DashboardSummary {
 }
 
 export interface PlatformInvoiceItem {
+  redAmountVerificationRequired?: boolean;
+  history?: import("./generated/contracts").ReadResponsesInvoiceDocument[];
   id: string;
   version: number;
   ownerId: string;
@@ -611,14 +619,15 @@ export interface SupplierReconciliationRow {
   orderedQty: number;
   shippedQty: number;
   receivedQty: number;
+  refundedQty: number;
+  netShippedQty: number;
+  netReceivedQty: number;
   unitCostCents?: number | null;
   shippedCostCents?: number | null;
   receivedCostCents?: number | null;
   dispatchState: string;
   orderState: string;
   paymentState: string;
-  refundedCents: number;
-  heldRefundCents: number;
   trackingSummary?: string;
   createdAt?: string;
 }

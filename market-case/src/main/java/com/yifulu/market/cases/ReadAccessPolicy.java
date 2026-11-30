@@ -187,7 +187,7 @@ public final class ReadAccessPolicy {
             return;
         }
         if (kind.equals("shipments")) {
-            if (caseSupport.hasPlatformPermission(tx, actor, "platform.order.read"))
+            if (caseSupport.hasPlatformAny(tx, actor, Set.of("platform.order.read", "platform.aftersales.decide")))
                 return;
             if (target instanceof Shipment sh
                     && sh.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP

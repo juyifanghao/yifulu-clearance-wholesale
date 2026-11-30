@@ -732,6 +732,10 @@ export const storefrontApi = {
     return all.filter((item) => item.state === "ACTIVE");
   },
 
+  async loadInvoiceDetail(id: string): Promise<InvoiceRequestItem> {
+    return rawRequest<InvoiceRequestItem>(`/api/resources/invoices/${encodeURIComponent(id)}`);
+  },
+
   async loadBuyerInvoices(): Promise<InvoiceRequestItem[]> {
     return this.loadBuyerView<InvoiceRequestItem>("invoices");
   },

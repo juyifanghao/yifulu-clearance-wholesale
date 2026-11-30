@@ -1,0 +1,71 @@
+package com.yifulu.market.verification;
+
+import com.yifulu.market.api.dto.ScalarRequests.*;
+import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+import org.junit.jupiter.api.Test;
+import static com.yifulu.market.verification.CoreVerification.*;
+import static org.junit.jupiter.api.Assertions.*;
+
+class InvoiceRoundHistoryTest {
+    private static String document(Fixture fixture, String number) {
+        String body = new String(Base64.getDecoder().decode(PDF), StandardCharsets.US_ASCII)
+                .replace("%%EOF", "% " + number + "\n%%EOF");
+        return fixture.evidenceCases.upload(FINANCE, fixture.key(), new EvidenceUpload("application/pdf",
+                Base64.getEncoder().encodeToString(body.getBytes(StandardCharsets.US_ASCII)), "INVOICE")).id();
+    }
+
+    private static long refundOne(Fixture fixture, TradeOrder order, String channelReference) {
+        var application = fixture.refund(order, 1);
+        fixture.after.review(SELLER, fixture.key(), new AfterSalesReview(application.id(), true, "确认退一件"));
+        var refund = fixture.after.requestRefund(SELLER, fixture.key(), new AfterSalesId(application.id()));
+        fixture.after.confirmRefund(FINANCE, fixture.key(),
+                new RefundConfirm(refund.id(), channelReference, refund.amountCents()));
+        return refund.amountCents();
+    }
+
+    @Test
+    void buyerCanReadBothBlueAndRedDocumentsFromEachCompletedRound() {
+        try (var fixture = new Fixture()) {
+            fixture.makeSelfOperated();
+            var order = fixture.order(fixture.offer(1, 1, 10).id(), 3);
+            fixture.paid(order);
+            var request = new InvoiceRequestCreate(order.id(), null, "NORMAL", "PERSONAL", "买家",
+                    "", "", "", "", "", "");
+            long netCents = order.totalCents();
+            var documents = new ArrayList<String>();
+            for (int round = 1; round <= 2; round++) {
+                var invoice = fixture.invoices.request(BUYER, fixture.key(), request);
+                assertEquals(netCents, invoice.amountCents());
+                String blue = "BLUE-" + round;
+                var blueFile = document(fixture, blue);
+                fixture.invoices.issue(FINANCE, fixture.key(), new InvoiceIssue(invoice.id(), blue, blueFile));
+                documents.add(blueFile);
+                netCents -= refundOne(fixture, order, "REFUND-" + round);
+                String red = "RED-" + round;
+                var redFile = document(fixture, red);
+                var legacyRequest = new InvoiceMarkRedFlushed(invoice.id(), red, redFile);
+                var registrationKey = fixture.key();
+                var registered = fixture.invoices.markRedFlushed(FINANCE, registrationKey, legacyRequest);
+                assertEquals("RED_FLUSH_PENDING_VERIFICATION", registered.state());
+                reject("INVOICE_ALREADY_EXISTS", () -> fixture.invoices.request(BUYER, fixture.key(), request));
+                reject("RED_FLUSH_AMOUNT_MISMATCH", () -> fixture.invoices.markRedFlushed(FINANCE,
+                        fixture.key(), new InvoiceMarkRedFlushed(invoice.id(), red, null, invoice.amountCents() - 1)));
+                var confirmation = new InvoiceMarkRedFlushed(invoice.id(), red, null, invoice.amountCents());
+                reject("IDEMPOTENCY_CONFLICT", () -> fixture.invoices.markRedFlushed(FINANCE, registrationKey, confirmation));
+                var flushed = fixture.invoices.markRedFlushed(FINANCE, fixture.key(), confirmation);
+                assertEquals("RED_FLUSHED", flushed.state());
+                assertEquals(registered, fixture.invoices.markRedFlushed(FINANCE, registrationKey, legacyRequest));
+                documents.add(redFile);
+            }
+            assertEquals(4, Set.copyOf(documents).size());
+            for (var documentId : documents) {
+                var evidence = fixture.evidenceCases.authorizedEvidence(BUYER, documentId);
+                assertEquals(documentId, evidence.id());
+                assertEquals("application/pdf", evidence.mediaType());
+                assertTrue(fixture.evidenceCases.readBlob(evidence).length > 0);
+            }
+        }
+    }
+}

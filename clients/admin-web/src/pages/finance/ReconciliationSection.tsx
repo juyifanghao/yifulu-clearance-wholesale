@@ -16,6 +16,7 @@ import {
 } from "../../components/ui";
 import {
   formatShanghaiDateTime,
+  parseShanghaiInputTime,
   humanizeReconciliationMismatch,
 } from "../../constants/domainLabels";
 
@@ -270,6 +271,7 @@ export function ReconciliationSection({
                           tone={parsed.tone === "red" ? "red" : "orange"}
                         />
                         <p>{parsed.detail}</p>
+                        <code>{raw}</code>
                       </div>
                     );
                   })}
@@ -339,8 +341,8 @@ export function ReconcileStatementModal({
   const prefillReconcileFromSucceeded = () => {
     if (!reconMerchantId) return;
     const hasWindow = Boolean(reconPeriodStart && reconPeriodEnd);
-    const startMs = hasWindow ? Date.parse(reconPeriodStart) : Number.NaN;
-    const endMs = hasWindow ? Date.parse(reconPeriodEnd) : Number.NaN;
+    const startMs = hasWindow ? parseShanghaiInputTime(reconPeriodStart) : Number.NaN;
+    const endMs = hasWindow ? parseShanghaiInputTime(reconPeriodEnd) : Number.NaN;
     if (
       (reconPeriodStart && !reconPeriodEnd) ||
       (!reconPeriodStart && reconPeriodEnd) ||
@@ -378,7 +380,8 @@ export function ReconcileStatementModal({
             return false;
           }
           const parent = paymentById.get(r.paymentId);
-          if (reconChannel && (!parent || parent.channel !== reconChannel)) return false;
+          const settlementChannel = r.settlementChannel || parent?.channel;
+          if (reconChannel && settlementChannel !== reconChannel) return false;
           if (trimmedPayee && (!parent || parent.payeeRef !== trimmedPayee)) return false;
           const effectiveRefundAt = r.providerRefundedAt ?? r.confirmedAt;
           const refundMs = effectiveRefundAt ? Date.parse(effectiveRefundAt) : Number.NaN;
@@ -445,8 +448,8 @@ export function ReconcileStatementModal({
         setModalError("请同时填写账期开始与账期结束时间，或均留空执行全量核对");
         return;
       }
-      const startMs = Date.parse(reconPeriodStart);
-      const endMs = Date.parse(reconPeriodEnd);
+      const startMs = parseShanghaiInputTime(reconPeriodStart);
+      const endMs = parseShanghaiInputTime(reconPeriodEnd);
       const maxWindowMs = 35 * 24 * 60 * 60 * 1000;
       if (
         Number.isNaN(startMs) ||
@@ -620,7 +623,7 @@ export function ReconcileStatementModal({
             />
           </label>
           <label className="form-field">
-            <span>账期开始（可选，最长 35 天）</span>
+            <span>账期开始（北京时间，可选，最长 35 天）</span>
             <input
               type="datetime-local"
               value={reconPeriodStart}
@@ -628,7 +631,7 @@ export function ReconcileStatementModal({
             />
           </label>
           <label className="form-field">
-            <span>账期结束（可选，半开区间不含结束点）</span>
+            <span>账期结束（北京时间，可选，不含结束点）</span>
             <input
               type="datetime-local"
               value={reconPeriodEnd}

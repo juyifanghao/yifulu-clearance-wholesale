@@ -1846,6 +1846,7 @@ async function main() {
 
         const drawer = finPage.getByRole("dialog");
         await drawer.waitFor({ timeout: 8000 });
+        await drawer.getByLabel("实际红冲金额（分，填正数）").fill(String(invAfterRefund.amountCents));
         const [redFlushResponse] = await Promise.all([
           finPage.waitForResponse((response) =>
             new URL(response.url()).pathname === "/api/commands/invoice.markRedFlushed" &&
@@ -1879,6 +1880,13 @@ async function main() {
         await buyPage.goto(`${server.baseUrl}/console/#market/buyer/invoices`, {
           waitUntil: "networkidle",
         });
+        const invoiceCard = buyPage.locator(".sf-profile-card").filter({ hasText: "INV-20261124-0001" });
+        await invoiceCard.getByRole("button", { name: "查看票据历史" }).click();
+        await invoiceCard.getByText("蓝票 INV-20261124-0001", { exact: false }).waitFor();
+        await invoiceCard.getByText("红票 " + invAfterRedFlush.redFlushInvoiceNo, { exact: false }).waitFor();
+        assert.strictEqual(invAfterRedFlush.redAmountVerificationRequired, false);
+        assert.deepStrictEqual(invAfterRedFlush.history.map(doc => [doc.blueInvoiceNo, doc.amountCents]),
+          [["INV-20261124-0001", invAfterRefund.amountCents], ["INV-20261124-0001", invAfterRefund.amountCents]]);
         const reApplyBtn = buyPage
           .getByRole("button", { name: /重新开票|按剩余实付净额重申发票/ })
           .first();

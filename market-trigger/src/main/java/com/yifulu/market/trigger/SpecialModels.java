@@ -117,8 +117,10 @@ final class SpecialModels {
             .add(TEXT, "scope merchantId window")
             .add(TIME, "windowStart generatedAt")
             .add(METRICS, "metricDefinitions")
+            .add(dictionary(fields().add(INTEGER, "paidOrders paidGmvCents").build()), "paidByDay")
+            .add(dictionary(INTEGER), "ordersByState")
             .add(INTEGER,
-                    "ordersCreated paidOrders paidGmvCents refundedCents pendingMerchantReviews activeMerchants suspendedMerchants pendingListingReviews pendingClearanceReviews pendingWholesaleReviews publishedClearanceListings publishedWholesaleListings suspendedListings pendingBankVouchers closingOrders paymentExceptions disputedAfterSales pendingRefunds reconciliationMismatches publishedListings pendingListings lowStockItems pendingShipments pendingQuotes pendingAppointments pendingAfterSales")
+                    "ordersCreated paidOrders paidGmvCents refundedCents pendingPaymentOrders pendingMerchantReviews activeMerchants suspendedMerchants pendingListingReviews pendingClearanceReviews pendingWholesaleReviews publishedClearanceListings publishedWholesaleListings suspendedListings pendingBankVouchers closingOrders paymentExceptions disputedAfterSales pendingRefunds reconciliationMismatches publishedListings pendingListings lowStockItems pendingShipments pendingQuotes pendingAppointments pendingAfterSales")
             .build();
 
     static final ResponseShape REPORT_LINE = fields()
@@ -126,7 +128,7 @@ final class SpecialModels {
                     "dispatchId merchantId supplierId supplierName orderId scene lineId title supplierSkuCode dispatchState orderState paymentState trackingSummary")
             .add(TIME, "createdAt")
             .add(INTEGER,
-                    "orderedQty shippedQty receivedQty refundedQty netShippedQty netReceivedQty pendingAttributionQty pendingUnshippedQty shippableQty refundedCents heldRefundCents")
+                    "orderedQty shippedQty receivedQty refundedQty netShippedQty netReceivedQty pendingAttributionQty pendingUnshippedQty shippableQty")
             .add(INTEGER.nullable(), "unitCostCents shippedCostCents receivedCostCents")
             .build();
 

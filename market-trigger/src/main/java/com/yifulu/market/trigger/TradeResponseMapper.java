@@ -1,6 +1,8 @@
 package com.yifulu.market.trigger;
 
 import com.yifulu.market.api.dto.*;
+import com.yifulu.market.cases.CaseSupport;
+import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.trade.model.aggregate.CheckoutQuote;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.domain.trade.model.entity.OrderLine;
@@ -104,6 +106,10 @@ final class TradeResponseMapper {
     }
 
     TradeOrderResponseDTO from(TradeOrder order) {
+        return from(order, from(order.delivery()));
+    }
+
+    private TradeOrderResponseDTO from(TradeOrder order, DeliveryResponseDTO delivery) {
         return new TradeOrderResponseDTO(
                 order.id(),
                 order.version(),
@@ -114,7 +120,7 @@ final class TradeResponseMapper {
                 order.goodsCents(),
                 order.freightCents(),
                 order.totalCents(),
-                from(order.delivery()),
+                delivery,
                 order.payeeRef(),
                 order.state(),
                 order.paymentState(),
@@ -126,6 +132,26 @@ final class TradeResponseMapper {
                 order.sellerType());
     }
     FinanceOrderResponseDTO forFinance(TradeOrder order) {
+        return forFinance(order, from(order.delivery()));
+    }
+
+    HttpData closedOrder(CaseSupport support, Actor actor, TradeOrder order) {
+        if (order.ownerId().equals(actor.userId()))
+            return from(order);
+        return support.uow.readOnly(tx -> {
+            support.platform(tx, actor, "platform.payment.verify");
+            var contact = order.delivery();
+            String phone = contact.phone();
+            String masked = phone == null || phone.length() <= 7 ? "***"
+                    : phone.substring(0, 3) + "****" + phone.substring(phone.length() - 4);
+            var delivery = new DeliveryResponseDTO(contact.method().name(), "", masked, "",
+                    contact.pickupPointId(), contact.pickupPointName(), contact.pickupPointPhone(), contact.pickupPointHours());
+            return support.hasPlatformPermission(tx, actor, "platform.reconciliation.read")
+                    ? forFinance(order, delivery) : from(order, delivery);
+        });
+    }
+
+    private FinanceOrderResponseDTO forFinance(TradeOrder order, DeliveryResponseDTO delivery) {
         return new FinanceOrderResponseDTO(
                 order.id(),
                 order.version(),
@@ -136,7 +162,7 @@ final class TradeResponseMapper {
                 order.goodsCents(),
                 order.freightCents(),
                 order.totalCents(),
-                from(order.delivery()),
+                delivery,
                 order.payeeRef(),
                 order.state(),
                 order.paymentState(),

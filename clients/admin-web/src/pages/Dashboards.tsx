@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { dashboardSales } from "./dashboardSales";
 import { api } from "../services/api";
 import type {
   AfterSalesItem,
@@ -25,55 +26,13 @@ import {
   money,
 } from "../components/ui";
 
-const sameDay = (left: Date, right: Date) =>
-  left.getFullYear() === right.getFullYear() &&
-  left.getMonth() === right.getMonth() &&
-  left.getDate() === right.getDate();
-
-const parseOrderDate = (value: string) => {
-  const normalized = value.replace(" ", "T");
-  const parsed = new Date(normalized);
-  return Number.isNaN(parsed.getTime()) ? null : parsed;
-};
-
 interface DailyBucket {
   label: string;
   gmv: number;
   count: number;
 }
 
-const isPaidOrder = (order: Order): boolean =>
-  order.paymentState
-    ? order.paymentState === "PAID"
-    : order.status !== "待付款" && order.status !== "已关闭";
-
-const buildPlatformSeries = (orders: Order[], days: number): DailyBucket[] => {
-  const today = new Date();
-  const buckets = Array.from({ length: days }, (_, idx) => {
-    const d = new Date(today);
-    d.setHours(0, 0, 0, 0);
-    d.setDate(today.getDate() - (days - idx - 1));
-    return {
-      date: d,
-      label: `${String(d.getMonth() + 1).padStart(2, "0")}/${String(
-        d.getDate(),
-      ).padStart(2, "0")}`,
-      gmv: 0,
-      count: 0,
-    };
-  });
-  for (const order of orders) {
-    if (!isPaidOrder(order)) continue;
-    const dt = parseOrderDate(order.createdAt);
-    if (!dt) continue;
-    const hit = buckets.find((b) => sameDay(b.date, dt));
-    if (hit) {
-      hit.gmv += order.amount;
-      hit.count += 1;
-    }
-  }
-  return buckets.map(({ label, gmv, count }) => ({ label, gmv, count }));
-};
+const isPaidOrder = (order: Order) => order.paymentState === "PAID";
 
 function PlatformComboChart({
   series,
@@ -229,13 +188,12 @@ export function PlatformDashboard({
   const pendingProductsCount = summary
     ? Number(summary.pendingListingReviews ?? 0)
     : products.filter((item) => item.status === "PENDING_REVIEW").length;
+  const live = api.isLive();
+  const showMoney = live ? permissions?.includes("platform.reconciliation.read") && summary?.window === windowValue
+    && summary.paidGmvCents != null : !permissions || permissions.includes("platform.reconciliation.read");
   const paidOrders = orders.filter(isPaidOrder);
-  const paidOrdersCount = summary
-    ? Number(summary.paidOrders ?? 0)
-    : paidOrders.length;
-  const paidAmount = summary
-    ? Number(summary.paidGmvCents ?? 0) / 100
-    : paidOrders.reduce((sum, item) => sum + item.amount, 0);
+  const paidOrdersCount = live ? summary?.paidOrders ?? 0 : paidOrders.length;
+  const paidAmount = live ? (summary?.paidGmvCents ?? 0) / 100 : paidOrders.reduce((sum, item) => sum + item.amount, 0);
   const clearanceCount = summary
     ? Number(summary.publishedClearanceListings ?? 0) +
       Number(summary.pendingClearanceReviews ?? 0)
@@ -247,15 +205,10 @@ export function PlatformDashboard({
   const disputedAfterSales = summary
     ? Number(summary.disputedAfterSales ?? 0)
     : afterSales.filter((item) => item.status === "平台介入").length;
-  const payableOrders = canOrders
-    ? orders.filter((item) => item.status === "待付款").length
-    : Math.max(0, Number(summary?.ordersCreated ?? 0) - paidOrdersCount);
-
+  const payableOrders = canFinance ? summary?.pendingBankVouchers
+    : (live ? summary?.pendingPaymentOrders : orders.filter((item) => item.status === "待付款").length);
   const days = windowValue === "30d" ? 30 : 7;
-  const series = useMemo(
-    () => buildPlatformSeries(orders, days),
-    [orders, days],
-  );
+  const series = useMemo(() => dashboardSales(summary, days, live ? [] : orders), [summary, days, live, orders]);
 
   const categoryBreakdown = useMemo(() => {
     const map = new Map<
@@ -302,6 +255,7 @@ export function PlatformDashboard({
         }
       />
       <div className="stat-grid">
+        {showMoney && <>
         <StatCard
           label={windowValue === "30d" ? "近 30 天成交额" : "近 7 天成交额"}
           value={money(paidAmount)}
@@ -322,6 +276,7 @@ export function PlatformDashboard({
           title={canOrders ? undefined : "当前角色无订单访问权限"}
           onClick={canOrders ? () => onNavigate("orders") : undefined}
         />
+        </>}
         <StatCard
           label="待审核商家"
           value={String(pendingMerchantsCount)}
@@ -344,7 +299,7 @@ export function PlatformDashboard({
         />
       </div>
       <div className="dashboard-grid">
-        <Panel
+        {showMoney && <Panel
           title="交易额与订单趋势"
           action={
             <div className="segmented">
@@ -379,7 +334,7 @@ export function PlatformDashboard({
             </div>
           </div>
           <PlatformComboChart series={series} />
-        </Panel>
+        </Panel>}
         <Panel
           title="待办工作"
           action={
@@ -466,12 +421,10 @@ export function PlatformDashboard({
               <span>
                 <b>{canFinance ? "收款与退款处理" : "待付款订单跟进"}</b>
                 <small>
-                  {payableOrders > 0
-                    ? `${payableOrders} 笔订单待付款确认`
-                    : "无待核验银行转账"}
+                  {canFinance ? "待核验银行转账" : "待买家付款"}
                 </small>
               </span>
-              <strong>{payableOrders}</strong>
+              <strong>{payableOrders ?? "—"}</strong>
               <Icon name="chevron" size={15} />
             </button>
           </div>
@@ -479,7 +432,7 @@ export function PlatformDashboard({
       </div>
       <div className="dashboard-grid bottom-grid">
         <Panel
-          title="最新成交订单"
+          title="最新订单"
           action={
             <button
               className="link-button"

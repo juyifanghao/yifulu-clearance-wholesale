@@ -826,7 +826,7 @@ class CommandActorMatrixTest {
                 }
             };
             var sync = new com.yifulu.market.cases.WechatShippingSyncCases(f.s, port);
-            var catalog = com.yifulu.market.trigger.CommandCatalog.standard(f.json, f.merchantCases, f.listings,
+            var catalog = com.yifulu.market.trigger.CommandCatalog.standard(f.s, f.merchantCases, f.listings,
                     f.inventory,
                     f.cart, f.quotations, f.appointments, f.checkout, f.pay, f.fulfill, f.after, f.evidenceCases,
                     f.reconciliation,

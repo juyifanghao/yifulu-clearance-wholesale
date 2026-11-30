@@ -225,7 +225,10 @@ def run():
   inv_after_refund=request('GET','/api/resources/invoices/'+inv_req['id'],token=buyer)
   record('已开发票订单退款成功后自动标记为待红冲',inv_after_refund['state']=='RED_FLUSH_REQUIRED' and simref['id'] in inv_after_refund['redFlushReason'])
   red_pdf=cmd('evidence.upload',{'mediaType':'application/pdf','base64':pdf_b64,'purpose':'INVOICE'},finance)['id']
-  inv_flushed=cmd('invoice.markRedFlushed',{'invoiceId':inv_req['id'],'redFlushInvoiceNo':'HTTP-RED-2026-001','redFlushEvidenceId':red_pdf},finance)
+  red_registration={'invoiceId':inv_req['id'],'redFlushInvoiceNo':'HTTP-RED-2026-001','redFlushEvidenceId':red_pdf}
+  pending_red=cmd('invoice.markRedFlushed',red_registration,finance)
+  record('旧格式红冲登记等候财务核实金额',pending_red['state']=='RED_FLUSH_PENDING_VERIFICATION')
+  inv_flushed=cmd('invoice.markRedFlushed',{**red_registration,'actualRedAmountCents':inv_issued['amountCents']},finance)
   dl_red=request('GET','/api/evidence/'+red_pdf,token=buyer)
   record('财务登记红冲完成且买家可下载红字发票PDF',inv_flushed['state']=='RED_FLUSHED' and isinstance(dl_red,bytes) and dl_red.startswith(b'%PDF-'))
   simas2=cmd('aftersales.open',{'orderId':simorder['id'],'type':'REFUND_ONLY','quantities':{simorder['lines'][0]['lineId']:2},'includeFreight':False,'reason':'验证财务双人复核四眼原则','evidenceIds':[afterproof]},buyer)

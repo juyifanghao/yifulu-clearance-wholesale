@@ -36,6 +36,20 @@ final class PublishedCommandFields {
     private static void check(JsonNode schema, JsonNode value, String path) {
         if (schema.has("$ref"))
             schema = API.at(schema.get("$ref").asText().substring(1));
+        if (schema.has("oneOf")) {
+            int matches = 0;
+            var failures = new ArrayList<String>();
+            for (var variant : schema.required("oneOf")) {
+                try {
+                    check(variant, value, path);
+                    matches++;
+                } catch (org.opentest4j.AssertionFailedError mismatch) {
+                    failures.add(mismatch.getMessage());
+                }
+            }
+            assertEquals(1, matches, () -> path + " must match exactly one response model. " + failures);
+            return;
+        }
         if (value.isNull()) {
             assertTrue(schema.path("nullable").asBoolean(), path + " unexpectedly null");
             return;

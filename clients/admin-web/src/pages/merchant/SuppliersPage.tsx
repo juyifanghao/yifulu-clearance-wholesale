@@ -1050,12 +1050,7 @@ export function SuppliersPage({
                 </span>
                 <span>
                   <b>{row.trackingSummary || "待回传单号"}</b>
-                  {(row.refundedCents > 0 || row.heldRefundCents > 0) && (
-                    <small>
-                      已退 {money(row.refundedCents / 100)} · 售后冻结{" "}
-                      {money(row.heldRefundCents / 100)}
-                    </small>
-                  )}
+                  {row.refundedQty > 0 && <small>本行已退 {row.refundedQty} 件</small>}
                 </span>
               </div>
             ))}

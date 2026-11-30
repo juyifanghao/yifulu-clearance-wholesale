@@ -1,4 +1,5 @@
 import { useMemo, useState, type FormEvent } from "react";
+import { InvoiceHistory } from "../../components/InvoiceHistory";
 import { api } from "../../services/api";
 import type { PlatformInvoiceItem, ToastMessage } from "../../types";
 import {
@@ -13,6 +14,9 @@ import {
   formatShanghaiDateTime,
   isInvoiceRedFlushRequired,
 } from "../../constants/domainLabels";
+
+const requiresAmountCheck = (invoice: PlatformInvoiceItem) =>
+  invoice.redAmountVerificationRequired || invoice.state === "RED_FLUSH_PENDING_VERIFICATION";
 
 const isSpecialInvoice = (invoiceType?: string | null): boolean =>
   invoiceType === "SPECIAL" || invoiceType === "VAT_SPECIAL";
@@ -48,6 +52,7 @@ export function InvoicesSection({
     defaultNo: string;
   } | null>(null);
   const [invoiceNoInput, setInvoiceNoInput] = useState("");
+  const [redAmountInput, setRedAmountInput] = useState("");
   const [invoiceReasonInput, setInvoiceReasonInput] = useState("");
   const [invoicePdfFile, setInvoicePdfFile] = useState<File | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
@@ -63,28 +68,31 @@ export function InvoicesSection({
       mode === "issue"
         ? `INV-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}-${item.orderId.slice(-6)}`
         : mode === "redFlush"
-          ? `RED-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}-${item.orderId.slice(-6)}`
+          ? (requiresAmountCheck(item) ? item.redFlushInvoiceNo ?? "" :
+            `RED-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}-${item.orderId.slice(-6)}`)
           : "";
     setInvoiceNoInput(defaultNo);
+    setRedAmountInput("");
     setInvoiceReasonInput("");
     setInvoiceModal({ mode, item, defaultNo });
   };
 
   const isDrawerDirty = useMemo(() => {
     if (!invoiceModal || invoiceModal.mode === "detail") return false;
-    if (invoicePdfFile) return true;
+    if (invoicePdfFile || redAmountInput) return true;
     if (invoiceReasonInput.trim().length > 0) return true;
     return invoiceNoInput.trim() !== invoiceModal.defaultNo;
-  }, [invoiceModal, invoicePdfFile, invoiceReasonInput, invoiceNoInput]);
+  }, [invoiceModal, invoicePdfFile, invoiceReasonInput, invoiceNoInput, redAmountInput]);
 
   const filteredInvoices = useMemo(() => {
     if (stateFilter === "ALL") return visibleInvoices;
     if (stateFilter === "RED_FLUSH_REQUIRED") {
       return visibleInvoices.filter((inv) =>
-        isInvoiceRedFlushRequired(inv.state),
+        (isInvoiceRedFlushRequired(inv.state) || requiresAmountCheck(inv)),
       );
     }
-    return visibleInvoices.filter((inv) => inv.state === stateFilter);
+    return visibleInvoices.filter((inv) => inv.state === stateFilter &&
+      (stateFilter !== "RED_FLUSHED" || !requiresAmountCheck(inv)));
   }, [visibleInvoices, stateFilter]);
 
   const countByState = useMemo(
@@ -92,10 +100,10 @@ export function InvoicesSection({
       requested: visibleInvoices.filter((inv) => inv.state === "REQUESTED")
         .length,
       redFlushRequired: visibleInvoices.filter((inv) =>
-        isInvoiceRedFlushRequired(inv.state),
+        (isInvoiceRedFlushRequired(inv.state) || requiresAmountCheck(inv)),
       ).length,
       issued: visibleInvoices.filter((inv) => inv.state === "ISSUED").length,
-      redFlushed: visibleInvoices.filter((inv) => inv.state === "RED_FLUSHED")
+      redFlushed: visibleInvoices.filter((inv) => inv.state === "RED_FLUSHED" && !requiresAmountCheck(inv))
         .length,
       rejected: visibleInvoices.filter((inv) => inv.state === "REJECTED")
         .length,
@@ -163,6 +171,12 @@ export function InvoicesSection({
           return;
         }
         let redEvidenceId: string | undefined;
+        const actualRedAmountCents = Number(redAmountInput);
+        if (!/^\d+$/.test(redAmountInput) || !Number.isSafeInteger(actualRedAmountCents)
+            || actualRedAmountCents !== item.amountCents) {
+          setModalError("请核对红字票面金额，整张原蓝票须已全额红冲");
+          return;
+        }
         if (invoicePdfFile) {
           const uploaded = await api.uploadEvidence(invoicePdfFile, "INVOICE");
           redEvidenceId = uploaded.id;
@@ -171,6 +185,7 @@ export function InvoicesSection({
           invoiceId: item.id,
           redFlushInvoiceNo: invoiceNoInput.trim(),
           redFlushEvidenceId: redEvidenceId ?? null,
+          actualRedAmountCents,
         });
         onNotify("退款红冲发票已登记归档", "success");
       }
@@ -237,7 +252,7 @@ export function InvoicesSection({
         </div>
         {filteredInvoices.map((inv) => {
           const special = isSpecialInvoice(inv.invoiceType);
-          const needsRedFlush = isInvoiceRedFlushRequired(inv.state);
+          const needsRedFlush = (isInvoiceRedFlushRequired(inv.state) || requiresAmountCheck(inv));
           const blocked = isMakerCheckerBlocked(inv.ownerId, inv.merchantId);
           const disabledReason = !canVerify
             ? "需财务核验权限"
@@ -298,7 +313,7 @@ export function InvoicesSection({
               </span>
               <span>
                 <StatusBadge
-                  status={INVOICE_STATE_LABEL[inv.state] ?? inv.state}
+                  status={requiresAmountCheck(inv) ? "红冲金额待核" : INVOICE_STATE_LABEL[inv.state] ?? inv.state}
                 />
               </span>
               <span className="row-actions">
@@ -339,7 +354,7 @@ export function InvoicesSection({
                     title={disabledReason}
                     onClick={() => openInvoiceAction("redFlush", inv)}
                   >
-                    登记红冲
+                    {requiresAmountCheck(inv) ? "核对红冲金额" : "登记红冲"}
                   </button>
                 )}
                 {inv.evidenceId && (
@@ -537,6 +552,11 @@ export function InvoicesSection({
               </div>
             )}
 
+            {invoiceModal.mode === "detail" && (invoiceModal.item.invoiceNo || invoiceModal.item.redFlushInvoiceNo || Boolean(invoiceModal.item.history?.length)) && (
+              <InvoiceHistory key={invoiceModal.item.id + ":" + invoiceModal.item.version}
+                load={() => api.resource<PlatformInvoiceItem>("invoices", invoiceModal.item.id)}
+                download={openEvidencePdf} />
+            )}
             {(invoiceModal.item.invoiceNo ||
               invoiceModal.item.redFlushInvoiceNo ||
               invoiceModal.item.redFlushReason ||
@@ -602,11 +622,20 @@ export function InvoicesSection({
                   </span>
                   <input
                     value={invoiceNoInput}
+                    readOnly={Boolean(requiresAmountCheck(invoiceModal.item))}
                     onChange={(e) => setInvoiceNoInput(e.target.value)}
                     placeholder="请输入税局开具的 20 位电子发票号码"
                     required
                   />
                 </label>
+                {invoiceModal.mode === "redFlush" && (
+                  <label className="form-field mt-12">
+                    <span>实际红冲金额（分，填正数）</span>
+                    <input inputMode="numeric" value={redAmountInput} required
+                      onChange={(event) => setRedAmountInput(event.target.value)} />
+                  </label>
+                )}
+                {!requiresAmountCheck(invoiceModal.item) && (
                 <div className="form-field mt-12">
                   <span>
                     {invoiceModal.mode === "issue" ? (
@@ -623,6 +652,7 @@ export function InvoicesSection({
                     onSelect={setInvoicePdfFile}
                   />
                 </div>
+                )}
               </div>
             )}
 

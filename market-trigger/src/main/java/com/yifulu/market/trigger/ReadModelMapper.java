@@ -19,6 +19,42 @@ final class ReadModelMapper {
     private ReadModelMapper() {
     }
 
+    static ReadResponses.Invoice from(com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest value) {
+        return new ReadResponses.Invoice(
+                value.id(),
+                value.version(),
+                value.ownerId(),
+                value.merchantId(),
+                value.orderId(),
+                value.amountCents(),
+                value.invoiceType(),
+                value.buyerKind(),
+                value.title(),
+                value.taxId(),
+                value.email(),
+                value.bankName(),
+                value.bankAccount(),
+                value.registerAddress(),
+                value.registerPhone(),
+                value.state(),
+                value.invoiceNo(),
+                value.evidenceId(),
+                value.issuedBy(),
+                value.issuedAt(),
+                value.rejectReason(),
+                value.redFlushReason(),
+                value.redFlushInvoiceNo(),
+                value.redFlushEvidenceId(),
+                value.redFlushedBy(),
+                value.redFlushedAt(),
+                value.createdAt(),
+                value.updatedAt(),
+                value.state().equals("RED_FLUSH_PENDING_VERIFICATION")
+                        || (value.state().equals("RED_FLUSHED") && !value.verifiedFullRed()),
+                value.history().stream().map(doc -> new ReadResponses.InvoiceDocument(doc.number(), doc.blueInvoiceNo(),
+                        doc.evidenceId(), doc.amountCents(), doc.registeredAt(), doc.verifiedAt())).toList());
+    }
+
     static ReadResponses.FulfillmentDispatch from(SupplierDispatchView view) {
         var value = view.dispatch();
         return new ReadResponses.FulfillmentDispatch(

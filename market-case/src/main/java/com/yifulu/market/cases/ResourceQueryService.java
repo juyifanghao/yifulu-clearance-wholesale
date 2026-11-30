@@ -54,6 +54,8 @@ public final class ResourceQueryService {
             Class<? extends Aggregate> type = ReadView.of(kind).type();
             Aggregate target = tx.get(type, id);
             access.authorizeResource(tx, actor, target, kind);
+            if (target instanceof InvoiceRequest invoice)
+                return visible.apply(InvoiceDocumentBindings.withArchivedDocuments(tx, caseSupport.codec, invoice));
             if (target instanceof TradeOrder order) {
                 boolean merchantReader = caseSupport.hasMerchantAny(
                         tx,

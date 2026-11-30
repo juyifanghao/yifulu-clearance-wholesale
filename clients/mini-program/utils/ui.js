@@ -177,6 +177,7 @@ const enums = {
     REJECTED: "已驳回",
     RED_FLUSH_REQUIRED: "待红冲",
     RED_FLUSHED: "已红冲",
+    RED_FLUSH_PENDING_VERIFICATION: "红冲金额待核",
   },
   invoiceType: {
     NORMAL: "增值税普通发票",

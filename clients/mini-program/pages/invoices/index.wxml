@@ -65,6 +65,14 @@
         红冲说明：{{item.redFlushReason}}{{item.redFlushInvoiceNo ? '（红字发票号：' + item.redFlushInvoiceNo + '）' : ''}}
       </view>
       <view class="row" style="margin-top:12rpx">
+        <button wx:if="{{!item.historyOpen && (item.invoiceNo || item.redFlushInvoiceNo || item.history.length)}}" class="secondary" size="mini" data-id="{{item.id}}" bindtap="openHistory" disabled="{{busy}}">查看票据历史</button>
+        <view wx:if="{{item.historyOpen}}">
+          <view wx:for="{{item.history}}" wx:for-item="doc" wx:key="archivePosition">
+            <text>{{doc.number === doc.blueInvoiceNo ? '蓝票' : '红票'}} {{doc.number}}</text>
+            <button wx:if="{{doc.evidenceId}}" class="secondary" size="mini" data-evidence-id="{{doc.evidenceId}}" bindtap="openPdf">查看 PDF</button>
+          </view>
+          <text wx:if="{{!item.history.length}}">暂无历史票据</text>
+        </view>
         <button wx:if="{{item.evidenceId}}" class="primary" size="mini" data-evidence-id="{{item.evidenceId}}" bindtap="openPdf" disabled="{{busy}}">
           查看电子发票
         </button>

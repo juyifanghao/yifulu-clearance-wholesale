@@ -176,7 +176,7 @@ public final class CoreVerification {
             query = new QueryFacade(s, db);
             jobs = new ReliabilityJobs(s, pay);
             jobs.attachWechatShipping(wechatShipping);
-            commands = com.yifulu.market.trigger.CommandCatalog.standard(json, merchantCases, listings, inventory, cart,
+            commands = com.yifulu.market.trigger.CommandCatalog.standard(s, merchantCases, listings, inventory, cart,
                     quotations, appointments, checkout, pay, fulfill, after, evidenceCases, reconciliation, identity,
                     authorization, suppliers,
                     invoices, wechatShipping);
@@ -332,7 +332,7 @@ public final class CoreVerification {
         failures.clear();
         test("HTTP_command_response_contracts", f -> {
             for (var command : f.commands.commands()) {
-                CommandContractVerification.verifyType(command.responseType());
+                command.responseTypes().forEach(CommandContractVerification::verifyType);
                 yes(!command.access().isBlank());
             }
             var account = f.identity.register("contract_subject", "ContractPass#1234");
@@ -1788,7 +1788,9 @@ public final class CoreVerification {
             eq(d7.get("paidOrders"), 1L);
             eq(d7.get("paidGmvCents"), recentPay.amountCents());
             eq(d7.get("lowStockItems"), 1L);
-            var d30 = f.query.dashboard(REVIEWER, "platform", null, "30d");
+            var catalog = f.query.dashboard(REVIEWER, "platform", null, "30d");
+            yes(!catalog.containsKey("paidGmvCents"));
+            var d30 = f.query.dashboard(FINANCE, "platform", null, "30d");
             eq(d30.get("paidOrders"), 2L);
             eq(d30.get("paidGmvCents"), oldPay.amountCents() + recentPay.amountCents());
             yes(((Map<?, ?>) d30.get("metricDefinitions")).containsKey("paidGmvCents"));
@@ -2616,7 +2618,7 @@ public final class CoreVerification {
                     new ScalarRequests.InvoiceMarkRedFlushed(req.id(), "BLUE-2026-001", redPdf.id())));
             // 财务登记红冲完成，买家可下载红字发票，无关用户拒绝
             var flushed = f.invoices.markRedFlushed(FINANCE, f.key(),
-                    new ScalarRequests.InvoiceMarkRedFlushed(req.id(), "RED-2026-001", redPdf.id()));
+                    new ScalarRequests.InvoiceMarkRedFlushed(req.id(), "RED-2026-001", redPdf.id(), req.amountCents()));
             eq(flushed.state(), "RED_FLUSHED");
             eq(flushed.redFlushInvoiceNo(), "RED-2026-001");
             eq(flushed.redFlushEvidenceId(), redPdf.id());
@@ -2680,6 +2682,18 @@ public final class CoreVerification {
             eq(f.query.list(SELLER, "invoices", "merchant", f.merchant.id(), null, null).items().size(), 1);
             eq(f.query.list(OTHER, "invoices", "buyer", null, null, null).items().size(), 0);
             reject("NOT_FOUND", () -> f.query.resource(OTHER, "invoices", inv.id()));
+            var detail = router.handle(new com.yifulu.market.api.Transport.Request("GET", "/api/resources/invoices/" + inv.id(),
+                    Map.of(), Map.of("authorization", "Bearer " + buyerSess.token()), "", "127.0.0.1"));
+            eq(detail.status(), 200);
+            var invoiceData = (Map<?, ?>) ((Map<?, ?>) f.json.parse(new String(detail.body(), java.nio.charset.StandardCharsets.UTF_8))).get("data");
+            eq(invoiceData.get("redAmountVerificationRequired"), false);
+            var documentHistory = (List<?>) invoiceData.get("history");
+            eq(documentHistory.size(), 1);
+            var document = (Map<?, ?>) documentHistory.get(0);
+            eq(document.keySet(), Set.of("number", "blueInvoiceNo", "evidenceId", "amountCents", "registeredAt", "verifiedAt"));
+            eq(document.get("number"), "INV-HTTP-001");
+            eq(document.get("evidenceId"), pdf.id());
+            eq(((Number) document.get("amountCents")).longValue(), inv.amountCents());
             // ApiRouter 返回 PDF 二进制与安全下载头
             var dl = router.handle(new com.yifulu.market.api.Transport.Request("GET", "/api/evidence/" + pdf.id(),
                     Map.of(), Map.of("authorization", "Bearer " + buyerSess.token()), "", "127.0.0.1"));
@@ -3336,7 +3350,7 @@ public final class CoreVerification {
                     new ScalarRequests.RefundConfirm(ref.id(), "REF-151-1", ref.amountCents()));
             var redPdf = f.invoicePdf(FINANCE);
             var flushed = f.invoices.markRedFlushed(FINANCE, f.key(),
-                    new ScalarRequests.InvoiceMarkRedFlushed(req1.id(), "RED-151-001", redPdf.id()));
+                    new ScalarRequests.InvoiceMarkRedFlushed(req1.id(), "RED-151-001", redPdf.id(), req1.amountCents()));
             eq(flushed.state(), "RED_FLUSHED");
 
             // 净额 2300 > 0：允许重提开票申请并保留历史红冲审计字段
@@ -5799,7 +5813,7 @@ public final class CoreVerification {
 
             var redPdf = f.invoicePdf(FINANCE);
             f.invoices.markRedFlushed(FINANCE, f.key(),
-                    new ScalarRequests.InvoiceMarkRedFlushed(invReq.id(), "RED-PR55-001", redPdf.id()));
+                    new ScalarRequests.InvoiceMarkRedFlushed(invReq.id(), "RED-PR55-001", redPdf.id(), invReq.amountCents()));
 
             // All obligations terminal -> account deletion succeeds cleanly & soft-deletes InvoiceProfile
             var okDelRes = router.handle(new com.yifulu.market.api.Transport.Request("POST",

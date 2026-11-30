@@ -99,6 +99,7 @@ const INVOICE_STATE_LABELS: Record<string, string> = {
   REJECTED: "开票申请已驳回",
   RED_FLUSH_REQUIRED: "退款待红冲",
   RED_FLUSHED: "已完成红冲",
+  RED_FLUSH_PENDING_VERIFICATION: "红冲金额待核",
 };
 
 const TIMELINE_ACTOR_LABELS: Record<string, string> = {
