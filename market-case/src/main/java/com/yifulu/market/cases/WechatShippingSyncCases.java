@@ -234,6 +234,10 @@ public final class WechatShippingSyncCases {
         }
         var shipments = OrderShipments.list(tx, order);
         boolean allDelivered = goodsDispatched(order) && siblingsSynced(tx, shipments, sync.shipmentId());
+        // A sibling can lose its acknowledgement after the refund transaction queued this final.
+        // Leave it due so a later sweep can reserve it once all siblings are confirmed again.
+        if (sync.finalReportOnly() && !allDelivered)
+            return null;
         boolean splitDelivery = sync.logisticsType() != 4
                 && (sync.reportedSplitDelivery() || !allDelivered || shipments.size() > 1);
         String itemDesc = order.lines().get(0).title();

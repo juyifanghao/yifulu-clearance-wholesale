@@ -41,7 +41,7 @@ class WechatShippingAcknowledgementTest {
     }
 
     // Seed only the WeChat queue entry. Shipment, tracking correction, refund and sweep use real cases.
-    private static WechatShippingSync entry(Fixture f, Shipment parcel) {
+    static WechatShippingSync entry(Fixture f, Shipment parcel) {
         boolean pickup = parcel.method() == DeliveryMethod.PICKUP;
         return new WechatShippingSync(WechatShippingSync.idForShipment(parcel.id()), 0, parcel.ownerId(),
                 parcel.merchantId(), parcel.orderId(), parcel.id(), "pay_" + parcel.orderId(), "test-transaction",
@@ -49,14 +49,14 @@ class WechatShippingAcknowledgementTest {
                 f.time.instant(), null, f.time.instant(), "test-payer");
     }
 
-    private static void insert(Fixture f, WechatShippingSync sync) {
+    static void insert(Fixture f, WechatShippingSync sync) {
         f.db.transact(tx -> {
             tx.save(sync, -1);
             return null;
         });
     }
 
-    private static void refundOne(Fixture f, TradeOrder order) {
+    static void refundOne(Fixture f, TradeOrder order) {
         var after = f.after.open(BUYER, f.key(), new AfterSalesOpen(order.id(), "REFUND_ONLY",
                 Map.of(order.lines().get(0).lineId(), 1), false, "退未交付余量",
                 List.of(f.proof(BUYER, "AFTERSALES").id()), "PRE_RECEIPT", null));
