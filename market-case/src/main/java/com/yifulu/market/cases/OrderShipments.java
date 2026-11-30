@@ -38,7 +38,8 @@ final class OrderShipments {
     }
 
     static AfterSalesCase.ParcelRefundFact captureRefundFact(ReadRepository tx, TradeOrder order, AfterSalesCase after,
-            Instant occurredAt, Map<String, Integer> inTransit, Set<String> pendingLines, Map<String, Map<String, Integer>> booked) {
+            Instant occurredAt, Map<String, Integer> inTransit, Set<String> pendingLines,
+            Map<String, Map<String, Integer>> booked) {
         var lines = new HashSet<>(inTransit.keySet());
         lines.addAll(pendingLines);
         var byLine = new TreeMap<String, Set<String>>();
@@ -70,7 +71,8 @@ final class OrderShipments {
         return new AfterSalesCase.ParcelRefundFact(occurredAt, inTransit, byLine, unordered, booked);
     }
 
-    static TransitRefundBalance refundBalance(ReadRepository tx, Codec codec, TradeOrder order, List<Shipment> shipments,
+    static TransitRefundBalance refundBalance(ReadRepository tx, Codec codec, TradeOrder order,
+            List<Shipment> shipments,
             String line) {
         int total = order.refundBudget().inTransitRefundedQty().getOrDefault(line, 0);
         int missing = total;
@@ -146,10 +148,12 @@ final class OrderShipments {
                 Instant confirmed = refund.get().confirmedAt();
                 // Old codecs can substitute local confirmation for an absent channel time.
                 Instant prior = at != null && at.equals(confirmed) && after.createdAt().isBefore(at)
-                        ? after.createdAt() : at;
+                        ? after.createdAt()
+                        : at;
                 for (String id : ids) {
                     Instant sent = created.get(id);
-                    if (sent != null && (at != null && sent.isAfter(at) || confirmed != null && sent.isAfter(confirmed)))
+                    if (sent != null
+                            && (at != null && sent.isAfter(at) || confirmed != null && sent.isAfter(confirmed)))
                         continue;
                     possible.add(id);
                     if (sent != null && prior != null && sent.isBefore(prior)

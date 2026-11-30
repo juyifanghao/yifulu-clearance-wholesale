@@ -464,7 +464,8 @@ public final class ResourceQueryService {
                 var active = openCasesByOrder.computeIfAbsent(order.id(),
                         id -> AfterSalesCases.listOpenCasesForOrder(tx, sourceOrder));
                 for (String line : order.refundBudget().pendingAttribution().get(as.id()).keySet())
-                    options.put(line, HistoricalRefundAllocation.options(tx, caseSupport.codec, order, line, shipments, active, as.id()));
+                    options.put(line, HistoricalRefundAllocation.options(tx, caseSupport.codec, order, line, shipments,
+                            active, as.id()));
             }
             row.put("_refundSourceOptions", options);
             if (independentReviewer && !order.refundBudget().inTransitRefundedQty().isEmpty()) {
@@ -474,7 +475,8 @@ public final class ResourceQueryService {
                             id -> OrderShipments.list(tx, sourceOrder));
                     var byLine = new TreeMap<String, TransitRefundBalance>();
                     for (String line : sourceOrder.refundBudget().inTransitRefundedQty().keySet())
-                        byLine.put(line, OrderShipments.refundBalance(tx, caseSupport.codec, sourceOrder, shipments, line));
+                        byLine.put(line,
+                                OrderShipments.refundBalance(tx, caseSupport.codec, sourceOrder, shipments, line));
                     return byLine;
                 });
                 var proven = new TreeMap<String, Map<String, Integer>>();

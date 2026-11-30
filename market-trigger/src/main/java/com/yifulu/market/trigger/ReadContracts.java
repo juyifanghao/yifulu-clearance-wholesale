@@ -170,7 +170,8 @@ public final class ReadContracts {
                 .add(TEXTS, "evidenceIds")
                 .add(TIME, "createdAt reviewDeadline").add(list(TIMELINE_ENTRY), "timeline");
         if (!buyer) {
-            columns.add(dictionary(dictionary(INTEGER)), "_refundSourceOptions _historicalShipmentOptions _historicalShipmentEvidenceOptions");
+            columns.add(dictionary(dictionary(INTEGER)),
+                    "_refundSourceOptions _historicalShipmentOptions _historicalShipmentEvidenceOptions");
             var stockReview = fields().add(TEXT, "stockId").add(INTEGER, "version onHand reserved releaseLimit")
                     .add(FLAG, "countRequired").add(TEXTS, "pendingOrders").build();
             columns.add(dictionary(stockReview), "_legacyStockReviews");

@@ -35,10 +35,12 @@ public record AfterSalesCase(String id, long version, String ownerId, String mer
     }
     public AfterSalesCase(String id, long version, String ownerId, String merchantId, String orderId, String type,
             RefundBudget.Allocation allocation, String reason, List<String> evidenceIds, String state,
-            String decisionReason, String returnCarrier, String returnTracking, Instant createdAt, Instant reviewDeadline,
+            String decisionReason, String returnCarrier, String returnTracking, Instant createdAt,
+            Instant reviewDeadline,
             List<TimelineEntry> timeline, RefundTarget refundTarget, boolean legacyRestockSource) {
         this(id, version, ownerId, merchantId, orderId, type, allocation, reason, evidenceIds, state, decisionReason,
-                returnCarrier, returnTracking, createdAt, reviewDeadline, timeline, refundTarget, legacyRestockSource, null, Map.of());
+                returnCarrier, returnTracking, createdAt, reviewDeadline, timeline, refundTarget, legacyRestockSource,
+                null, Map.of());
     }
     public AfterSalesCase(String id, long version, String ownerId, String merchantId, String orderId, String type,
             RefundBudget.Allocation allocation, String reason, List<String> evidenceIds, String state,
@@ -95,7 +97,8 @@ public record AfterSalesCase(String id, long version, String ownerId, String mer
         require(state.equals("REFUNDED"), "INVALID_AFTERSALES_STATE");
         return new AfterSalesCase(id, version + 1, ownerId, merchantId, orderId, type, allocation, reason, evidenceIds,
                 state, decisionReason, returnCarrier, returnTracking, createdAt, reviewDeadline, timeline,
-                refundTarget, legacyRestockSource, parcelRefundFact, addParcel(reviewedParcels, parcel, line, quantity));
+                refundTarget, legacyRestockSource, parcelRefundFact,
+                addParcel(reviewedParcels, parcel, line, quantity));
     }
     public AfterSalesCase {
         reviewedParcels = immutableQuantities(reviewedParcels);
@@ -123,7 +126,8 @@ public record AfterSalesCase(String id, long version, String ownerId, String mer
     private AfterSalesCase copy(String status, String note, String carrier, String tracking, Instant deadline,
             TimelineEntry entry) {
         return new AfterSalesCase(id, version + 1, ownerId, merchantId, orderId, type, allocation, reason, evidenceIds,
-                status, note, carrier, tracking, createdAt, deadline, append(entry), refundTarget, legacyRestockSource, parcelRefundFact, reviewedParcels);
+                status, note, carrier, tracking, createdAt, deadline, append(entry), refundTarget, legacyRestockSource,
+                parcelRefundFact, reviewedParcels);
     }
     public AfterSalesCase review(boolean approved, String note, Instant appealDeadline) {
         return review(approved, note, appealDeadline, null);

@@ -47,7 +47,8 @@ class HistoricalShipmentRefundTest {
         f.after.review(SELLER, f.key(), new AfterSalesReview(after.id(), true, "同意"));
         var refund = f.after.requestRefund(SELLER, f.key(), new AfterSalesId(after.id()));
         f.after.confirmRefund(FINANCE, f.key(),
-                new RefundConfirm(refund.id(), "HIST-" + f.key(), refund.amountCents(), delayedFact ? occurredAt : null));
+                new RefundConfirm(refund.id(), "HIST-" + f.key(), refund.amountCents(),
+                        delayedFact ? occurredAt : null));
         removeParcelAttribution(f, second.id());
         return new History(f.get(TradeOrder.class, order.id()), line, otherLine, first, second, after.id());
     }
@@ -147,7 +148,8 @@ class HistoricalShipmentRefundTest {
     void absentCreationEventsRequireTwoIndependentDocumentsAndCannotOverrideKnownTransactionOrder() {
         class HistoricalStore extends MemoryUnitOfWork {
             void omitDispatchEvents() {
-                data.values().removeIf(row -> row instanceof OutboxEvent event && event.eventType().equals("GoodsShipped"));
+                data.values()
+                        .removeIf(row -> row instanceof OutboxEvent event && event.eventType().equals("GoodsShipped"));
             }
         }
         var db = new HistoricalStore();
@@ -157,7 +159,8 @@ class HistoricalShipmentRefundTest {
             var later = f.fulfill.ship(SELLER, f.key(), new Ship(h.order().id(), Map.of(h.line(), 1),
                     "顺丰", "SAME-TICK-LATER", "", null));
             db.omitDispatchEvents();
-            var page = f.query.list(SUPPORT, "aftersales", "platform", null, null, null, "REFUNDED", h.order().id(), true);
+            var page = f.query.list(SUPPORT, "aftersales", "platform", null, null, null, "REFUNDED", h.order().id(),
+                    true);
             var row = (Map<?, ?>) page.items().get(0);
             assertEquals(Map.of(h.line(), Map.of(h.first().id(), 1, h.second().id(), 1)),
                     row.get("_historicalShipmentEvidenceOptions"));
@@ -169,7 +172,8 @@ class HistoricalShipmentRefundTest {
             var wrongPurpose = f.proof(SUPPORT, "PRODUCT").id();
             String parcel = h.first().id();
             var without = new AttributeHistoricalRefund(parcel, h.line(), 1, "核对文件", h.afterId(), receipt, null);
-            reject("HISTORICAL_REFUND_EVIDENCE_REQUIRED", () -> f.fulfill.attributeHistoricalRefund(SUPPORT, f.key(), without));
+            reject("HISTORICAL_REFUND_EVIDENCE_REQUIRED",
+                    () -> f.fulfill.attributeHistoricalRefund(SUPPORT, f.key(), without));
             for (String invalid : List.of(sameBytes, foreign, wrongPurpose))
                 reject("INVALID_ATTRIBUTION_EVIDENCE", () -> f.fulfill.attributeHistoricalRefund(SUPPORT, f.key(),
                         new AttributeHistoricalRefund(parcel, h.line(), 1, "附件", h.afterId(), receipt, invalid)));
@@ -237,23 +241,29 @@ class HistoricalShipmentRefundTest {
                     var before = f.get(TradeOrder.class, order.id());
                     var instructions = new ArrayList<AttributeHistoricalRefund>();
                     if (firstMissing)
-                        instructions.add(new AttributeHistoricalRefund(d.id(), line, 1, "第一笔原运单", first.id(), null, null));
+                        instructions
+                                .add(new AttributeHistoricalRefund(d.id(), line, 1, "第一笔原运单", first.id(), null, null));
                     instructions.add(new AttributeHistoricalRefund(b.id(), line, 1, "第二笔原运单", second.id(), null, null));
                     if (newestFirst)
                         Collections.reverse(instructions);
                     for (var unrelated : List.of(received, unshipped, first))
-                        reject("HISTORICAL_REFUND_QUANTITY_EXCEEDED", () -> f.fulfill.attributeHistoricalRefund(SUPPORT, f.key(),
-                                new AttributeHistoricalRefund(b.id(), line, 1, "不能错用其他退款", unrelated.id(), null, null)));
-                    reject("HISTORICAL_REFUND_QUANTITY_EXCEEDED", () -> f.fulfill.attributeHistoricalRefund(SUPPORT, f.key(),
-                            new AttributeHistoricalRefund(c.id(), line, 1, "后生成的包裹", second.id(), null, null)));
+                        reject("HISTORICAL_REFUND_QUANTITY_EXCEEDED",
+                                () -> f.fulfill.attributeHistoricalRefund(SUPPORT, f.key(),
+                                        new AttributeHistoricalRefund(b.id(), line, 1, "不能错用其他退款", unrelated.id(), null,
+                                                null)));
+                    reject("HISTORICAL_REFUND_QUANTITY_EXCEEDED",
+                            () -> f.fulfill.attributeHistoricalRefund(SUPPORT, f.key(),
+                                    new AttributeHistoricalRefund(c.id(), line, 1, "后生成的包裹", second.id(), null, null)));
                     if (!firstMissing)
-                        reject("HISTORICAL_REFUND_QUANTITY_EXCEEDED", () -> f.fulfill.attributeHistoricalRefund(SUPPORT, f.key(),
-                                new AttributeHistoricalRefund(d.id(), line, 1, "已归属", first.id(), null, null)));
+                        reject("HISTORICAL_REFUND_QUANTITY_EXCEEDED",
+                                () -> f.fulfill.attributeHistoricalRefund(SUPPORT, f.key(),
+                                        new AttributeHistoricalRefund(d.id(), line, 1, "已归属", first.id(), null, null)));
                     for (var cmd : instructions)
                         f.fulfill.attributeHistoricalRefund(SUPPORT, f.key(), cmd);
                     assertEquals(before, f.get(TradeOrder.class, order.id()));
                     assertEquals(1, f.get(Shipment.class, b.id()).inTransitRefunded().get(line));
-                    assertEquals(firstMissing ? 1 : 0, f.get(Shipment.class, d.id()).inTransitRefunded().getOrDefault(line, 0));
+                    assertEquals(firstMissing ? 1 : 0,
+                            f.get(Shipment.class, d.id()).inTransitRefunded().getOrDefault(line, 0));
                 }
             }
         }
@@ -283,7 +293,8 @@ class HistoricalShipmentRefundTest {
             var wx = new com.yifulu.market.cases.WechatPaymentCases(f.s, pay, f.after, port);
             var payment = history.payment();
             port.fact = WechatVerification.fact(f, payment);
-            port.refund = new com.yifulu.market.domain.payment.adapter.port.WechatPayPort.RefundFact(payment.merchantId(),
+            port.refund = new com.yifulu.market.domain.payment.adapter.port.WechatPayPort.RefundFact(
+                    payment.merchantId(),
                     payment.payeeRef(), port.fact.outTradeNo(), f.s.security.hash(refund.id()).substring(0, 32),
                     port.fact.transactionId(), "WX-" + refund.id(), payment.amountCents(), refund.amountCents(),
                     "CNY", "SUCCESS", f.time.instant());

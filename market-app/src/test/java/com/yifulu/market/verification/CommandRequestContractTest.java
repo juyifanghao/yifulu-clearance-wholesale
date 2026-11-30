@@ -246,7 +246,8 @@ class CommandRequestContractTest {
             fields.put("afterSalesId", history.afterId());
             fields.put("refundReceiptEvidenceId", "another-refund-document");
             fields.put("carrierEvidenceId", "another-carrier-document");
-            assertEquals("IDEMPOTENCY_CONFLICT", http.post(route, SUPPORT, key, f.json.encode(fields), 409).get("code"));
+            assertEquals("IDEMPOTENCY_CONFLICT",
+                    http.post(route, SUPPORT, key, f.json.encode(fields), 409).get("code"));
             assertEquals(receipt, f.get(CommandReceipt.class, id));
         }
     }

@@ -15,7 +15,8 @@ import static com.yifulu.market.types.BusinessException.require;
 /** Derive only quantities that must belong to a source in every possible allocation. */
 record HistoricalRefundAllocation(RefundFulfillmentAllocation fulfillment, Map<String, Map<String, Integer>> parcels,
         Map<String, RefundBudget.PendingLine> pending) {
-    static HistoricalRefundAllocation plan(ReadRepository tx, Codec codec, TradeOrder order, AfterSalesCase after, List<Shipment> shipments,
+    static HistoricalRefundAllocation plan(ReadRepository tx, Codec codec, TradeOrder order, AfterSalesCase after,
+            List<Shipment> shipments,
             List<AfterSalesCase> active) {
         var unshipped = new TreeMap<String, Integer>();
         var transit = new TreeMap<String, Integer>();
@@ -49,10 +50,13 @@ record HistoricalRefundAllocation(RefundFulfillmentAllocation fulfillment, Map<S
                 parcels, pending);
     }
 
-    static Map<String, Integer> options(ReadRepository tx, Codec codec, TradeOrder order, String line, List<Shipment> shipments,
+    static Map<String, Integer> options(ReadRepository tx, Codec codec, TradeOrder order, String line,
+            List<Shipment> shipments,
             List<AfterSalesCase> active, String caseId) {
         var pending = order.refundBudget().pendingAttribution().getOrDefault(caseId, Map.of()).get(line);
-        return pending == null ? Map.of() : capacity(tx, codec, order, line, shipments, active, caseId).options(pending);
+        return pending == null
+                ? Map.of()
+                : capacity(tx, codec, order, line, shipments, active, caseId).options(pending);
     }
 
     static Map<String, Integer> physical(TradeOrder order, String line, List<Shipment> shipments) {
@@ -84,7 +88,8 @@ record HistoricalRefundAllocation(RefundFulfillmentAllocation fulfillment, Map<S
 
     /** An unassigned old transit refund consumes one unit across its parcels, just as an
      * active pickup hold consumes one unit across unshipped goods and ready parcels. */
-    static RefundSourceCapacity capacity(ReadRepository tx, Codec codec, TradeOrder order, String line, List<Shipment> shipments,
+    static RefundSourceCapacity capacity(ReadRepository tx, Codec codec, TradeOrder order, String line,
+            List<Shipment> shipments,
             List<AfterSalesCase> active, String caseId) {
         var claims = new ArrayList<RefundBudget.PendingLine>();
         var transit = OrderShipments.refundBalance(tx, codec, order, shipments, line);

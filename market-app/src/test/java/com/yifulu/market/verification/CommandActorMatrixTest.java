@@ -626,7 +626,8 @@ class CommandActorMatrixTest {
             var history = HistoricalShipmentRefundTest.prepare(s.f, true);
             var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
             for (var entry : Map.of("platform", SUPPORT, "buyer", BUYER, "merchant", SELLER).entrySet()) {
-                var query = Map.of("scope", entry.getKey(), "view", "aftersales", "merchantId", history.order().merchantId(),
+                var query = Map.of("scope", entry.getKey(), "view", "aftersales", "merchantId",
+                        history.order().merchantId(),
                         "orderId", history.order().id(), "enrich", "true");
                 var response = s.router.handle(s.as(new Request("GET", "/api/query", query, Map.of(), "", "local"),
                         entry.getValue()));

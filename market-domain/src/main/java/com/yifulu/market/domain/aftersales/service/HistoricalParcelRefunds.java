@@ -12,7 +12,8 @@ public final class HistoricalParcelRefunds {
     public record Claim(String caseId, int quantity, boolean mixedPools, Map<String, Integer> booked,
             Set<String> possible, Set<String> proven, Map<String, Integer> reviewed) {}
 
-    private HistoricalParcelRefunds() {}
+    private HistoricalParcelRefunds() {
+    }
 
     public static TransitRefundBalance balance(int missing, Map<String, Integer> remaining,
             Map<String, Integer> attributed, List<Claim> cases) {

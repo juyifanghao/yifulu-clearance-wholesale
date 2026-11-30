@@ -7,7 +7,8 @@ import static com.yifulu.market.types.BusinessException.require;
 public record TransitRefundBalance(int unassigned, Map<String, Integer> remainingByShipment,
         Map<String, Map<String, Integer>> proven, Map<String, Map<String, Integer>> possible, boolean unknown) {
     public TransitRefundBalance {
-        require(unassigned >= 0 && unassigned <= remainingByShipment.values().stream().mapToLong(Integer::longValue).sum(),
+        require(unassigned >= 0
+                && unassigned <= remainingByShipment.values().stream().mapToLong(Integer::longValue).sum(),
                 "INCONSISTENT_SHIPMENT_REFUND");
         remainingByShipment = Map.copyOf(remainingByShipment);
         proven = Map.copyOf(proven);

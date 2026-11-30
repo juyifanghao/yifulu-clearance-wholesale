@@ -295,7 +295,8 @@ public final class FulfillmentCases {
                         for (var delta : result.delta().entrySet()) {
                             if (delta.getValue() <= 0)
                                 continue;
-                            var history = OrderShipments.refundBalance(tx, caseSupport.codec, order, shipments, delta.getKey());
+                            var history = OrderShipments.refundBalance(tx, caseSupport.codec, order, shipments,
+                                    delta.getKey());
                             history.requireIdentifiable(old.id());
                             if (history.unassigned() > 0 && old.id().equals(history.soleShipmentId())) {
                                 attribution.put(delta.getKey(), history.unassigned());
@@ -319,72 +320,80 @@ public final class FulfillmentCases {
 
     public Shipment attributeHistoricalRefund(Actor operator, String key,
             ScalarRequests.AttributeHistoricalRefund command) {
-        return caseSupport.write(operator, "AttributeHistoricalRefund", key, command.fingerprintFields(), Shipment.class, tx -> {
-            caseSupport.platform(tx, operator, "platform.aftersales.decide");
-            var shipment = tx.get(Shipment.class, command.shipmentId());
-            require(!shipment.ownerId().equals(operator.userId()) &&
-                    !caseSupport.isMerchantMember(tx, operator, shipment.merchantId()), "SELF_ARBITRATION_FORBIDDEN");
-        }, tx -> {
-            var peek = tx.get(Shipment.class, command.shipmentId());
-            var order = tx.getForUpdate(TradeOrder.class, peek.orderId());
-            var shipment = tx.getForUpdate(Shipment.class, peek.id());
-            var line = order.line(command.lineId());
-            int quantity = Checks.qty(command.quantity());
-            String reason = Checks.text(command.reason(), "ATTRIBUTION_REASON", 500);
-            var history = OrderShipments.refundBalance(tx, caseSupport.codec, order, OrderShipments.list(tx, order), line.lineId());
-            String caseId = command.afterSalesId();
-            if (caseId == null) {
-                var eligible = history.proven().entrySet().stream()
-                        .filter(entry -> entry.getValue().getOrDefault(shipment.id(), 0) >= quantity).toList();
-                require(!eligible.isEmpty(), "HISTORICAL_REFUND_QUANTITY_EXCEEDED");
-                require(eligible.size() == 1, "HISTORICAL_REFUND_CASE_REQUIRED");
-                caseId = eligible.get(0).getKey();
-            }
-            require(quantity <= history.possible().getOrDefault(caseId, Map.of()).getOrDefault(shipment.id(), 0),
-                    "HISTORICAL_REFUND_QUANTITY_EXCEEDED");
-            var after = tx.getForUpdate(AfterSalesCase.class, caseId);
-            var refund = tx.get(com.yifulu.market.domain.payment.model.aggregate.RefundOrder.class, "refund_" + caseId);
-            require(after.id().equals(refund.afterSalesId()) && refund.state().equals("SUCCEEDED")
-                    && order.id().equals(refund.orderId()) && order.ownerId().equals(refund.ownerId())
-                    && order.merchantId().equals(refund.merchantId()), "REFUND_FACT_MISMATCH");
-            boolean documents = quantity > history.proven().getOrDefault(caseId, Map.of()).getOrDefault(shipment.id(), 0)
-                    || command.refundReceiptEvidenceId() != null || command.carrierEvidenceId() != null;
-            var audit = new TreeMap<String, Object>();
-            audit.put("afterSalesId", caseId);
-            audit.put("refundId", refund.id());
-            audit.put("providerRefundNo", refund.providerRefundNo());
-            audit.put("providerRefundedAt", refund.providerRefundedAt());
-            audit.put("shipmentId", shipment.id());
-            audit.put("orderId", order.id());
-            audit.put("lineId", line.lineId());
-            audit.put("quantity", quantity);
-            audit.put("remainingUnassigned", history.unassigned() - quantity);
-            if (documents) {
-                require(command.afterSalesId() != null && command.refundReceiptEvidenceId() != null
-                        && command.carrierEvidenceId() != null, "HISTORICAL_REFUND_EVIDENCE_REQUIRED");
-                var receipt = historicalEvidence(tx, operator, command.refundReceiptEvidenceId());
-                var carrier = historicalEvidence(tx, operator, command.carrierEvidenceId());
-                require(!receipt.sha256().equals(carrier.sha256()), "INVALID_ATTRIBUTION_EVIDENCE");
-                // A channel receipt can cover several parcels; a waybill can support several cases on its parcel.
-                tx.claim("historicalRefundReceipt", receipt.sha256(), caseId);
-                tx.claim("historicalRefundWaybill", carrier.sha256(), shipment.id());
-                audit.put("refundReceiptEvidenceId", receipt.id());
-                audit.put("carrierEvidenceId", carrier.id());
-                audit.put("carrier", shipment.carrier());
-                audit.put("trackingNo", shipment.trackingNo());
-            }
-            tx.save(after.reviewHistoricalParcel(shipment.id(), line.lineId(), quantity), after.version());
-            var updated = shipment.refundInTransit(Map.of(line.lineId(), quantity));
-            tx.save(updated, shipment.version());
-            caseSupport.recordReview(tx, operator, order.merchantId(), "Shipment", shipment.id(), updated.version(),
-                    "HISTORICAL_REFUND_ATTRIBUTED", reason, audit);
-            caseSupport.emit(tx, operator, "HistoricalShipmentRefundAttributed", updated);
-            return updated;
-        });
+        return caseSupport.write(operator, "AttributeHistoricalRefund", key, command.fingerprintFields(),
+                Shipment.class, tx -> {
+                    caseSupport.platform(tx, operator, "platform.aftersales.decide");
+                    var shipment = tx.get(Shipment.class, command.shipmentId());
+                    require(!shipment.ownerId().equals(operator.userId()) &&
+                            !caseSupport.isMerchantMember(tx, operator, shipment.merchantId()),
+                            "SELF_ARBITRATION_FORBIDDEN");
+                }, tx -> {
+                    var peek = tx.get(Shipment.class, command.shipmentId());
+                    var order = tx.getForUpdate(TradeOrder.class, peek.orderId());
+                    var shipment = tx.getForUpdate(Shipment.class, peek.id());
+                    var line = order.line(command.lineId());
+                    int quantity = Checks.qty(command.quantity());
+                    String reason = Checks.text(command.reason(), "ATTRIBUTION_REASON", 500);
+                    var history = OrderShipments.refundBalance(tx, caseSupport.codec, order,
+                            OrderShipments.list(tx, order), line.lineId());
+                    String caseId = command.afterSalesId();
+                    if (caseId == null) {
+                        var eligible = history.proven().entrySet().stream()
+                                .filter(entry -> entry.getValue().getOrDefault(shipment.id(), 0) >= quantity).toList();
+                        require(!eligible.isEmpty(), "HISTORICAL_REFUND_QUANTITY_EXCEEDED");
+                        require(eligible.size() == 1, "HISTORICAL_REFUND_CASE_REQUIRED");
+                        caseId = eligible.get(0).getKey();
+                    }
+                    require(quantity <= history.possible().getOrDefault(caseId, Map.of()).getOrDefault(shipment.id(),
+                            0),
+                            "HISTORICAL_REFUND_QUANTITY_EXCEEDED");
+                    var after = tx.getForUpdate(AfterSalesCase.class, caseId);
+                    var refund = tx.get(com.yifulu.market.domain.payment.model.aggregate.RefundOrder.class,
+                            "refund_" + caseId);
+                    require(after.id().equals(refund.afterSalesId()) && refund.state().equals("SUCCEEDED")
+                            && order.id().equals(refund.orderId()) && order.ownerId().equals(refund.ownerId())
+                            && order.merchantId().equals(refund.merchantId()), "REFUND_FACT_MISMATCH");
+                    boolean documents = quantity > history.proven().getOrDefault(caseId, Map.of())
+                            .getOrDefault(shipment.id(), 0)
+                            || command.refundReceiptEvidenceId() != null || command.carrierEvidenceId() != null;
+                    var audit = new TreeMap<String, Object>();
+                    audit.put("afterSalesId", caseId);
+                    audit.put("refundId", refund.id());
+                    audit.put("providerRefundNo", refund.providerRefundNo());
+                    audit.put("providerRefundedAt", refund.providerRefundedAt());
+                    audit.put("shipmentId", shipment.id());
+                    audit.put("orderId", order.id());
+                    audit.put("lineId", line.lineId());
+                    audit.put("quantity", quantity);
+                    audit.put("remainingUnassigned", history.unassigned() - quantity);
+                    if (documents) {
+                        require(command.afterSalesId() != null && command.refundReceiptEvidenceId() != null
+                                && command.carrierEvidenceId() != null, "HISTORICAL_REFUND_EVIDENCE_REQUIRED");
+                        var receipt = historicalEvidence(tx, operator, command.refundReceiptEvidenceId());
+                        var carrier = historicalEvidence(tx, operator, command.carrierEvidenceId());
+                        require(!receipt.sha256().equals(carrier.sha256()), "INVALID_ATTRIBUTION_EVIDENCE");
+                        // A channel receipt can cover several parcels; a waybill can support several cases on its parcel.
+                        tx.claim("historicalRefundReceipt", receipt.sha256(), caseId);
+                        tx.claim("historicalRefundWaybill", carrier.sha256(), shipment.id());
+                        audit.put("refundReceiptEvidenceId", receipt.id());
+                        audit.put("carrierEvidenceId", carrier.id());
+                        audit.put("carrier", shipment.carrier());
+                        audit.put("trackingNo", shipment.trackingNo());
+                    }
+                    tx.save(after.reviewHistoricalParcel(shipment.id(), line.lineId(), quantity), after.version());
+                    var updated = shipment.refundInTransit(Map.of(line.lineId(), quantity));
+                    tx.save(updated, shipment.version());
+                    caseSupport.recordReview(tx, operator, order.merchantId(), "Shipment", shipment.id(),
+                            updated.version(),
+                            "HISTORICAL_REFUND_ATTRIBUTED", reason, audit);
+                    caseSupport.emit(tx, operator, "HistoricalShipmentRefundAttributed", updated);
+                    return updated;
+                });
     }
 
     private static Evidence historicalEvidence(ReadRepository tx, Actor reviewer, String id) {
-        var evidence = tx.find(Evidence.class, id).orElseThrow(() -> new BusinessException("INVALID_ATTRIBUTION_EVIDENCE"));
+        var evidence = tx.find(Evidence.class, id)
+                .orElseThrow(() -> new BusinessException("INVALID_ATTRIBUTION_EVIDENCE"));
         require(evidence.ownerId().equals(reviewer.userId()) && evidence.purpose().equals("AFTERSALES"),
                 "INVALID_ATTRIBUTION_EVIDENCE");
         return evidence;

@@ -43,7 +43,9 @@ public record Shipment(String id, long version, String ownerId, String merchantI
     public record Receipt(Shipment shipment, Map<String, Integer> delta) {}
     public Shipment {
         require(method != null, "INVALID_DELIVERY");
-        refundCasesBeforeDispatch = refundCasesBeforeDispatch == null ? Set.of() : Set.copyOf(refundCasesBeforeDispatch);
+        refundCasesBeforeDispatch = refundCasesBeforeDispatch == null
+                ? Set.of()
+                : Set.copyOf(refundCasesBeforeDispatch);
         quantities = Map.copyOf(quantities);
         received = Map.copyOf(received);
         inTransitRefunded = inTransitRefunded == null ? Map.of() : Map.copyOf(inTransitRefunded);
@@ -104,7 +106,8 @@ public record Shipment(String id, long version, String ownerId, String merchantI
                 carrier, trackingNo, pickupLocation, pickupExpiresAt, pickupHash,
                 done ? "RECEIVED" : "PARTIALLY_RECEIVED",
                 fulfillmentMode, supplierId, dispatchId, trackingSource, carrierCode, externalShipmentNo,
-                trackingCorrectionCount, previousCarrier, previousTrackingNo, inTransitRefunded, refundCasesBeforeDispatch), delta);
+                trackingCorrectionCount, previousCarrier, previousTrackingNo, inTransitRefunded,
+                refundCasesBeforeDispatch), delta);
     }
     public Shipment refundInTransit(Map<String, Integer> delta) {
         require(method == DeliveryMethod.SHIP, "INVALID_REFUND_SHIPMENT");
@@ -143,7 +146,8 @@ public record Shipment(String id, long version, String ownerId, String merchantI
         return new Shipment(id, version + 1, ownerId, merchantId, orderId, method, quantities, next, carrier,
                 trackingNo, pickupLocation, pickupExpiresAt, pickupHash, next.equals(quantities) ? "RECEIVED" : "READY",
                 fulfillmentMode, supplierId, dispatchId, trackingSource, carrierCode, externalShipmentNo,
-                trackingCorrectionCount, previousCarrier, previousTrackingNo, inTransitRefunded, refundCasesBeforeDispatch);
+                trackingCorrectionCount, previousCarrier, previousTrackingNo, inTransitRefunded,
+                refundCasesBeforeDispatch);
     }
     public Shipment extendPickup(Instant expiresAt, Instant now) {
         require(method == DeliveryMethod.PICKUP && state.equals("READY"), "PICKUP_ALREADY_USED_OR_UNAVAILABLE");
@@ -180,13 +184,15 @@ public record Shipment(String id, long version, String ownerId, String merchantI
             return new Shipment(id, version + 1, ownerId, merchantId, orderId, method, quantities, received,
                     carrier, trackingNo, pickupLocation, pickupExpiresAt, "", "CANCELLED",
                     fulfillmentMode, supplierId, dispatchId, trackingSource, carrierCode, externalShipmentNo,
-                    trackingCorrectionCount, previousCarrier, previousTrackingNo, inTransitRefunded, refundCasesBeforeDispatch);
+                    trackingCorrectionCount, previousCarrier, previousTrackingNo, inTransitRefunded,
+                    refundCasesBeforeDispatch);
         }
         return new Shipment(id, version + 1, ownerId, merchantId, orderId, method, nextQty, received,
                 carrier, trackingNo, pickupLocation, pickupExpiresAt, pickupHash,
                 nextQty.equals(received) ? "RECEIVED" : "READY",
                 fulfillmentMode, supplierId, dispatchId, trackingSource, carrierCode, externalShipmentNo,
-                trackingCorrectionCount, previousCarrier, previousTrackingNo, inTransitRefunded, refundCasesBeforeDispatch);
+                trackingCorrectionCount, previousCarrier, previousTrackingNo, inTransitRefunded,
+                refundCasesBeforeDispatch);
     }
     /** 买家签收前最多允许更正一次物流单号并保留原单号快照。 */
     public Shipment correctTracking(String newCarrier, String newCarrierCode, String newTrackingNo) {
