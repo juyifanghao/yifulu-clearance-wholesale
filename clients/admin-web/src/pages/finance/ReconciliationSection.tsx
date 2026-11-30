@@ -16,6 +16,7 @@ import {
 } from "../../components/ui";
 import {
   formatShanghaiDateTime,
+  parseShanghaiInputTime,
   humanizeReconciliationMismatch,
 } from "../../constants/domainLabels";
 
@@ -47,6 +48,42 @@ const formatPeriodWindow = (
   if (!periodStart || !periodEnd) return "全量历史快照";
   return `${formatShanghaiDateTime(periodStart)} ~ ${formatShanghaiDateTime(periodEnd)}`;
 };
+
+function LedgerReference({ mismatch }: { mismatch: string }) {
+  const separator = mismatch.indexOf(":");
+  const category = mismatch.slice(0, separator);
+  const id = mismatch.slice(separator + 1);
+  const isPayment = category === "AMOUNT_MISMATCH" || category === "EXTERNAL_MISSING";
+  const isRefund = category === "REFUND_AMOUNT_MISMATCH" || category === "EXTERNAL_REFUND_MISSING";
+  const [details, setDetails] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+
+  async function load() {
+    setBusy(true);
+    try {
+      if (isRefund) {
+        const refund = await api.resource<PlatformRefundItem>("refunds", id);
+        setDetails([`订单 ${refund.orderId}`, `支付单 ${refund.paymentId}`,
+          `退款流水 ${refund.providerRefundNo || "未登记"}`, `本地退款金额 ${refund.amountCents} 分`]);
+      } else {
+        const payment = await api.resource<PlatformPaymentItem>("payments", id);
+        setDetails([`订单 ${payment.orderId}`, `支付流水 ${payment.providerTradeNo || "未登记"}`,
+          `本地支付金额 ${payment.amountCents} 分`, `当前累计退款 ${payment.refundedCents} 分`]);
+      }
+    } catch (cause) {
+      setDetails([cause instanceof Error ? cause.message : "流水读取失败"]);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <div>
+    <code>{mismatch}</code>
+    {(isPayment || isRefund) && <button type="button" className="link-button" disabled={busy}
+      onClick={() => void load()}>查看当前账务流水</button>}
+    {details.map((detail) => <p key={detail}>{detail}</p>)}
+  </div>;
+}
 
 export function ReconciliationSection({
   reconciliations,
@@ -270,6 +307,7 @@ export function ReconciliationSection({
                           tone={parsed.tone === "red" ? "red" : "orange"}
                         />
                         <p>{parsed.detail}</p>
+                        <LedgerReference key={detailRecon.id + raw} mismatch={raw} />
                       </div>
                     );
                   })}
@@ -339,8 +377,8 @@ export function ReconcileStatementModal({
   const prefillReconcileFromSucceeded = () => {
     if (!reconMerchantId) return;
     const hasWindow = Boolean(reconPeriodStart && reconPeriodEnd);
-    const startMs = hasWindow ? Date.parse(reconPeriodStart) : Number.NaN;
-    const endMs = hasWindow ? Date.parse(reconPeriodEnd) : Number.NaN;
+    const startMs = hasWindow ? parseShanghaiInputTime(reconPeriodStart) : Number.NaN;
+    const endMs = hasWindow ? parseShanghaiInputTime(reconPeriodEnd) : Number.NaN;
     if (
       (reconPeriodStart && !reconPeriodEnd) ||
       (!reconPeriodStart && reconPeriodEnd) ||
@@ -378,7 +416,8 @@ export function ReconcileStatementModal({
             return false;
           }
           const parent = paymentById.get(r.paymentId);
-          if (reconChannel && (!parent || parent.channel !== reconChannel)) return false;
+          const settlementChannel = r.settlementChannel || parent?.channel;
+          if (reconChannel && settlementChannel !== reconChannel) return false;
           if (trimmedPayee && (!parent || parent.payeeRef !== trimmedPayee)) return false;
           const effectiveRefundAt = r.providerRefundedAt ?? r.confirmedAt;
           const refundMs = effectiveRefundAt ? Date.parse(effectiveRefundAt) : Number.NaN;
@@ -445,8 +484,8 @@ export function ReconcileStatementModal({
         setModalError("请同时填写账期开始与账期结束时间，或均留空执行全量核对");
         return;
       }
-      const startMs = Date.parse(reconPeriodStart);
-      const endMs = Date.parse(reconPeriodEnd);
+      const startMs = parseShanghaiInputTime(reconPeriodStart);
+      const endMs = parseShanghaiInputTime(reconPeriodEnd);
       const maxWindowMs = 35 * 24 * 60 * 60 * 1000;
       if (
         Number.isNaN(startMs) ||
@@ -620,7 +659,7 @@ export function ReconcileStatementModal({
             />
           </label>
           <label className="form-field">
-            <span>账期开始（可选，最长 35 天）</span>
+            <span>账期开始（北京时间，可选，最长 35 天）</span>
             <input
               type="datetime-local"
               value={reconPeriodStart}
@@ -628,7 +667,7 @@ export function ReconcileStatementModal({
             />
           </label>
           <label className="form-field">
-            <span>账期结束（可选，半开区间不含结束点）</span>
+            <span>账期结束（北京时间，可选，不含结束点）</span>
             <input
               type="datetime-local"
               value={reconPeriodEnd}

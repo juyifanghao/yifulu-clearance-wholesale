@@ -7,10 +7,18 @@ import com.yifulu.market.domain.fulfillment.model.aggregate.WechatShippingSync;
 import java.util.*;
 import java.util.concurrent.*;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import static com.yifulu.market.verification.CoreVerification.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class WechatSplitDeliveryIT {
+    @ParameterizedTest
+    @EnumSource(WechatShippingFinalReportTest.Scenario.class)
+    void siblingCorrectionBeforeFinalReservation(WechatShippingFinalReportTest.Scenario scenario) throws Exception {
+        IsolatedFulfillmentDatabase.verify(f -> WechatShippingFinalReportTest.verify(f, scenario));
+    }
+
     @Test
     void twoConcurrentPartialAcknowledgementsStillProduceAFinalSplitReport() throws Exception {
         IsolatedFulfillmentDatabase.verify(f -> {

@@ -19,6 +19,7 @@ import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
 import com.yifulu.market.domain.trade.model.valobj.Delivery;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
+import com.yifulu.market.domain.trade.model.entity.OrderLine;
 import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
 import java.util.*;
 import java.util.function.Function;
@@ -54,6 +55,8 @@ public final class ResourceQueryService {
             Class<? extends Aggregate> type = ReadView.of(kind).type();
             Aggregate target = tx.get(type, id);
             access.authorizeResource(tx, actor, target, kind);
+            if (target instanceof InvoiceRequest invoice)
+                return visible.apply(InvoiceDocumentBindings.withArchivedDocuments(tx, caseSupport.codec, invoice));
             if (target instanceof TradeOrder order) {
                 boolean merchantReader = caseSupport.hasMerchantAny(
                         tx,
@@ -64,7 +67,7 @@ public final class ResourceQueryService {
                         || caseSupport.platformRoles(tx, actor).contains("ADMIN")
                         || caseSupport.hasPlatformPermission(tx, actor, "platform.reconciliation.read");
                 if (!order.ownerId().equals(actor.userId()) && !merchantReader) {
-                    return visible.apply(maskOrder(order, !canSeeSupplierCost));
+                    return visible.apply(maskOrder(order, !canSeeSupplierCost, canReadOrderOperations(tx, actor)));
                 }
                 if (!canSeeSupplierCost) {
                     return restrictedOrder.apply(order);
@@ -171,6 +174,10 @@ public final class ResourceQueryService {
             boolean wholesaleAllowed = filterReviewerScene
                     && caseSupport.hasPlatformPermission(tx, actor, "platform.wholesale.review");
             boolean maskPlatformOrder = view.equals("orders") && "platform".equals(scope);
+            boolean orderOperations = maskPlatformOrder && canReadOrderOperations(tx, actor);
+            boolean maskDispatchCost = view.equals("dispatches") && "platform".equals(scope)
+                    && !caseSupport.platformRoles(tx, actor).contains("ADMIN")
+                    && !caseSupport.hasPlatformPermission(tx, actor, "platform.reconciliation.read");
 
             Predicate<Aggregate> predicate = row -> {
                 if (filterReviewerScene) {
@@ -211,9 +218,13 @@ public final class ResourceQueryService {
                     DEFAULT_PAGE_LIMIT,
                     newestFirst,
                     predicate,
-                    row -> maskPlatformOrder
-                            ? maskOrder((TradeOrder) row, maskBuyerCost)
-                            : (maskBuyerCost ? maskOrderSupplierCost((TradeOrder) row) : row));
+                    row -> {
+                        if (maskPlatformOrder)
+                            return maskOrder((TradeOrder) row, maskBuyerCost, orderOperations);
+                        if (maskDispatchCost)
+                            return ((FulfillmentDispatch) row).forSupplierView();
+                        return maskBuyerCost ? maskOrderSupplierCost((TradeOrder) row) : row;
+                    });
             if (view.equals("dispatches"))
                 return projectDispatchPage(tx, page, dispatchView);
             if (!enrich || page.items().isEmpty()) {
@@ -562,15 +573,20 @@ public final class ResourceQueryService {
         return value == null || value.isBlank() ? null : value;
     }
 
-    private TradeOrder maskOrder(TradeOrder order) {
-        return maskOrder(order, true);
+    private boolean canReadOrderOperations(ReadRepository tx, Actor actor) {
+        return caseSupport.hasPlatformAny(tx, actor, Set.of("platform.order.read", "platform.aftersales.decide"));
     }
 
-    private TradeOrder maskOrder(TradeOrder order, boolean hideSupplierCost) {
+    private TradeOrder maskOrder(TradeOrder order) {
+        return maskOrder(order, true, true);
+    }
+
+    private TradeOrder maskOrder(TradeOrder order, boolean hideSupplierCost, boolean orderOperations) {
         var delivery = order.delivery();
         var maskedLines = hideSupplierCost
-                ? order.lines().stream().map(com.yifulu.market.domain.trade.model.entity.OrderLine::withoutSupplierCost)
-                        .toList()
+                ? order.lines().stream().map(line -> orderOperations
+                        ? line.withoutSupplierCost()
+                        : maskSupplierReference(line)).toList()
                 : order.lines();
         return new TradeOrder(
                 order.id(),
@@ -584,9 +600,9 @@ public final class ResourceQueryService {
                 order.totalCents(),
                 new Delivery(
                         delivery.method(),
-                        delivery.receiver(),
+                        orderOperations ? delivery.receiver() : "***",
                         maskPhone(delivery.phone()),
-                        delivery.address(),
+                        orderOperations ? delivery.address() : "***",
                         delivery.pickupPointId(),
                         delivery.pickupPointName(),
                         delivery.pickupPointPhone(),
@@ -600,6 +616,14 @@ public final class ResourceQueryService {
                 order.createdAt(),
                 order.expiresAt(),
                 order.sellerType());
+    }
+
+    private static OrderLine maskSupplierReference(OrderLine line) {
+        if (line.fulfillmentMode() != FulfillmentMode.SUPPLIER_DROPSHIP)
+            return line.withoutSupplierCost();
+        return new OrderLine(line.lineId(), line.listingId(), line.stockId(), line.contentVersion(), line.title(),
+                line.quantity(), line.goodsCents(), line.priceBasis(), line.disclosureSnapshot(), line.quotationId(),
+                line.fulfillmentMode(), "***", "", null);
     }
 
     private TradeOrder maskOrderSupplierCost(TradeOrder order) {
@@ -630,7 +654,7 @@ public final class ResourceQueryService {
     }
 
     private static String maskPhone(String phone) {
-        if (phone == null || phone.length() < 7) {
+        if (phone == null || phone.length() <= 7) {
             return "***";
         }
         return phone.substring(0, 3) + "****" + phone.substring(phone.length() - 4);

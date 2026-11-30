@@ -26,7 +26,7 @@ function decorateInvoice(x) {
   return Object.assign({}, x, {
     orderShortNo: "#" + ui.shortId(x.orderId),
     amountText: money(x.amountCents),
-    stateText: ui.label("invoiceState", x.state),
+    stateText: x.redAmountVerificationRequired ? "红冲金额待核" : ui.label("invoiceState", x.state),
     stateClass: invoiceStateClass(x.state),
     invoiceTypeText: ui.label("invoiceType", x.invoiceType),
     buyerKindText: ui.label("buyerKind", x.buyerKind),
@@ -299,6 +299,15 @@ Page({
     const text = e.currentTarget.dataset.text;
     const label = e.currentTarget.dataset.label || "已复制";
     if (text) ui.copyText(text, label);
+  },
+  openHistory(e) {
+    const id = e.currentTarget.dataset.id;
+    return run(this, async () => {
+      const invoice = await api.request("/api/resources/invoices/" + encodeURIComponent(id));
+      this.setData({ records: this.data.records.map(record => record.id === id
+        ? Object.assign({}, decorateInvoice(invoice), { historyOpen: true,
+            history: (invoice.history || []).map((doc, archivePosition) => Object.assign({}, doc, { archivePosition })) }) : record) });
+    });
   },
   openPdf(e) {
     const evidenceId = e.currentTarget.dataset.evidenceId;

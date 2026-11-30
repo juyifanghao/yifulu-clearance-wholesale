@@ -299,7 +299,7 @@ public final class IdentityCases {
         do {
             var page = tx.query(InvoiceRequest.class, new Repository.Query(userId, null, null, cursor, 100));
             for (var inv : page) {
-                if (ACTIVE_INVOICE_STATES.contains(inv.state()))
+                if (ACTIVE_INVOICE_STATES.contains(inv.state()) || inv.requiresRedAmountVerification())
                     return true;
             }
             cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;

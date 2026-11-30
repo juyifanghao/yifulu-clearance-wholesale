@@ -351,6 +351,160 @@ class SpecialRouteContractTest {
         denied(post(path, operator, request), 422);
     }
 
+    private String platformRole(User user, String code, String permission) {
+        var role = f.authorization.create(ADMIN, f.key(), new ScalarRequests.RoleCreate("PLATFORM", "", code, code,
+                Set.of(permission)));
+        bindPlatform(user, role.id(), true);
+        return role.id();
+    }
+    private void bindPlatform(User user, String roleId, boolean active) {
+        f.authorization.bind(ADMIN, f.key(), new ScalarRequests.RoleBindingChange(user.actor().userId(),
+                roleId, "PLATFORM", "", active));
+    }
+
+    @Test
+    void dashboardFinanceQueuesAndAmountsFollowIndependentGrants() {
+        var checker = user("overview_checker");
+        platformRole(checker, "OVERVIEW_VERIFY", "platform.payment.verify");
+        var scope = Map.of("scope", "platform", "window", "all");
+        var order = f.order(f.offer(1, 1, 3).id(), 1);
+        f.paid(order);
+        var finance = platformRole(checker, "OVERVIEW_RECONCILE", "platform.reconciliation.read");
+        var withAmounts = fields(call("GET", "/api/dashboard", scope, checker, null));
+        assertEquals(BigDecimal.valueOf(order.totalCents()), withAmounts.get("confirmedPaymentCents"));
+        assertEquals(withAmounts.get("confirmedPaymentCents"), withAmounts.get("netPaidCents"));
+        bindPlatform(checker, finance, false);
+        var onlyQueues = fields(call("GET", "/api/dashboard", scope, checker, null));
+        for (String queue : List.of("pendingPayments", "pendingRefunds", "pendingInvoices",
+                "pendingRedFlushVerifications"))
+            assertEquals(BigDecimal.ZERO, onlyQueues.get(queue));
+        for (String financial : List.of("confirmedPaymentCents", "refundedCents", "netPaidCents",
+                "reconciliationMismatches"))
+            assertFalse(onlyQueues.containsKey(financial));
+    }
+
+    @Test
+    void adjudicatorCanReadShipmentListAndDetailUntilRevoked() {
+        var order = f.order(f.offer(1, 1, 3).id(), 1);
+        f.paid(order);
+        var shipment = f.ship(order, 1);
+        var reviewer = user("shipment_adjudicator");
+        var role = platformRole(reviewer, "PACKAGE_READER", "platform.aftersales.decide");
+        var scope = Map.of("scope", "platform", "view", "shipments");
+        var page = fields(call("GET", "/api/query", scope, reviewer, null));
+        var path = "/api/resources/shipments/" + shipment.id();
+        assertEquals(List.of(fields(get(path, reviewer))), page.get("items"));
+        assertFalse(fields(get(path, reviewer)).containsKey("pickupHash"));
+        bindPlatform(reviewer, role, false);
+        denied(call("GET", "/api/query", scope, reviewer, null), 403);
+        denied(get(path, reviewer), 404);
+    }
+
+    @Test
+    void bankCloseReceiptUsesCurrentVerificationAndCostPermissions() {
+        f.makeSelfOperated();
+        var buyer = user("bank_close_owner");
+        var checker = user("bank_close_checker");
+        var verify = platformRole(checker, "CLOSE_BANK", "platform.payment.verify");
+        var reconcile = platformRole(checker, "READ_COST", "platform.reconciliation.read");
+        var supplier = f.suppliers.create(SELLER, f.key(),
+                new ScalarRequests.SupplierCreate(shop, "Close factory", "", "", ""));
+        var order = order(buyer, dropshipOffer(supplier.id()).id(), "SHIP");
+        var payment = f.pay.create(buyer.actor(), f.key(), new ScalarRequests.PaymentCreate(order.id(), "BANK"));
+        f.pay.cancel(buyer.actor(), f.key(), new ScalarRequests.OrderId(order.id()));
+        var request = new Request("POST", "/api/commands/payment.closeUnpaid", Map.of(),
+                Map.of("authorization", "Bearer " + checker.token(), "idempotency-key", f.key()),
+                f.json.encode(new ScalarRequests.CloseUnpaid(order.id(), payment.id(), "bank checked")), "local");
+        var financeView = fields(router.handle(request));
+        assertCloseView(financeView, order, false, true);
+        PublishedCommandFields.check(request.path(), financeView);
+        var malformed = new HashMap<Object, Object>(financeView);
+        malformed.remove("delivery");
+        assertThrows(AssertionError.class, () -> PublishedCommandFields.check(request.path(), malformed));
+        var ambiguous = new HashMap<Object, Object>(financeView);
+        ambiguous.put("lines", List.of());
+        assertThrows(AssertionError.class, () -> PublishedCommandFields.check(request.path(), ambiguous));
+        bindPlatform(checker, reconcile, false);
+        var verificationView = fields(router.handle(request));
+        assertCloseView(verificationView, order, false, false);
+        PublishedCommandFields.check(request.path(), verificationView);
+        bindPlatform(checker, verify, false);
+        denied(router.handle(request), 403);
+    }
+
+    private void assertCloseView(Map<?, ?> result, TradeOrder order, boolean owner, boolean costs) {
+        assertEquals(order.id(), result.get("id"));
+        assertEquals("CANCELLED", result.get("state"));
+        var line = (Map<?, ?>) ((List<?>) result.get("lines")).get(0);
+        for (var field : List.of("supplierId", "supplierSkuCode", "supplierCostCents")) {
+            assertEquals(costs, line.containsKey(field), field);
+            if (!costs)
+                assertFalse(f.json.encode(result).contains(field), field);
+        }
+        if (!order.lines().get(0).supplierSkuCode().isEmpty()) {
+            if (costs) {
+                assertEquals(order.lines().get(0).supplierId(), line.get("supplierId"));
+                assertEquals("REPORT-SKU", line.get("supplierSkuCode"));
+                assertEquals(BigDecimal.valueOf(1250), line.get("supplierCostCents"));
+            } else {
+                assertFalse(f.json.encode(result).contains("REPORT-SKU"));
+                assertFalse(f.json.encode(result).contains(order.lines().get(0).supplierId()));
+            }
+        }
+        var contact = (Map<?, ?>) result.get("delivery");
+        if (owner) {
+            assertEquals(order.delivery().phone(), contact.get("phone"));
+            assertEquals(order.delivery().address(), contact.get("address"));
+        } else {
+            assertFalse(f.json.encode(result).contains(order.delivery().phone()));
+            assertEquals("", contact.get("receiver"));
+            assertEquals("", contact.get("address"));
+        }
+    }
+
+    @Test
+    void orderAndDispatchFieldsFollowCurrentPlatformGrantsAcrossDetailAndList() {
+        var checker = user("order_field_checker");
+        var verify = platformRole(checker, "VERIFY_ORDER", "platform.payment.verify");
+        var supplier = f.suppliers.create(SELLER, f.key(),
+                new ScalarRequests.SupplierCreate(shop, "Factory", "", "", ""));
+        var order = f.order(dropshipOffer(supplier.id()).id(), 1);
+        f.paid(order);
+        var orderRow = platformRow(checker, "orders", order.id());
+        var redacted = f.json.encode(orderRow);
+        for (String privateValue : List.of(order.delivery().address(), order.delivery().receiver(),
+                order.delivery().phone(), supplier.id(), "REPORT-SKU"))
+            assertFalse(redacted.contains(f.json.encode(privateValue)), privateValue);
+        var orderRead = platformRole(checker, "ORDER_OPERATIONS", "platform.order.read");
+        var operations = platformRow(checker, "orders", order.id());
+        assertEquals(order.delivery().address(), ((Map<?, ?>) operations.get("delivery")).get("address"));
+        var line = (Map<?, ?>) ((List<?>) operations.get("lines")).get(0);
+        assertEquals("REPORT-SKU", line.get("supplierSkuCode"));
+        assertNull(line.get("supplierCostCents"));
+        var finance = platformRole(checker, "DISPATCH_COST", "platform.reconciliation.read");
+        var dispatchId = (String) ((Map<?, ?>) ((List<?>) fields(call("GET", "/api/query",
+                Map.of("scope", "platform", "view", "dispatches"), checker, null)).get("items")).get(0)).get("id");
+        var full = platformRow(checker, "dispatches", dispatchId);
+        assertEquals(BigDecimal.valueOf(1250),
+                ((Map<?, ?>) ((List<?>) full.get("lines")).get(0)).get("supplierCostCents"));
+        bindPlatform(checker, finance, false);
+        var limited = platformRow(checker, "dispatches", dispatchId);
+        assertNull(((Map<?, ?>) ((List<?>) limited.get("lines")).get(0)).get("supplierCostCents"));
+        assertEquals(full.get("shippableQty"), limited.get("shippableQty"));
+        bindPlatform(checker, orderRead, false);
+        assertEquals(orderRow, platformRow(checker, "orders", order.id()));
+        denied(get("/api/resources/dispatches/" + dispatchId, checker), 404);
+        bindPlatform(checker, verify, false);
+        denied(get("/api/resources/orders/" + order.id(), checker), 404);
+    }
+
+    private Map<?, ?> platformRow(User reader, String view, String id) {
+        var detail = fields(get("/api/resources/" + view + "/" + id, reader));
+        var page = fields(call("GET", "/api/query", Map.of("view", view, "scope", "platform"), reader, null));
+        assertEquals(List.of(detail), page.get("items"));
+        return detail;
+    }
+
     private void enableSimulatedLogistics() {
         router.enableLogistics(new LogisticsQueryCases(f.s, LogisticsAdapterFactory.trackingFromEnvironment(
                 Map.of("LOGISTICS_TRACKING_PROVIDER", "SIMULATOR"), false, f.json, f.time, null),
@@ -358,9 +512,74 @@ class SpecialRouteContractTest {
                         null)));
     }
 
+    private WholesaleOffer dropshipOffer(String supplierId) {
+        return dropshipOffer(supplierId, "sku", 1250L);
+    }
+
+    private WholesaleOffer dropshipOffer(String supplierId, String sku, Long unitCostCents) {
+        var item = f.listings.wholesale(SELLER, f.key(), new Commands.WholesaleCreate(shop, "spu", sku,
+                "Test product", "GENERAL", "unit", 1, 1, List.of(new WholesaleOffer.Tier(1, 1600)), "",
+                Set.of(DeliveryMethod.SHIP), 0, "spec", List.of(f.proof(SELLER, "PRODUCT").id()), 4, Map.of(),
+                "SUPPLIER_DROPSHIP", supplierId, "REPORT-SKU", unitCostCents));
+        f.listings.reviewListing(REVIEWER, f.key(),
+                new ScalarRequests.ListingReview(item.id(), item.version(), true, "ok"));
+        return item;
+    }
+
     private Request supplierRequest(String supplier, String key, Object payload) {
         return new Request("POST", "/api/supplier-api/shipments", Map.of(),
                 Map.of("x-supplier-id", supplier, "x-supplier-key", key), f.json.encode(payload), "local");
+    }
+
+    @Test
+    void supplierReportDistinguishesMissingCostFromZeroAndIncompleteTotals() {
+        var buyer = user("supplier_cost_buyer");
+        var staff = user("supplier_cost_reader");
+        member(staff, Set.of("FULFILLMENT"));
+        String path = "/api/reports/supplier-reconciliation";
+
+        for (Long cost : Arrays.asList(850L, 0L, null)) {
+            var supplier = f.suppliers.create(SELLER, f.key(),
+                    new ScalarRequests.SupplierCreate(shop, "Factory " + cost, "", "", ""));
+            f.suppliers.setMembers(SELLER, f.key(),
+                    new ScalarRequests.SupplierMembersSet(supplier.id(), Set.of(OTHER.userId())));
+            var item = dropshipOffer(supplier.id(), "sku-" + cost, cost);
+            var order = order(buyer, item.id(), "SHIP");
+            assertEquals(cost, order.lines().get(0).supplierCostCents());
+            f.paid(order);
+            var dispatch = (FulfillmentDispatch) f.query.list(SELLER, "dispatches", "merchant", shop,
+                    supplier.id(), null, null).items().get(0);
+            assertEquals(cost, dispatch.lines().get(0).supplierCostCents());
+            var shipment = f.fulfill.dispatchShip(OTHER, f.key(), new ScalarRequests.DispatchShip(dispatch.id(),
+                    Map.of(item.id(), 1), "SF", "SF", "SF" + item.id()));
+            f.fulfill.receive(buyer.actor(), f.key(), new ScalarRequests.Receive(shipment.id(), shipment.quantities()));
+
+            var scope = Map.of("merchantId", shop, "supplierId", supplier.id());
+            var report = fields(call("GET", path, scope, staff, null));
+            var row = (Map<?, ?>) ((List<?>) report.get("rows")).get(0);
+            var summary = (Map<?, ?>) report.get("summary");
+            var combined = (Map<?, ?>) fields(call("GET", path, Map.of("merchantId", shop), staff, null))
+                    .get("summary");
+            var csv = call("GET", path, Map.of("merchantId", shop, "supplierId", supplier.id(), "format", "csv"), staff,
+                    null);
+            assertEquals(200, csv.status());
+            var lines = new String(csv.body(), StandardCharsets.UTF_8).lines().toList();
+            assertEquals(2, lines.size());
+            var headers = Arrays.asList(lines.get(0).split(",", -1));
+            var values = lines.get(1).split(",", -1);
+            assertEquals(BigDecimal.ONE, row.get("netReceivedQty"));
+            for (String field : List.of("unitCostCents", "shippedCostCents", "receivedCostCents")) {
+                assertTrue(row.containsKey(field), field);
+                assertEquals(cost == null ? null : BigDecimal.valueOf(cost), row.get(field), field);
+                assertEquals(cost == null ? "" : cost.toString(), values[headers.indexOf(field)], field);
+            }
+            for (String field : List.of("estimatedShippedCostCents", "estimatedReceivedCostCents")) {
+                assertTrue(summary.containsKey(field), field);
+                assertEquals(cost == null ? null : BigDecimal.valueOf(cost), summary.get(field), field);
+                assertTrue(combined.containsKey(field), field);
+                assertEquals(cost == null ? null : BigDecimal.valueOf(850), combined.get(field), field);
+            }
+        }
     }
 
     @Test
@@ -376,14 +595,11 @@ class SpecialRouteContractTest {
                 new ScalarRequests.SupplierCreate(otherShop, "Second", "", "", ""));
         var key = (String) f.suppliers.rotateApiKey(SELLER, supplier.id()).get("apiKey");
         var otherKey = (String) f.suppliers.rotateApiKey(otherOwner.actor(), other.id()).get("apiKey");
-        var item = f.listings.wholesale(SELLER, f.key(), new Commands.WholesaleCreate(shop, "spu", "sku",
-                "Test product", "GENERAL", "unit", 1, 1, List.of(new WholesaleOffer.Tier(1, 1600)), "",
-                Set.of(DeliveryMethod.SHIP), 0, "spec", List.of(f.proof(SELLER, "PRODUCT").id()), 4, Map.of(),
-                "SUPPLIER_DROPSHIP", supplier.id(), "REPORT-SKU", 1250L));
-        f.listings.reviewListing(REVIEWER, f.key(),
-                new ScalarRequests.ListingReview(item.id(), item.version(), true, "ok"));
-        var quote = f.checkout.preview(buyer.actor(), f.key(),
-                new Commands.Preview(List.of(new Commands.Selection(item.id(), 2, "")), delivery("SHIP")));
+        var item = dropshipOffer(supplier.id());
+        var own = f.offer(1, 1, 5);
+        var quote = f.checkout.preview(buyer.actor(), f.key(), new Commands.Preview(
+                List.of(new Commands.Selection(item.id(), 2, ""), new Commands.Selection(own.id(), 1, "")),
+                delivery("SHIP")));
         var order = f.checkout.place(buyer.actor(), f.key(), new ScalarRequests.PlaceOrder(quote.id()));
         f.paid(order);
         var dispatch = (FulfillmentDispatch) f.query
@@ -425,6 +641,12 @@ class SpecialRouteContractTest {
         denied(router.handle(req), 401);
         assertEquals(1, f.count(Shipment.class));
 
+        var claim = f.after.open(buyer.actor(), f.key(), new ScalarRequests.AfterSalesOpen(order.id(), "REFUND_ONLY",
+                Map.of(own.id(), 1), false, "self-fulfilled line", List.of(f.proof(buyer.actor(), "AFTERSALES").id())));
+        f.after.review(SELLER, f.key(), new ScalarRequests.AfterSalesReview(claim.id(), true, "ok"));
+        var refund = f.after.requestRefund(FINANCE, f.key(), new ScalarRequests.AfterSalesId(claim.id()));
+        f.after.confirmRefund(FINANCE_CHECKER, f.key(),
+                new ScalarRequests.RefundConfirm(refund.id(), "other-line", refund.amountCents()));
         String path = "/api/reports/supplier-reconciliation";
         var json = Map.of("merchantId", shop, "supplierId", supplier.id());
         var csv = Map.of("merchantId", shop, "supplierId", supplier.id(), "format", "csv");
@@ -432,11 +654,20 @@ class SpecialRouteContractTest {
         var rows = (List<?>) report.get("rows");
         assertEquals(1, rows.size());
         var row = (Map<?, ?>) rows.get(0);
+        assertEquals(BigDecimal.ZERO, ((Map<?, ?>) report.get("summary")).get("refundedOrderCount"));
+        assertEquals(BigDecimal.ZERO, row.get("refundedQty"));
+        assertEquals(BigDecimal.valueOf(1250), row.get("shippedCostCents"));
         assertEquals("REPORT-SKU", row.get("supplierSkuCode"));
         assertEquals(1250L, ((java.math.BigDecimal) row.get("unitCostCents")).longValueExact());
         var download = call("GET", path, csv, staff, null);
         assertEquals(200, download.status());
         assertEquals("text/csv; charset=utf-8", download.contentType());
+        String csvText = new String(download.body(), StandardCharsets.UTF_8);
+        for (String privateField : List.of("refundedCents", "heldRefundCents", "goodsCents", "totalCents",
+                "receiver", "address", "phone", order.delivery().phone(), order.delivery().address())) {
+            assertFalse(f.json.encode(report).contains(privateField), privateField);
+            assertFalse(csvText.contains(privateField), privateField);
+        }
         assertEquals("attachment; filename=\"supplier-reconciliation.csv\"",
                 download.headers().get("Content-Disposition"));
         var expected = f.query.supplierReconciliation(staff.actor(), shop, supplier.id(), null, null);
@@ -446,6 +677,22 @@ class SpecialRouteContractTest {
         finance(reviewer, true);
         assertEquals(report, fields(call("GET", path, json, reviewer, null)));
         assertArrayEquals(download.body(), call("GET", path, csv, reviewer, null).body());
+        var supplierClaim = f.after.open(buyer.actor(), f.key(), new ScalarRequests.AfterSalesOpen(order.id(),
+                "REFUND_ONLY", Map.of(item.id(), 1), false, "remaining unshipped unit",
+                List.of(f.proof(buyer.actor(), "AFTERSALES").id())));
+        f.after.review(SELLER, f.key(), new ScalarRequests.AfterSalesReview(supplierClaim.id(), true, "ok"));
+        var supplierRefund = f.after.requestRefund(FINANCE, f.key(),
+                new ScalarRequests.AfterSalesId(supplierClaim.id()));
+        var beforePayment = fields(call("GET", path, json, reviewer, null));
+        assertEquals(BigDecimal.ZERO, ((Map<?, ?>) beforePayment.get("summary")).get("refundedOrderCount"));
+        f.after.confirmRefund(FINANCE_CHECKER, f.key(), new ScalarRequests.RefundConfirm(supplierRefund.id(),
+                "supplier-line", supplierRefund.amountCents()));
+        var afterPayment = fields(call("GET", path, json, reviewer, null));
+        assertEquals(BigDecimal.ONE, ((Map<?, ?>) afterPayment.get("summary")).get("refundedOrderCount"));
+        var adjusted = (Map<?, ?>) ((List<?>) afterPayment.get("rows")).get(0);
+        assertEquals(BigDecimal.ONE, adjusted.get("refundedQty"));
+        assertEquals(BigDecimal.ONE, adjusted.get("netShippedQty"));
+        assertEquals(BigDecimal.valueOf(1250), adjusted.get("shippedCostCents"));
         finance(reviewer, false);
         denied(call("GET", path, json, reviewer, null), 403);
         denied(call("GET", path, csv, reviewer, null), 403);
@@ -466,7 +713,9 @@ class SpecialRouteContractTest {
         openShop(otherOwner);
         var checker = user("payment_finance");
         finance(checker, true);
-        var item = f.offer(1, 1, 5);
+        var supplier = f.suppliers.create(SELLER, f.key(),
+                new ScalarRequests.SupplierCreate(shop, "WeChat factory", "", "", ""));
+        var item = dropshipOffer(supplier.id());
         var order = order(owner, item.id(), "SHIP");
         var pay = sim.pay().create(owner.actor(), f.key(), new ScalarRequests.PaymentCreate(order.id(), "WECHAT"));
         var reference = new DedicatedRequests.PaymentReference(pay.id());
@@ -490,16 +739,15 @@ class SpecialRouteContractTest {
         assertEquals(paid, fields(post(query, owner, reference)));
         assertEquals(f.get(PaymentOrder.class, pay.id()).providerTradeNo(), paid.get("providerTradeNo"));
 
-        for (var account : List.of(owner, checker)) {
+        var verifier = user("wechat_payment_only");
+        platformRole(verifier, "CLOSE_WECHAT", "platform.payment.verify");
+        for (var account : List.of(owner, checker, verifier)) {
             var closing = order(owner, item.id(), "SHIP");
             var p = sim.pay().create(owner.actor(), f.key(), new ScalarRequests.PaymentCreate(closing.id(), "WECHAT"));
             sim.wx().prepare(owner.actor(), p.id());
             sim.pay().cancel(owner.actor(), f.key(), new ScalarRequests.OrderId(closing.id()));
             var result = fields(post("/api/wechat/close", account, new DedicatedRequests.PaymentReference(p.id())));
-            assertEquals(closing.id(), result.get("id"));
-            assertEquals("CANCELLED", result.get("state"));
-            var line = (Map<?, ?>) ((List<?>) result.get("lines")).get(0);
-            assertEquals(account == checker, line.containsKey("supplierCostCents"));
+            assertCloseView(result, closing, account == owner, account == checker);
         }
 
         var after = f.after.open(owner.actor(), f.key(), new ScalarRequests.AfterSalesOpen(order.id(), "REFUND_ONLY",

@@ -82,7 +82,9 @@ public final class ApiSchemaExporter {
             case "CommandResponsesListing" -> field.equals("publishedAt");
             case "CommandResponsesShipment" ->
                 Set.of("pickupExpiresAt", "pickupLocation", "carrier", "trackingNo").contains(field);
-            case "CommandResponsesInvoiceRequest" -> Set.of("issuedAt", "redFlushedAt").contains(field);
+            case "ReadResponsesInvoiceDocument" -> Set.of("amountCents", "verifiedAt").contains(field);
+            case "ReadResponsesInvoice", "CommandResponsesInvoiceRequest" ->
+                Set.of("issuedAt", "redFlushedAt").contains(field);
             case "CommandResponsesQuotation" -> Set.of("expiresAt", "orderId").contains(field);
             case "CommandResponsesPaymentOrder" -> Set.of("providerTradeNo", "paidAt", "voucherDeadlineAt",
                     "verificationDeadlineAt", "prepayRequestedAt").contains(field);
@@ -132,7 +134,8 @@ public final class ApiSchemaExporter {
                         .contains(field);
             case "CommandsInvoiceRequestCreate" -> Set.of("profileId", "invoiceType", "buyerKind", "title", "taxId",
                     "email", "bankName", "bankAccount", "registerAddress", "registerPhone").contains(field);
-            case "CommandsInvoiceMarkRedFlushed" -> field.equals("redFlushEvidenceId");
+            case "CommandsInvoiceMarkRedFlushed" ->
+                Set.of("redFlushEvidenceId", "actualRedAmountCents").contains(field);
             case "CommandsWaybillIssue" -> Set.of("merchantId", "orderId", "supplierId", "dispatchId").contains(field);
             case "CommandsBankVerify" -> field.equals("receivedAt") || field.equals("note");
             case "CommandsBankClaim" -> field.equals("note");
@@ -210,7 +213,8 @@ public final class ApiSchemaExporter {
                 var type = spec.publishedType();
                 var input = schema(type, "Commands" + spec.publishedName());
                 var op = operation(input, true);
-                op.put("responses", response(responseModel(spec.responseType())));
+                var variants = spec.responseTypes().stream().map(ApiSchemaExporter::responseModel).toList();
+                op.put("responses", response(variants.size() == 1 ? variants.get(0) : Map.of("oneOf", variants)));
                 op.put("x-access", spec.access());
                 op.put("operationId", name.replace('.', '_'));
                 op.put("summary", name);

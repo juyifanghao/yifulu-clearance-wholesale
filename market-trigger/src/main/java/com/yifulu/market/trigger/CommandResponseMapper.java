@@ -202,7 +202,7 @@ final class CommandResponseMapper {
                 value.trackingNo(),
                 value.state(),
                 value.attempts(),
-                value.lastError(),
+                value.waitingForFinalReport() ? "WECHAT_SHIPPING_WAITING_FOR_FINAL" : value.lastError(),
                 value.providerTraceId(),
                 value.nextAttemptAt(),
                 value.syncedAt(),

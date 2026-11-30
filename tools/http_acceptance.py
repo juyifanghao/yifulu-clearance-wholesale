@@ -205,7 +205,20 @@ def run():
   sim_ship=cmd('shipment.create',{'orderId':simorder['id'],'quantities':{simorder['lines'][0]['lineId']:20},'carrier':'顺丰速运','carrierCode':'SF','trackingNo':sim_wb['trackingNo'],'pickupLocation':'','pickupExpiresAt':future},seller)
   jobs_out=request('POST','/api/admin/run-jobs',{},token=root)
   sim_tr=request('GET',f'/api/shipments/{sim_ship["id"]}/tracking',token=buyer)
-  record('沙箱电子面单取号、沙箱物流轨迹查询与模拟微信发货同步端到端闭环',sim_wb['provider']=='SIMULATOR' and sim_wb['trackingNo'].startswith('SF1688') and sim_tr['provider']=='SIMULATOR' and len(sim_tr['events'])>=4 and jobs_out['wechatShippingSweep']['synced']>=1)
+  receipt_path='/api/resources/wechatShipping/wxship_'+sim_ship['id']
+  receipt=request('GET',receipt_path,token=finance)
+  deadline=time.monotonic()+8
+  while receipt['state']=='PENDING' and time.monotonic()<deadline:
+   time.sleep(.1)
+   receipt=request('GET',receipt_path,token=finance)
+  sweep=jobs_out['wechatShippingSweep']
+  record('沙箱电子面单取号、沙箱物流轨迹查询与模拟微信发货同步端到端闭环',
+         sim_wb['provider']=='SIMULATOR' and sim_wb['trackingNo'].startswith('SF1688')
+         and sim_tr['provider']=='SIMULATOR' and len(sim_tr['events'])>=4
+         and isinstance(sweep['synced'],int) and sweep['synced']>=0 and sweep['failed']==0
+         and receipt['state']=='SYNCED' and receipt['attempts']==1 and receipt['providerTraceId'].startswith('SIM_WXS_')
+         and receipt['orderId']==simorder['id'] and receipt['shipmentId']==sim_ship['id']
+         and receipt['trackingNo']==sim_wb['trackingNo'])
   pdf_b64=base64.b64encode(b'%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n').decode()
   cmd('evidence.upload',{'mediaType':'application/pdf','base64':pdf_b64,'purpose':'PRODUCT'},finance,expected=422)
   cmd('evidence.upload',{'mediaType':'application/pdf','base64':PNG,'purpose':'INVOICE'},finance,expected=422)
@@ -225,7 +238,10 @@ def run():
   inv_after_refund=request('GET','/api/resources/invoices/'+inv_req['id'],token=buyer)
   record('已开发票订单退款成功后自动标记为待红冲',inv_after_refund['state']=='RED_FLUSH_REQUIRED' and simref['id'] in inv_after_refund['redFlushReason'])
   red_pdf=cmd('evidence.upload',{'mediaType':'application/pdf','base64':pdf_b64,'purpose':'INVOICE'},finance)['id']
-  inv_flushed=cmd('invoice.markRedFlushed',{'invoiceId':inv_req['id'],'redFlushInvoiceNo':'HTTP-RED-2026-001','redFlushEvidenceId':red_pdf},finance)
+  red_registration={'invoiceId':inv_req['id'],'redFlushInvoiceNo':'HTTP-RED-2026-001','redFlushEvidenceId':red_pdf}
+  pending_red=cmd('invoice.markRedFlushed',red_registration,finance)
+  record('旧格式红冲登记等候财务核实金额',pending_red['state']=='RED_FLUSH_PENDING_VERIFICATION')
+  inv_flushed=cmd('invoice.markRedFlushed',{**red_registration,'actualRedAmountCents':inv_issued['amountCents']},finance)
   dl_red=request('GET','/api/evidence/'+red_pdf,token=buyer)
   record('财务登记红冲完成且买家可下载红字发票PDF',inv_flushed['state']=='RED_FLUSHED' and isinstance(dl_red,bytes) and dl_red.startswith(b'%PDF-'))
   simas2=cmd('aftersales.open',{'orderId':simorder['id'],'type':'REFUND_ONLY','quantities':{simorder['lines'][0]['lineId']:2},'includeFreight':False,'reason':'验证财务双人复核四眼原则','evidenceIds':[afterproof]},buyer)

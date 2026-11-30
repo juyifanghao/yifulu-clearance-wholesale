@@ -8,6 +8,7 @@ import com.yifulu.market.domain.operations.model.aggregate.Records.Evidence;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.types.Checks;
+import java.util.LinkedHashMap;
 import static com.yifulu.market.types.BusinessException.require;
 
 /** 自营订单开票用例：买家抬头维护、开票申请、财务开具/驳回、退款后红冲核销闭环。 */
@@ -154,9 +155,9 @@ public final class InvoiceCases {
                     var file = tx.get(Evidence.class, Checks.text(command.evidenceId(), "INVOICE_EVIDENCE", 80));
                     caseSupport.owner(invoiceIssuer, file);
                     require(file.purpose().equals("INVOICE"), "WRONG_EVIDENCE_PURPOSE");
-                    tx.claim("invoiceNo", invoiceNo, current.id());
-
                     var issued = current.issue(invoiceNo, file.id(), invoiceIssuer.userId(), caseSupport.now());
+                    InvoiceDocumentBindings.claimNumber(tx, invoiceNo, current);
+                    InvoiceDocumentBindings.bind(tx, caseSupport.codec, file, current);
                     tx.save(issued, current.version());
                     caseSupport.emit(tx, invoiceIssuer, "InvoiceIssued", issued);
                     return issued;
@@ -190,7 +191,8 @@ public final class InvoiceCases {
 
     public InvoiceRequest markRedFlushed(Actor invoiceOperator, String key,
             ScalarRequests.InvoiceMarkRedFlushed command) {
-        return caseSupport.write(invoiceOperator, "MarkInvoiceRedFlushed", key, command, InvoiceRequest.class,
+        return caseSupport.write(invoiceOperator, "MarkInvoiceRedFlushed", key, redFlushFingerprint(command),
+                InvoiceRequest.class,
                 tx -> caseSupport.platform(tx, invoiceOperator, "platform.payment.verify"), tx -> {
                     var current = tx.getForUpdate(InvoiceRequest.class,
                             Checks.text(command.invoiceId(), "INVOICE", 80));
@@ -199,17 +201,28 @@ public final class InvoiceCases {
                             "MAKER_CHECKER_REQUIRED");
                     String redNo = Checks.text(command.redFlushInvoiceNo(), "RED_FLUSH_INVOICE_NO", 80);
                     String redEvidenceId = "";
+                    Evidence document = null;
                     if (command.redFlushEvidenceId() != null && !command.redFlushEvidenceId().isBlank()) {
                         var file = tx.get(Evidence.class, command.redFlushEvidenceId().strip());
-                        caseSupport.owner(invoiceOperator, file);
+                        if (current.state().equals("RED_FLUSH_REQUIRED")
+                                || !file.id().equals(current.redFlushEvidenceId()))
+                            caseSupport.owner(invoiceOperator, file);
                         require(file.purpose().equals("INVOICE"), "WRONG_EVIDENCE_PURPOSE");
                         redEvidenceId = file.id();
+                        document = file;
                     }
-                    tx.claim("redFlushInvoiceNo", redNo, current.id());
-                    var flushed = current.markRedFlushed(redNo, redEvidenceId, invoiceOperator.userId(),
+                    var flushed = current.markRedFlushed(redNo, redEvidenceId, command.actualRedAmountCents(),
+                            invoiceOperator.userId(),
                             caseSupport.now());
+                    if (current.state().equals("RED_FLUSH_REQUIRED")) {
+                        InvoiceDocumentBindings.claimNumber(tx, redNo, current);
+                        if (document != null)
+                            InvoiceDocumentBindings.bind(tx, caseSupport.codec, document, current);
+                    }
                     tx.save(flushed, current.version());
-                    caseSupport.emit(tx, invoiceOperator, "InvoiceRedFlushed", flushed);
+                    caseSupport.emit(tx, invoiceOperator,
+                            flushed.state().equals("RED_FLUSHED") ? "InvoiceRedFlushed" : "InvoiceRedFlushRegistered",
+                            flushed);
                     return flushed;
                 }, (tx, committed) -> {
                     caseSupport.platform(tx, invoiceOperator, "platform.payment.verify");
@@ -217,5 +230,15 @@ public final class InvoiceCases {
                             && !caseSupport.isMerchantMember(tx, invoiceOperator, committed.merchantId()),
                             "MAKER_CHECKER_REQUIRED");
                 });
+    }
+
+    private static Object redFlushFingerprint(ScalarRequests.InvoiceMarkRedFlushed command) {
+        if (command.actualRedAmountCents() != null)
+            return command;
+        var legacy = new LinkedHashMap<String, Object>();
+        legacy.put("invoiceId", command.invoiceId());
+        legacy.put("redFlushInvoiceNo", command.redFlushInvoiceNo());
+        legacy.put("redFlushEvidenceId", command.redFlushEvidenceId());
+        return legacy;
     }
 }

@@ -1,5 +1,6 @@
 package com.yifulu.market.app.spring;
 
+import com.yifulu.market.cases.JobProgress;
 import com.yifulu.market.app.RuntimeWiring;
 import com.yifulu.market.domain.fulfillment.adapter.port.WechatShippingPort;
 import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;
@@ -187,7 +188,7 @@ public class MarketConfiguration {
 
         private void runIsolated(String jobName, Runnable task) {
             try {
-                task.run();
+                JobProgress.run(task, () -> lastHeartbeatMs.set(System.currentTimeMillis()));
             } catch (RuntimeException error) {
                 runtime.log.error("job.scheduled_failed", Map.of("job", jobName), error);
             } finally {

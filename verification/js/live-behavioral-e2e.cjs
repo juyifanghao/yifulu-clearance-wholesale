@@ -1846,6 +1846,7 @@ async function main() {
 
         const drawer = finPage.getByRole("dialog");
         await drawer.waitFor({ timeout: 8000 });
+        await drawer.getByLabel("实际红冲金额（分，填正数）").fill(String(invAfterRefund.amountCents));
         const [redFlushResponse] = await Promise.all([
           finPage.waitForResponse((response) =>
             new URL(response.url()).pathname === "/api/commands/invoice.markRedFlushed" &&
@@ -1879,6 +1880,13 @@ async function main() {
         await buyPage.goto(`${server.baseUrl}/console/#market/buyer/invoices`, {
           waitUntil: "networkidle",
         });
+        const invoiceCard = buyPage.locator(".sf-profile-card").filter({ hasText: "INV-20261124-0001" });
+        await invoiceCard.getByRole("button", { name: "查看票据历史" }).click();
+        await invoiceCard.getByText("蓝票 INV-20261124-0001", { exact: false }).waitFor();
+        await invoiceCard.getByText("红票 " + invAfterRedFlush.redFlushInvoiceNo, { exact: false }).waitFor();
+        assert.strictEqual(invAfterRedFlush.redAmountVerificationRequired, false);
+        assert.deepStrictEqual(invAfterRedFlush.history.map(doc => [doc.blueInvoiceNo, doc.amountCents]),
+          [["INV-20261124-0001", invAfterRefund.amountCents], ["INV-20261124-0001", invAfterRefund.amountCents]]);
         const reApplyBtn = buyPage
           .getByRole("button", { name: /重新开票|按剩余实付净额重申发票/ })
           .first();
@@ -2445,7 +2453,7 @@ async function main() {
           wbRes.provider === "SIMULATOR" && wbRes.trackingNo.startsWith("ZTO"),
           "中通电子面单沙箱应返回 ZTO 运单号",
         );
-        await apiCmd(
+        const wxShipment = await apiCmd(
           server.baseUrl,
           "shipment.create",
           {
@@ -2466,31 +2474,64 @@ async function main() {
           {},
           fx.adminToken,
         );
-        assert(
-          (jobRes.wechatShippingSweep?.synced || 0) >= 1,
-          "执行系统作业后模拟微信发货同步应至少成功 1 条",
-        );
+        const sweep = jobRes.wechatShippingSweep;
+        assert(Number.isInteger(sweep?.synced) && sweep.synced >= 0);
+        assert.strictEqual(sweep.failed, 0);
+        // The scheduled worker can claim this package before the manual sweep.
+        const syncId = `wxship_${wxShipment.id}`;
+        const readShipmentReceipt = () =>
+          apiReq(server.baseUrl, "GET", `/api/resources/wechatShipping/${syncId}`, undefined, fx.finance.token);
+        const deadline = Date.now() + 8000;
+        let receipt = await readShipmentReceipt();
+        while (receipt.state === "PENDING" && Date.now() < deadline) {
+          await new Promise((resolve) => setTimeout(resolve, 100));
+          receipt = await readShipmentReceipt();
+        }
+        assert.strictEqual(receipt.id, syncId);
+        assert.strictEqual(receipt.orderId, wxOrder.id);
+        assert.strictEqual(receipt.shipmentId, wxShipment.id);
+        assert.strictEqual(receipt.trackingNo, wbRes.trackingNo);
+        assert.strictEqual(receipt.state, "SYNCED");
+        assert.strictEqual(receipt.attempts, 1);
+        assert.match(receipt.providerTraceId, /^SIM_WXS_[0-9a-f]+$/);
+        await apiReq(server.baseUrl, "POST", "/api/admin/run-jobs", {}, fx.adminToken);
+        assert.deepStrictEqual(await readShipmentReceipt(), receipt, "重复执行作业必须保留同一包裹的原始回执");
 
         await finPage.goto(`${server.baseUrl}/console/#platform`, {
           waitUntil: "networkidle",
         });
         await finPage.getByRole("button", { name: /财务与对账/ }).click();
         await finPage.getByRole("button", { name: /微信发货同步/ }).click();
+        // This finance page was opened for bank verification before this package existed.
+        const [shippingList] = await Promise.all([
+          finPage.waitForResponse((response) => {
+            const url = new URL(response.url());
+            return url.pathname === "/api/query" && url.searchParams.get("view") === "wechatShipping";
+          }, { timeout: 8000 }),
+          finPage.getByRole("button", { name: "刷新账单" }).click(),
+        ]);
+        assert.strictEqual(shippingList.status(), 200);
+        const pageData = (await shippingList.json()).data;
+        const listedReceipt = pageData.items.find((item) => item.id === syncId);
+        assert.deepStrictEqual(listedReceipt, receipt, "财务列表与包裹详情必须展示同一回执");
         await finPage
           .locator(".finance-sandbox-banner")
           .waitFor({ timeout: 8000 });
-        const wxTableText = await finPage.locator("main").innerText();
-        assert(
-          wxTableText.includes("SIM_WXS_") && wxTableText.includes("已同步"),
-          "财务后台微信发货同步页必须展示模拟回执 SIM_WXS_* 及已同步状态",
-        );
+        const receiptRow = finPage.locator(".finance-wxship-table .data-tr")
+          .filter({ hasText: wbRes.trackingNo })
+          .filter({ has: finPage.getByText(receipt.providerTraceId, { exact: true }) });
+        await receiptRow.getByText("已同步", { exact: true }).waitFor({ timeout: 8000 });
+        assert.strictEqual(await receiptRow.count(), 1);
         await finCtx.close();
 
         return {
           bankOrderId,
           issuedTrackingNo,
           wxOrderId: wxOrder.id,
-          wechatShippingSynced: jobRes.wechatShippingSweep?.synced || 0,
+          wxShipmentId: wxShipment.id,
+          wxProviderTraceId: receipt.providerTraceId,
+          wxReceiptVersion: receipt.version,
+          manualSweepSynced: sweep.synced,
         };
       },
     );

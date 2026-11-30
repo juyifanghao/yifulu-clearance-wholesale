@@ -9,6 +9,7 @@ import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 final class WechatCompensationJob {
+    private final java.util.concurrent.locks.ReentrantLock sweepLock = new java.util.concurrent.locks.ReentrantLock();
     private final CaseSupport support;
     private final WechatPayPort port;
     private final Consumer<PaymentOrder> reconcilePayment;
@@ -21,49 +22,71 @@ final class WechatCompensationJob {
         this.reconcilePayment = reconcilePayment;
         this.reconcileRefund = reconcileRefund;
     }
-    private String paymentCursor;
-    private final Map<String, String> refundCursors = new HashMap<>();
     /** 持久化意图扫描，可被多实例重复执行；外部原单号幂等、本地事务/CAS去重。只扫描已获财务授权(EXECUTING/UNKNOWN)的微信退款，绝不绕过审批触发 REQUESTED 退款。 */
-    synchronized Map<String, Integer> sweep() {
+    Map<String, Integer> sweep() {
+        if (!sweepLock.tryLock())
+            return Map.of("checked", 0, "failures", 0, "abnormalRefunds", countAbnormal());
+        try {
+            return reconcileDue();
+        } finally {
+            sweepLock.unlock();
+        }
+    }
+
+    private Map<String, Integer> reconcileDue() {
         int checked = 0, failures = 0;
-        var payments = support.uow.readOnly(
-                tx -> tx.query(PaymentOrder.class, new Repository.Query(null, null, "PENDING", paymentCursor, 20)));
-        paymentCursor = payments.size() == 20 ? payments.get(payments.size() - 1).id() : null;
-        for (var payment : payments)
-            if (payment.channel().equals("WECHAT") && port.configured(payment.merchantId(), payment.payeeRef())) {
-                try {
+        var payments = JobScan.due(support.uow, PaymentOrder.class, "PENDING", support.now(),
+                ignored -> java.time.Instant.EPOCH, 20, 20);
+        for (var payment : payments) {
+            JobProgress.advanced();
+            try {
+                if (payment.channel().equals("WECHAT") && port.configured(payment.merchantId(), payment.payeeRef())) {
                     reconcilePayment.accept(payment);
                     checked++;
-                } catch (RuntimeException e) {
-                    failures++;
                 }
+            } catch (RuntimeException error) {
+                support.log.error("job.wechat_reconcile.payment_failed", Map.of("paymentId", payment.id()), error);
+                failures++;
             }
+        }
         for (String state : List.of("EXECUTING", "UNKNOWN")) {
-            var refunds = support.uow.readOnly(tx -> tx.query(RefundOrder.class,
-                    new Repository.Query(null, null, state, refundCursors.get(state), 20)));
-            refundCursors.put(state, refunds.size() == 20 ? refunds.get(refunds.size() - 1).id() : null);
+            var refunds = JobScan.due(support.uow, RefundOrder.class, state, support.now(),
+                    ignored -> java.time.Instant.EPOCH, 20, 20);
             for (var refund : refunds) {
-                var payment = support.uow.readOnly(tx -> tx.get(PaymentOrder.class, refund.paymentId()));
-                if (!payment.channel().equals("WECHAT") || !port.configured(payment.merchantId(), payment.payeeRef()))
-                    continue;
+                JobProgress.advanced();
                 try {
+                    var payment = support.uow.readOnly(tx -> tx.get(PaymentOrder.class, refund.paymentId()));
+                    if (!payment.channel().equals("WECHAT")
+                            || !port.configured(payment.merchantId(), payment.payeeRef()))
+                        continue;
                     reconcileRefund.accept(refund, payment);
                     checked++;
-                } catch (RuntimeException e) {
+                } catch (RuntimeException error) {
+                    support.log.error("job.wechat_reconcile.refund_failed", Map.of("refundId", refund.id()), error);
                     failures++;
                 }
             }
         }
-        int abnormalRefunds = support.uow.readOnly(tx -> tx
-                .query(RefundOrder.class, new Repository.Query(null, null, "ABNORMAL", null, 20))
-                .stream()
-                .filter(ab -> tx.find(PaymentOrder.class, ab.paymentId())
-                        .map(payment -> payment.channel().equals("WECHAT"))
-                        .orElse(false))
-                .mapToInt(ab -> 1)
-                .sum());
+        int abnormalRefunds = countAbnormal();
         if (abnormalRefunds > 0)
             support.log.warn("wechat.refund.abnormal_pending", Map.of("abnormalRefunds", abnormalRefunds));
         return Map.of("checked", checked, "failures", failures, "abnormalRefunds", abnormalRefunds);
+    }
+    private int countAbnormal() {
+        return support.uow.readOnly(tx -> {
+            int count = 0;
+            String cursor = null;
+            do {
+                var page = tx.query(RefundOrder.class, new Repository.Query(null, null, "ABNORMAL", cursor, 100));
+                for (var refund : page) {
+                    if (tx.find(PaymentOrder.class, refund.paymentId())
+                            .map(payment -> payment.channel().equals("WECHAT")).orElse(false))
+                        count++;
+                }
+                JobProgress.advanced();
+                cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
+            } while (cursor != null);
+            return count;
+        });
     }
 }

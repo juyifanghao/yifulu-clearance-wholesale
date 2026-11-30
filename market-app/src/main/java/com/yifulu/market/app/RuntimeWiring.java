@@ -150,7 +150,7 @@ public final class RuntimeWiring implements AutoCloseable {
             wechat = wechatSimulator || Boolean.parseBoolean(env.getOrDefault("WECHAT_PAY_ENABLED", "false"))
                     ? new WechatPaymentCases(support, payments, afterSales, gateway)
                     : null;
-            var commandCatalog = CommandCatalog.standard(codec, merchant, listing, inventory, cart, quotations,
+            var commandCatalog = CommandCatalog.standard(support, merchant, listing, inventory, cart, quotations,
                     appointments,
                     checkout, payments, fulfillment, afterSales, evidence, reconciliation, identity, authorization,
                     suppliers,

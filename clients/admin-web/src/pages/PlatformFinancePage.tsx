@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../services/api";
+import { mergeById } from "../utils/mergeById";
 import type {
-  HealthStatus, Merchant, Order, PlatformInvoiceItem, PlatformPaymentItem,
+  DashboardSummary, HealthStatus, Merchant, Order, PlatformInvoiceItem, PlatformPaymentItem,
   PlatformReconciliationItem, PlatformRefundItem, PlatformVoucherItem,
   ToastMessage, WechatShippingSyncItem,
 } from "../types";
 import { Icon, PageTitle, QueryErrorBanner, money } from "../components/ui";
-import { isInvoiceRedFlushRequired } from "../constants/domainLabels";
-import { classifyQueryError, type QueryErrorInfo } from "../utils/useRequestEpoch";
+import { classifyQueryError, useRequestEpoch, type QueryErrorInfo } from "../utils/useRequestEpoch";
 import { InvoicesSection } from "./finance/InvoicesSection";
 import { PaymentsSection } from "./finance/PaymentsSection";
 import { ReconcileStatementModal, ReconciliationSection } from "./finance/ReconciliationSection";
@@ -33,12 +33,6 @@ const MOCK_REFUNDS: PlatformRefundItem[] = [
   },
 ];
 
-const mergeById = <T extends { id: string }>(prev: T[], incoming: T[]): T[] => {
-  const map = new Map(prev.map((item) => [item.id, item]));
-  for (const item of incoming) map.set(item.id, item);
-  return Array.from(map.values());
-};
-
 export function PlatformFinancePage({
   merchants, orders = [], permissions, liveUserId, memberMerchantIds = [], onNotify, onFinanceMutated,
 }: {
@@ -53,6 +47,8 @@ export function PlatformFinancePage({
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [financeError, setFinanceError] = useState<QueryErrorInfo | null>(null);
+  const [overview, setOverview] = useState<DashboardSummary | null>(null);
+  const { nextEpoch, isCurrent } = useRequestEpoch(JSON.stringify([liveUserId, permissions]));
   const [health, setHealth] = useState<HealthStatus | null>(null);
   const [payments, setPayments] = useState<PlatformPaymentItem[]>(() =>
     api.isLive() ? [] : MOCK_PAYMENTS,
@@ -94,13 +90,15 @@ export function PlatformFinancePage({
 
   const loadFinanceData = useCallback(async () => {
     if (!api.isLive()) return;
+    const { epoch } = nextEpoch();
+    setOverview(null);
     setLoading(true);
     setFinanceError(null);
     try {
       const empty = <T,>() => Promise.resolve({ items: [] as T[], nextCursor: null });
       const [
         healthRes, payRes, voucherRes, submittedVoucherRes, refundRes, reconRes, invoiceRes, wxShipRes,
-        closingRes, exceptionRes,
+        closingRes, exceptionRes, overviewRes,
       ] = await Promise.allSettled([
         api.health(),
         canReadPayments ? api.query<PlatformPaymentItem>("payments", "platform") : empty<PlatformPaymentItem>(),
@@ -112,10 +110,13 @@ export function PlatformFinancePage({
         canReadWechatShipping ? api.query<WechatShippingSyncItem>("wechatShipping", "platform") : empty<WechatShippingSyncItem>(),
         canReadPlatformOrders ? api.query<any>("orders", "platform", undefined, "CLOSING") : empty<any>(),
         canReadPlatformOrders ? api.query<any>("orders", "platform", undefined, "PAYMENT_EXCEPTION") : empty<any>(),
+        canReadPayments ? api.loadDashboard("platform", undefined, "all") : Promise.resolve(null),
       ]);
+      if (!isCurrent(epoch)) return;
+      if (overviewRes.status === "fulfilled") setOverview(overviewRes.value);
 
       const primaryFailure = [
-        ...(canReadPayments ? [payRes, voucherRes, submittedVoucherRes, refundRes, invoiceRes] : []),
+        ...(canReadPayments ? [overviewRes, payRes, voucherRes, submittedVoucherRes, refundRes, invoiceRes] : []),
         ...(canReconcile ? [reconRes] : []),
         ...(canReadWechatShipping ? [wxShipRes] : []),
       ].find(
@@ -146,6 +147,7 @@ export function PlatformFinancePage({
               api.resource<PlatformPaymentItem>("payments", id).catch(() => null),
             ),
           );
+          if (!isCurrent(epoch)) return;
           for (const item of extras) if (item) payMap.set(item.id, item);
         }
         const mergedPayments = Array.from(payMap.values());
@@ -181,9 +183,9 @@ export function PlatformFinancePage({
         wechatShipping: wxShipRes.status === "fulfilled" ? (wxShipRes.value.nextCursor ?? null) : null,
       });
     } finally {
-      setLoading(false);
+      if (isCurrent(epoch)) setLoading(false);
     }
-  }, [canReadPayments, canReadPlatformOrders, canReadWechatShipping, canReconcile]);
+  }, [canReadPayments, canReadPlatformOrders, canReadWechatShipping, canReconcile, nextEpoch, isCurrent]);
 
   useEffect(() => {
     void loadFinanceData();
@@ -269,30 +271,21 @@ export function PlatformFinancePage({
     return map;
   }, [vouchers]);
 
-  const pendingPaymentsCount = payments.filter(
-    (p) =>
-      p.state === "PENDING" ||
-      (orderStateById.get(p.orderId) === "PAYMENT_EXCEPTION" &&
-        lateRefundByOrderId.get(p.orderId)?.state !== "SUCCEEDED"),
-  ).length;
-  const pendingRefundsCount = refunds.filter(
-    (r) =>
-      r.state === "REQUESTED" ||
-      r.state === "EXECUTING" ||
-      r.state === "UNKNOWN" ||
-      r.state === "ABNORMAL",
-  ).length;
-  const pendingInvoicesCount = invoices.filter(
-    (inv) => inv.state === "REQUESTED" || isInvoiceRedFlushRequired(inv.state),
-  ).length;
-  const confirmedPaidYuan =
-    payments
-      .filter((p) => p.state === "SUCCEEDED")
-      .reduce((sum, p) => sum + Number(p.amountCents ?? 0), 0) / 100;
-  const confirmedRefundYuan =
-    refunds
-      .filter((r) => r.state === "SUCCEEDED")
-      .reduce((sum, r) => sum + Number(r.amountCents ?? 0), 0) / 100;
+  const totals = api.isLive() ? overview : {
+    pendingPayments: payments.filter(payment => payment.state === "PENDING").length,
+    pendingRefunds: refunds.filter(refund => refund.state === "REQUESTED").length,
+    pendingInvoices: 0, pendingRedFlushVerifications: 0, reconciliationMismatches: 0,
+    confirmedPaymentCents: payments.filter(payment => payment.state === "SUCCEEDED")
+      .reduce((sum, payment) => sum + payment.amountCents, 0),
+    refundedCents: refunds.filter(refund => refund.state === "SUCCEEDED")
+      .reduce((sum, refund) => sum + refund.amountCents, 0),
+    netPaidCents: undefined,
+  };
+  const pendingPaymentsCount = totals?.pendingPayments;
+  const pendingInvoicesCount = totals?.pendingInvoices;
+  const pendingRefundsCount = totals?.pendingRefunds;
+  const refundInvoiceCount = pendingInvoicesCount != null && pendingRefundsCount != null
+    ? pendingInvoicesCount + pendingRefundsCount : null;
 
   const qLower = query.trim().toLowerCase();
   const visiblePayments = payments.filter((p) => {
@@ -408,26 +401,34 @@ export function PlatformFinancePage({
       <div className="order-summary">
         <div>
           <span>待核验收款 / 异常</span>
-          <b>{pendingPaymentsCount}</b>
-          <em className={pendingPaymentsCount > 0 ? "warn" : undefined}>
-            {pendingPaymentsCount > 0 ? "待核对入账或关单" : "全部已核对"}
+          <b>{pendingPaymentsCount ?? "—"}</b>
+          <em className={pendingPaymentsCount != null && pendingPaymentsCount > 0 ? "warn" : undefined}>
+            {pendingPaymentsCount == null ? "—" : pendingPaymentsCount > 0 ? "待核对入账或关单" : "全部已核对"}
           </em>
         </div>
         <div>
           <span>待执行退款 / 开票</span>
-          <b>{pendingRefundsCount + pendingInvoicesCount}</b>
-          <em className={pendingRefundsCount + pendingInvoicesCount > 0 ? "danger" : undefined}>
-            退款 {pendingRefundsCount} · 开票/红冲 {pendingInvoicesCount}
+          <b>{refundInvoiceCount ?? "—"}</b>
+          <em className={refundInvoiceCount != null && refundInvoiceCount > 0 ? "danger" : undefined}>
+            退款 {pendingRefundsCount ?? "—"} · 开票/红冲 {pendingInvoicesCount ?? "—"}（含待核红冲 {totals?.pendingRedFlushVerifications ?? "—"}）
           </em>
         </div>
         <div>
           <span>已到账总额</span>
-          <b>{money(confirmedPaidYuan)}</b>
+          <b>{canReconcile && totals?.confirmedPaymentCents != null ? money(totals.confirmedPaymentCents / 100) : "—"}</b>
         </div>
         <div>
           <span>已退款总额</span>
-          <b>{money(confirmedRefundYuan)}</b>
+          <b>{canReconcile && totals?.refundedCents != null ? money(totals.refundedCents / 100) : "—"}</b>
         </div>
+        {canReconcile && <div>
+          <span>成交净实收</span>
+          <b>{totals?.netPaidCents != null ? money(totals.netPaidCents / 100) : "—"}</b>
+        </div>}
+        {canReconcile && <div>
+          <span>待处理对账差异组数</span>
+          <b>{totals?.reconciliationMismatches ?? "—"}</b>
+        </div>}
       </div>
 
       <div className="filter-bar">
@@ -470,7 +471,7 @@ export function PlatformFinancePage({
               className={tab === item.key ? "active" : ""}
               onClick={() => setTab(item.key)}
             >
-              {item.label} <em>{item.count}</em>
+              {item.label} <em title="已加载记录数">{item.count}{nextCursors[item.key] ? "+" : ""}</em>
             </button>
           ))}
         </div>
