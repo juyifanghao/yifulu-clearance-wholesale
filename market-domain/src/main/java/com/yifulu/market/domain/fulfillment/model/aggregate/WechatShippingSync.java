@@ -166,7 +166,8 @@ public record WechatShippingSync(
         require(uploadInProgress(), "WECHAT_SHIPPING_NOT_RETRYABLE");
         return new WechatShippingSync(id, version + 1, buyerUserId, merchantId, orderId, shipmentId, paymentId,
                 transactionId, logisticsType, expressCompany, trackingNo, "DEAD", attempts + 1, VERIFY_RESULT,
-                providerTraceId, now, syncedAt, now, payerOpenId, reportedSplitDelivery, lastUploadAllDelivered, finalReportOnly);
+                providerTraceId, now, syncedAt, now, payerOpenId, reportedSplitDelivery, lastUploadAllDelivered,
+                finalReportOnly);
     }
 
     public boolean isCurrentUpload(WechatShippingSync started) {

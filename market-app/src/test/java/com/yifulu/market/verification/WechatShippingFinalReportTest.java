@@ -16,7 +16,9 @@ import static com.yifulu.market.verification.WechatShippingAcknowledgementTest.*
 import static org.junit.jupiter.api.Assertions.*;
 
 class WechatShippingFinalReportTest {
-    enum Scenario { DISPLAY_ONLY, MANUAL_RETRY, NEW_TRACKING, PRE_GUARD_SNAPSHOT, FINAL_REJECTED }
+    enum Scenario {
+        DISPLAY_ONLY, MANUAL_RETRY, NEW_TRACKING, PRE_GUARD_SNAPSHOT, FINAL_REJECTED
+    }
 
     @ParameterizedTest
     @EnumSource(Scenario.class)
@@ -66,7 +68,10 @@ class WechatShippingFinalReportTest {
             fields.remove("finalReportOnly");
             fields.put("version", queued.version() + 1);
             var restored = f.json.decodeSnapshot(f.json.encode(fields), WechatShippingSync.class);
-            f.db.transact(tx -> { tx.save(restored, queued.version()); return null; });
+            f.db.transact(tx -> {
+                tx.save(restored, queued.version());
+                return null;
+            });
         }
         if (scenario == Scenario.FINAL_REJECTED) {
             worker.sweep();
