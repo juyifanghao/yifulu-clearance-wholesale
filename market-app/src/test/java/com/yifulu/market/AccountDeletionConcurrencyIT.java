@@ -934,7 +934,7 @@ class AccountDeletionConcurrencyIT {
                         Object out = method.invoke(delegate, args);
                         if ("close".equals(mName)
                                 && sql.startsWith(
-                                        "SELECT aggregate_id, payload FROM aggregate_snapshot WHERE aggregate_type=?")
+                                        "SELECT aggregate_id, payload, payload_schema_version FROM aggregate_snapshot WHERE aggregate_type=?")
                                 && "Appointment".equals(param1[0])) {
                             TxHook hook = TX_HOOK.get();
                             if (hook != null && hook.afterDeleteObligationScan != null

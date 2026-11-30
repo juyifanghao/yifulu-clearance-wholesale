@@ -9,6 +9,10 @@ import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.util.Map;
+import org.junit.jupiter.api.io.TempDir;
+import com.yifulu.market.infrastructure.persistence.RestoreIntegrityVerifier;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.ResultSet;
@@ -40,7 +44,7 @@ class FlywayMySqlIT {
     private static final Pattern JDBC_DB_PATTERN = Pattern.compile("^(jdbc:mysql://[^/]+/)([^?]+)(\\?.*)?$");
 
     @Test
-    void flywayColdStartBaselineAdoptionV2UpgradeIdempotentV3AndForeignDbGuard() throws Exception {
+    void flywayColdStartBaselineAdoptionV2UpgradeIdempotentV3AndForeignDbGuard(@TempDir Path blobs) throws Exception {
         String baseJdbcUrl = System.getenv("MYSQL_TEST_URL");
         String allow = System.getenv("ALLOW_TEST_DATABASE");
         String user = System.getenv("MYSQL_TEST_USER");
@@ -99,7 +103,18 @@ class FlywayMySqlIT {
                 // 4) 停留在 V2 的存量库自动 baseline=2 并补执行 V3 + V4
                 try (HikariDataSource v2Pool = pool(prefixUrl + v2Db + querySuffix, user, password)) {
                     executeClasspathSql(v2Pool, "db/migration/V1__market_aggregate_store.sql");
+                    String legacyUrl = prefixUrl + v2Db + querySuffix;
+                    try (var connection = v2Pool.getConnection(); var sql = connection.createStatement()) {
+                        sql.executeUpdate(
+                                "INSERT INTO aggregate_snapshot(aggregate_type,aggregate_id,owner_id,version,payload) "
+                                        + "VALUES('Session','old','buyer',0,JSON_OBJECT('id','old','ownerId','buyer','version',0,"
+                                        + "'expiresAt','2026-01-01T00:00:00Z','revoked',false))");
+                    }
+                    assertEquals(1, RestoreIntegrityVerifier.verify(legacyUrl, user, password, blobs, Map.of())
+                            .decodedAggregates());
                     executeClasspathSql(v2Pool, "db/migration/V2__catalog_search_projection.sql");
+                    assertEquals(1, RestoreIntegrityVerifier.verify(legacyUrl, user, password, blobs, Map.of())
+                            .decodedAggregates());
                     assertFalse(columnExists(v2Pool, "aggregate_snapshot", "payload_schema_version"));
 
                     MigrateResult upgRes = MarketFlywayMigrator.migrate(v2Pool, log, "classpath:db/migration");
@@ -107,6 +122,16 @@ class FlywayMySqlIT {
                     assertEquals("4", upgRes.targetSchemaVersion);
                     assertTrue(columnExists(v2Pool, "aggregate_snapshot", "payload_schema_version"));
                     assertTrue(columnExists(v2Pool, "aggregate_snapshot", "updated_at_ms"));
+                    try (var connection = v2Pool.getConnection(); var sql = connection.createStatement()) {
+                        sql.execute("ALTER TABLE aggregate_snapshot DROP COLUMN payload_schema_version");
+                        assertTrue(assertThrows(IllegalStateException.class,
+                                () -> RestoreIntegrityVerifier.verify(legacyUrl, user, password, blobs, Map.of()))
+                                .getMessage().contains("Missing payload_schema_version"));
+                        sql.execute("DELETE FROM market_schema_history WHERE version>=3");
+                        assertTrue(assertThrows(IllegalStateException.class,
+                                () -> RestoreIntegrityVerifier.verify(legacyUrl, user, password, blobs, Map.of()))
+                                .getMessage().contains("Flyway history"));
+                    }
                 }
 
                 // 4b) 停留在 V3 的存量库自动 baseline=3 并精准补执行 V4
