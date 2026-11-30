@@ -68,6 +68,18 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork {
         public <T extends Aggregate> Optional<T> find(Class<T> type, String id) {
             return Optional.ofNullable(type.cast(data.get(key(type, id))));
         }
+        @Override
+        public <T extends Aggregate> Map<String, Long> countByMerchant(Class<T> type, Set<String> merchantIds,
+                String state) {
+            Objects.requireNonNull(state);
+            var counts = new HashMap<String, Long>();
+            if (!merchantIds.isEmpty())
+                for (var row : data.values()) {
+                    if (type.isInstance(row) && state.equals(row.state()) && merchantIds.contains(row.merchantId()))
+                        counts.merge(row.merchantId(), 1L, Long::sum);
+                }
+            return Map.copyOf(counts);
+        }
         public <T extends Aggregate> List<T> query(Class<T> type, Query q) {
             return data.values().stream().filter(type::isInstance).map(type::cast)
                     .filter(a -> q.ownerId() == null || a.ownerId().equals(q.ownerId()))
