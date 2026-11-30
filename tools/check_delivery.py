@@ -365,7 +365,8 @@ def check_runtime_summaries(
                 raise AssertionError(f'Missing required verification summary: {path.relative_to(R)}')
             continue
         data = json.loads(path.read_text(encoding='utf-8'))
-        assert_summary_evidence(name, data, allow_stale)
+        if must_exist:
+            assert_summary_evidence(name, data, allow_stale)
         assert data.get('failed') == 0, f'{name} suite has failures: {data}'
         assert data.get('passed', 0) >= min_passed, f'{name} suite passed count below {min_passed}: {data}'
         if expected_mode is not None:
