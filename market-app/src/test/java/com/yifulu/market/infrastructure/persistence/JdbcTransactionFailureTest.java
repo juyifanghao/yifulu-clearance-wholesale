@@ -6,6 +6,7 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.sql.SQLTransientConnectionException;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
@@ -35,11 +36,23 @@ class JdbcTransactionFailureTest {
         verify(lookup, times(4)).executeQuery();
     }
 
+    private static Connection catalogReadyConnection() throws SQLException {
+        var connection = mock(Connection.class);
+        var statement = mock(Statement.class);
+        var row = mock(ResultSet.class);
+        // The integrated catalog migration checks its ready marker on the first lease.
+        when(connection.createStatement()).thenReturn(statement);
+        when(statement.executeQuery("SELECT ready FROM catalog_rebuild_state WHERE generation=1")).thenReturn(row);
+        when(row.next()).thenReturn(true, false);
+        when(row.getBoolean(1)).thenReturn(true);
+        return connection;
+    }
+
     @Test
     void deadlockRetryReturnsLeaseBeforeReacquisitionAndStopsAfterThreeAttempts() throws SQLException {
-        var first = mock(Connection.class);
-        var second = mock(Connection.class);
-        var third = mock(Connection.class);
+        var first = catalogReadyConnection();
+        var second = catalogReadyConnection();
+        var third = catalogReadyConnection();
         JdbcUnitOfWork.ConnectionFactory factory = mock(JdbcUnitOfWork.ConnectionFactory.class);
         when(factory.open()).thenReturn(first, second, third);
         var db = new JdbcUnitOfWork(factory, new RecordJsonCodec());
@@ -59,7 +72,7 @@ class JdbcTransactionFailureTest {
 
     @Test
     void failedRollbackRetainsBothErrorsAndDoesNotRerunWork() throws SQLException {
-        var connection = mock(Connection.class);
+        var connection = catalogReadyConnection();
         var cleanup = new SQLException("lost connection", "08006");
         doThrow(cleanup).when(connection).rollback();
         var db = new JdbcUnitOfWork(() -> connection, new RecordJsonCodec());
@@ -87,7 +100,7 @@ class JdbcTransactionFailureTest {
 
     @Test
     void lostCommitReplyAndPostCommitCloseHaveDifferentOutcomesAndNeverReplay() throws SQLException {
-        var connection = mock(Connection.class);
+        var connection = catalogReadyConnection();
         var calls = new AtomicInteger();
         var db = new JdbcUnitOfWork(() -> connection, new RecordJsonCodec());
         var lost = new SQLException("reply lost", "08006");

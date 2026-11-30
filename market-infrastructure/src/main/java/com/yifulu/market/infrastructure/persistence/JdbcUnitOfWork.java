@@ -80,8 +80,10 @@ public final class JdbcUnitOfWork implements CatalogUnitOfWork {
             } catch (SQLException e) {
                 if (committed)
                     throw new IllegalStateException("Database committed; connection close failed", e);
-                throw sqlError(e);
+                throw sqlError(e, attempt);
             } catch (RuntimeException failure) {
+                if (failure instanceof DatabaseRetryableConflict conflict)
+                    conflict.recordTransactionExit(attempt);
                 // The lease has been returned here. A close/rollback failure also ends automatic retries.
                 if (!retryDeadlock || failure.getSuppressed().length != 0 || attempt >= MAX_DEADLOCK_RETRIES
                         || !backoffDeadlock(attempt))
@@ -144,6 +146,9 @@ public final class JdbcUnitOfWork implements CatalogUnitOfWork {
                 } catch (SQLException ignored) {
                 }
             }
+        } catch (DatabaseRetryableConflict conflict) {
+            conflict.recordTransactionExit(1);
+            throw conflict;
         } catch (SQLException e) {
             throw sqlError(e);
         }
@@ -178,12 +183,15 @@ public final class JdbcUnitOfWork implements CatalogUnitOfWork {
             }
     }
     static RuntimeException sqlError(SQLException sqlException) {
+        return sqlError(sqlException, 1);
+    }
+    private static RuntimeException sqlError(SQLException sqlException, int attempt) {
         if (sqlException.getSQLState() != null && sqlException.getSQLState().startsWith("23"))
             return constraintConflict("DATABASE_CONSTRAINT_CONFLICT", sqlException);
         if (sqlException.getErrorCode() == 1213 || sqlException.getErrorCode() == 1205) {
-            var ex = new BusinessException("DATABASE_RETRYABLE_CONFLICT");
-            ex.initCause(sqlException);
-            return ex;
+            var conflict = new DatabaseRetryableConflict(sqlException);
+            conflict.recordTransactionExit(attempt);
+            return conflict;
         }
         return new IllegalStateException(
                 "Database operation failed; check server-side SQLState " + sqlException.getSQLState(), sqlException);

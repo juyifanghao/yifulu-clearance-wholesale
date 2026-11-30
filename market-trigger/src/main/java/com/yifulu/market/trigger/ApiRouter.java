@@ -228,11 +228,7 @@ public final class ApiRouter {
         } catch (BusinessException uploadPreflightFailure) {
             int st = status(uploadPreflightFailure.code());
             var fields = requestFields(requestId, synthetic, actorId, st, uploadPreflightFailure.code(), startNanos);
-            if (st >= 500 || st == 429) {
-                caseSupport.log.warn("http.business_rejected", fields);
-            } else {
-                caseSupport.log.info("http.request", fields);
-            }
+            logRejection(uploadPreflightFailure, st, fields);
             return Optional.of(withRequestId(error(st, uploadPreflightFailure.code(), requestId), requestId));
         } catch (RuntimeException e) {
             var fields = requestFields(requestId, synthetic, actorId, 500, "INTERNAL_ERROR", startNanos);
@@ -277,11 +273,7 @@ public final class ApiRouter {
             int st = status(reconciliationPreflightFailure.code());
             var fields = requestFields(requestId, synthetic, actorRef[0], st, reconciliationPreflightFailure.code(),
                     startNanos);
-            if (st >= 500 || st == 429) {
-                caseSupport.log.warn("http.business_rejected", fields);
-            } else {
-                caseSupport.log.info("http.request", fields);
-            }
+            logRejection(reconciliationPreflightFailure, st, fields);
             return Optional.of(withRequestId(error(st, reconciliationPreflightFailure.code(), requestId), requestId));
         } catch (RuntimeException e) {
             var fields = requestFields(requestId, synthetic, actorRef[0], 500, "INTERNAL_ERROR", startNanos);
@@ -691,11 +683,7 @@ public final class ApiRouter {
         } catch (BusinessException requestFailure) {
             int st = status(requestFailure.code());
             var fields = requestFields(requestId, request, actorId, st, requestFailure.code(), startNanos);
-            if (st >= 500 || st == 429) {
-                caseSupport.log.warn("http.business_rejected", fields);
-            } else {
-                caseSupport.log.info("http.request", fields);
-            }
+            logRejection(requestFailure, st, fields);
             return withRequestId(error(st, requestFailure.code(), requestId), requestId);
         } catch (IllegalArgumentException e) {
             caseSupport.log.warn("http.invalid_request",
@@ -866,6 +854,20 @@ public final class ApiRouter {
 
     private static long elapsedMillis(long startNanos) {
         return Math.max(0L, (System.nanoTime() - startNanos) / 1_000_000L);
+    }
+
+    private void logRejection(BusinessException failure, int status, Map<String, Object> fields) {
+        if (failure instanceof DatabaseRetryableConflict conflict) {
+            fields.put("dbSqlState", conflict.sqlState());
+            fields.put("dbVendorCode", conflict.vendorCode());
+            fields.put("dbAttempts", conflict.attempts());
+            fields.put("dbCleanupFailures", conflict.cleanupFailures());
+            caseSupport.log.warn("http.business_rejected", fields);
+        } else if (status >= 500 || status == 429) {
+            caseSupport.log.warn("http.business_rejected", fields);
+        } else {
+            caseSupport.log.info("http.request", fields);
+        }
     }
 
     private static Map<String, Object> requestFields(String requestId, Request r, String actorId, int status,

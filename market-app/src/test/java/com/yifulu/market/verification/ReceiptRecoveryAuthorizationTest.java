@@ -16,6 +16,8 @@ import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
 import com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork;
 import com.yifulu.market.types.BusinessException;
+import com.yifulu.market.types.DatabaseRetryableConflict;
+import java.sql.SQLException;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -32,6 +34,16 @@ class ReceiptRecoveryAuthorizationTest {
     // Abort one private transaction snapshot at commit. Its caller resumes after a second
     // request commits the winning receipt and the test applies any intervening access change.
     static final class ContendedStore extends MemoryUnitOfWork {
+        final BusinessException conflict;
+
+        ContendedStore() {
+            this(new BusinessException("VERSION_CONFLICT"));
+        }
+
+        ContendedStore(BusinessException conflict) {
+            this.conflict = conflict;
+        }
+
         final AtomicBoolean rejectCommit = new AtomicBoolean();
         final CountDownLatch rolledBack = new CountDownLatch(1);
         final CountDownLatch resume = new CountDownLatch(1);
@@ -40,7 +52,6 @@ class ReceiptRecoveryAuthorizationTest {
         public <T> T transact(Function<Repository, T> work) {
             if (!rejectCommit.compareAndSet(true, false))
                 return super.transact(work);
-            var conflict = new BusinessException("VERSION_CONFLICT");
             try {
                 return super.transact(tx -> {
                     work.apply(tx);
@@ -95,7 +106,17 @@ class ReceiptRecoveryAuthorizationTest {
     @ParameterizedTest
     @EnumSource(UserChange.class)
     void commandRecoveryUsesCurrentAccountAndPermission(UserChange change) throws Exception {
-        var db = new ContendedStore();
+        verifyCommandRecovery(change, new ContendedStore());
+    }
+
+    @ParameterizedTest
+    @EnumSource(UserChange.class)
+    void lockTimeoutRecoveryUsesCurrentAccountPermissionAndFingerprint(UserChange change) throws Exception {
+        verifyCommandRecovery(change,
+                new ContendedStore(new DatabaseRetryableConflict(new SQLException("timeout", "40001", 1205))));
+    }
+
+    private void verifyCommandRecovery(UserChange change, ContendedStore db) throws Exception {
         try (var f = new Fixture(db, Settings.local())) {
             var user = f.identity.register("receipt_finance", "ContractPass#1234");
             var actor = new Actor(user.userId());
