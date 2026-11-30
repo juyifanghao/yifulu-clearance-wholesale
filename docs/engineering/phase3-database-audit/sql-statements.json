@@ -1,0 +1,916 @@
+{
+  "commit": "fe5058d4ff692cd088a3454bac2ae4ee85d04d74",
+  "statements": [
+    {
+      "id": "Q1",
+      "file": "market-infrastructure/src/main/java/com/yifulu/market/infrastructure/persistence/JdbcQueries.java",
+      "method": "selectById",
+      "line": 22,
+      "end": 37,
+      "mode": "读",
+      "template": "SELECT payload FROM aggregate_snapshot WHERE aggregate_type=? AND aggregate_id=?",
+      "execute_lines": [
+        29
+      ]
+    },
+    {
+      "id": "Q2",
+      "file": "market-infrastructure/src/main/java/com/yifulu/market/infrastructure/persistence/JdbcQueries.java",
+      "method": "selectById",
+      "line": 22,
+      "end": 37,
+      "mode": "锁读",
+      "template": "SELECT payload FROM aggregate_snapshot WHERE aggregate_type=? AND aggregate_id=? FOR UPDATE",
+      "execute_lines": [
+        29
+      ]
+    },
+    {
+      "id": "Q3",
+      "file": "market-infrastructure/src/main/java/com/yifulu/market/infrastructure/persistence/JdbcQueries.java",
+      "method": "findAll",
+      "line": 39,
+      "end": 78,
+      "mode": "读",
+      "template": "SELECT aggregate_id,payload FROM aggregate_snapshot WHERE aggregate_type=? AND aggregate_id IN (? × 1..200)",
+      "execute_lines": [
+        61
+      ]
+    },
+    {
+      "id": "Q4",
+      "file": "market-infrastructure/src/main/java/com/yifulu/market/infrastructure/persistence/JdbcQueries.java",
+      "method": "query",
+      "line": 80,
+      "end": 116,
+      "mode": "读",
+      "template": "SELECT aggregate_id, payload FROM aggregate_snapshot WHERE aggregate_type=? [AND owner_id=?] [AND merchant_id=?] [AND aggregate_state=?] [AND aggregate_id>?] ORDER BY aggregate_id LIMIT ?",
+      "execute_lines": [
+        107
+      ]
+    },
+    {
+      "id": "Q5",
+      "file": "market-infrastructure/src/main/java/com/yifulu/market/infrastructure/persistence/JdbcQueries.java",
+      "method": "queryNewestPage",
+      "line": 126,
+      "end": 162,
+      "mode": "读",
+      "template": "SELECT updated_at_ms FROM aggregate_snapshot WHERE aggregate_type=? AND aggregate_id=? [AND owner_id=?] [AND merchant_id=?] [AND aggregate_state=?]",
+      "execute_lines": [
+        152
+      ]
+    },
+    {
+      "id": "Q6",
+      "file": "market-infrastructure/src/main/java/com/yifulu/market/infrastructure/persistence/JdbcQueries.java",
+      "method": "queryNewestPage",
+      "line": 163,
+      "end": 203,
+      "mode": "读",
+      "template": "SELECT aggregate_id, payload, updated_at_ms FROM aggregate_snapshot WHERE aggregate_type=? [AND owner_id=?] [AND merchant_id=?] [AND aggregate_state=?] [AND updated_at_ms<=? AND (updated_at_ms<? OR aggregate_id>?)] ORDER BY updated_at_ms DESC, aggregate_id ASC LIMIT ?",
+      "execute_lines": [
+        190
+      ]
+    },
+    {
+      "id": "Q7",
+      "file": "market-infrastructure/src/main/java/com/yifulu/market/infrastructure/persistence/JdbcQueries.java",
+      "method": "searchCatalogIds",
+      "line": 206,
+      "end": 255,
+      "mode": "读",
+      "template": "SELECT listing_id FROM catalog_projection WHERE listing_state='PUBLISHED' AND merchant_state='ACTIVE' AND (expires_at_ms IS NULL OR expires_at_ms>?) [AND scene=?] [AND category=?] [AND merchant_id=?] [AND spu_id=?] [AND sale_mode=?] [AND (title LIKE ? ESCAPE '!' OR sku_code LIKE ? ESCAPE '!')] [AND listing_id>?] ORDER BY listing_id LIMIT ?",
+      "execute_lines": [
+        247
+      ]
+    },
+    {
+      "id": "Q8",
+      "file": "market-infrastructure/src/main/java/com/yifulu/market/infrastructure/persistence/JdbcQueries.java",
+      "method": "claimOwner",
+      "line": 258,
+      "end": 268,
+      "mode": "读",
+      "template": "SELECT owner_id FROM unique_claim WHERE claim_namespace=? AND claim_key=?",
+      "execute_lines": [
+        263
+      ]
+    },
+    {
+      "id": "W1",
+      "file": "market-infrastructure/src/main/java/com/yifulu/market/infrastructure/persistence/JdbcRepository.java",
+      "method": "save",
+      "line": 29,
+      "end": 51,
+      "mode": "写事务",
+      "template": "INSERT INTO aggregate_snapshot(owner_id,merchant_id,aggregate_state,version,payload,payload_schema_version,updated_at_ms,aggregate_type,aggregate_id) VALUES(?,?,?,?,?,?,?,?,?)",
+      "execute_lines": [
+        49
+      ]
+    },
+    {
+      "id": "W2",
+      "file": "market-infrastructure/src/main/java/com/yifulu/market/infrastructure/persistence/JdbcRepository.java",
+      "method": "save",
+      "line": 29,
+      "end": 51,
+      "mode": "写事务",
+      "template": "UPDATE aggregate_snapshot SET owner_id=?,merchant_id=?,aggregate_state=?,version=?,payload=?,payload_schema_version=?,updated_at_ms=? WHERE aggregate_type=? AND aggregate_id=? AND version=?",
+      "execute_lines": [
+        49
+      ]
+    },
+    {
+      "id": "W3",
+      "file": "market-infrastructure/src/main/java/com/yifulu/market/infrastructure/persistence/JdbcRepository.java",
+      "method": "claim",
+      "line": 56,
+      "end": 78,
+      "mode": "写事务",
+      "template": "INSERT INTO unique_claim(claim_namespace,claim_key,owner_id) VALUES(?,?,?)",
+      "execute_lines": [
+        69
+      ]
+    },
+    {
+      "id": "W4",
+      "file": "market-infrastructure/src/main/java/com/yifulu/market/infrastructure/persistence/JdbcRepository.java",
+      "method": "releaseClaim",
+      "line": 81,
+      "end": 92,
+      "mode": "写事务",
+      "template": "DELETE FROM unique_claim WHERE claim_namespace=? AND claim_key=? AND owner_id=?",
+      "execute_lines": [
+        89
+      ]
+    },
+    {
+      "id": "P1",
+      "file": "market-infrastructure/src/main/java/com/yifulu/market/infrastructure/dao/CatalogProjectionDao.java",
+      "method": "updateMerchantState",
+      "line": 17,
+      "end": 29,
+      "mode": "写事务中的读",
+      "template": "SELECT listing_id FROM catalog_projection WHERE merchant_id=? ORDER BY listing_id",
+      "execute_lines": [
+        22
+      ]
+    },
+    {
+      "id": "P2",
+      "file": "market-infrastructure/src/main/java/com/yifulu/market/infrastructure/dao/CatalogProjectionDao.java",
+      "method": "updateMerchantState",
+      "line": 31,
+      "end": 39,
+      "mode": "投影写",
+      "template": "UPDATE catalog_projection SET merchant_state=? WHERE listing_id=?",
+      "execute_lines": [
+        38
+      ]
+    },
+    {
+      "id": "P3",
+      "file": "market-infrastructure/src/main/java/com/yifulu/market/infrastructure/dao/CatalogProjectionDao.java",
+      "method": "updateAvailableQuantity",
+      "line": 42,
+      "end": 48,
+      "mode": "投影写",
+      "template": "UPDATE catalog_projection SET available_qty=? WHERE listing_id=?",
+      "execute_lines": [
+        47
+      ]
+    },
+    {
+      "id": "P4",
+      "file": "market-infrastructure/src/main/java/com/yifulu/market/infrastructure/dao/CatalogProjectionDao.java",
+      "method": "updateClearance",
+      "line": 51,
+      "end": 62,
+      "mode": "投影写",
+      "template": "UPDATE catalog_projection SET category=?,sale_mode=?,price_cents=?,expires_at_ms=?,title=? WHERE listing_id=?",
+      "execute_lines": [
+        61
+      ]
+    },
+    {
+      "id": "P5",
+      "file": "market-infrastructure/src/main/java/com/yifulu/market/infrastructure/dao/CatalogProjectionDao.java",
+      "method": "updateWholesale",
+      "line": 65,
+      "end": 76,
+      "mode": "投影写",
+      "template": "UPDATE catalog_projection SET category=?,spu_id=?,sku_code=?,price_cents=?,title=? WHERE listing_id=?",
+      "execute_lines": [
+        75
+      ]
+    },
+    {
+      "id": "P6",
+      "file": "market-infrastructure/src/main/java/com/yifulu/market/infrastructure/dao/CatalogProjectionDao.java",
+      "method": "upsert",
+      "line": 79,
+      "end": 105,
+      "mode": "投影写",
+      "template": "INSERT INTO catalog_projection(listing_id,scene,merchant_id,category,spu_id,sku_code,sale_mode,price_cents,available_qty,listing_state,merchant_state,expires_at_ms,title) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE scene=VALUES(scene),merchant_id=VALUES(merchant_id),category=VALUES(category),spu_id=VALUES(spu_id),sku_code=VALUES(sku_code),sale_mode=VALUES(sale_mode),price_cents=VALUES(price_cents),listing_state=VALUES(listing_state),expires_at_ms=VALUES(expires_at_ms),title=VALUES(title)",
+      "execute_lines": [
+        104
+      ]
+    },
+    {
+      "id": "K1",
+      "file": "market-infrastructure/src/main/java/com/yifulu/market/infrastructure/persistence/JdbcKeyRotation.java",
+      "method": "piiEncryptionStatus",
+      "line": 41,
+      "end": 74,
+      "mode": "独立只读连接",
+      "template": "SELECT COALESCE(SUM(CASE WHEN NOT COALESCE((JSON_TYPE(payload) = 'OBJECT' AND JSON_LENGTH(payload) = 5 AND JSON_TYPE(JSON_EXTRACT(payload, '$._enc')) = 'STRING' AND JSON_UNQUOTE(JSON_EXTRACT(payload, '$._enc')) = 'AES-256-GCM' AND JSON_TYPE(JSON_EXTRACT(payload, '$.v')) = 'INTEGER' AND JSON_EXTRACT(payload, '$.v') = 1 AND JSON_TYPE(JSON_EXTRACT(payload, '$.kid')) = 'STRING' AND CHAR_LENGTH(JSON_UNQUOTE(JSON_EXTRACT(payload, '$.kid'))) > 0 AND JSON_TYPE(JSON_EXTRACT(payload, '$.iv')) = 'STRING' AND CHAR_LENGTH(JSON_UNQUOTE(JSON_EXTRACT(payload, '$.iv'))) > 0 AND JSON_TYPE(JSON_EXTRACT(payload, '$.ct')) = 'STRING' AND CHAR_LENGTH(JSON_UNQUOTE(JSON_EXTRACT(payload, '$.ct'))) > 0),FALSE) THEN 1 ELSE 0 END),0), COALESCE(SUM(CASE WHEN COALESCE((JSON_TYPE(payload) = 'OBJECT' AND JSON_LENGTH(payload) = 5 AND JSON_TYPE(JSON_EXTRACT(payload, '$._enc')) = 'STRING' AND JSON_UNQUOTE(JSON_EXTRACT(payload, '$._enc')) = 'AES-256-GCM' AND JSON_TYPE(JSON_EXTRACT(payload, '$.v')) = 'INTEGER' AND JSON_EXTRACT(payload, '$.v') = 1 AND JSON_TYPE(JSON_EXTRACT(payload, '$.kid')) = 'STRING' AND CHAR_LENGTH(JSON_UNQUOTE(JSON_EXTRACT(payload, '$.kid'))) > 0 AND JSON_TYPE(JSON_EXTRACT(payload, '$.iv')) = 'STRING' AND CHAR_LENGTH(JSON_UNQUOTE(JSON_EXTRACT(payload, '$.iv'))) > 0 AND JSON_TYPE(JSON_EXTRACT(payload, '$.ct')) = 'STRING' AND CHAR_LENGTH(JSON_UNQUOTE(JSON_EXTRACT(payload, '$.ct'))) > 0),FALSE) AND NOT COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(payload, '$.kid')) AS CHAR CHARACTER SET utf8mb4) COLLATE utf8mb4_bin = CAST(? AS CHAR CHARACTER SET utf8mb4) COLLATE utf8mb4_bin,FALSE) THEN 1 ELSE 0 END),0) FROM aggregate_snapshot WHERE aggregate_type IN (? × sensitiveTypes)",
+      "execute_lines": [
+        57
+      ]
+    },
+    {
+      "id": "K2",
+      "file": "market-infrastructure/src/main/java/com/yifulu/market/infrastructure/persistence/JdbcKeyRotation.java",
+      "method": "reencryptSensitiveAggregates",
+      "line": 81,
+      "end": 112,
+      "mode": "按页自动提交",
+      "template": "SELECT aggregate_type,aggregate_id,version,payload FROM aggregate_snapshot WHERE aggregate_type IN (? × sensitiveTypes) AND (aggregate_type>? OR (aggregate_type=? AND aggregate_id>?)) AND NOT COALESCE((JSON_TYPE(payload) = 'OBJECT' AND JSON_LENGTH(payload) = 5 AND JSON_TYPE(JSON_EXTRACT(payload, '$._enc')) = 'STRING' AND JSON_UNQUOTE(JSON_EXTRACT(payload, '$._enc')) = 'AES-256-GCM' AND JSON_TYPE(JSON_EXTRACT(payload, '$.v')) = 'INTEGER' AND JSON_EXTRACT(payload, '$.v') = 1 AND JSON_TYPE(JSON_EXTRACT(payload, '$.kid')) = 'STRING' AND CHAR_LENGTH(JSON_UNQUOTE(JSON_EXTRACT(payload, '$.kid'))) > 0 AND JSON_TYPE(JSON_EXTRACT(payload, '$.iv')) = 'STRING' AND CHAR_LENGTH(JSON_UNQUOTE(JSON_EXTRACT(payload, '$.iv'))) > 0 AND JSON_TYPE(JSON_EXTRACT(payload, '$.ct')) = 'STRING' AND CHAR_LENGTH(JSON_UNQUOTE(JSON_EXTRACT(payload, '$.ct'))) > 0) AND CAST(JSON_UNQUOTE(JSON_EXTRACT(payload, '$.kid')) AS CHAR CHARACTER SET utf8mb4) COLLATE utf8mb4_bin = CAST(? AS CHAR CHARACTER SET utf8mb4) COLLATE utf8mb4_bin,FALSE) ORDER BY aggregate_type,aggregate_id LIMIT ?",
+      "execute_lines": [
+        108
+      ]
+    },
+    {
+      "id": "K3",
+      "file": "market-infrastructure/src/main/java/com/yifulu/market/infrastructure/persistence/JdbcKeyRotation.java",
+      "method": "reencryptSensitiveAggregates",
+      "line": 86,
+      "end": 152,
+      "mode": "冲突复读",
+      "template": "SELECT version, payload FROM aggregate_snapshot WHERE aggregate_type=? AND aggregate_id=?",
+      "execute_lines": [
+        141
+      ]
+    },
+    {
+      "id": "K4",
+      "file": "market-infrastructure/src/main/java/com/yifulu/market/infrastructure/persistence/JdbcKeyRotation.java",
+      "method": "reencryptSensitiveAggregates",
+      "line": 87,
+      "end": 155,
+      "mode": "单条自动提交",
+      "template": "UPDATE aggregate_snapshot SET payload=? WHERE aggregate_type=? AND aggregate_id=? AND version=?",
+      "execute_lines": [
+        134
+      ]
+    },
+    {
+      "id": "M1",
+      "file": "market-app/src/main/java/com/yifulu/market/app/spring/MarketFlywayMigrator.java",
+      "method": "listTablesLowerCase",
+      "line": 187,
+      "end": 200,
+      "mode": "迁移前检查",
+      "template": "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()",
+      "execute_lines": [
+        191
+      ]
+    },
+    {
+      "id": "M2",
+      "file": "market-app/src/main/java/com/yifulu/market/app/spring/MarketFlywayMigrator.java",
+      "method": "inspectSchema",
+      "line": 98,
+      "end": 121,
+      "mode": "迁移前检查",
+      "template": "SELECT COALESCE(MAX(version), 0) FROM market_schema_history",
+      "execute_lines": [
+        111
+      ]
+    },
+    {
+      "id": "M3",
+      "file": "market-app/src/main/java/com/yifulu/market/app/spring/MarketFlywayMigrator.java",
+      "method": "listColumnsLowerCase",
+      "line": 202,
+      "end": 217,
+      "mode": "迁移前检查",
+      "template": "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?",
+      "execute_lines": [
+        207
+      ]
+    },
+    {
+      "id": "M4",
+      "file": "market-app/src/main/java/com/yifulu/market/app/spring/MarketFlywayMigrator.java",
+      "method": "listPrimaryKeyColumnsLowerCase",
+      "line": 219,
+      "end": 236,
+      "mode": "迁移前检查",
+      "template": "SELECT COLUMN_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND INDEX_NAME = 'PRIMARY' ORDER BY SEQ_IN_INDEX ASC",
+      "execute_lines": [
+        226
+      ]
+    },
+    {
+      "id": "M5",
+      "file": "market-app/src/main/java/com/yifulu/market/app/spring/MarketFlywayMigrator.java",
+      "method": "listIndexNamesLowerCase",
+      "line": 238,
+      "end": 254,
+      "mode": "迁移前检查",
+      "template": "SELECT DISTINCT INDEX_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?",
+      "execute_lines": [
+        244
+      ]
+    },
+    {
+      "id": "M6",
+      "file": "market-app/src/main/java/com/yifulu/market/app/spring/MarketFlywayMigrator.java",
+      "method": "migrate",
+      "line": 73,
+      "end": 93,
+      "mode": "框架委托",
+      "template": "Flyway.migrate；baseline、校验、版本表和锁的内部 SQL 由库生成",
+      "execute_lines": [
+        86
+      ]
+    },
+    {
+      "id": "V1",
+      "file": "market-infrastructure/src/main/java/com/yifulu/market/infrastructure/persistence/RestoreIntegrityVerifier.java",
+      "method": "verify",
+      "line": 65,
+      "end": 70,
+      "mode": "演练计数",
+      "template": "SELECT COUNT(*) FROM aggregate_snapshot",
+      "execute_lines": [
+        67
+      ]
+    },
+    {
+      "id": "V2",
+      "file": "market-infrastructure/src/main/java/com/yifulu/market/infrastructure/persistence/RestoreIntegrityVerifier.java",
+      "method": "verify",
+      "line": 71,
+      "end": 75,
+      "mode": "演练计数",
+      "template": "SELECT COUNT(*) FROM aggregate_snapshot WHERE JSON_CONTAINS_PATH(payload, 'one', '$._enc')",
+      "execute_lines": [
+        71
+      ]
+    },
+    {
+      "id": "V3",
+      "file": "market-infrastructure/src/main/java/com/yifulu/market/infrastructure/persistence/RestoreIntegrityVerifier.java",
+      "method": "verify",
+      "line": 78,
+      "end": 124,
+      "mode": "演练复用",
+      "template": "按条件 K1，再按类型执行 Q4（每页 200）",
+      "execute_lines": [
+        82,
+        94
+      ]
+    },
+    {
+      "id": "B1",
+      "file": "tools/backup_market.py",
+      "method": "write_evidence_references",
+      "line": 276,
+      "end": 284,
+      "mode": "源库只读",
+      "template": "SELECT JSON_ARRAY(aggregate_id, JSON_EXTRACT(payload, '$.id'), JSON_EXTRACT(payload, '$.storageKey'), JSON_EXTRACT(payload, '$.sizeBytes'), JSON_EXTRACT(payload, '$.sha256'), JSON_CONTAINS_PATH(payload, 'one', '$._enc')) FROM aggregate_snapshot WHERE aggregate_type = 'Evidence' ORDER BY aggregate_id",
+      "execute_lines": [
+        284,
+        369,
+        397
+      ]
+    },
+    {
+      "id": "B2",
+      "file": "tools/backup_market.py",
+      "method": "main",
+      "line": 371,
+      "end": 391,
+      "mode": "工具委托",
+      "template": "mysqldump --single-transaction；由客户端生成读取及导出 SQL",
+      "execute_lines": [
+        387
+      ]
+    },
+    {
+      "id": "B3",
+      "file": "tools/restore_verify.py",
+      "method": "verify_mysql_least_privilege",
+      "line": 722,
+      "end": 725,
+      "mode": "恢复演练",
+      "template": "SHOW GRANTS",
+      "execute_lines": [
+        724
+      ]
+    },
+    {
+      "id": "B4",
+      "file": "tools/restore_verify.py",
+      "method": "verify_mysql_least_privilege",
+      "line": 722,
+      "end": 725,
+      "mode": "恢复演练",
+      "template": "SHOW GRANTS FOR CURRENT_USER()",
+      "execute_lines": [
+        725
+      ]
+    },
+    {
+      "id": "B5",
+      "file": "tools/restore_verify.py",
+      "method": "main",
+      "line": 938,
+      "end": 952,
+      "mode": "恢复演练",
+      "template": "CREATE DATABASE <临时库> DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci",
+      "execute_lines": [
+        941
+      ]
+    },
+    {
+      "id": "B6",
+      "file": "tools/restore_verify.py",
+      "method": "main",
+      "line": 954,
+      "end": 964,
+      "mode": "恢复演练",
+      "template": "mysql --binary-mode <临时库> 以校验后归档 database.sql 作 stdin",
+      "execute_lines": [
+        955
+      ]
+    },
+    {
+      "id": "B7",
+      "file": "tools/restore_verify.py",
+      "method": "main",
+      "line": 1014,
+      "end": 1030,
+      "mode": "恢复演练",
+      "template": "DROP DATABASE IF EXISTS <本进程创建的临时库>",
+      "execute_lines": [
+        1023
+      ]
+    },
+    {
+      "id": "H1",
+      "file": "market-infrastructure/src/main/java/com/yifulu/market/infrastructure/persistence/JdbcUnitOfWork.java",
+      "method": "healthy",
+      "line": 125,
+      "end": 131,
+      "mode": "驱动探活",
+      "template": "Connection.isValid(2)，报文由驱动决定",
+      "execute_lines": [
+        128
+      ]
+    },
+    {
+      "id": "V1-DDL.3",
+      "file": "db/migration/V1__market_aggregate_store.sql",
+      "method": "migration",
+      "line": 3,
+      "end": 17,
+      "mode": "版本脚本",
+      "template": "CREATE TABLE IF NOT EXISTS aggregate_snapshot ( aggregate_type VARCHAR(80) CHARACTER SET ascii COLLATE ascii_bin NOT NULL, aggregate_id VARCHAR(100) CHARACTER SET ascii COLLATE ascii_bin NOT NULL, owner_id VARCHAR(100) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT '', merchant_id VARCHAR(100) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT '', aggregate_state VARCHAR(80) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT '', version BIGINT NOT NULL, payload LONGTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL, PRIMARY KEY (aggregate_type, aggregate_id), KEY ix_owner (aggregate_type,owner_id,aggregate_id), KEY ix_merchant (aggregate_type,merchant_id,aggregate_id), KEY ix_state (aggregate_type,aggregate_state,aggregate_id), CONSTRAINT ck_version CHECK (version >= 0), CONSTRAINT ck_payload_json CHECK (JSON_VALID(payload)) ) ENGINE=InnoDB;",
+      "execute_lines": []
+    },
+    {
+      "id": "V1-DDL.18",
+      "file": "db/migration/V1__market_aggregate_store.sql",
+      "method": "migration",
+      "line": 18,
+      "end": 23,
+      "mode": "版本脚本",
+      "template": "CREATE TABLE IF NOT EXISTS unique_claim ( claim_namespace VARCHAR(80) CHARACTER SET ascii COLLATE ascii_bin NOT NULL, claim_key VARCHAR(200) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL, owner_id VARCHAR(100) CHARACTER SET ascii COLLATE ascii_bin NOT NULL, PRIMARY KEY (claim_namespace,claim_key) ) ENGINE=InnoDB;",
+      "execute_lines": []
+    },
+    {
+      "id": "V1-DDL.24",
+      "file": "db/migration/V1__market_aggregate_store.sql",
+      "method": "migration",
+      "line": 24,
+      "end": 28,
+      "mode": "版本脚本",
+      "template": "CREATE TABLE IF NOT EXISTS market_schema_history ( version INT NOT NULL PRIMARY KEY, description VARCHAR(200) NOT NULL, installed_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ) ENGINE=InnoDB;",
+      "execute_lines": []
+    },
+    {
+      "id": "V1-DDL.29",
+      "file": "db/migration/V1__market_aggregate_store.sql",
+      "method": "migration",
+      "line": 29,
+      "end": 31,
+      "mode": "版本脚本",
+      "template": "INSERT INTO market_schema_history(version,description) SELECT 1,'Independent dual-scene aggregate store' WHERE NOT EXISTS (SELECT 1 FROM market_schema_history WHERE version=1);",
+      "execute_lines": []
+    },
+    {
+      "id": "V2-DDL.3",
+      "file": "db/migration/V2__catalog_search_projection.sql",
+      "method": "migration",
+      "line": 3,
+      "end": 20,
+      "mode": "版本脚本",
+      "template": "CREATE TABLE IF NOT EXISTS catalog_projection ( listing_id VARCHAR(100) CHARACTER SET ascii COLLATE ascii_bin NOT NULL PRIMARY KEY, scene VARCHAR(30) CHARACTER SET ascii COLLATE ascii_bin NOT NULL, merchant_id VARCHAR(100) CHARACTER SET ascii COLLATE ascii_bin NOT NULL, category VARCHAR(80) CHARACTER SET ascii COLLATE ascii_bin NOT NULL, spu_id VARCHAR(80) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL DEFAULT '', sku_code VARCHAR(80) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT '', sale_mode VARCHAR(30) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT '', price_cents BIGINT NOT NULL DEFAULT 0, available_qty INT NOT NULL DEFAULT 0, listing_state VARCHAR(40) CHARACTER SET ascii COLLATE ascii_bin NOT NULL, merchant_state VARCHAR(40) CHARACTER SET ascii COLLATE ascii_bin NOT NULL, expires_at_ms BIGINT NULL, title VARCHAR(200) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL, KEY ix_catalog_public (listing_state, merchant_state, scene, category, listing_id), KEY ix_catalog_merchant (merchant_id, listing_state, scene, listing_id), KEY ix_catalog_spu (merchant_id, spu_id, listing_state, listing_id) ) ENGINE=InnoDB;",
+      "execute_lines": []
+    },
+    {
+      "id": "V2-DDL.22",
+      "file": "db/migration/V2__catalog_search_projection.sql",
+      "method": "migration",
+      "line": 22,
+      "end": 24,
+      "mode": "版本脚本",
+      "template": "INSERT INTO market_schema_history(version, description) SELECT 2, 'Catalog and wholesale SPU synchronous search projection' WHERE NOT EXISTS (SELECT 1 FROM market_schema_history WHERE version = 2);",
+      "execute_lines": []
+    },
+    {
+      "id": "V3-DDL.3",
+      "file": "db/migration/V3__aggregate_payload_schema_version.sql",
+      "method": "migration",
+      "line": 3,
+      "end": 9,
+      "mode": "版本脚本",
+      "template": "SET @col_exists := ( SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'aggregate_snapshot' AND COLUMN_NAME = 'payload_schema_version' );",
+      "execute_lines": []
+    },
+    {
+      "id": "V3-DDL.10",
+      "file": "db/migration/V3__aggregate_payload_schema_version.sql",
+      "method": "migration",
+      "line": 10,
+      "end": 14,
+      "mode": "版本脚本",
+      "template": "SET @ddl := IF( @col_exists = 0, 'ALTER TABLE aggregate_snapshot ADD COLUMN payload_schema_version INT NOT NULL DEFAULT 1', 'DO 0' );",
+      "execute_lines": []
+    },
+    {
+      "id": "V3-DDL.15",
+      "file": "db/migration/V3__aggregate_payload_schema_version.sql",
+      "method": "migration",
+      "line": 15,
+      "end": 15,
+      "mode": "版本脚本",
+      "template": "PREPARE stmt_v3_payload_schema_version FROM @ddl;",
+      "execute_lines": []
+    },
+    {
+      "id": "V3-DDL.16",
+      "file": "db/migration/V3__aggregate_payload_schema_version.sql",
+      "method": "migration",
+      "line": 16,
+      "end": 16,
+      "mode": "版本脚本",
+      "template": "EXECUTE stmt_v3_payload_schema_version;",
+      "execute_lines": []
+    },
+    {
+      "id": "V3-DDL.17",
+      "file": "db/migration/V3__aggregate_payload_schema_version.sql",
+      "method": "migration",
+      "line": 17,
+      "end": 17,
+      "mode": "版本脚本",
+      "template": "DEALLOCATE PREPARE stmt_v3_payload_schema_version;",
+      "execute_lines": []
+    },
+    {
+      "id": "V3-DDL.19",
+      "file": "db/migration/V3__aggregate_payload_schema_version.sql",
+      "method": "migration",
+      "line": 19,
+      "end": 21,
+      "mode": "版本脚本",
+      "template": "INSERT INTO market_schema_history(version, description) SELECT 3, 'Aggregate payload schema version' WHERE NOT EXISTS (SELECT 1 FROM market_schema_history WHERE version = 3);",
+      "execute_lines": []
+    },
+    {
+      "id": "V4-DDL.3",
+      "file": "db/migration/V4__aggregate_updated_at_index.sql",
+      "method": "migration",
+      "line": 3,
+      "end": 9,
+      "mode": "版本脚本",
+      "template": "SET @col_exists := ( SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'aggregate_snapshot' AND COLUMN_NAME = 'updated_at_ms' );",
+      "execute_lines": []
+    },
+    {
+      "id": "V4-DDL.10",
+      "file": "db/migration/V4__aggregate_updated_at_index.sql",
+      "method": "migration",
+      "line": 10,
+      "end": 14,
+      "mode": "版本脚本",
+      "template": "SET @ddl := IF( @col_exists = 0, 'ALTER TABLE aggregate_snapshot ADD COLUMN updated_at_ms BIGINT NOT NULL DEFAULT 0', 'DO 0' );",
+      "execute_lines": []
+    },
+    {
+      "id": "V4-DDL.15",
+      "file": "db/migration/V4__aggregate_updated_at_index.sql",
+      "method": "migration",
+      "line": 15,
+      "end": 15,
+      "mode": "版本脚本",
+      "template": "PREPARE stmt_v4_updated_at_col FROM @ddl;",
+      "execute_lines": []
+    },
+    {
+      "id": "V4-DDL.16",
+      "file": "db/migration/V4__aggregate_updated_at_index.sql",
+      "method": "migration",
+      "line": 16,
+      "end": 16,
+      "mode": "版本脚本",
+      "template": "EXECUTE stmt_v4_updated_at_col;",
+      "execute_lines": []
+    },
+    {
+      "id": "V4-DDL.17",
+      "file": "db/migration/V4__aggregate_updated_at_index.sql",
+      "method": "migration",
+      "line": 17,
+      "end": 17,
+      "mode": "版本脚本",
+      "template": "DEALLOCATE PREPARE stmt_v4_updated_at_col;",
+      "execute_lines": []
+    },
+    {
+      "id": "V4-DDL.19",
+      "file": "db/migration/V4__aggregate_updated_at_index.sql",
+      "method": "migration",
+      "line": 19,
+      "end": 25,
+      "mode": "版本脚本",
+      "template": "SET @idx_type_updated := ( SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'aggregate_snapshot' AND INDEX_NAME = 'ix_type_updated' );",
+      "execute_lines": []
+    },
+    {
+      "id": "V4-DDL.26",
+      "file": "db/migration/V4__aggregate_updated_at_index.sql",
+      "method": "migration",
+      "line": 26,
+      "end": 30,
+      "mode": "版本脚本",
+      "template": "SET @ddl := IF( @idx_type_updated = 0, 'ALTER TABLE aggregate_snapshot ADD INDEX ix_type_updated (aggregate_type, updated_at_ms DESC, aggregate_id ASC)', 'DO 0' );",
+      "execute_lines": []
+    },
+    {
+      "id": "V4-DDL.31",
+      "file": "db/migration/V4__aggregate_updated_at_index.sql",
+      "method": "migration",
+      "line": 31,
+      "end": 31,
+      "mode": "版本脚本",
+      "template": "PREPARE stmt_v4_ix_type_updated FROM @ddl;",
+      "execute_lines": []
+    },
+    {
+      "id": "V4-DDL.32",
+      "file": "db/migration/V4__aggregate_updated_at_index.sql",
+      "method": "migration",
+      "line": 32,
+      "end": 32,
+      "mode": "版本脚本",
+      "template": "EXECUTE stmt_v4_ix_type_updated;",
+      "execute_lines": []
+    },
+    {
+      "id": "V4-DDL.33",
+      "file": "db/migration/V4__aggregate_updated_at_index.sql",
+      "method": "migration",
+      "line": 33,
+      "end": 33,
+      "mode": "版本脚本",
+      "template": "DEALLOCATE PREPARE stmt_v4_ix_type_updated;",
+      "execute_lines": []
+    },
+    {
+      "id": "V4-DDL.35",
+      "file": "db/migration/V4__aggregate_updated_at_index.sql",
+      "method": "migration",
+      "line": 35,
+      "end": 41,
+      "mode": "版本脚本",
+      "template": "SET @idx_owner_updated := ( SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'aggregate_snapshot' AND INDEX_NAME = 'ix_owner_updated' );",
+      "execute_lines": []
+    },
+    {
+      "id": "V4-DDL.42",
+      "file": "db/migration/V4__aggregate_updated_at_index.sql",
+      "method": "migration",
+      "line": 42,
+      "end": 46,
+      "mode": "版本脚本",
+      "template": "SET @ddl := IF( @idx_owner_updated = 0, 'ALTER TABLE aggregate_snapshot ADD INDEX ix_owner_updated (aggregate_type, owner_id, updated_at_ms DESC, aggregate_id ASC)', 'DO 0' );",
+      "execute_lines": []
+    },
+    {
+      "id": "V4-DDL.47",
+      "file": "db/migration/V4__aggregate_updated_at_index.sql",
+      "method": "migration",
+      "line": 47,
+      "end": 47,
+      "mode": "版本脚本",
+      "template": "PREPARE stmt_v4_ix_owner_updated FROM @ddl;",
+      "execute_lines": []
+    },
+    {
+      "id": "V4-DDL.48",
+      "file": "db/migration/V4__aggregate_updated_at_index.sql",
+      "method": "migration",
+      "line": 48,
+      "end": 48,
+      "mode": "版本脚本",
+      "template": "EXECUTE stmt_v4_ix_owner_updated;",
+      "execute_lines": []
+    },
+    {
+      "id": "V4-DDL.49",
+      "file": "db/migration/V4__aggregate_updated_at_index.sql",
+      "method": "migration",
+      "line": 49,
+      "end": 49,
+      "mode": "版本脚本",
+      "template": "DEALLOCATE PREPARE stmt_v4_ix_owner_updated;",
+      "execute_lines": []
+    },
+    {
+      "id": "V4-DDL.51",
+      "file": "db/migration/V4__aggregate_updated_at_index.sql",
+      "method": "migration",
+      "line": 51,
+      "end": 57,
+      "mode": "版本脚本",
+      "template": "SET @idx_merchant_updated := ( SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'aggregate_snapshot' AND INDEX_NAME = 'ix_merchant_updated' );",
+      "execute_lines": []
+    },
+    {
+      "id": "V4-DDL.58",
+      "file": "db/migration/V4__aggregate_updated_at_index.sql",
+      "method": "migration",
+      "line": 58,
+      "end": 62,
+      "mode": "版本脚本",
+      "template": "SET @ddl := IF( @idx_merchant_updated = 0, 'ALTER TABLE aggregate_snapshot ADD INDEX ix_merchant_updated (aggregate_type, merchant_id, updated_at_ms DESC, aggregate_id ASC)', 'DO 0' );",
+      "execute_lines": []
+    },
+    {
+      "id": "V4-DDL.63",
+      "file": "db/migration/V4__aggregate_updated_at_index.sql",
+      "method": "migration",
+      "line": 63,
+      "end": 63,
+      "mode": "版本脚本",
+      "template": "PREPARE stmt_v4_ix_merchant_updated FROM @ddl;",
+      "execute_lines": []
+    },
+    {
+      "id": "V4-DDL.64",
+      "file": "db/migration/V4__aggregate_updated_at_index.sql",
+      "method": "migration",
+      "line": 64,
+      "end": 64,
+      "mode": "版本脚本",
+      "template": "EXECUTE stmt_v4_ix_merchant_updated;",
+      "execute_lines": []
+    },
+    {
+      "id": "V4-DDL.65",
+      "file": "db/migration/V4__aggregate_updated_at_index.sql",
+      "method": "migration",
+      "line": 65,
+      "end": 65,
+      "mode": "版本脚本",
+      "template": "DEALLOCATE PREPARE stmt_v4_ix_merchant_updated;",
+      "execute_lines": []
+    },
+    {
+      "id": "V4-DDL.67",
+      "file": "db/migration/V4__aggregate_updated_at_index.sql",
+      "method": "migration",
+      "line": 67,
+      "end": 73,
+      "mode": "版本脚本",
+      "template": "SET @idx_state_updated := ( SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'aggregate_snapshot' AND INDEX_NAME = 'ix_state_updated' );",
+      "execute_lines": []
+    },
+    {
+      "id": "V4-DDL.74",
+      "file": "db/migration/V4__aggregate_updated_at_index.sql",
+      "method": "migration",
+      "line": 74,
+      "end": 78,
+      "mode": "版本脚本",
+      "template": "SET @ddl := IF( @idx_state_updated = 0, 'ALTER TABLE aggregate_snapshot ADD INDEX ix_state_updated (aggregate_type, aggregate_state, updated_at_ms DESC, aggregate_id ASC)', 'DO 0' );",
+      "execute_lines": []
+    },
+    {
+      "id": "V4-DDL.79",
+      "file": "db/migration/V4__aggregate_updated_at_index.sql",
+      "method": "migration",
+      "line": 79,
+      "end": 79,
+      "mode": "版本脚本",
+      "template": "PREPARE stmt_v4_ix_state_updated FROM @ddl;",
+      "execute_lines": []
+    },
+    {
+      "id": "V4-DDL.80",
+      "file": "db/migration/V4__aggregate_updated_at_index.sql",
+      "method": "migration",
+      "line": 80,
+      "end": 80,
+      "mode": "版本脚本",
+      "template": "EXECUTE stmt_v4_ix_state_updated;",
+      "execute_lines": []
+    },
+    {
+      "id": "V4-DDL.81",
+      "file": "db/migration/V4__aggregate_updated_at_index.sql",
+      "method": "migration",
+      "line": 81,
+      "end": 81,
+      "mode": "版本脚本",
+      "template": "DEALLOCATE PREPARE stmt_v4_ix_state_updated;",
+      "execute_lines": []
+    },
+    {
+      "id": "V4-DDL.83",
+      "file": "db/migration/V4__aggregate_updated_at_index.sql",
+      "method": "migration",
+      "line": 83,
+      "end": 85,
+      "mode": "版本脚本",
+      "template": "INSERT INTO market_schema_history(version, description) SELECT 4, 'Aggregate updated_at_ms index for newest-first queries' WHERE NOT EXISTS (SELECT 1 FROM market_schema_history WHERE version = 4);",
+      "execute_lines": []
+    },
+    {
+      "id": "T1",
+      "file": "verification/probes/disposable_model_mysql.py",
+      "method": "main",
+      "line": 39,
+      "end": 50,
+      "mode": "独立验证工具",
+      "template": "临时实例初始化账户；具体值省略",
+      "execute_lines": []
+    },
+    {
+      "id": "T2",
+      "file": "verification/probes/disposable_model_mysql.py",
+      "method": "main",
+      "line": 57,
+      "end": 57,
+      "mode": "独立验证工具",
+      "template": "SELECT VERSION()",
+      "execute_lines": []
+    },
+    {
+      "id": "T3",
+      "file": "verification/probes/disposable_model_mysql.py",
+      "method": "main",
+      "line": 65,
+      "end": 72,
+      "mode": "独立验证工具",
+      "template": "创建演练用户并授权，主体和值省略",
+      "execute_lines": []
+    },
+    {
+      "id": "T4",
+      "file": "verification/probes/disposable_model_mysql.py",
+      "method": "main",
+      "line": 79,
+      "end": 86,
+      "mode": "独立验证工具",
+      "template": "CREATE DATABASE <临时库>；导入被测版本的迁移脚本",
+      "execute_lines": []
+    },
+    {
+      "id": "T5",
+      "file": "verification/probes/model_recovery.py",
+      "method": "main",
+      "line": 73,
+      "end": 78,
+      "mode": "独立验证工具",
+      "template": "复查授权、创建演练库、重新导入已校验归档",
+      "execute_lines": []
+    },
+    {
+      "id": "T6",
+      "file": "verification/probes/model_recovery.py",
+      "method": "main",
+      "line": 120,
+      "end": 120,
+      "mode": "独立验证工具",
+      "template": "DROP DATABASE <演练库>",
+      "execute_lines": []
+    }
+  ]
+}
