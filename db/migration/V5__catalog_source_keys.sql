@@ -21,3 +21,11 @@ SET @catalog_keys_ddl = IF((
 PREPARE catalog_keys FROM @catalog_keys_ddl;
 EXECUTE catalog_keys;
 DEALLOCATE PREPARE catalog_keys;
+
+-- SQL-only installations need the same one-time Java backfill as managed databases.
+CREATE TABLE IF NOT EXISTS catalog_rebuild_state (
+    generation INT NOT NULL PRIMARY KEY,
+    ready BOOLEAN NOT NULL
+) ENGINE=InnoDB;
+INSERT INTO catalog_rebuild_state(generation,ready) VALUES(1,FALSE)
+ON DUPLICATE KEY UPDATE generation=1;

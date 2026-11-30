@@ -38,6 +38,30 @@ public final class CatalogProjectionRebuild {
 
     /** Requires a dedicated connection. Owns its transaction and restores connection settings on return. */
     public static Report run(Connection connection, boolean repair) throws SQLException {
+        return run(connection, repair, false);
+    }
+
+    static void ensureReady(Connection connection) throws SQLException {
+        if (!ready(connection, false))
+            run(connection, true, true);
+    }
+
+    private static boolean ready(Connection connection, boolean lock) throws SQLException {
+        try (var statement = connection.createStatement();
+                var rows = statement.executeQuery("SELECT ready FROM catalog_rebuild_state WHERE generation=1"
+                        + (lock ? " FOR UPDATE" : ""))) {
+            if (!rows.next())
+                throw new IllegalStateException("Catalog migration state missing; run the database migrator");
+            return rows.getBoolean(1);
+        } catch (SQLException e) {
+            if (e.getErrorCode() == 1146)
+                throw new IllegalStateException(
+                        "Catalog V5 schema missing; run CatalogDatabaseMigration before startup", e);
+            throw e;
+        }
+    }
+
+    private static Report run(Connection connection, boolean repair, boolean pendingOnly) throws SQLException {
         int isolation = connection.getTransactionIsolation();
         boolean autoCommit = connection.getAutoCommit();
         boolean readOnly = connection.isReadOnly();
@@ -46,9 +70,20 @@ public final class CatalogProjectionRebuild {
         connection.setAutoCommit(false);
         try {
             var job = new CatalogProjectionRebuild(connection);
-            if (repair)
+            if (repair) {
+                boolean completed = ready(connection, true);
+                if (pendingOnly && completed) {
+                    connection.commit();
+                    return new Report(0, 0, 0, 0);
+                }
                 job.lockSources();
+            }
             var result = job.compare(repair);
+            if (repair) {
+                try (var statement = connection.createStatement()) {
+                    statement.executeUpdate("UPDATE catalog_rebuild_state SET ready=TRUE WHERE generation=1");
+                }
+            }
             connection.commit();
             return result;
         } catch (SQLException | RuntimeException | Error e) {

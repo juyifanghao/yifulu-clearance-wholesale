@@ -40,4 +40,14 @@ java -Dloader.main=com.yifulu.market.infrastructure.persistence.CatalogProjectio
 java -Dloader.main=com.yifulu.market.infrastructure.persistence.CatalogProjectionRebuild -cp market-app/target/market-app-2.1.0-candidate.jar org.springframework.boot.loader.launch.PropertiesLauncher rebuild
 ```
 
-Spring 启动使用 Flyway 自动执行 V5 SQL 与 V6 Java 迁移。只执行 SQL 的部署在 V5 后须显式执行 rebuild 和 check，再启用目录或写流量。Flyway 失败时先核对已应用迁移的校验和与实际结构，修复坏引用须有权威备份或业务凭证。确认只需清理失败的 V6 记录后，对同一迁移位置执行 Flyway repair，再重启迁移。V6 可重复执行。商家状态来自索引元数据。副本验收时用可解密的商家快照独立抽查 ACTIVE 与 SUSPENDED 两组，核对索引状态与实际目录可见性。密文和备份完整性沿用恢复流程。
+Spring 启动使用 Flyway 自动执行 V5 SQL 与 V6 Java 迁移。只执行 SQL 的部署由 V5 建立一条 generation=1、ready=false 的迁移记录。非 Spring 的 RuntimeWiring 在启动时完成待办重建；直接构造 JdbcUnitOfWork 的调用在第一次 readCatalog 或 transact 前完成同一事务。空库直接标记完成，存量库先核对并修复。并发启动在迁移记录上串行，重跑 V5 保留已有标记，失败时业务回调不会执行。只读快照恢复验证仍可在升级前运行。Flyway 失败时先核对已应用迁移的校验和与实际结构，修复坏引用须有权威备份或业务凭证。确认只需清理失败的 V6 记录后，对同一迁移位置执行 Flyway repair，再重启迁移。V6 可重复执行。商家状态来自索引元数据。副本验收时用可解密的商家快照独立抽查 ACTIVE 与 SUSPENDED 两组，核对索引状态与实际目录可见性。密文和备份完整性沿用恢复流程。
+
+### 历史版本切换
+
+在停止旧写入、恢复旧库后，用**新版本**打包的应用运行以下命令，然后再由目标版本打开 JDBC。这个独立主类不启动 Web 服务，同样接受 JDBC_URL、DB_USER 和 DB_PASSWORD。它调用实际 MarketFlywayMigrator 完成旧库识别、V5 扩表和 V6 重建，并再次核对数据。若旧快照导入了已经标记完成的目标库，它也会修复核对到的漂移。因此历史 pair 在旧写端关闭与新读端构造之间执行这一条即可。已启用 Flyway 历史的库须使用其对应迁移文件；部分数据导入后应重新执行切换命令再放流。
+
+```sh
+java -Dloader.main=com.yifulu.market.app.spring.CatalogDatabaseMigration -cp market-app/target/market-app-2.1.0-candidate.jar org.springframework.boot.loader.launch.PropertiesLauncher
+```
+
+直接执行 V*.sql 的 CI 与探针可继续按数字版本顺序安装到 V5，再构造 JdbcUnitOfWork。只持有旧 V1–V4 DDL 的目标库应先执行上述切换命令。后台核对使用的 JVM 实例必须对应当前库，不应在持有旧连接或存活写实例时替换数据库。

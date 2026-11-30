@@ -142,6 +142,12 @@ class CatalogProjectionRebuildIT {
                         () -> MarketFlywayMigrator.migrate(pool, DiagnosticLogPort.NOOP, "classpath:db/migration"));
                 assertEquals(0, count(conn, "SELECT COUNT(*) FROM catalog_projection"));
                 assertEquals(4, count(conn, "SELECT COUNT(*) FROM aggregate_snapshot"));
+                assertEquals(0, count(conn, "SELECT ready FROM catalog_rebuild_state"));
+                var pendingDb = new JdbcUnitOfWork(pool::getConnection, f.json);
+                assertThrows(IllegalStateException.class, () -> pendingDb.transact(tx -> {
+                    throw new AssertionError("Business write ran before pending backfill succeeded");
+                }));
+                assertEquals(0, count(conn, "SELECT ready FROM catalog_rebuild_state"));
                 // Stand in for an operator restoring the verified stock snapshot from a backup.
                 try (var ps = conn.prepareStatement(
                         "DELETE FROM aggregate_snapshot WHERE aggregate_type='InventoryItem' AND aggregate_id=?")) {
@@ -162,6 +168,76 @@ class CatalogProjectionRebuildIT {
                 assertTrue(CatalogProjectionRebuild.run(pool, false).clean());
             }
         });
+    }
+
+    @Test
+    void sqlOnlyColdStartAndStandaloneRestoredCatalogUseTheSameBackfill(
+            @org.junit.jupiter.api.io.TempDir java.nio.file.Path data) throws Exception {
+        IsolatedFulfillmentDatabase.withSchema(pool -> {
+            try (var conn = pool.getConnection(); var f = new CoreVerification.Fixture()) {
+                applySql(conn, 1);
+                applySql(conn, 2);
+                applySql(conn, 3);
+                applySql(conn, 4);
+                applySql(conn, 5);
+                var db = new JdbcUnitOfWork(pool.getJdbcUrl(), pool.getUsername(), pool.getPassword(), f.json);
+                var query = new CatalogQuery("WHOLESALE", null, null, null, null, null, Instant.now(), null, 100);
+                assertEquals(0, count(conn, "SELECT ready FROM catalog_rebuild_state"));
+                assertEquals(List.of(), db.readCatalog(tx -> tx.searchCatalogIds(query)));
+                assertEquals(1, count(conn, "SELECT ready FROM catalog_rebuild_state"));
+                applySql(conn, 5);
+                assertEquals(1, count(conn, "SELECT ready FROM catalog_rebuild_state"));
+            }
+        });
+        IsolatedFulfillmentDatabase.withSchema(pool -> {
+            try (var conn = pool.getConnection(); var f = new CoreVerification.Fixture()) {
+                applySql(conn, 1);
+                var offer = f.offer(1, 1, 8);
+                var listing = new Listing("historical-listing", 0, f.merchant.id(), "WHOLESALE", offer.id(),
+                        offer.version(), "PUBLISHED", "", Instant.EPOCH);
+                for (var source : List.of(offer, listing, f.get(InventoryItem.class, offer.id()), f.merchant))
+                    insert(conn, source, f.json.encode(source));
+                for (int version = 2; version <= 5; version++)
+                    applySql(conn, version);
+                assertEquals(0, count(conn, "SELECT COUNT(*) FROM catalog_projection"));
+                var db = new JdbcUnitOfWork(pool::getConnection, f.json);
+                assertEquals(listing, db.readOnly(tx -> tx.get(Listing.class, listing.id())));
+                assertEquals(0, count(conn, "SELECT ready FROM catalog_rebuild_state"));
+                var env = Map.of("JDBC_URL", pool.getJdbcUrl(), "DB_USER", pool.getUsername(), "DB_PASSWORD",
+                        pool.getPassword(),
+                        "STORE_BACKEND", "mysql", "DATA_DIR", data.toString(), "PICKUP_SECRET",
+                        "test-only-standalone-catalog-key-123456789",
+                        "PII_ALLOW_PLAINTEXT_READ", "true");
+                try (var app = new com.yifulu.market.app.RuntimeWiring(env)) {
+                    assertEquals(1, count(conn, "SELECT ready FROM catalog_rebuild_state"));
+                    assertEquals(8, number(conn, "available_qty", listing.id()));
+                    var catalog = new com.yifulu.market.cases.CatalogQueryService(app.support,
+                            (JdbcUnitOfWork) app.support.uow);
+                    assertEquals(List.of(listing.id()), catalog.catalog("WHOLESALE", null, f.merchant.id(), null)
+                            .items().stream().map(row -> ((Map<?, ?>) row).get("id")).toList());
+                }
+                assertEquals(0, count(conn,
+                        "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='flyway_schema_history'"));
+                MarketFlywayMigrator.migrate(pool, DiagnosticLogPort.NOOP, "classpath:db/migration");
+                assertTrue(CatalogProjectionRebuild.run(pool, false).clean());
+            }
+        });
+    }
+
+    private static void applySql(Connection conn, int version) throws Exception {
+        var folder = java.nio.file.Path.of(
+                CatalogProjectionRebuildIT.class.getResource("/db/migration/V1__market_aggregate_store.sql").toURI())
+                .getParent();
+        try (var files = java.nio.file.Files.newDirectoryStream(folder, "V" + version + "__*.sql");
+                var statement = conn.createStatement()) {
+            var path = files.iterator().next();
+            var script = String.join("\n", java.nio.file.Files.readAllLines(path).stream()
+                    .filter(line -> !line.stripLeading().startsWith("--")).toList());
+            for (var sql : script.split(";")) {
+                if (!sql.isBlank())
+                    statement.execute(sql);
+            }
+        }
     }
 
     private static long count(Connection conn, String sql) throws Exception {

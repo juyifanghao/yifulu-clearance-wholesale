@@ -30,7 +30,8 @@ public final class MarketFlywayMigrator {
     private static final String DEFAULT_LOCATION = "classpath:db/migration";
     private static final int MAX_LEGACY_SCHEMA_VERSION = 4;
     private static final Set<String> KNOWN_V21_TABLES = Set.of(
-            "aggregate_snapshot", "unique_claim", "market_schema_history", "catalog_projection");
+            "aggregate_snapshot", "unique_claim", "market_schema_history", "catalog_projection",
+            "catalog_rebuild_state");
 
     private static final Set<String> V1_AGGREGATE_COLUMNS = Set.of(
             "aggregate_type", "aggregate_id", "owner_id", "merchant_id", "aggregate_state", "version", "payload");
@@ -113,6 +114,12 @@ public final class MarketFlywayMigrator {
             }
             if (maxVer < 1 || maxVer > MAX_LEGACY_SCHEMA_VERSION) {
                 return new BaselinePlan(false, 0);
+            }
+            if (tables.contains("catalog_rebuild_state")) {
+                if (maxVer != 4)
+                    throw new FlywayException("Legacy schema drift: catalog_rebuild_state requires V4");
+                requireColumnsAndIndexes(conn, maxVer, "catalog_rebuild_state", Set.of("generation", "ready"),
+                        List.of("generation"), Set.of("primary"));
             }
             verifyLegacySchemaIntegrity(conn, tables, maxVer);
             return new BaselinePlan(true, maxVer);
