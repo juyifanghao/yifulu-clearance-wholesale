@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 """真实 JDK 行为验证；不下载依赖，不创建 Spring/JUnit 伪桩。"""
 from pathlib import Path
-import subprocess,sys,json,time
+import datetime,subprocess,sys,json,time
 if hasattr(sys.stdout,'reconfigure'):sys.stdout.reconfigure(encoding='utf-8',errors='replace')
 if hasattr(sys.stderr,'reconfigure'):sys.stderr.reconfigure(encoding='utf-8',errors='replace')
 ROOT=Path(__file__).resolve().parents[1]
+def _git(*args):
+    try: return subprocess.run(['git',*args],cwd=ROOT,text=True,encoding='utf-8',errors='replace',stdout=subprocess.PIPE,stderr=subprocess.DEVNULL).stdout.strip()
+    except Exception: return ''
+started_at=datetime.datetime.now(datetime.timezone.utc).isoformat()
 BUILD=ROOT/'.build'; BUILD.mkdir(exist_ok=True)
 LOG=ROOT/'verification/results';LOG.mkdir(parents=True,exist_ok=True)
 sources=sorted(str(p) for p in ROOT.glob('market-*/src/main/java/**/*.java') if '/app/spring/' not in p.as_posix())
@@ -31,5 +35,5 @@ for suite,name in [('CoreVerification','core'),('WechatVerification','wechat'),(
     (LOG/(name+'-verification.log')).write_text(r.stdout,encoding='utf-8');print(r.stdout)
     suites[name]={'passed':sum(x.startswith('PASS ') for x in r.stdout.splitlines()),'failed':sum(x.startswith('FAIL ') for x in r.stdout.splitlines()),'exit_code':r.returncode}
     combined.extend(r.stdout.splitlines());exit_code=exit_code or r.returncode
-status={'java_release':17,'production_sources_compiled':len(sources),'verification_sources_compiled':len(tests),'excluded':'market-app/app/spring (real Maven dependencies not available locally)','passed':sum(x.startswith('PASS ') for x in combined),'failed':sum(x.startswith('FAIL ') for x in combined),'exit_code':exit_code,'suites':suites,'seconds':round(time.time()-start,2),'test_storage':'MemoryUnitOfWork; FileUnitOfWork restart. WeChat crypto uses generated test keys and fake Wire, NOT live provider. NOT MySQL.'}
+status={'java_release':17,'production_sources_compiled':len(sources),'verification_sources_compiled':len(tests),'excluded':'market-app/app/spring (real Maven dependencies not available locally)','passed':sum(x.startswith('PASS ') for x in combined),'failed':sum(x.startswith('FAIL ') for x in combined),'exit_code':exit_code,'suites':suites,'seconds':round(time.time()-start,2),'commit':_git('rev-parse','HEAD'),'dirty':bool(_git('status','--porcelain')),'startedAt':started_at,'finishedAt':datetime.datetime.now(datetime.timezone.utc).isoformat(),'test_storage':'MemoryUnitOfWork; FileUnitOfWork restart. WeChat crypto uses generated test keys and fake Wire, NOT live provider. NOT MySQL.'}
 (LOG/'core-summary.json').write_text(json.dumps(status,ensure_ascii=False,indent=2),encoding='utf-8');sys.exit(exit_code)

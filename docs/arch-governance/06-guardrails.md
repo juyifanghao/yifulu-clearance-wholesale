@@ -24,11 +24,11 @@
 | GUARD-03 | domain 不得调用 `Instant.now` / `System.currentTimeMillis` / `UUID.randomUUID` / `Math.random` | 可测试性/确定性 |
 | GUARD-04 | domain/case 不得依赖 `java.sql` / `java.net` / `java.io` / `java.nio.file` | 分层/可移植 |
 | GUARD-07 | `tools/generate_baseline.py --check`：基线 JSON 与真实契约/迁移/小程序配置一致，且 README/api/README/docs README/product 00 的计数不漂移 | BATCH-05；已接入 `check_delivery.py` |
+| GUARD-06 | 验证 summary 必须绑定 `commit`/`startedAt`/`finishedAt`，且 commit 等于当前 HEAD；core/http/client 最低通过数 200/60/35 | BATCH-06；已接入 `check_delivery.py` |
 
 ## 计划中
 
 | 编号 | 规则 | 依赖 |
 |---|---|---|
-| GUARD-02 | 每个 `ReadView` 必须有授权规则 | BATCH-06 AccessMatrix |
-| GUARD-05 | `CaseSupport` 之外不得出现第二套幂等回执写入 | BATCH-07 CommandKernel |
-| GUARD-06 | 验证 summary 必须绑定 commit/时间/预期 ID | BATCH-06 门禁真实性 |
+| GUARD-02 | 每个 `ReadView` 必须有授权规则 | BATCH-07 AccessMatrix |
+| GUARD-05 | `CaseSupport` 之外不得出现第二套幂等回执写入 | BATCH-08 CommandKernel |

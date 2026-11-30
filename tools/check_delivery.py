@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """离线静态、契约同步与可选运行态结果校验（显式 UTF-8，零并行分支冲突；非 Spring/MySQL/WXML 编译器）。"""
 from pathlib import Path
-import argparse, ast, json, os, re, shutil, subprocess, sys, xml.etree.ElementTree as ET
+import argparse, ast, datetime, json, os, re, shutil, subprocess, sys, xml.etree.ElementTree as ET
 
 if hasattr(sys.stdout, 'reconfigure'):
     sys.stdout.reconfigure(encoding='utf-8', errors='replace')
@@ -281,10 +281,43 @@ def check_web_package_hygiene():
         )
 
 
+def current_commit():
+    return subprocess.run(
+        ['git', 'rev-parse', 'HEAD'],
+        cwd=R,
+        text=True,
+        encoding='utf-8',
+        errors='replace',
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+    ).stdout.strip()
+
+
+def assert_summary_evidence(name, data, allow_stale):
+    head = current_commit()
+    assert head, 'cannot resolve current git HEAD'
+    commit = data.get('commit')
+    assert commit, f'{name} summary missing commit; regenerate verification results'
+    if not allow_stale:
+        assert commit == head, (
+            f'{name} summary commit {commit} != HEAD {head}; regenerate or pass --allow-stale for local debugging'
+        )
+    started = data.get('startedAt')
+    finished = data.get('finishedAt')
+    assert started and finished, f'{name} summary missing startedAt/finishedAt; regenerate verification results'
+    try:
+        started_at = datetime.datetime.fromisoformat(str(started).replace('Z', '+00:00'))
+        finished_at = datetime.datetime.fromisoformat(str(finished).replace('Z', '+00:00'))
+    except ValueError as e:
+        raise AssertionError(f'{name} summary has invalid timestamps: {e}')
+    assert finished_at >= started_at, f'{name} summary finishedAt is before startedAt'
+
+
 def check_runtime_summaries(
     require_results: bool,
     require_browser: bool = False,
     require_spring_mysql_browser: bool = False,
+    allow_stale: bool = False,
 ):
     is_ci = os.environ.get('CI', '').lower() == 'true'
     need_spawn_browser = require_browser or is_ci
@@ -320,9 +353,9 @@ def check_runtime_summaries(
         )
 
     summaries = {
-        'core': (R / 'verification/results/core-summary.json', require_results, None, 1),
-        'http': (R / 'verification/results/http-summary.json', require_results, None, 1),
-        'client': (R / 'verification/results/client-summary.json', require_results, None, 1),
+        'core': (R / 'verification/results/core-summary.json', require_results, None, 200),
+        'http': (R / 'verification/results/http-summary.json', require_results, None, 60),
+        'client': (R / 'verification/results/client-summary.json', require_results, None, 35),
         'browser': (browser_summary, need_spawn_browser, 'spawn', 9),
         'browser_spring_mysql': (spring_mysql_browser_summary, need_spring_mysql_browser, 'spring-mysql', 9),
     }
@@ -332,6 +365,7 @@ def check_runtime_summaries(
                 raise AssertionError(f'Missing required verification summary: {path.relative_to(R)}')
             continue
         data = json.loads(path.read_text(encoding='utf-8'))
+        assert_summary_evidence(name, data, allow_stale)
         assert data.get('failed') == 0, f'{name} suite has failures: {data}'
         assert data.get('passed', 0) >= min_passed, f'{name} suite passed count below {min_passed}: {data}'
         if expected_mode is not None:
@@ -358,6 +392,11 @@ def main() -> int:
         '--require-spring-mysql-browser',
         action='store_true',
         help='要求 verification/results/browser-spring-mysql-e2e-summary.json (mode=spring-mysql) 已生成且 0 失败（CI 环境强制门禁）',
+    )
+    parser.add_argument(
+        '--allow-stale',
+        action='store_true',
+        help='允许 summary 来自不同 commit（仅本地调试；CI 不要使用）',
     )
     args = parser.parse_args()
     is_ci = os.environ.get('CI', '').lower() == 'true'
@@ -425,7 +464,9 @@ def main() -> int:
     check('Admin-web pinned versions and oxlint gate', check_web_package_hygiene)
     check(
         'Verification runtime summaries clean',
-        lambda: check_runtime_summaries(require_results, require_browser, require_spring_mysql_browser),
+        lambda: check_runtime_summaries(
+            require_results, require_browser, require_spring_mysql_browser, args.allow_stale
+        ),
     )
 
     fail = sum(x['result'] == 'FAIL' for x in results)

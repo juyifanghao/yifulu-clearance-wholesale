@@ -4,10 +4,13 @@
 外部服务器验收请使用人工 UAT 清单，避免本脚本对业务库写入测试商家。
 """
 from pathlib import Path
-import argparse,base64,json,os,secrets,socket,subprocess,sys,tempfile,time,urllib.request,urllib.error,uuid,shutil
+import argparse,base64,json,os,secrets,socket,subprocess,sys,tempfile,time,urllib.request,urllib.error,uuid,shutil,datetime as dt
 if hasattr(sys.stdout,'reconfigure'):sys.stdout.reconfigure(encoding='utf-8',errors='replace')
 if hasattr(sys.stderr,'reconfigure'):sys.stderr.reconfigure(encoding='utf-8',errors='replace')
 ROOT=Path(__file__).resolve().parents[1];RESULTS=ROOT/'verification/results';RESULTS.mkdir(exist_ok=True)
+def _git(*args):
+    try: return subprocess.run(['git',*args],cwd=ROOT,text=True,encoding='utf-8',errors='replace',stdout=subprocess.PIPE,stderr=subprocess.DEVNULL).stdout.strip()
+    except Exception: return ''
 PNG='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jF1kAAAAASUVORK5CYII='
 class TestServer:
  def __init__(self,extra_env=None):
@@ -31,6 +34,7 @@ class TestServer:
  def close(self):
   self.stop();self.log.close();shutil.rmtree(self.path)
 def run():
+ started_at=dt.datetime.now(dt.timezone.utc).isoformat()
  parser=argparse.ArgumentParser();parser.add_argument('--spawn',action='store_true',required=True);parser.parse_args()
  if not (ROOT/'.build/com/yifulu/market/app/LocalServer.class').exists():subprocess.run([sys.executable,str(ROOT/'tools/verify.py')],check=True)
  server=TestServer();checks=[];process_restart=False
@@ -264,6 +268,7 @@ def run():
  except Exception as e:
   summary={'passed':len(checks),'failed':1,'error':str(e),'checks':checks,'process_restart_executed':process_restart};print('FAIL',str(e));raise
  finally:
+  summary['commit']=_git('rev-parse','HEAD');summary['dirty']=bool(_git('status','--porcelain'));summary['startedAt']=started_at;summary['finishedAt']=dt.datetime.now(dt.timezone.utc).isoformat()
   (RESULTS/'http-summary.json').write_text(json.dumps(summary,ensure_ascii=False,indent=2),encoding='utf-8')
   server.stop();server.log.flush();(RESULTS/'http-host.log').write_text((server.path/'server.log').read_text(encoding='utf-8',errors='replace'),encoding='utf-8');server.close()
 if __name__=='__main__':run()

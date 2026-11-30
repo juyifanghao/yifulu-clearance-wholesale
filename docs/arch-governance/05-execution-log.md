@@ -96,3 +96,18 @@
   - 恢复后 `--check` 通过；`python tools/check_delivery.py`：`{"passed": 121, "failed": 0}`。
 - **行为变化**：无（工具/文档）。
 - **剩余**：验证 summary 的 commit/时间/预期 ID 绑定仍待 BATCH-06（GOV-16）。
+
+### BATCH-06 验证证据绑定与门禁强度（GOV-16）
+
+- **范围**
+  - `tools/verify.py`、`tools/http_acceptance.py`、`verification/js/client-verification.cjs`、`verification/js/live-behavioral-e2e.cjs`：summary 新增 `commit`、`dirty`、`startedAt`、`finishedAt`。
+  - `tools/check_delivery.py`：新增 `assert_summary_evidence`，要求 summary 的 commit 等于当前 `HEAD`（`--allow-stale` 仅本地调试）；core/http/client 的最小通过数从 1 提升到 **200/60/35**。
+  - `docs/HANDOFF.md`：本地验证命令加入 `-Pmysql-it`，说明 summary 绑定与 `--allow-stale`。
+- **证据（含反证）**
+  - 重新生成：`verify.py` 225、`client-verification.cjs` 45、`http_acceptance.py --spawn` 73；summary 均带 commit/timestamps。
+  - `python tools/check_delivery.py --require-results`：`{"passed": 121, "failed": 0}`。
+  - 将 core summary 的 commit 改为 `deadbeef`：门禁退出 1，报 commit ≠ HEAD。
+  - 将 core summary 的 passed 改为 199：门禁退出 1，报低于 200。
+  - 重新生成后恢复通过。
+- **行为变化**：无业务行为；门禁更严格。
+- **剩余**：预期 ID 集合（而非仅数量）尚未实现；`Polly` 式的“套件名称/ID 集合相等”留待后续。
