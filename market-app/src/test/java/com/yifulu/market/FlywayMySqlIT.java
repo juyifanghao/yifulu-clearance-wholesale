@@ -102,6 +102,18 @@ class FlywayMySqlIT {
                     executeClasspathSql(v2Pool, "db/migration/V2__catalog_search_projection.sql");
                     assertFalse(columnExists(v2Pool, "aggregate_snapshot", "payload_schema_version"));
 
+                    try (var conn = v2Pool.getConnection(); var st = conn.createStatement()) {
+                        // Index names are local to tables. A harmless extra key must not block adoption.
+                        st.execute("CREATE INDEX ix_owner ON unique_claim(owner_id)");
+                        st.execute(
+                                "ALTER TABLE unique_claim DROP PRIMARY KEY, ADD PRIMARY KEY(claim_namespace,claim_key(16))");
+                        assertTrue(assertThrows(FlywayException.class,
+                                () -> MarketFlywayMigrator.migrate(v2Pool, log, "classpath:db/migration"))
+                                .getMessage().contains("primary key unique_claim"));
+                        assertFalse(columnExists(v2Pool, "flyway_schema_history", "version"));
+                        st.execute(
+                                "ALTER TABLE unique_claim DROP PRIMARY KEY, ADD PRIMARY KEY(claim_namespace,claim_key)");
+                    }
                     MigrateResult upgRes = MarketFlywayMigrator.migrate(v2Pool, log, "classpath:db/migration");
                     assertEquals(2, upgRes.migrationsExecuted);
                     assertEquals("4", upgRes.targetSchemaVersion);
@@ -116,10 +128,51 @@ class FlywayMySqlIT {
                     executeClasspathSql(v3Pool, "db/migration/V3__aggregate_payload_schema_version.sql");
                     assertFalse(columnExists(v3Pool, "aggregate_snapshot", "updated_at_ms"));
 
+                    try (var conn = v3Pool.getConnection(); var st = conn.createStatement()) {
+                        st.execute("ALTER TABLE aggregate_snapshot ADD COLUMN updated_at_ms INT NOT NULL DEFAULT 0");
+                        assertTrue(assertThrows(FlywayException.class,
+                                () -> MarketFlywayMigrator.migrate(v3Pool, log, "classpath:db/migration"))
+                                .getMessage().contains("incompatible aggregate_snapshot.updated_at_ms"));
+                        assertFalse(columnExists(v3Pool, "flyway_schema_history", "version"));
+                        st.execute("ALTER TABLE aggregate_snapshot MODIFY updated_at_ms BIGINT NOT NULL DEFAULT 0");
+                        st.execute(
+                                "CREATE INDEX ix_type_updated ON aggregate_snapshot(aggregate_type,updated_at_ms,aggregate_id)");
+                        assertTrue(assertThrows(FlywayException.class,
+                                () -> MarketFlywayMigrator.migrate(v3Pool, log, "classpath:db/migration"))
+                                .getMessage().contains("aggregate_snapshot.ix_type_updated"));
+                        st.execute("ALTER TABLE aggregate_snapshot DROP INDEX ix_type_updated");
+                        st.execute("INSERT INTO unique_claim VALUES ('drill','receipt','preserved')");
+                        st.execute("ALTER TABLE market_schema_history ADD CONSTRAINT ck_drill_stop CHECK(version < 4)");
+                        assertThrows(FlywayException.class,
+                                () -> MarketFlywayMigrator.migrate(v3Pool, log, "classpath:db/migration"));
+                        assertEquals(4,
+                                scalar(st, "SELECT COUNT(DISTINCT INDEX_NAME) FROM information_schema.STATISTICS"
+                                        + " WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='aggregate_snapshot'"
+                                        + " AND INDEX_NAME IN ('ix_type_updated','ix_state_updated','ix_owner_updated','ix_merchant_updated')"));
+                        assertEquals(1, scalar(st,
+                                "SELECT COUNT(*) FROM flyway_schema_history WHERE version='4' AND success=0"));
+                        assertEquals(3, scalar(st, "SELECT MAX(version) FROM market_schema_history"));
+                        st.execute("ALTER TABLE market_schema_history DROP CHECK ck_drill_stop");
+                        // Flyway keeps the failed migration until the operator verifies the durable DDL and repairs history.
+                        assertThrows(FlywayException.class,
+                                () -> MarketFlywayMigrator.migrate(v3Pool, log, "classpath:db/migration"));
+                        assertEquals(1, scalar(st, "SELECT COUNT(*) FROM unique_claim WHERE claim_namespace='drill'"
+                                + " AND claim_key='receipt' AND owner_id='preserved'"));
+                        org.flywaydb.core.Flyway.configure().dataSource(v3Pool).locations("classpath:db/migration")
+                                .load().repair();
+                    }
+
                     MigrateResult upgV3Res = MarketFlywayMigrator.migrate(v3Pool, log, "classpath:db/migration");
                     assertEquals(1, upgV3Res.migrationsExecuted);
                     assertEquals("4", upgV3Res.targetSchemaVersion);
                     assertTrue(columnExists(v3Pool, "aggregate_snapshot", "updated_at_ms"));
+                    try (var conn = v3Pool.getConnection(); var st = conn.createStatement()) {
+                        assertEquals(1, scalar(st,
+                                "SELECT COUNT(*) FROM flyway_schema_history WHERE version='4' AND success=1"));
+                        assertEquals(1, scalar(st, "SELECT COUNT(*) FROM market_schema_history WHERE version=4"));
+                        assertEquals(1, scalar(st,
+                                "SELECT COUNT(*) FROM unique_claim WHERE claim_namespace='drill' AND owner_id='preserved'"));
+                    }
                 }
 
                 // 5) 非空异构数据库（无 market_schema_history，或混有旧 v1.7 表）均必须拒绝自动 baseline 覆盖
@@ -283,6 +336,13 @@ class FlywayMySqlIT {
                     st.execute(trimmed);
                 }
             }
+        }
+    }
+
+    private static int scalar(Statement statement, String sql) throws Exception {
+        try (ResultSet rows = statement.executeQuery(sql)) {
+            assertTrue(rows.next());
+            return rows.getInt(1);
         }
     }
 

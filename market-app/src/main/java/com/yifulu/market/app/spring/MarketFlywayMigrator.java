@@ -51,16 +51,20 @@ public final class MarketFlywayMigrator {
             "primary", "ix_catalog_public", "ix_catalog_merchant", "ix_catalog_spu");
 
     private static final Map<String, List<String>> SECONDARY_KEYS = Map.of(
-            "ix_owner", List.of("aggregate_type", "owner_id", "aggregate_id"),
-            "ix_merchant", List.of("aggregate_type", "merchant_id", "aggregate_id"),
-            "ix_state", List.of("aggregate_type", "aggregate_state", "aggregate_id"),
-            "ix_catalog_public", List.of("listing_state", "merchant_state", "scene", "category", "listing_id"),
-            "ix_catalog_merchant", List.of("merchant_id", "listing_state", "scene", "listing_id"),
-            "ix_catalog_spu", List.of("merchant_id", "spu_id", "listing_state", "listing_id"),
-            "ix_type_updated", List.of("aggregate_type", "updated_at_ms DESC", "aggregate_id"),
-            "ix_owner_updated", List.of("aggregate_type", "owner_id", "updated_at_ms DESC", "aggregate_id"),
-            "ix_state_updated", List.of("aggregate_type", "aggregate_state", "updated_at_ms DESC", "aggregate_id"),
-            "ix_merchant_updated", List.of("aggregate_type", "merchant_id", "updated_at_ms DESC", "aggregate_id"));
+            "aggregate_snapshot.ix_owner", List.of("aggregate_type", "owner_id", "aggregate_id"),
+            "aggregate_snapshot.ix_merchant", List.of("aggregate_type", "merchant_id", "aggregate_id"),
+            "aggregate_snapshot.ix_state", List.of("aggregate_type", "aggregate_state", "aggregate_id"),
+            "catalog_projection.ix_catalog_public",
+            List.of("listing_state", "merchant_state", "scene", "category", "listing_id"),
+            "catalog_projection.ix_catalog_merchant", List.of("merchant_id", "listing_state", "scene", "listing_id"),
+            "catalog_projection.ix_catalog_spu", List.of("merchant_id", "spu_id", "listing_state", "listing_id"),
+            "aggregate_snapshot.ix_type_updated", List.of("aggregate_type", "updated_at_ms DESC", "aggregate_id"),
+            "aggregate_snapshot.ix_owner_updated",
+            List.of("aggregate_type", "owner_id", "updated_at_ms DESC", "aggregate_id"),
+            "aggregate_snapshot.ix_state_updated",
+            List.of("aggregate_type", "aggregate_state", "updated_at_ms DESC", "aggregate_id"),
+            "aggregate_snapshot.ix_merchant_updated",
+            List.of("aggregate_type", "merchant_id", "updated_at_ms DESC", "aggregate_id"));
 
     private MarketFlywayMigrator() {
     }
@@ -153,22 +157,9 @@ public final class MarketFlywayMigrator {
                     V2_CATALOG_INDEXES);
         }
 
-        if (maxVer >= 3) {
-            Set<String> aggCols = listColumnsLowerCase(conn, "aggregate_snapshot");
-            if (!aggCols.contains("payload_schema_version")) {
-                throw new FlywayException(
-                        "Legacy schema drift: market_schema_history=" + maxVer
-                                + " but aggregate_snapshot.payload_schema_version is missing");
-            }
-        }
-
+        verifyVersionColumn(conn, "payload_schema_version", "int", "1", maxVer >= 3);
+        verifyVersionColumn(conn, "updated_at_ms", "bigint", "0", maxVer >= 4);
         if (maxVer >= 4) {
-            Set<String> aggCols = listColumnsLowerCase(conn, "aggregate_snapshot");
-            if (!aggCols.contains("updated_at_ms")) {
-                throw new FlywayException(
-                        "Legacy schema drift: market_schema_history=" + maxVer
-                                + " but aggregate_snapshot.updated_at_ms is missing");
-            }
             Set<String> aggIndexes = listIndexNamesLowerCase(conn, "aggregate_snapshot");
             Set<String> v4Indexes = Set.of(
                     "ix_type_updated", "ix_owner_updated", "ix_merchant_updated", "ix_state_updated");
@@ -176,6 +167,25 @@ public final class MarketFlywayMigrator {
                 throw new FlywayException(
                         "Legacy schema drift: market_schema_history=" + maxVer
                                 + " but aggregate_snapshot V4 updated_at_ms indexes are missing; actual=" + aggIndexes);
+            }
+        }
+    }
+
+    private static void verifyVersionColumn(Connection connection, String name, String type, String defaultValue,
+            boolean required) throws SQLException {
+        try (var statement = connection.prepareStatement(
+                "SELECT DATA_TYPE, IS_NULLABLE, COLUMN_DEFAULT, EXTRA, COLUMN_TYPE FROM information_schema.COLUMNS"
+                        + " WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='aggregate_snapshot' AND COLUMN_NAME=?")) {
+            statement.setString(1, name);
+            try (var rows = statement.executeQuery()) {
+                if (!rows.next()) {
+                    if (required)
+                        throw new FlywayException("Legacy schema drift: aggregate_snapshot." + name + " is missing");
+                } else if (!type.equals(rows.getString(1)) || !"NO".equals(rows.getString(2))
+                        || !defaultValue.equals(rows.getString(3)) || !rows.getString(4).isEmpty()
+                        || rows.getString(5).contains("unsigned")) {
+                    throw new FlywayException("Legacy schema drift: incompatible aggregate_snapshot." + name);
+                }
             }
         }
     }
@@ -234,7 +244,7 @@ public final class MarketFlywayMigrator {
     private static List<String> listPrimaryKeyColumnsLowerCase(Connection conn, String table) throws SQLException {
         var pk = new ArrayList<String>();
         try (PreparedStatement ps = conn.prepareStatement(
-                "SELECT COLUMN_NAME FROM information_schema.STATISTICS "
+                "SELECT COLUMN_NAME,SUB_PART,COLLATION FROM information_schema.STATISTICS "
                         + "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND INDEX_NAME = 'PRIMARY' "
                         + "ORDER BY SEQ_IN_INDEX ASC")) {
             ps.setString(1, table);
@@ -242,6 +252,8 @@ public final class MarketFlywayMigrator {
                 while (rs.next()) {
                     String col = rs.getString(1);
                     if (col != null) {
+                        if (rs.getObject(2) != null || !"A".equals(rs.getString(3)))
+                            throw new FlywayException("Legacy schema drift: incompatible primary key " + table);
                         pk.add(col.toLowerCase(Locale.ROOT));
                     }
                 }
@@ -262,7 +274,7 @@ public final class MarketFlywayMigrator {
                 while (rs.next()) {
                     String name = rs.getString(1).toLowerCase(Locale.ROOT);
                     idx.add(name);
-                    if (!SECONDARY_KEYS.containsKey(name))
+                    if (!SECONDARY_KEYS.containsKey(table + "." + name))
                         continue;
                     String column = rs.getString(2);
                     if (column == null || rs.getObject(4) != null || rs.getInt(5) != 1
@@ -274,7 +286,7 @@ public final class MarketFlywayMigrator {
             }
         }
         columns.forEach((name, keys) -> {
-            if (!keys.equals(SECONDARY_KEYS.get(name)))
+            if (!keys.equals(SECONDARY_KEYS.get(table + "." + name)))
                 throw new FlywayException("Legacy schema drift: wrong key parts for " + table + "." + name);
         });
         return idx;
