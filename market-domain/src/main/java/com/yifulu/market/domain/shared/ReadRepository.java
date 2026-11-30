@@ -21,6 +21,26 @@ public interface ReadRepository {
         return Collections.unmodifiableMap(out);
     }
 
+    /** Counts only rows belonging to the distinct merchants on the authorized page. */
+    default <T extends Aggregate> Map<String, Long> countByMerchant(Class<T> type, Set<String> merchantIds,
+            String state) {
+        Objects.requireNonNull(state);
+        var counts = new HashMap<String, Long>();
+        for (String merchant : merchantIds) {
+            Objects.requireNonNull(merchant);
+            String cursor = null;
+            long count = 0;
+            do {
+                var rows = query(type, new Repository.Query(null, merchant, state, cursor, 100));
+                count += rows.size();
+                cursor = rows.size() == 100 ? rows.get(99).id() : null;
+            } while (cursor != null);
+            if (count != 0)
+                counts.put(merchant, count);
+        }
+        return Map.copyOf(counts);
+    }
+
     record NewestEntry<T extends Aggregate>(T item, long updatedAtMs, String cursor) {
         public NewestEntry(T item, long updatedAtMs) {
             this(item, updatedAtMs, updatedAtMs + ":" + item.id());
