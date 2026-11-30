@@ -43,8 +43,19 @@ class LegacyCatalogAvailabilityTest {
             assertStock(catalog.detail(suspect.stockId()), "PAUSED", 0);
 
             var stock = f.get(InventoryItem.class, suspect.stockId());
+            String photo = LegacyClearanceRestockTest.photo(f, 42);
+            var anonymous = f.inventory.recordLegacyStocktake(SUPPORT, f.key(), new RecordLegacyStocktake(stock.id(),
+                    stock.version(), 1, photo, "仅见一件，身份待查"));
+            assertStock(catalog.detail(stock.id()), "SOLD_OUT", 0);
+            assertStock((Map<?, ?>) catalog.catalog(null, null, null, null).items().stream()
+                    .filter(row -> stock.id().equals(((Map<?, ?>) row).get("id"))).findFirst().orElseThrow(),
+                    "SOLD_OUT", 0);
+            reject("OUT_OF_STOCK", () -> f.checkout.place(BUYER, f.key(),
+                    new com.yifulu.market.api.dto.ScalarRequests.PlaceOrder(suspect.quoteId())));
+            var booked = new RecordLegacyStocktake.Unit(suspect.sourceId(), suspect.lineId(), 1, "A",
+                    "PREVIOUSLY_BOOKED");
             f.inventory.recordLegacyStocktake(SUPPORT, f.key(), new RecordLegacyStocktake(stock.id(),
-                    stock.version(), 1, LegacyClearanceRestockTest.photo(f, 42), "实盘一件可售"));
+                    anonymous.version(), 1, photo, "依据原回补记录与实物标签找到 A", List.of(booked)));
             reads.historyPages.clear();
             assertStock(catalog.detail(stock.id()), "AVAILABLE", 1);
             assertTrue(reads.historyPages.isEmpty());

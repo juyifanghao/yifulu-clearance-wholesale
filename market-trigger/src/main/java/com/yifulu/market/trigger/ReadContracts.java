@@ -148,7 +148,7 @@ public final class ReadContracts {
             .add(TEXT.nullable(), "_sellerType")
             .add(INTEGER, "version contentVersion").add(TIME.nullable(), "publishedAt")
             .add(LISTING_DETAIL.nullable(), "_detail")
-            .add(INVENTORY_ITEM.nullable(), "_inventory").add(FLAG, "_merchantActive").build();
+            .add(INVENTORY_ITEM.nullable(), "_inventory").add(FLAG, "_merchantActive _conditionReviewRequired").build();
     private static final ResponseShape ENRICHED_MERCHANT = fields()
             .add(TEXT,
                     "id ownerId legalName qualificationRef state reason payeeRef _shopName _servicePhone _pickupAddress _logoRef")
@@ -172,7 +172,7 @@ public final class ReadContracts {
         if (!buyer) {
             columns.add(dictionary(dictionary(INTEGER)),
                     "_refundSourceOptions _historicalShipmentOptions _historicalShipmentEvidenceOptions");
-            var stockReview = fields().add(TEXT, "stockId").add(INTEGER, "version onHand reserved releaseLimit")
+            var stockReview = fields().add(TEXT, "stockId saleMode").add(INTEGER, "version onHand reserved releaseLimit")
                     .add(FLAG, "countRequired").add(TEXTS, "pendingOrders").build();
             columns.add(dictionary(stockReview), "_legacyStockReviews");
         }

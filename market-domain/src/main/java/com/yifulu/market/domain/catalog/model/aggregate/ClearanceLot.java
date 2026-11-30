@@ -86,6 +86,12 @@ public record ClearanceLot(String id, long version, String merchantId, String ti
         disclosureFields.put("fulfillmentMode", fulfillmentMode);
         return disclosureFields;
     }
+    public ClearanceLot forConditionReview() {
+        return new ClearanceLot(id, version + 1, merchantId, title, category, saleMode, assets, unitOrLotPriceCents,
+                negotiable, disclosure, deliveryMethods, deliveryFeeCents, expiresAt, fulfillmentMode, supplierId,
+                supplierSkuCode, supplierCostCents);
+    }
+
     public int sellableUnits() {
         return saleMode.equals("TAKE_ALL") ? 1 : assets.get(0).quantity();
     }

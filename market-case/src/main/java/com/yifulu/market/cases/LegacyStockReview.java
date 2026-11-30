@@ -2,6 +2,8 @@ package com.yifulu.market.cases;
 
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
+import com.yifulu.market.domain.inventory.model.valobj.StocktakeIdentities;
+import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.inventory.model.aggregate.StockReservation;
 import com.yifulu.market.domain.operations.model.aggregate.Records.ReviewRecord;
 import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
@@ -32,7 +34,7 @@ public final class LegacyStockReview {
         if (item.replenishable() || !item.legacySnapshot())
             return false;
         if (item.legacyStocktake() != null)
-            return item.legacyStocktake().shortage();
+            return item.legacyStocktake().shortage() || item.legacyStocktake().requiresRecount();
         return pausedStockIds(tx, List.of(item)).contains(item.id());
     }
 
@@ -45,7 +47,7 @@ public final class LegacyStockReview {
                 continue;
             if (item.legacyStocktake() == null)
                 unresolved.computeIfAbsent(item.merchantId(), ignored -> new ArrayList<>()).add(item);
-            else if (item.legacyStocktake().shortage())
+            else if (item.legacyStocktake().shortage() || item.legacyStocktake().requiresRecount())
                 paused.add(item.id());
         }
         unresolved.forEach((merchant, stocks) -> {
@@ -220,7 +222,8 @@ public final class LegacyStockReview {
         } while (cursor != null);
     }
 
-    record Manifest(Set<String> newReturns, Set<String> verifiedReturns, int previouslyBooked, int historicalIntakes) {}
+    record Manifest(Set<String> newReturns, Set<String> verifiedReturns, Set<String> fresh,
+            Set<String> booked, Set<String> historicalIntakes, Set<String> originals, int ambiguousReturns) {}
 
     static InventoryItem count(ReadRepository tx, InventoryItem item, int countedOnHand, Manifest manifest,
             com.yifulu.market.types.Codec codec) {
@@ -231,12 +234,16 @@ public final class LegacyStockReview {
         long[] paidAtWarehouse = {0};
         long[] pendingDemand = {0};
         var currentOrders = new TreeSet<String>();
+        int identified = manifest.booked().size() + manifest.originals().size() + manifest.fresh().size()
+                + manifest.verifiedReturns().size() + manifest.newReturns().size();
+        boolean recheckCommitments = countedOnHand > identified || manifest.originals().stream()
+                .anyMatch(id -> id.startsWith("U:"));
         visitPages(tx, TradeOrder.class, item.merchantId(), null, orders -> orders.forEach(order -> {
             if (!order.scene().equals("CLEARANCE") || !openLine(order, item.id()))
                 return;
             currentOrders.add(order.id());
             int needed = warehouseDemand(order, item.id());
-            if (prior == null || prior.pendingOrders().contains(order.id())) {
+            if (prior == null || recheckCommitments || prior.pendingOrders().contains(order.id())) {
                 pending.add(order.id());
                 pendingDemand[0] += needed;
             }
@@ -248,10 +255,6 @@ public final class LegacyStockReview {
         if (priorUnits != null)
             unverified.addAll(priorUnits.unverified());
         var verified = priorUnits == null ? Set.<String>of() : priorUnits.verified();
-        // An omitted, unresolved return cannot silently become anonymous stock on the next count.
-        int general = Math.max(manifest.previouslyBooked(), countedOnHand - unverified.size() - verified.size());
-        int unsold = (int) Math.max(0, general - paidAtWarehouse[0]);
-        boolean shortage = general < paidAtWarehouse[0] + item.reserved();
         int missing = priorUnits == null ? 0 : priorUnits.missingBooked();
         if (prior != null && priorUnits == null) {
             // Recover write-downs recorded by the previous total-only writer.
@@ -268,24 +271,49 @@ public final class LegacyStockReview {
             missing = Math.toIntExact(writtenDown[0]);
         }
         int booked = Math.addExact(item.onHand(), missing);
-        int freshQuota = item.refundRestockQuota() - verified.size();
-        int bookedPresent = Math.min(booked, manifest.previouslyBooked());
-        int corrected = Math.max(item.reserved(), Math.min(unsold,
-                Math.max(bookedPresent, Math.min(item.onHand(), unsold - freshQuota))));
-        int freshLimit = Math.min(freshQuota, Math.max(0, unsold - corrected));
-        long surplus = Math.max(0L, countedOnHand - paidAtWarehouse[0] - booked - freshLimit - verified.size());
-        int limit = 0;
-        if (!shortage && !manifest.newReturns().isEmpty() && surplus > 0) {
-            var history = new HistoricalGrants();
-            loadMerchantHistory(tx, item.merchantId(), Map.of(item.id(), history));
-            long spent = Math.max(0L, history.granted - item.frozenLegacyRestockQuota() - history.verified);
-            // A counted surplus cannot identify which original refund produced the previously booked units.
-            // Where they coexist, require the operator's positive identification on both sides of the count.
-            require(manifest.historicalIntakes() >= Math.min(spent, corrected), "LEGACY_STOCKTAKE_LIMIT");
-            require(manifest.newReturns().size() <= surplus
-                    && manifest.newReturns().size() <= item.frozenLegacyRestockQuota(), "LEGACY_STOCKTAKE_LIMIT");
-            limit = manifest.newReturns().size();
+        var ledger = priorUnits == null ? null : priorUnits.identities();
+        if (ledger == null) {
+            long[] confirmedSales = {0};
+            visitPages(tx, StockReservation.class, item.merchantId(), "CONFIRMED", holds -> {
+                for (var hold : holds)
+                    confirmedSales[0] += hold.quantities().getOrDefault(item.id(), 0);
+            });
+            var lot = tx.get(ClearanceLot.class, item.id());
+            ledger = StocktakeIdentities.initial(booked, (int) Math.max(0L, lot.sellableUnits() - confirmedSales[0]));
         }
+        var named = new TreeSet<>(manifest.booked());
+        named.addAll(manifest.originals());
+        var presentCredits = new TreeSet<>(manifest.verifiedReturns());
+        presentCredits.addAll(manifest.fresh());
+        var outstanding = new TreeSet<>(verified);
+        outstanding.addAll(manifest.fresh());
+        require(outstanding.size() <= item.refundRestockQuota(), "LEGACY_STOCKTAKE_LIMIT");
+        // A missing A is a book loss. A separately identified return B is physically here,
+        // but neither saleable nor available for a buyer's commitment before its intake.
+        int general = countedOnHand - manifest.newReturns().size() - presentCredits.size();
+        require(named.size() <= general && named.size() <= booked, "LEGACY_STOCKTAKE_LIMIT");
+        boolean shortage = general < paidAtWarehouse[0] + item.reserved();
+        require(named.isEmpty() || named.size() <= general - paidAtWarehouse[0], "LEGACY_STOCKTAKE_LIMIT");
+        // onHand already contains reserved. Count an anonymous reservation alongside a named shelf
+        // unit only if there is both a separate physical piece and a separate existing book unit.
+        long separate = Math.min(booked - named.size(), general - paidAtWarehouse[0] - named.size());
+        int anonymousHolds = (int) Math.max(0, Math.min(item.reserved(), separate));
+        int corrected = Math.max(item.reserved(), named.size() + anonymousHolds);
+        var history = new HistoricalGrants();
+        loadMerchantHistory(tx, item.merchantId(), Map.of(item.id(), history));
+        long spent = Math.max(0L, history.granted - item.frozenLegacyRestockQuota() - history.verified);
+        var countedReturns = new TreeSet<>(manifest.newReturns());
+        countedReturns.addAll(presentCredits);
+        for (String unit : manifest.booked())
+            if (ledger.bookedReturns().contains(unit))
+                countedReturns.add(unit);
+        ledger = ledger.recount(named, manifest.originals(), manifest.historicalIntakes(), spent,
+                corrected - named.size(), countedReturns);
+        int limit = manifest.newReturns().size();
+        require(limit <= item.frozenLegacyRestockQuota()
+                && (manifest.ambiguousReturns() == 0 || ledger.historicalIntakes().size() >= spent),
+                "LEGACY_STOCKTAKE_LIMIT");
+        require(!shortage || limit + presentCredits.size() == 0, "LEGACY_STOCKTAKE_LIMIT");
         long commitments = paidAtWarehouse[0] + item.reserved();
         if (shortage) {
             pending.addAll(currentOrders);
@@ -293,8 +321,8 @@ public final class LegacyStockReview {
         }
         int orderCapacity = (int) Math.max(0, Math.min(pendingDemand[0],
                 general - (commitments - pendingDemand[0]) - (corrected - item.reserved())));
-        var units = new InventoryItem.CountedUnits(booked - corrected, freshLimit, unverified,
-                manifest.newReturns(), verified, manifest.verifiedReturns());
+        var units = new InventoryItem.CountedUnits(booked - corrected, 0, unverified,
+                manifest.newReturns(), outstanding, presentCredits, ledger);
         return item.recordStocktake(corrected,
                 new InventoryItem.LegacyStocktake(shortage, limit, orderCapacity, pending, units));
     }

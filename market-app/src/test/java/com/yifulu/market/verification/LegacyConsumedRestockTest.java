@@ -24,7 +24,7 @@ class LegacyConsumedRestockTest {
         return prepare(f, orderState, 2, false);
     }
 
-    private static History prepare(Fixture f, String orderState, int lotUnits, boolean extraReservation) {
+    static History prepare(Fixture f, String orderState, int lotUnits, boolean extraReservation) {
         var lot = f.lot("PIECE", lotUnits);
         var first = f.order(lot.id(), 1);
         f.paid(first);
@@ -83,12 +83,17 @@ class LegacyConsumedRestockTest {
         return fields;
     }
 
-    private static AfterSalesCase refund(Fixture f, TradeOrder order) {
+    static AfterSalesCase refund(Fixture f, TradeOrder order) {
         var after = f.refund(order, 1);
         f.after.review(SELLER, f.key(), new AfterSalesReview(after.id(), true, "核对原单"));
         var payment = f.after.requestRefund(SELLER, f.key(), new AfterSalesId(after.id()));
         f.after.confirmRefund(FINANCE, f.key(), new RefundConfirm(payment.id(), f.key(), payment.amountCents()));
         return after;
+    }
+
+    private static RecordLegacyStocktake.Unit credit(AfterSalesCase source) {
+        return new RecordLegacyStocktake.Unit(source.id(), source.allocation().quantities().keySet().iterator().next(),
+                1, "refunded-unit", "REFUND_CREDIT");
     }
 
     @ParameterizedTest
@@ -111,7 +116,9 @@ class LegacyConsumedRestockTest {
             var kept = f.get(TradeOrder.class, h.keptOrderId());
             assertFalse(f.db.readOnly(tx -> LegacyStockReview.legacyFulfillmentReviewRequired(tx, kept,
                     Set.of(h.stockId()))).booleanValue());
-            var count = new RecordLegacyStocktake(h.stockId(), stock.version(), 1, physical, "实盘只有 A");
+            var count = new RecordLegacyStocktake(h.stockId(), stock.version(), 1, physical, "实盘只有 A",
+                    orderState.equals("SHELF") ? List.of(new RecordLegacyStocktake.Unit(h.sourceId(), h.lineId(), 1,
+                            "A", "PREVIOUSLY_BOOKED")) : List.of());
             String countKey = f.key();
             reject("FORBIDDEN", () -> f.inventory.recordLegacyStocktake(SELLER, countKey, count));
             var counted = f.inventory.recordLegacyStocktake(SUPPORT, countKey, count);
@@ -175,14 +182,14 @@ class LegacyConsumedRestockTest {
     void freshRefundCreditRemainsUsableAndCannotAlsoReleaseTheFrozenBalance(int lotUnits) {
         try (var f = new Fixture()) {
             var h = prepare(f, "PAID", lotUnits, false);
-            refund(f, f.get(TradeOrder.class, h.openOrderId()));
+            var after = refund(f, f.get(TradeOrder.class, h.openOrderId()));
             var mixed = f.get(InventoryItem.class, h.stockId());
             assertEquals(lotUnits - 2, mixed.onHand());
             assertEquals(1, mixed.frozenLegacyRestockQuota());
             assertEquals(1, mixed.refundRestockQuota());
             String proof = LegacyClearanceRestockTest.photo(f, 10);
             var counted = f.inventory.recordLegacyStocktake(SUPPORT, f.key(), new RecordLegacyStocktake(mixed.id(),
-                    mixed.version(), 1, proof, "唯一实物已有新退款额度"));
+                    mixed.version(), 1, proof, "唯一实物已有新退款额度", List.of(credit(after))));
             assertEquals(0, counted.legacyStocktake().releaseLimit());
             assertEquals(0, counted.onHand());
             assertEquals(1, counted.refundRestockQuota());
@@ -272,7 +279,7 @@ class LegacyConsumedRestockTest {
                 stock.version(), 1, proof, "一件，另有两单占用"));
         assertTrue(first.legacyStocktake().shortage());
         var order = f.get(TradeOrder.class, h.openOrderId());
-        refund(f, order);
+        var after = refund(f, order);
         var payment = f.get(PaymentOrder.class, "pay_" + order.id());
         assertEquals(10000, payment.refundedCents());
         var credited = f.get(InventoryItem.class, stock.id());
@@ -285,7 +292,7 @@ class LegacyConsumedRestockTest {
         assertEquals("RESERVED", f.query.detail(stock.id()).get("availability"));
         reject("OUT_OF_STOCK", () -> f.order(stock.id(), 1));
         var enough = f.inventory.recordLegacyStocktake(SUPPORT, f.key(), new RecordLegacyStocktake(stock.id(),
-                counted.version(), 2, proof, "预占件和退款件均在仓"));
+                counted.version(), 2, proof, "预占件和退款件均在仓", List.of(credit(after))));
         var restored = f.inventory.stock(SELLER, f.key(), new StockAdjust(stock.id(), enough.version(), 1, "入库"));
         assertEquals(1, restored.available());
         assertEquals(1, restored.reserved());

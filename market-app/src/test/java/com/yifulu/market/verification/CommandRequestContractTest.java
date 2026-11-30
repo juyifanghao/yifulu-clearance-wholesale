@@ -213,7 +213,14 @@ class CommandRequestContractTest {
             var receipt = f.get(CommandReceipt.class, id);
             assertEquals(f.s.security.hash(wire), receipt.fingerprint());
             fields.put("units", List.of());
+            fields.put("originalUnits", List.of());
             assertEquals(data, http.post(route, SUPPORT, key, f.json.encode(fields), 200).get("data"));
+            fields.put("originalUnits", List.of(Map.of("assetRef", "C", "unitNumber", 1, "physicalUnitRef", "C-1",
+                    "disposition", "SOURCE_UNRESOLVED", "batchReceiptVerified", true,
+                    "originalEvidenceId", "warehouse-document")));
+            assertEquals("IDEMPOTENCY_CONFLICT",
+                    http.post(route, SUPPORT, key, f.json.encode(fields), 409).get("code"));
+            fields.remove("originalUnits");
             fields.put("units", List.of(Map.of("afterSalesId", history.sourceId(), "lineId", history.lineId(),
                     "unitNumber", 1, "physicalUnitRef", "A", "disposition", "PREVIOUSLY_BOOKED")));
             assertEquals("IDEMPOTENCY_CONFLICT",

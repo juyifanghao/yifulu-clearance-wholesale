@@ -3960,6 +3960,14 @@ window.MARKET_CONTRACTS = {
           "format": "int64",
           "type": "integer"
         },
+        "originalUnits": {
+          "items": {
+            "$ref": "#/components/schemas/RecordLegacyStocktakeOriginalUnit"
+          },
+          "nullable": true,
+          "type": "array",
+          "uniqueItems": false
+        },
         "physicalEvidenceId": {
           "type": "string"
         },
@@ -5148,6 +5156,9 @@ window.MARKET_CONTRACTS = {
                 "format": "int64",
                 "type": "integer"
               },
+              "saleMode": {
+                "type": "string"
+              },
               "stockId": {
                 "type": "string"
               },
@@ -5266,6 +5277,9 @@ window.MARKET_CONTRACTS = {
     "EnrichedLISTINGSBuyer": {
       "additionalProperties": false,
       "properties": {
+        "_conditionReviewRequired": {
+          "type": "boolean"
+        },
         "_detail": {
           "anyOf": [
             {
@@ -5351,6 +5365,9 @@ window.MARKET_CONTRACTS = {
     "EnrichedLISTINGSStaff": {
       "additionalProperties": false,
       "properties": {
+        "_conditionReviewRequired": {
+          "type": "boolean"
+        },
         "_detail": {
           "anyOf": [
             {
@@ -6525,6 +6542,39 @@ window.MARKET_CONTRACTS = {
         "carrierCode",
         "trackingNo",
         "printPayload"
+      ],
+      "type": "object"
+    },
+    "RecordLegacyStocktakeOriginalUnit": {
+      "additionalProperties": false,
+      "properties": {
+        "assetRef": {
+          "type": "string"
+        },
+        "batchReceiptVerified": {
+          "type": "boolean"
+        },
+        "disposition": {
+          "type": "string"
+        },
+        "originalEvidenceId": {
+          "type": "string"
+        },
+        "physicalUnitRef": {
+          "type": "string"
+        },
+        "unitNumber": {
+          "format": "int32",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "assetRef",
+        "unitNumber",
+        "physicalUnitRef",
+        "originalEvidenceId",
+        "disposition",
+        "batchReceiptVerified"
       ],
       "type": "object"
     },

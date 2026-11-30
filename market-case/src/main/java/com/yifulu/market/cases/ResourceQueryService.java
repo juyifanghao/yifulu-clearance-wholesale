@@ -220,7 +220,7 @@ public final class ResourceQueryService {
                 return page;
             }
             return switch (view) {
-                case "listings" -> enrichListings(tx, actor, page);
+                case "listings" -> enrichListings(tx, actor, page, "platform".equals(scope));
                 case "merchants" -> enrichMerchants(tx, page);
                 case "quotes" -> enrichQuotes(tx, scope, page);
                 case "aftersales" -> enrichAfterSales(tx, actor, page, "platform".equals(scope));
@@ -312,12 +312,13 @@ public final class ResourceQueryService {
         return new ReadPage(accepted, nextCursor);
     }
 
-    private ReadPage enrichListings(ReadRepository tx, Actor actor, ReadPage page) {
+    private ReadPage enrichListings(ReadRepository tx, Actor actor, ReadPage page, boolean platformScope) {
         var listings = new ArrayList<Listing>(page.items().size());
         var wholesaleIds = new ArrayList<String>();
         var clearanceIds = new ArrayList<String>();
         var merchantIds = new LinkedHashSet<String>();
         boolean isAdmin = caseSupport.platformRoles(tx, actor).contains("ADMIN");
+        boolean canReviewCondition = platformScope && caseSupport.hasPlatformPermission(tx, actor, "platform.clearance.review");
         var invPermByMerchant = new HashMap<String, Boolean>();
         var allowedStockIds = new ArrayList<String>();
         for (Object raw : page.items()) {
@@ -331,7 +332,7 @@ public final class ResourceQueryService {
             boolean canReadInv = invPermByMerchant.computeIfAbsent(listing.merchantId(),
                     mId -> isAdmin || caseSupport.hasMerchantAny(tx, actor, mId,
                             Set.of("merchant.inventory.read", "merchant.inventory.adjust")));
-            if (canReadInv)
+            if (canReadInv || canReviewCondition && listing.scene().equals("CLEARANCE"))
                 allowedStockIds.add(listing.stockId());
         }
         var offers = wholesaleIds.isEmpty()
@@ -360,6 +361,11 @@ public final class ResourceQueryService {
                     : (merchant != null ? merchant.legalName() : "");
             row.put("_detail", detail);
             row.put("_inventory", canReadInv ? inventories.get(listing.stockId()) : null);
+            if (canReviewCondition && listing.scene().equals("CLEARANCE")) {
+                var stock = inventories.get(listing.stockId());
+                if (stock != null && stock.conditionReviewPending())
+                    row.put("_conditionReviewRequired", true);
+            }
             row.put("_merchantName", merchantName);
             row.put("_sellerType", merchant != null ? merchant.sellerType().name() : null);
             row.put("_merchantActive", merchant != null && merchant.state().equals("ACTIVE"));
@@ -508,7 +514,8 @@ public final class ResourceQueryService {
                         var count = stock.legacyStocktake();
                         if (!required && count == null)
                             return Map.of();
-                        return Map.of("stockId", id, "version", stock.version(), "countRequired", required,
+                        return Map.of("stockId", id, "saleMode", tx.get(ClearanceLot.class, id).saleMode(),
+                                "version", stock.version(), "countRequired", required,
                                 "onHand", stock.onHand(), "reserved", stock.reserved(),
                                 "releaseLimit",
                                 count == null ? 0 : Math.min(count.releaseLimit(), stock.frozenLegacyRestockQuota()),

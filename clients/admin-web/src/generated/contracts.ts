@@ -906,6 +906,7 @@ export interface CommandsReconcile {
 export interface CommandsRecordLegacyStocktake {
   countedOnHand: number;
   expectedVersion: number;
+  originalUnits?: Array<RecordLegacyStocktakeOriginalUnit> | null;
   physicalEvidenceId: string;
   reason: string;
   stockId: string;
@@ -1202,7 +1203,7 @@ export interface EnrichedAFTER_SALESBuyer {
 export interface EnrichedAFTER_SALESStaff {
   _historicalShipmentEvidenceOptions?: Record<string, Record<string, number>>;
   _historicalShipmentOptions?: Record<string, Record<string, number>>;
-  _legacyStockReviews?: Record<string, { "countRequired"?: boolean; "onHand"?: number; "pendingOrders"?: Array<string>; "releaseLimit"?: number; "reserved"?: number; "stockId"?: string; "version"?: number }>;
+  _legacyStockReviews?: Record<string, { "countRequired"?: boolean; "onHand"?: number; "pendingOrders"?: Array<string>; "releaseLimit"?: number; "reserved"?: number; "saleMode"?: string; "stockId"?: string; "version"?: number }>;
   _order?: FinanceOrderResponseDTO | null;
   _refund?: CommandResponsesRefundOrder | null;
   _refundSourceOptions?: Record<string, Record<string, number>>;
@@ -1226,6 +1227,7 @@ export interface EnrichedAFTER_SALESStaff {
 }
 
 export interface EnrichedLISTINGSBuyer {
+  _conditionReviewRequired?: boolean;
   _detail?: CommandResponsesWholesaleOffer | CommandResponsesClearanceLot | null;
   _inventory?: CommandResponsesInventoryItem | null;
   _merchantActive?: boolean;
@@ -1244,6 +1246,7 @@ export interface EnrichedLISTINGSBuyer {
 }
 
 export interface EnrichedLISTINGSStaff {
+  _conditionReviewRequired?: boolean;
   _detail?: CommandResponsesWholesaleOffer | CommandResponsesClearanceLot | null;
   _inventory?: CommandResponsesInventoryItem | null;
   _merchantActive?: boolean;
@@ -1517,6 +1520,15 @@ export interface ReadResponsesWaybillResult {
   provider: string;
   trackingNo: string;
   waybillId: string;
+}
+
+export interface RecordLegacyStocktakeOriginalUnit {
+  assetRef: string;
+  batchReceiptVerified: boolean;
+  disposition: string;
+  originalEvidenceId: string;
+  physicalUnitRef: string;
+  unitNumber: number;
 }
 
 export interface RecordLegacyStocktakeUnit {

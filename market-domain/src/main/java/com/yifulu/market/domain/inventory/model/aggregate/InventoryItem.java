@@ -1,5 +1,6 @@
 package com.yifulu.market.domain.inventory.model.aggregate;
 import com.yifulu.market.domain.shared.*;
+import com.yifulu.market.domain.inventory.model.valobj.StocktakeIdentities;
 import com.yifulu.market.types.*;
 import java.util.*;
 import static com.yifulu.market.types.BusinessException.require;
@@ -10,7 +11,7 @@ public record InventoryItem(String id, long version, String merchantId, int onHa
         boolean legacySnapshot, LegacyStocktake legacyStocktake) implements Aggregate {
     /** Count-scoped permissions. Known identities survive recounts until they have been booked. */
     public record CountedUnits(int missingBooked, int freshIntakeLimit, Set<String> unverified, Set<String> eligible,
-            Set<String> verified, Set<String> presentVerified) {
+            Set<String> verified, Set<String> presentVerified, StocktakeIdentities identities) {
         public CountedUnits {
             require(missingBooked >= 0 && freshIntakeLimit >= 0, "INVENTORY_INVARIANT");
             unverified = Set.copyOf(unverified);
@@ -31,20 +32,20 @@ public record InventoryItem(String id, long version, String merchantId, int onHa
             var present = new HashSet<>(presentVerified);
             credited.add(identity);
             present.add(identity);
-            return new CountedUnits(missingBooked, freshIntakeLimit, remaining, candidates, credited, present);
+            return new CountedUnits(missingBooked, freshIntakeLimit, remaining, candidates, credited, present, identities);
         }
 
-        private CountedUnits book(int quantity, int refundQuota) {
-            int fresh = Math.min(quantity, Math.min(freshIntakeLimit, refundQuota - verified.size()));
-            int named = quantity - fresh;
-            require(named <= presentVerified.size(), "LEGACY_STOCKTAKE_LIMIT");
-            // A partial intake from several named units needs the operator to identify which ones are present.
-            require(named == 0 || named == presentVerified.size(), "LEGACY_STOCKTAKE_LIMIT");
+        private CountedUnits book(int quantity) {
+            require(identities != null && quantity == presentVerified.size(), "LEGACY_STOCKTAKE_LIMIT");
             var outstanding = new HashSet<>(verified);
-            if (named > 0)
-                outstanding.removeAll(presentVerified);
-            return new CountedUnits(missingBooked, freshIntakeLimit - fresh, unverified, eligible, outstanding,
-                    named > 0 ? Set.of() : presentVerified);
+            outstanding.removeAll(presentVerified);
+            return new CountedUnits(missingBooked, 0, unverified, eligible, outstanding, Set.of(),
+                    identities.intake(presentVerified));
+        }
+
+        private CountedUnits depart(int namedLeft, int anonymousLeft, int writtenDown) {
+            return new CountedUnits(Math.addExact(missingBooked, writtenDown), 0, unverified, eligible, verified,
+                    presentVerified, identities.depart(namedLeft, anonymousLeft));
         }
     }
 
@@ -59,6 +60,14 @@ public record InventoryItem(String id, long version, String merchantId, int onHa
             pendingOrders = Set.copyOf(pendingOrders);
             // Snapshots from the total-only writer cannot authorize a named release.
             releaseLimit = units == null ? 0 : Math.min(releaseLimit, units.eligible().size());
+        }
+
+        public boolean requiresRecount() {
+            return units == null || units.identities() == null;
+        }
+
+        private LegacyStocktake withUnits(CountedUnits next) {
+            return new LegacyStocktake(shortage, releaseLimit, orderUnitsRemaining, pendingOrders, next);
         }
 
         public LegacyStocktake clearOrder(String id, int quantity) {
@@ -103,8 +112,20 @@ public record InventoryItem(String id, long version, String merchantId, int onHa
         return new InventoryItem(id, version + 1, merchantId, onHand, reserved, sold, false,
                 refundRestockQuota + 1, frozenLegacyRestockQuota - 1, legacySnapshot, count);
     }
+    public boolean conditionReviewPending() {
+        return legacyStocktake != null && !legacyStocktake.requiresRecount()
+                && legacyStocktake.units().identities().conditionReviewPending();
+    }
+
+    public InventoryItem approveRecoveredCondition() {
+        var units = legacyStocktake.units();
+        var approved = new CountedUnits(units.missingBooked(), units.freshIntakeLimit(), units.unverified(),
+                units.eligible(), units.verified(), units.presentVerified(), units.identities().approveCondition());
+        return recordStocktake(onHand, legacyStocktake.withUnits(approved));
+    }
+
     public int available() {
-        return onHand - reserved;
+        return conditionReviewPending() || legacyStocktake != null && legacyStocktake.requiresRecount() ? 0 : onHand - reserved;
     }
     public InventoryItem reserve(int qty) {
         Checks.qty(qty);
@@ -115,14 +136,26 @@ public record InventoryItem(String id, long version, String merchantId, int onHa
     public InventoryItem release(int qty) {
         Checks.qty(qty);
         require(reserved >= qty, "RESERVATION_MISMATCH");
-        return new InventoryItem(id, version + 1, merchantId, onHand, reserved - qty, sold, replenishable,
-                refundRestockQuota, frozenLegacyRestockQuota, legacySnapshot, legacyStocktake);
+        var count = legacyStocktake;
+        int withheld = 0;
+        if (count != null && !count.requiresRecount()) {
+            int anonymous = count.units().identities().anonymousReserved();
+            withheld = Math.min(qty, anonymous);
+            count = count.withUnits(count.units().depart(onHand - anonymous, anonymous - withheld, withheld));
+        }
+        return new InventoryItem(id, version + 1, merchantId, onHand - withheld, reserved - qty, sold, replenishable,
+                refundRestockQuota, frozenLegacyRestockQuota, legacySnapshot, count);
     }
     public InventoryItem confirm(int qty) {
         Checks.qty(qty);
         require(reserved >= qty, "RESERVATION_MISMATCH");
+        var count = legacyStocktake;
+        if (count != null && !count.requiresRecount()) {
+            int anonymousLeft = Math.min(count.units().identities().anonymousReserved(), reserved - qty);
+            count = count.withUnits(count.units().depart(onHand - qty - anonymousLeft, anonymousLeft, 0));
+        }
         return new InventoryItem(id, version + 1, merchantId, onHand - qty, reserved - qty, Math.addExact(sold, qty),
-                replenishable, refundRestockQuota, frozenLegacyRestockQuota, legacySnapshot, legacyStocktake);
+                replenishable, refundRestockQuota, frozenLegacyRestockQuota, legacySnapshot, count);
     }
     public InventoryItem recordRefundAllowance(int qty) {
         Checks.qty(qty);
@@ -143,15 +176,20 @@ public record InventoryItem(String id, long version, String merchantId, int onHa
                 if (count != null) {
                     require(count.units() != null, "LEGACY_STOCKTAKE_LIMIT");
                     count = new LegacyStocktake(count.shortage(), count.releaseLimit(), count.orderUnitsRemaining(),
-                            count.pendingOrders(), count.units().book(delta, refundRestockQuota));
+                            count.pendingOrders(), count.units().book(delta));
                 }
                 return new InventoryItem(id, version + 1, merchantId, updated, reserved, sold - delta, false,
                         refundRestockQuota - delta, frozenLegacyRestockQuota, legacySnapshot, count);
             }
             int updated = Math.addExact(onHand, delta);
             require(updated >= reserved, "CANNOT_REMOVE_RESERVED_STOCK");
+            var count = legacyStocktake;
+            if (count != null && !count.requiresRecount()) {
+                int anonymous = count.units().identities().anonymousReserved();
+                count = count.withUnits(count.units().depart(updated - anonymous, anonymous, 0));
+            }
             return new InventoryItem(id, version + 1, merchantId, updated, reserved, sold, false, refundRestockQuota,
-                    frozenLegacyRestockQuota, legacySnapshot, legacyStocktake);
+                    frozenLegacyRestockQuota, legacySnapshot, count);
         }
         int updated = Math.addExact(onHand, delta);
         require(updated >= reserved, "CANNOT_REMOVE_RESERVED_STOCK");

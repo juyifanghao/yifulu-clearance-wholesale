@@ -16,7 +16,7 @@ public final class GovernanceCommandRegistry {
         return List.of(
                 CommandSpec.of("evidence.upload", ScalarRequests.EvidenceUpload.class, "EvidenceUpload",
                         evidence::upload,
-                        "authenticated uploader; invoice evidence requires finance permission",
+                        "authenticated uploader; invoice evidence requires finance permission; warehouse receipt requires platform.aftersales.decide",
                         CommandResponses.Evidence.class, CommandResponseMapper::from),
                 CommandSpec.of("finance.reconcile", ScalarRequests.Reconcile.class, "Reconcile",
                         reconciliation::reconcile,

@@ -106,7 +106,7 @@ public final class ApiSchemaExporter {
         if (Set.of("manufactureYear", "quotationId", "ownershipDeclaration", "specs", "selected").contains(field))
             return true;
         return switch (schemaName) {
-            case "CommandsRecordLegacyStocktake" -> field.equals("units");
+            case "CommandsRecordLegacyStocktake" -> field.equals("units") || field.equals("originalUnits");
             case "CommandsAttributeHistoricalRefund" ->
                 Set.of("afterSalesId", "refundReceiptEvidenceId", "carrierEvidenceId").contains(field);
             case "CommandsMerchantReview" -> field.equals("sellerType");

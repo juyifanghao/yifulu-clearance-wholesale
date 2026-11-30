@@ -565,6 +565,7 @@ const mapProduct = (
         ? formatShanghaiDateTime(text(detail.expiresAt))
         : undefined,
     reason: text(listing.reviewReason, "") || undefined,
+    conditionReviewRequired: listing._conditionReviewRequired === true,
   };
 };
 
@@ -1261,7 +1262,7 @@ export const api = {
     for (const byte of bytes) binary += String.fromCharCode(byte);
     const mediaType =
       file.type ||
-      (purpose === "INVOICE" && file.name.toLowerCase().endsWith(".pdf")
+      (["INVOICE", "WAREHOUSE_RECEIPT"].includes(purpose) && file.name.toLowerCase().endsWith(".pdf")
         ? "application/pdf"
         : file.type);
     const uploaded = await command<"evidence.upload", { id: string }>(
@@ -1291,7 +1292,7 @@ export const api = {
         listingId: product.listingId,
         approve: true,
         expectedContentVersion: product.contentVersion ?? 0,
-        reason: "工作台审核通过",
+        reason: product.conditionReviewRequired ? "已核实本批次找回件的实物成色和披露" : "工作台审核通过",
       });
     else if (status === "SUSPENDED")
       await command("listing.suspend", {
