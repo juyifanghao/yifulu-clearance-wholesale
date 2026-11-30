@@ -1,0 +1,540 @@
+{
+  "seed": 20261130,
+  "revision": "fe5058d4ff692cd088a3454bac2ae4ee85d04d74",
+  "samples": 30,
+  "cache": "warm after ANALYZE and EXPLAIN ANALYZE",
+  "concurrency": 1,
+  "hardware": {
+    "os": "Windows-10-10.0.22631-SP0",
+    "cpu": "Intel64 Family 6 Model 191 Stepping 2, GenuineIntel",
+    "logical": 20,
+    "ram": 34038341632
+  },
+  "scales": {
+    "1000000": {
+      "rows": {
+        "aggregate_snapshot": 1000000,
+        "unique_claim": 100000,
+        "catalog_projection": 200000,
+        "market_schema_history": 4
+      },
+      "table_bytes": [
+        [
+          "aggregate_snapshot",
+          648019968,
+          408993792
+        ],
+        [
+          "catalog_projection",
+          26804224,
+          38453248
+        ],
+        [
+          "market_schema_history",
+          16384,
+          0
+        ],
+        [
+          "unique_claim",
+          11059200,
+          0
+        ]
+      ],
+      "payload_bytes": [
+        [
+          "AuditEntry",
+          194,
+          "199.5029",
+          201,
+          "19950287"
+        ],
+        [
+          "CommandReceipt",
+          354,
+          "359.5099",
+          360,
+          "35950987"
+        ],
+        [
+          "Listing",
+          210,
+          "210.9829",
+          212,
+          "42196584"
+        ],
+        [
+          "OutboxEvent",
+          284,
+          "287.6440",
+          292,
+          "28764397"
+        ],
+        [
+          "PaymentOrder",
+          402,
+          "442.8709",
+          450,
+          "44287094"
+        ],
+        [
+          "PickupPoint",
+          360,
+          "361.6705",
+          364,
+          "36167053"
+        ],
+        [
+          "RefundOrder",
+          498,
+          "556.3069",
+          559,
+          "55630688"
+        ],
+        [
+          "Shipment",
+          418,
+          "431.3339",
+          434,
+          "43133393"
+        ],
+        [
+          "TradeOrder",
+          1167,
+          "1812.2135",
+          4916,
+          "181221347"
+        ]
+      ],
+      "plans": {
+        "payment_page": {
+          "sql": "SELECT aggregate_id,payload FROM aggregate_snapshot WHERE aggregate_type='PaymentOrder' AND merchant_id='m0' AND aggregate_state='SUCCEEDED' AND aggregate_id>'r0050000' ORDER BY aggregate_id LIMIT 100",
+          "explain": [
+            [
+              1,
+              "SIMPLE",
+              "aggregate_snapshot",
+              null,
+              "range",
+              "PRIMARY,ix_owner,ix_merchant,ix_state,ix_type_updated,ix_owner_updated,ix_merchant_updated,ix_state_updated",
+              "PRIMARY",
+              "184",
+              null,
+              102974,
+              1.0,
+              "Using where"
+            ]
+          ],
+          "analyze": [
+            [
+              "-> Limit: 100 row(s)  (cost=20710 rows=100) (actual time=0.0266..0.141 rows=100 loops=1)\n    -> Filter: ((aggregate_snapshot.aggregate_state = 'SUCCEEDED') and (aggregate_snapshot.merchant_id = 'm0') and (aggregate_snapshot.aggregate_type = 'PaymentOrder') and (aggregate_snapshot.aggregate_id > 'r0050000'))  (cost=20710 rows=1030) (actual time=0.0246..0.133 rows=100 loops=1)\n        -> Index range scan on aggregate_snapshot using PRIMARY over (aggregate_type = 'PaymentOrder' AND 'r0050000' < aggregate_id)  (cost=20710 rows=102974) (actual time=0.0234..0.111 rows=217 loops=1)\n"
+            ]
+          ],
+          "rows": 100,
+          "samples": 30,
+          "cpu_seconds": 0.0,
+          "rss": 763396096,
+          "read_bytes": 0,
+          "p50_ms": 2.388,
+          "p95_ms": 3.694,
+          "p99_ms": 5.261
+        },
+        "refund_page": {
+          "sql": "SELECT aggregate_id,payload FROM aggregate_snapshot WHERE aggregate_type='RefundOrder' AND merchant_id='m0' AND aggregate_state='SUCCEEDED' ORDER BY aggregate_id LIMIT 100",
+          "explain": [
+            [
+              1,
+              "SIMPLE",
+              "aggregate_snapshot",
+              null,
+              "ref",
+              "PRIMARY,ix_owner,ix_merchant,ix_state,ix_type_updated,ix_owner_updated,ix_merchant_updated,ix_state_updated",
+              "PRIMARY",
+              "82",
+              "const",
+              151756,
+              1.0,
+              "Using where"
+            ]
+          ],
+          "analyze": [
+            [
+              "-> Limit: 100 row(s)  (cost=321 rows=100) (actual time=0.0202..1.13 rows=100 loops=1)\n    -> Filter: ((aggregate_snapshot.aggregate_state = 'SUCCEEDED') and (aggregate_snapshot.merchant_id = 'm0'))  (cost=321 rows=1518) (actual time=0.0195..1.13 rows=100 loops=1)\n        -> Index lookup on aggregate_snapshot using PRIMARY (aggregate_type='RefundOrder')  (cost=321 rows=151756) (actual time=0.0101..1.09 rows=263 loops=1)\n"
+            ]
+          ],
+          "rows": 100,
+          "samples": 30,
+          "cpu_seconds": 0.0,
+          "rss": 763416576,
+          "read_bytes": 0,
+          "p50_ms": 1.242,
+          "p95_ms": 1.997,
+          "p99_ms": 2.411
+        },
+        "pickup_page": {
+          "sql": "SELECT aggregate_id,payload FROM aggregate_snapshot WHERE aggregate_type='PickupPoint' AND aggregate_state='ACTIVE' ORDER BY aggregate_id LIMIT 100",
+          "explain": [
+            [
+              1,
+              "SIMPLE",
+              "aggregate_snapshot",
+              null,
+              "ref",
+              "PRIMARY,ix_owner,ix_merchant,ix_state,ix_type_updated,ix_owner_updated,ix_merchant_updated,ix_state_updated",
+              "PRIMARY",
+              "82",
+              "const",
+              185436,
+              10.0,
+              "Using where"
+            ]
+          ],
+          "analyze": [
+            [
+              "-> Limit: 100 row(s)  (cost=2061 rows=100) (actual time=0.0101..0.0537 rows=100 loops=1)\n    -> Filter: (aggregate_snapshot.aggregate_state = 'ACTIVE')  (cost=2061 rows=18544) (actual time=0.0097..0.0493 rows=100 loops=1)\n        -> Index lookup on aggregate_snapshot using PRIMARY (aggregate_type='PickupPoint')  (cost=2061 rows=185436) (actual time=0.0073..0.0433 rows=112 loops=1)\n"
+            ]
+          ],
+          "rows": 100,
+          "samples": 30,
+          "cpu_seconds": 0.0,
+          "rss": 760123392,
+          "read_bytes": 0,
+          "p50_ms": 0.758,
+          "p95_ms": 1.642,
+          "p99_ms": 2.026
+        },
+        "pickup_group_candidate": {
+          "sql": "SELECT merchant_id,COUNT(*) FROM aggregate_snapshot WHERE aggregate_type='PickupPoint' AND merchant_id IN ('m1','m2','m3') AND aggregate_state='ACTIVE' GROUP BY merchant_id",
+          "explain": [
+            [
+              1,
+              "SIMPLE",
+              "aggregate_snapshot",
+              null,
+              "range",
+              "PRIMARY,ix_owner,ix_merchant,ix_state,ix_type_updated,ix_owner_updated,ix_merchant_updated,ix_state_updated",
+              "ix_merchant",
+              "184",
+              null,
+              318,
+              10.0,
+              "Using index condition; Using where"
+            ]
+          ],
+          "analyze": [
+            [
+              "-> Group aggregate: count(0)  (cost=330 rows=31.8) (actual time=18.8..38.9 rows=3 loops=1)\n    -> Filter: (aggregate_snapshot.aggregate_state = 'ACTIVE')  (cost=327 rows=31.8) (actual time=5.39..38.9 rows=286 loops=1)\n        -> Index range scan on aggregate_snapshot using ix_merchant over (aggregate_type = 'PickupPoint' AND merchant_id = 'm1') OR (aggregate_type = 'PickupPoint' AND merchant_id = 'm2') OR (aggregate_type = 'PickupPoint' AND merchant_id = 'm3'), with index condition: ((aggregate_snapshot.aggregate_type = 'PickupPoint') and (aggregate_snapshot.merchant_id in ('m1','m2','m3')))  (cost=327 rows=318) (actual time=5.39..38.8 rows=318 loops=1)\n"
+            ]
+          ],
+          "rows": 3,
+          "samples": 30,
+          "cpu_seconds": 0.0,
+          "rss": 760135680,
+          "read_bytes": 0,
+          "p50_ms": 1.54,
+          "p95_ms": 2.813,
+          "p99_ms": 3.413
+        },
+        "pickup_hot_candidate": {
+          "sql": "SELECT merchant_id,COUNT(*) FROM aggregate_snapshot WHERE aggregate_type='PickupPoint' AND merchant_id IN ('m0','m2','m3') AND aggregate_state='ACTIVE' GROUP BY merchant_id",
+          "explain": [
+            [
+              1,
+              "SIMPLE",
+              "aggregate_snapshot",
+              null,
+              "range",
+              "PRIMARY,ix_owner,ix_merchant,ix_state,ix_type_updated,ix_owner_updated,ix_merchant_updated,ix_state_updated",
+              "ix_merchant",
+              "184",
+              null,
+              83607,
+              10.0,
+              "Using index condition; Using where"
+            ]
+          ],
+          "analyze": [
+            [
+              "-> Group aggregate: count(0)  (cost=2403 rows=990) (actual time=221..221 rows=3 loops=1)\n    -> Filter: (aggregate_snapshot.aggregate_state = 'ACTIVE')  (cost=1567 rows=8361) (actual time=4.67..219 rows=40582 loops=1)\n        -> Index range scan on aggregate_snapshot using ix_merchant over (aggregate_type = 'PickupPoint' AND merchant_id = 'm0') OR (aggregate_type = 'PickupPoint' AND merchant_id = 'm2') OR (aggregate_type = 'PickupPoint' AND merchant_id = 'm3'), with index condition: ((aggregate_snapshot.aggregate_type = 'PickupPoint') and (aggregate_snapshot.merchant_id in ('m0','m2','m3')))  (cost=1567 rows=83607) (actual time=4.67..217 rows=45112 loops=1)\n"
+            ]
+          ],
+          "rows": 3,
+          "samples": 30,
+          "cpu_seconds": 1.265625,
+          "rss": 760274944,
+          "read_bytes": 0,
+          "p50_ms": 125.832,
+          "p95_ms": 150.102,
+          "p99_ms": 166.218
+        },
+        "catalog_zh": {
+          "sql": "SELECT listing_id FROM catalog_projection WHERE listing_state='PUBLISHED' AND merchant_state='ACTIVE' AND (expires_at_ms IS NULL OR expires_at_ms>1760000000000) AND (title LIKE '%稀有%' ESCAPE '!' OR sku_code LIKE '%稀有%' ESCAPE '!') ORDER BY listing_id LIMIT 20",
+          "explain": [
+            [
+              1,
+              "SIMPLE",
+              "catalog_projection",
+              null,
+              "index",
+              "ix_catalog_public",
+              "PRIMARY",
+              "102",
+              null,
+              40,
+              4.2,
+              "Using where"
+            ]
+          ],
+          "analyze": [
+            [
+              "-> Limit: 20 row(s)  (cost=0.969 rows=1.68) (actual time=1.65..8.4 rows=20 loops=1)\n    -> Filter: ((catalog_projection.merchant_state = 'ACTIVE') and (catalog_projection.listing_state = 'PUBLISHED') and ((catalog_projection.expires_at_ms is null) or (catalog_projection.expires_at_ms > 1760000000000)) and ((catalog_projection.title like '%稀有%' escape '!') or (catalog_projection.sku_code like '%稀有%' escape '!')))  (cost=0.969 rows=1.68) (actual time=1.65..8.39 rows=20 loops=1)\n        -> Index scan on catalog_projection using PRIMARY  (cost=0.969 rows=40) (actual time=0.674..7.07 rows=3146 loops=1)\n"
+            ]
+          ],
+          "rows": 20,
+          "samples": 30,
+          "cpu_seconds": 0.0,
+          "rss": 760287232,
+          "read_bytes": 0,
+          "p50_ms": 1.978,
+          "p95_ms": 4.714,
+          "p99_ms": 5.233
+        },
+        "catalog_sku": {
+          "sql": "SELECT listing_id FROM catalog_projection WHERE listing_state='PUBLISHED' AND merchant_state='ACTIVE' AND (expires_at_ms IS NULL OR expires_at_ms>1760000000000) AND (title LIKE '%SKU-132-%' ESCAPE '!' OR sku_code LIKE '%SKU-132-%' ESCAPE '!') ORDER BY listing_id LIMIT 20",
+          "explain": [
+            [
+              1,
+              "SIMPLE",
+              "catalog_projection",
+              null,
+              "index",
+              "ix_catalog_public",
+              "PRIMARY",
+              "102",
+              null,
+              40,
+              4.2,
+              "Using where"
+            ]
+          ],
+          "analyze": [
+            [
+              "-> Limit: 20 row(s)  (cost=0.957 rows=1.68) (actual time=0.358..217 rows=2 loops=1)\n    -> Filter: ((catalog_projection.merchant_state = 'ACTIVE') and (catalog_projection.listing_state = 'PUBLISHED') and ((catalog_projection.expires_at_ms is null) or (catalog_projection.expires_at_ms > 1760000000000)) and ((catalog_projection.title like '%SKU-132-%' escape '!') or (catalog_projection.sku_code like '%SKU-132-%' escape '!')))  (cost=0.957 rows=1.68) (actual time=0.357..217 rows=2 loops=1)\n        -> Index scan on catalog_projection using PRIMARY  (cost=0.957 rows=40) (actual time=0.0215..144 rows=200000 loops=1)\n"
+            ]
+          ],
+          "rows": 2,
+          "samples": 30,
+          "cpu_seconds": 1.734375,
+          "rss": 760291328,
+          "read_bytes": 0,
+          "p50_ms": 123.185,
+          "p95_ms": 177.932,
+          "p99_ms": 199.267
+        },
+        "catalog_combined": {
+          "sql": "SELECT listing_id FROM catalog_projection WHERE listing_state='PUBLISHED' AND merchant_state='ACTIVE' AND (expires_at_ms IS NULL OR expires_at_ms>1760000000000) AND scene='WHOLESALE' AND category='c2' AND merchant_id='m0' AND (title LIKE '%轴承%' ESCAPE '!' OR sku_code LIKE '%轴承%' ESCAPE '!') ORDER BY listing_id LIMIT 20",
+          "explain": [
+            [
+              1,
+              "SIMPLE",
+              "catalog_projection",
+              null,
+              "ref",
+              "ix_catalog_public,ix_catalog_merchant,ix_catalog_spu",
+              "ix_catalog_public",
+              "198",
+              "const,const,const,const",
+              37562,
+              4.2,
+              "Using where"
+            ]
+          ],
+          "analyze": [
+            [
+              "-> Limit: 20 row(s)  (cost=1385 rows=20) (actual time=0.631..15.6 rows=20 loops=1)\n    -> Filter: ((catalog_projection.merchant_id = 'm0') and ((catalog_projection.expires_at_ms is null) or (catalog_projection.expires_at_ms > 1760000000000)) and ((catalog_projection.title like '%轴承%' escape '!') or (catalog_projection.sku_code like '%轴承%' escape '!')))  (cost=1385 rows=1576) (actual time=0.63..15.6 rows=20 loops=1)\n        -> Index lookup on catalog_projection using ix_catalog_public (listing_state='PUBLISHED', merchant_state='ACTIVE', scene='WHOLESALE', category='c2')  (cost=1385 rows=37562) (actual time=0.11..14.6 rows=5818 loops=1)\n"
+            ]
+          ],
+          "rows": 20,
+          "samples": 30,
+          "cpu_seconds": 0.1875,
+          "rss": 760295424,
+          "read_bytes": 0,
+          "p50_ms": 15.015,
+          "p95_ms": 31.236,
+          "p99_ms": 34.984
+        },
+        "outbox": {
+          "sql": "SELECT aggregate_id,payload FROM aggregate_snapshot WHERE aggregate_type='OutboxEvent' AND aggregate_state='PENDING' ORDER BY aggregate_id LIMIT 100",
+          "explain": [
+            [
+              1,
+              "SIMPLE",
+              "aggregate_snapshot",
+              null,
+              "ref",
+              "PRIMARY,ix_owner,ix_merchant,ix_state,ix_type_updated,ix_owner_updated,ix_merchant_updated,ix_state_updated",
+              "ix_state",
+              "164",
+              "const,const",
+              1000,
+              100.0,
+              null
+            ]
+          ],
+          "analyze": [
+            [
+              "-> Limit: 100 row(s)  (cost=953 rows=100) (actual time=0.0389..17.2 rows=100 loops=1)\n    -> Index lookup on aggregate_snapshot using ix_state (aggregate_type='OutboxEvent', aggregate_state='PENDING')  (cost=953 rows=1000) (actual time=0.0375..17.1 rows=100 loops=1)\n"
+            ]
+          ],
+          "rows": 100,
+          "samples": 30,
+          "cpu_seconds": 0.0,
+          "rss": 757116928,
+          "read_bytes": 0,
+          "p50_ms": 1.655,
+          "p95_ms": 3.663,
+          "p99_ms": 4.686
+        },
+        "newest": {
+          "sql": "SELECT aggregate_id,payload,updated_at_ms FROM aggregate_snapshot WHERE aggregate_type='TradeOrder' AND merchant_id='m0' AND updated_at_ms<=1700000000100 AND (updated_at_ms<1700000000100 OR aggregate_id>'r0000800-0') ORDER BY updated_at_ms DESC,aggregate_id LIMIT 20",
+          "explain": [
+            [
+              1,
+              "SIMPLE",
+              "aggregate_snapshot",
+              null,
+              "range",
+              "PRIMARY,ix_owner,ix_merchant,ix_state,ix_type_updated,ix_owner_updated,ix_merchant_updated,ix_state_updated",
+              "ix_merchant_updated",
+              "192",
+              null,
+              1218,
+              100.0,
+              "Using index condition"
+            ]
+          ],
+          "analyze": [
+            [
+              "-> Limit: 20 row(s)  (cost=1284 rows=20) (actual time=0.277..1.74 rows=20 loops=1)\n    -> Index range scan on aggregate_snapshot using ix_merchant_updated over (aggregate_type = 'TradeOrder' AND merchant_id = 'm0' AND 1700000000100 <= updated_at_ms), with index condition: ((aggregate_snapshot.merchant_id = 'm0') and (aggregate_snapshot.aggregate_type = 'TradeOrder') and (aggregate_snapshot.updated_at_ms <= 1700000000100) and ((aggregate_snapshot.updated_at_ms < 1700000000100) or (aggregate_snapshot.aggregate_id > 'r0000800-0')))  (cost=1284 rows=1218) (actual time=0.276..1.73 rows=20 loops=1)\n"
+            ]
+          ],
+          "rows": 20,
+          "samples": 30,
+          "cpu_seconds": 0.0,
+          "rss": 757129216,
+          "read_bytes": 0,
+          "p50_ms": 1.181,
+          "p95_ms": 2.581,
+          "p99_ms": 3.094
+        }
+      },
+      "scanned_history": [
+        [
+          "PaymentOrder",
+          44418,
+          "19567408"
+        ],
+        [
+          "RefundOrder",
+          44418,
+          "24668169"
+        ]
+      ],
+      "all_active_pickups": [
+        [
+          90000,
+          "32537224"
+        ]
+      ],
+      "day_index": {
+        "backfill_s": 13.571,
+        "keys": 198000,
+        "windows": {
+          "1": {
+            "rows_before_channel_filter": 110,
+            "bytes": 54796,
+            "samples": 30,
+            "explain": [
+              [
+                1,
+                "SIMPLE",
+                "b",
+                null,
+                "ref",
+                "PRIMARY",
+                "PRIMARY",
+                "32",
+                "const",
+                110,
+                100.0,
+                "Using where; Using index"
+              ],
+              [
+                1,
+                "SIMPLE",
+                "a",
+                null,
+                "eq_ref",
+                "PRIMARY,ix_owner,ix_merchant,ix_state,ix_type_updated,ix_owner_updated,ix_merchant_updated,ix_state_updated",
+                "PRIMARY",
+                "184",
+                "workload_test.b.kind,workload_test.b.id",
+                1,
+                5.0,
+                "Using where"
+              ]
+            ],
+            "p50_ms": 1.518,
+            "p95_ms": 2.277,
+            "p99_ms": 10.061
+          },
+          "30": {
+            "rows_before_channel_filter": 3614,
+            "bytes": 1799458,
+            "samples": 30,
+            "explain": [
+              [
+                1,
+                "SIMPLE",
+                "b",
+                null,
+                "range",
+                "PRIMARY",
+                "PRIMARY",
+                "32",
+                null,
+                3614,
+                100.0,
+                "Using where; Using index"
+              ],
+              [
+                1,
+                "SIMPLE",
+                "a",
+                null,
+                "eq_ref",
+                "PRIMARY,ix_owner,ix_merchant,ix_state,ix_type_updated,ix_owner_updated,ix_merchant_updated,ix_state_updated",
+                "PRIMARY",
+                "184",
+                "workload_test.b.kind,workload_test.b.id",
+                1,
+                5.0,
+                "Using where"
+              ]
+            ],
+            "p50_ms": 24.919,
+            "p95_ms": 72.958,
+            "p99_ms": 166.802
+          }
+        }
+      }
+    }
+  },
+  "mysql": [
+    [
+      "8.4.13",
+      268435456,
+      "REPEATABLE-READ",
+      1
+    ]
+  ]
+}
