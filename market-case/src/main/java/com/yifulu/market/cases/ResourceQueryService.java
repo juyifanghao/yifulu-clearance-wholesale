@@ -395,16 +395,7 @@ public final class ResourceQueryService {
             merchantIds.add(merchant.id());
         }
         var storefronts = tx.findAll(Storefront.class, merchantIds);
-        var pickupCounts = new HashMap<String, Integer>();
-        String ppCursor = null;
-        do {
-            var ppPage = tx.query(PickupPoint.class, new Repository.Query(null, null, "ACTIVE", ppCursor, 100));
-            for (var pp : ppPage) {
-                if (pp.enabled() && merchantIds.contains(pp.merchantId()))
-                    pickupCounts.merge(pp.merchantId(), 1, Integer::sum);
-            }
-            ppCursor = ppPage.size() == 100 ? ppPage.get(ppPage.size() - 1).id() : null;
-        } while (ppCursor != null);
+        var pickupCounts = tx.countByMerchant(PickupPoint.class, merchantIds, "ACTIVE");
 
         var enriched = new ArrayList<Object>(merchants.size());
         for (var merchant : merchants) {
@@ -415,7 +406,7 @@ public final class ResourceQueryService {
             row.put("_servicePhone", sf != null ? sf.servicePhone() : "");
             row.put("_pickupAddress", sf != null ? sf.pickupAddress() : "");
             row.put("_logoRef", sf != null ? sf.logoRef() : "");
-            row.put("_pickupPointCount", pickupCounts.getOrDefault(merchant.id(), 0));
+            row.put("_pickupPointCount", Math.toIntExact(pickupCounts.getOrDefault(merchant.id(), 0L)));
             enriched.add(row);
         }
         return new ReadPage(enriched, page.nextCursor());
