@@ -1,0 +1,19 @@
+{
+  "revision": "8af137db2835f37d83a32adaa2014ac441f5cf5a",
+  "mysql": [
+    [
+      "8.4.13",
+      268435456,
+      "REPEATABLE-READ",
+      1
+    ]
+  ],
+  "checks": [
+    "ORDER,early_commit_visible",
+    "ORDER,write_order_differs_from_commit_order",
+    "ORDER,updated_unseen_row_moves_before_cursor",
+    "ORDER,same_jvm_rollback_monotonic",
+    "ORDER,fresh_jvm_committed",
+    "ORDER,fresh_writer_has_no_persisted_timestamp_highwater"
+  ]
+}
