@@ -64,7 +64,13 @@ public class OrderingProbe {
             var committed = db.readOnly(tx -> tx.queryNewestPage(Session.class, all)).entries();
             check(committed.get(0).item().id().equals("first-commit")
                     && committed.get(1).item().id().equals("first-write"), "write_order_differs_from_commit_order");
-            var after = new Repository.Query("ordering-test", null, null, committed.get(0).cursor(), 10);
+            var first = db.readOnly(tx -> tx.queryNewestPage(Session.class,
+                    new Repository.Query("ordering-test", null, null, null, 1)));
+            check(first.items().size() == 1 && first.items().get(0).id().equals("first-commit") && first.nextCursor() != null,
+                    "first_page_exposes_real_continuation");
+            var after = new Repository.Query("ordering-test", null, null, first.nextCursor(), 1);
+            check(db.readOnly(tx -> tx.queryNewest(Session.class, after)).stream().map(Session::id).toList()
+                    .equals(List.of("first-write")), "unmodified_unseen_row_follows_cursor");
             db.transact(tx -> { tx.save(tx.get(Session.class, "first-write").revoke(), 0); return null; });
             check(db.readOnly(tx -> tx.queryNewest(Session.class, after)).isEmpty(), "updated_unseen_row_moves_before_cursor");
 

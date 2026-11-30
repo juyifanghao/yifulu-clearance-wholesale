@@ -1,6 +1,6 @@
 # 更新时间游标的事务边界
 
-2026-11-30 在隔离 MySQL 8.4.13 上，用两个 JDBC 事务和两个 JVM 验证 `JdbcRepository.nextUpdatedAtMillis` 及 `JdbcQueries.queryNewestPage`。六项断言和精确提交见 result.json。所有时钟输入干预仅在探针进程中生效。
+2026-11-30 在隔离 MySQL 8.4.13 上，用两个 JDBC 事务和两个 JVM 验证 `JdbcRepository.nextUpdatedAtMillis` 及 `JdbcQueries.queryNewestPage`。各项断言和精确提交见 result.json。所有时钟输入干预仅在探针进程中生效。
 
 - 锁存器让先写入的事务后提交。第二个事务已提交时，普通查询只看到它；两个提交均完成后，列表依写入时取得的毫秒值降序排列。提交顺序与该排序不同。
 - 取得第一页的复合游标后，另一条原本未读的行被更新，移动到游标之前。下一次请求无法在原游标之后读到它。单事务 RR 可固定一次读取的视图，多次 HTTP 请求各自开始新事务。
