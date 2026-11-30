@@ -111,3 +111,19 @@
   - 重新生成后恢复通过。
 - **行为变化**：无业务行为；门禁更严格。
 - **剩余**：预期 ID 集合（而非仅数量）尚未实现；`Polly` 式的“套件名称/ID 集合相等”留待后续。
+
+### BATCH-07 单一读授权矩阵（GOV-01，行为等价）
+
+- **范围**
+  - `market-case/.../ReadAccessPolicy.java`：新增单一 `ReadRule` 表（`platformList`/`platformResource`/`merchant`），`platformRead` 与 `merchantReadPermissions` 改为查表；`authorizeResource` 的简单权限分支改为查表。保留 `roles`/`listings`/`shipments`/`dispatches` 的对象级钩子与 owner/ADMIN 快速路径。
+  - `market-app/src/test/java/com/yifulu/market/ReadAccessMatrixTest.java`：每个 `ReadView` 必须有规则；权限前缀正确；**显式锁定 `shipments` 列表/资源分叉**；关键视图权限快照。
+- **行为保持**
+  - `shipments`：列表允许 `platform.order.read` 或 `platform.aftersales.decide`，单资源仍只允许 `platform.order.read`（现状分叉，未擅自放宽/收紧）。
+  - 其余视图的列表/资源/商家权限集合逐项映射自原代码。
+- **证据**
+  - `mvn -pl market-app -am test -Dtest=ReadAccessMatrixTest`：4/4。
+  - `mvn -B -ntp test`：**248 tests, 0 failures**。
+  - `python tools/verify.py`：**225 passed / 0 failed**（含 Round4 RBAC 10 项）。
+- **未执行**：HTTP/浏览器/真实 MySQL；权限矩阵的端到端可见性仍以现有 Round4/HTTP 用例为边界。
+- **需要人工确认**：`shipments` 分叉最终语义（放宽单资源 vs 收紧列表）会改变现有可见性，需产品/安全确认；本批仅将其显式化并加测试锁定。
+- **回滚**：单提交回滚。

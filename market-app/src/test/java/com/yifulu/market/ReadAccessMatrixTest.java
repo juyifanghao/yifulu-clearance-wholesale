@@ -1,0 +1,64 @@
+package com.yifulu.market;
+
+import com.yifulu.market.cases.ReadAccessPolicy;
+import com.yifulu.market.cases.ReadView;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/** Locks the declared read-authorization matrix and its deliberate list/resource divergence. */
+class ReadAccessMatrixTest {
+
+    @Test
+    void everyReadViewHasARule() {
+        var matrix = ReadAccessPolicy.matrix();
+        List<String> missing = new ArrayList<>();
+        for (var view : ReadView.values()) {
+            if (!matrix.containsKey(view.view())) {
+                missing.add(view.view());
+            }
+        }
+        assertTrue(missing.isEmpty(), "ReadView entries without an access rule: " + missing);
+    }
+
+    @Test
+    void permissionSetsUseTheirScopePrefix() {
+        for (var entry : ReadAccessPolicy.matrix().entrySet()) {
+            var rule = entry.getValue();
+            for (String permission : rule.platformList()) {
+                assertTrue(permission.startsWith("platform."), entry.getKey() + " platformList has " + permission);
+            }
+            for (String permission : rule.platformResource()) {
+                assertTrue(permission.startsWith("platform."), entry.getKey() + " platformResource has " + permission);
+            }
+            for (String permission : rule.merchant()) {
+                assertTrue(permission.startsWith("merchant."), entry.getKey() + " merchant has " + permission);
+            }
+        }
+    }
+
+    @Test
+    void shipmentListAndResourceDivergenceStaysExplicit() {
+        var shipments = ReadAccessPolicy.matrix().get("shipments");
+        assertEquals(Set.of("platform.order.read", "platform.aftersales.decide"), shipments.platformList());
+        assertEquals(Set.of("platform.order.read"), shipments.platformResource());
+        assertFalse(shipments.merchant().isEmpty());
+    }
+
+    @Test
+    void criticalViewsKeepTheirExpectedPermissions() {
+        var matrix = ReadAccessPolicy.matrix();
+        assertEquals(Set.of("platform.order.read", "platform.aftersales.decide", "platform.payment.verify"),
+                matrix.get("orders").platformList());
+        assertEquals(Set.of("platform.payment.verify", "platform.reconciliation.read"),
+                matrix.get("payments").platformList());
+        assertEquals(Set.of("platform.aftersales.decide"), matrix.get("aftersales").platformList());
+        assertEquals(Set.of("merchant.aftersales.read", "merchant.aftersales.review", "merchant.refund.request"),
+                matrix.get("aftersales").merchant());
+    }
+}

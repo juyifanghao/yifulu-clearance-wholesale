@@ -16,10 +16,119 @@ import static com.yifulu.market.types.BusinessException.require;
 public final class ReadAccessPolicy {
     public record ListScope(String ownerId, String merchantId) {}
 
+    /**
+     * Declared permission sets for one view/kind.
+     * Empty sets mean "not allowed on this path"; the divergence between list and resource
+     * permissions (if any) is explicit here instead of being hidden in separate methods.
+     */
+    public record ReadRule(Set<String> platformList, Set<String> platformResource, Set<String> merchant) {
+        public ReadRule {
+            platformList = Set.copyOf(platformList);
+            platformResource = Set.copyOf(platformResource);
+            merchant = Set.copyOf(merchant);
+        }
+    }
+
     private static final Set<String> BUYER_VIEWS = Set.of("listings", "inventory", "offers", "lots", "mixed", "reviews",
             "storefronts", "pickupPoints", "categories", "suppliers", "dispatches", "wechatShipping");
     private static final Set<String> NO_OWNER_FAST_PATH_KINDS = Set.of(
             "suppliers", "dispatches", "reviews", "reconciliation", "audit", "outbox", "roles", "roleBindings");
+
+    /** Single source of truth for view -> platform list / platform resource / merchant permissions. */
+    private static final Map<String, ReadRule> MATRIX = buildMatrix();
+
+    private static Map<String, ReadRule> buildMatrix() {
+        var rules = new HashMap<String, ReadRule>();
+        // shape helpers: most views use the same platform permission set for list and resource
+        rules.put("merchants", platformOnly(Set.of("platform.merchant.review")));
+        rules.put("storefronts", both(Set.of("platform.merchant.review"),
+                Set.of("merchant.shop.edit", "merchant.staff.manage")));
+        rules.put("pickupPoints", both(
+                Set.of("platform.merchant.review", "platform.order.read", "platform.catalog.manage"),
+                Set.of("merchant.shop.edit", "merchant.order.read", "merchant.order.ship", "merchant.pickup.verify",
+                        "merchant.staff.manage")));
+        rules.put("reviews", both(
+                Set.of("platform.merchant.review", "platform.clearance.review", "platform.wholesale.review",
+                        "platform.audit.read"),
+                Set.of("merchant.clearance.create", "merchant.clearance.edit", "merchant.wholesale.create",
+                        "merchant.wholesale.edit", "merchant.shop.edit", "merchant.staff.manage")));
+        rules.put("lots", both(Set.of("platform.clearance.review", "platform.catalog.manage"),
+                Set.of("merchant.clearance.create", "merchant.clearance.edit", "merchant.inventory.read")));
+        rules.put("offers", both(Set.of("platform.wholesale.review", "platform.catalog.manage"),
+                Set.of("merchant.wholesale.create", "merchant.wholesale.edit", "merchant.inventory.read")));
+        rules.put("mixed", both(Set.of("platform.wholesale.review", "platform.catalog.manage"),
+                Set.of("merchant.wholesale.create", "merchant.wholesale.edit", "merchant.inventory.read")));
+        // listings: platform resource permission is scene-specific, so the hook in authorizeResource handles it
+        rules.put("listings", new ReadRule(
+                Set.of("platform.clearance.review", "platform.wholesale.review", "platform.catalog.manage"),
+                Set.of(),
+                Set.of("merchant.clearance.create", "merchant.clearance.edit", "merchant.wholesale.create",
+                        "merchant.wholesale.edit", "merchant.inventory.read")));
+        rules.put("wechatShipping", both(Set.of("platform.payment.verify", "platform.order.read"),
+                Set.of("merchant.order.read", "merchant.order.ship")));
+        rules.put("payments", both(Set.of("platform.payment.verify", "platform.reconciliation.read"),
+                Set.of("merchant.aftersales.read", "merchant.aftersales.review", "merchant.refund.request")));
+        rules.put("vouchers", platformOnly(Set.of("platform.payment.verify", "platform.reconciliation.read")));
+        rules.put("refunds", both(Set.of("platform.payment.verify", "platform.reconciliation.read"),
+                Set.of("merchant.aftersales.read", "merchant.aftersales.review", "merchant.refund.request")));
+        rules.put("invoices", both(Set.of("platform.payment.verify", "platform.reconciliation.read"),
+                Set.of("merchant.order.read")));
+        rules.put("reconciliation", platformOnly(Set.of("platform.reconciliation.read")));
+        rules.put("aftersales", both(Set.of("platform.aftersales.decide"),
+                Set.of("merchant.aftersales.read", "merchant.aftersales.review", "merchant.refund.request")));
+        rules.put("orders", both(
+                Set.of("platform.order.read", "platform.aftersales.decide", "platform.payment.verify"),
+                Set.of("merchant.order.read", "merchant.order.ship", "merchant.pickup.verify")));
+        // Known list/resource divergence kept intentionally until a product/security decision:
+        // list allows aftersales.decide; single-resource read only allows platform.order.read.
+        rules.put("shipments", new ReadRule(
+                Set.of("platform.order.read", "platform.aftersales.decide"),
+                Set.of("platform.order.read"),
+                Set.of("merchant.order.read", "merchant.order.ship", "merchant.pickup.verify")));
+        rules.put("suppliers", both(
+                Set.of("platform.merchant.review", "platform.order.read", "platform.reconciliation.read"),
+                Set.of("merchant.staff.manage", "merchant.order.read", "merchant.order.ship",
+                        "merchant.wholesale.create",
+                        "merchant.wholesale.edit", "merchant.clearance.create", "merchant.clearance.edit")));
+        rules.put("dispatches", both(Set.of("platform.order.read", "platform.reconciliation.read"),
+                Set.of("merchant.order.read", "merchant.order.ship")));
+        rules.put("inventory", merchantOnly(Set.of("merchant.inventory.read", "merchant.inventory.adjust")));
+        rules.put("quotes", merchantOnly(Set.of("merchant.quote.read", "merchant.quote.reply")));
+        rules.put("appointments", merchantOnly(Set.of("merchant.quote.read", "merchant.quote.reply")));
+        // roles: platform resource permission depends on the target's merchant scope; hook handles it
+        rules.put("roles", new ReadRule(Set.of("platform.role.manage"), Set.of(), Set.of("merchant.staff.manage")));
+        rules.put("roleBindings", new ReadRule(Set.of("platform.role.manage"), Set.of(),
+                Set.of("merchant.staff.manage")));
+        rules.put("audit", platformOnly(Set.of("platform.audit.read")));
+        rules.put("categories", platformOnly(Set.of("platform.catalog.manage")));
+        rules.put("outbox", new ReadRule(Set.of(), Set.of(), Set.of()));
+        rules.put("inbox", new ReadRule(Set.of(), Set.of(), Set.of()));
+        rules.put("invoiceProfiles", new ReadRule(Set.of(), Set.of(), Set.of()));
+        return Map.copyOf(rules);
+    }
+
+    private static ReadRule both(Set<String> platform, Set<String> merchant) {
+        return new ReadRule(platform, platform, merchant);
+    }
+
+    private static ReadRule platformOnly(Set<String> platform) {
+        return new ReadRule(platform, platform, Set.of());
+    }
+
+    private static ReadRule merchantOnly(Set<String> merchant) {
+        return new ReadRule(Set.of(), Set.of(), merchant);
+    }
+
+    /** Immutable declared matrix, exposed for completeness tests and tooling. */
+    public static Map<String, ReadRule> matrix() {
+        return MATRIX;
+    }
+
+    private static Set<String> platformResource(String kind) {
+        var rule = MATRIX.get(kind);
+        return rule == null ? Set.of() : rule.platformResource();
+    }
+
     private final CaseSupport caseSupport;
 
     public ReadAccessPolicy(CaseSupport support) {
@@ -116,50 +225,6 @@ public final class ReadAccessPolicy {
             }
             throw new BusinessException("NOT_FOUND");
         }
-        if (kind.equals("audit") && caseSupport.hasPlatformPermission(tx, actor, "platform.audit.read")) {
-            return;
-        }
-        if (kind.equals("categories") && caseSupport.hasPlatformPermission(tx, actor, "platform.catalog.manage")) {
-            return;
-        }
-        if (kind.equals("reviews")
-                && caseSupport.hasPlatformAny(
-                        tx,
-                        actor,
-                        Set.of(
-                                "platform.merchant.review",
-                                "platform.clearance.review",
-                                "platform.wholesale.review",
-                                "platform.audit.read"))) {
-            return;
-        }
-        if (kind.equals("storefronts") && caseSupport.hasPlatformPermission(tx, actor, "platform.merchant.review")) {
-            return;
-        }
-        if (kind.equals("pickupPoints")
-                && caseSupport.hasPlatformAny(
-                        tx,
-                        actor,
-                        Set.of("platform.merchant.review", "platform.order.read", "platform.catalog.manage"))) {
-            return;
-        }
-        if (kind.equals("merchants") && caseSupport.hasPlatformPermission(tx, actor, "platform.merchant.review")) {
-            return;
-        }
-        if (kind.equals("lots")
-                && caseSupport.hasPlatformAny(
-                        tx,
-                        actor,
-                        Set.of("platform.clearance.review", "platform.catalog.manage"))) {
-            return;
-        }
-        if (Set.of("offers", "mixed").contains(kind)
-                && caseSupport.hasPlatformAny(
-                        tx,
-                        actor,
-                        Set.of("platform.wholesale.review", "platform.catalog.manage"))) {
-            return;
-        }
         if (kind.equals("listings")) {
             String scenePermission = ((Listing) target).scene().equals("CLEARANCE")
                     ? "platform.clearance.review"
@@ -167,54 +232,26 @@ public final class ReadAccessPolicy {
             if (caseSupport.hasPlatformAny(tx, actor, Set.of(scenePermission, "platform.catalog.manage"))) {
                 return;
             }
-        }
-        if (Set.of("payments", "vouchers", "refunds", "invoices").contains(kind)
-                && caseSupport.hasPlatformAny(
-                        tx,
-                        actor,
-                        Set.of("platform.payment.verify", "platform.reconciliation.read"))) {
-            return;
-        }
-        if (kind.equals("reconciliation")
-                && caseSupport.hasPlatformPermission(tx, actor, "platform.reconciliation.read")) {
-            return;
-        }
-        if (kind.equals("orders")
-                && caseSupport.hasPlatformAny(
-                        tx,
-                        actor,
-                        Set.of("platform.order.read", "platform.aftersales.decide", "platform.payment.verify"))) {
-            return;
-        }
-        if (kind.equals("shipments")) {
-            if (caseSupport.hasPlatformPermission(tx, actor, "platform.order.read"))
+        } else if (kind.equals("shipments")) {
+            if (caseSupport.hasPlatformAny(tx, actor, platformResource("shipments")))
                 return;
             if (target instanceof Shipment sh
                     && sh.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP
                     && caseSupport.isActiveSupplierMember(tx, actor, sh.supplierId())) {
                 return;
             }
-        }
-        if (kind.equals("dispatches")) {
-            if (caseSupport.hasPlatformAny(tx, actor, Set.of("platform.order.read", "platform.reconciliation.read")))
+        } else if (kind.equals("dispatches")) {
+            if (caseSupport.hasPlatformAny(tx, actor, platformResource("dispatches")))
                 return;
             if (target instanceof FulfillmentDispatch d
                     && caseSupport.isActiveSupplierMember(tx, actor, d.supplierId())) {
                 return;
             }
-        }
-        if (kind.equals("suppliers")
-                && caseSupport.hasPlatformAny(tx, actor,
-                        Set.of("platform.merchant.review", "platform.order.read", "platform.reconciliation.read"))) {
-            return;
-        }
-        if (kind.equals("wechatShipping")
-                && caseSupport.hasPlatformAny(tx, actor, Set.of("platform.payment.verify", "platform.order.read"))) {
-            return;
-        }
-        if (kind.equals("aftersales")
-                && caseSupport.hasPlatformPermission(tx, actor, "platform.aftersales.decide")) {
-            return;
+        } else {
+            var platform = platformResource(kind);
+            if (!platform.isEmpty() && caseSupport.hasPlatformAny(tx, actor, platform)) {
+                return;
+            }
         }
         if (!target.merchantId().isBlank()
                 && !Set.of("vouchers", "reconciliation", "inbox", "audit", "outbox").contains(kind)) {
@@ -245,118 +282,18 @@ public final class ReadAccessPolicy {
     }
 
     private void platformRead(ReadRepository tx, Actor actor, String view) {
-        switch (view) {
-            case "merchants", "storefronts" -> caseSupport.platform(tx, actor, "platform.merchant.review");
-            case "pickupPoints" -> caseSupport.platformAny(
-                    tx,
-                    actor,
-                    Set.of("platform.merchant.review", "platform.order.read", "platform.catalog.manage"));
-            case "reviews" -> caseSupport.platformAny(
-                    tx,
-                    actor,
-                    Set.of(
-                            "platform.merchant.review",
-                            "platform.clearance.review",
-                            "platform.wholesale.review",
-                            "platform.audit.read"));
-            case "lots" -> caseSupport.platformAny(
-                    tx,
-                    actor,
-                    Set.of("platform.clearance.review", "platform.catalog.manage"));
-            case "offers", "mixed" -> caseSupport.platformAny(
-                    tx,
-                    actor,
-                    Set.of("platform.wholesale.review", "platform.catalog.manage"));
-            case "listings" -> caseSupport.platformAny(
-                    tx,
-                    actor,
-                    Set.of(
-                            "platform.clearance.review",
-                            "platform.wholesale.review",
-                            "platform.catalog.manage"));
-            case "wechatShipping" ->
-                caseSupport.platformAny(tx, actor, Set.of("platform.payment.verify", "platform.order.read"));
-            case "payments", "vouchers", "refunds", "invoices" -> caseSupport.platformAny(
-                    tx,
-                    actor,
-                    Set.of("platform.payment.verify", "platform.reconciliation.read"));
-            case "reconciliation" -> caseSupport.platform(tx, actor, "platform.reconciliation.read");
-            case "aftersales" -> caseSupport.platform(tx, actor, "platform.aftersales.decide");
-            case "orders" -> caseSupport.platformAny(
-                    tx,
-                    actor,
-                    Set.of("platform.order.read", "platform.aftersales.decide", "platform.payment.verify"));
-            case "shipments" -> caseSupport.platformAny(
-                    tx,
-                    actor,
-                    Set.of("platform.order.read", "platform.aftersales.decide"));
-            case "suppliers" -> caseSupport.platformAny(
-                    tx,
-                    actor,
-                    Set.of("platform.merchant.review", "platform.order.read", "platform.reconciliation.read"));
-            case "dispatches" -> caseSupport.platformAny(
-                    tx,
-                    actor,
-                    Set.of("platform.order.read", "platform.reconciliation.read"));
-            default -> throw new BusinessException("FORBIDDEN");
+        var rule = MATRIX.get(view);
+        if (rule == null || rule.platformList().isEmpty()) {
+            throw new BusinessException("FORBIDDEN");
         }
+        caseSupport.platformAny(tx, actor, rule.platformList());
     }
 
     private Set<String> merchantReadPermissions(String kind) {
-        return switch (kind) {
-            case "lots" -> Set.of(
-                    "merchant.clearance.create",
-                    "merchant.clearance.edit",
-                    "merchant.inventory.read");
-            case "offers", "mixed" -> Set.of(
-                    "merchant.wholesale.create",
-                    "merchant.wholesale.edit",
-                    "merchant.inventory.read");
-            case "listings" -> Set.of(
-                    "merchant.clearance.create",
-                    "merchant.clearance.edit",
-                    "merchant.wholesale.create",
-                    "merchant.wholesale.edit",
-                    "merchant.inventory.read");
-            case "inventory" -> Set.of("merchant.inventory.read", "merchant.inventory.adjust");
-            case "quotes", "appointments" -> Set.of("merchant.quote.read", "merchant.quote.reply");
-            case "roles", "roleBindings" -> Set.of("merchant.staff.manage");
-            case "storefronts" -> Set.of("merchant.shop.edit", "merchant.staff.manage");
-            case "pickupPoints" -> Set.of(
-                    "merchant.shop.edit",
-                    "merchant.order.read",
-                    "merchant.order.ship",
-                    "merchant.pickup.verify",
-                    "merchant.staff.manage");
-            case "reviews" -> Set.of(
-                    "merchant.clearance.create",
-                    "merchant.clearance.edit",
-                    "merchant.wholesale.create",
-                    "merchant.wholesale.edit",
-                    "merchant.shop.edit",
-                    "merchant.staff.manage");
-            case "aftersales", "payments", "refunds" -> Set.of(
-                    "merchant.aftersales.read",
-                    "merchant.aftersales.review",
-                    "merchant.refund.request");
-            case "invoices" -> Set.of("merchant.order.read");
-            case "wechatShipping" -> Set.of("merchant.order.read", "merchant.order.ship");
-            case "orders", "shipments" -> Set.of(
-                    "merchant.order.read",
-                    "merchant.order.ship",
-                    "merchant.pickup.verify");
-            case "suppliers" -> Set.of(
-                    "merchant.staff.manage",
-                    "merchant.order.read",
-                    "merchant.order.ship",
-                    "merchant.wholesale.create",
-                    "merchant.wholesale.edit",
-                    "merchant.clearance.create",
-                    "merchant.clearance.edit");
-            case "dispatches" -> Set.of(
-                    "merchant.order.read",
-                    "merchant.order.ship");
-            default -> throw new BusinessException("FORBIDDEN");
-        };
+        var rule = MATRIX.get(kind);
+        if (rule == null || rule.merchant().isEmpty()) {
+            throw new BusinessException("FORBIDDEN");
+        }
+        return rule.merchant();
     }
 }
