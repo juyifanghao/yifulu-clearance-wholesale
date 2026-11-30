@@ -2,6 +2,7 @@ package com.yifulu.market.trigger;
 
 import com.yifulu.market.api.dto.*;
 import com.yifulu.market.cases.CaseSupport;
+import com.yifulu.market.cases.ClosedOrderDisclosure;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.trade.model.aggregate.CheckoutQuote;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
@@ -136,22 +137,19 @@ final class TradeResponseMapper {
     }
 
     HttpData closedOrder(CaseSupport support, Actor actor, TradeOrder order) {
-        if (order.ownerId().equals(actor.userId()))
+        var disclosure = ClosedOrderDisclosure.forReader(support, actor, order);
+        if (disclosure == ClosedOrderDisclosure.OWNER)
             return from(order);
-        return support.uow.readOnly(tx -> {
-            support.platform(tx, actor, "platform.payment.verify");
-            var contact = order.delivery();
-            String phone = contact.phone();
-            String masked = phone == null || phone.length() <= 7
-                    ? "***"
-                    : phone.substring(0, 3) + "****" + phone.substring(phone.length() - 4);
-            var delivery = new DeliveryResponseDTO(contact.method().name(), "", masked, "",
-                    contact.pickupPointId(), contact.pickupPointName(), contact.pickupPointPhone(),
-                    contact.pickupPointHours());
-            return support.hasPlatformPermission(tx, actor, "platform.reconciliation.read")
-                    ? forFinance(order, delivery)
-                    : from(order, delivery);
-        });
+        var contact = order.delivery();
+        String phone = contact.phone();
+        String masked = phone == null || phone.length() <= 7
+                ? "***"
+                : phone.substring(0, 3) + "****" + phone.substring(phone.length() - 4);
+        var delivery = new DeliveryResponseDTO(contact.method().name(), "", masked, "",
+                contact.pickupPointId(), contact.pickupPointName(), contact.pickupPointPhone(),
+                contact.pickupPointHours());
+        return disclosure == ClosedOrderDisclosure.RECONCILIATION_READER ? forFinance(order, delivery)
+                : from(order, delivery);
     }
 
     private FinanceOrderResponseDTO forFinance(TradeOrder order, DeliveryResponseDTO delivery) {

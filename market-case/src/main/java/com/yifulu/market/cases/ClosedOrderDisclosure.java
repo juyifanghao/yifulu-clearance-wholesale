@@ -1,0 +1,21 @@
+package com.yifulu.market.cases;
+
+import com.yifulu.market.domain.shared.model.valobj.Actor;
+import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
+
+/** 银行和微信关单成功后，按当前授权决定买家联系方式与采购信息的披露范围。 */
+public enum ClosedOrderDisclosure {
+    OWNER, PAYMENT_VERIFIER, RECONCILIATION_READER;
+
+    public static ClosedOrderDisclosure forReader(CaseSupport support, Actor actor, TradeOrder order) {
+        return support.uow.readOnly(tx -> {
+            support.user(tx, actor);
+            if (order.ownerId().equals(actor.userId()))
+                return OWNER;
+            support.platform(tx, actor, "platform.payment.verify");
+            return support.hasPlatformPermission(tx, actor, "platform.reconciliation.read")
+                    ? RECONCILIATION_READER
+                    : PAYMENT_VERIFIER;
+        });
+    }
+}

@@ -24,8 +24,7 @@ public final class IdentityCases {
     private static final Set<String> UNFINISHED_ORDER_STATES = Set.of(
             "PENDING_PAYMENT", "CLOSING", "ACTIVE", "PAYMENT_EXCEPTION");
     private static final Set<String> TERMINAL_AFTERSALES_STATES = Set.of("CLOSED", "REFUNDED");
-    private static final Set<String> ACTIVE_INVOICE_STATES = Set.of("REQUESTED", "RED_FLUSH_REQUIRED",
-            "RED_FLUSH_PENDING_VERIFICATION");
+    private static final Set<String> ACTIVE_INVOICE_STATES = Set.of("REQUESTED", "RED_FLUSH_REQUIRED");
     private static final Set<String> NON_REJECTED_MERCHANT_STATES = Set.of("ACTIVE", "APPLIED", "SUSPENDED");
     public record LoginResult(String token, String userId, Set<String> platformRoles) {}
     private final CaseSupport caseSupport;
@@ -300,7 +299,7 @@ public final class IdentityCases {
         do {
             var page = tx.query(InvoiceRequest.class, new Repository.Query(userId, null, null, cursor, 100));
             for (var inv : page) {
-                if (ACTIVE_INVOICE_STATES.contains(inv.state()))
+                if (ACTIVE_INVOICE_STATES.contains(inv.state()) || inv.requiresRedAmountVerification())
                     return true;
             }
             cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;

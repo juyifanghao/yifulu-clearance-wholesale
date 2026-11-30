@@ -84,10 +84,7 @@ public final class DashboardQueryService {
                 if (!platform && (orderReader || permissions.contains("merchant.order.ship"))) {
                     result.put("pendingShipments", orders.stream().filter(order -> order.state().equals("ACTIVE")
                             && order.refundBudget().held() == 0
-                            && order.lines().stream()
-                                    .anyMatch(line -> line.quantity() > order.shipped().getOrDefault(line.lineId(), 0)
-                                            + order.refundBudget().unshippedRefundedQty().getOrDefault(line.lineId(),
-                                                    0)))
+                            && order.lines().stream().anyMatch(line -> order.shippableQuantity(line.lineId()) > 0))
                             .count());
                 }
                 var refunds = finance || verify
@@ -102,8 +99,7 @@ public final class DashboardQueryService {
                     result.put("pendingPayments", Math.addExact(pendingPayments, exceptionalOrders));
                     long pendingInvoices = 0, pendingVerification = 0;
                     for (var invoice : scanAll(tx, InvoiceRequest.class, null, null)) {
-                        boolean requiresVerification = invoice.state().equals("RED_FLUSH_PENDING_VERIFICATION")
-                                || (invoice.state().equals("RED_FLUSHED") && !invoice.verifiedFullRed());
+                        boolean requiresVerification = invoice.requiresRedAmountVerification();
                         if (requiresVerification)
                             pendingVerification++;
                         if (requiresVerification || invoice.state().equals("REQUESTED")

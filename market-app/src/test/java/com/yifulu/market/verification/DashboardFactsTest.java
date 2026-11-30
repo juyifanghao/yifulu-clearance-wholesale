@@ -17,6 +17,26 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class DashboardFactsTest {
     @Test
+    void pendingShipmentsCountsTheOrderUntilItsLastUnfrozenUnitShips() {
+        try (var f = new Fixture()) {
+            var history = HistoricalRefundSourceTest.prepare(f, 6, 3);
+            var order = history.order();
+            String line = history.line();
+            assertEquals(1, order.shippableQuantity(line));
+            assertEquals(1L, f.query.dashboard(SELLER, "merchant", order.merchantId(), "all").get("pendingShipments"));
+
+            f.ship(order, 1);
+            var frozen = f.get(TradeOrder.class, order.id());
+            assertEquals("ACTIVE", frozen.state());
+            assertEquals(0L, frozen.refundBudget().held());
+            assertEquals(2, frozen.refundBudget().pendingQuantity(line));
+            assertEquals(0, frozen.shippableQuantity(line));
+            reject("OVERSHIP", () -> f.ship(frozen, 1));
+            assertEquals(0L, f.query.dashboard(SELLER, "merchant", frozen.merchantId(), "all").get("pendingShipments"));
+        }
+    }
+
+    @Test
     void onlyAcceptedOrdersContributeToGmvBeforeAndAfterLatePaymentReversal() {
         try (var f = new Fixture()) {
             var offer = f.offer(1, 1, 8);

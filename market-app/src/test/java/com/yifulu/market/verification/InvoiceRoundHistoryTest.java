@@ -1,6 +1,7 @@
 package com.yifulu.market.verification;
 
 import com.yifulu.market.api.dto.ScalarRequests.*;
+import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
@@ -9,6 +10,35 @@ import static com.yifulu.market.verification.CoreVerification.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class InvoiceRoundHistoryTest {
+    @Test
+    void legacyRedRegistrationBlocksAccountDeletionUntilActualAmountIsVerified() {
+        try (var fixture = new Fixture()) {
+            var now = fixture.time.instant();
+            var requested = InvoiceRequest.create("old-invoice", BUYER.userId(), fixture.merchant.id(),
+                    "old-order", 2100L, "NORMAL", "PERSONAL", "Buyer", "", "", "", "", "", "", now);
+            var registered = requested.issue("blue", "blue-file", FINANCE.userId(), now).requireRedFlush("refund", now)
+                    .markRedFlushed("red", "", null, FINANCE.userId(), now);
+            var snapshot = new LinkedHashMap<>((Map<?, ?>) fixture.json.parse(fixture.json.encode(registered)));
+            snapshot.remove("history");
+            snapshot.remove("tracksDocumentsFromCreation");
+            var legacyJson = fixture.json.encode(snapshot).replace("RED_FLUSH_PENDING_VERIFICATION", "RED_FLUSHED");
+            var old = fixture.json.decodeSnapshot(legacyJson, InvoiceRequest.class);
+            fixture.db.transact(tx -> {
+                tx.save(requested, -1);
+                tx.save(old, requested.version());
+                return null;
+            });
+            reject("ACCOUNT_HAS_ACTIVE_OBLIGATIONS",
+                    () -> fixture.identity.deleteAccount(BUYER, fixture.key(), new AccountDelete("DELETE")));
+            var verified = old.markRedFlushed("red", "", 2100L, FINANCE.userId(), now);
+            fixture.db.transact(tx -> {
+                tx.save(verified, old.version());
+                return null;
+            });
+            assertFalse(fixture.identity.deleteAccount(BUYER, fixture.key(), new AccountDelete("DELETE")).enabled());
+        }
+    }
+
     private static String document(Fixture fixture, String number) {
         String body = new String(Base64.getDecoder().decode(PDF), StandardCharsets.US_ASCII)
                 .replace("%%EOF", "% " + number + "\n%%EOF");

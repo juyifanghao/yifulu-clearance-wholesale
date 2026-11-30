@@ -49,8 +49,7 @@ final class ReadModelMapper {
                 value.redFlushedAt(),
                 value.createdAt(),
                 value.updatedAt(),
-                value.state().equals("RED_FLUSH_PENDING_VERIFICATION")
-                        || (value.state().equals("RED_FLUSHED") && !value.verifiedFullRed()),
+                value.requiresRedAmountVerification(),
                 value.history().stream().map(doc -> new ReadResponses.InvoiceDocument(doc.number(), doc.blueInvoiceNo(),
                         doc.evidenceId(), doc.amountCents(), doc.registeredAt(), doc.verifiedAt())).toList());
     }

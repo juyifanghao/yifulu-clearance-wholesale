@@ -197,7 +197,11 @@ public record InvoiceRequest(
                 redFlushedBy, redFlushedAt, createdAt, updatedAt, documents, tracksDocumentsFromCreation);
     }
 
-    public boolean verifiedFullRed() {
+    public boolean requiresRedAmountVerification() {
+        return state.equals("RED_FLUSH_PENDING_VERIFICATION") || (state.equals("RED_FLUSHED") && !verifiedFullRed());
+    }
+
+    private boolean verifiedFullRed() {
         return history.stream().anyMatch(doc -> doc.isRed() && doc.blueInvoiceNo().equals(invoiceNo)
                 && doc.number().equals(redFlushInvoiceNo) && doc.verifiedAt() != null
                 && Long.valueOf(amountCents).equals(doc.amountCents()));
@@ -214,8 +218,7 @@ public record InvoiceRequest(
 
     public InvoiceRequest markRedFlushed(String redNo, String redFileId, Long actualRedAmountCents,
             String financeUserId, Instant now) {
-        boolean confirming = state.equals("RED_FLUSH_PENDING_VERIFICATION")
-                || (state.equals("RED_FLUSHED") && !verifiedFullRed());
+        boolean confirming = requiresRedAmountVerification();
         require(state.equals("RED_FLUSH_REQUIRED") || confirming, "INVOICE_NOT_RED_FLUSH_REQUIRED");
         Checks.text(redNo, "RED_FLUSH_INVOICE_NO", 80);
         Checks.text(financeUserId, "RED_FLUSHED_BY", 80);

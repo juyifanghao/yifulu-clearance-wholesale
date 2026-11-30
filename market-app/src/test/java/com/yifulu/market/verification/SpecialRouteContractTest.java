@@ -462,6 +462,47 @@ class SpecialRouteContractTest {
         }
     }
 
+    @Test
+    void orderAndDispatchFieldsFollowCurrentPlatformGrantsAcrossDetailAndList() {
+        var checker = user("order_field_checker");
+        var verify = platformRole(checker, "VERIFY_ORDER", "platform.payment.verify");
+        var supplier = f.suppliers.create(SELLER, f.key(), new ScalarRequests.SupplierCreate(shop, "Factory", "", "", ""));
+        var order = f.order(dropshipOffer(supplier.id()).id(), 1);
+        f.paid(order);
+        var orderRow = platformRow(checker, "orders", order.id());
+        var redacted = f.json.encode(orderRow);
+        for (String privateValue : List.of(order.delivery().address(), order.delivery().receiver(),
+                order.delivery().phone(), supplier.id(), "REPORT-SKU"))
+            assertFalse(redacted.contains(f.json.encode(privateValue)), privateValue);
+        var orderRead = platformRole(checker, "ORDER_OPERATIONS", "platform.order.read");
+        var operations = platformRow(checker, "orders", order.id());
+        assertEquals(order.delivery().address(), ((Map<?, ?>) operations.get("delivery")).get("address"));
+        var line = (Map<?, ?>) ((List<?>) operations.get("lines")).get(0);
+        assertEquals("REPORT-SKU", line.get("supplierSkuCode"));
+        assertNull(line.get("supplierCostCents"));
+        var finance = platformRole(checker, "DISPATCH_COST", "platform.reconciliation.read");
+        var dispatchId = (String) ((Map<?, ?>) ((List<?>) fields(call("GET", "/api/query",
+                Map.of("scope", "platform", "view", "dispatches"), checker, null)).get("items")).get(0)).get("id");
+        var full = platformRow(checker, "dispatches", dispatchId);
+        assertEquals(BigDecimal.valueOf(1250), ((Map<?, ?>) ((List<?>) full.get("lines")).get(0)).get("supplierCostCents"));
+        bindPlatform(checker, finance, false);
+        var limited = platformRow(checker, "dispatches", dispatchId);
+        assertNull(((Map<?, ?>) ((List<?>) limited.get("lines")).get(0)).get("supplierCostCents"));
+        assertEquals(full.get("shippableQty"), limited.get("shippableQty"));
+        bindPlatform(checker, orderRead, false);
+        assertEquals(orderRow, platformRow(checker, "orders", order.id()));
+        denied(get("/api/resources/dispatches/" + dispatchId, checker), 404);
+        bindPlatform(checker, verify, false);
+        denied(get("/api/resources/orders/" + order.id(), checker), 404);
+    }
+
+    private Map<?, ?> platformRow(User reader, String view, String id) {
+        var detail = fields(get("/api/resources/" + view + "/" + id, reader));
+        var page = fields(call("GET", "/api/query", Map.of("view", view, "scope", "platform"), reader, null));
+        assertEquals(List.of(detail), page.get("items"));
+        return detail;
+    }
+
     private void enableSimulatedLogistics() {
         router.enableLogistics(new LogisticsQueryCases(f.s, LogisticsAdapterFactory.trackingFromEnvironment(
                 Map.of("LOGISTICS_TRACKING_PROVIDER", "SIMULATOR"), false, f.json, f.time, null),
