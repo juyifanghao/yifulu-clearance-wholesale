@@ -183,6 +183,8 @@ def main():
     ap.add_argument("--samples",type=int,default=100)
     ap.add_argument("--day-index",action="store_true",help="measure an isolated keyed daily lookup")
     ap.add_argument("--probe-classpath",help="compiled WindowProbe, repository .build and Connector/J")
+    ap.add_argument("--probe-main", default="com.yifulu.market.verification.WindowProbe",
+                    help="fully qualified entry point for the supplied local probe classpath")
     a=ap.parse_args()
     if a.output.exists() or sorted(set(a.sizes))!=a.sizes or any(n<=0 or n%10 for n in a.sizes) or a.samples<=0:
         ap.error("output must be new; sizes must be increasing positive multiples of ten")
@@ -241,7 +243,7 @@ def main():
                             result["scales"][size]["day_index"]=evaluate(db,cipher,secrets.token_bytes(32),a.samples)
                         if a.probe_classpath and size==a.sizes[-1]:
                             probe=subprocess.run(["java","-Xmx384m","-XX:ActiveProcessorCount=2",
-                                "-cp",a.probe_classpath,"com.yifulu.market.verification.WindowProbe",str(port)],
+                                "-cp",a.probe_classpath,a.probe_main,str(port)],
                                 env=dict(os.environ,BENCH_KEY=key.hex(),BENCH_PASSWORD=password),
                                 stdout=subprocess.PIPE,text=True,encoding="utf8",check=True)
                             result["scales"][size]["java_probe"]=probe.stdout.splitlines()

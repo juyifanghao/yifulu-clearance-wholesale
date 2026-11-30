@@ -4,10 +4,10 @@
 
 - 锁存器让先写入的事务后提交。第二个事务已提交时，普通查询只看到它；两个提交均完成后，列表依写入时取得的毫秒值降序排列。提交顺序与该排序不同。
 - 取得第一页的复合游标后，另一条原本未读的行被更新，移动到游标之前。下一次请求无法在原游标之后读到它。单事务 RR 可固定一次读取的视图，多次 HTTP 请求各自开始新事务。
-- 用前次时钟读数领先一天模拟本进程观察到时钟回拨。实际持久化的下一个值比进程内高水位大 1。启动冷 JVM 后，它先提交的新记录使用本机当前时间，在列表中的位置早于该高水位。断言直接比较持久化的时间列，未调整主机系统时间。
+- 用前次时钟读数领先一天模拟本进程观察到时钟回拨。实际持久化的下一个值比进程内高水位大 1。启动冷 JVM 后，它随后提交的新记录使用本机当前时间，在降序列表中排列在高水位记录之后。断言直接比较持久化的时间列，未调整主机系统时间。
 
 该排序用于后台最近更新列表。需要重放、资金窗口或跨实例提交顺序的调用，应使用相应业务事实或专门的持久化序列。生产多实例时钟偏差和跨请求浏览的一致性需求尚待部署及产品确认。
 
-**复跑** 从仓库根执行 `python tools/verify.py`，以 `.build` 为 classpath 将本目录的 WindowProbe.java 编译到临时目录。将该目录、`.build`、Connector/J 加入 `--probe-classpath`，运行上级目录的 `measure.py --sizes 10000 --samples 1 --mysql-bin <隔离二进制目录> --probe-classpath <classpath> --output <新文件>`。运行器创建并关闭独立 MySQL 实例。
+**复跑** 从仓库根执行 `python tools/verify.py`，以 `.build` 为 classpath 将本目录的 OrderingProbe.java 编译到临时目录。将该目录、`.build`、Connector/J 加入 `--probe-classpath`，运行上级目录的 `measure.py --sizes 10000 --samples 1 --probe-main com.yifulu.market.verification.OrderingProbe --mysql-bin <隔离二进制目录> --probe-classpath <classpath> --output <新文件>`。运行器创建并关闭独立 MySQL 实例。
 
 上级目录的 source-inventory.zip 另含固定基线 976 个仓储调用点、JDBC 语句、测试断言台账及审计脚本。解压至独立临时目录，从干净的 fe5058d 检出目录调用脚本，运行环境和依赖见 operations.md；摘要按 Git 文件内容计算。

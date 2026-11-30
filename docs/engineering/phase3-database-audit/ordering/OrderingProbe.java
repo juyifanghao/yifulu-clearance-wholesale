@@ -11,7 +11,7 @@ import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicLong;
 
 /** Exercises the real repository against measure.py's private MySQL. No host clock is changed. */
-public class WindowProbe {
+public class OrderingProbe {
     private static Session row(String id) {
         return new Session(id, 0, "ordering-test", Instant.parse("2030-01-01T00:00:00Z"), false);
     }
@@ -78,7 +78,7 @@ public class WindowProbe {
             var high = db.readOnly(tx -> tx.queryNewestPage(Session.class, all)).entries().get(0);
             check(high.item().id().equals("before-restart") && high.updatedAtMs() == previous + 1, "same_jvm_rollback_monotonic");
             var child = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
-                    "-cp", System.getProperty("java.class.path"), WindowProbe.class.getName(), args[0], "child")
+                    "-cp", System.getProperty("java.class.path"), OrderingProbe.class.getName(), args[0], "child")
                     .inheritIO().start();
             try {
                 check(child.waitFor(20, TimeUnit.SECONDS) && child.exitValue() == 0, "fresh_jvm_committed");
