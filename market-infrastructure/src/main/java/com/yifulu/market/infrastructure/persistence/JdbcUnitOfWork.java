@@ -56,7 +56,7 @@ public final class JdbcUnitOfWork implements CatalogUnitOfWork {
     }
     private void ensureCatalogReady(Connection connection) throws SQLException {
         if (!catalogReady) {
-            CatalogProjectionRebuild.ensureReady(connection);
+            CatalogProjectionRebuild.ensureReady(connection, snapshots);
             catalogReady = true;
         }
     }

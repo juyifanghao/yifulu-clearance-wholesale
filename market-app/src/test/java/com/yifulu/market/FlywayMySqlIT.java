@@ -18,11 +18,14 @@ import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.Statement;
 import java.time.Clock;
+import java.util.HashMap;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.flywaydb.core.Flyway;
+import org.flywaydb.core.api.exception.FlywayValidateException;
 import org.flywaydb.core.api.FlywayException;
 import org.flywaydb.core.api.output.MigrateResult;
 import org.junit.jupiter.api.Test;
@@ -43,17 +46,22 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class FlywayMySqlIT {
     private static final Pattern JDBC_DB_PATTERN = Pattern.compile("^(jdbc:mysql://[^/]+/)([^?]+)(\\?.*)?$");
 
-    @Test
-    void flywayColdStartBaselineAdoptionV2UpgradeIdempotentV3AndForeignDbGuard(@TempDir Path blobs) throws Exception {
+    private static String testJdbcUrl() {
         String baseJdbcUrl = System.getenv("MYSQL_TEST_URL");
         String allow = System.getenv("ALLOW_TEST_DATABASE");
-        String user = System.getenv("MYSQL_TEST_USER");
-        String password = System.getenv("MYSQL_TEST_PASSWORD");
         if (!"true".equals(allow) || baseJdbcUrl == null
                 || !baseJdbcUrl.matches("jdbc:mysql://[^/]+/[^?]*_test(?:\\?.*)?")) {
             throw new IllegalArgumentException(
                     "Set ALLOW_TEST_DATABASE=true and MYSQL_TEST_URL pointing to a dedicated *_test database");
         }
+        return baseJdbcUrl;
+    }
+
+    @Test
+    void flywayColdStartBaselineAdoptionV2UpgradeIdempotentV3AndForeignDbGuard(@TempDir Path blobs) throws Exception {
+        String baseJdbcUrl = testJdbcUrl();
+        String user = System.getenv("MYSQL_TEST_USER");
+        String password = System.getenv("MYSQL_TEST_PASSWORD");
 
         List<String> logLines = new ArrayList<>();
         DiagnosticLogPort log = new StructuredJsonLogger(Clock.systemUTC(), logLines::add);
@@ -248,6 +256,83 @@ class FlywayMySqlIT {
         }
 
         assertTrue(logLines.stream().anyMatch(l -> l.contains("\"event\":\"db.flyway.migrated\"")));
+    }
+
+    @Test
+    void repairsV4AfterOnlyTheFirstIndexWasCommitted() throws Exception {
+        String baseUrl = testJdbcUrl();
+        Matcher url = JDBC_DB_PATTERN.matcher(baseUrl);
+        assertTrue(url.matches());
+        String user = System.getenv("MYSQL_TEST_USER");
+        String password = System.getenv("MYSQL_TEST_PASSWORD");
+        String schema = "yifulu_fw_partial4_" + UUID.randomUUID().toString().replace("-", "") + "_test";
+        String jdbcUrl = url.group(1) + schema + (url.group(3) == null ? "" : url.group(3));
+        String migrations = "classpath:db/migration";
+        var firstIndex = Map.of("ix_type_updated", "aggregate_type:A,updated_at_ms:D,aggregate_id:A");
+        try (var admin = DriverManager.getConnection(baseUrl, user, password)) {
+            recreateDatabase(admin, schema);
+            try (var ds = pool(jdbcUrl, user, password);
+                    var conn = ds.getConnection();
+                    var st = conn.createStatement()) {
+                Flyway.configure().dataSource(ds).locations(migrations).target("3").load().migrate();
+                st.executeUpdate("INSERT INTO unique_claim VALUES ('partial-v4','receipt','preserved')");
+                // A managed V3 schema: the first V4 index needs no owner_id, the second one does.
+                st.execute("ALTER TABLE aggregate_snapshot RENAME COLUMN owner_id TO drill_owner_id");
+                var failure = assertThrows(FlywayException.class,
+                        () -> MarketFlywayMigrator.migrate(ds, DiagnosticLogPort.NOOP, migrations));
+                assertTrue(failure.getMessage().contains("owner_id"), failure::getMessage);
+                assertEquals(firstIndex, v4IndexDefinitions(st));
+                assertEquals(1,
+                        scalar(st, "SELECT COUNT(*) FROM flyway_schema_history WHERE version='4' AND success=0"));
+                assertEquals(3, scalar(st, "SELECT MAX(version) FROM market_schema_history"));
+
+                st.execute("ALTER TABLE aggregate_snapshot RENAME COLUMN drill_owner_id TO owner_id");
+                assertThrows(FlywayValidateException.class,
+                        () -> MarketFlywayMigrator.migrate(ds, DiagnosticLogPort.NOOP, migrations));
+                Flyway.configure().dataSource(ds).locations(migrations).load().repair();
+                assertEquals(firstIndex, v4IndexDefinitions(st));
+                assertEquals(0, scalar(st, "SELECT COUNT(*) FROM flyway_schema_history WHERE version='4'"));
+
+                var recovered = MarketFlywayMigrator.migrate(ds, DiagnosticLogPort.NOOP, migrations);
+                assertEquals(3, recovered.migrationsExecuted);
+                assertEquals("6", recovered.targetSchemaVersion);
+                assertEquals(Map.of(
+                        "ix_type_updated", firstIndex.get("ix_type_updated"),
+                        "ix_owner_updated", "aggregate_type:A,owner_id:A,updated_at_ms:D,aggregate_id:A",
+                        "ix_merchant_updated", "aggregate_type:A,merchant_id:A,updated_at_ms:D,aggregate_id:A",
+                        "ix_state_updated", "aggregate_type:A,aggregate_state:A,updated_at_ms:D,aggregate_id:A"),
+                        v4IndexDefinitions(st));
+                assertEquals(1,
+                        scalar(st, "SELECT COUNT(*) FROM flyway_schema_history WHERE version='4' AND success=1"));
+                assertEquals(1, scalar(st, "SELECT COUNT(*) FROM market_schema_history WHERE version=4"));
+                assertEquals(1, scalar(st, "SELECT COUNT(*) FROM unique_claim WHERE claim_namespace='partial-v4'"
+                        + " AND claim_key='receipt' AND owner_id='preserved'"));
+                assertEquals(0,
+                        MarketFlywayMigrator.migrate(ds, DiagnosticLogPort.NOOP, migrations).migrationsExecuted);
+            } finally {
+                dropDatabaseQuietly(admin, schema);
+            }
+        }
+    }
+
+    private static Map<String, String> v4IndexDefinitions(Statement st) throws Exception {
+        var indexes = new HashMap<String, String>();
+        try (var rows = st.executeQuery("SELECT INDEX_NAME,"
+                + " GROUP_CONCAT(CONCAT(COLUMN_NAME, ':', COLLATION) ORDER BY SEQ_IN_INDEX)"
+                + " FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='aggregate_snapshot'"
+                + " AND INDEX_NAME IN ('ix_type_updated','ix_owner_updated','ix_merchant_updated','ix_state_updated')"
+                + " GROUP BY INDEX_NAME")) {
+            while (rows.next())
+                indexes.put(rows.getString(1), rows.getString(2));
+        }
+        return indexes;
+    }
+
+    private static int scalar(Statement statement, String sql) throws Exception {
+        try (ResultSet rows = statement.executeQuery(sql)) {
+            assertTrue(rows.next());
+            return rows.getInt(1);
+        }
     }
 
     private static HikariDataSource pool(String url, String user, String password) {

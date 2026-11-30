@@ -63,6 +63,14 @@ class CatalogProjectionRebuildIT {
                 assertEquals(4, number(connection, "available_qty", clearance.id()));
                 assertEquals(10, number(connection, "available_qty", legacy.id()));
 
+                try (var ps = connection.prepareStatement(
+                        "SELECT payload FROM aggregate_snapshot WHERE aggregate_type='Listing' AND aggregate_id=?")) {
+                    ps.setString(1, legacy.id());
+                    try (var rs = ps.executeQuery()) {
+                        assertTrue(rs.next());
+                        assertEquals(oldPayload, rs.getString(1));
+                    }
+                }
                 var db = new JdbcUnitOfWork(pool::getConnection, f.json);
                 try (var live = new CoreVerification.Fixture(db)) {
                     assertEquals(List.of(legacy.id()), live.query.catalog("WHOLESALE", null, null, offer.spuId(),
@@ -71,6 +79,7 @@ class CatalogProjectionRebuildIT {
                     assertEquals(1, live.query.catalog("CLEARANCE", null, merchant.id(), null).items().size());
                     db.transact(tx -> {
                         tx.save(lotStock.reserve(1), lotStock.version());
+                        tx.save(legacy.suspend("edit"), legacy.version());
                         tx.save(offer.reprice(1, 1, List.of(new WholesaleOffer.Tier(1, 4321))), offer.version());
                         return null;
                     });
@@ -113,14 +122,6 @@ class CatalogProjectionRebuildIT {
                 assertEquals(drift, CatalogProjectionRebuild.run(pool, true));
                 assertTrue(CatalogProjectionRebuild.run(pool, true).clean());
                 assertTrue(CatalogProjectionRebuild.run(pool, false).clean());
-                try (var ps = connection.prepareStatement(
-                        "SELECT payload FROM aggregate_snapshot WHERE aggregate_type='Listing' AND aggregate_id=?")) {
-                    ps.setString(1, legacy.id());
-                    try (var rs = ps.executeQuery()) {
-                        assertTrue(rs.next());
-                        assertEquals(oldPayload, rs.getString(1));
-                    }
-                }
             }
         });
     }
@@ -220,6 +221,35 @@ class CatalogProjectionRebuildIT {
                         "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='flyway_schema_history'"));
                 MarketFlywayMigrator.migrate(pool, DiagnosticLogPort.NOOP, "classpath:db/migration");
                 assertTrue(CatalogProjectionRebuild.run(pool, false).clean());
+            }
+        });
+    }
+
+    @Test
+    void springMigrationAndSqlOnlyJdbcUseTheirConfiguredKeyring() throws Exception {
+        IsolatedFulfillmentDatabase.withSchema(pool -> {
+            var env = Map.of("PII_KEYS", "archive:" + "3a".repeat(32), "PII_ACTIVE_KEY_ID", "archive",
+                    "PII_ALLOW_PLAINTEXT_READ", "false");
+            try (var conn = pool.getConnection(); var f = new CoreVerification.Fixture()) {
+                var cipher = AggregateEnvelopeCipher.fromEnvironment(env, false, null, f.json);
+                applySql(conn, 1);
+                var offer = f.offer(1, 1, 8);
+                var listing = f.get(Listing.class, offer.id());
+                for (var source : List.of(offer, listing, f.get(InventoryItem.class, offer.id())))
+                    insert(conn, source, f.json.encode(source));
+                insert(conn, f.merchant, cipher.encrypt("Merchant", f.merchant.id(), f.json.encode(f.merchant)));
+                MarketFlywayMigrator.migrateIfEnabled(pool, env, DiagnosticLogPort.NOOP);
+                assertTrue(CatalogProjectionRebuild.run(conn, false, cipher).clean());
+                try (var sql = conn.createStatement()) {
+                    sql.executeUpdate("DELETE FROM catalog_projection");
+                    sql.executeUpdate("UPDATE catalog_rebuild_state SET ready=FALSE");
+                }
+                assertThrows(IllegalStateException.class,
+                        () -> new JdbcUnitOfWork(pool::getConnection, f.json).prepareCatalog());
+                assertEquals(0, count(conn, "SELECT ready FROM catalog_rebuild_state"));
+                new JdbcUnitOfWork(pool::getConnection, f.json, cipher, null).prepareCatalog();
+                assertEquals(8, number(conn, "available_qty", listing.id()));
+                assertTrue(CatalogProjectionRebuild.run(conn, false, cipher).clean());
             }
         });
     }

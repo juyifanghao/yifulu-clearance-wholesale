@@ -1,6 +1,8 @@
 package com.yifulu.market.app.spring;
 
 import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;
+import com.yifulu.market.infrastructure.persistence.CatalogProjectionRebuild;
+import db.migration.V6__rebuild_catalog_history;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -68,7 +70,10 @@ public final class MarketFlywayMigrator {
         if (locations.length == 0) {
             locations = new String[]{DEFAULT_LOCATION};
         }
-        return migrate(dataSource, log, locations);
+        var cipher = CatalogProjectionRebuild.migrationCipher(env);
+        var resolvedLocations = locations;
+        return V6__rebuild_catalog_history.withCipher(cipher,
+                () -> migrate(dataSource, log, resolvedLocations));
     }
 
     public static MigrateResult migrate(DataSource dataSource, DiagnosticLogPort log, String... locations) {

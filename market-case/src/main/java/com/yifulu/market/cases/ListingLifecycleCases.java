@@ -249,7 +249,7 @@ public final class ListingLifecycleCases {
             }
             Object content = listing.scene().equals("CLEARANCE")
                     ? tx.getForUpdate(ClearanceLot.class, listing.targetId())
-                    : tx.get(WholesaleOffer.class, listing.targetId());
+                    : tx.getForUpdate(WholesaleOffer.class, listing.targetId());
             long current = ((Aggregate) content).version();
             require(current == command.expectedContentVersion(), "CONTENT_VERSION_CONFLICT");
             if (command.approve()) {
@@ -387,6 +387,7 @@ public final class ListingLifecycleCases {
                     tx.getForUpdate(InventoryItem.class, listingPeek.stockId());
                     var listing = tx.getForUpdate(Listing.class, command.offerId());
                     var old = tx.getForUpdate(WholesaleOffer.class, command.offerId());
+                    requireEditableTarget(tx, listing, old, "WHOLESALE");
                     require(old.version() == command.expectedVersion(), "VERSION_CONFLICT");
                     var merchant = tx.get(Merchant.class, old.merchantId());
                     merchant.sell(old.category());
@@ -433,6 +434,7 @@ public final class ListingLifecycleCases {
                     var stock = tx.getForUpdate(InventoryItem.class, listingPeek.stockId());
                     var listing = tx.getForUpdate(Listing.class, command.lotId());
                     var old = tx.getForUpdate(ClearanceLot.class, command.lotId());
+                    requireEditableTarget(tx, listing, old, "CLEARANCE");
                     require(old.version() == command.expectedVersion(), "VERSION_CONFLICT");
                     var merchant = tx.get(Merchant.class, old.merchantId());
                     merchant.sell(old.category());
@@ -517,6 +519,7 @@ public final class ListingLifecycleCases {
                     tx.getForUpdate(InventoryItem.class, listingPeek.stockId());
                     var listing = tx.getForUpdate(Listing.class, command.offerId());
                     var old = tx.getForUpdate(WholesaleOffer.class, command.offerId());
+                    requireEditableTarget(tx, listing, old, "WHOLESALE");
                     require(old.version() == command.expectedVersion(), "VERSION_CONFLICT");
                     var merchant = tx.get(Merchant.class, old.merchantId());
                     merchant.sell(old.category());
@@ -559,6 +562,24 @@ public final class ListingLifecycleCases {
                     caseSupport.emit(tx, actor, "WholesaleOfferChanged", next);
                     return next;
                 });
+    }
+
+    private static void requireEditableTarget(Repository tx, Listing listing, Aggregate target, String scene) {
+        require(listing.targetId().equals(target.id()) && listing.scene().equals(scene)
+                && listing.merchantId().equals(target.merchantId()), "CONTENT_VERSION_CONFLICT");
+        // A missing projection row must not hide a published alias from a content edit.
+        String cursor = null;
+        while (true) {
+            var page = tx.query(Listing.class,
+                    new Repository.Query(null, target.merchantId(), "PUBLISHED", cursor, 100));
+            for (var other : page) {
+                require(other.id().equals(listing.id()) || !other.scene().equals(scene)
+                        || !other.targetId().equals(target.id()), "SUSPEND_BEFORE_REVISION");
+            }
+            if (page.size() < 100)
+                return;
+            cursor = page.get(page.size() - 1).id();
+        }
     }
 
     private void validateSupplier(ReadRepository tx, String merchantId, FulfillmentMode fulfillmentMode,

@@ -51,6 +51,9 @@ final class JdbcCatalogProjection {
                 || lot != null && !listing.merchantId().equals(lot.merchantId())
                 || offer != null && !listing.merchantId().equals(offer.merchantId()))
             throw new IllegalStateException("Catalog source merchant mismatch for " + listing.id());
+        Aggregate target = lot != null ? lot : offer;
+        if ("PUBLISHED".equals(listing.state()) && (target == null || listing.contentVersion() != target.version()))
+            throw new IllegalStateException("Published catalog content version mismatch for Listing " + listing.id());
         int availableQty = stock == null ? 0 : stock.available();
         String category = "", spuId = "", skuCode = "", saleMode = "", title = "";
         long priceCents = 0;

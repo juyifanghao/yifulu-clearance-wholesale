@@ -3,11 +3,13 @@ package com.yifulu.market.infrastructure.persistence;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
+import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
 import com.yifulu.market.infrastructure.dao.CatalogProjectionDao;
 import com.yifulu.market.infrastructure.dao.po.CatalogProjectionPO;
 import com.yifulu.market.infrastructure.json.RecordJsonCodec;
+import com.yifulu.market.infrastructure.security.AggregateEnvelopeCipher;
 import java.sql.*;
 import java.util.*;
 import javax.sql.DataSource;
@@ -24,10 +26,17 @@ public final class CatalogProjectionRebuild {
     private static final String ORPHAN = " FROM catalog_projection p LEFT JOIN aggregate_snapshot l"
             + " ON l.aggregate_type='Listing' AND l.aggregate_id=p.listing_id WHERE l.aggregate_id IS NULL";
     private final Connection connection;
-    private final RecordJsonCodec codec = new RecordJsonCodec();
+    private final JdbcSnapshotMapper snapshots;
 
-    private CatalogProjectionRebuild(Connection connection) {
+    private CatalogProjectionRebuild(Connection connection, JdbcSnapshotMapper snapshots) {
         this.connection = connection;
+        this.snapshots = snapshots;
+    }
+
+    public static AggregateEnvelopeCipher migrationCipher(Map<String, String> env) {
+        var codec = new RecordJsonCodec();
+        return AggregateEnvelopeCipher.fromEnvironment(env, Boolean.parseBoolean(env.get("LIVE_MODE")),
+                env.getOrDefault("PICKUP_SECRET", "default-dev-pickup-secret-seed-00000000"), codec);
     }
 
     public static Report run(DataSource source, boolean repair) throws SQLException {
@@ -38,12 +47,26 @@ public final class CatalogProjectionRebuild {
 
     /** Requires a dedicated connection. Owns its transaction and restores connection settings on return. */
     public static Report run(Connection connection, boolean repair) throws SQLException {
-        return run(connection, repair, false);
+        return run(connection, repair, migrationCipher(System.getenv()));
     }
 
-    static void ensureReady(Connection connection) throws SQLException {
-        if (!ready(connection, false))
-            run(connection, true, true);
+    public static Report run(Connection connection, boolean repair, AggregateEnvelopeCipher cipher)
+            throws SQLException {
+        return run(connection, repair, false, new JdbcSnapshotMapper(new RecordJsonCodec(), cipher));
+    }
+
+    static void ensureReady(Connection connection, JdbcSnapshotMapper snapshots) throws SQLException {
+        if (!ready(connection, false)) {
+            run(connection, true, true, snapshots);
+        }
+        // V4 writers omit both keys even for same-ID listings. A completed V6 will not replay.
+        try (var sql = connection.createStatement();
+                var rows = sql.executeQuery("SELECT EXISTS(SELECT 1 FROM catalog_projection WHERE stock_id='')"
+                        + " OR EXISTS(SELECT 1 FROM catalog_projection WHERE target_id='')")) {
+            rows.next();
+            if (rows.getBoolean(1))
+                throw new IllegalStateException("Legacy catalog rows: stop writers and run CatalogDatabaseMigration");
+        }
     }
 
     private static boolean ready(Connection connection, boolean lock) throws SQLException {
@@ -61,15 +84,18 @@ public final class CatalogProjectionRebuild {
         }
     }
 
-    private static Report run(Connection connection, boolean repair, boolean pendingOnly) throws SQLException {
+    private static Report run(Connection connection, boolean repair, boolean pendingOnly,
+            JdbcSnapshotMapper snapshots) throws SQLException {
         int isolation = connection.getTransactionIsolation();
         boolean autoCommit = connection.getAutoCommit();
         boolean readOnly = connection.isReadOnly();
         connection.setTransactionIsolation(Connection.TRANSACTION_REPEATABLE_READ);
         connection.setReadOnly(!repair);
         connection.setAutoCommit(false);
+        boolean safeToRestore = true;
+        Throwable failure = null;
         try {
-            var job = new CatalogProjectionRebuild(connection);
+            var job = new CatalogProjectionRebuild(connection, snapshots);
             if (repair) {
                 boolean completed = ready(connection, true);
                 if (pendingOnly && completed) {
@@ -87,12 +113,33 @@ public final class CatalogProjectionRebuild {
             connection.commit();
             return result;
         } catch (SQLException | RuntimeException | Error e) {
-            connection.rollback();
+            failure = e;
+            try {
+                connection.rollback();
+            } catch (SQLException | RuntimeException rollback) {
+                safeToRestore = false;
+                e.addSuppressed(rollback);
+                try {
+                    connection.abort(Runnable::run);
+                    // Release the pool handle after the physical connection is dead.
+                    connection.close();
+                } catch (SQLException | RuntimeException abort) {
+                    e.addSuppressed(abort);
+                }
+            }
             throw e;
         } finally {
-            connection.setAutoCommit(autoCommit);
-            connection.setReadOnly(readOnly);
-            connection.setTransactionIsolation(isolation);
+            if (safeToRestore) {
+                try {
+                    connection.setAutoCommit(autoCommit);
+                    connection.setReadOnly(readOnly);
+                    connection.setTransactionIsolation(isolation);
+                } catch (SQLException restore) {
+                    if (failure == null)
+                        throw restore;
+                    failure.addSuppressed(restore);
+                }
+            }
         }
     }
 
@@ -116,7 +163,9 @@ public final class CatalogProjectionRebuild {
         long listings = 0, missing = 0, different = 0;
         String cursor = null;
         var dao = new CatalogProjectionDao(connection);
-        try (var delete = connection.prepareStatement("DELETE FROM catalog_projection WHERE listing_id=?")) {
+        try (var delete = repair
+                ? connection.prepareStatement("DELETE FROM catalog_projection WHERE listing_id=?")
+                : null) {
             while (true) {
                 var page = listingPage(cursor);
                 if (page.isEmpty())
@@ -135,17 +184,17 @@ public final class CatalogProjectionRebuild {
                 var stockRows = sources(InventoryItem.class, stockIds);
                 var lotRows = sources(ClearanceLot.class, lots);
                 var offerRows = sources(WholesaleOffer.class, offers);
-                var states = merchantStates(merchants);
+                var merchantRows = sources(Merchant.class, merchants);
                 var projected = projectionRows(ids);
                 for (var listing : page) {
                     var stock = stockRows.get(listing.stockId());
                     boolean clearance = listing.scene().equals("CLEARANCE");
                     var lot = clearance ? lotRows.get(listing.targetId()) : null;
                     var offer = clearance ? null : offerRows.get(listing.targetId());
-                    var state = states.get(listing.merchantId());
-                    if (state == null || stock == null || (clearance ? lot == null : offer == null))
+                    var merchant = merchantRows.get(listing.merchantId());
+                    if (merchant == null || stock == null || (clearance ? lot == null : offer == null))
                         throw new IllegalStateException("Missing catalog source for Listing " + listing.id());
-                    var expected = JdbcCatalogProjection.listingRow(listing, state, stock, lot, offer);
+                    var expected = JdbcCatalogProjection.listingRow(listing, merchant.state(), stock, lot, offer);
                     var actual = projected.get(listing.id());
                     if (expected.equals(actual))
                         continue;
@@ -179,7 +228,7 @@ public final class CatalogProjectionRebuild {
         return new Report(listings, missing, different, orphan);
     }
 
-    private static final String SNAPSHOT_COLUMNS = "aggregate_id,payload_schema_version,merchant_id,version,aggregate_state,payload";
+    private static final String SNAPSHOT_COLUMNS = "aggregate_id,payload_schema_version,owner_id,merchant_id,version,aggregate_state,payload";
 
     private List<Listing> listingPage(String cursor) throws SQLException {
         String sql = "SELECT " + SNAPSHOT_COLUMNS + " FROM aggregate_snapshot WHERE aggregate_type='Listing'"
@@ -196,17 +245,11 @@ public final class CatalogProjectionRebuild {
         }
     }
 
-    private static void checkSchema(ResultSet rows) throws SQLException {
-        int version = rows.getInt("payload_schema_version");
-        if (version < 1 || version > AggregateTypes.PAYLOAD_SCHEMA_VERSION)
-            throw new IllegalStateException("Unsupported catalog source schema for " + rows.getString("aggregate_id"));
-    }
-
     private <T extends Aggregate> T decode(Class<T> type, ResultSet rows) throws SQLException {
-        checkSchema(rows);
-        var value = codec.decodeSnapshot(rows.getString("payload"), type);
+        JdbcSnapshotMapper.verifySchemaVersion(rows.getInt("payload_schema_version"));
         String id = rows.getString("aggregate_id");
-        if (!id.equals(value.id()) || value.version() != rows.getLong("version")
+        var value = snapshots.decode(type, AggregateTypes.name(type), id, rows.getString("payload"));
+        if (value.version() != rows.getLong("version") || !value.ownerId().equals(rows.getString("owner_id"))
                 || !value.merchantId().equals(rows.getString("merchant_id"))
                 || !value.state().equals(rows.getString("aggregate_state")))
             throw new IllegalStateException("Catalog source metadata mismatch for " + type.getSimpleName() + " " + id);
@@ -231,18 +274,6 @@ public final class CatalogProjectionRebuild {
                     var value = decode(type, rows);
                     result.put(value.id(), value);
                 }
-            }
-        }
-        return result;
-    }
-
-    private Map<String, String> merchantStates(Set<String> ids) throws SQLException {
-        var result = new HashMap<String, String>();
-        try (var ps = byIds("SELECT aggregate_id,payload_schema_version,aggregate_state FROM aggregate_snapshot"
-                + " WHERE aggregate_type='Merchant' AND aggregate_id", ids); var rows = ps.executeQuery()) {
-            while (rows.next()) {
-                checkSchema(rows);
-                result.put(rows.getString(1), rows.getString(3));
             }
         }
         return result;
