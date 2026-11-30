@@ -182,6 +182,8 @@
 **未执行**：真实 MySQL（本机无运行中的测试库）、真实微信支付/退款、真实银行流水、真实物流/电子面单。上述结果不代表真实资金或生产验收。
 
 > 说明：最终代码验证后追加的文档提交为非行为性变更；若在文档提交后运行 `check_delivery --require-results`，需重新生成 summary 以绑定新 HEAD（本分支已在最终状态下重新生成并通过）。
+>
+> BATCH-11 后复验：`mvn test` **251/0**、`verify.py` **225/0**、client **45/0**、HTTP **73/0**、`check_delivery --require-results` **121/0**（HEAD `5b001d7`）。浏览器 E2E **9/9** 在 BATCH-10 代码 `9f04175` 上通过；BATCH-11 仅改 `LIVE_MODE=true` 的 PII 默认，浏览器以 `LIVE_MODE=false` 运行，未重跑浏览器。
 
 ### BATCH-11 LIVE_MODE PII 明文读取 fail-closed（GOV-21）
 
