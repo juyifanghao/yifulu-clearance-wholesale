@@ -18,7 +18,7 @@ final class JdbcKeyRotation {
         this.cipher = cipher;
     }
     private static final int MAX_REENCRYPT_CAS_ATTEMPTS = 3;
-    private static final String VALID_ENVELOPE_SQL_EXPR = "("
+    static final String VALID_ENVELOPE_SQL_EXPR = "("
             + "JSON_TYPE(payload) = 'OBJECT' "
             + "AND JSON_LENGTH(payload) = 5 "
             + "AND JSON_TYPE(JSON_EXTRACT(payload, '$._enc')) = 'STRING' "
@@ -78,20 +78,20 @@ final class JdbcKeyRotation {
             throw new IllegalArgumentException("batchLimit must be > 0");
         List<String> sensitiveTypes = AggregateEnvelopeCipher.SENSITIVE_TYPES.stream().sorted().toList();
         String placeholders = String.join(",", Collections.nCopies(sensitiveTypes.size(), "?"));
-        String selectSql = "SELECT aggregate_type, aggregate_id, version, payload FROM aggregate_snapshot "
+        String selectSql = "SELECT aggregate_type, aggregate_id, version, payload, payload_schema_version FROM aggregate_snapshot "
                 + "WHERE aggregate_type IN (" + placeholders + ") "
                 + "AND (aggregate_type > ? OR (aggregate_type = ? AND aggregate_id > ?)) "
                 + "AND NOT COALESCE(" + VALID_ENVELOPE_SQL_EXPR + " AND " + ACTIVE_KID_MATCH_SQL_EXPR + ", FALSE) "
                 + "ORDER BY aggregate_type, aggregate_id LIMIT ?";
-        String rereadSql = "SELECT version, payload FROM aggregate_snapshot WHERE aggregate_type=? AND aggregate_id=?";
+        String rereadSql = "SELECT version, payload, payload_schema_version FROM aggregate_snapshot WHERE aggregate_type=? AND aggregate_id=?";
         String updateSql = "UPDATE aggregate_snapshot SET payload=? "
-                + "WHERE aggregate_type=? AND aggregate_id=? AND version=?";
+                + "WHERE aggregate_type=? AND aggregate_id=? AND version=? AND payload_schema_version=?";
         int pageSize = Math.min(Math.max(batchLimit, 64), 500);
         String cursorType = "";
         String cursorId = "";
         int updatedTotal = 0;
         while (updatedTotal < batchLimit) {
-            record Candidate(String type, String id, long version, String payload) {}
+            record Candidate(String type, String id, long version, String payload, int schemaVersion) {}
             var rows = new ArrayList<Candidate>(pageSize);
             try (var conn = factory.open()) {
                 conn.setAutoCommit(true);
@@ -106,8 +106,12 @@ final class JdbcKeyRotation {
                     sel.setString(idx++, cipher.activeKeyId());
                     sel.setInt(idx, pageSize);
                     try (var rs = sel.executeQuery()) {
-                        while (rs.next())
-                            rows.add(new Candidate(rs.getString(1), rs.getString(2), rs.getLong(3), rs.getString(4)));
+                        while (rs.next()) {
+                            int schemaVersion = rs.getInt(5);
+                            JdbcSnapshotMapper.verifySchemaVersion(schemaVersion);
+                            rows.add(new Candidate(rs.getString(1), rs.getString(2), rs.getLong(3), rs.getString(4),
+                                    schemaVersion));
+                        }
                     }
                 }
                 if (rows.isEmpty())
@@ -119,6 +123,7 @@ final class JdbcKeyRotation {
                         cursorId = row.id();
                         Class<? extends Aggregate> typeClass = AggregateTypes.type(row.type());
                         long currentVersion = row.version();
+                        int schemaVersion = row.schemaVersion();
                         String currentPayload = row.payload();
                         boolean settled = false;
                         for (int casAttempt = 1; casAttempt <= MAX_REENCRYPT_CAS_ATTEMPTS; casAttempt++) {
@@ -131,6 +136,7 @@ final class JdbcKeyRotation {
                             upd.setString(2, row.type());
                             upd.setString(3, row.id());
                             upd.setLong(4, currentVersion);
+                            upd.setInt(5, schemaVersion);
                             if (upd.executeUpdate() == 1) {
                                 updatedTotal++;
                                 settled = true;
@@ -143,6 +149,8 @@ final class JdbcKeyRotation {
                                     settled = true;
                                     break;
                                 }
+                                schemaVersion = latestRs.getInt(3);
+                                JdbcSnapshotMapper.verifySchemaVersion(schemaVersion);
                                 currentVersion = latestRs.getLong(1);
                                 currentPayload = latestRs.getString(2);
                             }

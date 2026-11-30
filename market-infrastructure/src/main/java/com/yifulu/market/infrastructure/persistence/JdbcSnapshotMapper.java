@@ -24,7 +24,7 @@ final class JdbcSnapshotMapper {
         return cipher.encrypt(typeName, aggregateId, plainJson);
     }
 
-    private <T extends Aggregate> T decodeAndCheckId(Class<T> type, String aggregateId, String plainJson) {
+    <T extends Aggregate> T decodeAndCheckId(Class<T> type, String aggregateId, String plainJson) {
         T decoded = codec.decodeSnapshot(plainJson, type);
         if (!decoded.id().equals(aggregateId))
             throw new IllegalStateException(AggregateEnvelopeCipher.FAILURE_CODE);

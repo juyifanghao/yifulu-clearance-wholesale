@@ -135,6 +135,7 @@ class PiiEncryptionAndBackupIT {
                         emptyEvidenceCopy, Map.of());
                 assertEquals(0L, emptyInventory.verifiedEvidenceBlobs());
                 verifySnapshotMetadata(primaryJdbcUrl, user, password, emptyEvidenceCopy);
+                verifyHistoricalReconciliationAndRotation(primaryJdbcUrl, user, password, emptyEvidenceCopy);
                 assertEquals(List.of(), emptyInventory.unreferencedEvidenceFiles());
                 assertEquals(List.of(), emptyInventory.interruptedEvidenceFiles());
 
@@ -977,6 +978,19 @@ class PiiEncryptionAndBackupIT {
             AggregateEnvelopeCipher oldKeyCipher,
             RecordJsonCodec codec,
             AtomicInteger conflictsRemaining) {
+        return interceptingUpdateFactory(jdbcUrl, user, password, (type, id) -> {
+            if (conflictsRemaining.getAndDecrement() > 0)
+                bumpAggregateVersion(jdbcUrl, user, password, oldKeyCipher, codec, type, id);
+        });
+    }
+
+    @FunctionalInterface
+    private interface RotationRace {
+        void beforeUpdate(String type, String id) throws Exception;
+    }
+
+    private static JdbcUnitOfWork.ConnectionFactory interceptingUpdateFactory(
+            String jdbcUrl, String user, String password, RotationRace race) {
         return () -> {
             Connection realConn = DriverManager.getConnection(jdbcUrl, user, password);
             return (Connection) Proxy.newProxyInstance(
@@ -990,7 +1004,7 @@ class PiiEncryptionAndBackupIT {
                                 && sql.startsWith("UPDATE aggregate_snapshot SET payload=?")) {
                             PreparedStatement realPs = realConn.prepareStatement(sql);
                             return proxyConflictingUpdateStatement(
-                                    realPs, jdbcUrl, user, password, oldKeyCipher, codec, conflictsRemaining);
+                                    realPs, race);
                         }
                         try {
                             return method.invoke(realConn, args);
@@ -1002,13 +1016,7 @@ class PiiEncryptionAndBackupIT {
     }
 
     private static PreparedStatement proxyConflictingUpdateStatement(
-            PreparedStatement realPs,
-            String jdbcUrl,
-            String user,
-            String password,
-            AggregateEnvelopeCipher oldKeyCipher,
-            RecordJsonCodec codec,
-            AtomicInteger conflictsRemaining) {
+            PreparedStatement realPs, RotationRace race) {
         final String[] boundType = {null};
         final String[] boundId = {null};
         return (PreparedStatement) Proxy.newProxyInstance(
@@ -1025,36 +1033,8 @@ class PiiEncryptionAndBackupIT {
                     }
                     if ("executeUpdate".equals(method.getName())
                             && boundType[0] != null
-                            && boundId[0] != null
-                            && conflictsRemaining.getAndDecrement() > 0) {
-                        try (Connection sideConn = DriverManager.getConnection(jdbcUrl, user, password)) {
-                            long curVer;
-                            String curPayload;
-                            try (PreparedStatement q = sideConn.prepareStatement(
-                                    "SELECT version, payload FROM aggregate_snapshot WHERE aggregate_type=? AND aggregate_id=?")) {
-                                q.setString(1, boundType[0]);
-                                q.setString(2, boundId[0]);
-                                try (ResultSet rs = q.executeQuery()) {
-                                    rs.next();
-                                    curVer = rs.getLong(1);
-                                    curPayload = rs.getString(2);
-                                }
-                            }
-                            String plain = oldKeyCipher.decryptIfNeeded(boundType[0], boundId[0], curPayload);
-                            @SuppressWarnings("unchecked")
-                            var map = new LinkedHashMap<String, Object>((Map<String, Object>) codec.parse(plain));
-                            map.put("version", curVer + 1);
-                            String bumpedPlain = codec.encode(map);
-                            String bumpedK1 = oldKeyCipher.encrypt(boundType[0], boundId[0], bumpedPlain);
-                            try (PreparedStatement u = sideConn.prepareStatement(
-                                    "UPDATE aggregate_snapshot SET version=?, payload=? WHERE aggregate_type=? AND aggregate_id=?")) {
-                                u.setLong(1, curVer + 1);
-                                u.setString(2, bumpedK1);
-                                u.setString(3, boundType[0]);
-                                u.setString(4, boundId[0]);
-                                u.executeUpdate();
-                            }
-                        }
+                            && boundId[0] != null) {
+                        race.beforeUpdate(boundType[0], boundId[0]);
                     }
                     try {
                         return method.invoke(realPs, args);
@@ -1062,6 +1042,38 @@ class PiiEncryptionAndBackupIT {
                         throw e.getTargetException();
                     }
                 });
+    }
+
+    private static void bumpAggregateVersion(String jdbcUrl, String user, String password,
+            AggregateEnvelopeCipher oldKeyCipher, RecordJsonCodec codec, String type, String id) throws Exception {
+        try (Connection sideConn = DriverManager.getConnection(jdbcUrl, user, password)) {
+            long curVer;
+            String curPayload;
+            try (PreparedStatement q = sideConn.prepareStatement(
+                    "SELECT version, payload FROM aggregate_snapshot WHERE aggregate_type=? AND aggregate_id=?")) {
+                q.setString(1, type);
+                q.setString(2, id);
+                try (ResultSet rs = q.executeQuery()) {
+                    rs.next();
+                    curVer = rs.getLong(1);
+                    curPayload = rs.getString(2);
+                }
+            }
+            String plain = oldKeyCipher.decryptIfNeeded(type, id, curPayload);
+            @SuppressWarnings("unchecked")
+            var map = new LinkedHashMap<String, Object>((Map<String, Object>) codec.parse(plain));
+            map.put("version", curVer + 1);
+            String bumpedPlain = codec.encode(map);
+            String bumpedK1 = oldKeyCipher.encrypt(type, id, bumpedPlain);
+            try (PreparedStatement u = sideConn.prepareStatement(
+                    "UPDATE aggregate_snapshot SET version=?, payload=? WHERE aggregate_type=? AND aggregate_id=?")) {
+                u.setLong(1, curVer + 1);
+                u.setString(2, bumpedK1);
+                u.setString(3, type);
+                u.setString(4, id);
+                u.executeUpdate();
+            }
+        }
     }
 
     private static void assertRestoreRejected(
@@ -1410,6 +1422,99 @@ class PiiEncryptionAndBackupIT {
         }
         return windows ? "python" : "python3";
     }
+    private static void verifyHistoricalReconciliationAndRotation(String url, String user, String password, Path blobs)
+            throws Exception {
+        var codec = new RecordJsonCodec();
+        var oldCipher = AggregateEnvelopeCipher.fromKeyringSpec("k1:" + KEY_1_HEX, "k1", codec);
+        var keys = "k1:" + KEY_1_HEX + ",k2:" + KEY_2_HEX;
+        var newCipher = AggregateEnvelopeCipher.fromKeyringSpec(keys, "k2", codec);
+        var strict = Map.of("PII_KEYS", keys, "PII_ALLOW_PLAINTEXT_READ", "false");
+        String id = "historic-recon";
+        // Exact persisted components of Records.Reconciliation before cc4ab44 (#53).
+        var legacy = new LinkedHashMap<String, Object>(Map.of("id", id, "version", 0, "ownerId", "operator",
+                "merchantId", "shop", "createdAt", "2026-01-01T00:00:00Z", "sourceReference", "statement",
+                "mismatches", List.of("difference"), "comparedRows", 3));
+        String envelope = oldCipher.encrypt("Reconciliation", id, codec.encode(legacy));
+        String where = " WHERE aggregate_type='Reconciliation' AND aggregate_id='historic-recon'";
+        try (var conn = DriverManager.getConnection(url, user, password);
+                var sql = conn.createStatement();
+                var payload = conn.prepareStatement("UPDATE aggregate_snapshot SET payload=?" + where);
+                var insert = conn.prepareStatement("INSERT INTO aggregate_snapshot "
+                        + "(aggregate_type,aggregate_id,version,owner_id,merchant_id,aggregate_state,payload_schema_version,payload) "
+                        + "VALUES ('Reconciliation','historic-recon',0,'operator','shop','',2,?)")) {
+            insert.setString(1, envelope);
+            assertEquals(1, insert.executeUpdate());
+            try {
+                assertEquals(1,
+                        RestoreIntegrityVerifier.verify(url, user, password, blobs, strict).decodedAggregates());
+                sql.executeUpdate("UPDATE aggregate_snapshot SET merchant_id='wrong'" + where);
+                assertRestoreFailure(url, user, password, blobs, strict, "metadata mismatch");
+                sql.executeUpdate("UPDATE aggregate_snapshot SET merchant_id='shop',aggregate_state='MATCHED'" + where);
+                assertRestoreFailure(url, user, password, blobs, strict, "metadata mismatch");
+                sql.executeUpdate("UPDATE aggregate_snapshot SET aggregate_state=''" + where);
+
+                // Neither explicit status nor a partly upgraded shape proves the legacy empty state.
+                for (String modernField : List.of("status", "periodEnd")) {
+                    var modern = new LinkedHashMap<>(legacy);
+                    modern.put(modernField, modernField.equals("status") ? "MISMATCH_DETECTED" : null);
+                    payload.setString(1, oldCipher.encrypt("Reconciliation", id, codec.encode(modern)));
+                    assertEquals(1, payload.executeUpdate());
+                    assertRestoreFailure(url, user, password, blobs, strict, "metadata mismatch");
+                }
+
+                // Java's numeric conversion accepts 1.5 as longValue() == 1; the startup predicate demands INTEGER.
+                sql.executeUpdate("UPDATE aggregate_snapshot SET aggregate_state='MISMATCH_DETECTED', "
+                        + "payload=JSON_SET(payload,'$.v',1.5)" + where);
+                try (var runtime = new JdbcUnitOfWork(url, user, password, codec, newCipher)) {
+                    assertEquals(1, runtime.piiEncryptionStatus().unencryptedCount());
+                }
+                assertRestoreFailure(url, user, password, blobs, strict,
+                        AggregateEnvelopeCipher.PLAINTEXT_FORBIDDEN_CODE);
+
+                payload.setString(1, envelope);
+                assertEquals(1, payload.executeUpdate());
+                sql.executeUpdate("UPDATE aggregate_snapshot SET payload_schema_version=99" + where);
+                var attempts = new AtomicInteger();
+                RotationRace promote = (type, rowId) -> {
+                    assertEquals("Reconciliation", type);
+                    assertEquals(id, rowId);
+                    attempts.incrementAndGet();
+                    // Independent autocommit connection; the business CAS version remains unchanged.
+                    assertEquals(1,
+                            sql.executeUpdate("UPDATE aggregate_snapshot SET payload_schema_version=99" + where));
+                };
+                try (var rotate = new JdbcUnitOfWork(interceptingUpdateFactory(url, user, password, promote),
+                        codec, newCipher, null)) {
+                    assertEquals("Unsupported aggregate payload schema version: 99",
+                            assertThrows(IllegalStateException.class, () -> rotate.reencryptSensitiveAggregates(1))
+                                    .getMessage());
+                    assertEquals(0, attempts.get());
+                    sql.executeUpdate("UPDATE aggregate_snapshot SET payload_schema_version=2" + where);
+                    assertEquals("Unsupported aggregate payload schema version: 99",
+                            assertThrows(IllegalStateException.class, () -> rotate.reencryptSensitiveAggregates(1))
+                                    .getMessage());
+                    assertEquals(1, attempts.get());
+                }
+                try (var row = sql.executeQuery(
+                        "SELECT payload,version,payload_schema_version FROM aggregate_snapshot" + where)) {
+                    assertTrue(row.next());
+                    assertEquals(envelope, row.getString(1));
+                    assertEquals(0, row.getLong(2));
+                    assertEquals(99, row.getInt(3));
+                }
+            } finally {
+                sql.executeUpdate("DELETE FROM aggregate_snapshot" + where);
+            }
+        }
+    }
+
+    private static void assertRestoreFailure(String url, String user, String password, Path blobs,
+            Map<String, String> env, String expected) {
+        var error = assertThrows(IllegalStateException.class,
+                () -> RestoreIntegrityVerifier.verify(url, user, password, blobs, env));
+        assertTrue(error.getMessage().contains(expected), error::getMessage);
+    }
+
     private static void verifySnapshotMetadata(String url, String user, String password, Path blobs) throws Exception {
         var session = new Session("restore-fixture", 0, "fixture",
                 java.time.Instant.EPOCH, false);

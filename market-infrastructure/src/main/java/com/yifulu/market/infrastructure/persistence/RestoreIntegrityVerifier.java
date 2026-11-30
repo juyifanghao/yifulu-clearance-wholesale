@@ -1,6 +1,7 @@
 package com.yifulu.market.infrastructure.persistence;
 
 import com.yifulu.market.domain.operations.model.aggregate.Records.Evidence;
+import com.yifulu.market.domain.operations.model.aggregate.Records.Reconciliation;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.infrastructure.json.RecordJsonCodec;
 import com.yifulu.market.infrastructure.security.AggregateEnvelopeCipher;
@@ -13,6 +14,7 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.Statement;
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -76,8 +78,11 @@ public final class RestoreIntegrityVerifier {
             }
 
             var mapper = new JdbcSnapshotMapper(codec, cipher);
+            String schemaVersion = schemaVersionExpression(sharedConn);
+            String envelopeValid = cipher.allowPlaintextRead() ? "TRUE" : JdbcKeyRotation.VALID_ENVELOPE_SQL_EXPR;
             String sql = "SELECT aggregate_type,aggregate_id,owner_id,merchant_id,aggregate_state,version,"
-                    + "payload_schema_version,payload FROM aggregate_snapshot ORDER BY aggregate_type,aggregate_id";
+                    + schemaVersion + ",payload," + envelopeValid
+                    + " FROM aggregate_snapshot ORDER BY aggregate_type,aggregate_id";
             try (var scan = sharedConn.prepareStatement(sql, ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY)) {
                 // Connector/J streams forward-only rows with this fetch size.
                 scan.setFetchSize(Integer.MIN_VALUE);
@@ -85,10 +90,14 @@ public final class RestoreIntegrityVerifier {
                     while (row.next()) {
                         String type = row.getString(1);
                         JdbcSnapshotMapper.verifySchemaVersion(row.getInt(7));
-                        Aggregate agg = mapper.decode(AggregateTypes.type(type), type, row.getString(2),
-                                row.getString(8));
+                        if (!row.getBoolean(9) && cipher.isSensitiveType(type))
+                            throw new IllegalStateException(AggregateEnvelopeCipher.PLAINTEXT_FORBIDDEN_CODE);
+                        String id = row.getString(2);
+                        String plain = cipher.decryptIfNeeded(type, id, row.getString(8));
+                        Aggregate agg = mapper.decodeAndCheckId(AggregateTypes.type(type), id, plain);
                         if (agg.version() != row.getLong(6) || !agg.ownerId().equals(row.getString(3))
-                                || !agg.merchantId().equals(row.getString(4)) || !agg.state().equals(row.getString(5)))
+                                || !agg.merchantId().equals(row.getString(4))
+                                || !matchesStoredState(agg, row.getString(5), plain, codec))
                             throw new IllegalStateException("Restored snapshot metadata mismatch for type " + type);
                         decodedTotal++;
                         if (agg instanceof Evidence ev) {
@@ -133,6 +142,50 @@ public final class RestoreIntegrityVerifier {
         interrupted.sort(String::compareTo);
         return new VerificationReport(totalRows, encryptedRows, decodedTotal, verifiedBlobs,
                 List.copyOf(unreferenced), List.copyOf(interrupted));
+    }
+
+    private static final Set<String> LEGACY_RECONCILIATION_FIELDS = Set.of(
+            "id", "version", "ownerId", "merchantId", "createdAt", "sourceReference", "mismatches", "comparedRows");
+
+    private static boolean matchesStoredState(Aggregate aggregate, String stored, String plain, RecordJsonCodec codec) {
+        if (aggregate.state().equals(stored))
+            return true;
+        // Before period-windowed reconciliation, this exact record inherited Aggregate.state() = "".
+        return aggregate instanceof Reconciliation && "".equals(stored)
+                && codec.parse(plain) instanceof Map<?, ?> raw && raw.keySet().equals(LEGACY_RECONCILIATION_FIELDS);
+    }
+
+    private static String schemaVersionExpression(Connection connection) throws SQLException {
+        try (Statement st = connection.createStatement()) {
+            try (var column = st.executeQuery("SELECT COUNT(*) FROM information_schema.columns "
+                    + "WHERE table_schema=DATABASE() AND table_name='aggregate_snapshot' "
+                    + "AND column_name='payload_schema_version'")) {
+                column.next();
+                if (column.getInt(1) == 1)
+                    return "payload_schema_version";
+            }
+            // V3 introduced the column with DEFAULT 1 for snapshots from the V1/V2 writer.
+            try (var history = st
+                    .executeQuery("SELECT MIN(version),MAX(version),COUNT(*) FROM market_schema_history")) {
+                history.next();
+                int latest = history.getInt(2);
+                if (history.getInt(1) != 1 || latest > 2 || history.getInt(3) != latest)
+                    throw new IllegalStateException("Missing payload_schema_version for restored schema history");
+            }
+            try (var tables = st.executeQuery("SELECT COUNT(*) FROM information_schema.tables "
+                    + "WHERE table_schema=DATABASE() AND table_name='flyway_schema_history'")) {
+                tables.next();
+                if (tables.getInt(1) == 0)
+                    return "1";
+            }
+            try (var history = st.executeQuery("SELECT COUNT(*) FROM flyway_schema_history "
+                    + "WHERE CAST(version AS UNSIGNED) >= 3")) {
+                history.next();
+                if (history.getInt(1) != 0)
+                    throw new IllegalStateException("Missing payload_schema_version for restored Flyway history");
+            }
+            return "1";
+        }
     }
 
     public static void main(String[] args) throws Exception {
