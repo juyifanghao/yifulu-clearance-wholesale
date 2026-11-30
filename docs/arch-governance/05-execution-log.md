@@ -164,3 +164,21 @@
   - `python tools/check_delivery.py`：`{"passed": 121, "failed": 0}`。
 - **行为变化**：无（仅删除无引用代码；构建与类型检查通过）。
 - **剩余**：三套传输/401/错误映射、四套错误码文案、业务规则副本与巨型页面拆分仍待后续批次。
+
+## 最终验证（分支 HEAD，2026-11-30）
+
+| 检查 | 命令 | 结果 |
+|---|---|---|
+| 编译 + Spotless | `mvn -B -ntp -DskipTests verify` | BUILD SUCCESS |
+| Spring/JUnit/ArchUnit | `mvn -B -ntp test` | **248 tests, 0 failures** |
+| Java 行为 | `python tools/verify.py` | **225 passed / 0 failed**（Core 173、WeChat 42、Round4 10） |
+| 客户端契约 | `node verification/js/client-verification.cjs` | **45 passed / 0 failed** |
+| 真实 HTTP + 重启 | `python tools/http_acceptance.py --spawn` | **73 passed / 0 failed** |
+| 无头浏览器 E2E | `node verification/js/live-behavioral-e2e.cjs --spawn` | **9 passed / 0 failed**（B001–B009） |
+| 交付门禁 | `python tools/check_delivery.py --require-results --require-browser` | **121 passed / 0 failed** |
+| 证据绑定 | 检查 summary | `core/client/http/browser` 均绑定同一 `commit`，`dirty=false` |
+| 生成物漂移 | `git status --short` | 干净 |
+
+**未执行**：真实 MySQL（本机无运行中的测试库）、真实微信支付/退款、真实银行流水、真实物流/电子面单。上述结果不代表真实资金或生产验收。
+
+> 说明：最终代码验证后追加的文档提交为非行为性变更；若在文档提交后运行 `check_delivery --require-results`，需重新生成 summary 以绑定新 HEAD（本分支已在最终状态下重新生成并通过）。
