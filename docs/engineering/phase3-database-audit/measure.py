@@ -83,7 +83,7 @@ def group(n, rng, cipher):
             obj.update(scene="WHOLESALE", targetId=ident, contentVersion=1, reviewReason="", publishedAt=stamp, stockId=ident)
         elif kind == "OutboxEvent":
             obj.pop("ownerId")
-            state = "PENDING" if n % 100 == 0 else "SENT"
+            state = "NEW" if n % 100 == 0 else "SENT"
             obj.update(eventType="OrderCreated", aggregateType="TradeOrder", aggregateId=order, aggregateVersion=1,
                        actorId=buyer, occurredAt=stamp, payload={}, attempts=0, nextAttemptAt=stamp)
         elif kind == "CommandReceipt":
@@ -109,16 +109,24 @@ def group(n, rng, cipher):
 
 def fill(db, first, end, rng, cipher):
     with db.cursor() as c:
+        c.execute("SHOW COLUMNS FROM catalog_projection LIKE 'stock_id'")
+        source_keys = c.fetchone() is not None
+        columns = ("listing_id,scene,merchant_id,category,spu_id,sku_code,sale_mode,price_cents,"
+                   "available_qty,listing_state,merchant_state,expires_at_ms,title")
+        if source_keys:
+            columns += ",stock_id,target_id"
+        markers = ",".join(["%s"] * len(columns.split(",")))
+        insert_projection = f"INSERT INTO catalog_projection({columns}) VALUES ({markers})"
         for begin in range(first//10, end//10, 100):
             rows, catalog, claims = [], [], []
             for n in range(begin,min(begin+100,end//10)):
                 for row, projection in group(n,rng,cipher):
                     rows.append(row)
                     if projection:
-                        catalog.append(projection)
+                        catalog.append((*projection, row[1], row[1]) if source_keys else projection)
                 claims.append(("fixture.payment",f"t{n}",f"r{n:07d}-1"))
             c.executemany("INSERT INTO aggregate_snapshot(aggregate_type,aggregate_id,owner_id,merchant_id,aggregate_state,version,payload,payload_schema_version,updated_at_ms) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",rows)
-            c.executemany("INSERT INTO catalog_projection VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",catalog)
+            c.executemany(insert_projection,catalog)
             c.executemany("INSERT INTO unique_claim VALUES (%s,%s,%s)",claims)
             db.commit()
 
@@ -146,7 +154,7 @@ def inspect(db, n, samples, process):
         "catalog_zh":cat+" AND (title LIKE '%稀有%' ESCAPE '!' OR sku_code LIKE '%稀有%' ESCAPE '!') ORDER BY listing_id LIMIT 20",
         "catalog_sku":cat+" AND (title LIKE '%SKU-132-%' ESCAPE '!' OR sku_code LIKE '%SKU-132-%' ESCAPE '!') ORDER BY listing_id LIMIT 20",
         "catalog_combined":cat+" AND scene='WHOLESALE' AND category='c2' AND merchant_id='m0' AND (title LIKE '%轴承%' ESCAPE '!' OR sku_code LIKE '%轴承%' ESCAPE '!') ORDER BY listing_id LIMIT 20",
-        "outbox":base+"aggregate_type='OutboxEvent' AND aggregate_state='PENDING' ORDER BY aggregate_id LIMIT 100",
+        "outbox":base+"aggregate_type='OutboxEvent' AND aggregate_state='NEW' ORDER BY aggregate_id LIMIT 100",
         "newest":"SELECT aggregate_id,payload,updated_at_ms FROM aggregate_snapshot WHERE aggregate_type='TradeOrder' AND merchant_id='m0' AND updated_at_ms<=1700000000100 AND (updated_at_ms<1700000000100 OR aggregate_id>'r0000800-0') ORDER BY updated_at_ms DESC,aggregate_id LIMIT 20"}
     with db.cursor() as c:
         read(c,"ANALYZE TABLE aggregate_snapshot,catalog_projection,unique_claim")
@@ -232,6 +240,10 @@ def main():
                     result["mysql"]=read(c,"SELECT VERSION(),@@innodb_buffer_pool_size,@@transaction_isolation,@@innodb_flush_log_at_trx_commit")
                     pidfile=Path(read(c,"SELECT @@pid_file")[0][0])
                     engine=psutil.Process(int(pidfile.read_text().strip()))
+                    if a.probe_classpath:
+                        bootstrap = Path(__file__).resolve().with_name("PrepareWorkload.java")
+                        subprocess.run(["java","-cp",a.probe_classpath,str(bootstrap),str(port)],
+                                       env=dict(os.environ,BENCH_PASSWORD=password),check=True)
                     previous=0
                     for size in a.sizes:
                         db.autocommit(False)

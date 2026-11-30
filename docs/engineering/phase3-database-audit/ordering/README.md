@@ -11,3 +11,5 @@
 **复跑** 从仓库根执行 `python tools/verify.py`，以 `.build` 为 classpath 将本目录的 OrderingProbe.java 编译到临时目录。将该目录、`.build`、Connector/J 加入 `--probe-classpath`，运行上级目录的 `measure.py --sizes 10000 --samples 1 --probe-main com.yifulu.market.verification.OrderingProbe --mysql-bin <隔离二进制目录> --probe-classpath <classpath> --output <新文件>`。运行器创建并关闭独立 MySQL 实例。
 
 上级目录的 source-inventory.zip 另含固定基线 976 个仓储调用点、JDBC 语句、测试断言台账及审计脚本。解压至独立临时目录，从干净的 fe5058d 检出目录调用脚本，运行环境和依赖见 operations.md；摘要按 Git 文件内容计算。
+
+原基线 SQL 夹具给待投递 Outbox 使用了 PENDING；其原始计划和计时据此解读。验收复测使用实际的 NEW 状态，并显式填充目录投影列。Java 探针先用当前 JDBC 打开空演练库，再生成查询夹具。夹具仅用于读取负载，完整历史迁移和单写效果由独立业务演练验证。
