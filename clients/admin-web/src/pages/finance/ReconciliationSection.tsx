@@ -49,6 +49,42 @@ const formatPeriodWindow = (
   return `${formatShanghaiDateTime(periodStart)} ~ ${formatShanghaiDateTime(periodEnd)}`;
 };
 
+function LedgerReference({ mismatch }: { mismatch: string }) {
+  const separator = mismatch.indexOf(":");
+  const category = mismatch.slice(0, separator);
+  const id = mismatch.slice(separator + 1);
+  const isPayment = category === "AMOUNT_MISMATCH" || category === "EXTERNAL_MISSING";
+  const isRefund = category === "REFUND_AMOUNT_MISMATCH" || category === "EXTERNAL_REFUND_MISSING";
+  const [details, setDetails] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+
+  async function load() {
+    setBusy(true);
+    try {
+      if (isRefund) {
+        const refund = await api.resource<PlatformRefundItem>("refunds", id);
+        setDetails([`订单 ${refund.orderId}`, `支付单 ${refund.paymentId}`,
+          `退款流水 ${refund.providerRefundNo || "未登记"}`, `本地退款金额 ${refund.amountCents} 分`]);
+      } else {
+        const payment = await api.resource<PlatformPaymentItem>("payments", id);
+        setDetails([`订单 ${payment.orderId}`, `支付流水 ${payment.providerTradeNo || "未登记"}`,
+          `本地支付金额 ${payment.amountCents} 分`, `当前累计退款 ${payment.refundedCents} 分`]);
+      }
+    } catch (cause) {
+      setDetails([cause instanceof Error ? cause.message : "流水读取失败"]);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <div>
+    <code>{mismatch}</code>
+    {(isPayment || isRefund) && <button type="button" className="link-button" disabled={busy}
+      onClick={() => void load()}>查看当前账务流水</button>}
+    {details.map((detail) => <p key={detail}>{detail}</p>)}
+  </div>;
+}
+
 export function ReconciliationSection({
   reconciliations,
   merchantNames,
@@ -271,7 +307,7 @@ export function ReconciliationSection({
                           tone={parsed.tone === "red" ? "red" : "orange"}
                         />
                         <p>{parsed.detail}</p>
-                        <code>{raw}</code>
+                        <LedgerReference key={detailRecon.id + raw} mismatch={raw} />
                       </div>
                     );
                   })}

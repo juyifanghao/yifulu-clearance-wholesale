@@ -142,12 +142,15 @@ final class TradeResponseMapper {
             support.platform(tx, actor, "platform.payment.verify");
             var contact = order.delivery();
             String phone = contact.phone();
-            String masked = phone == null || phone.length() <= 7 ? "***"
+            String masked = phone == null || phone.length() <= 7
+                    ? "***"
                     : phone.substring(0, 3) + "****" + phone.substring(phone.length() - 4);
             var delivery = new DeliveryResponseDTO(contact.method().name(), "", masked, "",
-                    contact.pickupPointId(), contact.pickupPointName(), contact.pickupPointPhone(), contact.pickupPointHours());
+                    contact.pickupPointId(), contact.pickupPointName(), contact.pickupPointPhone(),
+                    contact.pickupPointHours());
             return support.hasPlatformPermission(tx, actor, "platform.reconciliation.read")
-                    ? forFinance(order, delivery) : from(order, delivery);
+                    ? forFinance(order, delivery)
+                    : from(order, delivery);
         });
     }
 

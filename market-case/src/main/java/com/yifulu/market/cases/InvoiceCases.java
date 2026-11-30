@@ -191,7 +191,8 @@ public final class InvoiceCases {
 
     public InvoiceRequest markRedFlushed(Actor invoiceOperator, String key,
             ScalarRequests.InvoiceMarkRedFlushed command) {
-        return caseSupport.write(invoiceOperator, "MarkInvoiceRedFlushed", key, redFlushFingerprint(command), InvoiceRequest.class,
+        return caseSupport.write(invoiceOperator, "MarkInvoiceRedFlushed", key, redFlushFingerprint(command),
+                InvoiceRequest.class,
                 tx -> caseSupport.platform(tx, invoiceOperator, "platform.payment.verify"), tx -> {
                     var current = tx.getForUpdate(InvoiceRequest.class,
                             Checks.text(command.invoiceId(), "INVOICE", 80));
@@ -203,13 +204,15 @@ public final class InvoiceCases {
                     Evidence document = null;
                     if (command.redFlushEvidenceId() != null && !command.redFlushEvidenceId().isBlank()) {
                         var file = tx.get(Evidence.class, command.redFlushEvidenceId().strip());
-                        if (current.state().equals("RED_FLUSH_REQUIRED") || !file.id().equals(current.redFlushEvidenceId()))
+                        if (current.state().equals("RED_FLUSH_REQUIRED")
+                                || !file.id().equals(current.redFlushEvidenceId()))
                             caseSupport.owner(invoiceOperator, file);
                         require(file.purpose().equals("INVOICE"), "WRONG_EVIDENCE_PURPOSE");
                         redEvidenceId = file.id();
                         document = file;
                     }
-                    var flushed = current.markRedFlushed(redNo, redEvidenceId, command.actualRedAmountCents(), invoiceOperator.userId(),
+                    var flushed = current.markRedFlushed(redNo, redEvidenceId, command.actualRedAmountCents(),
+                            invoiceOperator.userId(),
                             caseSupport.now());
                     if (current.state().equals("RED_FLUSH_REQUIRED")) {
                         InvoiceDocumentBindings.claimNumber(tx, redNo, current);
@@ -218,7 +221,8 @@ public final class InvoiceCases {
                     }
                     tx.save(flushed, current.version());
                     caseSupport.emit(tx, invoiceOperator,
-                            flushed.state().equals("RED_FLUSHED") ? "InvoiceRedFlushed" : "InvoiceRedFlushRegistered", flushed);
+                            flushed.state().equals("RED_FLUSHED") ? "InvoiceRedFlushed" : "InvoiceRedFlushRegistered",
+                            flushed);
                     return flushed;
                 }, (tx, committed) -> {
                     caseSupport.platform(tx, invoiceOperator, "platform.payment.verify");

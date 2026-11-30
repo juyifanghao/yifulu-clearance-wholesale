@@ -363,6 +363,27 @@ class SpecialRouteContractTest {
     }
 
     @Test
+    void dashboardFinanceQueuesAndAmountsFollowIndependentGrants() {
+        var checker = user("overview_checker");
+        platformRole(checker, "OVERVIEW_VERIFY", "platform.payment.verify");
+        var scope = Map.of("scope", "platform", "window", "all");
+        var order = f.order(f.offer(1, 1, 3).id(), 1);
+        f.paid(order);
+        var finance = platformRole(checker, "OVERVIEW_RECONCILE", "platform.reconciliation.read");
+        var withAmounts = fields(call("GET", "/api/dashboard", scope, checker, null));
+        assertEquals(BigDecimal.valueOf(order.totalCents()), withAmounts.get("confirmedPaymentCents"));
+        assertEquals(withAmounts.get("confirmedPaymentCents"), withAmounts.get("netPaidCents"));
+        bindPlatform(checker, finance, false);
+        var onlyQueues = fields(call("GET", "/api/dashboard", scope, checker, null));
+        for (String queue : List.of("pendingPayments", "pendingRefunds", "pendingInvoices",
+                "pendingRedFlushVerifications"))
+            assertEquals(BigDecimal.ZERO, onlyQueues.get(queue));
+        for (String financial : List.of("confirmedPaymentCents", "refundedCents", "netPaidCents",
+                "reconciliationMismatches"))
+            assertFalse(onlyQueues.containsKey(financial));
+    }
+
+    @Test
     void adjudicatorCanReadShipmentListAndDetailUntilRevoked() {
         var order = f.order(f.offer(1, 1, 3).id(), 1);
         f.paid(order);
@@ -386,7 +407,8 @@ class SpecialRouteContractTest {
         var checker = user("bank_close_checker");
         var verify = platformRole(checker, "CLOSE_BANK", "platform.payment.verify");
         var reconcile = platformRole(checker, "READ_COST", "platform.reconciliation.read");
-        var supplier = f.suppliers.create(SELLER, f.key(), new ScalarRequests.SupplierCreate(shop, "Close factory", "", "", ""));
+        var supplier = f.suppliers.create(SELLER, f.key(),
+                new ScalarRequests.SupplierCreate(shop, "Close factory", "", "", ""));
         var order = order(buyer, dropshipOffer(supplier.id()).id(), "SHIP");
         var payment = f.pay.create(buyer.actor(), f.key(), new ScalarRequests.PaymentCreate(order.id(), "BANK"));
         f.pay.cancel(buyer.actor(), f.key(), new ScalarRequests.OrderId(order.id()));
@@ -448,10 +470,14 @@ class SpecialRouteContractTest {
     }
 
     private WholesaleOffer dropshipOffer(String supplierId) {
-        var item = f.listings.wholesale(SELLER, f.key(), new Commands.WholesaleCreate(shop, "spu", "sku",
+        return dropshipOffer(supplierId, "sku", 1250L);
+    }
+
+    private WholesaleOffer dropshipOffer(String supplierId, String sku, Long unitCostCents) {
+        var item = f.listings.wholesale(SELLER, f.key(), new Commands.WholesaleCreate(shop, "spu", sku,
                 "Test product", "GENERAL", "unit", 1, 1, List.of(new WholesaleOffer.Tier(1, 1600)), "",
                 Set.of(DeliveryMethod.SHIP), 0, "spec", List.of(f.proof(SELLER, "PRODUCT").id()), 4, Map.of(),
-                "SUPPLIER_DROPSHIP", supplierId, "REPORT-SKU", 1250L));
+                "SUPPLIER_DROPSHIP", supplierId, "REPORT-SKU", unitCostCents));
         f.listings.reviewListing(REVIEWER, f.key(),
                 new ScalarRequests.ListingReview(item.id(), item.version(), true, "ok"));
         return item;
@@ -460,6 +486,57 @@ class SpecialRouteContractTest {
     private Request supplierRequest(String supplier, String key, Object payload) {
         return new Request("POST", "/api/supplier-api/shipments", Map.of(),
                 Map.of("x-supplier-id", supplier, "x-supplier-key", key), f.json.encode(payload), "local");
+    }
+
+    @Test
+    void supplierReportDistinguishesMissingCostFromZeroAndIncompleteTotals() {
+        var buyer = user("supplier_cost_buyer");
+        var staff = user("supplier_cost_reader");
+        member(staff, Set.of("FULFILLMENT"));
+        String path = "/api/reports/supplier-reconciliation";
+
+        for (Long cost : Arrays.asList(850L, 0L, null)) {
+            var supplier = f.suppliers.create(SELLER, f.key(),
+                    new ScalarRequests.SupplierCreate(shop, "Factory " + cost, "", "", ""));
+            f.suppliers.setMembers(SELLER, f.key(),
+                    new ScalarRequests.SupplierMembersSet(supplier.id(), Set.of(OTHER.userId())));
+            var item = dropshipOffer(supplier.id(), "sku-" + cost, cost);
+            var order = order(buyer, item.id(), "SHIP");
+            assertEquals(cost, order.lines().get(0).supplierCostCents());
+            f.paid(order);
+            var dispatch = (FulfillmentDispatch) f.query.list(SELLER, "dispatches", "merchant", shop,
+                    supplier.id(), null, null).items().get(0);
+            assertEquals(cost, dispatch.lines().get(0).supplierCostCents());
+            var shipment = f.fulfill.dispatchShip(OTHER, f.key(), new ScalarRequests.DispatchShip(dispatch.id(),
+                    Map.of(item.id(), 1), "SF", "SF", "SF" + item.id()));
+            f.fulfill.receive(buyer.actor(), f.key(), new ScalarRequests.Receive(shipment.id(), shipment.quantities()));
+
+            var scope = Map.of("merchantId", shop, "supplierId", supplier.id());
+            var report = fields(call("GET", path, scope, staff, null));
+            var row = (Map<?, ?>) ((List<?>) report.get("rows")).get(0);
+            var summary = (Map<?, ?>) report.get("summary");
+            var combined = (Map<?, ?>) fields(call("GET", path, Map.of("merchantId", shop), staff, null))
+                    .get("summary");
+            var csv = call("GET", path, Map.of("merchantId", shop, "supplierId", supplier.id(), "format", "csv"), staff,
+                    null);
+            assertEquals(200, csv.status());
+            var lines = new String(csv.body(), StandardCharsets.UTF_8).lines().toList();
+            assertEquals(2, lines.size());
+            var headers = Arrays.asList(lines.get(0).split(",", -1));
+            var values = lines.get(1).split(",", -1);
+            assertEquals(BigDecimal.ONE, row.get("netReceivedQty"));
+            for (String field : List.of("unitCostCents", "shippedCostCents", "receivedCostCents")) {
+                assertTrue(row.containsKey(field), field);
+                assertEquals(cost == null ? null : BigDecimal.valueOf(cost), row.get(field), field);
+                assertEquals(cost == null ? "" : cost.toString(), values[headers.indexOf(field)], field);
+            }
+            for (String field : List.of("estimatedShippedCostCents", "estimatedReceivedCostCents")) {
+                assertTrue(summary.containsKey(field), field);
+                assertEquals(cost == null ? null : BigDecimal.valueOf(cost), summary.get(field), field);
+                assertTrue(combined.containsKey(field), field);
+                assertEquals(cost == null ? null : BigDecimal.valueOf(850), combined.get(field), field);
+            }
+        }
     }
 
     @Test
@@ -478,7 +555,8 @@ class SpecialRouteContractTest {
         var item = dropshipOffer(supplier.id());
         var own = f.offer(1, 1, 5);
         var quote = f.checkout.preview(buyer.actor(), f.key(), new Commands.Preview(
-                List.of(new Commands.Selection(item.id(), 2, ""), new Commands.Selection(own.id(), 1, "")), delivery("SHIP")));
+                List.of(new Commands.Selection(item.id(), 2, ""), new Commands.Selection(own.id(), 1, "")),
+                delivery("SHIP")));
         var order = f.checkout.place(buyer.actor(), f.key(), new ScalarRequests.PlaceOrder(quote.id()));
         f.paid(order);
         var dispatch = (FulfillmentDispatch) f.query
@@ -524,7 +602,8 @@ class SpecialRouteContractTest {
                 Map.of(own.id(), 1), false, "self-fulfilled line", List.of(f.proof(buyer.actor(), "AFTERSALES").id())));
         f.after.review(SELLER, f.key(), new ScalarRequests.AfterSalesReview(claim.id(), true, "ok"));
         var refund = f.after.requestRefund(FINANCE, f.key(), new ScalarRequests.AfterSalesId(claim.id()));
-        f.after.confirmRefund(FINANCE_CHECKER, f.key(), new ScalarRequests.RefundConfirm(refund.id(), "other-line", refund.amountCents()));
+        f.after.confirmRefund(FINANCE_CHECKER, f.key(),
+                new ScalarRequests.RefundConfirm(refund.id(), "other-line", refund.amountCents()));
         String path = "/api/reports/supplier-reconciliation";
         var json = Map.of("merchantId", shop, "supplierId", supplier.id());
         var csv = Map.of("merchantId", shop, "supplierId", supplier.id(), "format", "csv");
@@ -556,9 +635,11 @@ class SpecialRouteContractTest {
         assertEquals(report, fields(call("GET", path, json, reviewer, null)));
         assertArrayEquals(download.body(), call("GET", path, csv, reviewer, null).body());
         var supplierClaim = f.after.open(buyer.actor(), f.key(), new ScalarRequests.AfterSalesOpen(order.id(),
-                "REFUND_ONLY", Map.of(item.id(), 1), false, "remaining unshipped unit", List.of(f.proof(buyer.actor(), "AFTERSALES").id())));
+                "REFUND_ONLY", Map.of(item.id(), 1), false, "remaining unshipped unit",
+                List.of(f.proof(buyer.actor(), "AFTERSALES").id())));
         f.after.review(SELLER, f.key(), new ScalarRequests.AfterSalesReview(supplierClaim.id(), true, "ok"));
-        var supplierRefund = f.after.requestRefund(FINANCE, f.key(), new ScalarRequests.AfterSalesId(supplierClaim.id()));
+        var supplierRefund = f.after.requestRefund(FINANCE, f.key(),
+                new ScalarRequests.AfterSalesId(supplierClaim.id()));
         var beforePayment = fields(call("GET", path, json, reviewer, null));
         assertEquals(BigDecimal.ZERO, ((Map<?, ?>) beforePayment.get("summary")).get("refundedOrderCount"));
         f.after.confirmRefund(FINANCE_CHECKER, f.key(), new ScalarRequests.RefundConfirm(supplierRefund.id(),
@@ -589,7 +670,8 @@ class SpecialRouteContractTest {
         openShop(otherOwner);
         var checker = user("payment_finance");
         finance(checker, true);
-        var supplier = f.suppliers.create(SELLER, f.key(), new ScalarRequests.SupplierCreate(shop, "WeChat factory", "", "", ""));
+        var supplier = f.suppliers.create(SELLER, f.key(),
+                new ScalarRequests.SupplierCreate(shop, "WeChat factory", "", "", ""));
         var item = dropshipOffer(supplier.id());
         var order = order(owner, item.id(), "SHIP");
         var pay = sim.pay().create(owner.actor(), f.key(), new ScalarRequests.PaymentCreate(order.id(), "WECHAT"));

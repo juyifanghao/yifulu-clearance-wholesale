@@ -2682,15 +2682,18 @@ public final class CoreVerification {
             eq(f.query.list(SELLER, "invoices", "merchant", f.merchant.id(), null, null).items().size(), 1);
             eq(f.query.list(OTHER, "invoices", "buyer", null, null, null).items().size(), 0);
             reject("NOT_FOUND", () -> f.query.resource(OTHER, "invoices", inv.id()));
-            var detail = router.handle(new com.yifulu.market.api.Transport.Request("GET", "/api/resources/invoices/" + inv.id(),
-                    Map.of(), Map.of("authorization", "Bearer " + buyerSess.token()), "", "127.0.0.1"));
+            var detail = router
+                    .handle(new com.yifulu.market.api.Transport.Request("GET", "/api/resources/invoices/" + inv.id(),
+                            Map.of(), Map.of("authorization", "Bearer " + buyerSess.token()), "", "127.0.0.1"));
             eq(detail.status(), 200);
-            var invoiceData = (Map<?, ?>) ((Map<?, ?>) f.json.parse(new String(detail.body(), java.nio.charset.StandardCharsets.UTF_8))).get("data");
+            var invoiceData = (Map<?, ?>) ((Map<?, ?>) f.json
+                    .parse(new String(detail.body(), java.nio.charset.StandardCharsets.UTF_8))).get("data");
             eq(invoiceData.get("redAmountVerificationRequired"), false);
             var documentHistory = (List<?>) invoiceData.get("history");
             eq(documentHistory.size(), 1);
             var document = (Map<?, ?>) documentHistory.get(0);
-            eq(document.keySet(), Set.of("number", "blueInvoiceNo", "evidenceId", "amountCents", "registeredAt", "verifiedAt"));
+            eq(document.keySet(),
+                    Set.of("number", "blueInvoiceNo", "evidenceId", "amountCents", "registeredAt", "verifiedAt"));
             eq(document.get("number"), "INV-HTTP-001");
             eq(document.get("evidenceId"), pdf.id());
             eq(((Number) document.get("amountCents")).longValue(), inv.amountCents());
@@ -3350,7 +3353,8 @@ public final class CoreVerification {
                     new ScalarRequests.RefundConfirm(ref.id(), "REF-151-1", ref.amountCents()));
             var redPdf = f.invoicePdf(FINANCE);
             var flushed = f.invoices.markRedFlushed(FINANCE, f.key(),
-                    new ScalarRequests.InvoiceMarkRedFlushed(req1.id(), "RED-151-001", redPdf.id(), req1.amountCents()));
+                    new ScalarRequests.InvoiceMarkRedFlushed(req1.id(), "RED-151-001", redPdf.id(),
+                            req1.amountCents()));
             eq(flushed.state(), "RED_FLUSHED");
 
             // 净额 2300 > 0：允许重提开票申请并保留历史红冲审计字段
@@ -5813,7 +5817,8 @@ public final class CoreVerification {
 
             var redPdf = f.invoicePdf(FINANCE);
             f.invoices.markRedFlushed(FINANCE, f.key(),
-                    new ScalarRequests.InvoiceMarkRedFlushed(invReq.id(), "RED-PR55-001", redPdf.id(), invReq.amountCents()));
+                    new ScalarRequests.InvoiceMarkRedFlushed(invReq.id(), "RED-PR55-001", redPdf.id(),
+                            invReq.amountCents()));
 
             // All obligations terminal -> account deletion succeeds cleanly & soft-deletes InvoiceProfile
             var okDelRes = router.handle(new com.yifulu.market.api.Transport.Request("POST",

@@ -67,6 +67,7 @@ public final class SupplierReconciliationQueryService {
             long totalNetShippedQty = 0, totalNetReceivedQty = 0;
             long totalShippedCostCents = 0, totalReceivedCostCents = 0;
             long totalPending = 0, totalFrozenUnshipped = 0, totalShippable = 0;
+            boolean costsComplete = true;
             var refundedOrders = new HashSet<String>();
 
             String dCursor = null;
@@ -121,9 +122,16 @@ public final class SupplierReconciliationQueryService {
                                 .map(com.yifulu.market.domain.trade.model.entity.OrderLine::supplierCostCents)
                                 .orElse(null);
                         Long resolvedCostCents = snappedLineCost != null ? snappedLineCost : line.supplierCostCents();
-                        long unitCost = resolvedCostCents == null ? 0L : resolvedCostCents;
-                        long shippedCost = Math.multiplyExact(unitCost, netShipped);
-                        long receivedCost = Math.multiplyExact(unitCost, netReceived);
+                        Long shippedCost = null;
+                        Long receivedCost = null;
+                        if (resolvedCostCents == null) {
+                            costsComplete = false;
+                        } else {
+                            shippedCost = Math.multiplyExact(resolvedCostCents, netShipped);
+                            receivedCost = Math.multiplyExact(resolvedCostCents, netReceived);
+                            totalShippedCostCents = Math.addExact(totalShippedCostCents, shippedCost);
+                            totalReceivedCostCents = Math.addExact(totalReceivedCostCents, receivedCost);
+                        }
 
                         totalPending += pending;
                         totalFrozenUnshipped += frozen;
@@ -134,8 +142,6 @@ public final class SupplierReconciliationQueryService {
                         totalRefundedQty += refundedQty;
                         totalNetShippedQty += netShipped;
                         totalNetReceivedQty += netReceived;
-                        totalShippedCostCents = Math.addExact(totalShippedCostCents, shippedCost);
-                        totalReceivedCostCents = Math.addExact(totalReceivedCostCents, receivedCost);
 
                         var row = new LinkedHashMap<String, Object>();
                         row.put("dispatchId", supplierDispatch.id());
@@ -157,8 +163,8 @@ public final class SupplierReconciliationQueryService {
                         row.put("netShippedQty", netShipped);
                         row.put("netReceivedQty", netReceived);
                         row.put("unitCostCents", resolvedCostCents);
-                        row.put("shippedCostCents", resolvedCostCents == null ? null : shippedCost);
-                        row.put("receivedCostCents", resolvedCostCents == null ? null : receivedCost);
+                        row.put("shippedCostCents", shippedCost);
+                        row.put("receivedCostCents", receivedCost);
                         row.put("dispatchState", supplierDispatch.state());
                         row.put("orderState", orderState);
                         row.put("paymentState", paymentState);
@@ -181,8 +187,8 @@ public final class SupplierReconciliationQueryService {
             summary.put("shippableQty", totalShippable);
             summary.put("netShippedQty", totalNetShippedQty);
             summary.put("netReceivedQty", totalNetReceivedQty);
-            summary.put("estimatedShippedCostCents", totalShippedCostCents);
-            summary.put("estimatedReceivedCostCents", totalReceivedCostCents);
+            summary.put("estimatedShippedCostCents", costsComplete ? totalShippedCostCents : null);
+            summary.put("estimatedReceivedCostCents", costsComplete ? totalReceivedCostCents : null);
             summary.put("refundedOrderCount", refundedOrders.size());
 
             var out = new LinkedHashMap<String, Object>();

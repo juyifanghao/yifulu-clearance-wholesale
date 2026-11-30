@@ -3,6 +3,7 @@ package com.yifulu.market.cases;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
+import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.operations.model.aggregate.Records.Reconciliation;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
@@ -43,10 +44,12 @@ public final class DashboardQueryService {
             };
             boolean platform = selectedScope.equals("platform");
             String merchant = platform ? null : Checks.text(merchantId, "MERCHANT", 80);
-            var permissions = platform ? caseSupport.platformPermissions(tx, actor)
+            var permissions = platform
+                    ? caseSupport.platformPermissions(tx, actor)
                     : caseSupport.merchantPermissions(tx, actor, merchant);
             require(!permissions.isEmpty(), "FORBIDDEN");
-            boolean finance = platform ? permissions.contains("platform.reconciliation.read")
+            boolean finance = platform
+                    ? permissions.contains("platform.reconciliation.read")
                     : permissions.contains("merchant.order.read");
             boolean verify = permissions.contains("platform.payment.verify");
             boolean orderReader = permissions.contains(platform ? "platform.order.read" : "merchant.order.read");
@@ -61,8 +64,10 @@ public final class DashboardQueryService {
             if (finance || orderReader || verify || permissions.contains("merchant.order.ship")) {
                 var orders = scanAll(tx, TradeOrder.class, merchant, null);
                 if (orderReader || finance) {
-                    result.put("ordersCreated", orders.stream().filter(order -> inWindow(order.createdAt(), windowStart, now)).count());
-                    result.put("pendingPaymentOrders", orders.stream().filter(order -> order.state().equals("PENDING_PAYMENT")).count());
+                    result.put("ordersCreated",
+                            orders.stream().filter(order -> inWindow(order.createdAt(), windowStart, now)).count());
+                    result.put("pendingPaymentOrders",
+                            orders.stream().filter(order -> order.state().equals("PENDING_PAYMENT")).count());
                     if (!platform) {
                         var orderStates = new TreeMap<String, Long>();
                         orders.forEach(order -> orderStates.merge(order.state(), 1L, Long::sum));
@@ -71,67 +76,125 @@ public final class DashboardQueryService {
                     definitions.put("ordersCreated", "窗口内创建的订单笔数");
                 }
                 if (platform && (verify || finance)) {
-                    result.put("closingOrders", orders.stream().filter(order -> order.state().equals("CLOSING")).count());
-                    result.put("paymentExceptions", orders.stream().filter(order -> order.state().equals("PAYMENT_EXCEPTION")).count());
+                    result.put("closingOrders",
+                            orders.stream().filter(order -> order.state().equals("CLOSING")).count());
+                    result.put("paymentExceptions",
+                            orders.stream().filter(order -> order.state().equals("PAYMENT_EXCEPTION")).count());
                 }
                 if (!platform && (orderReader || permissions.contains("merchant.order.ship"))) {
                     result.put("pendingShipments", orders.stream().filter(order -> order.state().equals("ACTIVE")
-                            && order.refundBudget().held() == 0 && order.lines().stream().anyMatch(line -> line.quantity()
-                                    > order.shipped().getOrDefault(line.lineId(), 0)
-                                            + order.refundBudget().unshippedRefundedQty().getOrDefault(line.lineId(), 0))).count());
+                            && order.refundBudget().held() == 0
+                            && order.lines().stream()
+                                    .anyMatch(line -> line.quantity() > order.shipped().getOrDefault(line.lineId(), 0)
+                                            + order.refundBudget().unshippedRefundedQty().getOrDefault(line.lineId(),
+                                                    0)))
+                            .count());
                 }
-                var refunds = finance || verify ? scanAll(tx, RefundOrder.class, merchant, null) : List.<RefundOrder>of();
+                var refunds = finance || verify
+                        ? scanAll(tx, RefundOrder.class, merchant, null)
+                        : List.<RefundOrder>of();
                 if (finance)
                     financialMetrics(tx, merchant, orders, refunds, windowStart, now, result, definitions);
                 if (platform && (finance || verify)) {
+                    long pendingPayments = scanAll(tx, PaymentOrder.class, null, "PENDING").size();
+                    long exceptionalOrders = orders.stream().filter(order -> order.state().equals("PAYMENT_EXCEPTION"))
+                            .count();
+                    result.put("pendingPayments", Math.addExact(pendingPayments, exceptionalOrders));
+                    long pendingInvoices = 0, pendingVerification = 0;
+                    for (var invoice : scanAll(tx, InvoiceRequest.class, null, null)) {
+                        boolean requiresVerification = invoice.state().equals("RED_FLUSH_PENDING_VERIFICATION")
+                                || (invoice.state().equals("RED_FLUSHED") && !invoice.verifiedFullRed());
+                        if (requiresVerification)
+                            pendingVerification++;
+                        if (requiresVerification || invoice.state().equals("REQUESTED")
+                                || invoice.state().equals("RED_FLUSH_REQUIRED"))
+                            pendingInvoices++;
+                    }
+                    result.put("pendingInvoices", pendingInvoices);
+                    result.put("pendingRedFlushVerifications", pendingVerification);
                     result.put("pendingBankVouchers", scanAll(tx, PaymentVoucher.class, null, "SUBMITTED").size());
-                    result.put("pendingRefunds", refunds.stream().filter(refund ->
-                            Set.of("REQUESTED", "EXECUTING", "UNKNOWN", "ABNORMAL").contains(refund.state())).count());
+                    result.put("pendingRefunds", refunds.stream().filter(
+                            refund -> Set.of("REQUESTED", "EXECUTING", "UNKNOWN", "ABNORMAL").contains(refund.state()))
+                            .count());
                 }
             }
             if (platform && permissions.contains("platform.reconciliation.read")) {
-                result.put("reconciliationMismatches", scanAll(tx, Reconciliation.class, null, null).stream()
-                        .filter(row -> !row.mismatches().isEmpty()).count());
+                result.put("reconciliationMismatches",
+                        openMismatchCount(scanAll(tx, Reconciliation.class, null, null), windowStart, now));
             }
             if (platform && permissions.contains("platform.merchant.review")) {
                 var merchants = scanAll(tx, Merchant.class, null, null);
-                result.put("pendingMerchantReviews", merchants.stream().filter(row -> row.state().equals("APPLIED")).count());
+                result.put("pendingMerchantReviews",
+                        merchants.stream().filter(row -> row.state().equals("APPLIED")).count());
                 result.put("activeMerchants", merchants.stream().filter(row -> row.state().equals("ACTIVE")).count());
-                result.put("suspendedMerchants", merchants.stream().filter(row -> row.state().equals("SUSPENDED")).count());
+                result.put("suspendedMerchants",
+                        merchants.stream().filter(row -> row.state().equals("SUSPENDED")).count());
             }
-            boolean clearance = permissions.contains("platform.clearance.review") || permissions.contains("platform.catalog.manage");
-            boolean wholesale = permissions.contains("platform.wholesale.review") || permissions.contains("platform.catalog.manage");
+            boolean clearance = permissions.contains("platform.clearance.review")
+                    || permissions.contains("platform.catalog.manage");
+            boolean wholesale = permissions.contains("platform.wholesale.review")
+                    || permissions.contains("platform.catalog.manage");
             if (platform && (clearance || wholesale)) {
-                var listings = scanAll(tx, Listing.class, null, null).stream().filter(row ->
-                        row.scene().equals("CLEARANCE") ? clearance : wholesale).toList();
+                var listings = scanAll(tx, Listing.class, null, null).stream()
+                        .filter(row -> row.scene().equals("CLEARANCE") ? clearance : wholesale).toList();
                 result.put("pendingListingReviews", listingCount(listings, "PENDING_REVIEW"));
                 result.put("suspendedListings", listingCount(listings, "SUSPENDED"));
                 if (clearance)
-                    listingMetrics(result, listings, "CLEARANCE", "pendingClearanceReviews", "publishedClearanceListings");
+                    listingMetrics(result, listings, "CLEARANCE", "pendingClearanceReviews",
+                            "publishedClearanceListings");
                 if (wholesale)
-                    listingMetrics(result, listings, "WHOLESALE", "pendingWholesaleReviews", "publishedWholesaleListings");
+                    listingMetrics(result, listings, "WHOLESALE", "pendingWholesaleReviews",
+                            "publishedWholesaleListings");
             }
-            if (!platform && !Collections.disjoint(permissions, Set.of("merchant.inventory.read", "merchant.clearance.create",
-                    "merchant.clearance.edit", "merchant.wholesale.create", "merchant.wholesale.edit"))) {
+            if (!platform
+                    && !Collections.disjoint(permissions, Set.of("merchant.inventory.read", "merchant.clearance.create",
+                            "merchant.clearance.edit", "merchant.wholesale.create", "merchant.wholesale.edit"))) {
                 var listings = scanAll(tx, Listing.class, merchant, null);
                 result.put("publishedListings", listingCount(listings, "PUBLISHED"));
                 result.put("pendingListings", listingCount(listings, "PENDING_REVIEW"));
             }
-            if (!platform && !Collections.disjoint(permissions, Set.of("merchant.inventory.read", "merchant.inventory.adjust")))
+            if (!platform && !Collections.disjoint(permissions,
+                    Set.of("merchant.inventory.read", "merchant.inventory.adjust")))
                 result.put("lowStockItems", scanAll(tx, InventoryItem.class, merchant, null).stream()
                         .filter(item -> item.available() <= 5).count());
-            if (!platform && !Collections.disjoint(permissions, Set.of("merchant.quote.read", "merchant.quote.reply"))) {
+            if (!platform
+                    && !Collections.disjoint(permissions, Set.of("merchant.quote.read", "merchant.quote.reply"))) {
                 result.put("pendingQuotes", scanAll(tx, Quotation.class, merchant, "REQUESTED").size());
-                result.put("pendingAppointments", scanAll(tx, com.yifulu.market.domain.operations.model.aggregate.Records.Appointment.class,
-                        merchant, "REQUESTED").size());
+                result.put("pendingAppointments",
+                        scanAll(tx, com.yifulu.market.domain.operations.model.aggregate.Records.Appointment.class,
+                                merchant, "REQUESTED").size());
             }
             if (platform && permissions.contains("platform.aftersales.decide"))
                 result.put("disputedAfterSales", scanAll(tx, AfterSalesCase.class, null, "DISPUTED").size());
-            if (!platform && !Collections.disjoint(permissions, Set.of("merchant.aftersales.read", "merchant.aftersales.review", "merchant.refund.request")))
+            if (!platform && !Collections.disjoint(permissions,
+                    Set.of("merchant.aftersales.read", "merchant.aftersales.review", "merchant.refund.request")))
                 result.put("pendingAfterSales", scanAll(tx, AfterSalesCase.class, merchant, null).stream()
-                        .filter(row -> Set.of("APPLIED", "APPROVED", "RETURN_IN_TRANSIT").contains(row.state())).count());
+                        .filter(row -> Set.of("APPLIED", "APPROVED", "RETURN_IN_TRANSIT").contains(row.state()))
+                        .count());
             return result;
         });
+    }
+
+    private record StatementScope(String merchant, Instant start, Instant end, String channel, String payee,
+            String legacySource) {}
+
+    private static long openMismatchCount(List<Reconciliation> reports, Instant start, Instant now) {
+        var latest = new HashMap<StatementScope, Reconciliation>();
+        for (var report : reports) {
+            if (!inWindow(report.createdAt(), start, now))
+                continue;
+            String legacySource = report.periodStart() == null ? report.sourceReference() : null;
+            if (report.periodStart() == null && (legacySource == null || legacySource.isBlank()))
+                legacySource = report.id();
+            var scope = new StatementScope(report.merchantId(), report.periodStart(), report.periodEnd(),
+                    report.channel(), report.payeeRef(), legacySource);
+            // Random report IDs carry no chronology. At identical times keep an unresolved mismatch.
+            latest.merge(scope, report, (first, second) -> second.createdAt().isAfter(first.createdAt())
+                    || (second.createdAt().equals(first.createdAt()) && second.status().equals("MISMATCH_DETECTED"))
+                            ? second
+                            : first);
+        }
+        return latest.values().stream().filter(report -> report.status().equals("MISMATCH_DETECTED")).count();
     }
 
     private static boolean inWindow(Instant fact, Instant start, Instant now) {
@@ -149,17 +212,21 @@ public final class DashboardQueryService {
         result.put(publishedKey, listingCount(scoped, "PUBLISHED"));
     }
 
-    private void financialMetrics(ReadRepository tx, String merchant, List<TradeOrder> orders, List<RefundOrder> refunds,
+    private void financialMetrics(ReadRepository tx, String merchant, List<TradeOrder> orders,
+            List<RefundOrder> refunds,
             Instant start, Instant now, Map<String, Object> result, Map<String, String> definitions) {
         var accepted = new HashMap<String, TradeOrder>();
         for (var order : orders)
             if ("PAID".equals(order.paymentState()))
                 accepted.put(order.id(), order);
-        long paidCount = 0, paidAmount = 0;
+        long paidCount = 0, paidAmount = 0, confirmedAmount = 0;
         var daily = new TreeMap<String, Map<String, Long>>();
         for (var payment : scanAll(tx, PaymentOrder.class, merchant, "SUCCEEDED")) {
+            if (!inWindow(payment.paidAt(), start, now))
+                continue;
+            confirmedAmount = Math.addExact(confirmedAmount, payment.amountCents());
             var order = accepted.get(payment.orderId());
-            if (order == null || !order.merchantId().equals(payment.merchantId()) || !inWindow(payment.paidAt(), start, now))
+            if (order == null || !order.merchantId().equals(payment.merchantId()))
                 continue;
             paidCount++;
             paidAmount = Math.addExact(paidAmount, payment.amountCents());
@@ -171,11 +238,23 @@ public final class DashboardQueryService {
         result.put("paidOrders", paidCount);
         result.put("paidGmvCents", paidAmount);
         result.put("paidByDay", daily);
-        long refundedAmount = refunds.stream()
-                .filter(refund -> refund.state().equals("SUCCEEDED"))
-                .filter(refund -> inWindow(refund.providerRefundedAt() != null
-                        ? refund.providerRefundedAt() : refund.confirmedAt(), start, now))
-                .mapToLong(RefundOrder::amountCents).reduce(0, Math::addExact);
+        long refundedAmount = 0, netPaid = paidAmount;
+        for (var refund : refunds) {
+            if (!refund.state().equals("SUCCEEDED") || !inWindow(refund.providerRefundedAt() != null
+                    ? refund.providerRefundedAt()
+                    : refund.confirmedAt(), start, now))
+                continue;
+            refundedAmount = Math.addExact(refundedAmount, refund.amountCents());
+            var order = accepted.get(refund.orderId());
+            if (order != null && order.merchantId().equals(refund.merchantId()))
+                netPaid = Math.subtractExact(netPaid, refund.amountCents());
+        }
+        if (merchant == null) {
+            result.put("confirmedPaymentCents", confirmedAmount);
+            definitions.put("confirmedPaymentCents", "按渠道到账时间累计全部成功收款金额（分），含异常迟到款");
+        }
+        result.put("netPaidCents", netPaid);
+        definitions.put("netPaidCents", "窗口内正常成交实收减去窗口内正常成交订单成功退款（分）");
         result.put("refundedCents", refundedAmount);
         definitions.put("paidOrders", "窗口内正常成交且到账的支付笔数");
         definitions.put("paidGmvCents", "按到账时间累计正常成交实收金额（分），不含异常迟到款");

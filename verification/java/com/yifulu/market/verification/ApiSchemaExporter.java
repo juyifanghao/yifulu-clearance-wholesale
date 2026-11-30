@@ -83,7 +83,8 @@ public final class ApiSchemaExporter {
             case "CommandResponsesShipment" ->
                 Set.of("pickupExpiresAt", "pickupLocation", "carrier", "trackingNo").contains(field);
             case "ReadResponsesInvoiceDocument" -> Set.of("amountCents", "verifiedAt").contains(field);
-            case "ReadResponsesInvoice", "CommandResponsesInvoiceRequest" -> Set.of("issuedAt", "redFlushedAt").contains(field);
+            case "ReadResponsesInvoice", "CommandResponsesInvoiceRequest" ->
+                Set.of("issuedAt", "redFlushedAt").contains(field);
             case "CommandResponsesQuotation" -> Set.of("expiresAt", "orderId").contains(field);
             case "CommandResponsesPaymentOrder" -> Set.of("providerTradeNo", "paidAt", "voucherDeadlineAt",
                     "verificationDeadlineAt", "prepayRequestedAt").contains(field);
@@ -133,7 +134,8 @@ public final class ApiSchemaExporter {
                         .contains(field);
             case "CommandsInvoiceRequestCreate" -> Set.of("profileId", "invoiceType", "buyerKind", "title", "taxId",
                     "email", "bankName", "bankAccount", "registerAddress", "registerPhone").contains(field);
-            case "CommandsInvoiceMarkRedFlushed" -> Set.of("redFlushEvidenceId", "actualRedAmountCents").contains(field);
+            case "CommandsInvoiceMarkRedFlushed" ->
+                Set.of("redFlushEvidenceId", "actualRedAmountCents").contains(field);
             case "CommandsWaybillIssue" -> Set.of("merchantId", "orderId", "supplierId", "dispatchId").contains(field);
             case "CommandsBankVerify" -> field.equals("receivedAt") || field.equals("note");
             case "CommandsBankClaim" -> field.equals("note");

@@ -95,7 +95,8 @@ class InvoiceClaimConcurrencyIT {
             statement.execute("CREATE DATABASE " + schema + " CHARACTER SET utf8mb4");
             try {
                 String jdbc = parts.group(1) + schema + Objects.toString(parts.group(3), "");
-                Flyway.configure().dataSource(jdbc, user, password).locations("classpath:db/migration").load().migrate();
+                Flyway.configure().dataSource(jdbc, user, password).locations("classpath:db/migration").load()
+                        .migrate();
                 try (var f = new Fixture(new JdbcUnitOfWork(jdbc, user, password, new RecordJsonCodec()))) {
                     f.makeSelfOperated();
                     competingDeliveries(f, true);

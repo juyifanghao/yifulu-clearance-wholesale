@@ -53,7 +53,8 @@ class InvoiceRoundHistoryTest {
                 reject("RED_FLUSH_AMOUNT_MISMATCH", () -> fixture.invoices.markRedFlushed(FINANCE,
                         fixture.key(), new InvoiceMarkRedFlushed(invoice.id(), red, null, invoice.amountCents() - 1)));
                 var confirmation = new InvoiceMarkRedFlushed(invoice.id(), red, null, invoice.amountCents());
-                reject("IDEMPOTENCY_CONFLICT", () -> fixture.invoices.markRedFlushed(FINANCE, registrationKey, confirmation));
+                reject("IDEMPOTENCY_CONFLICT",
+                        () -> fixture.invoices.markRedFlushed(FINANCE, registrationKey, confirmation));
                 var flushed = fixture.invoices.markRedFlushed(FINANCE, fixture.key(), confirmation);
                 assertEquals("RED_FLUSHED", flushed.state());
                 assertEquals(registered, fixture.invoices.markRedFlushed(FINANCE, registrationKey, legacyRequest));

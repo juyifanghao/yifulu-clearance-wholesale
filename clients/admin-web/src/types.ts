@@ -462,6 +462,13 @@ export interface DashboardSummary {
   ordersCreated?: number;
   paidOrders?: number;
   paidGmvCents?: number;
+  netPaidCents?: number;
+  confirmedPaymentCents?: number;
+  pendingPayments?: number;
+  pendingRefunds?: number;
+  pendingInvoices?: number;
+  pendingRedFlushVerifications?: number;
+  reconciliationMismatches?: number;
   refundedCents?: number;
   generatedAt: string;
   windowStart: string;
@@ -644,8 +651,8 @@ export interface SupplierReconciliationReport {
     orderedQty: number;
     shippedQty: number;
     receivedQty: number;
-    estimatedShippedCostCents: number;
-    estimatedReceivedCostCents: number;
+    estimatedShippedCostCents: number | null;
+    estimatedReceivedCostCents: number | null;
     refundedOrderCount: number;
   };
   rows: SupplierReconciliationRow[];

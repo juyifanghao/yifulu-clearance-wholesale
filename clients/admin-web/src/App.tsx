@@ -15,10 +15,7 @@ import type {
   LiveUser,
   Merchant,
   Order,
-  PlatformInvoiceItem,
-  PlatformPaymentItem,
   PlatformPendingCounts,
-  PlatformRefundItem,
   PlatformSection,
   Product,
   ProductStatus,
@@ -35,7 +32,6 @@ import {
   Toasts,
   canSeeSection,
 } from "./components/ui";
-import { isInvoiceRedFlushRequired } from "./constants/domainLabels";
 import { classifyQueryError, type QueryErrorInfo } from "./utils/useRequestEpoch";
 
 const PlatformDashboard = lazy(() =>
@@ -324,7 +320,6 @@ export default function App() {
   );
   const [selectedMerchantId, setSelectedMerchantId] = useState<string>("");
   const [searchSeed, setSearchSeed] = useState<SearchSeed | null>(null);
-  const [pendingFinanceCount, setPendingFinanceCount] = useState<number>(0);
   const [nextCursors, setNextCursors] = useState<
     Partial<Record<PagedResourceKey, string | null>>
   >({});
@@ -389,7 +384,6 @@ export default function App() {
     setAfterSalesList([]);
     setDashboardSummary(null);
     setShopInfo(null);
-    setPendingFinanceCount(0);
     setNextCursors({});
     setLoadingMoreKey(null);
     setWorkspaceLoadError(null);
@@ -629,12 +623,6 @@ export default function App() {
     const canReadDashboard = isPlatform
       ? platformPerms.length > 0
       : isOwner || merchantPerms.length > 0;
-    const canReadFinance = isPlatform
-      ? hasAnyPermission(platformPerms, [
-          "platform.payment.verify",
-          "platform.reconciliation.read",
-        ])
-      : false;
     const canLoadShop =
       !isPlatform && Boolean(merchantId) && currentMerchant?.state === "ACTIVE";
 
@@ -692,9 +680,6 @@ export default function App() {
         afterSalesRes,
         dashboardRes,
         shopRes,
-        payBadgeRes,
-        refundBadgeRes,
-        invoiceBadgeRes,
       ] = await Promise.allSettled([
         canReadProducts
           ? api.loadProductsPage(scope, merchantId, merchants, canReadInventory)
@@ -714,15 +699,6 @@ export default function App() {
         canLoadShop && merchantId
           ? api.loadShop(merchantId)
           : Promise.resolve(null),
-        canReadFinance
-          ? api.query<PlatformPaymentItem>("payments", "platform")
-          : emptyPage<PlatformPaymentItem>(),
-        canReadFinance
-          ? api.query<PlatformRefundItem>("refunds", "platform")
-          : emptyPage<PlatformRefundItem>(),
-        canReadFinance
-          ? api.query<PlatformInvoiceItem>("invoices", "platform")
-          : emptyPage<PlatformInvoiceItem>(),
       ]);
 
       if (workspaceEpochRef.current !== reqEpoch) return;
@@ -737,33 +713,6 @@ export default function App() {
                 : m,
             )
           : merchants;
-
-      if (canReadFinance) {
-        const pCount =
-          payBadgeRes.status === "fulfilled"
-            ? payBadgeRes.value.items.filter((p) => p.state === "PENDING")
-                .length
-            : 0;
-        const rCount =
-          refundBadgeRes.status === "fulfilled"
-            ? refundBadgeRes.value.items.filter(
-                (r) =>
-                  r.state === "REQUESTED" ||
-                  r.state === "EXECUTING" ||
-                  r.state === "UNKNOWN" ||
-                  r.state === "ABNORMAL",
-              ).length
-            : 0;
-        const iCount =
-          invoiceBadgeRes.status === "fulfilled"
-            ? invoiceBadgeRes.value.items.filter(
-                (inv) =>
-                  inv.state === "REQUESTED" ||
-                  isInvoiceRedFlushRequired(inv.state),
-              ).length
-            : 0;
-        setPendingFinanceCount(pCount + rCount + iCount);
-      }
 
       setMerchantList(effectiveMerchants);
       setProducts(
@@ -809,9 +758,6 @@ export default function App() {
         quotesRes,
         afterSalesRes,
         dashboardRes,
-        ...(canReadFinance
-          ? [payBadgeRes, refundBadgeRes, invoiceBadgeRes]
-          : []),
       ];
       const unexpectedFailure = candidateFailures.find(
         (result): result is PromiseRejectedResult =>
@@ -1105,43 +1051,6 @@ export default function App() {
         })
         .catch(() => undefined);
     }
-    if (
-      hasAnyPermission(perms, [
-        "platform.payment.verify",
-        "platform.reconciliation.read",
-      ])
-    ) {
-      void Promise.allSettled([
-        api.query<PlatformPaymentItem>("payments", "platform"),
-        api.query<PlatformRefundItem>("refunds", "platform"),
-        api.query<PlatformInvoiceItem>("invoices", "platform"),
-      ]).then(([pRes, rRes, iRes]) => {
-        if (workspaceEpochRef.current !== reqEpoch) return;
-        const pCount =
-          pRes.status === "fulfilled"
-            ? pRes.value.items.filter((p) => p.state === "PENDING").length
-            : 0;
-        const rCount =
-          rRes.status === "fulfilled"
-            ? rRes.value.items.filter(
-                (r) =>
-                  r.state === "REQUESTED" ||
-                  r.state === "EXECUTING" ||
-                  r.state === "UNKNOWN" ||
-                  r.state === "ABNORMAL",
-              ).length
-            : 0;
-        const iCount =
-          iRes.status === "fulfilled"
-            ? iRes.value.items.filter(
-                (inv) =>
-                  inv.state === "REQUESTED" ||
-                  isInvoiceRedFlushRequired(inv.state),
-              ).length
-            : 0;
-        setPendingFinanceCount(pCount + rCount + iCount);
-      });
-    }
     if (perms.length > 0) {
       void api
         .loadDashboard("platform", undefined, dashboardWindow)
@@ -1149,7 +1058,9 @@ export default function App() {
           if (workspaceEpochRef.current !== reqEpoch) return;
           setDashboardSummary(summary);
         })
-        .catch(() => undefined);
+        .catch(() => {
+          if (workspaceEpochRef.current === reqEpoch) setDashboardSummary(null);
+        });
     }
   }, [liveUser, merchantList, dashboardWindow]);
 
@@ -1559,6 +1470,7 @@ export default function App() {
     else if (section === "finance" && isPlatform)
       page = (
         <PlatformFinancePage
+          key={JSON.stringify([liveUser?.id, permissions])}
           merchants={enrichedMerchants}
           orders={orderList}
           permissions={permissions}
@@ -1627,7 +1539,10 @@ export default function App() {
             : afterSalesList.filter(
                 (a) => a.status === "平台介入" || a.rawState === "DISPUTED",
               ).length,
-        finance: api.isLive() ? pendingFinanceCount : 2,
+        finance: api.isLive()
+          ? (dashboardSummary?.pendingPayments ?? 0) + (dashboardSummary?.pendingRefunds ?? 0)
+            + (dashboardSummary?.pendingInvoices ?? 0)
+          : 2,
       };
       return (
         <Shell
@@ -1704,7 +1619,6 @@ export default function App() {
     liveUser,
     currentMerchant,
     searchSeed,
-    pendingFinanceCount,
     nextCursors,
     loadingMoreKey,
     workspaceLoadError,

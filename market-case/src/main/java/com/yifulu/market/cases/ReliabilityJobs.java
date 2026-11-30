@@ -27,20 +27,24 @@ public final class ReliabilityJobs {
         this.payments = payments;
         this.beforeDelivery = beforeDelivery;
     }
-    private String dispatchCursor = null;
     public synchronized int dispatch() {
-        var page = caseSupport.uow.readOnly(
-                tx -> tx.query(OutboxEvent.class, new Repository.Query(null, null, "NEW", dispatchCursor, 100)));
-        dispatchCursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
-        var ids = page.stream().filter(e -> !e.nextAttemptAt().isAfter(caseSupport.now())).map(OutboxEvent::id)
-                .toList();
+        var now = caseSupport.now();
+        var ids = new ArrayList<String>();
+        for (String state : List.of("NEW", "DEAD")) {
+            // DEAD belongs to the local transactional inbox/outbox only. Its retry cannot call a channel.
+            var rows = JobScan.due(caseSupport.uow, OutboxEvent.class, state, now, OutboxEvent::nextAttemptAt,
+                    state.equals("NEW") ? 100 : 10, 500);
+            rows.forEach(row -> ids.add(row.id()));
+        }
         int delivered = 0;
         for (String id : ids) {
+            JobProgress.advanced();
             try {
-                caseSupport.uow.transact(tx -> {
+                boolean sent = caseSupport.uow.transact(tx -> {
                     var outboxEvent = tx.getForUpdate(OutboxEvent.class, id);
-                    if (!outboxEvent.state().equals("NEW") || outboxEvent.nextAttemptAt().isAfter(caseSupport.now()))
-                        return null;
+                    if (!Set.of("NEW", "DEAD").contains(outboxEvent.state())
+                            || outboxEvent.nextAttemptAt().isAfter(caseSupport.now()))
+                        return false;
                     beforeDelivery.accept(outboxEvent);
                     var recipients = new TreeSet<String>();
                     String buyer = outboxEvent.payload().getOrDefault("ownerId", "");
@@ -59,15 +63,16 @@ public final class ReliabilityJobs {
                     if (wechatShipping != null)
                         wechatShipping.enqueueFromOutbox(tx, outboxEvent);
                     tx.save(outboxEvent.sent(), outboxEvent.version());
-                    return null;
+                    return true;
                 });
-                delivered++;
+                if (sent)
+                    delivered++;
             } catch (RuntimeException error) {
                 caseSupport.log.error("job.outbox.delivery_failed", Map.of("outboxEventId", id), error);
                 try {
                     caseSupport.uow.transact(tx -> {
                         var e = tx.getForUpdate(OutboxEvent.class, id);
-                        if (e.state().equals("NEW"))
+                        if (Set.of("NEW", "DEAD").contains(e.state()) && !e.nextAttemptAt().isAfter(caseSupport.now()))
                             tx.save(e.failed(caseSupport.now()), e.version());
                         return null;
                     });
@@ -86,9 +91,11 @@ public final class ReliabilityJobs {
                 final String after = cursor;
                 var page = caseSupport.uow.readOnly(tx -> tx.query(TradeOrder.class,
                         new Repository.Query(null, null, targetState, after, 100)));
+                JobProgress.advanced();
                 var ids = page.stream().filter(tradeOrder -> caseSupport.now().isAfter(tradeOrder.expiresAt()))
                         .map(TradeOrder::id).toList();
                 for (String id : ids) {
+                    JobProgress.advanced();
                     try {
                         boolean did = caseSupport.uow.transact(tx -> {
                             var order = tx.getForUpdate(TradeOrder.class, id);
@@ -140,12 +147,14 @@ public final class ReliabilityJobs {
             final String after = afterId;
             var page = caseSupport.uow.readOnly(
                     tx -> tx.query(AfterSalesCase.class, new Repository.Query(null, null, targetState, after, 100)));
+            JobProgress.advanced();
             var ids = page.stream()
                     .filter(afterSalesCase -> afterSalesCase.windowExpired(caseSupport.now()))
                     .map(AfterSalesCase::id)
                     .toList();
             for (String id : ids)
                 try {
+                    JobProgress.advanced();
                     caseSupport.uow.transact(tx -> {
                         var peek = tx.get(AfterSalesCase.class, id);
                         var order = tx.getForUpdate(TradeOrder.class, peek.orderId());

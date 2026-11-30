@@ -110,7 +110,7 @@ final class SpecialModels {
             .build();
 
     static final ResponseShape METRICS = fields()
-            .add(TEXT, "ordersCreated paidOrders paidGmvCents refundedCents")
+            .add(TEXT, "ordersCreated paidOrders paidGmvCents refundedCents netPaidCents confirmedPaymentCents")
             .build();
 
     static final ResponseShape DASHBOARD = fields()
@@ -120,7 +120,7 @@ final class SpecialModels {
             .add(dictionary(fields().add(INTEGER, "paidOrders paidGmvCents").build()), "paidByDay")
             .add(dictionary(INTEGER), "ordersByState")
             .add(INTEGER,
-                    "ordersCreated paidOrders paidGmvCents refundedCents pendingPaymentOrders pendingMerchantReviews activeMerchants suspendedMerchants pendingListingReviews pendingClearanceReviews pendingWholesaleReviews publishedClearanceListings publishedWholesaleListings suspendedListings pendingBankVouchers closingOrders paymentExceptions disputedAfterSales pendingRefunds reconciliationMismatches publishedListings pendingListings lowStockItems pendingShipments pendingQuotes pendingAppointments pendingAfterSales")
+                    "ordersCreated paidOrders paidGmvCents refundedCents netPaidCents confirmedPaymentCents pendingPayments pendingInvoices pendingRedFlushVerifications pendingPaymentOrders pendingMerchantReviews activeMerchants suspendedMerchants pendingListingReviews pendingClearanceReviews pendingWholesaleReviews publishedClearanceListings publishedWholesaleListings suspendedListings pendingBankVouchers closingOrders paymentExceptions disputedAfterSales pendingRefunds reconciliationMismatches publishedListings pendingListings lowStockItems pendingShipments pendingQuotes pendingAppointments pendingAfterSales")
             .build();
 
     static final ResponseShape REPORT_LINE = fields()
@@ -134,7 +134,8 @@ final class SpecialModels {
 
     static final ResponseShape REPORT_TOTAL = fields()
             .add(INTEGER,
-                    "rowCount orderedQty shippedQty receivedQty refundedQty netShippedQty netReceivedQty pendingAttributionQty pendingUnshippedQty shippableQty estimatedShippedCostCents estimatedReceivedCostCents refundedOrderCount")
+                    "rowCount orderedQty shippedQty receivedQty refundedQty netShippedQty netReceivedQty pendingAttributionQty pendingUnshippedQty shippableQty refundedOrderCount")
+            .add(INTEGER.nullable(), "estimatedShippedCostCents estimatedReceivedCostCents")
             .build();
 
     static final ResponseShape REPORT = fields()

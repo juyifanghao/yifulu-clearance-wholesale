@@ -22,7 +22,8 @@ class PeriodReconciliationTest {
             assertEquals("PAYMENT_EXCEPTION", f.get(TradeOrder.class, order.id()).state());
             var statement = new Reconcile(order.merchantId(), "closed-day-statement",
                     List.of(new StatementRow(paid.providerTradeNo(), paid.amountCents(), 0, "PAYMENT", "TEST",
-                            paid.payeeRef(), null, paid.paidAt())), start, end, "TEST", paid.payeeRef());
+                            paid.payeeRef(), null, paid.paidAt())),
+                    start, end, "TEST", paid.payeeRef());
             f.time.add(86400);
             var before = f.reconciliation.reconcile(FINANCE, f.key(), statement);
             assertFalse(before.mismatches().isEmpty());

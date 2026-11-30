@@ -159,7 +159,8 @@ public record InvoiceRequest(
                 "ISSUED", number.strip(), fileId.strip(), financeUserId, now, "",
                 redFlushReason, redFlushInvoiceNo, redFlushEvidenceId, redFlushedBy, redFlushedAt, createdAt, now,
                 recordDocument(new TaxInvoiceDocument(number.strip(), number.strip(), fileId.strip(), amountCents,
-                        financeUserId, now, null, null)), tracksDocumentsFromCreation);
+                        financeUserId, now, null, null)),
+                tracksDocumentsFromCreation);
     }
 
     public InvoiceRequest reject(String reason, Instant now) {
@@ -169,7 +170,8 @@ public record InvoiceRequest(
                 id, version + 1, ownerId, merchantId, orderId, amountCents,
                 invoiceType, buyerKind, title, taxId, email, bankName, bankAccount, registerAddress, registerPhone,
                 "REJECTED", "", "", "", null, reason.strip(),
-                redFlushReason, redFlushInvoiceNo, redFlushEvidenceId, redFlushedBy, redFlushedAt, createdAt, now, history, tracksDocumentsFromCreation);
+                redFlushReason, redFlushInvoiceNo, redFlushEvidenceId, redFlushedBy, redFlushedAt, createdAt, now,
+                history, tracksDocumentsFromCreation);
     }
 
     public InvoiceRequest requireRedFlush(String reason, Instant now) {
@@ -203,8 +205,9 @@ public record InvoiceRequest(
 
     private List<TaxInvoiceDocument> recordDocument(TaxInvoiceDocument entry) {
         var documents = new ArrayList<>(history);
-        documents.removeIf(doc -> doc.number().equals(entry.number()) && doc.blueInvoiceNo().equals(entry.blueInvoiceNo())
-                && doc.registeredAt().equals(entry.registeredAt()));
+        documents.removeIf(
+                doc -> doc.number().equals(entry.number()) && doc.blueInvoiceNo().equals(entry.blueInvoiceNo())
+                        && doc.registeredAt().equals(entry.registeredAt()));
         documents.add(entry);
         return documents;
     }
@@ -238,6 +241,7 @@ public record InvoiceRequest(
                 id, version + 1, ownerId, merchantId, orderId, amountCents,
                 invoiceType, buyerKind, title, taxId, email, bankName, bankAccount, registerAddress, registerPhone,
                 nextState, invoiceNo, evidenceId, issuedBy, issuedAt, rejectReason, redFlushReason, redNo.strip(),
-                normalizedFile, registeredBy, registeredAt, createdAt, now, recordDocument(document), tracksDocumentsFromCreation);
+                normalizedFile, registeredBy, registeredAt, createdAt, now, recordDocument(document),
+                tracksDocumentsFromCreation);
     }
 }

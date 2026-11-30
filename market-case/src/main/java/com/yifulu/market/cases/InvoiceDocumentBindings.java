@@ -131,9 +131,11 @@ final class InvoiceDocumentBindings {
                 .distinct().map(id -> tx.find(Evidence.class, id)).flatMap(Optional::stream).toList();
         var owners = deliveredOwners(tx, codec, files);
         var visible = documents.stream().map(doc -> doc.evidenceId().isBlank()
-                || current.id().equals(owners.get(doc.evidenceId())) ? doc
-                : new TaxInvoiceDocument(doc.number(), doc.blueInvoiceNo(), "", doc.amountCents(),
-                        doc.registeredBy(), doc.registeredAt(), doc.verifiedBy(), doc.verifiedAt())).toList();
+                || current.id().equals(owners.get(doc.evidenceId()))
+                        ? doc
+                        : new TaxInvoiceDocument(doc.number(), doc.blueInvoiceNo(), "", doc.amountCents(),
+                                doc.registeredBy(), doc.registeredAt(), doc.verifiedBy(), doc.verifiedAt()))
+                .toList();
         return current.withHistoricalDocuments(visible);
     }
 
@@ -146,7 +148,8 @@ final class InvoiceDocumentBindings {
         return invoice.history().stream().filter(doc -> doc.isRed() && doc.number().equals(invoice.redFlushInvoiceNo())
                 && doc.blueInvoiceNo().equals(invoice.invoiceNo()) && doc.registeredAt().equals(invoice.redFlushedAt()))
                 .findFirst().orElseGet(() -> new TaxInvoiceDocument(invoice.redFlushInvoiceNo(), invoice.invoiceNo(),
-                        invoice.redFlushEvidenceId(), null, invoice.redFlushedBy(), invoice.redFlushedAt(), null, null));
+                        invoice.redFlushEvidenceId(), null, invoice.redFlushedBy(), invoice.redFlushedAt(), null,
+                        null));
     }
 
     private static boolean sameRegistration(TaxInvoiceDocument left, TaxInvoiceDocument right) {
@@ -187,7 +190,8 @@ final class InvoiceDocumentBindings {
             Consumer<Binding> visitor) {
         if (!fileId.isBlank())
             tx.find(Evidence.class, fileId).filter(file -> "INVOICE".equals(file.purpose())
-                    && file.ownerId().equals(registeredBy)).ifPresent(file -> visitor.accept(new Binding(invoiceId, file)));
+                    && file.ownerId().equals(registeredBy))
+                    .ifPresent(file -> visitor.accept(new Binding(invoiceId, file)));
     }
 
     private static <T extends Aggregate> void scan(ReadRepository tx, Class<T> type, Consumer<T> visitor) {
@@ -199,5 +203,6 @@ final class InvoiceDocumentBindings {
         } while (cursor != null);
     }
 
-    private InvoiceDocumentBindings() {}
+    private InvoiceDocumentBindings() {
+    }
 }
