@@ -104,6 +104,17 @@ def executed_ids(directory):
     return passed
 
 
+DOC_ONLY_KEYS = {"title", "description", "example", "examples", "x-apifox-enum", "x-apifox-orders"}
+
+
+def structural_shape(node):
+    if isinstance(node, dict):
+        return {k: structural_shape(v) for k, v in node.items() if k not in DOC_ONLY_KEYS}
+    if isinstance(node, list):
+        return [structural_shape(item) for item in node]
+    return node
+
+
 def check_model(row, operation, definitions, inventory):
     models = row["allowed_models"].split("|")
     responses = operation["responses"]
@@ -124,8 +135,8 @@ def check_model(row, operation, definitions, inventory):
         require(set(models) <= allowed and set(models) <= definitions.keys(), f"Unknown model for {row['view']}: {models}")
         if inventory is not None:
             # The router can return either wire DTO or an inline enriched map before encoding the envelope.
-            actual = inventory["views"][row["view"]][row["kind"]]
-            declared = [definitions[m] if m.startswith("Enriched") else {"$ref": "#/components/schemas/" + m}
+            actual = [structural_shape(v) for v in inventory["views"][row["view"]][row["kind"]]]
+            declared = [structural_shape(definitions[m]) if m.startswith("Enriched") else {"$ref": "#/components/schemas/" + m}
                         for m in models]
             require({json.dumps(v, sort_keys=True) for v in actual} == {json.dumps(v, sort_keys=True) for v in declared},
                     f"Per-view runtime projection mismatch: {row['kind']} {row['view']}")
@@ -137,12 +148,13 @@ def check_model(row, operation, definitions, inventory):
                 f"Expected inline schema at {row['path']}")
 
     if inventory is not None and row["kind"] == "special":
-        runtime = inventory["special"][row["method"] + " " + row["path"]]
+        runtime = structural_shape(inventory["special"][row["method"] + " " + row["path"]])
+        clean_data = structural_shape(data)
         if row["path"] == "/api/wechat/close":
             # ApiSchemaExporter retains the published oneOf for these two disjoint line models.
-            require("oneOf" in data and runtime == {"anyOf": data["oneOf"]}, "Close response variants differ")
+            require("oneOf" in clean_data and runtime == {"anyOf": clean_data["oneOf"]}, "Close response variants differ")
         else:
-            require(runtime == data, f"Dedicated shape drift: {row['path']}")
+            require(runtime == clean_data, f"Dedicated shape drift: {row['path']}")
 
 
 def check(reports, classes):
