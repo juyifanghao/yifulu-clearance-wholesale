@@ -92,7 +92,7 @@ public final class CatalogProjectionRebuild {
         connection.setTransactionIsolation(Connection.TRANSACTION_REPEATABLE_READ);
         connection.setReadOnly(!repair);
         connection.setAutoCommit(false);
-        boolean safeToRestore = true;
+        boolean transactionEnded = false;
         Throwable failure = null;
         try {
             var job = new CatalogProjectionRebuild(connection, snapshots);
@@ -100,6 +100,7 @@ public final class CatalogProjectionRebuild {
                 boolean completed = ready(connection, true);
                 if (pendingOnly && completed) {
                     connection.commit();
+                    transactionEnded = true;
                     return new Report(0, 0, 0, 0);
                 }
                 job.lockSources();
@@ -111,25 +112,26 @@ public final class CatalogProjectionRebuild {
                 }
             }
             connection.commit();
+            transactionEnded = true;
             return result;
         } catch (SQLException | RuntimeException | Error e) {
             failure = e;
             try {
                 connection.rollback();
-            } catch (SQLException | RuntimeException rollback) {
-                safeToRestore = false;
+                transactionEnded = true;
+            } catch (SQLException | RuntimeException | Error rollback) {
                 e.addSuppressed(rollback);
                 try {
                     connection.abort(Runnable::run);
                     // Release the pool handle after the physical connection is dead.
                     connection.close();
-                } catch (SQLException | RuntimeException abort) {
+                } catch (SQLException | RuntimeException | Error abort) {
                     e.addSuppressed(abort);
                 }
             }
             throw e;
         } finally {
-            if (safeToRestore) {
+            if (transactionEnded) {
                 try {
                     connection.setAutoCommit(autoCommit);
                     connection.setReadOnly(readOnly);
