@@ -2502,6 +2502,18 @@ async function main() {
         });
         await finPage.getByRole("button", { name: /财务与对账/ }).click();
         await finPage.getByRole("button", { name: /微信发货同步/ }).click();
+        // This finance page was opened for bank verification before this package existed.
+        const [shippingList] = await Promise.all([
+          finPage.waitForResponse((response) => {
+            const url = new URL(response.url());
+            return url.pathname === "/api/query" && url.searchParams.get("view") === "wechatShipping";
+          }, { timeout: 8000 }),
+          finPage.getByRole("button", { name: "刷新账单" }).click(),
+        ]);
+        assert.strictEqual(shippingList.status(), 200);
+        const pageData = (await shippingList.json()).data;
+        const listedReceipt = pageData.items.find((item) => item.id === syncId);
+        assert.deepStrictEqual(listedReceipt, receipt, "财务列表与包裹详情必须展示同一回执");
         await finPage
           .locator(".finance-sandbox-banner")
           .waitFor({ timeout: 8000 });

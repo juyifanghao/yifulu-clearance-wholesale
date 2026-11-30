@@ -106,8 +106,14 @@ class EvidencePublicationIT {
         return new EvidenceCases(support(new JdbcUnitOfWork(factory, codec)), new LocalBlobStore(files));
     }
 
-    private static ScalarRequests.EvidenceUpload image(String purpose) {
-        return new ScalarRequests.EvidenceUpload("image/png", Base64.getEncoder().encodeToString(PNG), purpose);
+    private static ScalarRequests.EvidenceUpload paymentImage() {
+        return new ScalarRequests.EvidenceUpload("image/png", Base64.getEncoder().encodeToString(PNG), "PAYMENT");
+    }
+
+    private static ScalarRequests.EvidenceUpload invoicePdf() {
+        byte[] contents = "%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n"
+                .getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        return new ScalarRequests.EvidenceUpload("application/pdf", Base64.getEncoder().encodeToString(contents), "INVOICE");
     }
 
     private static ScalarRequests.EvidenceUpload otherPaymentImage() {
@@ -132,14 +138,15 @@ class EvidencePublicationIT {
         }
     }
 
-    private Rows assertPublished(Evidence result, String purpose) throws Exception {
+    private Rows assertPublished(Evidence result, ScalarRequests.EvidenceUpload request) throws Exception {
+        byte[] expectedBytes = Base64.getDecoder().decode(request.base64());
         Rows rows = committed();
         assertEquals(List.of(result), rows.evidence());
         assertEquals(actor.userId(), result.ownerId());
-        assertEquals(purpose, result.purpose());
-        assertEquals("image/png", result.mediaType());
-        assertEquals(PNG.length, result.sizeBytes());
-        assertEquals(security.hashBytes(PNG), result.sha256());
+        assertEquals(request.purpose(), result.purpose());
+        assertEquals(request.mediaType(), result.mediaType());
+        assertEquals(expectedBytes.length, result.sizeBytes());
+        assertEquals(security.hashBytes(expectedBytes), result.sha256());
         assertEquals(1, rows.receipts().size());
         var receipt = rows.receipts().get(0);
         assertEquals(security.hash(actor.userId() + "\n" + COMMAND + "\n" + KEY), receipt.id());
@@ -153,14 +160,14 @@ class EvidencePublicationIT {
         assertEquals(actor.userId(), audit.ownerId());
         assertEquals(security.hash(KEY), audit.requestKey());
         assertEquals(List.of(files.resolve(result.storageKey())), storedFiles(), "Unexpected private evidence files");
-        assertArrayEquals(PNG, uploads.readBlob(result));
+        assertArrayEquals(expectedBytes, uploads.readBlob(result));
         return rows;
     }
 
     @Test
     void committedFileSurvivesLostAcknowledgementAndUnavailableReadback() throws Exception {
         var fault = new CommitFault(Failure.LOST_ACK);
-        var command = image("PAYMENT");
+        var command = paymentImage();
         assertThrows(RuntimeException.class, () -> uploader(fault).upload(actor, KEY, command));
         assertTrue(fault.fired.get(), "The Evidence transaction must have actually committed");
         // A corrected implementation may conservatively retain the file without any recovery query.
@@ -168,25 +175,25 @@ class EvidencePublicationIT {
         var rows = committed();
         assertEquals(1, rows.evidence().size());
         var original = rows.evidence().get(0);
-        assertPublished(original, "PAYMENT");
+        assertPublished(original, paymentImage());
         assertEquals(original, uploads.upload(actor, KEY, command));
-        assertEquals(rows, assertPublished(original, "PAYMENT"), "Replay must preserve the original audit and receipt");
+        assertEquals(rows, assertPublished(original, paymentImage()), "Replay must preserve the original audit and receipt");
     }
 
     @Test
     void deadlockRetriesEvidenceTransactionOnceWithoutOrphanOrDuplicateAudit() throws Exception {
         var fault = new CommitFault(Failure.DEADLOCK);
-        var result = uploader(fault).upload(actor, KEY, image("PAYMENT"));
+        var result = uploader(fault).upload(actor, KEY, paymentImage());
         assertTrue(fault.fired.get());
         assertEquals(2, fault.publicationAttempts.get());
-        assertPublished(result, "PAYMENT");
+        assertPublished(result, paymentImage());
         assertEquals(fault.firstEvidenceId, result.id(), "Transaction retry changed the published evidence ID");
     }
 
     @Test
     void definiteRollbackRemovesThePublishedFile() throws Exception {
         var fault = new CommitFault(Failure.ROLLBACK);
-        assertThrows(RuntimeException.class, () -> uploader(fault).upload(actor, KEY, image("PAYMENT")));
+        assertThrows(RuntimeException.class, () -> uploader(fault).upload(actor, KEY, paymentImage()));
         assertTrue(fault.fired.get(), "The rejected transaction reached its commit boundary");
         assertEquals(new Rows(List.of(), List.of(), List.of()), committed());
         assertEquals(List.of(), storedFiles(), "An unambiguously rolled back upload left private bytes behind");
@@ -194,7 +201,7 @@ class EvidencePublicationIT {
 
     @Test
     void simultaneousIdenticalUploadsConvergeOnOneOriginalPublication() throws Exception {
-        assertPublicationRace(image("PAYMENT"), false);
+        assertPublicationRace(paymentImage(), false);
     }
 
     @Test
@@ -209,7 +216,7 @@ class EvidencePublicationIT {
         var loser = new PublishedFileGate();
         var pool = Executors.newFixedThreadPool(2);
         try {
-            var first = pool.submit(() -> winner.client().upload(actor, KEY, image("PAYMENT")));
+            var first = pool.submit(() -> winner.client().upload(actor, KEY, paymentImage()));
             var second = pool.submit(() -> loser.client().upload(actor, KEY, secondCommand));
             Path winningPath = winner.awaitFile();
             Path losingPath = loser.awaitFile();
@@ -231,7 +238,7 @@ class EvidencePublicationIT {
             } else {
                 assertEquals(result, second.get(20, TimeUnit.SECONDS));
             }
-            assertEquals(original, assertPublished(result, "PAYMENT"));
+            assertEquals(original, assertPublished(result, paymentImage()));
             assertFalse(Files.exists(losingPath));
         } finally {
             winner.resume.countDown();
@@ -282,25 +289,25 @@ class EvidencePublicationIT {
 
     @Test
     void conflictingPayloadCannotReplaceFileOrAudit() throws Exception {
-        var original = uploads.upload(actor, KEY, image("PAYMENT"));
-        var rows = assertPublished(original, "PAYMENT");
+        var original = uploads.upload(actor, KEY, paymentImage());
+        var rows = assertPublished(original, paymentImage());
         // Same purpose and media type, different synthetic one-pixel image.
         var conflict = otherPaymentImage();
         assertEquals("IDEMPOTENCY_CONFLICT",
                 assertThrows(BusinessException.class, () -> uploads.upload(actor, KEY, conflict)).code());
-        assertEquals(rows, assertPublished(original, "PAYMENT"));
+        assertEquals(rows, assertPublished(original, paymentImage()));
     }
 
     @Test
     void revokedFinancePermissionRejectsInvoiceReplay() throws Exception {
         var administrator = grantFinance();
-        var invoice = image("INVOICE");
+        var invoice = invoicePdf();
         var original = uploads.upload(actor, KEY, invoice);
-        var rows = assertPublished(original, "INVOICE");
+        var rows = assertPublished(original, invoice);
         identity.grant(administrator, "revoke-finance", new ScalarRequests.RoleChange(actor.userId(), Set.of()));
         assertEquals("FORBIDDEN",
                 assertThrows(BusinessException.class, () -> uploads.upload(actor, KEY, invoice)).code());
-        assertEquals(rows, assertPublished(original, "INVOICE"));
+        assertEquals(rows, assertPublished(original, invoice));
     }
 
     @Test
@@ -321,8 +328,9 @@ class EvidencePublicationIT {
         var gate = new PublishedFileGate();
         var pool = Executors.newSingleThreadExecutor();
         try {
-            var upload = pool.submit(() -> gate.client().upload(actor, KEY, image("INVOICE")));
-            assertArrayEquals(PNG, Files.readAllBytes(gate.awaitFile()));
+            var invoice = invoicePdf();
+            var upload = pool.submit(() -> gate.client().upload(actor, KEY, invoice));
+            assertArrayEquals(Base64.getDecoder().decode(invoice.base64()), Files.readAllBytes(gate.awaitFile()));
             revoke.run();
             gate.resume.countDown();
             var denied = assertThrows(ExecutionException.class, () -> upload.get(20, TimeUnit.SECONDS));
@@ -358,7 +366,7 @@ class EvidencePublicationIT {
         var editor = new AuthorizationCases(support(new JdbcUnitOfWork(editConnections, codec)));
         var pool = Executors.newSingleThreadExecutor();
         try {
-            var invoice = image("INVOICE");
+            var invoice = invoicePdf();
             var upload = pool.submit(() -> client.upload(actor, KEY, invoice));
             assertTrue(beforeCommit.await(20, TimeUnit.SECONDS), "Invoice write did not reach commit");
             // The real role UPDATE must encounter the upload's lock. MySQL 1205 is positive evidence
@@ -370,10 +378,10 @@ class EvidencePublicationIT {
             allowCommit.countDown();
             var original = upload.get(20, TimeUnit.SECONDS);
             revokeInvoicePermission(editor, grant);
-            var persisted = assertPublished(original, "INVOICE");
+            var persisted = assertPublished(original, invoice);
             assertEquals("FORBIDDEN",
                     assertThrows(BusinessException.class, () -> uploads.upload(actor, KEY, invoice)).code());
-            assertEquals(persisted, assertPublished(original, "INVOICE"));
+            assertEquals(persisted, assertPublished(original, invoice));
         } finally {
             allowCommit.countDown();
             pool.shutdownNow();
