@@ -2,7 +2,7 @@ package com.yifulu.market.verification;
 
 import com.yifulu.market.domain.merchant.model.aggregate.PickupPoint;
 import java.time.Instant;
-import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
@@ -20,9 +20,12 @@ class PickupCountIT {
                 }
                 return null;
             });
-            var page = new HashSet<>(Set.of("page", "other"));
-            for (int i = 0; i < 200; i++)
+            var page = new LinkedHashSet<String>();
+            page.add("page");
+            // JDBC binds IDs in iteration order, 200 per statement.
+            for (int i = 1; i < 200; i++)
                 page.add("missing-" + i);
+            page.add("other");
             f.db.readOnly(tx -> {
                 assertEquals(Map.of(), tx.countByMerchant(PickupPoint.class, Set.of(), "ACTIVE"));
                 assertEquals(Map.of("page", 2L, "other", 1L), tx.countByMerchant(PickupPoint.class, page, "ACTIVE"));
