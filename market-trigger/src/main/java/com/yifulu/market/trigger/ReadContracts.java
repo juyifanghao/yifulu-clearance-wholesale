@@ -172,7 +172,8 @@ public final class ReadContracts {
         if (!buyer) {
             columns.add(dictionary(dictionary(INTEGER)),
                     "_refundSourceOptions _historicalShipmentOptions _historicalShipmentEvidenceOptions");
-            var stockReview = fields().add(TEXT, "stockId saleMode").add(INTEGER, "version onHand reserved releaseLimit")
+            var stockReview = fields().add(TEXT, "stockId saleMode")
+                    .add(INTEGER, "version onHand reserved releaseLimit")
                     .add(FLAG, "countRequired").add(TEXTS, "pendingOrders").build();
             columns.add(dictionary(stockReview), "_legacyStockReviews");
         }

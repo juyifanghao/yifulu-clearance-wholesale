@@ -12,6 +12,16 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class LegacyStockIdentityIT {
     @Test
+    void originalAfterHistoricalResale() throws Exception {
+        IsolatedFulfillmentDatabase.verify(LegacyStockIdentityTest::originalAfterResale);
+    }
+
+    @Test
+    void splitHistoricalCreditAndSeparateIntakes() throws Exception {
+        IsolatedFulfillmentDatabase.verify(LegacyStockIdentityTest::splitCredit);
+    }
+
+    @Test
     void inspectedResaleReturnPreservesOriginalTag() throws Exception {
         IsolatedFulfillmentDatabase.verify(LegacyStockIdentityTest::resaleReturn);
     }
@@ -59,7 +69,8 @@ class LegacyStockIdentityIT {
                     }
                 });
                 assertEquals(0, count.get(30, TimeUnit.SECONDS).available());
-                assertTrue(Set.of("PUBLISHED", "CONTENT_VERSION_CONFLICT").contains(approval.get(30, TimeUnit.SECONDS)));
+                assertTrue(
+                        Set.of("PUBLISHED", "CONTENT_VERSION_CONFLICT").contains(approval.get(30, TimeUnit.SECONDS)));
                 assertEquals("SUSPENDED", f.get(Listing.class, lot.id()).state());
                 assertTrue(shelf.stock().conditionReviewPending());
                 assertEquals(1, shelf.stock().onHand());

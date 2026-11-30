@@ -523,7 +523,8 @@ class CommandActorMatrixTest {
             String photo = LegacyClearanceRestockTest.photo(s.f, 93);
             var shortage = s.f.inventory.recordLegacyStocktake(SUPPORT, s.f.key(),
                     new RecordLegacyStocktake(stock.id(), stock.version(), 0, photo, "原批次盘亏"));
-            var receipt = s.write(SUPPORT, "evidence.upload", new EvidenceUpload("application/pdf", PDF, "WAREHOUSE_RECEIPT"),
+            var receipt = s.write(SUPPORT, "evidence.upload",
+                    new EvidenceUpload("application/pdf", PDF, "WAREHOUSE_RECEIPT"),
                     Map.of("ownerId", SUPPORT.userId(), "purpose", "WAREHOUSE_RECEIPT", "mediaType", "application/pdf"),
                     "FORBIDDEN");
             String documentId = (String) receipt.get("id");

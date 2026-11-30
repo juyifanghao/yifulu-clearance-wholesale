@@ -12,7 +12,8 @@ public record AfterSalesCase(String id, long version, String ownerId, String mer
         String state, String decisionReason, String returnCarrier, String returnTracking,
         Instant createdAt, Instant reviewDeadline, List<TimelineEntry> timeline,
         RefundTarget refundTarget, boolean legacyRestockSource, ParcelRefundFact parcelRefundFact,
-        Map<String, Map<String, Integer>> reviewedParcels, Map<String, Integer> settledUnshippedByLine) implements Aggregate {
+        Map<String, Map<String, Integer>> reviewedParcels,
+        Map<String, Integer> settledUnshippedByLine) implements Aggregate {
     /** Scope observed under the order lock at settlement. A missing fact denotes an older writer. */
     public record ParcelRefundFact(Instant occurredAt, Map<String, Integer> inTransit,
             Map<String, Set<String>> outstandingByLine, Set<String> unordered,
@@ -109,8 +110,9 @@ public record AfterSalesCase(String id, long version, String ownerId, String mer
     public AfterSalesCase {
         reviewedParcels = immutableQuantities(reviewedParcels);
         settledUnshippedByLine = settledUnshippedByLine == null ? Map.of() : Map.copyOf(settledUnshippedByLine);
-        settledUnshippedByLine.forEach((line, qty) -> require(qty > 0 && qty <= allocation.quantities().getOrDefault(line, 0),
-                "INVALID_REFUND_ALLOCATION"));
+        settledUnshippedByLine
+                .forEach((line, qty) -> require(qty > 0 && qty <= allocation.quantities().getOrDefault(line, 0),
+                        "INVALID_REFUND_ALLOCATION"));
         require(Set.of("REFUND_ONLY", "RETURN_REFUND").contains(type), "INVALID_AFTERSALES_TYPE");
         Checks.text(reason, "AFTERSALES_REASON", 1000);
         evidenceIds = List.copyOf(evidenceIds);

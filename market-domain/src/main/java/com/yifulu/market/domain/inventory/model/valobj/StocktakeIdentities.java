@@ -6,7 +6,8 @@ import static com.yifulu.market.types.BusinessException.require;
 /** Quantity-only sales cannot identify a serial. Each departure bounds the surviving members
  * of the shelf at that instant. A later signed count separates the survivors it actually found. */
 public record StocktakeIdentities(Set<String> shelf, List<Balance> balances, int anonymousReserved,
-        boolean conditionReviewPending, int initialBooked, int originalLimit, Set<String> originals, Set<String> historicalIntakes, Set<String> bookedReturns, Map<String, Set<String>> distinctReturns,
+        boolean conditionReviewPending, int initialBooked, int originalLimit, Set<String> originals,
+        Set<String> historicalIntakes, Set<String> bookedReturns, Map<String, Set<String>> distinctReturns,
         Map<String, String> returnedAs) {
     public record Balance(Set<String> identities, int remaining) {
         public Balance {
@@ -29,7 +30,8 @@ public record StocktakeIdentities(Set<String> shelf, List<Balance> balances, int
     }
 
     public static StocktakeIdentities initial(int initialBooked, int originalLimit) {
-        return new StocktakeIdentities(Set.of(), List.of(), 0, false, initialBooked, originalLimit, Set.of(), Set.of(), Set.of(), Map.of(), Map.of());
+        return new StocktakeIdentities(Set.of(), List.of(), 0, false, initialBooked, originalLimit, Set.of(), Set.of(),
+                Set.of(), Map.of(), Map.of());
     }
 
     public StocktakeIdentities allowOriginals(int capacity) {
@@ -61,7 +63,8 @@ public record StocktakeIdentities(Set<String> shelf, List<Balance> balances, int
     }
 
     public StocktakeIdentities recount(Set<String> found, Set<String> original, Set<String> historical,
-            long historicalLimit, int protectedReservations, Set<String> returned, Map<String, String> inspectedReturns) {
+            long historicalLimit, int protectedReservations, Set<String> returned,
+            Map<String, String> inspectedReturns) {
         var allOriginal = union(originals, original);
         var allHistorical = union(historicalIntakes, historical);
         require(allOriginal.stream().filter(id -> !id.startsWith("U:")).count() <= originalLimit
@@ -73,7 +76,8 @@ public record StocktakeIdentities(Set<String> shelf, List<Balance> balances, int
         var lineage = new TreeMap<>(returnedAs);
         var departures = new ArrayList<>(balances);
         inspectedReturns.forEach((previous, next) -> {
-            require(!previous.equals(next) && !lineage.containsKey(next) && !lineage.containsKey(previous) && !lineage.containsValue(next)
+            require(!previous.equals(next) && !lineage.containsKey(next) && !lineage.containsKey(previous)
+                    && !lineage.containsValue(next)
                     && balances.stream().anyMatch(balance -> balance.identities().contains(previous)),
                     "LEGACY_STOCKTAKE_LIMIT");
             lineage.put(previous, next);
@@ -112,7 +116,8 @@ public record StocktakeIdentities(Set<String> shelf, List<Balance> balances, int
 
     public StocktakeIdentities intake(Set<String> returns) {
         require(Collections.disjoint(bookedReturns, returns), "LEGACY_STOCKTAKE_LIMIT");
-        return new StocktakeIdentities(union(shelf, returns), balances, anonymousReserved, conditionReviewPending, initialBooked, originalLimit, originals,
+        return new StocktakeIdentities(union(shelf, returns), balances, anonymousReserved, conditionReviewPending,
+                initialBooked, originalLimit, originals,
                 historicalIntakes, union(bookedReturns, returns), distinctReturns, returnedAs);
     }
 
@@ -122,7 +127,8 @@ public record StocktakeIdentities(Set<String> shelf, List<Balance> balances, int
             limits.removeIf(balance -> balance.identities().equals(shelf));
             limits.add(new Balance(shelf, remainingNamed));
         }
-        return new StocktakeIdentities(shelf, limits, remainingAnonymous, conditionReviewPending, initialBooked, originalLimit, originals,
+        return new StocktakeIdentities(shelf, limits, remainingAnonymous, conditionReviewPending, initialBooked,
+                originalLimit, originals,
                 historicalIntakes, bookedReturns, distinctReturns, returnedAs);
     }
 }

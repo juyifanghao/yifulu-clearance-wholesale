@@ -426,7 +426,10 @@ class HistoricalShipmentRefundTest {
                                 budget.inTransitRefundedQty(), Map.of(after.id(), Map.of(line,
                                         new RefundBudget.PendingLine(1,
                                                 Map.of(a.id(), 1, c.id(), 1, later.id(), 1)))));
-                        f.db.transact(tx -> { tx.save(current.budget(previous), current.version()); return null; });
+                        f.db.transact(tx -> {
+                            tx.save(current.budget(previous), current.version());
+                            return null;
+                        });
                         removeCaseFields(f, after.id(), "parcelRefundFact");
                     }
                     var row = (Map<?, ?>) f.query.list(SUPPORT, "aftersales", "platform", null, null, null,

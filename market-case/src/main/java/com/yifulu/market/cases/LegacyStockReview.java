@@ -82,11 +82,13 @@ public final class LegacyStockReview {
                 source.allocation().quantities().forEach((line, quantity) -> {
                     var history = histories.get(order.line(line).stockId());
                     if (history != null)
-                        history.record(source, order, line, quantity, refunds.get("refund_" + source.id()).confirmedAt());
+                        history.record(source, order, line, quantity,
+                                refunds.get("refund_" + source.id()).confirmedAt());
                 });
             }
         });
-        if (histories.values().stream().noneMatch(history -> history.possiblyKept || history.kept > 0 || history.originalSales != null))
+        if (histories.values().stream()
+                .noneMatch(history -> history.possiblyKept || history.kept > 0 || history.originalSales != null))
             return;
         visitPages(tx, ReviewRecord.class, merchant, "LEGACY_RESTOCK_UNIT_VERIFIED", reviews -> {
             for (var review : reviews) {
@@ -103,7 +105,8 @@ public final class LegacyStockReview {
         if (stocksWithSales.isEmpty())
             return;
         visitPages(tx, StockReservation.class, merchant, "CONFIRMED", holds -> {
-            var orderIds = holds.stream().filter(hold -> !Collections.disjoint(hold.quantities().keySet(), stocksWithSales))
+            var orderIds = holds.stream()
+                    .filter(hold -> !Collections.disjoint(hold.quantities().keySet(), stocksWithSales))
                     .map(StockReservation::id).toList();
             var orders = tx.findAll(TradeOrder.class, orderIds);
             for (var hold : holds) {
@@ -119,7 +122,8 @@ public final class LegacyStockReview {
                         if (history.originalSales != null) {
                             history.originalSales.confirmed += line.quantity();
                             if (refunded == 0)
-                                history.originalSales.sales.merge(order.createdAt(), (long) line.quantity(), Math::addExact);
+                                history.originalSales.sales.merge(order.createdAt(), (long) line.quantity(),
+                                        Math::addExact);
                         }
                     }
                 }
@@ -140,7 +144,8 @@ public final class LegacyStockReview {
             boolean refundOnly = source.type().equals("REFUND_ONLY");
             if (source.legacyRestockSource()) {
                 granted += quantity;
-                if (originalSales != null && confirmedAt != null && (!refundOnly || order.shipped().getOrDefault(line, 0) == 0))
+                if (originalSales != null && confirmedAt != null
+                        && (!refundOnly || order.shipped().getOrDefault(line, 0) == 0))
                     originalSales.returns.merge(confirmedAt, (long) quantity, Math::addExact);
                 if (refundOnly && order.shipped().getOrDefault(line, 0) > 0
                         && order.refundBudget().paidQty().getOrDefault(line, 0) > order.refundBudget()

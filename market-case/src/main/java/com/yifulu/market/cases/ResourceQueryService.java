@@ -318,7 +318,8 @@ public final class ResourceQueryService {
         var clearanceIds = new ArrayList<String>();
         var merchantIds = new LinkedHashSet<String>();
         boolean isAdmin = caseSupport.platformRoles(tx, actor).contains("ADMIN");
-        boolean canReviewCondition = platformScope && caseSupport.hasPlatformPermission(tx, actor, "platform.clearance.review");
+        boolean canReviewCondition = platformScope
+                && caseSupport.hasPlatformPermission(tx, actor, "platform.clearance.review");
         var invPermByMerchant = new HashMap<String, Boolean>();
         var allowedStockIds = new ArrayList<String>();
         for (Object raw : page.items()) {

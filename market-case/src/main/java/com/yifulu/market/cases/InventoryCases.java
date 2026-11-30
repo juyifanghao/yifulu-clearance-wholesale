@@ -190,7 +190,8 @@ public final class InventoryCases {
                 require("PREVIOUSLY_BOOKED".equals(unit.disposition()) && !outstanding, "INVALID_RESTOCK_EVIDENCE");
                 if (!intakeRecorded) {
                     require(source.legacyRestockSource() && !deliveredReturn, "INVALID_RESTOCK_EVIDENCE");
-                    require(sourceOwner.isPresent() || tx.claimOwner("legacyCountSourceUnit", identity.source()).isEmpty(),
+                    require(sourceOwner.isPresent()
+                            || tx.claimOwner("legacyCountSourceUnit", identity.source()).isEmpty(),
                             "UNIQUE_CLAIM_CONFLICT");
                     tx.claim("legacyRestockSourceUnit", identity.source(), identity.pair());
                     tx.claim("legacyRestockPhysicalUnit", identity.physical(), identity.pair());
@@ -258,12 +259,15 @@ public final class InventoryCases {
             require(unit.unitNumber() > 0 && unit.unitNumber() <= asset.quantity()
                     && unit.batchReceiptVerified()
                     && tx.claimOwner("physicalAsset", caseSupport.security.hash(lot.merchantId() + ":" + ref))
-                            .filter(lot.id()::equals).isPresent(), "INVALID_RESTOCK_EVIDENCE");
+                            .filter(lot.id()::equals).isPresent(),
+                    "INVALID_RESTOCK_EVIDENCE");
             var receipt = tx.get(Evidence.class, unit.originalEvidenceId());
             require("WAREHOUSE_RECEIPT".equals(receipt.purpose()) && !receipt.sha256().equals(physical.sha256()),
                     "INVALID_RESTOCK_EVIDENCE");
-            require(receipt.ownerId().equals(physical.ownerId()) || tx.claimOwner("legacyBatchReceipt", receipt.sha256())
-                    .filter(lot.id()::equals).isPresent(), "INVALID_RESTOCK_EVIDENCE");
+            require(receipt.ownerId().equals(physical.ownerId())
+                    || tx.claimOwner("legacyBatchReceipt", receipt.sha256())
+                            .filter(lot.id()::equals).isPresent(),
+                    "INVALID_RESTOCK_EVIDENCE");
             tx.claim("legacyBatchReceipt", receipt.sha256(), lot.id());
             var identity = unitIdentity(stock.merchantId(), lot.id(), ref, unit.unitNumber(), tag);
             require(sources.add(identity.source()) && seenTags.add(identity.physical()), "UNIQUE_CLAIM_CONFLICT");
@@ -319,11 +323,14 @@ public final class InventoryCases {
                     var manifest = inspectManifest(tx, stock, command);
                     var next = LegacyStockReview.count(tx, stock, command.countedOnHand(), manifest, caseSupport.codec);
                     var previous = stock.legacyStocktake();
-                    var priorLedger = previous == null || previous.units() == null ? null : previous.units().identities();
+                    var priorLedger = previous == null || previous.units() == null
+                            ? null
+                            : previous.units().identities();
                     var recovered = manifest.originals().stream().filter(id -> id.startsWith("U:")
                             && (priorLedger == null || !priorLedger.shelf().contains(id))).count();
                     if (recovered > 0) {
-                        require(previous != null && previous.units() != null && recovered <= previous.units().missingBooked(),
+                        require(previous != null && previous.units() != null
+                                && recovered <= previous.units().missingBooked(),
                                 "LEGACY_STOCKTAKE_LIMIT");
                         restartConditionReview(tx, operator, stock);
                     }
@@ -332,7 +339,8 @@ public final class InventoryCases {
                             next.version(),
                             "LEGACY_STOCKTAKE_RECORDED", command.reason(),
                             Map.of("physicalEvidenceId", command.physicalEvidenceId(),
-                                    "countedOnHand", command.countedOnHand(), "units", command.units(), "originalUnits", command.originalUnits(), "priorOnHand",
+                                    "countedOnHand", command.countedOnHand(), "units", command.units(), "originalUnits",
+                                    command.originalUnits(), "priorOnHand",
                                     stock.onHand(), "reserved",
                                     stock.reserved(), "correctedOnHand", next.onHand(), "releaseLimit",
                                     next.legacyStocktake().releaseLimit()));

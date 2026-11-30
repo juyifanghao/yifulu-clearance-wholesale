@@ -32,7 +32,8 @@ public record InventoryItem(String id, long version, String merchantId, int onHa
             var present = new HashSet<>(presentVerified);
             credited.add(identity);
             present.add(identity);
-            return new CountedUnits(missingBooked, freshIntakeLimit, remaining, candidates, credited, present, identities);
+            return new CountedUnits(missingBooked, freshIntakeLimit, remaining, candidates, credited, present,
+                    identities);
         }
 
         private CountedUnits book(int quantity) {
@@ -114,7 +115,8 @@ public record InventoryItem(String id, long version, String merchantId, int onHa
     }
     public Set<String> stocktakeSaleCandidates() {
         return legacyStocktake == null || legacyStocktake.requiresRecount()
-                ? Set.of() : legacyStocktake.units().identities().saleCandidates();
+                ? Set.of()
+                : legacyStocktake.units().identities().saleCandidates();
     }
 
     public boolean conditionReviewPending() {
@@ -130,7 +132,9 @@ public record InventoryItem(String id, long version, String merchantId, int onHa
     }
 
     public int available() {
-        return conditionReviewPending() || legacyStocktake != null && legacyStocktake.requiresRecount() ? 0 : onHand - reserved;
+        return conditionReviewPending() || legacyStocktake != null && legacyStocktake.requiresRecount()
+                ? 0
+                : onHand - reserved;
     }
     public InventoryItem reserve(int qty) {
         Checks.qty(qty);

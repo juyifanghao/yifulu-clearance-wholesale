@@ -501,7 +501,8 @@ public final class AfterSalesCases {
             var entry = new AfterSalesCase.TimelineEntry(caseSupport.now(), recordingActor.userId(),
                     recordingActor.userId().startsWith("system") ? "SYSTEM" : "PLATFORM", "REFUND_CONFIRMED",
                     "REFUNDED", external);
-            tx.save(after.refunded(entry).withSettlementFacts(parcelFact, fulfillment.unshippedByLine()), after.version());
+            tx.save(after.refunded(entry).withSettlementFacts(parcelFact, fulfillment.unshippedByLine()),
+                    after.version());
         } else {
             var budget = order.refundBudget();
             var allocation = new RefundBudget.Allocation(budget.heldQty(), budget.heldCents(), budget.freightHeld());

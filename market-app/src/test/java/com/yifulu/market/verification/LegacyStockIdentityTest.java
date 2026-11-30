@@ -5,6 +5,7 @@ import com.yifulu.market.api.dto.RecordLegacyStocktake.OriginalUnit;
 import com.yifulu.market.api.dto.RecordLegacyStocktake.Unit;
 import com.yifulu.market.api.dto.ScalarRequests.*;
 import com.yifulu.market.api.dto.VerifyLegacyRestockUnit;
+import com.yifulu.market.api.dto.VerifyLegacyFulfillment;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.catalog.model.aggregate.*;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
@@ -22,7 +23,8 @@ class LegacyStockIdentityTest {
     record Shelf(Fixture f, LegacyConsumedRestockTest.History history, String photo, ClearanceLot lot) {
         static Shelf prepare(Fixture f, int size) {
             var history = LegacyConsumedRestockTest.prepare(f, "SHELF", size, false);
-            return new Shelf(f, history, LegacyClearanceRestockTest.photo(f, 97), f.get(ClearanceLot.class, history.stockId()));
+            return new Shelf(f, history, LegacyClearanceRestockTest.photo(f, 97),
+                    f.get(ClearanceLot.class, history.stockId()));
         }
         InventoryItem stock() {
             return f.get(InventoryItem.class, lot.id());
@@ -37,7 +39,8 @@ class LegacyStockIdentityTest {
         Unit newB() {
             var source = f.db.readOnly(tx -> tx.query(AfterSalesCase.class, Repository.Query.all())).stream()
                     .filter(after -> after.orderId().equals(history.keptOrderId())).findFirst().orElseThrow();
-            return new Unit(source.id(), source.allocation().quantities().keySet().iterator().next(), 1, "B", "NEW_RETURN");
+            return new Unit(source.id(), source.allocation().quantities().keySet().iterator().next(), 1, "B",
+                    "NEW_RETURN");
         }
         OriginalUnit original(int ordinal, String tag, String disposition, String receipt) {
             return new OriginalUnit(lot.assets().get(0).assetRef(), ordinal, tag, receipt, disposition, true);
@@ -64,6 +67,94 @@ class LegacyStockIdentityTest {
     }
 
     @Test
+    void historicalResaleDoesNotConsumeTheOriginalSerialTwice() {
+        try (var f = new Fixture()) {
+            originalAfterResale(f);
+        }
+    }
+
+    static void originalAfterResale(Fixture f) {
+        var history = LegacyConsumedRestockTest.prepare(f, "PAID", 3, false);
+        var shelf = new Shelf(f, history, LegacyClearanceRestockTest.photo(f, 61),
+                f.get(ClearanceLot.class, history.stockId()));
+        var sale = f.get(TradeOrder.class, history.openOrderId());
+        var counted = shelf.count(1, List.of(), List.of());
+        f.inventory.verifyLegacyFulfillment(SUPPORT, f.key(), new VerifyLegacyFulfillment(history.stockId(),
+                counted.version(), sale.id(), shelf.photo(), "核实已付订单实物"));
+        var parcel = f.ship(sale, 1);
+        f.fulfill.receive(BUYER, f.key(), new Receive(parcel.id(), parcel.quantities()));
+        shelf.count(0, List.of(), List.of());
+        var c = shelf.original(3, "C", "ORIGINAL_UNSOLD", f.proof(SUPPORT, "WAREHOUSE_RECEIPT").id());
+        var restored = shelf.count(1, List.of(), List.of(c));
+        assertEquals(1, restored.available());
+        assertEquals(0, restored.refundRestockQuota());
+        assertEquals(1, restored.frozenLegacyRestockQuota());
+        reject("LEGACY_STOCKTAKE_LIMIT", () -> shelf.count(2, List.of(shelf.oldA()), List.of(c)));
+        sellAndDeliver(f, history.stockId());
+        reject("LEGACY_STOCKTAKE_LIMIT", () -> shelf.count(1, List.of(), List.of(c)));
+        reject("LEGACY_STOCKTAKE_LIMIT", () -> shelf.count(1, List.of(shelf.oldA()), List.of()));
+    }
+
+    @Test
+    void automaticSettlementAndLaterAttributionCreditOnlyTheirOwnUnits() {
+        try (var f = new Fixture()) {
+            splitCredit(f);
+        }
+    }
+
+    static void splitCredit(Fixture f) {
+        var history = LegacyConsumedRestockTest.prepare(f, "PAID", 6, false, 3);
+        var shelf = new Shelf(f, history, LegacyClearanceRestockTest.photo(f, 62),
+                f.get(ClearanceLot.class, history.stockId()));
+        var order = f.get(TradeOrder.class, history.openOrderId());
+        String line = order.lines().get(0).lineId();
+        var held = shelf.count(3, List.of(), List.of());
+        f.inventory.verifyLegacyFulfillment(SUPPORT, f.key(), new VerifyLegacyFulfillment(history.stockId(),
+                held.version(), order.id(), shelf.photo(), "核实三件"));
+        f.ship(order, 1);
+        var after = f.after.open(BUYER, f.key(), new AfterSalesOpen(order.id(), "REFUND_ONLY", Map.of(line, 2),
+                false, "两件待退款", List.of(f.proof(BUYER, "AFTERSALES").id()), "PRE_RECEIPT", null));
+        f.after.review(SELLER, f.key(), new AfterSalesReview(after.id(), true, "同意"));
+        var refund = f.after.requestRefund(SELLER, f.key(), new AfterSalesId(after.id()));
+        f.db.transact(tx -> {
+            var source = tx.getForUpdate(AfterSalesCase.class, after.id());
+            var old = new TreeMap<String, Object>();
+            ((Map<?, ?>) f.json.parse(f.json.encode(source))).forEach((key, value) -> old.put((String) key, value));
+            old.remove("refundTarget");
+            old.remove("legacyRestockSource");
+            old.remove("settledUnshippedByLine");
+            old.put("version", source.version() + 1);
+            tx.save(f.json.convertSnapshot(old, AfterSalesCase.class), source.version());
+            return null;
+        });
+        f.after.confirmRefund(FINANCE, f.key(), new RefundConfirm(refund.id(), f.key(), refund.amountCents()));
+        var payment = f.get(PaymentOrder.class, "pay_" + order.id());
+        assertEquals(Map.of(line, 1), f.get(AfterSalesCase.class, after.id()).settledUnshippedByLine());
+        var first = new Unit(after.id(), line, 1, "F1", "REFUND_CREDIT");
+        var second = new Unit(after.id(), line, 2, "F2", "REFUND_CREDIT");
+        assertEquals(1, shelf.stock().refundRestockQuota());
+        reject("INVALID_RESTOCK_EVIDENCE", () -> shelf.count(2, List.of(second), List.of()));
+        var found = shelf.count(2, List.of(first), List.of());
+        var booked = f.inventory.stock(SELLER, f.key(),
+                new StockAdjust(history.stockId(), found.version(), 1, "入库第一件"));
+        assertEquals(0, booked.refundRestockQuota());
+        var command = new AttributeRefundSource(after.id(), line, "UNSHIPPED", 1, after.evidenceIds().get(0), "核实第二件");
+        String key = f.key();
+        var attributed = f.after.attributeRefundSource(SUPPORT, key, command);
+        assertEquals(attributed, f.after.attributeRefundSource(SUPPORT, key, command));
+        assertEquals(Map.of(line, 1), attributed.settledUnshippedByLine());
+        assertEquals(1, shelf.stock().refundRestockQuota());
+        reject("INVALID_RESTOCK_EVIDENCE", () -> shelf.count(2, List.of(first), List.of()));
+        var prior = new Unit(after.id(), line, 1, "F1", "PREVIOUSLY_BOOKED");
+        var next = shelf.count(2, List.of(prior, second), List.of());
+        var done = f.inventory.stock(SELLER, f.key(), new StockAdjust(history.stockId(), next.version(), 1, "入库第二件"));
+        assertEquals(2, done.onHand());
+        assertEquals(0, done.refundRestockQuota());
+        assertEquals(1, done.frozenLegacyRestockQuota());
+        assertEquals(payment, f.get(PaymentOrder.class, payment.id()));
+    }
+
+    @Test
     void anotherPaidOrdersInspectedReturnCannotBorrowTheRecoveredTag() {
         try (var f = new Fixture()) {
             var shelf = Shelf.prepare(f, 3);
@@ -79,7 +170,8 @@ class LegacyStockIdentityTest {
             var u = shelf.original(1, "WH-U", "SOURCE_UNRESOLVED", receipt.id());
             shelf.count(1, List.of(), List.of(u));
             var submission = f.listings.resubmitListing(SELLER, f.key(), new ListingResubmit(lot.id()));
-            f.listings.reviewListing(REVIEWER, f.key(), new ListingReview(lot.id(), submission.contentVersion(), true, "复核找回件"));
+            f.listings.reviewListing(REVIEWER, f.key(),
+                    new ListingReview(lot.id(), submission.contentVersion(), true, "复核找回件"));
             sellAndDeliver(f, lot.id());
             var after = refundInspectedReturn(f, saleC, "C");
             var line = saleC.lines().get(0).lineId();
@@ -100,7 +192,8 @@ class LegacyStockIdentityTest {
             var byStock = new HashMap<String, Set<String>>();
             byStock.put("stock", tags);
             var now = f.time.instant();
-            var hold = new StockReservation("order", 0, "buyer", "merchant", Map.of("stock", 1), now, "RESERVED", byStock);
+            var hold = new StockReservation("order", 0, "buyer", "merchant", Map.of("stock", 1), now, "RESERVED",
+                    byStock);
             byStock.clear();
             tags.clear();
             for (var snapshot : List.of(hold, hold.confirm(), hold.release(), hold.extendDeadline(now.plusSeconds(60))))
@@ -125,7 +218,8 @@ class LegacyStockIdentityTest {
         var u = shelf.original(1, "WH-U", "SOURCE_UNRESOLVED", f.proof(SUPPORT, "WAREHOUSE_RECEIPT").id());
         shelf.count(1, List.of(), List.of(u));
         var decision = f.listings.resubmitListing(SELLER, f.key(), new ListingResubmit(lot.id()));
-        f.listings.reviewListing(REVIEWER, f.key(), new ListingReview(lot.id(), decision.contentVersion(), true, "核对 WH-U"));
+        f.listings.reviewListing(REVIEWER, f.key(),
+                new ListingReview(lot.id(), decision.contentVersion(), true, "核对 WH-U"));
         f.time.add(1);
         var sale = f.order(lot.id(), 1);
         var hold = f.get(StockReservation.class, sale.id());
@@ -173,11 +267,13 @@ class LegacyStockIdentityTest {
             shelf.count(1, List.of(), List.of(u));
             String line = paid.lines().get(0).lineId();
             var credit = new Unit(after.id(), line, 1, "WH-F", "REFUND_CREDIT");
-            reject("UNIQUE_CLAIM_CONFLICT", () -> shelf.count(1, List.of(new Unit(after.id(), line, 1, "wh-u", "REFUND_CREDIT")), List.of()));
+            reject("UNIQUE_CLAIM_CONFLICT",
+                    () -> shelf.count(1, List.of(new Unit(after.id(), line, 1, "wh-u", "REFUND_CREDIT")), List.of()));
             reject("LEGACY_STOCKTAKE_LIMIT", () -> shelf.count(1, List.of(credit), List.of()));
             assertEquals(1, shelf.stock().refundRestockQuota());
             var separate = shelf.count(2, List.of(credit), List.of(u));
-            var intake = f.inventory.stock(SELLER, f.key(), new StockAdjust(lot.id(), separate.version(), 1, "另有具名退款件"));
+            var intake = f.inventory.stock(SELLER, f.key(),
+                    new StockAdjust(lot.id(), separate.version(), 1, "另有具名退款件"));
             assertEquals(2, intake.onHand());
             assertEquals(0, intake.available());
             assertEquals(0, intake.refundRestockQuota());
@@ -194,10 +290,12 @@ class LegacyStockIdentityTest {
             var legacy = new TreeMap<String, Object>(Map.of("stockId", "lot", "expectedVersion", 4L,
                     "countedOnHand", 1, "physicalEvidenceId", "photo", "reason", "count"));
             var empty = new RecordLegacyStocktake("lot", 4, 1, "photo", "count", List.of(), List.of());
-            assertEquals(f.s.security.hash(f.json.encode(legacy)), f.s.security.hash(f.json.encode(empty.fingerprintFields())));
+            assertEquals(f.s.security.hash(f.json.encode(legacy)),
+                    f.s.security.hash(f.json.encode(empty.fingerprintFields())));
             legacy.put("units", List.of(unit));
             var named = new RecordLegacyStocktake("lot", 4, 1, "photo", "count", List.of(unit));
-            assertEquals(f.s.security.hash(f.json.encode(legacy)), f.s.security.hash(f.json.encode(named.fingerprintFields())));
+            assertEquals(f.s.security.hash(f.json.encode(legacy)),
+                    f.s.security.hash(f.json.encode(named.fingerprintFields())));
         }
     }
 
@@ -216,7 +314,8 @@ class LegacyStockIdentityTest {
             assertEquals(Set.of(h.openOrderId()), counted.legacyStocktake().pendingOrders());
             assertEquals(1, counted.legacyStocktake().orderUnitsRemaining());
             var submission = f.listings.resubmitListing(SELLER, f.key(), new ListingResubmit(lot.id()));
-            f.listings.reviewListing(REVIEWER, f.key(), new ListingReview(lot.id(), submission.contentVersion(), true, "逐件核实成色"));
+            f.listings.reviewListing(REVIEWER, f.key(),
+                    new ListingReview(lot.id(), submission.contentVersion(), true, "逐件核实成色"));
             assertEquals(1, shelf.stock().available());
             assertEquals(Set.of(h.openOrderId()), shelf.stock().legacyStocktake().pendingOrders());
             f.pay.cancel(BUYER, f.key(), new OrderId(h.openOrderId()));
@@ -269,7 +368,8 @@ class LegacyStockIdentityTest {
         f.inventory.stock(SELLER, f.key(), new StockAdjust(shelf.lot().id(), repeated.version(), 1, "B 入库"));
         var submitted = f.listings.resubmitListing(SELLER, f.key(), new ListingResubmit(shelf.lot().id()));
         reject("LISTING_NOT_PUBLISHED", () -> f.order(shelf.lot().id(), 1));
-        f.listings.reviewListing(REVIEWER, f.key(), new ListingReview(submitted.id(), submitted.contentVersion(), true, "复核 B 成色"));
+        f.listings.reviewListing(REVIEWER, f.key(),
+                new ListingReview(submitted.id(), submitted.contentVersion(), true, "复核 B 成色"));
         sellAndDeliver(f, shelf.lot().id());
         var recovered = shelf.count(1, List.of(shelf.oldA()), List.of());
         assertEquals(1, recovered.available());
@@ -311,10 +411,12 @@ class LegacyStockIdentityTest {
         assertEquals(0, result.refundRestockQuota());
         assertEquals(1, result.frozenLegacyRestockQuota());
         assertEquals(1, shelf.count(1, List.of(), List.of(c)).available());
-        reject("UNIQUE_CLAIM_CONFLICT", () -> shelf.count(1, List.of(), List.of(shelf.original(3, "other", "ORIGINAL_UNSOLD", receipt.id()))));
+        reject("UNIQUE_CLAIM_CONFLICT",
+                () -> shelf.count(1, List.of(), List.of(shelf.original(3, "other", "ORIGINAL_UNSOLD", receipt.id()))));
         sellAndDeliver(f, lot.id());
         reject("LEGACY_STOCKTAKE_LIMIT", () -> shelf.count(1, List.of(), List.of(c)));
-        reject("LEGACY_STOCKTAKE_LIMIT", () -> shelf.count(1, List.of(), List.of(shelf.original(2, "C2", "ORIGINAL_UNSOLD", receipt.id()))));
+        reject("LEGACY_STOCKTAKE_LIMIT",
+                () -> shelf.count(1, List.of(), List.of(shelf.original(2, "C2", "ORIGINAL_UNSOLD", receipt.id()))));
         assertEquals(1, shelf.count(1, List.of(shelf.oldA()), List.of()).available());
     }
 
@@ -346,14 +448,17 @@ class LegacyStockIdentityTest {
         reject("CONTENT_VERSION_CONFLICT", () -> f.listings.reviewListing(REVIEWER, f.key(), oldDecision));
         assertEquals(0, shelf.count(1, List.of(), List.of(u)).available());
         reject("LISTING_NOT_PUBLISHED", () -> f.order(lot.id(), 1));
-        f.listings.reviewListing(REVIEWER, f.key(), new ListingReview(lot.id(), submitted.contentVersion(), false, "要求补查成色"));
+        f.listings.reviewListing(REVIEWER, f.key(),
+                new ListingReview(lot.id(), submitted.contentVersion(), false, "要求补查成色"));
         assertEquals(0, shelf.stock().available());
         f.listings.resubmitListing(SELLER, f.key(), new ListingResubmit(lot.id()));
-        f.listings.reviewListing(REVIEWER, f.key(), new ListingReview(lot.id(), submitted.contentVersion(), true, "已复核本次 WH-01 实物成色"));
+        f.listings.reviewListing(REVIEWER, f.key(),
+                new ListingReview(lot.id(), submitted.contentVersion(), true, "已复核本次 WH-01 实物成色"));
         assertEquals(1, shelf.stock().available());
         assertEquals(1, shelf.count(1, List.of(), List.of(u)).available());
         var b = shelf.newB();
-        reject("UNIQUE_CLAIM_CONFLICT", () -> shelf.count(1, List.of(new Unit(b.afterSalesId(), b.lineId(), 1, "WH-01", "NEW_RETURN")), List.of()));
+        reject("UNIQUE_CLAIM_CONFLICT", () -> shelf.count(1,
+                List.of(new Unit(b.afterSalesId(), b.lineId(), 1, "WH-01", "NEW_RETURN")), List.of()));
         reject("LEGACY_STOCKTAKE_LIMIT", () -> shelf.count(1, List.of(b), List.of()));
         reject("LEGACY_STOCKTAKE_LIMIT", () -> shelf.count(1, List.of(shelf.oldA()), List.of()));
         var both = shelf.count(2, List.of(b), List.of(u));
@@ -361,8 +466,10 @@ class LegacyStockIdentityTest {
         assertEquals(1, both.legacyStocktake().releaseLimit());
         assertEquals(1, shelf.count(1, List.of(b), List.of()).legacyStocktake().releaseLimit());
         var audits = f.db.readOnly(tx -> tx.query(ReviewRecord.class, Repository.Query.all()));
-        assertTrue(audits.stream().anyMatch(row -> row.targetId().equals(lot.id()) && row.snapshotJson().contains("SOURCE_UNRESOLVED")
-                && row.snapshotJson().contains(receipt.id()) && row.snapshotJson().contains(shelf.photo()) && row.snapshotJson().contains("WH-01")));
+        assertTrue(audits.stream()
+                .anyMatch(row -> row.targetId().equals(lot.id()) && row.snapshotJson().contains("SOURCE_UNRESOLVED")
+                        && row.snapshotJson().contains(receipt.id()) && row.snapshotJson().contains(shelf.photo())
+                        && row.snapshotJson().contains("WH-01")));
     }
 
     @Test
@@ -382,7 +489,8 @@ class LegacyStockIdentityTest {
             var all = new ArrayList<OriginalUnit>();
             for (var row : lot.assets())
                 for (int i = 1; i <= row.quantity(); i++)
-                    all.add(new OriginalUnit(row.assetRef(), i, row.assetRef() + "-" + i, receipt.id(), "ORIGINAL_UNSOLD", true));
+                    all.add(new OriginalUnit(row.assetRef(), i, row.assetRef() + "-" + i, receipt.id(),
+                            "ORIGINAL_UNSOLD", true));
             reject("INVALID_RESTOCK_EVIDENCE", () -> shelf.count(1, List.of(), all.subList(1, all.size())));
             var recovered = shelf.count(1, List.of(), all);
             assertEquals(1, recovered.onHand());

@@ -25,6 +25,10 @@ class LegacyConsumedRestockTest {
     }
 
     static History prepare(Fixture f, String orderState, int lotUnits, boolean extraReservation) {
+        return prepare(f, orderState, lotUnits, extraReservation, 1);
+    }
+
+    static History prepare(Fixture f, String orderState, int lotUnits, boolean extraReservation, int resaleQuantity) {
         var lot = f.lot("PIECE", lotUnits);
         var first = f.order(lot.id(), 1);
         f.paid(first);
@@ -43,7 +47,7 @@ class LegacyConsumedRestockTest {
         String open = "";
         if (!orderState.equals("SHELF")) {
             assertTrue(Set.of("RESERVED", "PAID").contains(orderState));
-            var resale = f.order(lot.id(), 1);
+            var resale = f.order(lot.id(), resaleQuantity);
             open = resale.id();
             if (orderState.equals("PAID"))
                 f.paid(resale);
@@ -117,8 +121,10 @@ class LegacyConsumedRestockTest {
             assertFalse(f.db.readOnly(tx -> LegacyStockReview.legacyFulfillmentReviewRequired(tx, kept,
                     Set.of(h.stockId()))).booleanValue());
             var count = new RecordLegacyStocktake(h.stockId(), stock.version(), 1, physical, "实盘只有 A",
-                    orderState.equals("SHELF") ? List.of(new RecordLegacyStocktake.Unit(h.sourceId(), h.lineId(), 1,
-                            "A", "PREVIOUSLY_BOOKED")) : List.of());
+                    orderState.equals("SHELF")
+                            ? List.of(new RecordLegacyStocktake.Unit(h.sourceId(), h.lineId(), 1,
+                                    "A", "PREVIOUSLY_BOOKED"))
+                            : List.of());
             String countKey = f.key();
             reject("FORBIDDEN", () -> f.inventory.recordLegacyStocktake(SELLER, countKey, count));
             var counted = f.inventory.recordLegacyStocktake(SUPPORT, countKey, count);
