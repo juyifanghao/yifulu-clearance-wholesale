@@ -10,6 +10,7 @@ import com.yifulu.market.cases.EvidenceCases;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.adapter.port.BlobPort;
 import com.yifulu.market.infrastructure.persistence.RestoreIntegrityVerifier;
+import com.yifulu.market.domain.identity.model.aggregate.Session;
 import com.yifulu.market.infrastructure.storage.LocalBlobStore;
 import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch;
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
@@ -133,6 +134,7 @@ class PiiEncryptionAndBackupIT {
                 var emptyInventory = RestoreIntegrityVerifier.verify(primaryJdbcUrl, user, password,
                         emptyEvidenceCopy, Map.of());
                 assertEquals(0L, emptyInventory.verifiedEvidenceBlobs());
+                verifySnapshotMetadata(primaryJdbcUrl, user, password, emptyEvidenceCopy);
                 assertEquals(List.of(), emptyInventory.unreferencedEvidenceFiles());
                 assertEquals(List.of(), emptyInventory.interruptedEvidenceFiles());
 
@@ -666,7 +668,7 @@ class PiiEncryptionAndBackupIT {
                     try (Statement st = admin.createStatement()) {
                         st.execute("DROP USER IF EXISTS '" + leastPrivUser + "'@'%'");
                         st.execute("CREATE USER '" + leastPrivUser + "'@'%' IDENTIFIED BY '" + leastPrivPass + "'");
-                        st.execute("GRANT ALL PRIVILEGES ON `yifulu_rv_%`.* TO '" + leastPrivUser + "'@'%'");
+                        st.execute("GRANT ALL PRIVILEGES ON `yifulu\\_rv\\_%`.* TO '" + leastPrivUser + "'@'%'");
                         st.execute("FLUSH PRIVILEGES");
                     }
 
@@ -763,7 +765,7 @@ class PiiEncryptionAndBackupIT {
                         st.execute("DROP USER IF EXISTS '" + overBroadUser + "'@'%'");
                         st.execute("DROP ROLE IF EXISTS '" + overBroadRole + "'");
                         st.execute("CREATE USER '" + overBroadUser + "'@'%' IDENTIFIED BY '" + leastPrivPass + "'");
-                        st.execute("GRANT ALL PRIVILEGES ON `yifulu_rv_%`.* TO '" + overBroadUser + "'@'%'");
+                        st.execute("GRANT ALL PRIVILEGES ON `yifulu\\_rv\\_%`.* TO '" + overBroadUser + "'@'%'");
                         st.execute("GRANT SELECT ON `yifulu_other_%`.* TO '" + overBroadUser + "'@'%'");
                         st.execute("FLUSH PRIVILEGES");
                     }
@@ -1407,5 +1409,40 @@ class PiiEncryptionAndBackupIT {
             }
         }
         return windows ? "python" : "python3";
+    }
+    private static void verifySnapshotMetadata(String url, String user, String password, Path blobs) throws Exception {
+        var session = new Session("restore-fixture", 0, "fixture",
+                java.time.Instant.EPOCH, false);
+        try (var uow = new JdbcUnitOfWork(url, user, password, new RecordJsonCodec());
+                var conn = DriverManager.getConnection(url, user, password);
+                var sql = conn.createStatement()) {
+            uow.transact(tx -> {
+                tx.save(session, -1);
+                return null;
+            });
+            String where = " WHERE aggregate_type='Session' AND aggregate_id='restore-fixture'";
+            try {
+                sql.executeUpdate("UPDATE aggregate_snapshot SET version=7" + where);
+                var mismatch = assertThrows(IllegalStateException.class,
+                        () -> RestoreIntegrityVerifier.verify(url, user, password, blobs, Map.of()));
+                assertTrue(mismatch.getMessage().contains("metadata mismatch"));
+                sql.executeUpdate("UPDATE aggregate_snapshot SET version=0,payload_schema_version=99" + where);
+                assertThrows(IllegalStateException.class,
+                        () -> uow.readOnly(tx -> tx.get(session.getClass(), session.id())));
+                assertThrows(com.yifulu.market.types.BusinessException.class,
+                        () -> uow.transact(tx -> {
+                            tx.save(session.revoke(), 0);
+                            return null;
+                        }));
+                try (var row = sql
+                        .executeQuery("SELECT version,payload_schema_version FROM aggregate_snapshot" + where)) {
+                    assertTrue(row.next());
+                    assertEquals(0, row.getLong(1));
+                    assertEquals(99, row.getInt(2));
+                }
+            } finally {
+                sql.executeUpdate("DELETE FROM aggregate_snapshot" + where);
+            }
+        }
     }
 }

@@ -2,13 +2,10 @@ package com.yifulu.market.infrastructure.persistence;
 
 import com.yifulu.market.domain.operations.model.aggregate.Records.Evidence;
 import com.yifulu.market.domain.shared.Aggregate;
-import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.infrastructure.json.RecordJsonCodec;
 import com.yifulu.market.infrastructure.security.AggregateEnvelopeCipher;
 import com.yifulu.market.infrastructure.security.Crypto;
 import com.yifulu.market.infrastructure.storage.LocalBlobStore;
-import java.lang.reflect.InvocationTargetException;
-import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -63,6 +60,9 @@ public final class RestoreIntegrityVerifier {
         Set<String> referencedKeys = new HashSet<>();
 
         try (Connection sharedConn = DriverManager.getConnection(jdbcUrl, dbUser, dbPassword)) {
+            sharedConn.setReadOnly(true);
+            sharedConn.setTransactionIsolation(Connection.TRANSACTION_REPEATABLE_READ);
+            sharedConn.setAutoCommit(false);
             try (Statement st = sharedConn.createStatement()) {
                 try (ResultSet rs = st.executeQuery("SELECT COUNT(*) FROM aggregate_snapshot")) {
                     rs.next();
@@ -75,48 +75,35 @@ public final class RestoreIntegrityVerifier {
                 }
             }
 
-            Connection nonClosing = nonClosingConnection(sharedConn);
-            try (var uow = new JdbcUnitOfWork(() -> nonClosing, codec, cipher, null)) {
-                String rawPiiKeys = env.get("PII_KEYS");
-                if (rawPiiKeys != null && !rawPiiKeys.isBlank() && !cipher.allowPlaintextRead()) {
-                    var piiStatus = uow.piiEncryptionStatus();
-                    if (piiStatus.unencryptedCount() != 0L) {
-                        throw new IllegalStateException(
-                                "Restored database contains " + piiStatus.unencryptedCount()
-                                        + " unencrypted sensitive row(s) with PII_ALLOW_PLAINTEXT_READ=false");
-                    }
-                }
-                for (Class<? extends Aggregate> type : AggregateTypes.ALL) {
-                    String cursor = null;
-                    while (true) {
-                        String currentCursor = cursor;
-                        List<? extends Aggregate> page = uow.readOnly(
-                                tx -> tx.query(type, new Repository.Query(null, null, null, currentCursor, 200)));
-                        for (Aggregate agg : page) {
-                            decodedTotal++;
-                            if (agg instanceof Evidence ev) {
-                                byte[] raw = blobStore.read(ev.storageKey());
-                                if (raw.length != ev.sizeBytes()) {
-                                    throw new IllegalStateException(
-                                            "Restored evidence size mismatch for " + ev.id() + ": expected "
-                                                    + ev.sizeBytes() + ", got " + raw.length);
-                                }
-                                String actualSha = Crypto.sha256Bytes(raw);
-                                if (!actualSha.equalsIgnoreCase(ev.sha256())) {
-                                    throw new IllegalStateException(
-                                            "Restored evidence SHA-256 mismatch for " + ev.id());
-                                }
-                                referencedKeys.add(ev.storageKey());
-                                verifiedBlobs++;
-                            }
+            var mapper = new JdbcSnapshotMapper(codec, cipher);
+            String sql = "SELECT aggregate_type,aggregate_id,owner_id,merchant_id,aggregate_state,version,"
+                    + "payload_schema_version,payload FROM aggregate_snapshot ORDER BY aggregate_type,aggregate_id";
+            try (var scan = sharedConn.prepareStatement(sql, ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY)) {
+                // Connector/J streams forward-only rows with this fetch size.
+                scan.setFetchSize(Integer.MIN_VALUE);
+                try (var row = scan.executeQuery()) {
+                    while (row.next()) {
+                        String type = row.getString(1);
+                        JdbcSnapshotMapper.verifySchemaVersion(row.getInt(7));
+                        Aggregate agg = mapper.decode(AggregateTypes.type(type), type, row.getString(2),
+                                row.getString(8));
+                        if (agg.version() != row.getLong(6) || !agg.ownerId().equals(row.getString(3))
+                                || !agg.merchantId().equals(row.getString(4)) || !agg.state().equals(row.getString(5)))
+                            throw new IllegalStateException("Restored snapshot metadata mismatch for type " + type);
+                        decodedTotal++;
+                        if (agg instanceof Evidence ev) {
+                            byte[] raw = blobStore.read(ev.storageKey());
+                            if (raw.length != ev.sizeBytes())
+                                throw new IllegalStateException("Restored evidence size mismatch for " + ev.id());
+                            if (!Crypto.sha256Bytes(raw).equalsIgnoreCase(ev.sha256()))
+                                throw new IllegalStateException("Restored evidence SHA-256 mismatch for " + ev.id());
+                            referencedKeys.add(ev.storageKey());
+                            verifiedBlobs++;
                         }
-                        if (page.size() < 200) {
-                            break;
-                        }
-                        cursor = page.get(page.size() - 1).id();
                     }
                 }
             }
+            sharedConn.rollback();
         }
 
         if (decodedTotal != totalRows) {
@@ -146,22 +133,6 @@ public final class RestoreIntegrityVerifier {
         interrupted.sort(String::compareTo);
         return new VerificationReport(totalRows, encryptedRows, decodedTotal, verifiedBlobs,
                 List.copyOf(unreferenced), List.copyOf(interrupted));
-    }
-
-    private static Connection nonClosingConnection(Connection delegate) {
-        return (Connection) Proxy.newProxyInstance(
-                Connection.class.getClassLoader(),
-                new Class<?>[]{Connection.class},
-                (proxy, method, methodArgs) -> {
-                    if ("close".equals(method.getName())) {
-                        return null;
-                    }
-                    try {
-                        return method.invoke(delegate, methodArgs);
-                    } catch (InvocationTargetException e) {
-                        throw e.getTargetException();
-                    }
-                });
     }
 
     public static void main(String[] args) throws Exception {

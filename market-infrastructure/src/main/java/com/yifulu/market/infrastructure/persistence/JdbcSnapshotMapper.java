@@ -30,6 +30,10 @@ final class JdbcSnapshotMapper {
             throw new IllegalStateException(AggregateEnvelopeCipher.FAILURE_CODE);
         return decoded;
     }
+    static void verifySchemaVersion(int version) {
+        if (version < 1 || version > AggregateTypes.PAYLOAD_SCHEMA_VERSION)
+            throw new IllegalStateException("Unsupported aggregate payload schema version: " + version);
+    }
     String encode(Aggregate a) {
         String typeName = AggregateTypes.name(a.getClass());
         String plainJson = codec.encode(a);
