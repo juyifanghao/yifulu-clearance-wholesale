@@ -1,5 +1,5 @@
 {
-  "revision": "8af137db2835f37d83a32adaa2014ac441f5cf5a",
+  "revision": "534f43be948ff3a245ee5145479c19ce90122060",
   "mysql": [
     [
       "8.4.13",
@@ -11,6 +11,8 @@
   "checks": [
     "ORDER,early_commit_visible",
     "ORDER,write_order_differs_from_commit_order",
+    "ORDER,first_page_exposes_real_continuation",
+    "ORDER,unmodified_unseen_row_follows_cursor",
     "ORDER,updated_unseen_row_moves_before_cursor",
     "ORDER,same_jvm_rollback_monotonic",
     "ORDER,fresh_jvm_committed",

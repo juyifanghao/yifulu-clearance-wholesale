@@ -13,3 +13,5 @@
 上级目录的 source-inventory.zip 另含固定基线 976 个仓储调用点、JDBC 语句、测试断言台账及审计脚本。解压至独立临时目录，从干净的 fe5058d 检出目录调用脚本，运行环境和依赖见 operations.md；摘要按 Git 文件内容计算。
 
 原基线 SQL 夹具给待投递 Outbox 使用了 PENDING；其原始计划和计时据此解读。验收复测使用实际的 NEW 状态，并显式填充目录投影列。Java 探针先用当前 JDBC 打开空演练库，再生成查询夹具。夹具仅用于读取负载，完整历史迁移和单写效果由独立业务演练验证。
+
+operations.md 中 operations-result.json 的摘要绑定原始 Windows 证据字节（CRLF）；本目录 SHA256SUMS 绑定仓库内文件（LF）。
