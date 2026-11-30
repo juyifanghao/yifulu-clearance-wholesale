@@ -33,6 +33,7 @@
 | [微信接入与资金边界.md](微信接入与资金边界.md) | 微信登录、APIv3 直连/服务商配置、密钥边界与禁用红线 | 真实资金接入前必读 |
 | [engineering/git-workflow.md](engineering/git-workflow.md) | 分支、提交规范、生成物规则、PR 门禁与 Squash 合并 | 工程交付硬约束 |
 | [engineering/agent-workflow.md](engineering/agent-workflow.md) | AI 协作规则与 `$evidence-driven-change` 技能用法 | 配合根目录 [AGENTS.md](../AGENTS.md) 使用 |
+| [engineering/parallel-work.md](engineering/parallel-work.md) | 多 Agent/多分支基线、单写者文件、测试 ID、测试库隔离与合并清单 | 配合 `.github/CODEOWNERS` 使用 |
 
 ### 第 2 层：契约导出、领域设计（v2.1 基线）与图示
 

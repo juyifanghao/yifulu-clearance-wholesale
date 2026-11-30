@@ -141,3 +141,13 @@
   - `python tools/verify.py`：**225 passed / 0 failed**；CoreVerification 覆盖 supplier API 的错误 key、幂等重放、同键异载荷冲突、供应商停用/失效；HTTP 覆盖真实路由。
 - **未执行**：真实 MySQL（无测试库）、真实承运商。
 - **边界**：`LogisticsQueryCases.issueWaybill` 仍是“意图→外部取号→事实”流程，非单事务内核复制；后续单独建模。
+
+### BATCH-09 多 Agent 并行开发协议（GOV-18）
+
+- **范围**
+  - `.github/CODEOWNERS`：为 `ApiRouter`、`CommandCatalog`、`Commands`、`ReadView`、`ReadAccessPolicy`、`CaseSupport`、5 个生成物、迁移、巨型验证文件指定 owner review。
+  - `docs/engineering/parallel-work.md`：基线协议、单写者文件、共享聚合锁序、测试 ID、生成物、测试库隔离、合并清单。
+  - `docs/README.md`：索引新增该文档。
+- **目的**：把“从最新 origin/main 开始、生成物单写者、共享聚合锁序、测试 ID 不重编号、summary 绑定 HEAD”变成可执行的协作规则。
+- **验证**：文档与 CODEOWNERS 为静态文件；`python tools/check_delivery.py`：121 检查通过（CODEOWNERS 不影响现有检查）。
+- **行为变化**：无（工程协作规则）。
