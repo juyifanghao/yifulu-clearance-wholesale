@@ -906,6 +906,7 @@ export interface CommandsRecordLegacyStocktake {
   physicalEvidenceId: string;
   reason: string;
   stockId: string;
+  units?: Array<RecordLegacyStocktakeUnit> | null;
 }
 
 export interface CommandsRefundCancel {
@@ -1511,6 +1512,14 @@ export interface ReadResponsesWaybillResult {
   provider: string;
   trackingNo: string;
   waybillId: string;
+}
+
+export interface RecordLegacyStocktakeUnit {
+  afterSalesId: string;
+  disposition: string;
+  lineId: string;
+  physicalUnitRef: string;
+  unitNumber: number;
 }
 
 export interface RefundBudgetResponseDTO {

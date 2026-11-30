@@ -192,6 +192,36 @@ class CommandRequestContractTest {
         }
     }
 
+    @Test
+    void stocktakeWithoutUnitManifestPreservesTheOriginalFiveFieldFingerprint() {
+        try (var f = new Fixture()) {
+            var history = LegacyConsumedRestockTest.prepare(f, "SHELF");
+            var stock = f.get(com.yifulu.market.domain.inventory.model.aggregate.InventoryItem.class,
+                    history.stockId());
+            var fields = new LinkedHashMap<String, Object>();
+            fields.put("stockId", stock.id());
+            fields.put("expectedVersion", stock.version());
+            fields.put("countedOnHand", 1);
+            fields.put("physicalEvidenceId", LegacyClearanceRestockTest.photo(f, 13));
+            fields.put("reason", "仓内实盘");
+            var http = new Http(f);
+            String key = f.key();
+            String wire = f.json.encode(fields);
+            String route = "inventory.recordLegacyStocktake";
+            var data = http.post(route, SUPPORT, key, wire, 200).get("data");
+            String id = f.s.security.hash(SUPPORT.userId() + "\nRecordLegacyStocktake\n" + key);
+            var receipt = f.get(CommandReceipt.class, id);
+            assertEquals(f.s.security.hash(wire), receipt.fingerprint());
+            fields.put("units", List.of());
+            assertEquals(data, http.post(route, SUPPORT, key, f.json.encode(fields), 200).get("data"));
+            fields.put("units", List.of(Map.of("afterSalesId", history.sourceId(), "lineId", history.lineId(),
+                    "unitNumber", 1, "physicalUnitRef", "A", "disposition", "PREVIOUSLY_BOOKED")));
+            assertEquals("IDEMPOTENCY_CONFLICT",
+                    http.post(route, SUPPORT, key, f.json.encode(fields), 409).get("code"));
+            assertEquals(receipt, f.get(CommandReceipt.class, id));
+        }
+    }
+
     record HistoricalRequest(String route, String actor, String key, String wire, String receiptId,
             Map<String, Object> data) {}
 
@@ -282,6 +312,11 @@ class CommandRequestContractTest {
                     "JSON_REQUIRED_PRIMITIVE");
             h.rejected("inventory.verifyLegacyFulfillment", "{\"stockId\":\"s\",\"orderId\":\"o\"}",
                     "JSON_REQUIRED_PRIMITIVE");
+            String count = "{\"stockId\":\"s\",\"expectedVersion\":1,\"countedOnHand\":1,\"units\":";
+            h.rejected("inventory.recordLegacyStocktake", count + "[{\"unknownUnitField\":true}]}",
+                    "UNKNOWN_FIELD_unknownUnitField");
+            h.rejected("inventory.recordLegacyStocktake", count + "[{\"unitNumber\":1.5}]}",
+                    "JSON_INTEGER_REQUIRED");
             h.rejected("checkout.preview", "{\"delivery\":{\"method\":\"SHIP\",\"receiver\":\"a\",\"phone\":\"b\"}}",
                     "INVALID_ADDRESS");
             h.rejected("checkout.preview", "{\"selections\":[{\"quantity\":1.5}]}", "JSON_INTEGER_REQUIRED");

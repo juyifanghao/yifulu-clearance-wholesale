@@ -106,6 +106,7 @@ public final class ApiSchemaExporter {
         if (Set.of("manufactureYear", "quotationId", "ownershipDeclaration", "specs", "selected").contains(field))
             return true;
         return switch (schemaName) {
+            case "CommandsRecordLegacyStocktake" -> field.equals("units");
             case "CommandsMerchantReview" -> field.equals("sellerType");
             case "CommandsPickupPointCreate" -> field.equals("businessHours");
             case "CommandsPickupPointUpdate" -> field.equals("businessHours") || field.equals("enabled");

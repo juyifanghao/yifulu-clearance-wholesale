@@ -3956,6 +3956,14 @@ window.MARKET_CONTRACTS = {
         },
         "stockId": {
           "type": "string"
+        },
+        "units": {
+          "items": {
+            "$ref": "#/components/schemas/RecordLegacyStocktakeUnit"
+          },
+          "nullable": true,
+          "type": "array",
+          "uniqueItems": false
         }
       },
       "required": [
@@ -6485,6 +6493,35 @@ window.MARKET_CONTRACTS = {
         "carrierCode",
         "trackingNo",
         "printPayload"
+      ],
+      "type": "object"
+    },
+    "RecordLegacyStocktakeUnit": {
+      "additionalProperties": false,
+      "properties": {
+        "afterSalesId": {
+          "type": "string"
+        },
+        "disposition": {
+          "type": "string"
+        },
+        "lineId": {
+          "type": "string"
+        },
+        "physicalUnitRef": {
+          "type": "string"
+        },
+        "unitNumber": {
+          "format": "int32",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "afterSalesId",
+        "lineId",
+        "unitNumber",
+        "physicalUnitRef",
+        "disposition"
       ],
       "type": "object"
     },

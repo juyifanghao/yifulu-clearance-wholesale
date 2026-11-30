@@ -529,7 +529,9 @@ class CommandActorMatrixTest {
             });
             String evidence = LegacyClearanceRestockTest.photo(s.f, 7);
             s.write(SUPPORT, "inventory.recordLegacyStocktake",
-                    new RecordLegacyStocktake(suspect.id(), suspect.version(), 1, evidence, "核对预占实物与原单"),
+                    new RecordLegacyStocktake(suspect.id(), suspect.version(), 1, evidence, "核对预占实物与原单",
+                            List.of(new RecordLegacyStocktake.Unit(history.source(), history.line(), 1, "WAREHOUSE-1",
+                                    "PREVIOUSLY_BOOKED"))),
                     Map.of("id", suspect.id(), "onHand", 1, "reserved", 1, "frozenLegacyRestockQuota", 1), "FORBIDDEN");
             var request = new Request("GET", "/api/query", Map.of("scope", "platform", "view", "aftersales",
                     "orderId", history.order(), "enrich", "true"), Map.of(), "", "local");

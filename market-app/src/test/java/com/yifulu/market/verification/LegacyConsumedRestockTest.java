@@ -5,6 +5,7 @@ import com.yifulu.market.api.dto.ScalarRequests.*;
 import com.yifulu.market.cases.LegacyStockReview;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.inventory.model.aggregate.*;
+import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
@@ -197,26 +198,129 @@ class LegacyConsumedRestockTest {
     @Test
     void onlyThePhysicalSurplusCanBeReleasedOnce() {
         try (var f = new Fixture()) {
-            var h = prepare(f, "SHELF");
-            var stock = f.get(InventoryItem.class, h.stockId());
-            var proof = LegacyClearanceRestockTest.photo(f, 11);
-            var counted = f.inventory.recordLegacyStocktake(SUPPORT, f.key(),
-                    new RecordLegacyStocktake(stock.id(), stock.version(), 2, proof, "A 已在架，B 此次确实另行到仓"));
-            assertEquals(1, counted.onHand());
-            assertEquals(1, counted.legacyStocktake().releaseLimit());
-            var source = f.db.readOnly(tx -> tx.query(AfterSalesCase.class, Repository.Query.all())).stream()
-                    .filter(after -> after.orderId().equals(h.keptOrderId())).findFirst().orElseThrow();
-            var request = new VerifyLegacyRestockUnit(source.id(),
-                    source.allocation().quantities().keySet().iterator().next(),
-                    1, "B", proof, "另行入库的 B");
-            String key = f.key();
-            var verified = f.inventory.verifyLegacyRestockUnit(SUPPORT, key, request);
-            assertEquals(verified, f.inventory.verifyLegacyRestockUnit(SUPPORT, key, request));
-            assertEquals(0, verified.legacyStocktake().releaseLimit());
-            assertEquals(0, verified.frozenLegacyRestockQuota());
-            assertEquals(1, verified.onHand());
-            assertEquals(1, verified.refundRestockQuota());
+            onlyThePhysicalSurplusCanBeReleasedOnce(f);
         }
+    }
+
+    static void onlyThePhysicalSurplusCanBeReleasedOnce(Fixture f) {
+        var h = prepare(f, "SHELF");
+        var stock = f.get(InventoryItem.class, h.stockId());
+        var proof = LegacyClearanceRestockTest.photo(f, 11);
+        var source = f.db.readOnly(tx -> tx.query(AfterSalesCase.class, Repository.Query.all())).stream()
+                .filter(after -> after.orderId().equals(h.keptOrderId())).findFirst().orElseThrow();
+        String line = source.allocation().quantities().keySet().iterator().next();
+        var oldUnit = new RecordLegacyStocktake.Unit(h.sourceId(), h.lineId(), 1, "A", "PREVIOUSLY_BOOKED");
+        var returned = new RecordLegacyStocktake.Unit(source.id(), line, 1, "B", "NEW_RETURN");
+        var mislabeled = new RecordLegacyStocktake.Unit(h.sourceId(), h.lineId(), 1, "A", "NEW_RETURN");
+        reject("LEGACY_STOCKTAKE_LIMIT", () -> f.inventory.recordLegacyStocktake(SUPPORT, f.key(),
+                new RecordLegacyStocktake(stock.id(), stock.version(), 2, proof, "只指认 A，另一件身份不明",
+                        List.of(mislabeled))));
+        assertEquals(stock, f.get(InventoryItem.class, stock.id()));
+        var counted = f.inventory.recordLegacyStocktake(SUPPORT, f.key(),
+                new RecordLegacyStocktake(stock.id(), stock.version(), 2, proof, "A 已在架，B 此次确实另行到仓",
+                        List.of(oldUnit, returned)));
+        assertEquals(1, counted.onHand());
+        assertEquals(1, counted.legacyStocktake().releaseLimit());
+        for (var wrong : List.of(new VerifyLegacyRestockUnit(h.sourceId(), h.lineId(), 1, "A", proof, "A 已入过库"),
+                new VerifyLegacyRestockUnit(source.id(), line, 1, "A", proof, "B 的来源配 A 的标签"),
+                new VerifyLegacyRestockUnit(h.sourceId(), h.lineId(), 1, "B", proof, "A 的来源配 B 的标签"))) {
+            reject("LEGACY_STOCKTAKE_LIMIT", () -> f.inventory.verifyLegacyRestockUnit(SUPPORT, f.key(), wrong));
+        }
+        assertEquals(counted, f.get(InventoryItem.class, stock.id()));
+        var request = new VerifyLegacyRestockUnit(source.id(), line, 1, "b", proof, "另行入库的 B");
+        String key = f.key();
+        var verified = f.inventory.verifyLegacyRestockUnit(SUPPORT, key, request);
+        assertEquals(verified, f.inventory.verifyLegacyRestockUnit(SUPPORT, key, request));
+        assertEquals(0, verified.legacyStocktake().releaseLimit());
+        assertEquals(0, verified.frozenLegacyRestockQuota());
+        assertEquals(1, verified.onHand());
+        assertEquals(1, verified.refundRestockQuota());
+        assertEquals("SUSPENDED", f.get(Listing.class, stock.id()).state());
+        var absent = f.inventory.recordLegacyStocktake(SUPPORT, f.key(), new RecordLegacyStocktake(stock.id(),
+                verified.version(), 1, proof, "只找到旧件 A，尚未入库的 B 不在本次清单", List.of(oldUnit)));
+        reject("LEGACY_STOCKTAKE_LIMIT", () -> f.inventory.stock(SELLER, f.key(),
+                new StockAdjust(stock.id(), absent.version(), 1, "A 不能兑现 B")));
+        var found = f.inventory.recordLegacyStocktake(SUPPORT, f.key(), new RecordLegacyStocktake(stock.id(),
+                absent.version(), 2, proof, "再次找到已核实的 B", List.of(oldUnit, returned)));
+        var intake = f.inventory.stock(SELLER, f.key(), new StockAdjust(stock.id(), found.version(), 1, "B 实物入库"));
+        assertEquals(2, intake.onHand());
+        assertEquals(0, intake.refundRestockQuota());
+        assertEquals("SUSPENDED", f.get(Listing.class, stock.id()).state());
+        reject("LISTING_NOT_PUBLISHED", () -> f.order(stock.id(), 2));
+        var resubmitted = f.listings.resubmitListing(SELLER, f.key(), new ListingResubmit(stock.id()));
+        assertEquals("PENDING_REVIEW", resubmitted.state());
+        f.listings.reviewListing(REVIEWER, f.key(), new ListingReview(stock.id(), resubmitted.contentVersion(), true,
+                "逐件复核 B 的成色"));
+        var resale = f.order(stock.id(), 2);
+        f.paid(resale);
+        assertEquals("PAID", f.get(TradeOrder.class, resale.id()).paymentState());
+        assertEquals(0, f.get(InventoryItem.class, stock.id()).available());
+    }
+
+    @Test
+    void reservedUnitCannotBackFreshCreditAfterRealRefundAndRecount() {
+        try (var f = new Fixture()) {
+            reservedUnitCannotBackFreshCreditAfterRealRefundAndRecount(f);
+        }
+    }
+
+    static void reservedUnitCannotBackFreshCreditAfterRealRefundAndRecount(Fixture f) {
+        var h = prepare(f, "PAID", 3, true);
+        var stock = f.get(InventoryItem.class, h.stockId());
+        var proof = LegacyClearanceRestockTest.photo(f, 91);
+        var first = f.inventory.recordLegacyStocktake(SUPPORT, f.key(), new RecordLegacyStocktake(stock.id(),
+                stock.version(), 1, proof, "一件，另有两单占用"));
+        assertTrue(first.legacyStocktake().shortage());
+        var order = f.get(TradeOrder.class, h.openOrderId());
+        refund(f, order);
+        var payment = f.get(PaymentOrder.class, "pay_" + order.id());
+        assertEquals(10000, payment.refundedCents());
+        var credited = f.get(InventoryItem.class, stock.id());
+        var counted = f.inventory.recordLegacyStocktake(SUPPORT, f.key(), new RecordLegacyStocktake(stock.id(),
+                credited.version(), 1, proof, "仍只有预占的一件"));
+        assertEquals(1, counted.reserved());
+        assertEquals(1, counted.refundRestockQuota());
+        reject("LEGACY_STOCKTAKE_LIMIT", () -> f.inventory.stock(SELLER, f.key(),
+                new StockAdjust(stock.id(), counted.version(), 1, "已退款但没有第二件")));
+        assertEquals("RESERVED", f.query.detail(stock.id()).get("availability"));
+        reject("OUT_OF_STOCK", () -> f.order(stock.id(), 1));
+        var enough = f.inventory.recordLegacyStocktake(SUPPORT, f.key(), new RecordLegacyStocktake(stock.id(),
+                counted.version(), 2, proof, "预占件和退款件均在仓"));
+        var restored = f.inventory.stock(SELLER, f.key(), new StockAdjust(stock.id(), enough.version(), 1, "入库"));
+        assertEquals(1, restored.available());
+        assertEquals(1, restored.reserved());
+        assertEquals(0, restored.refundRestockQuota());
+        assertEquals(payment, f.get(PaymentOrder.class, payment.id()));
+    }
+
+    @Test
+    void foundBookedUnitRestoresTheWriteDownWithoutCreatingAnAllowance() {
+        try (var f = new Fixture()) {
+            foundBookedUnitRestoresTheWriteDownWithoutCreatingAnAllowance(f);
+        }
+    }
+
+    static void foundBookedUnitRestoresTheWriteDownWithoutCreatingAnAllowance(Fixture f) {
+        var h = prepare(f, "SHELF");
+        var stock = f.get(InventoryItem.class, h.stockId());
+        String proof = LegacyClearanceRestockTest.photo(f, 92);
+        var zero = f.inventory.recordLegacyStocktake(SUPPORT, f.key(), new RecordLegacyStocktake(stock.id(),
+                stock.version(), 0, proof, "原在库 A 未找到"));
+        var one = f.inventory.recordLegacyStocktake(SUPPORT, f.key(), new RecordLegacyStocktake(stock.id(),
+                zero.version(), 1, proof, "只盘总数"));
+        assertEquals(0, one.legacyStocktake().releaseLimit());
+        var request = new VerifyLegacyRestockUnit(h.sourceId(), h.lineId(), 1, "A", proof, "不能再入账");
+        reject("LEGACY_STOCKTAKE_LIMIT", () -> f.inventory.verifyLegacyRestockUnit(SUPPORT, f.key(), request));
+        var recovered = new RecordLegacyStocktake.Unit(h.sourceId(), h.lineId(), 1, "A", "PREVIOUSLY_BOOKED");
+        var fixed = f.inventory.recordLegacyStocktake(SUPPORT, f.key(), new RecordLegacyStocktake(stock.id(),
+                one.version(), 1, proof, "核对旧回补件 A", List.of(recovered)));
+        assertEquals(1, fixed.available());
+        assertEquals(0, fixed.refundRestockQuota());
+        assertEquals(stock.sold(), fixed.sold());
+        var relabeled = new RecordLegacyStocktake.Unit(h.sourceId(), h.lineId(), 1, "A", "NEW_RETURN");
+        reject("UNIQUE_CLAIM_CONFLICT", () -> f.inventory.recordLegacyStocktake(SUPPORT, f.key(),
+                new RecordLegacyStocktake(stock.id(), fixed.version(), 2, proof, "同一件不能重新命名", List.of(relabeled))));
+        assertEquals(fixed, f.get(InventoryItem.class, stock.id()));
     }
 
     @Test

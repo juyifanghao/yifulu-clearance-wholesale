@@ -5,12 +5,13 @@ import com.yifulu.market.api.dto.RecordLegacyStocktake;
 import com.yifulu.market.api.dto.VerifyLegacyFulfillment;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.shared.ReadRepository;
-import java.util.TreeSet;
+import java.util.HashSet;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
+import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
 import com.yifulu.market.domain.operations.model.aggregate.Records.Evidence;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
@@ -56,12 +57,11 @@ public final class InventoryCases {
                     .toUpperCase(Locale.ROOT);
             String reason = Checks.text(command.reason(), "RESTOCK_REVIEW_REASON", 500);
             LegacyStockReview.requireSaleAllowed(tx, inventory);
-            var next = inventory.verifyLegacyRestockUnit();
-            String verificationId = caseSupport.id("unit");
-            tx.claim("legacyRestockSourceUnit", caseSupport.security.hash(caseSupport.codec.encode(
-                    List.of(source.id(), line.lineId(), unit))), verificationId);
-            tx.claim("legacyRestockPhysicalUnit", caseSupport.security.hash(caseSupport.codec.encode(
-                    List.of(inventory.merchantId(), tag))), verificationId);
+            var identity = unitIdentity(inventory.merchantId(), source.id(), line.lineId(), unit, tag);
+            var next = inventory.verifyLegacyRestockUnit(identity.pair());
+            var verificationId = caseSupport.id("unit");
+            tx.claim("legacyRestockSourceUnit", identity.source(), verificationId);
+            tx.claim("legacyRestockPhysicalUnit", identity.physical(), verificationId);
             tx.save(next, inventory.version());
             // Historical allocations had no per-unit delivery attribution on mixed lines.
             if (source.type().equals("RETURN_REFUND") || order.received().getOrDefault(line.lineId(), 0) > 0) {
@@ -84,6 +84,72 @@ public final class InventoryCases {
         });
     }
 
+    private record UnitIdentity(String source, String physical, String pair) {}
+
+    private UnitIdentity unitIdentity(String merchant, String source, String line, int unit, String tag) {
+        String sourceKey = caseSupport.security.hash(caseSupport.codec.encode(List.of(source, line, unit)));
+        String physicalKey = caseSupport.security.hash(caseSupport.codec.encode(List.of(merchant, tag)));
+        return new UnitIdentity(sourceKey, physicalKey, caseSupport.security.hash(sourceKey + ":" + physicalKey));
+    }
+
+    private LegacyStockReview.Manifest inspectManifest(Repository tx, InventoryItem stock,
+            RecordLegacyStocktake command) {
+        require(command.units().size() <= command.countedOnHand(), "INVALID_STOCK_COUNT");
+        var newReturns = new HashSet<String>();
+        var verifiedReturns = new HashSet<String>();
+        var seenSources = new HashSet<String>();
+        var seenTags = new HashSet<String>();
+        int booked = 0;
+        int historicalIntakes = 0;
+        var prior = stock.legacyStocktake();
+        for (var unit : command.units()) {
+            var source = tx.get(AfterSalesCase.class, unit.afterSalesId());
+            require(source.legacyRestockSource() && source.state().equals("REFUNDED"), "NOT_LEGACY_RESTOCK_SOURCE");
+            var order = tx.get(TradeOrder.class, source.orderId());
+            var line = order.line(unit.lineId());
+            require(stock.id().equals(line.stockId()) && "CLEARANCE".equals(order.scene())
+                    && stock.merchantId().equals(source.merchantId()) && stock.merchantId().equals(order.merchantId())
+                    && source.ownerId().equals(order.ownerId()), "INVALID_LEGACY_RESTOCK_SOURCE");
+            var refund = tx.find(RefundOrder.class, "refund_" + source.id()).orElse(null);
+            require(refund != null && "SUCCEEDED".equals(refund.state()) && source.id().equals(refund.afterSalesId())
+                    && order.id().equals(refund.orderId()) && stock.merchantId().equals(refund.merchantId()),
+                    "INVALID_LEGACY_RESTOCK_SOURCE");
+            require(unit.unitNumber() > 0 && unit.unitNumber() <= line.quantity()
+                    && unit.unitNumber() <= source.allocation().quantities().getOrDefault(line.lineId(), 0),
+                    "INVALID_REFUNDED_UNIT");
+            String tag = Checks.text(unit.physicalUnitRef(), "PHYSICAL_UNIT_REF", 100).strip().toUpperCase(Locale.ROOT);
+            var identity = unitIdentity(stock.merchantId(), source.id(), line.lineId(), unit.unitNumber(), tag);
+            require(seenSources.add(identity.source()) && seenTags.add(identity.physical()), "UNIQUE_CLAIM_CONFLICT");
+            var sourceOwner = tx.claimOwner("legacyRestockSourceUnit", identity.source());
+            var tagOwner = tx.claimOwner("legacyRestockPhysicalUnit", identity.physical());
+            require(sourceOwner.equals(tagOwner), "UNIQUE_CLAIM_CONFLICT");
+            boolean outstanding = prior != null && prior.units() != null
+                    && prior.units().verified().contains(identity.pair());
+            if ("NEW_RETURN".equals(unit.disposition())) {
+                require(sourceOwner.isEmpty() || outstanding, "UNIQUE_CLAIM_CONFLICT");
+                if (outstanding)
+                    verifiedReturns.add(identity.pair());
+                else
+                    newReturns.add(identity.pair());
+            } else {
+                require("PREVIOUSLY_BOOKED".equals(unit.disposition()) && !outstanding, "INVALID_RESTOCK_EVIDENCE");
+                if (sourceOwner.isEmpty()) {
+                    // A previously observed new return needs its own verification and intake first.
+                    require(tx.claimOwner("legacyCountSourceUnit", identity.source()).isEmpty(),
+                            "UNIQUE_CLAIM_CONFLICT");
+                    tx.claim("legacyRestockSourceUnit", identity.source(), identity.pair());
+                    tx.claim("legacyRestockPhysicalUnit", identity.physical(), identity.pair());
+                }
+                if (sourceOwner.isEmpty() || sourceOwner.get().equals(identity.pair()))
+                    historicalIntakes++;
+                booked++;
+            }
+            tx.claim("legacyCountSourceUnit", identity.source(), identity.physical());
+            tx.claim("legacyCountPhysicalUnit", identity.physical(), identity.source());
+        }
+        return new LegacyStockReview.Manifest(newReturns, verifiedReturns, booked, historicalIntakes);
+    }
+
     private void stockReviewAccess(ReadRepository tx, Actor operator, String stockId) {
         caseSupport.platform(tx, operator, "platform.aftersales.decide");
         var item = tx.get(InventoryItem.class, stockId);
@@ -100,7 +166,8 @@ public final class InventoryCases {
     }
 
     public InventoryItem recordLegacyStocktake(Actor operator, String key, RecordLegacyStocktake command) {
-        return caseSupport.write(operator, "RecordLegacyStocktake", key, command, InventoryItem.class,
+        return caseSupport.write(operator, "RecordLegacyStocktake", key, command.fingerprintFields(),
+                InventoryItem.class,
                 tx -> {
                     stockReviewAccess(tx, operator, command.stockId());
                     var stock = tx.get(InventoryItem.class, command.stockId());
@@ -109,13 +176,15 @@ public final class InventoryCases {
                     var stock = tx.getForUpdate(InventoryItem.class, command.stockId());
                     validateStocktake(tx, operator, stock, command.expectedVersion(), command.physicalEvidenceId(),
                             command.reason());
-                    var next = LegacyStockReview.count(tx, stock, command.countedOnHand());
+                    var manifest = inspectManifest(tx, stock, command);
+                    var next = LegacyStockReview.count(tx, stock, command.countedOnHand(), manifest, caseSupport.codec);
                     tx.save(next, stock.version());
                     caseSupport.recordReview(tx, operator, stock.merchantId(), "InventoryItem", stock.id(),
                             next.version(),
                             "LEGACY_STOCKTAKE_RECORDED", command.reason(),
                             Map.of("physicalEvidenceId", command.physicalEvidenceId(),
-                                    "countedOnHand", command.countedOnHand(), "priorOnHand", stock.onHand(), "reserved",
+                                    "countedOnHand", command.countedOnHand(), "units", command.units(), "priorOnHand",
+                                    stock.onHand(), "reserved",
                                     stock.reserved(), "correctedOnHand", next.onHand(), "releaseLimit",
                                     next.legacyStocktake().releaseLimit()));
                     caseSupport.emit(tx, operator, "LegacyStocktakeRecorded", next);
@@ -142,10 +211,7 @@ public final class InventoryCases {
                     "NO_PENDING_LEGACY_FULFILLMENT");
             int needed = LegacyStockReview.warehouseDemand(order, stock.id());
             require(needed <= count.orderUnitsRemaining(), "LEGACY_STOCKTAKE_LIMIT");
-            var pending = new TreeSet<>(count.pendingOrders());
-            pending.remove(order.id());
-            var next = stock.recordStocktake(stock.onHand(), new InventoryItem.LegacyStocktake(count.shortage(),
-                    count.releaseLimit(), count.orderUnitsRemaining() - needed, pending));
+            var next = stock.recordStocktake(stock.onHand(), count.clearOrder(order.id(), needed));
             tx.save(next, stock.version());
             caseSupport.recordReview(tx, operator, stock.merchantId(), "InventoryItem", stock.id(), next.version(),
                     "LEGACY_FULFILLMENT_VERIFIED", command.reason(), Map.of("orderId", order.id(),
