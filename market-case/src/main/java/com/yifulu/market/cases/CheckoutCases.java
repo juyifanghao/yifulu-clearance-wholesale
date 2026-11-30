@@ -283,6 +283,7 @@ public final class CheckoutCases {
                     String orderId = caseSupport.id("ord");
                     tx.claim("checkoutQuote", quote.id(), orderId);
                     var inventory = stockRepository.apply(tx);
+                    var stocktakeCandidates = new TreeMap<String, Set<String>>();
                     var reservedQuantityByStockId = new TreeMap<String, Integer>();
                     for (var line : quote.lines().stream().sorted(Comparator.comparing(OrderLine::stockId)).toList()) {
                         var item = inventory.lockForReservation(line.stockId());
@@ -309,6 +310,9 @@ public final class CheckoutCases {
                             caseSupport.requireCategory(tx, offer.category(), "WHOLESALE");
                         }
                         inventory.reserve(item, line.quantity());
+                        var candidates = item.stocktakeSaleCandidates();
+                        if (!candidates.isEmpty())
+                            stocktakeCandidates.put(item.id(), candidates);
                         reservedQuantityByStockId.put(item.id(), line.quantity());
                         if (!line.quotationId().isBlank()) {
                             var quotation = tx.getForUpdate(Quotation.class, line.quotationId());
@@ -331,7 +335,7 @@ public final class CheckoutCases {
                             caseSupport.now(), deadline, resolvedSellerType);
                     tx.save(new StockReservation(orderId, 0, buyer.userId(), merchant.id(), reservedQuantityByStockId,
                             deadline,
-                            "RESERVED"), -1);
+                            "RESERVED", stocktakeCandidates), -1);
                     tx.save(order, -1);
                     if (quote.fromCart()) {
                         var cartOpt = tx.findForUpdate(Cart.class, buyer.userId());

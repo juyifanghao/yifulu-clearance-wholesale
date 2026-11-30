@@ -13,6 +13,7 @@ import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
+import com.yifulu.market.domain.inventory.model.aggregate.StockReservation;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
 import com.yifulu.market.domain.operations.model.aggregate.Records.Evidence;
@@ -116,6 +117,7 @@ public final class InventoryCases {
         var booked = new HashSet<String>();
         var historicalIntakes = new HashSet<String>();
         var fresh = new HashSet<String>();
+        var inspectedReturns = new java.util.TreeMap<String, String>();
         int ambiguousReturns = 0;
         var prior = stock.legacyStocktake();
         for (var unit : command.units()) {
@@ -140,10 +142,29 @@ public final class InventoryCases {
             require(seenSources.add(identity.source()) && seenTags.add(identity.physical()), "UNIQUE_CLAIM_CONFLICT");
             var sourceOwner = tx.claimOwner("legacyRestockSourceUnit", identity.source());
             var tagOwner = tx.claimOwner("legacyRestockPhysicalUnit", identity.physical());
-            require(sourceOwner.equals(tagOwner), "UNIQUE_CLAIM_CONFLICT");
             boolean outstanding = prior != null && prior.units() != null
                     && prior.units().verified().contains(identity.pair());
             var ledger = prior == null || prior.units() == null ? null : prior.units().identities();
+            boolean laterBooking = false;
+            if (!sourceOwner.equals(tagOwner)) {
+                var root = tx.claimOwner("legacyPhysicalBooking", identity.physical());
+                require(root.isPresent() && ledger != null, "UNIQUE_CLAIM_CONFLICT");
+                var previous = ledger.latestBooking(root.get());
+                laterBooking = previous.equals(identity.pair()) && ledger.returnedAs().containsValue(previous)
+                        && sourceOwner.filter(("fresh:" + identity.pair())::equals).isPresent();
+                if (!laterBooking) {
+                    require(freshCredit && sourceOwner.isEmpty() && "RETURN_REFUND".equals(source.type())
+                            && !source.legacyRestockSource(), "UNIQUE_CLAIM_CONFLICT");
+                    var sale = tx.get(StockReservation.class, order.id());
+                    require(!source.returnTracking().isBlank() && !source.createdAt().isBefore(order.createdAt())
+                            && order.received().getOrDefault(line.lineId(), 0) > 0 && "CONFIRMED".equals(sale.state())
+                            && sale.ownerId().equals(order.ownerId()) && sale.merchantId().equals(stock.merchantId())
+                            && sale.stocktakeCandidates().getOrDefault(stock.id(), Set.of()).contains(previous),
+                            "INVALID_RESTOCK_EVIDENCE");
+                    require(inspectedReturns.putIfAbsent(previous, identity.pair()) == null, "UNIQUE_CLAIM_CONFLICT");
+                    laterBooking = true;
+                }
+            }
             boolean intakeRecorded = ledger != null && ledger.bookedReturns().contains(identity.pair());
             boolean deliveredReturn = source.type().equals("RETURN_REFUND")
                     || order.received().getOrDefault(line.lineId(), 0) == line.quantity();
@@ -151,7 +172,8 @@ public final class InventoryCases {
                 require(!intakeRecorded && unit.unitNumber() <= freshCreditUnits(tx, source, order, line.lineId()),
                         "INVALID_RESTOCK_EVIDENCE");
                 tx.claim("legacyRestockSourceUnit", identity.source(), "fresh:" + identity.pair());
-                tx.claim("legacyRestockPhysicalUnit", identity.physical(), "fresh:" + identity.pair());
+                if (!laterBooking)
+                    tx.claim("legacyRestockPhysicalUnit", identity.physical(), "fresh:" + identity.pair());
                 fresh.add(identity.pair());
             } else if ("NEW_RETURN".equals(unit.disposition())) {
                 require(source.legacyRestockSource(), "NOT_LEGACY_RESTOCK_SOURCE");
@@ -177,12 +199,15 @@ public final class InventoryCases {
                 booked.add(identity.pair());
             }
             tx.claim("legacyCountSourceUnit", identity.source(), identity.physical());
-            tx.claim("legacyCountPhysicalUnit", identity.physical(), identity.source());
+            if (!laterBooking) {
+                tx.claim("legacyCountPhysicalUnit", identity.physical(), identity.source());
+                tx.claim("legacyPhysicalBooking", identity.physical(), identity.pair());
+            }
         }
-        var originals = inspectOriginals(tx, stock, command);
+        var originals = inspectOriginals(tx, stock, command, seenTags);
         require((long) originals.size() + command.units().size() <= command.countedOnHand(), "INVALID_STOCK_COUNT");
         return new LegacyStockReview.Manifest(newReturns, verifiedReturns, fresh, booked, historicalIntakes,
-                originals, ambiguousReturns);
+                originals, ambiguousReturns, inspectedReturns);
     }
 
     private int freshCreditUnits(ReadRepository tx, AfterSalesCase source, TradeOrder order, String line) {
@@ -190,8 +215,8 @@ public final class InventoryCases {
             return source.allocation().quantities().getOrDefault(line, 0);
         if (source.refundTarget() != null)
             return source.refundTarget().unshipped().getOrDefault(line, 0);
-        // Later attribution generated a normal credit only for unshipped stock or a ready pickup.
-        int quantity = 0;
+        // The settlement split belongs to this case. Subsequent manual attributions cover only its pending remainder.
+        int quantity = source.legacyRestockSource() ? 0 : source.settledUnshippedByLine().getOrDefault(line, 0);
         String cursor = null;
         do {
             var rows = tx.query(ReviewRecord.class, new Repository.Query(null, order.merchantId(),
@@ -211,7 +236,8 @@ public final class InventoryCases {
         return quantity;
     }
 
-    private Set<String> inspectOriginals(Repository tx, InventoryItem stock, RecordLegacyStocktake command) {
+    private Set<String> inspectOriginals(Repository tx, InventoryItem stock, RecordLegacyStocktake command,
+            Set<String> seenTags) {
         if (command.originalUnits().isEmpty())
             return Set.of();
         var lot = tx.get(ClearanceLot.class, stock.id());
@@ -220,6 +246,7 @@ public final class InventoryCases {
         boolean whole = "TAKE_ALL".equals(lot.saleMode());
         var found = new TreeSet<String>();
         var sources = new HashSet<String>();
+        var tags = new HashSet<String>();
         boolean unresolved = false;
         for (var unit : command.originalUnits()) {
             boolean unknown = "SOURCE_UNRESOLVED".equals(unit.disposition());
@@ -239,18 +266,26 @@ public final class InventoryCases {
                     .filter(lot.id()::equals).isPresent(), "INVALID_RESTOCK_EVIDENCE");
             tx.claim("legacyBatchReceipt", receipt.sha256(), lot.id());
             var identity = unitIdentity(stock.merchantId(), lot.id(), ref, unit.unitNumber(), tag);
-            require(sources.add(identity.source()), "UNIQUE_CLAIM_CONFLICT");
+            require(sources.add(identity.source()) && seenTags.add(identity.physical()), "UNIQUE_CLAIM_CONFLICT");
             tx.claim("legacyCountSourceUnit", identity.source(), identity.physical());
             tx.claim("legacyCountPhysicalUnit", identity.physical(), identity.source());
             tx.claim("legacyRestockPhysicalUnit", identity.physical(), identity.source());
             tx.claim("legacyOriginalDisposition", identity.source(), unit.disposition());
-            found.add((unknown ? "U:" : "O:") + identity.pair());
+            String booking = (unknown ? "U:" : "O:") + identity.pair();
+            found.add(booking);
+            if (whole)
+                tags.add(identity.physical());
+            else
+                tx.claim("legacyPhysicalBooking", identity.physical(), booking);
             unresolved |= unknown;
         }
         if (whole) {
             require(found.size() == lot.assets().stream().mapToLong(ClearanceLot.AssetLine::quantity).sum(),
                     "INVALID_RESTOCK_EVIDENCE");
-            return Set.of((unresolved ? "U:" : "O:") + caseSupport.security.hash(caseSupport.codec.encode(found)));
+            String booking = (unresolved ? "U:" : "O:") + caseSupport.security.hash(caseSupport.codec.encode(found));
+            for (String tag : tags)
+                tx.claim("legacyPhysicalBooking", tag, booking);
+            return Set.of(booking);
         }
         return found;
     }

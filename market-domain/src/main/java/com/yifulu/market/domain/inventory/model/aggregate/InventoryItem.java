@@ -112,6 +112,11 @@ public record InventoryItem(String id, long version, String merchantId, int onHa
         return new InventoryItem(id, version + 1, merchantId, onHand, reserved, sold, false,
                 refundRestockQuota + 1, frozenLegacyRestockQuota - 1, legacySnapshot, count);
     }
+    public Set<String> stocktakeSaleCandidates() {
+        return legacyStocktake == null || legacyStocktake.requiresRecount()
+                ? Set.of() : legacyStocktake.units().identities().saleCandidates();
+    }
+
     public boolean conditionReviewPending() {
         return legacyStocktake != null && !legacyStocktake.requiresRecount()
                 && legacyStocktake.units().identities().conditionReviewPending();

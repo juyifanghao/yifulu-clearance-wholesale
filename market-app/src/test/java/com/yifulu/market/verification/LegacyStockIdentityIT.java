@@ -12,6 +12,11 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class LegacyStockIdentityIT {
     @Test
+    void inspectedResaleReturnPreservesOriginalTag() throws Exception {
+        IsolatedFulfillmentDatabase.verify(LegacyStockIdentityTest::resaleReturn);
+    }
+
+    @Test
     void deliveredReturnAndMissingBookedUnit() throws Exception {
         IsolatedFulfillmentDatabase.verify(LegacyStockIdentityTest::missingAAndDeliveredBSettleIndependently);
     }

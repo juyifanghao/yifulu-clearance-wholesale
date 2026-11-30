@@ -597,6 +597,7 @@ class CommandActorMatrixTest {
             var rows = mapper.valueToTree(s.f.json.parse(new String(visible.body(), StandardCharsets.UTF_8)))
                     .path("data").path("items");
             var review = rows.required(0).required("_legacyStockReviews").required(history.line());
+            assertEquals("PIECE", review.required("saleMode").textValue());
             assertEquals(0, review.required("releaseLimit").intValue());
             assertEquals(outstanding.id(), review.required("pendingOrders").required(0).textValue());
             for (var entry : Map.of("buyer", BUYER, "merchant", SELLER).entrySet()) {
@@ -692,6 +693,7 @@ class CommandActorMatrixTest {
                         .required("data").required("items").required(0);
                 assertEquals(history.afterId(), row.required("id").textValue());
                 assertFalse(row.has("parcelRefundFact"));
+                assertFalse(row.has("settledUnshippedByLine"));
                 assertFalse(row.has("reviewedParcels"));
                 if (entry.getValue().equals(SUPPORT)) {
                     assertEquals(1, row.required("_historicalShipmentOptions").required(history.line())

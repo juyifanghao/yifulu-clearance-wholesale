@@ -10,6 +10,7 @@ import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
+import java.time.Instant;
 import java.util.*;
 import java.util.function.Consumer;
 import static com.yifulu.market.types.BusinessException.require;
@@ -81,11 +82,11 @@ public final class LegacyStockReview {
                 source.allocation().quantities().forEach((line, quantity) -> {
                     var history = histories.get(order.line(line).stockId());
                     if (history != null)
-                        history.record(source, order, line, quantity);
+                        history.record(source, order, line, quantity, refunds.get("refund_" + source.id()).confirmedAt());
                 });
             }
         });
-        if (histories.values().stream().noneMatch(history -> history.possiblyKept || history.kept > 0))
+        if (histories.values().stream().noneMatch(history -> history.possiblyKept || history.kept > 0 || history.originalSales != null))
             return;
         visitPages(tx, ReviewRecord.class, merchant, "LEGACY_RESTOCK_UNIT_VERIFIED", reviews -> {
             for (var review : reviews) {
@@ -94,26 +95,33 @@ public final class LegacyStockReview {
                     history.verified++;
             }
         });
-        var keptStocks = new HashSet<String>();
+        var stocksWithSales = new HashSet<String>();
         histories.forEach((id, history) -> {
-            if (history.kept > 0)
-                keptStocks.add(id);
+            if (history.kept > 0 || history.originalSales != null)
+                stocksWithSales.add(id);
         });
-        if (keptStocks.isEmpty())
+        if (stocksWithSales.isEmpty())
             return;
         visitPages(tx, StockReservation.class, merchant, "CONFIRMED", holds -> {
-            var orderIds = holds.stream().filter(hold -> !Collections.disjoint(hold.quantities().keySet(), keptStocks))
+            var orderIds = holds.stream().filter(hold -> !Collections.disjoint(hold.quantities().keySet(), stocksWithSales))
                     .map(StockReservation::id).toList();
             var orders = tx.findAll(TradeOrder.class, orderIds);
             for (var hold : holds) {
-                if (Collections.disjoint(hold.quantities().keySet(), keptStocks))
+                if (Collections.disjoint(hold.quantities().keySet(), stocksWithSales))
                     continue;
                 var order = orders.get(hold.id());
                 require(order != null, "NOT_FOUND");
                 for (var line : order.lines()) {
-                    if (keptStocks.contains(line.stockId()) && hold.quantities().containsKey(line.stockId()))
-                        histories.get(line.stockId()).nonRefunded += line.quantity()
-                                - order.refundBudget().paidQty().getOrDefault(line.lineId(), 0);
+                    if (stocksWithSales.contains(line.stockId()) && hold.quantities().containsKey(line.stockId())) {
+                        var history = histories.get(line.stockId());
+                        int refunded = order.refundBudget().paidQty().getOrDefault(line.lineId(), 0);
+                        history.nonRefunded += line.quantity() - refunded;
+                        if (history.originalSales != null) {
+                            history.originalSales.confirmed += line.quantity();
+                            if (refunded == 0)
+                                history.originalSales.sales.merge(order.createdAt(), (long) line.quantity(), Math::addExact);
+                        }
+                    }
                 }
             }
         });
@@ -126,10 +134,14 @@ public final class LegacyStockReview {
         long kept;
         boolean possiblyKept;
 
-        void record(AfterSalesCase source, TradeOrder order, String line, int quantity) {
+        OriginalSales originalSales;
+
+        void record(AfterSalesCase source, TradeOrder order, String line, int quantity, Instant confirmedAt) {
             boolean refundOnly = source.type().equals("REFUND_ONLY");
             if (source.legacyRestockSource()) {
                 granted += quantity;
+                if (originalSales != null && confirmedAt != null && (!refundOnly || order.shipped().getOrDefault(line, 0) == 0))
+                    originalSales.returns.merge(confirmedAt, (long) quantity, Math::addExact);
                 if (refundOnly && order.shipped().getOrDefault(line, 0) > 0
                         && order.refundBudget().paidQty().getOrDefault(line, 0) > order.refundBudget()
                                 .unshippedRefundedQty().getOrDefault(line, 0))
@@ -223,7 +235,33 @@ public final class LegacyStockReview {
     }
 
     record Manifest(Set<String> newReturns, Set<String> verifiedReturns, Set<String> fresh,
-            Set<String> booked, Set<String> historicalIntakes, Set<String> originals, int ambiguousReturns) {}
+            Set<String> booked, Set<String> historicalIntakes, Set<String> originals, int ambiguousReturns,
+            Map<String, String> inspectedReturns) {}
+
+    // Quantity-only reservations have no original serial. A later sale can use an already
+    // booked return once. This ceiling only admits a separately evidenced original asset.
+    private static final class OriginalSales {
+        long confirmed;
+        final NavigableMap<Instant, Long> returns = new TreeMap<>();
+        final NavigableMap<Instant, Long> sales = new TreeMap<>();
+
+        int capacity(int batchSize, long spent) {
+            long possibleResales = 0;
+            long ready = 0;
+            var remaining = returns.entrySet().iterator();
+            var next = remaining.hasNext() ? remaining.next() : null;
+            for (var sale : sales.entrySet()) {
+                while (next != null && !next.getKey().isAfter(sale.getKey())) {
+                    ready += next.getValue();
+                    next = remaining.hasNext() ? remaining.next() : null;
+                }
+                long used = Math.min(ready, sale.getValue());
+                possibleResales += used;
+                ready -= used;
+            }
+            return Math.toIntExact(Math.max(0L, batchSize - confirmed + Math.min(spent, possibleResales)));
+        }
+    }
 
     static InventoryItem count(ReadRepository tx, InventoryItem item, int countedOnHand, Manifest manifest,
             com.yifulu.market.types.Codec codec) {
@@ -272,14 +310,17 @@ public final class LegacyStockReview {
         }
         int booked = Math.addExact(item.onHand(), missing);
         var ledger = priorUnits == null ? null : priorUnits.identities();
-        if (ledger == null) {
-            long[] confirmedSales = {0};
-            visitPages(tx, StockReservation.class, item.merchantId(), "CONFIRMED", holds -> {
-                for (var hold : holds)
-                    confirmedSales[0] += hold.quantities().getOrDefault(item.id(), 0);
-            });
+        var history = new HistoricalGrants();
+        boolean newOriginal = manifest.originals().stream().anyMatch(id -> id.startsWith("O:"))
+                && (ledger == null || !ledger.originals().containsAll(manifest.originals()));
+        if (ledger == null || newOriginal)
+            history.originalSales = new OriginalSales();
+        loadMerchantHistory(tx, item.merchantId(), Map.of(item.id(), history));
+        long spent = Math.max(0L, history.granted - item.frozenLegacyRestockQuota() - history.verified);
+        if (history.originalSales != null) {
             var lot = tx.get(ClearanceLot.class, item.id());
-            ledger = StocktakeIdentities.initial(booked, (int) Math.max(0L, lot.sellableUnits() - confirmedSales[0]));
+            int capacity = history.originalSales.capacity(lot.sellableUnits(), spent);
+            ledger = ledger == null ? StocktakeIdentities.initial(booked, capacity) : ledger.allowOriginals(capacity);
         }
         var named = new TreeSet<>(manifest.booked());
         named.addAll(manifest.originals());
@@ -299,16 +340,13 @@ public final class LegacyStockReview {
         long separate = Math.min(booked - named.size(), general - paidAtWarehouse[0] - named.size());
         int anonymousHolds = (int) Math.max(0, Math.min(item.reserved(), separate));
         int corrected = Math.max(item.reserved(), named.size() + anonymousHolds);
-        var history = new HistoricalGrants();
-        loadMerchantHistory(tx, item.merchantId(), Map.of(item.id(), history));
-        long spent = Math.max(0L, history.granted - item.frozenLegacyRestockQuota() - history.verified);
         var countedReturns = new TreeSet<>(manifest.newReturns());
         countedReturns.addAll(presentCredits);
         for (String unit : manifest.booked())
             if (ledger.bookedReturns().contains(unit))
                 countedReturns.add(unit);
         ledger = ledger.recount(named, manifest.originals(), manifest.historicalIntakes(), spent,
-                corrected - named.size(), countedReturns);
+                corrected - named.size(), countedReturns, manifest.inspectedReturns());
         int limit = manifest.newReturns().size();
         require(limit <= item.frozenLegacyRestockQuota()
                 && (manifest.ambiguousReturns() == 0 || ledger.historicalIntakes().size() >= spent),

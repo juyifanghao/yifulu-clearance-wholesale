@@ -12,7 +12,7 @@ public record AfterSalesCase(String id, long version, String ownerId, String mer
         String state, String decisionReason, String returnCarrier, String returnTracking,
         Instant createdAt, Instant reviewDeadline, List<TimelineEntry> timeline,
         RefundTarget refundTarget, boolean legacyRestockSource, ParcelRefundFact parcelRefundFact,
-        Map<String, Map<String, Integer>> reviewedParcels) implements Aggregate {
+        Map<String, Map<String, Integer>> reviewedParcels, Map<String, Integer> settledUnshippedByLine) implements Aggregate {
     /** Scope observed under the order lock at settlement. A missing fact denotes an older writer. */
     public record ParcelRefundFact(Instant occurredAt, Map<String, Integer> inTransit,
             Map<String, Set<String>> outstandingByLine, Set<String> unordered,
@@ -46,7 +46,7 @@ public record AfterSalesCase(String id, long version, String ownerId, String mer
             List<TimelineEntry> timeline, RefundTarget refundTarget, boolean legacyRestockSource) {
         this(id, version, ownerId, merchantId, orderId, type, allocation, reason, evidenceIds, state, decisionReason,
                 returnCarrier, returnTracking, createdAt, reviewDeadline, timeline, refundTarget, legacyRestockSource,
-                null, Map.of());
+                null, Map.of(), Map.of());
     }
     public AfterSalesCase(String id, long version, String ownerId, String merchantId, String orderId, String type,
             RefundBudget.Allocation allocation, String reason, List<String> evidenceIds, String state,
@@ -104,10 +104,13 @@ public record AfterSalesCase(String id, long version, String ownerId, String mer
         return new AfterSalesCase(id, version + 1, ownerId, merchantId, orderId, type, allocation, reason, evidenceIds,
                 state, decisionReason, returnCarrier, returnTracking, createdAt, reviewDeadline, timeline,
                 refundTarget, legacyRestockSource, parcelRefundFact,
-                addParcel(reviewedParcels, parcel, line, quantity));
+                addParcel(reviewedParcels, parcel, line, quantity), settledUnshippedByLine);
     }
     public AfterSalesCase {
         reviewedParcels = immutableQuantities(reviewedParcels);
+        settledUnshippedByLine = settledUnshippedByLine == null ? Map.of() : Map.copyOf(settledUnshippedByLine);
+        settledUnshippedByLine.forEach((line, qty) -> require(qty > 0 && qty <= allocation.quantities().getOrDefault(line, 0),
+                "INVALID_REFUND_ALLOCATION"));
         require(Set.of("REFUND_ONLY", "RETURN_REFUND").contains(type), "INVALID_AFTERSALES_TYPE");
         Checks.text(reason, "AFTERSALES_REASON", 1000);
         evidenceIds = List.copyOf(evidenceIds);
@@ -133,7 +136,7 @@ public record AfterSalesCase(String id, long version, String ownerId, String mer
             TimelineEntry entry) {
         return new AfterSalesCase(id, version + 1, ownerId, merchantId, orderId, type, allocation, reason, evidenceIds,
                 status, note, carrier, tracking, createdAt, deadline, append(entry), refundTarget, legacyRestockSource,
-                parcelRefundFact, reviewedParcels);
+                parcelRefundFact, reviewedParcels, settledUnshippedByLine);
     }
     public AfterSalesCase review(boolean approved, String note, Instant appealDeadline) {
         return review(approved, note, appealDeadline, null);
@@ -213,10 +216,13 @@ public record AfterSalesCase(String id, long version, String ownerId, String mer
         return copy(state, decisionReason, returnCarrier, returnTracking, reviewDeadline, entry);
     }
     public AfterSalesCase withParcelRefundFact(ParcelRefundFact fact) {
+        return withSettlementFacts(fact, settledUnshippedByLine);
+    }
+    public AfterSalesCase withSettlementFacts(ParcelRefundFact fact, Map<String, Integer> creditedUnshipped) {
         require(state.equals("REFUNDED"), "INVALID_AFTERSALES_STATE");
         return new AfterSalesCase(id, version, ownerId, merchantId, orderId, type, allocation, reason, evidenceIds,
                 state, decisionReason, returnCarrier, returnTracking, createdAt, reviewDeadline, timeline,
-                refundTarget, legacyRestockSource, fact, reviewedParcels);
+                refundTarget, legacyRestockSource, fact, reviewedParcels, creditedUnshipped);
     }
     public AfterSalesCase refunded() {
         return refunded(null);

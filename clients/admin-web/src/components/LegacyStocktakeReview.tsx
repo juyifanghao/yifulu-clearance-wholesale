@@ -148,7 +148,7 @@ export function LegacyStocktakeReview({ orderId, afterSalesId, lineId }: {
       </fieldset>}
       {!order && <fieldset disabled={busy}><legend>按批次入库单核对找回件</legend>
         {review.saleMode === "TAKE_ALL" && <p>本批按整批销售，请逐件列全批内资产，整批计一个销售单位。</p>}
-        <p>从入库单填写资产编号和件序号。只能确认批次的实物须选「来源未明」，经成色复审后恢复销售，返仓额度保持原数。</p>
+        <p>从入库单填写资产编号和件序号。单件记录能证明从未售出时，请在核对依据中注明。只能确认批次时请选择「来源未明」，经成色复审后恢复销售，返仓额度保持原数。</p>
         {originalRows.map(row => <fieldset key={row}>
           <label>入库资产编号<input name={`asset-${row}`} required maxLength={100} /></label>
           <label>批次资产件序号<input name={`original-number-${row}`} type="number" min={1} step={1} required /></label>
