@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import { api } from "./services/api";
+import { mergeById } from "./utils/mergeById";
 import type {
   AfterSalesItem,
   DashboardSummary,
@@ -160,12 +161,6 @@ type PagedResourceKey =
   | "orders"
   | "quotes"
   | "afterSales";
-
-const mergeById = <T extends { id: string }>(prev: T[], incoming: T[]): T[] => {
-  const map = new Map(prev.map((item) => [item.id, item]));
-  for (const item of incoming) map.set(item.id, item);
-  return Array.from(map.values());
-};
 
 const hasAnyPermission = (
   granted: string[] | undefined,

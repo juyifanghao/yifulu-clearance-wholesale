@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../services/api";
+import { mergeById } from "../utils/mergeById";
 import type {
   DashboardSummary, HealthStatus, Merchant, Order, PlatformInvoiceItem, PlatformPaymentItem,
   PlatformReconciliationItem, PlatformRefundItem, PlatformVoucherItem,
@@ -31,12 +32,6 @@ const MOCK_REFUNDS: PlatformRefundItem[] = [
     providerRefundedAt: null,
   },
 ];
-
-const mergeById = <T extends { id: string }>(prev: T[], incoming: T[]): T[] => {
-  const map = new Map(prev.map((item) => [item.id, item]));
-  for (const item of incoming) map.set(item.id, item);
-  return Array.from(map.values());
-};
 
 export function PlatformFinancePage({
   merchants, orders = [], permissions, liveUserId, memberMerchantIds = [], onNotify, onFinanceMutated,
