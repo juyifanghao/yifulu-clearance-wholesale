@@ -33,7 +33,7 @@ final class JdbcRepository extends JdbcQueries implements Repository {
                 "INVALID_AGGREGATE_VERSION");
         String sql = expected == -1
                 ? "INSERT INTO aggregate_snapshot(owner_id,merchant_id,aggregate_state,version,payload,payload_schema_version,updated_at_ms,aggregate_type,aggregate_id) VALUES(?,?,?,?,?,?,?,?,?)"
-                : "UPDATE aggregate_snapshot SET owner_id=?,merchant_id=?,aggregate_state=?,version=?,payload=?,payload_schema_version=?,updated_at_ms=? WHERE aggregate_type=? AND aggregate_id=? AND version=?";
+                : "UPDATE aggregate_snapshot SET owner_id=?,merchant_id=?,aggregate_state=?,version=?,payload=?,payload_schema_version=?,updated_at_ms=? WHERE aggregate_type=? AND aggregate_id=? AND version=? AND payload_schema_version BETWEEN 1 AND ?";
         try (var snapshotWrite = connection.prepareStatement(sql)) {
             snapshotWrite.setString(1, aggregate.ownerId());
             snapshotWrite.setString(2, aggregate.merchantId());
@@ -44,8 +44,10 @@ final class JdbcRepository extends JdbcQueries implements Repository {
             snapshotWrite.setLong(7, nextUpdatedAtMillis());
             snapshotWrite.setString(8, AggregateTypes.name(aggregate.getClass()));
             snapshotWrite.setString(9, aggregate.id());
-            if (expected != -1)
+            if (expected != -1) {
                 snapshotWrite.setLong(10, expected);
+                snapshotWrite.setInt(11, AggregateTypes.PAYLOAD_SCHEMA_VERSION);
+            }
             BusinessException.require(snapshotWrite.executeUpdate() == 1, "VERSION_CONFLICT");
             JdbcCatalogProjection.sync(connection, this, aggregate);
         } catch (SQLException e) {
