@@ -64,3 +64,19 @@
   - **真实 MySQL 未执行**：本机无运行中的 MySQL（Docker 未启动，`MYSQL_TEST_URL` 未设置）。
 - **已知差异**：重复插入时 Memory/File 抛 `DUPLICATE_OR_BAD_INSERT`，JDBC 抛 `DATABASE_CONSTRAINT_CONFLICT`；契约暂只断言 `BusinessException`，未改错误码。
 - **行为变化**：无（仅测试）。
+
+### BATCH-04 文档漂移与仓库卫生（GOV-15/17）
+
+- **修正**
+  - `README.md`：基线 `main@9707e11`；命令/路径/Schema → **80 / 114 / 160**；小程序 → **15 页（5 tabBar + 10 子页）**。
+  - `docs/api/README.md`：**114 路径 / 160 Schema / 80 命令**。
+  - `docs/README.md`：基线 `main@9707e11`；同一计数；新增 `engineering/ddd-*`、`phase2-business-audit`、`adr/*` 档案索引。
+  - `docs/product/00`：基线、15 页、80 命令/114 路径；验证边界改为 Core 173 + WeChat 42 + Round4 10、Client 44、HTTP 73、MySQL M001–M022。
+  - `docs/04`：小程序 15 页。
+  - `docs/HANDOFF.md`：命令注册表 9 个（含 Supplier、Invoice）。
+  - `.gitignore`：新增 `.idea/`、`*.iml`、`artifacts/`、`docs/learning-guide/`。
+- **证据**
+  - `python tools/check_delivery.py`：`{"passed": 118, "failed": 0}`。
+  - `git status`：仅上述文档与 `.gitignore`。
+- **行为变化**：无（仅文档/忽略规则）。
+- **剩余**：机器可读基线工件与“文档计数漂移即失败”的门禁留待 BATCH-05。
