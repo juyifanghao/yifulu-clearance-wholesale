@@ -14,6 +14,8 @@ import java.time.Instant;
 import java.nio.file.Path;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -183,36 +185,49 @@ public class JobCursorRecoveryTest {
         eq(calls.get(), 1);
         eq(f.get(WechatShippingSync.class, row.id()).state(), "DEAD");
     }
-    @Test
-    void changedTrackingIsReportedOnlyAfterTheOldAttemptCompletes() {
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void onlyAChangedWireReportCanSupersedeAnOutstandingUpload(boolean changedTracking) {
         try (var f = new Fixture()) {
             seedShipping(f, 1);
             var sync = f.db.readOnly(tx -> tx.query(WechatShippingSync.class,
                     com.yifulu.market.domain.shared.Repository.Query.all())).get(0);
             var tracking = new ArrayList<String>();
+            String latest = changedTracking ? "SF-CORRECTED" : sync.trackingNo();
             var port = new WechatShippingPort() {
                 public boolean configured() {
                     return true;
                 }
                 public UploadResult upload(UploadCommand cmd) {
                     tracking.add(cmd.trackingNo());
-                    if (tracking.size() == 1) {
+                    int call = tracking.size();
+                    if (call == 1) {
                         f.fulfill.correctTracking(SELLER, f.key(),
                                 new com.yifulu.market.api.dto.ScalarRequests.CorrectTracking(
-                                        sync.shipmentId(), "顺丰", "SF", "SF-CORRECTED", "修正录入单号"));
+                                        sync.shipmentId(), "顺丰速运", "SF", latest, "核实面单"));
                         f.jobs.dispatch();
-                        eq(new WechatShippingSyncCases(f.s, this).sweep().get("synced"), 0);
+                        eq(new WechatShippingSyncCases(f.s, this).sweep().get("synced"), changedTracking ? 1 : 0);
+                        var during = f.get(WechatShippingSync.class, sync.id());
+                        eq(during.trackingNo(), latest);
+                        eq(during.providerTraceId(), changedTracking ? "trace-2" : "");
+                        eq(during.uploadInProgress(), !changedTracking);
                     }
-                    return new UploadResult(true, 0, "ok", "trace-" + tracking.size());
+                    return new UploadResult(true, 0, "ok", "trace-" + call);
                 }
             };
             var job = new WechatShippingSyncCases(f.s, port);
             f.jobs.attachWechatShipping(job);
+            eq(job.sweep().get("synced"), changedTracking ? 0 : 1);
+            var afterOld = f.get(WechatShippingSync.class, sync.id());
+            eq(afterOld.state(), changedTracking ? "PENDING" : "SYNCED");
+            eq(afterOld.providerTraceId(), changedTracking ? "trace-2" : "trace-1");
+            eq(job.sweep().get("synced"), changedTracking ? 1 : 0);
             eq(job.sweep().get("synced"), 0);
-            eq(f.get(WechatShippingSync.class, sync.id()).state(), "PENDING");
-            eq(job.sweep().get("synced"), 1);
-            eq(tracking, List.of(sync.trackingNo(), "SF-CORRECTED"));
-            eq(f.get(WechatShippingSync.class, sync.id()).providerTraceId(), "trace-2");
+            eq(tracking, changedTracking ? List.of(sync.trackingNo(), latest, latest) : List.of(sync.trackingNo()));
+            var finalReport = f.get(WechatShippingSync.class, sync.id());
+            eq(finalReport.trackingNo(), latest);
+            eq(finalReport.state(), "SYNCED");
+            eq(finalReport.providerTraceId(), changedTracking ? "trace-3" : "trace-1");
         }
     }
 

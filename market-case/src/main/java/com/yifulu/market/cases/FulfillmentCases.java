@@ -189,6 +189,9 @@ public final class FulfillmentCases {
                     tx.findForUpdate(WechatShippingSync.class, syncId).ifPresent(existingSync -> {
                         String expressCompany = WechatShippingSync.resolveExpressCompany(
                                 next.carrierCode(), next.carrier());
+                        if (existingSync.expressCompany().equals(expressCompany)
+                                && existingSync.trackingNo().equals(next.trackingNo()))
+                            return;
                         var requeued = existingSync.updateCorrectedTracking(expressCompany, next.trackingNo(),
                                 caseSupport.now());
                         tx.save(requeued, existingSync.version());

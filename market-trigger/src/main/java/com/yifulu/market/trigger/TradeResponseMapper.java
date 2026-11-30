@@ -148,7 +148,8 @@ final class TradeResponseMapper {
         var delivery = new DeliveryResponseDTO(contact.method().name(), "", masked, "",
                 contact.pickupPointId(), contact.pickupPointName(), contact.pickupPointPhone(),
                 contact.pickupPointHours());
-        return disclosure == ClosedOrderDisclosure.RECONCILIATION_READER ? forFinance(order, delivery)
+        return disclosure == ClosedOrderDisclosure.RECONCILIATION_READER
+                ? forFinance(order, delivery)
                 : from(order, delivery);
     }
 

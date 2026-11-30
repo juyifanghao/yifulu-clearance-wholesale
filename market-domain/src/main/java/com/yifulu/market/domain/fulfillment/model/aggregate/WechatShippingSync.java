@@ -31,7 +31,7 @@ public record WechatShippingSync(
         Instant nextAttemptAt,
         Instant syncedAt,
         Instant updatedAt,
-        String payerOpenId, boolean reportedSplitDelivery) implements Aggregate {
+        String payerOpenId, boolean reportedSplitDelivery, Boolean lastUploadAllDelivered) implements Aggregate {
     public static final Set<String> STATES = Set.of(
             "PENDING", "SYNCED", "SKIPPED_NON_WECHAT", "SKIPPED_NOT_CONFIGURED", "FAILED", "DEAD");
 
@@ -88,6 +88,16 @@ public record WechatShippingSync(
                 updatedAt, payerOpenId, false);
     }
 
+    public WechatShippingSync(String id, long version, String buyerUserId, String merchantId, String orderId,
+            String shipmentId, String paymentId, String transactionId, int logisticsType, String expressCompany,
+            String trackingNo, String state, int attempts, String lastError, String providerTraceId,
+            Instant nextAttemptAt, Instant syncedAt, Instant updatedAt, String payerOpenId,
+            boolean reportedSplitDelivery) {
+        this(id, version, buyerUserId, merchantId, orderId, shipmentId, paymentId, transactionId, logisticsType,
+                expressCompany, trackingNo, state, attempts, lastError, providerTraceId, nextAttemptAt, syncedAt,
+                updatedAt, payerOpenId, reportedSplitDelivery, null);
+    }
+
     public static String idForShipment(String shipmentId) {
         return "wxship_" + shipmentId;
     }
@@ -108,19 +118,27 @@ public record WechatShippingSync(
     }
 
     public WechatShippingSync beginUpload(boolean splitDelivery, Instant now) {
+        return beginUpload(splitDelivery, null, now);
+    }
+
+    public WechatShippingSync beginUpload(boolean splitDelivery, Boolean allDelivered, Instant now) {
         require(!uploadInProgress() && Set.of("PENDING", "FAILED").contains(state) && !nextAttemptAt.isAfter(now),
                 "WECHAT_SHIPPING_NOT_RETRYABLE");
         return new WechatShippingSync(id, version + 1, buyerUserId, merchantId, orderId, shipmentId, paymentId,
                 transactionId, logisticsType, expressCompany, trackingNo, "PENDING", attempts,
                 UPLOAD_ATTEMPT + (version + 1), providerTraceId, now.plusSeconds(300), syncedAt, now,
-                payerOpenId, reportedSplitDelivery || splitDelivery);
+                payerOpenId, reportedSplitDelivery || splitDelivery, allDelivered);
+    }
+
+    public boolean awaitingVerification() {
+        return state.equals("DEAD") && lastError.equals(VERIFY_RESULT);
     }
 
     public WechatShippingSync awaitVerification(Instant now) {
         require(uploadInProgress(), "WECHAT_SHIPPING_NOT_RETRYABLE");
         return new WechatShippingSync(id, version + 1, buyerUserId, merchantId, orderId, shipmentId, paymentId,
                 transactionId, logisticsType, expressCompany, trackingNo, "DEAD", attempts + 1, VERIFY_RESULT,
-                providerTraceId, now, syncedAt, now, payerOpenId, reportedSplitDelivery);
+                providerTraceId, now, syncedAt, now, payerOpenId, reportedSplitDelivery, lastUploadAllDelivered);
     }
 
     public boolean isCurrentUpload(WechatShippingSync started) {
@@ -140,7 +158,8 @@ public record WechatShippingSync(
     private WechatShippingSync keepReservation(String marker) {
         return new WechatShippingSync(id, version + 1, buyerUserId, merchantId, orderId, shipmentId, paymentId,
                 transactionId, logisticsType, expressCompany, trackingNo, state, attempts, marker,
-                providerTraceId, nextAttemptAt, syncedAt, updatedAt, payerOpenId, reportedSplitDelivery);
+                providerTraceId, nextAttemptAt, syncedAt, updatedAt, payerOpenId, reportedSplitDelivery,
+                lastUploadAllDelivered);
     }
 
     public WechatShippingSync markSynced(String traceId, Instant now) {
@@ -152,7 +171,7 @@ public record WechatShippingSync(
                 id, version + 1, buyerUserId, merchantId, orderId, shipmentId, paymentId, transactionId,
                 logisticsType, expressCompany, trackingNo, "SYNCED", attempts + 1, "",
                 traceId == null ? "" : traceId.strip(), now, now, now, payerOpenId,
-                reportedSplitDelivery || splitDelivery);
+                reportedSplitDelivery || splitDelivery, lastUploadAllDelivered);
     }
 
     public WechatShippingSync markFailed(String error, Instant now) {
@@ -166,7 +185,8 @@ public record WechatShippingSync(
         return new WechatShippingSync(
                 id, version + 1, buyerUserId, merchantId, orderId, shipmentId, paymentId, transactionId,
                 logisticsType, expressCompany, trackingNo, nextState, nextAttempts, msg,
-                providerTraceId, now.plusSeconds(delaySeconds), syncedAt, now, payerOpenId, reportedSplitDelivery);
+                providerTraceId, now.plusSeconds(delaySeconds), syncedAt, now, payerOpenId, reportedSplitDelivery,
+                lastUploadAllDelivered);
     }
 
     public WechatShippingSync resetForRetry(Instant now) {
@@ -175,12 +195,13 @@ public record WechatShippingSync(
         return new WechatShippingSync(
                 id, version + 1, buyerUserId, merchantId, orderId, shipmentId, paymentId, transactionId,
                 logisticsType, expressCompany, trackingNo, "PENDING", 0, "",
-                providerTraceId, now, syncedAt, now, payerOpenId, reportedSplitDelivery);
+                providerTraceId, now, syncedAt, now, payerOpenId, reportedSplitDelivery, lastUploadAllDelivered);
     }
 
     public WechatShippingSync updateCorrectedTracking(String nextExpressCompany, String nextTrackingNo, Instant now) {
         // The shipment carrier display name may change while both channel fields stay identical.
-        if (uploadInProgress() && expressCompany.equals(nextExpressCompany) && trackingNo.equals(nextTrackingNo))
+        if ((uploadInProgress() || awaitingVerification()) && expressCompany.equals(nextExpressCompany)
+                && trackingNo.equals(nextTrackingNo))
             return keepReservation(lastError);
         return requeueTracking(nextExpressCompany, nextTrackingNo, now, reportedSplitDelivery);
     }
@@ -195,15 +216,11 @@ public record WechatShippingSync(
             boolean splitDelivery) {
         String resolvedCompany = nextExpressCompany == null ? "" : nextExpressCompany.strip();
         String resolvedTracking = nextTrackingNo == null ? "" : nextTrackingNo.strip();
-        if (state.equals("DEAD") && lastError.equals(VERIFY_RESULT))
-            return new WechatShippingSync(id, version + 1, buyerUserId, merchantId, orderId, shipmentId, paymentId,
-                    transactionId, logisticsType, resolvedCompany, resolvedTracking, state, attempts, lastError,
-                    providerTraceId, nextAttemptAt, syncedAt, now, payerOpenId, splitDelivery);
         String nextState = state.equals("SKIPPED_NON_WECHAT") ? "SKIPPED_NON_WECHAT" : "PENDING";
         return new WechatShippingSync(
                 id, version + 1, buyerUserId, merchantId, orderId, shipmentId, paymentId, transactionId,
                 logisticsType, resolvedCompany, resolvedTracking, nextState, 0, "",
-                providerTraceId, now, syncedAt, now, payerOpenId, splitDelivery);
+                providerTraceId, now, syncedAt, now, payerOpenId, splitDelivery, lastUploadAllDelivered);
     }
 
     public static String resolveExpressCompany(String carrierCode, String carrierName) {

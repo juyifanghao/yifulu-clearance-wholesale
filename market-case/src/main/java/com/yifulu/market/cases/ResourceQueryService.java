@@ -584,7 +584,8 @@ public final class ResourceQueryService {
     private TradeOrder maskOrder(TradeOrder order, boolean hideSupplierCost, boolean orderOperations) {
         var delivery = order.delivery();
         var maskedLines = hideSupplierCost
-                ? order.lines().stream().map(line -> orderOperations ? line.withoutSupplierCost()
+                ? order.lines().stream().map(line -> orderOperations
+                        ? line.withoutSupplierCost()
                         : maskSupplierReference(line)).toList()
                 : order.lines();
         return new TradeOrder(
@@ -653,7 +654,7 @@ public final class ResourceQueryService {
     }
 
     private static String maskPhone(String phone) {
-        if (phone == null || phone.length() < 7) {
+        if (phone == null || phone.length() <= 7) {
             return "***";
         }
         return phone.substring(0, 3) + "****" + phone.substring(phone.length() - 4);
