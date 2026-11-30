@@ -2899,13 +2899,16 @@ public final class CoreVerification {
             eq(tr.events().size(), 1);
             eq(tr.events().get(0).location(), "杭州");
             com.yifulu.market.infrastructure.adapter.port.logistics.LogisticsAdapterFactory.Wire wWire = (m, u, h,
-                    b) -> new GatewayHttpResponse(200,
-                            "{\"waybillId\":\"wb_001\",\"carrierCode\":\"SF\",\"trackingNo\":\"SF888001\",\"printPayload\":\"ZPL^XA^XZ\"}");
+                    b) -> {
+                eq(h.get("Idempotency-Key"), "verified-local-receipt");
+                return new GatewayHttpResponse(200,
+                        "{\"waybillId\":\"wb_001\",\"carrierCode\":\"SF\",\"trackingNo\":\"SF888001\",\"printPayload\":\"ZPL^XA^XZ\"}");
+            };
             var wPort = com.yifulu.market.infrastructure.adapter.port.logistics.LogisticsAdapterFactory
                     .waybillFromEnvironment(Map.of("WAYBILL_PROVIDER", "HTTP_JSON", "WAYBILL_ENDPOINT",
                             "https://waybill.example", "WAYBILL_API_KEY", "key2"), true, f.json, wWire);
             var wb = wPort.create(new WaybillPort.WaybillRequest("m1", "o1", "SF", "发", "13800000001", "杭州", "收",
-                    "13800000002", "上海", "货"));
+                    "13800000002", "上海", "货"), "verified-local-receipt");
             eq(wb.waybillId(), "wb_001");
             eq(wb.trackingNo(), "SF888001");
         });
@@ -3837,6 +3840,11 @@ public final class CoreVerification {
                         buyerAcc.login(), buyerAcc.passwordHash(), "openid_p0_starve", buyerAcc.platformRoles(),
                         buyerAcc.enabled()), buyerAcc.version());
                 Instant future = f.time.instant().plusSeconds(3600);
+                var firstSync = new WechatShippingSync(WechatShippingSync.idForShipment(sh1.id()), 0,
+                        BUYER.userId(), f.merchant.id(), ord.id(), sh1.id(), "pay_" + ord.id(), "tx_due_521",
+                        1, "SF", "SF_SP_1", "PENDING", 0, "", "", f.time.instant(), null, f.time.instant());
+                tx.save(firstSync, -1);
+                tx.save(firstSync.markSynced("rid-" + sh1.id(), f.time.instant()), firstSync.version());
                 for (int i = 0; i < 520; i++) {
                     String sid = String.format(java.util.Locale.ROOT, "wxship_00_%04d", i);
                     tx.save(new WechatShippingSync(sid, 0, BUYER.userId(), f.merchant.id(), ord.id(), "sh_f_" + i,

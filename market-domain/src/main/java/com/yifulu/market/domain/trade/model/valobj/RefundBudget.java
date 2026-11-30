@@ -6,7 +6,42 @@ import static com.yifulu.market.types.BusinessException.require;
 /** 退款金额与数量的预占账本；申请、驳回/撤回、渠道成功分别 reserve/release/confirm。 */
 public record RefundBudget(Map<String, Integer> heldQty, Map<String, Integer> paidQty,
         Map<String, Long> heldCents, Map<String, Long> paidCents, long freightHeld, long freightPaid,
-        Map<String, Integer> unshippedRefundedQty, Map<String, Integer> inTransitRefundedQty) {
+        Map<String, Integer> unshippedRefundedQty, Map<String, Integer> inTransitRefundedQty,
+        Map<String, Map<String, PendingLine>> pendingAttribution) {
+    public static final String UNSHIPPED = "UNSHIPPED";
+    public static final String RECEIVED = "RECEIVED";
+    /** Source keys identify original parcels, unshipped goods or already received goods. */
+    public record PendingLine(int quantity, Map<String, Integer> sources) {
+        public PendingLine {
+            Checks.qty(quantity);
+            sources = Map.copyOf(sources);
+            require(sources.values().stream().allMatch(n -> n > 0)
+                    && (sources.isEmpty() || sources.values().stream().mapToLong(Integer::longValue).sum() >= quantity),
+                    "INVALID_REFUND_ATTRIBUTION");
+        }
+        /** A paid fact contradicts the selected source. No parcel may absorb or release these units. */
+        public static PendingLine conflicting(int quantity) {
+            return new PendingLine(quantity, Map.of());
+        }
+        public int possible(String source) {
+            return Math.min(quantity, sources.getOrDefault(source, 0));
+        }
+        PendingLine allocate(String source, int count) {
+            require(count > 0 && count <= possible(source), "HISTORICAL_REFUND_QUANTITY_EXCEEDED");
+            if (count == quantity)
+                return null;
+            var next = new TreeMap<>(sources);
+            if (next.merge(source, -count, Integer::sum) == 0)
+                next.remove(source);
+            return new PendingLine(quantity - count, next);
+        }
+    }
+    public RefundBudget(Map<String, Integer> heldQty, Map<String, Integer> paidQty,
+            Map<String, Long> heldCents, Map<String, Long> paidCents, long freightHeld, long freightPaid,
+            Map<String, Integer> unshippedRefundedQty, Map<String, Integer> inTransitRefundedQty) {
+        this(heldQty, paidQty, heldCents, paidCents, freightHeld, freightPaid, unshippedRefundedQty,
+                inTransitRefundedQty, Map.of());
+    }
     public record Allocation(Map<String, Integer> quantities, Map<String, Long> cents, long freightCents) {
         public Allocation {
             quantities = Map.copyOf(quantities);
@@ -30,7 +65,12 @@ public record RefundBudget(Map<String, Integer> heldQty, Map<String, Integer> pa
         Checks.amount(freightPaid);
         unshippedRefundedQty = unshippedRefundedQty == null ? Map.of() : Map.copyOf(unshippedRefundedQty);
         inTransitRefundedQty = inTransitRefundedQty == null ? Map.of() : Map.copyOf(inTransitRefundedQty);
+        var pending = new TreeMap<String, Map<String, PendingLine>>();
+        if (pendingAttribution != null)
+            pendingAttribution.forEach((id, lines) -> pending.put(id, Map.copyOf(lines)));
+        pendingAttribution = Map.copyOf(pending);
         var keys = new HashSet<String>();
+        pending.values().forEach(lines -> keys.addAll(lines.keySet()));
         keys.addAll(unshippedRefundedQty.keySet());
         keys.addAll(inTransitRefundedQty.keySet());
         for (String key : keys) {
@@ -38,7 +78,9 @@ public record RefundBudget(Map<String, Integer> heldQty, Map<String, Integer> pa
             Integer tObj = inTransitRefundedQty.getOrDefault(key, 0);
             int uq = uObj == null ? -1 : uObj;
             int tq = tObj == null ? -1 : tObj;
-            require(uq >= 0 && tq >= 0 && Math.addExact(uq, tq) <= paidQty.getOrDefault(key, 0),
+            long unresolved = pending.values().stream().map(lines -> lines.get(key)).filter(Objects::nonNull)
+                    .mapToLong(PendingLine::quantity).sum();
+            require(uq >= 0 && tq >= 0 && uq + (long) tq + unresolved <= paidQty.getOrDefault(key, 0),
                     "REFUND_BUDGET_INVARIANT");
         }
     }
@@ -53,6 +95,88 @@ public record RefundBudget(Map<String, Integer> heldQty, Map<String, Integer> pa
     }
     public static RefundBudget empty() {
         return new RefundBudget(Map.of(), Map.of(), Map.of(), Map.of(), 0, 0, Map.of(), Map.of());
+    }
+    public int pendingQuantity(String line) {
+        return pendingAttribution.values().stream().map(lines -> lines.get(line)).filter(Objects::nonNull)
+                .mapToInt(PendingLine::quantity).sum();
+    }
+    public int frozenAt(String line, String source) {
+        int possible = 0;
+        int capacity = 0;
+        for (var lines : pendingAttribution.values()) {
+            var pending = lines.get(line);
+            if (pending != null) {
+                possible = Math.addExact(possible, pending.possible(source));
+                capacity = Math.max(capacity, pending.sources().getOrDefault(source, 0));
+            }
+        }
+        return Math.min(possible, capacity);
+    }
+    public int confirmedReceived(String line) {
+        return paidQty.getOrDefault(line, 0) - unshippedRefundedQty.getOrDefault(line, 0)
+                - inTransitRefundedQty.getOrDefault(line, 0) - pendingQuantity(line);
+    }
+    public RefundBudget withPending(String caseId, Map<String, PendingLine> lines) {
+        if (lines.isEmpty())
+            return this;
+        var pending = new TreeMap<>(pendingAttribution);
+        require(pending.putIfAbsent(caseId, Map.copyOf(lines)) == null, "REFUND_ALREADY_ATTRIBUTED");
+        return new RefundBudget(heldQty, paidQty, heldCents, paidCents, freightHeld, freightPaid,
+                unshippedRefundedQty, inTransitRefundedQty, pending);
+    }
+    public RefundBudget attribute(String caseId, String line, String source, int count, boolean pickup, int capacity) {
+        require(count > 0 && count <= capacity, "HISTORICAL_REFUND_QUANTITY_EXCEEDED");
+        var lines = new TreeMap<>(pendingAttribution.getOrDefault(caseId, Map.of()));
+        var previous = lines.get(line);
+        require(previous != null, "HISTORICAL_REFUND_QUANTITY_EXCEEDED");
+        var remaining = previous.allocate(source, count);
+        if (remaining == null)
+            lines.remove(line);
+        else
+            lines.put(line, remaining);
+        var pending = new TreeMap<>(pendingAttribution);
+        if (lines.isEmpty())
+            pending.remove(caseId);
+        else
+            pending.put(caseId, lines);
+
+        var beforeShipping = new TreeMap<>(unshippedRefundedQty);
+        var afterShipping = new TreeMap<>(inTransitRefundedQty);
+        if (pickup || UNSHIPPED.equals(source))
+            beforeShipping.merge(line, count, Math::addExact);
+        else if (!RECEIVED.equals(source))
+            afterShipping.merge(line, count, Math::addExact);
+        return new RefundBudget(heldQty, paidQty, heldCents, paidCents, freightHeld, freightPaid,
+                beforeShipping, afterShipping, pending)
+                .limitSources(line, Map.of(source, capacity - count), Integer.MAX_VALUE);
+    }
+    /** A confirmed delivery/refund changes physical stock. No later allocation can use those units. */
+    public RefundBudget limitSources(String line, Map<String, Integer> physical) {
+        return limitSources(line, physical, 0);
+    }
+    private RefundBudget limitSources(String line, Map<String, Integer> physical, int otherSourceLimit) {
+        var pending = new TreeMap<>(pendingAttribution);
+        boolean changed = false;
+        for (var entry : pending.entrySet()) {
+            var previous = entry.getValue().get(line);
+            if (previous == null)
+                continue;
+            var sources = new TreeMap<>(previous.sources());
+            sources.replaceAll((id, cap) -> Math.min(cap, physical.getOrDefault(id, otherSourceLimit)));
+            sources.values().removeIf(cap -> cap == 0);
+            if (!sources.equals(previous.sources())) {
+                var lines = new TreeMap<>(entry.getValue());
+                require(sources.values().stream().mapToLong(Integer::longValue).sum() >= previous.quantity(),
+                        "HISTORICAL_REFUND_QUANTITY_EXCEEDED");
+                lines.put(line, new PendingLine(previous.quantity(), sources));
+                entry.setValue(lines);
+                changed = true;
+            }
+        }
+        return changed
+                ? new RefundBudget(heldQty, paidQty, heldCents, paidCents, freightHeld, freightPaid,
+                        unshippedRefundedQty, inTransitRefundedQty, pending)
+                : this;
     }
     public long held() {
         return heldCents.values().stream().mapToLong(Long::longValue).sum() + freightHeld;
@@ -91,7 +215,7 @@ public record RefundBudget(Map<String, Integer> heldQty, Map<String, Integer> pa
         require(!freight || freightAmount > 0, "FREIGHT_ALREADY_REFUNDED");
         var allocation = new Allocation(requested, amounts, freightAmount);
         return new Reserved(new RefundBudget(hq, paidQty, hc, paidCents, freightHeld + freightAmount, freightPaid,
-                unshippedRefundedQty, inTransitRefundedQty), allocation);
+                unshippedRefundedQty, inTransitRefundedQty, pendingAttribution), allocation);
     }
     public RefundBudget release(Allocation value) {
         return move(value, false, Map.of(), Map.of());
@@ -149,6 +273,6 @@ public record RefundBudget(Map<String, Integer> heldQty, Map<String, Integer> pa
         }
         require(freightHeld >= value.freightCents, "REFUND_HOLD_MISMATCH");
         return new RefundBudget(hq, pq, hc, pc, freightHeld - value.freightCents,
-                freightPaid + (paid ? value.freightCents : 0), uq, tq);
+                freightPaid + (paid ? value.freightCents : 0), uq, tq, pendingAttribution);
     }
 }

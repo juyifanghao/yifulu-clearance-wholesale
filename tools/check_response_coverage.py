@@ -34,7 +34,6 @@ POST_WITHOUT_REPLAY = {
     "/api/auth/wechat": "Code exchange issues a session and has no keyed result.",
     "/api/pickup-code/lookup": "Lookup previews an eligible shipment; no redemption or command receipt.",
     "/api/suppliers/{supplierId}/api-key": "Issuance rotates the current supplier credential.",
-    "/api/waybills/issue": "Provider issuance with no idempotency-key/receipt contract; repeat issuance has no promised original response.",
     "/api/wechat/close": "Requires current CLOSING state and verifies current provider state; no original result receipt.",
     "/api/wechat/prepay": "Provider prepay parameters are requested anew; no stored HTTP command receipt.",
     "/api/wechat/query": "Fetches and applies current provider facts; no stored original HTTP result.",

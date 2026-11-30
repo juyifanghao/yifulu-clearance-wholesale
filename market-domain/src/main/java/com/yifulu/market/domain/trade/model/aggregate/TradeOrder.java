@@ -89,6 +89,17 @@ public record TradeOrder(String id, long version, String ownerId, String merchan
                 "ORDER_NOT_CANCELLABLE");
         return copy("CANCELLED", paymentState, shipped, received, refundBudget);
     }
+    public int shippableQuantity(String lineId) {
+        return Math.max(0, line(lineId).quantity() - shipped.getOrDefault(lineId, 0)
+                - refundBudget.unshippedRefundedQty().getOrDefault(lineId, 0)
+                - refundBudget.frozenAt(lineId, RefundBudget.UNSHIPPED));
+    }
+    /** The parcel's own outstanding quantity excludes receipts and refunds already attributed to it. */
+    public int receivableQuantity(String lineId, String shipmentId, int parcelOutstanding) {
+        int outstanding = shipped.getOrDefault(lineId, 0) - received.getOrDefault(lineId, 0)
+                - refundBudget.inTransitRefundedQty().getOrDefault(lineId, 0);
+        return Math.max(0, Math.min(outstanding, parcelOutstanding - refundBudget.frozenAt(lineId, shipmentId)));
+    }
     public TradeOrder ship(Map<String, Integer> quantities) {
         require(state.equals("ACTIVE") && paymentState.equals("PAID"), "ORDER_NOT_FULFILLABLE");
         require(refundBudget.held() == 0, "AFTERSALES_BLOCKS_NEW_SHIPMENT");
@@ -96,16 +107,32 @@ public record TradeOrder(String id, long version, String ownerId, String merchan
         var next = new TreeMap<>(shipped);
         quantities.forEach((id, qty) -> {
             Checks.qty(qty);
-            var line = line(id);
+            require(qty <= shippableQuantity(id), "OVERSHIP");
             int total = Math.addExact(next.getOrDefault(id, 0), qty);
-            require(total <= line.quantity() - refundBudget.unshippedRefundedQty().getOrDefault(id, 0), "OVERSHIP");
             next.put(id, total);
         });
         return copy(state, paymentState, next, received, refundBudget);
     }
     public TradeOrder receiveDelta(Map<String, Integer> delta) {
+        require(refundBudget.pendingAttribution().isEmpty() || delta.entrySet().stream()
+                .noneMatch(entry -> entry.getValue() != null && entry.getValue() > 0
+                        && refundBudget.pendingQuantity(entry.getKey()) > 0),
+                "HISTORICAL_REFUND_SOURCE_REQUIRED");
+        return receiveChecked(delta);
+    }
+    public TradeOrder receiveDelta(Map<String, Integer> delta, String parcelId, Map<String, Integer> quantities,
+            Map<String, Integer> priorReceived, Map<String, Integer> parcelRefunds) {
+        delta.forEach((line, count) -> {
+            int outstanding = quantities.getOrDefault(line, 0) - priorReceived.getOrDefault(line, 0)
+                    - parcelRefunds.getOrDefault(line, 0);
+            require(count != null && count <= receivableQuantity(line, parcelId, outstanding), "OVER_RECEIPT");
+        });
+        return receiveChecked(delta);
+    }
+    private TradeOrder receiveChecked(Map<String, Integer> delta) {
         require(state.equals("ACTIVE"), "ORDER_NOT_ACTIVE");
         require(paymentState.equals("PAID"), "ORDER_NOT_PAID");
+        require(refundBudget.held() == 0, "AFTERSALES_BLOCKS_RECEIPT");
         var next = new TreeMap<>(received);
         delta.forEach((id, qty) -> {
             require(qty != null && qty >= 0, "NEGATIVE_RECEIPT_DELTA");
@@ -115,9 +142,10 @@ public record TradeOrder(String id, long version, String ownerId, String merchan
             require(total <= maxReceivable, "OVER_RECEIPT");
             next.put(id, total);
         });
-        boolean complete = lines.stream().allMatch(l -> next.getOrDefault(l.lineId(), 0)
-                + refundBudget.unshippedRefundedQty().getOrDefault(l.lineId(), 0)
-                + refundBudget.inTransitRefundedQty().getOrDefault(l.lineId(), 0) >= l.quantity());
+        boolean complete = refundBudget.pendingAttribution().isEmpty() && lines.stream()
+                .allMatch(l -> next.getOrDefault(l.lineId(), 0)
+                        + refundBudget.unshippedRefundedQty().getOrDefault(l.lineId(), 0)
+                        + refundBudget.inTransitRefundedQty().getOrDefault(l.lineId(), 0) >= l.quantity());
         return copy(complete ? "COMPLETED" : state, paymentState, shipped, next, refundBudget);
     }
     public TradeOrder budget(RefundBudget budget) {
@@ -139,10 +167,11 @@ public record TradeOrder(String id, long version, String ownerId, String merchan
                 }
             });
         }
-        boolean settled = budget.held() == 0 && lines.stream().allMatch(l -> received.getOrDefault(l.lineId(), 0)
-                + budget.unshippedRefundedQty().getOrDefault(l.lineId(), 0)
-                + budget.inTransitRefundedQty().getOrDefault(l.lineId(), 0) >= l.quantity());
-        String nextState = budget.refunded() == totalCents
+        boolean settled = budget.pendingAttribution().isEmpty() && budget.held() == 0
+                && lines.stream().allMatch(l -> received.getOrDefault(l.lineId(), 0)
+                        + budget.unshippedRefundedQty().getOrDefault(l.lineId(), 0)
+                        + budget.inTransitRefundedQty().getOrDefault(l.lineId(), 0) >= l.quantity());
+        String nextState = budget.pendingAttribution().isEmpty() && budget.refunded() == totalCents
                 ? "CLOSED"
                 : (settled && state.equals("ACTIVE") ? "COMPLETED" : state);
         return copy(nextState, paymentState, nextShipped, received, budget);
@@ -153,12 +182,16 @@ public record TradeOrder(String id, long version, String ownerId, String merchan
         return copy("CANCELLED", "REFUNDED_EXCEPTION", shipped, received, budget);
     }
     public String fulfillmentState() {
-        if (received.values().stream().mapToInt(Integer::intValue).sum() == lines.stream().mapToInt(OrderLine::quantity)
-                .sum())
-            return "RECEIVED";
-        int count = shipped.values().stream().mapToInt(Integer::intValue).sum();
-        return count == 0
-                ? "NOT_SHIPPED"
-                : count == lines.stream().mapToInt(OrderLine::quantity).sum() ? "SHIPPED" : "PARTIALLY_SHIPPED";
+        long shippedQuantity = shipped.values().stream().mapToLong(Integer::longValue).sum();
+        if (shippedQuantity == 0)
+            return "NOT_SHIPPED";
+        long targetQuantity = lines.stream().mapToLong(line -> line.quantity()
+                - refundBudget.unshippedRefundedQty().getOrDefault(line.lineId(), 0)).sum();
+        if (shippedQuantity < targetQuantity)
+            return "PARTIALLY_SHIPPED";
+        long receivedQuantity = received.values().stream().mapToLong(Integer::longValue).sum();
+        long refundedInTransit = refundBudget.inTransitRefundedQty().values().stream().mapToLong(Integer::longValue)
+                .sum();
+        return receivedQuantity > 0 && receivedQuantity + refundedInTransit == targetQuantity ? "RECEIVED" : "SHIPPED";
     }
 }

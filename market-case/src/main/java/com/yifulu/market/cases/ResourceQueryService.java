@@ -5,6 +5,7 @@ import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch;
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
+import com.yifulu.market.domain.aftersales.model.valobj.TransitRefundBalance;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
@@ -43,6 +44,11 @@ public final class ResourceQueryService {
 
     public <T> T resource(Actor actor, String kind, String id, Function<Aggregate, T> visible,
             Function<TradeOrder, T> restrictedOrder) {
+        return resource(actor, kind, id, visible, restrictedOrder, view -> visible.apply(view.dispatch()));
+    }
+
+    public <T> T resource(Actor actor, String kind, String id, Function<Aggregate, T> visible,
+            Function<TradeOrder, T> restrictedOrder, Function<SupplierDispatchView, T> dispatchView) {
         return caseSupport.uow.readOnly(tx -> {
             caseSupport.user(tx, actor);
             Class<? extends Aggregate> type = ReadView.of(kind).type();
@@ -64,12 +70,15 @@ public final class ResourceQueryService {
                     return restrictedOrder.apply(order);
                 }
             }
-            if (target instanceof FulfillmentDispatch dispatch
-                    && !caseSupport.platformRoles(tx, actor).contains("ADMIN")
-                    && !caseSupport.hasPlatformPermission(tx, actor, "platform.reconciliation.read")
-                    && !caseSupport.hasMerchantAny(tx, actor, dispatch.merchantId(),
-                            Set.of("merchant.order.read", "merchant.order.ship"))) {
-                return visible.apply(dispatch.forSupplierView());
+            if (target instanceof FulfillmentDispatch dispatch) {
+                if (!caseSupport.platformRoles(tx, actor).contains("ADMIN")
+                        && !caseSupport.hasPlatformPermission(tx, actor, "platform.reconciliation.read")
+                        && !caseSupport.hasMerchantAny(tx, actor, dispatch.merchantId(),
+                                Set.of("merchant.order.read", "merchant.order.ship"))) {
+                    dispatch = dispatch.forSupplierView();
+                }
+                return dispatchView.apply(
+                        SupplierDispatchView.of(dispatch, tx.find(TradeOrder.class, dispatch.orderId()).orElse(null)));
             }
             return visible.apply(target);
         });
@@ -106,6 +115,12 @@ public final class ResourceQueryService {
             String state,
             String orderId,
             boolean enrich) {
+        return list(actor, view, scope, merchantId, supplierId, cursor, state, orderId, enrich,
+                SupplierDispatchView::dispatch);
+    }
+
+    ReadPage list(Actor actor, String view, String scope, String merchantId, String supplierId, String cursor,
+            String state, String orderId, boolean enrich, Function<SupplierDispatchView, ?> dispatchView) {
         return caseSupport.uow.readOnly(tx -> {
             caseSupport.user(tx, actor);
             Class<? extends Aggregate> type = ReadView.of(view).type();
@@ -117,7 +132,7 @@ public final class ResourceQueryService {
                         ? Set.of(supplierId.strip())
                         : caseSupport.activeSupplierIds(tx, actor);
                 if (view.equals("dispatches")) {
-                    return scanFiltered(
+                    var page = scanFiltered(
                             tx,
                             FulfillmentDispatch.class,
                             listScope.ownerId(),
@@ -129,6 +144,7 @@ public final class ResourceQueryService {
                             d -> allowedSuppliers.contains(d.supplierId())
                                     && (filterOrderId == null || d.orderId().equals(filterOrderId)),
                             FulfillmentDispatch::forSupplierView);
+                    return projectDispatchPage(tx, page, dispatchView);
                 }
                 if (view.equals("shipments")) {
                     return scanFiltered(
@@ -198,17 +214,29 @@ public final class ResourceQueryService {
                     row -> maskPlatformOrder
                             ? maskOrder((TradeOrder) row, maskBuyerCost)
                             : (maskBuyerCost ? maskOrderSupplierCost((TradeOrder) row) : row));
+            if (view.equals("dispatches"))
+                return projectDispatchPage(tx, page, dispatchView);
             if (!enrich || page.items().isEmpty()) {
                 return page;
             }
             return switch (view) {
-                case "listings" -> enrichListings(tx, actor, page);
+                case "listings" -> enrichListings(tx, actor, page, "platform".equals(scope));
                 case "merchants" -> enrichMerchants(tx, page);
                 case "quotes" -> enrichQuotes(tx, scope, page);
-                case "aftersales" -> enrichAfterSales(tx, actor, page);
+                case "aftersales" -> enrichAfterSales(tx, actor, page, "platform".equals(scope));
                 default -> page;
             };
         });
+    }
+
+    private static ReadPage projectDispatchPage(ReadRepository tx, ReadPage page,
+            Function<SupplierDispatchView, ?> mapper) {
+        var dispatches = page.items().stream().map(FulfillmentDispatch.class::cast).toList();
+        var orderIds = dispatches.stream().map(FulfillmentDispatch::orderId).distinct().toList();
+        var orders = tx.findAll(TradeOrder.class, orderIds);
+        return new ReadPage(
+                dispatches.stream().map(d -> SupplierDispatchView.of(d, orders.get(d.orderId()))).map(mapper).toList(),
+                page.nextCursor());
     }
 
     private static <T extends Aggregate, R> ReadPage scanFiltered(
@@ -284,12 +312,14 @@ public final class ResourceQueryService {
         return new ReadPage(accepted, nextCursor);
     }
 
-    private ReadPage enrichListings(ReadRepository tx, Actor actor, ReadPage page) {
+    private ReadPage enrichListings(ReadRepository tx, Actor actor, ReadPage page, boolean platformScope) {
         var listings = new ArrayList<Listing>(page.items().size());
         var wholesaleIds = new ArrayList<String>();
         var clearanceIds = new ArrayList<String>();
         var merchantIds = new LinkedHashSet<String>();
         boolean isAdmin = caseSupport.platformRoles(tx, actor).contains("ADMIN");
+        boolean canReviewCondition = platformScope
+                && caseSupport.hasPlatformPermission(tx, actor, "platform.clearance.review");
         var invPermByMerchant = new HashMap<String, Boolean>();
         var allowedStockIds = new ArrayList<String>();
         for (Object raw : page.items()) {
@@ -303,7 +333,7 @@ public final class ResourceQueryService {
             boolean canReadInv = invPermByMerchant.computeIfAbsent(listing.merchantId(),
                     mId -> isAdmin || caseSupport.hasMerchantAny(tx, actor, mId,
                             Set.of("merchant.inventory.read", "merchant.inventory.adjust")));
-            if (canReadInv)
+            if (canReadInv || canReviewCondition && listing.scene().equals("CLEARANCE"))
                 allowedStockIds.add(listing.stockId());
         }
         var offers = wholesaleIds.isEmpty()
@@ -332,6 +362,11 @@ public final class ResourceQueryService {
                     : (merchant != null ? merchant.legalName() : "");
             row.put("_detail", detail);
             row.put("_inventory", canReadInv ? inventories.get(listing.stockId()) : null);
+            if (canReviewCondition && listing.scene().equals("CLEARANCE")) {
+                var stock = inventories.get(listing.stockId());
+                if (stock != null && stock.conditionReviewPending())
+                    row.put("_conditionReviewRequired", true);
+            }
             row.put("_merchantName", merchantName);
             row.put("_sellerType", merchant != null ? merchant.sellerType().name() : null);
             row.put("_merchantActive", merchant != null && merchant.state().equals("ACTIVE"));
@@ -400,7 +435,7 @@ public final class ResourceQueryService {
         return new ReadPage(enriched, page.nextCursor());
     }
 
-    private ReadPage enrichAfterSales(ReadRepository tx, Actor actor, ReadPage page) {
+    private ReadPage enrichAfterSales(ReadRepository tx, Actor actor, ReadPage page, boolean platform) {
         var cases = new ArrayList<AfterSalesCase>(page.items().size());
         var orderIds = new LinkedHashSet<String>();
         var refundIds = new LinkedHashSet<String>();
@@ -412,11 +447,87 @@ public final class ResourceQueryService {
         }
         var orders = tx.findAll(TradeOrder.class, orderIds);
         var refunds = tx.findAll(RefundOrder.class, refundIds);
+        var shipmentsByOrder = new HashMap<String, List<Shipment>>();
+        var parcelOptionsByOrder = new HashMap<String, Map<String, TransitRefundBalance>>();
+        var openCasesByOrder = new HashMap<String, List<AfterSalesCase>>();
         var canSeeRawOrderByMerchant = new HashMap<String, Boolean>();
+        var stockReviewById = new HashMap<String, Map<String, Object>>();
         var enriched = new ArrayList<Object>(cases.size());
         for (var as : cases) {
             var row = recordToMap(as);
+            row.remove("parcelRefundFact");
+            row.remove("reviewedParcels");
             var order = orders.get(as.orderId());
+            var options = new TreeMap<String, Map<String, Integer>>();
+            boolean independentReviewer = platform && order != null
+                    && order.merchantId().equals(as.merchantId())
+                    && order.ownerId().equals(as.ownerId()) && !as.ownerId().equals(actor.userId())
+                    && !caseSupport.isMerchantMember(tx, actor, as.merchantId())
+                    && caseSupport.hasPlatformPermission(tx, actor, "platform.aftersales.decide");
+            if (independentReviewer && order.refundBudget().pendingAttribution().containsKey(as.id())) {
+                var sourceOrder = order;
+                var shipments = shipmentsByOrder.computeIfAbsent(order.id(),
+                        id -> OrderShipments.list(tx, sourceOrder));
+                var active = openCasesByOrder.computeIfAbsent(order.id(),
+                        id -> AfterSalesCases.listOpenCasesForOrder(tx, sourceOrder));
+                for (String line : order.refundBudget().pendingAttribution().get(as.id()).keySet())
+                    options.put(line, HistoricalRefundAllocation.options(tx, caseSupport.codec, order, line, shipments,
+                            active, as));
+            }
+            row.put("_refundSourceOptions", options);
+            if (independentReviewer && !order.refundBudget().inTransitRefundedQty().isEmpty()) {
+                var sourceOrder = order;
+                var balances = parcelOptionsByOrder.computeIfAbsent(order.id(), ignored -> {
+                    var shipments = shipmentsByOrder.computeIfAbsent(sourceOrder.id(),
+                            id -> OrderShipments.list(tx, sourceOrder));
+                    var byLine = new TreeMap<String, TransitRefundBalance>();
+                    for (String line : sourceOrder.refundBudget().inTransitRefundedQty().keySet())
+                        byLine.put(line,
+                                OrderShipments.refundBalance(tx, caseSupport.codec, sourceOrder, shipments, line));
+                    return byLine;
+                });
+                var proven = new TreeMap<String, Map<String, Integer>>();
+                var documents = new TreeMap<String, Map<String, Integer>>();
+                balances.forEach((line, balance) -> {
+                    if (balance.possible().containsKey(as.id())) {
+                        var allowed = balance.proven().getOrDefault(as.id(), Map.of());
+                        proven.put(line, allowed);
+                        var uncertain = new TreeMap<>(balance.possible().get(as.id()));
+                        uncertain.keySet().removeAll(allowed.keySet());
+                        if (!uncertain.isEmpty())
+                            documents.put(line, uncertain);
+                    } else if (balance.unknown() && as.allocation().quantities().containsKey(line)) {
+                        proven.put(line, Map.of());
+                    }
+                });
+                row.put("_historicalShipmentOptions", proven);
+                row.put("_historicalShipmentEvidenceOptions", documents);
+            }
+            if (independentReviewer && as.legacyRestockSource() && order.scene().equals("CLEARANCE")) {
+                var reviews = new TreeMap<String, Map<String, Object>>();
+                for (String lineId : as.allocation().quantities().keySet()) {
+                    var stockId = order.line(lineId).stockId();
+                    var review = stockReviewById.computeIfAbsent(stockId, id -> {
+                        var stock = tx.get(InventoryItem.class, id);
+                        if (!stock.merchantId().equals(as.merchantId()))
+                            return Map.of();
+                        boolean required = LegacyStockReview.legacyStockReviewRequired(tx, stock);
+                        var count = stock.legacyStocktake();
+                        if (!required && count == null)
+                            return Map.of();
+                        return Map.of("stockId", id, "saleMode", tx.get(ClearanceLot.class, id).saleMode(),
+                                "version", stock.version(), "countRequired", required,
+                                "onHand", stock.onHand(), "reserved", stock.reserved(),
+                                "releaseLimit",
+                                count == null ? 0 : Math.min(count.releaseLimit(), stock.frozenLegacyRestockQuota()),
+                                "pendingOrders",
+                                count == null ? List.of() : count.pendingOrders().stream().sorted().toList());
+                    });
+                    if (!review.isEmpty())
+                        reviews.put(lineId, review);
+                }
+                row.put("_legacyStockReviews", reviews);
+            }
             if (order != null) {
                 boolean merchantReader = canSeeRawOrderByMerchant.computeIfAbsent(order.merchantId(),
                         merchantId -> caseSupport.hasMerchantAny(tx, actor, merchantId,

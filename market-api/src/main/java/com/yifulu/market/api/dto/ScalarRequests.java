@@ -119,16 +119,72 @@ public final class ScalarRequests {
         }
     }
 
+    public record AttributeHistoricalRefund(String shipmentId, String lineId, int quantity, String reason,
+            String afterSalesId, String refundReceiptEvidenceId, String carrierEvidenceId) {
+        public AttributeHistoricalRefund(String shipmentId, String lineId, int quantity, String reason) {
+            this(shipmentId, lineId, quantity, reason, null, null, null);
+        }
+        public Object fingerprintFields() {
+            var fields = new java.util.TreeMap<String, Object>();
+            fields.put("shipmentId", shipmentId);
+            fields.put("lineId", lineId);
+            fields.put("quantity", quantity);
+            fields.put("reason", reason);
+            if (afterSalesId != null)
+                fields.put("afterSalesId", afterSalesId);
+            if (refundReceiptEvidenceId != null)
+                fields.put("refundReceiptEvidenceId", refundReceiptEvidenceId);
+            if (carrierEvidenceId != null)
+                fields.put("carrierEvidenceId", carrierEvidenceId);
+            return fields;
+        }
+    }
+    public record AttributeRefundSource(String afterSalesId, String lineId, String source, int quantity,
+            String evidenceId, String reason) {}
+
     public record Receive(String shipmentId, Map<String, Integer> cumulative) {}
+    public record ExtendPickup(String shipmentId, Instant pickupExpiresAt, String reason) {}
 
     public record Pickup(String shipmentId, String code) {}
 
     public record WechatShippingRetry(String syncId) {}
 
     public record AfterSalesOpen(String orderId, String type, Map<String, Integer> quantities, boolean includeFreight,
-            String reason, List<String> evidenceIds) {}
+            String reason, List<String> evidenceIds, String refundPool, String shipmentId) {
+        public AfterSalesOpen(String orderId, String type, Map<String, Integer> quantities, boolean includeFreight,
+                String reason, List<String> evidenceIds) {
+            this(orderId, type, quantities, includeFreight, reason, evidenceIds, null, null);
+        }
+        public Object fingerprintFields() {
+            var fields = new java.util.TreeMap<String, Object>();
+            fields.put("orderId", orderId);
+            fields.put("type", type);
+            fields.put("quantities", quantities);
+            fields.put("includeFreight", includeFreight);
+            fields.put("reason", reason);
+            fields.put("evidenceIds", evidenceIds);
+            if (refundPool != null)
+                fields.put("refundPool", refundPool);
+            if (shipmentId != null)
+                fields.put("shipmentId", shipmentId);
+            return fields;
+        }
+    }
 
-    public record AfterSalesReview(String afterSalesId, boolean approve, String reason) {}
+    public record AfterSalesReview(String afterSalesId, boolean approve, String reason, String returnDisposition) {
+        public AfterSalesReview(String afterSalesId, boolean approve, String reason) {
+            this(afterSalesId, approve, reason, null);
+        }
+        public Object fingerprintFields() {
+            var fields = new java.util.TreeMap<String, Object>();
+            fields.put("afterSalesId", afterSalesId);
+            fields.put("approve", approve);
+            fields.put("reason", reason);
+            if (returnDisposition != null)
+                fields.put("returnDisposition", returnDisposition);
+            return fields;
+        }
+    }
 
     public record AfterSalesDispute(String afterSalesId, String reason) {}
 

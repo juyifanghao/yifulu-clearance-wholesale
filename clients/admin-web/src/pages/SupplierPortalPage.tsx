@@ -33,6 +33,7 @@ import {
 } from "../utils/useRequestEpoch";
 import {
   EXPRESS_CARRIER_OPTIONS,
+  dispatchQuantity,
   formatMerchantError,
   isAbortError,
   loadSupplierDispatchesPage,
@@ -102,6 +103,9 @@ const exportPortalStatementCsv = (
     "商品名称",
     "厂家货号(SKU)",
     "应发数量",
+    "已付待核实数量",
+    "其中未发候选冻结量",
+    "安全可发数量",
     "已发数量",
     "关联物流单号",
     "派单时间",
@@ -121,7 +125,10 @@ const exportPortalStatementCsv = (
         formatBuyerContact(d.receiver, d.phone, "收件客户"),
         line.title,
         line.supplierSkuCode ?? "",
-        line.quantity,
+        dispatchQuantity(d, line),
+        d.pendingAttributionQty?.[line.lineId] ?? 0,
+        d.pendingUnshippedQty?.[line.lineId] ?? 0,
+        d.shippableQty?.[line.lineId] ?? 0,
         shippedQty,
         linkedTracking,
         (d.createdAt ?? "").replace("T", " ").slice(0, 19),
@@ -384,8 +391,7 @@ export function SupplierPortalPage({
     setSplitLines(false);
     const defaults: Record<string, string> = {};
     for (const line of item.lines) {
-      const shipped = item.shipped?.[line.lineId] ?? 0;
-      const remaining = Math.max(0, line.quantity - shipped);
+      const remaining = item.shippableQty?.[line.lineId] ?? 0;
       defaults[line.lineId] = String(remaining);
     }
     setLineQtys(defaults);
@@ -402,7 +408,7 @@ export function SupplierPortalPage({
         supplierId: shipModal.supplierId,
         dispatchId: shipModal.id,
         carrierCode: resolvedCode,
-      });
+      }, Object.values(shipModal.shipped ?? {}).reduce((total, quantity) => total + quantity, 0));
       setTrackingNo(res.trackingNo);
       setIssuedWaybill(res);
       onNotify(
@@ -430,6 +436,10 @@ export function SupplierPortalPage({
     const quantities: Record<string, number> = {};
     for (const line of shipModal.lines) {
       const val = Number(lineQtys[line.lineId] ?? 0);
+      if (val > (shipModal.shippableQty?.[line.lineId] ?? 0)) {
+        setModalError("发货数量超过该行安全可发量");
+        return;
+      }
       if (Number.isInteger(val) && val > 0) {
         quantities[line.lineId] = val;
       }
@@ -543,8 +553,7 @@ export function SupplierPortalPage({
 
   const shipModalRemainingTotal = shipModal
     ? shipModal.lines.reduce((sum, line) => {
-        const shipped = shipModal.shipped?.[line.lineId] ?? 0;
-        return sum + Math.max(0, line.quantity - shipped);
+        return sum + (shipModal.shippableQty?.[line.lineId] ?? 0);
       }, 0)
     : 0;
 
@@ -817,7 +826,7 @@ export function SupplierPortalPage({
                                 </i>
                               )}
                               <small>
-                                已发 {shipped} / 应发 {l.quantity}
+                                已发 {shipped} / 应发 {dispatchQuantity(d, l)} · 已付待核实 {d.pendingAttributionQty?.[l.lineId] ?? 0} （可能占未发 {d.pendingUnshippedQty?.[l.lineId] ?? 0}） · 安全可发 {d.shippableQty?.[l.lineId] ?? 0}
                               </small>
                             </div>
                           );
@@ -1125,8 +1134,7 @@ export function SupplierPortalPage({
                   {splitLines && (
                     <div className="shipment-quantity-list mt-10">
                       {shipModal.lines.map((line) => {
-                        const shipped = shipModal.shipped?.[line.lineId] ?? 0;
-                        const remaining = Math.max(0, line.quantity - shipped);
+                        const remaining = shipModal.shippableQty?.[line.lineId] ?? 0;
                         return (
                           <label key={line.lineId}>
                             <span>
@@ -1136,7 +1144,7 @@ export function SupplierPortalPage({
                                   ? ` (${line.supplierSkuCode})`
                                   : ""}
                               </b>
-                              <small>待发 {remaining} 件</small>
+                              <small>已付待核实 {shipModal.pendingAttributionQty?.[line.lineId] ?? 0} 件（可能占未发 {shipModal.pendingUnshippedQty?.[line.lineId] ?? 0}） · 安全可发 {remaining} 件</small>
                             </span>
                             <div className="supplier-suffix-input">
                               <input

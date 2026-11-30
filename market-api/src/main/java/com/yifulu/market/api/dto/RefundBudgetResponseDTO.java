@@ -10,4 +10,6 @@ public record RefundBudgetResponseDTO(
         long freightHeld,
         long freightPaid,
         Map<String, Integer> unshippedRefundedQty,
-        Map<String, Integer> inTransitRefundedQty) {}
+        Map<String, Integer> inTransitRefundedQty,
+        Map<String, Integer> frozenUnshippedQty,
+        Map<String, Map<String, Integer>> frozenByShipment) {}

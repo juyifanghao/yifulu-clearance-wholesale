@@ -1,5 +1,6 @@
 package com.yifulu.market.infrastructure.json;
 
+import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.cart.model.aggregate.Cart;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.fulfillment.model.aggregate.WechatShippingSync;
@@ -37,6 +38,26 @@ public final class SnapshotUpcasters {
                 .register(WholesaleOffer.class, clearWarehouseResiduals())
                 .register(ClearanceLot.class, clearWarehouseResiduals())
                 .register(InventoryItem.class, defaultField("refundRestockQuota", Integer.valueOf(0)))
+                .register(InventoryItem.class, map -> {
+                    if (Boolean.FALSE.equals(map.get("replenishable"))
+                            && (!map.containsKey("legacySnapshot") || !map.containsKey("frozenLegacyRestockQuota"))) {
+                        map.put("legacySnapshot", true);
+                    }
+                    if (!map.containsKey("frozenLegacyRestockQuota")
+                            && Boolean.FALSE.equals(map.get("replenishable"))) {
+                        map.put("frozenLegacyRestockQuota", map.get("refundRestockQuota"));
+                        map.put("refundRestockQuota", 0);
+                    }
+                    return map;
+                })
+                .register(AfterSalesCase.class, map -> {
+                    // Only the old writer confirmed these refunds under the blanket allowance policy.
+                    if (!map.containsKey("legacyRestockSource")) {
+                        map.put("legacyRestockSource",
+                                !map.containsKey("refundTarget") && "REFUNDED".equals(map.get("state")));
+                    }
+                    return map;
+                })
                 .register(RefundBudget.class, defaultField("unshippedRefundedQty", Map.of()))
                 .register(RefundBudget.class, defaultField("inTransitRefundedQty", Map.of()))
                 .register(OrderLine.class, defaultField("supplierCostCents", null))
@@ -85,6 +106,17 @@ public final class SnapshotUpcasters {
 
     public static Builder builder() {
         return new Builder();
+    }
+
+    static Object historicalReceipt(Class<?> type, Object result) {
+        if (type == InventoryItem.class && result instanceof Map<?, ?> item
+                && !item.containsKey("frozenLegacyRestockQuota")) {
+            // The freeze governs current stock. At the time of this receipt no allowance was frozen.
+            Map<Object, Object> historical = new LinkedHashMap<>(item);
+            historical.put("frozenLegacyRestockQuota", 0);
+            return historical;
+        }
+        return result;
     }
 
     public Builder toBuilder() {

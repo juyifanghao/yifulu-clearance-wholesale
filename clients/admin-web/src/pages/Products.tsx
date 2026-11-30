@@ -256,7 +256,7 @@ export function ProductPage({
     [modeProducts, selectedIds],
   );
   const batchApprovable = selectedProducts.filter(
-    (p) => isPlatform && p.status === "PENDING_REVIEW" && canReviewProduct(p),
+    (p) => isPlatform && p.status === "PENDING_REVIEW" && !p.conditionReviewRequired && canReviewProduct(p),
   );
   const batchSuspendable = selectedProducts.filter(
     (p) => p.status === "PUBLISHED" && canSuspendProduct(p),
@@ -700,9 +700,9 @@ export function ProductPage({
                               ? "当前账号无对应板块商品审核权限"
                               : undefined
                         }
-                        onClick={() => onStatus(product, "PUBLISHED")}
+                        onClick={() => product.conditionReviewRequired ? setDetailId(product.id) : onStatus(product, "PUBLISHED")}
                       >
-                        通过
+                        {product.conditionReviewRequired ? "核实找回件成色" : "通过"}
                       </button>
                       <button
                         type="button"
@@ -818,7 +818,7 @@ export function ProductPage({
                       }}
                     >
                       <Icon name="check" size={15} />
-                      审核通过并上架
+                      {detailProduct.conditionReviewRequired ? "确认已核实找回件成色并上架" : "审核通过并上架"}
                     </button>
                     <button
                       type="button"

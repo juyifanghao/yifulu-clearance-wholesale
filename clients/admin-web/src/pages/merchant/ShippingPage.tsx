@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MerchantProductVisual } from "../../components/MerchantProductVisual";
 import {
   CopyId,
@@ -11,6 +11,7 @@ import { api } from "../../services/api";
 import type {
   HealthStatus,
   Order,
+  OrderLineItem,
   Product,
   ToastMessage,
   WaybillIssueResult,
@@ -50,6 +51,13 @@ import {
 
 type ShippingTab = "WAIT" | "PARTIAL" | "PICKUP_WAIT" | "SHIPPED" | "DONE";
 type DrawerMode = "detail" | "ship";
+
+const warehouseLines = (order: Order) =>
+  (order.lines ?? []).filter((line) => line.fulfillmentMode !== "SUPPLIER_DROPSHIP");
+
+const quantityToShip = (line: OrderLineItem) => line.quantity - (line.unshippedRefundedQty ?? 0);
+
+const availableToShip = (line: OrderLineItem) => Math.max(0, quantityToShip(line) - line.shipped - (line.frozenUnshippedQty ?? 0));
 
 const tabForOrder = (order: Order): ShippingTab => {
   if (order.status === "待发货") return "WAIT";
@@ -146,10 +154,10 @@ const exportOrders = (orders: Order[]) => {
 
 const applyMockPickupDelta = (
   order: Order,
-  verified: MerchantShipment,
+  deltaByLine: Record<string, number>,
 ): Order => {
   const lines = (order.lines ?? []).map((line) => {
-    const delta = Number(verified.quantities[line.id] ?? 0);
+    const delta = deltaByLine[line.id] ?? 0;
     const nextReceived = Math.min(line.quantity, line.received + delta);
     return {
       ...line,
@@ -213,7 +221,7 @@ export function ShippingPage({
   const [rowPickupCodes, setRowPickupCodes] = useState<Record<string, string>>(
     {},
   );
-  const [rowVerifyBusyId, setRowVerifyBusyId] = useState<string | null>(null);
+  const stationRef = useRef<HTMLElement>(null);
 
   // True 1-Step Pickup Verification Station state (lookup by 8-digit code)
   const [stationCode, setStationCode] = useState("");
@@ -261,7 +269,7 @@ export function ShippingPage({
         byId.set(extra.id, extra);
       }
     }
-    return Array.from(byId.values());
+    return Array.from(byId.values()).filter((order) => !order.lines?.length || warehouseLines(order).length > 0);
   }, [orders, pagedOrders]);
 
   const reloadFulfillment = useCallback(async () => {
@@ -458,6 +466,7 @@ export function ShippingPage({
     async (
       targetOrderId: string,
       verifiedShipment: MerchantShipment,
+      deltaByLine: Record<string, number>,
       fallbackOrder?: Order,
     ) => {
       if (api.isLive()) {
@@ -499,7 +508,7 @@ export function ShippingPage({
         prev.map((s) => (s.id === verifiedShipment.id ? verifiedShipment : s)),
       );
       if (fallbackOrder) {
-        const nextOrder = applyMockPickupDelta(fallbackOrder, verifiedShipment);
+        const nextOrder = applyMockPickupDelta(fallbackOrder, deltaByLine);
         syncUpdatedOrder(nextOrder);
         const completedWhole = nextOrder.state === "COMPLETED";
         setTab(completedWhole ? "DONE" : tabForOrder(nextOrder));
@@ -522,8 +531,8 @@ export function ShippingPage({
       return;
     }
     const active = Object.fromEntries(
-      (order.lines ?? [])
-        .map((line) => [line.id, Math.max(0, line.quantity - line.shipped)])
+      warehouseLines(order)
+        .map((line) => [line.id, availableToShip(line)])
         .filter(([, qty]) => Number(qty) > 0),
     );
     if (Object.keys(active).length === 0) {
@@ -583,64 +592,34 @@ export function ShippingPage({
     }
   };
 
-  const quickVerifyRowPickup = async (
-    order: Order,
-    shipment: MerchantShipment,
-  ) => {
-    if (!canVerifyPickup) {
-      onNotify("当前岗位无提货码核销权限", "warning");
-      return;
-    }
-    const code = (rowPickupCodes[shipment.id] ?? "").trim();
-    if (!code) {
-      onNotify("请输入买家出示的提货码", "warning");
-      return;
-    }
-    setRowVerifyBusyId(shipment.id);
-    try {
-      const verified = api.isLive()
-        ? await verifyMerchantPickupCode(shipment.id, code)
-        : {
-            ...shipment,
-            received: { ...shipment.quantities },
-            state: "RECEIVED" as const,
-            version: shipment.version + 1,
-          };
-      setRowPickupCodes((prev) => ({ ...prev, [shipment.id]: "" }));
-      await syncVerifiedPickupAuthoritative(order.id, verified, order);
-    } catch (cause) {
-      onNotify(formatMerchantError(cause, "提货码核销未通过"), "warning");
-    } finally {
-      setRowVerifyBusyId(null);
-    }
-  };
-
-  const handleStationLookup = async () => {
-    if (!canVerifyPickup) {
-      setStationError("当前岗位无提货码核销权限");
-      return;
-    }
-    const cleanCode = stationCode.replace(/\s+/g, "");
-    if (!/^\d{8}$/.test(cleanCode)) {
-      setStationError("请输入买家出示的 8 位数字自提核销码");
-      return;
-    }
-    if (!effectiveMerchantId) {
-      setStationError("未识别当前店铺身份，请刷新后重试");
+  const handleStationLookup = async (rawCode = stationCode, shipment?: MerchantShipment) => {
+    if (stationLookupBusy || stationVerifyBusy) return;
+    setStationPreview(null);
+    setStationVerifiedCode("");
+    const cleanCode = rawCode.replace(/\s+/g, "");
+    setStationCode(cleanCode);
+    setSelectedId(null);
+    stationRef.current?.scrollIntoView({ block: "start" });
+    if (!canVerifyPickup || !effectiveMerchantId || !/^\d{8}$/.test(cleanCode)) {
+      setStationError(!canVerifyPickup ? "当前岗位无提货码核销权限"
+        : !effectiveMerchantId ? "未识别当前店铺身份，请刷新后重试" : "请输入买家出示的 8 位数字自提核销码");
       return;
     }
     setStationError("");
     setStationLookupBusy(true);
     try {
       const preview = await lookupPickupCode(effectiveMerchantId, cleanCode, {
-        shipments,
+        shipments: shipment ? [shipment] : shipments,
         orders: mergedOrders,
       });
+      if (shipment && preview.shipmentId !== shipment.id) {
+        setStationError("提货码与所选包裹不符，请重新核对");
+        return;
+      }
       setStationPreview(preview);
       setStationVerifiedCode(cleanCode);
+      if (shipment) setRowPickupCodes((prev) => ({ ...prev, [shipment.id]: "" }));
     } catch (cause) {
-      setStationPreview(null);
-      setStationVerifiedCode("");
       const msg = formatMerchantError(cause, "核查提货码失败");
       setStationError(msg);
       onNotify(msg, "warning");
@@ -664,43 +643,24 @@ export function ShippingPage({
       const fallbackOrder = mergedOrders.find(
         (o) => o.id === stationPreview.orderId,
       );
-      const verified = api.isLive()
-        ? await verifyMerchantPickupCode(
-            stationPreview.shipmentId,
-            stationVerifiedCode,
-          )
-        : {
-            ...(existingShipment ?? {
-              id: stationPreview.shipmentId,
-              version: 0,
-              ownerId: "",
-              merchantId: stationPreview.merchantId,
-              orderId: stationPreview.orderId,
-              method: "PICKUP" as const,
-              quantities: Object.fromEntries(
-                stationPreview.lines.map((l) => [l.lineId, l.shipmentQty]),
-              ),
-              received: {},
-              carrier: "",
-              carrierCode: "",
-              trackingNo: "",
-              trackingCorrectionCount: 0,
-              previousCarrier: "",
-              previousTrackingNo: "",
-              fulfillmentMode: "COMPANY_WAREHOUSE" as const,
-              supplierId: "",
-              pickupLocation: stationPreview.pickupLocation,
-              pickupExpiresAt: stationPreview.pickupExpiresAt,
-              state: "READY" as const,
-            }),
-            state: "RECEIVED" as const,
-          };
+      const delta = Object.fromEntries(stationPreview.lines.map((line) => [line.lineId, line.shipmentQty]));
+      let verified: MerchantShipment;
+      if (api.isLive()) {
+        verified = await verifyMerchantPickupCode(stationPreview.shipmentId, stationVerifiedCode);
+      } else {
+        if (!existingShipment) throw new Error("包裹已变更，请重新查码");
+        const received = { ...existingShipment.received };
+        for (const [line, qty] of Object.entries(delta)) received[line] = (received[line] ?? 0) + qty;
+        const done = Object.entries(existingShipment.quantities).every(([line, qty]) => received[line] === qty);
+        verified = { ...existingShipment, received, version: existingShipment.version + 1, state: done ? "RECEIVED" : "READY" };
+      }
       setStationPreview(null);
       setStationVerifiedCode("");
       setStationCode("");
       await syncVerifiedPickupAuthoritative(
         stationPreview.orderId,
         verified,
+        delta,
         fallbackOrder,
       );
     } catch (cause) {
@@ -783,7 +743,7 @@ export function ShippingPage({
         ]}
       />
 
-      <section className="pickup-station-banner" aria-label="到店自提核销台">
+      <section ref={stationRef} className="pickup-station-banner" aria-label="到店自提核销台">
         <div className="pickup-station-top">
           <div className="pickup-station-info">
             <span className="pickup-station-icon">
@@ -806,6 +766,8 @@ export function ShippingPage({
               disabled={!canVerifyPickup || stationLookupBusy || stationVerifyBusy}
               onChange={(e) => {
                 setStationCode(e.target.value);
+                setStationPreview(null);
+                setStationVerifiedCode("");
                 if (stationError) setStationError("");
               }}
               onKeyDown={(e) => {
@@ -867,7 +829,7 @@ export function ShippingPage({
               >
                 {stationPreview.willCompleteOrder
                   ? "核销后整单完结"
-                  : "分批提货 · 核销后仍有待备货明细"}
+                  : "分批提货 · 本次核销后订单仍有未结明细"}
               </span>
             </div>
 
@@ -1002,9 +964,9 @@ export function ShippingPage({
                 <span>快捷操作</span>
               </div>
               {filtered.map((order) => {
-                const lines = order.lines ?? [];
+                const lines = warehouseLines(order);
                 const total = lines.reduce(
-                  (sum, line) => sum + line.quantity,
+                  (sum, line) => sum + quantityToShip(line),
                   0,
                 );
                 const shipped = lines.reduce(
@@ -1083,8 +1045,7 @@ export function ShippingPage({
                       className="shipping-row-actions"
                       onClick={(event) => event.stopPropagation()}
                     >
-                      {order.status === "待发货" ||
-                      order.status === "部分发货" ? (
+                      {(order.status === "待发货" || order.status === "部分发货") && lines.some(line => availableToShip(line) > 0) ? (
                         order.delivery === "自提" && !readyPickupShipment ? (
                           <button
                             type="button"
@@ -1121,8 +1082,8 @@ export function ShippingPage({
                             onKeyDown={(e) => {
                               if (e.key === "Enter") {
                                 e.preventDefault();
-                                void quickVerifyRowPickup(
-                                  order,
+                                void handleStationLookup(
+                                  rowPickupCodes[readyPickupShipment.id] ?? "",
                                   readyPickupShipment,
                                 );
                               }
@@ -1135,18 +1096,16 @@ export function ShippingPage({
                             className="is-primary"
                             disabled={
                               !canVerifyPickup ||
-                              rowVerifyBusyId === readyPickupShipment.id
+                              stationLookupBusy || stationVerifyBusy
                             }
                             onClick={() =>
-                              void quickVerifyRowPickup(
-                                order,
+                              void handleStationLookup(
+                                rowPickupCodes[readyPickupShipment.id] ?? "",
                                 readyPickupShipment,
                               )
                             }
                           >
-                            {rowVerifyBusyId === readyPickupShipment.id
-                              ? "核销…"
-                              : "立即核销"}
+                            核对交付数量
                           </button>
                         </div>
                       ) : (
@@ -1230,7 +1189,7 @@ export function ShippingPage({
               );
               setDrawerMode("detail");
             }}
-            onTrackingCorrected={async (corrected) => {
+            onShipmentUpdated={async (corrected) => {
               if (api.isLive()) {
                 await reloadFulfillment();
               } else {
@@ -1239,13 +1198,7 @@ export function ShippingPage({
                 );
               }
             }}
-            onPickupVerified={async (updatedShipment) => {
-              await syncVerifiedPickupAuthoritative(
-                selectedOrder.id,
-                updatedShipment,
-                selectedOrder,
-              );
-            }}
+            onPickupLookup={(shipment, code) => handleStationLookup(code, shipment)}
             onNotify={onNotify}
             onClose={() => setSelectedId(null)}
           />
@@ -1265,8 +1218,8 @@ function OrderDrawer({
   health,
   onModeChange,
   onShipmentCreated,
-  onTrackingCorrected,
-  onPickupVerified,
+  onShipmentUpdated,
+  onPickupLookup,
   onNotify,
   onClose,
 }: {
@@ -1282,16 +1235,17 @@ function OrderDrawer({
     order: Order,
     mockPickupShipment?: MerchantShipment,
   ) => Promise<void> | void;
-  onTrackingCorrected: (shipment: MerchantShipment) => Promise<void> | void;
-  onPickupVerified: (shipment: MerchantShipment) => Promise<void> | void;
+  onShipmentUpdated: (shipment: MerchantShipment) => Promise<void> | void;
+  onPickupLookup: (shipment: MerchantShipment, code: string) => Promise<void>;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
   onClose: () => void;
 }) {
-  const lines = order.lines ?? [];
+  const lines = warehouseLines(order);
+  const [extension, setExtension] = useState({ shipmentId: "", expiresAt: "", reason: "" });
   const [splitShipping, setSplitShipping] = useState(false);
   const [quantities, setQuantities] = useState<Record<string, number>>(
     Object.fromEntries(
-      lines.map((line) => [line.id, Math.max(0, line.quantity - line.shipped)]),
+      lines.map((line) => [line.id, availableToShip(line)]),
     ),
   );
   const [carrier, setCarrier] = useState("顺丰速运");
@@ -1358,7 +1312,7 @@ function OrderDrawer({
         merchantId: order.merchantId,
         orderId: order.id,
         carrierCode: resolvedCode,
-      });
+      }, lines.reduce((total, line) => total + line.shipped, 0));
       setTrackingNo(res.trackingNo);
       setIssuedWaybill(res);
       onNotify(
@@ -1411,9 +1365,9 @@ function OrderDrawer({
     }
   };
 
-  const total = lines.reduce((sum, line) => sum + line.quantity, 0);
+  const total = lines.reduce((sum, line) => sum + quantityToShip(line), 0);
   const shipped = lines.reduce((sum, line) => sum + line.shipped, 0);
-  const remaining = Math.max(0, total - shipped);
+  const remaining = lines.reduce((sum, line) => sum + availableToShip(line), 0);
 
   const dirty =
     (mode === "ship" && Boolean(trackingNo.trim())) ||
@@ -1444,7 +1398,7 @@ function OrderDrawer({
     }
     for (const line of lines) {
       const value = Number(quantities[line.id] ?? 0);
-      const max = line.quantity - line.shipped;
+      const max = availableToShip(line);
       if (!Number.isInteger(value) || value < 0 || value > max) {
         setError(`“${line.title}”本次发货数量超出可发范围`);
         return;
@@ -1557,7 +1511,7 @@ function OrderDrawer({
             trackingNo: correctTrackingNo.trim(),
             trackingCorrectionCount: (shipment.trackingCorrectionCount ?? 0) + 1,
           };
-      await onTrackingCorrected(updatedShipment);
+      await onShipmentUpdated(updatedShipment);
       setCorrectingShipmentId(null);
       onNotify("物流运单号已更正", "success");
     } catch (cause) {
@@ -1580,16 +1534,7 @@ function OrderDrawer({
     setPickupError("");
     setVerifyingShipmentId(shipment.id);
     try {
-      const verified = api.isLive()
-        ? await verifyMerchantPickupCode(shipment.id, code)
-        : {
-            ...shipment,
-            received: { ...shipment.quantities },
-            state: "RECEIVED" as const,
-            version: shipment.version + 1,
-          };
-      setPickupCodes((prev) => ({ ...prev, [shipment.id]: "" }));
-      await onPickupVerified(verified);
+      await onPickupLookup(shipment, code);
     } catch (cause) {
       setPickupError(formatMerchantError(cause, "提货码核销未通过"));
     } finally {
@@ -1719,8 +1664,9 @@ function OrderDrawer({
                   <span>
                     <b>{line.title}</b>
                     <small>
-                      应发 {line.quantity.toLocaleString()} · 已发{" "}
+                      应发 {quantityToShip(line).toLocaleString()} · 已发{" "}
                       {line.shipped.toLocaleString()}
+                      {(line.frozenUnshippedQty ?? 0) > 0 && ` · 待核实暂缓发货 ${line.frozenUnshippedQty} 件`}
                       {line.received > 0
                         ? ` · 已签收 ${line.received.toLocaleString()}`
                         : ""}
@@ -1860,6 +1806,29 @@ function OrderDrawer({
                           </small>
                         )}
 
+                        {api.isLive() && canShip && shipment.method === "PICKUP" && shipment.state === "READY" && (
+                          extension.shipmentId !== shipment.id
+                            ? <button type="button" onClick={() => setExtension({shipmentId: shipment.id, expiresAt: "", reason: ""})}>延长自提期限</button>
+                            : <div className="merchant-pickup-verify-box">
+                                <label>新截止时间<input type="datetime-local" value={extension.expiresAt}
+                                  onChange={e => setExtension({...extension, expiresAt: e.target.value})} /></label>
+                                <label>延期原因<input value={extension.reason}
+                                  onChange={e => setExtension({...extension, reason: e.target.value})} /></label>
+                                <button type="button" disabled={busy || !extension.reason.trim() || !extension.expiresAt}
+                                  onClick={async () => {
+                                    setBusy(true);
+                                    try {
+                                      const expiresAt = new Date(extension.expiresAt).toISOString();
+                                      await api.runCommand("shipment.extendPickup", {shipmentId: shipment.id, pickupExpiresAt: expiresAt, reason: extension.reason.trim()});
+                                      await onShipmentUpdated({...shipment, pickupExpiresAt: expiresAt});
+                                      setExtension({shipmentId: "", expiresAt: "", reason: ""});
+                                      onNotify("自提期限已更新，原提货码继续有效", "success");
+                                    } catch (cause) { onNotify(formatMerchantError(cause, "自提延期失败"), "warning"); }
+                                    finally { setBusy(false); }
+                                  }}>确认延期</button>
+                              </div>
+                        )}
+
                         {isEditingCorrect && (
                           <div className="merchant-pickup-verify-box">
                             <div className="quick-pill-bar">
@@ -1975,8 +1944,8 @@ function OrderDrawer({
                                   }
                                 >
                                   {verifyingShipmentId === shipment.id
-                                    ? "核销中…"
-                                    : "立即核销"}
+                                    ? "核查中…"
+                                    : "核对交付数量"}
                                 </button>
                               </div>
                             </label>
@@ -2088,7 +2057,7 @@ function OrderDrawer({
             <div className="split-ship-box">
               <div className="split-ship-summary">
                 <span>
-                  本次默认整单齐发：共 <b>{remaining.toLocaleString()}</b> 件
+                  本次可发：共 <b>{remaining.toLocaleString()}</b> 件
                 </span>
                 <button
                   type="button"
@@ -2101,7 +2070,7 @@ function OrderDrawer({
               {splitShipping && (
                 <div className="shipment-quantity-list mt-10">
                   {lines.map((line) => {
-                    const max = line.quantity - line.shipped;
+                    const max = availableToShip(line);
                     return (
                       <label key={line.id}>
                         <span>

@@ -305,6 +305,8 @@ export interface BuyerOrder {
   refundBudget?: {
     held?: number;
     refunded?: number;
+    inTransitRefundedQty?: Record<string, number>;
+    frozenByShipment?: Record<string, Record<string, number>>;
     heldQty?: Record<string, number>;
     paidQty?: Record<string, number>;
     heldCents?: Record<string, number>;
@@ -325,6 +327,7 @@ export interface BuyerShipment {
   orderId: string;
   method: "SHIP" | "PICKUP" | string;
   quantities: Record<string, number>;
+  inTransitRefunded?: Record<string, number>;
   received?: Record<string, number>;
   carrier?: string;
   carrierCode?: string;

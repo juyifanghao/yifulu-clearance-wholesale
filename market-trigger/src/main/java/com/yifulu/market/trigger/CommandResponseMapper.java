@@ -55,7 +55,7 @@ final class CommandResponseMapper {
                 value.returnTracking(),
                 value.createdAt(),
                 value.reviewDeadline(),
-                value.timeline().stream().map(CommandResponseMapper::from).toList());
+                value.timeline().stream().map(CommandResponseMapper::from).toList(), value.legacyRestockSource());
     }
 
     static CommandResponses.TimelineEntry from(TimelineEntry value) {
@@ -184,7 +184,7 @@ final class CommandResponseMapper {
                 value.externalShipmentNo(),
                 value.trackingCorrectionCount(),
                 value.previousCarrier(),
-                value.previousTrackingNo());
+                value.previousTrackingNo(), value.inTransitRefunded());
     }
 
     static CommandResponses.WechatShippingSync from(WechatShippingSync value) {
@@ -250,7 +250,7 @@ final class CommandResponseMapper {
                 value.reserved(),
                 value.sold(),
                 value.replenishable(),
-                value.refundRestockQuota());
+                value.refundRestockQuota(), value.frozenLegacyRestockQuota());
     }
 
     static CommandResponses.InvoiceProfile from(InvoiceProfile value) {

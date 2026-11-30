@@ -23,7 +23,7 @@ public final class CommandResponses {
             String returnTracking,
             Instant createdAt,
             Instant reviewDeadline,
-            List<TimelineEntry> timeline) implements HttpData {}
+            List<TimelineEntry> timeline, boolean legacyRestockSource) implements HttpData {}
 
     public record TimelineEntry(
             Instant occurredAt,
@@ -131,7 +131,7 @@ public final class CommandResponses {
             String externalShipmentNo,
             Integer trackingCorrectionCount,
             String previousCarrier,
-            String previousTrackingNo) implements HttpData {}
+            String previousTrackingNo, Map<String, Integer> inTransitRefunded) implements HttpData {}
 
     public record WechatShippingSync(
             String id,
@@ -187,7 +187,7 @@ public final class CommandResponses {
             int reserved,
             int sold,
             boolean replenishable,
-            int refundRestockQuota) implements HttpData {}
+            int refundRestockQuota, int frozenLegacyRestockQuota) implements HttpData {}
 
     public record InvoiceProfile(
             String id,

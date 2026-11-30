@@ -8,6 +8,7 @@ import com.yifulu.market.domain.trade.model.valobj.Delivery;
 import com.yifulu.market.domain.trade.model.valobj.LinePricing;
 import com.yifulu.market.domain.trade.model.valobj.RefundBudget;
 import com.yifulu.market.types.Codec;
+import java.util.Map;
 
 /** 命令执行与幂等重放共用的买家交易披露边界。 */
 final class TradeResponseMapper {
@@ -62,6 +63,16 @@ final class TradeResponseMapper {
     }
 
     private static RefundBudgetResponseDTO from(RefundBudget budget) {
+        var unshipped = new java.util.TreeMap<String, Integer>();
+        var parcels = new java.util.TreeMap<String, Map<String, Integer>>();
+        budget.pendingAttribution().values()
+                .forEach(lines -> lines.forEach((line, pending) -> pending.sources().keySet().forEach(source -> {
+                    if (RefundBudget.UNSHIPPED.equals(source))
+                        unshipped.computeIfAbsent(line, key -> budget.frozenAt(key, source));
+                    else if (!RefundBudget.RECEIVED.equals(source))
+                        parcels.computeIfAbsent(source, id -> new java.util.TreeMap<>())
+                                .computeIfAbsent(line, key -> budget.frozenAt(key, source));
+                })));
         return new RefundBudgetResponseDTO(
                 budget.heldQty(),
                 budget.paidQty(),
@@ -70,7 +81,7 @@ final class TradeResponseMapper {
                 budget.freightHeld(),
                 budget.freightPaid(),
                 budget.unshippedRefundedQty(),
-                budget.inTransitRefundedQty());
+                budget.inTransitRefundedQty(), unshipped, parcels);
     }
 
     CheckoutPreviewResponseDTO from(CheckoutQuote quote) {

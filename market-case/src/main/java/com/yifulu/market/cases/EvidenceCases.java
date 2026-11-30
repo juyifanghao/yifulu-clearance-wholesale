@@ -21,7 +21,8 @@ public final class EvidenceCases {
     }
     public Evidence upload(Actor actor, String key, ScalarRequests.EvidenceUpload command) {
         Checks.text(command.base64(), "FILE", 3_000_000);
-        require(Set.of("QUALIFICATION", "PRODUCT", "PAYMENT", "AFTERSALES", "INVOICE").contains(command.purpose()),
+        require(Set.of("QUALIFICATION", "PRODUCT", "PAYMENT", "AFTERSALES", "INVOICE", "WAREHOUSE_RECEIPT")
+                .contains(command.purpose()),
                 "INVALID_EVIDENCE_PURPOSE");
         byte[] bytes;
         try {
@@ -35,7 +36,8 @@ public final class EvidenceCases {
         boolean jpeg = bytes[0] == (byte) 255 && bytes[1] == (byte) 216 && bytes[2] == (byte) 255;
         boolean pdf = bytes[0] == 0x25 && bytes[1] == 0x50 && bytes[2] == 0x44 && bytes[3] == 0x46 && bytes[4] == 0x2D;
         require((command.mediaType().equals("image/png") && png) || (command.mediaType().equals("image/jpeg") && jpeg)
-                || (command.purpose().equals("INVOICE") && command.mediaType().equals("application/pdf") && pdf),
+                || (Set.of("INVOICE", "WAREHOUSE_RECEIPT").contains(command.purpose())
+                        && command.mediaType().equals("application/pdf") && pdf),
                 "UNSUPPORTED_FILE_TYPE");
         String checksum = caseSupport.security.hashBytes(bytes);
         var receipt = caseSupport.receiptIdentity(actor, "UploadEvidence", key,
@@ -81,6 +83,8 @@ public final class EvidenceCases {
 
     private void authorizeUpload(Repository tx, Actor actor, String purpose) {
         caseSupport.lockActiveUser(tx, actor);
+        if (purpose.equals("WAREHOUSE_RECEIPT"))
+            caseSupport.access.requirePlatformAnyForPublication(tx, actor, Set.of("platform.aftersales.decide"));
         if (purpose.equals("INVOICE"))
             caseSupport.access.requirePlatformAnyForPublication(tx, actor,
                     Set.of("platform.payment.verify", "platform.reconciliation.read"));
@@ -120,7 +124,10 @@ public final class EvidenceCases {
         return caseSupport.uow.readOnly(tx -> {
             caseSupport.user(tx, actor);
             var evidence = tx.get(Evidence.class, id);
-            boolean allowed = (!evidence.purpose().equals("INVOICE") && evidence.ownerId().equals(actor.userId()))
+            boolean allowed = (!Set.of("INVOICE", "WAREHOUSE_RECEIPT").contains(evidence.purpose())
+                    && evidence.ownerId().equals(actor.userId()))
+                    || (evidence.purpose().equals("WAREHOUSE_RECEIPT") && caseSupport.hasPlatformAny(tx, actor,
+                            Set.of("platform.aftersales.decide", "platform.clearance.review")))
                     || (evidence.purpose().equals("QUALIFICATION")
                             && caseSupport.hasPlatformPermission(tx, actor, "platform.merchant.review"))
                     || (evidence.purpose().equals("PAYMENT")

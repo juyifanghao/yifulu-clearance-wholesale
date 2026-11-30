@@ -12,6 +12,11 @@ public interface Codec {
         return decode(json, type);
     }
 
+    /** Decode the result as observed at commit time for an authorized command replay. */
+    default <T> T decodeReceipt(String json, Class<T> type) {
+        return decodeSnapshot(json, type);
+    }
+
     /** 持久化快照对象转换入口：用于从已解析的快照 Map 恢复领域聚合。 */
     default <T> T convertSnapshot(Object value, Class<T> type) {
         return convert(value, type);

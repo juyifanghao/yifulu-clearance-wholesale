@@ -195,7 +195,7 @@ public final class CaseSupport {
             guard.accept(tx);
             return replayReceipt(prior, receipt.fingerprint(), type);
         }
-        T committed = codec.decodeSnapshot(prior.resultJson(), type);
+        T committed = codec.decodeReceipt(prior.resultJson(), type);
         receiptGuard.accept(tx, committed);
         require(prior.fingerprint().equals(receipt.fingerprint()), "IDEMPOTENCY_CONFLICT");
         return committed;
@@ -204,7 +204,7 @@ public final class CaseSupport {
     private <T extends Aggregate> T replayReceipt(CommandReceipt prior, String fingerprint, Class<T> type) {
         require(prior.fingerprint().equals(fingerprint), "IDEMPOTENCY_CONFLICT");
         require(prior.resultType().equals(Aggregate.typeCode(type)), "IDEMPOTENCY_TYPE_CONFLICT");
-        return codec.decodeSnapshot(prior.resultJson(), type);
+        return codec.decodeReceipt(prior.resultJson(), type);
     }
     public void emit(Repository tx, Actor actor, String eventType, Aggregate aggregate) {
         tx.save(new OutboxEvent(id("evt"), 0, aggregate.merchantId(), eventType,

@@ -23,7 +23,7 @@ GET  /api/resources/orders/{id}
 
 - **公开只读**：`GET /api/health`、`GET /api/categories`、`GET /api/shops/{merchantId}`、`GET /api/catalog`、`GET /api/catalog/{id}`、`GET /api/media/{listingId}/{evidenceId}`
 - **批量查询与资源**：`GET /api/me`、`GET /api/dashboard`、`GET /api/cart`、`GET /api/query?view=...&scope=...&enrich=true&cursor=...`、`GET /api/resources/{kind}/{id}`
-- **自提核销与物流/面单**：`GET /api/pickup-code/{shipmentId}`、`POST /api/pickup-code/lookup`（内置 429 防爆破限流）、`GET /api/shipments/{id}/tracking`（生产未配网关 fail-closed 返回 `503`）、`POST /api/waybills/issue`
+- **自提核销与物流/面单**：`GET /api/pickup-code/{shipmentId}`、`POST /api/pickup-code/lookup`（内置 429 防爆破限流）、`GET /api/shipments/{id}/tracking`（生产未配网关 fail-closed 返回 `503`）、`POST /api/waybills/issue` 客户端按发货批次发送 `Idempotency-Key`（最多 100 字符），同一申请重试复用该键。老客户端省略该键时，按请求内容及同一发货方在该订单的累计已发件数去重。发货进度推进且仍有待发件时，可申请下一批面单。同键异载荷冲突；外呼结果待核实时返回 `WAYBILL_OUTCOME_UNKNOWN` 并保留申请回执。运营通过渠道侧请求号（HTTP 网关收到的 Idempotency-Key，即本地回执 ID）核对承运商打单记录。已签发时使用核实的原运单继续履约。渠道核查前保持待核实状态。
 - **合作代发供应商与对账**：`POST /api/suppliers/{id}/api-key`、`POST /api/supplier-api/shipments`（`X-Supplier-Id` + `X-Supplier-Key` 鉴权与 `externalShipmentNo` 幂等）、`GET /api/reports/supplier-reconciliation`（JSON/CSV）
 - **微信支付与非生产沙箱**：`POST /api/wechat/{prepay,query,close,refund}`、`POST /api/wechat/notify/{accountKey}`；`POST /api/wechat/simulator/pay`（仅 `LIVE_MODE=false && WECHAT_PAY_SIMULATOR_ENABLED=true` 可用，生产返回 404）
 - **自营电子发票与微信发货同步**：通过 `POST /api/commands/invoice.*`、`POST /api/commands/wechatShipping.retry` 执行

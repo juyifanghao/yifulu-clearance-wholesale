@@ -1,6 +1,8 @@
 package com.yifulu.market.verification;
 
 import com.yifulu.market.api.Transport.Request;
+import com.yifulu.market.api.dto.RecordLegacyStocktake;
+import com.yifulu.market.api.dto.VerifyLegacyFulfillment;
 import com.yifulu.market.cases.Commands.*;
 import com.yifulu.market.api.dto.ScalarRequests.*;
 import com.yifulu.market.domain.shared.*;
@@ -8,6 +10,7 @@ import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.domain.shared.model.valobj.MarketScene;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
+import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.identity.model.aggregate.Session;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
@@ -512,6 +515,220 @@ class CommandActorMatrixTest {
     }
 
     @Test
+    void warehouseReceiptAndRecoveredUnit() {
+        try (var s = new Scenario()) {
+            var history = LegacyConsumedRestockTest.prepare(s.f, "SHELF");
+            var stock = s.f.get(InventoryItem.class, history.stockId());
+            var lot = s.f.get(ClearanceLot.class, history.stockId());
+            String photo = LegacyClearanceRestockTest.photo(s.f, 93);
+            var shortage = s.f.inventory.recordLegacyStocktake(SUPPORT, s.f.key(),
+                    new RecordLegacyStocktake(stock.id(), stock.version(), 0, photo, "原批次盘亏"));
+            var receipt = s.write(SUPPORT, "evidence.upload",
+                    new EvidenceUpload("application/pdf", PDF, "WAREHOUSE_RECEIPT"),
+                    Map.of("ownerId", SUPPORT.userId(), "purpose", "WAREHOUSE_RECEIPT", "mediaType", "application/pdf"),
+                    "FORBIDDEN");
+            String documentId = (String) receipt.get("id");
+            var download = new Request("GET", "/api/evidence/" + documentId, Map.of(), Map.of(), "", "local");
+            for (var actor : List.of(SUPPORT, REVIEWER)) {
+                var response = s.router.handle(s.as(download, actor));
+                assertEquals(200, response.status());
+                assertArrayEquals(Base64.getDecoder().decode(PDF), response.body());
+            }
+            for (var actor : List.of(BUYER, SELLER, OTHER))
+                s.denied(s.as(download, actor), "NOT_FOUND");
+            var unit = new RecordLegacyStocktake.OriginalUnit(lot.assets().get(0).assetRef(), 1, "FOUND-93",
+                    documentId, "SOURCE_UNRESOLVED", true);
+            var count = new RecordLegacyStocktake(stock.id(), shortage.version(), 1, photo, "已核对入库单，单件来源未明",
+                    List.of(), List.of(unit));
+            var result = s.write(SUPPORT, "inventory.recordLegacyStocktake", count, Map.of("id", stock.id(),
+                    "onHand", 1, "refundRestockQuota", shortage.refundRestockQuota()), "FORBIDDEN");
+            assertFalse(result.containsKey("originalUnits"));
+            assertFalse(s.f.json.encode(result).contains(documentId));
+            assertTrue(s.f.get(InventoryItem.class, stock.id()).conditionReviewPending());
+            for (var subject : Map.of("platform", REVIEWER, "merchant", SELLER).entrySet()) {
+                var query = Map.of("scope", subject.getKey(), "view", "listings", "merchantId", stock.merchantId(),
+                        "state", "SUSPENDED", "enrich", "true");
+                var response = s.router.handle(s.as(new Request("GET", "/api/query", query, Map.of(), "", "local"),
+                        subject.getValue()));
+                assertEquals(200, response.status());
+                var rows = new com.fasterxml.jackson.databind.ObjectMapper()
+                        .valueToTree(s.f.json.parse(new String(response.body(), StandardCharsets.UTF_8)))
+                        .required("data").required("items");
+                var listing = rows.required(0);
+                assertEquals(stock.id(), listing.required("id").textValue());
+                if (subject.getKey().equals("platform")) {
+                    assertTrue(listing.required("_conditionReviewRequired").booleanValue());
+                    assertTrue(listing.required("_inventory").isNull());
+                } else {
+                    assertFalse(listing.has("_conditionReviewRequired"));
+                }
+            }
+            s.revokeAndCheck();
+            s.denied(s.as(download, SUPPORT), "NOT_FOUND");
+        }
+    }
+
+    @Test
+    void legacyWarehouseCountAndOrderVerification() {
+        try (var s = new Scenario()) {
+            var history = LegacyClearanceRestockTest.prepare(s.f);
+            var outstanding = s.f.order(history.stock(), 1);
+            var suspect = s.f.db.transact(tx -> {
+                var prior = tx.getForUpdate(InventoryItem.class, history.stock());
+                // The old writer already moved one of its two blanket credits to stock.
+                var next = new InventoryItem(prior.id(), prior.version() + 1, prior.merchantId(),
+                        prior.onHand() + 1, prior.reserved(), prior.sold() - 1, false, 0, 1);
+                tx.save(next, prior.version());
+                return next;
+            });
+            String evidence = LegacyClearanceRestockTest.photo(s.f, 7);
+            reject("INVALID_RESTOCK_EVIDENCE", () -> s.f.inventory.recordLegacyStocktake(SUPPORT, s.f.key(),
+                    new RecordLegacyStocktake(suspect.id(), suspect.version(), 1, evidence, "核对预占实物与原单",
+                            List.of(new RecordLegacyStocktake.Unit(history.source(), history.line(), 1, "WAREHOUSE-1",
+                                    "PREVIOUSLY_BOOKED")))));
+            assertEquals(suspect, s.f.get(InventoryItem.class, suspect.id()));
+            s.write(SUPPORT, "inventory.recordLegacyStocktake",
+                    new RecordLegacyStocktake(suspect.id(), suspect.version(), 1, evidence, "实盘预占订单占用的一件实物"),
+                    Map.of("id", suspect.id(), "onHand", 1, "reserved", 1, "frozenLegacyRestockQuota", 1), "FORBIDDEN");
+            var request = new Request("GET", "/api/query", Map.of("scope", "platform", "view", "aftersales",
+                    "orderId", history.order(), "enrich", "true"), Map.of(), "", "local");
+            var visible = s.router.handle(s.as(request, SUPPORT));
+            assertEquals(200, visible.status());
+            var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+            var rows = mapper.valueToTree(s.f.json.parse(new String(visible.body(), StandardCharsets.UTF_8)))
+                    .path("data").path("items");
+            var review = rows.required(0).required("_legacyStockReviews").required(history.line());
+            assertEquals("PIECE", review.required("saleMode").textValue());
+            assertEquals(0, review.required("releaseLimit").intValue());
+            assertEquals(outstanding.id(), review.required("pendingOrders").required(0).textValue());
+            for (var entry : Map.of("buyer", BUYER, "merchant", SELLER).entrySet()) {
+                var scope = Map.of("scope", entry.getKey(), "view", "aftersales", "merchantId", suspect.merchantId(),
+                        "orderId", history.order(), "enrich", "true");
+                var response = s.router
+                        .handle(s.as(new Request("GET", "/api/query", scope, Map.of(), "", "local"), entry.getValue()));
+                assertEquals(200, response.status());
+                var cases = mapper.valueToTree(s.f.json.parse(new String(response.body(), StandardCharsets.UTF_8)))
+                        .path("data").path("items");
+                assertEquals(history.source(), cases.required(0).required("id").textValue());
+                assertFalse(cases.required(0).has("_legacyStockReviews"));
+            }
+            s.write(SUPPORT, "inventory.verifyLegacyFulfillment",
+                    new VerifyLegacyFulfillment(suspect.id(), review.required("version").longValue(), outstanding.id(),
+                            evidence, "逐件核实预占订单对应的实物"),
+                    Map.of("id", suspect.id(), "onHand", 1, "reserved", 1, "refundRestockQuota", 0), "FORBIDDEN");
+            assertTrue(s.f.get(InventoryItem.class, suspect.id()).legacyStocktake().pendingOrders().isEmpty());
+            s.revokeAndCheck();
+        }
+    }
+
+    @Test
+    void legacyRestockVerification() {
+        try (var s = new Scenario()) {
+            var history = LegacyClearanceRestockTest.prepare(s.f);
+            var request = new Request("GET", "/api/query", Map.of("scope", "platform", "view", "aftersales",
+                    "orderId", history.order(), "enrich", "true"), Map.of(), "", "local");
+            var response = s.router.handle(s.as(request, SUPPORT));
+            assertEquals(200, response.status());
+            var body = (Map<?, ?>) s.f.json.parse(new String(response.body(), StandardCharsets.UTF_8));
+            var data = (Map<?, ?>) body.get("data");
+            var rows = (List<?>) data.get("items");
+            assertEquals(1, rows.size());
+            var source = (Map<?, ?>) rows.get(0);
+            assertEquals(history.source(), source.get("id"));
+            assertEquals(Boolean.TRUE, source.get("legacyRestockSource"));
+            assertEquals("CLEARANCE", ((Map<?, ?>) source.get("_order")).get("scene"));
+            s.write(SUPPORT, "inventory.verifyLegacyRestockUnit",
+                    history.unit(1, "TAG-A", LegacyClearanceRestockTest.photo(s.f, 1)),
+                    Map.of("id", history.stock(), "refundRestockQuota", 1, "frozenLegacyRestockQuota", 1), "FORBIDDEN");
+            s.revokeAndCheck();
+        }
+    }
+
+    @Test
+    void historicalRefundSourceAttribution() {
+        try (var s = new Scenario()) {
+            var history = HistoricalRefundSourceTest.prepare(s.f, 2, 1);
+            var command = history.command(0, "UNSHIPPED");
+            var detail = new Request("GET", "/api/resources/orders/" + history.order().id(), Map.of(), Map.of(), "",
+                    "local");
+            var buyerDetail = s.router.handle(s.as(detail, BUYER));
+            assertEquals(200, buyerDetail.status());
+            var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+            var orderJson = mapper.valueToTree(s.f.json.parse(new String(buyerDetail.body(), StandardCharsets.UTF_8)));
+            var budget = orderJson.path("data").path("refundBudget");
+            assertFalse(budget.has("pendingAttribution"));
+            assertEquals(1, budget.path("frozenUnshippedQty").required(history.line()).intValue());
+            assertEquals(1,
+                    budget.path("frozenByShipment").path(history.parcel().id()).required(history.line()).intValue());
+            var review = new Request("GET", "/api/query", Map.of("view", "aftersales", "scope", "platform",
+                    "enrich", "true", "orderId", history.order().id()), Map.of(), "", "local");
+            var response = s.router.handle(s.as(review, SUPPORT));
+            assertEquals(200, response.status());
+            var rows = mapper.valueToTree(s.f.json.parse(new String(response.body(), StandardCharsets.UTF_8)))
+                    .path("data").path("items");
+            assertEquals(2, rows.size());
+            for (var row : rows) {
+                var options = row.required("_refundSourceOptions").required(history.line());
+                assertEquals(1, options.required("UNSHIPPED").intValue());
+                assertEquals(1, options.required(history.parcel().id()).intValue());
+            }
+            s.write(SUPPORT, "aftersales.attributeRefundSource", command,
+                    Map.of("id", command.afterSalesId(), "state", "REFUNDED"), "FORBIDDEN");
+            s.revokeAndCheck();
+        }
+    }
+
+    @Test
+    void historicalRefundAttribution() {
+        try (var s = new Scenario()) {
+            var history = HistoricalShipmentRefundTest.prepare(s.f, true);
+            var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+            for (var entry : Map.of("platform", SUPPORT, "buyer", BUYER, "merchant", SELLER).entrySet()) {
+                var query = Map.of("scope", entry.getKey(), "view", "aftersales", "merchantId",
+                        history.order().merchantId(),
+                        "orderId", history.order().id(), "enrich", "true");
+                var response = s.router.handle(s.as(new Request("GET", "/api/query", query, Map.of(), "", "local"),
+                        entry.getValue()));
+                assertEquals(200, response.status());
+                var row = mapper.valueToTree(s.f.json.parse(new String(response.body(), StandardCharsets.UTF_8)))
+                        .required("data").required("items").required(0);
+                assertEquals(history.afterId(), row.required("id").textValue());
+                assertFalse(row.has("parcelRefundFact"));
+                assertFalse(row.has("settledUnshippedByLine"));
+                assertFalse(row.has("reviewedParcels"));
+                if (entry.getValue().equals(SUPPORT)) {
+                    assertEquals(1, row.required("_historicalShipmentOptions").required(history.line())
+                            .required(history.second().id()).intValue());
+                } else {
+                    assertFalse(row.has("_historicalShipmentOptions"));
+                    assertFalse(row.has("_historicalShipmentEvidenceOptions"));
+                }
+            }
+            s.write(SUPPORT, "shipment.attributeHistoricalRefund",
+                    new AttributeHistoricalRefund(history.second().id(), history.line(), 1, "核对原始单据"),
+                    Map.of("orderId", history.order().id(), "inTransitRefunded", Map.of(history.line(), 1)),
+                    "FORBIDDEN");
+            s.revokeAndCheck();
+        }
+    }
+
+    @Test
+    void historicalRefundAttributionWithIndependentEvidence() {
+        try (var s = new Scenario()) {
+            var history = HistoricalShipmentRefundTest.prepare(s.f, true);
+            HistoricalShipmentRefundTest.removeCaseFields(s.f, history, "refundTarget", "parcelRefundFact");
+            String receipt = LegacyClearanceRestockTest.photo(s.f, 90);
+            String waybill = LegacyClearanceRestockTest.photo(s.f, 91);
+            var command = new AttributeHistoricalRefund(history.second().id(), history.line(), 1,
+                    "逐项核对原退款回单与包裹运单", history.afterId(), receipt, waybill);
+            s.write(SUPPORT, "shipment.attributeHistoricalRefund", command,
+                    Map.of("orderId", history.order().id(), "inTransitRefunded", Map.of(history.line(), 1)),
+                    "FORBIDDEN");
+            s.revokeAndCheck();
+        }
+    }
+
+    @Test
     void pickupAndSupplierDispatch() {
         try (var s = new Scenario()) {
             var f = s.f;
@@ -520,6 +737,9 @@ class CommandActorMatrixTest {
             f.paid(order);
             var shipment = f.ship(order, 1);
             String code = f.fulfill.pickupCode(BUYER, shipment.id());
+            var extendedExpiry = shipment.pickupExpiresAt().plusSeconds(3600);
+            s.write(s.staff, "shipment.extendPickup", new ExtendPickup(shipment.id(), extendedExpiry, "买家预约延期"),
+                    Map.of("orderId", order.id(), "pickupExpiresAt", extendedExpiry.toString()), "FORBIDDEN");
             s.write(s.staff, "shipment.pickup", new Pickup(shipment.id(), code),
                     Map.of("orderId", order.id(), "received", shipment.quantities()), "FORBIDDEN");
             var supplier = f.suppliers.create(SELLER, f.key(), new SupplierCreate(s.shop, "Local factory", "", "", ""));

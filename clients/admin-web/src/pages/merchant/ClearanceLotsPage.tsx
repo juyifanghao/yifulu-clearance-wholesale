@@ -31,6 +31,7 @@ import {
   type GalleryImageItem,
 } from "./ProductGalleryUploader";
 import {
+  adjustMerchantStock,
   createClearanceLot,
   formatMerchantError,
   isAbortError,
@@ -782,6 +783,15 @@ export function ClearanceLotsPage({
           suppliers={suppliers}
           canEdit={canEdit}
           canReadInventory={canReadInventory}
+          onRestock={api.isLive() && isMerchantActive && (!permissions || permissions.includes("merchant.inventory.adjust"))
+            ? async (quantity, reason) => {
+                await adjustMerchantStock({stockId: editingLot.stockId, expectedVersion: editingLot.inventoryVersion,
+                  delta: quantity, reason});
+                setEditingLot(null);
+                await reload();
+                await onRefreshProducts?.();
+                onNotify("已登记清仓实物返仓", "success");
+              } : undefined}
           onClose={() => setEditingLot(null)}
           onResubmit={async () => {
             await handleResubmit(editingLot);
@@ -1555,6 +1565,7 @@ function ClearanceReviseDrawer({
   canReadInventory,
   onClose,
   onResubmit,
+  onRestock,
   onRevised,
 }: {
   lot: ClearanceLotRecord;
@@ -1563,6 +1574,7 @@ function ClearanceReviseDrawer({
   canReadInventory: boolean;
   onClose: () => void;
   onResubmit: () => Promise<void>;
+  onRestock?: (quantity: number, reason: string) => Promise<void>;
   onRevised: (autoSuspended: boolean) => Promise<void>;
 }) {
   const initialPriceYuan = (lot.unitOrLotPriceCents / 100).toFixed(2);
@@ -1622,6 +1634,8 @@ function ClearanceReviseDrawer({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
+  const [restockQuantity, setRestockQuantity] = useState("1");
+  const [restockReason, setRestockReason] = useState("");
   const showStock = canReadInventory && lot.hasInventory;
   const isPublished = lot.listingState === "PUBLISHED";
   const isSoldTakeAll = showStock && lot.saleMode === "TAKE_ALL" && lot.sold > 0;
@@ -1817,6 +1831,23 @@ function ClearanceReviseDrawer({
           </div>
         </div>
 
+        {showStock && !!lot.frozenLegacyRestockQuota && <p>待运营逐件核实的旧额度 {lot.frozenLegacyRestockQuota}</p>}
+        {showStock && <p>退款可返仓额度 {lot.refundRestockQuota ?? 0}</p>}
+        {showStock && onRestock && (lot.refundRestockQuota ?? 0) > 0 && (
+          <div className="form-grid">
+            <label>核实返仓数量<input type="number" min={1} max={lot.refundRestockQuota}
+              value={restockQuantity} onChange={(event) => setRestockQuantity(event.target.value)} /></label>
+            <label>返仓原因<input value={restockReason} onChange={(event) => setRestockReason(event.target.value)} /></label>
+            <button type="button" disabled={busy || !restockReason.trim() || !Number.isInteger(Number(restockQuantity)) ||
+              Number(restockQuantity) < 1 || Number(restockQuantity) > (lot.refundRestockQuota ?? 0)}
+              onClick={async () => {
+                setBusy(true);
+                try { await onRestock(Number(restockQuantity), restockReason.trim()); }
+                catch (cause) { setError(formatMerchantError(cause, "返仓登记失败")); }
+                finally { setBusy(false); }
+              }}>确认实物返仓</button>
+          </div>
+        )}
         {!canReadInventory && (
           <div className="supplier-readonly-note mb-12">
             <Icon name="shield" size={16} />

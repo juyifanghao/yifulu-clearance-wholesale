@@ -100,6 +100,9 @@
     <view wx:if="{{!canReturnRefund}}" class="muted" style="margin-bottom:8rpx">未收货仅支持仅退款</view>
 
     <view class="label">售后商品</view>
+      <picker wx:if="{{type === 'REFUND_ONLY' && hasShippedAny}}" range="{{refundTargets}}" range-key="label" value="{{refundTargetIndex}}" bindchange="pickRefundTarget">
+        <view>退款对应的货物：{{refundTargets[refundTargetIndex].label}} ▾</view>
+      </picker>
     <view wx:for="{{rows}}" wx:key="id" class="checkout-line">
       <image wx:if="{{item.thumb}}" class="order-thumb" src="{{item.thumb}}" mode="aspectFill" data-order-id="{{order.id}}" data-line-id="{{item.id}}" data-evidence-id="{{item.evidenceId}}" binderror="onThumbError"/>
       <view class="checkout-line-body">

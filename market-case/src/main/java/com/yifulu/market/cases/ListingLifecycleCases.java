@@ -239,7 +239,7 @@ public final class ListingLifecycleCases {
             }
         }, tx -> {
             var listingPeek = tx.get(Listing.class, command.listingId());
-            tx.getForUpdate(InventoryItem.class, listingPeek.stockId());
+            var stock = tx.getForUpdate(InventoryItem.class, listingPeek.stockId());
             var listing = tx.getForUpdate(Listing.class, command.listingId());
             var merchant = tx.get(Merchant.class, listing.merchantId());
             require(merchant.state().equals("ACTIVE"), "MERCHANT_NOT_ACTIVE");
@@ -248,7 +248,7 @@ public final class ListingLifecycleCases {
                 caseSupport.requireSellerTypeAllowed(merchant.sellerType());
             }
             Object content = listing.scene().equals("CLEARANCE")
-                    ? tx.get(ClearanceLot.class, listing.targetId())
+                    ? tx.getForUpdate(ClearanceLot.class, listing.targetId())
                     : tx.get(WholesaleOffer.class, listing.targetId());
             long current = ((Aggregate) content).version();
             require(current == command.expectedContentVersion(), "CONTENT_VERSION_CONFLICT");
@@ -267,6 +267,14 @@ public final class ListingLifecycleCases {
                 }
             }
             var next = listing.review(command.approve(), command.reason(), current, caseSupport.now());
+            if (command.approve() && stock.conditionReviewPending()) {
+                var approvedStock = stock.approveRecoveredCondition();
+                tx.save(approvedStock, stock.version());
+                caseSupport.recordReview(tx, actor, stock.merchantId(), "InventoryItem", stock.id(),
+                        approvedStock.version(), "LEGACY_STOCK_CONDITION_APPROVED", command.reason(),
+                        Map.of("listingId", listing.id(), "listingVersion", next.version(),
+                                "countedIdentities", stock.legacyStocktake().units().identities().shelf()));
+            }
             tx.save(next, listing.version());
             caseSupport.recordReview(
                     tx,

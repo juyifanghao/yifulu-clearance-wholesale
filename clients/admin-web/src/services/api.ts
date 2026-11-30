@@ -218,6 +218,11 @@ const errorMessages: Record<string, string> = {
   CHANNEL_CLOSE_ADAPTER_REQUIRED:
     "微信支付订单由渠道自动关单核对，无需人工确认未付",
   PAYMENT_ORDER_MISMATCH: "收款单与关联订单不匹配，请刷新后重试",
+  WAYBILL_OUTCOME_UNKNOWN: "本次面单可能已签发，请联系物流运营核对原申请。",
+  HISTORICAL_REFUND_CASE_REQUIRED: "请先选择要核实的原退款售后。",
+  HISTORICAL_REFUND_EVIDENCE_REQUIRED: "请同时上传原退款回单和该包裹的承运凭证。",
+  HISTORICAL_REFUND_QUANTITY_EXCEEDED: "本次数量超过剩余可核实件数，请刷新订单和包裹。",
+  NO_FROZEN_CLEARANCE_ALLOWANCE: "该库存已没有待核实的旧返仓额度。",
   RESERVATION_NOT_ACTIVE: "订单库存锁定已释放或已变更，请刷新后核实",
   ORDER_NOT_PAYMENT_EXCEPTION: "当前订单未处于异常收款状态，请刷新后核实",
   PAYMENT_NOT_CONFIRMED: "关联收款单尚未确认入账，无法登记异常退款",
@@ -478,6 +483,8 @@ const mapProduct = (
     price: centsToYuan(priceCents),
     stock: stockRestricted ? 0 : Math.max(0, onHand - reserved),
     stockRestricted: stockRestricted || undefined,
+    frozenLegacyRestockQuota: stockRestricted ? undefined : Number(inventory?.frozenLegacyRestockQuota ?? 0),
+    refundRestockQuota: stockRestricted ? undefined : Number(inventory?.refundRestockQuota ?? 0),
     sold: Number(inventory?.sold ?? 0),
     updatedAt: rawUpdated
       ? formatShanghaiDateTime(rawUpdated)
@@ -558,6 +565,7 @@ const mapProduct = (
         ? formatShanghaiDateTime(text(detail.expiresAt))
         : undefined,
     reason: text(listing.reviewReason, "") || undefined,
+    conditionReviewRequired: listing._conditionReviewRequired === true,
   };
 };
 
@@ -576,6 +584,9 @@ const mapOrder = (raw: any, merchantNames: Map<string, string>): Order => {
       stockId: text(line.stockId),
       title: text(line.title, "订单商品"),
       quantity: Number(line.quantity ?? 0),
+      fulfillmentMode: line.fulfillmentMode,
+      unshippedRefundedQty: Number(raw.refundBudget?.unshippedRefundedQty?.[text(line.lineId)] ?? 0),
+      frozenUnshippedQty: Number(raw.refundBudget?.frozenUnshippedQty?.[text(line.lineId)] ?? 0),
       shipped: Number(shipped[text(line.lineId)] ?? 0),
       received: Number(received[text(line.lineId)] ?? 0),
       amount: centsToYuan(line.goodsCents),
@@ -583,7 +594,7 @@ const mapOrder = (raw: any, merchantNames: Map<string, string>): Order => {
     };
   });
   const totalQuantity = orderLines.reduce(
-    (sum: number, line: { quantity: number }) => sum + line.quantity,
+    (sum: number, line: { quantity: number; unshippedRefundedQty: number }) => sum + line.quantity - line.unshippedRefundedQty,
     0,
   );
   const shippedQuantity = orderLines.reduce(
@@ -758,6 +769,11 @@ const mapAfterSales = (raw: any, order?: any): AfterSalesItem => {
     status,
     time: raw.createdAt ? formatShanghaiDateTime(text(raw.createdAt)) : "—",
     rawState: state,
+    legacyRestockLines: raw.legacyRestockSource === true && resolvedOrder?.scene === "CLEARANCE"
+      ? lines.filter((line: any) => Number(raw.allocation?.quantities?.[line.lineId]) > 0)
+          .map((line: any) => ({ id: text(line.lineId), title: text(line.title),
+            quantity: Number(raw.allocation.quantities[line.lineId]) }))
+      : undefined,
     type: text(raw.type),
     merchantId: text(raw.merchantId),
     ownerId,
@@ -1246,7 +1262,7 @@ export const api = {
     for (const byte of bytes) binary += String.fromCharCode(byte);
     const mediaType =
       file.type ||
-      (purpose === "INVOICE" && file.name.toLowerCase().endsWith(".pdf")
+      (["INVOICE", "WAREHOUSE_RECEIPT"].includes(purpose) && file.name.toLowerCase().endsWith(".pdf")
         ? "application/pdf"
         : file.type);
     const uploaded = await command<"evidence.upload", { id: string }>(
@@ -1276,7 +1292,7 @@ export const api = {
         listingId: product.listingId,
         approve: true,
         expectedContentVersion: product.contentVersion ?? 0,
-        reason: "工作台审核通过",
+        reason: product.conditionReviewRequired ? "已核实本批次找回件的实物成色和披露" : "工作台审核通过",
       });
     else if (status === "SUSPENDED")
       await command("listing.suspend", {
@@ -1661,7 +1677,7 @@ export const api = {
     supplierId?: string;
     dispatchId?: string;
     carrierCode: string;
-  }): Promise<{
+  }, shippedQuantity: number): Promise<{
     provider: string;
     waybillId: string;
     carrierCode: string;
@@ -1670,6 +1686,7 @@ export const api = {
   }> {
     return request("/api/waybills/issue", {
       method: "POST",
+      headers: { "Idempotency-Key": `waybill-${payload.dispatchId ?? payload.orderId}-${shippedQuantity}-${payload.carrierCode}` },
       body: JSON.stringify(payload),
     });
   },
@@ -1705,6 +1722,8 @@ export const api = {
       ...product,
       stock: Math.max(0, onHand - reserved),
       sold: Number(raw?.sold ?? product.sold),
+      frozenLegacyRestockQuota: Number(raw?.frozenLegacyRestockQuota ?? 0),
+      refundRestockQuota: Number(raw?.refundRestockQuota ?? 0),
       inventoryVersion: Number(raw?.version ?? (product.inventoryVersion ?? 0) + 1),
       updatedAt: "刚刚",
     };

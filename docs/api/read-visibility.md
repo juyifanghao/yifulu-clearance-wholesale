@@ -95,6 +95,20 @@ python tools/check_command_http_matrix.py --reports market-app/target/surefire-r
 
 ### 其他载荷
 
+独立运营以平台权限查询售后详情并请求 `enrich=true` 时，`_historicalShipmentOptions` 按订单行返回可核实归属的包裹及数量。`_historicalShipmentEvidenceOptions` 列出缺少时间顺序证据、需要原退款回单和承运凭证的候选。买家及商家售后视图均省略这两个字段。包裹归属写响应与重放返回同一包裹投影，内部退款事实、候选快照及核对凭证保存在服务端。
+
+旧清仓盘点的订单清单仅供持有 `platform.aftersales.decide`、与原售后买卖双方独立的运营人员使用。平台售后查询指定 `enrich=true` 时，`_legacyStockReviews` 按售后行返回库存 ID、版本、在库及预占数量、可核实额度、是否需要实盘和待核订单 ID。买家及商家售后列表不包含此字段。盘点照片、实物标签和判定依据不进入库存命令响应。
+
+运营先在原售后页通过 `inventory.recordLegacyStocktake` 登记仓内实盘总数，再通过 `inventory.verifyLegacyFulfillment` 核实已有订单的实物。两个命令均要求当前库存版本、运营本人上传的售后凭证、核实理由和幂等键。仍有可核实的旧额度时，`inventory.verifyLegacyRestockUnit` 继续按原售后行、件序号及实物标签办理。
+
+盘点命令的可选 `units` 明细记录原售后编号、订单行、行内件序号、实物标签及来源。`PREVIOUSLY_BOOKED` 用于有历史入账依据的件，`NEW_RETURN` 用于本次盘点确认的新增旧售后返仓件，`REFUND_CREDIT` 用于已有明确退款额度对应的实物。
+
+批次找回件单独填 `originalUnits`，填写资产编号、件序号、实物标签、批次入库凭证 ID、单件来源判定和已核实凭证的确认值。`ORIGINAL_UNSOLD` 表示已经核实从未售出，`SOURCE_UNRESOLVED` 表示能确定批次、仍无法判明单件来源。后者保留来源未明记录，完成成色复审后方可恢复销售，返仓额度不增加。两类明细均省略或为空时沿用原五字段指纹。盘点命令和库存读视图均不返回明细。
+
+批次入库单使用 `WAREHOUSE_RECEIPT` 上传，支持 PNG、JPEG 或 PDF，上传及回执重放要求当前持有 `platform.aftersales.decide` 权限。运营上传的实盘照片仍使用 `AFTERSALES`。两份文件分别留存，仓库单据只能通过授权的凭证下载入口读取。
+
+有找回件等待成色复审时，清仓审核员在平台 `listings` 增强列表收到 `_conditionReviewRequired=true`，原库存读权限继续单独校验。工作台从批量通过列表排除该挂牌，审核员打开详情核实成色后确认上架。找回件登记会推进挂牌内容版本，登记前的审核请求不能批准新版本。
+
 - `OutboxEvent.payload` 的历史及现行生产者 `CaseSupport.emit` 写入 `ownerId`，`ReliabilityJobs` 用它定位收件人。ADMIN 的 outbox 列表和详情仅投影这个键，空载荷仍为空对象。
 - 面单适配器 `HTTP_JSON` 从承运商 JSON 信封提取 `printPayload` 字符串，内容可以是 ZPL。模拟器自行编码标签 JSON。面单响应均逐字返回原字符串。微信预支付返回各自签名字段，通知原始报文用于入站验签。证据下载的二进制内容走独立响应。
 - 订单行数量、金额分摊及绑定版本的字典以行或资源标识为键；商品规格、旧成员角色表也使用业务键。字段许可约束值的结构，无法判断业务字符串本身的含义。变更角色授权或增加历史生产者需另外审核。库内快照、命令回执及指纹继续使用原编码路径。

@@ -1568,15 +1568,24 @@ async function main() {
         await previewCard.waitFor({ timeout: 8000 });
         const previewText = await previewCard.innerText();
         assert(
-          previewText.includes("分批提货 · 核销后仍有待备货明细"),
+          previewText.includes("分批提货 · 本次核销后订单仍有未结明细"),
           `4/10分批自提预览必须提示分批未完结，实际: ${previewText}`,
         );
-        assert(previewText.includes("4") && previewText.includes("10"));
+        assert.match(previewText, /本次交付\s*4\s*件\s*\/\s*订购总件数\s*10\s*件/);
 
-        await previewCard
-          .getByRole("button", { name: "确认当面交付并核销" })
-          .click();
-        await page.waitForTimeout(600);
+        async function confirmHandover(shipment, quantity) {
+          const [response] = await Promise.all([
+            page.waitForResponse(r => r.request().method() === "POST" &&
+              new URL(r.url()).pathname === "/api/commands/shipment.pickup"),
+            previewCard.getByRole("button", { name: "确认当面交付并核销" }).click(),
+          ]);
+          assert.strictEqual(response.status(), 200);
+          const { data } = await response.json();
+          assert.strictEqual(data.id, shipment.id);
+          assert.strictEqual(data.received[lineId], quantity);
+          await previewCard.waitFor({ state: "hidden" });
+        }
+        await confirmHandover(ship1, 4);
 
         const orderAfterBatch1 = await apiReq(
           server.baseUrl,
@@ -1631,10 +1640,7 @@ async function main() {
           (await previewCard.innerText()).includes("核销后整单完结"),
           "剩余6/10核查应显示『核销后整单完结』",
         );
-        await previewCard
-          .getByRole("button", { name: "确认当面交付并核销" })
-          .click();
-        await page.waitForTimeout(600);
+        await confirmHandover(ship2, 6);
 
         const orderAfterBatch2 = await apiReq(
           server.baseUrl,

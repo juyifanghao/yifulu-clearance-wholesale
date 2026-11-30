@@ -137,6 +137,37 @@ function decoratePayment(p) {
   return Object.assign({}, p, { channelText, stateText });
 }
 
+function receiptQuantities(order, parcels, parcel) {
+  const cumulative = {};
+  const blocked = [];
+  for (const [line, sent] of Object.entries(parcel.quantities ?? {})) {
+    let net = sent - (parcel.inTransitRefunded?.[line] ?? 0);
+    if (net <= (parcel.received?.[line] ?? 0)) continue;
+    const historicTotal = order.refundBudget?.inTransitRefundedQty?.[line] ?? 0;
+    if (historicTotal > 0) {
+      const assigned = parcels.reduce((sum, p) => sum + (p.inTransitRefunded?.[line] ?? 0), 0);
+      const missing = historicTotal - assigned;
+      if (missing > 0) {
+        const sentTotal = parcels.reduce((sum, p) => sum + (p.quantities?.[line] ?? 0), 0);
+        const candidates = parcels.filter(p => (p.quantities?.[line] ?? 0) >
+          (p.received?.[line] ?? 0) + (p.inTransitRefunded?.[line] ?? 0));
+        if (candidates.length !== 1 || sentTotal !== order.shipped?.[line]) {
+          blocked.push(line);
+          continue;
+        }
+        net -= missing;
+      }
+    }
+    const frozen = order.refundBudget?.frozenByShipment?.[parcel.id]?.[line] ?? 0;
+    if (frozen > 0) {
+      blocked.push(line);
+      net -= frozen;
+    }
+    if (net > (parcel.received?.[line] ?? 0)) cumulative[line] = net;
+  }
+  return { cumulative, blocked };
+}
+
 function decorateShipment(s) {
   const isPickup = s.method === "PICKUP";
   const methodText = isPickup
@@ -402,6 +433,7 @@ Page({
   },
   noop() {},
   load() {
+    this.setData({ pickup: "" });
     return run(this, async () => {
       const orderFilter = { orderId: this.data.id };
       const [o, h, sh, pa, af, invSettled, profSettled] = await Promise.all([
@@ -455,6 +487,14 @@ Page({
       const orderShipments = (sh || [])
         .filter((x) => x.orderId === o.id)
         .map(decorateShipment);
+      for (const parcel of orderShipments) {
+        const receipt = receiptQuantities(o, orderShipments, parcel);
+        parcel.receiptCumulative = receipt.cumulative;
+        parcel.canReceive = parcel.method === "SHIP" && Object.keys(receipt.cumulative).length > 0;
+        parcel.pickupQty = calcOrderHeldRefundCents(o) > 0 ? 0 : Object.entries(receipt.cumulative).reduce(
+          (sum, [line, qty]) => sum + qty - (parcel.received?.[line] ?? 0), 0);
+        parcel.awaitingRefundReview = receipt.blocked.length > 0;
+      }
       const rawPayment = (pa || []).find((x) => x.orderId === o.id) || null;
       let latestVoucher = null;
       if (rawPayment && rawPayment.channel === "BANK") {
@@ -872,25 +912,27 @@ Page({
       const confirm = await new Promise((resolve) =>
         wx.showModal({
           title: "确认已收到本批货物？",
-          content: "请清点数量与外观无误后再确认收货；如有少货破损请先申请售后。",
+          content: shipment.awaitingRefundReview ? "仅确认无争议商品已验收？" : "请清点数量与外观无误后再确认收货。",
           success: resolve,
         }),
       );
       if (!confirm.confirm) return;
       await api.command("shipment.receive", {
         shipmentId: shipment.id,
-        cumulative: shipment.quantities,
+        cumulative: receiptQuantities(this.data.order ?? {}, this.data.shipments, shipment).cumulative,
       });
     }).then(() => {
       if (!this.data.error) return this.load();
     });
   },
   code(e) {
+    this.setData({ pickup: "" });
     return run(this, async () => {
-      const value = await api.request(
-        "/api/pickup-code/" + e.currentTarget.dataset.id,
-      );
-      this.setData({ pickup: value.code });
+      const id = e.currentTarget.dataset.id;
+      const parcel = this.data.shipments.find((shipment) => shipment.id === id);
+      if (!parcel || !parcel.pickupQty) return;
+      const value = await api.request("/api/pickup-code/" + id);
+      this.setData({ pickup: value.code, pickupParcel: parcel.shortNo });
     });
   },
   history(e) {

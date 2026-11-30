@@ -1546,6 +1546,7 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
 
       const steps = [];
       let paid = false;
+      let frozenPickupUnits = 1;
       const orderPage = mockPage("order", {
         command: async (name, body) => {
           steps.push(["cmd", name, body]);
@@ -1576,6 +1577,7 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
             goodsCents: 6000,
             freightCents: 0,
             totalCents: 6000,
+            refundBudget: { frozenByShipment: { ship_p1: { l_1: frozenPickupUnits } } },
             lines: [
               {
                 lineId: "l_1",
@@ -1602,6 +1604,8 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
                 {
                   id: "ship_p1",
                   orderId: "ord_pickup_1",
+                  quantities: { l_1: 2 },
+                  received: {},
                   method: "PICKUP",
                   state: "READY",
                   pickupLocation: "城东直营店 · 杭州市上城区九堡88号",
@@ -1624,8 +1628,15 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
       assert.equal(orderPage.data.shipments.length, 1);
       assert.equal(orderPage.data.shipments[0].methodText, "门店自提");
       assert.equal(orderPage.data.shipments[0].stateText, "已备妥待自提");
+      assert.equal(orderPage.data.shipments[0].pickupQty, 1);
       await orderPage.code({ currentTarget: { dataset: { id: "ship_p1" } } });
       assert.equal(orderPage.data.pickup, "886622");
+      frozenPickupUnits = 2;
+      await orderPage.load();
+      assert.equal(orderPage.data.shipments[0].pickupQty, 0);
+      await orderPage.code({ currentTarget: { dataset: { id: "ship_p1" } } });
+      assert.equal(orderPage.data.pickup, "");
+      assert.equal(steps.filter(step => step[2] === "/api/pickup-code/ship_p1").length, 1);
 
       // 无 pickupPointName 的历史/回退自提单回退展示 delivery.address，且订单列表同步展示门店自提徽标
       const fallbackOrderPage = mockPage("order", {
@@ -2317,8 +2328,11 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
       assert(
         shipSrc.includes("备妥通知自提") &&
           shipSrc.includes("inline-pickup-verify") &&
-          shipSrc.includes("立即核销"),
-        "ShippingPage must provide 1-click pickup ready notification and inline 8-digit pickup code verification",
+          shipSrc.includes('aria-label="列表快捷提货码输入"') &&
+          shipSrc.includes("核对交付数量") &&
+          shipSrc.includes("onClick={() => void handleStationConfirmHandover()}") &&
+          shipSrc.includes("确认当面交付并核销"),
+        "ShippingPage must provide pickup ready notification, inline code lookup and explicit handover confirmation",
       );
 
       const ownedBackofficeFiles = [
@@ -3418,6 +3432,53 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
       assert(loginWxml.includes("dev && !healthLoaded"), "login/index.wxml must guard dev before healthLoaded");
     },
   );
+  await test("C045", "买家按包裹净量签收并将指定包裹提交给售后", async () => {
+    const commands = [];
+    const api = {
+      command: async (name, payload) => {
+        commands.push({ name, payload: JSON.parse(JSON.stringify(payload)) });
+        return { id: "refund" };
+      },
+    };
+    const page = mockPage("order", api, { showModal: ({ success }) => success({ confirm: true }) });
+    page.load = async () => {};
+    const first = { id: "first", quantities: { chair: 3, desk: 1 }, received: { chair: 1 } };
+    const second = { id: "second", quantities: { chair: 2 } };
+    page.setData({
+      order: { shipped: { chair: 5, desk: 1 }, refundBudget: { inTransitRefundedQty: { chair: 1 } } },
+      shipments: [first, second],
+    });
+    const event = { currentTarget: { dataset: { id: first.id } } };
+    await page.receive(event);
+    assert.deepStrictEqual(commands.pop(), {
+      name: "shipment.receive", payload: { shipmentId: "first", cumulative: { desk: 1 } },
+    });
+    first.inTransitRefunded = { chair: 1 };
+    await page.receive(event);
+    assert.deepStrictEqual(commands.pop(), {
+      name: "shipment.receive", payload: { shipmentId: "first", cumulative: { chair: 2, desk: 1 } },
+    });
+
+    page.data.order.refundBudget.frozenByShipment = { first: { chair: 1 } };
+    await page.receive(event);
+    assert.deepStrictEqual(commands.pop(), {
+      name: "shipment.receive", payload: { shipmentId: "first", cumulative: { desk: 1 } },
+    });
+    const after = mockPage("aftersales", api);
+    after.load = async () => {};
+    after.setData({
+      orderId: "order", type: "REFUND_ONLY", rows: [{ id: "chair", quantity: 1 }],
+      reason: "在途包裹退款", evidenceIds: ["proof"], includeFreight: false,
+      refundTargets: [{ value: "first" }, { value: "second" }], refundTargetIndex: 1,
+    });
+    await after.submit();
+    assert.deepStrictEqual(commands.pop(), {
+      name: "aftersales.open", payload: {
+        orderId: "order", type: "REFUND_ONLY", quantities: { chair: 1 }, includeFreight: false,
+        reason: "在途包裹退款", evidenceIds: ["proof"], refundPool: "PRE_RECEIPT", shipmentId: "second",
+      },
+    });
+  });
   const result = {
     passed: pass,
     failed: fail,

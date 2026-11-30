@@ -1,9 +1,8 @@
 package com.yifulu.market.domain.trade.service;
 
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
-import java.util.Collections;
-import java.util.Map;
-import java.util.TreeMap;
+import com.yifulu.market.domain.trade.model.valobj.RefundBudget;
+import java.util.*;
 
 /** Applies previously reserved refund quantities to fulfillment balances. Money remains in RefundBudget. */
 public record RefundFulfillmentAllocation(Map<String, Integer> unshippedByLine, Map<String, Integer> inTransitByLine,
@@ -34,25 +33,55 @@ public record RefundFulfillmentAllocation(Map<String, Integer> unshippedByLine, 
         return Collections.unmodifiableSortedMap(allowances);
     }
 
+    /** A bound pickup refund actually cancels stock now. Prefer free units, then only choices
+     * that leave a complete assignment for every historic case and other live reservation. */
+    public static RefundFulfillmentAllocation forReservedPreReceipt(TradeOrder order, Map<String, Integer> preReceipt,
+            Map<String, Map<String, Integer>> ready, Map<String, RefundSourceCapacity> capacities) {
+        var cancelled = new TreeMap<String, Map<String, Integer>>();
+        var byLine = new TreeMap<String, Integer>();
+        for (var item : preReceipt.entrySet()) {
+            String line = item.getKey();
+            var eligible = new ArrayList<String>();
+            eligible.add(RefundBudget.UNSHIPPED);
+            ready.forEach((id, lines) -> {
+                if (lines.containsKey(line))
+                    eligible.add(id);
+            });
+            var frozen = new TreeMap<String, Integer>();
+            eligible.forEach(id -> frozen.put(id, order.refundBudget().frozenAt(line, id)));
+            var used = capacities.get(line).consumePreReceipt(item.getValue(), eligible, frozen);
+            used.forEach((id, count) -> {
+                if (!RefundBudget.UNSHIPPED.equals(id)) {
+                    cancelled.computeIfAbsent(id, key -> new TreeMap<>()).put(line, count);
+                    byLine.merge(line, count, Math::addExact);
+                }
+            });
+        }
+        return new RefundFulfillmentAllocation(preReceipt, Map.of(), byLine, cancelled);
+    }
+
     public static RefundFulfillmentAllocation forRefundOnly(TradeOrder order, Map<String, Integer> confirmedQuantities,
             Map<String, Map<String, Integer>> readyPickupQuantities) {
         var unshippedByLine = new TreeMap<String, Integer>();
         var inTransitByLine = new TreeMap<String, Integer>();
         var cancelledByLine = new TreeMap<String, Integer>();
         var cancelledByShipment = new TreeMap<String, Map<String, Integer>>();
-        var orderedPickups = new TreeMap<>(readyPickupQuantities);
+        var orderedPickups = readyPickupQuantities instanceof java.util.SortedMap<?, ?>
+                ? readyPickupQuantities
+                : new TreeMap<>(readyPickupQuantities);
         for (var allocation : confirmedQuantities.entrySet()) {
             String lineId = allocation.getKey();
             int shipped = order.shipped().getOrDefault(lineId, 0);
-            int priorUnshippedRefunds = order.refundBudget().unshippedRefundedQty().getOrDefault(lineId, 0);
-            int genuinelyUnshipped = Math.max(0, order.line(lineId).quantity() - shipped - priorUnshippedRefunds);
+            int genuinelyUnshipped = order.shippableQuantity(lineId);
             int fromUnshipped = Math.min(allocation.getValue(), genuinelyUnshipped);
             int remaining = allocation.getValue() - fromUnshipped;
             int fromPickup = 0;
             for (var shipment : orderedPickups.entrySet()) {
                 if (remaining <= 0)
                     break;
-                int cancelled = Math.min(remaining, shipment.getValue().getOrDefault(lineId, 0));
+                int available = shipment.getValue().getOrDefault(lineId, 0)
+                        - order.refundBudget().frozenAt(lineId, shipment.getKey());
+                int cancelled = Math.min(remaining, Math.max(0, available));
                 if (cancelled > 0) {
                     cancelledByShipment.computeIfAbsent(shipment.getKey(), id -> new TreeMap<>()).put(lineId,
                             cancelled);

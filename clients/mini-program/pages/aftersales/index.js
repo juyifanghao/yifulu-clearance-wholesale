@@ -108,7 +108,7 @@ function decorateCase(x) {
     canWithdraw:
       x.state === "APPLIED" ||
       x.state === "REJECTED" ||
-      x.state === "DISPUTED",
+      x.state === "DISPUTED" || x.state === "RETURN_REQUIRED" || x.state === "APPROVED",
   });
 }
 
@@ -189,6 +189,16 @@ Page({
         );
         const shippedMap = o.shipped || {};
         const receivedMap = o.received || {};
+        const parcels = o.delivery && o.delivery.method === "SHIP" && Object.keys(shippedMap).length
+          ? (await api.all("shipments", { orderId: o.id })).filter(parcel => parcel.orderId === o.id && parcel.method === "SHIP"
+            && Object.entries(parcel.quantities).some(([line, qty]) => qty >
+              Number((parcel.received || {})[line] || 0) + Number((parcel.inTransitRefunded || {})[line] || 0)))
+          : [];
+        const refundTargets = [{ label: "自动识别唯一来源", value: "" }, { label: "未签收商品", value: "PRE_RECEIPT" }];
+        if (Object.values(receivedMap).some(qty => qty > 0))
+          refundTargets.push({ label: "已签收商品", value: "POST_RECEIPT" });
+        for (const parcel of parcels)
+          refundTargets.push({ label: "在途包裹 · " + (parcel.trackingNo || parcel.id), value: parcel.id });
         const budget = o.refundBudget || {};
         const heldQty = budget.heldQty || {};
         const paidQty = budget.paidQty || {};
@@ -235,6 +245,9 @@ Page({
             freightText: money(o.freightCents || 0),
           }),
           type: activeType,
+          refundTargets,
+          refundTargetIndex: 0,
+          hasShippedAny,
           canReturnRefund,
           canRefundFreight,
           includeFreight: canRefundFreight ? this.data.includeFreight : false,
@@ -335,6 +348,9 @@ Page({
   freight(e) {
     this.setData({ includeFreight: Boolean(e.detail.value) });
   },
+  pickRefundTarget(e) {
+    this.setData({ refundTargetIndex: Number(e.detail.value) });
+  },
   upload() {
     if ((this.data.evidenceIds || []).length >= 8) {
       this.setData({ error: "最多上传 8 张照片", errorRef: "" });
@@ -416,6 +432,7 @@ Page({
       const result = await api.command("aftersales.open", {
         orderId: this.data.orderId,
         type: this.data.type,
+        ...this.refundTargetFields(),
         quantities,
         includeFreight: this.data.includeFreight,
         reason: String(this.data.reason).trim(),
@@ -430,6 +447,12 @@ Page({
     }).then(() => {
       if (!this.data.error) return this.load();
     });
+  },
+  refundTargetFields() {
+    const target = this.data.refundTargets?.[this.data.refundTargetIndex]?.value;
+    if (!target || this.data.type !== "REFUND_ONLY") return {};
+    if (target === "POST_RECEIPT" || target === "PRE_RECEIPT") return { refundPool: target };
+    return { refundPool: "PRE_RECEIPT", shipmentId: target };
   },
   dispute() {
     if (!String(this.data.reason || "").trim()) {

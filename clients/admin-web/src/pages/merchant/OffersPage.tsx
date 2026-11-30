@@ -3645,6 +3645,7 @@ function StockAdjustDrawer({
     onHand: product.stock,
     reserved: 0,
     sold: product.sold ?? 0,
+    refundRestockQuota: product.refundRestockQuota ?? 0,
     replenishable: true,
   }));
   const [loadingSnap, setLoadingSnap] = useState(() => api.isLive());

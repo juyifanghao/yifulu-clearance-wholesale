@@ -20,7 +20,8 @@ public final class ReadResponses {
             String address,
             Map<String, Integer> shipped,
             String state,
-            Instant createdAt) implements HttpData {}
+            Instant createdAt, Map<String, Integer> refunded, Map<String, Integer> pendingAttributionQty,
+            Map<String, Integer> pendingUnshippedQty, Map<String, Integer> shippableQty) implements HttpData {}
 
     public record DispatchLine(
             String lineId,

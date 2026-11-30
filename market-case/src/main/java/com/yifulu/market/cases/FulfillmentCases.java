@@ -6,6 +6,8 @@ import com.yifulu.market.domain.fulfillment.adapter.repository.ShipmentRecording
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
 import com.yifulu.market.domain.fulfillment.model.aggregate.WechatShippingSync;
 import com.yifulu.market.domain.merchant.model.aggregate.Supplier;
+import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
+import com.yifulu.market.domain.operations.model.aggregate.Records.Evidence;
 import com.yifulu.market.domain.operations.model.aggregate.Records.AuditEntry;
 import com.yifulu.market.domain.operations.model.aggregate.Records.CommandReceipt;
 import com.yifulu.market.domain.shared.*;
@@ -211,6 +213,7 @@ public final class FulfillmentCases {
         var recording = shipmentRecording.apply(tx);
         var order = tx.getForUpdate(TradeOrder.class, orderId);
         var next = order.ship(quantities);
+        LegacyStockReview.requireFulfillmentAllowed(tx, order, stockIds(order, quantities));
 
         // 校验同一包裹不可混装不同履约主体（公司仓与供应商，或供应商A与供应商B）
         FulfillmentMode fulfillmentMode = null;
@@ -262,7 +265,7 @@ public final class FulfillmentCases {
                 quantities, Map.of(), carrier, trackingNo, pickupLocation, pickupExpiresAt, hash,
                 method == DeliveryMethod.SHIP ? "SHIPPED" : "READY",
                 fulfillmentMode, supplierId, dispatchId, trackingSource, carrierCode, externalShipmentNo,
-                0, "", "");
+                0, "", "", Map.of(), OrderShipments.settledBeforeDispatch(tx, order, quantities.keySet()));
         recording.insertShipment(shipment);
         tx.save(next, order.version());
         caseSupport.emit(tx, actor, method == DeliveryMethod.SHIP ? "GoodsShipped" : "PickupPrepared", shipment);
@@ -277,15 +280,123 @@ public final class FulfillmentCases {
                     var peek = tx.get(Shipment.class, command.shipmentId());
                     var order = tx.getForUpdate(TradeOrder.class, peek.orderId());
                     var old = tx.getForUpdate(Shipment.class, command.shipmentId());
+                    if (!order.state().equals("ACTIVE") && command.cumulative() != null
+                            && command.cumulative().entrySet().stream().anyMatch(entry -> entry.getValue() != null
+                                    && entry.getValue() > old.received().getOrDefault(entry.getKey(), 0)))
+                        throw new BusinessException("ORDER_NOT_ACTIVE");
                     var result = old.receive(command.cumulative());
                     if (result.shipment() == old)
                         return old;
-                    var next = order.receiveDelta(result.delta());
+                    LegacyStockReview.requireFulfillmentAllowed(tx, order, stockIds(order, result.delta()));
+                    if (result.delta().entrySet().stream().anyMatch(e -> e.getValue() > 0
+                            && order.refundBudget().inTransitRefundedQty().getOrDefault(e.getKey(), 0) > 0)) {
+                        var shipments = OrderShipments.list(tx, order);
+                        var attribution = new TreeMap<String, Integer>();
+                        for (var delta : result.delta().entrySet()) {
+                            if (delta.getValue() <= 0)
+                                continue;
+                            var history = OrderShipments.refundBalance(tx, caseSupport.codec, order, shipments,
+                                    delta.getKey());
+                            history.requireIdentifiable(old.id());
+                            if (history.unassigned() > 0 && old.id().equals(history.soleShipmentId())) {
+                                attribution.put(delta.getKey(), history.unassigned());
+                                String caseId = history.possible().keySet().iterator().next();
+                                var after = tx.getForUpdate(AfterSalesCase.class, caseId);
+                                tx.save(after.reviewHistoricalParcel(old.id(), delta.getKey(), history.unassigned()),
+                                        after.version());
+                            }
+                        }
+                        if (!attribution.isEmpty())
+                            result = old.refundInTransit(attribution).receive(command.cumulative());
+                    }
+                    var next = order.receiveDelta(result.delta(), old.id(), old.quantities(), old.received(),
+                            result.shipment().inTransitRefunded());
                     tx.save(next, order.version());
                     tx.save(result.shipment(), old.version());
                     caseSupport.emit(tx, buyer, "GoodsReceived", result.shipment());
                     return result.shipment();
                 });
+    }
+
+    public Shipment attributeHistoricalRefund(Actor operator, String key,
+            ScalarRequests.AttributeHistoricalRefund command) {
+        return caseSupport.write(operator, "AttributeHistoricalRefund", key, command.fingerprintFields(),
+                Shipment.class, tx -> {
+                    caseSupport.platform(tx, operator, "platform.aftersales.decide");
+                    var shipment = tx.get(Shipment.class, command.shipmentId());
+                    require(!shipment.ownerId().equals(operator.userId()) &&
+                            !caseSupport.isMerchantMember(tx, operator, shipment.merchantId()),
+                            "SELF_ARBITRATION_FORBIDDEN");
+                }, tx -> {
+                    var peek = tx.get(Shipment.class, command.shipmentId());
+                    var order = tx.getForUpdate(TradeOrder.class, peek.orderId());
+                    var shipment = tx.getForUpdate(Shipment.class, peek.id());
+                    var line = order.line(command.lineId());
+                    int quantity = Checks.qty(command.quantity());
+                    String reason = Checks.text(command.reason(), "ATTRIBUTION_REASON", 500);
+                    var history = OrderShipments.refundBalance(tx, caseSupport.codec, order,
+                            OrderShipments.list(tx, order), line.lineId());
+                    String caseId = command.afterSalesId();
+                    if (caseId == null) {
+                        var eligible = history.proven().entrySet().stream()
+                                .filter(entry -> entry.getValue().getOrDefault(shipment.id(), 0) >= quantity).toList();
+                        require(!eligible.isEmpty(), "HISTORICAL_REFUND_QUANTITY_EXCEEDED");
+                        require(eligible.size() == 1, "HISTORICAL_REFUND_CASE_REQUIRED");
+                        caseId = eligible.get(0).getKey();
+                    }
+                    require(quantity <= history.possible().getOrDefault(caseId, Map.of()).getOrDefault(shipment.id(),
+                            0),
+                            "HISTORICAL_REFUND_QUANTITY_EXCEEDED");
+                    var after = tx.getForUpdate(AfterSalesCase.class, caseId);
+                    var refund = tx.get(com.yifulu.market.domain.payment.model.aggregate.RefundOrder.class,
+                            "refund_" + caseId);
+                    require(after.id().equals(refund.afterSalesId()) && refund.state().equals("SUCCEEDED")
+                            && order.id().equals(refund.orderId()) && order.ownerId().equals(refund.ownerId())
+                            && order.merchantId().equals(refund.merchantId()), "REFUND_FACT_MISMATCH");
+                    boolean documents = quantity > history.proven().getOrDefault(caseId, Map.of())
+                            .getOrDefault(shipment.id(), 0)
+                            || command.refundReceiptEvidenceId() != null || command.carrierEvidenceId() != null;
+                    var audit = new TreeMap<String, Object>();
+                    audit.put("afterSalesId", caseId);
+                    audit.put("refundId", refund.id());
+                    audit.put("providerRefundNo", refund.providerRefundNo());
+                    audit.put("providerRefundedAt", refund.providerRefundedAt());
+                    audit.put("shipmentId", shipment.id());
+                    audit.put("orderId", order.id());
+                    audit.put("lineId", line.lineId());
+                    audit.put("quantity", quantity);
+                    audit.put("remainingUnassigned", history.unassigned() - quantity);
+                    if (documents) {
+                        require(command.afterSalesId() != null && command.refundReceiptEvidenceId() != null
+                                && command.carrierEvidenceId() != null, "HISTORICAL_REFUND_EVIDENCE_REQUIRED");
+                        var receipt = historicalEvidence(tx, operator, command.refundReceiptEvidenceId());
+                        var carrier = historicalEvidence(tx, operator, command.carrierEvidenceId());
+                        require(!receipt.sha256().equals(carrier.sha256()), "INVALID_ATTRIBUTION_EVIDENCE");
+                        // A channel receipt can cover several parcels; a waybill can support several cases on its parcel.
+                        tx.claim("historicalRefundReceipt", receipt.sha256(), caseId);
+                        tx.claim("historicalRefundWaybill", carrier.sha256(), shipment.id());
+                        audit.put("refundReceiptEvidenceId", receipt.id());
+                        audit.put("carrierEvidenceId", carrier.id());
+                        audit.put("carrier", shipment.carrier());
+                        audit.put("trackingNo", shipment.trackingNo());
+                    }
+                    tx.save(after.reviewHistoricalParcel(shipment.id(), line.lineId(), quantity), after.version());
+                    var updated = shipment.refundInTransit(Map.of(line.lineId(), quantity));
+                    tx.save(updated, shipment.version());
+                    caseSupport.recordReview(tx, operator, order.merchantId(), "Shipment", shipment.id(),
+                            updated.version(),
+                            "HISTORICAL_REFUND_ATTRIBUTED", reason, audit);
+                    caseSupport.emit(tx, operator, "HistoricalShipmentRefundAttributed", updated);
+                    return updated;
+                });
+    }
+
+    private static Evidence historicalEvidence(ReadRepository tx, Actor reviewer, String id) {
+        var evidence = tx.find(Evidence.class, id)
+                .orElseThrow(() -> new BusinessException("INVALID_ATTRIBUTION_EVIDENCE"));
+        require(evidence.ownerId().equals(reviewer.userId()) && evidence.purpose().equals("AFTERSALES"),
+                "INVALID_ATTRIBUTION_EVIDENCE");
+        return evidence;
     }
 
     public String pickupCode(Actor buyer, String shipmentId) {
@@ -297,9 +408,27 @@ public final class FulfillmentCases {
                     && shipment.state().equals("READY")
                     && caseSupport.now().isBefore(shipment.pickupExpiresAt()), "PICKUP_CODE_UNAVAILABLE");
             var order = tx.get(TradeOrder.class, shipment.orderId());
-            validatePickupOrderState(order, shipment);
-            return caseSupport.security.pickupCode(shipment.id());
+            var delta = pickupQuantities(order, shipment);
+            requirePickupAvailable(tx, order, delta);
+            return pickupCodeFor(shipment, delta);
         });
+    }
+    public Shipment extendPickup(Actor operator, String key, ScalarRequests.ExtendPickup command) {
+        return caseSupport.write(operator, "ExtendPickup", key, command, Shipment.class,
+                tx -> caseSupport.merchant(tx, operator, tx.get(Shipment.class, command.shipmentId()).merchantId(),
+                        "merchant.order.ship"),
+                tx -> {
+                    Checks.text(command.reason(), "REASON", 500);
+                    var peek = tx.get(Shipment.class, command.shipmentId());
+                    var order = tx.getForUpdate(TradeOrder.class, peek.orderId());
+                    var shipment = tx.getForUpdate(Shipment.class, peek.id());
+                    var extended = shipment.extendPickup(command.pickupExpiresAt(), caseSupport.now());
+                    LegacyStockReview.requireFulfillmentAllowed(tx, order,
+                            stockIds(order, shipment.outstandingPickupQuantities()));
+                    tx.save(extended, shipment.version());
+                    caseSupport.emit(tx, operator, "PickupExtended", extended);
+                    return extended;
+                });
     }
 
     public String verifyPickupAccessForLookup(Actor pickupOperator, String rawMerchantId) {
@@ -334,20 +463,12 @@ public final class FulfillmentCases {
                 if (!code.matches("\\d{8}")) {
                     throw new BusinessException("INVALID_PICKUP_CODE");
                 }
-                byte[] targetHash = caseSupport.security.hash(code).getBytes(StandardCharsets.UTF_8);
+                String targetHash = caseSupport.security.hash(code);
                 Shipment matched = null;
                 String cursor = null;
                 do {
                     var page = tx.query(Shipment.class, new Repository.Query(null, merchantId, "READY", cursor, 100));
-                    for (var sh : page) {
-                        if (sh.method() == DeliveryMethod.PICKUP
-                                && !sh.pickupHash().isEmpty()
-                                && MessageDigest.isEqual(sh.pickupHash().getBytes(StandardCharsets.UTF_8),
-                                        targetHash)) {
-                            matched = sh;
-                            break;
-                        }
-                    }
+                    matched = findPickupByHash(tx, page, targetHash);
                     cursor = matched == null && page.size() == 100 ? page.get(page.size() - 1).id() : null;
                 } while (cursor != null);
                 if (matched == null) {
@@ -356,10 +477,12 @@ public final class FulfillmentCases {
                 require(matched.state().equals("READY"), "PICKUP_ALREADY_USED_OR_UNAVAILABLE");
                 require(caseSupport.now().isBefore(matched.pickupExpiresAt()), "PICKUP_CODE_EXPIRED");
                 var order = tx.get(TradeOrder.class, matched.orderId());
-                validatePickupOrderState(order, matched);
+                var delta = pickupQuantities(order, matched);
+                requirePickupAvailable(tx, order, delta);
+                require(matchesPickupCode(matched, delta, targetHash), "INVALID_PICKUP_CODE");
                 var lines = new ArrayList<Map<String, Object>>();
                 for (var line : order.lines()) {
-                    Integer shipmentQty = matched.quantities().get(line.lineId());
+                    Integer shipmentQty = delta.get(line.lineId());
                     if (shipmentQty == null)
                         continue;
                     var row = new LinkedHashMap<String, Object>();
@@ -370,7 +493,8 @@ public final class FulfillmentCases {
                     row.put("receivedQty", order.received().getOrDefault(line.lineId(), 0));
                     lines.add(row);
                 }
-                boolean willCompleteOrder = order.receiveDelta(matched.quantities()).state().equals("COMPLETED");
+                boolean willCompleteOrder = order.receiveDelta(delta, matched.id(), matched.quantities(),
+                        matched.received(), matched.inTransitRefunded()).state().equals("COMPLETED");
                 var out = new LinkedHashMap<String, Object>();
                 out.put("shipmentId", matched.id());
                 out.put("orderId", order.id());
@@ -416,11 +540,20 @@ public final class FulfillmentCases {
                         var old = tx.getForUpdate(Shipment.class, command.shipmentId());
                         require(old.method() == DeliveryMethod.PICKUP && old.state().equals("READY"),
                                 "PICKUP_ALREADY_USED_OR_UNAVAILABLE");
-                        validatePickupOrderState(order, old);
-                        Shipment next = old.handover(caseSupport.security.hash(normalizedCode), caseSupport.now());
-                        var completed = order.receiveDelta(old.quantities());
+                        var delta = pickupQuantities(order, old);
+                        requirePickupOrderState(order, delta);
+                        var now = caseSupport.now();
+                        require(now.isBefore(old.pickupExpiresAt()), "PICKUP_CODE_EXPIRED");
+                        require(matchesPickupCode(old, delta, caseSupport.security.hash(normalizedCode)),
+                                "INVALID_PICKUP_CODE");
+                        LegacyStockReview.requireFulfillmentAllowed(tx, order, stockIds(order, delta));
+                        Shipment next = old.handover(delta, now);
+                        var completed = order.receiveDelta(delta, old.id(), old.quantities(), old.received(),
+                                old.inTransitRefunded());
                         tx.save(next, old.version());
                         tx.save(completed, order.version());
+                        if (!old.received().isEmpty())
+                            WechatShippingSyncCases.refreshLastShipmentAfterRefund(tx, order, completed, now);
                         caseSupport.emit(tx, pickupOperator, "GoodsHandedOver", next);
                         caseSupport.emit(tx, pickupOperator, "GoodsReceived", next);
                         return next;
@@ -478,14 +611,82 @@ public final class FulfillmentCases {
         }
     }
 
-    private static void validatePickupOrderState(TradeOrder order, Shipment shipment) {
+    private Shipment findPickupByHash(ReadRepository tx, List<Shipment> page, String targetHash) {
+        var candidates = new ArrayList<Shipment>();
+        var orderIds = new HashSet<String>();
+        for (var shipment : page) {
+            if (shipment.method() != DeliveryMethod.PICKUP || shipment.pickupHash().isEmpty())
+                continue;
+            if (sameHash(shipment.pickupHash(), targetHash))
+                return shipment;
+            // A single-unit parcel cannot have a partial handover.
+            if (shipment.received().isEmpty() && shipment.quantities().size() == 1
+                    && shipment.quantities().containsValue(1))
+                continue;
+            candidates.add(shipment);
+            orderIds.add(shipment.orderId());
+        }
+        var orders = tx.findAll(TradeOrder.class, orderIds);
+        for (var shipment : candidates) {
+            var order = orders.get(shipment.orderId());
+            if (order == null)
+                continue;
+            var delta = pickupQuantities(order, shipment);
+            if (!delta.isEmpty() && scopedPickupCode(shipment, delta) && matchesPickupCode(shipment, delta, targetHash))
+                return shipment;
+        }
+        return null;
+    }
+
+    private static Set<String> stockIds(TradeOrder order, Map<String, Integer> delta) {
+        var stocks = new TreeSet<String>();
+        delta.forEach((line, count) -> {
+            if (count > 0)
+                stocks.add(order.line(line).stockId());
+        });
+        return stocks;
+    }
+
+    private static Map<String, Integer> pickupQuantities(TradeOrder order, Shipment shipment) {
+        var delta = shipment.outstandingPickupQuantities();
+        delta.replaceAll((line, remaining) -> order.receivableQuantity(line, shipment.id(), remaining));
+        delta.values().removeIf(count -> count == 0);
+        return delta;
+    }
+
+    private static void requirePickupOrderState(TradeOrder order, Map<String, Integer> delta) {
         require(order.refundBudget().held() == 0, "AFTERSALES_BLOCKS_HANDOVER");
         require(order.state().equals("ACTIVE"), "ORDER_NOT_ACTIVE");
-        for (var e : shipment.quantities().entrySet()) {
-            var line = order.line(e.getKey());
-            int received = order.received().getOrDefault(line.lineId(), 0);
-            int unshippedRefunded = order.refundBudget().unshippedRefundedQty().getOrDefault(line.lineId(), 0);
-            require(Math.addExact(received, e.getValue()) <= line.quantity() - unshippedRefunded, "OVER_RECEIPT");
-        }
+        require(!delta.isEmpty(), "OVER_RECEIPT");
+    }
+
+    private static void requirePickupAvailable(ReadRepository tx, TradeOrder order, Map<String, Integer> delta) {
+        requirePickupOrderState(order, delta);
+        require(!LegacyStockReview.legacyFulfillmentReviewRequired(tx, order, stockIds(order, delta)),
+                "LEGACY_FULFILLMENT_REVIEW_REQUIRED");
+    }
+
+    private static boolean scopedPickupCode(Shipment shipment, Map<String, Integer> delta) {
+        return !shipment.received().isEmpty() || !delta.equals(shipment.quantities());
+    }
+
+    // Existing whole-parcel codes retain their original seed. A partial code authorizes the specific
+    // handover shown at lookup, even if attribution releases more goods before the operator confirms.
+    private String pickupCodeFor(Shipment shipment, Map<String, Integer> delta) {
+        String seed = shipment.id();
+        if (scopedPickupCode(shipment, delta))
+            seed += "\n" + caseSupport.codec.encode(List.of(new TreeMap<>(shipment.received()), new TreeMap<>(delta)));
+        return caseSupport.security.pickupCode(seed);
+    }
+
+    private boolean matchesPickupCode(Shipment shipment, Map<String, Integer> delta, String hash) {
+        String expected = scopedPickupCode(shipment, delta)
+                ? caseSupport.security.hash(pickupCodeFor(shipment, delta))
+                : shipment.pickupHash();
+        return sameHash(expected, hash);
+    }
+
+    private static boolean sameHash(String left, String right) {
+        return MessageDigest.isEqual(left.getBytes(StandardCharsets.UTF_8), right.getBytes(StandardCharsets.UTF_8));
     }
 }

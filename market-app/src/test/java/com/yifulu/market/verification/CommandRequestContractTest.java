@@ -192,6 +192,73 @@ class CommandRequestContractTest {
         }
     }
 
+    @Test
+    void stocktakeWithoutUnitManifestPreservesTheOriginalFiveFieldFingerprint() {
+        try (var f = new Fixture()) {
+            var history = LegacyConsumedRestockTest.prepare(f, "SHELF");
+            var stock = f.get(com.yifulu.market.domain.inventory.model.aggregate.InventoryItem.class,
+                    history.stockId());
+            var fields = new LinkedHashMap<String, Object>();
+            fields.put("stockId", stock.id());
+            fields.put("expectedVersion", stock.version());
+            fields.put("countedOnHand", 1);
+            fields.put("physicalEvidenceId", LegacyClearanceRestockTest.photo(f, 13));
+            fields.put("reason", "仓内实盘");
+            var http = new Http(f);
+            String key = f.key();
+            String wire = f.json.encode(fields);
+            String route = "inventory.recordLegacyStocktake";
+            var data = http.post(route, SUPPORT, key, wire, 200).get("data");
+            String id = f.s.security.hash(SUPPORT.userId() + "\nRecordLegacyStocktake\n" + key);
+            var receipt = f.get(CommandReceipt.class, id);
+            assertEquals(f.s.security.hash(wire), receipt.fingerprint());
+            fields.put("units", List.of());
+            fields.put("originalUnits", List.of());
+            assertEquals(data, http.post(route, SUPPORT, key, f.json.encode(fields), 200).get("data"));
+            fields.put("originalUnits", List.of(Map.of("assetRef", "C", "unitNumber", 1, "physicalUnitRef", "C-1",
+                    "disposition", "SOURCE_UNRESOLVED", "batchReceiptVerified", true,
+                    "originalEvidenceId", "warehouse-document")));
+            assertEquals("IDEMPOTENCY_CONFLICT",
+                    http.post(route, SUPPORT, key, f.json.encode(fields), 409).get("code"));
+            fields.remove("originalUnits");
+            fields.put("units", List.of(Map.of("afterSalesId", history.sourceId(), "lineId", history.lineId(),
+                    "unitNumber", 1, "physicalUnitRef", "A", "disposition", "PREVIOUSLY_BOOKED")));
+            assertEquals("IDEMPOTENCY_CONFLICT",
+                    http.post(route, SUPPORT, key, f.json.encode(fields), 409).get("code"));
+            assertEquals(receipt, f.get(CommandReceipt.class, id));
+        }
+    }
+
+    @Test
+    void parcelAttributionRetainsItsFourFieldReceiptAndBindsAnyAddedProof() {
+        try (var f = new Fixture()) {
+            var history = HistoricalShipmentRefundTest.prepare(f, true);
+            var fields = new LinkedHashMap<String, Object>();
+            fields.put("shipmentId", history.second().id());
+            fields.put("lineId", history.line());
+            fields.put("quantity", 1);
+            fields.put("reason", "核实原单及包裹");
+            var http = new Http(f);
+            String wire = f.json.encode(fields);
+            String key = f.key();
+            String route = "shipment.attributeHistoricalRefund";
+            var result = http.post(route, SUPPORT, key, wire, 200).get("data");
+            String id = f.s.security.hash(SUPPORT.userId() + "\nAttributeHistoricalRefund\n" + key);
+            var receipt = f.get(CommandReceipt.class, id);
+            assertEquals(f.s.security.hash(wire), receipt.fingerprint());
+            fields.put("afterSalesId", null);
+            fields.put("refundReceiptEvidenceId", null);
+            fields.put("carrierEvidenceId", null);
+            assertEquals(result, http.post(route, SUPPORT, key, f.json.encode(fields), 200).get("data"));
+            fields.put("afterSalesId", history.afterId());
+            fields.put("refundReceiptEvidenceId", "another-refund-document");
+            fields.put("carrierEvidenceId", "another-carrier-document");
+            assertEquals("IDEMPOTENCY_CONFLICT",
+                    http.post(route, SUPPORT, key, f.json.encode(fields), 409).get("code"));
+            assertEquals(receipt, f.get(CommandReceipt.class, id));
+        }
+    }
+
     record HistoricalRequest(String route, String actor, String key, String wire, String receiptId,
             Map<String, Object> data) {}
 
@@ -260,7 +327,7 @@ class CommandRequestContractTest {
                 http.rejected(spec.name(), fields.length > 1 ? f.json.encode(invalid) : "[]", cells[3]);
                 http.rejected(spec.name(), "{\"unknownWireField\":true}", cells[4]);
             }
-            assertEquals(65, routes.size());
+            assertEquals(71, routes.size());
             assertEquals(f.commands.commands().stream().filter(spec -> spec.type() == spec.publishedType())
                     .map(spec -> spec.name()).collect(java.util.stream.Collectors.toSet()), routes);
             assertEquals(before, f.count(CommandReceipt.class));
@@ -278,6 +345,15 @@ class CommandRequestContractTest {
             h.rejected("category.save", "{\"scenes\":[\"CLEARANCE\",\" CLEARANCE \"]}", "DUPLICATE_SET_VALUE");
             h.rejected("category.save", "{\"scenes\":[\"OTHER\"]}", "INVALID_SCENE");
             h.rejected("checkout.preview", "{\"delivery\":{\"method\":\"DRONE\"}}", "INVALID_DELIVERY");
+            h.rejected("inventory.recordLegacyStocktake", "{\"stockId\":\"s\",\"expectedVersion\":1}",
+                    "JSON_REQUIRED_PRIMITIVE");
+            h.rejected("inventory.verifyLegacyFulfillment", "{\"stockId\":\"s\",\"orderId\":\"o\"}",
+                    "JSON_REQUIRED_PRIMITIVE");
+            String count = "{\"stockId\":\"s\",\"expectedVersion\":1,\"countedOnHand\":1,\"units\":";
+            h.rejected("inventory.recordLegacyStocktake", count + "[{\"unknownUnitField\":true}]}",
+                    "UNKNOWN_FIELD_unknownUnitField");
+            h.rejected("inventory.recordLegacyStocktake", count + "[{\"unitNumber\":1.5}]}",
+                    "JSON_INTEGER_REQUIRED");
             h.rejected("checkout.preview", "{\"delivery\":{\"method\":\"SHIP\",\"receiver\":\"a\",\"phone\":\"b\"}}",
                     "INVALID_ADDRESS");
             h.rejected("checkout.preview", "{\"selections\":[{\"quantity\":1.5}]}", "JSON_INTEGER_REQUIRED");

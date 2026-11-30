@@ -15,7 +15,7 @@ import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot.AssetLine;
 import com.yifulu.market.domain.catalog.model.valobj.Disclosure;
 import com.yifulu.market.domain.catalog.model.aggregate.Listing;
-import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch;
+import com.yifulu.market.cases.SupplierDispatchView;
 import com.yifulu.market.domain.fulfillment.adapter.port.LogisticsTrackingPort.TrackingResult;
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
 import com.yifulu.market.domain.fulfillment.adapter.port.WaybillPort.WaybillResult;
@@ -97,7 +97,7 @@ public final class ReadContracts {
             CommandResponseMapper::from);
     static final ResponseShape SHIPMENT = model(Shipment.class, CommandResponses.Shipment.class,
             CommandResponseMapper::from);
-    static final ResponseShape FULFILLMENT_DISPATCH = model(FulfillmentDispatch.class,
+    static final ResponseShape FULFILLMENT_DISPATCH = model(SupplierDispatchView.class,
             ReadResponses.FulfillmentDispatch.class, ReadModelMapper::from);
     static final ResponseShape WECHAT_SHIPPING_SYNC = model(WechatShippingSync.class,
             CommandResponses.WechatShippingSync.class, CommandResponseMapper::from);
@@ -148,7 +148,7 @@ public final class ReadContracts {
             .add(TEXT.nullable(), "_sellerType")
             .add(INTEGER, "version contentVersion").add(TIME.nullable(), "publishedAt")
             .add(LISTING_DETAIL.nullable(), "_detail")
-            .add(INVENTORY_ITEM.nullable(), "_inventory").add(FLAG, "_merchantActive").build();
+            .add(INVENTORY_ITEM.nullable(), "_inventory").add(FLAG, "_merchantActive _conditionReviewRequired").build();
     private static final ResponseShape ENRICHED_MERCHANT = fields()
             .add(TEXT,
                     "id ownerId legalName qualificationRef state reason payeeRef _shopName _servicePhone _pickupAddress _logoRef")
@@ -164,10 +164,20 @@ public final class ReadContracts {
     }
 
     private ResponseShape enrichedAfterSales(boolean buyer) {
-        return fields().add(TEXT, "id ownerId merchantId orderId type reason state decisionReason")
+        var columns = fields().add(TEXT, "id ownerId merchantId orderId type reason state decisionReason")
                 .add(TEXT.nullable(), "returnCarrier returnTracking")
-                .add(INTEGER, "version").add(ALLOCATION, "allocation").add(TEXTS, "evidenceIds")
-                .add(TIME, "createdAt reviewDeadline").add(list(TIMELINE_ENTRY), "timeline")
+                .add(FLAG, "legacyRestockSource").add(INTEGER, "version").add(ALLOCATION, "allocation")
+                .add(TEXTS, "evidenceIds")
+                .add(TIME, "createdAt reviewDeadline").add(list(TIMELINE_ENTRY), "timeline");
+        if (!buyer) {
+            columns.add(dictionary(dictionary(INTEGER)),
+                    "_refundSourceOptions _historicalShipmentOptions _historicalShipmentEvidenceOptions");
+            var stockReview = fields().add(TEXT, "stockId saleMode")
+                    .add(INTEGER, "version onHand reserved releaseLimit")
+                    .add(FLAG, "countRequired").add(TEXTS, "pendingOrders").build();
+            columns.add(dictionary(stockReview), "_legacyStockReviews");
+        }
+        return columns
                 .add((buyer ? buyerOrder : visibleOrder).nullable(), "_order").add(REFUND_ORDER.nullable(), "_refund")
                 .build();
     }

@@ -15,6 +15,7 @@ import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.wholesale.model.aggregate.MixedBatchPolicy;
 import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
 import com.yifulu.market.domain.inventory.model.aggregate.StockReservation;
+import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.quotation.model.aggregate.Quotation;
 import com.yifulu.market.domain.trade.model.aggregate.CheckoutQuote;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
@@ -77,6 +78,7 @@ public final class CheckoutCases {
                 require(sortedSelections.size() == 1, "ONE_CLEARANCE_LOT_PER_ORDER");
                 var selection = sortedSelections.get(0);
                 var listing = listings.get(0);
+                LegacyStockReview.requireSaleAllowed(tx, tx.get(InventoryItem.class, listing.stockId()));
                 var lot = tx.get(ClearanceLot.class, listing.targetId());
                 merchant.sell(lot.category());
                 caseSupport.requireCategory(tx, lot.category(), "CLEARANCE");
@@ -281,9 +283,11 @@ public final class CheckoutCases {
                     String orderId = caseSupport.id("ord");
                     tx.claim("checkoutQuote", quote.id(), orderId);
                     var inventory = stockRepository.apply(tx);
+                    var stocktakeCandidates = new TreeMap<String, Set<String>>();
                     var reservedQuantityByStockId = new TreeMap<String, Integer>();
                     for (var line : quote.lines().stream().sorted(Comparator.comparing(OrderLine::stockId)).toList()) {
                         var item = inventory.lockForReservation(line.stockId());
+                        LegacyStockReview.requireSaleAllowed(tx, item);
                         var listing = tx.get(Listing.class, line.listingId());
                         listing.purchasable();
                         if (line.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP) {
@@ -306,6 +310,9 @@ public final class CheckoutCases {
                             caseSupport.requireCategory(tx, offer.category(), "WHOLESALE");
                         }
                         inventory.reserve(item, line.quantity());
+                        var candidates = item.stocktakeSaleCandidates();
+                        if (!candidates.isEmpty())
+                            stocktakeCandidates.put(item.id(), candidates);
                         reservedQuantityByStockId.put(item.id(), line.quantity());
                         if (!line.quotationId().isBlank()) {
                             var quotation = tx.getForUpdate(Quotation.class, line.quotationId());
@@ -328,7 +335,7 @@ public final class CheckoutCases {
                             caseSupport.now(), deadline, resolvedSellerType);
                     tx.save(new StockReservation(orderId, 0, buyer.userId(), merchant.id(), reservedQuantityByStockId,
                             deadline,
-                            "RESERVED"), -1);
+                            "RESERVED", stocktakeCandidates), -1);
                     tx.save(order, -1);
                     if (quote.fromCart()) {
                         var cartOpt = tx.findForUpdate(Cart.class, buyer.userId());

@@ -27,7 +27,13 @@ public record FulfillmentDispatch(
         String address,
         Map<String, Integer> shipped,
         String state,
-        Instant createdAt) implements Aggregate {
+        Instant createdAt, Map<String, Integer> refunded) implements Aggregate {
+    public FulfillmentDispatch(String id, long version, String merchantId, String orderId, String supplierId,
+            String scene, List<DispatchLine> lines, String receiver, String phone, String address,
+            Map<String, Integer> shipped, String state, Instant createdAt) {
+        this(id, version, merchantId, orderId, supplierId, scene, lines, receiver, phone, address, shipped, state,
+                createdAt, Map.of());
+    }
     public record DispatchLine(
             String lineId,
             String listingId,
@@ -65,11 +71,13 @@ public record FulfillmentDispatch(
         Checks.text(phone, "PHONE", 40);
         Checks.text(address, "ADDRESS", 500);
         shipped = shipped == null ? Map.of() : Map.copyOf(shipped);
+        refunded = refunded == null ? Map.of() : Map.copyOf(refunded);
         require(Set.of("PENDING", "PARTIALLY_SHIPPED", "SHIPPED", "CANCELLED").contains(state),
                 "INVALID_DISPATCH_STATE");
         for (var line : lines) {
             int s = shipped.getOrDefault(line.lineId(), 0);
-            require(s >= 0 && s <= line.quantity(), "DISPATCH_FULFILLMENT_INVARIANT");
+            int cancelled = refunded.getOrDefault(line.lineId(), 0);
+            require(s >= 0 && cancelled >= 0 && s <= line.quantity() - cancelled, "DISPATCH_FULFILLMENT_INVARIANT");
         }
         Checks.notNull(createdAt, "CREATED_AT");
     }
@@ -85,46 +93,66 @@ public record FulfillmentDispatch(
     }
 
     public FulfillmentDispatch recordShipped(Map<String, Integer> delta) {
-        return recordShipped(delta, Map.of());
+        return recordShipped(delta, refunded);
     }
 
     public FulfillmentDispatch recordShipped(Map<String, Integer> delta, Map<String, Integer> refundedQty) {
         require(state.equals("PENDING") || state.equals("PARTIALLY_SHIPPED"), "DISPATCH_NOT_SHIPPABLE");
         require(delta != null && !delta.isEmpty(), "EMPTY_SHIPMENT");
-        Map<String, Integer> refunded = refundedQty == null ? Map.of() : refundedQty;
+        var lineRefunds = refundsForDispatch(refundedQty);
         var next = new TreeMap<>(shipped);
         for (var e : delta.entrySet()) {
             var line = line(e.getKey());
             Checks.qty(e.getValue());
             int total = next.getOrDefault(line.lineId(), 0) + e.getValue();
-            require(total <= line.quantity() - refunded.getOrDefault(line.lineId(), 0), "SHIP_EXCEEDS_DISPATCH");
+            require(total <= line.quantity() - lineRefunds.getOrDefault(line.lineId(), 0), "SHIP_EXCEEDS_DISPATCH");
             next.put(line.lineId(), total);
         }
         boolean done = lines.stream()
-                .allMatch(l -> next.getOrDefault(l.lineId(), 0) + refunded.getOrDefault(l.lineId(), 0) >= l.quantity());
+                .allMatch(l -> next.getOrDefault(l.lineId(), 0) + lineRefunds.getOrDefault(l.lineId(), 0) >= l
+                        .quantity());
         return new FulfillmentDispatch(id, version + 1, merchantId, orderId, supplierId, scene,
-                lines, receiver, phone, address, next, done ? "SHIPPED" : "PARTIALLY_SHIPPED", createdAt);
+                lines, receiver, phone, address, next, done ? "SHIPPED" : "PARTIALLY_SHIPPED", createdAt, lineRefunds);
     }
 
     /** 当订单退款确认导致该派单剩余待发数量归零时，未发货派单转为 CANCELLED，已部分发货派单转为 SHIPPED。 */
     public FulfillmentDispatch syncWithRefunded(Map<String, Integer> refundedQty) {
         if (!state.equals("PENDING") && !state.equals("PARTIALLY_SHIPPED"))
             return this;
-        Map<String, Integer> refunded = refundedQty == null ? Map.of() : refundedQty;
+        var lineRefunds = refundsForDispatch(refundedQty);
         boolean noRemaining = lines.stream()
-                .allMatch(l -> shipped.getOrDefault(l.lineId(), 0) + refunded.getOrDefault(l.lineId(), 0) >= l
+                .allMatch(l -> shipped.getOrDefault(l.lineId(), 0) + lineRefunds.getOrDefault(l.lineId(), 0) >= l
                         .quantity());
-        if (!noRemaining)
+        if (!noRemaining && refunded.equals(lineRefunds))
             return this;
         boolean anyShipped = shipped.values().stream().anyMatch(q -> q > 0);
         return new FulfillmentDispatch(id, version + 1, merchantId, orderId, supplierId, scene,
-                lines, receiver, phone, address, shipped, anyShipped ? "SHIPPED" : "CANCELLED", createdAt);
+                lines, receiver, phone, address, shipped, noRemaining ? (anyShipped ? "SHIPPED" : "CANCELLED") : state,
+                createdAt, lineRefunds);
+    }
+    private Map<String, Integer> refundsForDispatch(Map<String, Integer> orderRefunds) {
+        var quantities = new TreeMap<>(refunded);
+        for (var line : lines) {
+            int quantity = orderRefunds == null ? 0 : orderRefunds.getOrDefault(line.lineId(), 0);
+            if (quantity > 0)
+                quantities.merge(line.lineId(), quantity, Math::max);
+        }
+        return quantities;
+    }
+
+    /** 旧派单快照未记录逐行退款；读取时补齐本派单已确认的未发退款，保留持久化版本。 */
+    public FulfillmentDispatch withRefundsForRead(Map<String, Integer> unshippedRefunds) {
+        var lineRefunds = refundsForDispatch(unshippedRefunds);
+        if (refunded.equals(lineRefunds))
+            return this;
+        return new FulfillmentDispatch(id, version, merchantId, orderId, supplierId, scene,
+                lines, receiver, phone, address, shipped, state, createdAt, lineRefunds);
     }
 
     /** 供应商视图脱敏：隐藏内部采购结算成本，保留商品明细与收货信息。 */
     public FulfillmentDispatch forSupplierView() {
         return new FulfillmentDispatch(id, version, merchantId, orderId, supplierId, scene,
                 lines.stream().map(DispatchLine::withoutCost).toList(),
-                receiver, phone, address, shipped, state, createdAt);
+                receiver, phone, address, shipped, state, createdAt, refunded);
     }
 }

@@ -123,6 +123,11 @@ export function InventoryPage({
       setAdjustError(`核减数量不能超过当前可售库存（${adjustTarget.stock}）`);
       return;
     }
+    const quotaOnly = adjustTarget.mode === "clearance" || adjustTarget.stockSource === "DROPSHIP";
+    if (adjustDir === "add" && quotaOnly && parsedQty > (adjustTarget.refundRestockQuota ?? 0)) {
+      setAdjustError("回补数量超过本商品的退款返仓额度");
+      return;
+    }
     if (!adjustReason.trim()) {
       setAdjustError("请填写库存盘点或调整原因");
       return;
@@ -252,9 +257,9 @@ export function InventoryPage({
               ? "当前账号无库存读取与盘点权限"
               : !canAdjust
                 ? "当前账号无库存盘点调整权限"
-                : isDropship
+                : isDropship && !product.refundRestockQuota
                   ? "代发商品由合作供应商管理库存"
-                  : isTakeAll
+                  : isTakeAll && !product.refundRestockQuota
                     ? "整批买断清仓批次固定为 1 批，不支持增减件数"
                     : undefined;
             return (
@@ -301,7 +306,8 @@ export function InventoryPage({
                       >
                         {product.stock.toLocaleString()}
                       </b>
-                      <small>已售 {product.sold.toLocaleString()}</small>
+                      <small>已售 {product.sold.toLocaleString()} · 可返仓 {product.refundRestockQuota ?? 0}</small>
+                      {!!product.frozenLegacyRestockQuota && <small>旧额度待运营核实 {product.frozenLegacyRestockQuota}</small>}
                     </>
                   )}
                 </span>
@@ -382,6 +388,7 @@ export function InventoryPage({
               </button>
               <button
                 type="button"
+                disabled={adjustTarget.stockSource === "DROPSHIP" || adjustTarget.saleMode === "TAKE_ALL"}
                 className={adjustDir === "sub" ? "selected" : ""}
                 onClick={() => {
                   setAdjustDir("sub");

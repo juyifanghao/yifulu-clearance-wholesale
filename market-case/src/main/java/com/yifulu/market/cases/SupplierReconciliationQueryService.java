@@ -66,6 +66,7 @@ public final class SupplierReconciliationQueryService {
             long totalOrderedQty = 0, totalShippedQty = 0, totalReceivedQty = 0, totalRefundedQty = 0;
             long totalNetShippedQty = 0, totalNetReceivedQty = 0;
             long totalShippedCostCents = 0, totalReceivedCostCents = 0;
+            long totalPending = 0, totalFrozenUnshipped = 0, totalShippable = 0;
             int refundedOrderCount = 0;
 
             String dCursor = null;
@@ -85,9 +86,7 @@ public final class SupplierReconciliationQueryService {
                     Map<String, Integer> orderReceived = orderOpt.map(TradeOrder::received).orElse(Map.of());
                     Map<String, Integer> paidRefundQty = orderOpt.map(tradeOrder -> tradeOrder.refundBudget().paidQty())
                             .orElse(Map.of());
-                    Map<String, Integer> unshippedRefundQty = orderOpt
-                            .map(tradeOrder -> tradeOrder.refundBudget().unshippedRefundedQty())
-                            .orElse(Map.of());
+                    var view = SupplierDispatchView.of(supplierDispatch, orderOpt.orElse(null));
                     Map<String, Integer> inTransitRefundQty = orderOpt
                             .map(tradeOrder -> tradeOrder.refundBudget().inTransitRefundedQty())
                             .orElse(Map.of());
@@ -107,10 +106,13 @@ public final class SupplierReconciliationQueryService {
                         int shipped = supplierDispatch.shipped().getOrDefault(line.lineId(), 0);
                         int received = Math.min(ordered, orderReceived.getOrDefault(line.lineId(), 0));
                         int refundedQty = paidRefundQty.getOrDefault(line.lineId(), 0);
-                        int unshippedRefunded = unshippedRefundQty.getOrDefault(line.lineId(), 0);
+                        int unshippedRefunded = view.dispatch().refunded().getOrDefault(line.lineId(), 0);
                         int inTransitRefunded = inTransitRefundQty.getOrDefault(line.lineId(), 0);
+                        int pending = view.pendingAttributionQty().getOrDefault(line.lineId(), 0);
+                        int frozen = view.pendingUnshippedQty().getOrDefault(line.lineId(), 0);
+                        int safe = view.shippableQty().getOrDefault(line.lineId(), 0);
                         int postReceiptRefunded = Math.min(received,
-                                Math.max(0, refundedQty - unshippedRefunded - inTransitRefunded));
+                                Math.max(0, refundedQty - unshippedRefunded - inTransitRefunded - pending));
                         int shippedDeduct = Math.min(shipped, inTransitRefunded + postReceiptRefunded);
                         int netShipped = Math.max(0, shipped - shippedDeduct);
                         int netReceived = Math.max(0, received - postReceiptRefunded);
@@ -125,6 +127,9 @@ public final class SupplierReconciliationQueryService {
                         long shippedCost = Math.multiplyExact(unitCost, netShipped);
                         long receivedCost = Math.multiplyExact(unitCost, netReceived);
 
+                        totalPending += pending;
+                        totalFrozenUnshipped += frozen;
+                        totalShippable += safe;
                         totalOrderedQty += ordered;
                         totalShippedQty += shipped;
                         totalReceivedQty += received;
@@ -148,6 +153,9 @@ public final class SupplierReconciliationQueryService {
                         row.put("shippedQty", shipped);
                         row.put("receivedQty", received);
                         row.put("refundedQty", refundedQty);
+                        row.put("pendingAttributionQty", pending);
+                        row.put("pendingUnshippedQty", frozen);
+                        row.put("shippableQty", safe);
                         row.put("netShippedQty", netShipped);
                         row.put("netReceivedQty", netReceived);
                         row.put("unitCostCents", resolvedCostCents);
@@ -172,6 +180,9 @@ public final class SupplierReconciliationQueryService {
             summary.put("shippedQty", totalShippedQty);
             summary.put("receivedQty", totalReceivedQty);
             summary.put("refundedQty", totalRefundedQty);
+            summary.put("pendingAttributionQty", totalPending);
+            summary.put("pendingUnshippedQty", totalFrozenUnshipped);
+            summary.put("shippableQty", totalShippable);
             summary.put("netShippedQty", totalNetShippedQty);
             summary.put("netReceivedQty", totalNetReceivedQty);
             summary.put("estimatedShippedCostCents", totalShippedCostCents);
@@ -196,7 +207,7 @@ public final class SupplierReconciliationQueryService {
                 "refundedQty", "netShippedQty", "netReceivedQty",
                 "unitCostCents", "shippedCostCents", "receivedCostCents",
                 "dispatchState", "orderState", "paymentState", "refundedCents", "heldRefundCents",
-                "trackingSummary", "createdAt");
+                "trackingSummary", "createdAt", "pendingAttributionQty", "pendingUnshippedQty", "shippableQty");
         sb.append(String.join(",", headers)).append("\r\n");
         var rows = (List<Map<String, Object>>) report.getOrDefault("rows", List.of());
         for (var row : rows) {

@@ -130,14 +130,18 @@ public final class ReliabilityJobs {
                 cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
             } while (cursor != null);
         }
-        // 只对已驳回、申诉期届满的申请释放额度；商家未受理的申请不能自动判买家失败。
+        expireAfterSales("REJECTED");
+        expireAfterSales("RETURN_REQUIRED");
+        return changed;
+    }
+    private void expireAfterSales(String targetState) {
         String afterId = null;
         do {
             final String after = afterId;
             var page = caseSupport.uow.readOnly(
-                    tx -> tx.query(AfterSalesCase.class, new Repository.Query(null, null, "REJECTED", after, 100)));
+                    tx -> tx.query(AfterSalesCase.class, new Repository.Query(null, null, targetState, after, 100)));
             var ids = page.stream()
-                    .filter(afterSalesCase -> !caseSupport.now().isBefore(afterSalesCase.reviewDeadline()))
+                    .filter(afterSalesCase -> afterSalesCase.windowExpired(caseSupport.now()))
                     .map(AfterSalesCase::id)
                     .toList();
             for (String id : ids)
@@ -146,12 +150,14 @@ public final class ReliabilityJobs {
                         var peek = tx.get(AfterSalesCase.class, id);
                         var order = tx.getForUpdate(TradeOrder.class, peek.orderId());
                         var afterSalesCase = tx.getForUpdate(AfterSalesCase.class, id);
-                        if (afterSalesCase.state().equals("REJECTED")
-                                && !caseSupport.now().isBefore(afterSalesCase.reviewDeadline())) {
+                        if (afterSalesCase.state().equals(targetState)
+                                && afterSalesCase.windowExpired(caseSupport.now())) {
                             tx.save(order.budget(order.refundBudget().release(afterSalesCase.allocation())),
                                     order.version());
                             var entry = new AfterSalesCase.TimelineEntry(caseSupport.now(), SYSTEM.userId(), "SYSTEM",
-                                    "APPEAL_TIMEOUT_CLOSED", "CLOSED", "申诉期届满自动关闭并释放退款预算");
+                                    targetState.equals("REJECTED") ? "APPEAL_TIMEOUT_CLOSED" : "RETURN_TIMEOUT_CLOSED",
+                                    "CLOSED",
+                                    targetState.equals("REJECTED") ? "申诉期届满自动关闭并释放退款预算" : "同意退货后七天未寄回，关闭售后并释放退款预算");
                             var closed = afterSalesCase.withdraw(entry);
                             tx.save(closed, afterSalesCase.version());
                             caseSupport.emit(tx, SYSTEM, "AfterSalesClosed", closed);
@@ -163,6 +169,5 @@ public final class ReliabilityJobs {
                 }
             afterId = page.size() == 100 ? page.get(page.size() - 1).id() : null;
         } while (afterId != null);
-        return changed;
     }
 }

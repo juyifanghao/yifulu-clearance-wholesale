@@ -101,6 +101,8 @@ def run():
   fact={'paymentId':p['id'],'amountCents':p['amountCents'],'payeeRef':p['payeeRef'],'providerTradeNo':'TEST-HTTP-NO-REAL-MONEY'}
   cmd('payment.testConfirm',fact,buyer,expected=403);record('买家不能自行标记付款')
   cmd('payment.testConfirm',fact,finance);cmd('payment.testConfirm',fact,finance);paid=request('GET','/api/resources/orders/'+order['id'],token=buyer);record('测试支付事实重复仅记一次',paid['paymentState']=='PAID')
+  waybill_request={'merchantId':merchant['id'],'orderId':order['id'],'carrierCode':'SF'}
+  unavailable_waybill=request('POST','/api/waybills/issue',waybill_request,token=seller,expected=503)
   shipment=cmd('shipment.create',{'orderId':order['id'],'quantities':{order['lines'][0]['lineId']:1},'carrier':'测试物流','trackingNo':'TEST0001','pickupLocation':'','pickupExpiresAt':None},seller)
   received=cmd('shipment.receive',{'shipmentId':shipment['id'],'cumulative':shipment['quantities']},buyer);again=cmd('shipment.receive',{'shipmentId':shipment['id'],'cumulative':shipment['quantities']},buyer);record('真实HTTP收货重试不重复累计',received['received']==again['received'])
   afterproof=evidence(buyer,'AFTERSALES');a=cmd('aftersales.open',{'orderId':order['id'],'type':'REFUND_ONLY','quantities':{order['lines'][0]['lineId']:1},'includeFreight':False,'reason':'本地测试质量差异','evidenceIds':[afterproof]},buyer)
@@ -147,8 +149,9 @@ def run():
   record('Outbox异步消费生成微信发货同步单且非微信实单安全跳过',len(wx_syncs)>0 and all(x['state']=='SKIPPED_NON_WECHAT' for x in wx_syncs))
   request('GET','/api/shipments/'+shipment['id']+'/tracking',token=buyer,expected=503)
   request('GET','/api/shipments/'+shipment['id']+'/tracking',token=other,expected=404)
-  request('POST','/api/waybills/issue',{'merchantId':merchant['id'],'orderId':order['id'],'carrierCode':'SF'},token=seller,expected=503)
-  record('物流轨迹与电子面单路由默认未配置返回503且无关买家404隔离')
+  closed_order_waybill=request('POST','/api/waybills/issue',waybill_request,token=seller,expected=422)
+  record('可发货订单面单未配置返回503，已结束订单拒绝取号，无关买家物流轨迹返回404',
+         unavailable_waybill['code']=='WAYBILL_NOT_CONFIGURED' and closed_order_waybill['code']=='ORDER_NOT_FULFILLABLE')
   server.stop();server.start();process_restart=True;record('服务进程确实停止并重新启动')
   reloaded_pickup_order=request('GET','/api/resources/orders/'+pickup_order['id'],token=buyer);record('重启后自提订单网点快照与商家自营身份持久保留',reloaded_pickup_order['delivery']['address']=='杭州市上城区九堡100号' and reloaded_pickup_order['delivery']['pickupPointName']=='城东直营一店' and request('GET','/api/shops/'+merchant['id'])['sellerType']=='SELF_OPERATED')
   cart_reload=request('GET','/api/cart',token=buyer);record('新进程从文件数据库重载购物车',cart_reload['items'][0]['quantity']==20)
