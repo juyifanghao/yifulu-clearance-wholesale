@@ -18,11 +18,15 @@ public record RefundSourceCapacity(Map<String, Integer> physical, List<PendingLi
     public record HistoricalSplit(Map<String, Integer> certain, Optional<PendingLine> pending) {}
 
     public HistoricalSplit split(int quantity) {
-        var range = range(quantity, physical);
+        return split(quantity, physical);
+    }
+
+    public HistoricalSplit split(int quantity, Map<String, Integer> candidates) {
+        var range = range(quantity, candidates);
         var certain = new TreeMap<String, Integer>();
         var disputed = new TreeMap<String, Integer>();
         int unresolved = quantity;
-        for (var entry : physical.entrySet()) {
+        for (var entry : candidates.entrySet()) {
             String id = entry.getKey();
             int maximum = range.maximum(id);
             if (maximum == 0)

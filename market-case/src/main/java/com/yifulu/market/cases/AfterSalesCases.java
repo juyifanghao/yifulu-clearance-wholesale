@@ -429,24 +429,36 @@ public final class AfterSalesCases {
                     && after.merchantId().equals(order.merchantId()), "REFUND_FACT_MISMATCH");
             var confirmedQuantities = after.allocation().quantities();
             var byShipment = new TreeMap<String, Map<String, Integer>>();
-            Map<String, RefundBudget.PendingLine> pending = Map.of();
+            var pending = new TreeMap<String, RefundBudget.PendingLine>();
+            AfterSalesCase.ParcelRefundFact parcelFact = null;
             var fulfillment = RefundFulfillmentAllocation.empty();
             if (after.type().equals("REFUND_ONLY")) {
                 var target = after.refundTarget();
+                var shipments = OrderShipments.list(tx, order);
+                if (order.delivery().method() == DeliveryMethod.SHIP)
+                    parcelFact = OrderShipments.captureRefundFact(tx, order, after, effectiveRefundedAt,
+                            target == null ? confirmedQuantities.keySet() : target.inTransit().keySet(), shipments);
                 if (target == null) {
                     var historical = HistoricalRefundAllocation.plan(tx, caseSupport.codec, order, after,
-                            OrderShipments.list(tx, order),
-                            listOpenCasesForOrder(tx, order));
+                            shipments, listOpenCasesForOrder(tx, order), parcelFact);
                     fulfillment = historical.fulfillment();
-                    pending = historical.pending();
+                    pending.putAll(historical.pending());
                     byShipment.putAll(historical.parcels());
                 } else {
                     fulfillment = settleReservedPreReceipt(tx, order, after);
-                    fulfillment = new RefundFulfillmentAllocation(fulfillment.unshippedByLine(), target.inTransit(),
+                    var transit = new TreeMap<>(target.inTransit());
+                    for (var entry : target.inTransit().entrySet()) {
+                        String line = entry.getKey();
+                        String id = target.shipmentByLine().get(line);
+                        if (parcelFact != null && !parcelFact.includes(line, id)) {
+                            transit.remove(line);
+                            pending.put(line, RefundBudget.PendingLine.conflicting(entry.getValue()));
+                        } else if (parcelFact == null || !parcelFact.unordered().contains(id)) {
+                            byShipment.computeIfAbsent(id, ignored -> new TreeMap<>()).put(line, entry.getValue());
+                        }
+                    }
+                    fulfillment = new RefundFulfillmentAllocation(fulfillment.unshippedByLine(), transit,
                             fulfillment.cancelledPickupByLine(), fulfillment.cancelledByShipment());
-                    target.inTransit().forEach((line, quantity) -> byShipment
-                            .computeIfAbsent(target.shipmentByLine().get(line), id -> new TreeMap<>())
-                            .put(line, quantity));
                 }
             }
             recordReturnAllowance(tx, order, after.type().equals("RETURN_REFUND")
@@ -464,10 +476,8 @@ public final class AfterSalesCases {
                     }
                 }
             }
-            var parcelFact = order.delivery().method() == DeliveryMethod.SHIP && after.type().equals("REFUND_ONLY")
-                    ? OrderShipments.captureRefundFact(tx, order, after, effectiveRefundedAt,
-                            fulfillment.inTransitByLine(), pending.keySet(), byShipment)
-                    : null;
+            if (parcelFact != null)
+                parcelFact = parcelFact.settled(fulfillment.inTransitByLine(), byShipment);
             var budget = order.refundBudget().confirm(after.allocation(), fulfillment.unshippedByLine(),
                     fulfillment.inTransitByLine()).withPending(after.id(), pending);
             for (var parcel : byShipment.entrySet()) {
@@ -544,7 +554,7 @@ public final class AfterSalesCases {
                     boolean pickup = parcel && order.delivery().method() == DeliveryMethod.PICKUP;
                     var shipments = OrderShipments.list(tx, order);
                     var options = HistoricalRefundAllocation.options(tx, caseSupport.codec, order, line, shipments,
-                            listOpenCasesForOrder(tx, order), after.id());
+                            listOpenCasesForOrder(tx, order), after);
                     require(quantity <= options.getOrDefault(source, 0), "HISTORICAL_REFUND_QUANTITY_EXCEEDED");
                     var budget = order.refundBudget().attribute(after.id(), line, source, quantity, pickup,
                             HistoricalRefundAllocation.physical(order, line, shipments).getOrDefault(source, 0));

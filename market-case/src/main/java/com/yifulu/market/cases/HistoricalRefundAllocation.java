@@ -8,6 +8,7 @@ import com.yifulu.market.domain.trade.model.valobj.RefundBudget;
 import com.yifulu.market.domain.trade.service.RefundFulfillmentAllocation;
 import com.yifulu.market.domain.trade.service.RefundSourceCapacity;
 import com.yifulu.market.types.Codec;
+import com.yifulu.market.types.BusinessException;
 import java.util.*;
 import com.yifulu.market.domain.shared.ReadRepository;
 import static com.yifulu.market.types.BusinessException.require;
@@ -17,7 +18,7 @@ record HistoricalRefundAllocation(RefundFulfillmentAllocation fulfillment, Map<S
         Map<String, RefundBudget.PendingLine> pending) {
     static HistoricalRefundAllocation plan(ReadRepository tx, Codec codec, TradeOrder order, AfterSalesCase after,
             List<Shipment> shipments,
-            List<AfterSalesCase> active) {
+            List<AfterSalesCase> active, AfterSalesCase.ParcelRefundFact fact) {
         var unshipped = new TreeMap<String, Integer>();
         var transit = new TreeMap<String, Integer>();
         var pickup = new TreeMap<String, Integer>();
@@ -26,7 +27,19 @@ record HistoricalRefundAllocation(RefundFulfillmentAllocation fulfillment, Map<S
         var pending = new TreeMap<String, RefundBudget.PendingLine>();
         for (var item : after.allocation().quantities().entrySet()) {
             String line = item.getKey();
-            var split = capacity(tx, codec, order, line, shipments, active, after.id()).split(item.getValue());
+            var capacity = capacity(tx, codec, order, line, shipments, active, after.id());
+            var candidates = chronologicalSources(capacity.physical(), fact, line);
+            RefundSourceCapacity.HistoricalSplit split;
+            try {
+                split = capacity.split(item.getValue(), candidates);
+            } catch (BusinessException ex) {
+                if (candidates.equals(capacity.physical()) || !ex.code().equals("INCONSISTENT_HISTORICAL_REFUND"))
+                    throw ex;
+                // Distinguish a chronological contradiction from an inconsistent order ledger.
+                capacity.split(item.getValue());
+                pending.put(line, RefundBudget.PendingLine.conflicting(item.getValue()));
+                continue;
+            }
             split.pending().ifPresent(value -> pending.put(line, value));
             for (var source : split.certain().entrySet()) {
                 String id = source.getKey();
@@ -41,7 +54,8 @@ record HistoricalRefundAllocation(RefundFulfillmentAllocation fulfillment, Map<S
                     cancellations.computeIfAbsent(id, k -> new TreeMap<>()).put(line, certain);
                 } else {
                     transit.merge(line, certain, Math::addExact);
-                    parcels.computeIfAbsent(id, k -> new TreeMap<>()).put(line, certain);
+                    if (!fact.unordered().contains(id))
+                        parcels.computeIfAbsent(id, k -> new TreeMap<>()).put(line, certain);
                 }
             }
         }
@@ -52,11 +66,53 @@ record HistoricalRefundAllocation(RefundFulfillmentAllocation fulfillment, Map<S
 
     static Map<String, Integer> options(ReadRepository tx, Codec codec, TradeOrder order, String line,
             List<Shipment> shipments,
-            List<AfterSalesCase> active, String caseId) {
-        var pending = order.refundBudget().pendingAttribution().getOrDefault(caseId, Map.of()).get(line);
-        return pending == null
-                ? Map.of()
-                : capacity(tx, codec, order, line, shipments, active, caseId).options(pending);
+            List<AfterSalesCase> active, AfterSalesCase after) {
+        var pending = order.refundBudget().pendingAttribution().getOrDefault(after.id(), Map.of()).get(line);
+        if (pending == null || pending.sources().isEmpty() || after.refundTarget() != null)
+            return Map.of();
+        var sources = new TreeMap<>(pending.sources());
+        var proven = new HashSet<>(sources.keySet());
+        if (order.delivery().method() == DeliveryMethod.SHIP) {
+            var fact = after.parcelRefundFact();
+            if (fact == null) {
+                var chronology = OrderShipments.historicalSourceChronology(tx, order, after, shipments);
+                sources.keySet().retainAll(withNonParcelSources(chronology.possible()));
+                proven.retainAll(withNonParcelSources(chronology.proven()));
+            } else {
+                sources.keySet().retainAll(withNonParcelSources(fact.outstandingByLine().getOrDefault(line, Set.of())));
+                proven.removeAll(fact.unordered());
+            }
+        }
+        var capacity = capacity(tx, codec, order, line, shipments, active, after.id());
+        var options = new TreeMap<String, Integer>();
+        try {
+            var range = capacity.range(pending.quantity(), sources);
+            for (String id : sources.keySet()) {
+                int max = range.maximum(id);
+                if (max > 0 && proven.contains(id))
+                    options.put(id, max);
+            }
+        } catch (BusinessException ex) {
+            if (sources.equals(pending.sources()) || !ex.code().equals("INCONSISTENT_HISTORICAL_REFUND"))
+                throw ex;
+        }
+        return options;
+    }
+
+    private static Map<String, Integer> chronologicalSources(Map<String, Integer> sources,
+            AfterSalesCase.ParcelRefundFact fact, String line) {
+        if (fact == null)
+            return sources;
+        var eligible = new TreeMap<>(sources);
+        eligible.keySet().retainAll(withNonParcelSources(fact.outstandingByLine().getOrDefault(line, Set.of())));
+        return eligible;
+    }
+
+    private static Set<String> withNonParcelSources(Set<String> parcels) {
+        var sources = new HashSet<>(parcels);
+        sources.add(RefundBudget.RECEIVED);
+        sources.add(RefundBudget.UNSHIPPED);
+        return sources;
     }
 
     static Map<String, Integer> physical(TradeOrder order, String line, List<Shipment> shipments) {
@@ -116,7 +172,7 @@ record HistoricalRefundAllocation(RefundFulfillmentAllocation fulfillment, Map<S
             reserve(physical, target.shipmentByLine().get(line), target.inTransit().getOrDefault(line, 0));
         }
         order.refundBudget().pendingAttribution().forEach((id, lines) -> {
-            if (!id.equals(caseId) && lines.containsKey(line))
+            if (!id.equals(caseId) && lines.containsKey(line) && !lines.get(line).sources().isEmpty())
                 claims.add(lines.get(line));
         });
         return new RefundSourceCapacity(physical, claims);

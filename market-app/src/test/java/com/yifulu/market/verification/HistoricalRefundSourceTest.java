@@ -205,10 +205,12 @@ class HistoricalRefundSourceTest {
             String line = order.lines().get(0).lineId();
             var first = f.ship(order, 1);
             var second = f.ship(order, 1);
-            confirm(f, ready(f, open(f, order, "REFUND_ONLY", "PRE_RECEIPT", first.id(), 1)));
+            var original = open(f, order, "REFUND_ONLY", "PRE_RECEIPT", first.id(), 1);
+            confirm(f, ready(f, original));
             var legacy = open(f, order, "REFUND_ONLY", "PRE_RECEIPT", null, 2);
             var refund = ready(f, legacy);
             removeTargets(f, List.of(legacy));
+            HistoricalShipmentRefundTest.omitBindings(f, original.id());
             f.db.transact(tx -> {
                 var parcel = tx.getForUpdate(Shipment.class, first.id());
                 var fields = new TreeMap<String, Object>();

@@ -15,6 +15,7 @@ class HistoricalShipmentRefundIT {
     void simultaneousAttributionsCannotAssignOneHistoricRefundToTwoParcels() throws Exception {
         IsolatedFulfillmentDatabase.verify(f -> {
             var history = HistoricalShipmentRefundTest.prepare(f, true);
+            HistoricalShipmentRefundTest.omitBindings(f, history.afterId());
             var orderBefore = f.get(TradeOrder.class, history.order().id());
             var attempts = Executors.newFixedThreadPool(2);
             var barrier = new CyclicBarrier(2);

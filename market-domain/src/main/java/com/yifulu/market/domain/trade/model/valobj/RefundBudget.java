@@ -16,8 +16,12 @@ public record RefundBudget(Map<String, Integer> heldQty, Map<String, Integer> pa
             Checks.qty(quantity);
             sources = Map.copyOf(sources);
             require(sources.values().stream().allMatch(n -> n > 0)
-                    && sources.values().stream().mapToLong(Integer::longValue).sum() >= quantity,
+                    && (sources.isEmpty() || sources.values().stream().mapToLong(Integer::longValue).sum() >= quantity),
                     "INVALID_REFUND_ATTRIBUTION");
+        }
+        /** A paid fact contradicts the selected source. No parcel may absorb or release these units. */
+        public static PendingLine conflicting(int quantity) {
+            return new PendingLine(quantity, Map.of());
         }
         public int possible(String source) {
             return Math.min(quantity, sources.getOrDefault(source, 0));

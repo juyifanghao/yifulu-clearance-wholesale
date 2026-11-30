@@ -27,8 +27,24 @@ public final class HistoricalParcelRefunds {
                 return TransitRefundBalance.unresolved(missing, remaining);
             if (demand == 0)
                 continue;
-            demands.put(claim, demand);
-            claim.booked().forEach((id, qty) -> expected.merge(id, Math.min(qty, demand), Math::addExact));
+            // An original parcel binding survives loss of its counter. Split its units from the
+            // flexible remainder so neither a missing counter nor another parcel's capacity can move them.
+            for (var booking : claim.booked().entrySet()) {
+                String id = booking.getKey();
+                int bound = booking.getValue() - claim.reviewed().getOrDefault(id, 0);
+                if (bound <= 0)
+                    continue;
+                if (bound > demand)
+                    return TransitRefundBalance.unresolved(missing, remaining);
+                demand -= bound;
+                expected.merge(id, bound, Math::addExact);
+                demands.put(new Claim(claim.caseId(), bound, false, Map.of(id, bound),
+                        claim.possible().contains(id) ? Set.of(id) : Set.of(),
+                        claim.proven().contains(id) ? Set.of(id) : Set.of(), Map.of()), bound);
+            }
+            if (demand > 0)
+                demands.put(new Claim(claim.caseId(), demand, claim.mixedPools(), Map.of(),
+                        claim.possible(), claim.proven(), Map.of()), demand);
         }
         int otherPools = demands.values().stream().mapToInt(Integer::intValue).sum()
                 - observed.values().stream().mapToInt(Integer::intValue).sum() - missing;
@@ -41,7 +57,7 @@ public final class HistoricalParcelRefunds {
             slots.put("booked/" + id, anchored);
             slots.put("unbound/" + id, quantity - anchored);
         });
-        var claims = new LinkedHashMap<String, PendingLine>();
+        var claims = new LinkedHashMap<Claim, PendingLine>();
         for (var entry : demands.entrySet()) {
             var claim = entry.getKey();
             var edges = new HashMap<String, Integer>();
@@ -56,7 +72,7 @@ public final class HistoricalParcelRefunds {
             edges.values().removeIf(q -> q == 0);
             if (edges.values().stream().mapToLong(Integer::longValue).sum() < entry.getValue())
                 return TransitRefundBalance.unresolved(missing, remaining);
-            claims.put(claim.caseId(), new PendingLine(entry.getValue(), edges));
+            claims.put(claim, new PendingLine(entry.getValue(), edges));
         }
         // Only these spare parcel units may go unused. Consequently all booked and non-transit slots must fill.
         int spare = remaining.values().stream().mapToInt(Integer::intValue).sum() - missing;
@@ -64,7 +80,7 @@ public final class HistoricalParcelRefunds {
         var possible = new TreeMap<String, Map<String, Integer>>();
         for (var claim : demands.keySet()) {
             var others = new ArrayList<>(claims.values());
-            var subject = claims.get(claim.caseId());
+            var subject = claims.get(claim);
             others.remove(subject);
             if (spare > 0)
                 others.add(new PendingLine(spare, remaining));
@@ -88,10 +104,14 @@ public final class HistoricalParcelRefunds {
                 }
             }
             if (!candidates.isEmpty()) {
-                possible.put(claim.caseId(), Map.copyOf(candidates));
-                proven.put(claim.caseId(), Map.copyOf(allowed));
+                var caseOptions = possible.computeIfAbsent(claim.caseId(), ignored -> new TreeMap<>());
+                candidates.forEach((id, max) -> caseOptions.merge(id, max, Math::addExact));
+                var caseProven = proven.computeIfAbsent(claim.caseId(), ignored -> new TreeMap<>());
+                allowed.forEach((id, max) -> caseProven.merge(id, max, Math::addExact));
             }
         }
+        possible.replaceAll((id, limits) -> Map.copyOf(limits));
+        proven.replaceAll((id, limits) -> Map.copyOf(limits));
         return new TransitRefundBalance(missing, remaining, proven, possible, false);
     }
 }

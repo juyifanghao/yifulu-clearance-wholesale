@@ -38,16 +38,12 @@ final class OrderShipments {
     }
 
     static AfterSalesCase.ParcelRefundFact captureRefundFact(ReadRepository tx, TradeOrder order, AfterSalesCase after,
-            Instant occurredAt, Map<String, Integer> inTransit, Set<String> pendingLines,
-            Map<String, Map<String, Integer>> booked) {
-        var lines = new HashSet<>(inTransit.keySet());
-        lines.addAll(pendingLines);
+            Instant occurredAt, Set<String> lines, List<Shipment> parcels) {
         var byLine = new TreeMap<String, Set<String>>();
         var unordered = new TreeSet<String>();
         if (!lines.isEmpty()) {
             // A held refund prevents new shipments. Under the order lock the parcels already present
             // when the case opened are known even when every operation has the same clock timestamp.
-            var parcels = list(tx, order);
             Map<String, Instant> created = null;
             if (occurredAt.isBefore(after.createdAt())) {
                 var ids = new HashSet<String>();
@@ -55,6 +51,8 @@ final class OrderShipments {
                 created = creationTimes(tx, order, ids);
             }
             for (var parcel : parcels) {
+                if (parcel.refundCasesBeforeDispatch().contains(after.id()))
+                    continue;
                 if (created != null) {
                     Instant sent = created.get(parcel.id());
                     if (sent != null && sent.isAfter(occurredAt))
@@ -68,7 +66,7 @@ final class OrderShipments {
                 }
             }
         }
-        return new AfterSalesCase.ParcelRefundFact(occurredAt, inTransit, byLine, unordered, booked);
+        return new AfterSalesCase.ParcelRefundFact(occurredAt, Map.of(), byLine, unordered, Map.of());
     }
 
     static TransitRefundBalance refundBalance(ReadRepository tx, Codec codec, TradeOrder order,
@@ -109,10 +107,12 @@ final class OrderShipments {
             int quantity = transitQuantity(after, line);
             var reviewed = parcelQuantities(after.reviewedParcels(), line);
             boolean mixed = fact == null && after.refundTarget() == null;
-            if (mixed) {
+            if (fact == null) {
                 var pending = order.refundBudget().pendingAttribution().getOrDefault(after.id(), Map.of()).get(line);
                 if (pending != null)
                     quantity -= pending.quantity();
+            }
+            if (mixed) {
                 if (oldReviews == null) {
                     var historicIds = new HashSet<String>();
                     cases.forEach(c -> historicIds.add(c.id()));
@@ -127,6 +127,9 @@ final class OrderShipments {
                         reviewed.merge(review.source(), review.quantity(), Math::addExact);
                 }
             }
+            if (quantity <= 0)
+                continue;
+            String selected = after.refundTarget() == null ? null : after.refundTarget().shipmentByLine().get(line);
             if (fact != null) {
                 possible.addAll(fact.outstandingByLine().getOrDefault(line, Set.of()));
                 proven.addAll(possible);
@@ -141,25 +144,9 @@ final class OrderShipments {
                     continue;
                 if (created == null)
                     created = creationTimes(tx, order, ids);
-                String bound = after.refundTarget() == null ? null : after.refundTarget().shipmentByLine().get(line);
-                if (bound != null)
-                    booked.put(bound, quantity);
-                Instant at = refund.get().providerRefundedAt();
-                Instant confirmed = refund.get().confirmedAt();
-                // Old codecs can substitute local confirmation for an absent channel time.
-                Instant prior = at != null && at.equals(confirmed) && after.createdAt().isBefore(at)
-                        ? after.createdAt()
-                        : at;
-                for (String id : ids) {
-                    Instant sent = created.get(id);
-                    if (sent != null
-                            && (at != null && sent.isAfter(at) || confirmed != null && sent.isAfter(confirmed)))
-                        continue;
-                    possible.add(id);
-                    if (sent != null && prior != null && sent.isBefore(prior)
-                            || id.equals(bound) && at != null && !at.isBefore(after.createdAt()))
-                        proven.add(id);
-                }
+                var chronology = historicalChronology(after, refund.get(), ids, created, selected);
+                possible.addAll(chronology.possible());
+                proven.addAll(chronology.proven());
             }
             for (var shipment : shipments) {
                 if (shipment.refundCasesBeforeDispatch().contains(after.id())) {
@@ -167,10 +154,51 @@ final class OrderShipments {
                     proven.remove(shipment.id());
                 }
             }
+            if (selected != null) {
+                possible.retainAll(Set.of(selected));
+                proven.retainAll(possible);
+                booked.putIfAbsent(selected, quantity);
+            }
             claims.add(new HistoricalParcelRefunds.Claim(after.id(), quantity, mixed,
                     booked, possible, proven, reviewed));
         }
         return HistoricalParcelRefunds.balance(missing, remaining, attributed, claims);
+    }
+
+    record ParcelChronology(Set<String> possible, Set<String> proven) {}
+
+    static ParcelChronology historicalSourceChronology(ReadRepository tx, TradeOrder order, AfterSalesCase after,
+            List<Shipment> shipments) {
+        var refund = tx.get(RefundOrder.class, "refund_" + after.id());
+        com.yifulu.market.types.BusinessException.require("SUCCEEDED".equals(refund.state())
+                && after.id().equals(refund.afterSalesId()) && order.id().equals(refund.orderId())
+                && order.merchantId().equals(refund.merchantId()) && order.ownerId().equals(refund.ownerId()),
+                "REFUND_FACT_MISMATCH");
+        var ids = new HashSet<String>();
+        for (var parcel : shipments)
+            if (!parcel.refundCasesBeforeDispatch().contains(after.id()))
+                ids.add(parcel.id());
+        return historicalChronology(after, refund, ids, creationTimes(tx, order, ids), null);
+    }
+
+    private static ParcelChronology historicalChronology(AfterSalesCase after, RefundOrder refund, Set<String> ids,
+            Map<String, Instant> created, String selected) {
+        Instant at = refund.providerRefundedAt();
+        Instant confirmed = refund.confirmedAt();
+        // Old codecs can substitute local confirmation for an absent channel time.
+        Instant prior = at != null && at.equals(confirmed) && after.createdAt().isBefore(at) ? after.createdAt() : at;
+        var possible = new HashSet<String>();
+        var proven = new HashSet<String>();
+        for (String id : ids) {
+            Instant sent = created.get(id);
+            if (sent != null && (at != null && sent.isAfter(at) || confirmed != null && sent.isAfter(confirmed)))
+                continue;
+            possible.add(id);
+            if (sent != null && prior != null && sent.isBefore(prior)
+                    || id.equals(selected) && at != null && !at.isBefore(after.createdAt()))
+                proven.add(id);
+        }
+        return new ParcelChronology(possible, proven);
     }
 
     private static Map<String, List<AttributeRefundSource>> sourceReviews(ReadRepository tx, Codec codec,

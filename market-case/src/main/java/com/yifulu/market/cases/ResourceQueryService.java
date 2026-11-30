@@ -471,7 +471,7 @@ public final class ResourceQueryService {
                         id -> AfterSalesCases.listOpenCasesForOrder(tx, sourceOrder));
                 for (String line : order.refundBudget().pendingAttribution().get(as.id()).keySet())
                     options.put(line, HistoricalRefundAllocation.options(tx, caseSupport.codec, order, line, shipments,
-                            active, as.id()));
+                            active, as));
             }
             row.put("_refundSourceOptions", options);
             if (independentReviewer && !order.refundBudget().inTransitRefundedQty().isEmpty()) {

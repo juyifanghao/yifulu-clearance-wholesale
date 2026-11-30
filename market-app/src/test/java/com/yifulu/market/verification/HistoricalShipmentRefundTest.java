@@ -9,6 +9,8 @@ import com.yifulu.market.domain.operations.model.aggregate.Records.OutboxEvent;
 import com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
+import com.yifulu.market.domain.trade.model.valobj.RefundBudget;
+import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
 import java.util.*;
 import org.junit.jupiter.api.Test;
 import static com.yifulu.market.verification.CoreVerification.*;
@@ -42,14 +44,15 @@ class HistoricalShipmentRefundTest {
                         "顺丰", "HISTORY-SECOND", "", null))
                 : first;
         f.time.add(beforeOpen);
+        var selected = delayedFact ? first : second;
         var after = f.after.open(BUYER, f.key(), new AfterSalesOpen(order.id(), "REFUND_ONLY", Map.of(line, 1),
-                false, "运输损坏", List.of(f.proof(BUYER, "AFTERSALES").id()), "PRE_RECEIPT", second.id()));
+                false, "运输损坏", List.of(f.proof(BUYER, "AFTERSALES").id()), "PRE_RECEIPT", selected.id()));
         f.after.review(SELLER, f.key(), new AfterSalesReview(after.id(), true, "同意"));
         var refund = f.after.requestRefund(SELLER, f.key(), new AfterSalesId(after.id()));
         f.after.confirmRefund(FINANCE, f.key(),
                 new RefundConfirm(refund.id(), "HIST-" + f.key(), refund.amountCents(),
                         delayedFact ? occurredAt : null));
-        removeParcelAttribution(f, second.id());
+        removeParcelAttribution(f, selected.id());
         return new History(f.get(TradeOrder.class, order.id()), line, otherLine, first, second, after.id());
     }
 
@@ -70,15 +73,32 @@ class HistoricalShipmentRefundTest {
         removeCaseFields(f, h.afterId(), fields);
     }
     static void removeCaseFields(Fixture f, String id, String... fields) {
+        rewriteCase(f, id, row -> {
+            for (String field : fields)
+                assertNotNull(row.remove(field));
+        });
+    }
+
+    private static void rewriteCase(Fixture f, String id, java.util.function.Consumer<Map<String, Object>> change) {
         f.db.transact(tx -> {
             var after = tx.getForUpdate(AfterSalesCase.class, id);
             var row = new TreeMap<String, Object>();
             ((Map<?, ?>) f.json.parse(f.json.encode(after))).forEach((k, v) -> row.put((String) k, v));
-            for (String field : fields)
-                assertNotNull(row.remove(field));
+            change.accept(row);
             row.put("version", after.version() + 1);
             tx.save(f.json.convertSnapshot(row, AfterSalesCase.class), after.version());
             return null;
+        });
+    }
+
+    // This fixture retained the event-time candidate set, but neither a buyer selection nor a booking.
+    static void omitBindings(Fixture f, String afterId) {
+        rewriteCase(f, afterId, row -> {
+            assertNotNull(row.remove("refundTarget"));
+            var fact = new TreeMap<String, Object>();
+            ((Map<?, ?>) row.get("parcelRefundFact")).forEach((key, value) -> fact.put((String) key, value));
+            assertNotNull(fact.put("bookedByParcel", Map.of()));
+            row.put("parcelRefundFact", fact);
         });
     }
 
@@ -97,7 +117,7 @@ class HistoricalShipmentRefundTest {
         for (int delay : List.of(0, 120)) {
             try (var f = new Fixture()) {
                 var h = prepare(f, true, 5);
-                removeCaseFields(f, h, "refundTarget");
+                omitBindings(f, h.afterId());
                 f.time.add(delay);
                 var later = f.fulfill.ship(SELLER, f.key(), new Ship(h.order().id(), Map.of(h.line(), 1),
                         "顺丰", "LATER", "", null));
@@ -242,7 +262,7 @@ class HistoricalShipmentRefundTest {
                     var instructions = new ArrayList<AttributeHistoricalRefund>();
                     if (firstMissing)
                         instructions
-                                .add(new AttributeHistoricalRefund(d.id(), line, 1, "第一笔原运单", first.id(), null, null));
+                                .add(new AttributeHistoricalRefund(a.id(), line, 1, "第一笔原运单", first.id(), null, null));
                     instructions.add(new AttributeHistoricalRefund(b.id(), line, 1, "第二笔原运单", second.id(), null, null));
                     if (newestFirst)
                         Collections.reverse(instructions);
@@ -254,18 +274,49 @@ class HistoricalShipmentRefundTest {
                     reject("HISTORICAL_REFUND_QUANTITY_EXCEEDED",
                             () -> f.fulfill.attributeHistoricalRefund(SUPPORT, f.key(),
                                     new AttributeHistoricalRefund(c.id(), line, 1, "后生成的包裹", second.id(), null, null)));
-                    if (!firstMissing)
-                        reject("HISTORICAL_REFUND_QUANTITY_EXCEEDED",
-                                () -> f.fulfill.attributeHistoricalRefund(SUPPORT, f.key(),
-                                        new AttributeHistoricalRefund(d.id(), line, 1, "已归属", first.id(), null, null)));
+                    reject("HISTORICAL_REFUND_QUANTITY_EXCEEDED",
+                            () -> f.fulfill.attributeHistoricalRefund(SUPPORT, f.key(),
+                                    new AttributeHistoricalRefund(d.id(), line, 1, "原单已选另一包", first.id(), null, null)));
                     for (var cmd : instructions)
                         f.fulfill.attributeHistoricalRefund(SUPPORT, f.key(), cmd);
                     assertEquals(before, f.get(TradeOrder.class, order.id()));
                     assertEquals(1, f.get(Shipment.class, b.id()).inTransitRefunded().get(line));
-                    assertEquals(firstMissing ? 1 : 0,
+                    assertEquals(1, f.get(Shipment.class, a.id()).inTransitRefunded().get(line));
+                    assertEquals(0,
                             f.get(Shipment.class, d.id()).inTransitRefunded().getOrDefault(line, 0));
                 }
             }
+        }
+    }
+
+    @Test
+    void anUnboundEarlierRefundStillAllowsBothEarlierParcelsAlongsideALaterBoundRefund() {
+        try (var f = new Fixture()) {
+            var order = f.order(f.offer(1, 1, 8).id(), 3);
+            f.paid(order);
+            String line = order.lines().get(0).lineId();
+            var a = f.ship(order, 1);
+            var d = f.ship(order, 1);
+            f.time.add(10);
+            var first = refund(f, order, "PRE_RECEIPT", a.id());
+            var b = f.ship(order, 1);
+            var second = refund(f, order, "PRE_RECEIPT", b.id());
+            removeCaseFields(f, first.id(), "refundTarget", "parcelRefundFact");
+            removeParcelAttribution(f, a.id());
+            removeParcelAttribution(f, b.id());
+            var rows = f.query.list(SUPPORT, "aftersales", "platform", null, null, null, "REFUNDED", order.id(), true);
+            for (Object raw : rows.items()) {
+                var row = (Map<?, ?>) raw;
+                var allowed = first.id().equals(row.get("id")) ? Map.of(a.id(), 1, d.id(), 1) : Map.of(b.id(), 1);
+                assertEquals(Map.of(line, allowed), row.get("_historicalShipmentOptions"));
+            }
+            var before = f.get(TradeOrder.class, order.id());
+            f.fulfill.attributeHistoricalRefund(SUPPORT, f.key(),
+                    new AttributeHistoricalRefund(d.id(), line, 1, "已核对第一笔原运单", first.id(), null, null));
+            f.fulfill.attributeHistoricalRefund(SUPPORT, f.key(),
+                    new AttributeHistoricalRefund(b.id(), line, 1, "已核对第二笔原运单", second.id(), null, null));
+            assertEquals(before, f.get(TradeOrder.class, order.id()));
+            assertTrue(f.get(Shipment.class, a.id()).inTransitRefunded().isEmpty());
         }
     }
 
@@ -317,6 +368,94 @@ class HistoricalShipmentRefundTest {
     }
 
     @Test
+    void aMissingCounterCanOnlyRestoreTheRetainedSelectionOrBooking() {
+        for (String omitted : List.of("refundTarget", "parcelRefundFact")) {
+            try (var f = new Fixture()) {
+                var h = prepare(f, true, 4, 10, false);
+                removeCaseFields(f, h, omitted);
+                assertEquals(Map.of(h.line(), Map.of(h.second().id(), 1)), options(f, h));
+                rejectParcel(f, h, h.first());
+                var before = f.get(TradeOrder.class, h.order().id());
+                var command = new AttributeHistoricalRefund(h.second().id(), h.line(), 1, "核对原选或原记账包");
+                String key = f.key();
+                var restored = f.fulfill.attributeHistoricalRefund(SUPPORT, key, command);
+                assertEquals(restored, f.fulfill.attributeHistoricalRefund(SUPPORT, key, command));
+                assertEquals(Map.of(h.line(), 1), restored.inTransitRefunded());
+                assertTrue(f.get(Shipment.class, h.first().id()).inTransitRefunded().isEmpty());
+                assertEquals(before, f.get(TradeOrder.class, before.id()));
+            }
+        }
+    }
+
+    @Test
+    void backdatedPaymentAndLegacySourceReviewBothExcludeFutureParcels() {
+        for (boolean selected : List.of(true, false)) {
+            for (boolean historicalPending : selected ? List.of(false) : List.of(false, true)) {
+                try (var f = new Fixture()) {
+                    var order = f.order(f.offer(1, 1, 6).id(), 3);
+                    var payment = f.paid(order);
+                    String line = order.lines().get(0).lineId();
+                    var a = f.ship(order, 1);
+                    var c = f.ship(order, 1);
+                    f.time.add(5);
+                    var occurred = f.time.instant();
+                    f.time.add(5);
+                    var later = f.ship(order, 1);
+                    f.time.add(5);
+                    var after = f.after.open(BUYER, f.key(), new AfterSalesOpen(order.id(), "REFUND_ONLY",
+                            Map.of(line, 1), false, "原回单", List.of(f.proof(BUYER, "AFTERSALES").id()),
+                            "PRE_RECEIPT", later.id()));
+                    f.after.review(SELLER, f.key(), new AfterSalesReview(after.id(), true, "同意"));
+                    var refund = f.after.requestRefund(SELLER, f.key(), new AfterSalesId(after.id()));
+                    if (!selected)
+                        removeCaseFields(f, after.id(), "refundTarget");
+                    var confirm = new RefundConfirm(refund.id(), "LATE", refund.amountCents(), occurred);
+                    String key = f.key();
+                    var saved = f.after.confirmRefund(FINANCE, key, confirm);
+                    assertEquals(saved, f.after.confirmRefund(FINANCE, key, confirm));
+                    var current = f.get(TradeOrder.class, order.id());
+                    assertEquals(1, current.refundBudget().pendingQuantity(line));
+                    assertEquals(refund.amountCents(), current.refundBudget().refunded());
+                    if (historicalPending) {
+                        // Old source snapshots included parcels present at confirmation. Rebuild that row
+                        // and omit the later fact codec so the read and write must date the original receipt.
+                        var budget = current.refundBudget();
+                        var previous = new RefundBudget(
+                                budget.heldQty(), budget.paidQty(), budget.heldCents(), budget.paidCents(),
+                                budget.freightHeld(), budget.freightPaid(), budget.unshippedRefundedQty(),
+                                budget.inTransitRefundedQty(), Map.of(after.id(), Map.of(line,
+                                        new RefundBudget.PendingLine(1,
+                                                Map.of(a.id(), 1, c.id(), 1, later.id(), 1)))));
+                        f.db.transact(tx -> { tx.save(current.budget(previous), current.version()); return null; });
+                        removeCaseFields(f, after.id(), "parcelRefundFact");
+                    }
+                    var row = (Map<?, ?>) f.query.list(SUPPORT, "aftersales", "platform", null, null, null,
+                            "REFUNDED", order.id(), true).items().get(0);
+                    assertEquals(Map.of(line, selected ? Map.of() : Map.of(a.id(), 1, c.id(), 1)),
+                            row.get("_refundSourceOptions"));
+                    var wrong = new AttributeRefundSource(after.id(), line, later.id(), 1,
+                            after.evidenceIds().get(0), "原回单");
+                    reject("HISTORICAL_REFUND_QUANTITY_EXCEEDED",
+                            () -> f.after.attributeRefundSource(SUPPORT, f.key(), wrong));
+                    var earlier = new AttributeRefundSource(after.id(), line, a.id(), 1,
+                            after.evidenceIds().get(0), "原售后与运单一致");
+                    if (selected) {
+                        reject("HISTORICAL_REFUND_QUANTITY_EXCEEDED",
+                                () -> f.after.attributeRefundSource(SUPPORT, f.key(), earlier));
+                    } else {
+                        f.after.attributeRefundSource(SUPPORT, f.key(), earlier);
+                        assertEquals(Map.of(line, 1), f.get(Shipment.class, a.id()).inTransitRefunded());
+                    }
+                    assertTrue(f.get(Shipment.class, later.id()).inTransitRefunded().isEmpty());
+                    assertEquals(1, f.fulfill.receive(BUYER, f.key(), new Receive(later.id(), Map.of(line, 1)))
+                            .received().get(line));
+                    assertEquals(refund.amountCents(), f.get(PaymentOrder.class, payment.id()).refundedCents());
+                }
+            }
+        }
+    }
+
+    @Test
     void providerOccurrencePrecedesTheSecondParcelEvenWhenConfirmationSeesBoth() {
         try (var f = new Fixture()) {
             var h = prepare(f, true, 5, 5, true);
@@ -332,6 +471,7 @@ class HistoricalShipmentRefundTest {
     void ambiguousHistoryFreezesOnlyTheAffectedLineUntilIndependentAttribution() {
         try (var f = new Fixture()) {
             var history = prepare(f, true);
+            omitBindings(f, history.afterId());
             var first = history.first();
             var second = history.second();
             String line = history.line();
@@ -367,6 +507,7 @@ class HistoricalShipmentRefundTest {
     void outstandingUnshippedUnitCannotBypassAmbiguousHistoricalParcelAttribution() {
         try (var f = new Fixture()) {
             var h = prepare(f, true, 5);
+            omitBindings(f, h.afterId());
             assertEquals(4, h.order().shipped().get(h.line()));
             var evidence = List.of(f.proof(BUYER, "AFTERSALES").id());
             String key = f.key();

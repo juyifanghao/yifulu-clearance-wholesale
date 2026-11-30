@@ -26,6 +26,12 @@ public record AfterSalesCase(String id, long version, String ownerId, String mer
             outstandingByLine.forEach((line, ids) -> lines.put(line, Set.copyOf(ids)));
             outstandingByLine = Map.copyOf(lines);
         }
+        public boolean includes(String line, String parcel) {
+            return outstandingByLine.getOrDefault(line, Set.of()).contains(parcel);
+        }
+        public ParcelRefundFact settled(Map<String, Integer> quantities, Map<String, Map<String, Integer>> booked) {
+            return new ParcelRefundFact(occurredAt, quantities, outstandingByLine, unordered, booked);
+        }
         public ParcelRefundFact attributed(String line, String parcel, int quantity) {
             var next = new TreeMap<>(inTransit);
             next.merge(line, quantity, Math::addExact);
