@@ -49,32 +49,58 @@ public final class JdbcUnitOfWork implements CatalogUnitOfWork {
     @Override
     public <T> T transact(Function<Repository, T> work) {
         for (int attempt = 1;; attempt++) {
-            try (var connection = factory.open()) {
+            boolean retryDeadlock = false;
+            boolean committed = false;
+            try (var connection = openWriteConnection()) {
                 connection.setAutoCommit(false);
                 connection.setReadOnly(false);
                 connection.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
+                T result;
                 try {
-                    T result = work.apply(new JdbcRepository(connection, snapshots, true));
-                    connection.commit();
-                    return result;
+                    result = work.apply(new JdbcRepository(connection, snapshots, true));
                 } catch (RuntimeException | Error transactionFailure) {
-                    try {
-                        connection.rollback();
-                    } catch (SQLException rollback) {
-                        transactionFailure.addSuppressed(rollback);
-                    }
-                    if (isDeadlockConflict(transactionFailure) && attempt < MAX_DEADLOCK_RETRIES
-                            && backoffDeadlock(attempt)) {
-                        continue;
-                    }
+                    rollback(connection, transactionFailure);
+                    retryDeadlock = isDeadlockConflict(transactionFailure);
                     throw transactionFailure;
                 }
-            } catch (SQLException e) {
-                if (e.getErrorCode() == 1213 && attempt < MAX_DEADLOCK_RETRIES && backoffDeadlock(attempt)) {
-                    continue;
+                try {
+                    connection.commit();
+                } catch (SQLException e) {
+                    // A lost acknowledgement can follow a durable commit. Never replay this callback.
+                    retryDeadlock = e.getErrorCode() == 1213;
+                    RuntimeException failure = retryDeadlock || "40000".equals(e.getSQLState())
+                            || "40001".equals(e.getSQLState())
+                                    ? sqlError(e)
+                                    : new IllegalStateException("Database commit outcome unknown", e);
+                    rollback(connection, failure);
+                    throw failure;
                 }
+                committed = true;
+                return result;
+            } catch (SQLException e) {
+                if (committed)
+                    throw new IllegalStateException("Database committed; connection close failed", e);
                 throw sqlError(e);
+            } catch (RuntimeException failure) {
+                // The lease has been returned here. A close/rollback failure also ends automatic retries.
+                if (!retryDeadlock || failure.getSuppressed().length != 0 || attempt >= MAX_DEADLOCK_RETRIES
+                        || !backoffDeadlock(attempt))
+                    throw failure;
             }
+        }
+    }
+    private static void rollback(Connection connection, Throwable failure) {
+        try {
+            connection.rollback();
+        } catch (SQLException cleanup) {
+            failure.addSuppressed(cleanup);
+        }
+    }
+    private Connection openWriteConnection() {
+        try {
+            return factory.open();
+        } catch (SQLException e) {
+            throw new IllegalStateException("Database write connection acquisition failed", e);
         }
     }
     private static boolean isDeadlockConflict(Throwable t) {
@@ -153,7 +179,7 @@ public final class JdbcUnitOfWork implements CatalogUnitOfWork {
     }
     static RuntimeException sqlError(SQLException sqlException) {
         if (sqlException.getSQLState() != null && sqlException.getSQLState().startsWith("23"))
-            return new BusinessException("DATABASE_CONSTRAINT_CONFLICT");
+            return constraintConflict("DATABASE_CONSTRAINT_CONFLICT", sqlException);
         if (sqlException.getErrorCode() == 1213 || sqlException.getErrorCode() == 1205) {
             var ex = new BusinessException("DATABASE_RETRYABLE_CONFLICT");
             ex.initCause(sqlException);
@@ -161,5 +187,12 @@ public final class JdbcUnitOfWork implements CatalogUnitOfWork {
         }
         return new IllegalStateException(
                 "Database operation failed; check server-side SQLState " + sqlException.getSQLState(), sqlException);
+    }
+    static BusinessException constraintConflict(String code, SQLException failure) {
+        var conflict = new BusinessException(code);
+        // Duplicate-key diagnostics may contain the claim value. Retain only the driver classification.
+        conflict.initCause(
+                new SQLException("Database constraint violation", failure.getSQLState(), failure.getErrorCode()));
+        return conflict;
     }
 }
