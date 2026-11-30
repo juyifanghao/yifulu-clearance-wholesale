@@ -113,7 +113,8 @@ class EvidencePublicationIT {
     private static ScalarRequests.EvidenceUpload invoicePdf() {
         byte[] contents = "%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n"
                 .getBytes(java.nio.charset.StandardCharsets.US_ASCII);
-        return new ScalarRequests.EvidenceUpload("application/pdf", Base64.getEncoder().encodeToString(contents), "INVOICE");
+        return new ScalarRequests.EvidenceUpload("application/pdf", Base64.getEncoder().encodeToString(contents),
+                "INVOICE");
     }
 
     private static ScalarRequests.EvidenceUpload otherPaymentImage() {
@@ -177,7 +178,8 @@ class EvidencePublicationIT {
         var original = rows.evidence().get(0);
         assertPublished(original, paymentImage());
         assertEquals(original, uploads.upload(actor, KEY, command));
-        assertEquals(rows, assertPublished(original, paymentImage()), "Replay must preserve the original audit and receipt");
+        assertEquals(rows, assertPublished(original, paymentImage()),
+                "Replay must preserve the original audit and receipt");
     }
 
     @Test
