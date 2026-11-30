@@ -94,6 +94,19 @@
 - [ ] 巨型验证文件拆分与测试 ID 分区（GOV-18）
 - [ ] `PR-BIZ-05` 发票/对账/财务业务修复（独立业务流）
 
+## 审计补充（独立审计发现，尚未实施）
+
+以下来自对代码库的只读审计，均已在新基线复核；按价值排序，未在本轮改动：
+
+1. **`payload_schema_version` 只写不读**：旧实例解码新快照会静默丢弃未知字段。需在读取时比较版本，不兼容则拒绝启动/解码。
+2. **`evidence.upload` 在 DB 事务内写 blob**：JDBC 死锁重试会重新生成 evidenceId 并留下孤儿文件。需把 blob 写入移出事务或做幂等清理。
+3. **非命令路由表与 `ApiRouter` 手工维护两份**：OpenAPI 只由命令注册表生成，非命令路由漂移可能通过 CI。需单一路由表或路由此对测试。
+4. **读路径 N+1/全表扫描**：`AccessPolicy.accessContext`、`DashboardQueryService`、`CatalogQueryService.publicView/cartView`、`FulfillmentCases.lookupPickupByCode`。
+5. **脱敏规则分散**：`ResourceQueryService` 与 `ApiRouter.sanitize` 各自处理；税务号/邮箱/银行账号/联系电话等字段需统一可见性审计。
+6. **领域死 API**：`UserAccount.has/permissions/can/changeRoles`、`Merchant.permitted/permissions/member`、`Money.add`、`parseSet`、`sceneEnum`。
+7. **多实例约束**：内存限流、每 JVM `updated_at_ms`、scheduler 无 leader lock；仅在设计多实例时处理。
+8. **验证文件**：`CoreVerification` 6.8k 行、`client-verification.cjs` 3.4k 行；测试 ID 顺序分配。拆分与 ID 分区需独立批次。
+
 ## 验收节奏
 
 每个 BATCH 必须给出：变更范围与调用链、反例/失败模式、实际执行命令与结果（区分 Memory/File/MySQL/浏览器）、回滚方式、剩余风险。
