@@ -91,11 +91,12 @@ public final class AggregateEnvelopeCipher {
         this.allowPlaintextRead = allowPlaintextRead;
     }
 
-    public static boolean parseAllowPlaintextRead(Map<String, String> env) {
+    public static boolean parseAllowPlaintextRead(Map<String, String> env, boolean liveMode) {
         Objects.requireNonNull(env, "env");
         String raw = env.get(ENV_ALLOW_PLAINTEXT_READ);
         if (raw == null || raw.isBlank()) {
-            return true;
+            // Live mode is fail-closed: an unset flag must not silently allow plaintext sensitive reads.
+            return !liveMode;
         }
         String normalized = raw.strip().toLowerCase(java.util.Locale.ROOT);
         if ("true".equals(normalized)) {
@@ -129,7 +130,7 @@ public final class AggregateEnvelopeCipher {
             Map<String, String> env, boolean liveMode, String pickupSecret, Codec codec) {
         Objects.requireNonNull(env, "env");
         Objects.requireNonNull(codec, "codec");
-        boolean allowPlaintext = parseAllowPlaintextRead(env);
+        boolean allowPlaintext = parseAllowPlaintextRead(env, liveMode);
         String rawBackupKey = env.get(BackupArchiveCipher.ENV_KEY_NAME);
         byte[] backupKeyBytes = (rawBackupKey != null && !rawBackupKey.isBlank())
                 ? decodeKeyBytes(rawBackupKey, BackupArchiveCipher.ENV_KEY_NAME)
@@ -211,7 +212,7 @@ public final class AggregateEnvelopeCipher {
             Map<String, String> env, String pickupSecret, Codec codec) {
         Objects.requireNonNull(env, "env");
         Objects.requireNonNull(codec, "codec");
-        boolean allowPlaintext = parseAllowPlaintextRead(env);
+        boolean allowPlaintext = parseAllowPlaintextRead(env, false);
         String rawKeys = env.get("PII_KEYS");
         if (rawKeys == null || rawKeys.isBlank()) {
             return fromDerivedSecret(pickupSecret, codec, allowPlaintext);

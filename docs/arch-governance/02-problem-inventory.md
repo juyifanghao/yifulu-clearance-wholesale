@@ -207,6 +207,16 @@
 
 `fix/phase2-pr05-invoice-reconciliation-finance` 分支存在且领先 origin，覆盖 BIZ-006（发票历史/红冲/跨买家 PDF）、BIZ-015（财务看板/PII/GMV）、BIZ-018 看板部分、BIZ-019 对账游标。**这属于业务修复流，不在本治理分支擅自合并**；登记为待团队确认的独立工作流。
 
+## GOV-21 LIVE_MODE 下 PII 明文读取默认值（FIXED in BATCH-11）
+
+**现象**：`AggregateEnvelopeCipher.parseAllowPlaintextRead` 在环境变量缺省时返回 `true`，即使 `LIVE_MODE=true`；`RuntimeWiring` 因此跳过“存在未加密敏感行则启动阻断”的 cutover 检查。生产 compose 默认 `PII_ALLOW_PLAINTEXT_READ=false`，但应用层单独部署时是 fail-open。
+
+**修复**：`fromEnvironment` 在 `LIVE_MODE=true` 且变量缺省时按 `false` 处理；显式 `true` 仍允许（受控迁移）。`forReadOnlyVerification` 保持开发默认。新增 `PiiPlaintextDefaultTest` 覆盖 live 缺省/显式、dev 缺省。
+
+**证据**：`mvn test` 251/0；`verify.py` 225/0。
+
+**剩余**：真实 MySQL `PiiEncryptionAndBackupIT` 未在本机运行（无测试库）。
+
 ---
 
 ## 附：INTENTIONAL（看似重复但保留）

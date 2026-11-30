@@ -182,3 +182,16 @@
 **未执行**：真实 MySQL（本机无运行中的测试库）、真实微信支付/退款、真实银行流水、真实物流/电子面单。上述结果不代表真实资金或生产验收。
 
 > 说明：最终代码验证后追加的文档提交为非行为性变更；若在文档提交后运行 `check_delivery --require-results`，需重新生成 summary 以绑定新 HEAD（本分支已在最终状态下重新生成并通过）。
+
+### BATCH-11 LIVE_MODE PII 明文读取 fail-closed（GOV-21）
+
+- **范围**
+  - `AggregateEnvelopeCipher.parseAllowPlaintextRead(env, liveMode)`：`LIVE_MODE=true` 且 `PII_ALLOW_PLAINTEXT_READ` 缺省时返回 `false`；显式 `true` 保留给受控迁移。
+  - `forReadOnlyVerification` 继续使用开发默认（只读恢复演练）。
+  - 新增 `PiiPlaintextDefaultTest`：live 缺省 fail-closed、dev 缺省保持 true、显式值优先。
+- **证据**
+  - `mvn -B -ntp test`：**251 tests, 0 failures**。
+  - `python tools/verify.py`：**225 passed / 0 failed**。
+  - `mvn -B -ntp -DskipTests verify`：BUILD SUCCESS。
+- **未执行**：真实 MySQL `PiiEncryptionAndBackupIT`（本机无测试库）。
+- **行为变化**：生产/预发布在未显式设置该变量时由“允许明文读取”改为“拒绝明文读取”，属于安全收紧；显式 `PII_ALLOW_PLAINTEXT_READ=true` 不受影响。
