@@ -10,8 +10,8 @@ import java.util.*;
 
 /** 本地验收用持久化：进程锁 + 敏感聚合 AES-256-GCM 信封加密 + 整体事务快照 + fsync + 原子替换。不可用于多实例生产。 */
 public final class FileUnitOfWork extends MemoryUnitOfWork {
-    // Older programs can read schema 2 but discard parcel attribution and counted stock on write.
-    private static final int FILE_SCHEMA_VERSION = 3;
+    // Schema 3 writers omit verified red invoice amounts and the last shipping report when rewriting a snapshot.
+    private static final int FILE_SCHEMA_VERSION = 4;
     private final Path file;
     private final Codec codec;
     private final AggregateEnvelopeCipher cipher;

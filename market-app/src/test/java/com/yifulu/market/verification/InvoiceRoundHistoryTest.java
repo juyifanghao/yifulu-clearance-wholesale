@@ -3,13 +3,47 @@ package com.yifulu.market.verification;
 import com.yifulu.market.api.dto.ScalarRequests.*;
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
+import com.yifulu.market.infrastructure.json.RecordJsonCodec;
+import com.yifulu.market.infrastructure.persistence.FileUnitOfWork;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Instant;
 import java.util.*;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import static com.yifulu.market.verification.CoreVerification.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class InvoiceRoundHistoryTest {
+    @Test
+    void firstInvoiceWriteAdvancesLegacyFileFormatAndPreservesConfirmedAmountOnRestart(@TempDir Path directory)
+            throws Exception {
+        var codec = new RecordJsonCodec();
+        var file = directory.resolve("market.json");
+        var original = codec.encode(Map.of("schemaVersion", 3, "aggregates", List.of(), "claims", Map.of()));
+        Files.writeString(file, original);
+        var now = Instant.parse("2026-01-15T08:00:00Z");
+        var invoice = InvoiceRequest.create("invoice", "owner", "shop", "order", 1200L, "NORMAL", "PERSONAL",
+                "Buyer", "", "", "", "", "", "", now);
+        var confirmed = invoice.issue("blue", "file", "finance", now).requireRedFlush("refund", now)
+                .markRedFlushed("red", "", 1200L, "finance", now);
+        try (var db = new FileUnitOfWork(file, codec)) {
+            db.transact(tx -> tx.find(InvoiceRequest.class, invoice.id()));
+            assertEquals(original, Files.readString(file));
+            db.transact(tx -> {
+                tx.save(invoice, -1);
+                tx.save(confirmed, invoice.version());
+                return null;
+            });
+        }
+        var stored = (Map<?, ?>) codec.parse(Files.readString(file));
+        assertTrue(((Number) stored.get("schemaVersion")).intValue() > 3);
+        try (var db = new FileUnitOfWork(file, codec)) {
+            assertEquals(confirmed, db.readOnly(tx -> tx.get(InvoiceRequest.class, invoice.id())));
+        }
+    }
+
     @Test
     void legacyRedRegistrationBlocksAccountDeletionUntilActualAmountIsVerified() {
         try (var fixture = new Fixture()) {
