@@ -14,9 +14,6 @@ public record Cart(String id, long version, String ownerId, List<Item> items) im
         public Item(String listingId, String merchantId, int quantity, long seenVersion) {
             this(listingId, merchantId, quantity, seenVersion, Boolean.TRUE);
         }
-        public String offerId() {
-            return listingId;
-        }
     }
     public Cart {
         items = List.copyOf(items);

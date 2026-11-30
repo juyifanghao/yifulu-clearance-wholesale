@@ -563,10 +563,21 @@ public final class ResourceQueryService {
     }
 
     private TradeOrder maskOrder(TradeOrder order) {
-        return maskOrder(order, true);
+        return maskOrder(order, true, true);
     }
 
     private TradeOrder maskOrder(TradeOrder order, boolean hideSupplierCost) {
+        return maskOrder(order, true, hideSupplierCost);
+    }
+
+    private TradeOrder maskOrderSupplierCost(TradeOrder order) {
+        boolean anyCost = order.lines().stream().anyMatch(l -> l.supplierCostCents() != null);
+        if (!anyCost)
+            return order;
+        return maskOrder(order, false, true);
+    }
+
+    private static TradeOrder maskOrder(TradeOrder order, boolean maskReceiverPhone, boolean hideSupplierCost) {
         var delivery = order.delivery();
         var maskedLines = hideSupplierCost
                 ? order.lines().stream().map(com.yifulu.market.domain.trade.model.entity.OrderLine::withoutSupplierCost)
@@ -585,39 +596,12 @@ public final class ResourceQueryService {
                 new Delivery(
                         delivery.method(),
                         delivery.receiver(),
-                        maskPhone(delivery.phone()),
+                        maskReceiverPhone ? maskPhone(delivery.phone()) : delivery.phone(),
                         delivery.address(),
                         delivery.pickupPointId(),
                         delivery.pickupPointName(),
                         delivery.pickupPointPhone(),
                         delivery.pickupPointHours()),
-                order.payeeRef(),
-                order.state(),
-                order.paymentState(),
-                order.shipped(),
-                order.received(),
-                order.refundBudget(),
-                order.createdAt(),
-                order.expiresAt(),
-                order.sellerType());
-    }
-
-    private TradeOrder maskOrderSupplierCost(TradeOrder order) {
-        boolean anyCost = order.lines().stream().anyMatch(l -> l.supplierCostCents() != null);
-        if (!anyCost)
-            return order;
-        return new TradeOrder(
-                order.id(),
-                order.version(),
-                order.ownerId(),
-                order.merchantId(),
-                order.scene(),
-                order.lines().stream().map(com.yifulu.market.domain.trade.model.entity.OrderLine::withoutSupplierCost)
-                        .toList(),
-                order.goodsCents(),
-                order.freightCents(),
-                order.totalCents(),
-                order.delivery(),
                 order.payeeRef(),
                 order.state(),
                 order.paymentState(),

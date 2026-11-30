@@ -24,7 +24,6 @@ import java.time.Instant;
 import java.util.*;
 import static com.yifulu.market.types.BusinessException.require;
 public final class AfterSalesCases {
-    private static final Set<String> TERMINAL_CASE_STATES = Set.of("CLOSED", "REFUNDED");
     private final CaseSupport caseSupport;
     private final Function<Repository, PaymentReservationRepository> reservations;
     public AfterSalesCases(CaseSupport caseSupport, Function<Repository, PaymentReservationRepository> reservations) {
@@ -668,7 +667,7 @@ public final class AfterSalesCases {
             var page = tx.query(AfterSalesCase.class,
                     new Repository.Query(order.ownerId(), order.merchantId(), null, cursor, 100));
             for (var ac : page) {
-                if (ac.orderId().equals(order.id()) && !TERMINAL_CASE_STATES.contains(ac.state())) {
+                if (ac.orderId().equals(order.id()) && !AfterSalesCase.isTerminal(ac.state())) {
                     result.add(ac);
                 }
             }

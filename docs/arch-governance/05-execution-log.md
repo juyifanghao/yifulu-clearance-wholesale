@@ -34,3 +34,20 @@
 - **行为变化**：无（仅测试）。
 - **回滚**：删除两个测试文件中的新增规则。
 - **剩余风险**：尚未覆盖“每个 ReadView 都有授权规则”“summary 绑定 commit”；分别计划在 BATCH-06 / BATCH-05。
+
+### BATCH-02 局部去重与死代码（GOV-04/06/10/13/14）
+
+- **范围（行为等价）**
+  - `PaymentCases`：`hasVoucherRecord` + `hasSubmittedVoucher` 合并为 `hasVoucher(tx, payment, state)`；`null` 表示任意状态；保留 `hasVoucherSubmitted`/`hasSubmittedVoucher` 调用签名。
+  - `ResourceQueryService`：`maskOrder` / `maskOrder(order, hideCost)` / `maskOrderSupplierCost` 收敛为单一重建方法，保留“是否脱敏手机号/是否隐藏供应商成本”开关，并携带 `sellerType`。
+  - `AfterSalesCase.isTerminal(state)`：替换 `AfterSalesCases` 与 `IdentityCases` 两处重复 `{CLOSED, REFUNDED}`。
+  - 删除无调用方的 `Cart.Item.offerId()`。
+  - `ApiRouter`：upload/reconcile 两段 preflight 错误/日志处理提取为 `guardedPreflight`，保留“认证成功后 actor 才曝光给日志”的语义。
+- **证据**
+  - `mvn -B -ntp -DskipTests verify`：BUILD SUCCESS，Spotless 全绿。
+  - `mvn -B -ntp test`：**241 tests, 0 failures**。
+  - `python tools/verify.py`：**225 passed / 0 failed**（Core 173、WeChat 42、Round4 10）。
+  - `git status`：无生成物漂移。
+- **行为变化**：无（等价重写；preflight actor 日志时机未变）。
+- **回滚**：单提交回滚。
+- **剩余风险**：水单扫描仍为 O(owner 水单数)，本批只去重不优化索引。

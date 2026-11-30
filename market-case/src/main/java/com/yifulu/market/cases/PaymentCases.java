@@ -89,7 +89,7 @@ public final class PaymentCases {
                     if (payment.verificationDeadlineAt() == null) {
                         if (payment.voucherDeadlineAt() != null)
                             require(caseSupport.now().isBefore(payment.voucherDeadlineAt()), "ORDER_NOT_PAYABLE");
-                        if (hasVoucherRecord(tx, payment)) {
+                        if (hasVoucher(tx, payment, null)) {
                             var backfilled = payment.markVoucherSubmitted(order.expiresAt());
                             if (backfilled != payment) {
                                 tx.save(backfilled, payment.version());
@@ -126,26 +126,17 @@ public final class PaymentCases {
         }
     }
     boolean hasVoucherSubmitted(ReadRepository tx, PaymentOrder payment) {
-        return payment.verificationDeadlineAt() != null || hasVoucherRecord(tx, payment);
-    }
-    private boolean hasVoucherRecord(ReadRepository tx, PaymentOrder payment) {
-        String cursor = null;
-        do {
-            var page = tx.query(PaymentVoucher.class,
-                    new Repository.Query(payment.ownerId(), null, null, cursor, 200));
-            for (var v : page) {
-                if (v.paymentId().equals(payment.id()))
-                    return true;
-            }
-            cursor = page.size() == 200 ? page.get(page.size() - 1).id() : null;
-        } while (cursor != null);
-        return false;
+        return payment.verificationDeadlineAt() != null || hasVoucher(tx, payment, null);
     }
     boolean hasSubmittedVoucher(ReadRepository tx, PaymentOrder payment) {
+        return hasVoucher(tx, payment, "SUBMITTED");
+    }
+    /** Scans the owner's vouchers for one matching payment; a null state means any state. */
+    private boolean hasVoucher(ReadRepository tx, PaymentOrder payment, String state) {
         String cursor = null;
         do {
             var page = tx.query(PaymentVoucher.class,
-                    new Repository.Query(payment.ownerId(), null, "SUBMITTED", cursor, 200));
+                    new Repository.Query(payment.ownerId(), null, state, cursor, 200));
             for (var v : page) {
                 if (v.paymentId().equals(payment.id()))
                     return true;
