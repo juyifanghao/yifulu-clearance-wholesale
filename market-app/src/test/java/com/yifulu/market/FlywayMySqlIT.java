@@ -166,6 +166,16 @@ class FlywayMySqlIT {
                         }
                         assertThrows(FlywayException.class,
                                 () -> MarketFlywayMigrator.migrate(driftIdxPool, log, "classpath:db/migration"));
+                        try (Connection c = driftIdxPool.getConnection(); Statement st = c.createStatement()) {
+                            st.execute("ALTER TABLE catalog_projection ADD INDEX ix_catalog_public (listing_id)");
+                            assertThrows(FlywayException.class,
+                                    () -> MarketFlywayMigrator.migrate(driftIdxPool, log, "classpath:db/migration"));
+                            st.execute("ALTER TABLE catalog_projection DROP INDEX ix_catalog_public,"
+                                    + " ADD INDEX ix_catalog_public(listing_state,merchant_state,scene,category,listing_id)");
+                            st.executeUpdate("DELETE FROM market_schema_history WHERE version=1");
+                            assertThrows(FlywayException.class,
+                                    () -> MarketFlywayMigrator.migrate(driftIdxPool, log, "classpath:db/migration"));
+                        }
                     }
 
                     // 6c) V3 半迁移中断（列已加成功但未写 version=3 记录，history 停在 2）-> 自动按 2 接管并幂等跑完 V3 + V4

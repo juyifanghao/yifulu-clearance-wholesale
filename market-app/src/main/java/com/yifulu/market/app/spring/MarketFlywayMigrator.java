@@ -50,6 +50,18 @@ public final class MarketFlywayMigrator {
     private static final Set<String> V2_CATALOG_INDEXES = Set.of(
             "primary", "ix_catalog_public", "ix_catalog_merchant", "ix_catalog_spu");
 
+    private static final Map<String, List<String>> SECONDARY_KEYS = Map.of(
+            "ix_owner", List.of("aggregate_type", "owner_id", "aggregate_id"),
+            "ix_merchant", List.of("aggregate_type", "merchant_id", "aggregate_id"),
+            "ix_state", List.of("aggregate_type", "aggregate_state", "aggregate_id"),
+            "ix_catalog_public", List.of("listing_state", "merchant_state", "scene", "category", "listing_id"),
+            "ix_catalog_merchant", List.of("merchant_id", "listing_state", "scene", "listing_id"),
+            "ix_catalog_spu", List.of("merchant_id", "spu_id", "listing_state", "listing_id"),
+            "ix_type_updated", List.of("aggregate_type", "updated_at_ms DESC", "aggregate_id"),
+            "ix_owner_updated", List.of("aggregate_type", "owner_id", "updated_at_ms DESC", "aggregate_id"),
+            "ix_state_updated", List.of("aggregate_type", "aggregate_state", "updated_at_ms DESC", "aggregate_id"),
+            "ix_merchant_updated", List.of("aggregate_type", "merchant_id", "updated_at_ms DESC", "aggregate_id"));
+
     private MarketFlywayMigrator() {
     }
 
@@ -107,9 +119,12 @@ public final class MarketFlywayMigrator {
             }
             int maxVer;
             try (PreparedStatement ps = conn.prepareStatement(
-                    "SELECT COALESCE(MAX(version), 0) FROM market_schema_history");
+                    "SELECT COALESCE(MAX(version), 0),MIN(version),COUNT(*) FROM market_schema_history");
                     ResultSet rs = ps.executeQuery()) {
-                maxVer = rs.next() ? rs.getInt(1) : 0;
+                rs.next();
+                maxVer = rs.getInt(1);
+                if (maxVer >= 1 && (rs.getInt(2) != 1 || rs.getLong(3) != maxVer))
+                    throw new FlywayException("Legacy schema drift: noncontiguous migration history");
             }
             if (maxVer < 1 || maxVer > MAX_LEGACY_SCHEMA_VERSION) {
                 return new BaselinePlan(false, 0);
@@ -237,19 +252,31 @@ public final class MarketFlywayMigrator {
 
     private static Set<String> listIndexNamesLowerCase(Connection conn, String table) throws SQLException {
         var idx = new LinkedHashSet<String>();
+        var columns = new LinkedHashMap<String, List<String>>();
         try (PreparedStatement ps = conn.prepareStatement(
-                "SELECT DISTINCT INDEX_NAME FROM information_schema.STATISTICS "
-                        + "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?")) {
+                "SELECT INDEX_NAME,COLUMN_NAME,COLLATION,SUB_PART,NON_UNIQUE,INDEX_TYPE,IS_VISIBLE"
+                        + " FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?"
+                        + " ORDER BY INDEX_NAME,SEQ_IN_INDEX")) {
             ps.setString(1, table);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
-                    String name = rs.getString(1);
-                    if (name != null) {
-                        idx.add(name.toLowerCase(Locale.ROOT));
-                    }
+                    String name = rs.getString(1).toLowerCase(Locale.ROOT);
+                    idx.add(name);
+                    if (!SECONDARY_KEYS.containsKey(name))
+                        continue;
+                    String column = rs.getString(2);
+                    if (column == null || rs.getObject(4) != null || rs.getInt(5) != 1
+                            || !"BTREE".equals(rs.getString(6)) || !"YES".equals(rs.getString(7)))
+                        throw new FlywayException("Legacy schema drift: incompatible index " + table + "." + name);
+                    columns.computeIfAbsent(name, ignored -> new ArrayList<>())
+                            .add(column.toLowerCase(Locale.ROOT) + ("D".equals(rs.getString(3)) ? " DESC" : ""));
                 }
             }
         }
+        columns.forEach((name, keys) -> {
+            if (!keys.equals(SECONDARY_KEYS.get(name)))
+                throw new FlywayException("Legacy schema drift: wrong key parts for " + table + "." + name);
+        });
         return idx;
     }
 }
