@@ -72,6 +72,11 @@ const STATE_REASON_PRESETS_ENABLE = [
   "厂家库存恢复重新接单",
 ];
 
+function reportCost(cents: number | null | undefined) {
+  if (cents === null) return "成本不完整";
+  return cents === undefined ? "—" : money(cents / 100);
+}
+
 const exportOfflineReconciliationCsv = (
   report: SupplierReconciliationReport | null,
   suppliers: SupplierItem[],
@@ -129,8 +134,8 @@ const exportOfflineReconciliationCsv = (
         0,
         0,
         sup.state === "ACTIVE" ? "正常合作" : "已停用",
-        "0.00",
-        "0.00",
+        "",
+        "",
         "",
       ]);
     }
@@ -698,7 +703,7 @@ export function SuppliersPage({
             label: "已发参考结算额",
             value: loadError
               ? "—"
-              : money((report?.summary.estimatedShippedCostCents ?? 0) / 100),
+              : reportCost(report?.summary.estimatedShippedCostCents),
             dot: "blue",
             helper: `累计已发 ${report?.summary.shippedQty ?? 0} 件`,
             active: tab === "reconciliation",
@@ -708,7 +713,7 @@ export function SuppliersPage({
             label: "签收参考结算额",
             value: loadError
               ? "—"
-              : money((report?.summary.estimatedReceivedCostCents ?? 0) / 100),
+              : reportCost(report?.summary.estimatedReceivedCostCents),
             dot: "green",
             helper: `涉及退款订单 ${report?.summary.refundedOrderCount ?? 0} 单`,
             onClick: () => setTab("reconciliation"),
@@ -1050,12 +1055,7 @@ export function SuppliersPage({
                 </span>
                 <span>
                   <b>{row.trackingSummary || "待回传单号"}</b>
-                  {(row.refundedCents > 0 || row.heldRefundCents > 0) && (
-                    <small>
-                      已退 {money(row.refundedCents / 100)} · 售后冻结{" "}
-                      {money(row.heldRefundCents / 100)}
-                    </small>
-                  )}
+                  {row.refundedQty > 0 && <small>本行已退 {row.refundedQty} 件</small>}
                 </span>
               </div>
             ))}

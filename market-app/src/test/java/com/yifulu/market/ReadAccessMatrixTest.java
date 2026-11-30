@@ -43,10 +43,10 @@ class ReadAccessMatrixTest {
     }
 
     @Test
-    void shipmentListAndResourceDivergenceStaysExplicit() {
+    void shipmentListAndResourcePermissionsAreAligned() {
         var shipments = ReadAccessPolicy.matrix().get("shipments");
         assertEquals(Set.of("platform.order.read", "platform.aftersales.decide"), shipments.platformList());
-        assertEquals(Set.of("platform.order.read"), shipments.platformResource());
+        assertEquals(Set.of("platform.order.read", "platform.aftersales.decide"), shipments.platformResource());
         assertFalse(shipments.merchant().isEmpty());
     }
 

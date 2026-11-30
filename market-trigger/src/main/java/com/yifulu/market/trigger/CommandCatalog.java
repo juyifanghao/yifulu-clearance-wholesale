@@ -2,7 +2,6 @@ package com.yifulu.market.trigger;
 
 import com.yifulu.market.cases.*;
 import java.util.*;
-import com.yifulu.market.types.Codec;
 
 /** 按业务上下文组合命令注册表，避免路由器保存整个用例容器。 */
 public final class CommandCatalog {
@@ -13,7 +12,7 @@ public final class CommandCatalog {
     }
 
     public static CommandCatalog standard(
-            Codec codec,
+            CaseSupport support,
             MerchantOnboardingCases merchant,
             ListingLifecycleCases listings,
             InventoryCases inventory,
@@ -31,13 +30,13 @@ public final class CommandCatalog {
             SupplierCases suppliers,
             InvoiceCases invoices,
             WechatShippingSyncCases wechatShipping) {
-        var trade = new TradeResponseMapper(codec);
+        var trade = new TradeResponseMapper(support.codec);
         var result = new ArrayList<CommandSpec<?>>();
         result.addAll(MerchantCommandRegistry.commands(merchant));
         result.addAll(SupplierCommandRegistry.commands(suppliers));
         result.addAll(ListingCommandRegistry.commands(listings, inventory));
         result.addAll(CommerceCommandRegistry.commands(trade, cart, quotations, appointments, checkout));
-        result.addAll(PaymentCommandRegistry.commands(trade, payments, afterSales));
+        result.addAll(PaymentCommandRegistry.commands(support, trade, payments, afterSales));
         result.addAll(FulfillmentCommandRegistry.commands(fulfillment, wechatShipping));
         result.addAll(AfterSalesCommandRegistry.commands(afterSales));
         result.addAll(GovernanceCommandRegistry.commands(evidence, reconciliation, identity, authorization));

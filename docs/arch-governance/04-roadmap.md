@@ -80,25 +80,24 @@
 - [x] BATCH-04 文档漂移与仓库卫生
 - [x] BATCH-05 机器基线工件与漂移门禁
 - [x] BATCH-06 验证 summary 绑定与门禁强度
-- [x] BATCH-07 单一读授权矩阵（`shipments` 分叉显式锁定）
+- [x] BATCH-07 单一读授权矩阵（合并 PR #103 后 `shipments` 列表/资源可见性已对齐并锁定）
 - [x] BATCH-08 API-Key 命令并入统一幂等内核
 - [x] BATCH-09 多 Agent 并行开发协议 + CODEOWNERS
 - [x] BATCH-10 前端死代码清理
+- [x] BATCH-11 `LIVE_MODE=true` PII 明文读取缺省 fail-closed
 
 仍待处理（需要更大切片或业务/安全确认）：
 
-- [ ] `shipments` 列表/资源可见性最终语义（产品/安全确认）
 - [ ] `CaseSupport` 依赖收窄（GOV-02）
-- [ ] 读模型统一与剩余 N+1（GOV-08）
+- [ ] 读模型统一与剩余 N+1（GOV-08，目录页共享查询部分已由 #109 优化）
 - [ ] 前端传输/错误目录/业务规则副本与巨型页面拆分（GOV-19）
 - [ ] 巨型验证文件拆分与测试 ID 分区（GOV-18）
-- [ ] `PR-BIZ-05` 发票/对账/财务业务修复（独立业务流）
 
 ## 审计补充（独立审计发现，尚未实施）
 
 以下来自对代码库的只读审计，均已在新基线复核；按价值排序，未在本轮改动：
 
-1. **`payload_schema_version` 只写不读**：旧实例解码新快照会静默丢弃未知字段。需在读取时比较版本，不兼容则拒绝启动/解码。
+1. ~~**`payload_schema_version` 只写不读**~~：已由主线 PR-DB-01（#105，`382c3ad`）修复并在合并时纳入本分支。
 2. **`evidence.upload` 在 DB 事务内写 blob**：JDBC 死锁重试会重新生成 evidenceId 并留下孤儿文件。需把 blob 写入移出事务或做幂等清理。
 3. **非命令路由表与 `ApiRouter` 手工维护两份**：OpenAPI 只由命令注册表生成，非命令路由漂移可能通过 CI。需单一路由表或路由此对测试。
 4. **读路径 N+1/全表扫描**：`AccessPolicy.accessContext`、`DashboardQueryService`、`CatalogQueryService.publicView/cartView`、`FulfillmentCases.lookupPickupByCode`。

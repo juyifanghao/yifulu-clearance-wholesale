@@ -123,9 +123,10 @@ public final class CatalogQueryService {
                     nextCursor = null;
                     break;
                 }
+                var pageFacts = new PageFacts(tx);
                 for (int i = 0; i < batchIds.size(); i++) {
                     String id = batchIds.get(i);
-                    var view = publicView(tx, tx.get(Listing.class, id), legacyAvailability);
+                    var view = publicView(pageFacts, tx.get(Listing.class, id), legacyAvailability);
                     if (view != null) {
                         rows.add(view);
                         if (rows.size() == 100) {
@@ -233,6 +234,30 @@ public final class CatalogQueryService {
     }
 
     private record LegacyAvailability(InventoryItem stock, Map<String, Object> row) {}
+
+    /** Reuse shared lookup results only inside this batch and its existing read snapshot. */
+    private static final class PageFacts implements ReadRepository {
+        private final ReadRepository source;
+        private final Map<Class<?>, Map<String, Optional<? extends Aggregate>>> byType = new HashMap<>();
+
+        PageFacts(ReadRepository source) {
+            this.source = source;
+        }
+
+        @Override
+        public <T extends Aggregate> Optional<T> find(Class<T> type, String id) {
+            if (type != Merchant.class && type != Storefront.class && type != Category.class
+                    && type != MixedBatchPolicy.class && type != Supplier.class)
+                return source.find(type, id);
+            return byType.computeIfAbsent(type, ignored -> new HashMap<>())
+                    .computeIfAbsent(id, key -> source.find(type, key)).map(type::cast);
+        }
+
+        @Override
+        public <T extends Aggregate> List<T> query(Class<T> type, Repository.Query query) {
+            return source.query(type, query);
+        }
+    }
 
     private static void applyLegacyAvailability(ReadRepository tx, List<LegacyAvailability> candidates) {
         if (candidates.isEmpty())

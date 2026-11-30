@@ -1,4 +1,5 @@
 package com.yifulu.market.app;
+import com.yifulu.market.cases.JobProgress;
 import com.sun.net.httpserver.*;
 import com.yifulu.market.api.Transport.*;
 import java.net.*;
@@ -191,7 +192,7 @@ public final class LocalServer {
 
     private static void runIsolated(RuntimeWiring runtime, AtomicLong lastTickMs, String jobName, Runnable task) {
         try {
-            task.run();
+            JobProgress.run(task, () -> lastTickMs.set(System.currentTimeMillis()));
         } catch (RuntimeException e) {
             runtime.log.error("job.scheduled_failed", Map.of("job", jobName), e);
         } finally {

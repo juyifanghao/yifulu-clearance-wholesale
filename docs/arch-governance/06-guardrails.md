@@ -25,7 +25,7 @@
 | GUARD-04 | domain/case 不得依赖 `java.sql` / `java.net` / `java.io` / `java.nio.file` | 分层/可移植 |
 | GUARD-07 | `tools/generate_baseline.py --check`：基线 JSON 与真实契约/迁移/小程序配置一致，且 README/api/README/docs README/product 00 的计数不漂移 | BATCH-05；已接入 `check_delivery.py` |
 | GUARD-06 | 验证 summary 必须绑定 `commit`/`startedAt`/`finishedAt`，且 commit 等于当前 HEAD；core/http/client 最低通过数 200/60/35 | BATCH-06；已接入 `check_delivery.py` |
-| GUARD-02 | 每个 `ReadView` 必须在 `ReadAccessPolicy.matrix()` 中有规则；权限前缀正确；`shipments` 的列表/资源分叉被测试显式锁定 | BATCH-07；`ReadAccessMatrixTest` |
+| GUARD-02 | 每个 `ReadView` 必须在 `ReadAccessPolicy.matrix()` 中有规则；权限前缀正确；`shipments` 列表/资源可见性对齐被测试锁定 | BATCH-07；`ReadAccessMatrixTest` |
 | GUARD-08 | `LIVE_MODE=true` 且 `PII_ALLOW_PLAINTEXT_READ` 缺省时必须 fail-closed；显式值优先 | BATCH-11；`PiiPlaintextDefaultTest` |
 
 ## 计划中

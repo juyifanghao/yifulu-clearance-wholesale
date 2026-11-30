@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { InvoiceHistory } from "../../components/InvoiceHistory";
 import { QueryErrorBanner } from "../../components/ui";
 import { copyTextToClipboard } from "../../utils/clipboard";
 import {
@@ -820,10 +821,10 @@ export function BuyerCenterView({
                       order.totalCents - refundedCents,
                     );
                     const canResubmitRedFlushed =
-                      existingInv?.state === "RED_FLUSHED" &&
+                      existingInv?.state === "RED_FLUSHED" && !existingInv.redAmountVerificationRequired &&
                       netPaidCents > 0 &&
                       heldRefundCents === 0;
-                    const redFlushedBadgeLabel =
+                    const redFlushedBadgeLabel = existingInv?.redAmountVerificationRequired ? "红冲金额待核" :
                       existingInv?.state === "RED_FLUSHED"
                         ? canResubmitRedFlushed
                           ? "已红冲 · 可重开"
@@ -2042,11 +2043,11 @@ export function BuyerCenterView({
                         ? Math.max(0, linkedOrder.totalCents - linkedRefunded)
                         : 0;
                       const canResubmitRedFlushed =
-                        inv.state === "RED_FLUSHED" &&
+                        inv.state === "RED_FLUSHED" && !inv.redAmountVerificationRequired &&
                         Boolean(linkedOrder) &&
                         linkedNetPaid > 0 &&
                         linkedHeld === 0;
-                      const stateText =
+                      const stateText = inv.redAmountVerificationRequired ? "红冲金额待核" :
                         inv.state === "RED_FLUSHED"
                           ? canResubmitRedFlushed
                             ? `已红冲 · 可开 ¥${formatYuan(linkedNetPaid)}`
@@ -2081,6 +2082,9 @@ export function BuyerCenterView({
                               </small>
                             )}
                           </div>
+                          {(inv.invoiceNo || inv.redFlushInvoiceNo || Boolean(inv.history?.length)) && <InvoiceHistory key={inv.id + ":" + inv.version}
+                            load={() => storefrontApi.loadInvoiceDetail(inv.id)}
+                            download={(id, number) => storefrontApi.downloadEvidenceFile(id, number + ".pdf")} />}
                           <div className="sf-inv-record-actions">
                             {inv.state === "ISSUED" && inv.evidenceId && (
                               <button

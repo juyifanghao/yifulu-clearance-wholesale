@@ -79,11 +79,9 @@ public final class ReadAccessPolicy {
         rules.put("orders", both(
                 Set.of("platform.order.read", "platform.aftersales.decide", "platform.payment.verify"),
                 Set.of("merchant.order.read", "merchant.order.ship", "merchant.pickup.verify")));
-        // Known list/resource divergence kept intentionally until a product/security decision:
-        // list allows aftersales.decide; single-resource read only allows platform.order.read.
-        rules.put("shipments", new ReadRule(
+        // Mainline (PR-BIZ-05) aligned list/resource visibility for shipments.
+        rules.put("shipments", both(
                 Set.of("platform.order.read", "platform.aftersales.decide"),
-                Set.of("platform.order.read"),
                 Set.of("merchant.order.read", "merchant.order.ship", "merchant.pickup.verify")));
         rules.put("suppliers", both(
                 Set.of("platform.merchant.review", "platform.order.read", "platform.reconciliation.read"),

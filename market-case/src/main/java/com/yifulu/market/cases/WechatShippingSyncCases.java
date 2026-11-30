@@ -106,69 +106,84 @@ public final class WechatShippingSyncCases {
         tx.save(sync, -1);
     }
 
-    private String pendingCursor = null, failedCursor = null;
-
-    /** 后台异步巡检：在事务外执行微信发货信息录入 HTTP 请求，然后短事务落库结果。 */
-    public synchronized Map<String, Integer> sweep() {
+    /** Reserve one version in a short transaction before any external upload. */
+    public Map<String, Integer> sweep() {
         int synced = 0, failed = 0, skipped = 0;
-        if (!configured()) {
+        if (!configured())
             return Map.of("synced", 0, "failed", 0, "skipped", 0);
-        }
-        var candidates = new ArrayList<WechatShippingSync>();
-        pendingCursor = collectDueCandidates("PENDING", pendingCursor, candidates);
-        failedCursor = collectDueCandidates("FAILED", failedCursor, candidates);
-
-        for (var item : candidates) {
-            PreparedUpload prepared = caseSupport.uow.transact(tx -> prepareUpload(tx, item.id()));
-            if (prepared == null) {
-                skipped++;
-                continue;
-            }
-            WechatShippingPort.UploadResult result = null;
-            try {
-                result = port.upload(prepared.command());
-                if (result.accepted()) {
-                    String traceId = result.providerTraceId();
-                    boolean applied = caseSupport.uow.transact(tx -> {
-                        var order = tx.getForUpdate(TradeOrder.class, item.orderId());
-                        var current = tx.getForUpdate(WechatShippingSync.class, item.id());
-                        if (current.version() != prepared.version()) {
-                            requeueStaleReport(tx, order, current, prepared.command());
-                            return false;
-                        }
-                        if (!Set.of("PENDING", "FAILED").contains(current.state()))
-                            return false;
-                        var next = current.markSynced(traceId, caseSupport.now(),
-                                prepared.command().splitDelivery());
-                        tx.save(next, current.version());
-                        caseSupport.emit(tx, SYSTEM, "WechatShippingSynced", next);
-                        // Two sweepers can both prepare a partial report before either acknowledgment commits.
-                        if (!prepared.command().allDelivered() && goodsDispatched(order)
-                                && siblingsSynced(tx, OrderShipments.list(tx, order), current.shipmentId())) {
-                            tx.save(next.updateCorrectedTracking(next.expressCompany(), next.trackingNo(),
-                                    caseSupport.now()), next.version());
-                        }
-                        return true;
-                    });
-                    if (applied)
-                        synced++;
-                    else
-                        skipped++;
-                } else {
-                    if (recordFailure(item, prepared, "WECHAT_ERR_" + result.errCode() + ":" + result.errMsg(), false))
-                        failed++;
-                    else
-                        skipped++;
-                }
-            } catch (RuntimeException error) {
-                String code = error instanceof BusinessException be ? be.code() : error.getClass().getSimpleName();
-                if (recordFailure(item, prepared, code, result == null || result.accepted()))
+        for (String state : List.of("PENDING", "FAILED")) {
+            var candidates = JobScan.due(caseSupport.uow, WechatShippingSync.class, state, caseSupport.now(),
+                    WechatShippingSync::nextAttemptAt, 50, 500);
+            for (var item : candidates) {
+                JobProgress.advanced();
+                String outcome;
+                try {
+                    outcome = deliver(item);
+                } catch (RuntimeException error) {
+                    // A failed acknowledgment commit leaves the durable attempt reserved for investigation.
+                    caseSupport.log.error("job.wechat_shipping.item_failed", Map.of("syncId", item.id()), error);
                     failed++;
-                else
-                    skipped++;
+                    continue;
+                }
+                switch (outcome) {
+                    case "SYNCED" -> synced++;
+                    case "FAILED", "DEAD" -> failed++;
+                    default -> skipped++;
+                }
             }
         }
         return Map.of("synced", synced, "failed", failed, "skipped", skipped);
+    }
+
+    private String deliver(WechatShippingSync candidate) {
+        String syncId = candidate.id();
+        var prepared = caseSupport.uow.transact(tx -> prepareUpload(tx, candidate));
+        if (prepared == null)
+            return "SKIPPED";
+        WechatShippingPort.UploadResult result;
+        try {
+            result = port.upload(prepared.command());
+        } catch (RuntimeException error) {
+            caseSupport.log.error("job.wechat_shipping.outcome_unknown", Map.of("syncId", syncId), error);
+            result = null;
+        }
+        var reply = result;
+        return caseSupport.uow.transact(tx -> finish(tx, syncId, prepared, reply));
+    }
+
+    private String finish(Repository tx, String syncId, PreparedUpload prepared,
+            WechatShippingPort.UploadResult reply) {
+        var sent = prepared.command();
+        var order = tx.getForUpdate(TradeOrder.class, sent.orderId());
+        var current = tx.getForUpdate(WechatShippingSync.class, syncId);
+        boolean unknown = reply == null || !reply.accepted() && reply.errCode() == -1 && !simulator();
+        if (!current.isCurrentUpload(prepared.attempt())) {
+            if (unknown || reply.accepted())
+                requeueStaleReport(tx, order, current, sent);
+            return "SKIPPED";
+        }
+
+        var now = caseSupport.now();
+        if (unknown) {
+            recordUnknown(tx, order, current);
+            return "DEAD";
+        }
+        if (!reply.accepted()) {
+            var next = current.markFailed("WECHAT_ERR_" + reply.errCode() + ":" + reply.errMsg(), now);
+            tx.save(next, current.version());
+            if (next.state().equals("DEAD"))
+                caseSupport.emit(tx, SYSTEM, "WechatShippingSyncDead", next);
+            return next.state();
+        }
+        var next = current.markSynced(reply.providerTraceId(), now, sent.splitDelivery());
+        tx.save(next, current.version());
+        caseSupport.emit(tx, SYSTEM, "WechatShippingSynced", next);
+        if (current.repairRequiredAfterUpload()) {
+            tx.save(next.updateCorrectedTracking(next.expressCompany(), next.trackingNo(), now), next.version());
+        } else if (!sent.allDelivered() && goodsDispatched(order)) {
+            refreshFinalReport(tx, order, next, now);
+        }
+        return next.state();
     }
 
     public WechatShippingSync retry(Actor financeOperator, String key, ScalarRequests.WechatShippingRetry command) {
@@ -185,44 +200,20 @@ public final class WechatShippingSyncCases {
                 });
     }
 
-    private String collectDueCandidates(String state, String startCursor, List<WechatShippingSync> out) {
-        return caseSupport.uow.readOnly(tx -> {
-            String cursor = startCursor;
-            int scanned = 0;
-            int dueCount = 0;
-            while (dueCount < 50 && scanned < 500) {
-                var page = tx.query(WechatShippingSync.class, new Repository.Query(null, null, state, cursor, 100));
-                if (page.isEmpty()) {
-                    return null;
-                }
-                scanned += page.size();
-                for (var item : page) {
-                    cursor = item.id();
-                    if (!item.nextAttemptAt().isAfter(caseSupport.now())) {
-                        out.add(item);
-                        if (++dueCount >= 50) {
-                            return cursor;
-                        }
-                    }
-                }
-                if (page.size() < 100) {
-                    return null;
-                }
-            }
-            return cursor;
-        });
-    }
+    private record PreparedUpload(WechatShippingSync attempt, WechatShippingPort.UploadCommand command) {}
 
-    private record PreparedUpload(long version, WechatShippingPort.UploadCommand command) {}
-
-    private PreparedUpload prepareUpload(Repository tx, String syncId) {
-        var syncOpt = tx.findForUpdate(WechatShippingSync.class, syncId);
+    private PreparedUpload prepareUpload(Repository tx, WechatShippingSync candidate) {
+        var order = tx.getForUpdate(TradeOrder.class, candidate.orderId());
+        var syncOpt = tx.findForUpdate(WechatShippingSync.class, candidate.id());
         if (syncOpt.isEmpty())
             return null;
         var sync = syncOpt.get();
         if (!Set.of("PENDING", "FAILED").contains(sync.state()) || sync.nextAttemptAt().isAfter(caseSupport.now()))
             return null;
-        var order = tx.get(TradeOrder.class, sync.orderId());
+        if (sync.uploadInProgress()) {
+            recordUnknown(tx, order, sync);
+            return null;
+        }
         var buyer = tx.get(UserAccount.class, sync.buyerUserId());
         String payerOpenId = !sync.payerOpenId().isBlank() ? sync.payerOpenId() : "";
         if (payerOpenId.isBlank()) {
@@ -243,6 +234,10 @@ public final class WechatShippingSyncCases {
         }
         var shipments = OrderShipments.list(tx, order);
         boolean allDelivered = goodsDispatched(order) && siblingsSynced(tx, shipments, sync.shipmentId());
+        // A sibling can lose its acknowledgement after the refund transaction queued this final.
+        // Leave it due so a later sweep can reserve it once all siblings are confirmed again.
+        if (sync.finalReportOnly() && !allDelivered)
+            return null;
         boolean splitDelivery = sync.logisticsType() != 4
                 && (sync.reportedSplitDelivery() || !allDelivered || shipments.size() > 1);
         String itemDesc = order.lines().get(0).title();
@@ -251,12 +246,24 @@ public final class WechatShippingSyncCases {
         if (itemDesc.length() > 120)
             itemDesc = itemDesc.substring(0, 120);
         String maskedPhone = maskPhone(order.delivery().phone());
-        var started = sync.beginUpload(splitDelivery, caseSupport.now());
+        var started = sync.beginUpload(splitDelivery, allDelivered, caseSupport.now());
         tx.save(started, sync.version());
-        return new PreparedUpload(started.version(), new WechatShippingPort.UploadCommand(
+        return new PreparedUpload(started, new WechatShippingPort.UploadCommand(
                 order.id(), sync.shipmentId(), sync.transactionId(), payerOpenId,
                 sync.logisticsType(), sync.expressCompany(), sync.trackingNo(),
                 itemDesc, maskedPhone, allDelivered, splitDelivery, caseSupport.now()));
+    }
+
+    private void recordUnknown(Repository tx, TradeOrder order, WechatShippingSync attempted) {
+        var now = caseSupport.now();
+        var unknown = attempted.awaitVerification(now);
+        tx.save(unknown, attempted.version());
+        caseSupport.emit(tx, SYSTEM, "WechatShippingSyncDead", unknown);
+        if (Boolean.FALSE.equals(unknown.lastUploadAllDelivered()) && goodsDispatched(order)
+                && siblingsSynced(tx, OrderShipments.list(tx, order), unknown.shipmentId())) {
+            // The partial attempt is unknown; the newly eligible final report is a different command.
+            tx.save(unknown.requeueFinalDelivery(now), unknown.version());
+        }
     }
 
     private static boolean siblingsSynced(ReadRepository tx, List<Shipment> shipments, String shipmentId) {
@@ -272,47 +279,67 @@ public final class WechatShippingSyncCases {
         if (!current.trackingNo().equals(sent.trackingNo()) || !current.expressCompany().equals(sent.expressCompany())
                 || !sent.allDelivered() && goodsDispatched(order)
                         && siblingsSynced(tx, OrderShipments.list(tx, order), current.shipmentId())) {
-            tx.save(current.updateCorrectedTracking(current.expressCompany(), current.trackingNo(), caseSupport.now()),
-                    current.version());
+            // An older write can reach the channel while the corrected upload is still outstanding.
+            // Flag that attempt for a final repair without opening its reservation to another worker.
+            var next = current.uploadInProgress()
+                    ? current.requireRepairAfterUpload()
+                    : current.updateCorrectedTracking(current.expressCompany(), current.trackingNo(),
+                            caseSupport.now());
+            tx.save(next, current.version());
         }
     }
 
-    private boolean recordFailure(WechatShippingSync item, PreparedUpload prepared, String error,
-            boolean possiblyAccepted) {
-        return caseSupport.uow.transact(tx -> {
-            var order = possiblyAccepted ? tx.getForUpdate(TradeOrder.class, item.orderId()) : null;
-            var current = tx.getForUpdate(WechatShippingSync.class, item.id());
-            if (current.version() != prepared.version()) {
-                // A lost reply can follow a channel write, just like a delayed successful reply.
-                if (possiblyAccepted)
-                    requeueStaleReport(tx, order, current, prepared.command());
-                return false;
-            }
-            if (!Set.of("PENDING", "FAILED").contains(current.state()))
-                return false;
-            var next = current.markFailed(error, caseSupport.now());
-            tx.save(next, current.version());
-            if (next.state().equals("DEAD")) {
-                caseSupport.emit(tx, SYSTEM, "WechatShippingSyncDead", next);
-            }
-            return true;
-        });
-    }
     static void refreshLastShipmentAfterRefund(Repository tx, TradeOrder previous, TradeOrder updated,
             java.time.Instant now) {
         if (goodsDispatched(previous) || !goodsDispatched(updated))
             return;
-        var shipments = OrderShipments.list(tx, updated);
+        refreshFinalReport(tx, updated, null, now);
+    }
+
+    /** Called under the order lock after a delivery-completing refund or a partial channel acknowledgement. */
+    private static void refreshFinalReport(Repository tx, TradeOrder order, WechatShippingSync acknowledgedPartial,
+            java.time.Instant now) {
+        var shipments = OrderShipments.list(tx, order);
         if (shipments.isEmpty())
             return;
+        String outstanding = null;
+        int outstandingCount = 0;
         for (var shipment : shipments) {
-            var existing = tx.find(WechatShippingSync.class, WechatShippingSync.idForShipment(shipment.id()));
-            if (existing.isEmpty() || !Set.of("PENDING", "FAILED", "SYNCED").contains(existing.get().state()))
-                return;
+            String syncId = WechatShippingSync.idForShipment(shipment.id());
+            var sync = tx.find(WechatShippingSync.class, syncId).orElse(null);
+            if (acknowledgedPartial == null && sync != null && sync.hasUnclassifiedAttempt()) {
+                sync = tx.getForUpdate(WechatShippingSync.class, syncId);
+                if (sync.hasUnclassifiedAttempt())
+                    tx.save(sync.recordPartialAttempt(), sync.version());
+            }
+            if (sync == null || !sync.state().equals("SYNCED")) {
+                outstandingCount++;
+                outstanding = syncId;
+            }
         }
-        String lastSyncId = WechatShippingSync.idForShipment(shipments.get(shipments.size() - 1).id());
-        var sync = tx.getForUpdate(WechatShippingSync.class, lastSyncId);
-        tx.save(sync.requeueFinalDelivery(now), sync.version());
+        if (outstandingCount > 1)
+            return;
+        String target = outstanding;
+        if (target == null)
+            target = acknowledgedPartial == null
+                    ? WechatShippingSync.idForShipment(shipments.get(shipments.size() - 1).id())
+                    : acknowledgedPartial.id();
+        var current = tx.findForUpdate(WechatShippingSync.class, target).orElse(null);
+        if (current == null)
+            return;
+        if (current.awaitingVerification() || current.uploadInProgress()) {
+            if (!Boolean.FALSE.equals(current.lastUploadAllDelivered()))
+                return;
+            // An active partial will recheck its siblings when its own acknowledgement arrives.
+            if (current.uploadInProgress() && acknowledgedPartial != null)
+                return;
+        } else if (!Set.of("PENDING", "FAILED", "SYNCED").contains(current.state())) {
+            return;
+        } else if (outstanding != null && acknowledgedPartial != null) {
+            // A normal pending/rejected report will recompute its final flag when already scheduled.
+            return;
+        }
+        tx.save(current.requeueFinalDelivery(now), current.version());
     }
     private static boolean goodsDispatched(TradeOrder order) {
         var delivered = order.delivery().method() == DeliveryMethod.PICKUP ? order.received() : order.shipped();

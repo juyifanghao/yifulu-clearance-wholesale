@@ -1,14 +1,14 @@
 # 架构治理与复杂度优化（Architecture Governance）
 
 > 分支：`refactor/arch-governance-v2`
-> 基线：**`origin/main@9707e11`（PR #102）**——当前主线，已包含 DDD 重构（#65–#96）与 Phase-2 业务修复 PR-BIZ-01～04（#98–#102）。
+> 基线：**初始 `origin/main@9707e11`（PR #102），PR 前已同步合并 `origin/main@3d659e6`（PR #103～#111）**——包含 DDD 重构（#65–#96）、Phase-2 业务修复 PR-BIZ-01～05（#98–#103）与 Phase-3 数据库/查询加固（#104–#111）。
 > 本文档集是工程整改的单一入口，不替代 PRD/SDD/OpenAPI 的业务权威性。
 
 ## 0. 基线更正记录（重要）
 
 第一次尝试的 worktree `arch-governance` 基于本地 `main@750b967`（PR #64），而 `origin/main` 已领先 **38 个提交**。该 worktree 上的 4 个提交与全部结论基于过期代码，**不得合并**；仅作为“过期基线”的证据保留。
 
-本目录所有分析、路径和行号已重新锚定到 `origin/main@9707e11`。任何新增结论必须先执行 `git rev-parse HEAD` 确认基线。
+本目录初始分析锚定到 `origin/main@9707e11`，交付前已合并最新 `origin/main@3d659e6`。任何新增结论必须先执行 `git rev-parse HEAD` 确认基线。
 
 ## 1. 目标
 

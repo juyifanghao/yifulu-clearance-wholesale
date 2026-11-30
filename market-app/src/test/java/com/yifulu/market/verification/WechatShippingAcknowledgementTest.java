@@ -9,9 +9,14 @@ import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import java.util.*;
 import java.util.function.Consumer;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.CsvSource;
 import static com.yifulu.market.verification.CoreVerification.*;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -36,7 +41,7 @@ class WechatShippingAcknowledgementTest {
     }
 
     // Seed only the WeChat queue entry. Shipment, tracking correction, refund and sweep use real cases.
-    private static WechatShippingSync entry(Fixture f, Shipment parcel) {
+    static WechatShippingSync entry(Fixture f, Shipment parcel) {
         boolean pickup = parcel.method() == DeliveryMethod.PICKUP;
         return new WechatShippingSync(WechatShippingSync.idForShipment(parcel.id()), 0, parcel.ownerId(),
                 parcel.merchantId(), parcel.orderId(), parcel.id(), "pay_" + parcel.orderId(), "test-transaction",
@@ -44,14 +49,14 @@ class WechatShippingAcknowledgementTest {
                 f.time.instant(), null, f.time.instant(), "test-payer");
     }
 
-    private static void insert(Fixture f, WechatShippingSync sync) {
+    static void insert(Fixture f, WechatShippingSync sync) {
         f.db.transact(tx -> {
             tx.save(sync, -1);
             return null;
         });
     }
 
-    private static void refundOne(Fixture f, TradeOrder order) {
+    static void refundOne(Fixture f, TradeOrder order) {
         var after = f.after.open(BUYER, f.key(), new AfterSalesOpen(order.id(), "REFUND_ONLY",
                 Map.of(order.lines().get(0).lineId(), 1), false, "退未交付余量",
                 List.of(f.proof(BUYER, "AFTERSALES").id()), "PRE_RECEIPT", null));
@@ -123,12 +128,32 @@ class WechatShippingAcknowledgementTest {
             var newer = new WechatShippingSyncCases(f.s, provider);
             String latest = correctTracking ? "SF-NEW" : parcel.trackingNo();
             provider.duringFirst = old -> {
-                if (correctTracking)
+                if (correctTracking) {
                     f.fulfill.correctTracking(SELLER, f.key(),
                             new CorrectTracking(parcel.id(), "顺丰", "SF", latest, "换单"));
-                else
-                    f.time.add(300); // A worker can recover an abandoned upload of the same report.
+                } else {
+                    var retry = new WechatShippingRetry(sync.id());
+                    f.time.add(299);
+                    assertEquals(0, newer.sweep().get("synced"));
+                    assertTrue(f.get(WechatShippingSync.class, sync.id()).uploadInProgress());
+                    reject("WECHAT_SHIPPING_NOT_RETRYABLE", () -> newer.retry(FINANCE, f.key(), retry));
+                    f.time.add(1);
+                    assertEquals(0, newer.sweep().get("synced"));
+                    var unknown = f.get(WechatShippingSync.class, sync.id());
+                    assertEquals("DEAD", unknown.state());
+                    assertEquals("WECHAT_SHIPPING_VERIFY_RESULT", unknown.lastError());
+                    assertEquals("", unknown.providerTraceId());
+                    assertEquals(List.of(old), provider.uploads);
+                    f.time.add(1);
+                    assertEquals(0, new WechatShippingSyncCases(f.s, provider).sweep().get("synced"));
+                    reject("FORBIDDEN", () -> newer.retry(BUYER, f.key(), retry));
+                    String key = f.key();
+                    var queued = newer.retry(FINANCE, key, retry);
+                    assertEquals("PENDING", queued.state());
+                    assertEquals(queued, newer.retry(FINANCE, key, retry));
+                }
                 assertEquals(1, newer.sweep().get("synced"));
+                assertEquals("ack-2", f.get(WechatShippingSync.class, sync.id()).providerTraceId());
             };
             assertEquals(1, new WechatShippingSyncCases(f.s, provider).sweep().get("skipped"));
             assertEquals(List.of(latest, parcel.trackingNo()), channelTracking);
@@ -142,8 +167,400 @@ class WechatShippingAcknowledgementTest {
             assertTrue(provider.uploads.stream().allMatch(c -> c.splitDelivery() && !c.allDelivered()));
             var repaired = f.get(WechatShippingSync.class, sync.id());
             assertEquals("SYNCED", repaired.state());
+            var expectedTracking = correctTracking
+                    ? List.of(parcel.trackingNo(), latest, latest)
+                    : List.of(parcel.trackingNo(), latest);
+            assertEquals(expectedTracking,
+                    provider.uploads.stream().map(WechatShippingPort.UploadCommand::trackingNo).toList());
+            assertEquals(latest, repaired.trackingNo());
             assertEquals(correctTracking ? "ack-3" : "ack-2", repaired.providerTraceId());
             assertEquals(Map.of("synced", 0, "skipped", 0, "failed", 0), newer.sweep());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void expiredReservationsAcceptAChangedTrackingNumber(boolean legacy) {
+        try (var f = new Fixture()) {
+            var order = f.order(f.offer(1, 1, 5).id(), 2);
+            f.paid(order);
+            var parcel = f.ship(order, 1);
+            var row = entry(f, parcel);
+            insert(f, row);
+            var now = f.time.instant();
+            int timeout = legacy ? 120 : 300;
+            // #102 stored its lease in nextAttemptAt and could reserve an already FAILED row.
+            var reserved = legacy
+                    ? new WechatShippingSync(row.id(), 1, row.buyerUserId(), row.merchantId(), row.orderId(),
+                            row.shipmentId(), row.paymentId(), row.transactionId(), 1, "SF", row.trackingNo(),
+                            "FAILED", 2, "prior rejection", "", now.plusSeconds(timeout), null, now, row.payerOpenId(),
+                            true)
+                    : row.beginUpload(true, now);
+            f.db.transact(tx -> {
+                tx.save(reserved, row.version());
+                return null;
+            });
+            var port = new Provider();
+            var worker = new WechatShippingSyncCases(f.s, port);
+            f.time.add(timeout - 1);
+            worker.sweep();
+            assertEquals(reserved, f.get(WechatShippingSync.class, row.id()));
+            f.time.add(1);
+            new WechatShippingSyncCases(f.s, port).sweep();
+            var unknown = f.get(WechatShippingSync.class, row.id());
+            assertEquals("DEAD", unknown.state());
+            assertEquals("WECHAT_SHIPPING_VERIFY_RESULT", unknown.lastError());
+            assertEquals("", unknown.providerTraceId());
+            assertTrue(unknown.reportedSplitDelivery());
+            f.fulfill.correctTracking(SELLER, f.key(),
+                    new CorrectTracking(parcel.id(), "顺丰", "SF", "SF-REVIEWED", "核实新单号"));
+            assertTrue(port.uploads.isEmpty());
+            var queued = f.get(WechatShippingSync.class, row.id());
+            assertEquals("PENDING", queued.state());
+            assertEquals("", queued.providerTraceId());
+            assertEquals("SF-REVIEWED", queued.trackingNo());
+            assertEquals(1, worker.sweep().get("synced"));
+            assertEquals(0, worker.sweep().get("synced"));
+            assertEquals(List.of("SF-REVIEWED"),
+                    port.uploads.stream().map(WechatShippingPort.UploadCommand::trackingNo).toList());
+            var confirmed = f.get(WechatShippingSync.class, row.id());
+            assertEquals("ack-1", confirmed.providerTraceId());
+            assertEquals("SF-REVIEWED", confirmed.trackingNo());
+            assertEquals("SYNCED", confirmed.state());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void lateOldAcceptanceDuringCorrectedUploadRequiresExactlyOneRepair(boolean manualRetry) throws Exception {
+        try (var f = new Fixture()) {
+            var order = f.order(f.offer(1, 1, 5).id(), 2);
+            f.paid(order);
+            var parcel = f.ship(order, 1);
+            var sync = entry(f, parcel);
+            insert(f, sync);
+            var calls = new CopyOnWriteArrayList<String>();
+            var firstStarted = new CountDownLatch(1);
+            var secondStarted = new CountDownLatch(1);
+            var releaseFirst = new CountDownLatch(1);
+            var releaseSecond = new CountDownLatch(1);
+            var port = new WechatShippingPort() {
+                public boolean configured() {
+                    return true;
+                }
+                public UploadResult upload(UploadCommand command) {
+                    calls.add(command.trackingNo());
+                    int call = calls.size();
+                    if (call <= 2) {
+                        (call == 1 ? firstStarted : secondStarted).countDown();
+                        try {
+                            assertTrue((call == 1 ? releaseFirst : releaseSecond).await(8, TimeUnit.SECONDS));
+                        } catch (InterruptedException error) {
+                            Thread.currentThread().interrupt();
+                            throw new AssertionError(error);
+                        }
+                    }
+                    return new UploadResult(true, 0, "", "ack-" + call);
+                }
+            };
+            var older = new WechatShippingSyncCases(f.s, port);
+            var newer = new WechatShippingSyncCases(f.s, port);
+            var pool = Executors.newFixedThreadPool(2);
+            try {
+                var first = pool.submit(older::sweep);
+                assertTrue(firstStarted.await(8, TimeUnit.SECONDS));
+                if (manualRetry) {
+                    f.time.add(300);
+                    newer.sweep();
+                    assertEquals("DEAD", f.get(WechatShippingSync.class, sync.id()).state());
+                    newer.retry(FINANCE, f.key(), new WechatShippingRetry(sync.id()));
+                }
+                f.fulfill.correctTracking(SELLER, f.key(),
+                        new CorrectTracking(parcel.id(), "顺丰", "SF", "SF-NEW", "更正"));
+                var second = pool.submit(newer::sweep);
+                assertTrue(secondStarted.await(8, TimeUnit.SECONDS));
+                releaseFirst.countDown();
+                assertEquals(1, first.get(8, TimeUnit.SECONDS).get("skipped"));
+                assertEquals(0, older.sweep().get("synced"));
+                assertEquals(List.of(parcel.trackingNo(), "SF-NEW"), calls);
+                var active = f.get(WechatShippingSync.class, sync.id());
+                assertTrue(active.uploadInProgress());
+                assertEquals("", active.providerTraceId());
+                releaseSecond.countDown();
+                assertEquals(1, second.get(8, TimeUnit.SECONDS).get("synced"));
+                var repair = f.get(WechatShippingSync.class, sync.id());
+                assertEquals("PENDING", repair.state());
+                assertEquals("ack-2", repair.providerTraceId());
+                assertEquals(1, older.sweep().get("synced"));
+                assertEquals(0, newer.sweep().get("synced"));
+                assertEquals(List.of(parcel.trackingNo(), "SF-NEW", "SF-NEW"), calls);
+                var confirmed = f.get(WechatShippingSync.class, sync.id());
+                assertEquals("SYNCED", confirmed.state());
+                assertEquals("SF-NEW", confirmed.trackingNo());
+                assertEquals("ack-3", confirmed.providerTraceId());
+            } finally {
+                releaseFirst.countDown();
+                releaseSecond.countDown();
+                pool.shutdownNow();
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"DISPLAY,ACCEPT", "DISPLAY,LOST", "COURIER,ACCEPT", "COURIER,REJECT", "TRACKING,ACCEPT",
+            "TRACKING,LOST", "FINAL,ACCEPT", "FINAL,LOST", "FINAL,REJECT"})
+    void correctionAfterTimeoutUsesTheActualChannelFields(String change, String oldReply) {
+        try (var f = new Fixture()) {
+            verifyCorrectionAfterTimeout(f, change, oldReply);
+        }
+    }
+
+    static void verifyCorrectionAfterTimeout(Fixture f, String change, String oldReply) {
+        var order = f.order(f.offer(1, 1, 5).id(), 2);
+        f.paid(order);
+        var parcel = f.ship(order, 1);
+        var row = entry(f, parcel);
+        insert(f, row);
+        boolean different = !change.equals("DISPLAY");
+        String courier = change.equals("COURIER") ? "YTO" : "SF";
+        String tracking = change.equals("TRACKING") ? "SF-NEW" : parcel.trackingNo();
+        boolean complete = change.equals("FINAL");
+        var port = new Provider() {
+            public UploadResult upload(UploadCommand command) {
+                boolean first = uploads.isEmpty();
+                var reply = super.upload(command);
+                if (first && oldReply.equals("LOST"))
+                    throw new IllegalStateException("channel applied old report; reply lost");
+                return reply;
+            }
+        };
+        port.rejectFirst = oldReply.equals("REJECT");
+        var second = new WechatShippingSyncCases(f.s, port);
+        port.duringFirst = old -> {
+            f.time.add(300);
+            second.sweep();
+            var expired = f.get(WechatShippingSync.class, row.id());
+            assertEquals("DEAD", expired.state());
+            assertEquals("WECHAT_SHIPPING_VERIFY_RESULT", expired.lastError());
+            assertEquals(List.of(old), port.uploads);
+            if (complete)
+                refundOne(f, order);
+            else
+                f.fulfill.correctTracking(SELLER, f.key(),
+                        new CorrectTracking(parcel.id(), "承运商显示名称", courier, tracking, "核实面单"));
+            assertEquals(different ? 1 : 0, second.sweep().get("synced"));
+            assertEquals(different ? "ack-2" : "", f.get(WechatShippingSync.class, row.id()).providerTraceId());
+        };
+        assertEquals(1, new WechatShippingSyncCases(f.s, port).sweep().get("skipped"));
+        boolean needsRepair = different && !oldReply.equals("REJECT");
+        assertEquals(needsRepair ? 1 : 0, second.sweep().get("synced"));
+        assertEquals(0, second.sweep().get("synced"));
+        int calls = needsRepair ? 3 : different ? 2 : 1;
+        assertEquals(calls, port.uploads.size());
+        for (int i = 0; i < calls; i++) {
+            var sent = port.uploads.get(i);
+            assertEquals(parcel.id(), sent.shipmentId());
+            assertEquals(i == 0 ? "SF" : courier, sent.expressCompany());
+            assertEquals(i == 0 ? parcel.trackingNo() : tracking, sent.trackingNo());
+            assertEquals(i > 0 && complete, sent.allDelivered());
+            assertTrue(sent.splitDelivery());
+        }
+        var latest = f.get(WechatShippingSync.class, row.id());
+        assertEquals(different ? "SYNCED" : "DEAD", latest.state());
+        assertEquals(different ? "ack-" + calls : "", latest.providerTraceId());
+        assertEquals(courier, latest.expressCompany());
+        assertEquals(tracking, latest.trackingNo());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void legacyUnknownNeedsProofOfPartialDeliveryBeforeSendingTheFinalReport(boolean completingRefund) {
+        try (var f = new Fixture()) {
+            var order = f.order(f.offer(1, 1, 8).id(), completingRefund ? 3 : 2);
+            f.paid(order);
+            var legacyParcel = entry(f, f.ship(order, 1));
+            var sibling = entry(f, f.ship(order, 1));
+            insert(f, legacyParcel);
+            var now = f.time.instant();
+            var snapshot = new WechatShippingSync(legacyParcel.id(), 1, legacyParcel.buyerUserId(),
+                    legacyParcel.merchantId(), order.id(), legacyParcel.shipmentId(), legacyParcel.paymentId(),
+                    legacyParcel.transactionId(), 1, "SF", legacyParcel.trackingNo(), "PENDING", 0, "", "",
+                    now.plusSeconds(120), null, now, legacyParcel.payerOpenId(), true);
+            var fields = new LinkedHashMap<>((Map<?, ?>) f.json.parse(f.json.encode(snapshot)));
+            fields.remove("lastUploadAllDelivered");
+            var restored = f.json.decodeSnapshot(f.json.encode(fields), WechatShippingSync.class);
+            f.db.transact(tx -> {
+                tx.save(restored, legacyParcel.version());
+                return null;
+            });
+            var provider = new Provider();
+            var worker = new WechatShippingSyncCases(f.s, provider);
+            f.time.add(120);
+            worker.sweep();
+            insert(f, sibling);
+            if (completingRefund)
+                refundOne(f, order);
+            var unknown = f.get(WechatShippingSync.class, legacyParcel.id());
+            assertTrue(unknown.awaitingVerification());
+            assertEquals(completingRefund ? Boolean.FALSE : null, unknown.lastUploadAllDelivered());
+            worker.sweep();
+            f.time.add(900);
+            worker.sweep();
+            assertEquals(completingRefund ? List.of(false, true) : List.of(false),
+                    provider.uploads.stream().map(WechatShippingPort.UploadCommand::allDelivered).toList());
+            assertEquals("ack-1", f.get(WechatShippingSync.class, sibling.id()).providerTraceId());
+            var result = f.get(WechatShippingSync.class, legacyParcel.id());
+            assertEquals(completingRefund ? "ack-2" : "", result.providerTraceId());
+            assertEquals(completingRefund ? "SYNCED" : "DEAD", result.state());
+            assertEquals(0, worker.sweep().get("synced"));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void siblingAcknowledgementReopensOnlyAPreviouslyPartialUnknown(boolean previouslyFinal) {
+        try (var f = new Fixture()) {
+            var order = f.order(f.offer(1, 1, 5).id(), 2);
+            f.paid(order);
+            var first = entry(f, f.ship(order, 1));
+            var sibling = entry(f, f.ship(order, 1));
+            insert(f, first);
+            if (previouslyFinal) {
+                insert(f, sibling);
+                f.db.transact(tx -> {
+                    tx.save(sibling.markSynced("earlier", f.time.instant()), sibling.version());
+                    return null;
+                });
+            }
+            var port = new Provider();
+            var worker = new WechatShippingSyncCases(f.s, port);
+            port.duringFirst = old -> {
+                assertEquals(first.shipmentId(), old.shipmentId());
+                assertEquals(previouslyFinal, old.allDelivered());
+                f.time.add(300);
+                worker.sweep();
+                assertEquals("DEAD", f.get(WechatShippingSync.class, first.id()).state());
+                if (previouslyFinal)
+                    f.fulfill.correctTracking(SELLER, f.key(),
+                            new CorrectTracking(sibling.shipmentId(), "换单", "SF", "SF-SIBLING", "更正"));
+                else
+                    insert(f, sibling);
+                assertEquals(1, worker.sweep().get("synced"));
+                assertEquals(previouslyFinal ? 0 : 1, worker.sweep().get("synced"));
+            };
+            assertEquals(1, worker.sweep().get("skipped"));
+            assertEquals(previouslyFinal ? 0 : 1, worker.sweep().get("synced"));
+            assertEquals(0, worker.sweep().get("synced"));
+            assertEquals(previouslyFinal
+                    ? List.of(first.shipmentId(), sibling.shipmentId())
+                    : List.of(first.shipmentId(), sibling.shipmentId(), first.shipmentId(), first.shipmentId()),
+                    port.uploads.stream().map(WechatShippingPort.UploadCommand::shipmentId).toList());
+            assertEquals(previouslyFinal ? List.of(true, false) : List.of(false, false, true, true),
+                    port.uploads.stream().map(WechatShippingPort.UploadCommand::allDelivered).toList());
+            var result = f.get(WechatShippingSync.class, first.id());
+            assertEquals(previouslyFinal ? "DEAD" : "SYNCED", result.state());
+            assertEquals(previouslyFinal ? "" : "ack-4", result.providerTraceId());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void finalReportSurvivesSiblingAcceptanceJustBeforeTheOldResultBecomesUnknown(boolean timeout) {
+        try (var f = new Fixture()) {
+            var order = f.order(f.offer(1, 1, 5).id(), 2);
+            f.paid(order);
+            var first = entry(f, f.ship(order, 1));
+            var sibling = entry(f, f.ship(order, 1));
+            insert(f, first);
+            var port = new Provider() {
+                public UploadResult upload(UploadCommand cmd) {
+                    boolean firstCall = uploads.isEmpty();
+                    var result = super.upload(cmd);
+                    if (firstCall && !timeout)
+                        throw new IllegalStateException("reply lost");
+                    return result;
+                }
+            };
+            var worker = new WechatShippingSyncCases(f.s, port);
+            port.duringFirst = old -> {
+                insert(f, sibling);
+                assertEquals(1, worker.sweep().get("synced"));
+                assertTrue(f.get(WechatShippingSync.class, first.id()).uploadInProgress());
+                if (timeout) {
+                    f.time.add(300);
+                    worker.sweep();
+                }
+            };
+            worker.sweep();
+            assertEquals(1, worker.sweep().get("synced"));
+            assertEquals(0, worker.sweep().get("synced"));
+            assertEquals(List.of(first.shipmentId(), sibling.shipmentId(), first.shipmentId()),
+                    port.uploads.stream().map(WechatShippingPort.UploadCommand::shipmentId).toList());
+            assertEquals(List.of(false, false, true),
+                    port.uploads.stream().map(WechatShippingPort.UploadCommand::allDelivered).toList());
+            assertEquals("ack-3", f.get(WechatShippingSync.class, first.id()).providerTraceId());
+        }
+    }
+
+    @Test
+    void refundKeepsTheOutstandingPartialReportWhenASiblingHasNoAcknowledgement() {
+        try (var f = new Fixture()) {
+            var order = f.order(f.offer(1, 1, 8).id(), 3);
+            f.paid(order);
+            var parcels = new ArrayList<>(List.of(f.ship(order, 1), f.ship(order, 1)));
+            parcels.sort(Comparator.comparing(Shipment::id));
+            var deferred = entry(f, parcels.get(0));
+            var uploading = entry(f, parcels.get(1));
+            insert(f, deferred);
+            insert(f, uploading);
+            f.db.transact(tx -> {
+                tx.save(deferred.markFailed("prior rejection", f.time.instant()), deferred.version());
+                return null;
+            });
+            var port = new Provider();
+            var worker = new WechatShippingSyncCases(f.s, port);
+            port.duringFirst = partial -> {
+                assertFalse(partial.allDelivered());
+                refundOne(f, order);
+                assertEquals(0, new WechatShippingSyncCases(f.s, port).sweep().get("synced"));
+                assertEquals(List.of(partial), port.uploads);
+            };
+            assertEquals(1, worker.sweep().get("synced"));
+            f.time.add(30);
+            assertEquals(1, worker.sweep().get("synced"));
+            assertEquals(0, worker.sweep().get("synced"));
+            assertEquals(List.of(uploading.shipmentId(), deferred.shipmentId()),
+                    port.uploads.stream().map(WechatShippingPort.UploadCommand::shipmentId).toList());
+            assertEquals(List.of(false, true),
+                    port.uploads.stream().map(WechatShippingPort.UploadCommand::allDelivered).toList());
+            assertTrue(port.uploads.stream().allMatch(WechatShippingPort.UploadCommand::splitDelivery));
+            assertEquals("ack-1", f.get(WechatShippingSync.class, uploading.id()).providerTraceId());
+            assertEquals("ack-2", f.get(WechatShippingSync.class, deferred.id()).providerTraceId());
+        }
+    }
+
+    @Test
+    void carrierDisplayCorrectionPreservesAlreadyAcknowledgedWireReport() {
+        try (var f = new Fixture()) {
+            var order = f.order(f.offer(1, 1, 5).id(), 1);
+            f.paid(order);
+            var parcel = f.ship(order, 1);
+            var sync = entry(f, parcel);
+            insert(f, sync);
+            var port = new Provider();
+            var worker = new WechatShippingSyncCases(f.s, port);
+            f.jobs.attachWechatShipping(worker);
+            assertEquals(1, worker.sweep().get("synced"));
+            var accepted = f.get(WechatShippingSync.class, sync.id());
+            var corrected = f.fulfill.correctTracking(SELLER, f.key(),
+                    new CorrectTracking(parcel.id(), "顺丰速运", "SF", parcel.trackingNo(), "核实承运商显示名称"));
+            assertEquals("顺丰速运", corrected.carrier());
+            f.jobs.dispatch();
+            assertEquals(0, worker.sweep().get("synced"));
+            assertEquals(accepted, f.get(WechatShippingSync.class, sync.id()));
+            assertEquals(List.of(parcel.trackingNo()),
+                    port.uploads.stream().map(WechatShippingPort.UploadCommand::trackingNo).toList());
+            assertEquals("ack-1", accepted.providerTraceId());
         }
     }
 
@@ -190,7 +607,9 @@ class WechatShippingAcknowledgementTest {
             var historical = previouslyAccepted ? sync.markSynced("old-ack", f.time.instant()) : sync;
             var fields = new LinkedHashMap<>((Map<?, ?>) f.json.parse(f.json.encode(historical)));
             assertNotNull(fields.remove("reportedSplitDelivery"));
+            fields.remove("lastUploadAllDelivered");
             var restored = f.json.decodeSnapshot(f.json.encode(fields), WechatShippingSync.class);
+            assertNull(restored.lastUploadAllDelivered());
             // Import a historical aggregate at its persisted version.
             if (previouslyAccepted)
                 insert(f, sync);

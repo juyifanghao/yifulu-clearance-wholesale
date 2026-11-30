@@ -1,0 +1,225 @@
+package com.yifulu.market.verification;
+
+import com.yifulu.market.api.dto.ScalarRequests.*;
+import com.yifulu.market.cases.PaymentCases;
+import com.yifulu.market.cases.WechatPaymentCases;
+import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
+import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
+import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
+import com.yifulu.market.domain.shared.model.valobj.Actor;
+import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
+import com.yifulu.market.infrastructure.adapter.repository.TransactionalPaymentReservationRepository;
+import java.time.ZoneId;
+import java.util.*;
+import org.junit.jupiter.api.Test;
+import static com.yifulu.market.verification.CoreVerification.*;
+import static org.junit.jupiter.api.Assertions.*;
+
+class DashboardFactsTest {
+    @Test
+    void pendingShipmentsCountsTheOrderUntilItsLastUnfrozenUnitShips() {
+        try (var f = new Fixture()) {
+            var history = HistoricalRefundSourceTest.prepare(f, 6, 3);
+            var order = history.order();
+            String line = history.line();
+            assertEquals(1, order.shippableQuantity(line));
+            assertEquals(1L, f.query.dashboard(SELLER, "merchant", order.merchantId(), "all").get("pendingShipments"));
+
+            f.ship(order, 1);
+            var frozen = f.get(TradeOrder.class, order.id());
+            assertEquals("ACTIVE", frozen.state());
+            assertEquals(0L, frozen.refundBudget().held());
+            assertEquals(2, frozen.refundBudget().pendingQuantity(line));
+            assertEquals(0, frozen.shippableQuantity(line));
+            reject("OVERSHIP", () -> f.ship(frozen, 1));
+            assertEquals(0L, f.query.dashboard(SELLER, "merchant", frozen.merchantId(), "all").get("pendingShipments"));
+        }
+    }
+
+    @Test
+    void onlyAcceptedOrdersContributeToGmvBeforeAndAfterLatePaymentReversal() {
+        try (var f = new Fixture()) {
+            var offer = f.offer(1, 1, 8);
+            var normal = f.paid(f.order(offer.id(), 1));
+            var expired = f.order(offer.id(), 1);
+            var late = f.pay.create(BUYER, f.key(), new PaymentCreate(expired.id(), "TEST"));
+            f.time.add(1801);
+            f.jobs.expire();
+            f.pay.testConfirm(FINANCE, f.key(),
+                    new TestPayment(late.id(), late.amountCents(), late.payeeRef(), "late"));
+            assertEquals("PAYMENT_EXCEPTION", f.get(TradeOrder.class, expired.id()).state());
+            f.order(offer.id(), 1);
+            var day = normal.paidAt().atZone(ZoneId.of("Asia/Shanghai")).toLocalDate().toString();
+            for (boolean reversed : List.of(false, true)) {
+                if (reversed) {
+                    var refund = f.after.resolveLatePayment(FINANCE, f.key(),
+                            new LatePaymentRefund(expired.id(), "reverse"));
+                    f.after.confirmRefund(FINANCE_CHECKER, f.key(),
+                            new RefundConfirm(refund.id(), "reversal", refund.amountCents()));
+                    assertEquals("REFUNDED_EXCEPTION", f.get(TradeOrder.class, expired.id()).paymentState());
+                }
+                var states = (Map<?, ?>) f.query.dashboard(SELLER, "merchant", f.merchant.id(), "7d")
+                        .get("ordersByState");
+                assertEquals(
+                        Map.of("ACTIVE", 1L, "PENDING_PAYMENT", 1L, reversed ? "CANCELLED" : "PAYMENT_EXCEPTION", 1L),
+                        states);
+                for (var dashboard : List.of(f.query.dashboard(FINANCE, "platform", null, "7d"),
+                        f.query.dashboard(SELLER, "merchant", f.merchant.id(), "7d"))) {
+                    assertEquals(1L, dashboard.get("pendingPaymentOrders"));
+                    assertEquals(normal.amountCents(), dashboard.get("netPaidCents"));
+                    if ("platform".equals(dashboard.get("scope"))) {
+                        assertEquals(normal.amountCents() + late.amountCents(), dashboard.get("confirmedPaymentCents"));
+                        assertEquals(reversed ? 0L : 1L, dashboard.get("pendingPayments"));
+                    }
+                    assertEquals(1L, dashboard.get("paidOrders"));
+                    assertEquals(normal.amountCents(), dashboard.get("paidGmvCents"));
+                    assertEquals(Map.of(day, Map.of("paidGmvCents", normal.amountCents(), "paidOrders", 1L)),
+                            dashboard.get("paidByDay"));
+                }
+            }
+        }
+    }
+
+    @Test
+    void financeOverviewUsesEveryPageAndKeepsUnverifiedRedDocumentsInQueue() {
+        try (var f = new Fixture()) {
+            var now = f.time.instant();
+            String shop = f.merchant.id();
+            String buyer = BUYER.userId();
+            f.db.transact(tx -> {
+                for (int index = 0; index < 205; index++) {
+                    String order = "order-" + index;
+                    String payment = "payment-" + index;
+                    tx.save(new PaymentOrder(payment, 0, buyer, shop, order, "TEST", "payee", 25L,
+                            "SUCCEEDED", "trade-" + index, now, 5L), -1);
+                    tx.save(new RefundOrder("refund-" + index, 0, buyer, shop, order, payment, "claim-" + index,
+                            5L, "SUCCEEDED", "external-" + index, now, "", null, null), -1);
+                    var invoice = InvoiceRequest.create("invoice-" + index, buyer, shop, order, 20L, "NORMAL",
+                            "PERSONAL", "Buyer", "", "", "", "", "", "", now);
+                    tx.save(invoice, -1);
+                    if (index >= 202) {
+                        var issued = invoice.issue("blue-" + index, "blue-file", FINANCE.userId(), now);
+                        tx.save(issued, invoice.version());
+                        var required = issued.requireRedFlush("refund", now);
+                        tx.save(required, issued.version());
+                        var registered = required.markRedFlushed("red-" + index, "red-file", null, FINANCE.userId(),
+                                now);
+                        tx.save(registered, required.version());
+                        if (index == 203) {
+                            var confirmed = registered.markRedFlushed("red-" + index, "", 20L, FINANCE.userId(), now);
+                            tx.save(confirmed, registered.version());
+                        } else if (index == 204) {
+                            // Historical red document registered before actual amount verification existed.
+                            var historical = f.json.decodeSnapshot(f.json.encode(registered)
+                                    .replace("RED_FLUSH_PENDING_VERIFICATION", "RED_FLUSHED")
+                                    .replace("\"version\":" + registered.version(),
+                                            "\"version\":" + (registered.version() + 1)),
+                                    InvoiceRequest.class);
+                            tx.save(historical, registered.version());
+                        }
+                    }
+                }
+                return null;
+            });
+            var first = f.query.list(FINANCE, "payments", "platform", null, null, null);
+            assertEquals(100, first.items().size());
+            assertNotNull(first.nextCursor());
+            var dashboard = f.query.dashboard(FINANCE, "platform", null, "all");
+            assertEquals(5125L, dashboard.get("confirmedPaymentCents"));
+            assertEquals(1025L, dashboard.get("refundedCents"));
+            assertEquals(204L, dashboard.get("pendingInvoices"));
+            assertEquals(2L, dashboard.get("pendingRedFlushVerifications"));
+        }
+    }
+
+    @Test
+    void mismatchAlertTracksLatestResultForEachStatementScopeAndWindow() {
+        try (var f = new Fixture()) {
+            String shop = f.merchant.id();
+            var end = f.time.instant();
+            var start = end.minusSeconds(3600);
+            var problem = List.of(new StatementRow("unmatched", 10, 0));
+            for (String payee : List.of("first", "second", "first")) {
+                var snapshot = f.reconciliation.reconcile(FINANCE, f.key(),
+                        new Reconcile(shop, "original", problem, start, end, "BANK", payee));
+                assertEquals("MISMATCH_DETECTED", snapshot.status());
+            }
+            assertEquals(2L, f.query.dashboard(FINANCE, "platform", null, "all").get("reconciliationMismatches"));
+            f.time.add(1);
+            for (String payee : List.of("first", "second")) {
+                var corrected = f.reconciliation.reconcile(FINANCE, f.key(),
+                        new Reconcile(shop, "revised", List.of(), start, end, "BANK", payee));
+                assertEquals("MATCHED", corrected.status());
+                assertEquals(payee.equals("first") ? 1L : 0L,
+                        f.query.dashboard(FINANCE, "platform", null, "all").get("reconciliationMismatches"));
+            }
+            f.time.add(1);
+            f.reconciliation.reconcile(FINANCE, f.key(),
+                    new Reconcile(shop, "later", problem, start, end, "BANK", "first"));
+            f.time.add(86401);
+            assertEquals(0L, f.query.dashboard(FINANCE, "platform", null, "24h").get("reconciliationMismatches"));
+            assertEquals(1L, f.query.dashboard(FINANCE, "platform", null, "all").get("reconciliationMismatches"));
+        }
+    }
+
+    @Test
+    void refundWindowUsesExternalFactEvenWhenConfirmationArrivesTomorrow() {
+        try (var f = new Fixture()) {
+            var order = f.order(f.offer(1, 1, 8).id(), 1);
+            f.paid(order);
+            var claim = f.refund(order, 1);
+            f.after.review(SELLER, f.key(), new AfterSalesReview(claim.id(), true, "approved"));
+            var refund = f.after.requestRefund(SELLER, f.key(), new AfterSalesId(claim.id()));
+            var refundedAt = f.time.instant();
+            f.time.add(86401);
+            f.after.confirmRefund(FINANCE, f.key(),
+                    new RefundConfirm(refund.id(), "external-fact", refund.amountCents(), refundedAt));
+            assertEquals(0L, f.query.dashboard(FINANCE, "platform", null, "24h").get("refundedCents"));
+            var week = f.query.dashboard(FINANCE, "platform", null, "7d");
+            assertEquals(refund.amountCents(), week.get("refundedCents"));
+            assertEquals(order.totalCents() - refund.amountCents(), week.get("netPaidCents"));
+        }
+    }
+
+    @Test
+    void lowStockUsesUnreservedUnitsAndFinanceFieldsAreAbsentForInventoryOnlyStaff() {
+        try (var f = new Fixture()) {
+            var staff = new Actor(f.identity.register("inventory_reader", "Inventory#12345").userId());
+            var shop = f.merchant.id();
+            var role = f.authorization.create(SELLER, f.key(), new RoleCreate("MERCHANT", shop, "STOCK_READ",
+                    "Stock", Set.of("merchant.inventory.read")));
+            f.authorization.bind(SELLER, f.key(),
+                    new RoleBindingChange(staff.userId(), role.id(), "MERCHANT", shop, true));
+            var offer = f.offer(1, 1, 6);
+            assertEquals(0L, f.query.dashboard(staff, "merchant", shop, "all").get("lowStockItems"));
+            f.order(offer.id(), 1);
+            var stock = f.query.dashboard(staff, "merchant", shop, "all");
+            assertEquals(1L, stock.get("lowStockItems"));
+            for (String field : List.of("paidOrders", "paidGmvCents", "refundedCents", "paidByDay",
+                    "confirmedPaymentCents", "netPaidCents", "pendingInvoices")) {
+                assertFalse(stock.containsKey(field));
+                assertFalse(f.query.dashboard(SUPPORT, "platform", null, "all").containsKey(field));
+            }
+        }
+    }
+
+    @Test
+    void approvedAfterSalesAndExecutingWechatRefundStayInTheirWorkQueues() {
+        try (var f = new Fixture()) {
+            WechatVerification.wechatUser(f);
+            var port = new WechatVerification.FakePort();
+            var pay = new PaymentCases(f.s, port, TransactionalPaymentReservationRepository::new);
+            var wx = new WechatPaymentCases(f.s, pay, f.after, port);
+            var order = f.order(f.offer(1, 1, 3).id(), 1);
+            var payment = pay.create(BUYER, f.key(), new PaymentCreate(order.id(), "WECHAT"));
+            port.fact = WechatVerification.fact(f, payment);
+            wx.query(BUYER, payment.id());
+            var claim = f.refund(order, 1);
+            f.after.review(SELLER, f.key(), new AfterSalesReview(claim.id(), true, "approved"));
+            assertEquals(1L, f.query.dashboard(SELLER, "merchant", f.merchant.id(), "all").get("pendingAfterSales"));
+            var refund = f.after.requestRefund(SELLER, f.key(), new AfterSalesId(claim.id()));
+            assertEquals("EXECUTING", wx.executeRefund(FINANCE, refund.id()).state());
+            assertEquals(1L, f.query.dashboard(FINANCE, "platform", null, "all").get("pendingRefunds"));
+        }
+    }
+}

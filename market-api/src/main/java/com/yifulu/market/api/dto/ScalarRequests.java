@@ -288,5 +288,10 @@ public final class ScalarRequests {
 
     public record InvoiceReject(String invoiceId, String reason) {}
 
-    public record InvoiceMarkRedFlushed(String invoiceId, String redFlushInvoiceNo, String redFlushEvidenceId) {}
+    public record InvoiceMarkRedFlushed(String invoiceId, String redFlushInvoiceNo, String redFlushEvidenceId,
+            Long actualRedAmountCents) {
+        public InvoiceMarkRedFlushed(String invoiceId, String redFlushInvoiceNo, String redFlushEvidenceId) {
+            this(invoiceId, redFlushInvoiceNo, redFlushEvidenceId, null);
+        }
+    }
 }

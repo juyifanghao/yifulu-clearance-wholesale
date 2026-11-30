@@ -141,7 +141,7 @@ public final class ReconciliationCases {
             cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
         } while (cursor != null);
 
-        var problems = externalRows.comparePayments(inScopePayments, exceptionalOrderIds(tx, orderIds));
+        var problems = externalRows.comparePayments(inScopePayments, exceptionalOrderIds(tx, orderIds, false));
         return new ReconSnapshot(sourceRef, problems, inScopePayments.size(), null, null, filterChannel, filterPayee,
                 inScopePayments.size(), 0);
     }
@@ -213,6 +213,7 @@ public final class ReconciliationCases {
 
         var candidateRefunds = new ArrayList<RefundOrder>();
         var missingPaymentIds = new LinkedHashSet<String>();
+        var unresolvedExceptions = exceptionalOrderIds(tx, orderIds, windowed);
         String refundCursor = null;
         do {
             var page = tx.query(RefundOrder.class,
@@ -221,6 +222,14 @@ public final class ReconciliationCases {
                 Instant occurredAt = refund.providerRefundedAt() != null
                         ? refund.providerRefundedAt()
                         : refund.confirmedAt();
+                // A late-payment reversal can settle through a different channel from the receipt.
+                // Its effective time, including the exclusive period end, decides the historical exception.
+                if (windowed && refund.afterSalesId() == null && occurredAt != null && occurredAt.isBefore(periodEnd)) {
+                    var payment = allPayments.get(refund.paymentId());
+                    if (payment != null && payment.orderId().equals(refund.orderId())
+                            && payment.amountCents() == refund.amountCents())
+                        unresolvedExceptions.remove(refund.orderId());
+                }
                 if (!windowed || inWindow(occurredAt, periodStart, periodEnd)) {
                     candidateRefunds.add(refund);
                     if (!allPayments.containsKey(refund.paymentId()))
@@ -242,7 +251,7 @@ public final class ReconciliationCases {
         }
 
         var problems = new ArrayList<>(
-                externalPayments.comparePayments(periodPayments, exceptionalOrderIds(tx, orderIds)));
+                externalPayments.comparePayments(periodPayments, unresolvedExceptions));
         problems.addAll(externalRefunds.compareRefunds(periodRefunds, allPayments));
 
         int comparedPayments = periodPayments.size();
@@ -251,10 +260,11 @@ public final class ReconciliationCases {
                 filterChannel, filterPayee, comparedPayments, comparedRefunds);
     }
 
-    private static Set<String> exceptionalOrderIds(ReadRepository tx, List<String> orderIds) {
+    private static Set<String> exceptionalOrderIds(ReadRepository tx, List<String> orderIds, boolean historical) {
         var exceptionalIds = new HashSet<String>();
         for (var order : tx.findAll(TradeOrder.class, orderIds).values()) {
-            if (order.state().equals("PAYMENT_EXCEPTION"))
+            if (order.state().equals("PAYMENT_EXCEPTION")
+                    || (historical && order.paymentState().equals("REFUNDED_EXCEPTION")))
                 exceptionalIds.add(order.id());
         }
         return exceptionalIds;

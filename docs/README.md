@@ -1,6 +1,6 @@
 # 文档总索引与权威层级（`docs/`）
 
-> 更新：2026-11-30｜代码基准：`main@9707e11`（PR #102）
+> 更新：2026-11-30｜代码基准：`main@3d659e6`（PR #111）
 >
 > **阅读原则**：所有文档按以下 4 个权威层级划分；当历史快照或候选设计与当前活文档或实际代码冲突时，以**第 1 层活文档 + 实际源码/OpenAPI 导出**为准。遵循仓库规则，历史审计、评审闭环与决策留档**仅标注状态或归档，不直接销毁**。
 
@@ -39,7 +39,7 @@
 
 | 路径 | 定位与现状 |
 |---|---|
-| [api/README.md](api/README.md)、[api/openapi.json](api/openapi.json)、[api/command-registry.json](api/command-registry.json) | 由 `python tools/verify.py` 从实时 Java 路由与 record 自动导出（当前 **80 个写命令 / 114 条路径 / 160 个 Schema**）；CI 强制零漂移校验 |
+| [api/README.md](api/README.md)、[api/openapi.json](api/openapi.json)、[api/command-registry.json](api/command-registry.json) | 由 `python tools/verify.py` 从实时 Java 路由与 record 自动导出（当前 **80 个写命令 / 114 条路径 / 162 个 Schema**）；CI 强制零漂移校验 |
 | [engineering/ddd-pr00/](engineering/ddd-pr00/README.md)、[ddd-r2-acceptance/](engineering/ddd-r2-acceptance/acceptance.md)、[ddd-r2-naming/](engineering/ddd-r2-naming/README.md)、[phase2-business-audit/](engineering/phase2-business-audit/README.md)、[adr/](engineering/adr/catalog-read-snapshot.md) | DDD 重构与 Phase-2 业务一致性审计档案；每份含自身基线 SHA、发现项与验收记录。按其中登记的状态读取，不代表全部问题仍开放 |
 | [sdd/README.md](sdd/README.md) 与 `docs/sdd/SDD-000`～`014` | 当前 v2.1 核心工程契约与安全不变量（`tools/check_delivery.py` 校验从 `SDD-000` 起连续编号 ≥15 份）。注：PR #14–#41 新增的代发供应商、自营开票、微信发货同步、物流/面单适配器已落地代码与 OpenAPI，待第一阶段拍板后按需补写 SDD |
 | [01-产品PRD-v1.1-工程评审修订版.md](01-产品PRD-v1.1-工程评审修订版.md)、[02-四色建模与DDD确认-v1.1.md](02-四色建模与DDD确认-v1.1.md)、[diagrams/](diagrams/) | 当前 v2.1 内核实现所对应的工程评审版 PRD、四色事件风暴模型与 4 张 Mermaid 源图 |

@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { MerchantProductVisual } from "../../components/MerchantProductVisual";
 import { CopyId, EmptyState, Icon, canSeeSection } from "../../components/ui";
+import { dashboardSales } from "../dashboardSales";
 import { api } from "../../services/api";
 import type {
   AfterSalesItem,
@@ -13,40 +14,6 @@ import type {
 import { price } from "./shared";
 
 type TrendRange = 7 | 30;
-
-const sameDay = (left: Date, right: Date) =>
-  left.getFullYear() === right.getFullYear() &&
-  left.getMonth() === right.getMonth() &&
-  left.getDate() === right.getDate();
-
-const parseOrderDate = (value: string) => {
-  const normalized = value.replace(" ", "T");
-  const parsed = new Date(normalized);
-  return Number.isNaN(parsed.getTime()) ? null : parsed;
-};
-
-const dailySeries = (orders: Order[], days: number) => {
-  const today = new Date();
-  const points = Array.from({ length: days }, (_, index) => {
-    const date = new Date(today);
-    date.setHours(0, 0, 0, 0);
-    date.setDate(today.getDate() - (days - index - 1));
-    return {
-      date,
-      label: `${String(date.getMonth() + 1).padStart(2, "0")}-${String(
-        date.getDate(),
-      ).padStart(2, "0")}`,
-      value: 0,
-    };
-  });
-  orders.forEach((order) => {
-    const created = parseOrderDate(order.createdAt);
-    if (!created) return;
-    const point = points.find((item) => sameDay(item.date, created));
-    if (point) point.value += order.amount;
-  });
-  return points;
-};
 
 const chartPath = (points: Array<{ value: number }>, width = 620, height = 190) => {
   if (points.length === 0)
@@ -79,6 +46,8 @@ export function MerchantDashboardPage({
   userName,
   merchantName,
   loading = false,
+  windowValue,
+  onWindowChange,
   onRefresh,
   onNavigate,
 }: {
@@ -91,10 +60,17 @@ export function MerchantDashboardPage({
   userName?: string;
   merchantName?: string;
   loading?: boolean;
+  windowValue?: "7d" | "30d";
+  onWindowChange?: (next: "7d" | "30d") => void;
   onRefresh?: () => void;
   onNavigate: (section: Section) => void;
 }) {
-  const [range, setRange] = useState<TrendRange>(7);
+  const [demoRange, setDemoRange] = useState<TrendRange>(7);
+  const live = api.isLive();
+  const range = live ? (windowValue === "30d" ? 30 : 7) : demoRange;
+  const setRange = (days: TrendRange) => live ? onWindowChange?.(days === 30 ? "30d" : "7d") : setDemoRange(days);
+  const showMoney = live ? (!permissions || permissions.includes("merchant.order.read")) && summary?.window === windowValue && summary?.paidByDay != null
+    : !permissions || permissions.includes("merchant.order.read");
   const [refreshedAt, setRefreshedAt] = useState<string>(() =>
     new Date().toLocaleTimeString("zh-CN", {
       hour: "2-digit",
@@ -121,34 +97,26 @@ export function MerchantDashboardPage({
   const pendingAfterSalesCount = summary
     ? Number(summary.pendingAfterSales ?? pendingAfterSales.length)
     : pendingAfterSales.length;
-  const today = new Date();
-  const todaySales = orders
-    .filter((order) => {
-      const date = parseOrderDate(order.createdAt);
-      return date ? sameDay(date, today) : false;
-    })
-    .reduce((sum, order) => sum + order.amount, 0);
-  const windowSales = summary
-    ? summary.paidGmvCents / 100
-    : orders.reduce((sum, order) => sum + order.amount, 0);
-  const series = useMemo(() => dailySeries(orders, range), [orders, range]);
+  const series = useMemo(() => dashboardSales(summary, range, live ? [] : orders)
+    .map(point => ({ label: point.label, value: point.gmv })), [summary, range, live, orders]);
+  const todaySales = series[series.length - 1]?.value ?? 0;
+  const windowSales = live ? (summary?.paidGmvCents ?? 0) / 100 : series.reduce((sum, point) => sum + point.value, 0);
   const chart = chartPath(series);
   const lowStockThreshold = api.isLive() ? 5 : 1000;
   const lowStockProducts = canInventory
     ? products
-        .filter((product) => product.stock <= lowStockThreshold)
+        .filter((product) => !product.stockRestricted && product.stock <= lowStockThreshold)
         .sort((left, right) => left.stock - right.stock)
         .slice(0, 5)
     : [];
-  const completed = orders.filter((order) => order.status === "已完成").length;
-  const active = orders.filter((order) =>
-    ["待发货", "部分发货", "已发货", "配送中", "待收货"].includes(
-      order.status,
-    ),
-  ).length;
-  const pending = orders.filter((order) => order.status === "待付款").length;
-  const other = Math.max(0, orders.length - completed - active - pending);
-  const distributionTotal = orders.length;
+  const distribution = live ? summary?.ordersByState : undefined;
+  const completed = live ? distribution?.COMPLETED ?? 0 : orders.filter(order => order.status === "已完成").length;
+  const active = live ? distribution?.ACTIVE ?? 0 : orders.filter(order =>
+    ["待发货", "部分发货", "已发货", "配送中", "待收货"].includes(order.status)).length;
+  const pending = live ? distribution?.PENDING_PAYMENT ?? 0 : orders.filter(order => order.status === "待付款").length;
+  const cancelled = live ? distribution?.CANCELLED ?? 0 : orders.filter(order => order.status === "已关闭").length;
+  const distributionTotal = live ? Object.values(distribution ?? {}).reduce((sum, count) => sum + count, 0) : orders.length;
+  const other = distributionTotal - completed - active - pending - cancelled;
   const segments = [
     {
       label: "已完成",
@@ -170,6 +138,13 @@ export function MerchantDashboardPage({
       color: "#f4bc32",
       tone: "yellow",
       count: pending,
+    },
+    {
+      label: "已取消",
+      value: cancelled,
+      color: "#a8aeb8",
+      tone: "gray",
+      count: cancelled,
     },
     {
       label: "其他状态",
@@ -197,7 +172,9 @@ export function MerchantDashboardPage({
         return arc;
       });
   })();
-  const currentDate = `${today.getFullYear()}年${today.getMonth() + 1}月${today.getDate()}日`;
+  const currentDate = new Intl.DateTimeFormat("zh-CN", {
+    year: "numeric", month: "long", day: "numeric", timeZone: "Asia/Shanghai",
+  }).format(new Date(summary?.generatedAt ?? Date.now()));
 
   return (
     <div className="supplier-dashboard-page">
@@ -266,7 +243,7 @@ export function MerchantDashboardPage({
               disabledHint="当前岗位无售后服务权限"
               onClick={() => onNavigate("aftersales")}
             />
-            <div className="dashboard-sales-card">
+            {showMoney && <div className="dashboard-sales-card">
               <div>
                 <span className="dashboard-stat-icon is-green">
                   <Icon name="coins" size={25} />
@@ -280,10 +257,10 @@ export function MerchantDashboardPage({
                 <Icon name="chart" size={14} />
                 {range === 7 ? "近 7 天" : "近 30 天"} {price(windowSales)}
               </em>
-            </div>
+            </div>}
           </section>
           <div className="dashboard-main-grid">
-            <section className="supplier-dashboard-panel sales-trend-panel">
+            {showMoney && <section className="supplier-dashboard-panel sales-trend-panel">
               <div className="dashboard-panel-head">
                 <h2>成交额趋势</h2>
                 <div className="dashboard-range-toggle">
@@ -393,8 +370,8 @@ export function MerchantDashboardPage({
                   </div>
                 </div>
               </div>
-            </section>
-            <section className="supplier-dashboard-panel distribution-panel">
+            </section>}
+            {(!live || distribution) && <section className="supplier-dashboard-panel distribution-panel">
               <div className="dashboard-panel-head">
                 <h2>订单状态分布</h2>
               </div>
@@ -451,7 +428,7 @@ export function MerchantDashboardPage({
                   ))}
                 </div>
               </div>
-            </section>
+            </section>}
           </div>
           <div className="dashboard-bottom-grid">
             <section className="supplier-dashboard-panel recent-orders-panel">
@@ -601,7 +578,7 @@ export function MerchantDashboardPage({
             </section>
             <section className="supplier-dashboard-panel stock-alert-panel">
               <div className="dashboard-panel-head">
-                <h2>库存预警 ({lowStockProducts.length})</h2>
+                <h2>库存预警 ({live ? summary?.lowStockItems ?? "—" : lowStockProducts.length})</h2>
                 <button
                   type="button"
                   disabled={!canInventory}

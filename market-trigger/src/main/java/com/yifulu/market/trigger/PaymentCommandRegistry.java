@@ -9,7 +9,7 @@ public final class PaymentCommandRegistry {
     }
 
     static List<CommandSpec<?>> commands(
-            TradeResponseMapper trade,
+            CaseSupport support, TradeResponseMapper trade,
             PaymentCases payments,
             AfterSalesCases afterSales) {
         return List.of(
@@ -34,9 +34,10 @@ public final class PaymentCommandRegistry {
                         "platform.payment.verify; isolated TEST channel", CommandResponses.PaymentOrder.class,
                         CommandResponseMapper::from),
                 CommandSpec.of("payment.closeUnpaid", ScalarRequests.CloseUnpaid.class, "CloseUnpaid",
-                        payments::confirmUnpaid,
-                        "platform.payment.verify; maker/checker and channel guards", FinanceOrderResponseDTO.class,
-                        trade::forFinance),
+                        "platform.payment.verify; maker/checker and channel guards",
+                        List.of(TradeOrderResponseDTO.class, FinanceOrderResponseDTO.class),
+                        (actor, key, command) -> trade.closedOrder(support, actor,
+                                payments.confirmUnpaid(actor, key, command))),
                 CommandSpec.of("payment.reverseLate", ScalarRequests.LatePaymentRefund.class, "LatePaymentRefund",
                         afterSales::resolveLatePayment,
                         "platform.payment.verify; maker/checker and channel guards", CommandResponses.RefundOrder.class,

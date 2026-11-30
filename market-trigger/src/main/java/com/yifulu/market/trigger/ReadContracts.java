@@ -105,8 +105,8 @@ public final class ReadContracts {
             CommandResponseMapper::from);
     static final ResponseShape INVOICE_PROFILE = model(InvoiceProfile.class, CommandResponses.InvoiceProfile.class,
             CommandResponseMapper::from);
-    static final ResponseShape INVOICE_REQUEST = model(InvoiceRequest.class, CommandResponses.InvoiceRequest.class,
-            CommandResponseMapper::from);
+    static final ResponseShape INVOICE_REQUEST = model(InvoiceRequest.class, ReadResponses.Invoice.class,
+            ReadModelMapper::from);
     static final ResponseShape RECONCILIATION = model(Reconciliation.class, CommandResponses.Reconciliation.class,
             CommandResponseMapper::from);
     static final ResponseShape INBOX_ENTRY = model(InboxEntry.class, ReadResponses.InboxEntry.class,

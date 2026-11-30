@@ -448,6 +448,8 @@ export interface InvoiceProfileItem {
 }
 
 export interface InvoiceRequestItem {
+  redAmountVerificationRequired?: boolean;
+  history?: import("../../generated/contracts").ReadResponsesInvoiceDocument[];
   id: string;
   version: number;
   ownerId: string;

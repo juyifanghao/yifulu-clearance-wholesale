@@ -8,7 +8,7 @@ GitHub 仓库：[ProfessorZJH/yifulu-clearance-wholesale](https://github.com/Pro
 
 > 本包已交付业务规则、商业级四端界面与候选后端代码，并附本地与 CI 自动化验证门禁。**不是已获业务/法务批准、已完成微信实付、小程序真机或生产运维压测的上线包。** 已有 CI `mysql:8.4` 事务并发测试与本地隔离验证记录，见 `verification/results/`；它们不等于生产验收。未验证边界和未实现外围功能均明确列在文档中。无内置真实商户密钥或默认管理员密码。
 
-## 当前产品状态（2026-11-30 · `main@9707e11`）
+## 当前产品状态（2026-11-30 · `main@3d659e6`）
 
 目前没有老板或业务方签收的书面需求。现有代码已收官第一阶段自营试点演示与商业级 UX 改造（PR #14～#44），当前处于**演示彩排封板 → 老板拍板**节点；综合 B2B vNext 文档是候选设计，不是当前开发承诺。先看 [文档总索引](docs/README.md)、[产品现状与规划](docs/product/00-产品现状与规划.md)、[老板需求确认清单](docs/product/01-老板需求确认清单.md) 和 [第一阶段试点方案草案](docs/product/02-第一阶段试点方案草案.md)。
 
@@ -22,7 +22,7 @@ GitHub 仓库：[ProfessorZJH/yifulu-clearance-wholesale](https://github.com/Pro
 | `docs/product/02-第一阶段试点方案草案.md` | 基于最新已知信息的公司自营试点草案（D1–D9） |
 | `docs/HANDOFF.md` | 新工程师最短接手路径、五条主链路、权限和 ID 规则 |
 | `docs/演示手册-混合B2B双板块.md` | 一键本地演示（`python tools/run_demo.py`）与四端分幕操作手册 |
-| `docs/api/openapi.json` | 从 **80 个实际命令**和 record 自动生成的 **114 条路径 / 160 个 Schema** 契约 |
+| `docs/api/openapi.json` | 从 **80 个实际命令**和 record 自动生成的 **114 条路径 / 162 个 Schema** 契约 |
 | `docs/sdd/SDD-000～014*` | 当前 v2.1 实现核心 SDD；`SDD-015/016` 是未签收的 vNext 候选设计 |
 | `docs/04-需求实现验收追踪矩阵.md` | 需求—代码—测试—外部待验收 |
 | `docs/微信接入与资金边界.md` | DIRECT/PARTNER 候选适配与默认关闭门槛 |

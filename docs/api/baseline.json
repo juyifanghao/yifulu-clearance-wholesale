@@ -3,7 +3,7 @@
   "commandPaths": 80,
   "nonCommandPaths": 34,
   "paths": 114,
-  "schemas": 160,
+  "schemas": 162,
   "migrations": [
     "V1",
     "V2",

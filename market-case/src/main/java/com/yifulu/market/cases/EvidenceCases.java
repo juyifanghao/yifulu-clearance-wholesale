@@ -48,6 +48,8 @@ public final class EvidenceCases {
         });
         if (prior.isPresent())
             return prior.get();
+        require(!command.purpose().equals("INVOICE") || (pdf && command.mediaType().equals("application/pdf")),
+                "UNSUPPORTED_FILE_TYPE");
 
         String evidenceId = caseSupport.id("file");
         String storageKey = blobs.store(evidenceId, bytes);
@@ -153,38 +155,10 @@ public final class EvidenceCases {
                 }
             }
             if (!allowed && evidence.purpose().equals("INVOICE")) {
-                String cursor = null;
-                while (true) {
-                    var page = tx.query(com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest.class,
-                            new Repository.Query(actor.userId(), null, null, cursor, 100));
-                    for (var invoice : page) {
-                        if (id.equals(invoice.evidenceId()) || id.equals(invoice.redFlushEvidenceId()))
-                            allowed = true;
-                    }
-                    if (allowed || page.size() < 100)
-                        break;
-                    cursor = page.get(page.size() - 1).id();
-                }
-                if (!allowed) {
-                    for (var scope : caseSupport.accessContext(tx, actor).merchants().values()) {
-                        if (!scope.allows("merchant.order.read"))
-                            continue;
-                        String merchantInvoiceCursor = null;
-                        while (true) {
-                            var page = tx.query(com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest.class,
-                                    new Repository.Query(null, scope.merchantId(), null, merchantInvoiceCursor, 100));
-                            for (var invoice : page) {
-                                if (id.equals(invoice.evidenceId()) || id.equals(invoice.redFlushEvidenceId()))
-                                    allowed = true;
-                            }
-                            if (allowed || page.size() < 100)
-                                break;
-                            merchantInvoiceCursor = page.get(page.size() - 1).id();
-                        }
-                        if (allowed)
-                            break;
-                    }
-                }
+                allowed = InvoiceDocumentBindings.deliveredInvoice(tx, caseSupport.codec, evidence)
+                        .filter(invoice -> invoice.ownerId().equals(actor.userId()) || caseSupport.hasMerchantAny(tx,
+                                actor, invoice.merchantId(), Set.of("merchant.order.read")))
+                        .isPresent();
             }
             require(allowed, "NOT_FOUND");
             return evidence;

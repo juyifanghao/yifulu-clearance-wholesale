@@ -51,10 +51,12 @@ function decorateInvoice(x, order) {
   const totalCents = Number((order && order.totalCents) || 0);
   const netPaidCents = Math.max(0, totalCents - refundedCents);
   const canResubmitRedFlushed =
-    x.state === "RED_FLUSHED" && netPaidCents > 0 && heldRefundCents === 0;
+    x.state === "RED_FLUSHED" && !x.redAmountVerificationRequired && netPaidCents > 0 && heldRefundCents === 0;
   let stateText = ui.label("invoiceState", x.state);
   let stateClass = invoiceStateClass(x.state);
-  if (x.state === "RED_FLUSHED") {
+  if (x.redAmountVerificationRequired) {
+    stateText = "红冲金额待核";
+  } else if (x.state === "RED_FLUSHED") {
     if (canResubmitRedFlushed) {
       stateText = "已红冲";
       stateClass = "tag-orange";

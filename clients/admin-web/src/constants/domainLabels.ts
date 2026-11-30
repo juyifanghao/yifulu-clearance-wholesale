@@ -82,11 +82,12 @@ export const INVOICE_STATE_LABEL: Record<string, string> = {
   REJECTED: "已驳回",
   RED_FLUSH_REQUIRED: "待红冲",
   RED_FLUSH_PENDING: "待红冲",
+  RED_FLUSH_PENDING_VERIFICATION: "红冲金额待核",
   RED_FLUSHED: "已红冲",
 };
 
 export const isInvoiceRedFlushRequired = (state?: string | null): boolean =>
-  state === "RED_FLUSH_REQUIRED" || state === "RED_FLUSH_PENDING";
+  state === "RED_FLUSH_REQUIRED" || state === "RED_FLUSH_PENDING" || state === "RED_FLUSH_PENDING_VERIFICATION";
 
 export const WECHAT_SHIPPING_SYNC_STATE_LABEL: Record<string, string> = {
   PENDING: "待同步",
@@ -168,6 +169,9 @@ export const financeRefundStateDisplay = (state: string): string =>
 
 const ISO_TZ_RE =
   /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/i;
+
+export const parseShanghaiInputTime = (value: string): number =>
+  Date.parse(value + "+08:00");
 
 export const formatShanghaiDateTime = (
   raw?: string | null,

@@ -7,21 +7,22 @@
 
 | 编号 | 问题 | 类型 | 风险 | 目标 | 批次 |
 |---|---|---|---|---|---|
-| GOV-01 | 读授权矩阵四处编码，`shipments` 列表/资源已分叉 | 安全/一致性 | 高 | T1 | BATCH-06（需确认可见性语义） |
+| GOV-01 | 读授权矩阵四处编码，`shipments` 列表/资源曾分叉 | 安全/一致性 | 高 | T1 | BATCH-07（主线 PR-BIZ-05 已对齐可见性） |
 | GOV-02 | `CaseSupport` 仍为 39 方法的宽接口 | 耦合 | 中 | T5 | 后续 |
-| GOV-03 | API-Key 发货命令手工复制幂等管线 | 一致性 | 中高 | T2 | BATCH-07 |
+| GOV-03 | API-Key 发货命令手工复制幂等管线 | 一致性 | 中高 | T2 | BATCH-08 |
 | GOV-04 | 支付水单扫描两套近似实现 | 重复 | 低中 | T4 | BATCH-02 |
 | GOV-06 | 订单脱敏两种重建实现 | 重复 | 低 | T4 | BATCH-02 |
 | GOV-07 | 存储实现缺共享契约测试；投影依赖 ID 巧合 | 一致性 | 高 | T3 | BATCH-03 |
 | GOV-10 | 售后终止状态集合重复 | 一致性 | 中 | T6 | BATCH-02 |
 | GOV-13 | `Cart.Item.offerId()` 无调用方 | 死代码 | 低 | 清理 | BATCH-02 |
 | GOV-14 | `ApiRouter` preflight 两段错误处理重复 | 重复 | 低 | 清理 | BATCH-02 |
-| GOV-15 | 文档与代码漂移（计数/路径/列名） | 文档/契约 | 高 | T6 | BATCH-04 |
-| GOV-16 | 交付门禁可被近空套件/陈旧 summary 满足 | 门禁 | 高 | T6 | BATCH-05 |
+| GOV-15 | 文档与代码漂移（计数/路径/列名） | 文档/契约 | 高 | T6 | BATCH-04/05 |
+| GOV-16 | 交付门禁可被近空套件/陈旧 summary 满足 | 门禁 | 高 | T6 | BATCH-06 |
 | GOV-17 | 仓库卫生：`.gitignore` 缺口、108 worktree | 工程卫生 | 中 | T6 | BATCH-04 |
 | GOV-18 | 多 Agent 并行冲突面（注册表/生成物/巨型验证） | 并行开发 | 高 | T6 | 分批 |
-| GOV-19 | 前端三套传输/错误映射/业务规则副本 + 死代码 | 前端重复 | 中 | T4 | 后续 |
-| GOV-20 | PR-BIZ-05（发票/对账/财务）未合入 | 业务开放项 | — | — | 单独业务流 |
+| GOV-19 | 前端三套传输/错误映射/业务规则副本 + 死代码 | 前端重复 | 中 | T4 | BATCH-10（死代码）/ 后续 |
+| GOV-20 | PR-BIZ-05（发票/对账/财务） | 业务开放项 | — | — | `FIXED-ON-MAIN`（#103） |
+| GOV-21 | `LIVE_MODE=true` 下 PII 明文读取缺省 fail-open | 安全 | 高 | T1 | BATCH-11 |
 
 ## FIXED-ON-MAIN（旧 worktree 报告但已被主线修复，避免重复治理）
 
@@ -53,7 +54,7 @@
 
 **验证**：全视图“列表可见 ⇔ 资源可读”等价测试；权限集合快照；跨商家/非成员/单权限负向。
 
-**需要人工确认**：`shipments` 分叉要修成“资源与列表一致（放宽资源）”还是“列表收紧”。二者都改变现有可见性，需产品/安全确认；矩阵重构可先保持现状并显式标注。
+**主线同步更新**：`origin/main` 的 PR-BIZ-05（#103）已将 `shipments` 单资源平台读权限与列表对齐（均允许 `platform.order.read` 与 `platform.aftersales.decide`）；本分支合并主线后在单一 `ReadAccessPolicy.matrix()` 与 `ReadAccessMatrixTest` 中同步锁定该对齐语义。
 
 ---
 
@@ -203,9 +204,9 @@
 
 ---
 
-## GOV-20 PR-BIZ-05 未合入（业务开放项）
+## GOV-20 PR-BIZ-05（FIXED-ON-MAIN，#103）
 
-`fix/phase2-pr05-invoice-reconciliation-finance` 分支存在且领先 origin，覆盖 BIZ-006（发票历史/红冲/跨买家 PDF）、BIZ-015（财务看板/PII/GMV）、BIZ-018 看板部分、BIZ-019 对账游标。**这属于业务修复流，不在本治理分支擅自合并**；登记为待团队确认的独立工作流。
+初始盘点时 `PR-BIZ-05` 尚未合入；交付前同步 `origin/main@3d659e6` 时，PR #103（发票归档、财务隔离和补偿恢复）及 PR #104–#111（持久化基线、`payload_schema_version` 读校验、自提点统计与目录查询去重）已合入主线，OpenAPI Schema 增至 162 个，已通过 `generate_baseline.py` 对齐。
 
 ## GOV-21 LIVE_MODE 下 PII 明文读取默认值（FIXED in BATCH-11）
 

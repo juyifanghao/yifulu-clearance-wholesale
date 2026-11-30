@@ -108,7 +108,7 @@ def main() -> int:
 
     actual = compute()
     if args.write:
-        BASELINE.write_text(json.dumps(actual, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+        BASELINE.write_text(json.dumps(actual, ensure_ascii=False, indent=2) + '\n', encoding='utf-8', newline='\n')
         print(f'Wrote {BASELINE.relative_to(R)}')
         return 0
 
