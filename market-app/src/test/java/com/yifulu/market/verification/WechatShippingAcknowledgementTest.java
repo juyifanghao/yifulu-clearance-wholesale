@@ -374,6 +374,50 @@ class WechatShippingAcknowledgementTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
+    void legacyUnknownNeedsProofOfPartialDeliveryBeforeSendingTheFinalReport(boolean completingRefund) {
+        try (var f = new Fixture()) {
+            var order = f.order(f.offer(1, 1, 8).id(), completingRefund ? 3 : 2);
+            f.paid(order);
+            var legacyParcel = entry(f, f.ship(order, 1));
+            var sibling = entry(f, f.ship(order, 1));
+            insert(f, legacyParcel);
+            var now = f.time.instant();
+            var snapshot = new WechatShippingSync(legacyParcel.id(), 1, legacyParcel.buyerUserId(),
+                    legacyParcel.merchantId(), order.id(), legacyParcel.shipmentId(), legacyParcel.paymentId(),
+                    legacyParcel.transactionId(), 1, "SF", legacyParcel.trackingNo(), "PENDING", 0, "", "",
+                    now.plusSeconds(120), null, now, legacyParcel.payerOpenId(), true);
+            var fields = new LinkedHashMap<>((Map<?, ?>) f.json.parse(f.json.encode(snapshot)));
+            fields.remove("lastUploadAllDelivered");
+            var restored = f.json.decodeSnapshot(f.json.encode(fields), WechatShippingSync.class);
+            f.db.transact(tx -> {
+                tx.save(restored, legacyParcel.version());
+                return null;
+            });
+            var provider = new Provider();
+            var worker = new WechatShippingSyncCases(f.s, provider);
+            f.time.add(120);
+            worker.sweep();
+            insert(f, sibling);
+            if (completingRefund)
+                refundOne(f, order);
+            var unknown = f.get(WechatShippingSync.class, legacyParcel.id());
+            assertTrue(unknown.awaitingVerification());
+            assertEquals(completingRefund ? Boolean.FALSE : null, unknown.lastUploadAllDelivered());
+            worker.sweep();
+            f.time.add(900);
+            worker.sweep();
+            assertEquals(completingRefund ? List.of(false, true) : List.of(false),
+                    provider.uploads.stream().map(WechatShippingPort.UploadCommand::allDelivered).toList());
+            assertEquals("ack-1", f.get(WechatShippingSync.class, sibling.id()).providerTraceId());
+            var result = f.get(WechatShippingSync.class, legacyParcel.id());
+            assertEquals(completingRefund ? "ack-2" : "", result.providerTraceId());
+            assertEquals(completingRefund ? "SYNCED" : "DEAD", result.state());
+            assertEquals(0, worker.sweep().get("synced"));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
     void siblingAcknowledgementReopensOnlyAPreviouslyPartialUnknown(boolean previouslyFinal) {
         try (var f = new Fixture()) {
             var order = f.order(f.offer(1, 1, 5).id(), 2);

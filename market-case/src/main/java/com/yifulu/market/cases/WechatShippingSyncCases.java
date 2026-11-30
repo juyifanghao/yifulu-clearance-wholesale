@@ -299,28 +299,32 @@ public final class WechatShippingSyncCases {
         if (shipments.isEmpty())
             return;
         String outstanding = null;
+        int outstandingCount = 0;
         for (var shipment : shipments) {
             String syncId = WechatShippingSync.idForShipment(shipment.id());
-            var sync = tx.find(WechatShippingSync.class, syncId);
-            if (sync.isEmpty())
-                return;
-            if (!sync.get().state().equals("SYNCED")) {
-                if (outstanding != null)
-                    return; // No parcel can send a final report yet.
+            var sync = tx.find(WechatShippingSync.class, syncId).orElse(null);
+            if (acknowledgedPartial == null && sync != null && sync.hasUnclassifiedAttempt()) {
+                sync = tx.getForUpdate(WechatShippingSync.class, syncId);
+                if (sync.hasUnclassifiedAttempt())
+                    tx.save(sync.recordPartialAttempt(), sync.version());
+            }
+            if (sync == null || !sync.state().equals("SYNCED")) {
+                outstandingCount++;
                 outstanding = syncId;
             }
         }
+        if (outstandingCount > 1)
+            return;
         String target = outstanding;
         if (target == null)
             target = acknowledgedPartial == null
                     ? WechatShippingSync.idForShipment(shipments.get(shipments.size() - 1).id())
                     : acknowledgedPartial.id();
-        var current = tx.getForUpdate(WechatShippingSync.class, target);
+        var current = tx.findForUpdate(WechatShippingSync.class, target).orElse(null);
+        if (current == null)
+            return;
         if (current.awaitingVerification() || current.uploadInProgress()) {
-            // A completing refund proves the previous order was partial even for legacy snapshots.
-            boolean wasPartial = Boolean.FALSE.equals(current.lastUploadAllDelivered())
-                    || current.lastUploadAllDelivered() == null && acknowledgedPartial == null;
-            if (!wasPartial)
+            if (!Boolean.FALSE.equals(current.lastUploadAllDelivered()))
                 return;
             // An active partial will recheck its siblings when its own acknowledgement arrives.
             if (current.uploadInProgress() && acknowledgedPartial != null)

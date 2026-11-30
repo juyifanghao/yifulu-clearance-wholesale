@@ -134,6 +134,18 @@ public record WechatShippingSync(
         return state.equals("DEAD") && lastError.equals(VERIFY_RESULT);
     }
 
+    public boolean hasUnclassifiedAttempt() {
+        return lastUploadAllDelivered == null && (uploadInProgress() || awaitingVerification());
+    }
+
+    /** The order was still partially fulfilled immediately before the completing refund. */
+    public WechatShippingSync recordPartialAttempt() {
+        require(hasUnclassifiedAttempt(), "WECHAT_SHIPPING_NOT_RETRYABLE");
+        return new WechatShippingSync(id, version + 1, buyerUserId, merchantId, orderId, shipmentId, paymentId,
+                transactionId, logisticsType, expressCompany, trackingNo, state, attempts, lastError, providerTraceId,
+                nextAttemptAt, syncedAt, updatedAt, payerOpenId, reportedSplitDelivery, false);
+    }
+
     public WechatShippingSync awaitVerification(Instant now) {
         require(uploadInProgress(), "WECHAT_SHIPPING_NOT_RETRYABLE");
         return new WechatShippingSync(id, version + 1, buyerUserId, merchantId, orderId, shipmentId, paymentId,
