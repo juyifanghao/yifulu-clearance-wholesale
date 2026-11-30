@@ -57,7 +57,7 @@ class FlywayMySqlIT {
         // 1) 存量 V1~V4 数据库自动按 market_schema_history=4 接管，二次迁移幂等无副作用
         try (HikariDataSource existingPool = pool(baseJdbcUrl, user, password)) {
             MigrateResult first = MarketFlywayMigrator.migrate(existingPool, log, "classpath:db/migration");
-            assertEquals("4", first.targetSchemaVersion == null ? "4" : first.targetSchemaVersion);
+            assertEquals("6", first.targetSchemaVersion == null ? "6" : first.targetSchemaVersion);
 
             MigrateResult second = MarketFlywayMigrator.migrate(existingPool, log, "classpath:db/migration");
             assertEquals(0, second.migrationsExecuted);
@@ -88,8 +88,8 @@ class FlywayMySqlIT {
                 // 3) 全新空白库冷启动执行 V1 -> V2 -> V3 -> V4
                 try (HikariDataSource coldPool = pool(prefixUrl + coldDb + querySuffix, user, password)) {
                     MigrateResult coldRes = MarketFlywayMigrator.migrate(coldPool, log, "classpath:db/migration");
-                    assertEquals(4, coldRes.migrationsExecuted);
-                    assertEquals("4", coldRes.targetSchemaVersion);
+                    assertEquals(6, coldRes.migrationsExecuted);
+                    assertEquals("6", coldRes.targetSchemaVersion);
                     assertTrue(columnExists(coldPool, "aggregate_snapshot", "payload_schema_version"));
                     assertTrue(columnExists(coldPool, "aggregate_snapshot", "updated_at_ms"));
                     var uow = new JdbcUnitOfWork(coldPool, new RecordJsonCodec());
@@ -103,8 +103,8 @@ class FlywayMySqlIT {
                     assertFalse(columnExists(v2Pool, "aggregate_snapshot", "payload_schema_version"));
 
                     MigrateResult upgRes = MarketFlywayMigrator.migrate(v2Pool, log, "classpath:db/migration");
-                    assertEquals(2, upgRes.migrationsExecuted);
-                    assertEquals("4", upgRes.targetSchemaVersion);
+                    assertEquals(4, upgRes.migrationsExecuted);
+                    assertEquals("6", upgRes.targetSchemaVersion);
                     assertTrue(columnExists(v2Pool, "aggregate_snapshot", "payload_schema_version"));
                     assertTrue(columnExists(v2Pool, "aggregate_snapshot", "updated_at_ms"));
                 }
@@ -117,8 +117,8 @@ class FlywayMySqlIT {
                     assertFalse(columnExists(v3Pool, "aggregate_snapshot", "updated_at_ms"));
 
                     MigrateResult upgV3Res = MarketFlywayMigrator.migrate(v3Pool, log, "classpath:db/migration");
-                    assertEquals(1, upgV3Res.migrationsExecuted);
-                    assertEquals("4", upgV3Res.targetSchemaVersion);
+                    assertEquals(3, upgV3Res.migrationsExecuted);
+                    assertEquals("6", upgV3Res.targetSchemaVersion);
                     assertTrue(columnExists(v3Pool, "aggregate_snapshot", "updated_at_ms"));
                 }
 
@@ -178,8 +178,8 @@ class FlywayMySqlIT {
                         }
                         MigrateResult healed = MarketFlywayMigrator.migrate(partialV3Pool, log,
                                 "classpath:db/migration");
-                        assertEquals(2, healed.migrationsExecuted);
-                        assertEquals("4", healed.targetSchemaVersion);
+                        assertEquals(4, healed.migrationsExecuted);
+                        assertEquals("6", healed.targetSchemaVersion);
                         assertTrue(columnExists(partialV3Pool, "aggregate_snapshot", "updated_at_ms"));
                     }
 

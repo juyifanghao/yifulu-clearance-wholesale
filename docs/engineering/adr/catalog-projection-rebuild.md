@@ -30,3 +30,14 @@ ON l.aggregate_type='Listing' AND l.aggregate_id=p.listing_id WHERE l.aggregate_
 扩表后用 CatalogProjectionRebuild 的 check 模式逐行比较键、场景、状态、库存、价格、到期、标题、SKU、SPU、类别及销售模式；独立统计 missing、different、orphan。rebuild 后三项都应为零，两次运行的第二次应无修复。通过应用目录及关键词、商家、场景与分页查询核对样本的可见性，暂停/下架/过期商品应按原契约隐藏。核对报告只需计数及待追查的记录标识，勿归档 payload 或密钥。
 
 真实 MySQL 验收以有数据的 V1 为起点；覆盖历史缺省 stockId、同键对照、异键来源更新、目标类型/归属隔离、坏引用回滚、投影漂移与孤儿修复、重复重建。V4 的正常 Listing 并发保护沿用 MySqlVerification.M014。此设计不证明生产库存在异键，也不以本机数据量估算上线窗口。
+
+## 操作入口
+
+使用与待核对库对应版本的应用包。通过现有凭据注入机制提供 JDBC_URL、DB_USER 和 DB_PASSWORD。只读核对可以使用仅有 SELECT 权限的账号。以下命令中替换应用包路径即可。check 有差异时以非零状态退出，rebuild 打印修复前的差异计数。
+
+```sh
+java -Dloader.main=com.yifulu.market.infrastructure.persistence.CatalogProjectionRebuild -cp market-app/target/market-app-2.1.0-candidate.jar org.springframework.boot.loader.launch.PropertiesLauncher check
+java -Dloader.main=com.yifulu.market.infrastructure.persistence.CatalogProjectionRebuild -cp market-app/target/market-app-2.1.0-candidate.jar org.springframework.boot.loader.launch.PropertiesLauncher rebuild
+```
+
+Spring 启动使用 Flyway 自动执行 V5 SQL 与 V6 Java 迁移。只执行 SQL 的部署在 V5 后须显式执行 rebuild 和 check，再启用目录或写流量。Flyway 失败时先核对已应用迁移的校验和与实际结构，修复坏引用须有权威备份或业务凭证。确认只需清理失败的 V6 记录后，对同一迁移位置执行 Flyway repair，再重启迁移。V6 可重复执行。商家状态来自索引元数据。副本验收时用可解密的商家快照独立抽查 ACTIVE 与 SUSPENDED 两组，核对索引状态与实际目录可见性。密文和备份完整性沿用恢复流程。

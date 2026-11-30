@@ -16,6 +16,17 @@ final class IsolatedFulfillmentDatabase {
         void run(Fixture fixture) throws Exception;
     }
     static void verify(Scenario scenario) throws Exception {
+        withSchema(pool -> {
+            MarketFlywayMigrator.migrate(pool, DiagnosticLogPort.NOOP, "classpath:db/migration");
+            try (var fixture = new Fixture(new JdbcUnitOfWork(pool, new RecordJsonCodec()))) {
+                scenario.run(fixture);
+            }
+        });
+    }
+    interface SchemaScenario {
+        void run(HikariDataSource pool) throws Exception;
+    }
+    static void withSchema(SchemaScenario scenario) throws Exception {
         String url = System.getenv("MYSQL_TEST_URL");
         assertEquals("true", System.getenv("ALLOW_TEST_DATABASE"));
         var address = Pattern.compile("^(jdbc:mysql://[^/]+/)[^?]+_test(\\?.*)?$").matcher(url);
@@ -29,10 +40,7 @@ final class IsolatedFulfillmentDatabase {
                 pool.setJdbcUrl(address.group(1) + schema + (address.group(2) == null ? "" : address.group(2)));
                 pool.setUsername(user);
                 pool.setPassword(password);
-                MarketFlywayMigrator.migrate(pool, DiagnosticLogPort.NOOP, "classpath:db/migration");
-                try (var fixture = new Fixture(new JdbcUnitOfWork(pool, new RecordJsonCodec()))) {
-                    scenario.run(fixture);
-                }
+                scenario.run(pool);
             } finally {
                 sql.execute("DROP DATABASE " + schema);
             }
