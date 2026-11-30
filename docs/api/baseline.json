@@ -1,0 +1,15 @@
+{
+  "commands": 80,
+  "commandPaths": 80,
+  "nonCommandPaths": 34,
+  "paths": 114,
+  "schemas": 160,
+  "migrations": [
+    "V1",
+    "V2",
+    "V3",
+    "V4"
+  ],
+  "miniProgramPages": 15,
+  "sdds": 17
+}

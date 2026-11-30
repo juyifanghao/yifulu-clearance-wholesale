@@ -407,6 +407,18 @@ def main() -> int:
     )
     check('HTTP route, actor and response coverage', lambda: check_http_contract_coverage(args.require_results))
     check('OpenAPI commands / paths / SDD registry sync', check_contracts_and_sdd)
+    check(
+        'Documented baseline counts match contracts and app config',
+        lambda: subprocess.run(
+            [sys.executable, str(R / 'tools/generate_baseline.py'), '--check'],
+            cwd=R,
+            check=True,
+            capture_output=True,
+            text=True,
+            encoding='utf-8',
+            errors='replace',
+        ),
+    )
     check('Dockerfile jar matches POM version', check_dockerfile_version)
     check('Git and Docker secret .env.* ignore rules', check_secret_ignore_hygiene)
     check('Production compose.prod.yaml security & secret gates', check_prod_compose_hygiene)

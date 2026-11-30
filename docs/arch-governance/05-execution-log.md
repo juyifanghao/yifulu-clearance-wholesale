@@ -80,3 +80,19 @@
   - `git status`：仅上述文档与 `.gitignore`。
 - **行为变化**：无（仅文档/忽略规则）。
 - **剩余**：机器可读基线工件与“文档计数漂移即失败”的门禁留待 BATCH-05。
+
+### BATCH-05 机器基线工件与漂移门禁（GOV-15/GUARD-07）
+
+- **范围**
+  - `tools/generate_baseline.py`：从 `openapi.json`、`command-registry.json`、`db/migration`、`mini-program/app.json` 计算命令数/路径数/Schema 数/迁移头/小程序页数；`--write` 生成，`--check` 校验。
+  - `docs/api/baseline.json`：生成并入库。
+  - `tools/check_delivery.py`：新增 “Documented baseline counts match contracts and app config”，CI 自动执行。
+  - `README.md`：迁移说明 V1–V3 → V1–V4。
+- **校验范围**：基线 JSON 与真实工件一致；`README.md`、`docs/api/README.md`、`docs/README.md`、`docs/product/00` 的命令/路径/Schema/页面计数与真实值一致。
+- **证据（含反证）**
+  - `python tools/generate_baseline.py --check`：通过。
+  - 将 `baseline.json.commands` 改为 79：`--check` 退出 1，报 `baseline.commands: committed 79 != actual 80`。
+  - 将 `README.md` 的 80 改为 79：`--check` 退出 1，报 `README.md: commands=79 != actual 80`。
+  - 恢复后 `--check` 通过；`python tools/check_delivery.py`：`{"passed": 121, "failed": 0}`。
+- **行为变化**：无（工具/文档）。
+- **剩余**：验证 summary 的 commit/时间/预期 ID 绑定仍待 BATCH-06（GOV-16）。
