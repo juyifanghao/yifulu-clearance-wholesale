@@ -17,11 +17,9 @@ public final class DatabaseRetryableConflict extends BusinessException {
         vendorCode = cause.getErrorCode();
     }
 
-    public void recordTransactionExit(int attempts) {
+    public void recordTransactionExit(int attempts, int cleanupFailures) {
         this.attempts = attempts;
-        // JDBC resources can suppress close failures on the driver error. Rollback and lease
-        // return can suppress on this wrapper. A later receipt lookup is a separate transaction.
-        this.cleanupFailures = getSuppressed().length + getCause().getSuppressed().length;
+        this.cleanupFailures = cleanupFailures;
     }
 
     public String sqlState() {

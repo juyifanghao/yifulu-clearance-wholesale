@@ -82,14 +82,23 @@ public final class JdbcUnitOfWork implements CatalogUnitOfWork {
                     throw new IllegalStateException("Database committed; connection close failed", e);
                 throw sqlError(e, attempt);
             } catch (RuntimeException failure) {
-                if (failure instanceof DatabaseRetryableConflict conflict)
-                    conflict.recordTransactionExit(attempt);
+                int cleanupFailures = recordTransactionExit(failure, attempt);
                 // The lease has been returned here. A close/rollback failure also ends automatic retries.
-                if (!retryDeadlock || failure.getSuppressed().length != 0 || attempt >= MAX_DEADLOCK_RETRIES
+                if (!retryDeadlock || cleanupFailures != 0 || attempt >= MAX_DEADLOCK_RETRIES
                         || !backoffDeadlock(attempt))
                     throw failure;
             }
         }
+    }
+    private static int recordTransactionExit(RuntimeException failure, int attempt) {
+        // Resource close can suppress on the driver cause; rollback and lease return can suppress on the wrapper.
+        int cleanupFailures = 0;
+        var seen = Collections.newSetFromMap(new IdentityHashMap<Throwable, Boolean>());
+        for (Throwable current = failure; current != null && seen.add(current); current = current.getCause())
+            cleanupFailures += current.getSuppressed().length;
+        if (failure instanceof DatabaseRetryableConflict conflict)
+            conflict.recordTransactionExit(attempt, cleanupFailures);
+        return cleanupFailures;
     }
     private static void rollback(Connection connection, Throwable failure) {
         try {
@@ -147,7 +156,7 @@ public final class JdbcUnitOfWork implements CatalogUnitOfWork {
                 }
             }
         } catch (DatabaseRetryableConflict conflict) {
-            conflict.recordTransactionExit(1);
+            recordTransactionExit(conflict, 1);
             throw conflict;
         } catch (SQLException e) {
             throw sqlError(e);
@@ -190,7 +199,7 @@ public final class JdbcUnitOfWork implements CatalogUnitOfWork {
             return constraintConflict("DATABASE_CONSTRAINT_CONFLICT", sqlException);
         if (sqlException.getErrorCode() == 1213 || sqlException.getErrorCode() == 1205) {
             var conflict = new DatabaseRetryableConflict(sqlException);
-            conflict.recordTransactionExit(attempt);
+            recordTransactionExit(conflict, attempt);
             return conflict;
         }
         return new IllegalStateException(

@@ -2,6 +2,7 @@ package com.yifulu.market.infrastructure.persistence;
 
 import com.yifulu.market.infrastructure.json.RecordJsonCodec;
 import com.yifulu.market.types.BusinessException;
+import com.yifulu.market.types.DatabaseRetryableConflict;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -68,6 +69,33 @@ class JdbcTransactionFailureTest {
             verify(connection, never()).commit();
         }
         verify(factory, times(3)).open();
+    }
+
+    @Test
+    void deadlockedQueryWithStatementCloseFailureNeverReplaysOrCommits() throws SQLException {
+        var connection = catalogReadyConnection();
+        var lookup = mock(PreparedStatement.class);
+        when(connection.prepareStatement("SELECT owner_id FROM unique_claim WHERE claim_namespace=? AND claim_key=?"))
+                .thenReturn(lookup);
+        var deadlock = new SQLException("private query", "40001", 1213);
+        var closeFailure = new SQLException("private statement cleanup", "08006");
+        when(lookup.executeQuery()).thenThrow(deadlock);
+        doThrow(closeFailure).when(lookup).close();
+        var calls = new AtomicInteger();
+        var db = new JdbcUnitOfWork(() -> connection, new RecordJsonCodec());
+        var error = assertThrows(DatabaseRetryableConflict.class, () -> db.transact(tx -> {
+            if (calls.incrementAndGet() == 1)
+                tx.claimOwner("ns", "key");
+            return true;
+        }));
+        assertEquals(1, calls.get());
+        assertEquals(1, error.attempts());
+        assertEquals(1, error.cleanupFailures());
+        assertSame(deadlock, error.getCause());
+        assertArrayEquals(new Throwable[]{closeFailure}, deadlock.getSuppressed());
+        verify(connection).rollback();
+        verify(connection).close();
+        verify(connection, never()).commit();
     }
 
     @Test

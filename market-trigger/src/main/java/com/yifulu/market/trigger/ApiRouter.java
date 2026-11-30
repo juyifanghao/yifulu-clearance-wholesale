@@ -857,7 +857,8 @@ public final class ApiRouter {
     }
 
     private void logRejection(BusinessException failure, int status, Map<String, Object> fields) {
-        if (failure instanceof DatabaseRetryableConflict conflict) {
+        var conflict = retryableConflict(failure);
+        if (conflict != null) {
             fields.put("dbSqlState", conflict.sqlState());
             fields.put("dbVendorCode", conflict.vendorCode());
             fields.put("dbAttempts", conflict.attempts());
@@ -868,6 +869,16 @@ public final class ApiRouter {
         } else {
             caseSupport.log.info("http.request", fields);
         }
+    }
+
+    private static DatabaseRetryableConflict retryableConflict(BusinessException failure) {
+        if (failure instanceof DatabaseRetryableConflict conflict)
+            return conflict;
+        // Receipt authorization or fingerprint rejection retains the original write conflict here.
+        for (var suppressed : failure.getSuppressed())
+            if (suppressed instanceof DatabaseRetryableConflict conflict)
+                return conflict;
+        return null;
     }
 
     private static Map<String, Object> requestFields(String requestId, Request r, String actorId, int status,
