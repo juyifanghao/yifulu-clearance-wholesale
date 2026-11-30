@@ -71,7 +71,7 @@ public final class RefundTargetPolicy {
                 postReceipt.put(lineId, requested);
                 continue;
             }
-            historical.requireIdentifiable();
+            historical.requireIdentifiable(shipmentId);
             int fromUnshipped = shipmentId == null ? Math.min(requested, Math.max(0, availableUnshipped)) : 0;
             if (fromUnshipped > 0)
                 unshipped.put(lineId, fromUnshipped);

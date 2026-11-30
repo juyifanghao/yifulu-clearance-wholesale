@@ -7,13 +7,15 @@ import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.domain.trade.model.valobj.RefundBudget;
 import com.yifulu.market.domain.trade.service.RefundFulfillmentAllocation;
 import com.yifulu.market.domain.trade.service.RefundSourceCapacity;
+import com.yifulu.market.types.Codec;
 import java.util.*;
+import com.yifulu.market.domain.shared.ReadRepository;
 import static com.yifulu.market.types.BusinessException.require;
 
 /** Derive only quantities that must belong to a source in every possible allocation. */
 record HistoricalRefundAllocation(RefundFulfillmentAllocation fulfillment, Map<String, Map<String, Integer>> parcels,
         Map<String, RefundBudget.PendingLine> pending) {
-    static HistoricalRefundAllocation plan(TradeOrder order, AfterSalesCase after, List<Shipment> shipments,
+    static HistoricalRefundAllocation plan(ReadRepository tx, Codec codec, TradeOrder order, AfterSalesCase after, List<Shipment> shipments,
             List<AfterSalesCase> active) {
         var unshipped = new TreeMap<String, Integer>();
         var transit = new TreeMap<String, Integer>();
@@ -23,7 +25,7 @@ record HistoricalRefundAllocation(RefundFulfillmentAllocation fulfillment, Map<S
         var pending = new TreeMap<String, RefundBudget.PendingLine>();
         for (var item : after.allocation().quantities().entrySet()) {
             String line = item.getKey();
-            var split = capacity(order, line, shipments, active, after.id()).split(item.getValue());
+            var split = capacity(tx, codec, order, line, shipments, active, after.id()).split(item.getValue());
             split.pending().ifPresent(value -> pending.put(line, value));
             for (var source : split.certain().entrySet()) {
                 String id = source.getKey();
@@ -47,16 +49,22 @@ record HistoricalRefundAllocation(RefundFulfillmentAllocation fulfillment, Map<S
                 parcels, pending);
     }
 
-    static Map<String, Integer> options(TradeOrder order, String line, List<Shipment> shipments,
+    static Map<String, Integer> options(ReadRepository tx, Codec codec, TradeOrder order, String line, List<Shipment> shipments,
             List<AfterSalesCase> active, String caseId) {
         var pending = order.refundBudget().pendingAttribution().getOrDefault(caseId, Map.of()).get(line);
-        return pending == null ? Map.of() : capacity(order, line, shipments, active, caseId).options(pending);
+        return pending == null ? Map.of() : capacity(tx, codec, order, line, shipments, active, caseId).options(pending);
     }
 
     static Map<String, Integer> physical(TradeOrder order, String line, List<Shipment> shipments) {
-        var transit = OrderShipments.refundBalance(order, shipments, line);
-        var parcels = new TreeMap<>(transit.remainingByShipment());
-        if (transit.unassigned() > 0) {
+        var parcels = new TreeMap<String, Integer>();
+        int missing = order.refundBudget().inTransitRefundedQty().getOrDefault(line, 0);
+        for (var shipment : shipments) {
+            int remaining = OrderShipments.outstanding(shipment, line);
+            if (remaining > 0)
+                parcels.put(shipment.id(), remaining);
+            missing -= shipment.inTransitRefunded().getOrDefault(line, 0);
+        }
+        if (missing > 0) {
             int remaining = order.shipped().getOrDefault(line, 0) - order.received().getOrDefault(line, 0)
                     - order.refundBudget().inTransitRefundedQty().getOrDefault(line, 0);
             parcels.replaceAll((id, count) -> Math.min(count, remaining));
@@ -76,13 +84,13 @@ record HistoricalRefundAllocation(RefundFulfillmentAllocation fulfillment, Map<S
 
     /** An unassigned old transit refund consumes one unit across its parcels, just as an
      * active pickup hold consumes one unit across unshipped goods and ready parcels. */
-    static RefundSourceCapacity capacity(TradeOrder order, String line, List<Shipment> shipments,
+    static RefundSourceCapacity capacity(ReadRepository tx, Codec codec, TradeOrder order, String line, List<Shipment> shipments,
             List<AfterSalesCase> active, String caseId) {
         var claims = new ArrayList<RefundBudget.PendingLine>();
-        var transit = OrderShipments.refundBalance(order, shipments, line);
+        var transit = OrderShipments.refundBalance(tx, codec, order, shipments, line);
         var physical = physical(order, line, transit.remainingByShipment());
         if (transit.unassigned() > 0)
-            claims.add(new RefundBudget.PendingLine(transit.unassigned(), transit.remainingByShipment()));
+            claims.add(new RefundBudget.PendingLine(transit.unassigned(), transit.possibleCapacity()));
         var pickup = new TreeMap<>(physical);
         pickup.remove(RefundBudget.RECEIVED);
         for (var other : active) {

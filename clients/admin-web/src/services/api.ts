@@ -219,6 +219,8 @@ const errorMessages: Record<string, string> = {
     "微信支付订单由渠道自动关单核对，无需人工确认未付",
   PAYMENT_ORDER_MISMATCH: "收款单与关联订单不匹配，请刷新后重试",
   WAYBILL_OUTCOME_UNKNOWN: "本次面单可能已签发，请联系物流运营核对原申请。",
+  HISTORICAL_REFUND_CASE_REQUIRED: "请先选择要核实的原退款售后。",
+  HISTORICAL_REFUND_EVIDENCE_REQUIRED: "请同时上传原退款回单和该包裹的承运凭证。",
   HISTORICAL_REFUND_QUANTITY_EXCEEDED: "本次数量超过剩余可核实件数，请刷新订单和包裹。",
   NO_FROZEN_CLEARANCE_ALLOWANCE: "该库存已没有待核实的旧返仓额度。",
   RESERVATION_NOT_ACTIVE: "订单库存锁定已释放或已变更，请刷新后核实",

@@ -222,6 +222,35 @@ class CommandRequestContractTest {
         }
     }
 
+    @Test
+    void parcelAttributionRetainsItsFourFieldReceiptAndBindsAnyAddedProof() {
+        try (var f = new Fixture()) {
+            var history = HistoricalShipmentRefundTest.prepare(f, true);
+            var fields = new LinkedHashMap<String, Object>();
+            fields.put("shipmentId", history.second().id());
+            fields.put("lineId", history.line());
+            fields.put("quantity", 1);
+            fields.put("reason", "核实原单及包裹");
+            var http = new Http(f);
+            String wire = f.json.encode(fields);
+            String key = f.key();
+            String route = "shipment.attributeHistoricalRefund";
+            var result = http.post(route, SUPPORT, key, wire, 200).get("data");
+            String id = f.s.security.hash(SUPPORT.userId() + "\nAttributeHistoricalRefund\n" + key);
+            var receipt = f.get(CommandReceipt.class, id);
+            assertEquals(f.s.security.hash(wire), receipt.fingerprint());
+            fields.put("afterSalesId", null);
+            fields.put("refundReceiptEvidenceId", null);
+            fields.put("carrierEvidenceId", null);
+            assertEquals(result, http.post(route, SUPPORT, key, f.json.encode(fields), 200).get("data"));
+            fields.put("afterSalesId", history.afterId());
+            fields.put("refundReceiptEvidenceId", "another-refund-document");
+            fields.put("carrierEvidenceId", "another-carrier-document");
+            assertEquals("IDEMPOTENCY_CONFLICT", http.post(route, SUPPORT, key, f.json.encode(fields), 409).get("code"));
+            assertEquals(receipt, f.get(CommandReceipt.class, id));
+        }
+    }
+
     record HistoricalRequest(String route, String actor, String key, String wire, String receiptId,
             Map<String, Object> data) {}
 

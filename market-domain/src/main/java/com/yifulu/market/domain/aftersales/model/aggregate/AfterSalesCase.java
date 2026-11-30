@@ -11,7 +11,35 @@ public record AfterSalesCase(String id, long version, String ownerId, String mer
         RefundBudget.Allocation allocation, String reason, List<String> evidenceIds,
         String state, String decisionReason, String returnCarrier, String returnTracking,
         Instant createdAt, Instant reviewDeadline, List<TimelineEntry> timeline,
-        RefundTarget refundTarget, boolean legacyRestockSource) implements Aggregate {
+        RefundTarget refundTarget, boolean legacyRestockSource, ParcelRefundFact parcelRefundFact,
+        Map<String, Map<String, Integer>> reviewedParcels) implements Aggregate {
+    /** Scope observed under the order lock at settlement. A missing fact denotes an older writer. */
+    public record ParcelRefundFact(Instant occurredAt, Map<String, Integer> inTransit,
+            Map<String, Set<String>> outstandingByLine, Set<String> unordered,
+            Map<String, Map<String, Integer>> bookedByParcel) {
+        public ParcelRefundFact {
+            Objects.requireNonNull(occurredAt);
+            unordered = Set.copyOf(unordered);
+            bookedByParcel = immutableQuantities(bookedByParcel);
+            inTransit = Map.copyOf(inTransit);
+            var lines = new TreeMap<String, Set<String>>();
+            outstandingByLine.forEach((line, ids) -> lines.put(line, Set.copyOf(ids)));
+            outstandingByLine = Map.copyOf(lines);
+        }
+        public ParcelRefundFact attributed(String line, String parcel, int quantity) {
+            var next = new TreeMap<>(inTransit);
+            next.merge(line, quantity, Math::addExact);
+            return new ParcelRefundFact(occurredAt, next, outstandingByLine, unordered,
+                    addParcel(bookedByParcel, parcel, line, quantity));
+        }
+    }
+    public AfterSalesCase(String id, long version, String ownerId, String merchantId, String orderId, String type,
+            RefundBudget.Allocation allocation, String reason, List<String> evidenceIds, String state,
+            String decisionReason, String returnCarrier, String returnTracking, Instant createdAt, Instant reviewDeadline,
+            List<TimelineEntry> timeline, RefundTarget refundTarget, boolean legacyRestockSource) {
+        this(id, version, ownerId, merchantId, orderId, type, allocation, reason, evidenceIds, state, decisionReason,
+                returnCarrier, returnTracking, createdAt, reviewDeadline, timeline, refundTarget, legacyRestockSource, null, Map.of());
+    }
     public AfterSalesCase(String id, long version, String ownerId, String merchantId, String orderId, String type,
             RefundBudget.Allocation allocation, String reason, List<String> evidenceIds, String state,
             String decisionReason, String returnCarrier, String returnTracking, Instant createdAt,
@@ -49,7 +77,28 @@ public record AfterSalesCase(String id, long version, String ownerId, String mer
             note = note == null ? "" : note;
         }
     }
+    private static Map<String, Map<String, Integer>> immutableQuantities(Map<String, Map<String, Integer>> values) {
+        var result = new TreeMap<String, Map<String, Integer>>();
+        if (values != null)
+            values.forEach((parcel, lines) -> result.put(parcel, Map.copyOf(lines)));
+        return Map.copyOf(result);
+    }
+    private static Map<String, Map<String, Integer>> addParcel(Map<String, Map<String, Integer>> prior,
+            String parcel, String line, int quantity) {
+        var result = new TreeMap<>(prior);
+        var lines = new TreeMap<>(prior.getOrDefault(parcel, Map.of()));
+        lines.merge(line, Checks.qty(quantity), Math::addExact);
+        result.put(parcel, lines);
+        return result;
+    }
+    public AfterSalesCase reviewHistoricalParcel(String parcel, String line, int quantity) {
+        require(state.equals("REFUNDED"), "INVALID_AFTERSALES_STATE");
+        return new AfterSalesCase(id, version + 1, ownerId, merchantId, orderId, type, allocation, reason, evidenceIds,
+                state, decisionReason, returnCarrier, returnTracking, createdAt, reviewDeadline, timeline,
+                refundTarget, legacyRestockSource, parcelRefundFact, addParcel(reviewedParcels, parcel, line, quantity));
+    }
     public AfterSalesCase {
+        reviewedParcels = immutableQuantities(reviewedParcels);
         require(Set.of("REFUND_ONLY", "RETURN_REFUND").contains(type), "INVALID_AFTERSALES_TYPE");
         Checks.text(reason, "AFTERSALES_REASON", 1000);
         evidenceIds = List.copyOf(evidenceIds);
@@ -74,7 +123,7 @@ public record AfterSalesCase(String id, long version, String ownerId, String mer
     private AfterSalesCase copy(String status, String note, String carrier, String tracking, Instant deadline,
             TimelineEntry entry) {
         return new AfterSalesCase(id, version + 1, ownerId, merchantId, orderId, type, allocation, reason, evidenceIds,
-                status, note, carrier, tracking, createdAt, deadline, append(entry), refundTarget, legacyRestockSource);
+                status, note, carrier, tracking, createdAt, deadline, append(entry), refundTarget, legacyRestockSource, parcelRefundFact, reviewedParcels);
     }
     public AfterSalesCase review(boolean approved, String note, Instant appealDeadline) {
         return review(approved, note, appealDeadline, null);
@@ -152,6 +201,12 @@ public record AfterSalesCase(String id, long version, String ownerId, String mer
         require(state.equals("REFUNDED") && type.equals("REFUND_ONLY") && refundTarget == null,
                 "INVALID_AFTERSALES_STATE");
         return copy(state, decisionReason, returnCarrier, returnTracking, reviewDeadline, entry);
+    }
+    public AfterSalesCase withParcelRefundFact(ParcelRefundFact fact) {
+        require(state.equals("REFUNDED"), "INVALID_AFTERSALES_STATE");
+        return new AfterSalesCase(id, version, ownerId, merchantId, orderId, type, allocation, reason, evidenceIds,
+                state, decisionReason, returnCarrier, returnTracking, createdAt, reviewDeadline, timeline,
+                refundTarget, legacyRestockSource, fact, reviewedParcels);
     }
     public AfterSalesCase refunded() {
         return refunded(null);

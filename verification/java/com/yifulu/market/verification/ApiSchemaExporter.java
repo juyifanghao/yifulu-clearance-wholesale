@@ -107,6 +107,8 @@ public final class ApiSchemaExporter {
             return true;
         return switch (schemaName) {
             case "CommandsRecordLegacyStocktake" -> field.equals("units");
+            case "CommandsAttributeHistoricalRefund" ->
+                Set.of("afterSalesId", "refundReceiptEvidenceId", "carrierEvidenceId").contains(field);
             case "CommandsMerchantReview" -> field.equals("sellerType");
             case "CommandsPickupPointCreate" -> field.equals("businessHours");
             case "CommandsPickupPointUpdate" -> field.equals("businessHours") || field.equals("enabled");

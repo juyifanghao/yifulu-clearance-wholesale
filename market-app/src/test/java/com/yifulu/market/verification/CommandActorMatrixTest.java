@@ -624,8 +624,44 @@ class CommandActorMatrixTest {
     void historicalRefundAttribution() {
         try (var s = new Scenario()) {
             var history = HistoricalShipmentRefundTest.prepare(s.f, true);
+            var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+            for (var entry : Map.of("platform", SUPPORT, "buyer", BUYER, "merchant", SELLER).entrySet()) {
+                var query = Map.of("scope", entry.getKey(), "view", "aftersales", "merchantId", history.order().merchantId(),
+                        "orderId", history.order().id(), "enrich", "true");
+                var response = s.router.handle(s.as(new Request("GET", "/api/query", query, Map.of(), "", "local"),
+                        entry.getValue()));
+                assertEquals(200, response.status());
+                var row = mapper.valueToTree(s.f.json.parse(new String(response.body(), StandardCharsets.UTF_8)))
+                        .required("data").required("items").required(0);
+                assertEquals(history.afterId(), row.required("id").textValue());
+                assertFalse(row.has("parcelRefundFact"));
+                assertFalse(row.has("reviewedParcels"));
+                if (entry.getValue().equals(SUPPORT)) {
+                    assertEquals(1, row.required("_historicalShipmentOptions").required(history.line())
+                            .required(history.second().id()).intValue());
+                } else {
+                    assertFalse(row.has("_historicalShipmentOptions"));
+                    assertFalse(row.has("_historicalShipmentEvidenceOptions"));
+                }
+            }
             s.write(SUPPORT, "shipment.attributeHistoricalRefund",
                     new AttributeHistoricalRefund(history.second().id(), history.line(), 1, "核对原始单据"),
+                    Map.of("orderId", history.order().id(), "inTransitRefunded", Map.of(history.line(), 1)),
+                    "FORBIDDEN");
+            s.revokeAndCheck();
+        }
+    }
+
+    @Test
+    void historicalRefundAttributionWithIndependentEvidence() {
+        try (var s = new Scenario()) {
+            var history = HistoricalShipmentRefundTest.prepare(s.f, true);
+            HistoricalShipmentRefundTest.removeCaseFields(s.f, history, "refundTarget", "parcelRefundFact");
+            String receipt = LegacyClearanceRestockTest.photo(s.f, 90);
+            String waybill = LegacyClearanceRestockTest.photo(s.f, 91);
+            var command = new AttributeHistoricalRefund(history.second().id(), history.line(), 1,
+                    "逐项核对原退款回单与包裹运单", history.afterId(), receipt, waybill);
+            s.write(SUPPORT, "shipment.attributeHistoricalRefund", command,
                     Map.of("orderId", history.order().id(), "inTransitRefunded", Map.of(history.line(), 1)),
                     "FORBIDDEN");
             s.revokeAndCheck();

@@ -5,6 +5,7 @@ import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch;
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
+import com.yifulu.market.domain.aftersales.model.valobj.TransitRefundBalance;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
@@ -440,12 +441,15 @@ public final class ResourceQueryService {
         var orders = tx.findAll(TradeOrder.class, orderIds);
         var refunds = tx.findAll(RefundOrder.class, refundIds);
         var shipmentsByOrder = new HashMap<String, List<Shipment>>();
+        var parcelOptionsByOrder = new HashMap<String, Map<String, TransitRefundBalance>>();
         var openCasesByOrder = new HashMap<String, List<AfterSalesCase>>();
         var canSeeRawOrderByMerchant = new HashMap<String, Boolean>();
         var stockReviewById = new HashMap<String, Map<String, Object>>();
         var enriched = new ArrayList<Object>(cases.size());
         for (var as : cases) {
             var row = recordToMap(as);
+            row.remove("parcelRefundFact");
+            row.remove("reviewedParcels");
             var order = orders.get(as.orderId());
             var options = new TreeMap<String, Map<String, Integer>>();
             boolean independentReviewer = platform && order != null
@@ -460,9 +464,36 @@ public final class ResourceQueryService {
                 var active = openCasesByOrder.computeIfAbsent(order.id(),
                         id -> AfterSalesCases.listOpenCasesForOrder(tx, sourceOrder));
                 for (String line : order.refundBudget().pendingAttribution().get(as.id()).keySet())
-                    options.put(line, HistoricalRefundAllocation.options(order, line, shipments, active, as.id()));
+                    options.put(line, HistoricalRefundAllocation.options(tx, caseSupport.codec, order, line, shipments, active, as.id()));
             }
             row.put("_refundSourceOptions", options);
+            if (independentReviewer && !order.refundBudget().inTransitRefundedQty().isEmpty()) {
+                var sourceOrder = order;
+                var balances = parcelOptionsByOrder.computeIfAbsent(order.id(), ignored -> {
+                    var shipments = shipmentsByOrder.computeIfAbsent(sourceOrder.id(),
+                            id -> OrderShipments.list(tx, sourceOrder));
+                    var byLine = new TreeMap<String, TransitRefundBalance>();
+                    for (String line : sourceOrder.refundBudget().inTransitRefundedQty().keySet())
+                        byLine.put(line, OrderShipments.refundBalance(tx, caseSupport.codec, sourceOrder, shipments, line));
+                    return byLine;
+                });
+                var proven = new TreeMap<String, Map<String, Integer>>();
+                var documents = new TreeMap<String, Map<String, Integer>>();
+                balances.forEach((line, balance) -> {
+                    if (balance.possible().containsKey(as.id())) {
+                        var allowed = balance.proven().getOrDefault(as.id(), Map.of());
+                        proven.put(line, allowed);
+                        var uncertain = new TreeMap<>(balance.possible().get(as.id()));
+                        uncertain.keySet().removeAll(allowed.keySet());
+                        if (!uncertain.isEmpty())
+                            documents.put(line, uncertain);
+                    } else if (balance.unknown() && as.allocation().quantities().containsKey(line)) {
+                        proven.put(line, Map.of());
+                    }
+                });
+                row.put("_historicalShipmentOptions", proven);
+                row.put("_historicalShipmentEvidenceOptions", documents);
+            }
             if (independentReviewer && as.legacyRestockSource() && order.scene().equals("CLEARANCE")) {
                 var reviews = new TreeMap<String, Map<String, Object>>();
                 for (String lineId : as.allocation().quantities().keySet()) {

@@ -119,7 +119,26 @@ public final class ScalarRequests {
         }
     }
 
-    public record AttributeHistoricalRefund(String shipmentId, String lineId, int quantity, String reason) {}
+    public record AttributeHistoricalRefund(String shipmentId, String lineId, int quantity, String reason,
+            String afterSalesId, String refundReceiptEvidenceId, String carrierEvidenceId) {
+        public AttributeHistoricalRefund(String shipmentId, String lineId, int quantity, String reason) {
+            this(shipmentId, lineId, quantity, reason, null, null, null);
+        }
+        public Object fingerprintFields() {
+            var fields = new java.util.TreeMap<String, Object>();
+            fields.put("shipmentId", shipmentId);
+            fields.put("lineId", lineId);
+            fields.put("quantity", quantity);
+            fields.put("reason", reason);
+            if (afterSalesId != null)
+                fields.put("afterSalesId", afterSalesId);
+            if (refundReceiptEvidenceId != null)
+                fields.put("refundReceiptEvidenceId", refundReceiptEvidenceId);
+            if (carrierEvidenceId != null)
+                fields.put("carrierEvidenceId", carrierEvidenceId);
+            return fields;
+        }
+    }
     public record AttributeRefundSource(String afterSalesId, String lineId, String source, int quantity,
             String evidenceId, String reason) {}
 

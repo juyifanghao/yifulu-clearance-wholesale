@@ -95,6 +95,8 @@ python tools/check_command_http_matrix.py --reports market-app/target/surefire-r
 
 ### 其他载荷
 
+独立运营以平台权限查询售后详情并请求 `enrich=true` 时，`_historicalShipmentOptions` 按订单行返回可核实归属的包裹及数量。`_historicalShipmentEvidenceOptions` 列出缺少时间顺序证据、需要原退款回单和承运凭证的候选。买家及商家售后视图均省略这两个字段。包裹归属写响应与重放返回同一包裹投影，内部退款事实、候选快照及核对凭证保存在服务端。
+
 旧清仓盘点的订单清单仅供持有 `platform.aftersales.decide`、与原售后买卖双方独立的运营人员使用。平台售后查询指定 `enrich=true` 时，`_legacyStockReviews` 按售后行返回库存 ID、版本、在库及预占数量、可核实额度、是否需要实盘和待核订单 ID。买家及商家售后列表不包含此字段。盘点照片、实物标签和判定依据不进入库存命令响应。
 
 运营先在原售后页通过 `inventory.recordLegacyStocktake` 登记仓内实盘总数，再通过 `inventory.verifyLegacyFulfillment` 核实已有订单的实物。两个命令均要求当前库存版本、运营本人上传的售后凭证、核实理由和幂等键。仍有可核实的旧额度时，`inventory.verifyLegacyRestockUnit` 继续按原售后行、件序号及实物标签办理。

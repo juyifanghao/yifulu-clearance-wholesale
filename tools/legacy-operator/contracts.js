@@ -2736,6 +2736,14 @@ window.MARKET_CONTRACTS = {
     "CommandsAttributeHistoricalRefund": {
       "additionalProperties": false,
       "properties": {
+        "afterSalesId": {
+          "nullable": true,
+          "type": "string"
+        },
+        "carrierEvidenceId": {
+          "nullable": true,
+          "type": "string"
+        },
         "lineId": {
           "type": "string"
         },
@@ -2744,6 +2752,10 @@ window.MARKET_CONTRACTS = {
           "type": "integer"
         },
         "reason": {
+          "type": "string"
+        },
+        "refundReceiptEvidenceId": {
+          "nullable": true,
           "type": "string"
         },
         "shipmentId": {
@@ -5091,6 +5103,26 @@ window.MARKET_CONTRACTS = {
     "EnrichedAFTER_SALESStaff": {
       "additionalProperties": false,
       "properties": {
+        "_historicalShipmentEvidenceOptions": {
+          "additionalProperties": {
+            "additionalProperties": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": "object"
+          },
+          "type": "object"
+        },
+        "_historicalShipmentOptions": {
+          "additionalProperties": {
+            "additionalProperties": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": "object"
+          },
+          "type": "object"
+        },
         "_legacyStockReviews": {
           "additionalProperties": {
             "additionalProperties": false,

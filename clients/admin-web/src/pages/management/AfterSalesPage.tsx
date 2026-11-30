@@ -546,7 +546,7 @@ export function AfterSalesPage({
                 <div key={activeCase.id}>
                   <RefundSourceReview orderId={activeCase.order} afterSalesId={activeCase.id}
                     evidenceIds={activeCase.evidenceIds ?? []} />
-                  <HistoricalRefundAttribution orderId={activeCase.order} />
+                  <HistoricalRefundAttribution orderId={activeCase.order} afterSalesId={activeCase.id} />
                 </div>
             )}
 

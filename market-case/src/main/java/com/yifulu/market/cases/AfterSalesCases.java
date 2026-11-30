@@ -58,7 +58,7 @@ public final class AfterSalesCases {
                             : List.<Shipment>of();
                     var balances = new TreeMap<String, TransitRefundBalance>();
                     for (String lineId : command.quantities().keySet())
-                        balances.put(lineId, OrderShipments.refundBalance(order, shipments, lineId));
+                        balances.put(lineId, OrderShipments.refundBalance(tx, caseSupport.codec, order, shipments, lineId));
                     var target = RefundTargetPolicy.reserve(order, active, balances, command.quantities(),
                             command.type(),
                             command.refundPool(), command.shipmentId());
@@ -433,7 +433,7 @@ public final class AfterSalesCases {
             if (after.type().equals("REFUND_ONLY")) {
                 var target = after.refundTarget();
                 if (target == null) {
-                    var historical = HistoricalRefundAllocation.plan(order, after, OrderShipments.list(tx, order),
+                    var historical = HistoricalRefundAllocation.plan(tx, caseSupport.codec, order, after, OrderShipments.list(tx, order),
                             listOpenCasesForOrder(tx, order));
                     fulfillment = historical.fulfillment();
                     pending = historical.pending();
@@ -462,6 +462,10 @@ public final class AfterSalesCases {
                     }
                 }
             }
+            var parcelFact = order.delivery().method() == DeliveryMethod.SHIP && after.type().equals("REFUND_ONLY")
+                    ? OrderShipments.captureRefundFact(tx, order, after, effectiveRefundedAt,
+                            fulfillment.inTransitByLine(), pending.keySet(), byShipment)
+                    : null;
             var budget = order.refundBudget().confirm(after.allocation(), fulfillment.unshippedByLine(),
                     fulfillment.inTransitByLine()).withPending(after.id(), pending);
             for (var parcel : byShipment.entrySet()) {
@@ -485,7 +489,7 @@ public final class AfterSalesCases {
             var entry = new AfterSalesCase.TimelineEntry(caseSupport.now(), recordingActor.userId(),
                     recordingActor.userId().startsWith("system") ? "SYSTEM" : "PLATFORM", "REFUND_CONFIRMED",
                     "REFUNDED", external);
-            tx.save(after.refunded(entry), after.version());
+            tx.save(after.refunded(entry).withParcelRefundFact(parcelFact), after.version());
         } else {
             var budget = order.refundBudget();
             var allocation = new RefundBudget.Allocation(budget.heldQty(), budget.heldCents(), budget.freightHeld());
@@ -537,7 +541,7 @@ public final class AfterSalesCases {
                     boolean parcel = !RefundBudget.RECEIVED.equals(source) && !RefundBudget.UNSHIPPED.equals(source);
                     boolean pickup = parcel && order.delivery().method() == DeliveryMethod.PICKUP;
                     var shipments = OrderShipments.list(tx, order);
-                    var options = HistoricalRefundAllocation.options(order, line, shipments,
+                    var options = HistoricalRefundAllocation.options(tx, caseSupport.codec, order, line, shipments,
                             listOpenCasesForOrder(tx, order), after.id());
                     require(quantity <= options.getOrDefault(source, 0), "HISTORICAL_REFUND_QUANTITY_EXCEEDED");
                     var budget = order.refundBudget().attribute(after.id(), line, source, quantity, pickup,
@@ -561,6 +565,8 @@ public final class AfterSalesCases {
                     WechatShippingSyncCases.refreshLastShipmentAfterRefund(tx, order, updated, caseSupport.now());
                     var revised = after.attributeRefund(new AfterSalesCase.TimelineEntry(caseSupport.now(),
                             operator.userId(), "PLATFORM", "REFUND_SOURCE_ATTRIBUTED", after.state(), "已核实履约归属"));
+                    if (parcel && !pickup && after.parcelRefundFact() != null)
+                        revised = revised.withParcelRefundFact(after.parcelRefundFact().attributed(line, source, quantity));
                     tx.save(revised, after.version());
                     caseSupport.recordReview(tx, operator, after.merchantId(), "AfterSalesCase", after.id(),
                             revised.version(), "REFUND_SOURCE_ATTRIBUTED", reason, command);
@@ -610,7 +616,7 @@ public final class AfterSalesCases {
         var active = listOpenCasesForOrder(tx, order);
         var capacities = new TreeMap<String, RefundSourceCapacity>();
         reserved.keySet().forEach(line -> capacities.put(line,
-                HistoricalRefundAllocation.capacity(order, line, shipments, active, after.id())));
+                HistoricalRefundAllocation.capacity(tx, caseSupport.codec, order, line, shipments, active, after.id())));
         return RefundFulfillmentAllocation.forReservedPreReceipt(order, reserved, ready, capacities);
     }
 

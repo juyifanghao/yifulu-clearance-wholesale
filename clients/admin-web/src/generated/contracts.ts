@@ -573,9 +573,12 @@ export interface CommandsAppointmentReply {
 }
 
 export interface CommandsAttributeHistoricalRefund {
+  afterSalesId?: string | null;
+  carrierEvidenceId?: string | null;
   lineId: string;
   quantity: number;
   reason: string;
+  refundReceiptEvidenceId?: string | null;
   shipmentId: string;
 }
 
@@ -1197,6 +1200,8 @@ export interface EnrichedAFTER_SALESBuyer {
 }
 
 export interface EnrichedAFTER_SALESStaff {
+  _historicalShipmentEvidenceOptions?: Record<string, Record<string, number>>;
+  _historicalShipmentOptions?: Record<string, Record<string, number>>;
   _legacyStockReviews?: Record<string, { "countRequired"?: boolean; "onHand"?: number; "pendingOrders"?: Array<string>; "releaseLimit"?: number; "reserved"?: number; "stockId"?: string; "version"?: number }>;
   _order?: FinanceOrderResponseDTO | null;
   _refund?: CommandResponsesRefundOrder | null;
