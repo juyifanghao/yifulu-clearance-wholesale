@@ -179,9 +179,10 @@ final class ApiSchemaDocs {
         s("RefundBudgetResponseDTO", "订单退款预算守恒账本", "按订单行与运费维度实时记录申请冻结中及已退金额/件数，严防并发或分批超额退款。");
         s("TradeOrderResponseDTO", "买家交易订单详情响应", "买家视角完整交易订单（含订单状态、支付状态、行级已发/已收件数及退款预算）。",
                 "state",
-                "交易订单主状态：`PENDING_PAYMENT`（待支付）、`CLOSING`（超时关单核实中）、`PAID`（已付款履约中）、`COMPLETED`（已完成）或 `CANCELLED`（已取消关闭）。");
+                "交易订单主状态：`PENDING_PAYMENT`（待支付）、`CLOSING`（超时关单核实中）、`ACTIVE`（已付款履约中）、`COMPLETED`（已完成）、`CANCELLED`（已取消关闭）或 `PAYMENT_EXCEPTION`（迟到收款待冲正）。");
         s("FinanceOrderResponseDTO", "商家/平台财务交易订单响应", "商家工作台与平台财务/运营视角的交易订单详情（含代发行供应商字段与脱敏控制）。",
-                "state", "交易订单主状态：`PENDING_PAYMENT`、`CLOSING`、`PAID`、`COMPLETED` 或 `CANCELLED`。");
+                "state",
+                "交易订单主状态：`PENDING_PAYMENT`、`CLOSING`、`ACTIVE`、`COMPLETED`、`CANCELLED` 或 `PAYMENT_EXCEPTION`。");
 
         s("CommandResponsesAfterSalesCase", "售后与争议单响应", "记录售后类型、申请原因、行级退货退款分摊、退货物流单号及全流程审批时间线。",
                 "state",
@@ -207,27 +208,27 @@ final class ApiSchemaDocs {
         s("CommandResponsesListing", "目录商品挂牌记录响应", "连接清仓批次或批发商品与公开目录的发布审核及库存关联聚合。",
                 "state", "挂牌生命周期状态：`PENDING_REVIEW`（待平台审核）、`PUBLISHED`（已审核上架可售）、`REJECTED`（审核驳回）或 `SUSPENDED`（已下架）。");
         s("CommandResponsesMerchant", "入驻商家主体档案响应", "商家的法定名称、营业资质引用、卖家身份、准入状态、收款主体及成员角色映射。",
-                "state", "商家经营状态：`PENDING_REVIEW`（待准入审核）、`ACTIVE`（正常经营）、`REJECTED`（准入驳回）或 `SUSPENDED`（暂停经营）。");
+                "state", "商家经营状态：`APPLIED`（待准入审核）、`ACTIVE`（正常经营）、`REJECTED`（准入驳回）或 `SUSPENDED`（暂停经营）。");
         s("CommandResponsesMixedBatchPolicy", "店铺批发混批门槛策略响应", "定义同店混批组的门槛类型（件数/金额分）、最低达标值及是否豁免单品起订量。");
         s("CommandResponsesPaymentOrder", "交易支付指令单响应", "记录订单支付渠道、应付金额分、渠道交易流水号、付款时间及水单核验时限。",
-                "state", "支付单状态：`PENDING`（待支付/待核验）、`SUCCEEDED`（确认实收成功）、`CLOSED`（确认未付已关闭）或 `LATE_PAID`（关单后迟到收款待冲正）。");
+                "state", "支付单状态：`PENDING`（待支付/待核验）、`SUCCEEDED`（确认实收成功）或 `CLOSED`（确认未付关闭或关单后迟到收款留痕）。");
         s("CommandResponsesPaymentVoucher", "对公银行转账水单凭证响应", "记录买家提交的银行回单图片凭证列表、汇款附言、财务核验人及核验状态。",
-                "state", "银行水单状态：`SUBMITTED`（待财务核验）、`APPROVED`（核验实收通过）或 `REJECTED`（核实未到账驳回）。");
+                "state", "银行水单状态：`SUBMITTED`（待财务核验）、`APPROVED`（核验实收通过）、`REJECTED`（核实未到账驳回）或 `CLOSED`（随支付单关闭）。");
         s("CommandResponsesPickupPoint", "商家线下门店自提网点响应", "门店自提网点的名称、详细地址、联系电话、营业时间与启用状态。");
         s("CommandResponsesQuotation", "清仓议价报价单响应", "记录清仓询价件数、商家签发总价分、有效期、关联成单号及议价状态。",
                 "state",
-                "议价单状态：`REQUESTED`（待商家报价）、`ISSUED`（商家已报价待买家确认）、`ACCEPTED`（买家已接受可转单）、`ORDERED`（已生成订单）或 `WITHDRAWN`（已撤回关闭）。");
+                "议价单状态：`REQUESTED`（待商家报价）、`ISSUED`（商家已报价待买家确认）、`ACCEPTED`（买家已接受可转单）、`CONSUMED`（已生成正式订单）或 `WITHDRAWN`（已撤回关闭）。");
         s("CommandResponsesReconciliation", "资金流水窗口对账报告响应", "记录对账商家、账期起止、渠道、比对收退款笔数、平账状态及逐条差异说明。",
-                "status", "对账结果状态：`MATCHED`（账实完全一致）或 `MISMATCHED`（存在金额、笔数或状态差异）。");
+                "status", "对账结果状态：`MATCHED`（账实完全一致）或 `MISMATCH_DETECTED`（存在金额、笔数或状态差异）。");
         s("CommandResponsesRefundOrder", "订单退款单响应", "记录售后或迟到冲正退款金额分、发起人、独立复核授权人、结算渠道及渠道退款状态。",
                 "state",
-                "退款单状态：`PENDING`（待独立财务复核执行）、`EXECUTING`（渠道退款受理处理中）、`UNKNOWN`（渠道网络异常待查单核实）、`ABNORMAL`（原路退款异常待线下收口）、`SUCCEEDED`（退款确认到账）或 `CANCELLED`（未执行已取消）。");
+                "退款单状态：`REQUESTED`（待独立财务复核执行）、`EXECUTING`（渠道退款受理处理中）、`UNKNOWN`（渠道网络异常待查单核实）、`ABNORMAL`（原路退款异常待线下收口）、`SUCCEEDED`（退款确认到账）或 `CANCELLED`（未执行已取消）。");
         s("CommandResponsesRoleBinding", "用户角色授权绑定响应", "记录用户在平台或指定商家作用域下绑定的角色 ID 及启用状态。");
         s("CommandResponsesRoleDefinition", "自定义角色定义响应", "记录角色编码、中文名称、所属作用域类型及包含的受控权限码集合。",
                 "code", "角色在所属作用域内的唯一标识编码。");
         s("CommandResponsesShipment", "发货包裹与自提单响应", "记录快递包裹或门店自提单的各行发货件数、累计签收件数、运单号及改单留痕。",
                 "state",
-                "包裹履约状态：`SHIPPED`（快递已发出在途）、`READY_FOR_PICKUP`（门店已备货待自提）、`PARTIALLY_RECEIVED`（部分签收）、`RECEIVED`（已全部签收/自提核销）或 `CANCELLED`（待提全额退款已取消）。");
+                "包裹履约状态：`SHIPPED`（快递已发出在途）、`READY`（门店已备货待自提）、`PARTIALLY_RECEIVED`（部分签收）、`RECEIVED`（已全部签收/自提核销）或 `CANCELLED`（待提全额退款已取消）。");
         s("CommandResponsesStorefront", "商家公开店铺主页配置响应", "商家的店铺名称、Logo 凭证、简介、客服电话及默认自提地址。");
         s("CommandResponsesSupplier", "合作代发供应商档案响应", "商家名下代发供应商的基础联系资料、启用状态、门户成员及 API 密钥展示前缀（不含明文与哈希）。",
                 "state", "合作供应商状态：`ACTIVE`（正常启用）或 `DISABLED`（已停用）。");
@@ -235,7 +236,8 @@ final class ApiSchemaDocs {
         s("CommandResponsesTimelineEntry", "售后审批与流转时间线节点", "按时间顺序记录售后单每次操作的角色、操作人、动作编码、目标状态与备注。");
         s("CommandResponsesUserAccount", "平台用户账号信息响应", "用户账号唯一 ID、登录名、启用状态及持有的平台级内置角色集合。");
         s("CommandResponsesWechatShippingSync", "微信支付发货信息同步单响应", "跟踪微信支付订单包裹上传微信发货管理接口的状态、重试次数、追踪号及错误信息。",
-                "state", "微信发货同步状态：`PENDING`（待上传或等待退避重试）、`SYNCED`（已成功同步至微信）或 `FAILED`（达到重试上限待人工排查重投）。");
+                "state",
+                "微信发货同步状态：`PENDING`（待上传或退避重试）、`SYNCED`（已成功同步）、`FAILED`（暂态失败待重试）、`DEAD`（重试耗尽待人工核查）、`SKIPPED_NON_WECHAT` 或 `SKIPPED_NOT_CONFIGURED`。");
         s("CommandResponsesWholesaleOffer", "批发商品（SKU）详情响应", "批发商品的 SPU/SKU、阶梯价、起订步长、规格字典、图文详情及仓配代发配置。");
 
         s("ReadResponsesAuditEntry", "不可篡改操作审计日志条目", "每次写命令在事务内原子落库的审计记录，含命令名、操作人、目标聚合与幂等键摘要。");
@@ -338,7 +340,7 @@ final class ApiSchemaDocs {
         // 2. 金额与计价字段（全部明确注明：人民币整数分）
         f("amountCents", "业务发生金额（单位：人民币整数分，大于 0）。");
         f("priceCents", "商品基准销售价格（单位：人民币整数分；整批清仓为整批一口价，按件清仓或批发为单件价）。");
-        f("unitOrLotPriceCents", "清仓商品价格（单位：人民币整数分；`saleMode=LOT` 时为整批打包总价，`UNIT` 时为单件清仓价）。");
+        f("unitOrLotPriceCents", "清仓商品价格（单位：人民币整数分；`saleMode=TAKE_ALL` 时为整批打包总价，`PIECE` 时为单件清仓价）。");
         f("unitPriceCents", "命中的单件成交批发价或阶梯单价（单位：人民币整数分）。");
         f("goodsCents", "不含运费的商品货款金额（单位：人民币整数分）。");
         f("goodsTotalCents", "清仓议价单核定的商品货款总价（单位：人民币整数分，不含运费）。");
@@ -425,7 +427,7 @@ final class ApiSchemaDocs {
         f("confirmation", "高危自助注销确认字符串，必须精确传入 `DELETE`。");
         f("enabled", "资源或账号当前是否处于启用状态（`true` 启用，`false` 停用）。");
         f("owner", "当前登录用户是否为该商家的创建者/主账号（`ownerId`）。");
-        f("platformRoles", "用户持有的平台级内置角色编码列表（如 `ADMIN`、`MERCHANT_REVIEWER`、`FINANCE_OFFICER`）。");
+        f("platformRoles", "用户持有的平台级内置角色编码列表（如 `ADMIN`、`REVIEWER`、`FINANCE`、`SUPPORT`）。");
         f("roles", "用户在目标作用域下被授予的预设角色编码集合。");
         f("permissions", "经实时聚合计算出的细粒度受控权限码集合（均源自 `PermissionCatalog`，如 `merchant.order.ship`）。");
         f("scopeType", "角色或授权绑定的作用域层级：`PLATFORM`（全平台级）或 `MERCHANT`（单商家租户级）。");
@@ -468,7 +470,7 @@ final class ApiSchemaDocs {
         f("images", "商品实拍展示图片凭证 ID 列表（按展示顺序排列，首张作为主图）。");
         f("specs", "批发商品的规格属性键值对字典（如 `{\"颜色\": \"藏青\", \"尺码\": \"XXL\"}`）。");
         f("tiers", "按采购数量递增排列的批发阶梯单价档位列表。");
-        f("saleMode", "清仓批次销售模式：`LOT`（整批不可拆一口价打包销售）或 `UNIT`（按单件拆零销售）。");
+        f("saleMode", "清仓批次销售模式：`TAKE_ALL`（整批不可拆一口价打包销售）或 `PIECE`（按单件拆零销售）。");
         f("negotiable", "清仓批次是否允许买家发起线上议价询单（`true` 允许议价，`false` 仅按标价直购）。");
         f("assets", "企业清仓批次内包含的实物资产清单列表。");
         f("assetRef", "清仓批次内单类资产的内部台账编号或序列号标识。");
@@ -522,7 +524,7 @@ final class ApiSchemaDocs {
         f("previousTrackingNo", "运单更正前原录入的快递运单号（未更正过为空字符串）。");
         f("trackingCorrectionCount", "当前包裹已执行的运单号更正次数（上限为 `1` 次）。");
         f("trackingSource",
-                "运单号录入来源标识（如 `MANUAL` 商家手工录入、`WAYBILL` 电子面单取号、`SUPPLIER_PORTAL` 供应商门户、`SUPPLIER_API` 外部 ERP 回调）。");
+                "运单号录入来源标识（`OPS_MANUAL` 商家手工录入、`E_WAYBILL` 电子面单取号、`SUPPLIER_PORTAL` 供应商门户、`SUPPLIER_API` 外部 ERP 回调）。");
         f("externalShipmentNo", "合作供应商外部 ERP 系统传入的唯一发货单号，用于回调接口幂等去重。");
         f("trackingSummary", "供应商代发对账行汇总的关联运单号与物流状态简述。");
         f("provider", "当前实际响应请求的物流轨迹或电子面单外部适配器标识（如 `HTTP_JSON`、`SIMULATOR`）。");
@@ -531,12 +533,13 @@ final class ApiSchemaDocs {
         f("location", "物流轨迹节点所在的城市或分拨网点名称。");
         f("time", "物流轨迹节点在承运商侧记录的发生时间字符串。");
 
-        f("paymentState", "交易订单的资金支付与退款汇总状态：`UNPAID`（未付）、`PAID`（已实付）、`PARTIALLY_REFUNDED`（部分退款）或 `REFUNDED`（已全额退款）。");
+        f("paymentState",
+                "交易订单的收款状态：`UNPAID`（未付）、`PAID`（已实付）、`CAPTURED_EXCEPTION`（关单后迟到收款待冲正）或 `REFUNDED_EXCEPTION`（迟到收款已全额冲正退回）。");
         f("outcome", "非生产沙箱模拟触发的微信支付结果编码（`SUCCESS`、`FAIL` 或 `CLOSED`）。");
         f("units", "历史清仓实物盘点时逐件登记的关联历史售后返仓单件核实明细列表（可选）。");
         f("originalUnits", "历史清仓实物盘点时登记的原始批次找回件入库凭据与来源核定明细列表（可选）。");
         f("channel", "资金支付或对账渠道：`WECHAT`（微信支付）、`BANK`（对公银行转账）或仅限非生产验证的 `TEST`。");
-        f("settlementChannel", "退款单实际执行的资金结算通道（如 `WECHAT` 原路退回、`BANK` 银行转账或 `OFFLINE_ABNORMAL_RESOLUTION` 异常线下打款）。");
+        f("settlementChannel", "退款单实际执行的资金结算通道（`WECHAT` 原路退回、`BANK` 银行转账/异常线下收口或仅测试环境的 `TEST`）。");
         f("providerTradeNo", "支付渠道（微信支付 `transaction_id` 或银行/测试通道）返回的唯一外部实收交易流水号。");
         f("providerRefundNo", "微信支付或银行返回的唯一外部退款流水号。");
         f("providerStatus", "外部支付渠道最近一次返回或回调的原始退款状态标识（如 `PROCESSING`、`SUCCESS`、`ABNORMAL`、`CLOSED`）。");
@@ -557,7 +560,7 @@ final class ApiSchemaDocs {
         f("allocation", "售后单在各订单行及运费上冻结/核定的退款件数与金额分摊对象。");
         f("timeline", "售后单从发起、初审、申诉、退货、验货到完结的不可篡改操作时间线列表。");
         f("legacyRestockSource", "历史清仓售后单经平台仲裁核定的库存来源类型标记。");
-        f("source", "核定历史清仓售后退款来源时指定的来源池编码（如 `UNSHIPPED` 或 `RETURNED_GOODS`）。");
+        f("source", "核定历史清仓售后退款来源时指定的来源池编码（`UNSHIPPED` 未发退回、`RECEIVED` 已收货退回或具体在途包裹 `shipmentId`）。");
 
         f("timeStamp", "微信小程序调起支付的秒级时间戳字符串。");
         f("nonceStr", "微信小程序调起支付的随机字符串。");
@@ -571,7 +574,7 @@ final class ApiSchemaDocs {
         f("lastError", "最近一次同步微信发货信息失败时的错误摘要（成功时为空字符串）。");
         f("attempts", "异步投递或微信发货同步累计已尝试执行的次数。");
 
-        f("invoiceType", "发票种类：`VAT_NORMAL`（增值税电子普通发票）或 `VAT_SPECIAL`（增值税电子专用发票）。");
+        f("invoiceType", "发票种类：`NORMAL`（增值税电子普通发票）或 `SPECIAL`（增值税电子专用发票）。");
         f("buyerKind", "购方抬头主体类型：`ENTERPRISE`（企业/单位，必填税号）或 `PERSONAL`（个人）。");
         f("taxId", "购方纳税人识别号（统一社会信用代码，企业开票必填）。");
         f("email", "接收电子发票 PDF 交付通知的电子邮箱地址。");
@@ -620,7 +623,7 @@ final class ApiSchemaDocs {
         f("payload", "发件箱事件的最小化路由载荷字典（仅投影脱敏后的必要键如 `ownerId`）。");
         f("snapshotJson", "审核发生瞬间固化的目标聚合受控字段 JSON 字符串快照。");
         f("purpose",
-                "上传业务凭证的受控用途分类（`QUALIFICATION`/`PRODUCT`/`PAYMENT_VOUCHER`/`AFTERSALES`/`INVOICE`/`WAREHOUSE_RECEIPT`）。");
+                "上传业务凭证的受控用途分类（`QUALIFICATION`/`PRODUCT`/`PAYMENT`/`AFTERSALES`/`INVOICE`/`WAREHOUSE_RECEIPT`）。");
         f("mediaType", "上传凭证文件的标准 MIME 类型（`image/jpeg`、`image/png` 或 `application/pdf`）。");
         f("base64", "待上传文件原始字节的标准 Base64 编码字符串（不含 `data:...;base64,` 前缀）。");
         f("sizeBytes", "已存储凭证文件的精确字节大小。");
@@ -742,7 +745,7 @@ final class ApiSchemaDocs {
         f("remainingStaleKey", "本批执行后库内剩余使用旧版本密钥加密的敏感记录条数。");
 
         // /api/dashboard 与对账报表专用字段
-        f("window", "当前看板统计采用的时间窗口标识（`7d`、`30d` 或 `all`）。");
+        f("window", "当前看板统计采用的时间窗口标识（`24h`、`7d`、`30d` 或 `all`）。");
         f("metricDefinitions", "看板各项金额与订单统计指标的计算口径文字说明字典。");
         f("paidByDay", "按上海时区自然日（`YYYY-MM-DD`）分桶统计的成交订单笔数与实付 GMV 字典。");
         f("ordersByState", "按订单当前生命周期状态分组统计的订单笔数字典。");
@@ -756,7 +759,7 @@ final class ApiSchemaDocs {
         f("pendingRefunds", "当前尚未完结（待双人复核执行或渠道处理中）的退款单笔数。");
         f("pendingInvoices", "当前待开具蓝票、待红字冲销及待核实红冲金额的发票单总笔数。");
         f("pendingRedFlushVerifications", "其中属于历史红冲记录待财务核实红冲金额是否足额的发票单笔数。");
-        f("reconciliationMismatches", "统计窗口内最新对账报告仍处于差异未平账（`MISMATCHED`）的对账单数量。");
+        f("reconciliationMismatches", "统计窗口内最新对账报告仍处于差异未平账（`MISMATCH_DETECTED`）的对账单数量。");
         f("pendingMerchantReviews", "当前等待平台审核员处理的商家入驻申请笔数。");
         f("activeMerchants", "当前处于 `ACTIVE` 正常经营状态的入驻商家总数。");
         f("suspendedMerchants", "当前处于 `SUSPENDED` 暂停经营状态的商家数量。");

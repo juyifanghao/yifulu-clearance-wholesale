@@ -1,4 +1,4 @@
-# API 契约与接口文档治理规范（OpenAPI 3.0.3 → Apifox 自动同步）
+# API 契约与接口文档治理规范（OpenAPI 3.0.3 → Apifox 同步与验收边界）
 
 本仓库所有 HTTP 接口文档与客户端类型契约均以 **Java 真实路由与 Record 模型为唯一结构权威**，辅以验证层文档目录自动导出，**严禁在 Apifox 手工改名、移动文件夹或手改 `docs/api/openapi.json`**。
 
@@ -12,9 +12,10 @@
 | **业务目录分类覆盖率（`tags` + `x-apifox-folder`）** | 70.2%（80 / 114 仅英文前缀） | **100%（114 / 114）** | 统一映射至 `01`～`17` 业务子域及多级子目录 |
 | **接口详细业务说明覆盖率（`description`）** | 0.9%（1 / 114） | **100%（114 / 114）** | 强制包含业务语义、鉴权作用域、幂等规则、前置约束与响应说明 |
 | **模型及字段中文说明覆盖率** | 0.0%（0 / 1,162） | **100%（162 模型 + 全量属性 + 全量内联响应与参数）** | 内置反敷衍（Anti-Slop）校验，金额字段强制注明“分”单位 |
+| **OpenAPI 3.0.3 `$ref` 标准兼容性** | 存在 `$ref` 同级属性被忽略风险 | **100% 零 `$ref` 同级扩展违规** | 引用字段统一使用标准 `allOf: [{ $ref: ... }]` 承载 `description` 与 `nullable` |
 | **枚举业务语义覆盖率** | 0.0%（0 / 4） | **100%（4 / 4）** | 同时输出 Markdown 说明与原生 `x-apifox-enum` 标签 |
-| **标准错误响应契约与错误码矩阵** | 仅一行纯文本说明 | **100%（114 / 114）** | 全部声明真实 `{requestId, code, message}` Schema 与错误码表 |
-| **客户端生成物兼容性** | 基线 | **100% 零破坏** | `contracts.ts` 与小程序 `commands.js` 保持完全兼容 |
+| **错误码源码绑定与 HTTP 状态码校验** | 仅一行纯文本说明 | **100%（114 接口错误表逐行绑定 Java 源码与 `ApiRouter.status`）** | 编造错误码或写错 HTTP 状态码立即阻断 CI |
+| **客户端生成物兼容性** | 基线 | **100% 零破坏** | `contracts.ts`、小程序 `commands.js` 与 `legacy-operator` 完全兼容 |
 
 ---
 
@@ -26,16 +27,16 @@ CommandCatalog (80 个写命令) + ApiRouter / SpecialContract / ReadContracts (
 ApiDocumentationCatalog / ApiOperationDocs / ApiSchemaDocs (业务中文语义、目录、约束、错误码、字段字典)
         │
         ▼  运行 python tools/verify.py
-ApiSchemaExporter ──► docs/api/openapi.json (OpenAPI 3.0.3，含 x-apifox-folder / x-apifox-enum)
+ApiSchemaExporter ──► docs/api/openapi.json (严格兼容 OpenAPI 3.0.3，含 x-apifox-folder / x-apifox-enum)
                   ──► docs/api/command-registry.json
                   ──► tools/generate_client_contracts.py ──► Web TS / 小程序 JS / Legacy 契约
-                  ──► tools/check_api_docs.py + ApiDocumentationGateTest (CI 防退化质量门禁)
+                  ──► tools/check_response_coverage.py (保留 properties 下的真实 title/description 字段结构比对)
+                  ──► tools/check_api_docs.py + ApiDocumentationGateTest (jsonschema 完整校验 + 负向防退化门禁)
 ```
 
 - **零生产运行时污染**：所有文档元数据类均位于 `verification/java/com/yifulu/market/verification/`，不进入生产 Spring Boot jar 的业务执行链路，也不引入 Swagger/SpringDoc 等额外运行时依赖。
-- **双向强校验**：
-  1. 新增写命令、专用路由、DTO Record、模型字段、枚举常量或查询参数若未补充文档，`python tools/verify.py` 立即报错阻断并指出具体缺失键；
-  2. 删除或重命名已有路由/模型/字段后若遗留陈旧文档条目，导出器同样立即报错阻断。
+- **OpenAPI 3.0.3 `$ref` 标准兼容**：根据 OpenAPI 3.0.3 规范，Reference Object（`{ "$ref": "..." }`）同级附加的 `description` 或 `nullable` 会被标准解析器忽略。因此，导出器对需要附加说明或可空语义的引用字段统一输出标准 `allOf: [{ "$ref": "#/components/schemas/..." }]` 组合结构，并由 `check_api_docs.py` 全树扫描确保零 `$ref` 同级键残留。
+- **示例边界说明**：契约中内置的请求/响应示例已通过 `jsonschema`（含 `oneOf`/`allOf`/`nullable`/范围/正则/`date-time`）及请求 DTO 真实 `RecordJsonCodec` 构造反序列化校验，用于证明**契约结构与值对象规则一致**，但不等同于线上真实业务流量的端到端抓包录制。
 
 ---
 
@@ -65,20 +66,31 @@ ApiSchemaExporter ──► docs/api/openapi.json (OpenAPI 3.0.3，含 x-apifox-
 
 ---
 
-## 4. Apifox 导入与 GitHub 自动同步配置指南
+## 4. Apifox 导入、持续同步方式与运行前置条件
 
-1. 在 Apifox 项目中进入 **项目设置 → 自动导入（或手动导入）→ OpenAPI / Swagger**。
-2. 数据源指向仓库主分支中的 `docs/api/openapi.json`（GitHub 原始文件 URL 或仓库集成）。
-3. **关键导入选项**：
-   - **接口目录生成规则**：选择按 **`x-apifox-folder`（优先）/ 标签（Tags）** 生成多级目录；
-   - **匹配相同接口标准**：选择 **相同 `Method + Path`**（或 `operationId`）；
-   - **已存在接口处理策略**：选择 **覆盖模式（或以代码契约为准更新名称、目录、参数与返回模型）**，确保后端每次合入 `main` 后 Apifox 自动无损刷新。
+### 4.1 关键导入规则配置
+
+在 Apifox 项目中进入 **项目设置 → 导入数据 / 自动导入 → OpenAPI / Swagger**：
+
+- **接口目录生成规则**：选择按 **`x-apifox-folder`（优先）/ 标签（Tags）** 生成多级目录；
+- **匹配相同接口标准**：选择 **相同 `Method + Path`**（或稳定 `operationId`）；
+- **已存在接口处理策略**：选择 **覆盖模式（以代码导出契约为准更新名称、目录、参数与返回模型）**。
+
+### 4.2 同步通道限制与私有仓库注意事项
+
+1. **Apifox 内置定时导入的宿主限制**：Apifox 默认的 URL 定时导入任务依赖**保持开启状态的 Apifox 桌面客户端**，或额外部署 **Apifox Self-Hosted Runner（自托管 Runner）**；若无人开启桌面端且未部署 Runner，定时任务不会在后台自动触发。
+2. **GitHub 私有仓库鉴权限制**：若代码仓库为 GitHub Private 仓库，直接粘贴 `raw.githubusercontent.com` 裸链接会因未鉴权而拉取失败。私有仓库应采用以下任一受控方案：
+   - **推荐方案（CI 主动推送）**：在合并至 `main` 的 CI 流水线中通过 Apifox OpenAPI 导入接口（携带受控 `APIFOX_ACCESS_TOKEN` Secret）主动推送 `docs/api/openapi.json`，不依赖桌面客户端常驻；
+   - **备选方案**：在内网部署 Apifox Self-Hosted Runner 并挂载只读 GitHub Deploy Key / Fine-grained PAT 拉取主分支契约文件。
+3. **待人工实机验收项（未伪造已完成证据）**：
+   - 将最新 `docs/api/openapi.json` 实际导入团队 Apifox 项目，人工抽检多级目录、`allOf` 引用字段中文说明与 `x-apifox-enum` 渲染效果；
+   - 在 Apifox 中配置本地/测试/预发环境变量、`Bearer` 登录前置脚本与核心交易链路自动化测试集。
 
 ---
 
 ## 5. 新增或变更接口时的开发者维护清单
 
-1. 在 `ApiOperationDocs.java` 中为新增命令或路由补充中文 `summary`、所属 `F01`–`F17` 目录、鉴权、业务约束与常见错误码；
+1. 在 `ApiOperationDocs.java` 中为新增命令或路由补充中文 `summary`、所属 `F01`–`F17` 目录、鉴权、业务约束与真实源码业务错误码；
 2. 在 `ApiSchemaDocs.java` 中为新增请求/响应 Record 补充模型中文 `title`、`description`，并为新增字段补充具体业务含义（金额字段必须写明**人民币整数分**，禁止写 `xxx字段`）；
 3. 执行以下命令一键重新生成并跑通防退化门禁：
 

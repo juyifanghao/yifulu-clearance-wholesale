@@ -58,8 +58,9 @@ final class ApiOperationDocs {
             Map<String, Object> respEx) {
         var mergedErrors = new ArrayList<String>();
         mergedErrors.add("UNAUTHORIZED");
-        mergedErrors.add("IDEMPOTENCY_KEY_REQUIRED");
+        mergedErrors.add("INVALID_IDEMPOTENCY_KEY");
         mergedErrors.add("IDEMPOTENCY_CONFLICT");
+        mergedErrors.add("DATABASE_RETRYABLE_CONFLICT");
         for (String e : errors) {
             if (!mergedErrors.contains(e)) {
                 mergedErrors.add(e);
@@ -132,8 +133,8 @@ final class ApiOperationDocs {
                 "使用新独立微信小程序前端获取的临时登录凭证 `code` 换取平台会话令牌，自动关联或创建买家账号并记录微信 OpenID（用于后续微信支付与发货信息同步）。",
                 "公开接口（免 Bearer 令牌，服务端向微信网关核验 code）", List.of(),
                 "微信临时 `code` 为一次性凭证，不可重放。",
-                List.of("必须使用新独立小程序 AppID 产生的有效 `code`。", "微信登录通道未启用时返回 `503 PAYMENT_CHANNEL_NOT_ENABLED` 或通道未配置错误。"),
-                List.of("UNAUTHORIZED", "PAYMENT_CHANNEL_NOT_ENABLED", "INVALID_REQUEST"),
+                List.of("必须使用新独立小程序 AppID 产生的有效 `code`。", "微信登录通道未配置时返回 `503 WECHAT_PAY_NOT_CONFIGURED`。"),
+                List.of("UNAUTHORIZED", "WECHAT_PAY_NOT_CONFIGURED", "INVALID_REQUEST"),
                 "返回绑定微信身份的用户 ID、平台角色列表与会话令牌。",
                 Map.of("code", "081aBcDe2fGhIj4kLmNo6pQrSt8uVwXy"),
                 null);
@@ -177,7 +178,7 @@ final class ApiOperationDocs {
                 "需要有效 Bearer 会话令牌", List.of(),
                 List.of("必须先通过 `evidence.upload`（用途 `QUALIFICATION`）上传资质文件并引用该凭证 ID。", "在 Mode-A 自营试点阶段受允许入驻模式门禁约束。"),
                 List.of("FORBIDDEN", "INVALID_REQUEST", "VERSION_CONFLICT"),
-                "返回处于待审核（`PENDING_REVIEW`）状态的商家档案。",
+                "返回处于待准入审核（`APPLIED`）状态的商家档案。",
                 Map.of("legalName", "广州易富路服饰有限公司", "categories", List.of("APPAREL"), "qualificationRef",
                         "evi_qual_001"),
                 null);
@@ -186,14 +187,15 @@ final class ApiOperationDocs {
                 "入驻申请被驳回后，商家主账号更新经营类目或营业资质凭证并重新发起准入审核。",
                 "需要有效 Bearer 会话令牌（仅限该商家主账号 `ownerId`）", List.of(),
                 List.of("仅处于已驳回状态的商家档案允许重新提交。", "更新后的资质凭证必须归属当前申请人。"),
-                List.of("FORBIDDEN", "NOT_FOUND", "INVALID_STATE_TRANSITION", "INVALID_REQUEST"),
-                "返回重新进入待审核状态的商家档案。");
+                List.of("FORBIDDEN", "NOT_FOUND", "INVALID_MERCHANT_STATE", "INVALID_REQUEST"),
+                "返回重新进入待准入审核（`APPLIED`）状态的商家档案。");
 
         cmdEx("merchant.review", "平台审核商家入驻申请", F02 + "/商家准入",
                 "平台商家审核员独立审查入驻资质，决定通过或驳回，并在通过时核定合法收款主体标识（`payeeRef`）与卖家身份类型（自营/工厂/普通商行）。",
                 "需要平台权限且须满足利益冲突回避（审核人不得为申请人本人或该商家成员）", List.of("platform.merchant.review"),
                 List.of("审核人不能自审本人提交或本人任职的商家申请。", "通过时核定的 `sellerType` 必须符合当前运行环境允许的卖家类型列表。"),
-                List.of("FORBIDDEN", "NOT_FOUND", "INVALID_STATE_TRANSITION", "INVALID_REQUEST"),
+                List.of("FORBIDDEN", "SELF_APPROVAL_FORBIDDEN", "NOT_FOUND", "INVALID_MERCHANT_STATE",
+                        "INVALID_REQUEST"),
                 "返回更新为已启用（`ACTIVE`）或已驳回（`REJECTED`）的商家档案。",
                 Map.of("merchantId", "mer_001", "approve", true, "payeeRef", "COMPANY_MAIN_BANK", "reason",
                         "营业执照与对公账户核验一致", "sellerType", "SELF_OPERATED"),
@@ -203,21 +205,21 @@ final class ApiOperationDocs {
                 "平台审核员变更已入驻商家的卖家标签（`SELF_OPERATED` 自营 / `FACTORY` 源头工厂 / `MERCHANT` 实力商行），并同步刷新公开店铺与目录投影。",
                 "需要平台商家审核权限（独立于目标商家）", List.of("platform.merchant.review"),
                 List.of("变更原因必填并写入不可篡改的审核记录快照。", "受当前站点配置的 `ALLOWED_SELLER_TYPES` 约束。"),
-                List.of("FORBIDDEN", "NOT_FOUND", "INVALID_REQUEST"),
+                List.of("FORBIDDEN", "SELF_APPROVAL_FORBIDDEN", "NOT_FOUND", "INVALID_REQUEST"),
                 "返回更新卖家类型后的商家档案。");
 
         cmd("merchant.suspend", "暂停商家经营资格", F02 + "/商家治理",
                 "平台风控或运营人员暂停违规或资质到期商家的经营资格，阻断新增挂牌上架与新订单交易。",
                 "需要平台商家审核权限", List.of("platform.merchant.review"),
                 List.of("暂停后已有在途已付订单仍须按履约与售后规则完结，不会静默抹除历史责任。"),
-                List.of("FORBIDDEN", "NOT_FOUND", "INVALID_STATE_TRANSITION"),
+                List.of("FORBIDDEN", "NOT_FOUND", "INVALID_MERCHANT_STATE"),
                 "返回已暂停（`SUSPENDED`）状态的商家档案。");
 
         cmd("merchant.restore", "恢复已暂停商家经营资格", F02 + "/商家治理",
                 "商家完成整改复核后，由平台审核员恢复其正常经营状态。",
                 "需要平台商家审核权限", List.of("platform.merchant.review"),
                 List.of("仅处于暂停状态的商家可恢复，且必须填写恢复原因留痕。"),
-                List.of("FORBIDDEN", "NOT_FOUND", "INVALID_STATE_TRANSITION"),
+                List.of("FORBIDDEN", "NOT_FOUND", "INVALID_MERCHANT_STATE"),
                 "返回恢复为正常（`ACTIVE`）状态的商家档案。");
 
         cmd("merchant.storefront", "保存商家店铺主页配置", F02 + "/店铺与自提网点",
@@ -258,7 +260,7 @@ final class ApiOperationDocs {
                 "平台角色需 `ADMIN`；商家角色需对应商家的 `merchant.staff.manage` 且不得超出自身持有权限",
                 List.of("ADMIN", "merchant.staff.manage"),
                 List.of("权限码必须全部来自服务端 `PermissionCatalog` 白名单，且前缀必须与 `scopeType` 一致（防止跨作用域提权）。"),
-                List.of("FORBIDDEN", "UNIQUE_CLAIM_CONFLICT", "INVALID_REQUEST"),
+                List.of("FORBIDDEN", "PRIVILEGE_ESCALATION_FORBIDDEN", "ROLE_CODE_CONFLICT", "INVALID_REQUEST"),
                 "返回新建的角色定义（`RoleDefinition`）。");
 
         cmd("role.update", "更新自定义角色权限或启用状态", F03 + "/角色定义",
@@ -306,7 +308,7 @@ final class ApiOperationDocs {
                 "清仓挂牌需 `merchant.clearance.edit`；批发挂牌需 `merchant.wholesale.edit`",
                 List.of("merchant.clearance.edit", "merchant.wholesale.edit"),
                 List.of("所属商家必须处于正常经营状态，且关联库存或批次未失效。"),
-                List.of("FORBIDDEN", "NOT_FOUND", "INVALID_STATE_TRANSITION"),
+                List.of("FORBIDDEN", "NOT_FOUND", "MERCHANT_NOT_ACTIVE", "INVALID_LISTING_STATE"),
                 "返回处于待审核（`PENDING_REVIEW`）状态的目录挂牌记录（`Listing`）。");
 
         cmdEx("listing.review", "平台独立审核商品挂牌", F04 + "/商品审核与上下架",
@@ -317,7 +319,8 @@ final class ApiOperationDocs {
                         "`expectedContentVersion` 必须等于挂牌当前内容版本，防止审核期间商家改价或盘点找回件导致“审旧上新”。",
                         "存在来源未明待成色复审找回件的清仓挂牌必须人工核实披露后方可批准。",
                         "审核当时的完整商品与供应商成本快照将固化写入 `ReviewRecord`。"),
-                List.of("FORBIDDEN", "NOT_FOUND", "VERSION_CONFLICT", "INVALID_STATE_TRANSITION"),
+                List.of("FORBIDDEN", "SELF_APPROVAL_FORBIDDEN", "NOT_FOUND", "CONTENT_VERSION_CONFLICT",
+                        "INVALID_LISTING_STATE"),
                 "返回更新为已发布（`PUBLISHED`）或已驳回（`REJECTED`）的挂牌记录，并同步公开检索投影。",
                 Map.of("listingId", "lst_ws_001", "approve", true, "expectedContentVersion", 1, "reason",
                         "阶梯价与实拍图合规，准予上架"),
@@ -328,7 +331,7 @@ final class ApiOperationDocs {
                 "所属场景商家编辑权限或平台 `platform.catalog.manage`",
                 List.of("merchant.clearance.edit", "merchant.wholesale.edit", "platform.catalog.manage"),
                 List.of("下架原因必填；下架后买家进货车中对应条目将标记为不可结算，但历史已购买家仍可通过订单快照访问商品图片。"),
-                List.of("FORBIDDEN", "NOT_FOUND", "INVALID_STATE_TRANSITION"),
+                List.of("FORBIDDEN", "NOT_FOUND", "INVALID_LISTING_STATE"),
                 "返回已下架（`SUSPENDED`）的挂牌记录。");
     }
 
@@ -399,9 +402,10 @@ final class ApiOperationDocs {
     // ==================== 06 企业清仓 ====================
     private static void registerF06Clearance() {
         cmd("clearance.create", "创建企业清仓批次并初始化挂牌", F06 + "/清仓批次管理",
-                "商家创建整批打包（`LOT`）或按件拆零（`UNIT`）的企业尾货/资产清仓批次，强制录入成色、瑕疵、所在地、交接与售后条款等结构化披露清单。",
+                "商家创建整批打包（`TAKE_ALL`）或按件拆零（`PIECE`）的企业尾货/资产清仓批次，强制录入成色、瑕疵、所在地、交接与售后条款等结构化披露清单。",
                 "需要目标商家的清仓创建权限", List.of("merchant.clearance.create"),
-                List.of("整批销售（`LOT`）在库存上固定表现为 1 个不可拆分批次销售单位，总价即为整批一口价，绝不重复乘以内部资产台数。", "必须包含至少 1 条资产清单明细与至少 1 张实拍凭证图片。"),
+                List.of("整批销售（`TAKE_ALL`）在库存上固定表现为 1 个不可拆分批次销售单位，总价即为整批一口价，绝不重复乘以内部资产台数。",
+                        "必须包含至少 1 条资产清单明细与至少 1 张实拍凭证图片。"),
                 List.of("FORBIDDEN", "INVALID_REQUEST"),
                 "返回新建的清仓批次聚合（`ClearanceLot`）。");
 
@@ -415,36 +419,37 @@ final class ApiOperationDocs {
         cmd("quotation.request", "买家发起清仓批次议价询单", F06 + "/清仓议价",
                 "针对开启可议价（`negotiable=true`）的已上架清仓批次，采购买家提交期望采购数量与议价留言。",
                 "需要有效 Bearer 会话令牌（买方不可为该批次所属商家成员）", List.of(),
-                List.of("整批（`LOT`）清仓询价数量固定为 `1`。", "仅已发布且未过期的可议价清仓批次允许发起询价。"),
-                List.of("FORBIDDEN", "NOT_FOUND", "INVALID_STATE_TRANSITION", "INVALID_REQUEST"),
+                List.of("整批（`TAKE_ALL`）清仓询价数量固定为 `1`。", "仅已发布且未过期的可议价清仓批次允许发起询价。"),
+                List.of("FORBIDDEN", "SELF_APPROVAL_FORBIDDEN", "NOT_FOUND", "OUT_OF_STOCK", "INVALID_REQUEST"),
                 "返回处于待商家报价（`REQUESTED`）状态的议价单（`Quotation`）。");
 
         cmd("quotation.issue", "商家回复并签发清仓正式报价", F06 + "/清仓议价",
                 "商家针对买家的清仓询价单给出正式货款总价（整数分）与报价截止有效期，绑定当前清仓批次版本。",
                 "需要批次所属商家的报价回复权限", List.of("merchant.quote.reply"),
                 List.of("签发报价本身不预占库存；买家接受报价并通过 `checkout.preview` -> `order.place` 成单时才原子预占库存。"),
-                List.of("FORBIDDEN", "NOT_FOUND", "INVALID_STATE_TRANSITION", "INVALID_REQUEST"),
+                List.of("FORBIDDEN", "NOT_FOUND", "INVALID_QUOTE_STATE", "INVALID_REQUEST"),
                 "返回已签发报价（`ISSUED`）状态的议价单。");
 
         cmd("quotation.accept", "买家确认接受商家清仓报价", F06 + "/清仓议价",
                 "买家在报价有效期内确认接受商家签发的清仓报价，确认后可携带 `quotationId` 发起结算预览与下单。",
                 "需要有效 Bearer 会话令牌（仅限询价买家本人）", List.of(),
                 List.of("已过期或已撤回的报价单无法接受，返回状态或过期错误。"),
-                List.of("FORBIDDEN", "NOT_FOUND", "QUOTE_EXPIRED_REPREVIEW_REQUIRED", "INVALID_STATE_TRANSITION"),
+                List.of("FORBIDDEN", "NOT_FOUND", "QUOTE_EXPIRED_OR_UNAVAILABLE", "CONTENT_VERSION_CONFLICT",
+                        "INVALID_QUOTE_STATE"),
                 "返回已接受（`ACCEPTED`）状态的议价单。");
 
         cmd("quotation.withdraw", "撤回清仓议价或报价单", F06 + "/清仓议价",
                 "询价买家本人或所属商家报价员在报价尚未转成正式订单前主动关闭撤回该议价单。",
                 "询价单所有者本人或所属商家 `merchant.quote.reply`", List.of("merchant.quote.reply"),
-                List.of("已关联生成正式交易订单的报价单不可撤回。"),
-                List.of("FORBIDDEN", "NOT_FOUND", "INVALID_STATE_TRANSITION"),
+                List.of("已关联生成正式交易订单（`CONSUMED`）的报价单不可撤回。"),
+                List.of("FORBIDDEN", "NOT_FOUND", "INVALID_QUOTE_STATE"),
                 "返回已撤回关闭（`WITHDRAWN`）状态的议价单。");
 
         cmd("appointment.request", "买家申请清仓现场看货预约", F06 + "/现场看货预约",
                 "大宗清仓采购前，买家针对已发布清仓批次提交期望看货时间与联络说明，申请到仓/到店实地验看尾货实物。",
                 "需要有效 Bearer 会话令牌", List.of(),
                 List.of("预约看货仅作为线下验货协同记录，不锁定线上清仓批次库存。"),
-                List.of("FORBIDDEN", "NOT_FOUND", "INVALID_REQUEST"),
+                List.of("FORBIDDEN", "NOT_FOUND", "OUT_OF_STOCK", "INVALID_REQUEST"),
                 "返回待商家回复（`REQUESTED`）状态的看货预约单（`Appointment`）。");
 
         cmd("appointment.reply", "商家回复确认或婉拒看货预约", F06 + "/现场看货预约",
@@ -452,7 +457,7 @@ final class ApiOperationDocs {
                 "需要所属商家 `merchant.quote.reply` 或 `merchant.clearance.edit` 权限",
                 List.of("merchant.quote.reply", "merchant.clearance.edit"),
                 List.of("仅待处理预约单可回复。"),
-                List.of("FORBIDDEN", "NOT_FOUND", "INVALID_STATE_TRANSITION"),
+                List.of("FORBIDDEN", "NOT_FOUND", "MERCHANT_NOT_ACTIVE", "INVALID_APPOINTMENT_STATE"),
                 "返回已确认（`ACCEPTED`）或已拒绝（`REJECTED`）的看货预约单。");
 
         cmd("appointment.cancel", "取消现场看货预约", F06 + "/现场看货预约",
@@ -460,7 +465,7 @@ final class ApiOperationDocs {
                 "预约单买家本人，或所属商家 `merchant.quote.reply` / `merchant.clearance.edit`",
                 List.of("merchant.quote.reply", "merchant.clearance.edit"),
                 List.of("终态预约单不可重复取消。"),
-                List.of("FORBIDDEN", "NOT_FOUND", "INVALID_STATE_TRANSITION"),
+                List.of("FORBIDDEN", "NOT_FOUND", "INVALID_APPOINTMENT_STATE"),
                 "返回已取消（`CANCELLED`）状态的看货预约单。");
     }
 
@@ -478,21 +483,23 @@ final class ApiOperationDocs {
                 "需要平台售后裁决权限（且与原订单买卖双方利益独立）", List.of("platform.aftersales.decide"),
                 List.of("必须引用由当前仲裁员上传的有效盘点凭证（`AFTERSALES` 用途），找回件另须核验仓库入库单凭证（`WAREHOUSE_RECEIPT`）。",
                         "若登记存在来源未明的找回件，系统将自动推进挂牌内容版本并要求成色复审后方可恢复销售。"),
-                List.of("FORBIDDEN", "NOT_FOUND", "VERSION_CONFLICT", "INVALID_REQUEST"),
+                List.of("FORBIDDEN", "SELF_ARBITRATION_FORBIDDEN", "NOT_FOUND", "VERSION_CONFLICT", "INVALID_REQUEST"),
                 "返回更新冻结额度与实盘状态后的库存聚合快照。");
 
         cmd("inventory.verifyLegacyFulfillment", "核实历史清仓关联订单实物履约", F07 + "/历史库存与返仓核实",
                 "在完成仓内实盘后，平台独立仲裁员逐笔核实关联历史订单的实物去向，凭现场证据解除待核订单阻塞。",
                 "需要平台售后裁决权限", List.of("platform.aftersales.decide"),
                 List.of("须在完成对应库存实盘登记且版本号一致的前提下执行。"),
-                List.of("FORBIDDEN", "NOT_FOUND", "VERSION_CONFLICT", "INVALID_STATE_TRANSITION"),
+                List.of("FORBIDDEN", "SELF_ARBITRATION_FORBIDDEN", "NOT_FOUND", "VERSION_CONFLICT",
+                        "NO_PENDING_LEGACY_FULFILLMENT"),
                 "返回核实后的库存聚合快照。");
 
         cmd("inventory.verifyLegacyRestockUnit", "按单件实物核销历史售后返仓额度", F07 + "/历史库存与返仓核实",
                 "针对仍有冻结历史返仓额度的售后商品行，平台独立仲裁员按行内件序号与唯一定位实物标签逐件核准释放可售库存。",
                 "需要平台售后裁决权限", List.of("platform.aftersales.decide"),
                 List.of("同一实物标签或同一售后行件序号严禁重复释放返仓额度，保障库存守恒。"),
-                List.of("FORBIDDEN", "NOT_FOUND", "UNIQUE_CLAIM_CONFLICT", "VERSION_CONFLICT", "INVALID_REQUEST"),
+                List.of("FORBIDDEN", "SELF_ARBITRATION_FORBIDDEN", "NOT_FOUND", "UNIQUE_CLAIM_CONFLICT",
+                        "VERSION_CONFLICT", "INVALID_REQUEST"),
                 "返回释放对应返仓件数后的库存聚合快照。");
     }
 
@@ -501,16 +508,18 @@ final class ApiOperationDocs {
         cmd("cart.change", "单品变更批发进货车", F08 + "/批发进货车",
                 "采购买家对批发进货车中的单个挂牌设置目标数量（`quantity=0` 表示移除）及勾选结算状态，并记录当前所见挂牌版本。",
                 "需要有效 Bearer 会话令牌（仅操作本人进货车）", List.of(),
-                List.of("仅已发布的批发（`WHOLESALE`）商品支持加入进货车；清仓批次请直接发起结算预览。", "正数数量须满足单品步长与库存基本校验。"),
-                List.of("FORBIDDEN", "NOT_FOUND", "VERSION_CONFLICT", "MOQ_OR_STEP_INVALID", "INVALID_REQUEST"),
+                List.of("仅已发布的批发（`WHOLESALE`）商品支持加入进货车；清仓批次直接返回 `422 CLEARANCE_DIRECT_BUY_ONLY`。",
+                        "正数数量须满足单品步长与库存基本校验。"),
+                List.of("FORBIDDEN", "NOT_FOUND", "VERSION_CONFLICT", "CLEARANCE_DIRECT_BUY_ONLY",
+                        "INVALID_PURCHASE_STEP", "INVALID_REQUEST"),
                 "返回更新后的买家进货车聚合（`Cart`）。");
 
         cmdEx("cart.batchChange", "多规格原子批量变更批发进货车", F08 + "/批发进货车",
                 "支持买家在批发多规格弹窗或进货车列表一次性提交多个 SKU 的绝对数量、增减差值（`delta`）或勾选状态变更；单事务内全部校验通过才提交，任一规格失效则整批零写入回滚。",
                 "需要有效 Bearer 会话令牌（仅操作本人进货车）", List.of(),
-                List.of("单次批处理内任一 `listingId` 下架、库存不足或步长非法时，整批原子回滚。", "可选传入 `expectedVersion` 防止多端并发覆盖进货车。"),
-                List.of("FORBIDDEN", "NOT_FOUND", "VERSION_CONFLICT", "MOQ_OR_STEP_INVALID", "OUT_OF_STOCK",
-                        "INVALID_REQUEST"),
+                List.of("单次批处理内任一 `listingId` 下架、非批发商品或步长非法时，整批原子回滚。", "可选传入 `expectedVersion` 防止多端并发覆盖进货车。"),
+                List.of("FORBIDDEN", "NOT_FOUND", "VERSION_CONFLICT", "CLEARANCE_DIRECT_BUY_ONLY",
+                        "INVALID_PURCHASE_STEP", "OUT_OF_STOCK", "INVALID_REQUEST"),
                 "返回批量变更后的完整进货车聚合。",
                 Map.of("items", List.of(
                         Map.of("listingId", "lst_ws_001", "delta", 10, "selected", true),
@@ -521,11 +530,11 @@ final class ApiOperationDocs {
                 "在正式下单前由服务端统一重算商品阶梯单价、同店混批门槛、起订量/步长、运费及合法收款主体，生成带短期有效期的结算预览快照（`CheckoutQuote`）。不预占实际库存。",
                 "需要有效 Bearer 会话令牌（禁止购买本人所属商家的商品）", List.of(),
                 List.of(
-                        "一单一卖家、一单一板块红线：单次预览的所有选购项必须属于同一启用商家与同一交易板块（清仓或批发），跨商家进货车须按店分组分别预览。",
+                        "一单一卖家、一单一板块红线：单次预览的所有选购项必须属于同一启用商家与同一交易板块（违反分别返回 `ONE_MERCHANT_PER_ORDER` / `ONE_SCENE_PER_ORDER`）。",
                         "服务端是唯一计价权威，请求体不接受任何客户端单价字段；预览同时锁定商品 `contentVersion`、价格与自提网点版本。",
                         "选择门店自提（`PICKUP`）时必须传入目标商家当前启用中的 `pickupPointId`；选择快递（`SHIP`）时必须提供完整收货人、电话与详细地址。"),
-                List.of("CROSS_MERCHANT_CHECKOUT_FORBIDDEN", "MIXED_THRESHOLD_NOT_MET", "MOQ_OR_STEP_INVALID",
-                        "OUT_OF_STOCK", "INVALID_REQUEST"),
+                List.of("ONE_MERCHANT_PER_ORDER", "ONE_SCENE_PER_ORDER", "MIXED_THRESHOLD_NOT_MET", "BELOW_MINIMUM",
+                        "INVALID_PURCHASE_STEP", "OUT_OF_STOCK", "INVALID_REQUEST"),
                 "返回结算预览单（含锁定的行级计价依据 `pricingBreakdown`、商品与运费总额分及预览过期时间）。",
                 Map.of(
                         "selections", List.of(Map.of("listingId", "lst_ws_001", "quantity", 20)),
@@ -542,11 +551,11 @@ final class ApiOperationDocs {
                 "根据服务端生成的有效结算预览（`checkoutQuoteId`）正式创建交易订单，在同一数据库事务内复核商品/价格/网点版本未漂移、原子预占本地可售库存，并在 `fromCart=true` 时按成交件数精确扣减进货车（保留并发新增差额）。",
                 "需要有效 Bearer 会话令牌（仅限结算预览所属买家本人）", List.of(),
                 List.of(
-                        "若预览生成后卖家调整了阶梯价、混批门槛、披露内容或停用了所选自提网点，服务端将拒绝成单并返回 `409 PRICE_CHANGED_REPREVIEW_REQUIRED`，要求买家重新预览确认新价格。",
+                        "若预览生成后卖家调整了阶梯价、混批门槛、披露内容或停用了所选自提网点，服务端将拒绝成单并返回 `409 CHECKOUT_CHANGED_REPREVIEW`（或 `CONTENT_VERSION_CONFLICT`），要求买家重新预览确认新价格。",
                         "客户端绝不能提交单价覆盖服务端计价结果；成单后固化商品成交披露快照、卖家身份与初始化行级退款预算守恒池。",
                         "订单创建后进入待支付（`PENDING_PAYMENT`）状态，超时未付将由后台任务安全核实后释放预占库存。"),
-                List.of("QUOTE_EXPIRED_REPREVIEW_REQUIRED", "PRICE_CHANGED_REPREVIEW_REQUIRED", "OUT_OF_STOCK",
-                        "NOT_FOUND", "VERSION_CONFLICT"),
+                List.of("CHECKOUT_QUOTE_EXPIRED", "CHECKOUT_CHANGED_REPREVIEW", "CONTENT_VERSION_CONFLICT",
+                        "OUT_OF_STOCK", "NOT_FOUND", "VERSION_CONFLICT"),
                 "返回新建的买家交易订单详情（`TradeOrderResponseDTO`，金额单位均为整数分）。",
                 Map.of("checkoutQuoteId", "chk_quote_001"),
                 null);
@@ -555,9 +564,9 @@ final class ApiOperationDocs {
                 "买家在订单尚未产生有效支付事实或在途渠道扣款前主动取消订单，并在安全前提下释放该订单锁定的预占库存。",
                 "需要有效 Bearer 会话令牌（仅限订单买家本人）", List.of(),
                 List.of(
-                        "若订单已发起微信预支付或已提交银行水单处于渠道结果待核实（`CLOSING` / 待核验）状态，禁止直接本地取消放库存，必须先走渠道关单或财务核实未到账流程。",
+                        "仅处于 `PENDING_PAYMENT` 且未发起在途渠道预付/水单核验的订单允许直接取消；已进入 `CLOSING` 或已实付的订单返回 `422 ORDER_NOT_CANCELLABLE`。",
                         "已支付订单不可取消，须走售后退款流程。"),
-                List.of("FORBIDDEN", "NOT_FOUND", "INVALID_STATE_TRANSITION", "VERSION_CONFLICT"),
+                List.of("FORBIDDEN", "NOT_FOUND", "ORDER_NOT_CANCELLABLE", "VERSION_CONFLICT"),
                 "返回已取消关闭（`CANCELLED`）状态的交易订单详情。",
                 Map.of("orderId", "ord_001"),
                 null);
@@ -571,7 +580,7 @@ final class ApiOperationDocs {
                 List.of(
                         "支付金额与合法收款主体（`payeeRef`）完全继承自服务端权威订单，禁止跨订单合单支付。",
                         "在当前自营模式边界下，对公银行转账仅对满足收款主体规则的订单开放；所选渠道未开启时返回 `503 PAYMENT_CHANNEL_NOT_ENABLED`。"),
-                List.of("PAYMENT_CHANNEL_NOT_ENABLED", "FORBIDDEN", "NOT_FOUND", "INVALID_STATE_TRANSITION"),
+                List.of("PAYMENT_CHANNEL_NOT_ENABLED", "FORBIDDEN", "NOT_FOUND", "ORDER_NOT_PAYABLE"),
                 "返回待付款（`PENDING`）状态的支付单（`PaymentOrder`），内含水单提交截止时间等时限信息。",
                 Map.of("orderId", "ord_001", "channel", "WECHAT"),
                 null);
@@ -581,20 +590,20 @@ final class ApiOperationDocs {
                 "需要有效 Bearer 会话令牌（仅限支付单所属买家本人）", List.of(),
                 List.of(
                         "上传银行水单图片**绝不等于收款成功**，订单在财务核验到账事实前保持未付不可发货状态。",
-                        "`evidenceIds` 必须引用本人上传的 `PAYMENT_VOUCHER` 用途凭证。"),
-                List.of("FORBIDDEN", "NOT_FOUND", "INVALID_STATE_TRANSITION", "INVALID_REQUEST"),
+                        "`evidenceIds` 必须引用本人上传的 `PAYMENT` 用途凭证。"),
+                List.of("FORBIDDEN", "NOT_FOUND", "PAYMENT_NOT_PENDING", "INVALID_REQUEST"),
                 "返回待财务核验（`SUBMITTED`）状态的银行水单记录（`PaymentVoucher`）。",
                 Map.of("paymentId", "pay_001", "evidenceIds", List.of("evi_voucher_001"), "payerNote", "尾号8829招行公户汇出"),
                 null);
 
         cmdEx("payment.verifyBank", "平台财务核验对公银行水单", F10 + "/对公转账",
-                "平台财务对照真实对公银行进账单核验买家提交的水单凭证：核实实收金额与收款专户无误后确认入账（订单转 `PAID` 并按需拆分代发派单），或核实未到账予以驳回。",
+                "平台财务对照真实对公银行进账单核验买家提交的水单凭证：核实实收金额与收款专户无误后确认入账（订单主状态转 `ACTIVE`、`paymentState` 转 `PAID` 并按需拆分代发派单），或核实未到账予以驳回。",
                 "需要平台支付核验权限（且与订单买卖双方独立）", List.of("platform.payment.verify"),
                 List.of(
                         "核准通过时，`amountCents` 与 `payeeRef` 必须与订单应付金额及合法收款专户严格一致，且银行流水号 `bankReference` 全局唯一防重。",
                         "若订单包含合作供应商代发商品，确认收款会在同一链路内生成隔离的供应商代发派单（`FulfillmentDispatch`）。"),
-                List.of("FORBIDDEN", "NOT_FOUND", "UNIQUE_CLAIM_CONFLICT", "INVALID_STATE_TRANSITION",
-                        "INVALID_REQUEST"),
+                List.of("FORBIDDEN", "MAKER_CHECKER_REQUIRED", "NOT_FOUND", "UNIQUE_CLAIM_CONFLICT",
+                        "VOUCHER_ALREADY_REVIEWED", "ORDER_NOT_PAYABLE", "INVALID_REQUEST"),
                 "返回更新支付状态后的财务视角订单详情（`FinanceOrderResponseDTO`）。",
                 Map.of("voucherId", "vch_001", "approve", true, "amountCents", 90000, "payeeRef", "COMPANY_MAIN_BANK",
                         "bankReference", "CMB20261130000188", "receivedAt", "2026-11-30T06:30:00Z", "note", "公户实收核对无误"),
@@ -604,23 +613,23 @@ final class ApiOperationDocs {
                 "当买家已完成银行对公打款但未及时在前端上传水单图片时，平台财务凭银行实收流水号直接为对应订单认领入账。",
                 "需要平台支付核验权限", List.of("platform.payment.verify"),
                 List.of("银行流水号 `bankReference` 强制唯一认领，防止一笔进账重复认领两笔订单。",
-                        "若该订单已因超时关闭，迟到款将按迟到收款状态留痕以便后续走 `payment.reverseLate` 冲正退款。"),
-                List.of("FORBIDDEN", "NOT_FOUND", "UNIQUE_CLAIM_CONFLICT", "INVALID_STATE_TRANSITION",
-                        "INVALID_REQUEST"),
+                        "若该订单已因超时关闭，迟到款将将订单置为 `PAYMENT_EXCEPTION`（`CAPTURED_EXCEPTION`）留痕，以便后续走 `payment.reverseLate` 冲正退款。"),
+                List.of("FORBIDDEN", "MAKER_CHECKER_REQUIRED", "NOT_FOUND", "UNIQUE_CLAIM_CONFLICT",
+                        "ORDER_NOT_PAYABLE", "INVALID_REQUEST"),
                 "返回更新后的支付单（`PaymentOrder`）。");
 
         cmd("payment.closeUnpaid", "平台财务核实未到账后关闭超期银行支付单", F10 + "/对公转账",
                 "针对进入 `CLOSING` 待核实状态的超期对公支付订单，财务核对银行流水确认确实未收款后登记核查单号，安全关闭订单并释放预占库存。",
                 "需要平台支付核验权限", List.of("platform.payment.verify"),
                 List.of("未知外部结果严禁自动放库存；仅在核实未到账且无待审水单时允许关单释放库存。"),
-                List.of("FORBIDDEN", "NOT_FOUND", "INVALID_STATE_TRANSITION"),
+                List.of("FORBIDDEN", "NOT_FOUND", "ORDER_NOT_CANCELLABLE"),
                 "返回关闭后的财务订单详情（`FinanceOrderResponseDTO`）。");
 
         cmd("payment.reverseLate", "登记已关单迟到款冲正退款单", F10 + "/异常收款与测试确认",
-                "针对订单已超时关闭释放库存后才迟到入账的款项，由财务发起全额迟到款原路/线下冲正退款单，不恢复原已释放库存。",
+                "针对订单已超时关闭释放库存后才迟到入账（`PAYMENT_EXCEPTION`）的款项，由财务发起全额迟到款冲正退款单，不恢复原已释放库存。",
                 "需要平台支付核验权限", List.of("platform.payment.verify"),
-                List.of("生成的退款单仍须遵循独立双人复核（Maker-Checker）后方可执行打款确认。"),
-                List.of("FORBIDDEN", "NOT_FOUND", "INVALID_STATE_TRANSITION"),
+                List.of("生成的退款单处于 `REQUESTED` 待复核状态，仍须遵循独立双人复核（Maker-Checker）后方可执行打款确认。"),
+                List.of("FORBIDDEN", "NOT_FOUND", "INVALID_REQUEST"),
                 "返回新建的迟到款冲正退款单（`RefundOrder`）。");
 
         cmd("payment.testConfirm", "非生产测试通道支付确认", F10 + "/异常收款与测试确认",
@@ -634,9 +643,10 @@ final class ApiOperationDocs {
                 "先在本地持久化预支付请求意图，再调用微信支付 APIv3 `jsapi` 预下单获取小程序调起支付所需的签名参数包。调用预下单绝不标记订单已付款。",
                 "需要有效 Bearer 会话令牌（订单买家本人，或先经 `platform.payment.verify` 校验再核对订单归属）", List.of(),
                 "非命令回执接口：每次调用向渠道获取有效预付会话参数，订单付款状态仅由验签通过的渠道支付事实驱动。",
-                List.of("买家账号须已通过微信登录绑定匹配的 OpenID。", "微信支付未启用且未开沙箱时返回 `503 PAYMENT_CHANNEL_NOT_ENABLED`。"),
+                List.of("买家账号须已通过微信登录绑定匹配的 OpenID。",
+                        "微信支付未启用或未配置时返回 `503 PAYMENT_CHANNEL_NOT_ENABLED` / `WECHAT_PAY_NOT_CONFIGURED`。"),
                 List.of("UNAUTHORIZED", "FORBIDDEN", "NOT_FOUND", "PAYMENT_CHANNEL_NOT_ENABLED",
-                        "INVALID_STATE_TRANSITION"),
+                        "WECHAT_PAY_NOT_CONFIGURED", "PAYMENT_NOT_PENDING"),
                 "返回微信小程序 `wx.requestPayment` 所需的 `timeStamp`、`nonceStr`、`packageValue`、`signType`、`paySign`。",
                 Map.of("paymentId", "pay_wx_001"), null);
 
@@ -645,7 +655,8 @@ final class ApiOperationDocs {
                 "支付单买家本人或平台 `platform.payment.verify`", List.of("platform.payment.verify"),
                 "幂等对账接口：重复查询同一已付支付单仅入账一次，渠道网络超时或 `USERPAYING` 状态保持待付不误关单。",
                 List.of("严禁在渠道返回 5xx 或网络未知错误时假定未付款并释放库存。"),
-                List.of("UNAUTHORIZED", "FORBIDDEN", "NOT_FOUND", "PAYMENT_CHANNEL_NOT_ENABLED"),
+                List.of("UNAUTHORIZED", "FORBIDDEN", "NOT_FOUND", "PAYMENT_CHANNEL_NOT_ENABLED",
+                        "WECHAT_PAY_NOT_CONFIGURED"),
                 "返回同步最新渠道事实后的支付单（`CommandResponsesPaymentOrder`）。",
                 Map.of("paymentId", "pay_wx_001"), null);
 
@@ -655,7 +666,7 @@ final class ApiOperationDocs {
                 List.of("platform.payment.verify", "platform.reconciliation.read"),
                 "按渠道实时终态收敛：未确认渠道已关单前绝不提前释放本地库存。",
                 List.of("遵守先关渠道单、确认未付、后放本地库存的资金与库存安全顺序。"),
-                List.of("UNAUTHORIZED", "FORBIDDEN", "NOT_FOUND", "INVALID_STATE_TRANSITION"),
+                List.of("UNAUTHORIZED", "FORBIDDEN", "NOT_FOUND", "WECHAT_PAY_NOT_CONFIGURED", "ORDER_NOT_CANCELLABLE"),
                 "买家本人返回 `TradeOrderResponseDTO`，平台财务返回脱敏规则处理后的 `FinanceOrderResponseDTO`。",
                 Map.of("paymentId", "pay_wx_001"), null);
 
@@ -673,7 +684,7 @@ final class ApiOperationDocs {
                 "需要有效 Bearer 会话令牌（仅限该笔支付单与订单所属买家本人）", List.of(),
                 "同一 `SUCCESS` 结果重复触发保持幂等；模拟结果绝不代表真实资金到账凭证。",
                 List.of("必须先调用 `/api/wechat/prepay` 生成预付记录后方可触发模拟结果。"),
-                List.of("UNAUTHORIZED", "FORBIDDEN", "NOT_FOUND", "INVALID_STATE_TRANSITION", "INVALID_REQUEST"),
+                List.of("UNAUTHORIZED", "FORBIDDEN", "NOT_FOUND", "PAYMENT_NOT_PENDING", "INVALID_REQUEST"),
                 "返回经模拟渠道对账更新后的支付单快照。",
                 Map.of("paymentId", "pay_wx_001", "outcome", "SUCCESS"), null);
 
@@ -683,8 +694,8 @@ final class ApiOperationDocs {
                 List.of("merchant.refund.request", "platform.payment.verify"),
                 List.of("创建退款单仅记录退款请求意图，实际打款执行必须由另一名非发起人的独立平台财务复核（Maker-Checker）。",
                         "退款总额严格受订单 `RefundBudget` 预算守恒上限约束。"),
-                List.of("FORBIDDEN", "NOT_FOUND", "REFUND_BUDGET_EXCEEDED", "INVALID_STATE_TRANSITION"),
-                "返回待执行（`PENDING`）状态的退款单（`RefundOrder`）。",
+                List.of("FORBIDDEN", "NOT_FOUND", "REFUND_AMOUNT_EXCEEDED", "AFTERSALES_NOT_APPROVED"),
+                "返回待复核执行（`REQUESTED`）状态的退款单（`RefundOrder`）。",
                 Map.of("afterSalesId", "afs_001"), null);
 
         cmdEx("refund.confirm", "平台财务双人复核确认线下银行退款到账", F10 + "/退款管理",
@@ -693,7 +704,7 @@ final class ApiOperationDocs {
                 List.of("`amountCents` 必须精确等于退款单核准金额，`externalReference` 退款流水号全局唯一。",
                         "微信支付订单的常规退款请走 `/api/wechat/refund` 原路退回接口。"),
                 List.of("MAKER_CHECKER_REQUIRED", "FORBIDDEN", "NOT_FOUND", "UNIQUE_CLAIM_CONFLICT",
-                        "INVALID_STATE_TRANSITION"),
+                        "REFUND_NOT_REQUESTED", "REFUND_AMOUNT_EXCEEDED"),
                 "返回已完成（`SUCCEEDED`）状态的退款单。",
                 Map.of("refundId", "ref_001", "amountCents", 39000, "externalReference", "BANK_REF_2026113001",
                         "refundedAt", "2026-11-30T07:00:00Z"),
@@ -702,8 +713,8 @@ final class ApiOperationDocs {
         cmd("refund.cancel", "取消尚未执行的待处理退款单并退回预算", F10 + "/退款管理",
                 "在退款单尚未提交外部支付渠道执行且未线下打款前，由独立平台财务取消该退款单并将占用的退款额度无损归还至订单退款预算池。",
                 "需要平台支付核验权限（且与买家及商家保持独立）", List.of("platform.payment.verify"),
-                List.of("已进入渠道执行中（`EXECUTING`）、渠道结果未知或已成功的退款单严禁取消，防止外部已退钱而本地释放额度造成双倍资损。"),
-                List.of("FORBIDDEN", "NOT_FOUND", "INVALID_STATE_TRANSITION"),
+                List.of("已进入渠道执行中（`EXECUTING`）、渠道结果未知或已成功的退款单严禁取消（返回 `409 REFUND_CANCEL_STATE_CONFLICT`），防止外部已退钱而本地释放额度造成双倍资损。"),
+                List.of("FORBIDDEN", "NOT_FOUND", "REFUND_CANCEL_STATE_CONFLICT"),
                 "返回已取消（`CANCELLED`）状态的退款单。");
 
         route("POST", "/api/wechat/refund", "wechat_refund", "执行微信支付原路退款（双人复核）", F10 + "/退款管理",
@@ -712,7 +723,7 @@ final class ApiOperationDocs {
                 "内部绑定退款单号向微信幂等提交；对 `PROCESSING` 状态绝不提前当成退款成功，对网络未知错误保持 `UNKNOWN` 待查单恢复。",
                 List.of("严禁同一名财务人员自申自审执行退款。"),
                 List.of("MAKER_CHECKER_REQUIRED", "FORBIDDEN", "NOT_FOUND", "PAYMENT_CHANNEL_NOT_ENABLED",
-                        "INVALID_STATE_TRANSITION"),
+                        "WECHAT_PAY_NOT_CONFIGURED", "REFUND_NOT_REQUESTED"),
                 "返回更新渠道执行状态后的退款单（`CommandResponsesRefundOrder`）。",
                 Map.of("refundId", "ref_wx_001"), null);
 
@@ -722,8 +733,9 @@ final class ApiOperationDocs {
                 "需要平台 `platform.payment.verify` 且与原退款发起/执行人独立复核", List.of("platform.payment.verify"),
                 "必填请求头 `Idempotency-Key`；相同幂等键与相同载荷安全重放已提交的收口结果。",
                 List.of("仅限渠道已明确返回 `ABNORMAL` 或 `CLOSED` 终态的微信退款单；`PROCESSING` 或 `UNKNOWN` 状态严禁使用本接口绕过渠道对账。"),
-                List.of("MAKER_CHECKER_REQUIRED", "IDEMPOTENCY_KEY_REQUIRED", "IDEMPOTENCY_CONFLICT", "FORBIDDEN",
-                        "NOT_FOUND", "UNIQUE_CLAIM_CONFLICT", "INVALID_STATE_TRANSITION"),
+                List.of("MAKER_CHECKER_REQUIRED", "INVALID_IDEMPOTENCY_KEY", "IDEMPOTENCY_CONFLICT",
+                        "DATABASE_RETRYABLE_CONFLICT", "FORBIDDEN", "NOT_FOUND", "UNIQUE_CLAIM_CONFLICT",
+                        "WECHAT_REFUND_STATE_UNKNOWN"),
                 "返回线下打款收口完成（`SUCCEEDED`）的退款单。",
                 Map.of("refundId", "ref_wx_001", "amountCents", 39000, "offlineReference", "OFFLINE_BANK_2026113099",
                         "refundedAt", "2026-11-30T07:15:00Z"),
@@ -733,45 +745,45 @@ final class ApiOperationDocs {
     // ==================== 11 履约与物流 ====================
     private static void registerF11FulfillmentAndLogistics() {
         cmdEx("shipment.create", "商家创建订单发货包裹或门店备货单", F11 + "/商家发货与自提",
-                "针对已付款（`PAID`）的自有仓履约商品行，商家录入快递承运商与运单号创建包裹（支持一单多包裹分批发货），或针对门店自提订单完成备货并签发 8 位核销提货码。",
+                "针对已付款履约中（`state=ACTIVE` 且 `paymentState=PAID`）的自有仓商品行，商家录入快递承运商与运单号创建包裹（支持一单多包裹分批发货），或针对门店自提订单完成备货（包裹 `state=READY`）并签发 8 位核销提货码。",
                 "需要订单所属商家的发货权限", List.of("merchant.order.ship"),
                 List.of(
                         "仅自有仓（`COMPANY_WAREHOUSE`）商品行由商家直接发货；供应商一件代发（`SUPPLIER_DROPSHIP`）行必须由被指派供应商通过 `dispatch.ship` 或开放 API 发货。",
                         "发货件数不得超过扣除未发货已退件数后的净应发余量。",
                         "若为微信支付订单，发货事件将通过 Outbox 异步触发微信发货信息上传同步。"),
-                List.of("FORBIDDEN", "NOT_FOUND", "INVALID_STATE_TRANSITION", "INVALID_REQUEST"),
+                List.of("FORBIDDEN", "NOT_FOUND", "ORDER_NOT_FULFILLABLE", "INVALID_REQUEST"),
                 "返回新建的发货包裹或待自提单（`Shipment`）。",
                 Map.of("orderId", "ord_001", "quantities", Map.of("1", 20), "carrier", "顺丰速运", "carrierCode", "SF",
-                        "trackingNo", "SF16882026113001", "pickupExpiresAt", ""),
+                        "trackingNo", "SF16882026113001", "pickupExpiresAt", "2026-12-07T10:00:00Z"),
                 null);
 
         cmd("dispatch.ship", "合作代发供应商门户录入运单发货", F11 + "/代发协同履约",
                 "合作代发供应商门户成员针对分配给本供应商的代发派单（`FulfillmentDispatch`）提交承运商、运单号及本次实发各行数量。",
                 "需要为该派单指定供应商的当前启用成员", List.of(),
                 List.of("供应商仅能操作归属本供应商且处于启用状态的派单，发货数量受派单实时可发余量（`shippableQty`）约束。"),
-                List.of("FORBIDDEN", "SUPPLIER_DISABLED", "NOT_FOUND", "INVALID_STATE_TRANSITION", "INVALID_REQUEST"),
+                List.of("FORBIDDEN", "SUPPLIER_DISABLED", "NOT_FOUND", "DISPATCH_NOT_SHIPPABLE", "INVALID_REQUEST"),
                 "返回新建的代发包裹（`Shipment`）。");
 
         cmd("shipment.correctTracking", "签收前更正包裹快递单号（限更正一次）", F11 + "/商家发货与自提",
                 "快递包裹在买家确认收货前若录错承运商或运单号，允许原发货商家或所属代发供应商更正一次，完整保留原运单号留痕并自动重触发微信发货信息同步。",
                 "所属商家 `merchant.order.ship` 或该代发包裹所属启用供应商成员", List.of("merchant.order.ship"),
                 List.of("每个快递包裹最多允许更正 1 次运单号；已签收或门店自提单不支持更正运单号。"),
-                List.of("FORBIDDEN", "NOT_FOUND", "INVALID_STATE_TRANSITION", "INVALID_REQUEST"),
+                List.of("FORBIDDEN", "NOT_FOUND", "SHIPMENT_TRACKING_LOCKED", "INVALID_REQUEST"),
                 "返回记录了 `previousTrackingNo` 与 `trackingCorrectionCount=1` 的包裹详情。");
 
         cmd("shipment.extendPickup", "延长门店自提单提货有效期", F11 + "/商家发货与自提",
-                "商家为待自提包裹顺延最晚提货截止时间（`pickupExpiresAt`），便于买家协调到店提货安排。",
+                "商家为待自提包裹（`state=READY`）顺延最晚提货截止时间（`pickupExpiresAt`），便于买家协调到店提货安排。",
                 "需要包裹所属商家的发货权限", List.of("merchant.order.ship"),
                 List.of("仅限待核销的门店自提（`PICKUP`）单据，且新截止时间必须晚于当前截止时间。"),
-                List.of("FORBIDDEN", "NOT_FOUND", "INVALID_STATE_TRANSITION", "INVALID_REQUEST"),
+                List.of("FORBIDDEN", "NOT_FOUND", "PICKUP_ALREADY_USED_OR_UNAVAILABLE", "INVALID_REQUEST"),
                 "返回更新有效期后的自提包裹详情。");
 
         route("GET", "/api/pickup-code/{shipmentId}", "pickup_code_read", "买家查看自提包裹 8 位提货码", F11 + "/商家发货与自提",
                 "订单买家本人读取待提货门店自提包裹的 8 位数字核销提货码（服务端基于 `PICKUP_SECRET` HMAC 动态派生/校验，数据库不存明文提货码）。",
                 "需要有效 Bearer 会话令牌（仅限该自提包裹所属买家本人）", List.of(),
                 "只读接口，安全可重复读取。",
-                List.of("仅处于待提货状态的 `PICKUP` 包裹可获取有效提货码；其他买家或商家均无权从此接口读取买家提货码。"),
-                List.of("UNAUTHORIZED", "FORBIDDEN", "NOT_FOUND", "INVALID_STATE_TRANSITION"),
+                List.of("仅处于待提货（`READY`）状态的 `PICKUP` 包裹可获取有效提货码；其他买家或商家均无权从此接口读取买家提货码。"),
+                List.of("UNAUTHORIZED", "FORBIDDEN", "NOT_FOUND", "PICKUP_ALREADY_USED_OR_UNAVAILABLE"),
                 "返回 8 位前导零保留的字符串提货码 `{ \"code\": \"04829173\" }`。",
                 null, Map.of("code", "04829173"));
 
@@ -780,7 +792,8 @@ final class ApiOperationDocs {
                 "需要目标商家的门店自提核销权限", List.of("merchant.pickup.verify"),
                 "预览查询不消耗提货码、不修改包裹状态；连续输错提货码超阈值将触发 `429 RATE_LIMITED`。",
                 List.of("严格按传入的 `merchantId` 隔离校验，跨商家输入他店提货码一律拒绝。"),
-                List.of("UNAUTHORIZED", "FORBIDDEN", "NOT_FOUND", "RATE_LIMITED", "INVALID_REQUEST"),
+                List.of("UNAUTHORIZED", "FORBIDDEN", "NOT_FOUND", "INVALID_PICKUP_CODE", "RATE_LIMITED",
+                        "INVALID_REQUEST"),
                 "返回待核销包裹 ID、订单号、提货网点、各行待提件数及 `willCompleteOrder` 标识。",
                 Map.of("merchantId", "mer_self_001", "code", "04829173"), null);
 
@@ -788,7 +801,8 @@ final class ApiOperationDocs {
                 "门店核销员核对提货人及商品无误后，提交包裹 ID 与 8 位提货码完成交付核销；分批自提订单在未发完其余商品前保持部分履约状态，绝不伪造整单完结。",
                 "需要包裹所属商家的门店自提核销权限", List.of("merchant.pickup.verify"),
                 List.of("提货码错误计入防爆破限流计数；若包裹在待提期间已全额售后退款则自动取消提货资格防止货款两空。"),
-                List.of("FORBIDDEN", "NOT_FOUND", "RATE_LIMITED", "INVALID_STATE_TRANSITION", "INVALID_REQUEST"),
+                List.of("FORBIDDEN", "NOT_FOUND", "INVALID_PICKUP_CODE", "PICKUP_ALREADY_USED_OR_UNAVAILABLE",
+                        "RATE_LIMITED"),
                 "返回已核销签收（`RECEIVED`）状态的自提单详情。",
                 Map.of("shipmentId", "shp_pickup_001", "code", "04829173"), null);
 
@@ -796,7 +810,7 @@ final class ApiOperationDocs {
                 "采购买家针对已发出的快递包裹按订单行提交累计实收件数（`cumulative`），完成包裹部分或全部签收并推进订单履约进度。",
                 "需要有效 Bearer 会话令牌（仅限订单与包裹所属买家本人）", List.of(),
                 List.of("累计签收件数单调不减，且上限自动扣除在途已退件数（防止先退货退款又全量确认收货造成双倍损失）。"),
-                List.of("FORBIDDEN", "NOT_FOUND", "INVALID_STATE_TRANSITION", "INVALID_REQUEST"),
+                List.of("FORBIDDEN", "NOT_FOUND", "ORDER_NOT_FULFILLABLE", "INVALID_REQUEST"),
                 "返回更新签收数量后的包裹详情。",
                 Map.of("shipmentId", "shp_001", "cumulative", Map.of("1", 20)), null);
 
@@ -805,7 +819,8 @@ final class ApiOperationDocs {
                 "商家需订单所属店 `merchant.order.ship`；供应商需为所属派单的启用成员", List.of("merchant.order.ship"),
                 "支持可选 `Idempotency-Key` 请求头；省略时按同一发货方、单据与当前累计已发件数自动幂等复用已取面单号，防止重复取号浪费单号资源。",
                 List.of("生产环境未配置真实电子面单网关时严格 fail-closed 返回 `503 WAYBILL_NOT_CONFIGURED`；`SIMULATOR` 仅在 `LIVE_MODE=false` 可用。"),
-                List.of("UNAUTHORIZED", "FORBIDDEN", "NOT_FOUND", "WAYBILL_NOT_CONFIGURED", "INVALID_STATE_TRANSITION"),
+                List.of("UNAUTHORIZED", "FORBIDDEN", "NOT_FOUND", "WAYBILL_NOT_CONFIGURED", "ORDER_NOT_FULFILLABLE",
+                        "DISPATCH_NOT_SHIPPABLE"),
                 "返回电子面单号 `trackingNo`、承运商编码 `carrierCode`、面单标识及原始打印载荷 `printPayload`。",
                 Map.of("merchantId", "mer_self_001", "orderId", "ord_001", "carrierCode", "SF"), null);
 
@@ -814,24 +829,24 @@ final class ApiOperationDocs {
                 "包裹所属买家、指派代发供应商成员、所属商家订单/售后权限，或平台订单/售后/财务权限",
                 List.of("merchant.order.read", "merchant.order.ship", "merchant.aftersales.read", "platform.order.read",
                         "platform.aftersales.decide", "platform.payment.verify"),
-                "只读查询接口；外部物流网关未配置时返回 `503 LOGISTICS_NOT_CONFIGURED`。",
+                "只读查询接口；外部物流网关未配置时返回 `503 LOGISTICS_TRACKING_NOT_CONFIGURED`。",
                 List.of("跨买家或无关商家访问返回 `404 NOT_FOUND` 隔离。"),
-                List.of("UNAUTHORIZED", "NOT_FOUND", "LOGISTICS_NOT_CONFIGURED"),
+                List.of("UNAUTHORIZED", "NOT_FOUND", "LOGISTICS_TRACKING_NOT_CONFIGURED"),
                 "返回运单号、承运商编码、当前物流状态及按时间排列的轨迹事件数组（`ReadResponsesTrackingResult`）。",
                 null, null);
 
         cmd("wechatShipping.retry", "手动重投失败的微信发货信息同步单", F11 + "/电子面单与微信发货同步",
                 "平台财务或运营针对上传微信发货管理接口失败（如网络波动或 token 刷新前失败）的同步记录立即重置重试计划。",
                 "需要平台支付核验权限", List.of("platform.payment.verify"),
-                List.of("已成功同步（`SYNCED`）的包裹回执保持幂等不可重复上传覆盖。"),
-                List.of("FORBIDDEN", "NOT_FOUND", "INVALID_STATE_TRANSITION"),
+                List.of("已成功同步（`SYNCED`）或正在上传中的包裹回执保持幂等，不可重复覆盖。"),
+                List.of("FORBIDDEN", "NOT_FOUND", "WECHAT_SHIPPING_NOT_RETRYABLE"),
                 "返回更新重试状态后的微信发货同步记录（`WechatShippingSync`）。");
 
         cmd("shipment.attributeHistoricalRefund", "核定历史多包裹订单在途退款包裹归属", F11 + "/历史履约归属治理",
                 "针对早期未显式绑定包裹 ID 的多包裹历史退款记录，由平台独立仲裁员依据退款回单与承运商凭证将已退件数精确归属到具体包裹，恢复收货与供应商对账准确性。",
                 "需要平台售后裁决权限（独立于买卖双方）", List.of("platform.aftersales.decide"),
                 List.of("缺少时间先后确定性时必须同时提供原退款回单凭证与承运商物流凭证。"),
-                List.of("FORBIDDEN", "NOT_FOUND", "VERSION_CONFLICT", "INVALID_REQUEST"),
+                List.of("FORBIDDEN", "SELF_ARBITRATION_FORBIDDEN", "NOT_FOUND", "VERSION_CONFLICT", "INVALID_REQUEST"),
                 "返回更新在途退款归属后的包裹投影。");
     }
 
@@ -843,7 +858,8 @@ final class ApiOperationDocs {
                 List.of(
                         "支持通过 `refundPool` 显式指定退未发货余量（`UNSHIPPED`）还是已发包裹（`SHIPPED`，多包裹时指定 `shipmentId`）。",
                         "对于不可拆分的整批清仓或议价订单行，系统强制整行串行锁定防并发超退。"),
-                List.of("FORBIDDEN", "NOT_FOUND", "REFUND_BUDGET_EXCEEDED", "VERSION_CONFLICT", "INVALID_REQUEST"),
+                List.of("FORBIDDEN", "NOT_FOUND", "ORDER_NOT_PAID", "REFUND_QUANTITY_EXCEEDED",
+                        "REFUND_AMOUNT_EXCEEDED", "VERSION_CONFLICT", "INVALID_REQUEST"),
                 "返回新建的待商家初审（`APPLIED`）售后单（`AfterSalesCase`）。",
                 Map.of("orderId", "ord_001", "type", "RETURN_REFUND", "quantities", Map.of("1", 5), "includeFreight",
                         false, "reason", "尺码偏差协商退回5件", "evidenceIds", List.of("evi_afs_001")),
@@ -854,42 +870,43 @@ final class ApiOperationDocs {
                 "初审需商家 `merchant.aftersales.review`；申诉仲裁需独立平台 `platform.aftersales.decide`",
                 List.of("merchant.aftersales.review", "platform.aftersales.decide"),
                 List.of("平台最终驳回（`DISPUTED -> CLOSED`）将立即释放该笔售后冻结的订单退款预算额度。"),
-                List.of("FORBIDDEN", "NOT_FOUND", "INVALID_STATE_TRANSITION", "INVALID_REQUEST"),
+                List.of("FORBIDDEN", "SELF_APPROVAL_FORBIDDEN", "SELF_ARBITRATION_FORBIDDEN", "NOT_FOUND",
+                        "INVALID_AFTERSALES_STATE", "INVALID_REQUEST"),
                 "返回更新审核状态与时间线记录后的售后单。");
 
         cmd("aftersales.dispute", "买家对被驳回售后申请平台介入仲裁", F12 + "/售后申请与流转",
                 "商家初审驳回（`REJECTED`）后，买家在申诉有效期内补充说明申请平台客服独立介入裁决。",
                 "需要有效 Bearer 会话令牌（仅限售后单所属买家本人）", List.of(),
                 List.of("仅处于商家初审驳回且未超时关闭的售后单可发起申诉。"),
-                List.of("FORBIDDEN", "NOT_FOUND", "INVALID_STATE_TRANSITION"),
+                List.of("FORBIDDEN", "NOT_FOUND", "INVALID_AFTERSALES_STATE"),
                 "返回进入平台争议待裁决（`DISPUTED`）状态的售后单。");
 
         cmd("aftersales.return", "买家回填退货物流承运商与运单号", F12 + "/退货与验货",
                 "售后单进入待退货（`RETURN_REQUIRED`）后，买家寄出退货商品并回填退货快递公司名称与运单号。",
                 "需要有效 Bearer 会话令牌（仅限售后单所属买家本人）", List.of(),
                 List.of("回填后状态流转为退货在途（`RETURN_IN_TRANSIT`），等待商家仓收货验货。"),
-                List.of("FORBIDDEN", "NOT_FOUND", "INVALID_STATE_TRANSITION", "INVALID_REQUEST"),
+                List.of("FORBIDDEN", "NOT_FOUND", "INVALID_AFTERSALES_STATE", "INVALID_REQUEST"),
                 "返回记录退货物流单号后的售后单。");
 
         cmd("aftersales.inspect", "商家退货收货验货确认或拒收", F12 + "/退货与验货",
                 "商家收到买家寄回的退货实物后进行成色与数量查验：验货通过流转为可退款（`APPROVED`），验货不符填写原因转入争议或驳回。",
                 "需要所属商家售后审核权限（且与买家本人独立）", List.of("merchant.aftersales.review"),
                 List.of("仅处于退货在途（`RETURN_IN_TRANSIT`）状态的售后单可执行验货。"),
-                List.of("FORBIDDEN", "NOT_FOUND", "INVALID_STATE_TRANSITION"),
+                List.of("FORBIDDEN", "SELF_APPROVAL_FORBIDDEN", "NOT_FOUND", "INVALID_AFTERSALES_STATE"),
                 "返回更新验货结论与时间线后的售后单。");
 
         cmd("aftersales.withdraw", "买家主动撤回售后申请并释放冻结预算", F12 + "/售后申请与流转",
                 "在售后单尚未生成退款单打款前（如待初审、已驳回或待买家寄回阶段），买家主动撤回关闭售后申请，立即释放冻结的可退预算。",
                 "需要有效 Bearer 会话令牌（仅限售后单买家本人）", List.of(),
                 List.of("已进入退款中（`REFUNDING`）或已退款（`REFUNDED`）的售后单不可撤回。"),
-                List.of("FORBIDDEN", "NOT_FOUND", "INVALID_STATE_TRANSITION"),
+                List.of("FORBIDDEN", "NOT_FOUND", "AFTERSALES_CANNOT_WITHDRAW"),
                 "返回已关闭（`CLOSED`）状态的售后单。");
 
         cmd("aftersales.attributeRefundSource", "平台核定历史售后退款库存来源池", F12 + "/历史售后归属治理",
-                "针对早期未记录退款池来源的历史清仓售后记录，由平台独立仲裁员凭履约或仓管凭证核定其属于未发货退回还是退货返仓，确保返仓库存守恒。",
+                "针对早期未记录退款池来源的历史清仓售后记录，由平台独立仲裁员凭履约或仓管凭证核定其属于未发货退回（`UNSHIPPED`）、已签收实物退货（`RECEIVED`）或在途包裹退回（`shipmentId`），确保返仓库存守恒。",
                 "需要平台售后裁决权限", List.of("platform.aftersales.decide"),
-                List.of("核定过程必须附带上传的独立核查凭证 ID 与原因。"),
-                List.of("FORBIDDEN", "NOT_FOUND", "VERSION_CONFLICT", "INVALID_REQUEST"),
+                List.of("核定过程必须附带售后单内已上传的举证凭证 ID 与原因。"),
+                List.of("FORBIDDEN", "SELF_ARBITRATION_FORBIDDEN", "NOT_FOUND", "VERSION_CONFLICT", "INVALID_REQUEST"),
                 "返回更新历史返仓来源标记后的售后单。");
     }
 
@@ -929,9 +946,9 @@ final class ApiOperationDocs {
                 null, null);
 
         cmd("invoice.profileSave", "保存买家个人或企业发票抬头档案", F13 + "/电子发票管理",
-                "买家新建或更新本人名下的常用开票抬头（支持企业增值税专票、企业普票与个人普票），供申请开票时一键复用。",
+                "买家新建或更新本人名下的常用开票抬头（支持企业增值税专票 `SPECIAL`、企业普票 `NORMAL` 与个人普票 `NORMAL`），供申请开票时一键复用。",
                 "需要有效 Bearer 会话令牌（严格归属当前账号本人）", List.of(),
-                List.of("企业抬头（`ENTERPRISE`）必填纳税人识别号 `taxId`；增值税专用发票（`VAT_SPECIAL`）另须填齐开户行、账号、注册地址与注册电话。"),
+                List.of("企业抬头（`ENTERPRISE`）必填纳税人识别号 `taxId`；增值税专用发票（`SPECIAL`）另须填齐开户行、账号、注册地址与注册电话。"),
                 List.of("FORBIDDEN", "NOT_FOUND", "INVALID_REQUEST"),
                 "返回保存后的发票抬头档案（`InvoiceProfile`）。");
 
@@ -947,10 +964,9 @@ final class ApiOperationDocs {
                 "需要有效 Bearer 会话令牌（仅限订单买家本人）", List.of(),
                 List.of("当前首期仅公司自营（`SELF_OPERATED`）已付且实付净额大于 0 的订单开放平台开票。",
                         "存在未决有效开票单时禁止重复申请；全额红冲完成后若仍有剩余实付净额，允许按剩余净额重新申请蓝票。"),
-                List.of("FORBIDDEN", "NOT_FOUND", "UNIQUE_CLAIM_CONFLICT", "INVALID_STATE_TRANSITION",
-                        "INVALID_REQUEST"),
+                List.of("FORBIDDEN", "NOT_FOUND", "ORDER_NOT_PAID", "INVOICE_ALREADY_EXISTS", "INVALID_REQUEST"),
                 "返回待财务开票（`REQUESTED`）状态的发票申请单（`InvoiceRequest`）。",
-                Map.of("orderId", "ord_self_001", "invoiceType", "VAT_NORMAL", "buyerKind", "ENTERPRISE", "title",
+                Map.of("orderId", "ord_self_001", "invoiceType", "NORMAL", "buyerKind", "ENTERPRISE", "title",
                         "杭州某某贸易有限公司", "taxId", "91330100MA27XXXXXX", "email", "finance@example.com"),
                 null);
 
@@ -959,23 +975,23 @@ final class ApiOperationDocs {
                 "需要平台财务核验权限", List.of("platform.payment.verify"),
                 List.of("发票号码 `invoiceNo` 全局唯一防重，绑定的 `evidenceId` 必须为真实 PDF 发票文件。",
                         "开具后若关联订单发生部分或全额退款成功，该发票会自动流转为待红冲（`RED_FLUSH_REQUIRED`）。"),
-                List.of("FORBIDDEN", "NOT_FOUND", "UNIQUE_CLAIM_CONFLICT", "INVALID_STATE_TRANSITION",
-                        "INVALID_REQUEST"),
+                List.of("FORBIDDEN", "MAKER_CHECKER_REQUIRED", "NOT_FOUND", "UNIQUE_CLAIM_CONFLICT",
+                        "INVOICE_NOT_REQUESTED", "INVALID_REQUEST"),
                 "返回已开票（`ISSUED`）状态的发票单。");
 
         cmd("invoice.reject", "平台财务驳回信息有误的开票申请", F13 + "/电子发票管理",
                 "当买家提交的税号、专票开户行信息有误或订单已不具备开票条件时，财务填写明确原因驳回申请，买家修正后可重申。",
                 "需要平台财务核验权限", List.of("platform.payment.verify"),
                 List.of("仅待开票（`REQUESTED`）状态的申请允许驳回，已开具蓝票必须走红字冲销流程。"),
-                List.of("FORBIDDEN", "NOT_FOUND", "INVALID_STATE_TRANSITION"),
+                List.of("FORBIDDEN", "MAKER_CHECKER_REQUIRED", "NOT_FOUND", "INVOICE_NOT_REQUESTED"),
                 "返回已驳回（`REJECTED`）状态的发票单。");
 
         cmd("invoice.markRedFlushed", "平台财务登记红字发票冲销完成", F13 + "/电子发票管理",
                 "针对因订单退款转入待红冲（`RED_FLUSH_REQUIRED`）或历史待核红冲金额的发票单，财务录入红字发票号码、实际红冲金额分与可选红字 PDF 凭证完成冲销归档。",
                 "需要平台财务核验权限", List.of("platform.payment.verify"),
                 List.of("校验红冲金额与原蓝票/退款应冲金额的一致性，并将历次蓝票与红票归档至发票历史文档链。"),
-                List.of("FORBIDDEN", "NOT_FOUND", "UNIQUE_CLAIM_CONFLICT", "INVALID_STATE_TRANSITION",
-                        "INVALID_REQUEST"),
+                List.of("FORBIDDEN", "MAKER_CHECKER_REQUIRED", "NOT_FOUND", "UNIQUE_CLAIM_CONFLICT",
+                        "INVOICE_NOT_RED_FLUSH_REQUIRED", "INVALID_REQUEST"),
                 "返回已完成红冲（`RED_FLUSHED`）状态的发票单。");
     }
 
@@ -1030,10 +1046,10 @@ final class ApiOperationDocs {
         route("POST", "/api/supplier-api/shipments", "supplier_api_shipments", "供应商外部 ERP 回调回传发货运单", F14 + "/开放回调与密钥管理",
                 "供合作供应商自有 ERP/WMS 系统凭请求头 `X-Supplier-Id` 与 `X-Supplier-Key` 自动回传代发派单的物流公司、运单号及各行发货件数，底层接入统一命令幂等内核。",
                 "免用户 Bearer 会话；强制校验请求头 `X-Supplier-Id` 与 `X-Supplier-Key` 密钥哈希及供应商启用状态", List.of(),
-                "以 `(supplierId, externalShipmentNo)` 作为天然业务幂等键：相同外部发货单号与相同载荷重试返回原包裹回执；同外部单号异参返回 `409 IDEMPOTENCY_CONFLICT`。",
+                "以 `(supplierId, externalShipmentNo)` 作为天然业务幂等键：相同外部发货单号与相同载荷重试（含数据库锁冲突后的只读回执恢复）返回原包裹回执；同外部单号异参返回 `409 IDEMPOTENCY_CONFLICT`。",
                 List.of("派单必须归属当前认证供应商且对应订单为快递交付方式。", "供应商被停用或密钥被轮换/吊销后，首次调用与历史重放均立即拒绝。"),
                 List.of("UNAUTHORIZED", "SUPPLIER_DISABLED", "NOT_FOUND", "IDEMPOTENCY_CONFLICT",
-                        "INVALID_STATE_TRANSITION", "INVALID_REQUEST"),
+                        "DATABASE_RETRYABLE_CONFLICT", "DISPATCH_NOT_SHIPPABLE", "INVALID_REQUEST"),
                 "返回已创建的代发包裹详情（`CommandResponsesShipment`）。",
                 Map.of("dispatchId", "dsp_001", "externalShipmentNo", "ERP_SHP_20261130_01", "carrier", "中通快递",
                         "carrierCode", "ZTO", "trackingNo", "ZTO7890123456", "quantities", Map.of("1", 30)),
@@ -1044,14 +1060,14 @@ final class ApiOperationDocs {
     private static void registerF15EvidenceAndMedia() {
         cmdEx("evidence.upload", "上传业务图片或电子发票 PDF 凭证", F15 + "/凭证上传与受控下载",
                 "上传 Base64 编码的业务文件（支持 `image/jpeg`、`image/png` 及特定用途的 `application/pdf`），校验魔数文件头、字节上限与 SHA-256 摘要后持久化存储，返回受控 `evidenceId`。",
-                "需要有效 Bearer 会话令牌；`INVOICE` 用途需 `platform.payment.verify`；`WAREHOUSE_RECEIPT` 用途需 `platform.aftersales.decide`",
-                List.of("platform.payment.verify", "platform.aftersales.decide"),
+                "需要有效 Bearer 会话令牌；`INVOICE` 用途需 `platform.payment.verify` 或 `platform.reconciliation.read`；`WAREHOUSE_RECEIPT` 用途需 `platform.aftersales.decide`",
+                List.of("platform.payment.verify", "platform.reconciliation.read", "platform.aftersales.decide"),
                 List.of(
-                        "支持用途枚举：`QUALIFICATION`（营业资质）、`PRODUCT`（商品实拍图）、`PAYMENT_VOUCHER`（银行水单）、`AFTERSALES`（售后/盘点凭证）、`INVOICE`（电子发票 PDF）、`WAREHOUSE_RECEIPT`（仓库入库单）。",
+                        "支持用途枚举：`QUALIFICATION`（营业资质）、`PRODUCT`（商品实拍图）、`PAYMENT`（银行水单）、`AFTERSALES`（售后/盘点凭证）、`INVOICE`（电子发票 PDF）、`WAREHOUSE_RECEIPT`（仓库入库单）。",
                         "所有上传文件均不生成免鉴权公网裸链，必须经 `/api/evidence/{id}`、`/api/media/...` 或 `/api/order-media/...` 校验业务关联与权限后读取。"),
                 List.of("FORBIDDEN", "INVALID_REQUEST", "RATE_LIMITED"),
                 "返回凭证元数据（`Evidence`，含 `id`、`mediaType`、`sizeBytes`、`sha256`）。",
-                Map.of("purpose", "PAYMENT_VOUCHER", "mediaType", "image/png", "base64",
+                Map.of("purpose", "PAYMENT", "mediaType", "image/png", "base64",
                         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jF1kAAAAASUVORK5CYII="),
                 null);
 
@@ -1175,7 +1191,7 @@ final class ApiOperationDocs {
                 null, null);
 
         route("GET", "/api/dashboard", "dashboard_metrics", "查询平台运营/财务或商家工作台统计看板", F17 + "/进货车与看板",
-                "按请求作用域（`scope=platform` 或 `scope=merchant`）与时间窗口（`7d` / `30d` / `all`）汇总待办事项与经营指标；成交额与分日趋势严格按上海时区自然日与真实渠道到账时间统计，并按细粒度财务/订单权限裁剪敏感指标。",
+                "按请求作用域（`scope=platform` 或 `scope=merchant`）与时间窗口（`24h` / `7d` / `30d` / `all`）汇总待办事项与经营指标；成交额与分日趋势严格按上海时区自然日与真实渠道到账时间统计，并按细粒度财务/订单权限裁剪敏感指标。",
                 "平台看板需具备任一平台权限（GMV/收退款指标另需 `platform.reconciliation.read`）；商家看板需目标商家任一有效权限（营收指标另需 `merchant.order.read`）",
                 List.of("platform.reconciliation.read", "merchant.order.read"),
                 "只读统计查询。",

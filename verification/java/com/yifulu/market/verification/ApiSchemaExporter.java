@@ -65,12 +65,11 @@ public final class ApiSchemaExporter {
             definitions.put(name, Map.of());
             for (var component : c.getRecordComponents()) {
                 String fieldName = component.getName();
-                var prop = new LinkedHashMap<String, Object>((Map<String, Object>) schema(component.getGenericType()));
+                var raw = (Map<String, Object>) schema(component.getGenericType());
                 boolean optional = isOptional(name, fieldName);
-                if (optional || nullableResponse(name, fieldName)) {
-                    prop.put("nullable", true);
-                }
-                prop.put("description", ApiDocumentationCatalog.fieldDescription(name, fieldName));
+                boolean nullable = optional || nullableResponse(name, fieldName);
+                var prop = ApiDocumentationCatalog.attachDocAndNullability(
+                        raw, ApiDocumentationCatalog.fieldDescription(name, fieldName), nullable);
                 if (!optional)
                     required.add(fieldName);
                 props.put(fieldName, prop);
@@ -190,8 +189,8 @@ public final class ApiSchemaExporter {
         if (dataSchema instanceof Map<?, ?> dataMap && !dataMap.isEmpty()) {
             var enriched = ApiDocumentationCatalog.enrichSchemaProperties(
                     "InlineData", new LinkedHashMap<>((Map<String, Object>) dataMap));
-            enriched.putIfAbsent("description", ApiDocumentationCatalog.fieldDescription("InlineEnvelope", "data"));
-            documentedData = enriched;
+            documentedData = ApiDocumentationCatalog.attachDocAndNullability(
+                    enriched, ApiDocumentationCatalog.fieldDescription("InlineEnvelope", "data"), false);
         }
         var envelopeProps = new LinkedHashMap<String, Object>();
         envelopeProps.put("requestId", Map.of(

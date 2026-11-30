@@ -109,7 +109,17 @@ DOC_ONLY_KEYS = {"title", "description", "example", "examples", "x-apifox-enum",
 
 def structural_shape(node):
     if isinstance(node, dict):
-        return {k: structural_shape(v) for k, v in node.items() if k not in DOC_ONLY_KEYS}
+        cleaned = {}
+        for k, v in node.items():
+            if k in DOC_ONLY_KEYS:
+                continue
+            if k == "properties" and isinstance(v, dict):
+                cleaned[k] = {prop_name: structural_shape(prop_schema) for prop_name, prop_schema in v.items()}
+            else:
+                cleaned[k] = structural_shape(v)
+        if list(cleaned.keys()) == ["allOf"] and isinstance(cleaned["allOf"], list) and len(cleaned["allOf"]) == 1:
+            return cleaned["allOf"][0]
+        return cleaned
     if isinstance(node, list):
         return [structural_shape(item) for item in node]
     return node
@@ -129,8 +139,9 @@ def check_model(row, operation, definitions, inventory):
         require(row["allowed_models"] == expected, f"Wrong protocol on {row['path']}")
         return
     data = content["application/json"]["schema"]["properties"]["data"]
+    clean_data = structural_shape(data)
     if row["kind"] in {"list", "detail"}:
-        union = data["properties"]["items"]["items"] if row["kind"] == "list" else data
+        union = clean_data["properties"]["items"]["items"] if row["kind"] == "list" else clean_data
         allowed = {item["$ref"].split("/")[-1] for item in union["anyOf"]}
         require(set(models) <= allowed and set(models) <= definitions.keys(), f"Unknown model for {row['view']}: {models}")
         if inventory is not None:
@@ -140,16 +151,15 @@ def check_model(row, operation, definitions, inventory):
                         for m in models]
             require({json.dumps(v, sort_keys=True) for v in actual} == {json.dumps(v, sort_keys=True) for v in declared},
                     f"Per-view runtime projection mismatch: {row['kind']} {row['view']}")
-    elif "$ref" in data or "oneOf" in data:
-        refs = data.get("oneOf", [data])
+    elif "$ref" in clean_data or "oneOf" in clean_data:
+        refs = clean_data.get("oneOf", [clean_data])
         require(set(models) == {s["$ref"].split("/")[-1] for s in refs}, f"Wrong model for {row['path']}")
     else:
-        require(len(models) == 1 and models[0].startswith("inline:") and data.get("type") in {"object", "array"},
+        require(len(models) == 1 and models[0].startswith("inline:") and clean_data.get("type") in {"object", "array"},
                 f"Expected inline schema at {row['path']}")
 
     if inventory is not None and row["kind"] == "special":
         runtime = structural_shape(inventory["special"][row["method"] + " " + row["path"]])
-        clean_data = structural_shape(data)
         if row["path"] == "/api/wechat/close":
             # ApiSchemaExporter retains the published oneOf for these two disjoint line models.
             require("oneOf" in clean_data and runtime == {"anyOf": clean_data["oneOf"]}, "Close response variants differ")

@@ -156,6 +156,33 @@ public final class ApiDocumentationCatalog {
                 "缺少模型字段中文说明: " + contextName + "." + fieldName + "；请在 ApiSchemaDocs 中补充专用覆盖或通用字段字典");
     }
 
+    /**
+     * 按 OpenAPI 3.0.3 规范附加字段说明与可空标记：禁止在 {@code $ref} 同级直接拼接 {@code description}/{@code nullable}，
+     * 引用型字段统一包装为标准 {@code allOf: [{ $ref: ... }]} 组合对象。
+     */
+    public static Map<String, Object> attachDocAndNullability(
+            Map<String, Object> baseSchema, String description, boolean nullable) {
+        if (baseSchema.containsKey("$ref")) {
+            var wrapped = new LinkedHashMap<String, Object>();
+            wrapped.put("allOf", List.of(Map.of("$ref", baseSchema.get("$ref"))));
+            if (nullable || Boolean.TRUE.equals(baseSchema.get("nullable"))) {
+                wrapped.put("nullable", true);
+            }
+            if (description != null) {
+                wrapped.put("description", description);
+            }
+            return wrapped;
+        }
+        var copy = new LinkedHashMap<String, Object>(baseSchema);
+        if (nullable) {
+            copy.put("nullable", true);
+        }
+        if (description != null) {
+            copy.putIfAbsent("description", description);
+        }
+        return copy;
+    }
+
     /** 递归为对象 Schema（含组件模型、Enriched 视图及内联响应模型）注入字段级中文说明。 */
     @SuppressWarnings("unchecked")
     public static Map<String, Object> enrichSchemaProperties(String contextName, Map<String, Object> rawSchema) {
@@ -165,8 +192,9 @@ public final class ApiDocumentationCatalog {
             var enrichedProps = new LinkedHashMap<String, Object>();
             for (var entry : propsMap.entrySet()) {
                 String fieldName = (String) entry.getKey();
-                var propMap = new LinkedHashMap<String, Object>((Map<String, Object>) entry.getValue());
-                propMap.putIfAbsent("description", fieldDescription(contextName, fieldName));
+                var rawProp = (Map<String, Object>) entry.getValue();
+                var propMap = attachDocAndNullability(
+                        rawProp, fieldDescription(contextName, fieldName), false);
                 enrichedProps.put(fieldName, enrichNestedNode(contextName + "." + fieldName, propMap));
             }
             copy.put("properties", enrichedProps);
@@ -406,16 +434,18 @@ public final class ApiDocumentationCatalog {
         PARAMETERS.put("query:merchantId", new ParamDoc("按指定商家作用域过滤的商家 ID（`scope=merchant` 时必填）。", "mer_self_001"));
         PARAMETERS.put("query:orderId", new ParamDoc("按关联交易订单 ID 精确筛选（适用于支付单、包裹、售后、发票等子资源查询）。", "ord_001"));
         PARAMETERS.put("query:q", new ParamDoc("商品标题或 SKU 编码关键字模糊检索词。", "纯棉卫衣"));
-        PARAMETERS.put("query:saleMode", new ParamDoc("清仓销售方式过滤：`LOT`（整批打包）或 `UNIT`（按件拆零）。", "LOT"));
+        PARAMETERS.put("query:saleMode", new ParamDoc("清仓销售方式过滤：`TAKE_ALL`（整批打包）或 `PIECE`（按件拆零）。", "TAKE_ALL"));
         PARAMETERS.put("query:scene", new ParamDoc("交易板块场景过滤：`WHOLESALE`（批发）或 `CLEARANCE`（企业清仓）。", "WHOLESALE"));
         PARAMETERS.put("query:scope", new ParamDoc(
                 "查询权限作用域：`buyer`（默认本人）、`merchant`（商家工作台）、`supplier`（代发门户）或 `platform`（平台运营/财务）。", "merchant"));
         PARAMETERS.put("query:spuId", new ParamDoc("按同一批发标准产品编码（SPU）聚合筛选多规格报价。", "spu_hoodie_2026"));
-        PARAMETERS.put("query:state", new ParamDoc("按目标资源的业务状态精确筛选（如订单 `PAID`、售后 `APPLIED`、挂牌 `PUBLISHED`）。", "PAID"));
+        PARAMETERS.put("query:state",
+                new ParamDoc("按目标资源的业务状态精确筛选（如订单 `ACTIVE`、售后 `APPLIED`、挂牌 `PUBLISHED`）。", "ACTIVE"));
         PARAMETERS.put("query:supplierId", new ParamDoc("按指定合作代发供应商 ID 筛选派单、包裹或对账明细。", "sup_001"));
         PARAMETERS.put("query:to", new ParamDoc("对账截止时间（ISO-8601 时间戳或上海时区日期，右开或闭区间终点）。", "2026-11-30T23:59:59Z"));
         PARAMETERS.put("query:view", new ParamDoc("通用查询目标视图名（必填，对应 `ReadView` 注册的 29 类业务视图之一）。", "orders"));
-        PARAMETERS.put("query:window", new ParamDoc("看板统计时间窗口：`7d`（近 7 天）、`30d`（近 30 天）或 `all`（全量累计，财务总览使用）。", "7d"));
+        PARAMETERS.put("query:window",
+                new ParamDoc("看板统计时间窗口：`24h`（近 24 小时）、`7d`（近 7 天）、`30d`（近 30 天）或 `all`（全量累计）。", "7d"));
     }
 
     private static void registerErrorCodes() {
@@ -423,33 +453,86 @@ public final class ApiDocumentationCatalog {
         err("INVALID_CREDENTIALS", 401, "登录账号或密码不匹配", "提示用户核对账号密码，切勿自动高频重试");
         err("ACCOUNT_DISABLED", 403, "当前操作账号已被平台停用", "阻断操作并提示联系平台管理员核实账号状态");
         err("FORBIDDEN", 403, "当前会话缺少目标平台权限、商家成员权限或作用域不匹配", "刷新 `/api/me` 权限上下文并隐藏无权入口");
+        err("SELF_APPROVAL_FORBIDDEN", 403, "利益冲突回避阻断：禁止申请人或同商户关联人自审本人准入、挂牌、报价或售后", "交由与目标主体无利益关联的独立审核人员处理");
+        err("SELF_ARBITRATION_FORBIDDEN", 403, "利益冲突回避阻断：禁止与订单买卖双方关联的人员参与争议仲裁或历史盘点核定", "交由独立的平台售后仲裁人员处理");
+        err("PRIVILEGE_ESCALATION_FORBIDDEN", 403, "越权赋权阻断：禁止授予超出操作人自身持有范围的权限码", "联系更高级别管理员在权限白名单范围内授权");
         err("MAKER_CHECKER_REQUIRED", 403, "关键资金/异常退款操作触发双人复核约束，发起人与复核人不能为同一账号",
                 "交由另一位具备 `platform.payment.verify` 权限的独立财务人员复核");
         err("SUPPLIER_DISABLED", 403, "合作代发供应商处于停用状态，禁止执行门户或 API 履约操作", "联系所属商家启用供应商档案后再试");
         err("PC_STOREFRONT_DISABLED", 403, "当前运行环境已关闭免登录 PC 商城入口", "引导买家使用官方微信小程序访问");
         err("NOT_FOUND", 404, "目标资源不存在，或调用方无权访问该跨租户/他人资源（防枚举统一返回 404）", "核对资源 ID 与当前租户/买家身份，勿盲目重试");
-        err("IDEMPOTENCY_KEY_REQUIRED", 422, "写命令请求头缺少必填的 `Idempotency-Key`", "生成唯一 UUID 作为 `Idempotency-Key` 后发起请求");
         err("IDEMPOTENCY_CONFLICT", 409, "同一调用方与命令下复用了已有 `Idempotency-Key`，但请求业务载荷指纹不一致",
                 "为新业务意图生成全新的 `Idempotency-Key`");
         err("VERSION_CONFLICT", 409, "聚合乐观锁版本冲突，或并发请求正在修改同一业务单据", "重新拉取最新资源状态与版本号后提示用户确认重试");
-        err("UNIQUE_CLAIM_CONFLICT", 409, "唯一业务标识冲突（如登录名已注册、流水号/发票号/外部运单号已被占用）", "核对唯一单号是否重复录入，切勿用不同业务单据覆盖");
+        err("CONTENT_VERSION_CONFLICT", 409, "商品挂牌内容版本已变更（如送审后改价或盘点找回件），与预期版本不一致",
+                "重新读取最新商品内容或重新生成预览后再操作");
+        err("UNIQUE_CLAIM_CONFLICT", 409, "唯一业务标识冲突（如登录名已注册、流水号/发票号已被占用或单件额度已核销）",
+                "核对唯一单号是否重复录入，切勿用不同业务单据覆盖");
+        err("ROLE_CODE_CONFLICT", 409, "同一作用域下自定义角色编码已存在", "更换角色编码或直接在既有角色上执行更新");
+        err("DATABASE_RETRYABLE_CONFLICT", 409, "数据库锁等待超时或死锁冲突超出事务重试上限，且只读回查未命中已提交幂等回执",
+                "写命令请保持原 `Idempotency-Key` 不变按指数退避安全重试");
         err("OUT_OF_STOCK", 409, "可售库存不足，无法完成结算预占或库存扣减", "刷新最新可售库存并提示买家下调采购数量");
-        err("PRICE_CHANGED_REPREVIEW_REQUIRED", 409, "结算预览生成后商品价格、混批策略或内容版本发生变更",
+        err("CHECKOUT_CHANGED_REPREVIEW", 409, "结算预览生成后商品价格、混批策略、披露版本或自提网点状态已变更",
                 "重新调用 `checkout.preview` 获取最新服务端计价并请买家二次确认");
-        err("QUOTE_EXPIRED_REPREVIEW_REQUIRED", 409, "结算预览单或议价单已超过有效期", "重新发起结算预览或重新申请商家报价");
-        err("ACCOUNT_HAS_ACTIVE_OBLIGATIONS", 409, "账号仍存在未完结订单、未结支付/退款或进行中售后，禁止自助注销", "提示用户先完结在途交易与售后单据后再申请注销");
-        err("MERCHANT_OR_SUPPLIER_ACCOUNT_CANNOT_SELF_DELETE", 409, "绑定了商家或代发供应商身份的账号禁止直接自助注销", "先由管理员解除成员绑定或完成主体交接");
-        err("LAST_ADMIN_CANNOT_BE_REMOVED", 409, "系统至少须保留一名启用的平台超级管理员（`ADMIN`）", "先授权新的平台管理员后再调整原管理员角色或状态");
+        err("REFUND_CANCEL_STATE_CONFLICT", 409, "退款单已进入渠道执行、结果未知或已完成状态，禁止取消释放预算",
+                "先通过渠道查单或对账确认真实退款结果，严禁强行取消");
+        err("ACCOUNT_HAS_ACTIVE_OBLIGATIONS", 409, "账号仍存在未完结订单、未结支付/退款或进行中售后，禁止自助注销",
+                "提示用户先完结在途交易与售后单据后再申请注销");
+        err("MERCHANT_OR_SUPPLIER_ACCOUNT_CANNOT_SELF_DELETE", 409, "绑定了商家或代发供应商身份的账号禁止直接自助注销",
+                "先由管理员解除成员绑定或完成主体交接");
+        err("LAST_ADMIN_CANNOT_BE_REMOVED", 409, "系统至少须保留一名启用的平台超级管理员（`ADMIN`）",
+                "先授权新的平台管理员后再调整原管理员角色或状态");
+        err("INVALID_IDEMPOTENCY_KEY", 422, "写命令请求头缺少必填 `Idempotency-Key`，或长度超出 1～100 字符有效范围",
+                "生成合法的唯一 UUID 作为 `Idempotency-Key` 后发起请求");
         err("INVALID_REQUEST", 422, "请求 JSON 结构、字段长度、格式、枚举值或必填项未通过严格契约校验", "根据字段约束修正输入参数，原请求重试不会成功");
+        err("CLEARANCE_DIRECT_BUY_ONLY", 422, "企业清仓批次不支持加入批发进货车，仅支持直接发起结算预览",
+                "引导买家在清仓详情页直接点击立即结算或发起议价");
         err("MIXED_THRESHOLD_NOT_MET", 422, "同店混批商品未达到混批政策要求的最低总件数或最低总金额门槛", "提示买家凑单至混批门槛后再结算");
-        err("MOQ_OR_STEP_INVALID", 422, "采购数量未达到起订量（MOQ）或不符合加购步长整数倍要求", "按商品 `minOrderQty` 与 `purchaseStep` 调整数量");
-        err("CROSS_MERCHANT_CHECKOUT_FORBIDDEN", 422, "单笔结算预览或交易订单包含多个商家的商品（违反一单一卖家原则）", "按商家分组拆分为独立结算预览与订单提交");
-        err("INVALID_STATE_TRANSITION", 422, "单据当前业务状态不允许执行该操作（如已取消订单付款、已完结售后重复裁决）", "刷新单据详情确认最新状态");
-        err("REFUND_BUDGET_EXCEEDED", 422, "申请或确认的退款件数/金额超出订单剩余可退预算守恒上限", "核对订单已退金额与可退余额，防止超额退款");
+        err("BELOW_MINIMUM", 422, "单品采购数量未达到起订量（MOQ）且未满足同店混批豁免条件", "按商品 `minOrderQty` 上调采购数量或凑满同组混批门槛");
+        err("INVALID_PURCHASE_STEP", 422, "采购数量不符合商品加购步长（`purchaseStep`）整数倍约束", "按商品加购步长整数倍调整数量");
+        err("ONE_MERCHANT_PER_ORDER", 422, "单次结算预览或交易订单包含多个商家的商品（违反一单一卖家原则）", "按商家分组拆分为独立结算预览与订单提交");
+        err("ONE_SCENE_PER_ORDER", 422, "单次结算预览混合了批发与企业清仓不同板块商品", "按交易板块拆分结算");
+        err("CHECKOUT_QUOTE_EXPIRED", 422, "结算预览单已超过有效期", "重新调用 `checkout.preview` 获取最新结算预览");
+        err("QUOTE_EXPIRED_OR_UNAVAILABLE", 422, "清仓议价报价单已过期或当前不可接受", "重新发起询价或请商家重新签发有效期内的报价");
+        err("INVALID_MERCHANT_STATE", 422, "商家档案当前状态不允许执行该准入、暂停或恢复操作", "刷新商家详情确认最新准入与经营状态");
+        err("MERCHANT_NOT_ACTIVE", 422, "所属商家当前未处于 `ACTIVE` 正常经营状态", "核实商家准入是否通过或是否已被暂停经营");
+        err("INVALID_LISTING_STATE", 422, "商品挂牌当前状态不允许执行重提、审核或下架操作", "刷新挂牌详情确认当前所处审核生命周期状态");
+        err("INVALID_QUOTE_STATE", 422, "清仓议价单当前状态不允许执行报价、接受或撤回操作", "刷新议价单详情确认最新状态");
+        err("INVALID_APPOINTMENT_STATE", 422, "现场看货预约单当前状态不允许执行回复或取消操作", "刷新看货预约详情确认最新状态");
+        err("NO_PENDING_LEGACY_FULFILLMENT", 422, "该库存项不存在待核实的历史清仓履约阻塞订单，或尚未完成实盘前置步骤",
+                "先核查库存实盘状态与待核订单列表");
+        err("ORDER_NOT_CANCELLABLE", 422, "订单已付款、已进入关单核实或已终结，不允许直接取消放库存",
+                "若在途渠道待核实请走关单核查，若已实付请走售后退款流程");
+        err("ORDER_NOT_PAYABLE", 422, "订单当前非待支付未收款状态，不允许发起或确认支付", "刷新订单状态避免重复支付");
+        err("ORDER_NOT_PAID", 422, "订单尚未确认实付到账，不允许发起售后或开具发票", "先完成付款并确认订单收款状态已更新为 `PAID`");
+        err("ORDER_NOT_FULFILLABLE", 422, "订单未处于 `ACTIVE + PAID` 可发货状态，不允许发运或取面单", "核实订单是否已实付且未被关闭");
+        err("VOUCHER_ALREADY_REVIEWED", 422, "该笔银行转账水单已完成核验或随支付单关闭，不可重复审批", "刷新水单与关联支付单状态");
+        err("PAYMENT_NOT_PENDING", 422, "支付单已完结或已关闭，不可重复提交水单或确认", "刷新订单最新支付单列表");
+        err("REFUND_QUANTITY_EXCEEDED", 422, "申请或归属的退货退款件数超出订单对应行或对应包裹剩余可退上限", "核对订单退款预算账本中的剩余可退件数");
+        err("REFUND_AMOUNT_EXCEEDED", 422, "申请或确认的退款金额超出订单或原支付单剩余可退余额守恒上限", "核对已退金额与实付净额，严禁超额退款");
+        err("REFUND_NOT_REQUESTED", 422, "退款单未处于待复核执行（`REQUESTED`）状态", "刷新退款单状态确认是否已被处理或取消");
+        err("WECHAT_REFUND_STATE_UNKNOWN", 422, "微信退款单未处于渠道确认终态异常（`ABNORMAL`/`CLOSED`），禁止线下打款收口",
+                "等待后台巡检或主动查单确认渠道真实终态后再处理");
+        err("DISPATCH_NOT_SHIPPABLE", 422, "代发派单已完成发货或已取消，不可继续回传发货", "刷新派单详情核对剩余可发件数");
+        err("SHIPMENT_TRACKING_LOCKED", 422, "包裹已签收或非在途快递状态，运单号已锁定禁止更正", "仅允许在买家确认收货前对在途快递包裹更正一次运单号");
+        err("PICKUP_ALREADY_USED_OR_UNAVAILABLE", 422, "自提包裹已核销、已取消或非门店待自提状态", "刷新包裹详情核实自提状态");
+        err("INVALID_PICKUP_CODE", 422, "输入的 8 位门店自提码格式非法或与待提包裹不匹配", "请买家出示本人订单详情中的最新 8 位数字提货码");
+        err("WECHAT_SHIPPING_NOT_RETRYABLE", 422, "微信发货同步单已成功或正在上传中，当前无需或不可手动重投", "刷新同步单状态查看最新同步结果");
+        err("INVALID_AFTERSALES_STATE", 422, "售后单当前阶段不允许执行初审、申诉、退货回填或验货操作", "刷新售后单详情与时间线确认当前阶段");
+        err("AFTERSALES_CANNOT_WITHDRAW", 422, "售后单已进入退款执行或已完结阶段，禁止买家单方撤回", "刷新售后单详情查看最新退款进展");
+        err("AFTERSALES_NOT_APPROVED", 422, "售后单尚未达到审核通过（`APPROVED`）状态，不可创建退款单", "先完成商家初审/验货或平台仲裁通过");
+        err("INVOICE_ALREADY_EXISTS", 422, "该订单已存在处理中或已开具的有效发票单，禁止重复申请", "前往发票记录查看既有开票进度，全额红冲后方可重申");
+        err("INVOICE_NOT_REQUESTED", 422, "发票申请单未处于待开票（`REQUESTED`）状态，不允许执行开具或驳回", "刷新发票单状态");
+        err("INVOICE_NOT_RED_FLUSH_REQUIRED", 422, "发票单当前未处于待红字冲销状态", "核实原蓝票与关联退款状态");
         err("RATE_LIMITED", 429, "触发接口防刷或门店提货码防爆破限流保护", "按退避策略稍后重试，并核实输入提货码是否正确");
-        err("PAYMENT_CHANNEL_NOT_ENABLED", 503, "当前环境未启用所请求的支付渠道或沙箱开关处于关闭状态", "检查 `/api/health` 披露的已启用支付方式或联系运维配置渠道凭证");
-        err("WAYBILL_NOT_CONFIGURED", 503, "电子面单外部网关未配置（生产环境默认 fail-closed 阻断未配置调用）", "改用手工录入运单号发货，或由运维配置电子面单网关");
-        err("LOGISTICS_NOT_CONFIGURED", 503, "物流轨迹外部查询网关未配置", "引导用户通过承运商官网凭运单号查询，或配置物流轨迹网关");
+        err("PAYMENT_CHANNEL_NOT_ENABLED", 503, "当前环境未启用所请求的支付渠道或测试通道开关处于关闭状态",
+                "检查 `/api/health` 披露的已启用支付方式或联系运维配置渠道凭证");
+        err("WECHAT_PAY_NOT_CONFIGURED", 503, "当前环境未配置微信小程序登录或微信支付 APIv3 商户密钥凭证",
+                "检查 `/api/health` 微信通道状态或由运维补齐微信商户配置");
+        err("WAYBILL_NOT_CONFIGURED", 503, "电子面单外部网关未配置（生产环境默认 fail-closed 阻断未配置调用）",
+                "改用手工录入运单号发货，或由运维配置电子面单网关");
+        err("LOGISTICS_TRACKING_NOT_CONFIGURED", 503, "物流轨迹外部查询网关未配置",
+                "引导用户通过承运商官网凭运单号查询，或由运维配置物流轨迹网关");
     }
 
     private static void err(String code, int status, String meaning, String advice) {

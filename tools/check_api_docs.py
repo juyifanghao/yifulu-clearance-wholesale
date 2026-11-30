@@ -1,9 +1,15 @@
 #!/usr/bin/env python3
-"""API 契约与接口文档质量门禁（防退化 + 反敷衍审查 + 示例结构一致性校验）。"""
-from pathlib import Path
+"""API 契约与接口文档质量门禁（OAS 3.0.3 $ref 标准兼容 + jsonschema 完整校验 + 源码错误码一致性 + 反敷衍审查）。"""
+from __future__ import annotations
+
+import datetime
 import json
 import re
 import sys
+from pathlib import Path
+from typing import Any
+
+import jsonschema
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -24,6 +30,22 @@ SLOP_PATTERNS = [
     re.compile(r"^(字段|属性|参数|待补充|暂无|TODO|TBD|无说明)$", re.I),
 ]
 MONEY_FIELDS_EXTRA = {"freightHeld", "freightPaid", "cents"}
+RFC3339_RE = re.compile(
+    r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$"
+)
+ERROR_TABLE_ROW_RE = re.compile(r"^\|\s*`([A-Z0-9_]+)`\s*\|\s*(\d{3})\s*\|", re.MULTILINE)
+
+FORMAT_CHECKER = jsonschema.FormatChecker()
+
+
+@FORMAT_CHECKER.checks("date-time", raises=ValueError)
+def _check_rfc3339_datetime(value: Any) -> bool:
+    if not isinstance(value, str):
+        return True
+    if not RFC3339_RE.match(value):
+        raise ValueError(f"invalid RFC3339 date-time: {value!r}")
+    datetime.datetime.fromisoformat(value.replace("Z", "+00:00"))
+    return True
 
 
 def assert_meaningful_cn(label: str, text: str, field_name: str = "", min_len: int = 4) -> None:
@@ -46,65 +68,133 @@ def assert_meaningful_cn(label: str, text: str, field_name: str = "", min_len: i
             raise AssertionError(f"{label}: 金额字段 {field_name!r} 必须明确注明人民币“分”单位: {s!r}")
 
 
-def validate_example_against_schema(example, schema: dict, schemas: dict, where: str) -> None:
-    if "$ref" in schema:
-        ref_name = schema["$ref"].rsplit("/", 1)[-1]
-        validate_example_against_schema(example, schemas[ref_name], schemas, f"{where}({ref_name})")
-        return
-    if example is None:
-        if not schema.get("nullable"):
-            raise AssertionError(f"{where}: 示例值为 null，但 schema 未声明 nullable=true")
-        return
-    if "oneOf" in schema or "anyOf" in schema:
-        variants = schema.get("oneOf") or schema.get("anyOf")
-        for v in variants:
-            try:
-                validate_example_against_schema(example, v, schemas, where)
-                return
-            except AssertionError:
-                pass
-        raise AssertionError(f"{where}: 示例未匹配任一联合类型分支")
-    if "enum" in schema:
-        if example not in schema["enum"]:
-            raise AssertionError(f"{where}: 示例枚举值 {example!r} 不在允许集合 {schema['enum']} 中")
-        return
-    kind = schema.get("type")
-    if kind == "object":
-        if not isinstance(example, dict):
-            raise AssertionError(f"{where}: 期望 object 示例，实际为 {type(example).__name__}")
-        props = schema.get("properties")
-        if props is not None:
-            req = set(schema.get("required", []))
-            missing = req - set(example.keys())
-            if missing:
-                raise AssertionError(f"{where}: 示例缺少必填字段 {sorted(missing)}")
-            if schema.get("additionalProperties") is False:
-                extra = set(example.keys()) - set(props.keys())
-                if extra:
-                    raise AssertionError(f"{where}: 示例包含未声明字段 {sorted(extra)}")
-            for k, v in example.items():
-                if k in props:
-                    validate_example_against_schema(v, props[k], schemas, f"{where}.{k}")
-        elif isinstance(schema.get("additionalProperties"), dict):
-            for k, v in example.items():
-                validate_example_against_schema(v, schema["additionalProperties"], schemas, f"{where}[{k}]")
-    elif kind == "array":
-        if not isinstance(example, list):
-            raise AssertionError(f"{where}: 期望 array 示例，实际为 {type(example).__name__}")
-        for idx, item in enumerate(example):
-            validate_example_against_schema(item, schema["items"], schemas, f"{where}[{idx}]")
-    elif kind == "string":
-        if not isinstance(example, str):
-            raise AssertionError(f"{where}: 期望 string 示例，实际为 {type(example).__name__}")
-    elif kind == "integer":
-        if isinstance(example, bool) or not isinstance(example, int):
-            raise AssertionError(f"{where}: 期望 integer 示例，实际为 {type(example).__name__}")
-    elif kind == "boolean":
-        if not isinstance(example, bool):
-            raise AssertionError(f"{where}: 期望 boolean 示例，实际为 {type(example).__name__}")
+def assert_no_ref_siblings(node: Any, where: str = "openapi") -> None:
+    """OpenAPI 3.0.3 Reference Object 严禁附带 description/nullable 等同级属性（会被标准解析器忽略）。"""
+    if isinstance(node, dict):
+        if "$ref" in node and set(node.keys()) != {"$ref"}:
+            siblings = sorted(k for k in node.keys() if k != "$ref")
+            raise AssertionError(
+                f"{where}: 检测到违反 OpenAPI 3.0.3 规范的 $ref 同级属性 {siblings}；请改用 allOf 组合结构"
+            )
+        for k, v in node.items():
+            assert_no_ref_siblings(v, f"{where}.{k}")
+    elif isinstance(node, list):
+        for idx, item in enumerate(node):
+            assert_no_ref_siblings(item, f"{where}[{idx}]")
 
 
-def walk_and_verify_properties(node, where: str, counter: list[int]) -> None:
+def oas30_to_jsonschema(node: Any) -> Any:
+    """将 OpenAPI 3.0.3 Schema 递归转换为严格的 JSON Schema Draft-7 结构，完整支持 nullable/oneOf/allOf/anyOf/format/range。"""
+    if isinstance(node, list):
+        return [oas30_to_jsonschema(item) for item in node]
+    if not isinstance(node, dict):
+        return node
+    if "$ref" in node:
+        assert_no_ref_siblings(node, "$ref")
+        return {"$ref": node["$ref"]}
+
+    is_nullable = node.get("nullable") is True
+    converted: dict[str, Any] = {}
+    for k, v in node.items():
+        if k in {"nullable", "x-apifox-enum", "x-apifox-orders", "x-access", "example", "examples"}:
+            continue
+        if k == "properties" and isinstance(v, dict):
+            converted[k] = {prop_name: oas30_to_jsonschema(prop_schema) for prop_name, prop_schema in v.items()}
+        elif k in {"items", "additionalProperties"} and isinstance(v, dict):
+            converted[k] = oas30_to_jsonschema(v)
+        elif k in {"allOf", "anyOf", "oneOf"} and isinstance(v, list):
+            converted[k] = [oas30_to_jsonschema(branch) for branch in v]
+        else:
+            converted[k] = v
+
+    if is_nullable:
+        if converted.get("enum") == [None]:
+            return {"type": "null"}
+        return {"anyOf": [converted, {"type": "null"}]}
+    return converted
+
+
+def build_validator(schema: dict[str, Any], converted_components: dict[str, Any]) -> jsonschema.Draft7Validator:
+    target = oas30_to_jsonschema(schema)
+    doc_schema = {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "components": {"schemas": converted_components},
+        **target,
+    }
+    jsonschema.Draft7Validator.check_schema(doc_schema)
+    return jsonschema.Draft7Validator(doc_schema, format_checker=FORMAT_CHECKER)
+
+
+def validate_example_against_schema(
+    example: Any,
+    schema: dict[str, Any],
+    schemas: dict[str, Any],
+    where: str,
+    converted_cache: dict[str, Any] | None = None,
+) -> None:
+    components = (
+        converted_cache
+        if converted_cache is not None
+        else {name: oas30_to_jsonschema(sdef) for name, sdef in schemas.items()}
+    )
+    validator = build_validator(schema, components)
+    errors = sorted(validator.iter_errors(example), key=lambda err: list(err.absolute_path))
+    if errors:
+        first = errors[0]
+        loc = ".".join(str(p) for p in first.absolute_path)
+        full_where = f"{where}.{loc}" if loc else where
+        raise AssertionError(f"{full_where}: 示例未通过 OpenAPI 3.0/JSON Schema 严格校验: {first.message}")
+
+
+def router_http_status(code: str) -> int:
+    """严格镜像 ApiRouter.status(String code) 的 HTTP 状态码映射规则。"""
+    if code == "RATE_LIMITED":
+        return 429
+    if code in {"UNAUTHORIZED", "INVALID_CREDENTIALS"}:
+        return 401
+    if code == "NOT_FOUND":
+        return 404
+    if (
+        "FORBIDDEN" in code
+        or code in {"MAKER_CHECKER_REQUIRED", "ACCOUNT_DISABLED", "SUPPLIER_DISABLED", "PC_STOREFRONT_DISABLED"}
+    ):
+        return 403
+    if (
+        "CONFLICT" in code
+        or "REPREVIEW" in code
+        or code
+        in {
+            "OUT_OF_STOCK",
+            "IDEMPOTENCY_CONFLICT",
+            "ACCOUNT_HAS_ACTIVE_OBLIGATIONS",
+            "LAST_ADMIN_CANNOT_BE_REMOVED",
+            "MERCHANT_OR_SUPPLIER_ACCOUNT_CANNOT_SELF_DELETE",
+        }
+    ):
+        return 409
+    if code.endswith("NOT_CONFIGURED") or code == "PAYMENT_CHANNEL_NOT_ENABLED":
+        return 503
+    return 422
+
+
+def collect_source_error_codes(root: Path = ROOT) -> set[str]:
+    """扫描生产 Java 源码中的真实业务错误码常量（含 Checks.text / Checks.notNull 派生码）。"""
+    codes: set[str] = set()
+    for java_file in root.rglob("*.java"):
+        rel = java_file.relative_to(root).as_posix()
+        if "/src/main/java/" not in f"/{rel}":
+            continue
+        text = java_file.read_text(encoding="utf-8")
+        for match in re.finditer(r'"([A-Z][A-Z0-9_]{2,})"', text):
+            codes.add(match.group(1))
+        for match in re.finditer(r'Checks\.text\([^,]+,\s*"([A-Z0-9_]+)"', text):
+            codes.add("INVALID_" + match.group(1))
+        for match in re.finditer(r'Checks\.notNull\([^,]+,\s*"([A-Z0-9_]+)"', text):
+            codes.add("MISSING_" + match.group(1))
+    return codes
+
+
+def walk_and_verify_properties(node: Any, where: str, counter: list[int]) -> None:
     if isinstance(node, dict):
         if isinstance(node.get("properties"), dict):
             for fname, fschema in node["properties"].items():
@@ -115,15 +205,22 @@ def walk_and_verify_properties(node, where: str, counter: list[int]) -> None:
             walk_and_verify_properties(node["items"], f"{where}[]", counter)
         if isinstance(node.get("additionalProperties"), dict):
             walk_and_verify_properties(node["additionalProperties"], f"{where}{{}}", counter)
-        for union_key in ("anyOf", "oneOf"):
+        for union_key in ("allOf", "anyOf", "oneOf"):
             if isinstance(node.get(union_key), list):
                 for idx, branch in enumerate(node[union_key]):
                     walk_and_verify_properties(branch, f"{where}.{union_key}[{idx}]", counter)
 
 
-def run_checks() -> dict:
-    api = json.loads(OPENAPI.read_text(encoding="utf-8"))
-    reg = json.loads(REGISTRY.read_text(encoding="utf-8"))
+def run_checks(
+    api_data: dict[str, Any] | None = None,
+    reg_data: dict[str, Any] | None = None,
+    source_codes: set[str] | None = None,
+) -> dict[str, Any]:
+    api = api_data if api_data is not None else json.loads(OPENAPI.read_text(encoding="utf-8"))
+    reg = reg_data if reg_data is not None else json.loads(REGISTRY.read_text(encoding="utf-8"))
+    valid_error_codes = source_codes if source_codes is not None else collect_source_error_codes(ROOT)
+
+    assert_no_ref_siblings(api, "openapi")
 
     tags = api.get("tags") or []
     assert len(tags) == 17, f"期望 17 个顶层业务域 tags，实际 {len(tags)}"
@@ -136,12 +233,14 @@ def run_checks() -> dict:
 
     paths = api.get("paths") or {}
     schemas = (api.get("components") or {}).get("schemas") or {}
+    converted_components = {name: oas30_to_jsonschema(sdef) for name, sdef in schemas.items()}
 
     op_count = 0
     seen_op_ids = set()
     param_count = 0
     example_count = 0
     inline_prop_counter = [0]
+    verified_error_rows = 0
 
     for path, methods in paths.items():
         for method, op in methods.items():
@@ -180,15 +279,32 @@ def run_checks() -> dict:
                     f"{label}: 写命令描述必须包含 Idempotency-Key 幂等规则与常见业务错误码表"
                 )
 
+            for match in ERROR_TABLE_ROW_RE.finditer(desc):
+                code_str, documented_http = match.group(1), int(match.group(2))
+                assert code_str in valid_error_codes, (
+                    f"{label}: 错误码 {code_str!r} 未在生产 Java 源码中找到真实抛出点（禁止编造或改写错误码）"
+                )
+                actual_http = router_http_status(code_str)
+                assert documented_http == actual_http, (
+                    f"{label}: 错误码 {code_str!r} 文档 HTTP 状态码 {documented_http} != ApiRouter 真实状态码 {actual_http}"
+                )
+                verified_error_rows += 1
+
             for prm in op.get("parameters") or []:
                 param_count += 1
                 pname = prm.get("name", "")
                 assert_meaningful_cn(f"{label}.param[{pname}]", prm.get("description", ""), field_name=pname, min_len=6)
+                if "example" in prm and isinstance(prm.get("schema"), dict):
+                    validate_example_against_schema(
+                        prm["example"], prm["schema"], schemas, f"{label}.param[{pname}].example", converted_components
+                    )
 
             rb_json = ((op.get("requestBody") or {}).get("content") or {}).get("application/json") or {}
             if "example" in rb_json:
                 example_count += 1
-                validate_example_against_schema(rb_json["example"], rb_json["schema"], schemas, f"{label}.requestExample")
+                validate_example_against_schema(
+                    rb_json["example"], rb_json["schema"], schemas, f"{label}.requestExample", converted_components
+                )
 
             responses = op.get("responses") or {}
             assert "default" in responses, f"{label}: 缺少 default 错误响应契约"
@@ -198,10 +314,15 @@ def run_checks() -> dict:
                 if "example" in r200_json:
                     example_count += 1
                     validate_example_against_schema(
-                        r200_json["example"], r200_json["schema"], schemas, f"{label}.responseExample"
+                        r200_json["example"],
+                        r200_json["schema"],
+                        schemas,
+                        f"{label}.responseExample",
+                        converted_components,
                     )
 
-    assert example_count >= 25, f"核心接口请求/响应真实示例数量不足: {example_count}"
+    assert example_count >= 25, f"核心接口请求/响应示例数量不足: {example_count}"
+    assert verified_error_rows >= 300, f"校验到的业务错误码映射行数异常偏低: {verified_error_rows}"
 
     schema_prop_counter = [0]
     enum_count = 0
@@ -227,12 +348,14 @@ def run_checks() -> dict:
         "chineseSummaryCoverage": "100%",
         "folderAndTagCoverage": "100%",
         "descriptionCoverage": "100%",
+        "zeroRefSiblingViolations": True,
         "schemas": len(schemas),
         "enums": enum_count,
         "schemaPropertiesDocumented": schema_prop_counter[0],
         "inlineResponsePropertiesDocumented": inline_prop_counter[0],
         "parametersDocumented": param_count,
         "validatedExamples": example_count,
+        "verifiedErrorCodeMappings": verified_error_rows,
     }
 
 

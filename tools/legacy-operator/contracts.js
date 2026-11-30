@@ -615,7 +615,11 @@ window.MARKET_CONTRACTS = {
           "type": "object"
         },
         "delivery": {
-          "$ref": "#/components/schemas/DeliveryResponseDTO",
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/DeliveryResponseDTO"
+            }
+          ],
           "description": "订单或结算预览的收货与自提交付信息对象。"
         },
         "expiresAt": {
@@ -740,7 +744,11 @@ window.MARKET_CONTRACTS = {
       "description": "记录售后类型、申请原因、行级退货退款分摊、退货物流单号及全流程审批时间线。",
       "properties": {
         "allocation": {
-          "$ref": "#/components/schemas/CommandResponsesAllocation",
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/CommandResponsesAllocation"
+            }
+          ],
           "description": "售后单在各订单行及运费上冻结/核定的退款件数与金额分摊对象。"
         },
         "createdAt": {
@@ -1086,7 +1094,11 @@ window.MARKET_CONTRACTS = {
           "uniqueItems": true
         },
         "disclosure": {
-          "$ref": "#/components/schemas/CommandResponsesDisclosure",
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/CommandResponsesDisclosure"
+            }
+          ],
           "description": "企业清仓商品强制填写的结构化实物成色、瑕疵与交接条款披露对象。"
         },
         "expiresAt": {
@@ -1111,7 +1123,7 @@ window.MARKET_CONTRACTS = {
           "type": "boolean"
         },
         "saleMode": {
-          "description": "清仓批次销售模式：`LOT`（整批不可拆一口价打包销售）或 `UNIT`（按单件拆零销售）。",
+          "description": "清仓批次销售模式：`TAKE_ALL`（整批不可拆一口价打包销售）或 `PIECE`（按单件拆零销售）。",
           "type": "string"
         },
         "supplierCostCents": {
@@ -1133,7 +1145,7 @@ window.MARKET_CONTRACTS = {
           "type": "string"
         },
         "unitOrLotPriceCents": {
-          "description": "清仓商品价格（单位：人民币整数分；`saleMode=LOT` 时为整批打包总价，`UNIT` 时为单件清仓价）。",
+          "description": "清仓商品价格（单位：人民币整数分；`saleMode=TAKE_ALL` 时为整批打包总价，`PIECE` 时为单件清仓价）。",
           "format": "int64",
           "type": "integer"
         },
@@ -1247,7 +1259,7 @@ window.MARKET_CONTRACTS = {
           "type": "string"
         },
         "purpose": {
-          "description": "上传业务凭证的受控用途分类（`QUALIFICATION`/`PRODUCT`/`PAYMENT_VOUCHER`/`AFTERSALES`/`INVOICE`/`WAREHOUSE_RECEIPT`）。",
+          "description": "上传业务凭证的受控用途分类（`QUALIFICATION`/`PRODUCT`/`PAYMENT`/`AFTERSALES`/`INVOICE`/`WAREHOUSE_RECEIPT`）。",
           "type": "string"
         },
         "sha256": {
@@ -1364,7 +1376,7 @@ window.MARKET_CONTRACTS = {
           "type": "string"
         },
         "invoiceType": {
-          "description": "发票种类：`VAT_NORMAL`（增值税电子普通发票）或 `VAT_SPECIAL`（增值税电子专用发票）。",
+          "description": "发票种类：`NORMAL`（增值税电子普通发票）或 `SPECIAL`（增值税电子专用发票）。",
           "type": "string"
         },
         "ownerId": {
@@ -1464,7 +1476,7 @@ window.MARKET_CONTRACTS = {
           "type": "string"
         },
         "invoiceType": {
-          "description": "发票种类：`VAT_NORMAL`（增值税电子普通发票）或 `VAT_SPECIAL`（增值税电子专用发票）。",
+          "description": "发票种类：`NORMAL`（增值税电子普通发票）或 `SPECIAL`（增值税电子专用发票）。",
           "type": "string"
         },
         "issuedAt": {
@@ -1736,7 +1748,7 @@ window.MARKET_CONTRACTS = {
           "type": "string"
         },
         "state": {
-          "description": "商家经营状态：`PENDING_REVIEW`（待准入审核）、`ACTIVE`（正常经营）、`REJECTED`（准入驳回）或 `SUSPENDED`（暂停经营）。",
+          "description": "商家经营状态：`APPLIED`（待准入审核）、`ACTIVE`（正常经营）、`REJECTED`（准入驳回）或 `SUSPENDED`（暂停经营）。",
           "type": "string"
         },
         "version": {
@@ -1870,7 +1882,7 @@ window.MARKET_CONTRACTS = {
           "type": "integer"
         },
         "state": {
-          "description": "支付单状态：`PENDING`（待支付/待核验）、`SUCCEEDED`（确认实收成功）、`CLOSED`（确认未付已关闭）或 `LATE_PAID`（关单后迟到收款待冲正）。",
+          "description": "支付单状态：`PENDING`（待支付/待核验）、`SUCCEEDED`（确认实收成功）或 `CLOSED`（确认未付关闭或关单后迟到收款留痕）。",
           "type": "string"
         },
         "verificationDeadlineAt": {
@@ -1955,7 +1967,7 @@ window.MARKET_CONTRACTS = {
           "type": "string"
         },
         "state": {
-          "description": "银行水单状态：`SUBMITTED`（待财务核验）、`APPROVED`（核验实收通过）或 `REJECTED`（核实未到账驳回）。",
+          "description": "银行水单状态：`SUBMITTED`（待财务核验）、`APPROVED`（核验实收通过）、`REJECTED`（核实未到账驳回）或 `CLOSED`（随支付单关闭）。",
           "type": "string"
         },
         "submittedAt": {
@@ -2093,11 +2105,11 @@ window.MARKET_CONTRACTS = {
           "type": "integer"
         },
         "saleMode": {
-          "description": "清仓批次销售模式：`LOT`（整批不可拆一口价打包销售）或 `UNIT`（按单件拆零销售）。",
+          "description": "清仓批次销售模式：`TAKE_ALL`（整批不可拆一口价打包销售）或 `PIECE`（按单件拆零销售）。",
           "type": "string"
         },
         "state": {
-          "description": "议价单状态：`REQUESTED`（待商家报价）、`ISSUED`（商家已报价待买家确认）、`ACCEPTED`（买家已接受可转单）、`ORDERED`（已生成订单）或 `WITHDRAWN`（已撤回关闭）。",
+          "description": "议价单状态：`REQUESTED`（待商家报价）、`ISSUED`（商家已报价待买家确认）、`ACCEPTED`（买家已接受可转单）、`CONSUMED`（已生成正式订单）或 `WITHDRAWN`（已撤回关闭）。",
           "type": "string"
         },
         "version": {
@@ -2195,7 +2207,7 @@ window.MARKET_CONTRACTS = {
           "type": "string"
         },
         "status": {
-          "description": "对账结果状态：`MATCHED`（账实完全一致）或 `MISMATCHED`（存在金额、笔数或状态差异）。",
+          "description": "对账结果状态：`MATCHED`（账实完全一致）或 `MISMATCH_DETECTED`（存在金额、笔数或状态差异）。",
           "type": "string"
         },
         "version": {
@@ -2295,11 +2307,11 @@ window.MARKET_CONTRACTS = {
           "type": "string"
         },
         "settlementChannel": {
-          "description": "退款单实际执行的资金结算通道（如 `WECHAT` 原路退回、`BANK` 银行转账或 `OFFLINE_ABNORMAL_RESOLUTION` 异常线下打款）。",
+          "description": "退款单实际执行的资金结算通道（`WECHAT` 原路退回、`BANK` 银行转账/异常线下收口或仅测试环境的 `TEST`）。",
           "type": "string"
         },
         "state": {
-          "description": "退款单状态：`PENDING`（待独立财务复核执行）、`EXECUTING`（渠道退款受理处理中）、`UNKNOWN`（渠道网络异常待查单核实）、`ABNORMAL`（原路退款异常待线下收口）、`SUCCEEDED`（退款确认到账）或 `CANCELLED`（未执行已取消）。",
+          "description": "退款单状态：`REQUESTED`（待独立财务复核执行）、`EXECUTING`（渠道退款受理处理中）、`UNKNOWN`（渠道网络异常待查单核实）、`ABNORMAL`（原路退款异常待线下收口）、`SUCCEEDED`（退款确认到账）或 `CANCELLED`（未执行已取消）。",
           "type": "string"
         },
         "version": {
@@ -2520,7 +2532,7 @@ window.MARKET_CONTRACTS = {
           "type": "object"
         },
         "state": {
-          "description": "包裹履约状态：`SHIPPED`（快递已发出在途）、`READY_FOR_PICKUP`（门店已备货待自提）、`PARTIALLY_RECEIVED`（部分签收）、`RECEIVED`（已全部签收/自提核销）或 `CANCELLED`（待提全额退款已取消）。",
+          "description": "包裹履约状态：`SHIPPED`（快递已发出在途）、`READY`（门店已备货待自提）、`PARTIALLY_RECEIVED`（部分签收）、`RECEIVED`（已全部签收/自提核销）或 `CANCELLED`（待提全额退款已取消）。",
           "type": "string"
         },
         "supplierId": {
@@ -2538,7 +2550,7 @@ window.MARKET_CONTRACTS = {
           "type": "string"
         },
         "trackingSource": {
-          "description": "运单号录入来源标识（如 `MANUAL` 商家手工录入、`WAYBILL` 电子面单取号、`SUPPLIER_PORTAL` 供应商门户、`SUPPLIER_API` 外部 ERP 回调）。",
+          "description": "运单号录入来源标识（`OPS_MANUAL` 商家手工录入、`E_WAYBILL` 电子面单取号、`SUPPLIER_PORTAL` 供应商门户、`SUPPLIER_API` 外部 ERP 回调）。",
           "type": "string"
         },
         "version": {
@@ -2782,7 +2794,7 @@ window.MARKET_CONTRACTS = {
           "type": "string"
         },
         "platformRoles": {
-          "description": "用户持有的平台级内置角色编码列表（如 `ADMIN`、`MERCHANT_REVIEWER`、`FINANCE_OFFICER`）。",
+          "description": "用户持有的平台级内置角色编码列表（如 `ADMIN`、`REVIEWER`、`FINANCE`、`SUPPORT`）。",
           "items": {
             "type": "string"
           },
@@ -2862,7 +2874,7 @@ window.MARKET_CONTRACTS = {
           "type": "string"
         },
         "state": {
-          "description": "微信发货同步状态：`PENDING`（待上传或等待退避重试）、`SYNCED`（已成功同步至微信）或 `FAILED`（达到重试上限待人工排查重投）。",
+          "description": "微信发货同步状态：`PENDING`（待上传或退避重试）、`SYNCED`（已成功同步）、`FAILED`（暂态失败待重试）、`DEAD`（重试耗尽待人工核查）、`SKIPPED_NON_WECHAT` 或 `SKIPPED_NOT_CONFIGURED`。",
           "type": "string"
         },
         "syncedAt": {
@@ -3325,7 +3337,7 @@ window.MARKET_CONTRACTS = {
           "type": "string"
         },
         "source": {
-          "description": "核定历史清仓售后退款来源时指定的来源池编码（如 `UNSHIPPED` 或 `RETURNED_GOODS`）。",
+          "description": "核定历史清仓售后退款来源时指定的来源池编码（`UNSHIPPED` 未发退回、`RECEIVED` 已收货退回或具体在途包裹 `shipmentId`）。",
           "type": "string"
         }
       },
@@ -3593,7 +3605,11 @@ window.MARKET_CONTRACTS = {
           "uniqueItems": true
         },
         "disclosure": {
-          "$ref": "#/components/schemas/Disclosure",
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/Disclosure"
+            }
+          ],
           "description": "企业清仓商品强制填写的结构化实物成色、瑕疵与交接条款披露对象。"
         },
         "expiresAt": {
@@ -3602,7 +3618,11 @@ window.MARKET_CONTRACTS = {
           "type": "string"
         },
         "fulfillmentMode": {
-          "$ref": "#/components/schemas/FulfillmentMode",
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/FulfillmentMode"
+            }
+          ],
           "description": "商品或包裹的仓配履约模式（`COMPANY_WAREHOUSE` 自有仓 / `SUPPLIER_DROPSHIP` 供应商代发）。",
           "nullable": true
         },
@@ -3620,7 +3640,7 @@ window.MARKET_CONTRACTS = {
           "type": "integer"
         },
         "saleMode": {
-          "description": "清仓批次销售模式：`LOT`（整批不可拆一口价打包销售）或 `UNIT`（按单件拆零销售）。",
+          "description": "清仓批次销售模式：`TAKE_ALL`（整批不可拆一口价打包销售）或 `PIECE`（按单件拆零销售）。",
           "type": "string"
         },
         "supplierCostCents": {
@@ -3678,7 +3698,11 @@ window.MARKET_CONTRACTS = {
           "uniqueItems": true
         },
         "disclosure": {
-          "$ref": "#/components/schemas/Disclosure",
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/Disclosure"
+            }
+          ],
           "description": "企业清仓商品强制填写的结构化实物成色、瑕疵与交接条款披露对象。"
         },
         "expectedVersion": {
@@ -3692,7 +3716,11 @@ window.MARKET_CONTRACTS = {
           "type": "string"
         },
         "fulfillmentMode": {
-          "$ref": "#/components/schemas/FulfillmentMode",
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/FulfillmentMode"
+            }
+          ],
           "description": "商品或包裹的仓配履约模式（`COMPANY_WAREHOUSE` 自有仓 / `SUPPLIER_DROPSHIP` 供应商代发）。",
           "nullable": true
         },
@@ -3856,7 +3884,7 @@ window.MARKET_CONTRACTS = {
           "type": "string"
         },
         "purpose": {
-          "description": "上传业务凭证的受控用途分类（`QUALIFICATION`/`PRODUCT`/`PAYMENT_VOUCHER`/`AFTERSALES`/`INVOICE`/`WAREHOUSE_RECEIPT`）。",
+          "description": "上传业务凭证的受控用途分类（`QUALIFICATION`/`PRODUCT`/`PAYMENT`/`AFTERSALES`/`INVOICE`/`WAREHOUSE_RECEIPT`）。",
           "type": "string"
         }
       },
@@ -3989,7 +4017,7 @@ window.MARKET_CONTRACTS = {
           "type": "string"
         },
         "invoiceType": {
-          "description": "发票种类：`VAT_NORMAL`（增值税电子普通发票）或 `VAT_SPECIAL`（增值税电子专用发票）。",
+          "description": "发票种类：`NORMAL`（增值税电子普通发票）或 `SPECIAL`（增值税电子专用发票）。",
           "type": "string"
         },
         "profileId": {
@@ -4070,7 +4098,7 @@ window.MARKET_CONTRACTS = {
           "type": "string"
         },
         "invoiceType": {
-          "description": "发票种类：`VAT_NORMAL`（增值税电子普通发票）或 `VAT_SPECIAL`（增值税电子专用发票）。",
+          "description": "发票种类：`NORMAL`（增值税电子普通发票）或 `SPECIAL`（增值税电子专用发票）。",
           "nullable": true,
           "type": "string"
         },
@@ -4324,7 +4352,11 @@ window.MARKET_CONTRACTS = {
           "type": "string"
         },
         "sellerType": {
-          "$ref": "#/components/schemas/SellerType",
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/SellerType"
+            }
+          ],
           "description": "商家卖家身份类型（`SELF_OPERATED` 自营 / `FACTORY` 源头工厂 / `MERCHANT` 普通商行）。",
           "nullable": true
         }
@@ -4351,7 +4383,11 @@ window.MARKET_CONTRACTS = {
           "type": "string"
         },
         "sellerType": {
-          "$ref": "#/components/schemas/SellerType",
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/SellerType"
+            }
+          ],
           "description": "商家卖家身份类型（`SELF_OPERATED` 自营 / `FACTORY` 源头工厂 / `MERCHANT` 普通商行）。"
         }
       },
@@ -4589,7 +4625,11 @@ window.MARKET_CONTRACTS = {
       "description": "提交选购商品列表、交付方式与收货/自提信息以获取服务端权威计价预览。",
       "properties": {
         "delivery": {
-          "$ref": "#/components/schemas/Delivery",
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/Delivery"
+            }
+          ],
           "description": "订单或结算预览的收货与自提交付信息对象。"
         },
         "fromCart": {
@@ -5708,7 +5748,11 @@ window.MARKET_CONTRACTS = {
           "type": "string"
         },
         "fulfillmentMode": {
-          "$ref": "#/components/schemas/FulfillmentMode",
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/FulfillmentMode"
+            }
+          ],
           "description": "商品或包裹的仓配履约模式（`COMPANY_WAREHOUSE` 自有仓 / `SUPPLIER_DROPSHIP` 供应商代发）。",
           "nullable": true
         },
@@ -5839,7 +5883,11 @@ window.MARKET_CONTRACTS = {
           "type": "integer"
         },
         "fulfillmentMode": {
-          "$ref": "#/components/schemas/FulfillmentMode",
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/FulfillmentMode"
+            }
+          ],
           "description": "商品或包裹的仓配履约模式（`COMPANY_WAREHOUSE` 自有仓 / `SUPPLIER_DROPSHIP` 供应商代发）。",
           "nullable": true
         },
@@ -5906,7 +5954,11 @@ window.MARKET_CONTRACTS = {
           "type": "string"
         },
         "method": {
-          "$ref": "#/components/schemas/DeliveryMethod",
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/DeliveryMethod"
+            }
+          ],
           "description": "本次订单或包裹采用的交付方式（`SHIP` 快递发货 / `PICKUP` 门店自提）。"
         },
         "phone": {
@@ -6112,7 +6164,11 @@ window.MARKET_CONTRACTS = {
           "description": "列表 `enrich=true` 时批量附带的关联退款单摘要（未生成退款单时为 `null`）。"
         },
         "allocation": {
-          "$ref": "#/components/schemas/CommandResponsesAllocation",
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/CommandResponsesAllocation"
+            }
+          ],
           "description": "售后单在各订单行及运费上冻结/核定的退款件数与金额分摊对象。"
         },
         "createdAt": {
@@ -6251,7 +6307,7 @@ window.MARKET_CONTRACTS = {
                 "type": "integer"
               },
               "saleMode": {
-                "description": "清仓批次销售模式：`LOT`（整批不可拆一口价打包销售）或 `UNIT`（按单件拆零销售）。",
+                "description": "清仓批次销售模式：`TAKE_ALL`（整批不可拆一口价打包销售）或 `PIECE`（按单件拆零销售）。",
                 "type": "string"
               },
               "stockId": {
@@ -6311,7 +6367,11 @@ window.MARKET_CONTRACTS = {
           "type": "object"
         },
         "allocation": {
-          "$ref": "#/components/schemas/CommandResponsesAllocation",
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/CommandResponsesAllocation"
+            }
+          ],
           "description": "售后单在各订单行及运费上冻结/核定的退款件数与金额分摊对象。"
         },
         "createdAt": {
@@ -6842,7 +6902,11 @@ window.MARKET_CONTRACTS = {
               "type": "array"
             },
             "disclosure": {
-              "$ref": "#/components/schemas/CommandResponsesDisclosure",
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/CommandResponsesDisclosure"
+                }
+              ],
               "description": "企业清仓商品强制填写的结构化实物成色、瑕疵与交接条款披露对象。"
             },
             "expiresAt": {
@@ -6867,7 +6931,7 @@ window.MARKET_CONTRACTS = {
               "type": "boolean"
             },
             "saleMode": {
-              "description": "清仓批次销售模式：`LOT`（整批不可拆一口价打包销售）或 `UNIT`（按单件拆零销售）。",
+              "description": "清仓批次销售模式：`TAKE_ALL`（整批不可拆一口价打包销售）或 `PIECE`（按单件拆零销售）。",
               "type": "string"
             },
             "title": {
@@ -6875,7 +6939,7 @@ window.MARKET_CONTRACTS = {
               "type": "string"
             },
             "unitOrLotPriceCents": {
-              "description": "清仓商品价格（单位：人民币整数分；`saleMode=LOT` 时为整批打包总价，`UNIT` 时为单件清仓价）。",
+              "description": "清仓商品价格（单位：人民币整数分；`saleMode=TAKE_ALL` 时为整批打包总价，`PIECE` 时为单件清仓价）。",
               "format": "int64",
               "type": "integer"
             },
@@ -6942,7 +7006,7 @@ window.MARKET_CONTRACTS = {
           "type": "integer"
         },
         "saleMode": {
-          "description": "清仓批次销售模式：`LOT`（整批不可拆一口价打包销售）或 `UNIT`（按单件拆零销售）。",
+          "description": "清仓批次销售模式：`TAKE_ALL`（整批不可拆一口价打包销售）或 `PIECE`（按单件拆零销售）。",
           "type": "string"
         },
         "state": {
@@ -7035,7 +7099,7 @@ window.MARKET_CONTRACTS = {
           "type": "integer"
         },
         "saleMode": {
-          "description": "清仓批次销售模式：`LOT`（整批不可拆一口价打包销售）或 `UNIT`（按单件拆零销售）。",
+          "description": "清仓批次销售模式：`TAKE_ALL`（整批不可拆一口价打包销售）或 `PIECE`（按单件拆零销售）。",
           "type": "string"
         },
         "state": {
@@ -7148,7 +7212,11 @@ window.MARKET_CONTRACTS = {
           "type": "string"
         },
         "delivery": {
-          "$ref": "#/components/schemas/DeliveryResponseDTO",
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/DeliveryResponseDTO"
+            }
+          ],
           "description": "订单或结算预览的收货与自提交付信息对象。"
         },
         "expiresAt": {
@@ -7191,7 +7259,7 @@ window.MARKET_CONTRACTS = {
           "type": "string"
         },
         "paymentState": {
-          "description": "交易订单的资金支付与退款汇总状态：`UNPAID`（未付）、`PAID`（已实付）、`PARTIALLY_REFUNDED`（部分退款）或 `REFUNDED`（已全额退款）。",
+          "description": "交易订单的收款状态：`UNPAID`（未付）、`PAID`（已实付）、`CAPTURED_EXCEPTION`（关单后迟到收款待冲正）或 `REFUNDED_EXCEPTION`（迟到收款已全额冲正退回）。",
           "type": "string"
         },
         "received": {
@@ -7203,7 +7271,11 @@ window.MARKET_CONTRACTS = {
           "type": "object"
         },
         "refundBudget": {
-          "$ref": "#/components/schemas/RefundBudgetResponseDTO",
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/RefundBudgetResponseDTO"
+            }
+          ],
           "description": "固化在订单聚合内的行级与运费级退款额度守恒账本对象。"
         },
         "scene": {
@@ -7223,7 +7295,7 @@ window.MARKET_CONTRACTS = {
           "type": "object"
         },
         "state": {
-          "description": "交易订单主状态：`PENDING_PAYMENT`、`CLOSING`、`PAID`、`COMPLETED` 或 `CANCELLED`。",
+          "description": "交易订单主状态：`PENDING_PAYMENT`、`CLOSING`、`ACTIVE`、`COMPLETED`、`CANCELLED` 或 `PAYMENT_EXCEPTION`。",
           "type": "string"
         },
         "totalCents": {
@@ -7703,7 +7775,7 @@ window.MARKET_CONTRACTS = {
           "type": "string"
         },
         "invoiceType": {
-          "description": "发票种类：`VAT_NORMAL`（增值税电子普通发票）或 `VAT_SPECIAL`（增值税电子专用发票）。",
+          "description": "发票种类：`NORMAL`（增值税电子普通发票）或 `SPECIAL`（增值税电子专用发票）。",
           "type": "string"
         },
         "issuedAt": {
@@ -7874,7 +7946,7 @@ window.MARKET_CONTRACTS = {
       "description": "包含当前用户唯一 ID、平台级角色集合及后续请求携带的 Bearer 会话令牌。",
       "properties": {
         "platformRoles": {
-          "description": "用户持有的平台级内置角色编码列表（如 `ADMIN`、`MERCHANT_REVIEWER`、`FINANCE_OFFICER`）。",
+          "description": "用户持有的平台级内置角色编码列表（如 `ADMIN`、`REVIEWER`、`FINANCE`、`SUPPORT`）。",
           "items": {
             "type": "string"
           },
@@ -8406,7 +8478,11 @@ window.MARKET_CONTRACTS = {
           "type": "string"
         },
         "delivery": {
-          "$ref": "#/components/schemas/DeliveryResponseDTO",
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/DeliveryResponseDTO"
+            }
+          ],
           "description": "订单或结算预览的收货与自提交付信息对象。"
         },
         "expiresAt": {
@@ -8449,7 +8525,7 @@ window.MARKET_CONTRACTS = {
           "type": "string"
         },
         "paymentState": {
-          "description": "交易订单的资金支付与退款汇总状态：`UNPAID`（未付）、`PAID`（已实付）、`PARTIALLY_REFUNDED`（部分退款）或 `REFUNDED`（已全额退款）。",
+          "description": "交易订单的收款状态：`UNPAID`（未付）、`PAID`（已实付）、`CAPTURED_EXCEPTION`（关单后迟到收款待冲正）或 `REFUNDED_EXCEPTION`（迟到收款已全额冲正退回）。",
           "type": "string"
         },
         "received": {
@@ -8461,7 +8537,11 @@ window.MARKET_CONTRACTS = {
           "type": "object"
         },
         "refundBudget": {
-          "$ref": "#/components/schemas/RefundBudgetResponseDTO",
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/RefundBudgetResponseDTO"
+            }
+          ],
           "description": "固化在订单聚合内的行级与运费级退款额度守恒账本对象。"
         },
         "scene": {
@@ -8481,7 +8561,7 @@ window.MARKET_CONTRACTS = {
           "type": "object"
         },
         "state": {
-          "description": "交易订单主状态：`PENDING_PAYMENT`（待支付）、`CLOSING`（超时关单核实中）、`PAID`（已付款履约中）、`COMPLETED`（已完成）或 `CANCELLED`（已取消关闭）。",
+          "description": "交易订单主状态：`PENDING_PAYMENT`（待支付）、`CLOSING`（超时关单核实中）、`ACTIVE`（已付款履约中）、`COMPLETED`（已完成）、`CANCELLED`（已取消关闭）或 `PAYMENT_EXCEPTION`（迟到收款待冲正）。",
           "type": "string"
         },
         "totalCents": {
