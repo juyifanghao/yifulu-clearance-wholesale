@@ -51,3 +51,16 @@
 - **行为变化**：无（等价重写；preflight actor 日志时机未变）。
 - **回滚**：单提交回滚。
 - **剩余风险**：水单扫描仍为 O(owner 水单数)，本批只去重不优化索引。
+
+### BATCH-03 存储契约一致性基线（GOV-07）
+
+- **范围（仅测试）**
+  - `market-app/src/test/java/com/yifulu/market/RepositoryContract.java`：共享语义断言。
+  - `RepositoryContractTest.java`：Memory、File、File 重启恢复。
+  - `RepositoryContractMySqlIT.java`：有 `ALLOW_TEST_DATABASE=true` 与 `MYSQL_TEST_URL=..._test` 时运行；否则跳过。
+- **覆盖**：插入/读取、显式新版本、过期 CAS -> `VERSION_CONFLICT`、owner 过滤、id 游标、limit、merchant+state 过滤、newest 游标分页、`findAll` 去重保序、claim 幂等/冲突/释放。
+- **证据**
+  - `mvn -B -ntp test`：**244 tests, 0 failures**（含新增 3 项契约测试）。
+  - **真实 MySQL 未执行**：本机无运行中的 MySQL（Docker 未启动，`MYSQL_TEST_URL` 未设置）。
+- **已知差异**：重复插入时 Memory/File 抛 `DUPLICATE_OR_BAD_INSERT`，JDBC 抛 `DATABASE_CONSTRAINT_CONFLICT`；契约暂只断言 `BusinessException`，未改错误码。
+- **行为变化**：无（仅测试）。
