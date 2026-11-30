@@ -4,6 +4,7 @@ import json
 import os
 import platform
 import random
+import runpy
 import secrets
 import socket
 import subprocess
@@ -18,17 +19,8 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
-BASE = "8d6954ec799b6b560421166c58c9cf9ee3dc9802"
 FIXTURE = "docs/engineering/phase3-database-audit/measure.py"
 TEST = "com.yifulu.market.verification.PickupCountIT"
-
-
-def seed_fixture():
-    # Keep a single source for the DB-00 distribution, including encrypted payloads and indexes.
-    source = subprocess.check_output(["git", "show", BASE + ":" + FIXTURE], cwd=ROOT)
-    namespace = {"__name__": "pickup_fixture"}
-    exec(compile(source, FIXTURE, "exec"), namespace)
-    return namespace
 
 
 def run_it(maven, env):
@@ -51,7 +43,7 @@ def main():
     a = p.parse_args()
     if a.output.exists() or a.rows < 1000 or a.rows % 1000 or a.pairs < 2 or a.pairs % 2:
         p.error("use a new output, a positive multiple of 1000 rows and an even pair count >= 2")
-    fixture = seed_fixture()
+    fixture = runpy.run_path(str(ROOT / FIXTURE))
     home = a.mysql_home.resolve()
     server, client, admin = [str(home / "bin" / (s + (".exe" if os.name == "nt" else "")))
                               for s in ("mysqld", "mysql", "mysqladmin")]
@@ -65,7 +57,7 @@ def main():
                                  ("market-types", "market-domain", "market-infrastructure"))
     pwd = secrets.token_hex(32)
     key = AESGCM.generate_key(bit_length=256)
-    report = {"fixtureCommit": BASE, "seed": fixture["SEED"], "rows": a.rows, "pairs": a.pairs,
+    report = {"fixtureCommit": subprocess.check_output(["git","rev-parse","HEAD"],cwd=ROOT,text=True).strip(), "seed": fixture["SEED"], "rows": a.rows, "pairs": a.pairs,
               "productionTree": subprocess.check_output(["git","rev-parse","HEAD:market-infrastructure/src/main"],
                                                          cwd=ROOT,text=True).strip(),
               "os": platform.platform(), "cpu": platform.processor(), "logicalCpus": psutil.cpu_count(),
