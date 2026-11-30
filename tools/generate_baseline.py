@@ -23,18 +23,41 @@ R = Path(__file__).resolve().parents[1]
 BASELINE = R / 'docs/api/baseline.json'
 
 
-def compute():
-    api = json.loads((R / 'docs/api/openapi.json').read_text(encoding='utf-8'))
-    registry = json.loads((R / 'docs/api/command-registry.json').read_text(encoding='utf-8'))
+def collect_migrations(root: Path = R) -> list[str]:
+    migration_dirs = (
+        (root / 'db/migration', 'V*.sql'),
+        (root / 'market-app/src/main/flyway/db/migration', 'V*.java'),
+        (root / 'market-app/src/main/java/db/migration', 'V*.java'),
+    )
+    seen: dict[str, Path] = {}
+    for directory, pattern in migration_dirs:
+        if not directory.is_dir():
+            continue
+        for path in sorted(directory.glob(pattern)):
+            if '__' not in path.name:
+                raise ValueError(f'Invalid Flyway migration filename (missing "__"): {path.relative_to(root)}')
+            version = path.name.split('__', 1)[0]
+            if not re.fullmatch(r'V\d+', version):
+                raise ValueError(f'Invalid Flyway migration version {version!r} in {path.relative_to(root)}')
+            prior = seen.get(version)
+            if prior is not None:
+                raise ValueError(
+                    f'Duplicate Flyway migration version {version}: '
+                    f'{prior.relative_to(root)} vs {path.relative_to(root)}'
+                )
+            seen[version] = path
+    return sorted(seen.keys(), key=lambda value: int(value[1:]))
+
+
+def compute(root: Path = R):
+    api = json.loads((root / 'docs/api/openapi.json').read_text(encoding='utf-8'))
+    registry = json.loads((root / 'docs/api/command-registry.json').read_text(encoding='utf-8'))
     paths = api.get('paths', {})
     command_paths = [p for p in paths if p.startswith('/api/commands/')]
     schemas = api.get('components', {}).get('schemas', {})
-    app = json.loads((R / 'clients/mini-program/app.json').read_text(encoding='utf-8'))
-    migrations = sorted(
-        (p.name.split('__', 1)[0] for p in (R / 'db/migration').glob('V*.sql')),
-        key=lambda value: int(value[1:]),
-    )
-    sdds = sorted(p.name for p in (R / 'docs/sdd').glob('SDD-[0-9][0-9][0-9]-*.md'))
+    app = json.loads((root / 'clients/mini-program/app.json').read_text(encoding='utf-8'))
+    migrations = collect_migrations(root)
+    sdds = sorted(p.name for p in (root / 'docs/sdd').glob('SDD-[0-9][0-9][0-9]-*.md'))
     return {
         'commands': len(registry),
         'commandPaths': len(command_paths),
@@ -52,7 +75,7 @@ DOC_ASSERTIONS = [
     ('README.md', r'\*\*(\d+) 个实际命令\*\*.*?\*\*(\d+) 条路径 / (\d+) 个 Schema\*\*',
      ('commands', 'paths', 'schemas')),
     ('README.md', r'\*\*(\d+) 个页面\*\*（(\d+) 个 tabBar \+ (\d+) 个子页）', ('miniProgramPages', 'tabs', 'subs')),
-    ('README.md', r'`db/migration/V1`至`V(\d+)`', ('lastMigration',)),
+    ('README.md', r'(?:`db/migration/V1`|Flyway 迁移 `V1`)至`V(\d+)`', ('lastMigration',)),
     ('docs/api/README.md', r'\*\*(\d+) 条路径 / (\d+) 个 Schema\*\*', ('paths', 'schemas')),
     ('docs/api/README.md', r'\*\*(\d+) 个已注册写命令\*\*', ('commands',)),
     ('docs/README.md', r'\*\*(\d+) 个写命令 / (\d+) 条路径 / (\d+) 个 Schema\*\*',

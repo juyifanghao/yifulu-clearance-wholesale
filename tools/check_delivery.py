@@ -293,7 +293,20 @@ def current_commit():
     ).stdout.strip()
 
 
-def assert_summary_evidence(name, data, allow_stale):
+def current_tree_dirty():
+    out = subprocess.run(
+        ['git', 'status', '--porcelain'],
+        cwd=R,
+        text=True,
+        encoding='utf-8',
+        errors='replace',
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+    ).stdout.strip()
+    return bool(out)
+
+
+def assert_summary_evidence(name, data, allow_stale, tree_dirty=None):
     head = current_commit()
     assert head, 'cannot resolve current git HEAD'
     commit = data.get('commit')
@@ -301,6 +314,14 @@ def assert_summary_evidence(name, data, allow_stale):
     if not allow_stale:
         assert commit == head, (
             f'{name} summary commit {commit} != HEAD {head}; regenerate or pass --allow-stale for local debugging'
+        )
+        assert data.get('dirty') is False, (
+            f'{name} summary was recorded on a dirty working tree (dirty={data.get("dirty")!r}); '
+            'commit changes and regenerate verification results, or pass --allow-stale for local debugging'
+        )
+        is_dirty_now = current_tree_dirty() if tree_dirty is None else tree_dirty
+        assert not is_dirty_now, (
+            f'{name} summary cannot certify a dirty working tree; commit changes and regenerate verification results'
         )
     started = data.get('startedAt')
     finished = data.get('finishedAt')
