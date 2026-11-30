@@ -7,13 +7,10 @@ import type {
   Order,
   PlatformSection,
   Product,
-  Quote,
-  Section,
 } from "../types";
 import { ProductThumb } from "../components/ProductThumb";
 import {
   CopyId,
-  EmptyState,
   Icon,
   PageTitle,
   Panel,
@@ -541,145 +538,6 @@ export function PlatformDashboard({
           ) : (
             <div className="empty-inline">商品上架后将自动统计类目分布</div>
           )}
-        </Panel>
-      </div>
-    </div>
-  );
-}
-
-export function MerchantDashboard({
-  products,
-  orders,
-  quotes,
-  afterSales,
-  merchantId = "m-001",
-  merchantName = "华东商用设备仓",
-  onNavigate,
-}: {
-  products: Product[];
-  orders: Order[];
-  quotes: Quote[];
-  afterSales: AfterSalesItem[];
-  merchantId?: string;
-  merchantName?: string;
-  onNavigate: (section: Section) => void;
-}) {
-  const merchantProducts = products.filter(
-    (item) => item.merchantId === merchantId,
-  );
-  const merchantOrders = orders.filter(
-    (item) => item.merchant === merchantName,
-  );
-  const pendingQuotes = quotes.filter((item) => item.status === "待回复");
-  const paidOrders = merchantOrders.filter(isPaidOrder);
-  const paidAmount = paidOrders.reduce((sum, item) => sum + item.amount, 0);
-  const pendingShipments = merchantOrders.filter(
-    (item) => item.status === "待发货",
-  ).length;
-  const lowStock = merchantProducts.filter(
-    (item) => !item.stockRestricted && item.stock < 10,
-  ).length;
-  const pendingAfterSales = afterSales.filter(
-    (item) => item.status === "待处理" || item.status === "处理中",
-  ).length;
-  return (
-    <div className="dashboard-page">
-      <PageTitle
-        title={`欢迎回来，${merchantName}`}
-        action={
-          <button
-            className="btn btn-primary"
-            onClick={() => onNavigate("clearance")}
-          >
-            <Icon name="plus" size={16} />
-            发布商品
-          </button>
-        }
-      />
-      <div className="stat-grid">
-        <StatCard
-          label="成交额"
-          value={money(paidAmount)}
-          icon="chart"
-          tone="blue"
-          onClick={() => onNavigate("orders")}
-        />
-        <StatCard
-          label="支付订单"
-          value={String(paidOrders.length)}
-          icon="clipboard"
-          tone="purple"
-          onClick={() => onNavigate("orders")}
-        />
-        <StatCard
-          label="待发货"
-          value={String(pendingShipments)}
-          icon="truck"
-          tone="orange"
-          onClick={() => onNavigate("orders")}
-        />
-        <StatCard
-          label="库存预警"
-          value={String(lowStock)}
-          icon="box"
-          tone="red"
-          onClick={() => onNavigate("inventory")}
-        />
-      </div>
-      <div className="dashboard-grid">
-        <Panel title="待办事项">
-          <div className="todo-list">
-            <button onClick={() => onNavigate("orders")}>
-              <span className="todo-icon todo-orange">
-                <Icon name="truck" size={17} />
-              </span>
-              <span>
-                <b>待发货订单</b>
-                <small>{pendingShipments} 笔订单等待发货</small>
-              </span>
-              <strong>{pendingShipments}</strong>
-              <Icon name="chevron" size={15} />
-            </button>
-            <button onClick={() => onNavigate("quotes")}>
-              <span className="todo-icon todo-blue">
-                <Icon name="clipboard" size={17} />
-              </span>
-              <span>
-                <b>询价待回复</b>
-                <small>{pendingQuotes.length} 个买家等待报价</small>
-              </span>
-              <strong>{pendingQuotes.length}</strong>
-              <Icon name="chevron" size={15} />
-            </button>
-            <button onClick={() => onNavigate("aftersales")}>
-              <span className="todo-icon todo-red">
-                <Icon name="shield" size={17} />
-              </span>
-              <span>
-                <b>售后待处理</b>
-                <small>{pendingAfterSales} 笔售后待处理</small>
-              </span>
-              <strong>{pendingAfterSales}</strong>
-              <Icon name="chevron" size={15} />
-            </button>
-          </div>
-        </Panel>
-        <Panel title="商品表现">
-          <div className="product-performance">
-            {merchantProducts.slice(0, 4).map((product) => (
-              <div className="performance-row" key={product.id}>
-                <div className="product-cell">
-                  <ProductThumb product={product} />
-                  <span>{product.title}</span>
-                </div>
-                <b>{product.sold}</b>
-                <strong>{compactMoney(product.sold * product.price)}</strong>
-              </div>
-            ))}
-            {merchantProducts.length === 0 && (
-              <EmptyState title="暂无商品" desc="发布商品后可在此查看销量" />
-            )}
-          </div>
         </Panel>
       </div>
     </div>

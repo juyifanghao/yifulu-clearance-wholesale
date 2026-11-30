@@ -42,20 +42,6 @@ export const AFTERSALES_RAW_LABEL: Record<string, string> = {
   CLOSED: "已关闭",
 };
 
-export const AFTERSALES_STATE_EXPLAIN: Record<string, string> = {
-  APPLIED:
-    "买家已提交售后申请，等待商家初审；若商家驳回且买家发起申诉，将由平台介入裁决。",
-  REJECTED:
-    "该售后申请已被驳回，买家可在申诉有效期内补充说明申请平台介入。",
-  DISPUTED: "买家已申请平台介入，请核查双方举证材料后做出裁决。",
-  RETURN_REQUIRED: "已同意退货退款，等待买家填写退货物流单号。",
-  RETURN_IN_TRANSIT: "买家已寄出退货商品，等待商家收货验货。",
-  APPROVED: "售后申请已通过，可生成退款单交由财务执行打款。",
-  REFUNDING: "已生成退款单，等待财务在「财务与对账」中完成退款确认。",
-  REFUNDED: "退款已确认到账，本笔售后已完成。",
-  CLOSED: "该售后申请已终结关闭（买家撤回、申诉超时或平台裁决驳回），对应退款额度已释放。",
-};
-
 export const ACTOR_ROLE_LABEL: Record<string, string> = {
   BUYER: "采购买家",
   MERCHANT: "商家客服",

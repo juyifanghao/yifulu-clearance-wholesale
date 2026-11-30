@@ -151,3 +151,16 @@
 - **目的**：把“从最新 origin/main 开始、生成物单写者、共享聚合锁序、测试 ID 不重编号、summary 绑定 HEAD”变成可执行的协作规则。
 - **验证**：文档与 CODEOWNERS 为静态文件；`python tools/check_delivery.py`：121 检查通过（CODEOWNERS 不影响现有检查）。
 - **行为变化**：无（工程协作规则）。
+
+### BATCH-10 前端死代码清理（GOV-19 部分）
+
+- **范围**
+  - 删除 11 个确认无引用的导出：`TrendChart`、`MerchantDashboard`、`SupplierEmpty`、`startingUnitPriceCents`、`buildSpecGroups`、`AFTERSALES_STATE_EXPLAIN`、`AsyncResourceState`、`loadMerchantOffersMap`、`loadMerchantClearanceLots`、`loadMerchantShipments`、`loadMerchantAfterSalesDetails`。
+  - 保留 `resolveOrderThumbProduct`：它原位于 `MerchantDashboard` 同一区间，但被 `OrderMiniTable` 使用；删除死组件时一并恢复该辅助函数。
+  - 清理因此不再使用的 import（`SiblingSkuItem`、`SpecOptionGroup`、`Quote`、`Section`、两处 `EmptyState`）。
+- **证据**
+  - `npm --prefix clients/admin-web run lint`：0 错误（`oxlint --deny-warnings`）。
+  - `npm --prefix clients/admin-web run build`：`tsc -b && vite build` 成功。
+  - `python tools/check_delivery.py`：`{"passed": 121, "failed": 0}`。
+- **行为变化**：无（仅删除无引用代码；构建与类型检查通过）。
+- **剩余**：三套传输/401/错误映射、四套错误码文案、业务规则副本与巨型页面拆分仍待后续批次。
