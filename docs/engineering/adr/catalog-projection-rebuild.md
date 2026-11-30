@@ -1,0 +1,32 @@
+# MySQL 目录投影历史迁移与数据核对
+
+## 范围与可复核的反例
+
+基线 fe5058d 的 V2 只创建 catalog_projection。CatalogQueryService.catalog 的第一个查询从投影分页取 listing_id。仅含 V1 快照的商家即使有已发布商品，升级后也可能得到空页。V2 至 V4 期间已经形成的缺行也需要修复。
+
+ListingLifecycleCases 的新建路径给 listing、target、stock 相同的 ID。CoreVerification.T114 保存了另一种受支持的历史语义：批发 listing-2 引用 offer-2，缺省 stockId 时引用 offer-2 的库存。CatalogQueryService 和 CheckoutCases 按 Listing 引用读库存和商品。历史与现行契约足以支持修复反向关联，实际生产异键行数须在副本上核对。此次不新增库存共享或跨商家销售功能。
+
+## 分阶段切换
+
+1. 在恢复副本上执行 V1 至 V4 的原始迁移。按 Listing 的 scene、merchant_id、aggregate_state 分组记录行数，另记现有投影行数、缺行和孤儿。记录备份标识和应用提交。选取批发和清仓、发布和下架、冻结商家、过期以及同键和异键样本。
+2. V5 以一次 MySQL 8 原子 ALTER 添加带默认值的库存与目标引用和反查索引。已发布的 V1 至 V4 校验和保持原值。旧读取可继续使用既有列。停止旧写实例及后台任务，待在途事务结束后迁移，再启动新写实例；混合写版本会让旧节点按 listing_id 更新错误记录。
+3. V6 从权威快照按 listing_id 分页重算所有行，缺省 stockId 使用 Listing 自身的兼容规则。商家状态取与 Merchant 快照同事务写入的 aggregate_state；其他字段使用快照解码器和领域方法（包括价格分、毫秒到期和 InventoryItem.available）。核对目标类型、商家归属、引用存在及数据版本。异常终止并回滚。投影孤儿可由重建移除，权威快照、唯一认领、订单及事件均不做变更。
+4. 重建在一个事务中分批读取，先锁定相关聚合的主键范围，阻止并发快照更新或插入覆盖重建结果。维护窗口按恢复副本实测的事务时间、undo 空间和锁等待选取；一个事务内的分页不缩短持锁时间。只读 check 使用一致性快照。正常写入按商家、stock_id 或 scene/target_id 同事务维护投影。普通 Listing 状态变更保留库存与商家并发写入的值。
+5. 只在核对通过后切流。若 V5 完成而 V6 中止，保留原投影和快照，查明失败来源，用恢复副本验证后按 Flyway 历史处理失败记录并重试。回退写程序前继续停写；有异键数据时旧写程序会重新制造漂移，应恢复整套已验证备份或前滚。禁止以回放交易命令生成目录。
+
+## 核对与验收
+
+迁移前可在已有投影的 V2–V4 库运行下列只读 SQL。V1 库只运行第一条。
+
+```sql
+SELECT merchant_id, aggregate_state, COUNT(*) FROM aggregate_snapshot
+WHERE aggregate_type='Listing' GROUP BY merchant_id,aggregate_state;
+SELECT COUNT(*) AS missing FROM aggregate_snapshot l LEFT JOIN catalog_projection p
+ON p.listing_id=l.aggregate_id WHERE l.aggregate_type='Listing' AND p.listing_id IS NULL;
+SELECT COUNT(*) AS orphan FROM catalog_projection p LEFT JOIN aggregate_snapshot l
+ON l.aggregate_type='Listing' AND l.aggregate_id=p.listing_id WHERE l.aggregate_id IS NULL;
+```
+
+扩表后用 CatalogProjectionRebuild 的 check 模式逐行比较键、场景、状态、库存、价格、到期、标题、SKU、SPU、类别及销售模式；独立统计 missing、different、orphan。rebuild 后三项都应为零，两次运行的第二次应无修复。通过应用目录及关键词、商家、场景与分页查询核对样本的可见性，暂停/下架/过期商品应按原契约隐藏。核对报告只需计数及待追查的记录标识，勿归档 payload 或密钥。
+
+真实 MySQL 验收以有数据的 V1 为起点；覆盖历史缺省 stockId、同键对照、异键来源更新、目标类型/归属隔离、坏引用回滚、投影漂移与孤儿修复、重复重建。V4 的正常 Listing 并发保护沿用 MySqlVerification.M014。此设计不证明生产库存在异键，也不以本机数据量估算上线窗口。
