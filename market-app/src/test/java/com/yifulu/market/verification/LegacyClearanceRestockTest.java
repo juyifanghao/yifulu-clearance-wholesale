@@ -75,6 +75,9 @@ class LegacyClearanceRestockTest {
         var legacy = json.decodeSnapshot(old, InventoryItem.class);
         assertEquals(0, legacy.refundRestockQuota());
         assertEquals(2, legacy.frozenLegacyRestockQuota());
+        var receipt = json.decodeReceipt(old, InventoryItem.class);
+        assertEquals(2, receipt.refundRestockQuota());
+        assertEquals(0, receipt.frozenLegacyRestockQuota());
         reject("CLEARANCE_CANNOT_REPLENISH", () -> legacy.adjust(1));
         var fresh = legacy.recordRefundAllowance(1).adjust(1);
         assertEquals(2, fresh.frozenLegacyRestockQuota());

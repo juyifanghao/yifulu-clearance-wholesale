@@ -108,6 +108,17 @@ public final class SnapshotUpcasters {
         return new Builder();
     }
 
+    static Object historicalReceipt(Class<?> type, Object result) {
+        if (type == InventoryItem.class && result instanceof Map<?, ?> item
+                && !item.containsKey("frozenLegacyRestockQuota")) {
+            // The freeze governs current stock. At the time of this receipt no allowance was frozen.
+            Map<Object, Object> historical = new LinkedHashMap<>(item);
+            historical.put("frozenLegacyRestockQuota", 0);
+            return historical;
+        }
+        return result;
+    }
+
     public Builder toBuilder() {
         var b = new Builder();
         rules.forEach((type, list) -> list.forEach(op -> b.register(type, op)));

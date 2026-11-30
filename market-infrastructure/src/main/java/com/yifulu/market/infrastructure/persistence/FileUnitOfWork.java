@@ -10,6 +10,8 @@ import java.util.*;
 
 /** 本地验收用持久化：进程锁 + 敏感聚合 AES-256-GCM 信封加密 + 整体事务快照 + fsync + 原子替换。不可用于多实例生产。 */
 public final class FileUnitOfWork extends MemoryUnitOfWork {
+    // Older programs can read schema 2 but discard parcel attribution and counted stock on write.
+    private static final int FILE_SCHEMA_VERSION = 3;
     private final Path file;
     private final Codec codec;
     private final AggregateEnvelopeCipher cipher;
@@ -40,7 +42,7 @@ public final class FileUnitOfWork extends MemoryUnitOfWork {
                     throw new IllegalStateException("Demo database size limit");
                 Map<String, Object> root = (Map<String, Object>) codec.parse(Files.readString(this.file));
                 int schemaVersion = Integer.parseInt(root.get("schemaVersion").toString());
-                if (schemaVersion < 1 || schemaVersion > AggregateTypes.PAYLOAD_SCHEMA_VERSION)
+                if (schemaVersion < 1 || schemaVersion > FILE_SCHEMA_VERSION)
                     throw new IllegalStateException("Unsupported local schema");
                 long maxUpdatedAt = 0L;
                 for (Object row : (List<?>) root.get("aggregates")) {
@@ -86,6 +88,9 @@ public final class FileUnitOfWork extends MemoryUnitOfWork {
     @Override
     protected void commit(Map<String, Aggregate> next, Map<String, String> nextClaims,
             Map<String, Long> nextUpdatedAt) {
+        // An authorized historical replay must not rewrite the file or advance its writer format.
+        if (data.equals(next) && claims.equals(nextClaims) && updatedAt.equals(nextUpdatedAt))
+            return;
         try {
             var nextRaw = new HashMap<String, Object>(next.size());
             var rows = new ArrayList<Map<String, Object>>(next.size());
@@ -199,7 +204,7 @@ public final class FileUnitOfWork extends MemoryUnitOfWork {
     private void writeSnapshotAtomically(List<Map<String, Object>> rows, Map<String, String> claimsMap)
             throws Exception {
         byte[] bytes = codec.encode(Map.of(
-                "schemaVersion", AggregateTypes.PAYLOAD_SCHEMA_VERSION,
+                "schemaVersion", FILE_SCHEMA_VERSION,
                 "aggregates", rows,
                 "claims", claimsMap)).getBytes(StandardCharsets.UTF_8);
         if (bytes.length > 64_000_000)
