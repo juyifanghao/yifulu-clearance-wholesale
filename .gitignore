@@ -2,6 +2,10 @@ target/
 .build/
 __pycache__/
 *.pyc
+.idea/
+*.iml
+artifacts/
+docs/learning-guide/
 runtime-data/
 .env
 .env.*

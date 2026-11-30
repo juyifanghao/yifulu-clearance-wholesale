@@ -146,7 +146,7 @@ Idempotency-Key: <uuid>
 
 查询视图使用 `/api/query?view=...`（支持 `enrich=true` 批量聚合读取与 `cursor` 游标分页）和 `/api/resources/{kind}/{id}`；门店 8 位提货码单步核查使用 `POST /api/pickup-code/lookup`（内置防爆破限流）；电子面单取号使用 `POST /api/waybills/issue`（支持商家订单与代发派单）。
 新增视图时必须在 `ReadView`、对应查询服务、OpenAPI 生成和客户端类型中同步声明。
-命令路由由 `CommandCatalog` 组合 `Merchant/Listing/Commerce/Payment/Fulfillment/AfterSales/Governance` 注册表；不要在 `ApiRouter` 中重新堆叠路由。
+命令路由由 `CommandCatalog` 组合 `Merchant/Supplier/Listing/Commerce/Payment/Fulfillment/AfterSales/Governance/Invoice` 共 9 个注册表；不要在 `ApiRouter` 中重新堆叠路由。
 
 ## 7. 验证顺序
 
