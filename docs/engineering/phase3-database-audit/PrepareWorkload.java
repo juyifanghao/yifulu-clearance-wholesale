@@ -7,7 +7,7 @@ class PrepareWorkload {
         String url = "jdbc:mysql://127.0.0.1:" + Integer.parseInt(args[0])
                 + "/workload_test?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC";
         try (var db = new JdbcUnitOfWork(url, "root", System.getenv("BENCH_PASSWORD"), new RecordJsonCodec())) {
-            db.readOnly(tx -> true);
+            db.readCatalog(tx -> true);
         }
     }
 }
