@@ -102,17 +102,14 @@ public final class FulfillmentCases {
                 .orElseThrow(() -> new BusinessException("NOT_FOUND"));
     }
 
-    private Shipment replayShipment(ReadRepository tx, Supplier supplier, CommandReceipt prior,
-            CaseSupport.ReceiptIdentity receipt, String requestedDispatch) {
-        return caseSupport.authorizedReplay(tx, prior, receipt, Shipment.class,
-                repo -> ownedDispatch(repo, supplier, requestedDispatch), (repo, shipment) -> {
-                    require(shipment.supplierId().equals(supplier.id()), "NOT_FOUND");
-                    // Older shipments can lack a dispatch ID when the order/supplier claim was absent.
-                    String dispatchId = shipment.dispatchId().isEmpty() ? requestedDispatch : shipment.dispatchId();
-                    var dispatch = ownedDispatch(repo, supplier, dispatchId);
-                    require(dispatch.merchantId().equals(shipment.merchantId())
-                            && dispatch.orderId().equals(shipment.orderId()), "NOT_FOUND");
-                });
+    private void verifyReplayShipment(ReadRepository tx, Supplier supplier, Shipment shipment,
+            String requestedDispatch) {
+        require(shipment.supplierId().equals(supplier.id()), "NOT_FOUND");
+        // Older shipments can lack a dispatch ID when the order/supplier claim was absent.
+        String dispatchId = shipment.dispatchId().isEmpty() ? requestedDispatch : shipment.dispatchId();
+        var dispatch = ownedDispatch(tx, supplier, dispatchId);
+        require(dispatch.merchantId().equals(shipment.merchantId())
+                && dispatch.orderId().equals(shipment.orderId()), "NOT_FOUND");
     }
 
     /**
@@ -130,43 +127,29 @@ public final class FulfillmentCases {
         byte[] candidateHash = caseSupport.security.hash(rawApiKey.strip()).getBytes(StandardCharsets.UTF_8);
         String receiptId = caseSupport.security.hash("SUPPLIER_API\n" + normalizedId + "\n" + extNo);
         var receipt = new CaseSupport.ReceiptIdentity(receiptId, fingerprint);
-        boolean[] authorized = {false};
-        try {
-            return caseSupport.uow.transact(tx -> {
-                authorized[0] = false;
-                var supplier = authenticatedSupplier(tx, normalizedId, candidateHash);
-                authorized[0] = true;
-                var prior = tx.find(CommandReceipt.class, receiptId);
-                if (prior.isPresent())
-                    return replayShipment(tx, supplier, prior.get(), receipt, command.dispatchId());
-                var dispatch = ownedDispatch(tx, supplier, command.dispatchId());
-                require(command.quantities() != null && !command.quantities().isEmpty(), "EMPTY_SHIPMENT");
-                for (String lineId : command.quantities().keySet())
-                    dispatch.line(lineId);
-                var order = tx.get(TradeOrder.class, dispatch.orderId());
-                require(order.delivery().method() == DeliveryMethod.SHIP, "DROPSHIP_PICKUP_NOT_SUPPORTED");
-                Actor apiActor = new Actor("supplier:" + supplier.id());
-                var shipment = createOrderShipment(tx, apiActor, dispatch.orderId(), command.quantities(),
-                        command.carrier(), command.carrierCode(), command.trackingNo(), null, null, "SUPPLIER_API",
-                        extNo);
-                tx.save(new CommandReceipt(receiptId, 0, apiActor.userId(), "SupplierApiShip", fingerprint,
-                        Aggregate.typeCode(Shipment.class), caseSupport.codec.encode(shipment), caseSupport.now()), -1);
-                tx.save(new AuditEntry(caseSupport.id("audit"), 0, apiActor.userId(), shipment.merchantId(),
-                        "SupplierApiShip", Aggregate.typeCode(Shipment.class), shipment.id(),
-                        caseSupport.security.hash(extNo), caseSupport.now()), -1);
-                return shipment;
-            });
-        } catch (BusinessException ex) {
-            if (authorized[0] && !ex.code().equals("IDEMPOTENCY_CONFLICT")
-                    && !ex.code().equals("IDEMPOTENCY_TYPE_CONFLICT")) {
-                var committed = caseSupport.uow.readOnly(tx -> tx.find(CommandReceipt.class, receiptId)
-                        .map(prior -> replayShipment(tx, authenticatedSupplier(tx, normalizedId, candidateHash), prior,
-                                receipt, command.dispatchId())));
-                if (committed.isPresent())
-                    return committed.get();
-            }
-            throw ex;
-        }
+        Actor apiActor = new Actor("supplier:" + normalizedId);
+        return caseSupport.writeWithIdentity(
+                apiActor,
+                "SupplierApiShip",
+                receipt,
+                Shipment.class,
+                tx -> authenticatedSupplier(tx, normalizedId, candidateHash),
+                tx -> ownedDispatch(tx, authenticatedSupplier(tx, normalizedId, candidateHash), command.dispatchId()),
+                tx -> {
+                    var supplier = authenticatedSupplier(tx, normalizedId, candidateHash);
+                    var dispatch = ownedDispatch(tx, supplier, command.dispatchId());
+                    require(command.quantities() != null && !command.quantities().isEmpty(), "EMPTY_SHIPMENT");
+                    for (String lineId : command.quantities().keySet())
+                        dispatch.line(lineId);
+                    var order = tx.get(TradeOrder.class, dispatch.orderId());
+                    require(order.delivery().method() == DeliveryMethod.SHIP, "DROPSHIP_PICKUP_NOT_SUPPORTED");
+                    return createOrderShipment(tx, apiActor, dispatch.orderId(), command.quantities(),
+                            command.carrier(), command.carrierCode(), command.trackingNo(), null, null,
+                            "SUPPLIER_API", extNo);
+                },
+                (tx, shipment) -> verifyReplayShipment(tx,
+                        authenticatedSupplier(tx, normalizedId, candidateHash), shipment, command.dispatchId()),
+                caseSupport.security.hash(extNo));
     }
 
     /** 买家签收前允许运营或对应代发供应商更正一次单号，并写审计与 Outbox 事件。 */

@@ -127,3 +127,17 @@
 - **未执行**：HTTP/浏览器/真实 MySQL；权限矩阵的端到端可见性仍以现有 Round4/HTTP 用例为边界。
 - **需要人工确认**：`shipments` 分叉最终语义（放宽单资源 vs 收紧列表）会改变现有可见性，需产品/安全确认；本批仅将其显式化并加测试锁定。
 - **回滚**：单提交回滚。
+
+### BATCH-08 API-Key 命令并入统一幂等内核（GOV-03）
+
+- **范围**
+  - `CaseSupport`：新增 `writeWithIdentity(actor, command, receipt, type, authenticate, guard, action, receiptGuard, auditKey)`；`write(...)` 委托同一内核；`executeAndRecord` 接受显式审计键。
+  - `FulfillmentCases.supplierApiShip`：改用 `writeWithIdentity`，删除手工回执/审计/补偿与 `replayShipment`；保留 API-Key 认证、`(supplierId, externalShipmentNo)` 幂等键、`hash(extNo)` 审计键与重放归属校验。
+- **行为等价点**
+  - 回执 ID/指纹/类型、审计动作与 `requestKey`、`supplier:<id>` 行为主体保持不变。
+  - 首次执行仍做派单归属、行存在、订单为快递的校验；重放只做“回执解码 + 供应商归属/派单一致”校验，与原实现一致。
+- **证据**
+  - `mvn -B -ntp test`：**248 tests, 0 failures**。
+  - `python tools/verify.py`：**225 passed / 0 failed**；CoreVerification 覆盖 supplier API 的错误 key、幂等重放、同键异载荷冲突、供应商停用/失效；HTTP 覆盖真实路由。
+- **未执行**：真实 MySQL（无测试库）、真实承运商。
+- **边界**：`LogisticsQueryCases.issueWaybill` 仍是“意图→外部取号→事实”流程，非单事务内核复制；后续单独建模。

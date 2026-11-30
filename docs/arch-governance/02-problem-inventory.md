@@ -204,3 +204,13 @@
 ## GOV-20 PR-BIZ-05 未合入（业务开放项）
 
 `fix/phase2-pr05-invoice-reconciliation-finance` 分支存在且领先 origin，覆盖 BIZ-006（发票历史/红冲/跨买家 PDF）、BIZ-015（财务看板/PII/GMV）、BIZ-018 看板部分、BIZ-019 对账游标。**这属于业务修复流，不在本治理分支擅自合并**；登记为待团队确认的独立工作流。
+
+---
+
+## 附：INTENTIONAL（看似重复但保留）
+
+| 位置 | 判断 |
+|---|---|
+| `LogisticsQueryCases.issueWaybill` 手工写 `CommandReceipt` | 外部取号必须先在事务内持久化 `WaybillPending` 意图，再在事务外调用承运商，最后写 `WaybillResult`；与 `CaseSupport` 单事务内核语义不同，保留并单独建模。 |
+| `WechatCompensationJob` 的退款巡检 | 已统一 EXECUTING/UNKNOWN 循环；与命令内核职责不同（后台补偿），保留。 |
+

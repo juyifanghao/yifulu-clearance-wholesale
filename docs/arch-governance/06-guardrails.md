@@ -31,4 +31,4 @@
 
 | 编号 | 规则 | 依赖 |
 |---|---|---|
-| GUARD-05 | `CaseSupport` 之外不得出现第二套幂等回执写入 | BATCH-08 CommandKernel |
+| GUARD-05 | `CaseSupport` 之外不得出现第二套幂等回执写入（`LogisticsQueryCases.issueWaybill` 的意图-事实流程除外，单独建模） | BATCH-08 CommandKernel |
