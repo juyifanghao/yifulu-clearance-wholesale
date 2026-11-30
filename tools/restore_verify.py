@@ -697,7 +697,7 @@ def extract_grant_db_pattern(target_expr: str) -> str | None:
 
 def query_mysql_grant_lines(mysql_bin: str, cnf_path: Path, sql: str) -> list[str]:
     grants_res = subprocess.run(
-        [mysql_bin, f"--defaults-extra-file={cnf_path}", "--batch", "--skip-column-names", "-e", sql],
+        [mysql_bin, f"--defaults-extra-file={cnf_path}", "--batch", "--raw", "--skip-column-names", "-e", sql],
         check=False,
         capture_output=True,
         text=True,
