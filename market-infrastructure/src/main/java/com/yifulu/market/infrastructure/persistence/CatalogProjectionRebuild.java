@@ -114,22 +114,22 @@ public final class CatalogProjectionRebuild {
             connection.commit();
             transactionEnded = true;
             return result;
-        } catch (SQLException | RuntimeException | Error e) {
-            failure = e;
+        } catch (SQLException | RuntimeException | Error rebuildFailure) {
+            failure = rebuildFailure;
             try {
                 connection.rollback();
                 transactionEnded = true;
             } catch (SQLException | RuntimeException | Error rollback) {
-                e.addSuppressed(rollback);
+                rebuildFailure.addSuppressed(rollback);
                 try {
                     connection.abort(Runnable::run);
                     // Release the pool handle after the physical connection is dead.
                     connection.close();
                 } catch (SQLException | RuntimeException | Error abort) {
-                    e.addSuppressed(abort);
+                    rebuildFailure.addSuppressed(abort);
                 }
             }
-            throw e;
+            throw rebuildFailure;
         } finally {
             if (transactionEnded) {
                 try {
