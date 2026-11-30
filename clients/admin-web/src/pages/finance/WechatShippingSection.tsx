@@ -71,12 +71,14 @@ export function WechatShippingSection({
         <span>操作</span>
       </div>
       {visibleWechatShippings.map((item) => {
+        const waitingForFinal = item.state === "PENDING" && item.lastError === "WECHAT_SHIPPING_WAITING_FOR_FINAL";
+        const awaitingVerification = item.state === "DEAD" && item.lastError === "WECHAT_SHIPPING_VERIFY_RESULT";
         const retryable =
+          waitingForFinal ||
           item.state === "FAILED" ||
           item.state === "DEAD" ||
           item.state === "SKIPPED_NOT_CONFIGURED";
         const cleanError = humanizeWechatShippingError(item.lastError);
-        const awaitingVerification = item.state === "DEAD" && item.lastError === "WECHAT_SHIPPING_VERIFY_RESULT";
         return (
           <div className="data-tr" key={item.id}>
             <span>
@@ -109,7 +111,8 @@ export function WechatShippingSection({
             <span>
               <b>{item.providerTraceId || "—"}</b>
               {cleanError && <small className="muted-text">
-                {awaitingVerification ? "请先核查渠道是否已收到本次发货上报" : cleanError}
+                {waitingForFinal ? "其他包裹确认后自动上报末包。如需另行上报，请先核查渠道记录。"
+                  : awaitingVerification ? "请先核查渠道是否已收到本次发货上报" : cleanError}
               </small>}
             </span>
             <span>
@@ -128,7 +131,7 @@ export function WechatShippingSection({
                   title={canVerify ? "重新同步发货信息" : "需财务核验权限"}
                   onClick={() => void retryWechatShippingSync(item)}
                 >
-                  {retryingSyncId === item.id ? "提交中…" : awaitingVerification ? "核查后重新上报" : "重新同步"}
+                  {retryingSyncId === item.id ? "提交中…" : awaitingVerification || waitingForFinal ? "核查后重新上报" : "重新同步"}
                 </button>
               ) : (
                 <small className="muted-inline">—</small>

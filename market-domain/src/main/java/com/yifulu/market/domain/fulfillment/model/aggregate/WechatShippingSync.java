@@ -218,9 +218,13 @@ public record WechatShippingSync(
                 lastUploadAllDelivered, finalReportOnly);
     }
 
+    public boolean waitingForFinalReport() {
+        return state.equals("PENDING") && finalReportOnly && !uploadInProgress();
+    }
+
     public WechatShippingSync resetForRetry(Instant now) {
         require(!uploadInProgress() && (Set.of("FAILED", "DEAD", "SKIPPED_NOT_CONFIGURED").contains(state)
-                || state.equals("PENDING") && finalReportOnly),
+                || waitingForFinalReport()),
                 "WECHAT_SHIPPING_NOT_RETRYABLE");
         return new WechatShippingSync(
                 id, version + 1, buyerUserId, merchantId, orderId, shipmentId, paymentId, transactionId,
