@@ -150,6 +150,8 @@ const MESSAGES = {
   MALFORMED_RESPONSE:
     "服务端响应内容异常或不完整，当前操作结果未知，请勿重复提交并刷新订单核对",
   STALE_SESSION: "账号会话已切换或退出，旧请求结果已忽略",
+  PENDING_TX_CAPACITY_EXCEEDED:
+    "存在过多未确认的高危交易记录，请先核对并恢复已有交易后再发起新操作",
 };
 
 const FIELD_NAMES = {

@@ -36,13 +36,17 @@ import {
   isSessionCurrent,
   readActiveSessionToken,
   registerSessionGuardResetListener,
+  sessionScopeOf,
   setActiveSessionToken,
+  setActiveUserId,
   snapshotSession,
+  transactionScopeOf,
 } from "./sessionGuard";
 import {
   StaleSessionError,
   executeIdempotentPost,
   executeJsonRequest,
+  migratePendingTxScope,
 } from "./httpKernel";
 
 export type Page<T> = { items: T[]; nextCursor?: string | null };
@@ -791,7 +795,10 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ login, password }),
     });
-    setActiveSessionToken(result.token);
+    const uid =
+      result.userId ||
+      ((result as unknown as { user?: { id?: string } }).user?.id ?? "");
+    setActiveSessionToken(result.token, uid);
     return result;
   },
   async register(login: string, password: string): Promise<LiveSession> {
@@ -799,7 +806,10 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ login, password }),
     });
-    setActiveSessionToken(result.token);
+    const uid =
+      result.userId ||
+      ((result as unknown as { user?: { id?: string } }).user?.id ?? "");
+    setActiveSessionToken(result.token, uid);
     return result;
   },
   async logout() {
@@ -814,7 +824,17 @@ export const api = {
     this.clearSession();
   },
   async me(): Promise<LiveUser> {
-    return request<LiveUser>("/api/me");
+    const prevSnap = snapshotSession();
+    const user = await request<LiveUser>("/api/me");
+    if (user?.id && isSessionCurrent(prevSnap)) {
+      const fromScope = sessionScopeOf(prevSnap.token);
+      setActiveUserId(user.id);
+      migratePendingTxScope(
+        fromScope,
+        transactionScopeOf({ userId: user.id, token: prevSnap.token }),
+      );
+    }
+    return user;
   },
   async health(): Promise<HealthStatus> {
     return executeJsonRequest<HealthStatus>({

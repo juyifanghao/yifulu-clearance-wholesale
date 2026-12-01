@@ -3570,6 +3570,7 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
     env3.api.setSession({ userId: "userC", token: "tok_C" });
     // 预置一条 45 分钟前的 order.place 待确认凭证（在 8 小时窗口内，不得被 30 分钟通用 TTL 误删）
     const pKey = "market.pending.v2.userC";
+    const txKey = "market.tx.pending.v1.userC";
     env3.storage.set(pKey, [
       {
         scope: "checkout.old",
@@ -3585,7 +3586,7 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
       "idem_45m_keep",
       "order.place pending key within 8h must NOT be pruned at 30m",
     );
-    // 返回 200 损坏 HTML 响应 -> 必须抛出 MALFORMED_RESPONSE 且保留幂等键
+    // 返回 200 损坏 HTML 响应 -> 必须抛出 MALFORMED_RESPONSE 且保留高危幂等键
     cbs3[0].success({ statusCode: 200, data: "<html>502</html>" });
     let malformedErr = null;
     try {
@@ -3599,9 +3600,9 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
       "Mini-program HTTP 200 HTML must reject with MALFORMED_RESPONSE(outcomeUnknown=true)",
     );
     assert.strictEqual(
-      (env3.storage.get(pKey) || []).some((x) => x.key === "idem_45m_keep"),
+      (env3.storage.get(txKey) || []).some((x) => x.key === "idem_45m_keep"),
       true,
-      "MALFORMED_RESPONSE must retain pending idempotency key",
+      "MALFORMED_RESPONSE must retain pending idempotency key in high-stakes tx store",
     );
 
     // 429 和 409 IDEMPOTENCY_CONFLICT 必须保留幂等键；结构化 422 CHECKOUT_QUOTE_EXPIRED 才释放
@@ -3610,7 +3611,7 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
     cbs3[1].success({ statusCode: 429, data: { code: "RATE_LIMITED" } });
     await p429.catch(() => {});
     assert.strictEqual(
-      (env3.storage.get(pKey) || []).some((x) => x.key === "idem_45m_keep"),
+      (env3.storage.get(txKey) || []).some((x) => x.key === "idem_45m_keep"),
       true,
       "HTTP 429 must retain pending idempotency key",
     );
@@ -3620,7 +3621,7 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
     cbs3[2].success({ statusCode: 409, data: { code: "IDEMPOTENCY_CONFLICT" } });
     await p409.catch(() => {});
     assert.strictEqual(
-      (env3.storage.get(pKey) || []).some((x) => x.key === "idem_45m_keep"),
+      (env3.storage.get(txKey) || []).some((x) => x.key === "idem_45m_keep"),
       true,
       "HTTP 409 IDEMPOTENCY_CONFLICT must retain pending idempotency key",
     );
@@ -3630,10 +3631,68 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
     cbs3[3].success({ statusCode: 422, data: { code: "CHECKOUT_QUOTE_EXPIRED" } });
     await p422.catch(() => {});
     assert.strictEqual(
-      (env3.storage.get(pKey) || []).some((x) => x.key === "idem_45m_keep"),
+      (env3.storage.get(txKey) || []).some((x) => x.key === "idem_45m_keep"),
       false,
       "Definite structured 422 CHECKOUT_QUOTE_EXPIRED must release pending idempotency key",
     );
+
+    // R3-FE01: 小程序 401 过期/显式退出重登不得清除未确认高危凭证、HTTP 204（含非ID回执命令 payment.voucher）不得绕过校验、复用历史 key 自动识别恢复重放
+    const cbs4 = [];
+    const env4 = mockApi({ request: (r) => cbs4.push(r) });
+    env4.api.setSession({ userId: "userR3", token: "tok_r3_1" });
+    const pPay1 = env4.api.command("payment.voucher", { paymentId: "pay_r3", evidenceIds: ["ev1"] }, "vou.pay_r3");
+    const keyR3 = cbs4[0].header["Idempotency-Key"];
+    // 1. 非 ID 回执命令返回 HTTP 204 -> 仍必须拒绝为 MALFORMED_RESPONSE 且保留高危幂等键
+    cbs4[0].success({ statusCode: 204, data: "" });
+    let err204 = null;
+    try {
+      await pPay1;
+    } catch (e) {
+      err204 = e;
+    }
+    assert.strictEqual(
+      Boolean(err204 && err204.code === "MALFORMED_RESPONSE" && err204.outcomeUnknown === true),
+      true,
+      "Mini-program HTTP 204 on payment.voucher must throw MALFORMED_RESPONSE(outcomeUnknown=true)!",
+    );
+
+    // 2. 遭遇 HTTP 401 会话过期 + 显式 clearSession() 退出后重新登录同一 userId -> 不得清除高危未确认凭证
+    const p401 = env4.api.request("/api/query?view=orders&scope=buyer");
+    cbs4[1].success({ statusCode: 401, data: { code: "UNAUTHORIZED" } });
+    await p401.catch(() => {});
+    assert.strictEqual(env4.api.session(), null, "401 must expire auth session");
+    env4.api.setSession({ userId: "userR3", token: "tok_r3_2" });
+    env4.api.clearSession();
+    env4.api.setSession({ userId: "userR3", token: "tok_r3_3" });
+
+    // 3. 复用历史 key 且不显式传 isRecoveryReplay -> 遭遇 403/404/422 SCENE_NOT_ENABLED 必须自动识别恢复重放并保留 key！
+    const pPay2 = env4.api.command("payment.voucher", { paymentId: "pay_r3", evidenceIds: ["ev1"] }, "vou.pay_r3");
+    assert.strictEqual(
+      cbs4[2].header["Idempotency-Key"],
+      keyR3,
+      "Mini-program 401 expiry + clearSession + re-login must preserve unconfirmed high-stakes Idempotency-Key!",
+    );
+    cbs4[2].success({ statusCode: 403, data: { code: "FORBIDDEN" } });
+    await pPay2.catch(() => {});
+
+    const pPay3 = env4.api.command("payment.voucher", { paymentId: "pay_r3", evidenceIds: ["ev1"] }, "vou.pay_r3");
+    assert.strictEqual(
+      cbs4[3].header["Idempotency-Key"],
+      keyR3,
+      "Mini-program reused key hitting 403 must auto-detect recovery replay and retain key!",
+    );
+    cbs4[3].success({ statusCode: 422, data: { code: "SCENE_NOT_ENABLED" } });
+    await pPay3.catch(() => {});
+
+    const pPay4 = env4.api.command("payment.voucher", { paymentId: "pay_r3", evidenceIds: ["ev1"] }, "vou.pay_r3");
+    assert.strictEqual(
+      cbs4[4].header["Idempotency-Key"],
+      keyR3,
+      "Mini-program reused key hitting guard 422 SCENE_NOT_ENABLED must retain key!",
+    );
+    cbs4[4].success({ statusCode: 200, data: { ok: true, data: { id: "vou_r3_ok" } } });
+    const payRes = await pPay4;
+    assert.strictEqual(payRes.id, "vou_r3_ok");
   });
   await test("C047", "P1-07 小程序并发搜索与订单切页采用最新请求优先且不丢弃最新查询", async () => {
     const pendingHome = [];
