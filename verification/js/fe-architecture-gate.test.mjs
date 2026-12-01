@@ -48,7 +48,79 @@ test("comments and strings do not create dependencies", t => {
   assert.equal(status, 0, output);
 });
 
+const orderFixture = {
+  "types.ts": 'export interface Order { status: "待发货" | "已完成" }',
+};
+
+test("non-order entities can share a display label", t => {
+  const result = runGate(t, {
+    ...orderFixture,
+    "pages/AfterSales.ts": `export function done(order: { status: string }) {
+      const { status } = order;
+      switch (status) { case "已完成": return true; }
+      return order.status === "已完成" || ["待发货"].includes(status) || new Set(["已完成"]).has(order["status"]);
+    }`,
+    "pages/Quote.ts": `interface Quote { status: "已关闭" | "已完成" }
+      export function archived(quote: Quote) {
+        const { status: label } = quote;
+        const alias = quote.status;
+        return ["已关闭"].includes(label) || alias === "已完成" || quote.status === "已关闭";
+      }
+      export const closed = (status: Quote["status"]) => status === "已关闭";`,
+    "pages/Filters.ts": `interface Quote { status: "已关闭" | "已完成" }
+      type QuoteStatus = Quote["status"];
+      export const closed = (s: QuoteStatus) => s === "已关闭";
+      interface Dispatch { status: "待发货" | "部分发货" | "已发货" }
+      const statusOf = (d: Dispatch) => d.status;
+      export function waiting(d: Dispatch) { const s = statusOf(d); return s === "待发货"; }
+      type CloseFilter = "已完成" | "已关闭";
+      export const selected = (tab: CloseFilter) => tab === "已关闭";`,
+    "pages/Dynamic.ts": `import type { Order } from "../types";
+      export const other = (order: Order & { description: string }, status: "description") =>
+        order[status] === "待发货";`,
+  });
+  assert.equal(result.status, 0, result.output);
+});
+
+for (const [name, source] of [
+  ["array membership", '(order: Order) => ["待发货", "部分发货"].includes(order.status)'],
+  ["set membership on an alias", '(order: Order) => { const label = order.status; return new Set(["待发货"]).has(label); }'],
+  ["named set of labels", '(order: Order) => { const labels = ["待发货"]; const waiting = new Set(labels); return waiting.has(order.status); }'],
+  ["switch", '(order: Order) => { switch (order.status) { case "待发货": return true; } }'],
+  ["switch on a destructured alias", '({ status: s }: Order) => { switch (s) { case "待发货": return true; } }'],
+  ["destructured comparison", '(order: Order) => { const { status } = order; return status === "待发货"; }'],
+  ["indexed access annotation", '(status: Order["status"]) => status === "待发货"'],
+  ["loose bracket comparison", '(order: Order) => order["status"] == "待发货"'],
+  ["parenthesized bracket key", '(order: Order) => order[("status")] === "待发货"'],
+  ["nullable order", '(order: Order | null) => order?.status === "待发货"'],
+  ["optional find result", '(rows: Order[]) => rows.find(Boolean)?.status === "待发货"'],
+  ["recursive status type alias", '() => { type OrderStatus = Order["status"]; type Label = OrderStatus; return (s: Label) => s === "待发货"; }'],
+  ["status returned by a helper", '(order: Order) => { const statusOf = (o: Order) => o.status; const s = statusOf(order); return s === "待发货"; }'],
+  ["inferred find callback", '(rows: Order[]) => rows.find(r => r.status === "待发货")'],
+]) {
+  test(`blocks order status ${name}`, t => {
+    const result = runGate(t, {
+      ...orderFixture,
+      "pages/Orders.ts": `import type { Order } from "../types"; export const check = ${source};`,
+    });
+    assert.equal(result.status, 1, result.output);
+    assert.match(result.output, /order status label comparison: pages\/Orders\.ts/);
+  });
+}
+
 const cases = [
+  ["domain importing services", {
+    "domain/orderModel.ts": 'import "../services/api";',
+    "services/api.ts": "export {};",
+  }, "layer boundary: domain/orderModel.ts -> services/api.ts"],
+  ["page comparing an order display label", {
+    ...orderFixture,
+    "pages/Orders.tsx": 'import type { Order } from "../types"; export const wait = (order: Order) => order.status === "待发货";',
+  }, "order status label comparison: pages/Orders.tsx"],
+  ["reversed comparison on inferred order", {
+    ...orderFixture,
+    "pages/Orders.ts": 'import type { Order } from "../types"; export const open = (rows: Order[]) => rows.filter(row => ("已完成") !== (row.status));',
+  }, "order status label comparison: pages/Orders.ts"],
   ["runtime cycle through a dynamic import and an index re-export", {
     "a.ts": 'export const load = () => import("./b");',
     "b/index.tsx": 'export * from "../a";',

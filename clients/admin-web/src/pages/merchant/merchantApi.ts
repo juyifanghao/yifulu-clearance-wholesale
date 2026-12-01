@@ -1,3 +1,4 @@
+import { mapTradeOrder, shipmentStatusFields } from "../../domain/orderModel";
 import type {
   ClearanceLotAssetLine,
   CommandName,
@@ -14,7 +15,6 @@ import type {
   FulfillmentDispatchItem,
   LiveUser,
   Order,
-  OrderLineItem,
   Product,
   ProductStatus,
   ShopInfo,
@@ -1390,130 +1390,12 @@ export async function loadMerchantShipments(
   return page.items;
 }
 
-const extractSnapshotImage = (scene: string, snapshotRaw: unknown): string => {
-  if (typeof snapshotRaw !== "string" || !snapshotRaw) return "";
-  try {
-    const parsed = JSON.parse(snapshotRaw) as Record<string, any>;
-    const rawImages =
-      scene.toUpperCase() === "CLEARANCE" &&
-      parsed?.disclosure &&
-      typeof parsed.disclosure === "object"
-        ? parsed.disclosure.images
-        : parsed?.images;
-    if (Array.isArray(rawImages) && typeof rawImages[0] === "string") {
-      return rawImages[0];
-    }
-  } catch {
-    // Ignore malformed snapshot JSON
-  }
-  return "";
-};
-
 export function mapTradeOrderToOrder(
   raw: any,
   existingOrder?: Order,
   fallbackMerchantName = "当前商家",
 ): Order {
-  const state = String(raw?.state ?? "");
-  const scene = String(raw?.scene ?? "WHOLESALE");
-  const linesRaw = Array.isArray(raw?.lines) ? raw.lines : [];
-  const shippedMap =
-    raw?.shipped && typeof raw.shipped === "object" ? raw.shipped : {};
-  const receivedMap =
-    raw?.received && typeof raw.received === "object" ? raw.received : {};
-  const existingLineById = new Map<string, OrderLineItem>(
-    (existingOrder?.lines ?? []).map((l) => [l.id, l]),
-  );
-
-  const orderLines: OrderLineItem[] = linesRaw.map((line: any) => {
-    const lineId = String(line?.lineId ?? line?.id ?? "");
-    const prior = existingLineById.get(lineId);
-    const snapImg = extractSnapshotImage(scene, line?.disclosureSnapshot);
-    return {
-      id: lineId,
-      listingId: String(line?.listingId ?? prior?.listingId ?? ""),
-      stockId: String(line?.stockId ?? prior?.stockId ?? ""),
-      title: String(line?.title ?? prior?.title ?? "订单商品"),
-      quantity: Number(line?.quantity ?? 0),
-      fulfillmentMode: line.fulfillmentMode,
-      unshippedRefundedQty: Number(raw.refundBudget?.unshippedRefundedQty?.[lineId] ?? 0),
-      frozenUnshippedQty: Number(raw.refundBudget?.frozenUnshippedQty?.[lineId] ?? 0),
-      shipped: Number(shippedMap[lineId] ?? 0),
-      received: Number(receivedMap[lineId] ?? 0),
-      amount: Number(line?.goodsCents ?? 0) / 100,
-      imageUrl: prior?.imageUrl,
-      evidenceId: snapImg || prior?.evidenceId || undefined,
-    };
-  });
-
-  const totalQuantity = orderLines.reduce((sum, l) => sum + l.quantity - (l.unshippedRefundedQty ?? 0), 0);
-  const shippedQuantity = orderLines.reduce((sum, l) => sum + l.shipped, 0);
-  const paymentState = String(raw?.paymentState ?? "");
-  const status: Order["status"] =
-    state === "CANCELLED" || (state === "CLOSED" && paymentState !== "PAID")
-      ? "已关闭"
-      : state === "COMPLETED" || (state === "CLOSED" && paymentState === "PAID")
-        ? "已完成"
-        : state === "PAYMENT_EXCEPTION"
-          ? "发货异常"
-          : paymentState !== "PAID"
-            ? "待付款"
-            : shippedQuantity === 0
-              ? "待发货"
-              : shippedQuantity >= totalQuantity
-                ? "已发货"
-                : "部分发货";
-
-  const receiver = String(raw?.delivery?.receiver ?? "");
-  const phone = String(raw?.delivery?.phone ?? "");
-  const isPickup = String(raw?.delivery?.method ?? "") === "PICKUP";
-  const pickupPointName = String(raw?.delivery?.pickupPointName ?? "");
-  const firstEvidenceId =
-    orderLines.find((l) => Boolean(l.evidenceId))?.evidenceId ??
-    existingOrder?.evidenceId;
-
-  return {
-    id: String(raw?.id ?? existingOrder?.id ?? ""),
-    buyer: formatBuyerContact(receiver, phone, "采购客户"),
-    buyerId: String(raw?.ownerId ?? existingOrder?.buyerId ?? ""),
-    merchant: existingOrder?.merchant || fallbackMerchantName,
-    merchantId: String(raw?.merchantId ?? existingOrder?.merchantId ?? ""),
-    mode: scene === "WHOLESALE" ? "wholesale" : "clearance",
-    item:
-      orderLines.map((l) => `${l.title} × ${l.quantity}`).join("、") ||
-      existingOrder?.item ||
-      "订单商品",
-    amount: Number(raw?.totalCents ?? 0) / 100,
-    status,
-    createdAt:
-      String(raw?.createdAt ?? "")
-        .replace("T", " ")
-        .slice(0, 16) ||
-      existingOrder?.createdAt ||
-      "—",
-    delivery: isPickup ? "自提" : "物流",
-    state,
-    paymentState,
-    version: Number(raw?.version ?? 0),
-    imageUrl: existingOrder?.imageUrl,
-    evidenceId: firstEvidenceId || undefined,
-    lines: orderLines,
-    deliveryInfo: {
-      receiver: receiver || "—",
-      phone: phone || "—",
-      address: String(
-        raw?.delivery?.address ?? (isPickup ? "门店自提" : "—"),
-      ),
-      pickupPointId: String(raw?.delivery?.pickupPointId ?? ""),
-      pickupPointName,
-      pickupPointPhone: String(raw?.delivery?.pickupPointPhone ?? ""),
-      pickupPointHours: String(raw?.delivery?.pickupPointHours ?? ""),
-    },
-    warehouse: isPickup
-      ? pickupPointName || "门店自提"
-      : String(raw?.warehouse ?? existingOrder?.warehouse ?? "中心仓"),
-    expiresAt: String(raw?.expiresAt ?? ""),
-  };
+  return mapTradeOrder(raw, { existingOrder, merchantName: existingOrder?.merchant || fallbackMerchantName });
 }
 
 export async function loadMerchantOrderById(
@@ -1587,12 +1469,7 @@ export async function shipMerchantOrder(
     return {
       ...order,
       lines,
-      status:
-        shipped >= total
-          ? "已发货"
-          : shipped > 0
-            ? "部分发货"
-            : order.status,
+      ...shipmentStatusFields(order, shipped, total),
       version: (order.version ?? 0) + 1,
     };
   }

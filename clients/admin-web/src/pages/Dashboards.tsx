@@ -1,3 +1,7 @@
+import {
+  isOrderPendingPayment,
+  isOrderToShip,
+} from "../domain/orderModel";
 import { useEffect, useMemo, useState } from "react";
 import { dashboardSales } from "./dashboardSales";
 import { api } from "../services/api";
@@ -206,7 +210,7 @@ export function PlatformDashboard({
     ? Number(summary.disputedAfterSales ?? 0)
     : afterSales.filter((item) => item.status === "平台介入").length;
   const payableOrders = canFinance ? summary?.pendingBankVouchers
-    : (live ? summary?.pendingPaymentOrders : orders.filter((item) => item.status === "待付款").length);
+    : (live ? summary?.pendingPaymentOrders : orders.filter(isOrderPendingPayment).length);
   const days = windowValue === "30d" ? 30 : 7;
   const series = useMemo(() => dashboardSales(summary, days, live ? [] : orders), [summary, days, live, orders]);
 
@@ -526,9 +530,7 @@ export function MerchantDashboard({
   const pendingQuotes = quotes.filter((item) => item.status === "待回复");
   const paidOrders = merchantOrders.filter(isPaidOrder);
   const paidAmount = paidOrders.reduce((sum, item) => sum + item.amount, 0);
-  const pendingShipments = merchantOrders.filter(
-    (item) => item.status === "待发货",
-  ).length;
+  const pendingShipments = merchantOrders.filter(isOrderToShip).length;
   const lowStock = merchantProducts.filter(
     (item) => !item.stockRestricted && item.stock < 10,
   ).length;

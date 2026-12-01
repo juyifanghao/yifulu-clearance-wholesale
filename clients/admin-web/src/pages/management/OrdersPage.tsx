@@ -1,3 +1,13 @@
+import {
+  isOrderAwaitingShipment,
+  isOrderClosedOrIssue,
+  isOrderInFulfillment,
+  isOrderPaidActive,
+  isOrderPendingPayment,
+  isOrderToShip,
+  orderStatusLabel,
+  resolveOrderStatusCode,
+} from "../../domain/orderModel";
 import { useEffect, useState } from "react";
 import { api } from "../../services/api";
 import type {
@@ -55,17 +65,13 @@ const exportOrderRows = (orders: Order[]) => {
   );
 };
 
-const matchesOrderTab = (order: Order, tab: string): boolean => {
-  if (tab === "全部订单") return true;
-  if (tab === "已发货") {
-    return (
-      order.status === "已发货" ||
-      order.status === "部分发货" ||
-      order.status === "配送中" ||
-      order.status === "待收货"
-    );
-  }
-  return order.status === tab;
+const tabs = ["ALL", "PENDING_PAYMENT", "TO_SHIP", "SHIPPED", "COMPLETED", "CLOSED"] as const;
+type OrderTab = typeof tabs[number];
+
+const matchesOrderTab = (order: Order, tab: OrderTab): boolean => {
+  if (tab === "ALL") return true;
+  if (tab === "SHIPPED") return isOrderInFulfillment(order) && !isOrderToShip(order);
+  return resolveOrderStatusCode(order) === tab;
 };
 
 export function OrdersPage({
@@ -90,7 +96,7 @@ export function OrdersPage({
   onOrderRefreshed?: (order: Order) => void;
   onNotify?: (text: string, tone?: ToastMessage["tone"]) => void;
 }) {
-  const [tab, setTab] = useState("全部订单");
+  const [tab, setTab] = useState<OrderTab>("ALL");
   const [query, setQuery] = useState("");
   const [scene, setScene] = useState("全部板块");
   const [detailOrder, setDetailOrder] = useState<Order | null>(null);
@@ -102,11 +108,10 @@ export function OrdersPage({
   useEffect(() => {
     if (searchSeed?.section === "orders") {
       setQuery(searchSeed.keyword);
-      setTab("全部订单");
+      setTab("ALL");
     }
   }, [searchSeed]);
 
-  const tabs = ["全部订单", "待付款", "待发货", "已发货", "已完成", "已关闭"];
   const visible = orders.filter(
     (order) =>
       matchesOrderTab(order, tab) &&
@@ -117,20 +122,13 @@ export function OrdersPage({
           .includes(query.trim().toLowerCase())),
   );
 
-  const pendingShipments = orders.filter(
-    (order) => order.status === "待发货" || order.status === "部分发货",
-  ).length;
-  const closedOrException = orders.filter(
-    (order) =>
-      order.status === "已关闭" ||
-      order.status === "发货异常" ||
-      order.status === "售后中",
-  ).length;
+  const pendingShipments = orders.filter(isOrderAwaitingShipment).length;
+  const closedOrException = orders.filter(isOrderClosedOrIssue).length;
   const paidAmount = orders
     .filter((order) =>
       order.paymentState
         ? order.paymentState === "PAID"
-        : order.status !== "待付款" && order.status !== "已关闭",
+        : isOrderPaidActive(order),
     )
     .reduce((sum, order) => sum + order.amount, 0);
 
@@ -327,9 +325,9 @@ export function OrdersPage({
               className={tab === item ? "active" : ""}
               onClick={() => setTab(item)}
             >
-              {item}
+              {item === "ALL" ? "全部订单" : orderStatusLabel(item)}
               <em>
-                {item === "全部订单"
+                {item === "ALL"
                   ? orders.length
                   : orders.filter((order) => matchesOrderTab(order, item))
                       .length}
@@ -497,7 +495,7 @@ export function OrdersPage({
                   {detailOrder.paymentState
                     ? (PAYMENT_STATE_LABEL[detailOrder.paymentState] ??
                       detailOrder.paymentState)
-                    : detailOrder.status === "待付款"
+                    : isOrderPendingPayment(detailOrder)
                       ? "待支付"
                       : "已支付"}
                 </dd>

@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
 const require = createRequire(import.meta.url);
-const root = path.resolve(process.argv[2] ?? fileURLToPath(new URL("../src", import.meta.url)));
+const root = fs.realpathSync(process.argv[2] ?? fileURLToPath(new URL("../src", import.meta.url)));
 const files = fs.readdirSync(root, { recursive: true, withFileTypes: true })
   .filter(entry => entry.isFile() && /\.tsx?$/.test(entry.name))
   .map(entry => path.relative(root, path.join(entry.parentPath, entry.name)).split(path.sep).join("/"))
@@ -37,11 +37,140 @@ function onlyTypeBindings(bindings) {
   return bindings?.elements?.length > 0 && bindings.elements.every(element => element.isTypeOnly);
 }
 
+const orderLabels = new Set(["待付款", "待发货", "部分发货", "已发货", "配送中", "待收货", "已完成", "已关闭", "售后中", "发货异常"]);
+const statusComparisons = [];
+
+function unwrap(expression, kind) {
+  while (expression && [kind.ParenthesizedExpression, kind.AsExpression, kind.SatisfiesExpression,
+    kind.NonNullExpression].includes(expression.kind)) expression = expression.expression;
+  return expression;
+}
+
+function isLabel(node, kind) {
+  const literal = unwrap(node, kind);
+  return literal && [kind.StringLiteral, kind.NoSubstitutionTemplateLiteral].includes(literal.kind) &&
+    orderLabels.has(literal.text);
+}
+
+function collectComparison(file, node, kind) {
+  if (file === "domain/orderModel.ts") return;
+  function record(expression) {
+    if (expression) statusComparisons.push({ file, expression: unwrap(expression, kind) });
+  }
+  if (node.kind === kind.BinaryExpression) {
+    if (![kind.EqualsEqualsEqualsToken, kind.ExclamationEqualsEqualsToken, kind.EqualsEqualsToken,
+      kind.ExclamationEqualsToken].includes(node.operatorToken.kind)) return;
+    if (isLabel(node.left, kind)) record(node.right);
+    if (isLabel(node.right, kind)) record(node.left);
+  } else if (node.kind === kind.SwitchStatement) {
+    if (node.caseBlock.clauses.some(clause => isLabel(clause.expression, kind))) record(node.expression);
+  } else if (node.expression.kind === kind.PropertyAccessExpression) {
+    const method = node.expression.name.text;
+    if ((method === "includes" || method === "has") && node.arguments[0]) {
+      statusComparisons.push({ file, expression: unwrap(node.arguments[0], kind), method, collection: node.expression.expression });
+    }
+  }
+}
+
+async function declarations(symbol) {
+  return Promise.all((symbol?.declarations ?? []).map(handle => handle.resolve ? handle.resolve() : handle));
+}
+
+async function containsOrderLabels(collection, method, checker, kind, seen = new Set()) {
+  const node = unwrap(collection, kind);
+  if (!node || seen.has(node)) return false;
+  seen.add(node);
+  if (node.kind === kind.Identifier) {
+    const [declaration] = await declarations(await checker.getSymbolAtLocation(node));
+    return containsOrderLabels(declaration?.initializer, method, checker, kind, seen);
+  }
+  if (method === "has") {
+    return node.kind === kind.NewExpression && node.expression.text === "Set" &&
+      containsOrderLabels(node.arguments?.[0], "includes", checker, kind, seen);
+  }
+  return node.kind === kind.ArrayLiteralExpression && node.elements.some(item => isLabel(item, kind));
+}
+
+async function hasOrderStatusDeclaration(owner, checker, kind) {
+  const type = await checker.getTypeAtLocation(owner);
+  const nonNullable = type && await checker.getNonNullableType(type);
+  const symbol = nonNullable && await checker.getPropertyOfType(nonNullable, "status");
+  for (const declaration of await declarations(symbol)) {
+    if (declaration?.parent?.kind === kind.InterfaceDeclaration && declaration.parent.name.text === "Order" &&
+        path.relative(root, fs.realpathSync(declaration.getSourceFile().fileName)) === "types.ts") return true;
+  }
+  return false;
+}
+
+async function isOrderStatus(expression, checker, kind, symbolFlags) {
+  const seen = new Set();
+  async function trace(source) {
+    const node = unwrap(source, kind);
+    if (!node || seen.has(node)) return false;
+    seen.add(node);
+    switch (node.kind) {
+      case kind.PropertyAccessExpression:
+        return node.name.text === "status" && hasOrderStatusDeclaration(node.expression, checker, kind);
+      case kind.ElementAccessExpression: {
+        const key = unwrap(node.argumentExpression, kind);
+        return key && [kind.StringLiteral, kind.NoSubstitutionTemplateLiteral].includes(key.kind) &&
+          key.text === "status" && hasOrderStatusDeclaration(node.expression, checker, kind);
+      }
+      case kind.IndexedAccessType:
+        return node.indexType.literal?.text === "status" && hasOrderStatusDeclaration(node.objectType, checker, kind);
+      case kind.ParenthesizedType:
+        return trace(node.type);
+      case kind.UnionType:
+        for (const member of node.types) if (await trace(member)) return true;
+        return false;
+      case kind.TypeReference: {
+        let symbol = await checker.getSymbolAtLocation(node.typeName);
+        if (symbol && (symbol.flags & symbolFlags.Alias)) symbol = await checker.getAliasedSymbol(symbol);
+        const alias = (await declarations(symbol)).find(decl => decl?.kind === kind.TypeAliasDeclaration);
+        return trace(alias?.type);
+      }
+      case kind.Identifier: {
+        const [decl] = await declarations(await checker.getSymbolAtLocation(node));
+        if (decl?.kind === kind.BindingElement && (decl.propertyName ?? decl.name).text === "status") {
+          return hasOrderStatusDeclaration(decl.parent, checker, kind);
+        }
+        return await trace(decl?.type) || (decl?.kind === kind.VariableDeclaration && trace(decl.initializer));
+      }
+      case kind.CallExpression: {
+        const handle = (await checker.getResolvedSignature(node))?.declaration;
+        const decl = handle?.resolve ? await handle.resolve() : handle;
+        if (await trace(decl?.type)) return true;
+        if (decl?.body?.kind !== kind.Block) return trace(decl?.body);
+        for (const statement of decl.body.statements) {
+          if (statement.kind === kind.ReturnStatement && await trace(statement.expression)) return true;
+        }
+        return false;
+      }
+      default:
+        return false;
+    }
+  }
+  return trace(expression);
+}
+
+async function checkStatusComparisons(checker, kind, symbolFlags) {
+  for (const { file, expression, method, collection } of statusComparisons) {
+    if (await isOrderStatus(expression, checker, kind, symbolFlags) &&
+        (!collection || await containsOrderLabels(collection, method, checker, kind))) {
+      violations.add(`order status label comparison: ${file} at offset ${expression.pos}`);
+    }
+  }
+}
+
 function inspect(file, source, kind, walk) {
   function visit(node) {
     let spec;
     let runtime = true;
     switch (node.kind) {
+      case kind.BinaryExpression:
+      case kind.SwitchStatement:
+        collectComparison(file, node, kind);
+        break;
       case kind.ImportDeclaration: {
         spec = node.moduleSpecifier;
         const clause = node.importClause;
@@ -63,6 +192,7 @@ function inspect(file, source, kind, walk) {
         break;
       case kind.CallExpression:
         if (node.expression.kind === kind.ImportKeyword) spec = node.arguments[0];
+        else collectComparison(file, node, kind);
         break;
     }
     if (spec?.kind === kind.StringLiteral || spec?.kind === kind.NoSubstitutionTemplateLiteral) {
@@ -77,19 +207,24 @@ function inspect(file, source, kind, walk) {
 // A classic compiler can also supply createSourceFile in process.
 const ts = require(process.env.FE_ARCH_TYPESCRIPT || "typescript");
 if (ts.createSourceFile) {
+  const program = ts.createProgram(files.map(file => path.join(root, file)), {
+    jsx: ts.JsxEmit.ReactJSX, types: [], strict: true, target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext,
+    moduleResolution: ts.ModuleResolutionKind.Bundler ?? ts.ModuleResolutionKind.NodeJs,
+  });
   for (const file of files) {
-    const source = ts.createSourceFile(file, fs.readFileSync(path.join(root, file), "utf8"), ts.ScriptTarget.Latest);
+    const source = program.getSourceFile(path.join(root, file));
     inspect(file, source, ts.SyntaxKind, ts.forEachChild);
   }
+  await checkStatusComparisons(program.getTypeChecker(), ts.SyntaxKind, ts.SymbolFlags);
 } else {
-  const { API } = await import("typescript/unstable/async");
+  const { API, SymbolFlags } = await import("typescript/unstable/async");
   const { SyntaxKind } = await import("typescript/unstable/ast");
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), "fe-arch-config-"));
   const config = path.join(temp, "tsconfig.json");
   const api = new API();
   try {
     fs.writeFileSync(config, JSON.stringify({
-      compilerOptions: { jsx: "react-jsx", noLib: true, noResolve: true, types: [] },
+      compilerOptions: { jsx: "react-jsx", strict: true, target: "ES2022", module: "ESNext", moduleResolution: "Bundler", types: [] },
       files: files.map(file => path.join(root, file)),
     }));
     const snapshot = await api.updateSnapshot({ openProjects: [config] });
@@ -98,10 +233,10 @@ if (ts.createSourceFile) {
       const source = await program.getSourceFile(path.join(root, file));
       inspect(file, source, SyntaxKind, (node, fn) => node.forEachChild(fn));
     }
+    await checkStatusComparisons(snapshot.getProject(config).checker, SyntaxKind, SymbolFlags);
   } finally {
     await api.close();
-    fs.unlinkSync(config);
-    fs.rmdirSync(temp);
+    fs.rmSync(temp, { recursive: true, force: true });
   }
 }
 
@@ -130,7 +265,7 @@ function checkCycles(label, runtimeOnly) {
 for (const file of files) {
   let forbidden;
   if (file.startsWith("services/")) forbidden = /^(components|pages)\//;
-  else if (/^(utils|constants)\//.test(file)) forbidden = /^(services|components|pages)\//;
+  else if (/^(utils|constants|domain)\//.test(file)) forbidden = /^(services|components|pages)\//;
   else if (baseUI.has(file)) forbidden = /^(services|pages)\//;
   else continue;
 

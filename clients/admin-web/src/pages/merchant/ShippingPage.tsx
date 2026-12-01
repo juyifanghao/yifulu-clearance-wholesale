@@ -1,3 +1,13 @@
+import {
+  getShippingBucket,
+  isOrderAwaitingShipment,
+  isOrderCompleted,
+  isOrderPaidActive,
+  isOrderPartiallyShipped,
+  isOrderShippedOrInTransit,
+  isOrderToShip,
+  orderStatusLabel,
+} from "../../domain/orderModel";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MerchantProductVisual } from "../../components/MerchantProductVisual";
 import {
@@ -60,17 +70,15 @@ const quantityToShip = (line: OrderLineItem) => line.quantity - (line.unshippedR
 const availableToShip = (line: OrderLineItem) => Math.max(0, quantityToShip(line) - line.shipped - (line.frozenUnshippedQty ?? 0));
 
 const tabForOrder = (order: Order): ShippingTab => {
-  if (order.status === "待发货") return "WAIT";
-  if (order.status === "部分发货") return "PARTIAL";
-  if (order.status === "已完成") return "DONE";
-  return "SHIPPED";
+  const bucket = getShippingBucket(order);
+  return bucket === "OTHER" ? "SHIPPED" : bucket;
 };
 
-const orderStatusTone = (status: Order["status"], hasReadyPickup = false) => {
+const orderStatusTone = (order: Order, hasReadyPickup = false) => {
   if (hasReadyPickup) return "orange";
-  if (status === "待发货") return "orange";
-  if (status === "部分发货") return "blue";
-  if (status === "已完成") return "gray";
+  if (isOrderToShip(order)) return "orange";
+  if (isOrderPartiallyShipped(order)) return "blue";
+  if (isOrderCompleted(order)) return "gray";
   return "green";
 };
 
@@ -168,15 +176,13 @@ const applyMockPickupDelta = (
   const shippedQty = lines.reduce((sum, l) => sum + l.shipped, 0);
   const receivedQty = lines.reduce((sum, l) => sum + l.received, 0);
   const completed = totalQty > 0 && receivedQty >= totalQty;
+  const statusCode = completed ? "COMPLETED" : shippedQty < totalQty ? "PARTIALLY_SHIPPED" : "SHIPPED";
   return {
     ...order,
     lines,
     state: completed ? "COMPLETED" : "ACTIVE",
-    status: completed
-      ? "已完成"
-      : shippedQty < totalQty
-        ? "部分发货"
-        : "已发货",
+    statusCode,
+    status: orderStatusLabel(statusCode),
     version: (order.version ?? 0) + 1,
   };
 };
@@ -262,7 +268,7 @@ export function ShippingPage({
     }
     for (const extra of pagedOrders) {
       if (!byId.has(extra.id)) {
-        if (extra.status !== "待付款" && extra.status !== "已关闭") {
+        if (isOrderPaidActive(extra)) {
           byId.set(extra.id, extra);
         }
       } else {
@@ -290,9 +296,7 @@ export function ShippingPage({
       setShipments(shipPage.items);
       setShipmentsNextCursor(shipPage.nextCursor);
       setPagedOrders(
-        ordPage.items.filter(
-          (o) => o.status !== "待付款" && o.status !== "已关闭",
-        ),
+        ordPage.items.filter(isOrderPaidActive),
       );
       setOrdersNextCursor(ordPage.nextCursor);
       setLoadError(null);
@@ -350,7 +354,7 @@ export function ShippingPage({
         setPagedOrders((prev) => {
           const map = new Map(prev.map((o) => [o.id, o]));
           for (const item of moreOrders.items) {
-            if (item.status !== "待付款" && item.status !== "已关闭") {
+            if (isOrderPaidActive(item)) {
               map.set(item.id, item);
             }
           }
@@ -394,13 +398,11 @@ export function ShippingPage({
   );
 
   const counts = {
-    WAIT: mergedOrders.filter((order) => order.status === "待发货").length,
-    PARTIAL: mergedOrders.filter((order) => order.status === "部分发货").length,
+    WAIT: mergedOrders.filter(isOrderToShip).length,
+    PARTIAL: mergedOrders.filter(isOrderPartiallyShipped).length,
     PICKUP_WAIT: readyPickupShipments.length,
-    SHIPPED: mergedOrders.filter(
-      (order) => order.status === "已发货" || order.status === "配送中",
-    ).length,
-    DONE: mergedOrders.filter((order) => order.status === "已完成").length,
+    SHIPPED: mergedOrders.filter(isOrderShippedOrInTransit).length,
+    DONE: mergedOrders.filter(isOrderCompleted).length,
   };
 
   const warehouses = useMemo(
@@ -493,7 +495,7 @@ export function ShippingPage({
         syncUpdatedOrder(authoritativeOrder);
         const completedWhole =
           authoritativeOrder.state === "COMPLETED" ||
-          authoritativeOrder.status === "已完成";
+          isOrderCompleted(authoritativeOrder);
         setTab(completedWhole ? "DONE" : tabForOrder(authoritativeOrder));
         onNotify(
           completedWhole
@@ -1033,7 +1035,7 @@ export function ShippingPage({
                     <span>
                       <i
                         className={`supplier-status-pill tone-${orderStatusTone(
-                          order.status,
+                          order,
                           hasReadyPickup,
                         )}`}
                       >
@@ -1045,7 +1047,7 @@ export function ShippingPage({
                       className="shipping-row-actions"
                       onClick={(event) => event.stopPropagation()}
                     >
-                      {(order.status === "待发货" || order.status === "部分发货") && lines.some(line => availableToShip(line) > 0) ? (
+                      {isOrderAwaitingShipment(order) && lines.some(line => availableToShip(line) > 0) ? (
                         order.delivery === "自提" && !readyPickupShipment ? (
                           <button
                             type="button"
@@ -1065,7 +1067,7 @@ export function ShippingPage({
                             className="is-primary"
                             onClick={() => openShip(order.id)}
                           >
-                            {order.status === "部分发货" ? "继续发货" : "去发货"}
+                            {isOrderPartiallyShipped(order) ? "继续发货" : "去发货"}
                           </button>
                         ) : null
                       ) : null}
@@ -1109,8 +1111,7 @@ export function ShippingPage({
                           </button>
                         </div>
                       ) : (
-                        order.status !== "待发货" &&
-                        order.status !== "部分发货" && (
+                        !isOrderAwaitingShipment(order) && (
                           <button
                             type="button"
                             onClick={() => openDetail(order.id)}
@@ -2117,7 +2118,7 @@ function OrderDrawer({
             >
               关闭
             </button>
-            {(order.status === "待发货" || order.status === "部分发货") &&
+            {isOrderAwaitingShipment(order) &&
               (order.delivery === "自提" ? (
                 <button
                   type="button"
@@ -2139,7 +2140,7 @@ function OrderDrawer({
                   onClick={() => onModeChange("ship")}
                 >
                   {canShip
-                    ? order.status === "部分发货"
+                    ? isOrderPartiallyShipped(order)
                       ? "继续发货"
                       : "去发货"
                     : "无发货权限"}

@@ -8,6 +8,7 @@
     "lint": "oxlint -c .oxlintrc.json --deny-warnings src",
     "build": "tsc -b && vite build",
     "test:arch": "node scripts/verify-fe-architecture.mjs",
+    "test:order-model": "node --test ../../verification/js/fe-order-model.test.mjs",
     "test:finance": "node scripts/verify-finance.mjs",
     "preview": "vite preview"
   },

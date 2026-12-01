@@ -177,7 +177,20 @@ export interface Merchant {
   logo: string;
 }
 
+export type OrderStatusCode =
+  | "PENDING_PAYMENT"
+  | "TO_SHIP"
+  | "PARTIALLY_SHIPPED"
+  | "SHIPPED"
+  | "IN_TRANSIT"
+  | "PENDING_RECEIPT"
+  | "COMPLETED"
+  | "CLOSED"
+  | "AFTER_SALES"
+  | "SHIPPING_EXCEPTION";
+
 export interface Order {
+  statusCode?: OrderStatusCode;
   id: string;
   buyer: string;
   buyerId?: string;

@@ -1,4 +1,8 @@
 import {
+  isOrderAwaitingShipment,
+  isOrderPaidActive,
+} from "./domain/orderModel";
+import {
   Suspense,
   lazy,
   useCallback,
@@ -1080,7 +1084,7 @@ export default function App() {
           order.merchantId === merchant.id &&
           (order.paymentState
             ? order.paymentState === "PAID"
-            : order.status !== "待付款" && order.status !== "已关闭"),
+            : isOrderPaidActive(order)),
       );
       const paidSum = mPaidOrders.reduce((sum, order) => sum + order.amount, 0);
       return {
@@ -1142,14 +1146,10 @@ export default function App() {
       : undefined;
     const memberMerchantIds = liveUser?.merchants.map((m) => m.id) ?? [];
     const pendingOrderCount = isPlatform
-      ? orderList.filter(
-          (item) => item.status === "待发货" || item.status === "部分发货",
-        ).length
+      ? orderList.filter(isOrderAwaitingShipment).length
       : dashboardSummary?.pendingShipments != null
         ? Number(dashboardSummary.pendingShipments)
-        : orderList.filter(
-            (item) => item.status === "待发货" || item.status === "部分发货",
-          ).length;
+        : orderList.filter(isOrderAwaitingShipment).length;
 
     const onNavigate = (next: PlatformSection) => {
       if (!canSeeSection(isPlatform ? "platform" : "merchant", next, permissions)) {
@@ -1388,9 +1388,7 @@ export default function App() {
         />
       ) : (
         <ShippingPage
-          orders={orderList.filter(
-            (item) => item.status !== "待付款" && item.status !== "已关闭",
-          )}
+          orders={orderList.filter(isOrderPaidActive)}
           products={products}
           merchantId={currentMerchant?.id}
           permissions={permissions}

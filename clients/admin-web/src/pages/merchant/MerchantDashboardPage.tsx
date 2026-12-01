@@ -1,3 +1,12 @@
+import {
+  isOrderAwaitingShipment,
+  isOrderCompleted,
+  isOrderInFulfillment,
+  isOrderPendingPayment,
+  isOrderClosed,
+  isOrderPartiallyShipped,
+  isOrderToShip,
+} from "../../domain/orderModel";
 import { useMemo, useState } from "react";
 import { MerchantProductVisual } from "../../components/MerchantProductVisual";
 import { CopyId, EmptyState, Icon, canSeeSection } from "../../components/ui";
@@ -82,9 +91,7 @@ export function MerchantDashboardPage({
   const canAfterSales = canSeeSection("merchant", "aftersales", permissions);
   const canInventory = canSeeSection("merchant", "inventory", permissions);
   const pendingQuotes = quotes.filter((quote) => quote.status === "待回复");
-  const pendingShipments = orders.filter(
-    (order) => order.status === "待发货" || order.status === "部分发货",
-  );
+  const pendingShipments = orders.filter(isOrderAwaitingShipment);
   const pendingAfterSales = afterSales.filter(
     (item) => item.status === "待处理" || item.status === "处理中",
   );
@@ -110,11 +117,10 @@ export function MerchantDashboardPage({
         .slice(0, 5)
     : [];
   const distribution = live ? summary?.ordersByState : undefined;
-  const completed = live ? distribution?.COMPLETED ?? 0 : orders.filter(order => order.status === "已完成").length;
-  const active = live ? distribution?.ACTIVE ?? 0 : orders.filter(order =>
-    ["待发货", "部分发货", "已发货", "配送中", "待收货"].includes(order.status)).length;
-  const pending = live ? distribution?.PENDING_PAYMENT ?? 0 : orders.filter(order => order.status === "待付款").length;
-  const cancelled = live ? distribution?.CANCELLED ?? 0 : orders.filter(order => order.status === "已关闭").length;
+  const completed = live ? distribution?.COMPLETED ?? 0 : orders.filter(isOrderCompleted).length;
+  const active = live ? distribution?.ACTIVE ?? 0 : orders.filter(isOrderInFulfillment).length;
+  const pending = live ? distribution?.PENDING_PAYMENT ?? 0 : orders.filter(isOrderPendingPayment).length;
+  const cancelled = live ? distribution?.CANCELLED ?? 0 : orders.filter(isOrderClosed).length;
   const distributionTotal = live ? Object.values(distribution ?? {}).reduce((sum, count) => sum + count, 0) : orders.length;
   const other = distributionTotal - completed - active - pending - cancelled;
   const segments = [
@@ -499,9 +505,9 @@ export function MerchantDashboardPage({
                       <span>
                         <i
                           className={`supplier-status-pill ${
-                            order.status === "部分发货"
+                            isOrderPartiallyShipped(order)
                               ? "tone-blue"
-                              : order.status === "待发货"
+                              : isOrderToShip(order)
                                 ? "tone-orange"
                                 : "tone-green"
                           }`}
@@ -514,7 +520,7 @@ export function MerchantDashboardPage({
                         disabled={!canOrders}
                         onClick={() => onNavigate("orders")}
                       >
-                        {order.status === "待发货" ? "去发货" : "查看"}
+                        {isOrderToShip(order) ? "去发货" : "查看"}
                       </button>
                     </div>
                   );

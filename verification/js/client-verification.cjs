@@ -2480,7 +2480,11 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
       const apiSrc = readWeb("services/api.ts");
       const invSec = readWeb("pages/finance/InvoicesSection.tsx");
       const settingsSrc = readWeb("pages/management/SettingsPage.tsx");
-      assert(apiSrc.includes('"已关闭"'), "api.ts mapOrder must map unpaid cancelled/closed orders to 已关闭");
+      const orderModel = readWeb("domain/orderModel.ts");
+      assert(/const mapOrder\s*=[^;]+?=>\s*mapTradeOrder\(raw,/.test(apiSrc),
+        "api.ts mapOrder must delegate to the canonical trade order mapper");
+      assert(/state === "CANCELLED" \|\| \(state === "CLOSED" && paymentState !== "PAID"\)\) return "CLOSED"/.test(orderModel) &&
+        /CLOSED:\s*"已关闭"/.test(orderModel), "Cancelled and unpaid closed orders must map to CLOSED / 已关闭");
       assert(invSec.includes('"SPECIAL"'), "InvoicesSection must recognize backend SPECIAL VAT invoices");
       assert(
         fs.existsSync(path.join(webSrcRoot, "components/Overlays.tsx")) &&
