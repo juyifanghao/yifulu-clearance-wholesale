@@ -46,8 +46,10 @@ public final class EvidenceCases {
             authorizeUpload(tx, actor, command.purpose());
             return caseSupport.priorResult(tx, receipt, Evidence.class);
         });
-        if (prior.isPresent())
+        if (prior.isPresent()) {
+            caseSupport.recordCommandOutcome(CaseSupport.CommandExecutionOutcome.committed(true));
             return prior.get();
+        }
         require(!command.purpose().equals("INVOICE") || (pdf && command.mediaType().equals("application/pdf")),
                 "UNSUPPORTED_FILE_TYPE");
 
@@ -74,12 +76,21 @@ public final class EvidenceCases {
                     if (cleanupFailure != failure)
                         failure.addSuppressed(cleanupFailure);
                 }
+                if (failure instanceof BusinessException bex && CaseSupport.isDefiniteActionRejection(bex)) {
+                    caseSupport.recordCommandOutcome(CaseSupport.CommandExecutionOutcome.REJECTED_OUTCOME);
+                } else {
+                    caseSupport.recordCommandOutcome(CaseSupport.CommandExecutionOutcome.UNKNOWN_OUTCOME);
+                }
+            } else {
+                caseSupport.recordCommandOutcome(CaseSupport.CommandExecutionOutcome.UNKNOWN_OUTCOME);
             }
             throw failure;
         }
         // Another upload with the same command key committed during file publication.
-        if (!result.id().equals(evidenceId))
+        boolean replayed = !result.id().equals(evidenceId);
+        if (replayed)
             discardUnreferencedFile(evidenceId, storageKey);
+        caseSupport.recordCommandOutcome(CaseSupport.CommandExecutionOutcome.committed(replayed));
         return result;
     }
 

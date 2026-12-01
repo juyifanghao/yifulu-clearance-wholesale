@@ -291,6 +291,12 @@ public final class ApiRouter {
         return earlyError(method, path, headers, clientIp, "anonymous", 400, "INVALID_REQUEST", "http.invalid_request");
     }
 
+    private static boolean isCommandWriteRoute(String method, String path) {
+        return "POST".equals(method) && path != null && (path.startsWith("/api/commands/")
+                || "/api/wechat/refund-abnormal-resolve".equals(path)
+                || "/api/waybills/issue".equals(path));
+    }
+
     private Response earlyError(String method, String path, Map<String, String> headers, String clientIp,
             String actorId, int httpStatus, String code, String logEvent) {
         long startNanos = System.nanoTime();
@@ -298,7 +304,11 @@ public final class ApiRouter {
         String requestId = resolveRequestId(h);
         var synthetic = new Request(method, path, Map.of(), h, "", clientIp);
         caseSupport.log.warn(logEvent, requestFields(requestId, synthetic, actorId, httpStatus, code, startNanos));
-        return withRequestId(error(httpStatus, code, requestId), requestId);
+        return withRequestId(
+                isCommandWriteRoute(method, path)
+                        ? commandError(httpStatus, code, requestId, CaseSupport.TxOutcome.UNKNOWN.name())
+                        : error(httpStatus, code, requestId),
+                requestId);
     }
 
     public Response handle(Request r) {
@@ -309,13 +319,20 @@ public final class ApiRouter {
         String requestId = resolveRequestId(request);
         long startNanos = System.nanoTime();
         String actorId = "anonymous";
-        try {
-            int maxBytes = maxBodyBytes(request.method(), request.path());
-            if (exceedsUtf8Bytes(request.body(), maxBytes)) {
-                caseSupport.log.warn("http.payload_too_large",
-                        requestFields(requestId, request, actorId, 413, "REQUEST_TOO_LARGE", startNanos));
-                return withRequestId(error(413, "REQUEST_TOO_LARGE", requestId), requestId);
-            }
+        boolean commandWrite = isCommandWriteRoute(request.method(), request.path());
+        try (var txScope = CaseSupport.openCommandOutcomeScope()) {
+            try {
+                int maxBytes = maxBodyBytes(request.method(), request.path());
+                if (exceedsUtf8Bytes(request.body(), maxBytes)) {
+                    caseSupport.log.warn("http.payload_too_large",
+                            requestFields(requestId, request, actorId, 413, "REQUEST_TOO_LARGE", startNanos));
+                    return withRequestId(
+                            commandWrite
+                                    ? commandError(413, "REQUEST_TOO_LARGE", requestId,
+                                            CaseSupport.TxOutcome.UNKNOWN.name())
+                                    : error(413, "REQUEST_TOO_LARGE", requestId),
+                            requestId);
+                }
             if (request.method().equals("POST") && request.path().startsWith("/api/wechat/notify/")) {
                 if (wechat == null)
                     throw new BusinessException("WECHAT_PAY_NOT_CONFIGURED");
@@ -495,8 +512,11 @@ public final class ApiRouter {
                     }
                     default -> throw new BusinessException("NOT_FOUND");
                 }
+                var contract = SpecialContract.exact(request.method(), request.path());
                 return completeSuccess(request, actorId, requestId, startNanos,
-                        ok(SpecialContract.exact(request.method(), request.path()), result, requestId));
+                        commandWrite
+                                ? okCommand(contract, result, requestId, txScope.outcome())
+                                : ok(contract, result, requestId));
             }
             if (request.method().equals("GET") && request.path().equals("/api/me"))
                 return completeSuccess(request, actorId, requestId, startNanos,
@@ -590,10 +610,9 @@ public final class ApiRouter {
                 if (logistics == null)
                     throw new BusinessException("WAYBILL_NOT_CONFIGURED");
                 var payload = caseSupport.codec.decode(request.body(), ScalarRequests.WaybillIssue.class);
+                var result = logistics.issueWaybill(actor, request.headers().get("idempotency-key"), payload);
                 return completeSuccess(request, actorId, requestId, startNanos,
-                        ok(SpecialContract.WAYBILL,
-                                logistics.issueWaybill(actor, request.headers().get("idempotency-key"), payload),
-                                requestId));
+                        okCommand(SpecialContract.WAYBILL, result, requestId, txScope.outcome()));
             }
             if (request.method().equals("GET") && request.path().startsWith("/api/order-media/")) {
                 String[] parts = request.path().substring("/api/order-media/".length()).split("/");
@@ -634,10 +653,12 @@ public final class ApiRouter {
                     String merchantId = fulfillment.verifyPickupAccessForShipment(actor, pickupCmd.shipmentId());
                     HttpData out = executePickupProtected(actor.userId(), request.remoteAddress(), merchantId,
                             () -> handler.invoke(actor, request.headers().get("idempotency-key"), pickupCmd));
-                    return completeSuccess(request, actorId, requestId, startNanos, ok(out, requestId));
+                    return completeSuccess(request, actorId, requestId, startNanos,
+                            okCommand(out, requestId, txScope.outcome()));
                 }
                 HttpData out = handler.invoke(actor, request.headers().get("idempotency-key"), payload);
-                return completeSuccess(request, actorId, requestId, startNanos, ok(out, requestId));
+                return completeSuccess(request, actorId, requestId, startNanos,
+                        okCommand(out, requestId, txScope.outcome()));
             }
             if (request.method().equals("POST") && request.path().equals("/api/admin/run-jobs")) {
                 maintenance.requireAdministrator(actor);
@@ -680,19 +701,33 @@ public final class ApiRouter {
                         ok(SpecialContract.REENCRYPT, out, requestId));
             }
             throw new BusinessException("NOT_FOUND");
-        } catch (BusinessException requestFailure) {
-            int st = status(requestFailure.code());
-            var fields = requestFields(requestId, request, actorId, st, requestFailure.code(), startNanos);
-            logRejection(requestFailure, st, fields);
-            return withRequestId(error(st, requestFailure.code(), requestId), requestId);
-        } catch (IllegalArgumentException e) {
-            caseSupport.log.warn("http.invalid_request",
-                    requestFields(requestId, request, actorId, 400, "INVALID_REQUEST", startNanos));
-            return withRequestId(error(400, "INVALID_REQUEST", requestId), requestId);
-        } catch (RuntimeException e) {
-            var fields = requestFields(requestId, request, actorId, 500, "INTERNAL_ERROR", startNanos);
-            caseSupport.log.error("http.internal_error", fields, e);
-            return withRequestId(error(500, "INTERNAL_ERROR", requestId), requestId);
+            } catch (BusinessException requestFailure) {
+                int st = status(requestFailure.code());
+                var fields = requestFields(requestId, request, actorId, st, requestFailure.code(), startNanos);
+                logRejection(requestFailure, st, fields);
+                return withRequestId(
+                        commandWrite
+                                ? commandError(st, requestFailure.code(), requestId,
+                                        txScope.outcome().txOutcome().name())
+                                : error(st, requestFailure.code(), requestId),
+                        requestId);
+            } catch (IllegalArgumentException e) {
+                caseSupport.log.warn("http.invalid_request",
+                        requestFields(requestId, request, actorId, 400, "INVALID_REQUEST", startNanos));
+                return withRequestId(
+                        commandWrite
+                                ? commandError(400, "INVALID_REQUEST", requestId, CaseSupport.TxOutcome.UNKNOWN.name())
+                                : error(400, "INVALID_REQUEST", requestId),
+                        requestId);
+            } catch (RuntimeException e) {
+                var fields = requestFields(requestId, request, actorId, 500, "INTERNAL_ERROR", startNanos);
+                caseSupport.log.error("http.internal_error", fields, e);
+                return withRequestId(
+                        commandWrite
+                                ? commandError(500, "INTERNAL_ERROR", requestId, CaseSupport.TxOutcome.UNKNOWN.name())
+                                : error(500, "INTERNAL_ERROR", requestId),
+                        requestId);
+            }
         }
     }
 
@@ -905,8 +940,24 @@ public final class ApiRouter {
         return json(200, HttpEnvelope.success(id, value));
     }
 
+    private Response okCommand(HttpData value, String id, CaseSupport.CommandExecutionOutcome outcome) {
+        var resolved = outcome != null && outcome.txOutcome() == CaseSupport.TxOutcome.COMMITTED
+                ? outcome
+                : CaseSupport.CommandExecutionOutcome.committed(false);
+        return json(200, HttpEnvelope.commandSuccess(id, value, resolved.txOutcome().name(), resolved.replayed()));
+    }
+
     private Response ok(SpecialContract endpoint, Object source, String id) {
         return ok(endpoint.response, source, id);
+    }
+
+    private Response okCommand(SpecialContract endpoint, Object source, String id,
+            CaseSupport.CommandExecutionOutcome outcome) {
+        var resolved = outcome != null && outcome.txOutcome() == CaseSupport.TxOutcome.COMMITTED
+                ? outcome
+                : CaseSupport.CommandExecutionOutcome.committed(false);
+        return json(200, HttpEnvelope.commandProject(id, endpoint.response, source,
+                resolved.txOutcome().name(), resolved.replayed()));
     }
 
     private Response ok(ResponseShape shape, Object source, String id) {
@@ -925,6 +976,10 @@ public final class ApiRouter {
 
     private Response error(int status, String code, String id) {
         return json(status, HttpEnvelope.error(id, code));
+    }
+
+    private Response commandError(int status, String code, String id, String txOutcome) {
+        return json(status, HttpEnvelope.commandError(id, code, txOutcome));
     }
 
     private Response json(int status, HttpEnvelope envelope) {

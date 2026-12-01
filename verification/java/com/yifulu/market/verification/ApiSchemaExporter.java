@@ -159,6 +159,23 @@ public final class ApiSchemaExporter {
                                                 Map.of("requestId", Map.of("type", "string"), "data", dataSchema))))),
                         "default", Map.of("description", "错误：401/403/404/409/422/429/503/500；查看code和requestId"));
     }
+
+    static Map<String, Object> commandResponse(Object dataSchema) {
+        var props = new LinkedHashMap<String, Object>();
+        props.put("requestId", Map.of("type", "string"));
+        props.put("txOutcome", Map.of("type", "string", "enum", List.of("COMMITTED", "REJECTED", "UNKNOWN")));
+        props.put("replayed", Map.of("type", "boolean"));
+        props.put("data", dataSchema);
+        return Map.of(
+                "200",
+                Map.of("description", "写命令提交或幂等重放成功，txOutcome=COMMITTED", "content",
+                        Map.of("application/json", Map.of("schema",
+                                Map.of("type", "object", "required",
+                                        List.of("requestId", "txOutcome", "replayed", "data"),
+                                        "properties", props)))),
+                "default",
+                Map.of("description", "写命令失败；查看code、requestId与服务端权威txOutcome(REJECTED|UNKNOWN)"));
+    }
     static Map<String, Object> operation(Object input, boolean idem) {
         var op = new LinkedHashMap<String, Object>();
         op.put("responses", response(Map.of()));
@@ -214,7 +231,7 @@ public final class ApiSchemaExporter {
                 var input = schema(type, "Commands" + spec.publishedName());
                 var op = operation(input, true);
                 var variants = spec.responseTypes().stream().map(ApiSchemaExporter::responseModel).toList();
-                op.put("responses", response(variants.size() == 1 ? variants.get(0) : Map.of("oneOf", variants)));
+                op.put("responses", commandResponse(variants.size() == 1 ? variants.get(0) : Map.of("oneOf", variants)));
                 op.put("x-access", spec.access());
                 op.put("operationId", name.replace('.', '_'));
                 op.put("summary", name);

@@ -222,9 +222,9 @@ public final class CheckoutCases {
             caseSupport.emit(tx, buyer, "CheckoutPriceQuoted", quote);
             return quote;
         }, (tx, committed) -> {
+            // Historical preview receipt replay enforces current ownership/account-active only;
+            // mutable scene/sellerType switches gate NEW execution inside action.
             caseSupport.owner(buyer, committed);
-            caseSupport.requireSceneEnabled(committed.scene());
-            caseSupport.requireSellerTypeAllowed(tx.get(Merchant.class, committed.merchantId()).sellerType());
         });
     }
     public TradeOrder place(Actor buyer, String idempotencyKey, ScalarRequests.PlaceOrder command) {
@@ -237,8 +237,6 @@ public final class CheckoutCases {
                 tx -> {
                     var quote = tx.get(CheckoutQuote.class, command.checkoutQuoteId());
                     caseSupport.owner(buyer, quote);
-                    caseSupport.requireSceneEnabled(quote.scene());
-                    caseSupport.requireSellerTypeAllowed(tx.get(Merchant.class, quote.merchantId()).sellerType());
                 },
                 tx -> {
                     caseSupport.lockActiveUser(tx, buyer);
@@ -339,17 +337,16 @@ public final class CheckoutCases {
                     tx.save(order, -1);
                     if (quote.fromCart()) {
                         var cartOpt = tx.findForUpdate(Cart.class, buyer.userId());
-                        if (cartOpt.isPresent()) {
-                            var oldCart = cartOpt.get();
-                            var orderedByListing = new HashMap<String, Integer>();
-                            for (var line : quote.lines()) {
-                                orderedByListing.merge(line.listingId(), line.quantity(), Integer::sum);
-                            }
-                            var nextCart = oldCart.deductOrdered(orderedByListing);
-                            if (nextCart != oldCart) {
-                                tx.save(nextCart, oldCart.version());
-                                caseSupport.emit(tx, buyer, "CartUpdated", nextCart);
-                            }
+                        var orderedByListing = new HashMap<String, Integer>();
+                        for (var line : quote.lines()) {
+                            orderedByListing.merge(line.listingId(), line.quantity(), Integer::sum);
+                        }
+                        var oldCart = cartOpt.orElseThrow(() -> new BusinessException("CHECKOUT_CHANGED_REPREVIEW"));
+                        require(oldCart.hasAtLeast(orderedByListing), "CHECKOUT_CHANGED_REPREVIEW");
+                        var nextCart = oldCart.deductOrdered(orderedByListing);
+                        if (nextCart != oldCart) {
+                            tx.save(nextCart, oldCart.version());
+                            caseSupport.emit(tx, buyer, "CartUpdated", nextCart);
                         }
                     }
                     caseSupport.emit(tx, buyer,
@@ -357,7 +354,8 @@ public final class CheckoutCases {
                             order);
                     caseSupport.emit(tx, buyer, "TradeOrderCreated", order);
                     return order;
-                });
+                },
+                (tx, committed) -> caseSupport.owner(buyer, committed));
     }
     private static void validateBoundVersions(ReadRepository tx, CheckoutQuote quote, boolean includeQuotation) {
         for (var entry : quote.boundVersions().entrySet()) {
