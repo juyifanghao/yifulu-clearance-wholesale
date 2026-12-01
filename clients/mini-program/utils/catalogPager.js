@@ -5,11 +5,13 @@ const ui = require("./ui");
 
 /**
  * Fetch a cursor page and reapply the current local filters to the combined rows.
- * @param {object} page Mini-program page with an applyView handler.
- * @param {object} params Catalog query, including the requested cursor.
+ * @param {{data: {names: Record<string, string>, rawItems: ReturnType<typeof ui.decorateListing>[]},
+ *   applyView(rows: ReturnType<typeof ui.decorateListing>[], patch: object): void}} page Mini-program page with an applyView handler.
+ * @param {{cursor?: string, [key: string]: unknown}} params Catalog query, including the requested cursor.
  * @param {object} [extraPatch] Page-specific state to publish with the results.
  */
 async function loadCatalogPage(page, params, extraPatch) {
+  /** @type {{items: import("./catalog").CatalogListing[], nextCursor?: string}} */
   const result = await ui.api.request("/api/catalog?" + ui.query(params));
   const rows = (result.items || []).map((item) => ui.decorateListing(item, page.data.names));
   const rawItems = (params.cursor ? page.data.rawItems : []).concat(rows);

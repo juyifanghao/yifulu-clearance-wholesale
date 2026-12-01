@@ -87,8 +87,8 @@ function refreshCartBadge() {
 
 /* 商品卡片一键加购（快驴 / 1688 极速进货交互） */
 /**
- * @param {object} page Current page and its visible listings.
- * @param {object} e Product card event.
+ * @param {{data: {items: ReturnType<typeof import("./catalog").decorateListing>[]}}} page Current page and its visible listings.
+ * @param {{currentTarget: {dataset: {id?: string}}}} e Product card event.
  * @param {Function} run Shared page busy and error handler.
  * @param {Function} go Shared navigation handler.
  * @returns {Promise<void>}
@@ -121,6 +121,7 @@ function quickAddToCart(page, e, run, go) {
     return Promise.resolve();
   }
   return run(page, async () => {
+    /** @type {{items: {listingId: string, quantity: number}[], version: number}} */
     const cart = await api.request("/api/cart");
     const existing = ((cart && cart.items) || []).find(
       (it) => it.listingId === id,

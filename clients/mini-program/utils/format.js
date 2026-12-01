@@ -212,7 +212,7 @@ function snapshotImageId(line) {
   }
 }
 /**
- * @param {object} line Order line with historical disclosure.
+ * @param {{orderId?: string, listingId?: string, disclosureSnapshot?: string}} line Order line with historical disclosure.
  * @param {string} [orderId] Order whose downloaded media takes priority.
  */
 function snapshotThumb(line, orderId) {

@@ -15,7 +15,11 @@
     "test:api-boundary": "node --test ../../verification/js/fe-api-boundary.test.mjs",
     "test:receipt-parity": "node --test ../../verification/js/fe-receipt-parity.test.mjs",
     "test:finance": "node scripts/verify-finance.mjs",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test:miniprogram-catalog-ui": "node --test ../../verification/js/fe-miniprogram-catalog-ui.test.mjs",
+    "test:navigation": "node --test ../../verification/js/fe-navigation.test.mjs",
+    "test:error-parity": "node --test ../../verification/js/fe-error-parity.test.mjs",
+    "test:mp-checkjs": "tsc --noEmit -p ../mini-program/jsconfig.json"
   },
   "dependencies": {
     "react": "19.3.1",

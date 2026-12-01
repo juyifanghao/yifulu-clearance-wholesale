@@ -3,6 +3,24 @@
  */
 const { images, label, money, priceParts } = require("./format");
 
+/**
+ * @typedef {object} CatalogListing
+ * @property {string} id
+ * @property {string} scene
+ * @property {number} priceCents
+ * @property {string} availability
+ * @property {string} [category]
+ * @property {string} [saleMode]
+ * @property {string} [unit]
+ * @property {number} [minOrderQty]
+ * @property {number} [purchaseStep]
+ * @property {number} [available]
+ * @property {unknown[]} [siblingSkus]
+ * @property {Record<string, string>} [specs]
+ * @property {{threshold: number, unitPriceCents: number}[]} [tiers]
+ * @property {{condition?: string, publicLocation?: string, images?: string[]}} [disclosure]
+ * @property {string[]} [deliveryMethods]
+ */
 function specText(specs) {
   const keys = Object.keys(specs || {});
   return keys.map((k) => k + "：" + specs[k]).join("；");
@@ -26,9 +44,8 @@ function stockText(x) {
     : "现货 " + x.available + " 件";
 }
 /**
- * @param {object} x Catalog listing returned by the API.
+ * @param {CatalogListing} x Catalog listing returned by the API.
  * @param {Object<string, string>} [categoryMap] Category names indexed by code.
- * @returns {object} Listing with display fields for product cards.
  */
 function decorateListing(x, categoryMap) {
   const tiers = x.tiers || [];
@@ -88,9 +105,10 @@ function decorateListing(x, categoryMap) {
   });
 }
 /**
- * @param {object[]} rawItems Decorated rows in server order.
+ * @template {Pick<ReturnType<typeof decorateListing>, "soldOut" | "priceCents">} T
+ * @param {T[]} rawItems Decorated rows in server order.
  * @param {{onlyInStock?: boolean, sortBy?: string}} [opts] Local view settings.
- * @returns {object[]} Visible rows in display order.
+ * @returns {T[]} Visible rows in display order.
  */
 function filterAndSortListings(rawItems, opts) {
   const list = Array.isArray(rawItems) ? rawItems.slice() : [];
