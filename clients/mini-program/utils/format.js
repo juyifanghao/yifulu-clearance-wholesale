@@ -1,0 +1,318 @@
+/** @module format
+ * Display values and media references used across buyer pages.
+ */
+const api = require("./api");
+
+/**
+ * @param {number|string} n Amount in cents.
+ * @returns {string} Amount with two decimal places.
+ */
+function money(n) {
+  return (Number(n || 0) / 100).toFixed(2);
+}
+function priceParts(n) {
+  const text = money(n);
+  const dot = text.indexOf(".");
+  return {
+    text,
+    int: dot >= 0 ? text.slice(0, dot) : text,
+    dec: dot >= 0 ? text.slice(dot) : ".00",
+  };
+}
+function shortId(raw) {
+  if (!raw) return "";
+  const s = String(raw).trim();
+  const stripped = s.replace(
+    /^(?:ord|quo|quote|quotation|afs|as|aftersales|apt|shp|ship|pay|inv|invp|checkout|usr|user|lot|off|mer)_/i,
+    "",
+  );
+  if (stripped.length <= 10) return stripped.toUpperCase();
+  return stripped.slice(0, 8).toUpperCase();
+}
+function accountLabel(raw) {
+  if (!raw) return "";
+  const s = String(raw).trim();
+  if (/^(?:usr|user|u)_[0-9a-f-]{8,}$/i.test(s)) {
+    return (
+      "买家 " +
+      s
+        .replace(/^(?:usr|user|u)_/i, "")
+        .replace(/-/g, "")
+        .slice(0, 6)
+        .toUpperCase()
+    );
+  }
+  if (s.length > 16) return s.slice(0, 8).toUpperCase();
+  return s;
+}
+function humanizeExplain(explain) {
+  if (!explain) return "";
+  return String(explain)
+    .replace(/(\d+)\s*分/g, (_, cents) => "¥" + money(Number(cents)))
+    .replace(/命中阶梯\s*>=\s*/g, "已享阶梯价 ≥")
+    .replace(/单SKU起批/g, "起批")
+    .replace(/步进\s*/g, "每次加减 ")
+    .replace(/混批组\s*[A-Za-z0-9_-]+\s*/g, "店铺混批")
+    .replace(/议价单\s*[A-Za-z0-9_-]+\s*/g, "议价单")
+    .replace(/豁免单规格起批量/g, "已享混批（不限单款起批）")
+    .replace(/，不按资产件数相乘/g, "");
+}
+
+const labels = {
+  PENDING_PAYMENT: "待付款",
+  ACTIVE: "待收货",
+  CLOSING: "处理中",
+  CANCELLED: "已取消",
+  COMPLETED: "已完成",
+  CLOSED: "已关闭",
+  PAYMENT_EXCEPTION: "付款异常",
+  UNPAID: "未支付",
+  PAID: "已支付",
+  CAPTURED_EXCEPTION: "付款异常待退",
+  REFUNDED_EXCEPTION: "异常付款已退回",
+  APPLIED: "待商家审核",
+  APPROVED: "退款处理中",
+  REJECTED: "商家已驳回",
+  DISPUTED: "平台客服介入中",
+  REFUNDING: "原路退款中",
+  REFUNDED: "已退款",
+  WITHDRAWN: "已撤回",
+  RETURN_REQUIRED: "待寄回退货",
+  RETURN_IN_TRANSIT: "退货寄回途中",
+  PUBLISHED: "在售",
+  SUSPENDED: "已下架",
+  CONSUMED: "已下单",
+  ISSUED: "商家已报价",
+  QUOTED: "商家已报价",
+  ACCEPTED: "已确认报价",
+  REQUESTED: "待商家报价",
+  EXECUTING: "退款执行中",
+  EXPIRED: "已过期",
+};
+function state(x) {
+  return labels[x] || x;
+}
+
+function orderStateText(order) {
+  if (!order) return "";
+  if (order.state !== "ACTIVE") return state(order.state);
+  const shippedMap = order.shipped || {};
+  const receivedMap = order.received || {};
+  const shippedQty = Object.keys(shippedMap).reduce(
+    (sum, k) => sum + Number(shippedMap[k] || 0),
+    0,
+  );
+  const receivedQty = Object.keys(receivedMap).reduce(
+    (sum, k) => sum + Number(receivedMap[k] || 0),
+    0,
+  );
+  const isPickup = order.delivery && order.delivery.method === "PICKUP";
+  if (shippedQty === 0) return isPickup ? "待备货" : "待发货";
+  if (receivedQty < shippedQty) return isPickup ? "待自提" : "待收货";
+  return isPickup ? "待自提" : "待收货";
+}
+
+const enums = {
+  availability: {
+    AVAILABLE: "有货",
+    PAUSED: "暂停售卖",
+    RESERVED: "抢购中",
+    SOLD_OUT: "已售罄",
+  },
+  scene: { CLEARANCE: "企业清仓", WHOLESALE: "批发采购" },
+  sceneShort: { CLEARANCE: "清仓", WHOLESALE: "批发" },
+  saleMode: { TAKE_ALL: "整批买断", PIECE: "按件清仓" },
+  delivery: { SHIP: "快递物流", PICKUP: "门店自提" },
+  condition: {
+    NEW_OVERSTOCK: "全新尾货",
+    DISPLAY_SAMPLE: "展示样品",
+    USED_EQUIPMENT: "二手设备",
+    MIXED_ASSETS: "组合尾货",
+    OTHER: "其他成色",
+  },
+  threshold: { QUANTITY: "按总数量", AMOUNT: "按总金额" },
+  aftersalesType: { REFUND_ONLY: "仅退款", RETURN_REFUND: "退货退款" },
+  appointmentState: {
+    REQUESTED: "待商家确认",
+    ACCEPTED: "已确认接待",
+    DECLINED: "已婉拒",
+    CANCELLED: "已取消",
+  },
+  cartStatus: {
+    OK: "",
+    UNPUBLISHED: "商品已下架",
+    MERCHANT_INACTIVE: "店铺暂停接单",
+    SCENE_NOT_ENABLED: "当前板块暂未开放",
+    SELLER_TYPE_NOT_ENABLED: "当前卖家类型暂未开放",
+    CATEGORY_NOT_ALLOWED: "商品类目已停用",
+    SUPPLIER_DISABLED: "供货渠道暂停服务",
+    OUT_OF_STOCK: "超出库存",
+    MIXED_THRESHOLD_NOT_MET: "未达混批门槛",
+    BELOW_MINIMUM: "未达到起批量",
+    INVALID_PURCHASE_STEP: "数量需符合起批量与步长",
+  },
+  invoiceState: {
+    REQUESTED: "待开票",
+    ISSUED: "已开票",
+    REJECTED: "已驳回",
+    RED_FLUSH_REQUIRED: "待红冲",
+    RED_FLUSHED: "已红冲",
+    RED_FLUSH_PENDING_VERIFICATION: "红冲金额待核",
+  },
+  invoiceType: {
+    NORMAL: "增值税普通发票",
+    SPECIAL: "增值税专用发票",
+  },
+  buyerKind: {
+    ENTERPRISE: "企业单位",
+    PERSONAL: "个人",
+  },
+  trackingState: {
+    COLLECTED: "已揽收",
+    IN_TRANSIT: "运输中",
+    OUT_FOR_DELIVERY: "派送中",
+    DELIVERED: "已签收",
+    EXCEPTION: "物流异常",
+    UNKNOWN: "轨迹更新中",
+  },
+};
+function label(group, value) {
+  const table = enums[group] || {};
+  return Object.prototype.hasOwnProperty.call(table, value)
+    ? table[value]
+    : value || "";
+}
+
+function mediaUrl(listingId, evidenceId) {
+  const path =
+    "/api/media/" +
+    encodeURIComponent(listingId) +
+    "/" +
+    encodeURIComponent(evidenceId);
+  return api && typeof api.url === "function" ? api.url(path) : path;
+}
+function images(item) {
+  if (!item) return [];
+  const list = item.disclosure ? item.disclosure.images : item.images;
+  return (list || []).map((id) => mediaUrl(item.id, id));
+}
+function snapshotImageId(line) {
+  if (!line || !line.disclosureSnapshot) return "";
+  try {
+    const snap = JSON.parse(line.disclosureSnapshot);
+    const imgs =
+      snap && snap.disclosure && Array.isArray(snap.disclosure.images)
+        ? snap.disclosure.images
+        : snap && Array.isArray(snap.images)
+          ? snap.images
+          : [];
+    return imgs.length && typeof imgs[0] === "string" ? imgs[0] : "";
+  } catch (ignored) {
+    return "";
+  }
+}
+/**
+ * @param {object} line Order line with historical disclosure.
+ * @param {string} [orderId] Order whose downloaded media takes priority.
+ */
+function snapshotThumb(line, orderId) {
+  if (!line) return "";
+  const imgId = snapshotImageId(line);
+  if (!imgId) return "";
+  const resolvedOrderId = orderId || line.orderId || "";
+  if (
+    resolvedOrderId &&
+    api &&
+    typeof api.cachedOrderMedia === "function"
+  ) {
+    const cached = api.cachedOrderMedia(resolvedOrderId, imgId);
+    if (cached) return cached;
+  }
+  return line.listingId ? mediaUrl(line.listingId, imgId) : "";
+}
+function fallbackOrderThumb(e, onResolved) {
+  const ds = (e && e.currentTarget && e.currentTarget.dataset) || {};
+  const orderId = ds.orderId || "";
+  const evidenceId = ds.evidenceId || "";
+  if (
+    !orderId ||
+    !evidenceId ||
+    !api ||
+    typeof api.downloadOrderMedia !== "function"
+  ) {
+    return Promise.resolve("");
+  }
+  return api
+    .downloadOrderMedia(orderId, evidenceId)
+    .then((tempPath) => {
+      if (tempPath && typeof onResolved === "function") {
+        onResolved(orderId, evidenceId, tempPath, ds.lineId || "");
+      }
+      return tempPath || "";
+    })
+    .catch(() => "");
+}
+
+function query(params) {
+  return Object.keys(params || {})
+    .filter(
+      (k) =>
+        params[k] !== undefined && params[k] !== null && params[k] !== "",
+    )
+    .map((k) => encodeURIComponent(k) + "=" + encodeURIComponent(params[k]))
+    .join("&");
+}
+
+const ISO_TZ_RE =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/i;
+function pad2(n) {
+  return n < 10 ? "0" + n : String(n);
+}
+/**
+ * @param {string} iso Timestamp to display. Zoned timestamps use UTC+8.
+ */
+function timeText(iso) {
+  if (!iso) return "";
+  const s = String(iso).trim();
+  if (!s) return "";
+  if (ISO_TZ_RE.test(s)) {
+    const ms = Date.parse(s);
+    if (Number.isFinite(ms)) {
+      const bj = new Date(ms + 8 * 3600 * 1000);
+      return (
+        bj.getUTCFullYear() +
+        "-" +
+        pad2(bj.getUTCMonth() + 1) +
+        "-" +
+        pad2(bj.getUTCDate()) +
+        " " +
+        pad2(bj.getUTCHours()) +
+        ":" +
+        pad2(bj.getUTCMinutes())
+      );
+    }
+  }
+  if (s.length >= 16 && s.includes("T")) {
+    return s.slice(0, 16).replace("T", " ");
+  }
+  return s;
+}
+
+module.exports = {
+  money,
+  priceParts,
+  shortId,
+  accountLabel,
+  humanizeExplain,
+  state,
+  orderStateText,
+  label,
+  mediaUrl,
+  images,
+  snapshotImageId,
+  snapshotThumb,
+  fallbackOrderThumb,
+  query,
+  pad2,
+  timeText,
+};
