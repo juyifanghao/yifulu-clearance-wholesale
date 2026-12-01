@@ -92,7 +92,11 @@ public enum SpecialContract {
                                                                                                                                                                                                                                     "POST",
                                                                                                                                                                                                                                     "/api/admin/reencrypt-pii",
                                                                                                                                                                                                                                     "ADMIN",
-                                                                                                                                                                                                                                    SpecialModels.REENCRYPT);
+                                                                                                                                                                                                                                    SpecialModels.REENCRYPT), COMMAND_RECEIPT(
+                                                                                                                                                                                                                                            "GET",
+                                                                                                                                                                                                                                            "/api/command-receipts",
+                                                                                                                                                                                                                                            "authenticated receipt owner; re-checks current permission and ownership on receipt recovery with zero existence oracle",
+                                                                                                                                                                                                                                            SpecialModels.COMMAND_RECEIPT);
 
     public final String method;
     public final String path;

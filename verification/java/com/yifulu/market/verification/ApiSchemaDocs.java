@@ -338,6 +338,14 @@ final class ApiSchemaDocs {
         f("txOutcome",
                 "服务端权威事务结果：COMMITTED（已原子提交或命中已提交幂等回执）、REJECTED（事务明确业务拒收且未落库）、UNKNOWN（结果未知，客户端必须保留原幂等键并查单或受控重试）。");
         f("replayed", "是否为同一幂等键命中历史已提交回执的幂等重放响应（true 表示重放，false 表示本次新提交）。");
+        f("idempotencyKey", "本次检索对应的原始写命令 `Idempotency-Key` 幂等键。");
+        f("resultId", "命中已提交回执时的目标业务聚合主键 ID（未命中回执时为 `null`）。");
+        f("resultType", "命中已提交回执时的聚合类型编码（如 `ORDER`、`PAYMENT`；未命中时为 `null`）。");
+        f("resultState", "命中已提交回执时结果聚合快照记录的业务状态（无状态或未命中时为 `null`）。");
+        f("committedAt", "该幂等回执在服务端原子提交落库的 UTC ISO-8601 时间戳（未命中时为 `null`）。");
+        f("serverNow", "服务端本次只读查询时刻的权威 UTC ISO-8601 时间戳。");
+        f("quoteStatus",
+                "仅在 `order.place` 未命中回执且传入 `quoteId` 时返回的结算预览单状态（`ACTIVE` / `EXPIRED_UNCLAIMED` / `CLAIMED` / `UNKNOWN`），其余场景为 `null`。");
         f("requestKey", "写命令审计日志中记录的幂等键标识或外部业务单号摘要。");
 
         // 2. 金额与计价字段（全部明确注明：人民币整数分）

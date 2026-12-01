@@ -434,7 +434,7 @@ public final class ApiSchemaExporter {
             }
             paths.put("/api/auth/logout", new LinkedHashMap<>(Map.of("post", operation(null, false))));
             for (String path : List.of("/api/health", "/api/categories", "/api/me", "/api/dashboard", "/api/cart",
-                    "/api/catalog", "/api/query")) {
+                    "/api/catalog", "/api/query", "/api/command-receipts")) {
                 var op = operation(null, false);
                 if (path.equals("/api/query")) {
                     op.put("x-access", "ReadAccessPolicy.listScope by view and scope, with per-row visibility");
@@ -443,7 +443,7 @@ public final class ApiSchemaExporter {
                 if (path.equals("/api/health") || path.equals("/api/categories") || path.equals("/api/catalog"))
                     op.put("security", List.of());
                 if (path.equals("/api/categories") || path.equals("/api/dashboard") || path.equals("/api/catalog")
-                        || path.equals("/api/query")) {
+                        || path.equals("/api/query") || path.equals("/api/command-receipts")) {
                     var params = new ArrayList<Object>();
                     List<String> keys = path.endsWith("categories")
                             ? List.of("scene")
@@ -452,10 +452,14 @@ public final class ApiSchemaExporter {
                                     : path.endsWith("catalog")
                                             ? List.of("scene", "category", "saleMode", "spuId", "q", "merchantId",
                                                     "cursor")
-                                            : List.of("view", "scope", "merchantId", "supplierId", "cursor", "state",
-                                                    "orderId", "enrich");
+                                            : path.endsWith("command-receipts")
+                                                    ? List.of("command", "key", "quoteId")
+                                                    : List.of("view", "scope", "merchantId", "supplierId", "cursor",
+                                                            "state", "orderId", "enrich");
                     for (String q : keys)
-                        params.add(param(path, q, "query", false, Map.of("type", "string")));
+                        params.add(param(path, q, "query",
+                                path.endsWith("command-receipts") && !q.equals("quoteId"),
+                                Map.of("type", "string")));
                     op.put("parameters", params);
                 }
                 paths.put(path, new LinkedHashMap<>(Map.of("get", op)));
@@ -573,10 +577,11 @@ public final class ApiSchemaExporter {
             if (endpoint == com.yifulu.market.trigger.SpecialContract.CLOSE) {
                 continue;
             }
-            boolean isCommandWrite = "POST".equals(endpoint.method)
-                    && ("/api/wechat/refund-abnormal-resolve".equals(endpoint.path)
-                            || "/api/waybills/issue".equals(endpoint.path));
-            var responses = new LinkedHashMap<>(isCommandWrite ? commandResponse(data) : response(data));
+            var responses = new LinkedHashMap<>(
+                    endpoint == com.yifulu.market.trigger.SpecialContract.WAYBILL
+                            || endpoint == com.yifulu.market.trigger.SpecialContract.ABNORMAL
+                                    ? commandResponse(data)
+                                    : response(data));
             if (endpoint == com.yifulu.market.trigger.SpecialContract.HEALTH)
                 responses.put("503", responses.get("200"));
             if (endpoint == com.yifulu.market.trigger.SpecialContract.REPORT) {

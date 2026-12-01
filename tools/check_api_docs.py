@@ -717,6 +717,10 @@ def collect_operation_error_codes(root: Path = ROOT) -> dict[str, set[str]]:
             [("EvidenceCases", "authorizedEvidence"), ("EvidenceCases", "readBlob")],
         ),
         "GET /api/cart": (session_auth_codes, [("QueryFacade", "cartView")]),
+        "GET /api/command-receipts": (
+            session_auth_codes | checks_codes,
+            [("QueryFacade", "commandReceipt"), ("CommandReceiptQueryService", "query")],
+        ),
         "GET /api/dashboard": (session_auth_codes, [("QueryFacade", "dashboard")]),
         "GET /api/query": (session_auth_codes, [("QueryFacade", "listForResponse"), ("ReadView", "of")]),
         "GET /api/resources/{view}/{id}": (
