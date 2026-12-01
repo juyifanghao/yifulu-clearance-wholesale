@@ -190,27 +190,36 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
       return wx.navigateTo({ url: targetUrl });
     };
   }
-  const ui = loadModule(
-    "utils/ui.js",
-    (p) => {
-      if (p.includes("./api")) return baseApi;
-      throw new Error("Unexpected require in ui.js: " + p);
-    },
-    { wx },
-  );
   const configMod = {
     apiBase: "https://test.invalid",
     allowDevelopmentPassword: false,
   };
+  const modules = new Map([["utils/api.js", baseApi], ["config.js", configMod]]);
+  const miniRoot = fs.realpathSync(mini);
+  function resolveFrom(parent) {
+    return specifier => {
+      if (!/^\.\.?\//.test(specifier) || specifier.includes("\\")) {
+        throw new Error("Unexpected require in " + parent + ": " + specifier);
+      }
+      const target = path.posix.join(path.posix.dirname(parent), specifier);
+      const file = target.endsWith(".js") ? target : target + ".js";
+      if (modules.has(file)) return modules.get(file);
+      if (!file.startsWith("utils/")) throw new Error("Unexpected module: " + file);
+      const absolute = fs.realpathSync(path.join(mini, file));
+      const relative = path.relative(miniRoot, absolute);
+      if (relative.startsWith(".." + path.sep) || path.isAbsolute(relative)) {
+        throw new Error("Module outside mini-program: " + file);
+      }
+      const value = loadModule(file, resolveFrom(file), { wx });
+      modules.set(file, value);
+      return value;
+    };
+  }
   vm.runInNewContext(
     fs.readFileSync(path.join(mini, "pages", name, "index.js"), "utf8"),
     {
       Page: (p) => (definition = p),
-      require: (p) => {
-        if (p.includes("utils/ui")) return ui;
-        if (p.includes("config")) return configMod;
-        throw new Error("Unexpected require in page " + name + ": " + p);
-      },
+      require: resolveFrom("pages/" + name + "/index.js"),
       wx,
       console,
       Date,

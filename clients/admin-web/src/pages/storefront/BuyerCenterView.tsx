@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { receiptQuantities } from "../../domain/receiptQuantities";
 import { InvoiceHistory } from "../../components/InvoiceHistory";
 import { QueryErrorBanner } from "../../components/ui";
 import { copyTextToClipboard } from "../../utils/clipboard";
@@ -58,37 +59,6 @@ import {
   TrackingDetailModal,
 } from "./BuyerCenterModals";
 import { BuyerAddressBookPanel } from "./BuyerAddressBookPanel";
-
-function receiptQuantities(order: BuyerOrder, parcels: BuyerShipment[], parcel: BuyerShipment) {
-  const cumulative: Record<string, number> = {};
-  const blocked: string[] = [];
-  for (const [line, sent] of Object.entries(parcel.quantities)) {
-    let net = sent - (parcel.inTransitRefunded?.[line] ?? 0);
-    if (net <= (parcel.received?.[line] ?? 0)) continue;
-    const historicTotal = order.refundBudget?.inTransitRefundedQty?.[line] ?? 0;
-    if (historicTotal > 0) {
-      const assigned = parcels.reduce((sum, p) => sum + (p.inTransitRefunded?.[line] ?? 0), 0);
-      const missing = historicTotal - assigned;
-      if (missing > 0) {
-        const sentTotal = parcels.reduce((sum, p) => sum + (p.quantities[line] ?? 0), 0);
-        const candidates = parcels.filter(p => (p.quantities[line] ?? 0) >
-          (p.received?.[line] ?? 0) + (p.inTransitRefunded?.[line] ?? 0));
-        if (candidates.length !== 1 || sentTotal !== order.shipped?.[line]) {
-          blocked.push(line);
-          continue;
-        }
-        net -= missing;
-      }
-    }
-    const frozen = order.refundBudget?.frozenByShipment?.[parcel.id]?.[line] ?? 0;
-    if (frozen > 0) {
-      blocked.push(line);
-      net -= frozen;
-    }
-    if (net > (parcel.received?.[line] ?? 0)) cumulative[line] = net;
-  }
-  return { cumulative, blocked };
-}
 
 function formatSpacedCode(code: string): string {
   const clean = code.trim();

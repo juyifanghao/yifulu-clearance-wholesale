@@ -165,6 +165,29 @@ function dictionary(size, key = i => `BACKEND_ERROR_${i}`, value = '"message"') 
   return Array.from({ length: size }, (_, i) => `"${key(i)}": ${value}`).join(", ");
 }
 
+test("M05 permits the receipt implementation, its re-export and a type signature", t => {
+  const result = runGate(t, {
+    "domain/receiptQuantities.ts": "export function receiptQuantities() {}",
+    "pages/receipt.ts": 'export { receiptQuantities } from "../domain/receiptQuantities"; export interface View { receiptQuantities(): void }',
+  });
+  assert.equal(result.status, 0, result.output);
+});
+
+test("M05 rejects duplicate receipt implementations across runtime declaration kinds", t => {
+  const declarations = [
+    "function receiptQuantities() {}",
+    "const f = function receiptQuantities() {}",
+    "const receiptQuantities = () => 1",
+    "class Form { receiptQuantities() {} }",
+    "class Form { receiptQuantities = () => 1 }",
+    'const view = { ["receiptQuantities"]: () => 1 }',
+  ];
+  const files = Object.fromEntries(declarations.map((code, i) => [`pages/view${i}.ts`, "export {}; " + code]));
+  const result = runGate(t, files);
+  assert.equal(result.status, 1, result.output);
+  for (const file of Object.keys(files)) assert.ok(result.output.includes("duplicate receiptQuantities: " + file), result.output);
+});
+
 for (const file of ["services/api.ts", "pages/merchant/merchantApi.ts"]) {
   test(`rejects a nested ten-code dictionary in ${file}`, t => {
     const result = runGate(t, { [file]: `export const nested = { messages: { ${dictionary(10)} } };` });
