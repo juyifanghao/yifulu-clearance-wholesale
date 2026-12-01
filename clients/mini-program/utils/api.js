@@ -68,6 +68,35 @@ function go(targetUrl, options = {}) {
   }
   return wx.navigateTo({ url: targetUrl });
 }
+function isSessionCurrent(reqEpoch, reqToken) {
+  if (!reqToken) return true;
+  const latest = session();
+  const latestToken = latest && latest.token ? String(latest.token) : "";
+  return reqEpoch === sessionEpoch && latestToken === reqToken;
+}
+function staleSessionError(status) {
+  const e = new Error(errors.message("STALE_SESSION", status || 401));
+  e.code = "STALE_SESSION";
+  e.status = status;
+  e.staleSession = true;
+  e.outcomeUnknown = false;
+  return e;
+}
+function isStaleSessionError(e) {
+  return Boolean(
+    e &&
+      typeof e === "object" &&
+      (e.staleSession === true || e.code === "STALE_SESSION"),
+  );
+}
+function malformedResponseError(status) {
+  const e = new Error(errors.message("MALFORMED_RESPONSE", status || 200));
+  e.code = "MALFORMED_RESPONSE";
+  e.status = status;
+  e.outcomeUnknown = true;
+  e.hasStructuredCode = false;
+  return e;
+}
 function request(path, method = "GET", data, headers = {}) {
   return new Promise((resolve, reject) => {
     const s = session();
@@ -85,8 +114,23 @@ function request(path, method = "GET", data, headers = {}) {
       header,
       timeout: 20000,
       success(r) {
-        if (r.statusCode >= 200 && r.statusCode < 300)
-          return resolve(r.data && r.data.data);
+        if (reqToken && !isSessionCurrent(reqEpoch, reqToken)) {
+          return reject(staleSessionError(r && r.statusCode));
+        }
+        if (r.statusCode >= 200 && r.statusCode < 300) {
+          if (r.statusCode === 204) return resolve(undefined);
+          if (
+            !r.data ||
+            typeof r.data !== "object" ||
+            Array.isArray(r.data) ||
+            r.data.ok === false ||
+            !Object.prototype.hasOwnProperty.call(r.data, "data") ||
+            r.data.data === undefined
+          ) {
+            return reject(malformedResponseError(r.statusCode));
+          }
+          return resolve(r.data.data);
+        }
         if (
           path === "/api/health" &&
           r.statusCode === 503 &&
@@ -95,17 +139,28 @@ function request(path, method = "GET", data, headers = {}) {
           typeof r.data.data === "object"
         )
           return resolve(r.data.data);
+        const hasStructuredCode = Boolean(
+          r.data &&
+            typeof r.data === "object" &&
+            !Array.isArray(r.data) &&
+            typeof r.data.code === "string" &&
+            r.data.code.trim().length > 0,
+        );
         const error = errors.fromResponse(r.statusCode, r.data);
+        error.hasStructuredCode = hasStructuredCode;
+        error.outcomeUnknown =
+          classifyCommandError(error).outcome === "UNKNOWN";
         if (r.statusCode === 401 && reqToken) {
-          const latest = session();
-          const latestToken = latest && latest.token ? String(latest.token) : "";
-          if (reqEpoch === sessionEpoch && latestToken === reqToken) {
+          if (isSessionCurrent(reqEpoch, reqToken)) {
             clearSession();
           }
         }
         reject(error);
       },
       fail(err) {
+        if (reqToken && !isSessionCurrent(reqEpoch, reqToken)) {
+          return reject(staleSessionError());
+        }
         const raw = String((err && err.errMsg) || "");
         const isDomainBlocked = /domain list|合法域名/i.test(raw);
         const msg = isDomainBlocked
@@ -115,6 +170,7 @@ function request(path, method = "GET", data, headers = {}) {
           : "网络超时，请重试";
         const e = new Error(msg);
         e.network = true;
+        e.outcomeUnknown = true;
         reject(e);
       },
     });
@@ -138,6 +194,74 @@ function loginRequired() {
   return e;
 }
 const PENDING_TTL_MS = 30 * 60 * 1000;
+const HIGH_STAKES_PENDING_TTL_MS = 8 * 60 * 60 * 1000;
+const HIGH_STAKES_COMMANDS = new Set([
+  "order.place",
+  "payment.create",
+  "payment.voucher",
+  "refund.request",
+  "aftersales.open",
+  "invoice.request",
+  "shipment.receive",
+]);
+const RECEIPT_ID_REQUIRED_COMMANDS = new Set([
+  "order.place",
+  "payment.create",
+  "refund.request",
+  "aftersales.open",
+  "invoice.request",
+]);
+const DEFINITE_NON_COMMIT_409_CODES = new Set([
+  "OUT_OF_STOCK",
+  "CHECKOUT_CHANGED_REPREVIEW",
+  "CONTENT_VERSION_CONFLICT",
+  "ACCOUNT_HAS_ACTIVE_OBLIGATIONS",
+  "LAST_ADMIN_CANNOT_BE_REMOVED",
+  "MERCHANT_OR_SUPPLIER_ACCOUNT_CANNOT_SELF_DELETE",
+]);
+function pendingTtlFor(name) {
+  return HIGH_STAKES_COMMANDS.has(name)
+    ? HIGH_STAKES_PENDING_TTL_MS
+    : PENDING_TTL_MS;
+}
+function classifyCommandError(e, options = {}) {
+  if (isStaleSessionError(e)) {
+    return { outcome: "STALE_SESSION", shouldReleaseKey: false };
+  }
+  if (!e || typeof e !== "object") {
+    return { outcome: "UNKNOWN", shouldReleaseKey: false };
+  }
+  if (e.network || e.outcomeUnknown === true || e.code === "MALFORMED_RESPONSE") {
+    return { outcome: "UNKNOWN", shouldReleaseKey: false };
+  }
+  const status = e.status;
+  if (typeof status !== "number") {
+    return { outcome: "UNKNOWN", shouldReleaseKey: false };
+  }
+  if (status === 401 || status === 408 || status === 429 || status >= 500) {
+    return { outcome: "UNKNOWN", shouldReleaseKey: false };
+  }
+  const code = typeof e.code === "string" ? e.code.trim() : "";
+  if (e.hasStructuredCode !== true || !code) {
+    return { outcome: "UNKNOWN", shouldReleaseKey: false };
+  }
+  if (status === 409) {
+    if (DEFINITE_NON_COMMIT_409_CODES.has(code)) {
+      return { outcome: "DEFINITE_NON_COMMIT", shouldReleaseKey: true };
+    }
+    return { outcome: "UNKNOWN", shouldReleaseKey: false };
+  }
+  if (status === 403) {
+    if (options.isRecoveryReplay) {
+      return { outcome: "UNKNOWN", shouldReleaseKey: false };
+    }
+    return { outcome: "DEFINITE_NON_COMMIT", shouldReleaseKey: true };
+  }
+  if (status === 400 || status === 404 || status === 422) {
+    return { outcome: "DEFINITE_NON_COMMIT", shouldReleaseKey: true };
+  }
+  return { outcome: "UNKNOWN", shouldReleaseKey: false };
+}
 function fingerprintPayload(body) {
   if (body && typeof body === "object" && typeof body.base64 === "string") {
     const b64 = body.base64;
@@ -162,41 +286,71 @@ function safeSavePending(storage, list) {
     } catch (ignored2) {}
   }
 }
-function command(name, body, scope = name) {
+function command(name, body, scope = name, options = {}) {
   if (!commands.ALL.includes(name)) {
     return Promise.reject(new Error("暂不支持此操作，请刷新重试"));
   }
   const s = session();
   if (!s) return Promise.reject(loginRequired());
+  const reqEpoch = sessionEpoch;
+  const reqToken = s.token ? String(s.token) : "";
   const storage = "market.pending.v2." + s.userId;
   const now = Date.now();
   let list = (wx.getStorageSync(storage) || []).filter(
-    (x) => x && (!x.createdAt || now - x.createdAt < PENDING_TTL_MS),
+    (x) =>
+      x &&
+      (!x.createdAt || now - x.createdAt < pendingTtlFor(x.name || "")),
   );
   const fingerprint = fingerprintPayload(body);
-  let entry = list.find(
-    (x) =>
-      x.scope === scope && x.name === name && x.fingerprint === fingerprint,
-  );
-  if (!entry) {
-    if (list.length >= 60)
-      return Promise.reject(new Error("待确认操作较多，请先刷新核对订单记录"));
-    entry = { scope, name, fingerprint, key: uid(), createdAt: now };
-    list.push(entry);
-    safeSavePending(storage, list);
+  const explicitKey =
+    options && typeof options.idempotencyKey === "string"
+      ? options.idempotencyKey.trim()
+      : "";
+  let entry = null;
+  if (!explicitKey) {
+    entry = list.find(
+      (x) =>
+        x.scope === scope && x.name === name && x.fingerprint === fingerprint,
+    );
+    if (!entry) {
+      if (list.length >= 60)
+        return Promise.reject(new Error("待确认操作较多，请先刷新核对订单记录"));
+      entry = { scope, name, fingerprint, key: uid(), createdAt: now };
+      list.push(entry);
+      safeSavePending(storage, list);
+    }
   }
+  const keyToSend = explicitKey || entry.key;
   return request("/api/commands/" + name, "POST", body, {
-    "Idempotency-Key": entry.key,
+    "Idempotency-Key": keyToSend,
   })
     .then((result) => {
-      list = (wx.getStorageSync(storage) || []).filter(
-        (x) => x && x.key !== entry.key,
-      );
-      safeSavePending(storage, list);
+      if (
+        RECEIPT_ID_REQUIRED_COMMANDS.has(name) &&
+        (!result ||
+          typeof result !== "object" ||
+          typeof result.id !== "string" ||
+          !result.id.trim())
+      ) {
+        throw malformedResponseError(200);
+      }
+      if (!explicitKey && isSessionCurrent(reqEpoch, reqToken)) {
+        list = (wx.getStorageSync(storage) || []).filter(
+          (x) => x && x.key !== entry.key,
+        );
+        safeSavePending(storage, list);
+      }
       return result;
     })
     .catch((e) => {
-      if (!e.network && e.status < 500) {
+      const classified = classifyCommandError(e, {
+        isRecoveryReplay: Boolean(options && options.isRecoveryReplay),
+      });
+      if (
+        !explicitKey &&
+        classified.shouldReleaseKey &&
+        isSessionCurrent(reqEpoch, reqToken)
+      ) {
         list = (wx.getStorageSync(storage) || []).filter(
           (x) => x && x.key !== entry.key,
         );
@@ -342,4 +496,8 @@ module.exports = {
   downloadOrderMedia,
   shipmentTracking,
   openEvidencePdf,
+  classifyCommandError,
+  isStaleSessionError,
+  uid,
+  HIGH_STAKES_PENDING_TTL_MS,
 };

@@ -33,12 +33,17 @@ import { formatShanghaiDateTime } from "../constants/domainLabels";
 import {
   clearActiveSessionToken,
   expireSessionIfCurrent,
+  isSessionCurrent,
   readActiveSessionToken,
   registerSessionGuardResetListener,
   setActiveSessionToken,
   snapshotSession,
-  type SessionSnapshot,
 } from "./sessionGuard";
+import {
+  StaleSessionError,
+  executeIdempotentPost,
+  executeJsonRequest,
+} from "./httpKernel";
 
 export type Page<T> = { items: T[]; nextCursor?: string | null };
 
@@ -52,7 +57,6 @@ const MAX_BLOB_CACHE_ENTRIES = 160;
 const evidenceUrlCache = new Map<string, string>();
 const orderMediaCache = new Map<string, string>();
 const orderMediaInflight = new Map<string, Promise<string | undefined>>();
-const pendingCommandKeys = new Map<string, string>();
 
 const putBoundedBlobCache = (
   cache: Map<string, string>,
@@ -79,7 +83,6 @@ export const registerSessionResetListener = (listener: () => void): void => {
 };
 
 const clearSessionCaches = () => {
-  pendingCommandKeys.clear();
   orderMediaInflight.clear();
   for (const url of evidenceUrlCache.values()) {
     URL.revokeObjectURL(url);
@@ -247,87 +250,44 @@ const errorMessages: Record<string, string> = {
   MERCHANT_OR_SUPPLIER_ACCOUNT_CANNOT_SELF_DELETE: "当前账号关联了经营中的店铺或代发供应商，请先由管理员解绑后再注销",
   SCENE_NOT_ENABLED: "当前板块暂未开放交易",
   SELLER_TYPE_NOT_ENABLED: "当前卖家类型暂未开放交易",
+  MALFORMED_RESPONSE:
+    "服务端响应内容异常或不完整，当前操作结果未知，请勿重复提交并刷新核对记录",
 };
 
-const unwrap = async <T>(
-  response: Response,
-  sessionSnap: SessionSnapshot,
-): Promise<T> => {
-  const body = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    if (response.status === 401) {
-      expireSessionIfCurrent(sessionSnap);
-    }
-    const code = typeof body?.code === "string" ? body.code : "";
-    const friendly = code ? errorMessages[code] : undefined;
-    const rawMessage =
-      typeof body?.message === "string" && body.message !== code
-        ? body.message
-        : "";
-    const error = new Error(
-      friendly || rawMessage || code || `请求失败（${response.status}）`,
-    ) as Error & { code?: string; status?: number };
-    error.code = code;
-    error.status = response.status;
-    throw error;
-  }
-  return (body?.data ?? body) as T;
+const formatApiError = ({
+  status,
+  code,
+  rawMessage,
+}: {
+  status: number;
+  code: string;
+  rawMessage: string;
+}): string => {
+  const friendly = code ? errorMessages[code] : undefined;
+  return friendly || rawMessage || code || `请求失败（${status}）`;
 };
 
-const request = async <T>(path: string, init: RequestInit = {}): Promise<T> => {
-  const headers = new Headers(init.headers);
-  headers.set("Accept", "application/json");
-  if (init.body && !headers.has("Content-Type"))
-    headers.set("Content-Type", "application/json");
-  const sessionSnap = snapshotSession();
-  if (sessionSnap.token) headers.set("Authorization", `Bearer ${sessionSnap.token}`);
-  const response = await fetch(`${configuredBase}${path}`, {
-    ...init,
-    headers,
-    credentials: "include",
+const request = async <T>(path: string, init: RequestInit = {}): Promise<T> =>
+  executeJsonRequest<T>({
+    baseUrl: configuredBase,
+    path,
+    init,
+    formatError: formatApiError,
   });
-  return unwrap<T>(response, sessionSnap);
-};
-
-const generateIdemKey = (): string => {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-    return crypto.randomUUID();
-  }
-  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
-};
 
 const command = async <N extends CommandName, T = unknown>(
   name: N,
   payload: CommandPayloads[N],
   explicitKey?: string,
-): Promise<T> => {
-  const serialized = JSON.stringify(payload);
-  const fingerprint = `${name}:${serialized}`;
-  const idempotencyKey =
-    explicitKey ?? pendingCommandKeys.get(fingerprint) ?? generateIdemKey();
-  if (!explicitKey) {
-    pendingCommandKeys.set(fingerprint, idempotencyKey);
-  }
-  try {
-    const result = await request<T>(`/api/commands/${name}`, {
-      method: "POST",
-      headers: { "Idempotency-Key": idempotencyKey },
-      body: serialized,
-    });
-    if (!explicitKey) {
-      pendingCommandKeys.delete(fingerprint);
-    }
-    return result;
-  } catch (err) {
-    if (!explicitKey) {
-      const status = (err as { status?: number } | undefined)?.status;
-      if (typeof status === "number" && status >= 400 && status < 500) {
-        pendingCommandKeys.delete(fingerprint);
-      }
-    }
-    throw err;
-  }
-};
+): Promise<T> =>
+  executeIdempotentPost<T>({
+    baseUrl: configuredBase,
+    path: `/api/commands/${name}`,
+    commandName: name,
+    serializedBody: JSON.stringify(payload),
+    explicitKey,
+    formatError: formatApiError,
+  });
 
 const text = (value: unknown, fallback = "") =>
   value == null ? fallback : String(value);
@@ -857,17 +817,12 @@ export const api = {
     return request<LiveUser>("/api/me");
   },
   async health(): Promise<HealthStatus> {
-    const headers = new Headers({ Accept: "application/json" });
-    const sessionSnap = snapshotSession();
-    if (sessionSnap.token) headers.set("Authorization", `Bearer ${sessionSnap.token}`);
-    const response = await fetch(`${configuredBase}/api/health`, { headers });
-    if (response.status === 503) {
-      const body = await response.clone().json().catch(() => null);
-      if (body?.data && typeof body.data.status === "string") {
-        return body.data as HealthStatus;
-      }
-    }
-    return unwrap<HealthStatus>(response, sessionSnap);
+    return executeJsonRequest<HealthStatus>({
+      baseUrl: configuredBase,
+      path: "/api/health",
+      allowStatus503Health: true,
+      formatError: formatApiError,
+    });
   },
   async query<T = any>(
     view: string,
@@ -935,18 +890,25 @@ export const api = {
     if (hit) return hit;
     const pending = orderMediaInflight.get(cacheKey);
     if (pending) return pending;
-    const reqToken = readActiveSessionToken();
+    const sessionSnap = snapshotSession();
     const task = (async () => {
       const headers = new Headers();
-      if (reqToken) headers.set("Authorization", `Bearer ${reqToken}`);
+      if (sessionSnap.token) {
+        headers.set("Authorization", `Bearer ${sessionSnap.token}`);
+      }
       try {
         const response = await fetch(
           `${configuredBase}/api/order-media/${encodeURIComponent(orderId)}/${encodeURIComponent(evidenceId)}`,
           { headers, credentials: "include" },
         );
+        if (!isSessionCurrent(sessionSnap)) return undefined;
+        if (response.status === 401) {
+          expireSessionIfCurrent(sessionSnap);
+          return undefined;
+        }
         if (!response.ok) return undefined;
         const blob = await response.blob();
-        if (readActiveSessionToken() !== reqToken) return undefined;
+        if (!isSessionCurrent(sessionSnap)) return undefined;
         const url = URL.createObjectURL(blob);
         putBoundedBlobCache(orderMediaCache, cacheKey, url);
         return url;
@@ -1571,29 +1533,13 @@ export const api = {
     amountCents: number;
     refundedAt: string | null;
   }): Promise<PlatformRefundItem> {
-    const serialized = JSON.stringify(payload);
-    const fingerprint = `wechat.refundAbnormalResolve:${serialized}`;
-    const idempotencyKey =
-      pendingCommandKeys.get(fingerprint) ?? generateIdemKey();
-    pendingCommandKeys.set(fingerprint, idempotencyKey);
-    try {
-      const result = await request<PlatformRefundItem>(
-        "/api/wechat/refund-abnormal-resolve",
-        {
-          method: "POST",
-          headers: { "Idempotency-Key": idempotencyKey },
-          body: serialized,
-        },
-      );
-      pendingCommandKeys.delete(fingerprint);
-      return result;
-    } catch (err) {
-      const status = (err as { status?: number } | undefined)?.status;
-      if (typeof status === "number" && status >= 400 && status < 500) {
-        pendingCommandKeys.delete(fingerprint);
-      }
-      throw err;
-    }
+    return executeIdempotentPost<PlatformRefundItem>({
+      baseUrl: configuredBase,
+      path: "/api/wechat/refund-abnormal-resolve",
+      commandName: "wechat.refundAbnormalResolve",
+      serializedBody: JSON.stringify(payload),
+      formatError: formatApiError,
+    });
   },
   async loadPiiEncryptionStatus(): Promise<PiiEncryptionStatusInfo> {
     return request<PiiEncryptionStatusInfo>("/api/admin/pii-encryption-status");
@@ -1605,17 +1551,28 @@ export const api = {
     });
   },
   async fetchEvidenceObjectUrl(evidenceId: string): Promise<string> {
+    const sessionSnap = snapshotSession();
     const headers = new Headers();
-    const activeToken = readActiveSessionToken();
-    if (activeToken) headers.set("Authorization", `Bearer ${activeToken}`);
+    if (sessionSnap.token) {
+      headers.set("Authorization", `Bearer ${sessionSnap.token}`);
+    }
     const response = await fetch(
       `${configuredBase}/api/evidence/${encodeURIComponent(evidenceId)}`,
       { headers, credentials: "include" },
     );
+    if (!isSessionCurrent(sessionSnap)) {
+      throw new StaleSessionError(response.status);
+    }
+    if (response.status === 401) {
+      expireSessionIfCurrent(sessionSnap);
+    }
     if (!response.ok) {
       throw new Error(`凭证文件加载失败（${response.status}）`);
     }
     const blob = await response.blob();
+    if (!isSessionCurrent(sessionSnap)) {
+      throw new StaleSessionError(response.status);
+    }
     return URL.createObjectURL(blob);
   },
   async rotateSupplierApiKey(
@@ -1644,17 +1601,28 @@ export const api = {
     const params = new URLSearchParams({ format: "csv" });
     if (merchantId) params.set("merchantId", merchantId);
     if (supplierId) params.set("supplierId", supplierId);
+    const sessionSnap = snapshotSession();
     const headers = new Headers();
-    const activeToken = readActiveSessionToken();
-    if (activeToken) headers.set("Authorization", `Bearer ${activeToken}`);
+    if (sessionSnap.token) {
+      headers.set("Authorization", `Bearer ${sessionSnap.token}`);
+    }
     const response = await fetch(
       `${configuredBase}/api/reports/supplier-reconciliation?${params.toString()}`,
       { headers, credentials: "include" },
     );
+    if (!isSessionCurrent(sessionSnap)) {
+      throw new StaleSessionError(response.status);
+    }
+    if (response.status === 401) {
+      expireSessionIfCurrent(sessionSnap);
+    }
     if (!response.ok) {
       throw new Error(`对账 CSV 导出失败（${response.status}）`);
     }
     const blob = await response.blob();
+    if (!isSessionCurrent(sessionSnap)) {
+      throw new StaleSessionError(response.status);
+    }
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;

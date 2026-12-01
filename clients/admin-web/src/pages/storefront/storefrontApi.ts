@@ -1,9 +1,16 @@
-import { api, registerSessionResetListener } from "../../services/api";
+import { api } from "../../services/api";
 import {
   expireSessionIfCurrent,
+  isSessionCurrent,
   readActiveSessionToken,
   snapshotSession,
 } from "../../services/sessionGuard";
+import {
+  StaleSessionError,
+  executeIdempotentPost,
+  executeJsonRequest,
+  isStaleSessionError,
+} from "../../services/httpKernel";
 import type { CategoryOption, HealthStatus } from "../../types";
 import type { CommandName, CommandPayloads } from "../../generated/contracts";
 import type {
@@ -136,6 +143,8 @@ const BUYER_ERROR_MESSAGES: Record<string, string> = {
   INVALID_AFTERSALES_STATE: "当前售后单状态不支持该操作",
   UNIQUE_CLAIM_CONFLICT: "您已提交过相关申请，请勿重复提交",
   NOT_FOUND: "未找到对应商品或单据，可能已下架或变更",
+  MALFORMED_RESPONSE:
+    "服务端响应内容异常或不完整，当前操作结果未知，请勿重复提交并刷新核对订单记录",
 };
 
 const listingImageCache = new Map<string, string>();
@@ -194,92 +203,73 @@ export function translateStorefrontError(
   return fallback;
 }
 
-async function rawRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const headers = new Headers(init.headers);
-  headers.set("Accept", "application/json");
-  if (init.body && !headers.has("Content-Type")) {
-    headers.set("Content-Type", "application/json");
-  }
-  const sessionSnap = snapshotSession();
-  if (sessionSnap.token) {
-    headers.set("Authorization", `Bearer ${sessionSnap.token}`);
-  }
-  const response = await fetch(`${configuredBase}${path}`, {
-    ...init,
-    headers,
-    credentials: "include",
-  });
-  const body = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    if (response.status === 401) {
-      expireSessionIfCurrent(sessionSnap);
-    }
-    const code = typeof body?.code === "string" ? body.code : "";
-    const message =
-      (code && BUYER_ERROR_MESSAGES[code]) ||
-      (typeof body?.message === "string" && !/^[A-Z0-9_]+$/.test(body.message)
-        ? body.message
-        : "") ||
-      `请求未能完成（状态 ${response.status}）`;
-    const error = new Error(message) as Error & { code?: string; status?: number };
-    error.code = code;
-    error.status = response.status;
-    throw error;
-  }
-  return (body?.data ?? body) as T;
+function formatStorefrontKernelError({
+  status,
+  code,
+  rawMessage,
+}: {
+  status: number;
+  code: string;
+  rawMessage: string;
+}): string {
+  return (
+    (code && BUYER_ERROR_MESSAGES[code]) ||
+    (rawMessage && !/^[A-Z0-9_]+$/.test(rawMessage) ? rawMessage : "") ||
+    `请求未能完成（状态 ${status}）`
+  );
 }
 
-const pendingStorefrontCommandKeys = new Map<string, string>();
-registerSessionResetListener(() => {
-  pendingStorefrontCommandKeys.clear();
-});
-
-function generateIdemKey(): string {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-    return crypto.randomUUID();
-  }
-  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
+async function rawRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+  return executeJsonRequest<T>({
+    baseUrl: configuredBase,
+    path,
+    init,
+    formatError: formatStorefrontKernelError,
+  });
 }
 
 async function runCommand<N extends CommandName, T = unknown>(
   name: N,
   payload: CommandPayloads[N],
   idempotencyKey?: string,
+  options: { isRecoveryReplay?: boolean } = {},
 ): Promise<T> {
-  const serialized = JSON.stringify(payload);
-  const fingerprint = `${name}:${serialized}`;
-  const explicitKey = idempotencyKey?.trim();
-  const key =
-    explicitKey ||
-    pendingStorefrontCommandKeys.get(fingerprint) ||
-    generateIdemKey();
-  if (!explicitKey) {
-    if (pendingStorefrontCommandKeys.size > 200) {
-      pendingStorefrontCommandKeys.clear();
-    }
-    pendingStorefrontCommandKeys.set(fingerprint, key);
-  }
   try {
-    const result = await rawRequest<T>(`/api/commands/${name}`, {
-      method: "POST",
-      headers: { "Idempotency-Key": key },
-      body: serialized,
+    return await executeIdempotentPost<T>({
+      baseUrl: configuredBase,
+      path: `/api/commands/${name}`,
+      commandName: name,
+      serializedBody: JSON.stringify(payload),
+      explicitKey: idempotencyKey,
+      isRecoveryReplay: options.isRecoveryReplay,
+      formatError: formatStorefrontKernelError,
     });
-    if (!explicitKey) {
-      pendingStorefrontCommandKeys.delete(fingerprint);
-    }
-    return result;
   } catch (cause) {
-    const status = (cause as { status?: number })?.status;
-    if (!explicitKey && typeof status === "number" && status >= 400 && status < 500) {
-      pendingStorefrontCommandKeys.delete(fingerprint);
+    if (isStaleSessionError(cause)) {
+      throw cause;
     }
+    const typed = cause as {
+      code?: string;
+      status?: number;
+      requestId?: string;
+      hasStructuredCode?: boolean;
+      outcomeUnknown?: boolean;
+      staleSession?: boolean;
+    };
     const wrapped = new Error(translateStorefrontError(cause)) as Error & {
       code?: string;
       status?: number;
+      requestId?: string;
+      hasStructuredCode?: boolean;
+      outcomeUnknown?: boolean;
+      staleSession?: boolean;
     };
-    wrapped.code = (cause as { code?: string })?.code;
-    wrapped.status = status;
+    wrapped.code = typed?.code;
+    wrapped.status = typed?.status;
+    wrapped.requestId = typed?.requestId;
+    wrapped.hasStructuredCode = typed?.hasStructuredCode;
+    wrapped.outcomeUnknown = typed?.outcomeUnknown;
+    wrapped.staleSession = typed?.staleSession;
     throw wrapped;
   }
 }
@@ -838,17 +828,28 @@ export const storefrontApi = {
     orderId: string,
     imageId: string,
   ): Promise<string> {
-    const currentToken = readStoredSessionToken();
+    const sessionSnap = snapshotSession();
     const headers = new Headers();
-    if (currentToken) headers.set("Authorization", `Bearer ${currentToken}`);
+    if (sessionSnap.token) {
+      headers.set("Authorization", `Bearer ${sessionSnap.token}`);
+    }
     const response = await fetch(
       `${configuredBase}/api/order-media/${encodeURIComponent(orderId)}/${encodeURIComponent(imageId)}`,
       { headers, credentials: "include" },
     );
+    if (!isSessionCurrent(sessionSnap)) {
+      throw new StaleSessionError(response.status);
+    }
+    if (response.status === 401) {
+      expireSessionIfCurrent(sessionSnap);
+    }
     if (!response.ok) {
       throw new Error("订单快照图片读取失败");
     }
     const blob = await response.blob();
+    if (!isSessionCurrent(sessionSnap)) {
+      throw new StaleSessionError(response.status);
+    }
     return URL.createObjectURL(blob);
   },
 

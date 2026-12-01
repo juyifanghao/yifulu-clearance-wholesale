@@ -10,11 +10,14 @@ import type {
 import { formatBuyerContact, shortCode } from "../../components/ui";
 import { api } from "../../services/api";
 import {
-  expireSessionIfCurrent,
   readActiveSessionToken,
   registerSessionGuardResetListener,
-  snapshotSession,
 } from "../../services/sessionGuard";
+import {
+  executeIdempotentPost,
+  executeJsonRequest,
+  isStaleSessionError,
+} from "../../services/httpKernel";
 import type {
   CategoryOption,
   FulfillmentDispatchItem,
@@ -165,10 +168,13 @@ export const MERCHANT_ERROR_MESSAGES: Record<string, string> = {
   PRIVILEGE_ESCALATION_FORBIDDEN: "不可授予、修改或撤销超出本人权限范围的店铺权限",
   SELF_ROLE_BINDING_FORBIDDEN: "非店主不可自行变更本人的角色绑定",
   PRESET_ROLE_IMMUTABLE: "店铺预设角色受保护，不可修改权限或停用",
+  MALFORMED_RESPONSE:
+    "服务端响应内容异常或不完整，当前操作结果未知，请勿重复提交并刷新核对记录",
 };
 
 export function isAbortError(error: unknown): boolean {
   if (!error || typeof error !== "object") return false;
+  if (isStaleSessionError(error)) return true;
   const candidate = error as { name?: unknown; code?: unknown };
   return (
     candidate.name === "AbortError" ||
@@ -201,58 +207,48 @@ const configuredBase = (
   (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? ""
 ).replace(/\/$/, "");
 
+function formatMerchantKernelError({
+  status,
+  code,
+  rawMessage,
+}: {
+  status: number;
+  code: string;
+  rawMessage: string;
+}): string {
+  const friendly = code ? MERCHANT_ERROR_MESSAGES[code] : undefined;
+  return (
+    friendly ||
+    (status === 429 ? MERCHANT_ERROR_MESSAGES.RATE_LIMITED : "") ||
+    rawMessage ||
+    code ||
+    `请求失败（${status}）`
+  );
+}
+
 export async function merchantRequest<T>(
   path: string,
   init: RequestInit = {},
 ): Promise<T> {
-  const headers = new Headers(init.headers);
-  headers.set("Accept", "application/json");
-  if (init.body && !headers.has("Content-Type")) {
-    headers.set("Content-Type", "application/json");
-  }
-  const sessionSnap = snapshotSession();
-  const explicitAuth = headers.has("Authorization");
-  if (sessionSnap.token && !explicitAuth) {
-    headers.set("Authorization", `Bearer ${sessionSnap.token}`);
-  }
-  const response = await fetch(`${configuredBase}${path}`, {
-    ...init,
-    headers,
-    credentials: "include",
+  return executeJsonRequest<T>({
+    baseUrl: configuredBase,
+    path,
+    init,
+    formatError: formatMerchantKernelError,
   });
-  const body = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    if (response.status === 401 && !explicitAuth) {
-      expireSessionIfCurrent(sessionSnap);
-    }
-    const code = typeof body?.code === "string" ? body.code : "";
-    const friendly = code ? MERCHANT_ERROR_MESSAGES[code] : undefined;
-    const rawMessage =
-      typeof body?.message === "string" && body.message !== code
-        ? body.message
-        : "";
-    const error = new Error(
-      friendly ||
-        (response.status === 429 ? MERCHANT_ERROR_MESSAGES.RATE_LIMITED : "") ||
-        rawMessage ||
-        code ||
-        `请求失败（${response.status}）`,
-    ) as Error & { code?: string; status?: number };
-    error.code = code || (response.status === 429 ? "RATE_LIMITED" : "");
-    error.status = response.status;
-    throw error;
-  }
-  return (body?.data ?? body) as T;
 }
 
 export async function merchantCommandWithKey<
   N extends CommandName,
   T = unknown,
 >(name: N, payload: CommandPayloads[N], idempotencyKey: string): Promise<T> {
-  return merchantRequest<T>(`/api/commands/${name}`, {
-    method: "POST",
-    headers: { "Idempotency-Key": idempotencyKey },
-    body: JSON.stringify(payload),
+  return executeIdempotentPost<T>({
+    baseUrl: configuredBase,
+    path: `/api/commands/${name}`,
+    commandName: name,
+    serializedBody: JSON.stringify(payload),
+    explicitKey: idempotencyKey,
+    formatError: formatMerchantKernelError,
   });
 }
 

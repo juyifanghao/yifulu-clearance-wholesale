@@ -33,7 +33,11 @@ import {
   Toasts,
   canSeeSection,
 } from "./components/ui";
-import { classifyQueryError, type QueryErrorInfo } from "./utils/useRequestEpoch";
+import {
+  classifyQueryError,
+  resolveSessionBootstrapError,
+  type QueryErrorInfo,
+} from "./utils/useRequestEpoch";
 
 const PlatformDashboard = lazy(() =>
   import("./pages/Dashboards").then((m) => ({ default: m.PlatformDashboard })),
@@ -494,11 +498,9 @@ export default function App() {
       })
       .catch((cause) => {
         if (cancelled) return;
-        const info = classifyQueryError(
-          cause,
-          "网络连接异常或服务暂时不可用，无法核验当前登录状态",
-        );
-        if (info.kind === "unauthorized") {
+        const decision = resolveSessionBootstrapError(cause);
+        if (decision.action === "ignore") return;
+        if (decision.action === "clear_session") {
           setLiveUser(null);
           setSessionError(null);
           if (api.hasSession()) {
@@ -507,7 +509,7 @@ export default function App() {
           return;
         }
         // 5xx / network failures must NOT clear an otherwise valid session token
-        setSessionError(info);
+        setSessionError(decision.error);
       })
       .finally(() => {
         if (!cancelled) setSessionChecking(false);

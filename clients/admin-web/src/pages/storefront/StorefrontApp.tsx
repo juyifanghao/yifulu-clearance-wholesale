@@ -26,11 +26,8 @@ import type {
   StorefrontScene,
   StorefrontSort,
 } from "./storefrontTypes";
-import {
-  lowestUnitPriceCents,
-  orderStatusInfo,
-  supportsPickup,
-} from "./storefrontFormat";
+import { lowestUnitPriceCents, supportsPickup } from "./storefrontFormat";
+import { summarizeBuyerLiveStats } from "./buyerStats";
 import { storefrontApi, translateStorefrontError } from "./storefrontApi";
 import { SfIcon } from "./StorefrontIcons";
 import { StorefrontHeader } from "./StorefrontHeader";
@@ -631,62 +628,7 @@ export function StorefrontApp({
         storefrontApi.loadBuyerAppointmentsPage(),
       ]);
       if (buyerStatsSeqRef.current !== seq) return;
-
-      let pendingPay: number | null = null;
-      let pendingReceive: number | null = null;
-      let pendingPickup: number | null = null;
-      let ordersTruncated = false;
-      if (ordRes.status === "fulfilled") {
-        pendingPay = 0;
-        pendingReceive = 0;
-        pendingPickup = 0;
-        ordersTruncated = Boolean(ordRes.value.nextCursor);
-        for (const o of ordRes.value.items) {
-          const info = orderStatusInfo(o);
-          if (info.bucket === "PENDING_PAY") {
-            pendingPay += 1;
-          } else if (
-            info.bucket === "PENDING_RECEIVE" ||
-            info.bucket === "PENDING_SHIP"
-          ) {
-            if (o.delivery?.method === "PICKUP") {
-              pendingPickup += 1;
-            } else if (info.bucket === "PENDING_RECEIVE") {
-              pendingReceive += 1;
-            }
-          }
-        }
-      }
-
-      const inquiriesTruncated =
-        (quoRes.status === "fulfilled" && Boolean(quoRes.value.nextCursor)) ||
-        (aptRes.status === "fulfilled" && Boolean(aptRes.value.nextCursor));
-      const activeInquiries: number | null =
-        quoRes.status === "fulfilled" && aptRes.status === "fulfilled"
-          ? quoRes.value.items.filter(
-              (q) =>
-                q.state === "REQUESTED" ||
-                q.state === "ISSUED" ||
-                q.state === "QUOTED" ||
-                q.state === "ACCEPTED",
-            ).length +
-            aptRes.value.items.filter(
-              (a) => a.state === "REQUESTED" || a.state === "ACCEPTED",
-            ).length
-          : null;
-
-      setBuyerStats({
-        pendingPay,
-        pendingReceive,
-        pendingPickup,
-        activeInquiries,
-        ordersTruncated,
-        inquiriesTruncated,
-        hasError:
-          ordRes.status !== "fulfilled" ||
-          quoRes.status !== "fulfilled" ||
-          aptRes.status !== "fulfilled",
-      });
+      setBuyerStats(summarizeBuyerLiveStats(ordRes, quoRes, aptRes));
     } catch {
       if (buyerStatsSeqRef.current !== seq) return;
       setBuyerStats(UNAVAILABLE_STATS);
