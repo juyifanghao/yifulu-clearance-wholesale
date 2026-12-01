@@ -1221,11 +1221,10 @@ async function main() {
           page.getByRole("button", { name: "加入进货单" }).click(),
         ]);
         assert.strictEqual(okBatchResp.status(), 200);
-        await page.waitForFunction(
-          () => document.querySelectorAll(".sf-inline-alert").length === 0,
-          undefined,
-          { timeout: 8000 },
-        );
+        await page
+          .locator(".sf-inline-alert")
+          .first()
+          .waitFor({ state: "detached", timeout: 8000 });
         await page
           .getByRole("button", { name: "加入进货单" })
           .waitFor({ state: "visible", timeout: 8000 });
@@ -2135,19 +2134,10 @@ async function main() {
           .first()
           .waitFor({ state: "visible", timeout: 12000 });
         const exportOrdersBtn = adminPage
-          .getByRole("button", { name: /导出/ })
+          .locator("button:not([disabled])")
+          .filter({ hasText: /导出/ })
           .first();
         await exportOrdersBtn.waitFor({ state: "visible", timeout: 8000 });
-        await adminPage.waitForFunction(
-          () => {
-            const btn = Array.from(document.querySelectorAll("button")).find(
-              (el) => /导出/.test(el.textContent || ""),
-            );
-            return Boolean(btn && !btn.disabled);
-          },
-          undefined,
-          { timeout: 8000 },
-        );
         const [download] = await Promise.all([
           adminPage.waitForEvent("download", { timeout: 10000 }),
           exportOrdersBtn.click(),
@@ -2246,14 +2236,10 @@ async function main() {
           ]);
           assert.strictEqual(supBResp.status(), 200);
 
-          await supPage.waitForFunction(
-            () => {
-              const text = document.body.innerText;
-              return text.includes("NB-B-02") || text.includes("垃圾桶");
-            },
-            undefined,
-            { timeout: 8000 },
-          );
+          await supPage
+            .getByText(/NB-B-02|垃圾桶/)
+            .first()
+            .waitFor({ state: "visible", timeout: 8000 });
           await supADelayDone;
           await supPage.evaluate(
             () =>
