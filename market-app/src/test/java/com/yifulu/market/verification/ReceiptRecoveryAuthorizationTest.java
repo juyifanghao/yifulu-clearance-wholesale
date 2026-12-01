@@ -1,8 +1,11 @@
 package com.yifulu.market.verification;
 import com.yifulu.market.api.dto.ScalarRequests;
 
+import com.yifulu.market.api.Transport.Request;
 import com.yifulu.market.cases.Commands;
 import com.yifulu.market.cases.Settings;
+import com.yifulu.market.trigger.ApiRouter;
+import java.nio.charset.StandardCharsets;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch;
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
@@ -381,6 +384,83 @@ class ReceiptRecoveryAuthorizationTest {
                     });
             assertEquals(1, f.count(Shipment.class));
             assertEquals(quantities, f.get(FulfillmentDispatch.class, dispatch.id()).shipped());
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(SupplierChange.class)
+    void supplierApiHttpRoutePreservesAuthDisableCrossSupplierAndRecoveryEquivalence(SupplierChange change)
+            throws Exception {
+        var db = new ContendedStore();
+        try (var f = new Fixture(db, Settings.local())) {
+            var router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs,
+                    f.commands);
+            var supplier = f.suppliers.create(SELLER, f.key(),
+                    new ScalarRequests.SupplierCreate(f.merchant.id(), "http supplier", "", "", ""));
+            var otherSupplier = f.suppliers.create(SELLER, f.key(),
+                    new ScalarRequests.SupplierCreate(f.merchant.id(), "other supplier", "", "", ""));
+            var key = (String) f.suppliers.rotateApiKey(SELLER, supplier.id()).get("apiKey");
+            var otherKey = (String) f.suppliers.rotateApiKey(SELLER, otherSupplier.id()).get("apiKey");
+            var dispatch = paidSupplierDispatch(f, supplier.id());
+            var quantities = Map.of(dispatch.lines().get(0).lineId(), 1);
+            var payload = new ScalarRequests.SupplierApiShip(dispatch.id(), "http-pkg-01", quantities, "JD", "JD",
+                    "JD88888");
+            var winningPayload = change == SupplierChange.DIFFERENT_PAYLOAD
+                    || change == SupplierChange.ROTATE_KEY_AND_DIFFERENT_PAYLOAD
+                            ? new ScalarRequests.SupplierApiShip(dispatch.id(), "http-pkg-01", quantities, "JD", "JD",
+                                    "JD99999")
+                            : payload;
+
+            // Cross-supplier attempt before and after must fail closed with 404 NOT_FOUND
+            var crossReq = new Request("POST", "/api/supplier-api/shipments", Map.of(),
+                    Map.of("x-supplier-id", otherSupplier.id(), "x-supplier-key", otherKey),
+                    f.json.encode(payload), "local");
+            assertEquals(404, router.handle(crossReq).status());
+
+            var httpReq = new Request("POST", "/api/supplier-api/shipments", Map.of(),
+                    Map.of("x-supplier-id", supplier.id(), "x-supplier-key", key, "x-request-id", "sup-http-eq"),
+                    f.json.encode(payload), "local");
+            var winHttpReq = new Request("POST", "/api/supplier-api/shipments", Map.of(),
+                    Map.of("x-supplier-id", supplier.id(), "x-supplier-key", key, "x-request-id", "sup-http-eq"),
+                    f.json.encode(winningPayload), "local");
+
+            int expectedStatus = switch (change) {
+                case KEEP -> 200;
+                case ROTATE_KEY, ROTATE_KEY_AND_DIFFERENT_PAYLOAD -> 401;
+                case DISABLE -> 403;
+                case DIFFERENT_PAYLOAD -> 409;
+            };
+            String expectedCode = switch (change) {
+                case KEEP -> null;
+                case ROTATE_KEY, ROTATE_KEY_AND_DIFFERENT_PAYLOAD -> "UNAUTHORIZED";
+                case DISABLE -> "SUPPLIER_DISABLED";
+                case DIFFERENT_PAYLOAD -> "IDEMPOTENCY_CONFLICT";
+            };
+
+            db.verify(() -> {
+                var resp = router.handle(httpReq);
+                assertEquals(expectedStatus, resp.status());
+                var body = (Map<?, ?>) f.json.parse(new String(resp.body(), StandardCharsets.UTF_8));
+                if (expectedCode == null) {
+                    return body.get("data");
+                }
+                assertEquals(expectedCode, body.get("code"));
+                return null;
+            }, () -> {
+                var resp = router.handle(winHttpReq);
+                assertEquals(200, resp.status());
+                var body = (Map<?, ?>) f.json.parse(new String(resp.body(), StandardCharsets.UTF_8));
+                return expectedCode == null ? body.get("data") : null;
+            }, () -> {
+                if (change == SupplierChange.ROTATE_KEY || change == SupplierChange.ROTATE_KEY_AND_DIFFERENT_PAYLOAD)
+                    f.suppliers.rotateApiKey(SELLER, supplier.id());
+                if (change == SupplierChange.DISABLE)
+                    f.suppliers.setState(SELLER, f.key(),
+                            new ScalarRequests.SupplierStateChange(supplier.id(), "DISABLED", "fixture"));
+            }, null);
+
+            assertEquals(404, router.handle(crossReq).status());
+            assertEquals(1, f.count(Shipment.class));
         }
     }
 }
