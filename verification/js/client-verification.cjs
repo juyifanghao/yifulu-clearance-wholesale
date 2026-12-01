@@ -1772,9 +1772,9 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
         "pages/Management.tsx",
         "pages/management",
       );
-      const products = fs.readFileSync(
-        path.join(root, "clients/admin-web/src/pages/Products.tsx"),
-        "utf8",
+      const products = readWebBundle(
+        "pages/Products.tsx",
+        "pages/products",
       );
       const finance = readWebBundle(
         "pages/PlatformFinancePage.tsx",
@@ -1885,6 +1885,7 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
       for (const [subRel, text] of [
         ...listWebDirFiles("pages/management"),
         ...listWebDirFiles("pages/finance"),
+        ...listWebDirFiles("pages/products"),
       ]) {
         assert(
           !text.includes("style={{"),
@@ -2216,8 +2217,10 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
         "CartDrawer.tsx",
         "CheckoutModal.tsx",
         "BuyerCenterView.tsx",
+        "AfterSalesOpenModal.tsx",
         "storefrontApi.ts",
         "storefrontFormat.ts",
+        "storefrontRouting.ts",
         "StorefrontIcons.tsx",
         "storefrontTypes.ts",
       ];
@@ -2354,13 +2357,13 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
       const supplierShellSrc = readWeb("components/SupplierShell.tsx");
       const dashSrc = readWeb("pages/Dashboards.tsx");
       const mgmtSrc = readWeb("pages/Management.tsx");
-      const prodSrc = readWeb("pages/Products.tsx");
+      const prodSrc = readWebBundle("pages/Products.tsx", "pages/products");
       const financeSrc = readWeb("pages/PlatformFinancePage.tsx");
       const portalSrc = readWeb("pages/SupplierPortalPage.tsx");
       const mDashSrc = readWeb("pages/merchant/MerchantDashboardPage.tsx");
-      const offersSrc = readWeb("pages/merchant/OffersPage.tsx");
-      const lotsSrc = readWeb("pages/merchant/ClearanceLotsPage.tsx");
-      const shipSrc = readWeb("pages/merchant/ShippingPage.tsx");
+      const offersSrc = readWebBundle("pages/merchant/OffersPage.tsx", "pages/merchant/offers");
+      const lotsSrc = readWebBundle("pages/merchant/ClearanceLotsPage.tsx", "pages/merchant/clearance");
+      const shipSrc = readWebBundle("pages/merchant/ShippingPage.tsx", "pages/merchant/shipping");
       const storeSrc = readWeb("pages/merchant/StoreSettingsPage.tsx");
       const inqSrc = readWeb("pages/merchant/InquiriesPage.tsx");
       const mAfSrc = readWeb("pages/merchant/MerchantAfterSalesPage.tsx");
@@ -2434,6 +2437,10 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
         ["constants/domainLabels.ts", readWeb("constants/domainLabels.ts")],
         ...listWebDirFiles("pages/management"),
         ...listWebDirFiles("pages/finance"),
+        ...listWebDirFiles("pages/products"),
+        ...listWebDirFiles("pages/merchant/offers"),
+        ...listWebDirFiles("pages/merchant/clearance"),
+        ...listWebDirFiles("pages/merchant/shipping"),
       ];
       const forbiddenJargon = [
         "将在后续步骤提供",

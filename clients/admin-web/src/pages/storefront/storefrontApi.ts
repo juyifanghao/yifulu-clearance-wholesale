@@ -1,6 +1,10 @@
 import { normalizePageResponse, unwrapJsonResponse } from "../../services/apiBoundary";
 import { formatSurfaceError } from "../../domain/errorCatalog";
-import { api, registerSessionResetListener } from "../../services/api";
+import {
+  api,
+  getSessionEpoch,
+  registerSessionResetListener,
+} from "../../services/api";
 import type { CategoryOption, HealthStatus } from "../../types";
 import type { CommandName, CommandPayloads } from "../../generated/contracts";
 import type {
@@ -41,19 +45,35 @@ function readStoredSessionToken(): string {
   }
 }
 
+export const MAX_CATALOG_CACHE_ENTRIES = 500;
 const listingImageCache = new Map<string, string>();
 const catalogTitleCache = new Map<
   string,
   { title: string; merchantName: string; sellerType?: string }
 >();
 
+function putBoundedCache<V>(
+  cache: Map<string, V>,
+  key: string,
+  value: V,
+  maxEntries = MAX_CATALOG_CACHE_ENTRIES,
+): void {
+  cache.delete(key);
+  cache.set(key, value);
+  while (cache.size > maxEntries) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey === undefined) break;
+    cache.delete(oldestKey);
+  }
+}
+
 export function rememberCatalogItems(items: CatalogItem[]): void {
   for (const item of items) {
     const imgs = catalogImageIds(item);
     if (imgs[0]) {
-      listingImageCache.set(item.id, imgs[0]);
+      putBoundedCache(listingImageCache, item.id, imgs[0]);
     }
-    catalogTitleCache.set(item.id, {
+    putBoundedCache(catalogTitleCache, item.id, {
       title: item.title,
       merchantName: item.merchantName,
       sellerType: item.sellerType,
@@ -92,6 +112,7 @@ async function rawRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (currentToken) {
     headers.set("Authorization", `Bearer ${currentToken}`);
   }
+  const reqEpoch = getSessionEpoch();
   const response = await fetch(`${configuredBase}${path}`, {
     ...init,
     headers,
@@ -100,19 +121,16 @@ async function rawRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
   return unwrapJsonResponse<T>(response, {
     surface: "buyer",
     onUnauthorized: () => {
-      if (!currentToken) return;
-      pendingStorefrontCommandKeys.clear();
+      if (!currentToken || getSessionEpoch() !== reqEpoch) return;
       api.clearSession();
-      try {
-        sessionStorage.removeItem(altTokenKey);
-      } catch {
-        // Ignore storage errors
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("market-auth-expired"));
       }
-      window.dispatchEvent(new CustomEvent("market-auth-expired"));
     },
   });
 }
 
+const MAX_PENDING_STOREFRONT_COMMAND_KEYS = 200;
 const pendingStorefrontCommandKeys = new Map<string, string>();
 registerSessionResetListener(() => {
   pendingStorefrontCommandKeys.clear();
@@ -138,8 +156,13 @@ async function runCommand<N extends CommandName, T = unknown>(
     pendingStorefrontCommandKeys.get(fingerprint) ||
     generateIdemKey();
   if (!explicitKey) {
-    if (pendingStorefrontCommandKeys.size > 200) {
-      pendingStorefrontCommandKeys.clear();
+    while (
+      !pendingStorefrontCommandKeys.has(fingerprint) &&
+      pendingStorefrontCommandKeys.size >= MAX_PENDING_STOREFRONT_COMMAND_KEYS
+    ) {
+      const oldestKey = pendingStorefrontCommandKeys.keys().next().value;
+      if (oldestKey === undefined) break;
+      pendingStorefrontCommandKeys.delete(oldestKey);
     }
     pendingStorefrontCommandKeys.set(fingerprint, key);
   }
@@ -149,13 +172,19 @@ async function runCommand<N extends CommandName, T = unknown>(
       headers: { "Idempotency-Key": key },
       body: serialized,
     });
-    if (!explicitKey) {
+    if (!explicitKey && pendingStorefrontCommandKeys.get(fingerprint) === key) {
       pendingStorefrontCommandKeys.delete(fingerprint);
     }
     return result;
   } catch (cause) {
     const status = (cause as { status?: number })?.status;
-    if (!explicitKey && typeof status === "number" && status >= 400 && status < 500) {
+    if (
+      !explicitKey &&
+      typeof status === "number" &&
+      status >= 400 &&
+      status < 500 &&
+      pendingStorefrontCommandKeys.get(fingerprint) === key
+    ) {
       pendingStorefrontCommandKeys.delete(fingerprint);
     }
     const wrapped = new Error(translateStorefrontError(cause)) as Error & {
@@ -624,6 +653,7 @@ export const storefrontApi = {
     imageId: string,
   ): Promise<string> {
     const currentToken = readStoredSessionToken();
+    const reqEpoch = getSessionEpoch();
     const headers = new Headers();
     if (currentToken) headers.set("Authorization", `Bearer ${currentToken}`);
     const response = await fetch(
@@ -634,6 +664,14 @@ export const storefrontApi = {
       throw new Error("订单快照图片读取失败");
     }
     const blob = await response.blob();
+    if (
+      getSessionEpoch() !== reqEpoch ||
+      readStoredSessionToken() !== currentToken
+    ) {
+      const aborted = new Error("会话已变更，已取消加载订单图片");
+      aborted.name = "AbortError";
+      throw aborted;
+    }
     return URL.createObjectURL(blob);
   },
 

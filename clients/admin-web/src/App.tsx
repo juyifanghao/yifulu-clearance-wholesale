@@ -1,143 +1,89 @@
 import { resolveSyncedHash, sectionFromHash, workspaceFromHash } from "./domain/navigation";
 import {
-  resolveAccessContext, backofficeWorkspacesForUser, workspacesForUser, defaultWorkspaceForUser,
-  canSeeSection, canReadWorkspaceResource, getAccessEpochKey,
+  resolveAccessContext, backofficeWorkspacesForUser, defaultWorkspaceForUser,
+  canSeeSection, getAccessEpochKey,
 } from "./domain/accessControl";
-import {
-  isOrderAwaitingShipment,
-  isOrderPaidActive,
-} from "./domain/orderModel";
+import { isOrderAwaitingShipment, isOrderPaidActive } from "./domain/orderModel";
 import {
   Suspense,
   lazy,
   useCallback,
   useEffect,
   useMemo,
-  useRef,
   useState,
   type ReactNode,
 } from "react";
 import { api } from "./services/api";
-import { mergeById } from "./utils/mergeById";
-import type {
-  AfterSalesItem,
-  DashboardSummary,
-  LiveUser,
-  Merchant,
-  Order,
-  PlatformPendingCounts,
-  PlatformSection,
-  Product,
-  ProductStatus,
-  Quote,
-  SearchSeed,
-  ShopInfo,
-  ToastMessage,
-  Workspace,
-} from "./types";
+import type { PlatformSection, SearchSeed, Workspace } from "./types";
+import { useConsoleSession, useConsoleSessionExpiry, formatPlatformRole, formatMerchantRole } from "./hooks/useConsoleSession";
+import { useConsoleToasts } from "./hooks/useConsoleToasts";
+import { computePlatformPendingCounts, useWorkspaceDatasets } from "./hooks/useWorkspaceDatasets";
 import {
   EmptyState,
   QueryErrorBanner,
   Shell,
   Toasts,
 } from "./components/ui";
-import { classifyQueryError, type QueryErrorInfo } from "./utils/useRequestEpoch";
 
 const PlatformDashboard = lazy(() =>
   import("./pages/Dashboards").then((m) => ({ default: m.PlatformDashboard })),
 );
 const SupplierShell = lazy(() =>
-  import("./components/SupplierShell").then((m) => ({
-    default: m.SupplierShell,
-  })),
+  import("./components/SupplierShell").then((m) => ({ default: m.SupplierShell })),
 );
 const MerchantDashboardPage = lazy(() =>
-  import("./pages/merchant/MerchantDashboardPage").then((m) => ({
-    default: m.MerchantDashboardPage,
-  })),
+  import("./pages/merchant/MerchantDashboardPage").then((m) => ({ default: m.MerchantDashboardPage })),
 );
 const OffersPage = lazy(() =>
-  import("./pages/merchant/OffersPage").then((m) => ({
-    default: m.OffersPage,
-  })),
+  import("./pages/merchant/OffersPage").then((m) => ({ default: m.OffersPage })),
 );
 const ClearanceLotsPage = lazy(() =>
-  import("./pages/merchant/ClearanceLotsPage").then((m) => ({
-    default: m.ClearanceLotsPage,
-  })),
+  import("./pages/merchant/ClearanceLotsPage").then((m) => ({ default: m.ClearanceLotsPage })),
 );
 const InquiriesPage = lazy(() =>
-  import("./pages/merchant/InquiriesPage").then((m) => ({
-    default: m.InquiriesPage,
-  })),
+  import("./pages/merchant/InquiriesPage").then((m) => ({ default: m.InquiriesPage })),
 );
 const ShippingPage = lazy(() =>
-  import("./pages/merchant/ShippingPage").then((m) => ({
-    default: m.ShippingPage,
-  })),
+  import("./pages/merchant/ShippingPage").then((m) => ({ default: m.ShippingPage })),
 );
 const MerchantAfterSalesPage = lazy(() =>
-  import("./pages/merchant/MerchantAfterSalesPage").then((m) => ({
-    default: m.MerchantAfterSalesPage,
-  })),
+  import("./pages/merchant/MerchantAfterSalesPage").then((m) => ({ default: m.MerchantAfterSalesPage })),
 );
 const StoreSettingsPage = lazy(() =>
-  import("./pages/merchant/StoreSettingsPage").then((m) => ({
-    default: m.StoreSettingsPage,
-  })),
+  import("./pages/merchant/StoreSettingsPage").then((m) => ({ default: m.StoreSettingsPage })),
 );
 const SuppliersPage = lazy(() =>
-  import("./pages/merchant/SuppliersPage").then((m) => ({
-    default: m.SuppliersPage,
-  })),
+  import("./pages/merchant/SuppliersPage").then((m) => ({ default: m.SuppliersPage })),
 );
 const SupplierPortalPage = lazy(() =>
-  import("./pages/SupplierPortalPage").then((m) => ({
-    default: m.SupplierPortalPage,
-  })),
+  import("./pages/SupplierPortalPage").then((m) => ({ default: m.SupplierPortalPage })),
 );
 const ProductPage = lazy(() =>
   import("./pages/Products").then((m) => ({ default: m.ProductPage })),
 );
 const PlatformFinancePage = lazy(() =>
-  import("./pages/PlatformFinancePage").then((m) => ({
-    default: m.PlatformFinancePage,
-  })),
+  import("./pages/PlatformFinancePage").then((m) => ({ default: m.PlatformFinancePage })),
 );
 const AfterSalesPage = lazy(() =>
-  import("./pages/management/AfterSalesPage").then((m) => ({
-    default: m.AfterSalesPage,
-  })),
+  import("./pages/management/AfterSalesPage").then((m) => ({ default: m.AfterSalesPage })),
 );
 const InventoryPage = lazy(() =>
-  import("./pages/management/InventoryPage").then((m) => ({
-    default: m.InventoryPage,
-  })),
+  import("./pages/management/InventoryPage").then((m) => ({ default: m.InventoryPage })),
 );
 const MerchantsPage = lazy(() =>
-  import("./pages/management/MerchantsPage").then((m) => ({
-    default: m.MerchantsPage,
-  })),
+  import("./pages/management/MerchantsPage").then((m) => ({ default: m.MerchantsPage })),
 );
 const OrdersPage = lazy(() =>
-  import("./pages/management/OrdersPage").then((m) => ({
-    default: m.OrdersPage,
-  })),
+  import("./pages/management/OrdersPage").then((m) => ({ default: m.OrdersPage })),
 );
 const PermissionsPage = lazy(() =>
-  import("./pages/management/PermissionsPage").then((m) => ({
-    default: m.PermissionsPage,
-  })),
+  import("./pages/management/PermissionsPage").then((m) => ({ default: m.PermissionsPage })),
 );
 const QuotesPage = lazy(() =>
-  import("./pages/management/QuotesPage").then((m) => ({
-    default: m.QuotesPage,
-  })),
+  import("./pages/management/QuotesPage").then((m) => ({ default: m.QuotesPage })),
 );
 const SettingsPage = lazy(() =>
-  import("./pages/management/SettingsPage").then((m) => ({
-    default: m.SettingsPage,
-  })),
+  import("./pages/management/SettingsPage").then((m) => ({ default: m.SettingsPage })),
 );
 const BuyerApp = lazy(() =>
   import("./pages/Buyer").then((m) => ({ default: m.BuyerApp })),
@@ -149,9 +95,7 @@ const LiveOnboarding = lazy(() =>
   import("./pages/Buyer").then((m) => ({ default: m.LiveOnboarding })),
 );
 const StorefrontApp = lazy(() =>
-  import("./pages/storefront/StorefrontApp").then((m) => ({
-    default: m.StorefrontApp,
-  })),
+  import("./pages/storefront/StorefrontApp").then((m) => ({ default: m.StorefrontApp })),
 );
 
 function WorkspaceLoadingFallback() {
@@ -163,48 +107,9 @@ function WorkspaceLoadingFallback() {
   );
 }
 
-type PagedResourceKey =
-  | "merchants"
-  | "products"
-  | "orders"
-  | "quotes"
-  | "afterSales";
-
 const syncHashForWorkspace = (targetWorkspace: Workspace) => {
   const nextHash = resolveSyncedHash(targetWorkspace, window.location.hash, api.isLive());
   if (nextHash !== null) window.history.replaceState(null, "", nextHash);
-};
-
-const platformRoleNameMap: Record<string, string> = {
-  ADMIN: "平台管理员",
-  REVIEWER: "准入与商品审核员",
-  FINANCE: "财务核验员",
-  SUPPORT: "售后与客服专员",
-};
-
-const merchantRoleNameMap: Record<string, string> = {
-  CATALOG: "商品与报价专员",
-  FULFILLMENT: "仓储履约专员",
-  AFTERSALES: "售后服务专员",
-};
-
-const formatPlatformRole = (user: LiveUser | null): string => {
-  if (!user) return "平台岗位";
-  if (!user.platformRoles?.length) return "平台自定义角色";
-  return user.platformRoles
-    .map((code) => platformRoleNameMap[code] ?? code)
-    .join(" / ");
-};
-
-const formatMerchantRole = (
-  merchant: LiveUser["merchants"][number] | undefined,
-): string => {
-  if (!merchant) return "商家成员";
-  if (merchant.owner) return "企业主账号";
-  if (!merchant.roles?.length) return "商家成员";
-  return merchant.roles
-    .map((code) => merchantRoleNameMap[code] ?? code)
-    .join(" / ");
 };
 
 export default function App() {
@@ -215,17 +120,6 @@ export default function App() {
     () => sectionFromHash(window.location.hash) ?? "dashboard",
   );
   const [dashboardWindow, setDashboardWindow] = useState<"7d" | "30d">("7d");
-  const [products, setProducts] = useState<Product[]>([]);
-  const [toastMessages, setToastMessages] = useState<ToastMessage[]>([]);
-  const [merchantList, setMerchantList] = useState<Merchant[]>([]);
-  const [demoMerchantName, setDemoMerchantName] = useState("演示商家");
-  const [orderList, setOrderList] = useState<Order[]>([]);
-  const [quoteList, setQuoteList] = useState<Quote[]>([]);
-  const [afterSalesList, setAfterSalesList] = useState<AfterSalesItem[]>([]);
-  const [dashboardSummary, setDashboardSummary] =
-    useState<DashboardSummary | null>(null);
-  const [shopInfo, setShopInfo] = useState<ShopInfo | null>(null);
-  const [liveUser, setLiveUser] = useState<LiveUser | null>(null);
   const [pcStorefrontEnabled, setPcStorefrontEnabled] = useState<boolean>(
     () => !api.isLive(),
   );
@@ -235,102 +129,17 @@ export default function App() {
   const [healthChecking, setHealthChecking] = useState<boolean>(() =>
     api.isLive(),
   );
-  const [selectedMerchantId, setSelectedMerchantId] = useState<string>("");
   const [searchSeed, setSearchSeed] = useState<SearchSeed | null>(null);
-  const [nextCursors, setNextCursors] = useState<
-    Partial<Record<PagedResourceKey, string | null>>
-  >({});
-  const [loadingMoreKey, setLoadingMoreKey] = useState<PagedResourceKey | null>(
-    null,
-  );
-  const [workspaceLoadError, setWorkspaceLoadError] =
-    useState<QueryErrorInfo | null>(null);
-  const [reloadSeq, setReloadSeq] = useState(0);
-  const [sessionChecking, setSessionChecking] = useState(() =>
-    Boolean(api.isLive() && api.hasSession()),
-  );
-  const [liveLoading, setLiveLoading] = useState(false);
-
-  const workspaceEpochRef = useRef(0);
-
-  const currentMerchant = useMemo(() => {
-    if (!liveUser?.merchants?.length) return undefined;
-    return (
-      liveUser.merchants.find((m) => m.id === selectedMerchantId) ??
-      liveUser.merchants[0]
-    );
-  }, [liveUser, selectedMerchantId]);
+  const { toastMessages, notify } = useConsoleToasts();
+  const {
+    liveUser, setLiveUser, currentMerchant, setSelectedMerchantId, sessionChecking, availableWorkspaces, logout, resetSession,
+  } = useConsoleSession(pcStorefrontEnabled);
   const access = useMemo(() => resolveAccessContext({
     isLive: api.isLive(), sessionChecking, workspace, liveUser, currentMerchant,
   }), [sessionChecking, workspace, liveUser, currentMerchant]);
 
-
   useEffect(() => {
-    if (!liveUser?.merchants?.length) {
-      if (selectedMerchantId) setSelectedMerchantId("");
-      return;
-    }
-    if (!liveUser.merchants.some((m) => m.id === selectedMerchantId)) {
-      setSelectedMerchantId(liveUser.merchants[0].id);
-    }
-  }, [liveUser, selectedMerchantId]);
-
-  const workspaceScopeKey = `${liveUser?.id ?? "anon"}:${workspace}:${currentMerchant?.id ?? "none"}`;
-
-  useEffect(() => {
-    workspaceEpochRef.current += 1;
-  }, [workspaceScopeKey]);
-
-  const notify = useCallback(
-    (text: string, tone: ToastMessage["tone"] = "success") => {
-      const id = Date.now() + Math.random();
-      setToastMessages((items) => [
-        ...items.filter((item) => item.text !== text).slice(-1),
-        { id, text, tone },
-      ]);
-      window.setTimeout(
-        () =>
-          setToastMessages((items) => items.filter((item) => item.id !== id)),
-        2600,
-      );
-    },
-    [],
-  );
-
-  const clearLiveDatasets = useCallback(() => {
-    setMerchantList([]);
-    setProducts([]);
-    setOrderList([]);
-    setQuoteList([]);
-    setAfterSalesList([]);
-    setDashboardSummary(null);
-    setShopInfo(null);
-    setNextCursors({});
-    setLoadingMoreKey(null);
-    setWorkspaceLoadError(null);
-  }, []);
-
-  const retryWorkspaceLoad = useCallback(() => {
-    setReloadSeq((n) => n + 1);
-  }, []);
-
-  useEffect(() => {
-    if (!api.isLive()) {
-      let cancelled = false;
-      void import("./mock").then((m) => {
-        if (cancelled) return;
-        setProducts(m.initialProducts);
-        setMerchantList(m.merchants);
-        setOrderList(m.orders);
-        setQuoteList(m.quotes);
-        if (m.merchants[0]?.name) {
-          setDemoMerchantName(m.merchants[0].name);
-        }
-      });
-      return () => {
-        cancelled = true;
-      };
-    }
+    if (!api.isLive()) return;
     let cancelled = false;
     setHealthChecking(true);
     void api
@@ -395,274 +204,29 @@ export default function App() {
     return () => window.removeEventListener("hashchange", onHashChange);
   }, [pcStorefrontEnabled, healthChecking, liveUser]);
 
-  useEffect(() => {
-    if (!api.isLive()) {
-      setSessionChecking(false);
-      return;
-    }
-    if (!api.hasSession()) {
-      setSessionChecking(false);
-      return;
-    }
-    let cancelled = false;
-    setSessionChecking(true);
-    api
-      .me()
-      .then((user) => {
-        if (cancelled) return;
-        setLiveUser(user);
-      })
-      .catch(() => {
-        if (!cancelled) {
-          api.clearSession();
-          setLiveUser(null);
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setSessionChecking(false);
-      });
-    return () => {
-      cancelled = true;
-    };
+  const onRedirect = useCallback((next: Workspace) => {
+    syncHashForWorkspace(next);
+    setWorkspace(next);
+    setSection("dashboard");
   }, []);
 
-  useEffect(() => {
-    const expired = () => {
-      workspaceEpochRef.current += 1;
-      clearLiveDatasets();
-      setLiveUser(null);
-      setSelectedMerchantId("");
-      setSection("dashboard");
-      notify("登录会话已过期，请重新登录", "warning");
-    };
-    window.addEventListener("market-auth-expired", expired);
-    return () => window.removeEventListener("market-auth-expired", expired);
-  }, [clearLiveDatasets, notify]);
+  const {
+    merchantList, products, orderList, quoteList, afterSalesList, dashboardSummary,
+    shopInfo, setShopInfo, setProducts, demoMerchantName, nextCursors, loadingMoreKey,
+    workspaceLoadError, liveLoading, clearLiveDatasets, bumpWorkspaceEpoch,
+    retryWorkspaceLoad, handleLoadMoreResource, refreshMerchantProducts, refreshMerchantAfterSales,
+    saveProduct, updateStatus, updateQuote, updateOrder, updateMerchant, updateProduct,
+    updateAfterSales, syncAfterFinanceAction, workspaceScopeKey,
+  } = useWorkspaceDatasets({
+    workspace, liveUser, sessionChecking, currentMerchant, access, dashboardWindow, notify, onRedirect,
+  });
 
-  const availableWorkspaces: Workspace[] = useMemo(
-    () =>
-      api.isLive()
-        ? pcStorefrontEnabled
-          ? liveUser
-            ? workspacesForUser(liveUser)
-            : ["buyer"]
-          : liveUser
-            ? backofficeWorkspacesForUser(liveUser)
-            : []
-        : ["platform", "merchant", "buyer"],
-    [liveUser, pcStorefrontEnabled],
-  );
-
-  useEffect(() => {
-    if (!api.isLive() || sessionChecking || !liveUser) return;
-    if (workspace === "buyer") {
-      setLiveLoading(false);
-      return;
-    }
-    const allowedBackoffice = backofficeWorkspacesForUser(liveUser);
-    if (allowedBackoffice.length === 0) {
-      clearLiveDatasets();
-      setLiveLoading(false);
-      return;
-    }
-    if (!allowedBackoffice.includes(workspace)) {
-      syncHashForWorkspace(allowedBackoffice[0]);
-      setWorkspace(allowedBackoffice[0]);
-      setSection("dashboard");
-      return;
-    }
-    if (workspace === "supplier") {
-      clearLiveDatasets();
-      setLiveLoading(false);
-      return;
-    }
-    const isPlatform = workspace === "platform";
-    const merchantId = isPlatform ? undefined : currentMerchant?.id;
-    if (access.kind !== "authenticated") {
-      clearLiveDatasets();
-      setLiveLoading(false);
-      return;
-    }
-
-    workspaceEpochRef.current += 1;
-    const reqEpoch = workspaceEpochRef.current;
-
-    const canReadMerchants = canReadWorkspaceResource(access, "merchants");
-    const canReadProducts = canReadWorkspaceResource(access, "products");
-    const canReadInventory = canReadWorkspaceResource(access, "inventory");
-    const canReadOrders = canReadWorkspaceResource(access, "orders");
-    const canReadQuotes = canReadWorkspaceResource(access, "quotes");
-    const canReadAfterSales = canReadWorkspaceResource(access, "afterSales");
-    const canReadDashboard = canReadWorkspaceResource(access, "dashboard");
-    const canLoadShop =
-      !isPlatform && Boolean(merchantId) && currentMerchant?.state === "ACTIVE";
-
-    const load = async () => {
-      setLiveLoading(true);
-      clearLiveDatasets();
-      const scope = isPlatform ? "platform" : "merchant";
-
-      let merchants: Merchant[] = [];
-      let merchantsCursor: string | null = null;
-      let merchantLoadFailed: PromiseRejectedResult | undefined;
-      if (isPlatform) {
-        if (canReadMerchants) {
-          const mRes = await Promise.allSettled([
-            api.loadMerchantsPage("platform"),
-          ]);
-          if (workspaceEpochRef.current !== reqEpoch) return;
-          if (mRes[0].status === "fulfilled") {
-            merchants = mRes[0].value.items;
-            merchantsCursor = mRes[0].value.nextCursor ?? null;
-          } else {
-            merchantLoadFailed = mRes[0];
-          }
-        }
-      } else {
-        merchants = liveUser.merchants.map(
-          (item) =>
-            ({
-              id: item.id,
-              name: item.name,
-              owner: item.owner ? liveUser.login : "成员",
-              category: "已授权经营类目",
-              status:
-                item.state === "ACTIVE"
-                  ? "ACTIVE"
-                  : item.state === "SUSPENDED"
-                    ? "SUSPENDED"
-                    : "PENDING",
-              sellerType: item.sellerType,
-              products: 0,
-              paidAmount: 0,
-              joinedAt: "—",
-              logo: item.name.slice(0, 1) || "商",
-            }) as Merchant,
-        );
-      }
-
-      const emptyPage = <T,>() =>
-        Promise.resolve({ items: [] as T[], nextCursor: null });
-
-      const [
-        productsRes,
-        ordersRes,
-        quotesRes,
-        afterSalesRes,
-        dashboardRes,
-        shopRes,
-      ] = await Promise.allSettled([
-        canReadProducts
-          ? api.loadProductsPage(scope, merchantId, merchants, canReadInventory)
-          : emptyPage<Product>(),
-        canReadOrders
-          ? api.loadOrdersPage(scope, merchantId, merchants)
-          : emptyPage<Order>(),
-        canReadQuotes && merchantId
-          ? api.loadQuotesPage("merchant", merchantId)
-          : emptyPage<Quote>(),
-        canReadAfterSales
-          ? api.loadAfterSalesPage(scope, merchantId)
-          : emptyPage<AfterSalesItem>(),
-        canReadDashboard
-          ? api.loadDashboard(scope, merchantId, dashboardWindow)
-          : Promise.resolve(null),
-        canLoadShop && merchantId
-          ? api.loadShop(merchantId)
-          : Promise.resolve(null),
-      ]);
-
-      if (workspaceEpochRef.current !== reqEpoch) return;
-
-      const resolvedShop =
-        shopRes.status === "fulfilled" ? shopRes.value : null;
-      const effectiveMerchants =
-        !isPlatform && resolvedShop?.shopName
-          ? merchants.map((m) =>
-              m.id === resolvedShop.merchantId
-                ? { ...m, name: resolvedShop.shopName }
-                : m,
-            )
-          : merchants;
-
-      setMerchantList(effectiveMerchants);
-      setProducts(
-        productsRes.status === "fulfilled" ? productsRes.value.items : [],
-      );
-      setOrderList(
-        ordersRes.status === "fulfilled" ? ordersRes.value.items : [],
-      );
-      setQuoteList(
-        quotesRes.status === "fulfilled" ? quotesRes.value.items : [],
-      );
-      setAfterSalesList(
-        afterSalesRes.status === "fulfilled" ? afterSalesRes.value.items : [],
-      );
-      setNextCursors({
-        merchants: merchantsCursor,
-        products:
-          productsRes.status === "fulfilled"
-            ? (productsRes.value.nextCursor ?? null)
-            : null,
-        orders:
-          ordersRes.status === "fulfilled"
-            ? (ordersRes.value.nextCursor ?? null)
-            : null,
-        quotes:
-          quotesRes.status === "fulfilled"
-            ? (quotesRes.value.nextCursor ?? null)
-            : null,
-        afterSales:
-          afterSalesRes.status === "fulfilled"
-            ? (afterSalesRes.value.nextCursor ?? null)
-            : null,
-      });
-      setDashboardSummary(
-        dashboardRes.status === "fulfilled" ? dashboardRes.value : null,
-      );
-      setShopInfo(resolvedShop);
-
-      const candidateFailures = [
-        ...(merchantLoadFailed ? [merchantLoadFailed] : []),
-        productsRes,
-        ordersRes,
-        quotesRes,
-        afterSalesRes,
-        dashboardRes,
-      ];
-      const unexpectedFailure = candidateFailures.find(
-        (result): result is PromiseRejectedResult =>
-          result.status === "rejected" &&
-          (result.reason as { code?: string; status?: number } | undefined)
-            ?.code !== "FORBIDDEN" &&
-          (result.reason as { status?: number } | undefined)?.status !== 403,
-      );
-      if (unexpectedFailure) {
-        const classified = classifyQueryError(
-          unexpectedFailure.reason,
-          "部分工作台数据读取失败，请检查网络或点击重新加载",
-        );
-        setWorkspaceLoadError(classified);
-        notify(classified.message, "warning");
-      }
-      setLiveLoading(false);
-    };
-
-    void load();
-    return () => {
-      workspaceEpochRef.current += 1;
-    };
-  }, [
-    workspace,
-    liveUser,
-    sessionChecking,
-    access,
-    currentMerchant,
-    dashboardWindow,
-    reloadSeq,
-    clearLiveDatasets,
-    notify,
-  ]);
+  useConsoleSessionExpiry(resetSession, () => {
+    bumpWorkspaceEpoch();
+    clearLiveDatasets();
+    setSection("dashboard");
+    notify("登录会话已过期，请重新登录", "warning");
+  });
 
   const changeWorkspace = useCallback(
     (next: Workspace) => {
@@ -699,232 +263,21 @@ export default function App() {
   const handleSelectMerchant = useCallback(
     (nextMerchantId: string) => {
       if (!nextMerchantId || nextMerchantId === currentMerchant?.id) return;
-      workspaceEpochRef.current += 1;
+      bumpWorkspaceEpoch();
       clearLiveDatasets();
       setSelectedMerchantId(nextMerchantId);
     },
-    [currentMerchant?.id, clearLiveDatasets],
+    [currentMerchant?.id, bumpWorkspaceEpoch, clearLiveDatasets, setSelectedMerchantId],
   );
 
-  const handleLogout = useCallback(async () => {
-    workspaceEpochRef.current += 1;
-    const logoutReq = api.logout();
-    clearLiveDatasets();
-    setLiveUser(null);
-    setSelectedMerchantId("");
-    setSection("dashboard");
-    const nextWs: Workspace =
-      api.isLive() && !pcStorefrontEnabled ? "platform" : "buyer";
-    syncHashForWorkspace(nextWs);
-    setWorkspace(nextWs);
-    notify("已安全退出登录", "info");
-    await logoutReq;
-  }, [clearLiveDatasets, notify, pcStorefrontEnabled]);
-
-  const handleLoadMoreResource = useCallback(
-    async (key: PagedResourceKey) => {
-      const cursor = nextCursors[key];
-      if (!cursor || loadingMoreKey || !api.isLive() || !liveUser) return;
-      const reqEpoch = workspaceEpochRef.current;
-      const isPlatform = workspace === "platform";
-      const scope = isPlatform ? "platform" : "merchant";
-      const merchantId = isPlatform ? undefined : currentMerchant?.id;
-      if (!canReadWorkspaceResource(access, key)) return;
-      const canReadInventory = canReadWorkspaceResource(access, "inventory");
-      setLoadingMoreKey(key);
-      try {
-        if (key === "merchants") {
-          const page = await api.loadMerchantsPage("platform", undefined, {
-            cursor,
-          });
-          if (workspaceEpochRef.current !== reqEpoch) return;
-          setMerchantList((prev) => mergeById(prev, page.items));
-          setNextCursors((prev) => ({
-            ...prev,
-            merchants: page.nextCursor ?? null,
-          }));
-        } else if (key === "products") {
-          const page = await api.loadProductsPage(
-            scope,
-            merchantId,
-            merchantList,
-            canReadInventory,
-            { cursor },
-          );
-          if (workspaceEpochRef.current !== reqEpoch) return;
-          setProducts((prev) => mergeById(prev, page.items));
-          setNextCursors((prev) => ({
-            ...prev,
-            products: page.nextCursor ?? null,
-          }));
-        } else if (key === "orders") {
-          const page = await api.loadOrdersPage(scope, merchantId, merchantList, {
-            cursor,
-          });
-          if (workspaceEpochRef.current !== reqEpoch) return;
-          setOrderList((prev) => mergeById(prev, page.items));
-          setNextCursors((prev) => ({
-            ...prev,
-            orders: page.nextCursor ?? null,
-          }));
-        } else if (key === "quotes") {
-          const page = await api.loadQuotesPage(scope, merchantId, { cursor });
-          if (workspaceEpochRef.current !== reqEpoch) return;
-          setQuoteList((prev) => mergeById(prev, page.items));
-          setNextCursors((prev) => ({
-            ...prev,
-            quotes: page.nextCursor ?? null,
-          }));
-        } else {
-          const page = await api.loadAfterSalesPage(scope, merchantId, {
-            cursor,
-          });
-          if (workspaceEpochRef.current !== reqEpoch) return;
-          setAfterSalesList((prev) => mergeById(prev, page.items));
-          setNextCursors((prev) => ({
-            ...prev,
-            afterSales: page.nextCursor ?? null,
-          }));
-        }
-      } catch (cause) {
-        if (workspaceEpochRef.current === reqEpoch) {
-          notify(
-            cause instanceof Error ? cause.message : "加载更多数据失败",
-            "warning",
-          );
-        }
-      } finally {
-        if (workspaceEpochRef.current === reqEpoch) {
-          setLoadingMoreKey(null);
-        }
-      }
-    },
-    [
-      nextCursors,
-      loadingMoreKey,
-      liveUser,
-      access,
-      workspace,
-      currentMerchant,
-      merchantList,
-      notify,
-    ],
-  );
-
-  const saveProduct = useCallback(
-    (product: Product) => {
-      setProducts((items) => [product, ...items]);
-      notify(
-        api.isLive()
-          ? "商品已提交，等待平台审核"
-          : "商品已保存，提交后等待平台审核",
-        "success",
-      );
-    },
-    [notify],
-  );
-  const updateStatus = useCallback(
-    async (product: Product, status: ProductStatus) => {
-      const reqEpoch = workspaceEpochRef.current;
-      try {
-        const updated = await api.updateProductStatus(product, status);
-        if (workspaceEpochRef.current !== reqEpoch) return;
-        setProducts((items) =>
-          items.map((item) => (item.id === product.id ? updated : item)),
-        );
-        notify(
-          status === "PUBLISHED" ? "审核通过，商品已上架" : "商品已下架",
-          "success",
-        );
-      } catch (error) {
-        if (workspaceEpochRef.current === reqEpoch) {
-          notify(
-            error instanceof Error ? error.message : "操作失败，请重试",
-            "warning",
-          );
-        }
-      }
-    },
-    [notify],
-  );
-  const updateQuote = useCallback((quote: Quote) => {
-    setQuoteList((items) =>
-      items.map((item) => (item.id === quote.id ? quote : item)),
-    );
-  }, []);
-  const updateOrder = useCallback((order: Order) => {
-    setOrderList((items) =>
-      items.map((item) => (item.id === order.id ? order : item)),
-    );
-  }, []);
-  const updateMerchant = useCallback((updated: Merchant) => {
-    setMerchantList((items) =>
-      items.map((item) => (item.id === updated.id ? updated : item)),
-    );
-    setProducts((items) =>
-      items.map((item) =>
-        item.merchantId === updated.id
-          ? {
-              ...item,
-              merchantName: updated.name || item.merchantName,
-              sellerType: updated.sellerType ?? item.sellerType,
-            }
-          : item,
-      ),
-    );
-  }, []);
-  const updateProduct = useCallback((updated: Product) => {
-    setProducts((items) =>
-      items.map((item) => (item.id === updated.id ? updated : item)),
-    );
-  }, []);
-  const updateAfterSales = useCallback((updated: AfterSalesItem) => {
-    setAfterSalesList((items) =>
-      items.map((item) => (item.id === updated.id ? updated : item)),
-    );
-  }, []);
-  const syncAfterFinanceAction = useCallback(() => {
-    if (!api.isLive() || !liveUser) return;
-    const reqEpoch = workspaceEpochRef.current;
-    if (access.kind !== "authenticated" || access.scope !== "platform") return;
-    if (canReadWorkspaceResource(access, "orders")) {
-      void api
-        .loadOrdersPage("platform", undefined, merchantList)
-        .then((page) => {
-          if (workspaceEpochRef.current !== reqEpoch) return;
-          setOrderList(page.items);
-          setNextCursors((prev) => ({
-            ...prev,
-            orders: page.nextCursor ?? null,
-          }));
-        })
-        .catch(() => undefined);
-    }
-    if (canReadWorkspaceResource(access, "afterSales")) {
-      void api
-        .loadAfterSalesPage("platform")
-        .then((page) => {
-          if (workspaceEpochRef.current !== reqEpoch) return;
-          setAfterSalesList(page.items);
-          setNextCursors((prev) => ({
-            ...prev,
-            afterSales: page.nextCursor ?? null,
-          }));
-        })
-        .catch(() => undefined);
-    }
-    if (canReadWorkspaceResource(access, "dashboard")) {
-      void api
-        .loadDashboard("platform", undefined, dashboardWindow)
-        .then((summary) => {
-          if (workspaceEpochRef.current !== reqEpoch) return;
-          setDashboardSummary(summary);
-        })
-        .catch(() => {
-          if (workspaceEpochRef.current === reqEpoch) setDashboardSummary(null);
-        });
-    }
-  }, [access, liveUser, merchantList, dashboardWindow]);
+  const handleLogout = useCallback(() => {
+    bumpWorkspaceEpoch();
+    return logout(() => {
+      clearLiveDatasets();
+      onRedirect(api.isLive() && !pcStorefrontEnabled ? "platform" : "buyer");
+      notify("已安全退出登录", "info");
+    });
+  }, [bumpWorkspaceEpoch, clearLiveDatasets, logout, notify, onRedirect, pcStorefrontEnabled]);
 
   const handleQuickSearchSelect = useCallback(
     (target: PlatformSection, keyword: string) => {
@@ -1021,48 +374,6 @@ export default function App() {
       access,
     );
 
-    const canReadMerchantInv = canReadWorkspaceResource(access, "inventory");
-
-    const refreshMerchantProducts = async () => {
-      if (!api.isLive() || !currentMerchant?.id) return;
-      const reqEpoch = workspaceEpochRef.current;
-      const targetMerchantId = currentMerchant.id;
-      try {
-        const refreshed = await api.loadProductsPage(
-          "merchant",
-          targetMerchantId,
-          merchantList,
-          canReadMerchantInv,
-        );
-        if (workspaceEpochRef.current !== reqEpoch) return;
-        setProducts(refreshed.items);
-        setNextCursors((prev) => ({
-          ...prev,
-          products: refreshed.nextCursor ?? null,
-        }));
-      } catch {
-        // Keep current list on transient refresh failure
-      }
-    };
-    const refreshMerchantAfterSales = async () => {
-      if (!api.isLive() || !currentMerchant?.id) return;
-      const reqEpoch = workspaceEpochRef.current;
-      const targetMerchantId = currentMerchant.id;
-      try {
-        const refreshed = await api.loadAfterSalesPage(
-          "merchant",
-          targetMerchantId,
-        );
-        if (workspaceEpochRef.current !== reqEpoch) return;
-        setAfterSalesList(refreshed.items);
-        setNextCursors((prev) => ({
-          ...prev,
-          afterSales: refreshed.nextCursor ?? null,
-        }));
-      } catch {
-        // Keep current list on transient refresh failure
-      }
-    };
     const currentSellerType = currentMerchant?.sellerType;
 
     let page: ReactNode;
@@ -1359,35 +670,9 @@ export default function App() {
       );
 
     if (isPlatform) {
-      const pendingCounts: PlatformPendingCounts = {
-        merchants:
-          dashboardSummary?.pendingMerchantReviews != null
-            ? Number(dashboardSummary.pendingMerchantReviews)
-            : enrichedMerchants.filter((m) => m.status === "PENDING").length,
-        clearance:
-          dashboardSummary?.pendingClearanceReviews != null
-            ? Number(dashboardSummary.pendingClearanceReviews)
-            : products.filter(
-                (p) => p.mode === "clearance" && p.status === "PENDING_REVIEW",
-              ).length,
-        wholesale:
-          dashboardSummary?.pendingWholesaleReviews != null
-            ? Number(dashboardSummary.pendingWholesaleReviews)
-            : products.filter(
-                (p) => p.mode === "wholesale" && p.status === "PENDING_REVIEW",
-              ).length,
-        orders: pendingOrderCount,
-        aftersales:
-          dashboardSummary?.disputedAfterSales != null
-            ? Number(dashboardSummary.disputedAfterSales)
-            : afterSalesList.filter(
-                (a) => a.status === "平台介入" || a.rawState === "DISPUTED",
-              ).length,
-        finance: api.isLive()
-          ? (dashboardSummary?.pendingPayments ?? 0) + (dashboardSummary?.pendingRefunds ?? 0)
-            + (dashboardSummary?.pendingInvoices ?? 0)
-          : 2,
-      };
+      const pendingCounts = computePlatformPendingCounts({
+        dashboardSummary, enrichedMerchants, products, pendingOrderCount, afterSalesList, isLive: api.isLive(),
+      });
       return (
         <Shell
           workspace={workspace}
@@ -1447,42 +732,13 @@ export default function App() {
       </SupplierShell>
     );
   }, [
-    workspace,
-    workspaceScopeKey,
-    section,
-    dashboardWindow,
-    products,
-    merchantList,
-    demoMerchantName,
-    enrichedMerchants,
-    orderList,
-    quoteList,
-    afterSalesList,
-    dashboardSummary,
-    shopInfo,
-    liveUser,
-    access,
-    currentMerchant,
-    searchSeed,
-    nextCursors,
-    loadingMoreKey,
-    workspaceLoadError,
-    availableWorkspaces,
-    changeWorkspace,
-    handleSelectMerchant,
-    handleLoadMoreResource,
-    handleLogout,
-    handleQuickSearchSelect,
-    retryWorkspaceLoad,
-    notify,
-    saveProduct,
-    updateStatus,
-    updateQuote,
-    updateOrder,
-    updateMerchant,
-    updateProduct,
-    updateAfterSales,
-    syncAfterFinanceAction,
+    workspace, workspaceScopeKey, section, dashboardWindow, products, demoMerchantName,
+    enrichedMerchants, orderList, quoteList, afterSalesList, dashboardSummary, shopInfo,
+    liveUser, access, currentMerchant, searchSeed, nextCursors, loadingMoreKey, workspaceLoadError,
+    availableWorkspaces, changeWorkspace, handleSelectMerchant, handleLoadMoreResource,
+    handleLogout, handleQuickSearchSelect, retryWorkspaceLoad, notify, saveProduct, updateStatus,
+    updateQuote, updateOrder, updateMerchant, updateProduct, updateAfterSales, syncAfterFinanceAction,
+    refreshMerchantProducts, refreshMerchantAfterSales, setProducts, setShopInfo,
   ]);
 
   if (api.isLive() && workspace === "buyer" && healthChecking) {
@@ -1517,7 +773,7 @@ export default function App() {
               pcStorefrontEnabled ? () => changeWorkspace("buyer") : undefined
             }
             onLoggedIn={(user, registered) => {
-              workspaceEpochRef.current += 1;
+              bumpWorkspaceEpoch();
               clearLiveDatasets();
               setLiveUser(user);
               setSelectedMerchantId(user.merchants?.[0]?.id ?? "");
@@ -1560,7 +816,7 @@ export default function App() {
               pcStorefrontEnabled ? () => changeWorkspace("buyer") : undefined
             }
             onRefreshUser={(next) => {
-              workspaceEpochRef.current += 1;
+              bumpWorkspaceEpoch();
               setLiveUser(next);
               setSelectedMerchantId(next.merchants?.[0]?.id ?? "");
               const allowed = backofficeWorkspacesForUser(next);

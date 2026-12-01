@@ -19,7 +19,12 @@
     "test:miniprogram-catalog-ui": "node --test ../../verification/js/fe-miniprogram-catalog-ui.test.mjs",
     "test:navigation": "node --test ../../verification/js/fe-navigation.test.mjs",
     "test:error-parity": "node --test ../../verification/js/fe-error-parity.test.mjs",
-    "test:mp-checkjs": "tsc --noEmit -p ../mini-program/jsconfig.json"
+    "test:mp-checkjs": "tsc --noEmit -p ../mini-program/jsconfig.json",
+    "test:offers-helpers": "node --test ../../verification/js/fe-offers-helpers.test.mjs",
+    "test:app-hooks": "node --test ../../verification/js/fe-app-hooks.test.mjs",
+    "test:products-helpers": "node --test ../../verification/js/fe-products-helpers.test.mjs",
+    "test:merchant-pages-helpers": "node --test ../../verification/js/fe-merchant-pages-helpers.test.mjs",
+    "test:session-lifecycle-storefront": "node --test ../../verification/js/fe-session-lifecycle-storefront.test.mjs"
   },
   "dependencies": {
     "react": "19.3.1",

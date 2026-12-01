@@ -635,9 +635,10 @@ function checkCycles(label, runtimeOnly) {
 
 for (const file of files) {
   let forbidden;
-  if (file.startsWith("services/")) forbidden = /^(components|pages)\//;
-  else if (/^(utils|constants|domain)\//.test(file)) forbidden = /^(services|components|pages)\//;
-  else if (baseUI.has(file)) forbidden = /^(services|pages)\//;
+  if (file.startsWith("services/")) forbidden = /^(components|pages|hooks)\//;
+  else if (file.startsWith("hooks/")) forbidden = /^(components|pages)\//;
+  else if (/^(utils|constants|domain)\//.test(file)) forbidden = /^(services|components|pages|hooks)\//;
+  else if (baseUI.has(file)) forbidden = /^(services|pages|hooks)\//;
   else continue;
 
   // Follow barrels and helpers as well as direct imports. Report a shortest path.
