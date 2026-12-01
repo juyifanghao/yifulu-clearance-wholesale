@@ -35,6 +35,13 @@ import { storefrontApi, translateStorefrontError } from "./storefrontApi";
 import { SfIcon } from "./StorefrontIcons";
 import { StorefrontHeader } from "./StorefrontHeader";
 import { CatalogGrid } from "./CatalogGrid";
+import {
+  buildBuyerHash,
+  parseStorefrontHash,
+  pushStorefrontHash,
+  replaceStorefrontHash,
+  type ParsedStorefrontRoute,
+} from "./storefrontRouting";
 
 const ProductDetailModal = lazy(() =>
   import("./ProductDetailModal").then((m) => ({
@@ -77,100 +84,6 @@ const EMPTY_STATS: BuyerLiveStats = {
   pendingPickup: 0,
   activeInquiries: 0,
 };
-
-type ParsedStorefrontRoute =
-  | { view: "market" }
-  | { view: "product"; listingId: string }
-  | { view: "shop"; merchantId: string }
-  | { view: "buyer-center"; buyerTab: BuyerCenterTab };
-
-function safeDecode(segment: string): string {
-  try {
-    return decodeURIComponent(segment);
-  } catch {
-    return segment;
-  }
-}
-
-function buyerTabFromSegment(seg: string): BuyerCenterTab | null {
-  switch (seg) {
-    case "orders":
-      return "orders";
-    case "inquiries":
-    case "quotes":
-      return "quotes";
-    case "aftersales":
-      return "aftersales";
-    case "invoices":
-      return "invoices";
-    case "addresses":
-      return "addresses";
-    default:
-      return null;
-  }
-}
-
-function buyerTabToHashSegment(tab: BuyerCenterTab): string {
-  if (tab === "quotes") return "inquiries";
-  return tab;
-}
-
-function buildBuyerHash(tab: BuyerCenterTab): string {
-  return `#market/buyer/${buyerTabToHashSegment(tab)}`;
-}
-
-function parseStorefrontHash(rawHash: string): ParsedStorefrontRoute | null {
-  const hash = (rawHash || "").trim();
-  if (
-    hash === "#merchant" ||
-    hash === "#supplier" ||
-    hash === "#platform"
-  ) {
-    return null;
-  }
-  if (!hash || hash === "#" || hash === "#market" || hash === "#buyer") {
-    return { view: "market" };
-  }
-  if (!hash.startsWith("#market/")) {
-    return { view: "market" };
-  }
-  const rest = hash.slice("#market/".length);
-  const slashIdx = rest.indexOf("/");
-  const kind = slashIdx === -1 ? rest : rest.slice(0, slashIdx);
-  const param = slashIdx === -1 ? "" : rest.slice(slashIdx + 1).split("?")[0];
-
-  if (kind === "product" && param) {
-    const listingId = safeDecode(param).trim();
-    if (listingId) {
-      return { view: "product", listingId };
-    }
-  }
-  if (kind === "shop" && param) {
-    const merchantId = safeDecode(param).trim();
-    if (merchantId) {
-      return { view: "shop", merchantId };
-    }
-  }
-  if (kind === "buyer") {
-    const tab = buyerTabFromSegment(safeDecode(param).trim() || "orders");
-    return { view: "buyer-center", buyerTab: tab ?? "orders" };
-  }
-  return { view: "market" };
-}
-
-function pushStorefrontHash(targetHash: string): void {
-  if (typeof window === "undefined") return;
-  if (window.location.hash !== targetHash) {
-    window.history.pushState(null, "", targetHash);
-  }
-}
-
-function replaceStorefrontHash(targetHash: string): void {
-  if (typeof window === "undefined") return;
-  if (window.location.hash !== targetHash) {
-    window.history.replaceState(null, "", targetHash);
-  }
-}
 
 export function StorefrontApp({
   user,

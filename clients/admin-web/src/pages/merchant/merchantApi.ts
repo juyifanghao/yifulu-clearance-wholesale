@@ -27,7 +27,11 @@ import type {
   SellerType,
 } from "../../generated/contracts";
 import { formatBuyerContact, shortCode } from "../../components/ui";
-import { api } from "../../services/api";
+import {
+  api,
+  getSessionEpoch,
+  registerSessionResetListener,
+} from "../../services/api";
 import type {
   CategoryOption,
   FulfillmentDispatchItem,
@@ -168,6 +172,7 @@ export async function merchantRequest<T>(
   if (tok && !headers.has("Authorization")) {
     headers.set("Authorization", `Bearer ${tok}`);
   }
+  const reqEpoch = getSessionEpoch();
   const response = await fetch(`${configuredBase}${path}`, {
     ...init,
     headers,
@@ -175,7 +180,10 @@ export async function merchantRequest<T>(
   });
   return unwrapJsonResponse<T>(response, {
     surface: "merchant",
-    onUnauthorized: clearExpiredSession,
+    onUnauthorized: () => {
+      if (getSessionEpoch() !== reqEpoch) return;
+      clearExpiredSession();
+    },
     fallbackRateLimitCode: true,
   });
 }
@@ -230,7 +238,11 @@ export async function resolveCurrentMerchantId(
   if (cachedResolvedMerchantId && cachedResolvedToken === tok) {
     return cachedResolvedMerchantId;
   }
+  const reqEpoch = getSessionEpoch();
   const user = await merchantRequest<LiveUser>("/api/me", { signal });
+  if (reqEpoch !== getSessionEpoch() || readConsoleToken() !== tok) {
+    return "";
+  }
   const firstId = user?.merchants?.[0]?.id ? String(user.merchants[0].id) : "";
   if (firstId) {
     cachedResolvedMerchantId = firstId;
@@ -283,7 +295,14 @@ export async function uploadProductImage(file: File): Promise<string> {
   }
 }
 
+const MAX_UNAVAILABLE_EVIDENCE_IDS = 500;
 const unavailableEvidenceIds = new Set<string>();
+
+registerSessionResetListener(() => {
+  unavailableEvidenceIds.clear();
+  cachedResolvedMerchantId = "";
+  cachedResolvedToken = "";
+});
 
 export async function fetchAuthorizedEvidenceUrl(
   evidenceId: string,
@@ -293,12 +312,27 @@ export async function fetchAuthorizedEvidenceUrl(
   if (cached) return cached;
   if (!api.isLive() || unavailableEvidenceIds.has(evidenceId)) return null;
   if (!api.hasSession()) return null;
+  const reqEpoch = getSessionEpoch();
   try {
     const objectUrl = await api.fetchEvidenceObjectUrl(evidenceId);
-    api.cacheEvidenceUrl(evidenceId, objectUrl);
+    if (reqEpoch !== getSessionEpoch()) {
+      URL.revokeObjectURL(objectUrl);
+      return null;
+    }
+    api.cacheEvidenceUrl(evidenceId, objectUrl, reqEpoch);
     return objectUrl;
-  } catch {
-    unavailableEvidenceIds.add(evidenceId);
+  } catch (error) {
+    if (reqEpoch === getSessionEpoch() && !isAbortError(error)) {
+      while (
+        !unavailableEvidenceIds.has(evidenceId) &&
+        unavailableEvidenceIds.size >= MAX_UNAVAILABLE_EVIDENCE_IDS
+      ) {
+        const oldest = unavailableEvidenceIds.values().next().value;
+        if (oldest === undefined) break;
+        unavailableEvidenceIds.delete(oldest);
+      }
+      unavailableEvidenceIds.add(evidenceId);
+    }
     return null;
   }
 }

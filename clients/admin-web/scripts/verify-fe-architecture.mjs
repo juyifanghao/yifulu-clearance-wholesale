@@ -323,16 +323,19 @@ const dateTimeDeclarations = new Set(["toLocalDateTimeInputValue", "formatDateTi
 
 const roundingCandidates = [];
 
-function inspectMoneyDateTime(file, node, kind, walk) {
+function inspectCanonicalDeclaration(file, node, kind) {
   if ([kind.FunctionDeclaration, kind.FunctionExpression, kind.VariableDeclaration, kind.MethodDeclaration,
     kind.PropertyDeclaration, kind.PropertyAssignment].includes(node.kind)) {
     const name = staticPropertyName(node.name, kind);
-    if ((file !== "domain/money.ts" && moneyDeclarations.has(name)) ||
+    if ((file !== "domain/receiptQuantities.ts" && name === "receiptQuantities") ||
+        (file !== "domain/money.ts" && moneyDeclarations.has(name)) ||
         (file !== "domain/dateTime.ts" && dateTimeDeclarations.has(name))) {
       violations.add(`duplicate ${name}: ${file} at offset ${node.pos}`);
     }
   }
+}
 
+function inspectMoneyDateTime(file, node, kind, walk) {
   if (file === "domain/money.ts" || node.kind !== kind.CallExpression) return;
   const argument = unwrap(node.arguments?.[0], kind);
   if (argument?.kind === kind.BinaryExpression || argument?.kind === kind.PrefixUnaryExpression) {
@@ -489,6 +492,7 @@ function inspect(file, source, kind, walk) {
   const checkDictionaries = /^(services|pages)\//.test(file);
   function visit(node) {
     inspectApiBoundary(file, node, ancestors, kind);
+    inspectCanonicalDeclaration(file, node, kind);
     inspectMoneyDateTime(file, node, kind, walk);
     if (file !== "domain/accessControl.ts") inspectAccess(file, node, kind);
     if (checkDictionaries && [kind.ObjectLiteralExpression, kind.NewExpression, kind.CallExpression].includes(node.kind)) {
@@ -606,9 +610,10 @@ function checkCycles(label, runtimeOnly) {
 
 for (const file of files) {
   let forbidden;
-  if (file.startsWith("services/")) forbidden = /^(components|pages)\//;
-  else if (/^(utils|constants|domain)\//.test(file)) forbidden = /^(services|components|pages)\//;
-  else if (baseUI.has(file)) forbidden = /^(services|pages)\//;
+  if (file.startsWith("services/")) forbidden = /^(components|pages|hooks)\//;
+  else if (file.startsWith("hooks/")) forbidden = /^(components|pages)\//;
+  else if (/^(utils|constants|domain)\//.test(file)) forbidden = /^(services|components|pages|hooks)\//;
+  else if (baseUI.has(file)) forbidden = /^(services|pages|hooks)\//;
   else continue;
 
   // Follow barrels and helpers as well as direct imports. Report a shortest path.

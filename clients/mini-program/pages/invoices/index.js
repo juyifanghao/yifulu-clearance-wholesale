@@ -1,79 +1,6 @@
 const ui = require("../../utils/ui");
-const { api, run, money } = ui;
-
-function emptyForm() {
-  return {
-    invoiceType: "NORMAL",
-    buyerKind: "ENTERPRISE",
-    title: "",
-    taxId: "",
-    email: "",
-    bankName: "",
-    bankAccount: "",
-    registerAddress: "",
-    registerPhone: "",
-  };
-}
-
-function invoiceStateClass(st) {
-  if (st === "ISSUED") return "tag-green";
-  if (st === "REJECTED" || st === "RED_FLUSH_REQUIRED") return "tag-red";
-  if (st === "RED_FLUSHED") return "tag-gray";
-  return "tag-orange";
-}
-
-function decorateInvoice(x) {
-  return Object.assign({}, x, {
-    orderShortNo: "#" + ui.shortId(x.orderId),
-    amountText: money(x.amountCents),
-    stateText: x.redAmountVerificationRequired ? "红冲金额待核" : ui.label("invoiceState", x.state),
-    stateClass: invoiceStateClass(x.state),
-    invoiceTypeText: ui.label("invoiceType", x.invoiceType),
-    buyerKindText: ui.label("buyerKind", x.buyerKind),
-    issuedText: ui.timeText(x.issuedAt),
-    redFlushedText: ui.timeText(x.redFlushedAt),
-    updatedText: ui.timeText(x.updatedAt),
-    canResubmit: x.state === "REJECTED",
-  });
-}
-
-function decorateProfile(x) {
-  return Object.assign({}, x, {
-    invoiceTypeText: ui.label("invoiceType", x.invoiceType),
-    buyerKindText: ui.label("buyerKind", x.buyerKind),
-    updatedText: ui.timeText(x.updatedAt),
-  });
-}
-
-function validateInvoiceHeader(form) {
-  const title = String(form.title || "").trim();
-  const taxId = String(form.taxId || "").trim();
-  const email = String(form.email || "").trim();
-  const bankName = String(form.bankName || "").trim();
-  const bankAccount = String(form.bankAccount || "").trim();
-  const registerAddress = String(form.registerAddress || "").trim();
-  const registerPhone = String(form.registerPhone || "").trim();
-  if (!title) return "请填写发票抬头名称";
-  if (form.invoiceType === "SPECIAL" && form.buyerKind !== "ENTERPRISE") {
-    return "增值税专用发票仅支持企业抬头申请";
-  }
-  if (form.buyerKind === "ENTERPRISE" || form.invoiceType === "SPECIAL") {
-    if (!/^[0-9A-Za-z]{15,20}$/.test(taxId)) {
-      return "纳税人识别号须为 15-20 位数字或字母";
-    }
-  } else if (taxId && !/^[0-9A-Za-z]{15,20}$/.test(taxId)) {
-    return "纳税人识别号须为 15-20 位数字或字母";
-  }
-  if (email && (!email.includes("@") || !email.includes(".") || email.includes(" "))) {
-    return "请填写有效的收票电子邮箱";
-  }
-  if (form.invoiceType === "SPECIAL") {
-    if (!bankName || !bankAccount || !registerAddress || !registerPhone) {
-      return "增值税专用发票须完整填写开户行、银行账号、注册地址和注册电话";
-    }
-  }
-  return "";
-}
+const { api, run } = ui;
+const { emptyInvoiceForm, decorateInvoiceRecord, decorateProfile, validateInvoiceHeader } = require("../../utils/invoice");
 
 Page({
   data: {
@@ -83,7 +10,7 @@ Page({
     formOpen: false,
     canChooseInvoiceTitle: typeof wx.chooseInvoiceTitle === "function",
     editingId: "",
-    form: emptyForm(),
+    form: emptyInvoiceForm(),
     loaded: false,
     busy: false,
     error: "",
@@ -123,7 +50,7 @@ Page({
         api.all("invoiceProfiles"),
       ]);
       this.setData({
-        records: (invoices || []).map(decorateInvoice),
+        records: (invoices || []).map(decorateInvoiceRecord),
         profiles: (profiles || [])
           .filter((x) => x.state === "ACTIVE")
           .map(decorateProfile),
@@ -137,7 +64,7 @@ Page({
       formOpen: true,
       canChooseInvoiceTitle: typeof wx.chooseInvoiceTitle === "function",
       editingId: "",
-      form: emptyForm(),
+      form: emptyInvoiceForm(),
       error: "",
       errorRef: "",
     });
@@ -148,7 +75,7 @@ Page({
       success: (res) => {
         const isEnterprise =
           String(res.type) === "0" || Boolean(res.taxNumber);
-        const curForm = this.data.formOpen ? this.data.form : emptyForm();
+        const curForm = this.data.formOpen ? this.data.form : emptyInvoiceForm();
         const hasSpecial = Boolean(
           res.bankName &&
             res.bankAccount &&
@@ -207,7 +134,7 @@ Page({
     this.setData({
       formOpen: false,
       editingId: "",
-      form: emptyForm(),
+      form: emptyInvoiceForm(),
       error: "",
       errorRef: "",
     });
@@ -261,7 +188,7 @@ Page({
         },
         "invp.save." + (editingId || "new"),
       );
-      this.setData({ formOpen: false, editingId: "", form: emptyForm() });
+      this.setData({ formOpen: false, editingId: "", form: emptyInvoiceForm() });
       if (typeof wx.showToast === "function") {
         wx.showToast({
           title: editingId ? "抬头已更新" : "抬头已保存",
@@ -305,7 +232,7 @@ Page({
     return run(this, async () => {
       const invoice = await api.request("/api/resources/invoices/" + encodeURIComponent(id));
       this.setData({ records: this.data.records.map(record => record.id === id
-        ? Object.assign({}, decorateInvoice(invoice), { historyOpen: true,
+        ? Object.assign({}, decorateInvoiceRecord(invoice), { historyOpen: true,
             history: (invoice.history || []).map((doc, archivePosition) => Object.assign({}, doc, { archivePosition })) }) : record) });
     });
   },

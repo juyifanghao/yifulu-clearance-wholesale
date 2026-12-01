@@ -34,6 +34,42 @@ refactor/query-facade-cleanup
 - 评审开始后不重写已推送历史。需要同步主线时使用 merge；提交前的个人分支可使用 rebase。
 - 禁止 force push 到 `main`。
 
+### 多人与多会话并行（Worktree 隔离与 Stacked PR）
+
+当多名开发者或多个本地 AI 会话同时作业时，必须以物理隔离代替口头协调：
+
+- **主仓库目录永驻干净 `main`**：主目录（`yifulu-clearance-wholesale`）仅用于 `git fetch` 与派生 worktree，**禁止在主目录直接切功能分支开发**，避免其他成员或新会话基于过时/脏分支误改。
+- **一任务一独立 Worktree**：通过统一脚本基于最新 `origin/main` 创建隔离工作树，并在合入后安全回收：
+
+```bash
+# 首次启用跨 worktree 共享的本地保护钩子（一次配置，全部 worktree 生效）
+python tools/worktree.py setup-hooks
+
+# 1. 基于最新 origin/main 创建独立工作树（自动校验分支名并提示并行活跃会话）
+python tools/worktree.py new fix/buyer-order-exception
+
+# 2. 查看全部工作树分类状态（主目录 / 活跃 / 已合并可回收 / detached / 缺失）
+python tools/worktree.py status
+
+# 3. 改动热点文件或合入前检查与其他活跃 worktree 的文件重叠
+python tools/worktree.py overlap --all
+
+# 4. 合并后安全回收已合入且工作区干净的旧 worktree（默认 dry-run，加 --apply 才执行）
+#    对 Squash Merge 后远端已删分支的干净工作树可追加 --include-gone
+python tools/worktree.py clean
+python tools/worktree.py clean --apply --include-gone --prune-branches
+```
+
+- **强依赖串联任务使用 Stacked PR**：若任务 B 强依赖尚未合入的任务 A（如 `tx-01 -> tx-02 -> tx-03`），B 基于 A 建分支并将 PR Base 暂指 A（审阅人仅看增量 diff）；待 A Squash 合入 `main` 后，将 B 的 Base 切回 `main` 并执行 `python tools/worktree.py sync --mode rebase --apply`。禁止把多层无关任务长期堆在同一分支。
+
+### 热点文件与冲突预防
+
+多人并行时冲突高度集中在少数热点文件（`clients/admin-web/package.json`、`storefront.css`、`BuyerCenterView.tsx`、`StorefrontApp.tsx`、`errorCatalog.ts`、`verify-fe-architecture.mjs`、`docs/api/openapi.json`、`pom.xml`）：
+
+- **新逻辑优先落独立模块**：优先新建 `domain/*.ts` 或独立子组件，大页面只保留最小接入行。
+- **纯重构与业务修复错峰**：涉及拆文件/重命名的纯 `refactor` PR 应小切片快审快合；业务 `feat`/`fix` 尽量避免与同目录重构并行修改同一大文件。
+- **生成物冲突只重跑生成器**：遇到 `openapi.json`、`command-registry.json`、`contracts.ts`、`commands.js` 冲突时，先解决源码冲突，再运行 `python tools/verify.py` 重新生成，禁止手工拼接生成物。
+
 ## 2. 提交粒度
 
 一次提交必须对应一个清晰、可解释的意图，并尽量保持仓库可编译：
@@ -194,13 +230,17 @@ PR 必须区分以下状态，不能相互替代：
 - 使用 Mock 结果宣称真实数据库、支付或外部渠道通过；
 - 未说明不支持范围、兼容性或上线门禁。
 
-建议在 GitHub 保护规则中要求：
+建议在 GitHub 仓库设置与 CI 中启用双保险（兼容 GitHub Free 私有库）：
 
-- 禁止直接 push `main`；
-- 必须通过 `Quality Gate`；
-- 禁止强制 push；
-- 合并后删除分支；
-- 使用 Squash Merge，保持线性主线。
+- **GitHub 仓库合并设置（所有计划可用）**：仅开启 `Squash merging`（关闭 Merge Commit 与 Rebase Merge，Squash 标题取 PR 标题），开启 `Automatically delete head branches`。
+- **远端 CI 门禁**：
+  - `PR Governance`（`.github/workflows/pr-governance.yml`）：秒级校验 PR 标题符合 Conventional Commits、分支命名合规、禁止提交运行态/构建产物/密钥文件，并在 Job Summary 自动标注高危区、热点文件与手工代码行数预算；
+  - `Quality Gate`（`.github/workflows/quality-gate.yml`）：全量编译、契约一致、真实 MySQL 并发与 HTTP 验收。
+- **本地 Git Hooks（`.githooks/`，弥补 GitHub Free 私有库无服务端 Branch Protection）**：运行 `python tools/worktree.py setup-hooks` 后自动生效：
+  - `pre-commit`：拦截直接向 `main` 提交，拦截误入库的 `runtime-data/`、`verification/results/`、`static/console/`、`dist/`、`.env`、`*.key`/`*.pem` 等文件，并提醒不在主目录直接做功能提交；
+  - `commit-msg`：按本规范校验 Conventional Commits 标题并拦截 `wip`/`fix bug` 等无效标题；
+  - `pre-push`：拦截直接推送或强推 `main`（紧急场景仅允许显式 `ALLOW_MAIN_PUSH=1`）。
+- 若仓库升级至 GitHub Pro/Team 或转为公开库，再追加服务端 Branch Protection / Merge Queue 强制绑定 `Quality Gate` 与 `PR Governance`。
 
 ## 8. 冲突与延期
 

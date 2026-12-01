@@ -134,6 +134,62 @@ function mockApi(wxOverrides = {}) {
   );
   return { api, errors: errorsMod, wx, calls, navCalls, responses, storage };
 }
+function createScopedTimers() {
+  let nextId = 1;
+  const pending = new Map();
+  return {
+    setTimeout(callback, delay, ...args) {
+      const id = nextId++;
+      pending.set(id, () => callback(...args));
+      return id;
+    },
+    clearTimeout(id) {
+      pending.delete(id);
+    },
+    flushTimers() {
+      // Run one batch in registration order. Nested timers wait for the next flush.
+      for (const [id, run] of Array.from(pending)) {
+        if (pending.delete(id)) run();
+      }
+    },
+    clearTimers() {
+      pending.clear();
+    },
+  };
+}
+function createMiniResolver({ baseApi, configMod, wx, timers }) {
+  const modules = new Map([["utils/api.js", baseApi], ["config.js", configMod]]);
+  const miniRoot = fs.realpathSync(mini);
+  const utilsRoot = path.join(miniRoot, "utils");
+  const loading = new Set();
+  return function resolveFrom(parent) {
+    return specifier => {
+      if (!/^\.\.?\//.test(specifier) || specifier.includes("\\")) {
+        throw new Error("Unexpected require in " + parent + ": " + specifier);
+      }
+      const target = path.posix.join(path.posix.dirname(parent), specifier);
+      const file = target.endsWith(".js") ? target : target + ".js";
+      if (modules.has(file)) return modules.get(file);
+      if (!file.startsWith("utils/")) throw new Error("Unexpected module: " + file);
+      const absolute = fs.realpathSync(path.join(mini, file));
+      const relative = path.relative(utilsRoot, absolute);
+      if (relative === ".." || relative.startsWith(".." + path.sep) || path.isAbsolute(relative)) {
+        throw new Error("Module outside mini-program/utils: " + file);
+      }
+      if (loading.has(absolute)) throw new Error("Circular mini-program require: " + parent + " -> " + file);
+      loading.add(absolute);
+      try {
+        const value = loadModule(file, resolveFrom(file), {
+          wx, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout,
+        });
+        modules.set(file, value);
+        return value;
+      } finally {
+        loading.delete(absolute);
+      }
+    };
+  };
+}
 function mockPage(name, apiOverrides, wxExtra = {}) {
   let definition;
   const storage = new Map();
@@ -190,27 +246,19 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
       return wx.navigateTo({ url: targetUrl });
     };
   }
-  const ui = loadModule(
-    "utils/ui.js",
-    (p) => {
-      if (p.includes("./api")) return baseApi;
-      throw new Error("Unexpected require in ui.js: " + p);
-    },
-    { wx },
-  );
   const configMod = {
     apiBase: "https://test.invalid",
     allowDevelopmentPassword: false,
   };
+  const timers = createScopedTimers();
+  const resolveFrom = createMiniResolver({ baseApi, configMod, wx, timers });
   vm.runInNewContext(
     fs.readFileSync(path.join(mini, "pages", name, "index.js"), "utf8"),
     {
+      setTimeout: timers.setTimeout,
+      clearTimeout: timers.clearTimeout,
       Page: (p) => (definition = p),
-      require: (p) => {
-        if (p.includes("utils/ui")) return ui;
-        if (p.includes("config")) return configMod;
-        throw new Error("Unexpected require in page " + name + ": " + p);
-      },
+      require: resolveFrom("pages/" + name + "/index.js"),
       wx,
       console,
       Date,
@@ -235,6 +283,7 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
   page._wx = wx;
   page._storage = storage;
   page._navCalls = navCalls;
+  page._timers = timers;
   return page;
 }
 (async () => {
@@ -1723,9 +1772,9 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
         "pages/Management.tsx",
         "pages/management",
       );
-      const products = fs.readFileSync(
-        path.join(root, "clients/admin-web/src/pages/Products.tsx"),
-        "utf8",
+      const products = readWebBundle(
+        "pages/Products.tsx",
+        "pages/products",
       );
       const finance = readWebBundle(
         "pages/PlatformFinancePage.tsx",
@@ -1836,6 +1885,7 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
       for (const [subRel, text] of [
         ...listWebDirFiles("pages/management"),
         ...listWebDirFiles("pages/finance"),
+        ...listWebDirFiles("pages/products"),
       ]) {
         assert(
           !text.includes("style={{"),
@@ -2167,8 +2217,10 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
         "CartDrawer.tsx",
         "CheckoutModal.tsx",
         "BuyerCenterView.tsx",
+        "AfterSalesOpenModal.tsx",
         "storefrontApi.ts",
         "storefrontFormat.ts",
+        "storefrontRouting.ts",
         "StorefrontIcons.tsx",
         "storefrontTypes.ts",
       ];
@@ -2210,8 +2262,21 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
 
       // 1. 默认 /console/ 免登录进入 StorefrontApp，保留 #merchant/#supplier/#platform 工作台路由与 Buyer.tsx 兼容导出
       assert(appSrc.includes("<StorefrontApp"), "App.tsx must mount StorefrontApp");
-      assert(appSrc.includes('"#market"'), "App.tsx must sync #market hash");
-      assert(appSrc.includes('"#merchant"') && appSrc.includes('"#platform"') && appSrc.includes('"#supplier"'));
+      const navigationImports = appSrc.match(/import\s*\{([^}]*)\}\s*from "\.\/domain\/navigation"/)?.[1];
+      for (const name of ["resolveSyncedHash", "workspaceFromHash"]) {
+        assert(navigationImports?.split(",").some(entry => entry.trim() === name), "App must import " + name);
+      }
+      const syncHashBody = appSrc.match(/const syncHashForWorkspace\b[^{}]*\{([\s\S]*?)\n\};/)?.[1];
+      assert(/^\s*const nextHash = resolveSyncedHash\(targetWorkspace, window\.location\.hash, api\.isLive\(\)\);/.test(syncHashBody));
+      assert(/if\s*\(nextHash !== null\)\s*(?:\{\s*)?window\.history\.replaceState\(null, "", nextHash\)/.test(syncHashBody),
+        "syncHashForWorkspace must apply the resolved hash when it changes");
+      assert(/useState<Workspace>\(\s*(?:\(\) =>\s*)?workspaceFromHash\(window\.location\.hash\)/.test(appSrc));
+      assert(/const onHashChange = \(\) => \{\s*const rawHash = window\.location\.hash;\s*const next = workspaceFromHash\(rawHash\)/.test(appSrc));
+      assert(appSrc.includes('window.addEventListener("hashchange", onHashChange)'));
+      const navigation = fs.readFileSync(path.join(webSrcRoot, "domain/navigation.ts"), "utf8");
+      for (const hash of ["#market", "#merchant", "#platform", "#supplier"]) {
+        assert(navigation.includes(JSON.stringify(hash)), "navigation must define " + hash);
+      }
       for (const exp of ["export function LiveLogin", "export function LiveOnboarding", "export function BuyerApp"]) {
         assert(buyerSrc.includes(exp), `Buyer.tsx must keep backward-compatible ${exp}`);
       }
@@ -2292,13 +2357,13 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
       const supplierShellSrc = readWeb("components/SupplierShell.tsx");
       const dashSrc = readWeb("pages/Dashboards.tsx");
       const mgmtSrc = readWeb("pages/Management.tsx");
-      const prodSrc = readWeb("pages/Products.tsx");
+      const prodSrc = readWebBundle("pages/Products.tsx", "pages/products");
       const financeSrc = readWeb("pages/PlatformFinancePage.tsx");
       const portalSrc = readWeb("pages/SupplierPortalPage.tsx");
       const mDashSrc = readWeb("pages/merchant/MerchantDashboardPage.tsx");
-      const offersSrc = readWeb("pages/merchant/OffersPage.tsx");
-      const lotsSrc = readWeb("pages/merchant/ClearanceLotsPage.tsx");
-      const shipSrc = readWeb("pages/merchant/ShippingPage.tsx");
+      const offersSrc = readWebBundle("pages/merchant/OffersPage.tsx", "pages/merchant/offers");
+      const lotsSrc = readWebBundle("pages/merchant/ClearanceLotsPage.tsx", "pages/merchant/clearance");
+      const shipSrc = readWebBundle("pages/merchant/ShippingPage.tsx", "pages/merchant/shipping");
       const storeSrc = readWeb("pages/merchant/StoreSettingsPage.tsx");
       const inqSrc = readWeb("pages/merchant/InquiriesPage.tsx");
       const mAfSrc = readWeb("pages/merchant/MerchantAfterSalesPage.tsx");
@@ -2372,6 +2437,10 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
         ["constants/domainLabels.ts", readWeb("constants/domainLabels.ts")],
         ...listWebDirFiles("pages/management"),
         ...listWebDirFiles("pages/finance"),
+        ...listWebDirFiles("pages/products"),
+        ...listWebDirFiles("pages/merchant/offers"),
+        ...listWebDirFiles("pages/merchant/clearance"),
+        ...listWebDirFiles("pages/merchant/shipping"),
       ];
       const forbiddenJargon = [
         "将在后续步骤提供",
@@ -2805,6 +2874,9 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
       checkoutP0.onShow();
       assert.strictEqual(checkoutP0.data.receiver, "李采购", "onShow after login must hydrate user-scoped contact");
       checkoutP0.input({ currentTarget: { dataset: { field: "receiver" } }, detail: { value: "李采购" } });
+      assert.equal(typeof checkoutP0._previewTimer, "number", "preview must use the page timer queue");
+      checkoutP0._timers.flushTimers();
+      assert.strictEqual(checkoutP0._previewTimer, null, "flush must run the pending preview callback");
       assert.strictEqual(
         checkoutP0._storage.has("market.checkout.contact"),
         false,
@@ -3409,11 +3481,13 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
       void switchedToWholesale;
 
       // PR #63: UTC+8 (Asia/Shanghai) deterministic timestamp formatting + dev login healthLoaded/catch guard
-      const uiMod = loadModule("utils/ui.js", (p) => {
-        if (p.includes("errors")) return loadModule("utils/errors.js", () => ({}));
-        if (p.includes("api")) return { session: () => null, request: async () => ({}) };
-        return {};
+      const resolveFrom = createMiniResolver({
+        timers: createScopedTimers(),
+        baseApi: { session: () => null, request: async () => ({}) },
+        configMod: {},
+        wx: {},
       });
+      const uiMod = resolveFrom("index.js")("./utils/ui");
       assert.strictEqual(uiMod.timeText("2026-11-27T16:30:00Z"), "2026-11-28 00:30");
       assert.strictEqual(uiMod.timeText("2026-11-27T01:05:59.123Z"), "2026-11-27 09:05");
       assert.strictEqual(uiMod.timeText("2026-11-27 19:05"), "2026-11-27 19:05");
