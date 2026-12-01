@@ -292,6 +292,7 @@ export function resolveErrorMessage(code: string | undefined, surface: ErrorSurf
 
 // Specific business codes take precedence over naming conventions and HTTP status.
 const exceptionalCategories: Readonly<Record<string, ApiErrorCategory>> = Object.freeze({
+  INVALID_RESPONSE: "SERVER",
   UNAUTHORIZED: "AUTH",
   INVALID_CREDENTIALS: "AUTH",
   LOGIN_REQUIRED: "AUTH",

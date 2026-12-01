@@ -234,3 +234,7 @@ test("the merchant dictionary exposes only catalog keys", async t => {
   assert.equal(MERCHANT_ERROR_MESSAGES["constructor"], undefined);
   assert.equal(MERCHANT_ERROR_MESSAGES["toString"], undefined);
 });
+
+test("invalid JSON on a successful HTTP response is a server error", () => {
+  assert.equal(classifyErrorCode("INVALID_RESPONSE", 200), "SERVER");
+});

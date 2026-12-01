@@ -1,7 +1,7 @@
+import { isRecord, normalizePageResponse, unwrapJsonResponse } from "./apiBoundary";
 import { formatShanghaiDate, formatShanghaiDateTime } from "../domain/dateTime";
 import { centsToYuan, parseYuanToCents, multiplyYuanQtyToCents } from "../domain/money";
-import { resolveHttpErrorMessage } from "../domain/errorCatalog";
-import { mapTradeOrder, shipmentStatusFields } from "../domain/orderModel";
+import { type RawTradeOrder, mapTradeOrder, shipmentStatusFields } from "../domain/orderModel";
 import type {
   AfterSalesItem,
   AuditLogItem,
@@ -16,7 +16,12 @@ import type {
   Order,
   PiiEncryptionStatusInfo,
   PiiReencryptResult,
+  PlatformPaymentItem,
+  PlatformVoucherItem,
   PlatformRefundItem,
+  PlatformReconciliationItem,
+  PlatformInvoiceItem,
+  WechatShippingSyncItem,
   Product,
   SupplierReconciliationReport,
   SystemJobsResult,
@@ -26,7 +31,24 @@ import type {
   SellerType,
   ShopInfo,
 } from "../types";
-import type { CommandName, CommandPayloads } from "../generated/contracts";
+import type {
+  CommandResponsesAllocation,
+  CommandResponsesCategory,
+  CommandResponsesClearanceLot,
+  CommandResponsesInventoryItem,
+  CommandResponsesMerchant,
+  CommandResponsesWholesaleOffer,
+  EnrichedAFTER_SALESStaff,
+  EnrichedLISTINGSStaff,
+  EnrichedMERCHANTSStaff,
+  EnrichedQUOTESStaff,
+  FinanceOrderResponseDTO,
+  ReadResponsesAuditEntry,
+  ReadResponsesTrackingResult,
+  TradeOrderResponseDTO,
+  CommandName,
+  CommandPayloads,
+} from "../generated/contracts";
 import {
   formatBuyerContact,
   formatCategories,
@@ -35,6 +57,16 @@ import {
 } from "../utils/format";
 
 export type Page<T> = { items: T[]; nextCursor?: string | null };
+
+interface FinanceViewRowMap {
+  payments: PlatformPaymentItem;
+  vouchers: PlatformVoucherItem;
+  refunds: PlatformRefundItem;
+  reconciliation: PlatformReconciliationItem;
+  invoices: PlatformInvoiceItem;
+  wechatShipping: WechatShippingSyncItem;
+}
+type FinanceViewKey = keyof FinanceViewRowMap;
 
 export interface QueryOptions {
   cursor?: string;
@@ -104,24 +136,15 @@ const tokenKey = "yifulu.market.console.token";
 let token = sessionStorage.getItem(tokenKey) ?? "";
 
 const unwrap = async <T>(response: Response): Promise<T> => {
-  const body = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    if (response.status === 401) {
+  return unwrapJsonResponse<T>(response, {
+    surface: "platform",
+    onUnauthorized: () => {
       token = "";
       sessionStorage.removeItem(tokenKey);
       clearSessionCaches();
       window.dispatchEvent(new CustomEvent("market-auth-expired"));
-    }
-    const code = typeof body?.code === "string" ? body.code : "";
-    const message = resolveHttpErrorMessage({
-      code, status: response.status, rawMessage: body?.message, surface: "platform",
-    });
-    const error = new Error(message) as Error & { code?: string; status?: number };
-    error.code = code;
-    error.status = response.status;
-    throw error;
-  }
-  return (body?.data ?? body) as T;
+    },
+  });
 };
 
 const request = async <T>(path: string, init: RequestInit = {}): Promise<T> => {
@@ -209,7 +232,15 @@ const normalizeSellerType = (
   return undefined;
 };
 
-const mapMerchant = (raw: any): Merchant => {
+type MerchantResponse = EnrichedMERCHANTSStaff & {
+  servicePhone?: string;
+  pickupPointCount?: number;
+  products?: number;
+  paidAmount?: number;
+  createdAt?: string;
+};
+
+const mapMerchant = (raw: MerchantResponse): Merchant => {
   const rawState = text(raw.state, "APPLIED");
   const status: Merchant["status"] =
     rawState === "ACTIVE"
@@ -255,10 +286,19 @@ const mapMerchant = (raw: any): Merchant => {
   };
 };
 
+type ListingDetail = EnrichedLISTINGSStaff["_detail"];
+function isWholesaleDetail(detail: ListingDetail, mode: ProductMode): detail is CommandResponsesWholesaleOffer {
+  return detail != null && mode === "wholesale";
+}
+
+function isClearanceDetail(detail: ListingDetail, mode: ProductMode): detail is CommandResponsesClearanceLot {
+  return detail != null && mode === "clearance";
+}
+
 const mapProduct = (
-  listing: any,
-  detail: any,
-  inventory: any,
+  listing: EnrichedLISTINGSStaff,
+  detail: (CommandResponsesWholesaleOffer | CommandResponsesClearanceLot) & { updatedAt?: string } | null | undefined,
+  inventory: CommandResponsesInventoryItem | null | undefined,
   merchantName: string,
   index: number,
   sellerType?: SellerType,
@@ -267,8 +307,10 @@ const mapProduct = (
 ): Product => {
   const scene = text(listing.scene, "CLEARANCE").toUpperCase();
   const mode: ProductMode = scene === "WHOLESALE" ? "wholesale" : "clearance";
-  const rawTiers = Array.isArray(detail?.tiers) ? detail.tiers : [];
-  const tiers = rawTiers.map((tier: any) => ({
+  const offer = isWholesaleDetail(detail, mode) ? detail : undefined;
+  const lot = isClearanceDetail(detail, mode) ? detail : undefined;
+  const rawTiers = Array.isArray(offer?.tiers) ? offer.tiers : [];
+  const tiers = rawTiers.map((tier) => ({
     threshold: Number(tier.threshold ?? 1),
     unitPrice: centsToYuan(tier.unitPriceCents),
   }));
@@ -276,36 +318,36 @@ const mapProduct = (
     mode === "wholesale"
       ? (rawTiers[rawTiers.length - 1]?.unitPriceCents ??
         rawTiers[0]?.unitPriceCents)
-      : detail?.unitOrLotPriceCents;
+      : lot?.unitOrLotPriceCents;
   const saleMode =
     mode === "clearance"
-      ? (text(detail?.saleMode, "PIECE") as "PIECE" | "TAKE_ALL")
+      ? (text(lot?.saleMode, "PIECE") as "PIECE" | "TAKE_ALL")
       : undefined;
   const fallbackOnHand =
     saleMode === "TAKE_ALL"
       ? 1
-      : Number(detail?.assets?.[0]?.quantity ?? 0);
+      : Number(lot?.assets?.[0]?.quantity ?? 0);
   const onHand = stockRestricted
     ? 0
     : inventory != null
       ? Number(inventory.onHand ?? 0)
       : fallbackOnHand;
   const reserved = stockRestricted ? 0 : Number(inventory?.reserved ?? 0);
-  const specs = detail?.specs && typeof detail.specs === "object"
-    ? Object.entries(detail.specs)
+  const specs = offer?.specs && typeof offer.specs === "object"
+    ? Object.entries(offer.specs)
         .map(([key, value]) => `${key}：${text(value)}`)
         .join(" · ")
     : "";
   const rawImages =
-    mode === "wholesale" ? detail?.images : detail?.disclosure?.images;
+    mode === "wholesale" ? offer?.images : lot?.disclosure?.images;
   const firstImage =
     Array.isArray(rawImages) && rawImages.length > 0 ? text(rawImages[0]) : "";
   const listingId = text(listing.id);
   const isPublished = text(listing.state) === "PUBLISHED" && merchantActive;
   const notExpired =
     mode === "wholesale" ||
-    !detail?.expiresAt ||
-    new Date(String(detail.expiresAt)).getTime() > Date.now();
+    !lot?.expiresAt ||
+    new Date(String(lot.expiresAt)).getTime() > Date.now();
   const imageUrl =
     liveMode && firstImage && listingId && isPublished && notExpired
       ? `${configuredBase}/api/media/${encodeURIComponent(listingId)}/${encodeURIComponent(firstImage)}`
@@ -344,17 +386,17 @@ const mapProduct = (
     evidenceId: firstImage || undefined,
     condition:
       mode === "clearance"
-        ? text(detail?.disclosure?.condition, "待补充成色")
+        ? text(lot?.disclosure?.condition, "待补充成色")
         : undefined,
     saleMode,
     minOrderQty:
-      mode === "wholesale" ? Number(detail?.minOrderQty ?? 0) : undefined,
+      mode === "wholesale" ? Number(offer?.minOrderQty ?? 0) : undefined,
     purchaseStep:
-      mode === "wholesale" ? Number(detail?.purchaseStep ?? 0) : undefined,
+      mode === "wholesale" ? Number(offer?.purchaseStep ?? 0) : undefined,
     skuCount: mode === "wholesale" ? 1 : undefined,
-    skuCode: mode === "wholesale" ? text(detail?.skuCode, "") : undefined,
+    skuCode: mode === "wholesale" ? text(offer?.skuCode, "") : undefined,
     specs: mode === "wholesale" ? specs : undefined,
-    unit: mode === "wholesale" ? text(detail?.unit, "件") : undefined,
+    unit: mode === "wholesale" ? text(offer?.unit, "件") : undefined,
     tiers: mode === "wholesale" ? tiers : undefined,
     quoteStatus:
       text(listing.state) === "SUSPENDED" ||
@@ -384,13 +426,13 @@ const mapProduct = (
         ? Number(detail.deliveryFeeCents)
         : undefined,
     description:
-      mode === "wholesale" ? text(detail?.description) || undefined : undefined,
+      mode === "wholesale" ? text(offer?.description) || undefined : undefined,
     images: Array.isArray(rawImages)
       ? rawImages.map((img: unknown) => text(img)).filter(Boolean)
       : undefined,
     assets:
-      mode === "clearance" && Array.isArray(detail?.assets)
-        ? detail.assets.map((asset: any) => ({
+      mode === "clearance" && Array.isArray(lot?.assets)
+        ? lot.assets.map((asset) => ({
             assetRef: text(asset?.assetRef) || undefined,
             name: text(asset?.name, "清仓物资"),
             quantity: Number(asset?.quantity ?? 0),
@@ -399,33 +441,33 @@ const mapProduct = (
         : undefined,
     defects:
       mode === "clearance"
-        ? text(detail?.disclosure?.defects) || undefined
+        ? text(lot?.disclosure?.defects) || undefined
         : undefined,
     publicLocation:
       mode === "clearance"
-        ? text(detail?.disclosure?.publicLocation) || undefined
+        ? text(lot?.disclosure?.publicLocation) || undefined
         : undefined,
     handoverTerms:
       mode === "clearance"
-        ? text(detail?.disclosure?.handoverTerms) || undefined
+        ? text(lot?.disclosure?.handoverTerms) || undefined
         : undefined,
     expiresAt:
-      mode === "clearance" && detail?.expiresAt
-        ? formatShanghaiDateTime(text(detail.expiresAt))
+      mode === "clearance" && lot?.expiresAt
+        ? formatShanghaiDateTime(text(lot.expiresAt))
         : undefined,
     reason: text(listing.reviewReason, "") || undefined,
     conditionReviewRequired: listing._conditionReviewRequired === true,
   };
 };
 
-const mapOrder = (raw: any, merchantNames: Map<string, string>): Order =>
+const mapOrder = (raw: RawTradeOrder, merchantNames: Map<string, string>): Order =>
   mapTradeOrder(raw, {
     merchantName: merchantNames.get(text(raw.merchantId)) ?? "入驻商家",
     resolveCachedThumb: (orderId, evidenceId) => orderMediaCache.get(`${orderId}:${evidenceId}`),
   });
 
-const mapQuote = (raw: any, lot?: any): Quote => {
-  const resolvedLot = lot ?? raw?._lot;
+const mapQuote = (raw: EnrichedQUOTESStaff & { createdAt?: string }, lot?: CommandResponsesClearanceLot | null): Quote => {
+  const resolvedLot: (CommandResponsesClearanceLot & { publicLocation?: string }) | undefined | null = lot ?? raw?._lot;
   const quantity = Number(raw.quantity ?? 0);
   const ownerId = text(raw.ownerId);
   const enrichedTitle = text(raw?._lotTitle).trim();
@@ -463,7 +505,7 @@ const mapQuote = (raw: any, lot?: any): Quote => {
   };
 };
 
-const allocationTotalCents = (allocation: any): number => {
+const allocationTotalCents = (allocation: CommandResponsesAllocation | null | undefined): number => {
   if (!allocation || typeof allocation !== "object") return 0;
   const lineSum =
     allocation.cents && typeof allocation.cents === "object"
@@ -475,7 +517,7 @@ const allocationTotalCents = (allocation: any): number => {
   return lineSum + Number(allocation.freightCents ?? 0);
 };
 
-const mapAfterSales = (raw: any, order?: any): AfterSalesItem => {
+const mapAfterSales = (raw: EnrichedAFTER_SALESStaff, order?: FinanceOrderResponseDTO | TradeOrderResponseDTO | null): AfterSalesItem => {
   const resolvedOrder = order ?? raw?._order;
   const state = text(raw.state);
   const status: AfterSalesItem["status"] =
@@ -489,7 +531,7 @@ const mapAfterSales = (raw: any, order?: any): AfterSalesItem => {
   const lines = Array.isArray(resolvedOrder?.lines) ? resolvedOrder.lines : [];
   const totalCents = allocationTotalCents(raw.allocation);
   const timeline = Array.isArray(raw.timeline)
-    ? raw.timeline.map((entry: any) => ({
+    ? raw.timeline.map((entry) => ({
         occurredAt: formatShanghaiDateTime(text(entry.occurredAt, ""), true),
         actorId: text(entry.actorId),
         actorRole: text(entry.actorRole),
@@ -514,7 +556,7 @@ const mapAfterSales = (raw: any, order?: any): AfterSalesItem => {
     item:
       lines
         .map(
-          (line: any) =>
+          (line) =>
             `${text(line.title, "订单商品")} × ${Number(line.quantity ?? 0)}`,
         )
         .join("、") || "订单商品",
@@ -523,9 +565,9 @@ const mapAfterSales = (raw: any, order?: any): AfterSalesItem => {
     time: raw.createdAt ? formatShanghaiDateTime(text(raw.createdAt)) : "—",
     rawState: state,
     legacyRestockLines: raw.legacyRestockSource === true && resolvedOrder?.scene === "CLEARANCE"
-      ? lines.filter((line: any) => Number(raw.allocation?.quantities?.[line.lineId]) > 0)
-          .map((line: any) => ({ id: text(line.lineId), title: text(line.title),
-            quantity: Number(raw.allocation.quantities[line.lineId]) }))
+      ? lines.filter((line) => Number(raw.allocation?.quantities?.[line.lineId]) > 0)
+          .map((line) => ({ id: text(line.lineId), title: text(line.title),
+            quantity: Number(raw.allocation?.quantities?.[line.lineId]) }))
       : undefined,
     type: text(raw.type),
     merchantId: text(raw.merchantId),
@@ -541,7 +583,7 @@ const mapAfterSales = (raw: any, order?: any): AfterSalesItem => {
   };
 };
 
-const mapAuditLogItem = (item: any): AuditLogItem => ({
+const mapAuditLogItem = (item: ReadResponsesAuditEntry): AuditLogItem => ({
   id: text(item.id),
   version: Number(item.version ?? 0),
   ownerId: text(item.ownerId),
@@ -619,14 +661,14 @@ export const api = {
     if (token) headers.set("Authorization", `Bearer ${token}`);
     const response = await fetch(`${configuredBase}/api/health`, { headers });
     if (response.status === 503) {
-      const body = await response.clone().json().catch(() => null);
-      if (body?.data && typeof body.data.status === "string") {
-        return body.data as HealthStatus;
+      const body: unknown = await response.clone().json().catch(() => null);
+      if (isRecord(body) && isRecord(body.data) && typeof body.data.status === "string") {
+        return body.data as HealthStatus & Record<string, unknown>;
       }
     }
     return unwrap<HealthStatus>(response);
   },
-  async query<T = any>(
+  async query<T = unknown>(
     view: string,
     scope: "platform" | "merchant" | "supplier" | "buyer" = "buyer",
     merchantId?: string,
@@ -641,7 +683,7 @@ export const api = {
     if (options?.cursor) params.set("cursor", options.cursor);
     if (options?.orderId) params.set("orderId", options.orderId);
     if (options?.enrich) params.set("enrich", "true");
-    return request<Page<T>>(`/api/query?${params.toString()}`);
+    return normalizePageResponse<T>(await request<unknown>(`/api/query?${params.toString()}`));
   },
   async loadDashboard(
     scope: "platform" | "merchant",
@@ -652,17 +694,17 @@ export const api = {
     if (merchantId) params.set("merchantId", merchantId);
     return request<DashboardSummary>(`/api/dashboard?${params.toString()}`);
   },
-  async resource<T = any>(kind: string, id: string): Promise<T> {
+  async resource<T = unknown>(kind: string, id: string): Promise<T> {
     return request<T>(`/api/resources/${kind}/${encodeURIComponent(id)}`);
   },
   async loadShop(merchantId: string): Promise<ShopInfo | null> {
-    return request<ShopInfo>(
+    return request<ShopInfo | null>(
       `/api/shops/${encodeURIComponent(merchantId)}`,
     ).catch(() => null);
   },
   async loadCategories(scene?: string): Promise<CategoryOption[]> {
     const query = scene ? `?scene=${encodeURIComponent(scene)}` : "";
-    return request<CategoryOption[]>(`/api/categories${query}`);
+    return request<Array<CommandResponsesCategory & Pick<CategoryOption, "scenes">>>(`/api/categories${query}`);
   },
   publicMediaUrl(listingId: string, evidenceId: string): string {
     return `${configuredBase}/api/media/${encodeURIComponent(listingId)}/${encodeURIComponent(evidenceId)}`;
@@ -721,7 +763,7 @@ export const api = {
     merchantId?: string,
     options?: { cursor?: string },
   ): Promise<Page<Merchant>> {
-    const page = await this.query<any>(
+    const page = await this.query<EnrichedMERCHANTSStaff>(
       "merchants",
       scope,
       merchantId,
@@ -768,7 +810,7 @@ export const api = {
     canReadInventory = true,
     options?: { cursor?: string },
   ): Promise<Page<Product>> {
-    const page = await this.query<any>(
+    const page = await this.query<EnrichedLISTINGSStaff>(
       "listings",
       scope,
       merchantId,
@@ -840,9 +882,9 @@ export const api = {
         const targetId = text(listing.targetId);
         const stockId = text(listing.stockId, targetId);
         const [detail, inventory] = await Promise.all([
-          this.resource(kind, targetId).catch(() => undefined),
+          this.resource<CommandResponsesClearanceLot | CommandResponsesWholesaleOffer>(kind, targetId).catch(() => undefined),
           canReadInventory
-            ? this.resource("inventory", stockId).catch(() => undefined)
+            ? this.resource<CommandResponsesInventoryItem>("inventory", stockId).catch(() => undefined)
             : Promise.resolve(undefined),
         ]);
         if (!detail) return null;
@@ -885,7 +927,7 @@ export const api = {
     merchants: Merchant[],
     options?: { cursor?: string; state?: string },
   ): Promise<Page<Order>> {
-    const page = await this.query<any>(
+    const page = await this.query<FinanceOrderResponseDTO>(
       "orders",
       scope,
       merchantId,
@@ -925,7 +967,7 @@ export const api = {
     orderId: string,
     contextItems?: Array<Merchant | Product>,
   ): Promise<Order> {
-    const raw = await this.resource<any>("orders", orderId);
+    const raw = await this.resource<FinanceOrderResponseDTO>("orders", orderId);
     const nameMap = buildMerchantNameMap(contextItems);
     const mId = text(raw?.merchantId);
     if (liveMode && mId && !nameMap.has(mId)) {
@@ -939,7 +981,7 @@ export const api = {
     merchantId?: string,
     options?: { cursor?: string },
   ): Promise<Page<Quote>> {
-    const page = await this.query<any>(
+    const page = await this.query<EnrichedQUOTESStaff>(
       "quotes",
       scope,
       merchantId,
@@ -952,7 +994,7 @@ export const api = {
         if ("_lot" in row || "_lotTitle" in row) {
           return mapQuote(row, row._lot);
         }
-        const lot = await this.resource<any>("lots", text(row.lotId)).catch(
+        const lot = await this.resource<CommandResponsesClearanceLot>("lots", text(row.lotId)).catch(
           () => undefined,
         );
         return mapQuote(row, lot);
@@ -973,7 +1015,7 @@ export const api = {
     merchantId?: string,
     options?: { cursor?: string },
   ): Promise<Page<AfterSalesItem>> {
-    const page = await this.query<any>(
+    const page = await this.query<EnrichedAFTER_SALESStaff>(
       "aftersales",
       scope,
       merchantId,
@@ -986,7 +1028,7 @@ export const api = {
         if ("_order" in row) {
           return mapAfterSales(row, row._order);
         }
-        const order = await this.resource<any>(
+        const order = await this.resource<FinanceOrderResponseDTO>(
           "orders",
           text(row.orderId),
         ).catch(() => undefined);
@@ -1032,10 +1074,10 @@ export const api = {
     return uploaded;
   },
   async createClearance(payload: CommandPayloads["clearance.create"]) {
-    return command("clearance.create", payload);
+    return command<"clearance.create", CommandResponsesClearanceLot>("clearance.create", payload);
   },
   async createWholesale(payload: CommandPayloads["wholesale.create"]) {
-    return command("wholesale.create", payload);
+    return command<"wholesale.create", CommandResponsesWholesaleOffer>("wholesale.create", payload);
   },
   async updateProductStatus(product: Product, status: ProductStatus) {
     if (!liveMode) return { ...product, status };
@@ -1088,7 +1130,7 @@ export const api = {
       };
     }
     const offerId = product.offerId ?? product.id;
-    const result = await command<"wholesale.reprice", any>("wholesale.reprice", {
+    const result = await command<"wholesale.reprice", CommandResponsesWholesaleOffer>("wholesale.reprice", {
       offerId,
       expectedVersion: product.offerVersion ?? product.contentVersion ?? 0,
       minOrderQty: payload.minOrderQty,
@@ -1197,7 +1239,7 @@ export const api = {
   async reviewMerchant(
     payload: CommandPayloads["merchant.review"],
   ): Promise<Merchant> {
-    const raw = await command<"merchant.review", any>(
+    const raw = await command<"merchant.review", CommandResponsesMerchant>(
       "merchant.review",
       payload,
     );
@@ -1206,7 +1248,7 @@ export const api = {
   async changeMerchantSellerType(
     payload: CommandPayloads["merchant.sellerType"],
   ): Promise<Merchant> {
-    const raw = await command<"merchant.sellerType", any>(
+    const raw = await command<"merchant.sellerType", CommandResponsesMerchant>(
       "merchant.sellerType",
       payload,
     );
@@ -1215,7 +1257,7 @@ export const api = {
   async suspendMerchant(
     payload: CommandPayloads["merchant.suspend"],
   ): Promise<Merchant> {
-    const raw = await command<"merchant.suspend", any>(
+    const raw = await command<"merchant.suspend", CommandResponsesMerchant>(
       "merchant.suspend",
       payload,
     );
@@ -1224,7 +1266,7 @@ export const api = {
   async restoreMerchant(
     payload: CommandPayloads["merchant.restore"],
   ): Promise<Merchant> {
-    const raw = await command<"merchant.restore", any>(
+    const raw = await command<"merchant.restore", CommandResponsesMerchant>(
       "merchant.restore",
       payload,
     );
@@ -1264,8 +1306,8 @@ export const api = {
   async loadAllPlatformCategories(): Promise<CategoryOption[]> {
     const [publicItems, persistedPage] = await Promise.all([
       this.loadCategories().catch(() => [] as CategoryOption[]),
-      this.query<any>("categories", "platform").catch(() => ({
-        items: [] as any[],
+      this.query<CommandResponsesCategory>("categories", "platform").catch(() => ({
+        items: [],
       })),
     ]);
     const byCode = new Map<string, CategoryOption>();
@@ -1275,9 +1317,9 @@ export const api = {
         name: item.name,
         parentCode: item.parentCode ?? "",
         scenes: Array.isArray(item.scenes) ? item.scenes : ["CLEARANCE", "WHOLESALE"],
-        sortOrder: Number((item as any).sortOrder ?? 10),
+        sortOrder: Number(item.sortOrder ?? 10),
         enabled: item.enabled !== false,
-        version: Number((item as any).version ?? 0),
+        version: Number(item.version ?? 0),
       });
     }
     for (const raw of persistedPage.items) {
@@ -1287,7 +1329,7 @@ export const api = {
         code,
         name: text(raw.name, code),
         parentCode: text(raw.parentCode, ""),
-        scenes: Array.isArray(raw.scenes) ? raw.scenes : [],
+        scenes: Array.isArray(raw.scenes) ? raw.scenes as CategoryOption["scenes"] : [],
         sortOrder: Number(raw.sortOrder ?? 10),
         enabled: Boolean(raw.enabled),
         version: Number(raw.version ?? 0),
@@ -1302,12 +1344,12 @@ export const api = {
   async saveCategory(
     payload: CommandPayloads["category.save"],
   ): Promise<CategoryOption> {
-    const raw = await command<"category.save", any>("category.save", payload);
+    const raw = await command<"category.save", CommandResponsesCategory>("category.save", payload);
     return {
       code: text(raw.code, payload.code),
       name: text(raw.name, payload.name),
       parentCode: text(raw.parentCode, payload.parentCode),
-      scenes: Array.isArray(raw.scenes) ? raw.scenes : payload.scenes,
+      scenes: Array.isArray(raw.scenes) ? raw.scenes as CategoryOption["scenes"] : payload.scenes,
       sortOrder: Number(raw.sortOrder ?? payload.sortOrder),
       enabled: raw.enabled != null ? Boolean(raw.enabled) : payload.enabled,
       version: Number(raw.version ?? 0),
@@ -1416,8 +1458,8 @@ export const api = {
     link.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   },
-  async loadShipmentTracking(shipmentId: string): Promise<any> {
-    return request<any>(
+  async loadShipmentTracking(shipmentId: string): Promise<ReadResponsesTrackingResult> {
+    return request<ReadResponsesTrackingResult>(
       `/api/shipments/${encodeURIComponent(shipmentId)}/tracking`,
     );
   },
@@ -1460,7 +1502,7 @@ export const api = {
       };
     }
     const stockId = product.stockId ?? product.id;
-    const raw = await command<"inventory.adjust", any>("inventory.adjust", {
+    const raw = await command<"inventory.adjust", CommandResponsesInventoryItem>("inventory.adjust", {
       stockId,
       delta,
       expectedVersion: product.inventoryVersion ?? 0,
@@ -1478,17 +1520,11 @@ export const api = {
       updatedAt: "刚刚",
     };
   },
-  async loadFinanceViewPage<T = any>(
-    view:
-      | "payments"
-      | "vouchers"
-      | "refunds"
-      | "reconciliation"
-      | "invoices"
-      | "wechatShipping",
+  async loadFinanceViewPage<V extends FinanceViewKey>(
+    view: V,
     options?: { cursor?: string; state?: string; orderId?: string },
-  ): Promise<Page<T>> {
-    const page = await this.query<T>(
+  ): Promise<Page<FinanceViewRowMap[V]>> {
+    const page = await this.query<FinanceViewRowMap[V]>(
       view,
       "platform",
       undefined,
@@ -1499,7 +1535,7 @@ export const api = {
     return { items: page.items, nextCursor: page.nextCursor ?? null };
   },
   async loadAuditLogsPage(cursor?: string): Promise<Page<AuditLogItem>> {
-    const page = await this.query<any>(
+    const page = await this.query<ReadResponsesAuditEntry>(
       "audit",
       "platform",
       undefined,

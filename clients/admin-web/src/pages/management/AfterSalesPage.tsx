@@ -1,3 +1,4 @@
+import type { CommandResponsesAfterSalesCase } from "../../generated/contracts";
 import { type AccessContext, ANONYMOUS_ACCESS, hasPermission, hasAnyPermission } from "../../domain/accessControl";
 import { useState, type FormEvent } from "react";
 import { LegacyRestockReview } from "../../components/LegacyRestockReview";
@@ -173,7 +174,7 @@ export function AfterSalesPage({
     try {
       let updated: AfterSalesItem;
       if (api.isLive()) {
-        const raw = await api.runCommand<"aftersales.review", any>(
+        const raw = await api.runCommand<"aftersales.review", CommandResponsesAfterSalesCase>(
           "aftersales.review",
           {
             afterSalesId: activeCase.id,
@@ -233,7 +234,7 @@ export function AfterSalesPage({
           afterSalesId: activeCase.id,
         });
         const refreshed = await api
-          .resource<any>("aftersales", activeCase.id)
+          .resource<CommandResponsesAfterSalesCase>("aftersales", activeCase.id)
           .catch(() => null);
         updated = refreshed
           ? { ...api.mapAfterSalesRecord(refreshed), item: activeCase.item }

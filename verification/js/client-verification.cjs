@@ -7,10 +7,16 @@ const root = path.resolve(__dirname, "../..");
 const mini = path.join(root, "clients/mini-program");
 const webSrcRoot = path.join(root, "clients/admin-web/src");
 function assertWebErrorMapping(apiSource, surface, code) {
-  assert(/import\s*\{[^}]*\bresolveHttpErrorMessage\b[^}]*\}\s*from "[.\/]+domain\/errorCatalog"/.test(apiSource),
-    surface + " API must import the catalog resolver");
-  const call = apiSource.match(/const message = resolveHttpErrorMessage\(\{([^}]*)\}\)/)?.[1];
-  assert(call?.includes('surface: "' + surface + '"') && /\bcode\b/.test(call) && apiSource.includes("new Error(message)"),
+  assert(/import\s*\{[^}]*\bunwrapJsonResponse\b[^}]*\}\s*from "[./a-zA-Z]+apiBoundary"/.test(apiSource),
+    surface + " API must import the shared response boundary");
+  const options = apiSource.match(/return unwrapJsonResponse<T>\(response, \{([\s\S]*?)\n  \}\)/)?.[1];
+  assert(options?.includes('surface: "' + surface + '"'), surface + " API must pass its surface");
+  const boundary = fs.readFileSync(path.join(webSrcRoot, "services/apiBoundary.ts"), "utf8");
+  assert(/import\s*\{[^}]*\bresolveHttpErrorMessage\b[^}]*\}\s*from "..\/domain\/errorCatalog"/.test(boundary),
+    "response boundary must import the catalog resolver");
+  const call = boundary.match(/const message = resolveHttpErrorMessage\(\{([^}]*)\}\)/)?.[1];
+  assert(call?.includes("surface: options.surface") && /\bcode\b/.test(call) &&
+    boundary.includes("new Error(message)") && boundary.includes("throw error"),
     surface + " API must throw the resolved HTTP error");
   const catalog = fs.readFileSync(path.join(webSrcRoot, "domain/errorCatalog.ts"), "utf8");
   const base = catalog.match(/export const BASE_ERROR_MESSAGES[^=]*= Object\.freeze\(\{([\s\S]*?)\n\}\);/)?.[1];

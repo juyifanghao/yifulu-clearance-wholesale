@@ -438,10 +438,82 @@ async function checkRounding(checker, kind, symbolFlags, nodeFlags) {
   }
 }
 
+const jsonFallbacks = [];
+
+function inside(block, node) {
+  return node.pos >= block.pos && node.end <= block.end;
+}
+
+function isHealthProbe(read, fallback, ancestors, kind) {
+  const json = extractMember(read.expression, kind);
+  const clone = unwrap(json.receiver, kind);
+  if (clone.kind !== kind.CallExpression || clone.arguments.length !== 0) return false;
+  const method = extractMember(clone.expression, kind);
+  if (method?.name !== "clone") return false;
+  const receiver = unwrap(method.receiver, kind);
+  if (receiver.kind !== kind.Identifier) return false;
+  if (!ancestors.some(parent => parent.kind === kind.MethodDeclaration && parent.name?.text === "health")) return false;
+  return ancestors.some(parent => {
+    if (parent.kind !== kind.IfStatement || !inside(parent.thenStatement, fallback) || !inside(parent.thenStatement, read)) return false;
+    const test = unwrap(parent.expression, kind);
+    if (test.kind !== kind.BinaryExpression || test.operatorToken.kind !== kind.EqualsEqualsEqualsToken) return false;
+    const status = extractMember(test.left, kind);
+    const owner = unwrap(status?.receiver, kind);
+    const value = unwrap(test.right, kind);
+    return status?.name === "status" && owner.kind === kind.Identifier && owner.text === receiver.text &&
+      value.kind === kind.NumericLiteral && value.text === "503";
+  });
+}
+
+function inspectApiBoundary(file, node, ancestors, kind) {
+  if (file.startsWith("generated/")) return;
+  if (node.kind === kind.AnyKeyword) violations.add(`explicit any: ${file} at offset ${node.pos}`);
+  if (file === "services/apiBoundary.ts" || node.kind !== kind.CallExpression) return;
+  const member = extractMember(node.expression, kind);
+  let promise;
+  if (member?.name === "catch" || (member?.name === "then" && node.arguments.length >= 2)) {
+    promise = member.receiver;
+  } else if (member?.name === "json" && node.arguments.length === 0 && ancestors.some(parent =>
+    parent.kind === kind.TryStatement && parent.catchClause && inside(parent.tryBlock, node))) {
+    promise = node;
+  }
+  if (promise) jsonFallbacks.push({ file, node, promise, ancestors: file === "services/api.ts" ? [...ancestors] : [] });
+}
+
+async function findJsonRead(expression, checker, kind, nodeFlags) {
+  const seen = new Set();
+  let current = unwrap(expression, kind);
+  while (current) {
+    if (current.kind === kind.CallExpression) {
+      const member = extractMember(current.expression, kind);
+      if (member?.name === "json" && current.arguments.length === 0) return current;
+      if (member?.name !== "then" && member?.name !== "finally") return;
+      current = unwrap(member.receiver, kind);
+    } else if (current.kind === kind.Identifier) {
+      const symbol = await checker.getSymbolAtLocation(current);
+      const [decl] = await declarations(symbol);
+      if (decl?.kind !== kind.VariableDeclaration || !(decl.parent.flags & nodeFlags.Const) ||
+          decl.getSourceFile().fileName !== current.getSourceFile().fileName || seen.has(decl.pos)) return;
+      seen.add(decl.pos);
+      current = unwrap(decl.initializer, kind);
+    } else return;
+  }
+}
+
+async function checkJsonFallbacks(checker, kind, nodeFlags) {
+  for (const { file, node, promise, ancestors } of jsonFallbacks) {
+    const read = await findJsonRead(promise, checker, kind, nodeFlags);
+    if (read && !(file === "services/api.ts" && isHealthProbe(read, node, ancestors, kind))) {
+      violations.add(`raw JSON response fallback: ${file} at offset ${node.pos}`);
+    }
+  }
+}
+
 function inspect(file, source, kind, walk) {
   const ancestors = [];
   const checkDictionaries = /^(services|pages)\//.test(file);
   function visit(node) {
+    inspectApiBoundary(file, node, ancestors, kind);
     inspectMoneyDateTime(file, node, kind, walk);
     if (file !== "domain/accessControl.ts") inspectAccess(file, node, kind);
     if (checkDictionaries && [kind.ObjectLiteralExpression, kind.NewExpression, kind.CallExpression].includes(node.kind)) {
@@ -504,6 +576,7 @@ if (ts.createSourceFile) {
     const source = program.getSourceFile(path.join(root, file));
     inspect(file, source, ts.SyntaxKind, ts.forEachChild);
   }
+  await checkJsonFallbacks(program.getTypeChecker(), ts.SyntaxKind, ts.NodeFlags);
   await checkRounding(program.getTypeChecker(), ts.SyntaxKind, ts.SymbolFlags, ts.NodeFlags);
   await checkPermissionAliases(program.getTypeChecker(), ts.SyntaxKind, ts.SymbolFlags);
   await checkStatusComparisons(program.getTypeChecker(), ts.SyntaxKind, ts.SymbolFlags);
@@ -524,6 +597,7 @@ if (ts.createSourceFile) {
       const source = await program.getSourceFile(path.join(root, file));
       inspect(file, source, SyntaxKind, (node, fn) => node.forEachChild(fn));
     }
+    await checkJsonFallbacks(snapshot.getProject(config).checker, SyntaxKind, NodeFlags);
     await checkRounding(snapshot.getProject(config).checker, SyntaxKind, SymbolFlags, NodeFlags);
     await checkPermissionAliases(snapshot.getProject(config).checker, SyntaxKind, SymbolFlags);
     await checkStatusComparisons(snapshot.getProject(config).checker, SyntaxKind, SymbolFlags);

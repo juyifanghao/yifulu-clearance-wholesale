@@ -1,3 +1,8 @@
+import type {
+  BuyerOrderLineResponseDTO, DeliveryResponseDTO, FinanceOrderLineResponseDTO,
+  FinanceOrderResponseDTO, RefundBudgetResponseDTO, TradeOrderResponseDTO,
+} from "../generated/contracts";
+
 import { centsToYuan } from "./money";
 import type { Order, OrderLineItem, OrderStatusCode } from "../types";
 import { formatBuyerContact } from "../utils/format";
@@ -89,14 +94,26 @@ export function shipmentStatusFields(order: Order, shipped: number, total: numbe
   return { statusCode, status: orderStatusLabel(statusCode) };
 }
 
+type RawTradeOrderLine = Partial<BuyerOrderLineResponseDTO & FinanceOrderLineResponseDTO> & { id?: string };
+export type RawTradeOrder = Partial<Omit<TradeOrderResponseDTO & FinanceOrderResponseDTO, "lines" | "delivery" | "refundBudget">> & {
+  lines?: RawTradeOrderLine[];
+  delivery?: Partial<DeliveryResponseDTO>;
+  refundBudget?: Partial<RefundBudgetResponseDTO>;
+  warehouse?: string;
+};
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 export const extractSnapshotFirstImage = (scene: string, snapshotRaw: unknown): string => {
   if (typeof snapshotRaw !== "string" || !snapshotRaw) return "";
   try {
-    const parsed = JSON.parse(snapshotRaw) as Record<string, any>;
+    const parsed: unknown = JSON.parse(snapshotRaw);
+    if (!isRecord(parsed)) return "";
     const rawImages =
       scene.toUpperCase() === "CLEARANCE" &&
-      parsed?.disclosure &&
-      typeof parsed.disclosure === "object"
+      isRecord(parsed.disclosure)
         ? parsed.disclosure.images
         : parsed?.images;
     if (Array.isArray(rawImages) && typeof rawImages[0] === "string") {
@@ -114,7 +131,7 @@ export interface MapTradeOrderOptions {
   resolveCachedThumb?: (orderId: string, evidenceId: string) => string | undefined;
 }
 
-export function mapTradeOrder(raw: any, { merchantName, existingOrder, resolveCachedThumb }: MapTradeOrderOptions = {}): Order {
+export function mapTradeOrder(raw: RawTradeOrder, { merchantName, existingOrder, resolveCachedThumb }: MapTradeOrderOptions = {}): Order {
   const state = String(raw?.state ?? "");
   const scene = String(raw?.scene ?? "WHOLESALE");
   const linesRaw = Array.isArray(raw?.lines) ? raw.lines : [];
@@ -126,7 +143,7 @@ export function mapTradeOrder(raw: any, { merchantName, existingOrder, resolveCa
     (existingOrder?.lines ?? []).map((l) => [l.id, l]),
   );
 
-  const orderLines: OrderLineItem[] = linesRaw.map((line: any) => {
+  const orderLines: OrderLineItem[] = linesRaw.map((line) => {
     const lineId = String(line?.lineId ?? line?.id ?? "");
     const prior = existingLineById.get(lineId);
     const snapImg = extractSnapshotFirstImage(scene, line?.disclosureSnapshot);
@@ -136,7 +153,7 @@ export function mapTradeOrder(raw: any, { merchantName, existingOrder, resolveCa
       stockId: String(line?.stockId ?? prior?.stockId ?? ""),
       title: String(line?.title ?? prior?.title ?? "订单商品"),
       quantity: Number(line?.quantity ?? 0),
-      fulfillmentMode: line?.fulfillmentMode ?? prior?.fulfillmentMode,
+      fulfillmentMode: (line?.fulfillmentMode ?? prior?.fulfillmentMode) as OrderLineItem["fulfillmentMode"],
       unshippedRefundedQty: Number(raw?.refundBudget?.unshippedRefundedQty?.[lineId] ?? 0),
       frozenUnshippedQty: Number(raw?.refundBudget?.frozenUnshippedQty?.[lineId] ?? 0),
       shipped: Number(shippedMap[lineId] ?? 0),

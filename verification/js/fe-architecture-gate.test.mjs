@@ -353,3 +353,74 @@ test("M06 rejects raw cent conversions and duplicate canonical declarations", t 
     assert.ok(result.output.includes(`${rule}: pages/form${i}.ts at offset`), result.output);
   });
 });
+
+test("M12/M13 allows generated DTOs, unknown, plain JSON reads and the degraded health probe", t => {
+  const result = runGate(t, {
+    "generated/contracts.ts": "export type DTO = { opaque: any };",
+    "services/apiBoundary.ts": "export const read = r => r.json().catch(() => null);",
+    "services/api.ts": `import type { DTO } from "../generated/contracts";
+      export const api = { async health(response: Response) {
+        if ((((response).status === 503))) { return (response).clone().json().catch(() => null); }
+        const raw: unknown = await response.json(); return raw as DTO;
+      } };`,
+  });
+  assert.equal(result.status, 0, result.output);
+});
+
+test("M12/M13 rejects handwritten any and duplicated JSON fallbacks", t => {
+  const files = {
+    "pages/Example.tsx": "export const f = (r: Response): any => r.json().catch(() => ({}));",
+    "services/api.ts": "export const api = { health(r: Response): any { return r.clone().json().catch(() => null); } };",
+    "domain/model.ts": "export type Row = Record<string, any>;",
+  };
+  const result = runGate(t, files);
+  assert.equal(result.status, 1, result.output);
+  for (const file of Object.keys(files)) assert.ok(result.output.includes("explicit any: " + file), result.output);
+  for (const file of ["services/api.ts", "pages/Example.tsx"])
+    assert.ok(result.output.includes("raw JSON response fallback: " + file), result.output);
+});
+
+test("M12 checks every explicit any position", t => {
+  const examples = ["x as any", "call<any>()", "type A = any[]", "interface X { a: any }",
+    "type F<T = any> = T", "function f(): any {}", "type R = Record<string, any>"];
+  const files = Object.fromEntries(examples.map((code, i) => [`pages/example${i}.ts`, `export {}; ${code}`]));
+  const result = runGate(t, files);
+  assert.equal(result.status, 1, result.output);
+  for (const file of Object.keys(files)) assert.ok(result.output.includes("explicit any: " + file), result.output);
+});
+
+test("M13 follows rejection handlers, try blocks and local promise aliases", t => {
+  const examples = [
+    "r.json().catch(() => ({}))",
+    'r["json"]()["catch"](() => ({}))',
+    "r.json().then(x => x, () => ({}))",
+    "r.json().then(undefined, () => ({}))",
+    "r.json().finally(() => {}).catch(() => ({}))",
+    "r.json().then(x => x).catch(() => ({}))",
+    "const p = r.json(); await p.catch(() => ({}))",
+    "const p = r.json(); const alias = p.finally(() => {}); alias.then(undefined, () => ({}))",
+    "try { await r.json(); } catch {}",
+  ];
+  const files = Object.fromEntries(examples.map((code, i) =>
+    [`services/read${i}.ts`, `export async function read(r: Response) { ${code} }`]));
+  files["services/api.ts"] = `export const api = { async health(r: Response) {
+    if (r.status === 503) return r.clone(1).json().catch(() => null);
+    else return r.clone().json().catch(() => null);
+  } };`;
+  const result = runGate(t, files);
+  assert.equal(result.status, 1, result.output);
+  for (const file of Object.keys(files)) assert.ok(result.output.includes("raw JSON response fallback: " + file), result.output);
+  assert.equal(result.output.split("raw JSON response fallback: services/api.ts at offset").length - 1, 2, result.output);
+});
+
+test("M13 leaves unrelated promises and uncaught JSON reads alone", t => {
+  const result = runGate(t, {
+    "services/read.ts": `export async function read(r: Response) {
+      const cycle = other; const other = cycle; cycle.catch(console.error);
+      const p = r.json(); p.then(x => x).finally(() => {});
+      { const p = Promise.resolve(1); await p.catch(() => 0); }
+      try { await Promise.resolve(); } catch { return await r.json(); }
+    }`,
+  });
+  assert.equal(result.status, 0, result.output);
+});

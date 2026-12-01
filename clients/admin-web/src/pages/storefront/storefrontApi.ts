@@ -1,4 +1,5 @@
-import { formatSurfaceError, resolveHttpErrorMessage } from "../../domain/errorCatalog";
+import { normalizePageResponse, unwrapJsonResponse } from "../../services/apiBoundary";
+import { formatSurfaceError } from "../../domain/errorCatalog";
 import { api, registerSessionResetListener } from "../../services/api";
 import type { CategoryOption, HealthStatus } from "../../types";
 import type { CommandName, CommandPayloads } from "../../generated/contracts";
@@ -96,9 +97,10 @@ async function rawRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
     headers,
     credentials: "include",
   });
-  const body = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    if (response.status === 401 && currentToken) {
+  return unwrapJsonResponse<T>(response, {
+    surface: "buyer",
+    onUnauthorized: () => {
+      if (!currentToken) return;
       pendingStorefrontCommandKeys.clear();
       api.clearSession();
       try {
@@ -107,17 +109,8 @@ async function rawRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
         // Ignore storage errors
       }
       window.dispatchEvent(new CustomEvent("market-auth-expired"));
-    }
-    const code = typeof body?.code === "string" ? body.code : "";
-    const message = resolveHttpErrorMessage({
-      code, status: response.status, rawMessage: body?.message, surface: "buyer",
-    });
-    const error = new Error(message) as Error & { code?: string; status?: number };
-    error.code = code;
-    error.status = response.status;
-    throw error;
-  }
-  return (body?.data ?? body) as T;
+    },
+  });
 }
 
 const pendingStorefrontCommandKeys = new Map<string, string>();
@@ -209,13 +202,10 @@ export const storefrontApi = {
       if (params.saleMode) qs.set("saleMode", params.saleMode);
       if (cursor) qs.set("cursor", cursor);
       const queryStr = qs.toString();
-      const page = await rawRequest<{
-        items: CatalogItem[];
-        nextCursor?: string | null;
-      }>(`/api/catalog${queryStr ? `?${queryStr}` : ""}`);
-      const batch = Array.isArray(page?.items) ? page.items : [];
-      items.push(...batch);
-      if (!page?.nextCursor) break;
+      const raw = await rawRequest<unknown>(`/api/catalog${queryStr ? `?${queryStr}` : ""}`);
+      const page = normalizePageResponse<CatalogItem>(raw);
+      items.push(...page.items);
+      if (!page.nextCursor) break;
       cursor = page.nextCursor;
     }
     rememberCatalogItems(items);
@@ -560,12 +550,10 @@ export const storefrontApi = {
       const qs = new URLSearchParams({ view, scope: "buyer" });
       if (state) qs.set("state", state);
       if (cursor) qs.set("cursor", cursor);
-      const page = await rawRequest<{ items: T[]; nextCursor?: string | null }>(
-        `/api/query?${qs.toString()}`,
-      );
-      const batch = Array.isArray(page?.items) ? page.items : [];
-      items.push(...batch);
-      if (!page?.nextCursor) break;
+      const raw = await rawRequest<unknown>(`/api/query?${qs.toString()}`);
+      const page = normalizePageResponse<T>(raw);
+      items.push(...page.items);
+      if (!page.nextCursor) break;
       cursor = page.nextCursor;
     }
     return items;

@@ -1,8 +1,24 @@
+import { isRecord, normalizePageResponse, unwrapJsonResponse } from "../../services/apiBoundary";
 import { centsToYuan } from "../../domain/money";
-import { buildSurfaceErrorDictionary, formatSurfaceError, resolveHttpErrorMessage } from "../../domain/errorCatalog";
-import { mapTradeOrder, shipmentStatusFields } from "../../domain/orderModel";
+import { buildSurfaceErrorDictionary, formatSurfaceError } from "../../domain/errorCatalog";
+import { type RawTradeOrder, mapTradeOrder, shipmentStatusFields } from "../../domain/orderModel";
 import type {
   ClearanceLotAssetLine,
+  CommandResponsesAfterSalesCase,
+  CommandResponsesAppointment,
+  CommandResponsesCategory,
+  CommandResponsesListing,
+  CommandResponsesRefundOrder,
+  CommandResponsesClearanceLot,
+  CommandResponsesInventoryItem,
+  CommandResponsesMixedBatchPolicy,
+  CommandResponsesPickupPoint,
+  CommandResponsesShipment,
+  CommandResponsesStorefront,
+  CommandResponsesWholesaleOffer,
+  EnrichedAFTER_SALESStaff,
+  EnrichedLISTINGSStaff,
+  FinanceOrderResponseDTO,
   CommandName,
   CommandPayloads,
   DeliveryMethod,
@@ -157,21 +173,11 @@ export async function merchantRequest<T>(
     headers,
     credentials: "include",
   });
-  const body = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    if (response.status === 401) {
-      clearExpiredSession();
-    }
-    const code = typeof body?.code === "string" ? body.code : "";
-    const message = resolveHttpErrorMessage({
-      code, status: response.status, rawMessage: body?.message, surface: "merchant",
-    });
-    const error = new Error(message) as Error & { code?: string; status?: number };
-    error.code = code || (response.status === 429 ? "RATE_LIMITED" : "");
-    error.status = response.status;
-    throw error;
-  }
-  return (body?.data ?? body) as T;
+  return unwrapJsonResponse<T>(response, {
+    surface: "merchant",
+    onUnauthorized: clearExpiredSession,
+    fallbackRateLimitCode: true,
+  });
 }
 
 export async function merchantCommandWithKey<
@@ -185,7 +191,7 @@ export async function merchantCommandWithKey<
   });
 }
 
-export async function merchantQueryPage<T = any>(params: {
+export async function merchantQueryPage<T = unknown>(params: {
   view: string;
   scope?: "platform" | "merchant" | "supplier" | "buyer";
   merchantId?: string;
@@ -206,16 +212,10 @@ export async function merchantQueryPage<T = any>(params: {
   if (params.orderId) qs.set("orderId", params.orderId);
   if (params.cursor) qs.set("cursor", params.cursor);
   if (params.enrich) qs.set("enrich", "true");
-  const raw = await merchantRequest<{
-    items?: T[];
-    nextCursor?: string | null;
-  }>(`/api/query?${qs.toString()}`, {
+  const raw = await merchantRequest<unknown>(`/api/query?${qs.toString()}`, {
     signal: params.signal,
   });
-  return {
-    items: Array.isArray(raw?.items) ? raw.items : [],
-    nextCursor: raw?.nextCursor ? String(raw.nextCursor) : null,
-  };
+  return normalizePageResponse<T>(raw);
 }
 
 let cachedResolvedMerchantId = "";
@@ -455,6 +455,10 @@ export interface PickupCodeLookupPreview {
   willCompleteOrder: boolean;
 }
 
+type RawPickupCodeLookupResponse = Partial<Omit<PickupCodeLookupPreview, "lines">> & {
+  lines?: Partial<PickupCodeLookupLine>[];
+};
+
 export interface AfterSalesTimelineEntry {
   occurredAt: string;
   actorId: string;
@@ -513,7 +517,7 @@ const mapListingStatus = (rawState: unknown): ProductStatus => {
   return "PENDING_REVIEW";
 };
 
-const normalizeWholesaleDetail = (raw: any): MerchantWholesaleDetail => {
+const normalizeWholesaleDetail = (raw: CommandResponsesWholesaleOffer): MerchantWholesaleDetail => {
   const specs: Record<string, string> = {};
   if (raw?.specs && typeof raw.specs === "object") {
     for (const [key, val] of Object.entries(raw.specs)) {
@@ -541,7 +545,7 @@ const normalizeWholesaleDetail = (raw: any): MerchantWholesaleDetail => {
     minOrderQty: Number(raw?.minOrderQty ?? 1),
     purchaseStep: Number(raw?.purchaseStep ?? 1),
     tiers: Array.isArray(raw?.tiers)
-      ? raw.tiers.map((tier: any) => ({
+      ? raw.tiers.map((tier) => ({
           threshold: Number(tier.threshold ?? 1),
           unitPriceCents: Number(tier.unitPriceCents ?? 0),
         }))
@@ -577,7 +581,7 @@ export async function loadMerchantWholesaleCatalog(
     return { items: [], details, inventoryKnownIds, nextCursor: null };
   }
   const canReadInv = options?.canReadInventory !== false;
-  const page = await merchantQueryPage<any>({
+  const page = await merchantQueryPage<EnrichedLISTINGSStaff>({
     view: "listings",
     scope: "merchant",
     merchantId,
@@ -590,7 +594,7 @@ export async function loadMerchantWholesaleCatalog(
     if (String(listing?.scene ?? "").toUpperCase() !== "WHOLESALE") return;
     const rawDetail = listing?._detail;
     if (!rawDetail) return;
-    const detail = normalizeWholesaleDetail(rawDetail);
+    const detail = normalizeWholesaleDetail(rawDetail as CommandResponsesWholesaleOffer);
     const offerId = detail.id || String(listing.targetId ?? listing.id ?? "");
     if (offerId) details.set(offerId, detail);
 
@@ -625,7 +629,8 @@ export async function loadMerchantWholesaleCatalog(
         : firstImage
           ? api.getCachedEvidenceUrl(firstImage)
           : undefined;
-    const rawUpdated = String(listing.publishedAt ?? rawDetail?.updatedAt ?? "");
+    const detailUpdatedAt = isRecord(rawDetail) ? rawDetail.updatedAt : undefined;
+    const rawUpdated = String(listing.publishedAt ?? detailUpdatedAt ?? "");
     const sellerTypeRaw = listing?._sellerType;
     const sellerType =
       sellerTypeRaw === "SELF_OPERATED" ||
@@ -743,7 +748,7 @@ export async function loadMerchantOfferDetail(
   signal?: AbortSignal,
 ): Promise<MerchantWholesaleDetail | null> {
   if (!api.isLive() || !offerId) return null;
-  const raw = await merchantRequest<any>(
+  const raw = await merchantRequest<CommandResponsesWholesaleOffer>(
     `/api/resources/offers/${encodeURIComponent(offerId)}`,
     { signal },
   ).catch((err) => {
@@ -779,7 +784,7 @@ export async function loadMerchantMixedPolicies(
     ];
   }
   if (!merchantId) return [];
-  const page = await merchantQueryPage<any>({
+  const page = await merchantQueryPage<CommandResponsesMixedBatchPolicy>({
     view: "mixed",
     scope: "merchant",
     merchantId,
@@ -804,7 +809,7 @@ export async function createMerchantMixedPolicy(
   payload: CommandPayloads["wholesale.mixed"],
 ): Promise<MerchantMixedPolicy> {
   const raw = await withMerchantError(() =>
-    api.runCommand<"wholesale.mixed", any>("wholesale.mixed", payload),
+    api.runCommand<"wholesale.mixed", CommandResponsesMixedBatchPolicy>("wholesale.mixed", payload),
   );
   return {
     id: String(raw?.id ?? `mix_${Date.now()}`),
@@ -825,7 +830,7 @@ export async function reviseMerchantWholesale(
   payload: CommandPayloads["wholesale.revise"],
 ): Promise<MerchantWholesaleDetail> {
   const raw = await withMerchantError(() =>
-    api.runCommand<"wholesale.revise", any>("wholesale.revise", payload),
+    api.runCommand<"wholesale.revise", CommandResponsesWholesaleOffer>("wholesale.revise", payload),
   );
   return normalizeWholesaleDetail(raw);
 }
@@ -848,7 +853,7 @@ export async function loadSceneCategories(
           { code: "DISPLAY", name: "展示陈列", scenes: ["CLEARANCE"] },
         ];
   }
-  const items = await merchantRequest<CategoryOption[]>(
+  const items = await merchantRequest<Array<CommandResponsesCategory & Pick<CategoryOption, "scenes">>>(
     `/api/categories?scene=${encodeURIComponent(scene)}`,
     { signal },
   );
@@ -858,7 +863,7 @@ export async function loadSceneCategories(
 export async function loadInventoryItem(
   stockId: string,
 ): Promise<InventorySnapshot> {
-  const raw = await api.resource<any>("inventory", stockId);
+  const raw = await api.resource<CommandResponsesInventoryItem>("inventory", stockId);
   return {
     id: String(raw.id ?? stockId),
     version: Number(raw.version ?? 0),
@@ -874,7 +879,7 @@ export async function loadInventoryItem(
 export async function createWholesaleOffer(
   payload: CommandPayloads["wholesale.create"],
 ) {
-  return withMerchantError(() => api.runCommand("wholesale.create", payload));
+  return withMerchantError(() => api.runCommand<"wholesale.create", CommandResponsesWholesaleOffer>("wholesale.create", payload));
 }
 
 export async function createWholesaleOfferWithKey(
@@ -882,7 +887,7 @@ export async function createWholesaleOfferWithKey(
   idempotencyKey: string,
 ) {
   return withMerchantError(() =>
-    merchantCommandWithKey("wholesale.create", payload, idempotencyKey),
+    merchantCommandWithKey<"wholesale.create", CommandResponsesWholesaleOffer>("wholesale.create", payload, idempotencyKey),
   );
 }
 
@@ -890,7 +895,7 @@ export async function adjustMerchantStock(
   payload: CommandPayloads["inventory.adjust"],
 ): Promise<InventorySnapshot> {
   const raw = await withMerchantError(() =>
-    api.runCommand<"inventory.adjust", any>("inventory.adjust", payload),
+    api.runCommand<"inventory.adjust", CommandResponsesInventoryItem>("inventory.adjust", payload),
   );
   return {
     id: String(raw?.id ?? payload.stockId),
@@ -906,7 +911,7 @@ export async function adjustMerchantStock(
 
 export async function resubmitMerchantListing(listingId: string) {
   return withMerchantError(() =>
-    api.runCommand("listing.resubmit", { listingId }),
+    api.runCommand<"listing.resubmit", CommandResponsesListing>("listing.resubmit", { listingId }),
   );
 }
 
@@ -915,7 +920,7 @@ export async function suspendMerchantListing(
   reason: string,
 ) {
   return withMerchantError(() =>
-    api.runCommand("listing.suspend", { listingId, reason }),
+    api.runCommand<"listing.suspend", CommandResponsesListing>("listing.suspend", { listingId, reason }),
   );
 }
 
@@ -931,7 +936,7 @@ export async function loadMerchantClearanceLotsPage(
     return { items: [], nextCursor: null };
   }
   const canReadInventory = options?.canReadInventory !== false;
-  const page = await merchantQueryPage<any>({
+  const page = await merchantQueryPage<EnrichedLISTINGSStaff>({
     view: "listings",
     scope: "merchant",
     merchantId,
@@ -942,16 +947,16 @@ export async function loadMerchantClearanceLotsPage(
   const items: ClearanceLotRecord[] = [];
   for (const listing of page.items) {
     if (String(listing?.scene ?? "").toUpperCase() !== "CLEARANCE") continue;
-    const lot = listing?._detail;
+    const lot = listing?._detail as CommandResponsesClearanceLot | null | undefined;
     if (!lot) continue;
     const targetId = String(listing.targetId ?? listing.id ?? "");
     const stockId = String(listing.stockId ?? targetId);
     const inventory = canReadInventory ? (listing?._inventory ?? null) : null;
-    const hasInventory = Boolean(canReadInventory && inventory != null);
+    const hasInventory = canReadInventory && inventory != null;
     const saleMode: "PIECE" | "TAKE_ALL" =
       lot.saleMode === "TAKE_ALL" ? "TAKE_ALL" : "PIECE";
     const assets: ClearanceLotAssetLine[] = Array.isArray(lot.assets)
-      ? lot.assets.map((asset: any) => ({
+      ? lot.assets.map((asset) => ({
           assetRef: String(asset.assetRef ?? ""),
           name: String(asset.name ?? ""),
           quantity: Number(asset.quantity ?? 1),
@@ -1056,13 +1061,13 @@ export async function loadMerchantClearanceLots(
 export async function createClearanceLot(
   payload: CommandPayloads["clearance.create"],
 ) {
-  return withMerchantError(() => api.runCommand("clearance.create", payload));
+  return withMerchantError(() => api.runCommand<"clearance.create", CommandResponsesClearanceLot>("clearance.create", payload));
 }
 
 export async function reviseClearanceLot(
   payload: CommandPayloads["clearance.revise"],
 ) {
-  return withMerchantError(() => api.runCommand("clearance.revise", payload));
+  return withMerchantError(() => api.runCommand<"clearance.revise", CommandResponsesClearanceLot>("clearance.revise", payload));
 }
 
 export async function loadMerchantStorefront(
@@ -1088,22 +1093,22 @@ export async function loadMerchantStorefront(
   }
   try {
     const publicShop = await merchantRequest<
-      ShopInfo & { sellerType?: string }
+      ShopInfo | null
     >(`/api/shops/${encodeURIComponent(merchantId)}`, {
       signal: options?.signal,
     });
     return {
-      merchantId: String(publicShop.merchantId || merchantId),
+      merchantId: String(publicShop?.merchantId || merchantId),
       sellerType: normalizeSellerType(
-        publicShop.sellerType ?? fallbackSellerType,
+        publicShop?.sellerType ?? fallbackSellerType,
       ),
-      shopName: String(publicShop.shopName || fallbackName),
-      logoRef: String(publicShop.logoRef ?? ""),
-      intro: String(publicShop.intro ?? ""),
-      servicePhone: String(publicShop.servicePhone ?? ""),
-      pickupAddress: String(publicShop.pickupAddress ?? ""),
-      categories: Array.isArray(publicShop.categories)
-        ? publicShop.categories.map(String)
+      shopName: String(publicShop?.shopName || fallbackName),
+      logoRef: String(publicShop?.logoRef ?? ""),
+      intro: String(publicShop?.intro ?? ""),
+      servicePhone: String(publicShop?.servicePhone ?? ""),
+      pickupAddress: String(publicShop?.pickupAddress ?? ""),
+      categories: Array.isArray(publicShop?.categories)
+        ? publicShop?.categories.map(String)
         : [],
     };
   } catch (error) {
@@ -1128,7 +1133,7 @@ export async function loadMerchantStorefront(
         categories: [],
       };
     }
-    const sf = await merchantRequest<any>(
+    const sf = await merchantRequest<CommandResponsesStorefront>(
       `/api/resources/storefronts/${encodeURIComponent(merchantId)}`,
       { signal: options?.signal },
     );
@@ -1149,7 +1154,7 @@ export async function saveMerchantStorefront(
   payload: CommandPayloads["merchant.storefront"],
 ) {
   return withMerchantError(() =>
-    api.runCommand("merchant.storefront", payload),
+    api.runCommand<"merchant.storefront", CommandResponsesStorefront>("merchant.storefront", payload),
   );
 }
 
@@ -1183,7 +1188,7 @@ export async function loadMerchantPickupPoints(
       },
     ];
   }
-  const page = await merchantQueryPage<any>({
+  const page = await merchantQueryPage<CommandResponsesPickupPoint>({
     view: "pickupPoints",
     scope: "merchant",
     merchantId,
@@ -1206,7 +1211,7 @@ export async function createMerchantPickupPoint(
   payload: CommandPayloads["merchant.pickupPointCreate"],
 ): Promise<PickupPointItem> {
   const raw = await withMerchantError(() =>
-    api.runCommand<"merchant.pickupPointCreate", any>(
+    api.runCommand<"merchant.pickupPointCreate", CommandResponsesPickupPoint>(
       "merchant.pickupPointCreate",
       payload,
     ),
@@ -1228,7 +1233,7 @@ export async function updateMerchantPickupPoint(
   payload: CommandPayloads["merchant.pickupPointUpdate"],
 ): Promise<PickupPointItem> {
   const raw = await withMerchantError(() =>
-    api.runCommand<"merchant.pickupPointUpdate", any>(
+    api.runCommand<"merchant.pickupPointUpdate", CommandResponsesPickupPoint>(
       "merchant.pickupPointUpdate",
       payload,
     ),
@@ -1247,7 +1252,7 @@ export async function updateMerchantPickupPoint(
 }
 
 const mapMerchantShipment = (
-  raw: any,
+  raw: CommandResponsesShipment,
   fallbackMerchantId = "",
 ): MerchantShipment => ({
   id: String(raw?.id ?? ""),
@@ -1286,7 +1291,7 @@ export async function loadMerchantShipmentsPage(
   if (!api.isLive() || !merchantId) {
     return { items: [], nextCursor: null };
   }
-  const page = await merchantQueryPage<any>({
+  const page = await merchantQueryPage<CommandResponsesShipment>({
     view: "shipments",
     scope: "merchant",
     merchantId,
@@ -1307,7 +1312,7 @@ export async function loadMerchantShipments(
 }
 
 export function mapTradeOrderToOrder(
-  raw: any,
+  raw: RawTradeOrder,
   existingOrder?: Order,
   fallbackMerchantName = "当前商家",
 ): Order {
@@ -1320,7 +1325,7 @@ export async function loadMerchantOrderById(
   fallbackMerchantName?: string,
   signal?: AbortSignal,
 ): Promise<Order> {
-  const raw = await merchantRequest<any>(
+  const raw = await merchantRequest<FinanceOrderResponseDTO>(
     `/api/resources/orders/${encodeURIComponent(orderId)}`,
     { signal },
   );
@@ -1339,7 +1344,7 @@ export async function loadMerchantOrdersPage(
   if (!api.isLive() || !merchantId) {
     return { items: [], nextCursor: null };
   }
-  const page = await merchantQueryPage<any>({
+  const page = await merchantQueryPage<FinanceOrderResponseDTO>({
     view: "orders",
     scope: "merchant",
     merchantId,
@@ -1390,7 +1395,7 @@ export async function shipMerchantOrder(
     };
   }
   await withMerchantError(() =>
-    api.runCommand("shipment.create", {
+    api.runCommand<"shipment.create", CommandResponsesShipment>("shipment.create", {
       orderId: order.id,
       quantities: payload.quantities,
       carrier: payload.carrier,
@@ -1413,7 +1418,7 @@ export async function correctMerchantShipmentTracking(payload: {
   const resolvedCode =
     payload.carrierCode ?? resolveCarrierCode(payload.carrier);
   const raw = await withMerchantError(() =>
-    api.runCommand<"shipment.correctTracking", any>(
+    api.runCommand<"shipment.correctTracking", CommandResponsesShipment>(
       "shipment.correctTracking",
       {
         shipmentId: payload.shipmentId,
@@ -1479,7 +1484,7 @@ export async function lookupPickupCode(
       willCompleteOrder: willComplete,
     };
   }
-  const raw = await merchantRequest<any>("/api/pickup-code/lookup", {
+  const raw = await merchantRequest<RawPickupCodeLookupResponse>("/api/pickup-code/lookup", {
     method: "POST",
     body: JSON.stringify({ merchantId, code: trimmed }),
   });
@@ -1492,7 +1497,7 @@ export async function lookupPickupCode(
     pickupLocation: String(raw?.pickupLocation ?? ""),
     pickupExpiresAt: String(raw?.pickupExpiresAt ?? ""),
     lines: Array.isArray(raw?.lines)
-      ? raw.lines.map((line: any) => ({
+      ? raw.lines.map((line) => ({
           lineId: String(line?.lineId ?? ""),
           title: String(line?.title ?? "自提商品"),
           shipmentQty: Number(line?.shipmentQty ?? 0),
@@ -1509,7 +1514,7 @@ export async function verifyMerchantPickupCode(
   code: string,
 ): Promise<MerchantShipment> {
   const raw = await withMerchantError(() =>
-    api.runCommand<"shipment.pickup", any>("shipment.pickup", {
+    api.runCommand<"shipment.pickup", CommandResponsesShipment>("shipment.pickup", {
       shipmentId,
       code: code.trim(),
     }),
@@ -1592,7 +1597,7 @@ export async function loadMerchantDispatchesPage(
 }
 
 const mapEnrichedAfterSales = (
-  raw: any,
+  raw: EnrichedAFTER_SALESStaff,
   fallbackMerchantId: string,
 ): MerchantAfterSalesDetail => {
   const order = raw?._order ?? null;
@@ -1621,12 +1626,12 @@ const mapEnrichedAfterSales = (
   const orderLines = Array.isArray(order?.lines) ? order.lines : [];
   const orderLinesSummary =
     orderLines
-      .map((line: any) => {
-        const lineId = String(line.lineId ?? line.id ?? "");
+      .map((line) => {
+        const lineId = String(line?.lineId ?? (isRecord(line) ? line.id : undefined) ?? "");
         const requestedQty = quantities[lineId];
         return requestedQty
-          ? `${String(line.title ?? "商品")} × ${requestedQty}`
-          : `${String(line.title ?? "商品")} × ${Number(line.quantity ?? 1)}`;
+          ? `${String(line?.title ?? "商品")} × ${requestedQty}`
+          : `${String(line?.title ?? "商品")} × ${Number(line?.quantity ?? 1)}`;
       })
       .join("、") || "订单商品";
   const ownerIdStr = String(raw?.ownerId ?? "");
@@ -1663,7 +1668,7 @@ const mapEnrichedAfterSales = (
     createdAt: String(raw?.createdAt ?? ""),
     reviewDeadline: String(raw?.reviewDeadline ?? ""),
     timeline: Array.isArray(raw?.timeline)
-      ? raw.timeline.map((entry: any) => ({
+      ? raw.timeline.map((entry) => ({
           occurredAt: String(entry.occurredAt ?? ""),
           actorId: String(entry.actorId ?? ""),
           actorRole: String(entry.actorRole ?? ""),
@@ -1689,7 +1694,7 @@ export async function loadMerchantAfterSales(
   if (!api.isLive() || !merchantId) {
     return { items: [], nextCursor: null };
   }
-  const page = await merchantQueryPage<any>({
+  const page = await merchantQueryPage<EnrichedAFTER_SALESStaff>({
     view: "aftersales",
     scope: "merchant",
     merchantId,
@@ -1713,23 +1718,23 @@ export async function loadMerchantAfterSalesDetails(
 export async function reviewMerchantAfterSales(
   payload: CommandPayloads["aftersales.review"],
 ) {
-  return withMerchantError(() => api.runCommand("aftersales.review", payload));
+  return withMerchantError(() => api.runCommand<"aftersales.review", CommandResponsesAfterSalesCase>("aftersales.review", payload));
 }
 
 export async function inspectMerchantReturn(
   payload: CommandPayloads["aftersales.inspect"],
 ) {
-  return withMerchantError(() => api.runCommand("aftersales.inspect", payload));
+  return withMerchantError(() => api.runCommand<"aftersales.inspect", CommandResponsesAfterSalesCase>("aftersales.inspect", payload));
 }
 
 export async function requestMerchantRefund(afterSalesId: string) {
   return withMerchantError(() =>
-    api.runCommand("refund.request", { afterSalesId }),
+    api.runCommand<"refund.request", CommandResponsesRefundOrder>("refund.request", { afterSalesId }),
   );
 }
 
 const mapAppointmentRecord = (
-  raw: any,
+  raw: CommandResponsesAppointment,
   fallbackMerchantId: string,
   lotTitleMap?: Map<string, string>,
 ): MerchantAppointmentItem => {
@@ -1803,7 +1808,7 @@ export async function loadMerchantAppointments(
     };
   }
   if (!merchantId) return { items: [], nextCursor: null };
-  const page = await merchantQueryPage<any>({
+  const page = await merchantQueryPage<CommandResponsesAppointment>({
     view: "appointments",
     scope: "merchant",
     merchantId,
@@ -1822,7 +1827,7 @@ export async function loadMerchantAppointments(
   if (missingLotIds.length > 0) {
     await Promise.all(
       missingLotIds.map(async (lotId) => {
-        const lot = await merchantRequest<any>(
+        const lot = await merchantRequest<CommandResponsesClearanceLot>(
           `/api/resources/lots/${encodeURIComponent(lotId)}`,
           { signal: options?.signal },
         ).catch((err) => {
@@ -1849,7 +1854,7 @@ export async function replyMerchantAppointment(
   lotTitleMap?: Map<string, string>,
 ): Promise<MerchantAppointmentItem> {
   const raw = await withMerchantError(() =>
-    api.runCommand<"appointment.reply", any>("appointment.reply", payload),
+    api.runCommand<"appointment.reply", CommandResponsesAppointment>("appointment.reply", payload),
   );
   return mapAppointmentRecord(raw, String(raw?.merchantId ?? ""), lotTitleMap);
 }

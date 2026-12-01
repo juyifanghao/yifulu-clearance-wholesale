@@ -1,3 +1,4 @@
+import type { CommandResponsesClearanceLot, CommandResponsesWholesaleOffer } from "../generated/contracts";
 import { formatMoneyFromCents, parseYuanToCents } from "../domain/money";
 import { type AccessContext, ANONYMOUS_ACCESS, hasPermission } from "../domain/accessControl";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
@@ -1709,7 +1710,7 @@ export function ProductEditor({
       setBusy(true);
       try {
         const evidence = await api.uploadEvidence(imageFile);
-        let created: any;
+        let created: CommandResponsesClearanceLot | CommandResponsesWholesaleOffer;
         if (mode === "clearance") {
           const conditionCode =
             (
