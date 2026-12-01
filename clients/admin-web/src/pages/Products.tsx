@@ -1,3 +1,4 @@
+import { formatMoneyFromCents, parseYuanToCents } from "../domain/money";
 import { type AccessContext, ANONYMOUS_ACCESS, hasPermission } from "../domain/accessControl";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { productStatusLabel } from "../constants/domainLabels";
@@ -937,7 +938,7 @@ export function ProductPage({
                   <dd>
                     {detailProduct.deliveryFeeCents === 0
                       ? "包邮 / 自提免运费"
-                      : money(detailProduct.deliveryFeeCents / 100)}
+                      : formatMoneyFromCents(detailProduct.deliveryFeeCents)}
                   </dd>
                 </div>
               )}
@@ -1678,15 +1679,16 @@ export function ProductEditor({
   const [busy, setBusy] = useState(false);
   const [liveError, setLiveError] = useState("");
   const [saved, setSaved] = useState(false);
+  const priceCents = parseYuanToCents(price);
   const fieldError = !title.trim()
     ? "请先填写商品名称"
-    : !price || Number(price) <= 0
+    : priceCents === null || priceCents <= 0
       ? "请填写有效价格"
       : !stock || Number(stock) <= 0
         ? "请填写库存"
         : "";
   const submit = async () => {
-    if (fieldError) {
+    if (fieldError || priceCents === null) {
       setSaved(false);
       return;
     }
@@ -1707,7 +1709,6 @@ export function ProductEditor({
       setBusy(true);
       try {
         const evidence = await api.uploadEvidence(imageFile);
-        const priceCents = Math.round(Number(price) * 100);
         let created: any;
         if (mode === "clearance") {
           const conditionCode =

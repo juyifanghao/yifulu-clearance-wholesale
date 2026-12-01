@@ -1,6 +1,7 @@
+import { centsToYuan } from "./money";
 import type { Order, OrderLineItem, OrderStatusCode } from "../types";
 import { formatBuyerContact } from "../utils/format";
-import { formatShanghaiDateTime } from "../constants/domainLabels";
+import { formatShanghaiDateTime } from "./dateTime";
 
 export type { OrderStatusCode } from "../types";
 
@@ -140,7 +141,7 @@ export function mapTradeOrder(raw: any, { merchantName, existingOrder, resolveCa
       frozenUnshippedQty: Number(raw?.refundBudget?.frozenUnshippedQty?.[lineId] ?? 0),
       shipped: Number(shippedMap[lineId] ?? 0),
       received: Number(receivedMap[lineId] ?? 0),
-      amount: Number(line?.goodsCents ?? 0) / 100,
+      amount: centsToYuan(line?.goodsCents),
       imageUrl: prior?.imageUrl,
       evidenceId: snapImg || prior?.evidenceId || undefined,
     };
@@ -174,7 +175,7 @@ export function mapTradeOrder(raw: any, { merchantName, existingOrder, resolveCa
       orderLines.map((l) => `${l.title} × ${l.quantity}`).join("、") ||
       existingOrder?.item ||
       "订单商品",
-    amount: Number(raw?.totalCents ?? 0) / 100,
+    amount: centsToYuan(raw?.totalCents),
     statusCode,
     status: orderStatusLabel(statusCode),
     createdAt:

@@ -1,16 +1,11 @@
+import { formatMoneyYuan as price } from "../../domain/money";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useOverlayLayer } from "../../components/Overlays";
 import { EmptyState, Icon } from "../../components/ui";
 import type { Product, WaybillIssueResult } from "../../types";
 import { copyTextToClipboard } from "../../utils/clipboard";
 
-export { copyTextToClipboard };
-
-export const price = (value: number) =>
-  `¥${value.toLocaleString("zh-CN", {
-    minimumFractionDigits: value < 10 && value % 1 !== 0 ? 2 : 0,
-    maximumFractionDigits: 2,
-  })}`;
+export { copyTextToClipboard, price };
 
 export const priceRange = (product: Product) => {
   if (!product.tiers?.length) return price(product.price);
@@ -252,12 +247,7 @@ export function SupplierTableSkeleton({ rows = 6 }: { rows?: number }) {
   );
 }
 
-export const formatDateTimeInput = (date: Date) => {
-  const offset = date.getTimezoneOffset();
-  return new Date(date.getTime() - offset * 60_000)
-    .toISOString()
-    .slice(0, 16);
-};
+export { formatDateTimeInput } from "../../domain/dateTime";
 
 interface ParsedWaybillLabel {
   sandbox?: boolean;

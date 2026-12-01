@@ -11,6 +11,7 @@
     "test:access-control": "node --test ../../verification/js/fe-access-control.test.mjs",
     "test:error-catalog": "node --test ../../verification/js/fe-error-catalog.test.mjs",
     "test:order-model": "node --test ../../verification/js/fe-order-model.test.mjs",
+    "test:money-datetime": "node --test ../../verification/js/fe-money-datetime.test.mjs",
     "test:finance": "node scripts/verify-finance.mjs",
     "preview": "vite preview"
   },

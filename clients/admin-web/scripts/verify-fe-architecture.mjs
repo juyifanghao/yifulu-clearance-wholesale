@@ -340,10 +340,109 @@ async function checkPermissionAliases(checker, kind, symbolFlags) {
   }
 }
 
+const moneyDeclarations = new Set(["centsToYuan", "parseYuanToCents", "parseOptionalYuanToCents",
+  "multiplyYuanQtyToCents", "centsToYuanInput", "centsToCompactYuanInput", "formatMoneyFromCents",
+  "formatMoneyYuan", "formatCompactMoneyYuan", "formatStorefrontYuan", "splitPricePartsFromCents"]);
+const dateTimeDeclarations = new Set(["toLocalDateTimeInputValue", "formatDateTimeInput",
+  "formatShanghaiDateTime", "parseShanghaiInputTime", "formatShanghaiDate", "SHANGHAI_TIME_ZONE", "SHANGHAI_OFFSET_MS"]);
+
+const roundingCandidates = [];
+
+function inspectMoneyDateTime(file, node, kind, walk) {
+  if ([kind.FunctionDeclaration, kind.FunctionExpression, kind.VariableDeclaration, kind.MethodDeclaration,
+    kind.PropertyDeclaration, kind.PropertyAssignment].includes(node.kind)) {
+    const name = staticPropertyName(node.name, kind);
+    if ((file !== "domain/money.ts" && moneyDeclarations.has(name)) ||
+        (file !== "domain/dateTime.ts" && dateTimeDeclarations.has(name))) {
+      violations.add(`duplicate ${name}: ${file} at offset ${node.pos}`);
+    }
+  }
+
+  if (file === "domain/money.ts" || node.kind !== kind.CallExpression) return;
+  const argument = unwrap(node.arguments?.[0], kind);
+  if (argument?.kind === kind.BinaryExpression || argument?.kind === kind.PrefixUnaryExpression) {
+    roundingCandidates.push({ file, node, argument, walk });
+  }
+}
+
+async function checkRounding(checker, kind, symbolFlags, nodeFlags) {
+  // Resolve only immutable bindings. Imports can point through several re-exports.
+  async function valueOf(source, seen = new Set()) {
+    const node = unwrap(source, kind);
+    if (!node) return undefined;
+    if (node.kind === kind.NumericLiteral) return Number(node.text);
+    if (node.kind === kind.PrefixUnaryExpression && [kind.PlusToken, kind.MinusToken].includes(node.operator)) {
+      const operand = await valueOf(node.operand, seen);
+      if (typeof operand === "number") return node.operator === kind.MinusToken ? -operand : operand;
+      return undefined;
+    }
+
+    const member = extractMember(node, kind);
+    if (member?.name === "round" && await valueOf(member.receiver, seen) === Math) return Math.round;
+    if (member?.name === "Math" && await valueOf(member.receiver, seen) === globalThis) return Math;
+    const name = member ? node.name ?? node.argumentExpression : node;
+    if (!member && node.kind !== kind.Identifier) return undefined;
+    let symbol = await checker.getSymbolAtLocation(name);
+    if (symbol && (symbol.flags & symbolFlags.Alias)) symbol = await checker.getAliasedSymbol(symbol);
+    if (!symbol || seen.has(symbol)) return undefined;
+    seen.add(symbol);
+
+    if (symbol.name === "globalThis" && !symbol.declarations?.length) return globalThis;
+    const decls = await declarations(symbol);
+    if (symbol.name === "Math" && decls.some(decl => decl?.kind === kind.VariableDeclaration &&
+        path.basename(decl.getSourceFile().fileName) === "lib.es5.d.ts")) return Math;
+    const binding = decls.find(decl => decl?.kind === kind.BindingElement || decl?.kind === kind.VariableDeclaration);
+    const variable = binding?.kind === kind.BindingElement ? binding.parent?.parent : binding;
+    if (!(variable?.parent?.flags & nodeFlags.Const)) return undefined;
+    const value = await valueOf(variable.initializer, seen);
+    if (variable === binding) return value;
+    const property = staticPropertyName(binding.propertyName ?? binding.name, kind);
+    if (property === "round" && value === Math) return Math.round;
+    if (property === "Math" && value === globalThis) return Math;
+    return undefined;
+  }
+
+  function containsDivision(node, walk) {
+    if (!node) return false;
+    if (node.kind === kind.BinaryExpression && node.operatorToken?.kind === kind.SlashToken) return true;
+    let found = false;
+    walk(node, child => { if (!found) found = containsDivision(child, walk); });
+    return found;
+  }
+
+  async function hasConversion(source, walk) {
+    const node = unwrap(source, kind);
+    if (node?.kind === kind.PrefixUnaryExpression && [kind.PlusToken, kind.MinusToken].includes(node.operator)) {
+      return hasConversion(node.operand, walk);
+    }
+    if (node?.kind !== kind.BinaryExpression) return false;
+    const operator = node.operatorToken?.kind;
+    if (operator === kind.SlashToken) {
+      const divisor = await valueOf(node.right);
+      return typeof divisor === "number" && Math.abs(divisor) === 0.01;
+    }
+    if (operator === kind.AsteriskToken) {
+      if (containsDivision(node, walk)) return false;
+      for (const operand of [node.left, node.right]) {
+        const factor = await valueOf(operand);
+        if (typeof factor === "number" && Math.abs(factor) === 100) return true;
+      }
+    } else if (operator !== kind.PlusToken && operator !== kind.MinusToken) return false;
+    return await hasConversion(node.left, walk) || hasConversion(node.right, walk);
+  }
+
+  for (const { file, node, argument, walk } of roundingCandidates) {
+    if (await valueOf(node.expression) === Math.round && await hasConversion(argument, walk)) {
+      violations.add(`raw yuan-to-cents rounding: ${file} at offset ${node.pos}`);
+    }
+  }
+}
+
 function inspect(file, source, kind, walk) {
   const ancestors = [];
   const checkDictionaries = /^(services|pages)\//.test(file);
   function visit(node) {
+    inspectMoneyDateTime(file, node, kind, walk);
     if (file !== "domain/accessControl.ts") inspectAccess(file, node, kind);
     if (checkDictionaries && [kind.ObjectLiteralExpression, kind.NewExpression, kind.CallExpression].includes(node.kind)) {
       const keys = dictionaryKeys(node, kind, (key, value) => key?.includes("_") &&
@@ -405,11 +504,12 @@ if (ts.createSourceFile) {
     const source = program.getSourceFile(path.join(root, file));
     inspect(file, source, ts.SyntaxKind, ts.forEachChild);
   }
+  await checkRounding(program.getTypeChecker(), ts.SyntaxKind, ts.SymbolFlags, ts.NodeFlags);
   await checkPermissionAliases(program.getTypeChecker(), ts.SyntaxKind, ts.SymbolFlags);
   await checkStatusComparisons(program.getTypeChecker(), ts.SyntaxKind, ts.SymbolFlags);
 } else {
   const { API, SymbolFlags } = await import("typescript/unstable/async");
-  const { SyntaxKind } = await import("typescript/unstable/ast");
+  const { SyntaxKind, NodeFlags } = await import("typescript/unstable/ast");
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), "fe-arch-config-"));
   const config = path.join(temp, "tsconfig.json");
   const api = new API();
@@ -424,6 +524,7 @@ if (ts.createSourceFile) {
       const source = await program.getSourceFile(path.join(root, file));
       inspect(file, source, SyntaxKind, (node, fn) => node.forEachChild(fn));
     }
+    await checkRounding(snapshot.getProject(config).checker, SyntaxKind, SymbolFlags, NodeFlags);
     await checkPermissionAliases(snapshot.getProject(config).checker, SyntaxKind, SymbolFlags);
     await checkStatusComparisons(snapshot.getProject(config).checker, SyntaxKind, SymbolFlags);
   } finally {

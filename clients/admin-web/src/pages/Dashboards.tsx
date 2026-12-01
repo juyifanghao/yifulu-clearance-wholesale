@@ -1,3 +1,4 @@
+import { centsToYuan, formatMoneyFromCents } from "../domain/money";
 import { type AccessContext, ANONYMOUS_ACCESS, hasPermission } from "../domain/accessControl";
 import {
   isOrderPendingPayment,
@@ -198,7 +199,7 @@ export function PlatformDashboard({
     && summary.paidGmvCents != null : hasPermission(access, "platform.reconciliation.read");
   const paidOrders = orders.filter(isPaidOrder);
   const paidOrdersCount = live ? summary?.paidOrders ?? 0 : paidOrders.length;
-  const paidAmount = live ? (summary?.paidGmvCents ?? 0) / 100 : paidOrders.reduce((sum, item) => sum + item.amount, 0);
+  const paidAmount = live ? centsToYuan(summary?.paidGmvCents) : paidOrders.reduce((sum, item) => sum + item.amount, 0);
   const clearanceCount = summary
     ? Number(summary.publishedClearanceListings ?? 0) +
       Number(summary.pendingClearanceReviews ?? 0)
@@ -334,7 +335,7 @@ export function PlatformDashboard({
             </div>
             <div>
               <span>已退款金额</span>
-              <strong>{money(Number(summary?.refundedCents ?? 0) / 100)}</strong>
+              <strong>{formatMoneyFromCents(summary?.refundedCents)}</strong>
               <em>{windowValue === "30d" ? "近 30 天汇总" : "近 7 天汇总"}</em>
             </div>
           </div>

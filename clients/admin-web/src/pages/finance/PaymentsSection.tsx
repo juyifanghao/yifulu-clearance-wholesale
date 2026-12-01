@@ -1,3 +1,5 @@
+import { toLocalDateTimeInputValue } from "../../domain/dateTime";
+import { centsToYuanInput, formatMoneyFromCents, parseYuanToCents } from "../../domain/money";
 import { useCallback, useMemo, useState, type FormEvent } from "react";
 import { api } from "../../services/api";
 import type {
@@ -14,7 +16,7 @@ import {
 } from "../../components/Overlays";
 import { EvidenceImage } from "../../components/EvidenceImage";
 import { BankClaimModal } from "../../components/BankClaimModal";
-import { CopyId, EmptyState, Icon, StatusBadge, money } from "../../components/ui";
+import { CopyId, EmptyState, Icon, StatusBadge } from "../../components/ui";
 import {
   CLOSE_UNPAID_PRESETS,
   REVERSE_LATE_PRESETS,
@@ -23,11 +25,6 @@ import {
   formatShanghaiDateTime,
   paymentChannelDisplay,
 } from "../../constants/domainLabels";
-
-const toLocalDateTimeInputValue = (date: Date): string => {
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
-};
 
 const BANK_REJECT_PRESETS = [
   "企业网银暂未查到对应到账流水，请核实转账状态后重新提交",
@@ -194,7 +191,7 @@ export function PaymentsSection({
     setModalError("");
     setBankApprove(true);
     setBankReference("");
-    setBankAmountYuan((Number(payment.amountCents ?? 0) / 100).toFixed(2));
+    setBankAmountYuan(centsToYuanInput(payment.amountCents));
     setBankReceivedAt(nowInput);
     setInitialBankReceivedAt(nowInput);
     setBankNote("");
@@ -219,11 +216,11 @@ export function PaymentsSection({
       );
       return;
     }
-    let verifiedAmountCents = bankModal.payment.amountCents;
+    let verifiedAmountCents: number | null = bankModal.payment.amountCents;
     let isoReceivedAt: string | null = null;
     if (bankApprove) {
-      verifiedAmountCents = Math.round(Number(bankAmountYuan || 0) * 100);
-      if (!Number.isFinite(verifiedAmountCents) || verifiedAmountCents <= 0) {
+      verifiedAmountCents = parseYuanToCents(bankAmountYuan);
+      if (verifiedAmountCents === null || verifiedAmountCents <= 0) {
         setModalError("请填写大于 0 的银行实收金额（元）");
         return;
       }
@@ -473,10 +470,10 @@ export function PaymentsSection({
               </span>
               <span>
                 <strong className="price-text">
-                  {money(payment.amountCents / 100)}
+                  {formatMoneyFromCents(payment.amountCents)}
                 </strong>
                 {payment.refundedCents > 0 && (
-                  <small>已退 {money(payment.refundedCents / 100)}</small>
+                  <small>已退 {formatMoneyFromCents(payment.refundedCents)}</small>
                 )}
               </span>
               <span>
@@ -640,7 +637,7 @@ export function PaymentsSection({
               <div><dt>关联订单</dt><dd><CopyId id={testModal.orderId} /></dd></div>
               <div>
                 <dt>核验入账金额</dt>
-                <dd><strong className="price-text">{money(testModal.amountCents / 100)}</strong></dd>
+                <dd><strong className="price-text">{formatMoneyFromCents(testModal.amountCents)}</strong></dd>
               </div>
               <div><dt>目标结算账户</dt><dd>{formatPayeeAccount(testModal.payeeRef)}</dd></div>
             </dl>
@@ -667,13 +664,13 @@ export function PaymentsSection({
               bankNote.trim() ||
               bankReceivedAt !== initialBankReceivedAt ||
               bankAmountYuan.trim() !==
-                (Number(bankModal.payment.amountCents ?? 0) / 100).toFixed(2)),
+                centsToYuanInput(bankModal.payment.amountCents)),
         )}
         busy={actionBusy}
         title="核验银行对公转账水单"
         subtitle={
           bankModal
-            ? `收款商家：${merchantNames.get(bankModal.payment.merchantId) ?? "入驻商家"} · 应到账 ${money(bankModal.payment.amountCents / 100)}`
+            ? `收款商家：${merchantNames.get(bankModal.payment.merchantId) ?? "入驻商家"} · 应到账 ${formatMoneyFromCents(bankModal.payment.amountCents)}`
             : undefined
         }
         onClose={() => !actionBusy && setBankModal(null)}
@@ -744,7 +741,7 @@ export function PaymentsSection({
                 <dt>应到账金额</dt>
                 <dd>
                   <strong className="price-text">
-                    {money(bankModal.payment.amountCents / 100)}
+                    {formatMoneyFromCents(bankModal.payment.amountCents)}
                   </strong>
                 </dd>
               </div>
@@ -878,7 +875,7 @@ export function PaymentsSection({
               </div>
               <div>
                 <dt>核对金额与结算户</dt>
-                <dd><strong className="price-text">{money(closeModal.amountCents / 100)}</strong> · {formatPayeeAccount(closeModal.payeeRef)}</dd>
+                <dd><strong className="price-text">{formatMoneyFromCents(closeModal.amountCents)}</strong> · {formatPayeeAccount(closeModal.payeeRef)}</dd>
               </div>
             </dl>
             <PresetReasonPills options={CLOSE_UNPAID_PRESETS} value={closeReference} onSelect={setCloseReference} label="常用核实说明：" />
@@ -917,7 +914,7 @@ export function PaymentsSection({
               </div>
               <div>
                 <dt>应退金额</dt>
-                <dd><strong className="price-text">{money(reverseModal.amountCents / 100)}</strong></dd>
+                <dd><strong className="price-text">{formatMoneyFromCents(reverseModal.amountCents)}</strong></dd>
               </div>
             </dl>
             <PresetReasonPills options={REVERSE_LATE_PRESETS} value={reverseReason} onSelect={setReverseReason} label="常用原因：" />

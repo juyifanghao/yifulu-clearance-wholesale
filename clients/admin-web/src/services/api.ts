@@ -1,3 +1,5 @@
+import { formatShanghaiDate, formatShanghaiDateTime } from "../domain/dateTime";
+import { centsToYuan, parseYuanToCents, multiplyYuanQtyToCents } from "../domain/money";
 import { resolveHttpErrorMessage } from "../domain/errorCatalog";
 import { mapTradeOrder, shipmentStatusFields } from "../domain/orderModel";
 import type {
@@ -31,7 +33,6 @@ import {
   shortCode,
   shortId,
 } from "../utils/format";
-import { formatShanghaiDateTime } from "../constants/domainLabels";
 
 export type Page<T> = { items: T[]; nextCursor?: string | null };
 
@@ -179,7 +180,6 @@ const command = async <N extends CommandName, T = unknown>(
 
 const text = (value: unknown, fallback = "") =>
   value == null ? fallback : String(value);
-const centsToYuan = (value: unknown) => Number(value ?? 0) / 100;
 const firstChar = (value: string) => value.trim().slice(0, 1) || "货";
 const accentFor = (scene: string, index: number) =>
   scene === "CLEARANCE"
@@ -1064,25 +1064,30 @@ export const api = {
     payload: {
       minOrderQty: number;
       purchaseStep: number;
-      tiers: Array<{ threshold: number; unitPrice: number }>;
+      tiers: Array<{ threshold: number; unitPrice: number | string }>;
     },
   ): Promise<Product> {
+    const tiers = payload.tiers.map((tier) => {
+      const unitPriceCents = parseYuanToCents(tier.unitPrice);
+      if (unitPriceCents === null || unitPriceCents <= 0) {
+        throw new Error("请填写大于 0 的有效单价");
+      }
+      return { threshold: tier.threshold, unitPriceCents };
+    });
+    const displayTiers = tiers.map(({ threshold, unitPriceCents }) => ({ threshold, unitPrice: centsToYuan(unitPriceCents) }));
+    const price = displayTiers.at(-1)?.unitPrice ?? product.price;
     if (!liveMode) {
       return {
         ...product,
         minOrderQty: payload.minOrderQty,
         purchaseStep: payload.purchaseStep,
-        tiers: payload.tiers,
-        price: payload.tiers[payload.tiers.length - 1]?.unitPrice ?? product.price,
+        tiers: displayTiers,
+        price,
         status: "PENDING_REVIEW",
         updatedAt: "刚刚",
       };
     }
     const offerId = product.offerId ?? product.id;
-    const tiers = payload.tiers.map((tier) => ({
-      threshold: tier.threshold,
-      unitPriceCents: Math.round(tier.unitPrice * 100),
-    }));
     const result = await command<"wholesale.reprice", any>("wholesale.reprice", {
       offerId,
       expectedVersion: product.offerVersion ?? product.contentVersion ?? 0,
@@ -1096,8 +1101,8 @@ export const api = {
       contentVersion: Number(result?.version ?? (product.contentVersion ?? 0) + 1),
       minOrderQty: payload.minOrderQty,
       purchaseStep: payload.purchaseStep,
-      tiers: payload.tiers,
-      price: payload.tiers[payload.tiers.length - 1]?.unitPrice ?? product.price,
+      tiers: displayTiers,
+      price,
       status: "PENDING_REVIEW",
       updatedAt: "刚刚",
       reason: "价规变更重新审核",
@@ -1105,12 +1110,14 @@ export const api = {
   },
   async issueQuote(
     quote: Quote,
-    payload: { unitPrice: number; expiresAt: string },
+    payload: { unitPrice: number | string; expiresAt: string },
   ): Promise<Quote> {
+    const goodsCents = multiplyYuanQtyToCents(payload.unitPrice, quote.quantity);
+    if (goodsCents === null) throw new Error("请填写有效的含税单价");
     if (!liveMode) {
       return {
         ...quote,
-        target: payload.unitPrice,
+        target: Number(payload.unitPrice),
         expires: formatShanghaiDateTime(payload.expiresAt),
         status: "已报价",
         version: (quote.version ?? 0) + 1,
@@ -1119,12 +1126,12 @@ export const api = {
     if (!quote.lotId) throw new Error("询价单缺少清仓批次标识");
     await command("quotation.issue", {
       quotationId: quote.id,
-      goodsCents: Math.round(payload.unitPrice * quote.quantity * 100),
+      goodsCents,
       expiresAt: payload.expiresAt,
     });
     return {
       ...quote,
-      target: payload.unitPrice,
+      target: Number(payload.unitPrice),
       expires: formatShanghaiDateTime(payload.expiresAt),
       status: "已报价",
       version: (quote.version ?? 0) + 1,
@@ -1403,7 +1410,7 @@ export const api = {
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `supplier-reconciliation-${new Date().toISOString().slice(0, 10)}.csv`;
+    link.download = `supplier-reconciliation-${formatShanghaiDate()}.csv`;
     document.body.appendChild(link);
     link.click();
     link.remove();

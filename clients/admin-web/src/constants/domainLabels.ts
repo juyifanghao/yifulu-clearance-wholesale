@@ -181,31 +181,7 @@ export const financeRefundStateDisplay = (state: string): string =>
               ? "已取消"
               : state;
 
-const ISO_TZ_RE =
-  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/i;
-
-export const parseShanghaiInputTime = (value: string): number =>
-  Date.parse(value + "+08:00");
-
-export const formatShanghaiDateTime = (
-  raw?: string | null,
-  includeSeconds = false,
-): string => {
-  if (!raw) return "";
-  const trimmed = String(raw).trim();
-  if (!trimmed) return "";
-  if (!ISO_TZ_RE.test(trimmed)) {
-    return trimmed.replace("T", " ").slice(0, includeSeconds ? 19 : 16);
-  }
-  const ms = Date.parse(trimmed);
-  if (Number.isNaN(ms)) {
-    return trimmed.replace("T", " ").slice(0, includeSeconds ? 19 : 16);
-  }
-  const bj = new Date(ms + 8 * 3600_000);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  const base = `${bj.getUTCFullYear()}-${pad(bj.getUTCMonth() + 1)}-${pad(bj.getUTCDate())} ${pad(bj.getUTCHours())}:${pad(bj.getUTCMinutes())}`;
-  return includeSeconds ? `${base}:${pad(bj.getUTCSeconds())}` : base;
-};
+export { parseShanghaiInputTime, formatShanghaiDateTime } from "../domain/dateTime";
 
 export const humanizeReconciliationMismatch = (raw: string): {
   tag: string;

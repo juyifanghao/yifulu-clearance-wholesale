@@ -1,3 +1,4 @@
+import { formatMoneyFromCents } from "../domain/money";
 import { type AccessContext, ANONYMOUS_ACCESS, hasPermission, hasAnyPermission, getAccessEpochKey } from "../domain/accessControl";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../services/api";
@@ -7,7 +8,7 @@ import type {
   PlatformReconciliationItem, PlatformRefundItem, PlatformVoucherItem,
   ToastMessage, WechatShippingSyncItem,
 } from "../types";
-import { Icon, PageTitle, QueryErrorBanner, money } from "../components/ui";
+import { Icon, PageTitle, QueryErrorBanner } from "../components/ui";
 import { classifyQueryError, useRequestEpoch, type QueryErrorInfo } from "../utils/useRequestEpoch";
 import { InvoicesSection } from "./finance/InvoicesSection";
 import { PaymentsSection } from "./finance/PaymentsSection";
@@ -411,15 +412,15 @@ export function PlatformFinancePage({
         </div>
         <div>
           <span>已到账总额</span>
-          <b>{canReconcile && totals?.confirmedPaymentCents != null ? money(totals.confirmedPaymentCents / 100) : "—"}</b>
+          <b>{canReconcile && totals?.confirmedPaymentCents != null ? formatMoneyFromCents(totals.confirmedPaymentCents) : "—"}</b>
         </div>
         <div>
           <span>已退款总额</span>
-          <b>{canReconcile && totals?.refundedCents != null ? money(totals.refundedCents / 100) : "—"}</b>
+          <b>{canReconcile && totals?.refundedCents != null ? formatMoneyFromCents(totals.refundedCents) : "—"}</b>
         </div>
         {canReconcile && <div>
           <span>成交净实收</span>
-          <b>{totals?.netPaidCents != null ? money(totals.netPaidCents / 100) : "—"}</b>
+          <b>{totals?.netPaidCents != null ? formatMoneyFromCents(totals.netPaidCents) : "—"}</b>
         </div>}
         {canReconcile && <div>
           <span>待处理对账差异组数</span>

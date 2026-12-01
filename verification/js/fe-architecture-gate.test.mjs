@@ -300,3 +300,56 @@ test("M15 rejects each form of decentralized policy and permission metadata", t 
     assert.ok(result.output.includes(rule + ": pages/" + name + ".ts at offset"), result.output);
   }
 });
+
+test("M06 permits percentages, unrelated rounding and canonical re-exports", t => {
+  const result = runGate(t, {
+    "domain/money.ts": "export function centsToYuan(x) { return Math.round(100 * x); }",
+    "domain/dateTime.ts": "export function formatShanghaiDateTime() {}",
+    "pages/display.ts": `export { formatShanghaiDateTime } from "../domain/dateTime";
+      Math.round((done / total) * 100); Math.round(100 * (done / total));
+      Math.round(bytes / 1024); Math.round(count * 10);
+      Math.round(done / total * 100); (Math.round)(-(done / total * 100));
+      const { round: percent } = Math; const scale = 100; percent((done / total) * scale);
+      export { formatMoneyYuan as money } from "../domain/money";
+      export interface Props { centsToYuan: (n: number) => number; formatShanghaiDate(): string; }
+      export function f(h: Props) { const { centsToYuan } = h; return centsToYuan(1); }
+      const { centsToYuan } = await import("../domain/money");
+      function custom(Math: { round(x: number): number }) { return Math.round(x * 100); }
+      const first = second; const second = first; Math.round(x * first); first(x * 100);
+      let changing = 100; changing = 2; Math.round(x * changing);`,
+  });
+  assert.equal(result.status, 0, result.output);
+});
+
+test("M06 rejects raw cent conversions and duplicate canonical declarations", t => {
+  const files = {
+    "scales.ts": "export const cents = 100; export const cent = 0.01; export const round = Math.round;",
+    "aliases.ts": 'export { cents as scale, cent, round } from "./scales";',
+  };
+  const samples = [
+    ...["Math.round(x * 100)", "Math.round(100 * x)", "Math.round(a * b * 100)",
+      'Math["round"](Number(v) * 100)', "(Math?.round)(((a * 100) * b))",
+      "const r = Math.round; r(x * 100)", "const { round } = Math; round(x * 100)",
+      "const { round: r } = Math; r(x * 100)", "globalThis.Math.round(x * 100)",
+      'globalThis["Math"]["round"](x * 100)', "Math.round(x / 0.01)", "Math.round(x / (0.01))",
+      "const S = 0.01; Math.round(x / S)", "Math.round(-(x * 100))", "Math.round(x * +100)",
+      "Math.round(x * 100 + 0)", "Math.round(a * 100 + b * 100)", "Math.round(0 - x * 100)",
+      "Math.round(a * 100 + (done / total) * 100)", "const C = 100; Math.round(x * C)",
+      'import { scale, round } from "../aliases"; const C = (scale as number)!; const r = round; r(x * C)',
+      'import { cent } from "../aliases"; const S = -(cent satisfies number); Math.round(x / -S)',
+    ].map(code => [code, "raw yuan-to-cents rounding"]),
+    ...["formatShanghaiDate", "SHANGHAI_TIME_ZONE", "SHANGHAI_OFFSET_MS", "centsToCompactYuanInput",
+      "formatMoneyYuan", "formatCompactMoneyYuan", "formatStorefrontYuan", "splitPricePartsFromCents",
+    ].map(name => ["export const " + name + " = 1", "duplicate " + name]),
+    ["function toLocalDateTimeInputValue() {}", "duplicate toLocalDateTimeInputValue"],
+    ["const centsToYuan = x => x", "duplicate centsToYuan"],
+    ["class Form { formatDateTimeInput() {} }", "duplicate formatDateTimeInput"],
+    ['const f = { ["parseYuanToCents"]: Number }', "duplicate parseYuanToCents"],
+  ];
+  samples.forEach(([code], i) => { files[`pages/form${i}.ts`] = "export {}; " + code; });
+  const result = runGate(t, files);
+  assert.equal(result.status, 1, result.output);
+  samples.forEach(([, rule], i) => {
+    assert.ok(result.output.includes(`${rule}: pages/form${i}.ts at offset`), result.output);
+  });
+});

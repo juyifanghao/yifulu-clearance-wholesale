@@ -1,3 +1,4 @@
+import { formatShanghaiDate } from "../../domain/dateTime";
 import {
   isOrderAwaitingShipment,
   isOrderClosedOrIssue,
@@ -59,7 +60,7 @@ const exportOrderRows = (orders: Order[]) => {
     order.createdAt,
   ]);
   downloadCsvFile(
-    `订单列表-${new Date().toISOString().slice(0, 10)}.csv`,
+    `订单列表-${formatShanghaiDate()}.csv`,
     headers,
     rows,
   );

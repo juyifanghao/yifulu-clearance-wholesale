@@ -1,3 +1,4 @@
+import { centsToYuanInput } from "../domain/money";
 import { useState } from "react";
 import type { ReadResponsesInvoiceDocument } from "../generated/contracts";
 
@@ -31,7 +32,7 @@ export function InvoiceHistory({ load, download }: Props) {
     </button>
     {documents?.map((doc, index) => <div key={index}>
       {doc.number === doc.blueInvoiceNo ? "蓝票" : "红票"} {doc.number}
-      {doc.amountCents == null ? " · 金额待核" : ` · ¥${(doc.amountCents / 100).toFixed(2)}`}
+      {doc.amountCents == null ? " · 金额待核" : ` · ¥${centsToYuanInput(doc.amountCents)}`}
       {doc.evidenceId && <button type="button" disabled={busy}
         onClick={() => void act(() => download(doc.evidenceId, doc.number))}>查看 PDF</button>}
     </div>)}

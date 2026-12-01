@@ -1,3 +1,4 @@
+import { centsToYuan } from "../../domain/money";
 import { buildSurfaceErrorDictionary, formatSurfaceError, resolveHttpErrorMessage } from "../../domain/errorCatalog";
 import { mapTradeOrder, shipmentStatusFields } from "../../domain/orderModel";
 import type {
@@ -607,7 +608,7 @@ export async function loadMerchantWholesaleCatalog(
 
     const tiers = detail.tiers.map((t) => ({
       threshold: t.threshold,
-      unitPrice: t.unitPriceCents / 100,
+      unitPrice: centsToYuan(t.unitPriceCents),
     }));
     const priceYuan =
       tiers[tiers.length - 1]?.unitPrice ?? tiers[0]?.unitPrice ?? 0;

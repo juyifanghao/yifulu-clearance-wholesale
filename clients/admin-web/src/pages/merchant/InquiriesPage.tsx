@@ -1,3 +1,5 @@
+import { multiplyYuanQtyToCents } from "../../domain/money";
+import { formatShanghaiDate } from "../../domain/dateTime";
 import { type AccessContext, ANONYMOUS_ACCESS, hasPermission, hasAnyPermission } from "../../domain/accessControl";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { MerchantProductVisual } from "../../components/MerchantProductVisual";
@@ -140,7 +142,7 @@ const exportQuotesCsv = (quotes: Quote[]) => {
     quote.expires,
   ]);
   downloadCsvFile(
-    `清仓议价单-${new Date().toISOString().slice(0, 10)}.csv`,
+    `清仓议价单-${formatShanghaiDate()}.csv`,
     headers,
     rows,
   );
@@ -172,7 +174,7 @@ const exportAppointmentsCsv = (items: MerchantAppointmentItem[]) => {
     ];
   });
   downloadCsvFile(
-    `实地看货预约-${new Date().toISOString().slice(0, 10)}.csv`,
+    `实地看货预约-${formatShanghaiDate()}.csv`,
     headers,
     rows,
   );
@@ -1185,8 +1187,8 @@ function InquiryReply({
       setError("当前账号没有报价权限");
       return;
     }
-    const amount = Number.parseFloat(unitPrice);
-    if (!Number.isFinite(amount) || amount <= 0) {
+    const goodsCents = multiplyYuanQtyToCents(unitPrice, quote.quantity);
+    if (goodsCents === null || goodsCents <= 0) {
       setError("请填写有效的含税单价");
       return;
     }
@@ -1203,7 +1205,7 @@ function InquiryReply({
     setBusy(true);
     try {
       const updated = await api.issueQuote(quote, {
-        unitPrice: amount,
+        unitPrice,
         expiresAt: expiry.toISOString(),
       });
       onChange(updated);

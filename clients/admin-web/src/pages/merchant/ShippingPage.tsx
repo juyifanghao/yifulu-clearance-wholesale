@@ -1,3 +1,4 @@
+import { formatShanghaiDate } from "../../domain/dateTime";
 import { type AccessContext, ANONYMOUS_ACCESS, hasPermission } from "../../domain/accessControl";
 import {
   getShippingBucket,
@@ -155,7 +156,7 @@ const exportOrders = (orders: Order[]) => {
     deliveryDisplayLabel(order.delivery),
   ]);
   downloadCsvFile(
-    `订单发货-${new Date().toISOString().slice(0, 10)}.csv`,
+    `订单发货-${formatShanghaiDate()}.csv`,
     headers,
     rows,
   );

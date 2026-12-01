@@ -1,3 +1,5 @@
+import { SHANGHAI_TIME_ZONE } from "../../domain/dateTime";
+import { centsToYuan } from "../../domain/money";
 import { type AccessContext, ANONYMOUS_ACCESS, hasPermission } from "../../domain/accessControl";
 import {
   isOrderAwaitingShipment,
@@ -108,7 +110,7 @@ export function MerchantDashboardPage({
   const series = useMemo(() => dashboardSales(summary, range, live ? [] : orders)
     .map(point => ({ label: point.label, value: point.gmv })), [summary, range, live, orders]);
   const todaySales = series[series.length - 1]?.value ?? 0;
-  const windowSales = live ? (summary?.paidGmvCents ?? 0) / 100 : series.reduce((sum, point) => sum + point.value, 0);
+  const windowSales = live ? centsToYuan(summary?.paidGmvCents) : series.reduce((sum, point) => sum + point.value, 0);
   const chart = chartPath(series);
   const lowStockThreshold = api.isLive() ? 5 : 1000;
   const lowStockProducts = canInventory
@@ -180,7 +182,7 @@ export function MerchantDashboardPage({
       });
   })();
   const currentDate = new Intl.DateTimeFormat("zh-CN", {
-    year: "numeric", month: "long", day: "numeric", timeZone: "Asia/Shanghai",
+    year: "numeric", month: "long", day: "numeric", timeZone: SHANGHAI_TIME_ZONE,
   }).format(new Date(summary?.generatedAt ?? Date.now()));
 
   return (

@@ -1,13 +1,6 @@
 import type { ProductMode } from "../types";
 
-export const money = (value: number) =>
-  `¥${value.toLocaleString("zh-CN", {
-    minimumFractionDigits: value < 10 && value % 1 !== 0 ? 2 : 0,
-    maximumFractionDigits: 2,
-  })}`;
-
-export const compactMoney = (value: number) =>
-  value >= 10000 ? `¥${(value / 10000).toFixed(1)}万` : money(value);
+export { formatMoneyYuan as money, formatCompactMoneyYuan as compactMoney } from "../domain/money";
 
 export const modeLabel: Record<ProductMode, string> = {
   clearance: "企业清仓",

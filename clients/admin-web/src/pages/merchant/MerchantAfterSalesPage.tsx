@@ -1,3 +1,4 @@
+import { formatMoneyFromCents, parseYuanToCents } from "../../domain/money";
 import { type AccessContext, ANONYMOUS_ACCESS, hasPermission } from "../../domain/accessControl";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ImageLightbox } from "../../components/Overlays";
@@ -35,7 +36,6 @@ import {
   SupplierTableSkeleton,
   SupplierTabs,
   copyTextToClipboard,
-  price,
 } from "./shared";
 
 type AfterSalesTab =
@@ -190,7 +190,7 @@ const fallbackMockDetails = (
     quantities: { line_1: 1 },
     lineCents: { line_1: 15000 },
     freightCents: 0,
-    totalRefundCents: Math.round((item.amount ?? 150) * 100),
+    totalRefundCents: parseYuanToCents(item.amount ?? 150) ?? 0,
     reason: item.reason,
     evidenceIds: [],
     state:
@@ -208,7 +208,7 @@ const fallbackMockDetails = (
     reviewDeadline: "",
     timeline: [],
     orderLinesSummary: item.item,
-    orderTotalCents: Math.round((item.amount ?? 150) * 100),
+    orderTotalCents: parseYuanToCents(item.amount ?? 150) ?? 0,
   }));
 };
 
@@ -505,7 +505,7 @@ export function MerchantAfterSalesPage({
                         <small>{item.reason}</small>
                       </span>
                       <span className="shipping-amount">
-                        {price(item.totalRefundCents / 100)}
+                        {formatMoneyFromCents(item.totalRefundCents)}
                       </span>
                       <span>
                         <i className={`supplier-status-pill tone-${meta.tone}`}>
@@ -844,9 +844,9 @@ function AfterSalesCaseDrawer({
           <div>
             <dt>申请退款金额</dt>
             <dd className="is-price">
-              {price(detail.totalRefundCents / 100)}
+              {formatMoneyFromCents(detail.totalRefundCents)}
               {detail.freightCents > 0
-                ? `（含运费 ${price(detail.freightCents / 100)}）`
+                ? `（含运费 ${formatMoneyFromCents(detail.freightCents)}）`
                 : ""}
             </dd>
           </div>
@@ -1090,7 +1090,7 @@ function AfterSalesCaseDrawer({
             <div className="supplier-readonly-note mb-12">
               <Icon name="coins" size={16} />
               <span>
-                应退金额 <b>{price(detail.totalRefundCents / 100)}</b>
+                应退金额 <b>{formatMoneyFromCents(detail.totalRefundCents)}</b>
                 ，确认后提交财务打款。
               </span>
             </div>
