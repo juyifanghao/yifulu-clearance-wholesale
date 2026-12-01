@@ -212,7 +212,8 @@ export function SuppliersPage({
     permissions.includes("merchant.order.read") ||
     permissions.includes("merchant.order.ship");
 
-  const { nextEpoch, isCurrent } = useRequestEpoch(effectiveMerchantId);
+  const { nextEpoch, branchRequest, isCurrent } =
+    useRequestEpoch(effectiveMerchantId);
 
   useOverlayLayer(Boolean(issuedKeyModal), {
     onEscape: () => setIssuedKeyModal(null),
@@ -224,6 +225,7 @@ export function SuppliersPage({
     setSuppliers([]);
     setDispatches([]);
     setDispatchesNextCursor(null);
+    setLoadingMoreDispatches(false);
     setReport(null);
     setLoadError(null);
     setFilterSupplierId("");
@@ -304,23 +306,26 @@ export function SuppliersPage({
 
   const handleLoadMoreDispatches = async () => {
     if (!dispatchesNextCursor || loadingMoreDispatches || !merchantId) return;
-    const activeMerchant = merchantId;
+    const { epoch, signal, finish } = branchRequest();
     setLoadingMoreDispatches(true);
     try {
-      const next = await loadMerchantDispatchesPage(activeMerchant, {
+      const next = await loadMerchantDispatchesPage(merchantId, {
         supplierId: filterSupplierId || undefined,
         cursor: dispatchesNextCursor,
+        signal,
       });
-      if (activeMerchant !== merchantId) return;
+      if (!isCurrent(epoch)) return;
       setDispatches((prev) => {
         const seen = new Set(prev.map((d) => d.id));
         return [...prev, ...next.items.filter((d) => !seen.has(d.id))];
       });
       setDispatchesNextCursor(next.nextCursor);
     } catch (cause) {
+      if (isAbortError(cause) || !isCurrent(epoch)) return;
       onNotify(formatMerchantError(cause, "加载更多代发派单失败"), "warning");
     } finally {
-      setLoadingMoreDispatches(false);
+      finish();
+      if (isCurrent(epoch)) setLoadingMoreDispatches(false);
     }
   };
 

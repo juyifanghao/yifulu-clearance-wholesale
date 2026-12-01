@@ -1,4 +1,9 @@
 import { api, registerSessionResetListener } from "../../services/api";
+import {
+  expireSessionIfCurrent,
+  readActiveSessionToken,
+  snapshotSession,
+} from "../../services/sessionGuard";
 import type { CategoryOption, HealthStatus } from "../../types";
 import type { CommandName, CommandPayloads } from "../../generated/contracts";
 import type {
@@ -23,20 +28,9 @@ import { catalogImageIds } from "./storefrontFormat";
 const configuredBase = (
   (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? ""
 ).replace(/\/$/, "");
-const tokenKey = "yifulu.market.console.token";
-const altTokenKey = "market.console.token";
 
 function readStoredSessionToken(): string {
-  if (typeof sessionStorage === "undefined") return "";
-  try {
-    return (
-      sessionStorage.getItem(tokenKey) ??
-      sessionStorage.getItem(altTokenKey) ??
-      ""
-    ).trim();
-  } catch {
-    return "";
-  }
+  return readActiveSessionToken();
 }
 
 const BUYER_ERROR_MESSAGES: Record<string, string> = {
@@ -206,9 +200,9 @@ async function rawRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (init.body && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
-  const currentToken = readStoredSessionToken();
-  if (currentToken) {
-    headers.set("Authorization", `Bearer ${currentToken}`);
+  const sessionSnap = snapshotSession();
+  if (sessionSnap.token) {
+    headers.set("Authorization", `Bearer ${sessionSnap.token}`);
   }
   const response = await fetch(`${configuredBase}${path}`, {
     ...init,
@@ -217,15 +211,8 @@ async function rawRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
   });
   const body = await response.json().catch(() => ({}));
   if (!response.ok) {
-    if (response.status === 401 && currentToken) {
-      pendingStorefrontCommandKeys.clear();
-      api.clearSession();
-      try {
-        sessionStorage.removeItem(altTokenKey);
-      } catch {
-        // Ignore storage errors
-      }
-      window.dispatchEvent(new CustomEvent("market-auth-expired"));
+    if (response.status === 401) {
+      expireSessionIfCurrent(sessionSnap);
     }
     const code = typeof body?.code === "string" ? body.code : "";
     const message =

@@ -208,7 +208,8 @@ export function SupplierPortalPage({
     null,
   );
 
-  const { nextEpoch, isCurrent } = useRequestEpoch(selectedSupplierId);
+  const { nextEpoch, branchRequest, isCurrent } =
+    useRequestEpoch(selectedSupplierId);
 
   useEffect(() => {
     if (
@@ -225,6 +226,7 @@ export function SupplierPortalPage({
     setShipments([]);
     setDispatchesNextCursor(null);
     setShipmentsNextCursor(null);
+    setLoadingMore(false);
     setLoadError(null);
     setShipModal(null);
     setCorrectModal(null);
@@ -331,43 +333,49 @@ export function SupplierPortalPage({
 
   const handleLoadMoreDispatches = async () => {
     if (!dispatchesNextCursor || loadingMore || !selectedSupplierId) return;
-    const activeId = selectedSupplierId;
+    const { epoch, signal, finish } = branchRequest();
     setLoadingMore(true);
     try {
-      const next = await loadSupplierDispatchesPage(activeId, {
+      const next = await loadSupplierDispatchesPage(selectedSupplierId, {
         cursor: dispatchesNextCursor,
+        signal,
       });
-      if (activeId !== selectedSupplierId) return;
+      if (!isCurrent(epoch)) return;
       setDispatches((prev) => {
         const seen = new Set(prev.map((item) => item.id));
         return [...prev, ...next.items.filter((item) => !seen.has(item.id))];
       });
       setDispatchesNextCursor(next.nextCursor);
     } catch (cause) {
+      if (isAbortError(cause) || !isCurrent(epoch)) return;
       onNotify(formatMerchantError(cause, "加载更多代发派单失败"), "warning");
     } finally {
-      setLoadingMore(false);
+      finish();
+      if (isCurrent(epoch)) setLoadingMore(false);
     }
   };
 
   const handleLoadMoreShipments = async () => {
     if (!shipmentsNextCursor || loadingMore || !selectedSupplierId) return;
-    const activeId = selectedSupplierId;
+    const { epoch, signal, finish } = branchRequest();
     setLoadingMore(true);
     try {
-      const next = await loadSupplierShipmentsPage(activeId, {
+      const next = await loadSupplierShipmentsPage(selectedSupplierId, {
         cursor: shipmentsNextCursor,
+        signal,
       });
-      if (activeId !== selectedSupplierId) return;
+      if (!isCurrent(epoch)) return;
       setShipments((prev) => {
         const seen = new Set(prev.map((item) => item.id));
         return [...prev, ...next.items.filter((item) => !seen.has(item.id))];
       });
       setShipmentsNextCursor(next.nextCursor);
     } catch (cause) {
+      if (isAbortError(cause) || !isCurrent(epoch)) return;
       onNotify(formatMerchantError(cause, "加载更多包裹记录失败"), "warning");
     } finally {
-      setLoadingMore(false);
+      finish();
+      if (isCurrent(epoch)) setLoadingMore(false);
     }
   };
 

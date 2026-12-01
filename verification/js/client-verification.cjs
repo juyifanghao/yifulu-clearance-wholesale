@@ -3479,6 +3479,119 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
       },
     });
   });
+  await test("C046", "P1-03 小程序账号A迟到401不得清除账号B的新会话", async () => {
+    const callbacks = [];
+    const env = mockApi({
+      request: (r) => {
+        callbacks.push(r);
+      },
+    });
+    env.api.setSession({ userId: "userA", token: "tok_A" });
+    const reqA = env.api.request("/api/query?view=orders&scope=buyer");
+    assert.strictEqual(callbacks.length, 1);
+    assert.strictEqual(callbacks[0].header.Authorization, "Bearer tok_A");
+
+    // 切换至账号 B
+    env.api.clearSession();
+    env.api.setSession({ userId: "userB", token: "tok_B" });
+    assert.strictEqual(env.api.session().token, "tok_B");
+
+    // 账号 A 的迟到请求返回 HTTP 401
+    callbacks[0].success({
+      statusCode: 401,
+      data: { code: "UNAUTHORIZED", message: "expired" },
+    });
+    let rejected = false;
+    try {
+      await reqA;
+    } catch (e) {
+      rejected = e && e.status === 401;
+    }
+    assert.strictEqual(rejected, true, "A's request should still reject with 401");
+    assert.strictEqual(
+      env.api.session() && env.api.session().token,
+      "tok_B",
+      "Account A late 401 cleared Account B session!",
+    );
+
+    // 确认当前活跃会话 B 自身收到 401 时仍正常清理
+    const reqB = env.api.request("/api/query?view=orders&scope=buyer");
+    callbacks[1].success({
+      statusCode: 401,
+      data: { code: "UNAUTHORIZED", message: "expired" },
+    });
+    await reqB.catch(() => {});
+    assert.strictEqual(env.api.session(), null, "Active session B 401 must clear session");
+  });
+  await test("C047", "P1-07 小程序并发搜索与订单切页采用最新请求优先且不丢弃最新查询", async () => {
+    const pendingHome = [];
+    const home = mockPage("home", {
+      request: (u) => {
+        if (u === "/api/health") return Promise.resolve({ enabledScenes: ["WHOLESALE", "CLEARANCE"] });
+        if (u === "/api/categories") return Promise.resolve([{ code: "CAT1", name: "分类1" }]);
+        return new Promise((resolve) => pendingHome.push({ url: u, resolve }));
+      },
+    });
+    home.setData({ q: "old" });
+    const pOld = home.search();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.strictEqual(pendingHome.length, 1, "First home search should be in flight");
+
+    // 在首次搜索未返回时立即发起新搜索
+    home.setData({ q: "new" });
+    const pNew = home.search();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.strictEqual(pendingHome.length, 2, "Latest home search must NOT be dropped by busy lock!");
+
+    // 新请求先返回，旧请求后返回
+    pendingHome[1].resolve({ items: [{ id: "item_new", title: "新结果", scene: "WHOLESALE", unitPriceCents: 100 }], nextCursor: "" });
+    await pNew;
+    pendingHome[0].resolve({ items: [{ id: "item_old", title: "旧结果", scene: "WHOLESALE", unitPriceCents: 100 }], nextCursor: "" });
+    await pOld;
+    assert.deepStrictEqual(
+      Array.from(home.data.items, (x) => x.id),
+      ["item_new"],
+      "Stale home search result must not overwrite latest search result!",
+    );
+
+    // 订单页快速切换状态 Tab
+    const pendingOrders = [];
+    const ordersPage = mockPage("orders", {
+      session: () => ({ userId: "buyer1", token: "tok1" }),
+      request: (u) => new Promise((resolve) => pendingOrders.push({ url: u, resolve })),
+    });
+    const pTab1 = ordersPage.pickTab({ currentTarget: { dataset: { code: "PENDING_PAYMENT" } } });
+    await Promise.resolve();
+    const pTab2 = ordersPage.pickTab({ currentTarget: { dataset: { code: "ACTIVE" } } });
+    await Promise.resolve();
+    assert.strictEqual(pendingOrders.length, 2, "Latest order tab switch must NOT be dropped by busy lock!");
+    pendingOrders[1].resolve({ items: [{ id: "ord_active", state: "ACTIVE", totalCents: 100, lines: [] }], nextCursor: "" });
+    await pTab2;
+    pendingOrders[0].resolve({ items: [{ id: "ord_unpaid", state: "PENDING_PAYMENT", totalCents: 100, lines: [] }], nextCursor: "" });
+    await pTab1;
+    assert.deepStrictEqual(
+      Array.from(ordersPage.data.items, (x) => x.id),
+      ["ord_active"],
+      "Stale order tab response must not overwrite active tab!",
+    );
+
+    // 订单页加载更多途中切换 Tab，旧 Tab 的分页响应不得追加到新 Tab
+    ordersPage.setData({ cursor: "cur_active_2" });
+    const pMore = ordersPage.more();
+    await Promise.resolve();
+    const pSwitch = ordersPage.pickTab({ currentTarget: { dataset: { code: "COMPLETED" } } });
+    await Promise.resolve();
+    assert.strictEqual(pendingOrders.length, 4, "Tab switch during loadMore must not be dropped");
+    pendingOrders[3].resolve({ items: [{ id: "ord_done", state: "COMPLETED", totalCents: 200, lines: [] }], nextCursor: "" });
+    await pSwitch;
+    pendingOrders[2].resolve({ items: [{ id: "ord_active_p2", state: "ACTIVE", totalCents: 300, lines: [] }], nextCursor: "" });
+    await pMore;
+    assert.deepStrictEqual(
+      Array.from(ordersPage.data.items, (x) => x.id),
+      ["ord_done"],
+      "Stale loadMore page from previous tab must not append into switched tab!",
+    );
+  });
   const result = {
     passed: pass,
     failed: fail,

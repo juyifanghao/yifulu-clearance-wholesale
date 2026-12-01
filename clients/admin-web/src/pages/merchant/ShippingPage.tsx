@@ -239,7 +239,8 @@ export function ShippingPage({
   const canVerifyPickup =
     !permissions || permissions.includes("merchant.pickup.verify");
 
-  const { nextEpoch, isCurrent } = useRequestEpoch(effectiveMerchantId);
+  const { nextEpoch, branchRequest, isCurrent } =
+    useRequestEpoch(effectiveMerchantId);
 
   useEffect(() => {
     setShipments([]);
@@ -327,25 +328,27 @@ export function ShippingPage({
   const handleLoadMore = async () => {
     if (loadingMore || !effectiveMerchantId) return;
     if (!ordersNextCursor && !shipmentsNextCursor) return;
-    const activeMerchant = effectiveMerchantId;
+    const { epoch, signal, finish } = branchRequest();
     setLoadingMore(true);
     try {
       const existingById = new Map(mergedOrders.map((o) => [o.id, o]));
       const [moreOrders, moreShips] = await Promise.all([
         ordersNextCursor
-          ? loadMerchantOrdersPage(activeMerchant, {
+          ? loadMerchantOrdersPage(effectiveMerchantId, {
               cursor: ordersNextCursor,
               existingById,
               fallbackMerchantName: mergedOrders[0]?.merchant,
+              signal,
             })
           : Promise.resolve(null),
         shipmentsNextCursor
-          ? loadMerchantShipmentsPage(activeMerchant, {
+          ? loadMerchantShipmentsPage(effectiveMerchantId, {
               cursor: shipmentsNextCursor,
+              signal,
             })
           : Promise.resolve(null),
       ]);
-      if (activeMerchant !== effectiveMerchantId) return;
+      if (!isCurrent(epoch)) return;
       if (moreOrders) {
         setPagedOrders((prev) => {
           const map = new Map(prev.map((o) => [o.id, o]));
@@ -366,9 +369,11 @@ export function ShippingPage({
         setShipmentsNextCursor(moreShips.nextCursor);
       }
     } catch (cause) {
+      if (isAbortError(cause) || !isCurrent(epoch)) return;
       onNotify(formatMerchantError(cause, "加载更多订单记录失败"), "warning");
     } finally {
-      setLoadingMore(false);
+      finish();
+      if (isCurrent(epoch)) setLoadingMore(false);
     }
   };
 

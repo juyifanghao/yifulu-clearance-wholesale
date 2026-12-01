@@ -244,7 +244,8 @@ export function MerchantAfterSalesPage({
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
-  const { nextEpoch, isCurrent } = useRequestEpoch(effectiveMerchantId);
+  const { nextEpoch, branchRequest, isCurrent } =
+    useRequestEpoch(effectiveMerchantId);
 
   useEffect(() => {
     setSelectedId(null);
@@ -312,22 +313,25 @@ export function MerchantAfterSalesPage({
 
   const handleLoadMore = async () => {
     if (!nextCursor || loadingMore || !effectiveMerchantId) return;
-    const activeMerchant = effectiveMerchantId;
+    const { epoch, signal, finish } = branchRequest();
     setLoadingMore(true);
     try {
-      const more = await loadMerchantAfterSales(activeMerchant, {
+      const more = await loadMerchantAfterSales(effectiveMerchantId, {
         cursor: nextCursor,
+        signal,
       });
-      if (activeMerchant !== effectiveMerchantId) return;
+      if (!isCurrent(epoch)) return;
       setCases((prev) => {
         const seen = new Set(prev.map((item) => item.id));
         return [...prev, ...more.items.filter((item) => !seen.has(item.id))];
       });
       setNextCursor(more.nextCursor);
     } catch (error) {
+      if (isAbortError(error) || !isCurrent(epoch)) return;
       onNotify(formatMerchantError(error, "加载更多售后工单失败"), "warning");
     } finally {
-      setLoadingMore(false);
+      finish();
+      if (isCurrent(epoch)) setLoadingMore(false);
     }
   };
 

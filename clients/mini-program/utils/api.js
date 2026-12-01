@@ -10,15 +10,19 @@ const TAB_PAGES = [
   "/pages/orders/index",
 ];
 
+let sessionEpoch = 0;
+
 function session() {
   return wx.getStorageSync(SESSION) || null;
 }
 function setSession(value) {
+  sessionEpoch += 1;
   wx.setStorageSync(SESSION, value);
 }
 const orderMediaTempCache = new Map();
 
 function clearSession() {
+  sessionEpoch += 1;
   const prev = session();
   orderMediaTempCache.clear();
   if (prev && prev.userId) {
@@ -67,11 +71,13 @@ function go(targetUrl, options = {}) {
 function request(path, method = "GET", data, headers = {}) {
   return new Promise((resolve, reject) => {
     const s = session();
+    const reqEpoch = sessionEpoch;
+    const reqToken = s && s.token ? String(s.token) : "";
     const header = Object.assign(
       { "content-type": "application/json" },
       headers,
     );
-    if (s) header.Authorization = "Bearer " + s.token;
+    if (reqToken) header.Authorization = "Bearer " + reqToken;
     wx.request({
       url: url(path),
       method,
@@ -90,7 +96,13 @@ function request(path, method = "GET", data, headers = {}) {
         )
           return resolve(r.data.data);
         const error = errors.fromResponse(r.statusCode, r.data);
-        if (r.statusCode === 401) clearSession();
+        if (r.statusCode === 401 && reqToken) {
+          const latest = session();
+          const latestToken = latest && latest.token ? String(latest.token) : "";
+          if (reqEpoch === sessionEpoch && latestToken === reqToken) {
+            clearSession();
+          }
+        }
         reject(error);
       },
       fail(err) {

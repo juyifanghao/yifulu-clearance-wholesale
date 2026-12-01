@@ -9,6 +9,12 @@ import type {
 } from "../../generated/contracts";
 import { formatBuyerContact, shortCode } from "../../components/ui";
 import { api } from "../../services/api";
+import {
+  expireSessionIfCurrent,
+  readActiveSessionToken,
+  registerSessionGuardResetListener,
+  snapshotSession,
+} from "../../services/sessionGuard";
 import type {
   CategoryOption,
   FulfillmentDispatchItem,
@@ -195,26 +201,6 @@ const configuredBase = (
   (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? ""
 ).replace(/\/$/, "");
 
-function readConsoleToken(): string {
-  if (typeof sessionStorage === "undefined") return "";
-  return (
-    sessionStorage.getItem("yifulu.market.console.token") ||
-    sessionStorage.getItem("market.console.token") ||
-    ""
-  );
-}
-
-function clearExpiredSession(): void {
-  if (typeof sessionStorage !== "undefined") {
-    sessionStorage.removeItem("yifulu.market.console.token");
-    sessionStorage.removeItem("market.console.token");
-  }
-  api.clearSession();
-  if (typeof window !== "undefined") {
-    window.dispatchEvent(new Event("market-auth-expired"));
-  }
-}
-
 export async function merchantRequest<T>(
   path: string,
   init: RequestInit = {},
@@ -224,9 +210,10 @@ export async function merchantRequest<T>(
   if (init.body && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
-  const tok = readConsoleToken();
-  if (tok && !headers.has("Authorization")) {
-    headers.set("Authorization", `Bearer ${tok}`);
+  const sessionSnap = snapshotSession();
+  const explicitAuth = headers.has("Authorization");
+  if (sessionSnap.token && !explicitAuth) {
+    headers.set("Authorization", `Bearer ${sessionSnap.token}`);
   }
   const response = await fetch(`${configuredBase}${path}`, {
     ...init,
@@ -235,8 +222,8 @@ export async function merchantRequest<T>(
   });
   const body = await response.json().catch(() => ({}));
   if (!response.ok) {
-    if (response.status === 401) {
-      clearExpiredSession();
+    if (response.status === 401 && !explicitAuth) {
+      expireSessionIfCurrent(sessionSnap);
     }
     const code = typeof body?.code === "string" ? body.code : "";
     const friendly = code ? MERCHANT_ERROR_MESSAGES[code] : undefined;
@@ -304,12 +291,16 @@ export async function merchantQueryPage<T = any>(params: {
 
 let cachedResolvedMerchantId = "";
 let cachedResolvedToken = "";
+registerSessionGuardResetListener(() => {
+  cachedResolvedMerchantId = "";
+  cachedResolvedToken = "";
+});
 
 export async function resolveCurrentMerchantId(
   signal?: AbortSignal,
 ): Promise<string> {
   if (!api.isLive()) return "m-001";
-  const tok = readConsoleToken();
+  const tok = readActiveSessionToken();
   if (!tok) return "";
   if (cachedResolvedMerchantId && cachedResolvedToken === tok) {
     return cachedResolvedMerchantId;

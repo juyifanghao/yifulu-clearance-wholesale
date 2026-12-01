@@ -1,5 +1,5 @@
 const ui = require("../../utils/ui");
-const { api, run } = ui;
+const { api, runQuery } = ui;
 
 Page({
   data: {
@@ -117,46 +117,56 @@ Page({
     return this.load(this.data.cursor);
   },
   load(cursor) {
-    return run(this, async () => {
-      if (!this.data.healthChecked) {
-        const h = await Promise.resolve()
-          .then(() => api.request("/api/health"))
-          .catch(() => null);
-        const clearanceEnabled =
-          !h ||
-          !Array.isArray(h.enabledScenes) ||
-          h.enabledScenes.includes("CLEARANCE");
-        const patch = { healthChecked: true, clearanceEnabled };
-        if (!clearanceEnabled && this.data.scene === "CLEARANCE") {
-          patch.scene = "";
+    const queryQ = this.data.q;
+    const queryCategory = this.data.category;
+    const queryScene = this.data.scene;
+    return runQuery(
+      this,
+      async ({ isCurrent }) => {
+        if (!this.data.healthChecked) {
+          const h = await Promise.resolve()
+            .then(() => api.request("/api/health"))
+            .catch(() => null);
+          if (!isCurrent()) return;
+          const clearanceEnabled =
+            !h ||
+            !Array.isArray(h.enabledScenes) ||
+            h.enabledScenes.includes("CLEARANCE");
+          const patch = { healthChecked: true, clearanceEnabled };
+          if (!clearanceEnabled && this.data.scene === "CLEARANCE") {
+            patch.scene = "";
+          }
+          this.setData(patch);
         }
-        this.setData(patch);
-      }
-      if (!this.data.categories.length) {
-        const categories = await api.request("/api/categories");
-        this.setData({ categories, names: ui.categoryNames(categories) });
-      }
-      const effectiveScene =
-        !this.data.clearanceEnabled && this.data.scene === "CLEARANCE"
-          ? ""
-          : this.data.scene;
-      const p = await api.request(
-        "/api/catalog?" +
-          ui.query({
-            scene: effectiveScene,
-            q: this.data.q,
-            category: this.data.category,
-            cursor,
-          }),
-      );
-      const nextRaw = (cursor ? this.data.rawItems : []).concat(
-        (p.items || []).map((x) => ui.decorateListing(x, this.data.names)),
-      );
-      this.applyView(nextRaw, {
-        cursor: p.nextCursor || "",
-        loaded: true,
-      });
-    });
+        if (!this.data.categories.length) {
+          const categories = await api.request("/api/categories");
+          if (!isCurrent()) return;
+          this.setData({ categories, names: ui.categoryNames(categories) });
+        }
+        const effectiveScene =
+          !this.data.clearanceEnabled && queryScene === "CLEARANCE"
+            ? ""
+            : queryScene;
+        const p = await api.request(
+          "/api/catalog?" +
+            ui.query({
+              scene: effectiveScene,
+              q: queryQ,
+              category: queryCategory,
+              cursor,
+            }),
+        );
+        if (!isCurrent()) return;
+        const nextRaw = (cursor ? this.data.rawItems : []).concat(
+          (p.items || []).map((x) => ui.decorateListing(x, this.data.names)),
+        );
+        this.applyView(nextRaw, {
+          cursor: p.nextCursor || "",
+          loaded: true,
+        });
+      },
+      { mode: cursor ? "append" : "replace", channel: "catalog" },
+    );
   },
   quickAction(e) {
     return ui.quickAddToCart(this, e);

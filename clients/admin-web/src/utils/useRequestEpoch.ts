@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 export type QueryErrorKind = "unauthorized" | "forbidden" | "network";
 
@@ -136,50 +136,97 @@ export function classifyQueryError(
   };
 }
 
+export class RequestEpochController {
+  private epoch = 0;
+  private mounted = true;
+  private primaryController: AbortController | null = null;
+  private childControllers = new Set<AbortController>();
+
+  private abortAll(): void {
+    this.primaryController?.abort();
+    this.primaryController = null;
+    for (const child of this.childControllers) {
+      child.abort();
+    }
+    this.childControllers.clear();
+  }
+
+  markMounted(): void {
+    this.mounted = true;
+  }
+
+  invalidate(): void {
+    this.epoch += 1;
+    this.abortAll();
+  }
+
+  dispose(): void {
+    this.mounted = false;
+    this.invalidate();
+  }
+
+  nextEpoch(): { epoch: number; signal: AbortSignal } {
+    this.abortAll();
+    this.epoch += 1;
+    const controller = new AbortController();
+    this.primaryController = controller;
+    return { epoch: this.epoch, signal: controller.signal };
+  }
+
+  branchRequest(): { epoch: number; signal: AbortSignal; finish: () => void } {
+    if (this.epoch === 0) {
+      this.epoch = 1;
+    }
+    const epoch = this.epoch;
+    const controller = new AbortController();
+    this.childControllers.add(controller);
+    return {
+      epoch,
+      signal: controller.signal,
+      finish: () => {
+        this.childControllers.delete(controller);
+      },
+    };
+  }
+
+  isCurrent(epoch: number): boolean {
+    return this.mounted && epoch > 0 && this.epoch === epoch;
+  }
+}
+
 export function useRequestEpoch(scopeKey: string): {
   nextEpoch: () => { epoch: number; signal: AbortSignal };
+  branchRequest: () => { epoch: number; signal: AbortSignal; finish: () => void };
   isCurrent: (epoch: number) => boolean;
 } {
-  const epochRef = useRef(0);
-  const controllerRef = useRef<AbortController | null>(null);
-  const mountedRef = useRef(true);
-  const scopeRef = useRef(scopeKey);
+  const [controller] = useState(() => new RequestEpochController());
 
   useEffect(() => {
-    scopeRef.current = scopeKey;
-    mountedRef.current = true;
+    controller.markMounted();
     return () => {
-      epochRef.current += 1;
-      controllerRef.current?.abort();
-      controllerRef.current = null;
+      controller.invalidate();
     };
-  }, [scopeKey]);
+  }, [controller, scopeKey]);
 
   useEffect(() => {
-    mountedRef.current = true;
+    controller.markMounted();
     return () => {
-      mountedRef.current = false;
-      epochRef.current += 1;
-      controllerRef.current?.abort();
-      controllerRef.current = null;
+      controller.dispose();
     };
-  }, []);
+  }, [controller]);
 
-  const nextEpoch = useCallback(() => {
-    controllerRef.current?.abort();
-    epochRef.current += 1;
-    const epoch = epochRef.current;
-    const controller = new AbortController();
-    controllerRef.current = controller;
-    return { epoch, signal: controller.signal };
-  }, []);
-
-  const isCurrent = useCallback((epoch: number) => {
-    return mountedRef.current && epoch > 0 && epochRef.current === epoch;
-  }, []);
+  const nextEpoch = useCallback(() => controller.nextEpoch(), [controller]);
+  const branchRequest = useCallback(
+    () => controller.branchRequest(),
+    [controller],
+  );
+  const isCurrent = useCallback(
+    (epoch: number) => controller.isCurrent(epoch),
+    [controller],
+  );
 
   return useMemo(
-    () => ({ nextEpoch, isCurrent }),
-    [nextEpoch, isCurrent],
+    () => ({ nextEpoch, branchRequest, isCurrent }),
+    [nextEpoch, branchRequest, isCurrent],
   );
 }

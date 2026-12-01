@@ -76,6 +76,15 @@ const EMPTY_STATS: BuyerLiveStats = {
   pendingReceive: 0,
   pendingPickup: 0,
   activeInquiries: 0,
+  hasError: false,
+};
+
+const UNAVAILABLE_STATS: BuyerLiveStats = {
+  pendingPay: null,
+  pendingReceive: null,
+  pendingPickup: null,
+  activeInquiries: null,
+  hasError: true,
 };
 
 type ParsedStorefrontRoute =
@@ -232,6 +241,7 @@ export function StorefrontApp({
   const [highlightOrderId, setHighlightOrderId] = useState("");
   const [buyerCenterRefreshKey, setBuyerCenterRefreshKey] = useState(0);
   const [buyerStats, setBuyerStats] = useState<BuyerLiveStats>(EMPTY_STATS);
+  const buyerStatsSeqRef = useRef(0);
 
   // Search & filter state
   const [scene, setScene] = useState<StorefrontScene>("ALL");
@@ -530,6 +540,7 @@ export function StorefrontApp({
   }, [user]);
 
   const refreshBuyerStats = useCallback(async () => {
+    const seq = (buyerStatsSeqRef.current += 1);
     if (!user) {
       setBuyerStats(EMPTY_STATS);
       return;
@@ -540,47 +551,59 @@ export function StorefrontApp({
         storefrontApi.loadBuyerQuotes(),
         storefrontApi.loadBuyerAppointments(),
       ]);
-      const ords = ordRes.status === "fulfilled" ? ordRes.value : [];
-      const quos = quoRes.status === "fulfilled" ? quoRes.value : [];
-      const apts = aptRes.status === "fulfilled" ? aptRes.value : [];
+      if (buyerStatsSeqRef.current !== seq) return;
 
-      let pendingPay = 0;
-      let pendingReceive = 0;
-      let pendingPickup = 0;
-      for (const o of ords) {
-        const info = orderStatusInfo(o);
-        if (info.bucket === "PENDING_PAY") {
-          pendingPay += 1;
-        } else if (
-          info.bucket === "PENDING_RECEIVE" ||
-          info.bucket === "PENDING_SHIP"
-        ) {
-          if (o.delivery?.method === "PICKUP") {
-            pendingPickup += 1;
-          } else if (info.bucket === "PENDING_RECEIVE") {
-            pendingReceive += 1;
+      let pendingPay: number | null = null;
+      let pendingReceive: number | null = null;
+      let pendingPickup: number | null = null;
+      if (ordRes.status === "fulfilled") {
+        pendingPay = 0;
+        pendingReceive = 0;
+        pendingPickup = 0;
+        for (const o of ordRes.value) {
+          const info = orderStatusInfo(o);
+          if (info.bucket === "PENDING_PAY") {
+            pendingPay += 1;
+          } else if (
+            info.bucket === "PENDING_RECEIVE" ||
+            info.bucket === "PENDING_SHIP"
+          ) {
+            if (o.delivery?.method === "PICKUP") {
+              pendingPickup += 1;
+            } else if (info.bucket === "PENDING_RECEIVE") {
+              pendingReceive += 1;
+            }
           }
         }
       }
-      const activeInquiries =
-        quos.filter(
-          (q) =>
-            q.state === "REQUESTED" ||
-            q.state === "ISSUED" ||
-            q.state === "QUOTED" ||
-            q.state === "ACCEPTED",
-        ).length +
-        apts.filter((a) => a.state === "REQUESTED" || a.state === "ACCEPTED")
-          .length;
+
+      const activeInquiries: number | null =
+        quoRes.status === "fulfilled" && aptRes.status === "fulfilled"
+          ? quoRes.value.filter(
+              (q) =>
+                q.state === "REQUESTED" ||
+                q.state === "ISSUED" ||
+                q.state === "QUOTED" ||
+                q.state === "ACCEPTED",
+            ).length +
+            aptRes.value.filter(
+              (a) => a.state === "REQUESTED" || a.state === "ACCEPTED",
+            ).length
+          : null;
 
       setBuyerStats({
         pendingPay,
         pendingReceive,
         pendingPickup,
         activeInquiries,
+        hasError:
+          ordRes.status !== "fulfilled" ||
+          quoRes.status !== "fulfilled" ||
+          aptRes.status !== "fulfilled",
       });
     } catch {
-      // Keep existing stats
+      if (buyerStatsSeqRef.current !== seq) return;
+      setBuyerStats(UNAVAILABLE_STATS);
     }
   }, [user]);
 

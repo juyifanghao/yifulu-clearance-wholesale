@@ -242,7 +242,8 @@ export function ClearanceLotsPage({
   const [approvedCategories, setApprovedCategories] = useState<string[]>([]);
   const [suppliers, setSuppliers] = useState<SupplierItem[]>([]);
 
-  const { nextEpoch, isCurrent } = useRequestEpoch(effectiveMerchantId);
+  const { nextEpoch, branchRequest, isCurrent } =
+    useRequestEpoch(effectiveMerchantId);
 
   useEffect(() => {
     setCreating(false);
@@ -325,23 +326,26 @@ export function ClearanceLotsPage({
 
   const handleLoadMore = async () => {
     if (!nextCursor || loadingMore || !effectiveMerchantId) return;
-    const activeMerchant = effectiveMerchantId;
+    const { epoch, signal, finish } = branchRequest();
     setLoadingMore(true);
     try {
-      const more = await loadMerchantClearanceLotsPage(activeMerchant, {
+      const more = await loadMerchantClearanceLotsPage(effectiveMerchantId, {
         canReadInventory,
         cursor: nextCursor,
+        signal,
       });
-      if (activeMerchant !== effectiveMerchantId) return;
+      if (!isCurrent(epoch)) return;
       setLots((prev) => {
         const seen = new Set(prev.map((item) => item.lotId));
         return [...prev, ...more.items.filter((item) => !seen.has(item.lotId))];
       });
       setNextCursor(more.nextCursor);
     } catch (error) {
+      if (isAbortError(error) || !isCurrent(epoch)) return;
       onNotify(formatMerchantError(error, "加载更多清仓批次失败"), "warning");
     } finally {
-      setLoadingMore(false);
+      finish();
+      if (isCurrent(epoch)) setLoadingMore(false);
     }
   };
 

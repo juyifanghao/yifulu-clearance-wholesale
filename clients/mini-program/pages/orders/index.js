@@ -1,5 +1,5 @@
 const ui = require("../../utils/ui");
-const { api, run, money, state } = ui;
+const { api, runQuery, money, state } = ui;
 
 const STATUS_TABS = [
   { code: "", name: "全部" },
@@ -159,38 +159,45 @@ Page({
     return this.load(false);
   },
   load(more) {
-    return run(this, async () => {
-      const p = await api.request(
-        "/api/query?" +
-          ui.query({
-            view: "orders",
-            scope: "buyer",
-            state: this.data.stateFilter,
-            cursor: more ? this.data.cursor : "",
-          }),
-      );
-      const rawList = p.items || [];
-      const nextItems = (more ? this.data.items : []).concat(
-        rawList.map(decorateOrder),
-      );
-      const patch = {
-        items: nextItems,
-        cursor: p.nextCursor || "",
-        loaded: true,
-      };
-      if (!more && !this.data.stateFilter) {
-        const counts = {
-          PENDING_PAYMENT: 0,
-          ACTIVE: 0,
+    const activeFilter = this.data.stateFilter;
+    const reqCursor = more ? this.data.cursor : "";
+    return runQuery(
+      this,
+      async ({ isCurrent }) => {
+        const p = await api.request(
+          "/api/query?" +
+            ui.query({
+              view: "orders",
+              scope: "buyer",
+              state: activeFilter,
+              cursor: reqCursor,
+            }),
+        );
+        if (!isCurrent()) return;
+        const rawList = p.items || [];
+        const nextItems = (more ? this.data.items : []).concat(
+          rawList.map(decorateOrder),
+        );
+        const patch = {
+          items: nextItems,
+          cursor: p.nextCursor || "",
+          loaded: true,
         };
-        for (const o of nextItems) {
-          if (o.state === "PENDING_PAYMENT") counts.PENDING_PAYMENT += 1;
-          else if (o.state === "ACTIVE") counts.ACTIVE += 1;
+        if (!more && !activeFilter) {
+          const counts = {
+            PENDING_PAYMENT: 0,
+            ACTIVE: 0,
+          };
+          for (const o of nextItems) {
+            if (o.state === "PENDING_PAYMENT") counts.PENDING_PAYMENT += 1;
+            else if (o.state === "ACTIVE") counts.ACTIVE += 1;
+          }
+          patch.tabCounts = counts;
         }
-        patch.tabCounts = counts;
-      }
-      this.setData(patch);
-    });
+        this.setData(patch);
+      },
+      { mode: more ? "append" : "replace", channel: "orders" },
+    );
   },
   refresh() {
     return this.load(false);

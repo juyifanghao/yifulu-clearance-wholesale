@@ -30,6 +30,15 @@ import {
   shortId,
 } from "../components/ui";
 import { formatShanghaiDateTime } from "../constants/domainLabels";
+import {
+  clearActiveSessionToken,
+  expireSessionIfCurrent,
+  readActiveSessionToken,
+  registerSessionGuardResetListener,
+  setActiveSessionToken,
+  snapshotSession,
+  type SessionSnapshot,
+} from "./sessionGuard";
 
 export type Page<T> = { items: T[]; nextCursor?: string | null };
 
@@ -65,21 +74,12 @@ const putBoundedBlobCache = (
   }
 };
 
-const sessionResetListeners = new Set<() => void>();
-
 export const registerSessionResetListener = (listener: () => void): void => {
-  sessionResetListeners.add(listener);
+  registerSessionGuardResetListener(listener);
 };
 
 const clearSessionCaches = () => {
   pendingCommandKeys.clear();
-  for (const listener of sessionResetListeners) {
-    try {
-      listener();
-    } catch {
-      // Ignore listener errors during session reset
-    }
-  }
   orderMediaInflight.clear();
   for (const url of evidenceUrlCache.values()) {
     URL.revokeObjectURL(url);
@@ -90,6 +90,8 @@ const clearSessionCaches = () => {
   }
   orderMediaCache.clear();
 };
+
+registerSessionGuardResetListener(clearSessionCaches);
 
 const extractSnapshotFirstImage = (
   scene: string,
@@ -119,8 +121,6 @@ const configuredBase = (
 const liveMode =
   String(import.meta.env.VITE_LIVE_MODE ?? "false") === "true" ||
   configuredBase.length > 0;
-const tokenKey = "yifulu.market.console.token";
-let token = sessionStorage.getItem(tokenKey) ?? "";
 
 const errorMessages: Record<string, string> = {
   INVALID_CREDENTIALS: "账号或密码不正确，请核对后重试",
@@ -249,14 +249,14 @@ const errorMessages: Record<string, string> = {
   SELLER_TYPE_NOT_ENABLED: "当前卖家类型暂未开放交易",
 };
 
-const unwrap = async <T>(response: Response): Promise<T> => {
+const unwrap = async <T>(
+  response: Response,
+  sessionSnap: SessionSnapshot,
+): Promise<T> => {
   const body = await response.json().catch(() => ({}));
   if (!response.ok) {
     if (response.status === 401) {
-      token = "";
-      sessionStorage.removeItem(tokenKey);
-      clearSessionCaches();
-      window.dispatchEvent(new CustomEvent("market-auth-expired"));
+      expireSessionIfCurrent(sessionSnap);
     }
     const code = typeof body?.code === "string" ? body.code : "";
     const friendly = code ? errorMessages[code] : undefined;
@@ -279,13 +279,14 @@ const request = async <T>(path: string, init: RequestInit = {}): Promise<T> => {
   headers.set("Accept", "application/json");
   if (init.body && !headers.has("Content-Type"))
     headers.set("Content-Type", "application/json");
-  if (token) headers.set("Authorization", `Bearer ${token}`);
+  const sessionSnap = snapshotSession();
+  if (sessionSnap.token) headers.set("Authorization", `Bearer ${sessionSnap.token}`);
   const response = await fetch(`${configuredBase}${path}`, {
     ...init,
     headers,
     credentials: "include",
   });
-  return unwrap<T>(response);
+  return unwrap<T>(response, sessionSnap);
 };
 
 const generateIdemKey = (): string => {
@@ -821,20 +822,16 @@ const buildMerchantNameMap = (
 
 export const api = {
   isLive: () => liveMode,
-  hasSession: () => Boolean(token),
+  hasSession: () => Boolean(readActiveSessionToken()),
   clearSession: () => {
-    token = "";
-    sessionStorage.removeItem(tokenKey);
-    clearSessionCaches();
+    clearActiveSessionToken();
   },
   async login(login: string, password: string): Promise<LiveSession> {
     const result = await request<LiveSession>("/api/auth/login", {
       method: "POST",
       body: JSON.stringify({ login, password }),
     });
-    clearSessionCaches();
-    token = result.token;
-    sessionStorage.setItem(tokenKey, token);
+    setActiveSessionToken(result.token);
     return result;
   },
   async register(login: string, password: string): Promise<LiveSession> {
@@ -842,13 +839,11 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ login, password }),
     });
-    clearSessionCaches();
-    token = result.token;
-    sessionStorage.setItem(tokenKey, token);
+    setActiveSessionToken(result.token);
     return result;
   },
   async logout() {
-    if (token)
+    if (readActiveSessionToken())
       await request("/api/auth/logout", { method: "POST", body: "{}" }).catch(
         () => undefined,
       );
@@ -863,7 +858,8 @@ export const api = {
   },
   async health(): Promise<HealthStatus> {
     const headers = new Headers({ Accept: "application/json" });
-    if (token) headers.set("Authorization", `Bearer ${token}`);
+    const sessionSnap = snapshotSession();
+    if (sessionSnap.token) headers.set("Authorization", `Bearer ${sessionSnap.token}`);
     const response = await fetch(`${configuredBase}/api/health`, { headers });
     if (response.status === 503) {
       const body = await response.clone().json().catch(() => null);
@@ -871,7 +867,7 @@ export const api = {
         return body.data as HealthStatus;
       }
     }
-    return unwrap<HealthStatus>(response);
+    return unwrap<HealthStatus>(response, sessionSnap);
   },
   async query<T = any>(
     view: string,
@@ -939,7 +935,7 @@ export const api = {
     if (hit) return hit;
     const pending = orderMediaInflight.get(cacheKey);
     if (pending) return pending;
-    const reqToken = token;
+    const reqToken = readActiveSessionToken();
     const task = (async () => {
       const headers = new Headers();
       if (reqToken) headers.set("Authorization", `Bearer ${reqToken}`);
@@ -950,7 +946,7 @@ export const api = {
         );
         if (!response.ok) return undefined;
         const blob = await response.blob();
-        if (token !== reqToken) return undefined;
+        if (readActiveSessionToken() !== reqToken) return undefined;
         const url = URL.createObjectURL(blob);
         putBoundedBlobCache(orderMediaCache, cacheKey, url);
         return url;
@@ -1610,7 +1606,8 @@ export const api = {
   },
   async fetchEvidenceObjectUrl(evidenceId: string): Promise<string> {
     const headers = new Headers();
-    if (token) headers.set("Authorization", `Bearer ${token}`);
+    const activeToken = readActiveSessionToken();
+    if (activeToken) headers.set("Authorization", `Bearer ${activeToken}`);
     const response = await fetch(
       `${configuredBase}/api/evidence/${encodeURIComponent(evidenceId)}`,
       { headers, credentials: "include" },
@@ -1648,7 +1645,8 @@ export const api = {
     if (merchantId) params.set("merchantId", merchantId);
     if (supplierId) params.set("supplierId", supplierId);
     const headers = new Headers();
-    if (token) headers.set("Authorization", `Bearer ${token}`);
+    const activeToken = readActiveSessionToken();
+    if (activeToken) headers.set("Authorization", `Bearer ${activeToken}`);
     const response = await fetch(
       `${configuredBase}/api/reports/supplier-reconciliation?${params.toString()}`,
       { headers, credentials: "include" },

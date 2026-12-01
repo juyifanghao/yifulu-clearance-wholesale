@@ -57,7 +57,7 @@ function humanizeExplain(explain) {
 function form(e) {
   return { [e.currentTarget.dataset.field]: e.detail.value };
 }
-/* 统一处理忙碌态与错误态。主文案为可读中文，errorRef 保留在数据态供自动化契约断言。 */
+/* 统一处理写操作提交锁与错误态。主文案为可读中文，errorRef 保留在数据态供自动化契约断言。 */
 async function run(page, work) {
   if (page.data.busy) return;
   page.setData({ busy: true, error: "", errorRef: "", authState: "" });
@@ -75,6 +75,50 @@ async function run(page, work) {
     });
   } finally {
     page.setData({ busy: false });
+  }
+}
+
+/* 读查询并发控制（最新请求优先）：
+ * - mode="replace"（默认：搜索/筛选/切换 Tab/刷新）：不因 busy 丢弃最新查询，递增序号并忽略过期响应；
+ * - mode="append"（加载更多）：防重复并发分页，同时绑定当前查询序号，期间触发新查询时丢弃旧分页结果。 */
+async function runQuery(page, work, options = {}) {
+  const channel = options.channel || "default";
+  const mode = options.mode === "append" ? "append" : "replace";
+  if (!page.__queryState) page.__queryState = {};
+  if (!page.__queryState[channel]) {
+    page.__queryState[channel] = { seq: 0, activeAppend: false };
+  }
+  const slot = page.__queryState[channel];
+  if (mode === "append") {
+    if (slot.activeAppend) return;
+    slot.activeAppend = true;
+  } else {
+    slot.seq += 1;
+    slot.activeAppend = false;
+  }
+  const mySeq = slot.seq;
+  const isCurrent = () => slot.seq === mySeq;
+  page.setData({ busy: true, error: "", errorRef: "", authState: "" });
+  try {
+    return await work({ isCurrent });
+  } catch (e) {
+    if (!isCurrent()) return;
+    page.setData({
+      error: e.message || e.errMsg || "操作失败",
+      errorRef: e.ref || "",
+      authState: e.loginRequired
+        ? "LOGIN_REQUIRED"
+        : e.forbidden
+          ? "FORBIDDEN"
+          : "",
+    });
+  } finally {
+    if (mode === "append" && isCurrent()) {
+      slot.activeAppend = false;
+    }
+    if (isCurrent()) {
+      page.setData({ busy: false });
+    }
   }
 }
 
@@ -682,6 +726,7 @@ module.exports = {
   humanizeExplain,
   form,
   run,
+  runQuery,
   state,
   orderStateText,
   api,

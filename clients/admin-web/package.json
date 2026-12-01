@@ -8,6 +8,7 @@
     "lint": "oxlint -c .oxlintrc.json --deny-warnings src",
     "build": "tsc -b && vite build",
     "test:finance": "node scripts/verify-finance.mjs",
+    "test:fe": "node scripts/verify-fe-invariants.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

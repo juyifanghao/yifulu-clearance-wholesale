@@ -327,6 +327,8 @@ export default function App() {
   const [sessionChecking, setSessionChecking] = useState(() =>
     Boolean(api.isLive() && api.hasSession()),
   );
+  const [sessionError, setSessionError] = useState<QueryErrorInfo | null>(null);
+  const [sessionRetrySeq, setSessionRetrySeq] = useState(0);
   const [liveLoading, setLiveLoading] = useState(false);
 
   const workspaceEpochRef = useRef(0);
@@ -472,25 +474,40 @@ export default function App() {
   useEffect(() => {
     if (!api.isLive()) {
       setSessionChecking(false);
+      setSessionError(null);
       return;
     }
     if (!api.hasSession()) {
       setSessionChecking(false);
+      setSessionError(null);
       return;
     }
     let cancelled = false;
     setSessionChecking(true);
+    setSessionError(null);
     api
       .me()
       .then((user) => {
         if (cancelled) return;
         setLiveUser(user);
+        setSessionError(null);
       })
-      .catch(() => {
-        if (!cancelled) {
-          api.clearSession();
+      .catch((cause) => {
+        if (cancelled) return;
+        const info = classifyQueryError(
+          cause,
+          "网络连接异常或服务暂时不可用，无法核验当前登录状态",
+        );
+        if (info.kind === "unauthorized") {
           setLiveUser(null);
+          setSessionError(null);
+          if (api.hasSession()) {
+            api.clearSession();
+          }
+          return;
         }
+        // 5xx / network failures must NOT clear an otherwise valid session token
+        setSessionError(info);
       })
       .finally(() => {
         if (!cancelled) setSessionChecking(false);
@@ -498,13 +515,14 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [sessionRetrySeq]);
 
   useEffect(() => {
     const expired = () => {
       workspaceEpochRef.current += 1;
       clearLiveDatasets();
       setLiveUser(null);
+      setSessionError(null);
       setSelectedMerchantId("");
       setSection("dashboard");
       notify("登录会话已过期，请重新登录", "warning");
@@ -1657,6 +1675,32 @@ export default function App() {
   }
   if (api.isLive() && sessionChecking) {
     return <WorkspaceLoadingFallback />;
+  }
+  if (api.isLive() && !liveUser && sessionError && api.hasSession()) {
+    return (
+      <div className="login-page">
+        <div className="login-card" role="alert">
+          <QueryErrorBanner
+            error={sessionError}
+            title="暂无法核验登录状态"
+            onRetry={() => setSessionRetrySeq((seq) => seq + 1)}
+          />
+          <div className="row-actions">
+            <button
+              type="button"
+              className="btn ghost"
+              onClick={() => {
+                api.clearSession();
+                setSessionError(null);
+              }}
+            >
+              退出并重新登录
+            </button>
+          </div>
+        </div>
+        <Toasts messages={toastMessages} />
+      </div>
+    );
   }
   if (api.isLive() && !liveUser) {
     return (

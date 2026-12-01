@@ -326,7 +326,8 @@ export function OffersPage({
     permissions.includes("merchant.inventory.adjust");
   const isMerchantActive = !merchantState || merchantState === "ACTIVE";
 
-  const { nextEpoch, isCurrent } = useRequestEpoch(effectiveMerchantId);
+  const { nextEpoch, branchRequest, isCurrent } =
+    useRequestEpoch(effectiveMerchantId);
 
   useEffect(() => {
     setSelected(new Set());
@@ -427,15 +428,16 @@ export function OffersPage({
 
   const handleLoadMore = async () => {
     if (!nextCursor || loadingMore || !effectiveMerchantId) return;
-    const activeMerchant = effectiveMerchantId;
+    const { epoch, signal, finish } = branchRequest();
     setLoadingMore(true);
     try {
-      const more = await loadMerchantWholesaleCatalog(activeMerchant, {
+      const more = await loadMerchantWholesaleCatalog(effectiveMerchantId, {
         canReadInventory,
         cursor: nextCursor,
         fallbackMerchantName: merchantName,
+        signal,
       });
-      if (activeMerchant !== effectiveMerchantId) return;
+      if (!isCurrent(epoch)) return;
       setLiveItems((prev) => {
         const seen = new Set(prev.map((item) => item.id));
         return [...prev, ...more.items.filter((item) => !seen.has(item.id))];
@@ -456,9 +458,11 @@ export function OffersPage({
       });
       setNextCursor(more.nextCursor);
     } catch (cause) {
+      if (isAbortError(cause) || !isCurrent(epoch)) return;
       onNotify(formatMerchantError(cause, "加载更多批发商品失败"), "warning");
     } finally {
-      setLoadingMore(false);
+      finish();
+      if (isCurrent(epoch)) setLoadingMore(false);
     }
   };
 

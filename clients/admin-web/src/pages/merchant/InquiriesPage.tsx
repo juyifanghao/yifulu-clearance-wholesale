@@ -251,7 +251,8 @@ export function InquiriesPage({
     return map;
   }, [products, quotes]);
 
-  const { nextEpoch, isCurrent } = useRequestEpoch(effectiveMerchantId);
+  const { nextEpoch, branchRequest, isCurrent } =
+    useRequestEpoch(effectiveMerchantId);
 
   useEffect(() => {
     setSelectedId(null);
@@ -305,23 +306,26 @@ export function InquiriesPage({
     ) {
       return;
     }
-    const activeMerchant = effectiveMerchantId;
+    const { epoch, signal, finish } = branchRequest();
     setAppointmentsLoadingMore(true);
     try {
-      const more = await loadMerchantAppointments(activeMerchant, {
+      const more = await loadMerchantAppointments(effectiveMerchantId, {
         cursor: appointmentsNextCursor,
         lotTitleMap,
+        signal,
       });
-      if (activeMerchant !== effectiveMerchantId) return;
+      if (!isCurrent(epoch)) return;
       setAppointments((prev) => {
         const seen = new Set(prev.map((item) => item.id));
         return [...prev, ...more.items.filter((item) => !seen.has(item.id))];
       });
       setAppointmentsNextCursor(more.nextCursor);
     } catch (cause) {
+      if (isAbortError(cause) || !isCurrent(epoch)) return;
       onNotify(formatMerchantError(cause, "加载更多看货预约失败"), "warning");
     } finally {
-      setAppointmentsLoadingMore(false);
+      finish();
+      if (isCurrent(epoch)) setAppointmentsLoadingMore(false);
     }
   };
 

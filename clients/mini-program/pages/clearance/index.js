@@ -1,5 +1,5 @@
 const ui = require("../../utils/ui");
-const { api, run } = ui;
+const { api, runQuery } = ui;
 const SCENE = "CLEARANCE";
 
 Page({
@@ -116,47 +116,57 @@ Page({
     return this.load(this.data.cursor);
   },
   load(cursor) {
-    return run(this, async () => {
-      try {
-        if (!this.data.categories.length) {
-          const categories = await api.request("/api/categories?scene=" + SCENE);
-          this.setData({ categories, names: ui.categoryNames(categories) });
-        }
-        const p = await api.request(
-          "/api/catalog?" +
-            ui.query({
-              scene: SCENE,
-              q: this.data.q,
-              category: this.data.category,
-              saleMode: this.data.saleMode,
-              cursor,
-            }),
-        );
-        const nextRaw = (cursor ? this.data.rawItems : []).concat(
-          (p.items || []).map((x) => ui.decorateListing(x, this.data.names)),
-        );
-        this.applyView(nextRaw, {
-          sceneDisabled: false,
-          cursor: p.nextCursor || "",
-          loaded: true,
-        });
-      } catch (err) {
-        if (err && err.code === "SCENE_NOT_ENABLED") {
-          this.setData({
-            sceneDisabled: true,
-            rawItems: [],
-            items: [],
-            cursor: "",
+    const queryQ = this.data.q;
+    const queryCategory = this.data.category;
+    const querySaleMode = this.data.saleMode;
+    return runQuery(
+      this,
+      async ({ isCurrent }) => {
+        try {
+          if (!this.data.categories.length) {
+            const categories = await api.request("/api/categories?scene=" + SCENE);
+            if (!isCurrent()) return;
+            this.setData({ categories, names: ui.categoryNames(categories) });
+          }
+          const p = await api.request(
+            "/api/catalog?" +
+              ui.query({
+                scene: SCENE,
+                q: queryQ,
+                category: queryCategory,
+                saleMode: querySaleMode,
+                cursor,
+              }),
+          );
+          if (!isCurrent()) return;
+          const nextRaw = (cursor ? this.data.rawItems : []).concat(
+            (p.items || []).map((x) => ui.decorateListing(x, this.data.names)),
+          );
+          this.applyView(nextRaw, {
+            sceneDisabled: false,
+            cursor: p.nextCursor || "",
             loaded: true,
-            error: "",
-            errorRef: "",
-            authState: "",
           });
-          return;
+        } catch (err) {
+          if (!isCurrent()) return;
+          if (err && err.code === "SCENE_NOT_ENABLED") {
+            this.setData({
+              sceneDisabled: true,
+              rawItems: [],
+              items: [],
+              cursor: "",
+              loaded: true,
+              error: "",
+              errorRef: "",
+              authState: "",
+            });
+            return;
+          }
+          throw err;
         }
-        throw err;
-      }
-    });
+      },
+      { mode: cursor ? "append" : "replace", channel: "clearance" },
+    );
   },
   goWholesale() {
     ui.go("/pages/wholesale/index");

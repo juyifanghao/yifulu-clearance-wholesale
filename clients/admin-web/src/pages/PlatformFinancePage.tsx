@@ -48,7 +48,7 @@ export function PlatformFinancePage({
   const [loadingMore, setLoadingMore] = useState(false);
   const [financeError, setFinanceError] = useState<QueryErrorInfo | null>(null);
   const [overview, setOverview] = useState<DashboardSummary | null>(null);
-  const { nextEpoch, isCurrent } = useRequestEpoch(JSON.stringify([liveUserId, permissions]));
+  const { nextEpoch, branchRequest, isCurrent } = useRequestEpoch(JSON.stringify([liveUserId, permissions]));
   const [health, setHealth] = useState<HealthStatus | null>(null);
   const [payments, setPayments] = useState<PlatformPaymentItem[]>(() =>
     api.isLive() ? [] : MOCK_PAYMENTS,
@@ -199,43 +199,35 @@ export function PlatformFinancePage({
   const activeCursor = nextCursors[tab] ?? null;
   const handleLoadMore = async () => {
     if (!activeCursor || loadingMore) return;
+    const activeTab = tab;
+    const { epoch, finish } = branchRequest();
     setLoadingMore(true);
     try {
-      const page = await api.loadFinanceViewPage<any>(tab, { cursor: activeCursor });
-      if (tab === "payments") setPayments((p) => mergeById(p, page.items));
-      else if (tab === "refunds") {
+      const page = await api.loadFinanceViewPage<any>(activeTab, { cursor: activeCursor });
+      if (!isCurrent(epoch)) return;
+      if (activeTab === "payments") setPayments((p) => mergeById(p, page.items));
+      else if (activeTab === "refunds") {
         const incomingRefunds = page.items as PlatformRefundItem[];
         if (canReadPayments && incomingRefunds.length > 0) {
-          const missingIds = Array.from(
-            new Set(
-              incomingRefunds
-                .map((r) => r.paymentId)
-                .filter((id) => id && !paymentById.has(id)),
-            ),
-          );
+          const missingIds = Array.from(new Set(incomingRefunds.map((r) => r.paymentId).filter((id) => id && !paymentById.has(id))));
           if (missingIds.length > 0) {
-            const extras = await Promise.all(
-              missingIds.map((id) =>
-                api.resource<PlatformPaymentItem>("payments", id).catch(() => null),
-              ),
-            );
-            const validExtras = extras.filter(
-              (item): item is PlatformPaymentItem => Boolean(item),
-            );
-            if (validExtras.length > 0) {
-              setPayments((prev) => mergeById(prev, validExtras));
-            }
+            const extras = await Promise.all(missingIds.map((id) => api.resource<PlatformPaymentItem>("payments", id).catch(() => null)));
+            if (!isCurrent(epoch)) return;
+            const validExtras = extras.filter((item): item is PlatformPaymentItem => Boolean(item));
+            if (validExtras.length > 0) setPayments((prev) => mergeById(prev, validExtras));
           }
         }
         setRefunds((p) => mergeById(p, incomingRefunds));
-      } else if (tab === "reconciliation") setReconciliations((p) => mergeById(p, page.items));
-      else if (tab === "invoices") setInvoices((p) => mergeById(p, page.items));
+      } else if (activeTab === "reconciliation") setReconciliations((p) => mergeById(p, page.items));
+      else if (activeTab === "invoices") setInvoices((p) => mergeById(p, page.items));
       else setWechatShippings((p) => mergeById(p, page.items));
-      setNextCursors((prev) => ({ ...prev, [tab]: page.nextCursor ?? null }));
+      setNextCursors((prev) => ({ ...prev, [activeTab]: page.nextCursor ?? null }));
     } catch (cause) {
+      if (!isCurrent(epoch)) return;
       onNotify(cause instanceof Error ? cause.message : "加载更多账单记录失败", "warning");
     } finally {
-      setLoadingMore(false);
+      finish();
+      if (isCurrent(epoch)) setLoadingMore(false);
     }
   };
 

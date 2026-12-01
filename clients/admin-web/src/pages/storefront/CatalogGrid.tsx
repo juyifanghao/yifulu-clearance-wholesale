@@ -510,30 +510,34 @@ export function CatalogGrid({
               <div className="sf-user-kpi-grid">
                 <button
                   type="button"
+                  title={buyerStats.pendingPay === null ? "暂时无法获取待付款统计，请点击查看或刷新重试" : undefined}
                   onClick={() => onOpenBuyerCenter("orders", "PENDING_PAY")}
                 >
-                  <b>{buyerStats.pendingPay}</b>
+                  <b>{buyerStats.pendingPay === null ? "—" : buyerStats.pendingPay}</b>
                   <span>待付款</span>
                 </button>
                 <button
                   type="button"
+                  title={buyerStats.pendingReceive === null ? "暂时无法获取待收货统计，请点击查看或刷新重试" : undefined}
                   onClick={() => onOpenBuyerCenter("orders", "PENDING_RECEIVE")}
                 >
-                  <b>{buyerStats.pendingReceive}</b>
+                  <b>{buyerStats.pendingReceive === null ? "—" : buyerStats.pendingReceive}</b>
                   <span>待收货</span>
                 </button>
                 <button
                   type="button"
+                  title={buyerStats.pendingPickup === null ? "暂时无法获取待自提统计，请点击查看或刷新重试" : undefined}
                   onClick={() => onOpenBuyerCenter("orders", "PENDING_RECEIVE")}
                 >
-                  <b>{buyerStats.pendingPickup}</b>
+                  <b>{buyerStats.pendingPickup === null ? "—" : buyerStats.pendingPickup}</b>
                   <span>待自提</span>
                 </button>
                 <button
                   type="button"
+                  title={buyerStats.activeInquiries === null ? "暂时无法获取议价看货统计，请点击查看或刷新重试" : undefined}
                   onClick={() => onOpenBuyerCenter("quotes")}
                 >
-                  <b>{buyerStats.activeInquiries}</b>
+                  <b>{buyerStats.activeInquiries === null ? "—" : buyerStats.activeInquiries}</b>
                   <span>议价看货</span>
                 </button>
               </div>

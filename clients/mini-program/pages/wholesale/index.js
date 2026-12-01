@@ -1,5 +1,5 @@
 const ui = require("../../utils/ui");
-const { api, run } = ui;
+const { api, runQuery } = ui;
 const SCENE = "WHOLESALE";
 
 Page({
@@ -110,28 +110,36 @@ Page({
     return this.load(this.data.cursor);
   },
   load(cursor) {
-    return run(this, async () => {
-      if (!this.data.categories.length) {
-        const categories = await api.request("/api/categories?scene=" + SCENE);
-        this.setData({ categories, names: ui.categoryNames(categories) });
-      }
-      const p = await api.request(
-        "/api/catalog?" +
-          ui.query({
-            scene: SCENE,
-            q: this.data.q,
-            category: this.data.category,
-            cursor,
-          }),
-      );
-      const nextRaw = (cursor ? this.data.rawItems : []).concat(
-        (p.items || []).map((x) => ui.decorateListing(x, this.data.names)),
-      );
-      this.applyView(nextRaw, {
-        cursor: p.nextCursor || "",
-        loaded: true,
-      });
-    });
+    const queryQ = this.data.q;
+    const queryCategory = this.data.category;
+    return runQuery(
+      this,
+      async ({ isCurrent }) => {
+        if (!this.data.categories.length) {
+          const categories = await api.request("/api/categories?scene=" + SCENE);
+          if (!isCurrent()) return;
+          this.setData({ categories, names: ui.categoryNames(categories) });
+        }
+        const p = await api.request(
+          "/api/catalog?" +
+            ui.query({
+              scene: SCENE,
+              q: queryQ,
+              category: queryCategory,
+              cursor,
+            }),
+        );
+        if (!isCurrent()) return;
+        const nextRaw = (cursor ? this.data.rawItems : []).concat(
+          (p.items || []).map((x) => ui.decorateListing(x, this.data.names)),
+        );
+        this.applyView(nextRaw, {
+          cursor: p.nextCursor || "",
+          loaded: true,
+        });
+      },
+      { mode: cursor ? "append" : "replace", channel: "wholesale" },
+    );
   },
   quickAction(e) {
     return ui.quickAddToCart(this, e);

@@ -18,10 +18,11 @@ export type BuyerOrderBucket =
 export type BuyerInquirySubTab = "quotes" | "appointments";
 
 export interface BuyerLiveStats {
-  pendingPay: number;
-  pendingReceive: number;
-  pendingPickup: number;
-  activeInquiries: number;
+  pendingPay: number | null;
+  pendingReceive: number | null;
+  pendingPickup: number | null;
+  activeInquiries: number | null;
+  hasError?: boolean;
 }
 
 export interface SavedBuyerAddress {
