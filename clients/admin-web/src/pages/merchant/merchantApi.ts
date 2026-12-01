@@ -1,3 +1,4 @@
+import { buildSurfaceErrorDictionary, formatSurfaceError, resolveHttpErrorMessage } from "../../domain/errorCatalog";
 import { mapTradeOrder, shipmentStatusFields } from "../../domain/orderModel";
 import type {
   ClearanceLotAssetLine,
@@ -94,72 +95,7 @@ export function resolveCarrierCode(carrierName?: string | null): string {
   return "";
 }
 
-export const MERCHANT_ERROR_MESSAGES: Record<string, string> = {
-  FORBIDDEN: "当前岗位没有执行该操作的权限",
-  UNAUTHORIZED: "登录会话已失效，请重新登录后继续操作",
-  RATE_LIMITED: "核销尝试过于频繁，请 5 分钟后再试",
-  SELF_APPROVAL_FORBIDDEN: "不能审核本人或所属店铺记录，请由平台审核员处理",
-  MAKER_CHECKER_REQUIRED: "需由独立平台财务人员核验确认",
-  MERCHANT_NOT_ACTIVE: "当前店铺未处于营业状态，暂不可执行该操作",
-  CATEGORY_NOT_ALLOWED: "所选分类不在当前店铺已核准的经营范围内",
-  UNIQUE_CLAIM_CONFLICT: "店内规格货号已被占用，请更换货号后重试",
-  WAYBILL_OUTCOME_UNKNOWN: "渠道取号结果待核实，请联系物流运营查询本次申请后再处理",
-  IDEMPOTENCY_CONFLICT: "检测到重复请求且内容不一致，请核对后重新提交",
-  VERSION_CONFLICT: "商品或单据刚刚已更新，请刷新列表后重新提交",
-  SUSPEND_BEFORE_REVISION: "在售商品请先下架后再保存资料修改",
-  RESERVED_LOT_CANNOT_CHANGE: "当前清仓批次存在买家待发锁定库存，暂不可修改",
-  LOT_ALREADY_SOLD: "整批打包清仓批次已售出，不可再次修改",
-  LISTING_EXPIRED: "截止有效期必须晚于当前时间",
-  IMAGES_REQUIRED: "请至少上传 1 张（最多 8 张）清晰商品实拍图",
-  EVIDENCE_REQUIRED: "请至少上传 1 张（最多 8 张）本人上传的商品实拍图",
-  TOO_MANY_SPECS: "规格参数最多支持添加 10 项",
-  UNSUPPORTED_FILE_TYPE: "仅支持 PNG 或 JPG 格式图片文件",
-  FILE_SIZE_LIMIT: "单张图片大小需在 2MB 以内且文件不能为空",
-  INVALID_FILE_ENCODING: "图片文件无法解析，请重新选择本地 PNG/JPG 图片",
-  FIRST_TIER_MUST_START_AT_ONE: "基准批发价起订数量必须从 1 开始",
-  TIERS_NOT_STRICTLY_INCREASING: "阶梯起订数量必须严格递增",
-  TIER_PRICE_INCREASE: "阶梯单价不能高于前一档",
-  PRICE_MUST_BE_POSITIVE: "商品价格必须大于 0",
-  INVALID_DELIVERY: "请至少选择一种交付方式（快递发货 / 到店自提）",
-  DROPSHIP_PICKUP_NOT_SUPPORTED: "厂家一件代发商品仅支持快递发货，不支持到店自提",
-  WAREHOUSE_SUPPLIER_NOT_ALLOWED: "自有仓现货模式无需绑定代发供应商",
-  SUPPLIER_NOT_FOUND: "所选代发供应商不存在，请刷新后重新选择",
-  SUPPLIER_MERCHANT_MISMATCH: "所选代发供应商不属于当前店铺",
-  SUPPLIER_NOT_ACTIVE: "所选代发供应商已停用，请先启用或更换其他供应商",
-  SUPPLIER_DISABLED: "该代发供应商已停用，无法执行当前操作",
-  DISPATCH_NOT_SHIPPABLE: "该代发派单当前状态不支持继续录单发货",
-  SHIP_EXCEEDS_DISPATCH: "本次发货数量超出待发剩余数量",
-  TRACKING_CORRECTION_LIMIT_REACHED: "每个包裹最多仅可更正一次物流单号",
-  SHIPMENT_ALREADY_RECEIVED: "买家已确认收货，不能再修改物流单号",
-  SHIPMENT_TRACKING_LOCKED: "当前包裹已签收或状态锁定，不可修改物流单号",
-  TRACKING_UNCHANGED: "新物流单号或快递公司与原记录一致，无需重复修改",
-  PICKUP_NO_TRACKING: "到店自提单不支持填写快递物流单号",
-  PIECE_REQUIRES_HOMOGENEOUS_ASSET: "按件销售仅支持单品，多件组合请选择整批打包",
-  DUPLICATE_ASSET: "同一批次内的物品明细不能重复",
-  ZERO_ADJUSTMENT: "库存调整数量不能为 0",
-  CLEARANCE_CANNOT_REPLENISH: "清仓批次不支持补货增加库存",
-  CANNOT_REMOVE_RESERVED_STOCK: "核减后实物在库不能低于买家已锁定的待发数量",
-  STOCK_LIMIT: "库存总量不能超过 1,000,000",
-  INVALID_PICKUP_CODE: "提货码核验未通过，请核对买家出示的 8 位提货码",
-  PICKUP_CODE_EXPIRED: "自提有效期已过，当前提货码已失效",
-  PICKUP_ALREADY_USED_OR_UNAVAILABLE: "该自提单已核销完成或当前不可核销",
-  AFTERSALES_BLOCKS_HANDOVER: "当前订单存在处理中的售后申请，暂不可核销提货",
-  LEGACY_FULFILLMENT_REVIEW_REQUIRED: "此清仓订单需人工核实库存，暂不能交付",
-  LEGACY_STOCK_REVIEW_REQUIRED: "此清仓批次正在盘点，暂停售卖",
-  INVALID_AFTERSALES_STATE: "售后单状态已更新，请刷新后查看最新进度",
-  AFTERSALES_NOT_APPROVED: "售后单审核通过或验货完成后方可发起退款",
-  PAYMENT_NOT_CONFIRMED: "关联订单尚未确认付款到账，无法发起退款",
-  INVALID_LISTING_STATE: "当前商品状态已变更，请刷新列表后重试",
-  APPOINTMENT_ALREADY_REPLIED: "该看货预约已回复处理，请刷新查看最新状态",
-  INVALID_APPOINTMENT_TIME: "预约看货时间无效或已过清仓截止期",
-  INVALID_MIXED_THRESHOLD: "请选择有效的混批门槛类型（按件数或按金额）",
-  INVALID_MIXED_MINIMUM: "混批最低门槛必须大于 0",
-  MIXED_UNIT_MISMATCH: "按件数混批的商品计价单位必须一致",
-  MIXED_GROUP_MISMATCH: "所选混批规则组不属于当前店铺",
-  PRIVILEGE_ESCALATION_FORBIDDEN: "不可授予、修改或撤销超出本人权限范围的店铺权限",
-  SELF_ROLE_BINDING_FORBIDDEN: "非店主不可自行变更本人的角色绑定",
-  PRESET_ROLE_IMMUTABLE: "店铺预设角色受保护，不可修改权限或停用",
-};
+export const MERCHANT_ERROR_MESSAGES = buildSurfaceErrorDictionary("merchant");
 
 export function isAbortError(error: unknown): boolean {
   if (!error || typeof error !== "object") return false;
@@ -175,20 +111,7 @@ export function formatMerchantError(
   error: unknown,
   fallback = "提交未成功，请核对信息后重试",
 ): string {
-  const typed = error as (Error & { code?: string; status?: number }) | undefined;
-  if (typed?.code && MERCHANT_ERROR_MESSAGES[typed.code]) {
-    return MERCHANT_ERROR_MESSAGES[typed.code];
-  }
-  if (typed?.status === 429) {
-    return MERCHANT_ERROR_MESSAGES.RATE_LIMITED;
-  }
-  if (typed instanceof Error && typed.message) {
-    if (MERCHANT_ERROR_MESSAGES[typed.message]) {
-      return MERCHANT_ERROR_MESSAGES[typed.message];
-    }
-    return typed.message;
-  }
-  return fallback;
+  return formatSurfaceError(error, "merchant", fallback);
 }
 
 const configuredBase = (
@@ -239,18 +162,10 @@ export async function merchantRequest<T>(
       clearExpiredSession();
     }
     const code = typeof body?.code === "string" ? body.code : "";
-    const friendly = code ? MERCHANT_ERROR_MESSAGES[code] : undefined;
-    const rawMessage =
-      typeof body?.message === "string" && body.message !== code
-        ? body.message
-        : "";
-    const error = new Error(
-      friendly ||
-        (response.status === 429 ? MERCHANT_ERROR_MESSAGES.RATE_LIMITED : "") ||
-        rawMessage ||
-        code ||
-        `请求失败（${response.status}）`,
-    ) as Error & { code?: string; status?: number };
+    const message = resolveHttpErrorMessage({
+      code, status: response.status, rawMessage: body?.message, surface: "merchant",
+    });
+    const error = new Error(message) as Error & { code?: string; status?: number };
     error.code = code || (response.status === 429 ? "RATE_LIMITED" : "");
     error.status = response.status;
     throw error;

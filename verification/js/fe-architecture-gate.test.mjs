@@ -160,3 +160,64 @@ for (const [name, files, diagnostic] of cases) {
     if (name === "type-only cycle") assert.doesNotMatch(output, /runtime cycle/);
   });
 }
+
+function dictionary(size, key = i => `BACKEND_ERROR_${i}`, value = '"message"') {
+  return Array.from({ length: size }, (_, i) => `"${key(i)}": ${value}`).join(", ");
+}
+
+for (const file of ["services/api.ts", "pages/merchant/merchantApi.ts"]) {
+  test(`rejects a nested ten-code dictionary in ${file}`, t => {
+    const result = runGate(t, { [file]: `export const nested = { messages: { ${dictionary(10)} } };` });
+    assert.equal(result.status, 1, result.output);
+    assert.ok(result.output.includes(`duplicate error dictionary: ${file}`), result.output);
+  });
+}
+
+test("permits the domain catalog, small maps and ordinary constants", t => {
+  const result = runGate(t, {
+    "domain/errorCatalog.ts": `export const catalog = { ${dictionary(20)} };`,
+    "pages/Labels.ts": `export const labels = { ${dictionary(9)},
+      ${dictionary(15, i => "LABEL" + i)}, ${dictionary(12, i => "LIMIT_" + i, "5")} };`,
+  });
+  assert.equal(result.status, 0, result.output);
+});
+
+test("timeline exception only covers known event keys", t => {
+  const result = runGate(t, {
+    "pages/storefront/storefrontFormat.ts": `const TIMELINE_ACTION_LABELS = {
+      MERCHANT_APPROVED: "", MERCHANT_REJECTED: "", PLATFORM_ARBITRATED_APPROVE: "",
+      PLATFORM_ARBITRATED_REJECT: "", BUYER_DISPUTED: "", BUYER_WITHDREW: "", RETURN_SHIPPED: "",
+      RETURN_INSPECTED: "", REFUND_REQUESTED: "", REFUND_CONFIRMED: "", INVALID_REASON: ""
+    };`,
+  });
+  assert.equal(result.status, 1, result.output);
+  assert.match(result.output, /duplicate error dictionary/);
+});
+
+const tuples = Array.from({ length: 10 }, (_, i) => `["BACKEND_ERROR_${i}", "message"]`).join(", ");
+const objectMap = `{ ${dictionary(10)} }`;
+for (const [label, expression] of [
+  ["Map tuples", `new Map(([${tuples}] as const))`],
+  ["fromEntries tuples", `Object.fromEntries([${tuples}] satisfies [string, string][])`],
+  ["as const", `${objectMap} as const`],
+  ["freeze", `Object.freeze(${objectMap})`],
+  ["satisfies", `${objectMap} satisfies Record<string, string>`],
+]) {
+  test(`rejects duplicate error dictionary using ${label}`, t => {
+    const result = runGate(t, { "services/api.ts": `export const messages = ${expression};` });
+    assert.equal(result.status, 1, result.output);
+    assert.match(result.output, /duplicate error dictionary: services\/api.ts/);
+  });
+}
+
+test("permits wrapped timeline action labels", t => {
+  const result = runGate(t, {
+    "pages/storefront/storefrontFormat.ts": `const TIMELINE_ACTION_LABELS = Object.freeze(({
+      MERCHANT_APPROVED: "", MERCHANT_REJECTED: "", PLATFORM_ARBITRATED_APPROVE: "",
+      PLATFORM_ARBITRATED_REJECT: "", BUYER_DISPUTED: "", BUYER_WITHDREW: "", RETURN_SHIPPED: "",
+      RETURN_INSPECTED: "", REFUND_REQUESTED: "", REFUND_CONFIRMED: ""
+    } satisfies Record<string, string>)) as const;`,
+  });
+  assert.equal(result.status, 0, result.output);
+  assert.match(result.output, /, 0 violations/);
+});

@@ -6,6 +6,17 @@ const fs = require("fs"),
 const root = path.resolve(__dirname, "../..");
 const mini = path.join(root, "clients/mini-program");
 const webSrcRoot = path.join(root, "clients/admin-web/src");
+function assertWebErrorMapping(apiSource, surface, code) {
+  assert(/import\s*\{[^}]*\bresolveHttpErrorMessage\b[^}]*\}\s*from "[.\/]+domain\/errorCatalog"/.test(apiSource),
+    surface + " API must import the catalog resolver");
+  const call = apiSource.match(/const message = resolveHttpErrorMessage\(\{([^}]*)\}\)/)?.[1];
+  assert(call?.includes('surface: "' + surface + '"') && /\bcode\b/.test(call) && apiSource.includes("new Error(message)"),
+    surface + " API must throw the resolved HTTP error");
+  const catalog = fs.readFileSync(path.join(webSrcRoot, "domain/errorCatalog.ts"), "utf8");
+  const base = catalog.match(/export const BASE_ERROR_MESSAGES[^=]*= Object\.freeze\(\{([\s\S]*?)\n\}\);/)?.[1];
+  assert(new RegExp('^  ' + code + ':\\s*"[^"]+"', "m").test(base), "catalog must define " + code);
+}
+
 function listWebDirFiles(relDir) {
   const fullDir = path.join(webSrcRoot, relDir);
   if (!fs.existsSync(fullDir)) return [];
@@ -1801,10 +1812,7 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
         "SELLER_TYPE_UNCHANGED",
         "REFUND_CHANNEL_ADAPTER_REQUIRED",
       ]) {
-        assert(
-          apiSrc.includes(code),
-          `api.ts errorMessages must surface negative code ${code}`,
-        );
+        assertWebErrorMapping(apiSrc, "platform", code);
       }
       for (const rel of [
         "clients/admin-web/src/pages/Dashboards.tsx",
@@ -1900,7 +1908,7 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
         "WECHAT_SHIPPING_NOT_CONFIGURED",
         "TRACKING_CORRECTION_LIMIT_REACHED",
       ]) {
-        assert(apiSrc.includes(code), `api.ts must map negative error ${code}`);
+        assertWebErrorMapping(apiSrc, "platform", code);
       }
       for (const [name, src] of [
         ["PlatformFinancePage.tsx", finance],
@@ -2251,7 +2259,7 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
         "INVOICE_SELF_OPERATED_ONLY",
         "CHECKOUT_QUOTE_EXPIRED",
       ]) {
-        assert(sfApiSrc.includes(negCode), `storefrontApi.ts must map negative code ${negCode}`);
+        assertWebErrorMapping(sfApiSrc, "buyer", negCode);
       }
 
       // 4. 严格 CSP 门禁：所有新增商城文件与 Buyer.tsx 严禁任何内联 style={{}} / style={}
@@ -2813,7 +2821,7 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
         "REFUND_APPROVAL_REQUIRED",
         "REFUND_NOT_REQUESTED",
       ]) {
-        assert(svcApiSrc.includes(code), `services/api.ts must translate ${code}`);
+        assertWebErrorMapping(svcApiSrc, "platform", code);
       }
     },
   );

@@ -1,3 +1,4 @@
+import { resolveHttpErrorMessage } from "../domain/errorCatalog";
 import { mapTradeOrder, shipmentStatusFields } from "../domain/orderModel";
 import type {
   AfterSalesItem,
@@ -101,133 +102,6 @@ const liveMode =
 const tokenKey = "yifulu.market.console.token";
 let token = sessionStorage.getItem(tokenKey) ?? "";
 
-const errorMessages: Record<string, string> = {
-  INVALID_CREDENTIALS: "账号或密码不正确，请核对后重试",
-  LOGIN_ALREADY_EXISTS: "该登录名已被注册，请直接登录或更换登录名",
-  INVALID_LOGIN: "登录名需为 3-80 位字母、数字或 _.-，且不能以 wx_ 开头",
-  PASSWORD_TOO_SHORT: "密码长度至少需要 12 位字符",
-  ACCOUNT_DISABLED: "当前账号已被停用，请联系平台管理员",
-  RATE_LIMITED: "请求过于频繁，请稍后再试",
-  FORBIDDEN: "当前账号没有执行该操作的权限",
-  SELF_APPROVAL_FORBIDDEN:
-    "不能审核或操作本人及所属商家，请由其他审核员处理",
-  SELF_ARBITRATION_FORBIDDEN:
-    "不能裁决本人或所属商家的售后纠纷，请由其他客服处理",
-  MAKER_CHECKER_REQUIRED:
-    "不能核验本人、所属商家或本人发起的收付款与退款单据，须由另一位独立财务复核处理",
-  UNIQUE_CLAIM_CONFLICT: "当前账号已提交过商家入驻申请，不可重复申请",
-  CATEGORY_NOT_ALLOWED: "所选经营类目未启用或不在允许范围内",
-  SELLER_TYPE_UNCHANGED: "所选卖家类型与当前类型一致，无需重复变更",
-  INVALID_SELLER_TYPE: "无效的卖家身份类型，请选择自营、源头工厂或认证商家",
-  INVALID_MERCHANT_STATE: "当前商家状态不允许执行该操作，请刷新后核实最新状态",
-  SUPPLIER_DISABLED: "该代发供应商已停用，无法执行当前操作",
-  DROPSHIP_PICKUP_NOT_SUPPORTED: "供应商代发商品不支持到店自提",
-  MIXED_FULFILLMENT_OWNER_IN_SHIPMENT: "同一包裹不能混装不同履约主体（公司仓与代发供应商）的商品",
-  TRACKING_CORRECTION_LIMIT_REACHED: "该包裹已更正过一次物流单号，不可再次修改",
-  SHIPMENT_ALREADY_RECEIVED: "买家已确认收货，不能再修改物流单号",
-  INVOICE_SELF_OPERATED_ONLY: "仅平台自营订单支持在系统内申请开票",
-  INVOICE_NOT_REQUESTED: "当前开票记录不处于待开票状态，请刷新核实",
-  INVOICE_AMOUNT_STALE: "订单可开票金额已因退款发生变化，请驳回后由买家重新发起申请",
-  INVOICE_AMOUNT_INVALID: "订单当前可开票金额无效（可能已全额退款）",
-  REFUND_IN_PROGRESS_BLOCKS_INVOICE: "订单存在处理中的退款，完成后方可开具发票",
-  INVOICE_PROFILE_DELETED: "所选开票抬头已删除",
-  WRONG_EVIDENCE_PURPOSE: "上传的凭证用途不匹配，请重新上传电子发票 PDF",
-  UNSUPPORTED_FILE_TYPE: "不支持的文件格式，发票请上传标准 PDF 文件",
-  FILE_SIZE_LIMIT: "文件大小超过 2MB 限制，请压缩后重新上传",
-  WECHAT_SHIPPING_NOT_CONFIGURED: "当前环境尚未配置微信发货信息上传通道，暂无法执行同步重试",
-  WECHAT_SHIPPING_NOT_RETRYABLE: "当前同步记录状态不支持重试",
-  LOGISTICS_TRACKING_NOT_CONFIGURED: "当前环境尚未配置外部物流轨迹查询服务",
-  MERCHANT_NOT_ACTIVE: "所属商家当前未处于正常经营状态",
-  CONTENT_VERSION_CONFLICT:
-    "商品信息刚刚已更新，请刷新列表重新核对后再审核",
-  INVALID_LISTING_STATE: "当前商品审核状态已变更，请刷新后重试",
-  INVALID_CATEGORY_CODE:
-    "类目编码须为大写字母开头，仅含大写字母、数字或下划线（2-40 位）",
-  INVALID_PARENT_CATEGORY: "上级类目编码格式无效且不能指向自身",
-  PARENT_CATEGORY_NOT_FOUND: "所填上级类目不存在或尚未启用",
-  INVALID_CATEGORY_SCENE: "请至少选择一个适用板块（企业清仓或批发市场）",
-  INVALID_SORT_ORDER: "排序值需在 0 到 100000 之间",
-  PAYMENT_FACT_MISMATCH: "付款金额或收款账户引用与原支付单不一致",
-  PAYMENT_ALREADY_CONFIRMED: "该收款单已确认到账，不可再驳回凭证或重复确认",
-  TEST_CHANNEL_DISABLED: "当前环境未启用 TEST 演示支付通道",
-  BANK_CHANNEL_DISABLED: "当前环境未启用银行转账核验通道",
-  NOT_BANK_PAYMENT: "该收款单不是银行对公转账渠道，无法按银行转账入账核验",
-  ORDER_NOT_PAYABLE: "当前订单状态不支持发起或登记该收款操作",
-  SECOND_PAYMENT_NEEDS_RECONCILIATION:
-    "该订单已存在不同流水号的入账记录，请通过渠道对账与异常冲正流程核实",
-  VOUCHER_ALREADY_REVIEWED: "该银行转账凭证已核验，请刷新查看最新状态",
-  VOUCHER_REVIEW_REQUIRED:
-    "买家已提交银行转账水单凭证，请直接点击「核验水单」审核处理",
-  INVALID_BANK_RECEIVED_TIME:
-    "银行到账时间无效（不能早于订单创建时间，且不能晚于当前服务器时间）",
-  INVALID_BANK_REFERENCE: "请填写有效的企业网银到账回单流水号（1-160 位字符）",
-  INVALID_ORDER_ID: "请填写有效的关联订单编号",
-  INVALID_REFUND_TIME:
-    "退款成功时间无效（正式环境银行退款必填，不能早于原收款时间且不能晚于当前服务器时间）",
-  WECHAT_PAY_NOT_CONFIGURED: "当前环境或商家未配置微信支付/模拟退款通道",
-  WECHAT_REFUND_AMOUNT_EXCEEDED: "退款金额超出原支付单可退余额",
-  NON_DIVISIBLE_LINE_AFTERSALES_IN_PROGRESS:
-    "该议价商品存在进行中的售后单，请待当前售后办结或撤回后再发起新申请",
-  REFUND_FACT_MISMATCH: "退款核验金额与退款申请单金额不一致",
-  REFUND_ALREADY_CONFIRMED: "该退款单已完成确认",
-  REFUND_APPROVAL_REQUIRED: "微信退款须经独立财务审批授权后方可执行",
-  REFUND_NOT_REQUESTED: "当前退款单已提交执行或已完结，无需重复发起",
-  REFUND_CHANNEL_ADAPTER_REQUIRED:
-    "微信支付退款请通过微信/模拟退款通道执行，不可手工确认",
-  WECHAT_REFUND_ABNORMAL:
-    "微信原路退款返回终态异常，请点击「登记线下退款收口」提交线下打款凭证",
-  REFUND_NOT_ABNORMAL: "当前退款单未处于微信异常状态，无需执行线下退款收口",
-  NOT_WECHAT_PAYMENT: "原收款单不是已入账的微信支付订单",
-  INVALID_OFFLINE_REFUND_REF:
-    "请填写有效的线下打款银行流水或转账凭证编号（1-160 位字符）",
-  INVALID_AFTERSALES_STATE:
-    "当前售后单状态不支持此操作，仅买家申诉后可由平台裁决",
-  AFTERSALES_NOT_APPROVED: "售后单尚未审核通过，暂不可生成退款单",
-  INVALID_PLATFORM_ROLES: "仅支持授予审核员、财务核验员或客服专员角色",
-  ADMIN_CANNOT_BE_CHANGED_HERE: "系统管理员角色受保护，不可在此处变更",
-  PRESET_ROLE_IMMUTABLE: "系统预设角色受保护，不可修改权限或停用",
-  LAST_ADMIN_CANNOT_BE_REMOVED: "平台必须至少保留一名有效系统管理员，不可解绑最后一名管理员",
-  PRIVILEGE_ESCALATION_FORBIDDEN: "不可授予、修改或撤销超出本人权限范围的角色权限",
-  SELF_ROLE_BINDING_FORBIDDEN: "非店主不可变更自身角色绑定",
-  SELF_DISABLE_FORBIDDEN: "不能停用当前正在登录的管理员账号",
-  ROLE_CODE_CONFLICT: "该角色编码在当前作用域下已存在",
-  ROLE_SCOPE_MISMATCH: "角色作用域与绑定目标不匹配",
-  ROLE_DISABLED: "目标角色已停用，无法新增启用绑定",
-  ORDER_NOT_CLOSING: "当前订单未处于待核实关单状态，请刷新查看最新状态",
-  CHANNEL_CLOSE_ADAPTER_REQUIRED:
-    "微信支付订单由渠道自动关单核对，无需人工确认未付",
-  PAYMENT_ORDER_MISMATCH: "收款单与关联订单不匹配，请刷新后重试",
-  WAYBILL_OUTCOME_UNKNOWN: "本次面单可能已签发，请联系物流运营核对原申请。",
-  HISTORICAL_REFUND_CASE_REQUIRED: "请先选择要核实的原退款售后。",
-  HISTORICAL_REFUND_EVIDENCE_REQUIRED: "请同时上传原退款回单和该包裹的承运凭证。",
-  HISTORICAL_REFUND_QUANTITY_EXCEEDED: "本次数量超过剩余可核实件数，请刷新订单和包裹。",
-  NO_FROZEN_CLEARANCE_ALLOWANCE: "该库存已没有待核实的旧返仓额度。",
-  RESERVATION_NOT_ACTIVE: "订单库存锁定已释放或已变更，请刷新后核实",
-  ORDER_NOT_PAYMENT_EXCEPTION: "当前订单未处于异常收款状态，请刷新后核实",
-  PAYMENT_NOT_CONFIRMED: "关联收款单尚未确认入账，无法登记异常退款",
-  INVOICE_NOT_RED_FLUSH_REQUIRED: "当前发票记录无需红冲或已完成红冲登记",
-  RED_FLUSH_INVOICE_NO_DUPLICATE: "红字发票号码不能与原蓝字发票号码相同",
-  INVOICE_ALREADY_EXISTS: "该订单已存在有效开票记录，不可重复提交",
-  INVALID_RECONCILIATION_WINDOW:
-    "对账账期范围无效：请同时填写账期开始与结束时间，结束时间须晚于开始时间且跨度不超过 35 天",
-  STATEMENT_ROW_OUT_OF_WINDOW: "对账单明细的发生时间超出所选账期窗口范围",
-  STATEMENT_ROW_LIMIT: "单次导入对账明细不能超过 5,000 行，请按日或分渠道拆批核对",
-  STATEMENT_AMOUNT_INVALID:
-    "对账单明细金额有误：收款行请填写大于 0 的实收金额，退款行请填写大于 0 的已退金额",
-  DUPLICATE_STATEMENT_ROW: "对账单中存在重复或范围重叠的渠道交易/退款流水号",
-  INVALID_PAYMENT_CHANNEL: "对账渠道无效，仅支持微信支付、银行转账或测试通道",
-  INVALID_STATEMENT_ENTRY_TYPE: "对账明细流水类型无效，请选择收款、退款或汇总",
-  STATEMENT_CHANNEL_MISMATCH: "对账单明细行的渠道与当前批次筛选渠道不一致",
-  STATEMENT_PAYEE_MISMATCH: "对账单明细行的收款账户与当前批次筛选账户不一致",
-  INVALID_REFUND_NO: "请填写有效的渠道退款单号（1-160 位字符）",
-  INVALID_TRADE_NO: "请填写有效的渠道交易流水号（1-160 位字符）",
-  INVALID_CONFIRMATION: "请在确认框中输入大写 DELETE 后再执行账号注销",
-  ACCOUNT_HAS_ACTIVE_OBLIGATIONS: "当前账号存在未完结的订单、售后退款或开票申请，完结后方可注销账号",
-  MERCHANT_OR_SUPPLIER_ACCOUNT_CANNOT_SELF_DELETE: "当前账号关联了经营中的店铺或代发供应商，请先由管理员解绑后再注销",
-  SCENE_NOT_ENABLED: "当前板块暂未开放交易",
-  SELLER_TYPE_NOT_ENABLED: "当前卖家类型暂未开放交易",
-};
-
 const unwrap = async <T>(response: Response): Promise<T> => {
   const body = await response.json().catch(() => ({}));
   if (!response.ok) {
@@ -238,14 +112,10 @@ const unwrap = async <T>(response: Response): Promise<T> => {
       window.dispatchEvent(new CustomEvent("market-auth-expired"));
     }
     const code = typeof body?.code === "string" ? body.code : "";
-    const friendly = code ? errorMessages[code] : undefined;
-    const rawMessage =
-      typeof body?.message === "string" && body.message !== code
-        ? body.message
-        : "";
-    const error = new Error(
-      friendly || rawMessage || code || `请求失败（${response.status}）`,
-    ) as Error & { code?: string; status?: number };
+    const message = resolveHttpErrorMessage({
+      code, status: response.status, rawMessage: body?.message, surface: "platform",
+    });
+    const error = new Error(message) as Error & { code?: string; status?: number };
     error.code = code;
     error.status = response.status;
     throw error;

@@ -162,8 +162,83 @@ async function checkStatusComparisons(checker, kind, symbolFlags) {
   }
 }
 
+// Both after-sales timelines render these business events with surface-specific labels.
+const timelineDeclarations = new Map([
+  ["pages/merchant/MerchantAfterSalesPage.tsx", "TIMELINE_ACTION_LABEL"],
+  ["pages/storefront/storefrontFormat.ts", "TIMELINE_ACTION_LABELS"],
+]);
+const timelineEvents = new Set([
+  "MERCHANT_APPROVED", "MERCHANT_REJECTED", "PLATFORM_ARBITRATED_APPROVE", "PLATFORM_ARBITRATED_REJECT",
+  "BUYER_DISPUTED", "BUYER_WITHDREW", "RETURN_SHIPPED", "RETURN_INSPECTED", "REFUND_REQUESTED", "REFUND_CONFIRMED",
+]);
+
+function isLiteralString(node, kind) {
+  return node?.kind === kind.StringLiteral || node?.kind === kind.NoSubstitutionTemplateLiteral;
+}
+
+function isObjectMethod(call, method, kind) {
+  const target = call.expression;
+  return call.kind === kind.CallExpression && target.kind === kind.PropertyAccessExpression &&
+    target.expression.kind === kind.Identifier && target.expression.text === "Object" && target.name.text === method;
+}
+
+function dictionaryKeys(node, kind) {
+  const keys = [];
+  function add(key, value) {
+    if (key?.includes("_") && /^[A-Z][A-Z0-9_]{2,}$/.test(key) && isLiteralString(unwrap(value, kind), kind)) {
+      keys.push(key);
+    }
+  }
+
+  if (node.kind === kind.ObjectLiteralExpression) {
+    for (const property of node.properties) {
+      if (property.kind !== kind.PropertyAssignment) continue;
+      let name = property.name;
+      if (name.kind === kind.ComputedPropertyName) {
+        name = unwrap(name.expression, kind);
+        if (!isLiteralString(name, kind)) continue;
+      }
+      add(name.text, property.initializer);
+    }
+  } else if ((node.kind === kind.NewExpression && node.expression.kind === kind.Identifier &&
+      node.expression.text === "Map") || isObjectMethod(node, "fromEntries", kind)) {
+    const entries = unwrap(node.arguments?.[0], kind);
+    if (entries?.kind !== kind.ArrayLiteralExpression) return keys;
+    for (const entry of entries.elements) {
+      const tuple = unwrap(entry, kind);
+      if (tuple.kind !== kind.ArrayLiteralExpression || tuple.elements.length !== 2) continue;
+      const key = unwrap(tuple.elements[0], kind);
+      if (isLiteralString(key, kind)) add(key.text, tuple.elements[1]);
+    }
+  }
+  return keys;
+}
+
+function isTimelineInitializer(file, node, ancestors, kind) {
+  const name = timelineDeclarations.get(file);
+  if (!name) return false;
+  let child = node;
+  for (let i = ancestors.length - 1; i >= 0; i--) {
+    const parent = ancestors[i];
+    if (parent.kind === kind.VariableDeclaration) return parent.name.text === name && parent.initializer === child;
+    const wrapped = [kind.ParenthesizedExpression, kind.AsExpression, kind.SatisfiesExpression].includes(parent.kind)
+      && parent.expression === child;
+    if (!wrapped && !(isObjectMethod(parent, "freeze", kind) && parent.arguments[0] === child)) return false;
+    child = parent;
+  }
+  return false;
+}
+
 function inspect(file, source, kind, walk) {
+  const ancestors = [];
+  const checkDictionaries = /^(services|pages)\//.test(file);
   function visit(node) {
+    if (checkDictionaries && [kind.ObjectLiteralExpression, kind.NewExpression, kind.CallExpression].includes(node.kind)) {
+      const keys = dictionaryKeys(node, kind);
+      if (keys.length >= 10 && !(isTimelineInitializer(file, node, ancestors, kind) && keys.every(key => timelineEvents.has(key)))) {
+        violations.add(`duplicate error dictionary: ${file} at offset ${node.pos}`);
+      }
+    }
     let spec;
     let runtime = true;
     switch (node.kind) {
@@ -198,7 +273,9 @@ function inspect(file, source, kind, walk) {
     if (spec?.kind === kind.StringLiteral || spec?.kind === kind.NoSubstitutionTemplateLiteral) {
       addEdge(file, spec.text, runtime);
     }
+    ancestors.push(node);
     walk(node, visit);
+    ancestors.pop();
   }
   visit(source);
 }
