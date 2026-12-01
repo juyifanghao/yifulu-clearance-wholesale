@@ -1,3 +1,4 @@
+import { resolveSyncedHash, sectionFromHash, workspaceFromHash } from "./domain/navigation";
 import {
   resolveAccessContext, backofficeWorkspacesForUser, workspacesForUser, defaultWorkspaceForUser,
   canSeeSection, canReadWorkspaceResource, getAccessEpochKey,
@@ -169,65 +170,9 @@ type PagedResourceKey =
   | "quotes"
   | "afterSales";
 
-const workspaceFromHash = (rawHash: string): Workspace => {
-  if (rawHash === "#merchant" || rawHash.startsWith("#merchant/")) {
-    return "merchant";
-  }
-  if (rawHash === "#supplier" || rawHash.startsWith("#supplier/")) {
-    return "supplier";
-  }
-  if (rawHash === "#platform" || rawHash.startsWith("#platform/")) {
-    return "platform";
-  }
-  return "buyer";
-};
-
-const VALID_SECTIONS = new Set<string>([
-  "dashboard",
-  "merchants",
-  "products",
-  "clearance",
-  "wholesale",
-  "orders",
-  "aftersales",
-  "quotes",
-  "inventory",
-  "suppliers",
-  "permissions",
-  "settings",
-  "finance",
-]);
-
-const sectionFromHash = (rawHash: string): PlatformSection | null => {
-  for (const prefix of ["#platform/", "#merchant/"]) {
-    if (rawHash.startsWith(prefix)) {
-      const candidate = rawHash.slice(prefix.length).split(/[/?#]/)[0];
-      if (VALID_SECTIONS.has(candidate)) {
-        return candidate as PlatformSection;
-      }
-    }
-  }
-  return null;
-};
-
 const syncHashForWorkspace = (targetWorkspace: Workspace) => {
-  const currentHash = window.location.hash;
-  if (targetWorkspace === "buyer") {
-    const baseBuyerHash = api.isLive() ? "#market" : "#buyer";
-    const validBuyerHash = api.isLive()
-      ? currentHash === "#market" || currentHash.startsWith("#market/")
-      : currentHash === "#buyer" || currentHash.startsWith("#buyer/");
-    if (!validBuyerHash) {
-      window.history.replaceState(null, "", baseBuyerHash);
-    }
-    return;
-  }
-  const baseHash = `#${targetWorkspace}`;
-  const validWorkspaceHash =
-    currentHash === baseHash || currentHash.startsWith(`${baseHash}/`);
-  if (!validWorkspaceHash) {
-    window.history.replaceState(null, "", baseHash);
-  }
+  const nextHash = resolveSyncedHash(targetWorkspace, window.location.hash, api.isLive());
+  if (nextHash !== null) window.history.replaceState(null, "", nextHash);
 };
 
 const platformRoleNameMap: Record<string, string> = {
