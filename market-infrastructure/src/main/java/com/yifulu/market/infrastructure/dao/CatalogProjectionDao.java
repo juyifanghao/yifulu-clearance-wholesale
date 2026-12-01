@@ -39,39 +39,44 @@ public final class CatalogProjectionDao {
         }
     }
 
-    public void updateAvailableQuantity(String listingId, int availableQty) throws SQLException {
+    public void updateAvailableQuantity(String stockId, String merchantId, int availableQty) throws SQLException {
         try (var statement = connection
-                .prepareStatement("UPDATE catalog_projection SET available_qty=? WHERE listing_id=?")) {
+                .prepareStatement("UPDATE catalog_projection SET available_qty=? WHERE stock_id=? AND merchant_id=?")) {
             statement.setInt(1, availableQty);
-            statement.setString(2, listingId);
+            statement.setString(2, stockId);
+            statement.setString(3, merchantId);
             statement.executeUpdate();
         }
     }
 
-    public void updateClearance(String listingId, String category, String saleMode, long priceCents, long expiresAtMs,
+    public void updateClearance(String targetId, String merchantId, String category, String saleMode, long priceCents,
+            long expiresAtMs,
             String title) throws SQLException {
         try (var statement = connection.prepareStatement(
-                "UPDATE catalog_projection SET category=?,sale_mode=?,price_cents=?,expires_at_ms=?,title=? WHERE listing_id=?")) {
+                "UPDATE catalog_projection SET category=?,sale_mode=?,price_cents=?,expires_at_ms=?,title=? WHERE target_id=? AND merchant_id=? AND scene='CLEARANCE'")) {
             statement.setString(1, category);
             statement.setString(2, saleMode);
             statement.setLong(3, priceCents);
             statement.setLong(4, expiresAtMs);
             statement.setString(5, title);
-            statement.setString(6, listingId);
+            statement.setString(6, targetId);
+            statement.setString(7, merchantId);
             statement.executeUpdate();
         }
     }
 
-    public void updateWholesale(String listingId, String category, String spuId, String skuCode, long priceCents,
+    public void updateWholesale(String targetId, String merchantId, String category, String spuId, String skuCode,
+            long priceCents,
             String title) throws SQLException {
         try (var statement = connection.prepareStatement(
-                "UPDATE catalog_projection SET category=?,spu_id=?,sku_code=?,price_cents=?,title=? WHERE listing_id=?")) {
+                "UPDATE catalog_projection SET category=?,spu_id=?,sku_code=?,price_cents=?,title=? WHERE target_id=? AND merchant_id=? AND scene='WHOLESALE'")) {
             statement.setString(1, category);
             statement.setString(2, spuId);
             statement.setString(3, skuCode);
             statement.setLong(4, priceCents);
             statement.setString(5, title);
-            statement.setString(6, listingId);
+            statement.setString(6, targetId);
+            statement.setString(7, merchantId);
             statement.executeUpdate();
         }
     }
@@ -79,8 +84,10 @@ public final class CatalogProjectionDao {
     public void upsert(CatalogProjectionPO row) throws SQLException {
         String upsert = "INSERT INTO catalog_projection(listing_id,scene,merchant_id,category,spu_id,"
                 + "sku_code,sale_mode,price_cents,available_qty,listing_state,merchant_state,expires_at_ms,"
-                + "title) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE scene=VALUES(scene),"
-                + "merchant_id=VALUES(merchant_id),category=VALUES(category),spu_id=VALUES(spu_id),"
+                + "title,stock_id,target_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE scene=VALUES(scene),"
+                + "available_qty=IF(stock_id=VALUES(stock_id) AND merchant_id=VALUES(merchant_id),available_qty,VALUES(available_qty)),"
+                + "merchant_state=IF(merchant_id=VALUES(merchant_id),merchant_state,VALUES(merchant_state)),"
+                + "stock_id=VALUES(stock_id),target_id=VALUES(target_id),merchant_id=VALUES(merchant_id),category=VALUES(category),spu_id=VALUES(spu_id),"
                 + "sku_code=VALUES(sku_code),sale_mode=VALUES(sale_mode),price_cents=VALUES(price_cents),"
                 + "listing_state=VALUES(listing_state),expires_at_ms=VALUES(expires_at_ms),"
                 + "title=VALUES(title)";
@@ -101,6 +108,8 @@ public final class CatalogProjectionDao {
             else
                 statement.setLong(12, row.expiresAtMs());
             statement.setString(13, row.title());
+            statement.setString(14, row.stockId());
+            statement.setString(15, row.targetId());
             statement.executeUpdate();
         }
     }

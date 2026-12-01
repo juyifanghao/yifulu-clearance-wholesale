@@ -18,6 +18,7 @@ public final class JdbcUnitOfWork implements CatalogUnitOfWork {
     private final JdbcSnapshotMapper snapshots;
     private final JdbcKeyRotation rotation;
     private final AutoCloseable closer;
+    private volatile boolean catalogReady;
     public JdbcUnitOfWork(ConnectionFactory factory, Codec codec) {
         this(factory, codec, AggregateEnvelopeCipher.defaultDevCipher(codec), null);
     }
@@ -45,6 +46,20 @@ public final class JdbcUnitOfWork implements CatalogUnitOfWork {
     public JdbcUnitOfWork(String url, String username, String password, Codec codec, AggregateEnvelopeCipher cipher) {
         this(() -> DriverManager.getConnection(url, username, password), codec, cipher, null);
     }
+    /** Complete pending manual-SQL backfill before an application accepts requests. */
+    public void prepareCatalog() {
+        try (var connection = factory.open()) {
+            ensureCatalogReady(connection);
+        } catch (SQLException e) {
+            throw sqlError(e);
+        }
+    }
+    private void ensureCatalogReady(Connection connection) throws SQLException {
+        if (!catalogReady) {
+            CatalogProjectionRebuild.ensureReady(connection, snapshots);
+            catalogReady = true;
+        }
+    }
     private static final int MAX_DEADLOCK_RETRIES = 3;
     @Override
     public <T> T transact(Function<Repository, T> work) {
@@ -52,6 +67,7 @@ public final class JdbcUnitOfWork implements CatalogUnitOfWork {
             boolean retryDeadlock = false;
             boolean committed = false;
             try (var connection = openWriteConnection()) {
+                ensureCatalogReady(connection);
                 connection.setAutoCommit(false);
                 connection.setReadOnly(false);
                 connection.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
@@ -134,7 +150,17 @@ public final class JdbcUnitOfWork implements CatalogUnitOfWork {
     }
     @Override
     public <T> T readCatalog(Function<CatalogReadRepository, T> work) {
+        return read(work, true);
+    }
+    @Override
+    public <T> T readOnly(Function<ReadRepository, T> work) {
+        // Snapshot-only verification can inspect an older backup without migrating it.
+        return read(work::apply, false);
+    }
+    private <T> T read(Function<CatalogReadRepository, T> work, boolean catalog) {
         try (var connection = factory.open()) {
+            if (catalog)
+                ensureCatalogReady(connection);
             connection.setAutoCommit(false);
             connection.setReadOnly(true);
             connection.setTransactionIsolation(Connection.TRANSACTION_REPEATABLE_READ);

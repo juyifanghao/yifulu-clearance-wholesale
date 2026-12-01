@@ -46,6 +46,11 @@ class JdbcTransactionFailureTest {
         when(statement.executeQuery("SELECT ready FROM catalog_rebuild_state WHERE generation=1")).thenReturn(row);
         when(row.next()).thenReturn(true, false);
         when(row.getBoolean(1)).thenReturn(true);
+        var legacyRows = mock(ResultSet.class);
+        when(statement.executeQuery(startsWith("SELECT EXISTS(SELECT 1 FROM catalog_projection")))
+                .thenReturn(legacyRows);
+        when(legacyRows.next()).thenReturn(true);
+        when(legacyRows.getBoolean(1)).thenReturn(false);
         return connection;
     }
 
