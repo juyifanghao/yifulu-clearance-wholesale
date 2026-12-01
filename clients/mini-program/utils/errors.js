@@ -1,5 +1,15 @@
 /* 服务端错误码 -> 买家可读中文提示。错误码与 requestId 仅保留在 error.ref 供诊断校验。 */
-const MESSAGES = {
+const MESSAGES = Object.freeze(Object.assign(Object.create(null), {
+  INVALID_LOGIN: "请正确填写登录账号",
+  LOGIN_ALREADY_EXISTS: "该账号已被注册，请直接登录或更换用户名",
+  PAYMENT_ALREADY_CONFIRMED: "该笔款项已确认到账",
+  INVALID_FILE_ENCODING: "图片文件无法解析，请重新选择本地 PNG/JPG 图片",
+  INVALID_INVOICE_TITLE: "请正确填写发票抬头名称",
+  MIXED_UNIT_MISMATCH: "按件数混批的商品计价单位必须一致",
+  HISTORICAL_REFUND_QUANTITY_EXCEEDED: "本次数量超过剩余可核实件数，请刷新订单和包裹。",
+  RESERVATION_NOT_ACTIVE: "订单库存锁定已释放或已变更，请刷新后核实",
+  TEST_CHANNEL_DISABLED: "当前环境未启用 TEST 演示支付通道",
+  DUPLICATE_KEY: "请求正在处理或已提交，请勿重复操作",
   UNAUTHORIZED: "登录已失效，请重新登录",
   LOGIN_REQUIRED: "请先登录后再操作",
   INVALID_CREDENTIALS: "账号或密码错误",
@@ -147,9 +157,9 @@ const MESSAGES = {
   PICKUP_HAS_NO_TRACKING: "门店自提订单无需快递物流轨迹",
   DROPSHIP_PICKUP_NOT_SUPPORTED: "厂家代发直邮商品不支持门店自提，请选择快递物流",
   TRACKING_CORRECTION_LIMIT_REACHED: "物流单号已达到更正次数上限",
-};
+}));
 
-const FIELD_NAMES = {
+const FIELD_NAMES = Object.freeze(Object.assign(Object.create(null), {
   LOGIN: "登录账号",
   PASSWORD: "登录密码",
   RECEIVER: "收货人姓名",
@@ -175,16 +185,21 @@ const FIELD_NAMES = {
   BANK_ACCOUNT: "银行账号",
   REGISTER_ADDRESS: "企业注册地址",
   REGISTER_PHONE: "企业注册电话",
-};
+}));
+
+/** @param {Record<string, string>} table @param {string} key */
+function lookup(table, key) {
+  return Object.prototype.hasOwnProperty.call(table, key) ? table[key] : "";
+}
 
 function byPattern(code) {
   if (!code || typeof code !== "string") return "";
   if (code.startsWith("INVALID_")) {
-    const field = FIELD_NAMES[code.slice(8)];
+    const field = lookup(FIELD_NAMES, code.slice(8));
     if (field) return "请正确填写" + field;
   }
   if (code.startsWith("MISSING_")) {
-    const field = FIELD_NAMES[code.slice(8)];
+    const field = lookup(FIELD_NAMES, code.slice(8));
     if (field) return "请补充必填项：" + field;
   }
   return "";
@@ -203,13 +218,15 @@ function byStatus(status) {
 }
 
 function message(code, status) {
-  return MESSAGES[code] || byPattern(code) || byStatus(status);
+  const key = typeof code === "string" ? code.trim() : "";
+  return lookup(MESSAGES, key) || byPattern(key) || byStatus(status);
 }
 
 function fromResponse(status, body) {
   const value = body || {};
-  const code = value.code || "HTTP_" + status;
-  const error = new Error(message(value.code, status));
+  const code = (typeof value.code === "string" && value.code.trim()) || "HTTP_" + status;
+  /** @type {Error & {code?: string, status?: number, requestId?: string, ref?: string, loginRequired?: boolean, forbidden?: boolean}} */
+  const error = new Error(message(code, status));
   error.code = code;
   error.status = status;
   error.requestId = value.requestId || "";

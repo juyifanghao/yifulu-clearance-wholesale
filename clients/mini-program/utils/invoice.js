@@ -1,0 +1,109 @@
+const ui = require("./ui");
+const { calcOrderRefundedCents, calcOrderHeldRefundCents } = require("./orderView");
+
+function emptyInvoiceForm() {
+  return {
+    invoiceType: "NORMAL",
+    buyerKind: "ENTERPRISE",
+    title: "",
+    taxId: "",
+    email: "",
+    bankName: "",
+    bankAccount: "",
+    registerAddress: "",
+    registerPhone: "",
+  };
+}
+
+function invoiceStateClass(st) {
+  if (st === "ISSUED") return "tag-green";
+  if (st === "REJECTED" || st === "RED_FLUSH_REQUIRED") return "tag-red";
+  if (st === "RED_FLUSHED") return "tag-gray";
+  return "tag-orange";
+}
+
+function validateInvoiceHeader(form) {
+  const title = String(form.title || "").trim();
+  const taxId = String(form.taxId || "").trim();
+  const email = String(form.email || "").trim();
+  const bankName = String(form.bankName || "").trim();
+  const bankAccount = String(form.bankAccount || "").trim();
+  const registerAddress = String(form.registerAddress || "").trim();
+  const registerPhone = String(form.registerPhone || "").trim();
+  if (!title) return "请填写发票抬头名称";
+  if (form.invoiceType === "SPECIAL" && form.buyerKind !== "ENTERPRISE") {
+    return "增值税专用发票仅支持企业抬头申请";
+  }
+  if (form.buyerKind === "ENTERPRISE" || form.invoiceType === "SPECIAL") {
+    if (!/^[0-9A-Za-z]{15,20}$/.test(taxId)) {
+      return "纳税人识别号须为 15-20 位数字或字母";
+    }
+  } else if (taxId && !/^[0-9A-Za-z]{15,20}$/.test(taxId)) {
+    return "纳税人识别号须为 15-20 位数字或字母";
+  }
+  if (email && (!email.includes("@") || !email.includes(".") || email.includes(" "))) {
+    return "请填写有效的收票电子邮箱";
+  }
+  if (form.invoiceType === "SPECIAL") {
+    if (!bankName || !bankAccount || !registerAddress || !registerPhone) {
+      return "增值税专用发票须完整填写开户行、银行账号、注册地址和注册电话";
+    }
+  }
+  return "";
+}
+
+function decorateProfile(x) {
+  return Object.assign({}, x, {
+    invoiceTypeText: ui.label("invoiceType", x.invoiceType),
+    buyerKindText: ui.label("buyerKind", x.buyerKind),
+    updatedText: ui.timeText(x.updatedAt),
+  });
+}
+
+function invoiceFields(x) {
+  return {
+    amountText: ui.money(x.amountCents),
+    stateText: x.redAmountVerificationRequired ? "红冲金额待核" : ui.label("invoiceState", x.state),
+    stateClass: invoiceStateClass(x.state),
+    invoiceTypeText: ui.label("invoiceType", x.invoiceType),
+    buyerKindText: ui.label("buyerKind", x.buyerKind),
+    issuedText: ui.timeText(x.issuedAt),
+    redFlushedText: ui.timeText(x.redFlushedAt),
+  };
+}
+
+function decorateInvoiceRecord(x) {
+  return Object.assign({}, x, invoiceFields(x), {
+    orderShortNo: "#" + ui.shortId(x.orderId),
+    updatedText: ui.timeText(x.updatedAt),
+    canResubmit: x.state === "REJECTED",
+  });
+}
+
+function decorateOrderInvoice(x, order) {
+  if (!x) return null;
+  const refundedCents = calcOrderRefundedCents(order);
+  const heldRefundCents = calcOrderHeldRefundCents(order);
+  const totalCents = Number((order && order.totalCents) || 0);
+  const netPaidCents = Math.max(0, totalCents - refundedCents);
+  const canResubmitRedFlushed =
+    x.state === "RED_FLUSHED" && !x.redAmountVerificationRequired && netPaidCents > 0 && heldRefundCents === 0;
+  const fields = invoiceFields(x);
+  if (x.state === "RED_FLUSHED" && !x.redAmountVerificationRequired) fields.stateText = "已红冲";
+  if (canResubmitRedFlushed) fields.stateClass = "tag-orange";
+  return Object.assign({}, x, fields, {
+    canResubmit: x.state === "REJECTED" || canResubmitRedFlushed,
+    isRedFlushedResubmit: canResubmitRedFlushed,
+    netPaidText: ui.money(netPaidCents),
+    refundedText: refundedCents > 0 ? ui.money(refundedCents) : "",
+  });
+}
+
+module.exports = {
+  emptyInvoiceForm,
+  invoiceStateClass,
+  validateInvoiceHeader,
+  decorateProfile,
+  decorateInvoiceRecord,
+  decorateOrderInvoice,
+};
