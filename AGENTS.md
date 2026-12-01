@@ -32,3 +32,13 @@ Use its six-step method: **understand -> falsify -> bound -> implement -> verify
 - For behavioral changes, run relevant checks from `docs/HANDOFF.md`; for high-risk storage/authorization changes, run real MySQL integration and negative/concurrency cases when an isolated test database is available.
 - Explicitly separate **coded**, **build passed**, **mock passed**, **real MySQL passed**, **browser/WeChat tested**, **real funds verified**, **merged**, **deployed**, and **business accepted**. Never invent execution evidence or treat one status as another.
 - Avoid broad cleanup in feature PRs. Preserve applied migrations, audit records and useful historical decisions. Keep handoff reports concise: changed scope, observed evidence, deferred work and risks.
+
+## Recurrence prevention
+
+- Green tests are not invariant evidence. For a P0/P1 fix in identity, money, inventory, fulfillment or migration, add a failing test that reproduces the business counterexample before fixing the cause. The test must assert the invariant, not the implementation's current output.
+- Every new query or read path must state its authorization scope and production-shape cost (rows read, query count or plan at representative volume). A small-fixture happy path is not evidence.
+- Keep one authoritative source per fact. Generated contracts and status counts must come from generators or be checked by a gate; historical snapshots stay banner-marked and must not be updated as current status.
+- One PR delivers one falsifiable slice. Treat the ~600-line manual-change budget as a reviewability limit; split audit remediation by failure mechanism, not by module.
+- Production-shaped conditions are part of done where the feature touches them: MySQL profile, legacy/migration adoption, restore verification, multi-instance/cursor behavior, concurrent contenders, and UNKNOWN external outcomes.
+- The author cannot be the only reviewer for high-risk changes. Run an independent falsification pass from a separate context or worktree and record the check that would catch the defect if every reviewer were wrong.
+- Convert each escaped defect into a regression test or static/contract gate. Add prose only for judgment-heavy residue; see `docs/engineering/retrospectives/2026-11-30-rework-retrospective.md` and `.agents/skills/evidence-driven-change/references/recurring-defect-lenses.md`.

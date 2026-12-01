@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """离线静态、契约同步与可选运行态结果校验（显式 UTF-8，零并行分支冲突；非 Spring/MySQL/WXML 编译器）。"""
 from pathlib import Path
-import argparse, ast, json, os, re, shutil, subprocess, sys, xml.etree.ElementTree as ET
+import argparse, ast, hashlib, json, os, re, shutil, subprocess, sys, xml.etree.ElementTree as ET
 
 if hasattr(sys.stdout, 'reconfigure'):
     sys.stdout.reconfigure(encoding='utf-8', errors='replace')
@@ -104,6 +104,48 @@ def check_dockerfile_version():
     assert f'COPY --from=build {expected_jar} /app/market.jar' in dockerfile, f'Dockerfile missing exact jar copy: {expected_jar}'
     assert 'command -v curl >/dev/null' in dockerfile, 'Dockerfile runtime stage must verify curl availability for readiness healthcheck'
     assert '2.0.0-candidate' not in dockerfile, 'Stale 2.0.0-candidate reference in Dockerfile'
+
+
+def check_docs_contract_counts():
+    api = json.loads((R / 'docs/api/openapi.json').read_text(encoding='utf-8'))
+    reg = json.loads((R / 'docs/api/command-registry.json').read_text(encoding='utf-8'))
+    expected = (len(reg), len(api['paths']), len(api.get('components', {}).get('schemas', {})))
+    expected_text = f'**{expected[0]} 个写命令 / {expected[1]} 条路径 / {expected[2]} 个 Schema**'
+
+    readme = (R / 'docs/README.md').read_text(encoding='utf-8')
+    match = re.search(r'\*\*(\d+) 个写命令 / (\d+) 条路径 / (\d+) 个 Schema\*\*', readme)
+    assert match, 'docs/README.md is missing the API count declaration'
+    assert tuple(map(int, match.groups())) == expected, (
+        f'docs/README.md API counts are stale: {match.groups()} != {expected}; expected {expected_text}'
+    )
+
+    api_readme = (R / 'docs/api/README.md').read_text(encoding='utf-8')
+    match = re.search(r'\*\*(\d+) 条路径 / (\d+) 个 Schema\*\*', api_readme)
+    assert match, 'docs/api/README.md is missing the path/schema count declaration'
+    assert tuple(map(int, match.groups())) == expected[1:], (
+        f'docs/api/README.md path/schema counts are stale: {match.groups()} != {expected[1:]}'
+    )
+    match = re.search(r'\*\*(\d+) 个已注册写命令\*\*', api_readme)
+    assert match, 'docs/api/README.md is missing the command count declaration'
+    assert int(match.group(1)) == expected[0], (
+        f'docs/api/README.md command count is stale: {match.group(1)} != {expected[0]}'
+    )
+
+
+def check_migration_immutability():
+    lock_path = R / 'db/migration.lock.json'
+    assert lock_path.is_file(), 'Missing db/migration.lock.json; run python tools/lock_migrations.py'
+    lock = json.loads(lock_path.read_text(encoding='utf-8'))
+    current = {
+        p.name: hashlib.sha256(p.read_bytes()).hexdigest()
+        for p in sorted((R / 'db/migration').glob('V*.sql'))
+    }
+    missing = sorted(set(lock) - set(current))
+    unlocked = sorted(set(current) - set(lock))
+    changed = sorted(name for name in current if name in lock and current[name] != lock[name])
+    assert not missing, f'Locked migrations are missing: {missing}'
+    assert not unlocked, f'New migrations are not locked; run python tools/lock_migrations.py: {unlocked}'
+    assert not changed, f'Applied migrations were modified; add a new migration instead: {changed}'
 
 
 def check_secret_ignore_hygiene():
@@ -407,6 +449,8 @@ def main() -> int:
     )
     check('HTTP route, actor and response coverage', lambda: check_http_contract_coverage(args.require_results))
     check('OpenAPI commands / paths / SDD registry sync', check_contracts_and_sdd)
+    check('Docs API counts match generated contracts', check_docs_contract_counts)
+    check('Applied migrations are immutable', check_migration_immutability)
     check('Dockerfile jar matches POM version', check_dockerfile_version)
     check('Git and Docker secret .env.* ignore rules', check_secret_ignore_hygiene)
     check('Production compose.prod.yaml security & secret gates', check_prod_compose_hygiene)
@@ -422,7 +466,7 @@ def main() -> int:
         'passed': len(results) - fail,
         'failed': fail,
         'require_results': require_results,
-        'limits': 'JSON/XML/Node/Python/WXML syntax, OpenAPI contract sync, Dockerfile version, and oxlint. NOT Maven/Spring/MySQL.',
+        'limits': 'JSON/XML/Node/Python/WXML syntax, OpenAPI contract sync, docs count drift, migration immutability, Dockerfile version, and oxlint. NOT Maven/Spring/MySQL.',
     }
     out_dir = R / 'verification/results'
     out_dir.mkdir(parents=True, exist_ok=True)

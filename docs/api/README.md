@@ -2,7 +2,7 @@
 
 # API 契约
 
-`openapi.json`：OpenAPI 3.0.3（当前 **101 条路径 / 87 个 Schema**）；`command-registry.json`：当前 **70 个已注册写命令**的 Java 类型与 schema。
+`openapi.json`：OpenAPI 3.0.3（当前 **114 条路径 / 162 个 Schema**）；`command-registry.json`：当前 **80 个已注册写命令**的 Java 类型与 schema。
 
 生成与契约同步：直接运行 `python tools/verify.py`（自动编译、调用 `ApiSchemaExporter` 导出本目录 JSON，并调用 `tools/generate_client_contracts.py` 同步 TS/JS 客户端生成物）。生成器属于验证工具，不增加生产权限。路径 schema 从真实路由/record 反射，业务不变量仍见 SDD 与 domain。
 
