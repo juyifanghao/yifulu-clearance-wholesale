@@ -2214,7 +2214,7 @@ async function main() {
 
         // Now re-enable network, trigger slow Supplier A load then immediately switch to Supplier B!
         failDispatches = false;
-        const supSelect = supPage.locator("select").first();
+        const supSelect = supPage.getByLabel("选择代发供应商");
         if ((await supSelect.count()) > 0) {
           supADelayDone = new Promise((resolve) => {
             resolveSupADelay = resolve;
