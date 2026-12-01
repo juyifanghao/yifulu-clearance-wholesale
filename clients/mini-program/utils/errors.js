@@ -147,6 +147,9 @@ const MESSAGES = {
   PICKUP_HAS_NO_TRACKING: "门店自提订单无需快递物流轨迹",
   DROPSHIP_PICKUP_NOT_SUPPORTED: "厂家代发直邮商品不支持门店自提，请选择快递物流",
   TRACKING_CORRECTION_LIMIT_REACHED: "物流单号已达到更正次数上限",
+  MALFORMED_RESPONSE:
+    "服务端响应内容异常或不完整，当前操作结果未知，请勿重复提交并刷新订单核对",
+  STALE_SESSION: "账号会话已切换或退出，旧请求结果已忽略",
 };
 
 const FIELD_NAMES = {

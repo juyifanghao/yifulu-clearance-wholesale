@@ -2790,14 +2790,27 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
         "must not write unscoped market.checkout.contact",
       );
 
-      // 5. Web storefrontApi idempotency map + session reset, CheckoutModal ref lock, and services/api.ts translations
+      // 5. Web unified httpKernel/storefrontApi idempotency map + session reset, CheckoutModal ref lock, and services/api.ts translations
       const sfApiSrc = fs.readFileSync(path.join(webSrcRoot, "pages/storefront/storefrontApi.ts"), "utf8");
       const checkoutSrc = fs.readFileSync(path.join(webSrcRoot, "pages/storefront/CheckoutModal.tsx"), "utf8");
       const svcApiSrc = fs.readFileSync(path.join(webSrcRoot, "services/api.ts"), "utf8");
-      assert(sfApiSrc.includes("pendingStorefrontCommandKeys"), "storefrontApi must deduplicate pending Idempotency-Key");
-      assert(sfApiSrc.includes("registerSessionResetListener"), "storefrontApi must clear pending keys on session reset");
+      const kernelPath = path.join(webSrcRoot, "services/httpKernel.ts");
+      const kernelSrc = fs.existsSync(kernelPath) ? fs.readFileSync(kernelPath, "utf8") : "";
+      assert(
+        sfApiSrc.includes("pendingStorefrontCommandKeys") ||
+          (sfApiSrc.includes("executeIdempotentPost") && kernelSrc.includes("acquirePendingCommandKey")),
+        "storefrontApi must deduplicate pending Idempotency-Key",
+      );
+      assert(
+        sfApiSrc.includes("registerSessionResetListener") ||
+          kernelSrc.includes("registerSessionGuardResetListener"),
+        "storefrontApi/httpKernel must clear pending keys on session reset",
+      );
       assert(checkoutSrc.includes("submittingRef"), "CheckoutModal must guard submit re-entrancy with ref");
-      assert(svcApiSrc.includes("generateIdemKey"), "services/api.ts must provide non-HTTPS randomUUID fallback");
+      assert(
+        svcApiSrc.includes("generateIdemKey") || kernelSrc.includes("generateIdempotencyKey"),
+        "services/api.ts or httpKernel.ts must provide non-HTTPS randomUUID fallback",
+      );
       for (const code of [
         "PRIVILEGE_ESCALATION_FORBIDDEN",
         "SELF_ROLE_BINDING_FORBIDDEN",
@@ -2866,8 +2879,11 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
       assert.strictEqual(orderDegPage.data.error, "");
 
       const svcApiSrc = fs.readFileSync(path.join(webSrcRoot, "services/api.ts"), "utf8");
+      const kernelPath = path.join(webSrcRoot, "services/httpKernel.ts");
+      const kernelSrc = fs.existsSync(kernelPath) ? fs.readFileSync(kernelPath, "utf8") : "";
       assert(
-        svcApiSrc.includes("response.status === 503"),
+        svcApiSrc.includes("response.status === 503") ||
+          (svcApiSrc.includes("allowStatus503Health: true") && kernelSrc.includes("response.status === 503")),
         "admin-web services/api.ts health() must decode 503 HealthStatus payload",
       );
     },
@@ -3522,6 +3538,102 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
     });
     await reqB.catch(() => {});
     assert.strictEqual(env.api.session(), null, "Active session B 401 must clear session");
+
+    // R2-FE01: 账号 A 的迟到 200/403/500 必须被拒绝为 STALE_SESSION，不得把 A 的数据返回给 B
+    const cbs2 = [];
+    const env2 = mockApi({ request: (r) => cbs2.push(r) });
+    env2.api.setSession({ userId: "userA", token: "tok_A2" });
+    const late200A = env2.api.request("/api/query?view=orders&scope=buyer");
+    const late403A = env2.api.request("/api/query?view=orders&scope=buyer");
+    env2.api.clearSession();
+    env2.api.setSession({ userId: "userB", token: "tok_B2" });
+    cbs2[0].success({ statusCode: 200, data: { ok: true, data: { items: [{ id: "ord_A_leak" }] } } });
+    cbs2[1].success({ statusCode: 403, data: { code: "FORBIDDEN" } });
+    let stale200 = false;
+    try {
+      await late200A;
+    } catch (e) {
+      stale200 = Boolean(e && e.staleSession === true && e.code === "STALE_SESSION");
+    }
+    let stale403 = false;
+    try {
+      await late403A;
+    } catch (e) {
+      stale403 = Boolean(e && e.staleSession === true && e.code === "STALE_SESSION");
+    }
+    assert.strictEqual(stale200, true, "Mini-program Account A late 200 must reject as STALE_SESSION");
+    assert.strictEqual(stale403, true, "Mini-program Account A late 403 must reject as STALE_SESSION");
+
+    // R2-FE01: HTTP 200 损坏/非信封响应、408/429/409 IDEMPOTENCY_CONFLICT 均必须保留幂等键，order.place 8h 窗口内不误删
+    const cbs3 = [];
+    const env3 = mockApi({ request: (r) => cbs3.push(r) });
+    env3.api.setSession({ userId: "userC", token: "tok_C" });
+    // 预置一条 45 分钟前的 order.place 待确认凭证（在 8 小时窗口内，不得被 30 分钟通用 TTL 误删）
+    const pKey = "market.pending.v2.userC";
+    env3.storage.set(pKey, [
+      {
+        scope: "checkout.old",
+        name: "order.place",
+        fingerprint: JSON.stringify({ checkoutQuoteId: "q_old_45m" }),
+        key: "idem_45m_keep",
+        createdAt: Date.now() - 45 * 60 * 1000,
+      },
+    ]);
+    const pOld45m = env3.api.command("order.place", { checkoutQuoteId: "q_old_45m" }, "checkout.old");
+    assert.strictEqual(
+      cbs3[0].header["Idempotency-Key"],
+      "idem_45m_keep",
+      "order.place pending key within 8h must NOT be pruned at 30m",
+    );
+    // 返回 200 损坏 HTML 响应 -> 必须抛出 MALFORMED_RESPONSE 且保留幂等键
+    cbs3[0].success({ statusCode: 200, data: "<html>502</html>" });
+    let malformedErr = null;
+    try {
+      await pOld45m;
+    } catch (e) {
+      malformedErr = e;
+    }
+    assert.strictEqual(
+      Boolean(malformedErr && malformedErr.code === "MALFORMED_RESPONSE" && malformedErr.outcomeUnknown === true),
+      true,
+      "Mini-program HTTP 200 HTML must reject with MALFORMED_RESPONSE(outcomeUnknown=true)",
+    );
+    assert.strictEqual(
+      (env3.storage.get(pKey) || []).some((x) => x.key === "idem_45m_keep"),
+      true,
+      "MALFORMED_RESPONSE must retain pending idempotency key",
+    );
+
+    // 429 和 409 IDEMPOTENCY_CONFLICT 必须保留幂等键；结构化 422 CHECKOUT_QUOTE_EXPIRED 才释放
+    const p429 = env3.api.command("order.place", { checkoutQuoteId: "q_old_45m" }, "checkout.old");
+    assert.strictEqual(cbs3[1].header["Idempotency-Key"], "idem_45m_keep");
+    cbs3[1].success({ statusCode: 429, data: { code: "RATE_LIMITED" } });
+    await p429.catch(() => {});
+    assert.strictEqual(
+      (env3.storage.get(pKey) || []).some((x) => x.key === "idem_45m_keep"),
+      true,
+      "HTTP 429 must retain pending idempotency key",
+    );
+
+    const p409 = env3.api.command("order.place", { checkoutQuoteId: "q_old_45m" }, "checkout.old");
+    assert.strictEqual(cbs3[2].header["Idempotency-Key"], "idem_45m_keep");
+    cbs3[2].success({ statusCode: 409, data: { code: "IDEMPOTENCY_CONFLICT" } });
+    await p409.catch(() => {});
+    assert.strictEqual(
+      (env3.storage.get(pKey) || []).some((x) => x.key === "idem_45m_keep"),
+      true,
+      "HTTP 409 IDEMPOTENCY_CONFLICT must retain pending idempotency key",
+    );
+
+    const p422 = env3.api.command("order.place", { checkoutQuoteId: "q_old_45m" }, "checkout.old");
+    assert.strictEqual(cbs3[3].header["Idempotency-Key"], "idem_45m_keep");
+    cbs3[3].success({ statusCode: 422, data: { code: "CHECKOUT_QUOTE_EXPIRED" } });
+    await p422.catch(() => {});
+    assert.strictEqual(
+      (env3.storage.get(pKey) || []).some((x) => x.key === "idem_45m_keep"),
+      false,
+      "Definite structured 422 CHECKOUT_QUOTE_EXPIRED must release pending idempotency key",
+    );
   });
   await test("C047", "P1-07 小程序并发搜索与订单切页采用最新请求优先且不丢弃最新查询", async () => {
     const pendingHome = [];

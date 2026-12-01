@@ -136,6 +136,32 @@ export function classifyQueryError(
   };
 }
 
+export type SessionBootstrapDecision =
+  | { action: "ignore" }
+  | { action: "clear_session" }
+  | { action: "keep_session_with_error"; error: QueryErrorInfo };
+
+export function resolveSessionBootstrapError(
+  cause: unknown,
+): SessionBootstrapDecision {
+  if (
+    cause &&
+    typeof cause === "object" &&
+    ((cause as { staleSession?: unknown }).staleSession === true ||
+      (cause as { code?: unknown }).code === "STALE_SESSION")
+  ) {
+    return { action: "ignore" };
+  }
+  const info = classifyQueryError(
+    cause,
+    "网络连接异常或服务暂时不可用，无法核验当前登录状态",
+  );
+  if (info.kind === "unauthorized") {
+    return { action: "clear_session" };
+  }
+  return { action: "keep_session_with_error", error: info };
+}
+
 export class RequestEpochController {
   private epoch = 0;
   private mounted = true;
