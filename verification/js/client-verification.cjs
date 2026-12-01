@@ -6,6 +6,23 @@ const fs = require("fs"),
 const root = path.resolve(__dirname, "../..");
 const mini = path.join(root, "clients/mini-program");
 const webSrcRoot = path.join(root, "clients/admin-web/src");
+function assertWebErrorMapping(apiSource, surface, code) {
+  assert(/import\s*\{[^}]*\bunwrapJsonResponse\b[^}]*\}\s*from "[./a-zA-Z]+apiBoundary"/.test(apiSource),
+    surface + " API must import the shared response boundary");
+  const options = apiSource.match(/return unwrapJsonResponse<T>\(response, \{([\s\S]*?)\n  \}\)/)?.[1];
+  assert(options?.includes('surface: "' + surface + '"'), surface + " API must pass its surface");
+  const boundary = fs.readFileSync(path.join(webSrcRoot, "services/apiBoundary.ts"), "utf8");
+  assert(/import\s*\{[^}]*\bresolveHttpErrorMessage\b[^}]*\}\s*from "..\/domain\/errorCatalog"/.test(boundary),
+    "response boundary must import the catalog resolver");
+  const call = boundary.match(/const message = resolveHttpErrorMessage\(\{([^}]*)\}\)/)?.[1];
+  assert(call?.includes("surface: options.surface") && /\bcode\b/.test(call) &&
+    boundary.includes("new Error(message)") && boundary.includes("throw error"),
+    surface + " API must throw the resolved HTTP error");
+  const catalog = fs.readFileSync(path.join(webSrcRoot, "domain/errorCatalog.ts"), "utf8");
+  const base = catalog.match(/export const BASE_ERROR_MESSAGES[^=]*= Object\.freeze\(\{([\s\S]*?)\n\}\);/)?.[1];
+  assert(new RegExp('^  ' + code + ':\\s*"[^"]+"', "m").test(base), "catalog must define " + code);
+}
+
 function listWebDirFiles(relDir) {
   const fullDir = path.join(webSrcRoot, relDir);
   if (!fs.existsSync(fullDir)) return [];
@@ -1779,8 +1796,8 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
     "C033",
     "管理端平台权限门禁、职责分离负向错误映射完整且平台页面无CSP内联样式违规",
     () => {
-      const uiSrc = fs.readFileSync(
-        path.join(root, "clients/admin-web/src/components/ui.tsx"),
+      const accessSrc = fs.readFileSync(
+        path.join(root, "clients/admin-web/src/domain/accessControl.ts"),
         "utf8",
       );
       const apiSrc = fs.readFileSync(
@@ -1788,7 +1805,7 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
         "utf8",
       );
       assert(
-        uiSrc.includes(
+        accessSrc.includes(
           'finance: ["platform.payment.verify", "platform.reconciliation.read"]',
         ),
         "finance section must be gated by platform.payment.verify / platform.reconciliation.read",
@@ -1801,10 +1818,7 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
         "SELLER_TYPE_UNCHANGED",
         "REFUND_CHANNEL_ADAPTER_REQUIRED",
       ]) {
-        assert(
-          apiSrc.includes(code),
-          `api.ts errorMessages must surface negative code ${code}`,
-        );
+        assertWebErrorMapping(apiSrc, "platform", code);
       }
       for (const rel of [
         "clients/admin-web/src/pages/Dashboards.tsx",
@@ -1900,7 +1914,7 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
         "WECHAT_SHIPPING_NOT_CONFIGURED",
         "TRACKING_CORRECTION_LIMIT_REACHED",
       ]) {
-        assert(apiSrc.includes(code), `api.ts must map negative error ${code}`);
+        assertWebErrorMapping(apiSrc, "platform", code);
       }
       for (const [name, src] of [
         ["PlatformFinancePage.tsx", finance],
@@ -2251,7 +2265,7 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
         "INVOICE_SELF_OPERATED_ONLY",
         "CHECKOUT_QUOTE_EXPIRED",
       ]) {
-        assert(sfApiSrc.includes(negCode), `storefrontApi.ts must map negative code ${negCode}`);
+        assertWebErrorMapping(sfApiSrc, "buyer", negCode);
       }
 
       // 4. 严格 CSP 门禁：所有新增商城文件与 Buyer.tsx 严禁任何内联 style={{}} / style={}
@@ -2337,6 +2351,8 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
 
       const ownedBackofficeFiles = [
         ["ui.tsx", uiSrc],
+        ["primitives.tsx", readWeb("components/primitives.tsx")],
+        ["format.ts", readWeb("utils/format.ts")],
         ["ProductThumb.tsx", thumbSrc],
         ["MerchantProductVisual.tsx", mpVisualSrc],
         ["SupplierShell.tsx", supplierShellSrc],
@@ -2478,11 +2494,16 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
       const apiSrc = readWeb("services/api.ts");
       const invSec = readWeb("pages/finance/InvoicesSection.tsx");
       const settingsSrc = readWeb("pages/management/SettingsPage.tsx");
-      assert(apiSrc.includes('"已关闭"'), "api.ts mapOrder must map unpaid cancelled/closed orders to 已关闭");
+      const orderModel = readWeb("domain/orderModel.ts");
+      assert(/const mapOrder\s*=[^;]+?=>\s*mapTradeOrder\(raw,/.test(apiSrc),
+        "api.ts mapOrder must delegate to the canonical trade order mapper");
+      assert(/state === "CANCELLED" \|\| \(state === "CLOSED" && paymentState !== "PAID"\)\) return "CLOSED"/.test(orderModel) &&
+        /CLOSED:\s*"已关闭"/.test(orderModel), "Cancelled and unpaid closed orders must map to CLOSED / 已关闭");
       assert(invSec.includes('"SPECIAL"'), "InvoicesSection must recognize backend SPECIAL VAT invoices");
       assert(
-        fs.existsSync(path.join(webSrcRoot, "components/Overlays.tsx")),
-        "Shared Overlays.tsx (Drawer/ImageLightbox/EvidenceImage/Popconfirm) must exist",
+        fs.existsSync(path.join(webSrcRoot, "components/Overlays.tsx")) &&
+          fs.existsSync(path.join(webSrcRoot, "components/EvidenceImage.tsx")),
+        "Shared Overlays.tsx (Drawer/ImageLightbox/Popconfirm) and EvidenceImage.tsx must exist",
       );
       assert(settingsSrc.includes("loadAuditLogs") && settingsSrc.includes("runSystemJobs"), "SettingsPage must wire platform audit logs and job scheduler");
 
@@ -2806,7 +2827,7 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
         "REFUND_APPROVAL_REQUIRED",
         "REFUND_NOT_REQUESTED",
       ]) {
-        assert(svcApiSrc.includes(code), `services/api.ts must translate ${code}`);
+        assertWebErrorMapping(svcApiSrc, "platform", code);
       }
     },
   );

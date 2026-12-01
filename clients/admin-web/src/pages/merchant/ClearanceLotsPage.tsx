@@ -1,3 +1,5 @@
+import { centsToYuan, centsToYuanInput, formatMoneyFromCents, parseYuanToCents, parseOptionalYuanToCents } from "../../domain/money";
+import { type AccessContext, ANONYMOUS_ACCESS, hasPermission, canSeeSection } from "../../domain/accessControl";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type {
   ClearanceLotAssetLine,
@@ -52,7 +54,6 @@ import {
   SupplierTableSkeleton,
   SupplierTabs,
   formatDateTimeInput,
-  price,
 } from "./shared";
 
 type LotTab = "all" | "published" | "pending" | "suspended" | "rejected";
@@ -112,7 +113,7 @@ const lotVisualProduct = (lot: ClearanceLotRecord): Product => ({
   category: lot.category,
   merchantName: "",
   merchantId: lot.merchantId,
-  price: lot.unitOrLotPriceCents / 100,
+  price: centsToYuan(lot.unitOrLotPriceCents),
   stock: lot.hasInventory ? Math.max(0, lot.onHand - lot.reserved) : 0,
   sold: lot.hasInventory ? lot.sold : 0,
   updatedAt: "—",
@@ -160,7 +161,7 @@ const fallbackMockLots = (
           unit: item.unit || "台",
         },
       ],
-      unitOrLotPriceCents: Math.round(item.price * 100),
+      unitOrLotPriceCents: parseYuanToCents(item.price) ?? 0,
       negotiable: true,
       disclosure: {
         condition: "USED_EQUIPMENT",
@@ -200,27 +201,25 @@ export function ClearanceLotsPage({
   merchantId,
   merchantState,
   products,
-  permissions,
+  access = ANONYMOUS_ACCESS,
   onRefreshProducts,
   onNotify,
 }: {
   merchantId?: string;
   merchantState?: string;
   products: Product[];
-  permissions?: string[];
+  access?: AccessContext;
   onRefreshProducts?: () => Promise<void> | void;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
 }) {
   const effectiveMerchantId =
     merchantId || products[0]?.merchantId || "m-001";
   const canCreate =
-    !permissions || permissions.includes("merchant.clearance.create");
+    hasPermission(access, "merchant.clearance.create");
   const canEdit =
-    !permissions || permissions.includes("merchant.clearance.edit");
+    hasPermission(access, "merchant.clearance.edit");
   const canReadInventory =
-    !permissions ||
-    permissions.includes("merchant.inventory.read") ||
-    permissions.includes("merchant.inventory.adjust");
+    canSeeSection("merchant", "inventory", access);
   const isMerchantActive = !merchantState || merchantState === "ACTIVE";
 
   const [lots, setLots] = useState<ClearanceLotRecord[]>(() =>
@@ -652,7 +651,7 @@ export function ClearanceLotsPage({
                       <small>{lot.negotiable ? "支持议价" : "一口价"}</small>
                     </span>
                     <span>
-                      <b>{price(lot.unitOrLotPriceCents / 100)}</b>
+                      <b>{formatMoneyFromCents(lot.unitOrLotPriceCents)}</b>
                       <small>
                         {lot.saleMode === "TAKE_ALL"
                           ? "整批总价"
@@ -783,7 +782,7 @@ export function ClearanceLotsPage({
           suppliers={suppliers}
           canEdit={canEdit}
           canReadInventory={canReadInventory}
-          onRestock={api.isLive() && isMerchantActive && (!permissions || permissions.includes("merchant.inventory.adjust"))
+          onRestock={api.isLive() && isMerchantActive && (hasPermission(access, "merchant.inventory.adjust"))
             ? async (quantity, reason) => {
                 await adjustMerchantStock({stockId: editingLot.stockId, expectedVersion: editingLot.inventoryVersion,
                   delta: quantity, reason});
@@ -968,14 +967,13 @@ function ClearanceCreateDrawer({
       setError("请填写清仓批次标题");
       return;
     }
-    const priceNum = Number.parseFloat(priceYuan);
-    const priceCents = Math.round(priceNum * 100);
-    if (!Number.isFinite(priceNum) || priceCents <= 0) {
+    const priceCents = parseYuanToCents(priceYuan);
+    if (priceCents === null || priceCents <= 0) {
       setError("请填写大于 0 的销售价格");
       return;
     }
-    const feeNum = Number.parseFloat(deliveryFeeYuan);
-    if (!Number.isFinite(feeNum) || feeNum < 0) {
+    const feeCents = parseYuanToCents(deliveryFeeYuan);
+    if (feeCents === null || Number(deliveryFeeYuan) < 0) {
       setError("运费不能为负数");
       return;
     }
@@ -983,14 +981,9 @@ function ClearanceCreateDrawer({
       setError("请选择合作代发供应商");
       return;
     }
-    const resolvedCostCents =
-      fulfillmentMode === "SUPPLIER_DROPSHIP" && supplierCostYuan.trim()
-        ? Math.round(Number.parseFloat(supplierCostYuan) * 100)
-        : null;
-    if (
-      resolvedCostCents !== null &&
-      (!Number.isFinite(resolvedCostCents) || resolvedCostCents < 0)
-    ) {
+    const hasCost = fulfillmentMode === "SUPPLIER_DROPSHIP" && supplierCostYuan.trim();
+    const resolvedCostCents = hasCost ? parseYuanToCents(supplierCostYuan) : null;
+    if (hasCost && (resolvedCostCents === null || resolvedCostCents < 0)) {
       setError("请填写有效的代发结算底价");
       return;
     }
@@ -1098,7 +1091,7 @@ function ClearanceCreateDrawer({
             ownershipDeclaration: STANDARD_OWNERSHIP_DECLARATION,
           },
           deliveryMethods: activeMethods,
-          deliveryFeeCents: Math.round(feeNum * 100),
+          deliveryFeeCents: feeCents,
           expiresAt: expiryDate.toISOString(),
           fulfillmentMode,
           supplierId:
@@ -1577,11 +1570,11 @@ function ClearanceReviseDrawer({
   onRestock?: (quantity: number, reason: string) => Promise<void>;
   onRevised: (autoSuspended: boolean) => Promise<void>;
 }) {
-  const initialPriceYuan = (lot.unitOrLotPriceCents / 100).toFixed(2);
-  const initialFeeYuan = (lot.deliveryFeeCents / 100).toFixed(2);
+  const initialPriceYuan = centsToYuanInput(lot.unitOrLotPriceCents);
+  const initialFeeYuan = centsToYuanInput(lot.deliveryFeeCents);
   const initialCostYuan =
     lot.supplierCostCents != null
-      ? (lot.supplierCostCents / 100).toFixed(2)
+      ? centsToYuanInput(lot.supplierCostCents)
       : "";
   const [title, setTitle] = useState(lot.title);
   const [priceYuan, setPriceYuan] = useState(initialPriceYuan);
@@ -1695,10 +1688,14 @@ function ClearanceReviseDrawer({
 
   const submitRevise = async () => {
     if (!canEditFields) return;
-    const priceNum = Number.parseFloat(priceYuan);
-    const priceCents = Math.round(priceNum * 100);
-    if (!title.trim() || !Number.isFinite(priceNum) || priceCents <= 0) {
+    const priceCents = parseYuanToCents(priceYuan);
+    if (!title.trim() || priceCents === null || priceCents <= 0) {
       setError("请填写有效标题与大于 0 的价格");
+      return;
+    }
+    const feeCents = parseOptionalYuanToCents(deliveryFeeYuan);
+    if (feeCents === null || Number(deliveryFeeYuan) < 0) {
+      setError("运费不能为负数");
       return;
     }
     const expiry = new Date(expiresAt);
@@ -1710,14 +1707,9 @@ function ClearanceReviseDrawer({
       setError("请选择合作代发供应商");
       return;
     }
-    const resolvedCostCents =
-      fulfillmentMode === "SUPPLIER_DROPSHIP" && supplierCostYuan.trim()
-        ? Math.round(Number.parseFloat(supplierCostYuan) * 100)
-        : null;
-    if (
-      resolvedCostCents !== null &&
-      (!Number.isFinite(resolvedCostCents) || resolvedCostCents < 0)
-    ) {
+    const hasCost = fulfillmentMode === "SUPPLIER_DROPSHIP" && supplierCostYuan.trim();
+    const resolvedCostCents = hasCost ? parseYuanToCents(supplierCostYuan) : null;
+    if (hasCost && (resolvedCostCents === null || resolvedCostCents < 0)) {
       setError("请填写有效的代发结算底价");
       return;
     }
@@ -1760,9 +1752,7 @@ function ClearanceReviseDrawer({
               STANDARD_OWNERSHIP_DECLARATION,
           },
           deliveryMethods: activeMethods,
-          deliveryFeeCents: Math.round(
-            (Number.parseFloat(deliveryFeeYuan) || 0) * 100,
-          ),
+          deliveryFeeCents: feeCents,
           expiresAt: expiry.toISOString(),
           fulfillmentMode,
           supplierId:

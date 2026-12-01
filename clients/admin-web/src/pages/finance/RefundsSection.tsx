@@ -1,3 +1,5 @@
+import { toLocalDateTimeInputValue } from "../../domain/dateTime";
+import { centsToYuanInput, formatMoneyFromCents, parseYuanToCents } from "../../domain/money";
 import { useState, type FormEvent } from "react";
 import { api } from "../../services/api";
 import type {
@@ -7,17 +9,12 @@ import type {
   ToastMessage,
 } from "../../types";
 import { ModalDialog } from "../../components/Overlays";
-import { CopyId, EmptyState, Icon, StatusBadge, money } from "../../components/ui";
+import { CopyId, EmptyState, Icon, StatusBadge } from "../../components/ui";
 import {
   financeRefundStateDisplay,
   formatShanghaiDateTime,
   paymentChannelDisplay,
 } from "../../constants/domainLabels";
-
-const toLocalDateTimeInputValue = (date: Date): string => {
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
-};
 
 export function RefundsSection({
   visibleRefunds,
@@ -166,7 +163,7 @@ export function RefundsSection({
     const nowInput = toLocalDateTimeInputValue(new Date());
     setModalError("");
     setOfflineRefInput("");
-    setOfflineAmountYuan((Number(refund.amountCents ?? 0) / 100).toFixed(2));
+    setOfflineAmountYuan(centsToYuanInput(refund.amountCents));
     setOfflineRefundedAt(nowInput);
     setInitialOfflineRefundedAt(nowInput);
     setAbnormalModal({ refund, payment });
@@ -181,8 +178,8 @@ export function RefundsSection({
       setModalError("请填写线下打款银行流水或转账凭证号");
       return;
     }
-    const amountCents = Math.round(Number(offlineAmountYuan || 0) * 100);
-    if (!Number.isFinite(amountCents) || amountCents <= 0) {
+    const amountCents = parseYuanToCents(offlineAmountYuan);
+    if (amountCents === null || amountCents <= 0) {
       setModalError("请填写大于 0 的实际线下退款金额（元）");
       return;
     }
@@ -345,7 +342,7 @@ export function RefundsSection({
               </span>
               <span>
                 <strong className="price-text">
-                  {money(refund.amountCents / 100)}
+                  {formatMoneyFromCents(refund.amountCents)}
                 </strong>
               </span>
               <span>
@@ -523,7 +520,7 @@ export function RefundsSection({
                 <dt>核定应退金额</dt>
                 <dd>
                   <strong className="price-text">
-                    {money(refundModal.refund.amountCents / 100)}
+                    {formatMoneyFromCents(refundModal.refund.amountCents)}
                   </strong>
                 </dd>
               </div>
@@ -616,9 +613,7 @@ export function RefundsSection({
             (offlineRefInput.trim() ||
               offlineRefundedAt !== initialOfflineRefundedAt ||
               offlineAmountYuan.trim() !==
-                (Number(abnormalModal.refund.amountCents ?? 0) / 100).toFixed(
-                  2,
-                )),
+                centsToYuanInput(abnormalModal.refund.amountCents)),
         )}
         busy={actionBusy}
         title="微信异常退款线下打款收口"
@@ -656,7 +651,7 @@ export function RefundsSection({
                 <dt>核定应退金额</dt>
                 <dd>
                   <strong className="price-text">
-                    {money(abnormalModal.refund.amountCents / 100)}
+                    {formatMoneyFromCents(abnormalModal.refund.amountCents)}
                   </strong>
                 </dd>
               </div>

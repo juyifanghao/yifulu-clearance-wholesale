@@ -1,4 +1,12 @@
 import {
+  resolveAccessContext, backofficeWorkspacesForUser, workspacesForUser, defaultWorkspaceForUser,
+  canSeeSection, canReadWorkspaceResource, getAccessEpochKey,
+} from "./domain/accessControl";
+import {
+  isOrderAwaitingShipment,
+  isOrderPaidActive,
+} from "./domain/orderModel";
+import {
   Suspense,
   lazy,
   useCallback,
@@ -31,7 +39,6 @@ import {
   QueryErrorBanner,
   Shell,
   Toasts,
-  canSeeSection,
 } from "./components/ui";
 import { classifyQueryError, type QueryErrorInfo } from "./utils/useRequestEpoch";
 
@@ -161,36 +168,6 @@ type PagedResourceKey =
   | "orders"
   | "quotes"
   | "afterSales";
-
-const hasAnyPermission = (
-  granted: string[] | undefined,
-  required: string[],
-): boolean =>
-  Boolean(granted && required.some((permission) => granted.includes(permission)));
-
-const backofficeWorkspacesForUser = (user: LiveUser): Workspace[] => {
-  const result: Workspace[] = [];
-  if ((user.platformRoles?.length ?? 0) > 0 || (user.permissions?.length ?? 0) > 0) {
-    result.push("platform");
-  }
-  if ((user.merchants?.length ?? 0) > 0) {
-    result.push("merchant");
-  }
-  if ((user.suppliers?.length ?? 0) > 0) {
-    result.push("supplier");
-  }
-  return result;
-};
-
-const workspacesForUser = (user: LiveUser): Workspace[] => [
-  ...backofficeWorkspacesForUser(user),
-  "buyer",
-];
-
-const defaultWorkspaceForUser = (user: LiveUser): Workspace => {
-  const allowed = backofficeWorkspacesForUser(user);
-  return allowed[0] ?? "buyer";
-};
 
 const workspaceFromHash = (rawHash: string): Workspace => {
   if (rawHash === "#merchant" || rawHash.startsWith("#merchant/")) {
@@ -338,6 +315,10 @@ export default function App() {
       liveUser.merchants[0]
     );
   }, [liveUser, selectedMerchantId]);
+  const access = useMemo(() => resolveAccessContext({
+    isLive: api.isLive(), sessionChecking, workspace, liveUser, currentMerchant,
+  }), [sessionChecking, workspace, liveUser, currentMerchant]);
+
 
   useEffect(() => {
     if (!liveUser?.merchants?.length) {
@@ -528,7 +509,7 @@ export default function App() {
   );
 
   useEffect(() => {
-    if (!api.isLive() || !liveUser) return;
+    if (!api.isLive() || sessionChecking || !liveUser) return;
     if (workspace === "buyer") {
       setLiveLoading(false);
       return;
@@ -552,7 +533,7 @@ export default function App() {
     }
     const isPlatform = workspace === "platform";
     const merchantId = isPlatform ? undefined : currentMerchant?.id;
-    if (!isPlatform && !merchantId) {
+    if (access.kind !== "authenticated") {
       clearLiveDatasets();
       setLiveLoading(false);
       return;
@@ -561,63 +542,13 @@ export default function App() {
     workspaceEpochRef.current += 1;
     const reqEpoch = workspaceEpochRef.current;
 
-    const platformPerms = liveUser.permissions ?? [];
-    const merchantPerms = currentMerchant?.permissions ?? [];
-    const isOwner = Boolean(currentMerchant?.owner);
-
-    const canReadMerchants = isPlatform
-      ? hasAnyPermission(platformPerms, ["platform.merchant.review"])
-      : false;
-    const canReadProducts = isPlatform
-      ? hasAnyPermission(platformPerms, [
-          "platform.clearance.review",
-          "platform.wholesale.review",
-          "platform.catalog.manage",
-        ])
-      : isOwner ||
-        hasAnyPermission(merchantPerms, [
-          "merchant.clearance.create",
-          "merchant.clearance.edit",
-          "merchant.wholesale.create",
-          "merchant.wholesale.edit",
-          "merchant.inventory.read",
-        ]);
-    const canReadInventory = isPlatform
-      ? Boolean(liveUser.platformRoles?.includes("ADMIN"))
-      : isOwner ||
-        hasAnyPermission(merchantPerms, [
-          "merchant.inventory.read",
-          "merchant.inventory.adjust",
-        ]);
-    const canReadOrders = isPlatform
-      ? hasAnyPermission(platformPerms, [
-          "platform.order.read",
-          "platform.aftersales.decide",
-        ])
-      : isOwner ||
-        hasAnyPermission(merchantPerms, [
-          "merchant.order.read",
-          "merchant.order.ship",
-          "merchant.pickup.verify",
-        ]);
-    const canReadQuotes = !isPlatform
-      ? isOwner ||
-        hasAnyPermission(merchantPerms, [
-          "merchant.quote.read",
-          "merchant.quote.reply",
-        ])
-      : false;
-    const canReadAfterSales = isPlatform
-      ? hasAnyPermission(platformPerms, ["platform.aftersales.decide"])
-      : isOwner ||
-        hasAnyPermission(merchantPerms, [
-          "merchant.aftersales.read",
-          "merchant.aftersales.review",
-          "merchant.refund.request",
-        ]);
-    const canReadDashboard = isPlatform
-      ? platformPerms.length > 0
-      : isOwner || merchantPerms.length > 0;
+    const canReadMerchants = canReadWorkspaceResource(access, "merchants");
+    const canReadProducts = canReadWorkspaceResource(access, "products");
+    const canReadInventory = canReadWorkspaceResource(access, "inventory");
+    const canReadOrders = canReadWorkspaceResource(access, "orders");
+    const canReadQuotes = canReadWorkspaceResource(access, "quotes");
+    const canReadAfterSales = canReadWorkspaceResource(access, "afterSales");
+    const canReadDashboard = canReadWorkspaceResource(access, "dashboard");
     const canLoadShop =
       !isPlatform && Boolean(merchantId) && currentMerchant?.state === "ACTIVE";
 
@@ -779,6 +710,8 @@ export default function App() {
   }, [
     workspace,
     liveUser,
+    sessionChecking,
+    access,
     currentMerchant,
     dashboardWindow,
     reloadSeq,
@@ -851,15 +784,8 @@ export default function App() {
       const isPlatform = workspace === "platform";
       const scope = isPlatform ? "platform" : "merchant";
       const merchantId = isPlatform ? undefined : currentMerchant?.id;
-      const canReadInventory = isPlatform
-        ? Boolean(liveUser.platformRoles?.includes("ADMIN"))
-        : Boolean(
-            currentMerchant?.owner ||
-              hasAnyPermission(currentMerchant?.permissions, [
-                "merchant.inventory.read",
-                "merchant.inventory.adjust",
-              ]),
-          );
+      if (!canReadWorkspaceResource(access, key)) return;
+      const canReadInventory = canReadWorkspaceResource(access, "inventory");
       setLoadingMoreKey(key);
       try {
         if (key === "merchants") {
@@ -932,6 +858,7 @@ export default function App() {
       nextCursors,
       loadingMoreKey,
       liveUser,
+      access,
       workspace,
       currentMerchant,
       merchantList,
@@ -1014,13 +941,8 @@ export default function App() {
   const syncAfterFinanceAction = useCallback(() => {
     if (!api.isLive() || !liveUser) return;
     const reqEpoch = workspaceEpochRef.current;
-    const perms = liveUser.permissions ?? [];
-    if (
-      hasAnyPermission(perms, [
-        "platform.order.read",
-        "platform.aftersales.decide",
-      ])
-    ) {
+    if (access.kind !== "authenticated" || access.scope !== "platform") return;
+    if (canReadWorkspaceResource(access, "orders")) {
       void api
         .loadOrdersPage("platform", undefined, merchantList)
         .then((page) => {
@@ -1033,7 +955,7 @@ export default function App() {
         })
         .catch(() => undefined);
     }
-    if (hasAnyPermission(perms, ["platform.aftersales.decide"])) {
+    if (canReadWorkspaceResource(access, "afterSales")) {
       void api
         .loadAfterSalesPage("platform")
         .then((page) => {
@@ -1046,7 +968,7 @@ export default function App() {
         })
         .catch(() => undefined);
     }
-    if (perms.length > 0) {
+    if (canReadWorkspaceResource(access, "dashboard")) {
       void api
         .loadDashboard("platform", undefined, dashboardWindow)
         .then((summary) => {
@@ -1057,7 +979,7 @@ export default function App() {
           if (workspaceEpochRef.current === reqEpoch) setDashboardSummary(null);
         });
     }
-  }, [liveUser, merchantList, dashboardWindow]);
+  }, [access, liveUser, merchantList, dashboardWindow]);
 
   const handleQuickSearchSelect = useCallback(
     (target: PlatformSection, keyword: string) => {
@@ -1080,7 +1002,7 @@ export default function App() {
           order.merchantId === merchant.id &&
           (order.paymentState
             ? order.paymentState === "PAID"
-            : order.status !== "待付款" && order.status !== "已关闭"),
+            : isOrderPaidActive(order)),
       );
       const paidSum = mPaidOrders.reduce((sum, order) => sum + order.amount, 0);
       return {
@@ -1133,26 +1055,15 @@ export default function App() {
     const merchantProducts = products.filter(
       (product) => product.merchantId === merchantId,
     );
-    const permissions = api.isLive()
-      ? isPlatform
-        ? (liveUser?.permissions ?? [])
-        : currentMerchant?.owner
-          ? undefined
-          : (currentMerchant?.permissions ?? [])
-      : undefined;
     const memberMerchantIds = liveUser?.merchants.map((m) => m.id) ?? [];
     const pendingOrderCount = isPlatform
-      ? orderList.filter(
-          (item) => item.status === "待发货" || item.status === "部分发货",
-        ).length
+      ? orderList.filter(isOrderAwaitingShipment).length
       : dashboardSummary?.pendingShipments != null
         ? Number(dashboardSummary.pendingShipments)
-        : orderList.filter(
-            (item) => item.status === "待发货" || item.status === "部分发货",
-          ).length;
+        : orderList.filter(isOrderAwaitingShipment).length;
 
     const onNavigate = (next: PlatformSection) => {
-      if (!canSeeSection(isPlatform ? "platform" : "merchant", next, permissions)) {
+      if (!canSeeSection(isPlatform ? "platform" : "merchant", next, access)) {
         notify("当前角色没有该模块的访问权限", "warning");
         return;
       }
@@ -1162,16 +1073,10 @@ export default function App() {
     const sectionPermitted = canSeeSection(
       isPlatform ? "platform" : "merchant",
       section,
-      permissions,
+      access,
     );
 
-    const canReadMerchantInv = Boolean(
-      currentMerchant?.owner ||
-        hasAnyPermission(currentMerchant?.permissions, [
-          "merchant.inventory.read",
-          "merchant.inventory.adjust",
-        ]),
-    );
+    const canReadMerchantInv = canReadWorkspaceResource(access, "inventory");
 
     const refreshMerchantProducts = async () => {
       if (!api.isLive() || !currentMerchant?.id) return;
@@ -1235,7 +1140,7 @@ export default function App() {
           merchants={enrichedMerchants}
           afterSales={afterSalesList}
           summary={dashboardSummary?.scope === "platform" ? dashboardSummary : null}
-          permissions={permissions}
+          access={access}
           windowValue={dashboardWindow}
           onWindowChange={api.isLive() ? setDashboardWindow : undefined}
           onNavigate={onNavigate}
@@ -1247,7 +1152,7 @@ export default function App() {
           quotes={quoteList}
           afterSales={afterSalesList}
           summary={dashboardSummary?.scope === "merchant" && dashboardSummary.merchantId === merchantId ? dashboardSummary : null}
-          permissions={permissions}
+          access={access}
           userName={userName}
           merchantName={merchantName}
           windowValue={dashboardWindow}
@@ -1260,7 +1165,7 @@ export default function App() {
       page = (
         <MerchantsPage
           merchants={enrichedMerchants}
-          permissions={permissions}
+          access={access}
           liveUserId={liveUser?.id}
           memberMerchantIds={memberMerchantIds}
           searchSeed={searchSeed}
@@ -1277,7 +1182,7 @@ export default function App() {
           mode="clearance"
           products={products}
           merchantId={currentMerchant?.id}
-          permissions={permissions}
+          access={access}
           memberMerchantIds={memberMerchantIds}
           isPlatform={isPlatform}
           searchSeed={searchSeed}
@@ -1295,7 +1200,7 @@ export default function App() {
           merchantId={currentMerchant?.id}
           merchantState={currentMerchant?.state}
           products={merchantProducts}
-          permissions={permissions}
+          access={access}
           onRefreshProducts={refreshMerchantProducts}
           onNotify={notify}
         />
@@ -1305,7 +1210,7 @@ export default function App() {
         <ProductPage
           mode="wholesale"
           products={products}
-          permissions={permissions}
+          access={access}
           memberMerchantIds={memberMerchantIds}
           isPlatform
           searchSeed={searchSeed}
@@ -1324,7 +1229,7 @@ export default function App() {
           merchantId={currentMerchant?.id}
           merchantName={merchantName}
           merchantState={currentMerchant?.state}
-          permissions={permissions}
+          access={access}
           onProductsChange={(next) =>
             setProducts((items) => [
               ...items.filter((item) => item.merchantId !== merchantId),
@@ -1341,7 +1246,7 @@ export default function App() {
         <ProductPage
           mode="all"
           products={products}
-          permissions={permissions}
+          access={access}
           memberMerchantIds={memberMerchantIds}
           isPlatform={isPlatform}
           searchSeed={searchSeed}
@@ -1360,7 +1265,7 @@ export default function App() {
           merchantId={currentMerchant?.id}
           merchantName={merchantName}
           merchantState={currentMerchant?.state}
-          permissions={permissions}
+          access={access}
           onProductsChange={(next) =>
             setProducts((items) => [
               ...items.filter((item) => item.merchantId !== merchantId),
@@ -1388,12 +1293,10 @@ export default function App() {
         />
       ) : (
         <ShippingPage
-          orders={orderList.filter(
-            (item) => item.status !== "待付款" && item.status !== "已关闭",
-          )}
+          orders={orderList.filter(isOrderPaidActive)}
           products={products}
           merchantId={currentMerchant?.id}
-          permissions={permissions}
+          access={access}
           onOrderChange={updateOrder}
           onNotify={notify}
         />
@@ -1411,7 +1314,7 @@ export default function App() {
         <InquiriesPage
           quotes={quoteList}
           products={products}
-          permissions={permissions}
+          access={access}
           merchantName={merchantName}
           onQuoteChange={updateQuote}
           onNotify={notify}
@@ -1422,7 +1325,7 @@ export default function App() {
         <InventoryPage
           products={merchantProducts}
           merchantId={currentMerchant?.id}
-          permissions={permissions}
+          access={access}
           hasMoreProducts={Boolean(nextCursors.products)}
           loadingMoreProducts={loadingMoreKey === "products"}
           onLoadMoreProducts={() => void handleLoadMoreResource("products")}
@@ -1434,7 +1337,7 @@ export default function App() {
       page = (
         <SuppliersPage
           merchantId={currentMerchant?.id}
-          permissions={permissions}
+          access={access}
           onNotify={notify}
         />
       );
@@ -1443,7 +1346,7 @@ export default function App() {
         <AfterSalesPage
           isPlatform={isPlatform}
           items={afterSalesList}
-          permissions={permissions}
+          access={access}
           liveUserId={liveUser?.id}
           memberMerchantIds={memberMerchantIds}
           hasMoreAfterSales={Boolean(nextCursors.afterSales)}
@@ -1457,7 +1360,7 @@ export default function App() {
         <MerchantAfterSalesPage
           merchantId={currentMerchant?.id}
           fallbackItems={afterSalesList}
-          permissions={permissions}
+          access={access}
           onRefreshAfterSales={refreshMerchantAfterSales}
           onNotify={notify}
         />
@@ -1465,10 +1368,10 @@ export default function App() {
     else if (section === "finance" && isPlatform)
       page = (
         <PlatformFinancePage
-          key={JSON.stringify([liveUser?.id, permissions])}
+          key={getAccessEpochKey(access)}
           merchants={enrichedMerchants}
           orders={orderList}
-          permissions={permissions}
+          access={access}
           liveUserId={liveUser?.id}
           memberMerchantIds={memberMerchantIds}
           onNotify={notify}
@@ -1478,6 +1381,7 @@ export default function App() {
     else if (section === "permissions")
       page = (
         <PermissionsPage
+          access={access}
           isPlatform={isPlatform}
           liveUser={liveUser}
           merchantId={currentMerchant?.id}
@@ -1491,7 +1395,7 @@ export default function App() {
           isPlatform={isPlatform}
           liveUser={liveUser}
           merchantId={currentMerchant?.id}
-          permissions={permissions}
+          access={access}
           merchantName={merchantName}
           shopInfo={shopInfo}
           onNotify={notify}
@@ -1503,7 +1407,7 @@ export default function App() {
           merchantState={currentMerchant?.state}
           liveUser={liveUser}
           shopInfo={shopInfo}
-          permissions={permissions}
+          access={access}
           onShopSaved={setShopInfo}
           onNotify={notify}
         />
@@ -1543,7 +1447,7 @@ export default function App() {
         <Shell
           workspace={workspace}
           section={section}
-          permissions={permissions}
+          access={access}
           merchantName={merchantName}
           userName={userName}
           userRoleLabel={userRoleLabel}
@@ -1572,7 +1476,7 @@ export default function App() {
     return (
       <SupplierShell
         section={section === "finance" ? "dashboard" : section}
-        permissions={permissions}
+        access={access}
         merchantName={merchantName}
         merchantState={api.isLive() ? currentMerchant?.state : undefined}
         sellerType={api.isLive() ? currentSellerType : undefined}
@@ -1612,6 +1516,7 @@ export default function App() {
     dashboardSummary,
     shopInfo,
     liveUser,
+    access,
     currentMerchant,
     searchSeed,
     nextCursors,

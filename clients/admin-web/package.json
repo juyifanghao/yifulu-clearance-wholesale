@@ -7,6 +7,12 @@
     "dev": "vite",
     "lint": "oxlint -c .oxlintrc.json --deny-warnings src",
     "build": "tsc -b && vite build",
+    "test:arch": "node scripts/verify-fe-architecture.mjs",
+    "test:access-control": "node --test ../../verification/js/fe-access-control.test.mjs",
+    "test:error-catalog": "node --test ../../verification/js/fe-error-catalog.test.mjs",
+    "test:order-model": "node --test ../../verification/js/fe-order-model.test.mjs",
+    "test:money-datetime": "node --test ../../verification/js/fe-money-datetime.test.mjs",
+    "test:api-boundary": "node --test ../../verification/js/fe-api-boundary.test.mjs",
     "test:finance": "node scripts/verify-finance.mjs",
     "preview": "vite preview"
   },

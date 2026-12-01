@@ -1,14 +1,11 @@
+import { toLocalDateTimeInputValue } from "../domain/dateTime";
+import { centsToYuanInput, parseYuanToCents } from "../domain/money";
 import { useEffect, useState, type FormEvent } from "react";
 import { api } from "../services/api";
 import type { CommandsBankClaim } from "../generated/contracts";
 import type { PlatformPaymentItem } from "../types";
 import { ModalDialog } from "./Overlays";
 import { Icon } from "./ui";
-
-const toLocalDateTimeInputValue = (date: Date): string => {
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
-};
 
 export function BankClaimModal({
   open,
@@ -39,7 +36,7 @@ export function BankClaimModal({
     setOrderId(preset?.orderId ?? "");
     setPayeeRef(preset?.payeeRef ?? "");
     setAmountYuan(
-      preset ? (Number(preset.amountCents ?? 0) / 100).toFixed(2) : "",
+      preset ? centsToYuanInput(preset.amountCents) : "",
     );
     setBankRef("");
     setReceivedAt(nowInput);
@@ -59,7 +56,7 @@ export function BankClaimModal({
       }>("orders", oid);
       if (ord?.payeeRef) setPayeeRef(String(ord.payeeRef));
       if (typeof ord?.totalCents === "number" && ord.totalCents > 0) {
-        setAmountYuan((ord.totalCents / 100).toFixed(2));
+        setAmountYuan(centsToYuanInput(ord.totalCents));
       }
     } catch {
       setError(
@@ -75,7 +72,7 @@ export function BankClaimModal({
     const trimmedOrder = orderId.trim();
     const trimmedRef = bankRef.trim();
     const trimmedPayee = payeeRef.trim();
-    const amountCents = Math.round(Number(amountYuan || 0) * 100);
+    const amountCents = parseYuanToCents(amountYuan);
     const receivedMs = Date.parse(receivedAt.trim());
     const trimmedNote = note.trim();
     if (!trimmedOrder) {
@@ -90,7 +87,7 @@ export function BankClaimModal({
       setError("请填写收款账户引用（payeeRef）");
       return;
     }
-    if (!Number.isFinite(amountCents) || amountCents <= 0) {
+    if (amountCents === null || amountCents <= 0) {
       setError("请填写大于 0 的银行实际到账金额");
       return;
     }

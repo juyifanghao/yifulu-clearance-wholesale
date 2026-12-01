@@ -1,3 +1,5 @@
+import type { CommandResponsesRoleDefinition, CommandResponsesRoleBinding } from "../../generated/contracts";
+import { type AccessContext, ANONYMOUS_ACCESS, hasPermission, isPlatformAdmin } from "../../domain/accessControl";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { api } from "../../services/api";
 import type { LiveUser, Merchant, ToastMessage } from "../../types";
@@ -31,12 +33,14 @@ const DEMO_PLATFORM_ROLES = [
 ];
 
 export function PermissionsPage({
+  access = ANONYMOUS_ACCESS,
   isPlatform,
   liveUser,
   merchantId: activeMerchantId,
   merchants = [],
   onNotify,
 }: {
+  access?: AccessContext;
   isPlatform: boolean;
   liveUser?: LiveUser | null;
   merchantId?: string;
@@ -84,12 +88,8 @@ export function PermissionsPage({
   const merchantId = currentMerchant?.id ?? "";
   const liveRoles = isPlatform ? (liveUser?.platformRoles ?? []) : (currentMerchant?.roles ?? []);
   const livePermissions = isPlatform ? (liveUser?.permissions ?? []) : (currentMerchant?.permissions ?? []);
-  const isAdmin = !api.isLive() ? true : Boolean(liveUser?.platformRoles?.includes("ADMIN"));
-  const canManageRoles = !api.isLive()
-    ? true
-    : isPlatform
-      ? Boolean(livePermissions.includes("platform.role.manage"))
-      : Boolean(currentMerchant?.owner || livePermissions.includes("merchant.staff.manage"));
+  const isAdmin = isPlatformAdmin(access);
+  const canManageRoles = hasPermission(access, isPlatform ? "platform.role.manage" : "merchant.staff.manage");
 
   const merchantNameById = useMemo(() => new Map(merchants.map((m) => [m.id, m.name])), [merchants]);
 
@@ -104,8 +104,8 @@ export function PermissionsPage({
     const scope = isPlatform ? "platform" : "merchant";
     const targetMerchant = isPlatform ? undefined : merchantId;
     const [rolesRes, bindingsRes] = await Promise.allSettled([
-      api.query<any>("roles", scope, targetMerchant),
-      api.query<any>("roleBindings", scope, targetMerchant),
+      api.query<CommandResponsesRoleDefinition>("roles", scope, targetMerchant),
+      api.query<CommandResponsesRoleBinding>("roleBindings", scope, targetMerchant),
     ]);
     const failure = [rolesRes, bindingsRes].find(
       (res): res is PromiseRejectedResult =>
@@ -117,7 +117,7 @@ export function PermissionsPage({
     }
     if (rolesRes.status === "fulfilled") {
       setRemoteRoles(
-        rolesRes.value.items.map((item: any) => ({
+        rolesRes.value.items.map((item) => ({
           id: String(item.id ?? ""),
           code: String(item.code ?? item.id ?? ""),
           name: String(item.name ?? item.code ?? "自定义角色"),
@@ -130,7 +130,7 @@ export function PermissionsPage({
     }
     if (bindingsRes.status === "fulfilled") {
       setRemoteBindings(
-        bindingsRes.value.items.map((item: any) => ({
+        bindingsRes.value.items.map((item) => ({
           id: String(item.id ?? ""),
           ownerId: String(item.ownerId ?? ""),
           scopeType: String(item.scopeType ?? ""),
@@ -223,7 +223,7 @@ export function PermissionsPage({
     );
   };
 
-  const togglePermGroup = (groupCodes: string[]) => {
+  const togglePermGroup = (groupCodes: readonly string[]) => {
     const allChecked = groupCodes.every((c) => selectedPermissions.includes(c));
     setSelectedPermissions((prev) =>
       allChecked

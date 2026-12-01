@@ -1,3 +1,5 @@
+import { centsToYuan, centsToYuanInput, centsToCompactYuanInput, formatMoneyFromCents, parseYuanToCents, parseOptionalYuanToCents } from "../../domain/money";
+import { type AccessContext, ANONYMOUS_ACCESS, hasPermission, canSeeSection } from "../../domain/accessControl";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { MerchantProductVisual } from "../../components/MerchantProductVisual";
 import {
@@ -229,7 +231,7 @@ const parseSpecsText = (
 const formatMixedPolicySummary = (policy: MerchantMixedPolicy): string => {
   const threshold =
     policy.thresholdType === "AMOUNT"
-      ? `满 ${price(policy.minimum / 100)}`
+      ? `满 ${formatMoneyFromCents(policy.minimum)}`
       : `满 ${policy.minimum} ${policy.quantityUnit || "件"}`;
   const waive = policy.waiveSkuMinimum ? "免单款起批量" : "保留单款起批量";
   return `${threshold} · ${waive}`;
@@ -253,7 +255,7 @@ export function OffersPage({
   merchantId,
   merchantName,
   merchantState,
-  permissions,
+  access = ANONYMOUS_ACCESS,
   loading = false,
   onProductsChange,
   onRefreshProducts,
@@ -264,7 +266,7 @@ export function OffersPage({
   merchantId?: string;
   merchantName?: string;
   merchantState?: string;
-  permissions?: string[];
+  access?: AccessContext;
   loading?: boolean;
   onProductsChange: (products: Product[]) => void;
   onRefreshProducts?: () => Promise<void> | void;
@@ -315,15 +317,13 @@ export function OffersPage({
   const effectiveMerchantId =
     merchantId || products[0]?.merchantId || "m-001";
   const canCreate =
-    !permissions || permissions.includes("merchant.wholesale.create");
+    hasPermission(access, "merchant.wholesale.create");
   const canEdit =
-    !permissions || permissions.includes("merchant.wholesale.edit");
+    hasPermission(access, "merchant.wholesale.edit");
   const canAdjustStock =
-    !permissions || permissions.includes("merchant.inventory.adjust");
+    hasPermission(access, "merchant.inventory.adjust");
   const canReadInventory =
-    !permissions ||
-    permissions.includes("merchant.inventory.read") ||
-    permissions.includes("merchant.inventory.adjust");
+    canSeeSection("merchant", "inventory", access);
   const isMerchantActive = !merchantState || merchantState === "ACTIVE";
 
   const { nextEpoch, isCurrent } = useRequestEpoch(effectiveMerchantId);
@@ -692,7 +692,7 @@ export function OffersPage({
       mixedGroupId: detail?.mixedGroupId ?? "",
       deliveryMethods: detail?.deliveryMethods ?? ["SHIP", "PICKUP"],
       deliveryFeeYuan:
-        detail != null ? String(detail.deliveryFeeCents / 100) : "0",
+        detail != null ? centsToCompactYuanInput(detail.deliveryFeeCents) : "0",
       description: detail?.description ?? "",
       images: imgs,
       fulfillmentMode: detail?.fulfillmentMode ?? "COMPANY_WAREHOUSE",
@@ -700,7 +700,7 @@ export function OffersPage({
       supplierSkuCode: detail?.supplierSkuCode ?? "",
       supplierCostYuan:
         detail?.supplierCostCents != null
-          ? (detail.supplierCostCents / 100).toFixed(2)
+          ? centsToYuanInput(detail.supplierCostCents)
           : "",
     };
   };
@@ -1496,9 +1496,8 @@ function MixedBatchPolicyDrawer({
       }
       minimumValue = parsed;
     } else {
-      const yuan = Number.parseFloat(minimumInput);
-      const cents = Math.round(yuan * 100);
-      if (!Number.isFinite(yuan) || cents <= 0) {
+      const cents = parseYuanToCents(minimumInput);
+      if (cents === null || cents <= 0) {
         setError("按金额混批的最低货款金额须大于 0 元");
         return;
       }
@@ -2314,7 +2313,7 @@ function WholesaleCreateDrawer({
     }
     const moq = Number(minOrderQty);
     const step = Number(purchaseStep);
-    const feeYuan = Number(deliveryFeeYuan);
+    const feeCents = parseOptionalYuanToCents(deliveryFeeYuan);
     if (!Number.isInteger(moq) || moq < 1) {
       setError("最小起批量必须为大于等于 1 的整数");
       return null;
@@ -2323,7 +2322,7 @@ function WholesaleCreateDrawer({
       setError("加购步长必须为大于等于 1 的整数");
       return null;
     }
-    if (!Number.isFinite(feeYuan) || feeYuan < 0) {
+    if (feeCents === null || Number(deliveryFeeYuan) < 0) {
       setError("运费金额不能为负数");
       return null;
     }
@@ -2331,14 +2330,9 @@ function WholesaleCreateDrawer({
       setError("请选择合作代发供应商");
       return null;
     }
-    const resolvedCostCents =
-      fulfillmentMode === "SUPPLIER_DROPSHIP" && supplierCostYuan.trim()
-        ? Math.round(Number.parseFloat(supplierCostYuan) * 100)
-        : null;
-    if (
-      resolvedCostCents !== null &&
-      (!Number.isFinite(resolvedCostCents) || resolvedCostCents < 0)
-    ) {
+    const hasCost = fulfillmentMode === "SUPPLIER_DROPSHIP" && supplierCostYuan.trim();
+    const resolvedCostCents = hasCost ? parseYuanToCents(supplierCostYuan) : null;
+    if (hasCost && (resolvedCostCents === null || resolvedCostCents < 0)) {
       setError("请填写有效的代发结算底价");
       return null;
     }
@@ -2362,13 +2356,12 @@ function WholesaleCreateDrawer({
     }> = [];
     for (let i = 0; i < tiers.length; i += 1) {
       const th = i === 0 ? 1 : Number(tiers[i].threshold);
-      const up = Number.parseFloat(tiers[i].unitPrice);
-      const cents = Math.round(up * 100);
+      const cents = parseYuanToCents(tiers[i].unitPrice);
       if (!Number.isInteger(th) || th < 1) {
         setError(`第 ${i + 1} 档起订数量必须为正整数`);
         return null;
       }
-      if (!Number.isFinite(up) || cents <= 0) {
+      if (cents === null || cents <= 0) {
         setError(`第 ${i + 1} 档单价必须大于 0`);
         return null;
       }
@@ -2383,14 +2376,14 @@ function WholesaleCreateDrawer({
       parsedTiers.push({
         threshold: th,
         unitPriceCents: cents,
-        unitPrice: cents / 100,
+        unitPrice: centsToYuan(cents),
       });
     }
 
     return {
       moq,
       step,
-      feeCents: Math.round(feeYuan * 100),
+      feeCents,
       resolvedCostCents,
       activeMethods,
       parsedTiers,
@@ -2600,6 +2593,7 @@ function WholesaleCreateDrawer({
     }
 
     // Pre-validate every pending row before firing network calls
+    const overridePrices = new Map<string, number>();
     const seenSkuCodes = new Set<string>(
       batchRows
         .filter((r) => r.status === "SUCCESS")
@@ -2633,11 +2627,12 @@ function WholesaleCreateDrawer({
         return;
       }
       if (row.overrideBasePriceYuan.trim()) {
-        const overPrice = Number.parseFloat(row.overrideBasePriceYuan);
-        if (!Number.isFinite(overPrice) || Math.round(overPrice * 100) <= 0) {
+        const overCents = parseYuanToCents(row.overrideBasePriceYuan);
+        if (overCents === null || overCents <= 0) {
           setError(`${rowLabel}：独立首档价必须大于 0 元`);
           return;
         }
+        overridePrices.set(row.rowId, overCents);
       }
     }
 
@@ -2680,17 +2675,15 @@ function WholesaleCreateDrawer({
         const stockNum = Number(row.stock);
 
         let rowTiers = shared.parsedTiers;
-        if (row.overrideBasePriceYuan.trim()) {
-          const overCents = Math.round(
-            Number.parseFloat(row.overrideBasePriceYuan) * 100,
-          );
+        const overCents = overridePrices.get(row.rowId);
+        if (overCents !== undefined) {
           rowTiers = shared.parsedTiers.map((t, tIdx) => {
             const nextCents =
               tIdx === 0 ? overCents : Math.min(t.unitPriceCents, overCents);
             return {
               threshold: t.threshold,
               unitPriceCents: nextCents,
-              unitPrice: nextCents / 100,
+              unitPrice: centsToYuan(nextCents),
             };
           });
         }
@@ -4002,7 +3995,7 @@ function QuoteEditor({
     Set<DeliveryMethod>
   >(() => new Set(initialDetail?.deliveryMethods ?? ["SHIP", "PICKUP"]));
   const [revDeliveryFeeYuan, setRevDeliveryFeeYuan] = useState(() =>
-    initialDetail != null ? String(initialDetail.deliveryFeeCents / 100) : "0",
+    initialDetail != null ? centsToCompactYuanInput(initialDetail.deliveryFeeCents) : "0",
   );
   const [revFulfillmentMode, setRevFulfillmentMode] = useState<FulfillmentMode>(
     () =>
@@ -4022,7 +4015,7 @@ function QuoteEditor({
   );
   const [revSupplierCostYuan, setRevSupplierCostYuan] = useState(() =>
     initialDetail?.supplierCostCents != null
-      ? (initialDetail.supplierCostCents / 100).toFixed(2)
+      ? centsToYuanInput(initialDetail.supplierCostCents)
       : "",
   );
   const [profileEdited, setProfileEdited] = useState(false);
@@ -4059,7 +4052,7 @@ function QuoteEditor({
           })),
         );
         setRevDeliveryMethods(new Set(fresh.deliveryMethods));
-        setRevDeliveryFeeYuan(String(fresh.deliveryFeeCents / 100));
+        setRevDeliveryFeeYuan(centsToCompactYuanInput(fresh.deliveryFeeCents));
         setRevFulfillmentMode(fresh.fulfillmentMode);
         setRevSupplierId(
           fresh.supplierId ||
@@ -4069,7 +4062,7 @@ function QuoteEditor({
         setRevSupplierSkuCode(fresh.supplierSkuCode);
         setRevSupplierCostYuan(
           fresh.supplierCostCents != null
-            ? (fresh.supplierCostCents / 100).toFixed(2)
+            ? centsToYuanInput(fresh.supplierCostCents)
             : "",
         );
       })
@@ -4152,16 +4145,16 @@ function QuoteEditor({
       setError("加购步长必须为正整数");
       return;
     }
-    const parsed: PriceTier[] = [];
+    const parsed: Array<{ threshold: number; unitPrice: string; unitPriceCents: number }> = [];
     for (let index = 0; index < visibleDrafts.length; index += 1) {
       const raw = visibleDrafts[index];
       const threshold = index === 0 ? 1 : Number(raw.threshold);
-      const unitPrice = Number.parseFloat(raw.unitPrice);
+      const unitPriceCents = parseYuanToCents(raw.unitPrice);
       if (!Number.isInteger(threshold) || threshold < 1) {
         setError("阶梯起订数量必须为正整数");
         return;
       }
-      if (!Number.isFinite(unitPrice) || unitPrice <= 0) {
+      if (unitPriceCents === null || unitPriceCents <= 0) {
         setError("请填写大于 0 的有效单价");
         return;
       }
@@ -4169,11 +4162,11 @@ function QuoteEditor({
         setError("阶梯起订数量必须严格递增");
         return;
       }
-      if (index > 0 && unitPrice > parsed[index - 1].unitPrice) {
+      if (index > 0 && unitPriceCents > parsed[index - 1].unitPriceCents) {
         setError("阶梯单价不能高于前一档");
         return;
       }
-      parsed.push({ threshold, unitPrice });
+      parsed.push({ threshold, unitPrice: raw.unitPrice, unitPriceCents });
     }
     setError("");
     setBusy(true);
@@ -4229,8 +4222,8 @@ function QuoteEditor({
       setError("商品标题不能为空");
       return;
     }
-    const feeNum = Number.parseFloat(revDeliveryFeeYuan || "0");
-    if (!Number.isFinite(feeNum) || feeNum < 0) {
+    const feeCents = parseOptionalYuanToCents(revDeliveryFeeYuan);
+    if (feeCents === null || Number(revDeliveryFeeYuan) < 0) {
       setError("运费不能为负数");
       return;
     }
@@ -4238,14 +4231,9 @@ function QuoteEditor({
       setError("请选择合作代发供应商");
       return;
     }
-    const resolvedCostCents =
-      revFulfillmentMode === "SUPPLIER_DROPSHIP" && revSupplierCostYuan.trim()
-        ? Math.round(Number.parseFloat(revSupplierCostYuan) * 100)
-        : null;
-    if (
-      resolvedCostCents !== null &&
-      (!Number.isFinite(resolvedCostCents) || resolvedCostCents < 0)
-    ) {
+    const hasCost = revFulfillmentMode === "SUPPLIER_DROPSHIP" && revSupplierCostYuan.trim();
+    const resolvedCostCents = hasCost ? parseYuanToCents(revSupplierCostYuan) : null;
+    if (hasCost && (resolvedCostCents === null || resolvedCostCents < 0)) {
       setError("请填写有效的代发结算底价");
       return;
     }
@@ -4295,7 +4283,7 @@ function QuoteEditor({
           description: effectiveDesc,
           images: revImages.map((img) => img.id),
           deliveryMethods: activeMethods,
-          deliveryFeeCents: Math.round(feeNum * 100),
+          deliveryFeeCents: feeCents,
           specs: specsRecord,
           fulfillmentMode: revFulfillmentMode,
           supplierId:
@@ -4322,11 +4310,11 @@ function QuoteEditor({
           purchaseStep: product.purchaseStep ?? 1,
           tiers: (product.tiers ?? []).map((t) => ({
             threshold: t.threshold,
-            unitPriceCents: Math.round(t.unitPrice * 100),
+            unitPriceCents: parseYuanToCents(t.unitPrice) ?? 0,
           })),
           mixedGroupId: initialDetail?.mixedGroupId ?? "",
           deliveryMethods: activeMethods,
-          deliveryFeeCents: Math.round(feeNum * 100),
+          deliveryFeeCents: feeCents,
           description: effectiveDesc,
           images: revImages.map((img) => img.id),
           specs: specsRecord,
