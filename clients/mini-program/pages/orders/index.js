@@ -71,12 +71,24 @@ function decorateOrder(x) {
   });
 }
 
+function formatBadgeText(count, status) {
+  if (status === "unavailable") return "—";
+  if (status === "partial") return String(count) + "+";
+  return count > 0 ? String(count) : "";
+}
+
 Page({
   data: {
     tabs: STATUS_TABS,
     tabCounts: {},
+    tabCountStatus: {},
+    tabCountText: {},
     quoteBadge: 0,
+    quoteBadgeStatus: "",
+    quoteBadgeText: "",
     aftersalesBadge: 0,
+    aftersalesBadgeStatus: "",
+    aftersalesBadgeText: "",
     stateFilter: "",
     items: [],
     cursor: "",
@@ -92,6 +104,7 @@ Page({
   onShow() {
     const s = api.session();
     if (!s) {
+      this._badgeSeq = (this._badgeSeq || 0) + 1;
       ui.refreshCartBadge();
       this.setData({
         userId: "",
@@ -102,6 +115,15 @@ Page({
         authState: "LOGIN_REQUIRED",
         error: "",
         errorRef: "",
+        tabCounts: {},
+        tabCountStatus: {},
+        tabCountText: {},
+        quoteBadge: 0,
+        quoteBadgeStatus: "",
+        quoteBadgeText: "",
+        aftersalesBadge: 0,
+        aftersalesBadgeStatus: "",
+        aftersalesBadgeText: "",
       });
       return;
     }
@@ -117,36 +139,63 @@ Page({
     this.load(false);
   },
   loadHubBadges() {
-    if (!api) return;
-    const fetchOne = (view) => {
+    if (!api) return Promise.resolve();
+    const s = api.session();
+    if (!s) return Promise.resolve();
+    const reqUserId = s.userId || "";
+    const seq = (this._badgeSeq = (this._badgeSeq || 0) + 1);
+    const fetchPage = (view) => {
       if (typeof api.page === "function") {
-        return api.page(view).then((p) => p.items || []);
+        return api.page(view);
       }
-      if (typeof api.all === "function") {
-        return api.all(view);
-      }
-      return Promise.resolve([]);
+      return api.request("/api/query?view=" + encodeURIComponent(view) + "&scope=buyer");
     };
-    Promise.all([
-      Promise.resolve()
-        .then(() => fetchOne("quotes"))
-        .catch(() => []),
-      Promise.resolve()
-        .then(() => fetchOne("aftersales"))
-        .catch(() => []),
-    ]).then(([quotes, aftersales]) => {
-      const quoteBadge = (quotes || []).filter(
-        (q) => q && (q.state === "ISSUED" || q.state === "ACCEPTED"),
-      ).length;
-      const aftersalesBadge = (aftersales || []).filter(
-        (a) =>
-          a &&
-          a.state !== "REFUNDED" &&
-          a.state !== "CLOSED" &&
-          a.state !== "WITHDRAWN",
-      ).length;
-      this.setData({ quoteBadge, aftersalesBadge });
-    });
+    return Promise.allSettled([fetchPage("quotes"), fetchPage("aftersales")]).then(
+      ([quoRes, afRes]) => {
+        const latest = api.session();
+        if (this._badgeSeq !== seq || !latest || (latest.userId || "") !== reqUserId) {
+          return;
+        }
+        const patch = {};
+        if (quoRes.status === "fulfilled") {
+          const p = quoRes.value || {};
+          const list = Array.isArray(p.items) ? p.items : [];
+          const count = list.filter(
+            (q) => q && (q.state === "ISSUED" || q.state === "ACCEPTED"),
+          ).length;
+          const badgeStatus = p.nextCursor ? "partial" : "complete";
+          patch.quoteBadge = count;
+          patch.quoteBadgeStatus = badgeStatus;
+          patch.quoteBadgeText = formatBadgeText(count, badgeStatus);
+        } else if (!(api.isStaleSessionError && api.isStaleSessionError(quoRes.reason))) {
+          patch.quoteBadge = null;
+          patch.quoteBadgeStatus = "unavailable";
+          patch.quoteBadgeText = formatBadgeText(0, "unavailable");
+        }
+        if (afRes.status === "fulfilled") {
+          const p = afRes.value || {};
+          const list = Array.isArray(p.items) ? p.items : [];
+          const count = list.filter(
+            (a) =>
+              a &&
+              a.state !== "REFUNDED" &&
+              a.state !== "CLOSED" &&
+              a.state !== "WITHDRAWN",
+          ).length;
+          const badgeStatus = p.nextCursor ? "partial" : "complete";
+          patch.aftersalesBadge = count;
+          patch.aftersalesBadgeStatus = badgeStatus;
+          patch.aftersalesBadgeText = formatBadgeText(count, badgeStatus);
+        } else if (!(api.isStaleSessionError && api.isStaleSessionError(afRes.reason))) {
+          patch.aftersalesBadge = null;
+          patch.aftersalesBadgeStatus = "unavailable";
+          patch.aftersalesBadgeText = formatBadgeText(0, "unavailable");
+        }
+        if (Object.keys(patch).length > 0) {
+          this.setData(patch);
+        }
+      },
+    );
   },
   onPullDownRefresh() {
     if (!api.session()) {
@@ -173,37 +222,67 @@ Page({
     return runQuery(
       this,
       async ({ isCurrent }) => {
-        const p = await api.request(
-          "/api/query?" +
-            ui.query({
-              view: "orders",
-              scope: "buyer",
-              state: activeFilter,
-              cursor: reqCursor,
-            }),
-        );
-        if (!isCurrent()) return;
-        const rawList = p.items || [];
-        const nextItems = (more ? this.data.items : []).concat(
-          rawList.map(decorateOrder),
-        );
-        const patch = {
-          items: nextItems,
-          cursor: p.nextCursor || "",
-          loaded: true,
-        };
-        if (!more && !activeFilter) {
-          const counts = {
-            PENDING_PAYMENT: 0,
-            ACTIVE: 0,
+        try {
+          const p = await api.request(
+            "/api/query?" +
+              ui.query({
+                view: "orders",
+                scope: "buyer",
+                state: activeFilter,
+                cursor: reqCursor,
+              }),
+          );
+          if (!isCurrent()) return;
+          const rawList = p.items || [];
+          const nextItems = (more ? this.data.items : []).concat(
+            rawList.map(decorateOrder),
+          );
+          const patch = {
+            items: nextItems,
+            cursor: p.nextCursor || "",
+            loaded: true,
           };
-          for (const o of nextItems) {
-            if (o.state === "PENDING_PAYMENT") counts.PENDING_PAYMENT += 1;
-            else if (o.state === "ACTIVE") counts.ACTIVE += 1;
+          if (!more && !activeFilter) {
+            const counts = {
+              PENDING_PAYMENT: 0,
+              ACTIVE: 0,
+            };
+            for (const o of nextItems) {
+              if (o.state === "PENDING_PAYMENT") counts.PENDING_PAYMENT += 1;
+              else if (o.state === "ACTIVE") counts.ACTIVE += 1;
+            }
+            const countStatus = p.nextCursor ? "partial" : "complete";
+            patch.tabCounts = counts;
+            patch.tabCountStatus = {
+              PENDING_PAYMENT: countStatus,
+              ACTIVE: countStatus,
+            };
+            patch.tabCountText = {
+              PENDING_PAYMENT: formatBadgeText(counts.PENDING_PAYMENT, countStatus),
+              ACTIVE: formatBadgeText(counts.ACTIVE, countStatus),
+            };
           }
-          patch.tabCounts = counts;
+          this.setData(patch);
+        } catch (err) {
+          if (
+            isCurrent() &&
+            !more &&
+            !activeFilter &&
+            !(api.isStaleSessionError && api.isStaleSessionError(err))
+          ) {
+            this.setData({
+              tabCountStatus: {
+                PENDING_PAYMENT: "unavailable",
+                ACTIVE: "unavailable",
+              },
+              tabCountText: {
+                PENDING_PAYMENT: "—",
+                ACTIVE: "—",
+              },
+            });
+          }
+          throw err;
         }
-        this.setData(patch);
       },
       { mode: more ? "append" : "replace", channel: "orders" },
     );

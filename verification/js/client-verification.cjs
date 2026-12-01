@@ -3764,6 +3764,91 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
     assert.strictEqual(invPage.data.recordsCursor, "p_2");
     await invPage.moreRecords();
     assert.strictEqual(invPage.data.records.length, 2);
+
+    // R2-FE02: 小程序订单页待办角标三态诚实校验（完整计数 N / 部分计数 N+ / 不可用 —）
+    const ordersWxml = fs.readFileSync(
+      path.join(mini, "pages/orders/index.wxml"),
+      "utf8",
+    );
+    assert(
+      ordersWxml.includes("quoteBadgeText") &&
+        ordersWxml.includes("aftersalesBadgeText") &&
+        ordersWxml.includes("tabCountText[item.code]"),
+      "orders/index.wxml must render 3-state badge text fields (quoteBadgeText, aftersalesBadgeText, tabCountText)",
+    );
+
+    // 场景 A: 完整页 (nextCursor === "") -> 精确数字 "2" / "1"
+    const ordComplete = mockPage("orders", {
+      session: () => ({ userId: "buyer_b1", token: "tok_b1" }),
+      page: async (view) => {
+        if (view === "quotes") {
+          return { items: [{ id: "q1", state: "ISSUED" }, { id: "q2", state: "ACCEPTED" }], nextCursor: "" };
+        }
+        return { items: [{ id: "a1", state: "APPLIED" }], nextCursor: "" };
+      },
+      request: async () => ({
+        items: [
+          { id: "o1", state: "PENDING_PAYMENT", totalCents: 100, lines: [] },
+          { id: "o2", state: "ACTIVE", totalCents: 200, lines: [] },
+        ],
+        nextCursor: "",
+      }),
+    });
+    await ordComplete.loadHubBadges();
+    await ordComplete.load(false);
+    assert.strictEqual(ordComplete.data.quoteBadgeStatus, "complete");
+    assert.strictEqual(ordComplete.data.quoteBadgeText, "2");
+    assert.strictEqual(ordComplete.data.aftersalesBadgeStatus, "complete");
+    assert.strictEqual(ordComplete.data.aftersalesBadgeText, "1");
+    assert.strictEqual(ordComplete.data.tabCountStatus.PENDING_PAYMENT, "complete");
+    assert.strictEqual(ordComplete.data.tabCountText.PENDING_PAYMENT, "1");
+    assert.strictEqual(ordComplete.data.tabCountText.ACTIVE, "1");
+
+    // 场景 B: 存在 nextCursor -> 必须标注部分计数 "+" ("1+" / "0+")
+    const ordPartial = mockPage("orders", {
+      session: () => ({ userId: "buyer_b2", token: "tok_b2" }),
+      page: async (view) => {
+        if (view === "quotes") {
+          return { items: [{ id: "q1", state: "ISSUED" }], nextCursor: "cur_q2" };
+        }
+        return { items: [{ id: "a1", state: "CLOSED" }], nextCursor: "cur_a2" };
+      },
+      request: async () => ({
+        items: [{ id: "o1", state: "PENDING_PAYMENT", totalCents: 100, lines: [] }],
+        nextCursor: "cur_o2",
+      }),
+    });
+    await ordPartial.loadHubBadges();
+    await ordPartial.load(false);
+    assert.strictEqual(ordPartial.data.quoteBadgeStatus, "partial");
+    assert.strictEqual(ordPartial.data.quoteBadgeText, "1+");
+    assert.strictEqual(ordPartial.data.aftersalesBadgeStatus, "partial");
+    assert.strictEqual(ordPartial.data.aftersalesBadgeText, "0+");
+    assert.strictEqual(ordPartial.data.tabCountStatus.PENDING_PAYMENT, "partial");
+    assert.strictEqual(ordPartial.data.tabCountText.PENDING_PAYMENT, "1+");
+    assert.strictEqual(ordPartial.data.tabCountStatus.ACTIVE, "partial");
+    assert.strictEqual(ordPartial.data.tabCountText.ACTIVE, "0+");
+
+    // 场景 C: 请求失败 -> 必须标注 unavailable 且展示 "—"，禁止伪造 0
+    const ordUnavailable = mockPage("orders", {
+      session: () => ({ userId: "buyer_b3", token: "tok_b3" }),
+      page: async () => {
+        throw new Error("503 Service Unavailable");
+      },
+      request: async () => {
+        throw new Error("503 Service Unavailable");
+      },
+    });
+    await ordUnavailable.loadHubBadges();
+    await ordUnavailable.load(false);
+    assert.strictEqual(ordUnavailable.data.quoteBadgeStatus, "unavailable");
+    assert.strictEqual(ordUnavailable.data.quoteBadgeText, "—");
+    assert.strictEqual(ordUnavailable.data.aftersalesBadgeStatus, "unavailable");
+    assert.strictEqual(ordUnavailable.data.aftersalesBadgeText, "—");
+    assert.strictEqual(ordUnavailable.data.tabCountStatus.PENDING_PAYMENT, "unavailable");
+    assert.strictEqual(ordUnavailable.data.tabCountText.PENDING_PAYMENT, "—");
+    assert.strictEqual(ordUnavailable.data.tabCountStatus.ACTIVE, "unavailable");
+    assert.strictEqual(ordUnavailable.data.tabCountText.ACTIVE, "—");
   });
   const result = {
     passed: pass,

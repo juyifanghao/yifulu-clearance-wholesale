@@ -43,6 +43,12 @@ function jsonResponse(status, payload) {
 const { storefrontApi } = await import(
   "../../clients/admin-web/src/pages/storefront/storefrontApi.ts"
 );
+const { TabCacheController, hydrateOrderAssociations } = await import(
+  "../../clients/admin-web/src/pages/storefront/buyerCenterLoader.ts"
+);
+const { summarizeBuyerLiveStats } = await import(
+  "../../clients/admin-web/src/pages/storefront/buyerStats.ts"
+);
 
 test("P1-01: storefrontApi exposes single-page cursor loadCatalogPage with server filters and no 5-page silent truncation", async () => {
   const src = fs.readFileSync(
@@ -188,4 +194,138 @@ test("P1-05: OffersPage, OrdersPage, and SupplierPortalPage disclose partial cou
     supplierSrc.includes("dispatchesNextCursor ?") && supplierSrc.includes("+"),
     "SupplierPortalPage.tsx must disclose '+' on dispatch KPIs when dispatchesNextCursor exists",
   );
+});
+
+test("R2-FE02-01: BuyerCenterView tab cache must NOT poison failed tabs and must hydrate shipments/payments/invoices/vouchers for page-2+ orders", async () => {
+
+  // 1. Failed tab load MUST NOT mark tab loaded -> switching away and back MUST retry!
+  const cache = new TabCacheController();
+  assert.equal(cache.shouldSkipLoad("orders", false), false);
+  cache.markLoadResult("orders", false);
+  assert.equal(
+    cache.shouldSkipLoad("orders", false),
+    false,
+    "Failed orders load must NOT be cached as loaded!",
+  );
+  cache.markLoadResult("orders", true);
+  assert.equal(cache.shouldSkipLoad("orders", false), true);
+  assert.equal(cache.shouldSkipLoad("orders", true), false, "force=true must bypass cache");
+  cache.reset();
+  assert.equal(cache.shouldSkipLoad("orders", false), false, "reset() on user change must clear cache");
+
+  // 2. Page-2 order hydration MUST fetch order-scoped shipments/payments/invoices & follow voucher cursor for BANK payments
+  const calls = { shipments: [], payments: [], invoices: [], vouchers: [] };
+  const result = await hydrateOrderAssociations({
+    orders: [
+      { id: "ord_p2_1", state: "ACTIVE", paymentState: "PAID", delivery: { method: "PICKUP" } },
+      { id: "ord_p2_2", state: "ACTIVE", paymentState: "PENDING", delivery: { method: "SHIP" } },
+    ],
+    existingShipments: [{ id: "ship_p1", orderId: "ord_p1", method: "SHIP", state: "SHIPPED" }],
+    existingPayments: [{ id: "pay_p1", orderId: "ord_p1", channel: "WECHAT", state: "SUCCEEDED" }],
+    existingVouchers: [{ id: "vou_p1", paymentId: "pay_old", state: "APPROVED" }],
+    existingInvoices: [{ id: "inv_p1", orderId: "ord_p1", state: "ISSUED" }],
+    vouchersNextCursor: "v_cur_2",
+    forceHydrateAll: true,
+    fetchShipmentsByOrder: async (orderId) => {
+      calls.shipments.push(orderId);
+      if (orderId === "ord_p2_1") {
+        return {
+          items: [{ id: "ship_p2_1", orderId: "ord_p2_1", method: "PICKUP", state: "READY" }],
+          nextCursor: null,
+        };
+      }
+      return { items: [], nextCursor: null };
+    },
+    fetchPaymentsByOrder: async (orderId) => {
+      calls.payments.push(orderId);
+      if (orderId === "ord_p2_2") {
+        return {
+          items: [{ id: "pay_bank_p2", orderId: "ord_p2_2", channel: "BANK", state: "PENDING" }],
+          nextCursor: null,
+        };
+      }
+      return { items: [], nextCursor: null };
+    },
+    fetchInvoicesByOrder: async (orderId) => {
+      calls.invoices.push(orderId);
+      if (orderId === "ord_p2_1") {
+        return {
+          items: [{ id: "inv_p2_1", orderId: "ord_p2_1", state: "ISSUED" }],
+          nextCursor: null,
+        };
+      }
+      return { items: [], nextCursor: null };
+    },
+    fetchVouchersPage: async (cursor) => {
+      calls.vouchers.push(cursor);
+      return {
+        items: [{ id: "vou_bank_p2", paymentId: "pay_bank_p2", state: "REJECTED" }],
+        nextCursor: null,
+      };
+    },
+  });
+
+  assert.deepEqual(calls.shipments.sort(), ["ord_p2_1", "ord_p2_2"]);
+  assert.deepEqual(calls.payments.sort(), ["ord_p2_1", "ord_p2_2"]);
+  assert.deepEqual(calls.invoices.sort(), ["ord_p2_1", "ord_p2_2"]);
+  assert.deepEqual(calls.vouchers, ["v_cur_2"]);
+  assert.ok(result.shipments.some((s) => s.id === "ship_p2_1"), "Page-2 shipment must be merged");
+  assert.ok(result.newShipments.some((s) => s.id === "ship_p2_1"), "New ready pickup shipment returned for pickup-code fetch");
+  assert.ok(result.payments.some((p) => p.id === "pay_bank_p2"), "Page-2 payment must be merged");
+  assert.ok(result.invoices.some((i) => i.id === "inv_p2_1"), "Page-2 invoice must be merged");
+  assert.ok(result.vouchers.some((v) => v.id === "vou_bank_p2"), "Page-2 BANK payment voucher must be linked");
+  assert.equal(result.vouchersIncomplete, false);
+  assert.equal(result.vouchersNextCursor, null);
+
+  // 3. When voucher pages hit cap while BANK payment still unmatched, vouchersIncomplete MUST be true (honest degradation)
+  const capped = await hydrateOrderAssociations({
+    orders: [{ id: "ord_cap", state: "ACTIVE", paymentState: "PENDING", delivery: { method: "SHIP" } }],
+    existingShipments: [],
+    existingPayments: [],
+    existingVouchers: [],
+    existingInvoices: [],
+    vouchersNextCursor: "v_cap_1",
+    forceHydrateAll: true,
+    maxVoucherPages: 2,
+    fetchShipmentsByOrder: async () => ({ items: [], nextCursor: null }),
+    fetchPaymentsByOrder: async () => ({
+      items: [{ id: "pay_bank_missing_v", orderId: "ord_cap", channel: "BANK", state: "PENDING" }],
+      nextCursor: null,
+    }),
+    fetchInvoicesByOrder: async () => ({ items: [], nextCursor: null }),
+    fetchVouchersPage: async (c) => ({
+      items: [{ id: `vou_unrelated_${c}`, paymentId: "pay_other", state: "APPROVED" }],
+      nextCursor: `${c}_next`,
+    }),
+  });
+  assert.equal(
+    capped.vouchersIncomplete,
+    true,
+    "Unmatched BANK payment with remaining voucher cursor must surface vouchersIncomplete=true",
+  );
+});
+
+test("R2-FE02-02: summarizeBuyerLiveStats distinguishes complete, partial (ordersTruncated/inquiriesTruncated), and unavailable (null)", () => {
+  const partial = summarizeBuyerLiveStats(
+    {
+      status: "fulfilled",
+      value: {
+        items: [{ id: "o1", state: "ACTIVE", paymentState: "PENDING", shipped: {}, delivery: { method: "SHIP" } }],
+        nextCursor: "ord_next_2",
+      },
+    },
+    {
+      status: "fulfilled",
+      value: { items: [{ id: "q1", state: "QUOTED" }], nextCursor: "quo_next_2" },
+    },
+    {
+      status: "fulfilled",
+      value: { items: [], nextCursor: null },
+    },
+  );
+  assert.equal(partial.pendingPay, 1);
+  assert.equal(partial.ordersTruncated, true);
+  assert.equal(partial.activeInquiries, 1);
+  assert.equal(partial.inquiriesTruncated, true);
+  assert.equal(partial.hasError, false);
 });

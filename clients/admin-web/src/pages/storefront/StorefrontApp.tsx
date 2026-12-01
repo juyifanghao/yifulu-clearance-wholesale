@@ -29,6 +29,7 @@ import type {
 import { lowestUnitPriceCents, supportsPickup } from "./storefrontFormat";
 import { summarizeBuyerLiveStats } from "./buyerStats";
 import { storefrontApi, translateStorefrontError } from "./storefrontApi";
+import { isStaleSessionError } from "../../services/httpKernel";
 import { SfIcon } from "./StorefrontIcons";
 import { StorefrontHeader } from "./StorefrontHeader";
 import { CatalogGrid } from "./CatalogGrid";
@@ -270,6 +271,7 @@ export function StorefrontApp({
   const [cartOpen, setCartOpen] = useState(false);
   const [cart, setCart] = useState<CartView | null>(null);
   const [cartLoading, setCartLoading] = useState(false);
+  const cartSeqRef = useRef(0);
 
   const [checkoutState, setCheckoutState] = useState<{
     selections?: CheckoutSelection[];
@@ -600,18 +602,24 @@ export function StorefrontApp({
   }, [refreshCatalog]);
 
   const refreshCart = useCallback(async () => {
+    const seq = (cartSeqRef.current += 1);
     if (!user) {
       setCart(null);
+      setCartLoading(false);
       return;
     }
     setCartLoading(true);
     try {
       const loaded = await storefrontApi.loadCart();
+      if (cartSeqRef.current !== seq) return;
       setCart(loaded);
-    } catch {
+    } catch (cause) {
+      if (cartSeqRef.current !== seq || isStaleSessionError(cause)) return;
       // Keep previous cart state on transient failure
     } finally {
-      setCartLoading(false);
+      if (cartSeqRef.current === seq) {
+        setCartLoading(false);
+      }
     }
   }, [user]);
 

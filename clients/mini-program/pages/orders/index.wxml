@@ -14,12 +14,12 @@
       <navigator class="service-cell" url="/pages/quotes/index">
         <view class="service-cell-icon-box"><view class="css-icon-quote"></view></view>
         <view class="service-cell-label">议价/看货</view>
-        <view wx:if="{{quoteBadge > 0}}" class="service-badge">{{quoteBadge}}</view>
+        <view wx:if="{{quoteBadgeText}}" class="service-badge {{quoteBadgeStatus === 'unavailable' ? 'service-badge-muted' : ''}}">{{quoteBadgeText}}</view>
       </navigator>
       <navigator class="service-cell" url="/pages/aftersales/index">
         <view class="service-cell-icon-box"><view class="css-icon-refund"></view></view>
         <view class="service-cell-label">售后/退款</view>
-        <view wx:if="{{aftersalesBadge > 0}}" class="service-badge">{{aftersalesBadge}}</view>
+        <view wx:if="{{aftersalesBadgeText}}" class="service-badge {{aftersalesBadgeStatus === 'unavailable' ? 'service-badge-muted' : ''}}">{{aftersalesBadgeText}}</view>
       </navigator>
       <navigator class="service-cell" url="/pages/invoices/index">
         <view class="service-cell-icon-box"><view class="css-icon-invoice"></view></view>
@@ -35,7 +35,7 @@
   <view wx:if="{{authState !== 'LOGIN_REQUIRED'}}" class="tabs">
     <view wx:for="{{tabs}}" wx:key="code" class="tab {{stateFilter === item.code ? 'active' : ''}}" data-code="{{item.code}}" bindtap="pickTab">
       <text>{{item.name}}</text>
-      <text wx:if="{{item.code && tabCounts[item.code] > 0}}" class="tab-count">{{tabCounts[item.code]}}</text>
+      <text wx:if="{{item.code && tabCountText[item.code]}}" class="tab-count">{{tabCountText[item.code]}}</text>
     </view>
   </view>
 
