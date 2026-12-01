@@ -1,3 +1,6 @@
+import { formatShanghaiDate } from "../../domain/dateTime";
+import { centsToYuanInput, formatMoneyFromCents } from "../../domain/money";
+import { type AccessContext, ANONYMOUS_ACCESS, hasPermission, hasAnyPermission } from "../../domain/accessControl";
 import {
   useCallback,
   useEffect,
@@ -13,7 +16,6 @@ import {
   Icon,
   QueryErrorBanner,
   formatBuyerContact,
-  money,
 } from "../../components/ui";
 import { api } from "../../services/api";
 import type {
@@ -74,7 +76,7 @@ const STATE_REASON_PRESETS_ENABLE = [
 
 function reportCost(cents: number | null | undefined) {
   if (cents === null) return "成本不完整";
-  return cents === undefined ? "—" : money(cents / 100);
+  return cents === undefined ? "—" : formatMoneyFromCents(cents);
 }
 
 const exportOfflineReconciliationCsv = (
@@ -112,10 +114,10 @@ const exportOfflineReconciliationCsv = (
     row.shippableQty,
     dispatchStateText[row.dispatchState] ?? row.dispatchState,
     row.shippedCostCents != null
-      ? (row.shippedCostCents / 100).toFixed(2)
+      ? centsToYuanInput(row.shippedCostCents)
       : "",
     row.receivedCostCents != null
-      ? (row.receivedCostCents / 100).toFixed(2)
+      ? centsToYuanInput(row.receivedCostCents)
       : "",
     row.trackingSummary ?? "",
   ]);
@@ -141,7 +143,7 @@ const exportOfflineReconciliationCsv = (
     }
   }
   downloadCsvFile(
-    `supplier-reconciliation-${new Date().toISOString().slice(0, 10)}.csv`,
+    `supplier-reconciliation-${formatShanghaiDate()}.csv`,
     headers,
     rows,
   );
@@ -149,11 +151,11 @@ const exportOfflineReconciliationCsv = (
 
 export function SuppliersPage({
   merchantId,
-  permissions,
+  access = ANONYMOUS_ACCESS,
   onNotify,
 }: {
   merchantId?: string;
-  permissions?: string[];
+  access?: AccessContext;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
 }) {
   const [tab, setTab] = useState<SuppliersTab>("suppliers");
@@ -206,11 +208,9 @@ export function SuppliersPage({
 
   const effectiveMerchantId = merchantId || "m-001";
   const canManageSuppliers =
-    !permissions || permissions.includes("merchant.staff.manage");
+    hasPermission(access, "merchant.staff.manage");
   const canReadDispatches =
-    !permissions ||
-    permissions.includes("merchant.order.read") ||
-    permissions.includes("merchant.order.ship");
+    hasAnyPermission(access, ["merchant.order.read", "merchant.order.ship"]);
 
   const { nextEpoch, isCurrent } = useRequestEpoch(effectiveMerchantId);
 
@@ -1042,14 +1042,14 @@ export function SuppliersPage({
                 <span>
                   <b>
                     {row.shippedCostCents != null
-                      ? money(row.shippedCostCents / 100)
+                      ? formatMoneyFromCents(row.shippedCostCents)
                       : "未设底价"}
                   </b>
                 </span>
                 <span>
                   <b>
                     {row.receivedCostCents != null
-                      ? money(row.receivedCostCents / 100)
+                      ? formatMoneyFromCents(row.receivedCostCents)
                       : "未设底价"}
                   </b>
                 </span>

@@ -1,3 +1,5 @@
+import { formatShanghaiDate } from "../../domain/dateTime";
+import { formatMoneyFromCents } from "../../domain/money";
 import { useMemo, useState, type FormEvent } from "react";
 import { InvoiceHistory } from "../../components/InvoiceHistory";
 import { api } from "../../services/api";
@@ -8,7 +10,7 @@ import {
   PdfUploadCard,
   PresetReasonPills,
 } from "../../components/Overlays";
-import { CopyId, EmptyState, Icon, StatusBadge, money } from "../../components/ui";
+import { CopyId, EmptyState, Icon, StatusBadge } from "../../components/ui";
 import {
   INVOICE_STATE_LABEL,
   formatShanghaiDateTime,
@@ -66,10 +68,10 @@ export function InvoicesSection({
     setInvoicePdfFile(null);
     const defaultNo =
       mode === "issue"
-        ? `INV-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}-${item.orderId.slice(-6)}`
+        ? `INV-${formatShanghaiDate().replace(/-/g, "")}-${item.orderId.slice(-6)}`
         : mode === "redFlush"
           ? (requiresAmountCheck(item) ? item.redFlushInvoiceNo ?? "" :
-            `RED-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}-${item.orderId.slice(-6)}`)
+            `RED-${formatShanghaiDate().replace(/-/g, "")}-${item.orderId.slice(-6)}`)
           : "";
     setInvoiceNoInput(defaultNo);
     setRedAmountInput("");
@@ -284,7 +286,7 @@ export function InvoicesSection({
               </span>
               <span>
                 <strong className="price-text">
-                  {money(inv.amountCents / 100)}
+                  {formatMoneyFromCents(inv.amountCents)}
                 </strong>
               </span>
               <span>
@@ -423,7 +425,7 @@ export function InvoicesSection({
         }
         subtitle={
           invoiceModal
-            ? `${isSpecialInvoice(invoiceModal.item.invoiceType) ? "增值税专用发票" : "增值税普通发票"} · 开票金额 ${money(invoiceModal.item.amountCents / 100)}`
+            ? `${isSpecialInvoice(invoiceModal.item.invoiceType) ? "增值税专用发票" : "增值税普通发票"} · 开票金额 ${formatMoneyFromCents(invoiceModal.item.amountCents)}`
             : undefined
         }
         onClose={() => !actionBusy && setInvoiceModal(null)}
@@ -471,7 +473,7 @@ export function InvoicesSection({
                 <dt>可开票金额</dt>
                 <dd>
                   <strong className="price-text">
-                    {money(invoiceModal.item.amountCents / 100)}
+                    {formatMoneyFromCents(invoiceModal.item.amountCents)}
                   </strong>
                 </dd>
               </div>

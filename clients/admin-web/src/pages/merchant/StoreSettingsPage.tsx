@@ -1,3 +1,4 @@
+import { type AccessContext, ANONYMOUS_ACCESS, hasPermission, hasAnyPermission } from "../../domain/accessControl";
 import { useCallback, useEffect, useState, type ChangeEvent } from "react";
 import {
   CopyId,
@@ -47,7 +48,7 @@ export function StoreSettingsPage({
   merchantState,
   liveUser,
   shopInfo,
-  permissions,
+  access = ANONYMOUS_ACCESS,
   onShopSaved,
   onNotify,
 }: {
@@ -56,7 +57,7 @@ export function StoreSettingsPage({
   merchantState?: string;
   liveUser?: LiveUser | null;
   shopInfo?: ShopInfo | null;
-  permissions?: string[];
+  access?: AccessContext;
   onShopSaved?: (next: ShopInfo) => void;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
 }) {
@@ -70,23 +71,21 @@ export function StoreSettingsPage({
   const initialSellerType = normalizeSellerType(currentMerchant?.sellerType);
 
   const canEditShop =
-    !permissions || permissions.includes("merchant.shop.edit");
+    hasPermission(access, "merchant.shop.edit");
   const canReadPickupPoints =
-    !permissions ||
-    [
+    hasAnyPermission(access, [
       "merchant.shop.edit",
       "merchant.order.read",
       "merchant.order.ship",
       "merchant.pickup.verify",
       "merchant.staff.manage",
-    ].some((perm) => permissions.includes(perm));
+    ]);
   const canManagePickupPoints =
-    !permissions ||
-    [
+    hasAnyPermission(access, [
       "merchant.shop.edit",
       "merchant.order.ship",
       "merchant.pickup.verify",
-    ].some((perm) => permissions.includes(perm));
+    ]);
   const canSaveStorefrontState =
     !merchantState ||
     merchantState === "ACTIVE" ||

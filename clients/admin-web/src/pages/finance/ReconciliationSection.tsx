@@ -1,3 +1,5 @@
+import { formatShanghaiDate } from "../../domain/dateTime";
+import { centsToYuanInput, parseOptionalYuanToCents } from "../../domain/money";
 import { useState, type FormEvent } from "react";
 import { api } from "../../services/api";
 import type {
@@ -342,7 +344,7 @@ export function ReconcileStatementModal({
     () => knownMerchantIds[0] ?? "",
   );
   const [reconSourceRef, setReconSourceRef] = useState(
-    () => `RECON-${new Date().toISOString().slice(0, 10)}`,
+    () => `RECON-${formatShanghaiDate()}`,
   );
   const [reconChannel, setReconChannel] = useState("");
   const [reconPayeeRef, setReconPayeeRef] = useState("");
@@ -406,7 +408,7 @@ export function ReconcileStatementModal({
           entryType: "PAYMENT",
           providerTradeNo: String(p.providerTradeNo ?? ""),
           providerRefundNo: "",
-          paidYuan: (Number(p.amountCents ?? 0) / 100).toFixed(2),
+          paidYuan: centsToYuanInput(p.amountCents),
           refundedYuan: "0.00",
         }));
 
@@ -430,7 +432,7 @@ export function ReconcileStatementModal({
             providerTradeNo: String(parent?.providerTradeNo ?? ""),
             providerRefundNo: String(r.providerRefundNo ?? ""),
             paidYuan: "0.00",
-            refundedYuan: (Number(r.amountCents ?? 0) / 100).toFixed(2),
+            refundedYuan: centsToYuanInput(r.amountCents),
           };
         });
 
@@ -460,8 +462,8 @@ export function ReconcileStatementModal({
         entryType: "SUMMARY",
         providerTradeNo: String(p.providerTradeNo ?? ""),
         providerRefundNo: "",
-        paidYuan: (Number(p.amountCents ?? 0) / 100).toFixed(2),
-        refundedYuan: (Number(p.refundedCents ?? 0) / 100).toFixed(2),
+        paidYuan: centsToYuanInput(p.amountCents),
+        refundedYuan: centsToYuanInput(p.refundedCents),
       })),
     );
   };
@@ -511,14 +513,14 @@ export function ReconcileStatementModal({
     }> = [];
 
     for (const row of nonEmptyRows) {
-      const paidCents = Math.round(Number(row.paidYuan || 0) * 100);
-      const refundedCents = Math.round(Number(row.refundedYuan || 0) * 100);
+      const paidCents = parseOptionalYuanToCents(row.paidYuan);
+      const refundedCents = parseOptionalYuanToCents(row.refundedYuan);
       const tradeNo = row.providerTradeNo.trim();
       const refundNo = row.providerRefundNo.trim();
 
       if (
-        !Number.isFinite(paidCents) ||
-        !Number.isFinite(refundedCents) ||
+        paidCents === null ||
+        refundedCents === null ||
         paidCents < 0 ||
         refundedCents < 0
       ) {

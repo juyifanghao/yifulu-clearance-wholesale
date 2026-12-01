@@ -1,3 +1,5 @@
+import type { CommandResponsesAfterSalesCase } from "../../generated/contracts";
+import { type AccessContext, ANONYMOUS_ACCESS, hasPermission, hasAnyPermission } from "../../domain/accessControl";
 import { useState, type FormEvent } from "react";
 import { LegacyRestockReview } from "../../components/LegacyRestockReview";
 import { HistoricalRefundAttribution } from "../../components/HistoricalRefundAttribution";
@@ -11,9 +13,9 @@ import type {
 } from "../../types";
 import {
   Drawer,
-  EvidenceImage,
   PresetReasonPills,
 } from "../../components/Overlays";
+import { EvidenceImage } from "../../components/EvidenceImage";
 import {
   Avatar,
   CopyId,
@@ -44,7 +46,7 @@ const ARBITRATE_REJECT_PRESETS = [
 export function AfterSalesPage({
   isPlatform,
   items: liveItems,
-  permissions,
+  access = ANONYMOUS_ACCESS,
   liveUserId,
   memberMerchantIds = [],
   hasMoreAfterSales = false,
@@ -56,7 +58,7 @@ export function AfterSalesPage({
 }: {
   isPlatform: boolean;
   items?: AfterSalesItem[];
-  permissions?: string[];
+  access?: AccessContext;
   liveUserId?: string;
   memberMerchantIds?: string[];
   hasMoreAfterSales?: boolean;
@@ -119,10 +121,10 @@ export function AfterSalesPage({
       ];
 
   const canDecide =
-    !permissions || permissions.includes("platform.aftersales.decide");
+    hasPermission(access, "platform.aftersales.decide");
   const canRequestPlatformRefund =
-    !permissions || permissions.includes("platform.payment.verify");
-  const canGoFinance = canSeeSection("platform", "finance", permissions);
+    hasPermission(access, "platform.payment.verify");
+  const canGoFinance = canSeeSection("platform", "finance", access);
 
   const isSelfArbitration = (item: AfterSalesItem) =>
     Boolean(
@@ -172,7 +174,7 @@ export function AfterSalesPage({
     try {
       let updated: AfterSalesItem;
       if (api.isLive()) {
-        const raw = await api.runCommand<"aftersales.review", any>(
+        const raw = await api.runCommand<"aftersales.review", CommandResponsesAfterSalesCase>(
           "aftersales.review",
           {
             afterSalesId: activeCase.id,
@@ -232,7 +234,7 @@ export function AfterSalesPage({
           afterSalesId: activeCase.id,
         });
         const refreshed = await api
-          .resource<any>("aftersales", activeCase.id)
+          .resource<CommandResponsesAfterSalesCase>("aftersales", activeCase.id)
           .catch(() => null);
         updated = refreshed
           ? { ...api.mapAfterSalesRecord(refreshed), item: activeCase.item }
@@ -521,8 +523,7 @@ export function AfterSalesPage({
               )}
             </dl>
 
-            {api.isLive() && isPlatform && permissions?.some(permission =>
-              permission === "platform.order.read" || permission === "platform.aftersales.decide") && (
+            {api.isLive() && isPlatform && hasAnyPermission(access, ["platform.order.read", "platform.aftersales.decide"]) && (
               <OrderPackages key={activeCase.order} orderId={activeCase.order} />
             )}
             {activeCase.evidenceIds && activeCase.evidenceIds.length > 0 && (

@@ -1,3 +1,6 @@
+import type { FinanceOrderResponseDTO } from "../generated/contracts";
+import { formatMoneyFromCents } from "../domain/money";
+import { type AccessContext, ANONYMOUS_ACCESS, hasPermission, hasAnyPermission, getAccessEpochKey } from "../domain/accessControl";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../services/api";
 import { mergeById } from "../utils/mergeById";
@@ -6,7 +9,7 @@ import type {
   PlatformReconciliationItem, PlatformRefundItem, PlatformVoucherItem,
   ToastMessage, WechatShippingSyncItem,
 } from "../types";
-import { Icon, PageTitle, QueryErrorBanner, money } from "../components/ui";
+import { Icon, PageTitle, QueryErrorBanner } from "../components/ui";
 import { classifyQueryError, useRequestEpoch, type QueryErrorInfo } from "../utils/useRequestEpoch";
 import { InvoicesSection } from "./finance/InvoicesSection";
 import { PaymentsSection } from "./finance/PaymentsSection";
@@ -14,7 +17,15 @@ import { ReconcileStatementModal, ReconciliationSection } from "./finance/Reconc
 import { RefundsSection } from "./finance/RefundsSection";
 import { WechatShippingSection } from "./finance/WechatShippingSection";
 
+type OrderStateRow = Pick<FinanceOrderResponseDTO, "id" | "state">;
+
 type FinanceTab = "payments" | "refunds" | "reconciliation" | "invoices" | "wechatShipping";
+
+async function loadMissingRefundPayments(refunds: PlatformRefundItem[], payments: Map<string, PlatformPaymentItem>) {
+  const missingIds = new Set(refunds.map(row => row.paymentId).filter(id => id && !payments.has(id)));
+  const rows = await Promise.all(Array.from(missingIds, id => api.resource<PlatformPaymentItem>("payments", id).catch(() => null)));
+  return rows.filter(row => row != null);
+}
 
 const MOCK_PAYMENTS: PlatformPaymentItem[] = [
   {
@@ -34,9 +45,9 @@ const MOCK_REFUNDS: PlatformRefundItem[] = [
 ];
 
 export function PlatformFinancePage({
-  merchants, orders = [], permissions, liveUserId, memberMerchantIds = [], onNotify, onFinanceMutated,
+  merchants, orders = [], access = ANONYMOUS_ACCESS, liveUserId, memberMerchantIds = [], onNotify, onFinanceMutated,
 }: {
-  merchants: Merchant[]; orders?: Order[]; permissions?: string[];
+  merchants: Merchant[]; orders?: Order[]; access?: AccessContext;
   liveUserId?: string; memberMerchantIds?: string[];
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
   onFinanceMutated?: () => void;
@@ -48,7 +59,7 @@ export function PlatformFinancePage({
   const [loadingMore, setLoadingMore] = useState(false);
   const [financeError, setFinanceError] = useState<QueryErrorInfo | null>(null);
   const [overview, setOverview] = useState<DashboardSummary | null>(null);
-  const { nextEpoch, isCurrent } = useRequestEpoch(JSON.stringify([liveUserId, permissions]));
+  const { nextEpoch, isCurrent } = useRequestEpoch(getAccessEpochKey(access));
   const [health, setHealth] = useState<HealthStatus | null>(null);
   const [payments, setPayments] = useState<PlatformPaymentItem[]>(() =>
     api.isLive() ? [] : MOCK_PAYMENTS,
@@ -64,18 +75,13 @@ export function PlatformFinancePage({
   const [nextCursors, setNextCursors] = useState<Partial<Record<FinanceTab, string | null>>>({});
   const [reconcileOpen, setReconcileOpen] = useState(false);
 
-  const canVerify = !permissions || permissions.includes("platform.payment.verify");
-  const canReconcile = !permissions || permissions.includes("platform.reconciliation.read");
+  const canVerify = hasPermission(access, "platform.payment.verify");
+  const canReconcile = hasPermission(access, "platform.reconciliation.read");
   const canReadPayments = canVerify || canReconcile;
   const canReadPlatformOrders =
-    !permissions ||
-    permissions.includes("platform.order.read") ||
-    permissions.includes("platform.aftersales.decide") ||
-    permissions.includes("platform.payment.verify");
+    hasAnyPermission(access, ["platform.order.read", "platform.aftersales.decide", "platform.payment.verify"]);
   const canReadWechatShipping =
-    !permissions ||
-    permissions.includes("platform.payment.verify") ||
-    permissions.includes("platform.order.read");
+    hasAnyPermission(access, ["platform.payment.verify", "platform.order.read"]);
 
   const merchantNames = useMemo(() => new Map(merchants.map((m) => [m.id, m.name])), [merchants]);
 
@@ -108,8 +114,8 @@ export function PlatformFinancePage({
         canReconcile ? api.query<PlatformReconciliationItem>("reconciliation", "platform") : empty<PlatformReconciliationItem>(),
         canReadPayments ? api.query<PlatformInvoiceItem>("invoices", "platform") : empty<PlatformInvoiceItem>(),
         canReadWechatShipping ? api.query<WechatShippingSyncItem>("wechatShipping", "platform") : empty<WechatShippingSyncItem>(),
-        canReadPlatformOrders ? api.query<any>("orders", "platform", undefined, "CLOSING") : empty<any>(),
-        canReadPlatformOrders ? api.query<any>("orders", "platform", undefined, "PAYMENT_EXCEPTION") : empty<any>(),
+        canReadPlatformOrders ? api.query<OrderStateRow>("orders", "platform", undefined, "CLOSING") : empty<OrderStateRow>(),
+        canReadPlatformOrders ? api.query<OrderStateRow>("orders", "platform", undefined, "PAYMENT_EXCEPTION") : empty<OrderStateRow>(),
         canReadPayments ? api.loadDashboard("platform", undefined, "all") : Promise.resolve(null),
       ]);
       if (!isCurrent(epoch)) return;
@@ -138,17 +144,10 @@ export function PlatformFinancePage({
         const payList = loadedPayments ?? [];
         const refList = loadedRefunds ?? [];
         const payMap = new Map(payList.map((p) => [p.id, p]));
-        const missingPaymentIds = Array.from(
-          new Set(refList.map((r) => r.paymentId).filter((id) => id && !payMap.has(id))),
-        );
-        if (missingPaymentIds.length > 0 && canReadPayments) {
-          const extras = await Promise.all(
-            missingPaymentIds.map((id) =>
-              api.resource<PlatformPaymentItem>("payments", id).catch(() => null),
-            ),
-          );
+        if (canReadPayments) {
+          const extras = await loadMissingRefundPayments(refList, payMap);
           if (!isCurrent(epoch)) return;
-          for (const item of extras) if (item) payMap.set(item.id, item);
+          for (const item of extras) payMap.set(item.id, item);
         }
         const mergedPayments = Array.from(payMap.values());
         if (loadedPayments) setPayments(mergedPayments);
@@ -201,37 +200,35 @@ export function PlatformFinancePage({
     if (!activeCursor || loadingMore) return;
     setLoadingMore(true);
     try {
-      const page = await api.loadFinanceViewPage<any>(tab, { cursor: activeCursor });
-      if (tab === "payments") setPayments((p) => mergeById(p, page.items));
-      else if (tab === "refunds") {
-        const incomingRefunds = page.items as PlatformRefundItem[];
+      const options = { cursor: activeCursor };
+      let nextCursor: string | null | undefined;
+      if (tab === "payments") {
+        const page = await api.loadFinanceViewPage(tab, options);
+        setPayments((p) => mergeById(p, page.items));
+        nextCursor = page.nextCursor;
+      } else if (tab === "refunds") {
+        const page = await api.loadFinanceViewPage(tab, options);
+        nextCursor = page.nextCursor;
+        const incomingRefunds = page.items;
         if (canReadPayments && incomingRefunds.length > 0) {
-          const missingIds = Array.from(
-            new Set(
-              incomingRefunds
-                .map((r) => r.paymentId)
-                .filter((id) => id && !paymentById.has(id)),
-            ),
-          );
-          if (missingIds.length > 0) {
-            const extras = await Promise.all(
-              missingIds.map((id) =>
-                api.resource<PlatformPaymentItem>("payments", id).catch(() => null),
-              ),
-            );
-            const validExtras = extras.filter(
-              (item): item is PlatformPaymentItem => Boolean(item),
-            );
-            if (validExtras.length > 0) {
-              setPayments((prev) => mergeById(prev, validExtras));
-            }
-          }
+          const extras = await loadMissingRefundPayments(incomingRefunds, paymentById);
+          if (extras.length) setPayments(prev => mergeById(prev, extras));
         }
         setRefunds((p) => mergeById(p, incomingRefunds));
-      } else if (tab === "reconciliation") setReconciliations((p) => mergeById(p, page.items));
-      else if (tab === "invoices") setInvoices((p) => mergeById(p, page.items));
-      else setWechatShippings((p) => mergeById(p, page.items));
-      setNextCursors((prev) => ({ ...prev, [tab]: page.nextCursor ?? null }));
+      } else if (tab === "reconciliation") {
+        const page = await api.loadFinanceViewPage(tab, options);
+        setReconciliations((p) => mergeById(p, page.items));
+        nextCursor = page.nextCursor;
+      } else if (tab === "invoices") {
+        const page = await api.loadFinanceViewPage(tab, options);
+        setInvoices((p) => mergeById(p, page.items));
+        nextCursor = page.nextCursor;
+      } else {
+        const page = await api.loadFinanceViewPage(tab, options);
+        setWechatShippings((p) => mergeById(p, page.items));
+        nextCursor = page.nextCursor;
+      }
+      setNextCursors((prev) => ({ ...prev, [tab]: nextCursor ?? null }));
     } catch (cause) {
       onNotify(cause instanceof Error ? cause.message : "加载更多账单记录失败", "warning");
     } finally {
@@ -415,15 +412,15 @@ export function PlatformFinancePage({
         </div>
         <div>
           <span>已到账总额</span>
-          <b>{canReconcile && totals?.confirmedPaymentCents != null ? money(totals.confirmedPaymentCents / 100) : "—"}</b>
+          <b>{canReconcile && totals?.confirmedPaymentCents != null ? formatMoneyFromCents(totals.confirmedPaymentCents) : "—"}</b>
         </div>
         <div>
           <span>已退款总额</span>
-          <b>{canReconcile && totals?.refundedCents != null ? money(totals.refundedCents / 100) : "—"}</b>
+          <b>{canReconcile && totals?.refundedCents != null ? formatMoneyFromCents(totals.refundedCents) : "—"}</b>
         </div>
         {canReconcile && <div>
           <span>成交净实收</span>
-          <b>{totals?.netPaidCents != null ? money(totals.netPaidCents / 100) : "—"}</b>
+          <b>{totals?.netPaidCents != null ? formatMoneyFromCents(totals.netPaidCents) : "—"}</b>
         </div>}
         {canReconcile && <div>
           <span>待处理对账差异组数</span>

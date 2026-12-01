@@ -1,3 +1,5 @@
+import { formatShanghaiDateTime, formatShanghaiDate } from "../../domain/dateTime";
+import { formatStorefrontYuan as formatYuan } from "../../domain/money";
 import type { CategoryOption } from "../../types";
 import type {
   BuyerOrder,
@@ -121,24 +123,8 @@ const TIMELINE_ACTION_LABELS: Record<string, string> = {
   BUYER_WITHDREW: "主动撤回申请",
 };
 
-export function formatYuan(cents: number | undefined | null): string {
-  const safe = Number(cents ?? 0) / 100;
-  return safe.toLocaleString("zh-CN", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
-}
-
-export function splitPriceParts(cents: number | undefined | null): {
-  whole: string;
-  fraction: string;
-} {
-  const formatted = formatYuan(cents);
-  const [whole = "0", fraction = "00"] = formatted.split(".");
-  return { whole, fraction };
-}
-
-import { formatShanghaiDateTime } from "../../constants/domainLabels";
+export { formatYuan };
+export { splitPricePartsFromCents as splitPriceParts } from "../../domain/money";
 
 export function shortDocNo(rawId: string | undefined | null): string {
   if (!rawId) return "--------";
@@ -168,7 +154,7 @@ export function formatClearanceDeadline(expiresAt: string | undefined | null): {
   }
   const dateText =
     formatShanghaiDateTime(expiresAt).slice(0, 10) ||
-    new Date(endMs + 8 * 3600_000).toISOString().slice(0, 10);
+    formatShanghaiDate(endMs);
   const diffMs = endMs - Date.now();
   if (diffMs <= 0) {
     return { dateText, remainText: "即将截止", urgent: true };

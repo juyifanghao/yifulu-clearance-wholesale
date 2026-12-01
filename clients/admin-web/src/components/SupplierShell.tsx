@@ -1,52 +1,8 @@
+import { SUPPLIER_NAV_GROUPS as navGroups, getSupplierPageMeta } from "../domain/navigation";
+import { type AccessContext, ANONYMOUS_ACCESS } from "../domain/accessControl";
 import { useState, type ReactNode } from "react";
 import type { Order, Product, Section, Workspace } from "../types";
 import { Avatar, Icon, QuickSearchBar, canSeeSection } from "./ui";
-
-const navGroups: Array<{
-  label?: string;
-  items: Array<{ section: Section; label: string; icon: string; badge?: boolean }>;
-}> = [
-  {
-    label: "交易管理",
-    items: [
-      { section: "dashboard", label: "工作台", icon: "grid" },
-      { section: "products", label: "商品与报价", icon: "list" },
-      { section: "clearance", label: "清仓批次", icon: "box" },
-      { section: "quotes", label: "客户询盘", icon: "inquiry" },
-      { section: "orders", label: "订单发货", icon: "package", badge: true },
-    ],
-  },
-  {
-    label: "仓储物流",
-    items: [
-      { section: "inventory", label: "库存与预警", icon: "warehouse" },
-      { section: "suppliers", label: "代发与对账", icon: "package" },
-      { section: "aftersales", label: "售后服务", icon: "shield" },
-    ],
-  },
-  {
-    label: "店铺设置",
-    items: [
-      { section: "permissions", label: "成员与权限", icon: "users" },
-      { section: "settings", label: "店铺与门店", icon: "settings" },
-    ],
-  },
-];
-
-const pageMeta: Record<Section, { parent: string; title: string }> = {
-  dashboard: { parent: "商家工作台", title: "工作台总览" },
-  merchants: { parent: "商家工作台", title: "企业资料" },
-  products: { parent: "商品管理", title: "商品与报价" },
-  clearance: { parent: "商品管理", title: "清仓批次" },
-  wholesale: { parent: "商品管理", title: "商品与报价" },
-  quotes: { parent: "交易管理", title: "客户询盘" },
-  orders: { parent: "交易管理", title: "订单发货" },
-  inventory: { parent: "仓储物流", title: "库存与预警" },
-  suppliers: { parent: "仓储物流", title: "代发与对账" },
-  aftersales: { parent: "仓储物流", title: "售后服务" },
-  permissions: { parent: "店铺设置", title: "成员与权限" },
-  settings: { parent: "店铺设置", title: "店铺与自提网点" },
-};
 
 const sellerTypeBadgeLabel: Record<string, { label: string; tone: string }> = {
   SELF_OPERATED: { label: "自营", tone: "orange" },
@@ -85,7 +41,7 @@ function SupplierBrandMark() {
 
 export function SupplierShell({
   section,
-  permissions,
+  access = ANONYMOUS_ACCESS,
   merchantName = "商家工作台",
   merchantState,
   sellerType,
@@ -104,7 +60,7 @@ export function SupplierShell({
   children,
 }: {
   section: Section;
-  permissions?: string[];
+  access?: AccessContext;
   merchantName?: string;
   merchantState?: string;
   sellerType?: string;
@@ -123,7 +79,7 @@ export function SupplierShell({
   children: ReactNode;
 }) {
   const [mobileOpen, setMobileOpen] = useState(false);
-  const meta = pageMeta[section] ?? pageMeta.dashboard;
+  const meta = getSupplierPageMeta(section);
   const sellerBadge = sellerType ? sellerTypeBadgeLabel[sellerType] : undefined;
   const stateNotice =
     merchantState && merchantState !== "ACTIVE"
@@ -175,7 +131,7 @@ export function SupplierShell({
         <nav className="supplier-nav" aria-label="商家工作台导航">
           {navGroups.map((group, groupIndex) => {
             const items = group.items.filter((item) =>
-              canSeeSection("merchant", item.section, permissions),
+              canSeeSection("merchant", item.section, access),
             );
             if (items.length === 0) return null;
             return (
@@ -230,7 +186,7 @@ export function SupplierShell({
           <div className="supplier-top-actions">
             <QuickSearchBar
               workspace="merchant"
-              permissions={permissions}
+              access={access}
               products={products}
               orders={orders}
               onNavigate={(next) => {

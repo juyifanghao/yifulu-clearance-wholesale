@@ -1,3 +1,4 @@
+import { backofficeWorkspacesForUser } from "../domain/accessControl";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api } from "../services/api";
 import type {
@@ -726,7 +727,7 @@ export function LiveOnboarding({
     try {
       const next = await api.me();
       onRefreshUser(next);
-      if (!next.permissions?.length && !next.merchants?.length) {
+      if (backofficeWorkspacesForUser(next).length === 0) {
         onNotify(
           onGoStorefront && allowMerchantApply
             ? "当前账号尚未绑定后台岗位，可直接采购或提交开店申请"

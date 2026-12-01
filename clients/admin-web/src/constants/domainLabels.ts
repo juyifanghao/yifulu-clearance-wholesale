@@ -167,31 +167,7 @@ export const financeRefundStateDisplay = (state: string): string =>
               ? "已取消"
               : state;
 
-const ISO_TZ_RE =
-  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/i;
-
-export const parseShanghaiInputTime = (value: string): number =>
-  Date.parse(value + "+08:00");
-
-export const formatShanghaiDateTime = (
-  raw?: string | null,
-  includeSeconds = false,
-): string => {
-  if (!raw) return "";
-  const trimmed = String(raw).trim();
-  if (!trimmed) return "";
-  if (!ISO_TZ_RE.test(trimmed)) {
-    return trimmed.replace("T", " ").slice(0, includeSeconds ? 19 : 16);
-  }
-  const ms = Date.parse(trimmed);
-  if (Number.isNaN(ms)) {
-    return trimmed.replace("T", " ").slice(0, includeSeconds ? 19 : 16);
-  }
-  const bj = new Date(ms + 8 * 3600_000);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  const base = `${bj.getUTCFullYear()}-${pad(bj.getUTCMonth() + 1)}-${pad(bj.getUTCDate())} ${pad(bj.getUTCHours())}:${pad(bj.getUTCMinutes())}`;
-  return includeSeconds ? `${base}:${pad(bj.getUTCSeconds())}` : base;
-};
+export { parseShanghaiInputTime, formatShanghaiDateTime } from "../domain/dateTime";
 
 export const humanizeReconciliationMismatch = (raw: string): {
   tag: string;
@@ -398,68 +374,7 @@ export const humanizeAuditCommand = (cmd: string): string =>
 export const humanizeAuditTarget = (targetType: string): string =>
   AUDIT_TARGET_LABEL[targetType] ?? (targetType || "业务对象");
 
-export const PLATFORM_PERM_GROUPS: Array<{ title: string; codes: string[] }> = [
-  {
-    title: "商家与商品审核",
-    codes: [
-      "platform.merchant.review",
-      "platform.clearance.review",
-      "platform.wholesale.review",
-      "platform.catalog.manage",
-    ],
-  },
-  {
-    title: "订单与售后仲裁",
-    codes: ["platform.order.read", "platform.aftersales.decide"],
-  },
-  {
-    title: "财务核验与对账",
-    codes: ["platform.payment.verify", "platform.reconciliation.read"],
-  },
-  {
-    title: "系统与权限",
-    codes: ["platform.role.manage", "platform.audit.read"],
-  },
-];
-
-export const MERCHANT_PERM_GROUPS: Array<{ title: string; codes: string[] }> = [
-  {
-    title: "商品与清仓发布",
-    codes: [
-      "merchant.clearance.create",
-      "merchant.clearance.edit",
-      "merchant.wholesale.create",
-      "merchant.wholesale.edit",
-    ],
-  },
-  {
-    title: "库存与询盘报价",
-    codes: [
-      "merchant.inventory.read",
-      "merchant.inventory.adjust",
-      "merchant.quote.read",
-      "merchant.quote.reply",
-    ],
-  },
-  {
-    title: "订单发货与核销",
-    codes: [
-      "merchant.order.read",
-      "merchant.order.ship",
-      "merchant.pickup.verify",
-    ],
-  },
-  {
-    title: "售后与店铺管理",
-    codes: [
-      "merchant.aftersales.read",
-      "merchant.aftersales.review",
-      "merchant.refund.request",
-      "merchant.staff.manage",
-      "merchant.shop.edit",
-    ],
-  },
-];
+export { PLATFORM_PERM_GROUPS, MERCHANT_PERM_GROUPS } from "../domain/accessControl";
 
 export const PLATFORM_PRESET_ROLE_OPTIONS = [
   {
