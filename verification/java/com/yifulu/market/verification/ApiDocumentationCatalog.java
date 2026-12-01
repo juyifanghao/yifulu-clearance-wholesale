@@ -1,5 +1,6 @@
 package com.yifulu.market.verification;
 
+import com.yifulu.market.trigger.ApiRouter;
 import java.util.*;
 
 /**
@@ -156,17 +157,68 @@ public final class ApiDocumentationCatalog {
                 "缺少模型字段中文说明: " + contextName + "." + fieldName + "；请在 ApiSchemaDocs 中补充专用覆盖或通用字段字典");
     }
 
+    private static Map<String, Object> oas30NullSchema() {
+        var nullBranch = new LinkedHashMap<String, Object>();
+        nullBranch.put("type", "object");
+        nullBranch.put("nullable", true);
+        nullBranch.put("enum", Collections.singletonList(null));
+        return nullBranch;
+    }
+
     /**
-     * 按 OpenAPI 3.0.3 规范附加字段说明与可空标记：禁止在 {@code $ref} 同级直接拼接 {@code description}/{@code nullable}，
-     * 引用型字段统一包装为标准 {@code allOf: [{ $ref: ... }]} 组合对象。
+     * 按 OpenAPI 3.0.3 规范附加字段说明与可空标记：
+     * <ul>
+     *   <li>禁止在 {@code $ref} 同级直接拼接 {@code description}/{@code nullable}；</li>
+     *   <li>非空引用包装为 {@code allOf: [{ $ref: ... }]}；</li>
+     *   <li>可空引用或无 {@code type} 的组合 Schema 包装为 {@code anyOf: [..., { type: object, nullable: true, enum: [null] }]}，
+     *       避免在无 {@code type} 的 {@code allOf} 外层错误声明 {@code nullable: true}；</li>
+     *   <li>内联含 {@code enum} 的可空标量同步将 {@code null} 加入 {@code enum} 列表。</li>
+     * </ul>
      */
     public static Map<String, Object> attachDocAndNullability(
             Map<String, Object> baseSchema, String description, boolean nullable) {
         if (baseSchema.containsKey("$ref")) {
+            Map<String, Object> pureRef = Map.of("$ref", baseSchema.get("$ref"));
+            boolean effectiveNullable = nullable || Boolean.TRUE.equals(baseSchema.get("nullable"));
+            if (effectiveNullable) {
+                var wrapped = new LinkedHashMap<String, Object>();
+                wrapped.put("anyOf", List.of(pureRef, oas30NullSchema()));
+                if (description != null) {
+                    wrapped.put("description", description);
+                }
+                return wrapped;
+            }
+            if (description == null) {
+                return new LinkedHashMap<>(pureRef);
+            }
             var wrapped = new LinkedHashMap<String, Object>();
-            wrapped.put("allOf", List.of(Map.of("$ref", baseSchema.get("$ref"))));
-            if (nullable || Boolean.TRUE.equals(baseSchema.get("nullable"))) {
-                wrapped.put("nullable", true);
+            wrapped.put("allOf", List.of(pureRef));
+            wrapped.put("description", description);
+            return wrapped;
+        }
+        if (nullable) {
+            if (baseSchema.containsKey("type")) {
+                var copy = new LinkedHashMap<String, Object>(baseSchema);
+                copy.put("nullable", true);
+                if (copy.get("enum") instanceof List<?> enumValues && !enumValues.contains(null)) {
+                    var withNull = new ArrayList<Object>(enumValues);
+                    withNull.add(null);
+                    copy.put("enum", Collections.unmodifiableList(withNull));
+                }
+                if (description != null) {
+                    copy.putIfAbsent("description", description);
+                }
+                return copy;
+            }
+            var branch = new LinkedHashMap<String, Object>(baseSchema);
+            branch.remove("nullable");
+            var wrapped = new LinkedHashMap<String, Object>();
+            if (branch.size() == 1 && branch.get("anyOf") instanceof List<?> existingAnyOf) {
+                var merged = new ArrayList<Object>(existingAnyOf);
+                merged.add(oas30NullSchema());
+                wrapped.put("anyOf", Collections.unmodifiableList(merged));
+            } else {
+                wrapped.put("anyOf", List.of(branch, oas30NullSchema()));
             }
             if (description != null) {
                 wrapped.put("description", description);
@@ -174,9 +226,6 @@ public final class ApiDocumentationCatalog {
             return wrapped;
         }
         var copy = new LinkedHashMap<String, Object>(baseSchema);
-        if (nullable) {
-            copy.put("nullable", true);
-        }
         if (description != null) {
             copy.putIfAbsent("description", description);
         }
@@ -482,10 +531,60 @@ public final class ApiDocumentationCatalog {
                 "先由管理员解除成员绑定或完成主体交接");
         err("LAST_ADMIN_CANNOT_BE_REMOVED", 409, "系统至少须保留一名启用的平台超级管理员（`ADMIN`）",
                 "先授权新的平台管理员后再调整原管理员角色或状态");
-        err("INVALID_IDEMPOTENCY_KEY", 422, "写命令请求头缺少必填 `Idempotency-Key`，或长度超出 1～100 字符有效范围",
+        err("ADMIN_CANNOT_BE_CHANGED_HERE", "目标账号持有 `ADMIN` 超级管理员身份，禁止通过普通角色授予或启停接口直接变更",
+                "请先通过受保底约束的角色绑定治理流程交接管理员权限");
+        err("SELF_DISABLE_FORBIDDEN", "禁止操作人直接停用当前登录的本人账号", "交由其他平台超级管理员执行账号状态治理");
+        err("INVALID_IDEMPOTENCY_KEY", "写命令请求头缺少必填 `Idempotency-Key`，或长度超出 1～100 字符有效范围",
                 "生成合法的唯一 UUID 作为 `Idempotency-Key` 后发起请求");
-        err("INVALID_REQUEST", 422, "请求 JSON 结构、字段长度、格式、枚举值或必填项未通过严格契约校验", "根据字段约束修正输入参数，原请求重试不会成功");
-        err("CLEARANCE_DIRECT_BUY_ONLY", 422, "企业清仓批次不支持加入批发进货车，仅支持直接发起结算预览",
+        err("INVALID_REQUEST", "HTTP 请求报文格式非法（如非法 `Content-Length`、重复查询参数或底层请求解码参数异常，返回 400）",
+                "修正请求头、查询参数或合法 JSON 报文体；原非法报文重试不会成功");
+        err("INVALID_JSON", "请求 JSON 语法格式错误、字段类型不匹配、包含未知字段或缺失必填原始类型字段",
+                "对照接口 JSON Schema 修正请求体结构与字段类型后重试");
+        err("LOGIN_ALREADY_EXISTS", "提交注册的登录账号名已被既有账号占用", "提示用户更换登录名或直接前往登录入口");
+        err("WECHAT_CODE_REJECTED", "微信小程序临时登录凭证 `code` 无效、已过期或已被使用",
+                "引导小程序重新调用 `wx.login` 获取新 `code` 后重试");
+        err("NEGOTIATION_DISABLED", "目标企业清仓批次未开启议价（`negotiable=false`），不支持发起议价询单",
+                "引导买家按一口价直接发起结算预览");
+        err("LISTING_NOT_PUBLISHED", "目标商品挂牌当前未处于已审核上架（`PUBLISHED`）可售状态",
+                "刷新公开商品目录或确认挂牌是否已下架");
+        err("LISTING_EXPIRED", "目标清仓批次已超过有效截止时间", "刷新目录列表并选购有效期内的商品");
+        err("APPOINTMENT_ALREADY_REPLIED", "该现场看货预约单已被商家回复处理或已取消，不可重复回复",
+                "刷新看货预约单详情确认最新状态");
+        err("CANNOT_REMOVE_RESERVED_STOCK", "库存扣减后在库数量将低于当前未结订单预占库存（`reserved`）",
+                "核对在途未付或待发订单预占量后再调整库存");
+        err("INVALID_CART_MUTATION", "批量进货车变更项同时传入或同时缺失绝对数量 `quantity` 与增减量 `delta`",
+                "每条变更项须二选一提供 `quantity` 或 `delta`");
+        err("BANK_PAYMENT_NOT_PENDING", "目标支付单非对公银行转账渠道或未处于待付（`PENDING`）状态",
+                "刷新订单支付单列表，确认渠道与状态后再提交银行水单");
+        err("TEST_CHANNEL_DISABLED", "当前运行环境处于生产模式或未开启非生产测试收款开关，禁止调用测试支付确认",
+                "仅允许在非生产自动化验证环境中显式开启测试支付后使用");
+        err("ORDER_NOT_CLOSING", "关联订单未处于待核实关单（`CLOSING`）状态，不允许执行渠道关单放库存",
+                "先由买家发起取消或超时任务进入 `CLOSING` 状态后再核实关单");
+        err("PAYMENT_STATE_CONFLICT", "支付单当前状态已变更（如已实付或已关闭），与当前关单/支付操作冲突",
+                "重新查询支付单与关联订单最新状态");
+        err("PAYMENT_RESULT_UNKNOWN", "外部支付渠道返回处理中（`USERPAYING`）或网络结果未知，严禁提前关单释放库存",
+                "保持 `CLOSING`/`PENDING` 状态，等待后续主动查单或巡检确认渠道终态");
+        err("WECHAT_LOGIN_REQUIRED", "当前买家账号尚未绑定微信 OpenID，无法发起微信小程序 JSAPI 预下单",
+                "引导买家先在小程序端完成微信授权登录绑定");
+        err("NOT_WECHAT_PAYMENT", "目标支付单并非微信支付（`WECHAT`）渠道，或原支付单尚未实付成功",
+                "核对支付单渠道与状态后再调用对应渠道接口");
+        err("INVALID_SIMULATED_OUTCOME", "演示沙箱模拟支付结果枚举非法（仅允许 `SUCCESS`/`CLOSED`/`FAIL`/`PAYERROR`）",
+                "按非生产沙箱契约传入合法的模拟结果枚举值");
+        err("WECHAT_REFUND_ABNORMAL", "该笔微信退款单已处于渠道确认终态异常（`ABNORMAL`），不可继续走原路退款",
+                "交由独立财务通过 `/api/wechat/refund-abnormal-resolve` 登记线下打款收口");
+        err("REFUND_NOT_ABNORMAL", "目标微信退款单尚未进入渠道确认的 `ABNORMAL` 终态异常，禁止线下打款绕过对账",
+                "先通过主动查单或后台巡检确认微信退款真实终态");
+        err("WECHAT_SIGNATURE_INVALID", "微信回调请求头缺少签名字段、平台证书序列号不受信任或 RSA 验签失败",
+                "核对微信支付平台证书配置与原始未篡改请求报文");
+        err("WECHAT_TIMESTAMP_INVALID", "微信回调请求头时间戳偏离服务器时间超过防重放窗口（±300 秒）",
+                "校准服务器时钟并拒绝过期重放通知");
+        err("WECHAT_ACCOUNT_MISMATCH", "微信渠道报文中的商户号或 AppID 与本地绑定收款账户配置不一致",
+                "核对多商户微信支付账户路由与收款主体配置");
+        err("PICKUP_CODE_UNAVAILABLE", "目标包裹非门店自提方式、未处于 `READY` 待提状态或已超过自提有效期",
+                "刷新包裹详情核实自提状态或联系商家延长自提有效期");
+        err("ORDER_NOT_ACTIVE", "关联订单未处于 `ACTIVE` 履约中状态，不允许新增确认收货件数",
+                "刷新订单详情确认当前订单主状态");
+        err("CLEARANCE_DIRECT_BUY_ONLY", "企业清仓批次不支持加入批发进货车，仅支持直接发起结算预览",
                 "引导买家在清仓详情页直接点击立即结算或发起议价");
         err("MIXED_THRESHOLD_NOT_MET", 422, "同店混批商品未达到混批政策要求的最低总件数或最低总金额门槛", "提示买家凑单至混批门槛后再结算");
         err("BELOW_MINIMUM", 422, "单品采购数量未达到起订量（MOQ）且未满足同店混批豁免条件", "按商品 `minOrderQty` 上调采购数量或凑满同组混批门槛");
@@ -511,6 +610,8 @@ public final class ApiDocumentationCatalog {
         err("REFUND_QUANTITY_EXCEEDED", 422, "申请或归属的退货退款件数超出订单对应行或对应包裹剩余可退上限", "核对订单退款预算账本中的剩余可退件数");
         err("REFUND_AMOUNT_EXCEEDED", 422, "申请或确认的退款金额超出订单或原支付单剩余可退余额守恒上限", "核对已退金额与实付净额，严禁超额退款");
         err("REFUND_NOT_REQUESTED", 422, "退款单未处于待复核执行（`REQUESTED`）状态", "刷新退款单状态确认是否已被处理或取消");
+        err("REFUND_ALREADY_CONFIRMED", 422, "目标退款单已完成退款或已取消关闭，不可重复确认线下退款事实", "刷新退款单详情核实当前状态");
+        err("REFUND_FACT_MISMATCH", 422, "确认的退款金额或归属订单/支付单/买家/商家主体与退款单核准事实不一致", "逐项核对退款金额分与原支付订单归属，严禁串单确认");
         err("WECHAT_REFUND_STATE_UNKNOWN", 422, "微信退款单未处于渠道确认终态异常（`ABNORMAL`/`CLOSED`），禁止线下打款收口",
                 "等待后台巡检或主动查单确认渠道真实终态后再处理");
         err("DISPATCH_NOT_SHIPPABLE", 422, "代发派单已完成发货或已取消，不可继续回传发货", "刷新派单详情核对剩余可发件数");
@@ -535,7 +636,23 @@ public final class ApiDocumentationCatalog {
                 "引导用户通过承运商官网凭运单号查询，或由运维配置物流轨迹网关");
     }
 
-    private static void err(String code, int status, String meaning, String advice) {
-        ERROR_CODES.put(code, new ErrorDoc(status, meaning, advice));
+    private static void err(String code, int expectedStatus, String meaning, String advice) {
+        int actualStatus = ApiRouter.httpStatus(code);
+        if (expectedStatus != actualStatus) {
+            throw new IllegalStateException(
+                    "错误码 HTTP 状态声明与生产 ApiRouter.httpStatus 不一致: " + code + " (" + expectedStatus + " vs "
+                            + actualStatus + ")");
+        }
+        err(code, meaning, advice);
+    }
+
+    private static void err(String code, String meaning, String advice) {
+        ERROR_CODES.put(code, new ErrorDoc(ApiRouter.httpStatus(code), meaning, advice));
+    }
+
+    public static void main(String[] args) {
+        for (String code : args) {
+            System.out.println(code + "=" + ApiRouter.httpStatus(code));
+        }
     }
 }

@@ -80,7 +80,8 @@ public final class ApiSchemaExporter {
             model.put("type", "object");
             model.put("additionalProperties", false);
             model.put("properties", props);
-            model.put("required", required);
+            if (!required.isEmpty())
+                model.put("required", required);
             definitions.put(name, model);
         }
         return Map.of("$ref", "#/components/schemas/" + name);

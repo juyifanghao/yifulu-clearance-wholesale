@@ -48,6 +48,20 @@ final class PublishedCommandFields {
             }
             return;
         }
+        if (schema.has("anyOf")) {
+            int matches = 0;
+            var failures = new ArrayList<String>();
+            for (var variant : schema.required("anyOf")) {
+                try {
+                    verifySchemaValue(rootApi, variant, value, path);
+                    matches++;
+                } catch (org.opentest4j.AssertionFailedError mismatch) {
+                    failures.add(mismatch.getMessage());
+                }
+            }
+            assertTrue(matches >= 1, () -> path + " must match at least one anyOf schema. " + failures);
+            return;
+        }
         if (schema.has("oneOf")) {
             int matches = 0;
             var failures = new ArrayList<String>();
@@ -106,19 +120,52 @@ final class PublishedCommandFields {
     }
 
     private static boolean allowsNull(JsonNode rootApi, JsonNode schema) {
-        if (schema.path("nullable").asBoolean()) {
-            return true;
-        }
         if (schema.has("$ref")) {
+            assertEquals(1, schema.size(), "$ref must not carry sibling keywords in OAS 3.0.3");
             return allowsNull(rootApi, rootApi.at(schema.get("$ref").asText().substring(1)));
         }
-        if (schema.has("anyOf")) {
-            for (var variant : schema.required("anyOf")) {
-                if (allowsNull(rootApi, variant)) {
-                    return true;
+        boolean hasType = schema.has("type");
+        boolean localTypeAllowsNull = false;
+        if (hasType) {
+            if (!schema.path("nullable").asBoolean()) {
+                return false;
+            }
+            if (schema.has("enum")) {
+                boolean enumHasNull = false;
+                for (var item : schema.required("enum")) {
+                    if (item.isNull()) {
+                        enumHasNull = true;
+                        break;
+                    }
+                }
+                if (!enumHasNull) {
+                    return false;
                 }
             }
-            return false;
+            localTypeAllowsNull = true;
+        }
+        boolean hasCombinator = schema.has("allOf") || schema.has("anyOf") || schema.has("oneOf");
+        if (!hasCombinator) {
+            return localTypeAllowsNull;
+        }
+        if (schema.has("allOf")) {
+            for (var part : schema.required("allOf")) {
+                if (!allowsNull(rootApi, part)) {
+                    return false;
+                }
+            }
+        }
+        if (schema.has("anyOf")) {
+            boolean any = false;
+            for (var variant : schema.required("anyOf")) {
+                if (allowsNull(rootApi, variant)) {
+                    any = true;
+                    break;
+                }
+            }
+            if (!any) {
+                return false;
+            }
         }
         if (schema.has("oneOf")) {
             int count = 0;
@@ -127,8 +174,10 @@ final class PublishedCommandFields {
                     count++;
                 }
             }
-            return count == 1;
+            if (count != 1) {
+                return false;
+            }
         }
-        return false;
+        return true;
     }
 }

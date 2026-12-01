@@ -480,7 +480,6 @@ window.MARKET_CONTRACTS = {
           "type": "integer"
         }
       },
-      "required": [],
       "title": "敏感聚合在线批量重加密请求",
       "type": "object"
     },
@@ -3618,13 +3617,19 @@ window.MARKET_CONTRACTS = {
           "type": "string"
         },
         "fulfillmentMode": {
-          "allOf": [
+          "anyOf": [
             {
               "$ref": "#/components/schemas/FulfillmentMode"
+            },
+            {
+              "enum": [
+                null
+              ],
+              "nullable": true,
+              "type": "object"
             }
           ],
-          "description": "商品或包裹的仓配履约模式（`COMPANY_WAREHOUSE` 自有仓 / `SUPPLIER_DROPSHIP` 供应商代发）。",
-          "nullable": true
+          "description": "商品或包裹的仓配履约模式（`COMPANY_WAREHOUSE` 自有仓 / `SUPPLIER_DROPSHIP` 供应商代发）。"
         },
         "merchantId": {
           "description": "所属入驻商家唯一作用域 ID（所有多租户商家数据均强制校验该归属）。",
@@ -3716,13 +3721,19 @@ window.MARKET_CONTRACTS = {
           "type": "string"
         },
         "fulfillmentMode": {
-          "allOf": [
+          "anyOf": [
             {
               "$ref": "#/components/schemas/FulfillmentMode"
+            },
+            {
+              "enum": [
+                null
+              ],
+              "nullable": true,
+              "type": "object"
             }
           ],
-          "description": "商品或包裹的仓配履约模式（`COMPANY_WAREHOUSE` 自有仓 / `SUPPLIER_DROPSHIP` 供应商代发）。",
-          "nullable": true
+          "description": "商品或包裹的仓配履约模式（`COMPANY_WAREHOUSE` 自有仓 / `SUPPLIER_DROPSHIP` 供应商代发）。"
         },
         "lotId": {
           "description": "企业清仓批次聚合唯一 ID（`ClearanceLot.id`）。",
@@ -4352,13 +4363,19 @@ window.MARKET_CONTRACTS = {
           "type": "string"
         },
         "sellerType": {
-          "allOf": [
+          "anyOf": [
             {
               "$ref": "#/components/schemas/SellerType"
+            },
+            {
+              "enum": [
+                null
+              ],
+              "nullable": true,
+              "type": "object"
             }
           ],
-          "description": "商家卖家身份类型（`SELF_OPERATED` 自营 / `FACTORY` 源头工厂 / `MERCHANT` 普通商行）。",
-          "nullable": true
+          "description": "商家卖家身份类型（`SELF_OPERATED` 自营 / `FACTORY` 源头工厂 / `MERCHANT` 普通商行）。"
         }
       },
       "required": [
@@ -4668,7 +4685,6 @@ window.MARKET_CONTRACTS = {
           "type": "string"
         }
       },
-      "required": [],
       "title": "清仓议价单标识请求",
       "type": "object"
     },
@@ -5748,13 +5764,19 @@ window.MARKET_CONTRACTS = {
           "type": "string"
         },
         "fulfillmentMode": {
-          "allOf": [
+          "anyOf": [
             {
               "$ref": "#/components/schemas/FulfillmentMode"
+            },
+            {
+              "enum": [
+                null
+              ],
+              "nullable": true,
+              "type": "object"
             }
           ],
-          "description": "商品或包裹的仓配履约模式（`COMPANY_WAREHOUSE` 自有仓 / `SUPPLIER_DROPSHIP` 供应商代发）。",
-          "nullable": true
+          "description": "商品或包裹的仓配履约模式（`COMPANY_WAREHOUSE` 自有仓 / `SUPPLIER_DROPSHIP` 供应商代发）。"
         },
         "images": {
           "description": "商品实拍展示图片凭证 ID 列表（按展示顺序排列，首张作为主图）。",
@@ -5883,13 +5905,19 @@ window.MARKET_CONTRACTS = {
           "type": "integer"
         },
         "fulfillmentMode": {
-          "allOf": [
+          "anyOf": [
             {
               "$ref": "#/components/schemas/FulfillmentMode"
+            },
+            {
+              "enum": [
+                null
+              ],
+              "nullable": true,
+              "type": "object"
             }
           ],
-          "description": "商品或包裹的仓配履约模式（`COMPANY_WAREHOUSE` 自有仓 / `SUPPLIER_DROPSHIP` 供应商代发）。",
-          "nullable": true
+          "description": "商品或包裹的仓配履约模式（`COMPANY_WAREHOUSE` 自有仓 / `SUPPLIER_DROPSHIP` 供应商代发）。"
         },
         "images": {
           "description": "商品实拍展示图片凭证 ID 列表（按展示顺序排列，首张作为主图）。",

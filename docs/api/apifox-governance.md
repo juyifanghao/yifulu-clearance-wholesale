@@ -12,9 +12,9 @@
 | **业务目录分类覆盖率（`tags` + `x-apifox-folder`）** | 70.2%（80 / 114 仅英文前缀） | **100%（114 / 114）** | 统一映射至 `01`～`17` 业务子域及多级子目录 |
 | **接口详细业务说明覆盖率（`description`）** | 0.9%（1 / 114） | **100%（114 / 114）** | 强制包含业务语义、鉴权作用域、幂等规则、前置约束与响应说明 |
 | **模型及字段中文说明覆盖率** | 0.0%（0 / 1,162） | **100%（162 模型 + 全量属性 + 全量内联响应与参数）** | 内置反敷衍（Anti-Slop）校验，金额字段强制注明“分”单位 |
-| **OpenAPI 3.0.3 `$ref` 标准兼容性** | 存在 `$ref` 同级属性被忽略风险 | **100% 零 `$ref` 同级扩展违规** | 引用字段统一使用标准 `allOf: [{ $ref: ... }]` 承载 `description` 与 `nullable` |
+| **OpenAPI 3.0.3 `$ref` 标准兼容性** | 存在 `$ref` 同级属性被忽略风险 | **100% 零 `$ref` 同级扩展违规** | 非空引用使用 `allOf: [{ $ref }]`，可空引用使用 `anyOf: [{ $ref }, { type: object, nullable: true, enum: [null] }]` |
 | **枚举业务语义覆盖率** | 0.0%（0 / 4） | **100%（4 / 4）** | 同时输出 Markdown 说明与原生 `x-apifox-enum` 标签 |
-| **错误码源码绑定与 HTTP 状态码校验** | 仅一行纯文本说明 | **100%（114 接口错误表逐行绑定 Java 源码与 `ApiRouter.status`）** | 编造错误码或写错 HTTP 状态码立即阻断 CI |
+| **错误码源码绑定与 HTTP 状态码校验** | 仅一行纯文本说明 | **100%（114 接口错误表逐行绑定接口可达调用链与生产 `ApiRouter.httpStatus`）** | 编造错误码、跨接口误归属、混淆状态常量或写错 HTTP 状态码立即阻断 CI |
 | **客户端生成物兼容性** | 基线 | **100% 零破坏** | `contracts.ts`、小程序 `commands.js` 与 `legacy-operator` 完全兼容 |
 
 ---
@@ -31,12 +31,12 @@ ApiSchemaExporter ──► docs/api/openapi.json (严格兼容 OpenAPI 3.0.3，
                   ──► docs/api/command-registry.json
                   ──► tools/generate_client_contracts.py ──► Web TS / 小程序 JS / Legacy 契约
                   ──► tools/check_response_coverage.py (保留 properties 下的真实 title/description 字段结构比对)
-                  ──► tools/check_api_docs.py + ApiDocumentationGateTest (jsonschema 完整校验 + 负向防退化门禁)
+                  ──► tools/check_api_docs.py + ApiDocumentationGateTest (OAS30Validator 独立校验 + jsonschema + 负向防退化门禁)
 ```
 
 - **零生产运行时污染**：所有文档元数据类均位于 `verification/java/com/yifulu/market/verification/`，不进入生产 Spring Boot jar 的业务执行链路，也不引入 Swagger/SpringDoc 等额外运行时依赖。
-- **OpenAPI 3.0.3 `$ref` 标准兼容**：根据 OpenAPI 3.0.3 规范，Reference Object（`{ "$ref": "..." }`）同级附加的 `description` 或 `nullable` 会被标准解析器忽略。因此，导出器对需要附加说明或可空语义的引用字段统一输出标准 `allOf: [{ "$ref": "#/components/schemas/..." }]` 组合结构，并由 `check_api_docs.py` 全树扫描确保零 `$ref` 同级键残留。
-- **示例边界说明**：契约中内置的请求/响应示例已通过 `jsonschema`（含 `oneOf`/`allOf`/`nullable`/范围/正则/`date-time`）及请求 DTO 真实 `RecordJsonCodec` 构造反序列化校验，用于证明**契约结构与值对象规则一致**，但不等同于线上真实业务流量的端到端抓包录制。
+- **OpenAPI 3.0.3 `$ref` 与 `nullable` 标准兼容**：根据 OpenAPI 3.0.3 规范，Reference Object（`{ "$ref": "..." }`）同级附加的 `description`/`nullable` 会被忽略，且 `nullable: true` 仅在同一 Schema Object 显式声明 `type` 时生效（在 `allOf` 外层标注 `nullable: true` 既无 `type` 又无法绕过非空被引用子模型）。因此，导出器对非空引用输出 `allOf: [{ "$ref": "#/components/schemas/..." }]`，对可空引用（含可空枚举与可空对象）输出 `anyOf: [{ "$ref": "#/components/schemas/..." }, { "type": "object", "nullable": true, "enum": [null] }]`，并由独立 `openapi-schema-validator`（`OAS30Validator`）与 `check_api_docs.py` 双重校验。
+- **示例边界说明**：契约中内置的请求/响应示例已通过独立 `OAS30Validator`、`jsonschema`（含 `oneOf`/`allOf`/`anyOf`/`nullable`/范围/正则/`date-time`）及请求 DTO 真实 `RecordJsonCodec` 构造反序列化校验，用于证明**契约结构与值对象规则一致**，但不等同于线上真实业务流量的端到端抓包录制。
 
 ---
 
