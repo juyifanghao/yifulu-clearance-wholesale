@@ -8,7 +8,9 @@
         <view>
           <view class="status-banner-title">{{order.stateText}}</view>
           <view wx:if="{{order.state === 'PENDING_PAYMENT' && order.payDeadlineText}}" class="status-banner-sub">请在 {{order.payDeadlineText}} 前付款</view>
-          <view wx:elif="{{order.state === 'PAYMENT_EXCEPTION'}}" class="status-banner-sub">{{order.paymentStateText}}</view>
+          <view wx:elif="{{order.state === 'PAYMENT_EXCEPTION'}}" class="status-banner-sub">款项 ¥{{order.totalText}} 已收到，因原订单已超期关闭，订单暂停履约，待财务核实退回（{{order.paymentStateText}}）</view>
+          <view wx:elif="{{order.state === 'CANCELLED' && order.paymentState === 'REFUNDED_EXCEPTION'}}" class="status-banner-sub">异常收款已全额退回 ¥{{order.refundedText || order.totalText}}，无需再次付款</view>
+          <view wx:elif="{{order.state === 'CLOSING'}}" class="status-banner-sub">付款期限已过，财务正在核实转账状态，请勿重复付款</view>
         </view>
         <view class="row-inline">
           <text wx:if="{{order.sceneText}}" class="hero-pill">{{order.sceneText}}</text>
@@ -269,8 +271,8 @@
         <view wx:if="{{invoice.rejectReason}}" class="error" style="margin-top:8rpx">
           驳回原因：{{invoice.rejectReason}}
         </view>
-        <view wx:if="{{invoice.redFlushReason}}" class="note" style="margin-top:8rpx">
-          红冲说明：{{invoice.redFlushReason}}{{invoice.redFlushInvoiceNo ? '（红字发票号：' + invoice.redFlushInvoiceNo + '）' : ''}}
+        <view wx:if="{{invoice.redFlushReason || invoice.redFlushInvoiceNo}}" class="note" style="margin-top:8rpx">
+          {{(invoice.state === 'ISSUED' || invoice.state === 'REQUESTED' || invoice.state === 'REJECTED') ? '历史红冲记录（对应原蓝票）：' : '红冲说明：'}}{{invoice.redFlushReason || ''}}{{invoice.redFlushInvoiceNo ? (((invoice.state === 'ISSUED' || invoice.state === 'REQUESTED' || invoice.state === 'REJECTED') ? '（历史红字发票号：' : '（红字发票号：') + invoice.redFlushInvoiceNo + '）') : ''}}
         </view>
         <view wx:if="{{invoice.isRedFlushedResubmit}}" class="kv" style="margin-top:6rpx">
           <text class="k">可开票金额</text>
@@ -278,7 +280,7 @@
         </view>
         <view class="row" style="margin-top:10rpx">
           <button wx:if="{{invoice.evidenceId}}" class="primary" size="mini" bindtap="openInvoicePdf" disabled="{{busy}}">查看电子发票</button>
-          <button wx:if="{{invoice.redFlushEvidenceId}}" class="secondary" size="mini" bindtap="openRedFlushPdf" disabled="{{busy}}">查看红字发票</button>
+          <button wx:if="{{invoice.redFlushEvidenceId}}" class="secondary" size="mini" bindtap="openRedFlushPdf" disabled="{{busy}}">{{(invoice.state === 'ISSUED' || invoice.state === 'REQUESTED' || invoice.state === 'REJECTED') ? '查看历史红字发票' : '查看红字发票'}}</button>
           <button wx:if="{{invoice.canResubmit}}" class="secondary" size="mini" bindtap="openInvoiceForm" disabled="{{busy}}">重新开票</button>
         </view>
       </block>

@@ -68,8 +68,8 @@ public final class AfterSalesCases {
                             order.freightCents());
                     var next = order.budget(reserved.budget());
                     tx.save(next, order.version());
-                    var entry = new AfterSalesCase.TimelineEntry(caseSupport.now(), buyer.userId(), "BUYER", "OPENED",
-                            "APPLIED",
+                    var entry = new AfterSalesCase.TimelineEntry(caseSupport.now(), buyer.userId(), "BUYER",
+                            AfterSalesCase.ACTION_OPENED, "APPLIED",
                             command.reason());
                     var after = new AfterSalesCase(caseSupport.id("as"), 0, buyer.userId(), order.merchantId(),
                             order.id(), command.type(),
@@ -109,8 +109,12 @@ public final class AfterSalesCases {
                     var entry = new AfterSalesCase.TimelineEntry(caseSupport.now(), reviewer.userId(),
                             isPlatform ? "PLATFORM" : "MERCHANT",
                             isPlatform
-                                    ? (command.approve() ? "PLATFORM_ARBITRATED_APPROVE" : "PLATFORM_ARBITRATED_REJECT")
-                                    : (command.approve() ? "MERCHANT_APPROVED" : "MERCHANT_REJECTED"),
+                                    ? (command.approve()
+                                            ? AfterSalesCase.ACTION_PLATFORM_ARBITRATED_APPROVE
+                                            : AfterSalesCase.ACTION_PLATFORM_ARBITRATED_REJECT)
+                                    : (command.approve()
+                                            ? AfterSalesCase.ACTION_MERCHANT_APPROVED
+                                            : AfterSalesCase.ACTION_MERCHANT_REJECTED),
                             old.state(), command.reason());
                     var next = old.review(command.approve(), command.reason(),
                             caseSupport.now().plus(caseSupport.settings.afterSalesReviewTtl()), entry,
@@ -154,7 +158,7 @@ public final class AfterSalesCases {
                     var old = tx.getForUpdate(AfterSalesCase.class, command.afterSalesId());
                     require(caseSupport.now().isBefore(old.reviewDeadline()), "DISPUTE_WINDOW_EXPIRED");
                     var entry = new AfterSalesCase.TimelineEntry(caseSupport.now(), buyer.userId(), "BUYER",
-                            "BUYER_DISPUTED",
+                            AfterSalesCase.ACTION_BUYER_DISPUTED,
                             "DISPUTED", command.reason());
                     var next = old.dispute(command.reason(), entry);
                     tx.save(next, old.version());
@@ -170,7 +174,7 @@ public final class AfterSalesCases {
                     var order = tx.getForUpdate(TradeOrder.class, peek.orderId());
                     var old = tx.getForUpdate(AfterSalesCase.class, command.afterSalesId());
                     var entry = new AfterSalesCase.TimelineEntry(caseSupport.now(), buyer.userId(), "BUYER",
-                            "BUYER_WITHDREW",
+                            AfterSalesCase.ACTION_BUYER_WITHDREW,
                             "CLOSED", "买家主动撤回售后申请");
                     var next = old.withdraw(entry);
                     tx.save(order.budget(order.refundBudget().release(old.allocation())), order.version());
@@ -185,7 +189,7 @@ public final class AfterSalesCases {
                     caseSupport.lockActiveUser(tx, buyer);
                     var old = tx.getForUpdate(AfterSalesCase.class, command.afterSalesId());
                     var entry = new AfterSalesCase.TimelineEntry(caseSupport.now(), buyer.userId(), "BUYER",
-                            "RETURN_SHIPPED",
+                            AfterSalesCase.ACTION_RETURN_SHIPPED,
                             "RETURN_IN_TRANSIT", command.carrier() + ":" + command.trackingNo());
                     var next = old.returnGoods(command.carrier(), command.trackingNo(), entry);
                     tx.save(next, old.version());
@@ -202,7 +206,7 @@ public final class AfterSalesCases {
             var old = tx.getForUpdate(AfterSalesCase.class, command.afterSalesId());
             boolean approved = command.approved() == null || command.approved();
             var entry = new AfterSalesCase.TimelineEntry(caseSupport.now(), returnInspector.userId(), "MERCHANT",
-                    approved ? "RETURN_INSPECTED" : "RETURN_INSPECT_REJECTED",
+                    approved ? AfterSalesCase.ACTION_RETURN_INSPECTED : AfterSalesCase.ACTION_RETURN_INSPECT_REJECTED,
                     approved ? "APPROVED" : "REJECTED", command.note());
             var next = old.inspectReturn(approved, command.note(),
                     caseSupport.now().plus(caseSupport.settings.afterSalesReviewTtl()), entry);
@@ -236,7 +240,7 @@ public final class AfterSalesCases {
                             ? "MERCHANT"
                             : "PLATFORM";
             var entry = new AfterSalesCase.TimelineEntry(caseSupport.now(), refundRequester.userId(), role,
-                    "REFUND_REQUESTED", "REFUNDING",
+                    AfterSalesCase.ACTION_REFUND_REQUESTED, "REFUNDING",
                     refundId);
             var pending = after.refundRequested(entry);
             var refund = RefundOrder.requested(refundId, after.ownerId(), after.merchantId(), after.orderId(),
@@ -340,7 +344,7 @@ public final class AfterSalesCases {
                         var after = tx.getForUpdate(AfterSalesCase.class, refund.afterSalesId());
                         tx.save(order.budget(order.refundBudget().release(after.allocation())), order.version());
                         var entry = new AfterSalesCase.TimelineEntry(caseSupport.now(), financeOperator.userId(),
-                                "PLATFORM", "REFUND_CANCELLED", "CLOSED", reason);
+                                "PLATFORM", AfterSalesCase.ACTION_REFUND_CANCELLED, "CLOSED", reason);
                         var closedCase = after.cancelRefund(entry);
                         tx.save(closedCase, after.version());
                         caseSupport.emit(tx, financeOperator, "AfterSalesClosed", closedCase);
@@ -373,7 +377,7 @@ public final class AfterSalesCases {
             tx.find(AfterSalesCase.class, refund.afterSalesId()).ifPresent(afterCase -> {
                 String latestRequester = null;
                 for (var entry : afterCase.timeline()) {
-                    if ("REFUND_REQUESTED".equals(entry.action())) {
+                    if (AfterSalesCase.ACTION_REFUND_REQUESTED.equals(entry.action())) {
                         latestRequester = entry.actorId();
                     }
                 }
@@ -499,7 +503,8 @@ public final class AfterSalesCases {
                     confirmedQuantities.keySet());
             tx.save(updatedOrder, order.version());
             var entry = new AfterSalesCase.TimelineEntry(caseSupport.now(), recordingActor.userId(),
-                    recordingActor.userId().startsWith("system") ? "SYSTEM" : "PLATFORM", "REFUND_CONFIRMED",
+                    recordingActor.userId().startsWith("system") ? "SYSTEM" : "PLATFORM",
+                    AfterSalesCase.ACTION_REFUND_CONFIRMED,
                     "REFUNDED", external);
             tx.save(after.refunded(entry).withSettlementFacts(parcelFact, fulfillment.unshippedByLine()),
                     after.version());
@@ -577,7 +582,8 @@ public final class AfterSalesCases {
                     SupplierDispatchSettlement.onRefund(caseSupport, tx, operator, updated);
                     WechatShippingSyncCases.refreshLastShipmentAfterRefund(tx, order, updated, caseSupport.now());
                     var revised = after.attributeRefund(new AfterSalesCase.TimelineEntry(caseSupport.now(),
-                            operator.userId(), "PLATFORM", "REFUND_SOURCE_ATTRIBUTED", after.state(), "已核实履约归属"));
+                            operator.userId(), "PLATFORM", AfterSalesCase.ACTION_REFUND_SOURCE_ATTRIBUTED,
+                            after.state(), "已核实履约归属"));
                     if (parcel && !pickup && after.parcelRefundFact() != null)
                         revised = revised
                                 .withParcelRefundFact(after.parcelRefundFact().attributed(line, source, quantity));

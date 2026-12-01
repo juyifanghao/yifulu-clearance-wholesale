@@ -14,6 +14,43 @@ public record AfterSalesCase(String id, long version, String ownerId, String mer
         RefundTarget refundTarget, boolean legacyRestockSource, ParcelRefundFact parcelRefundFact,
         Map<String, Map<String, Integer>> reviewedParcels,
         Map<String, Integer> settledUnshippedByLine) implements Aggregate {
+    public static final String ACTION_OPENED = "OPENED";
+    public static final String ACTION_MERCHANT_APPROVED = "MERCHANT_APPROVED";
+    public static final String ACTION_MERCHANT_REJECTED = "MERCHANT_REJECTED";
+    public static final String ACTION_BUYER_DISPUTED = "BUYER_DISPUTED";
+    public static final String ACTION_PLATFORM_ARBITRATED_APPROVE = "PLATFORM_ARBITRATED_APPROVE";
+    public static final String ACTION_PLATFORM_ARBITRATED_REJECT = "PLATFORM_ARBITRATED_REJECT";
+    public static final String ACTION_PLATFORM_ACCEPTED_RETURN = "PLATFORM_ACCEPTED_RETURN";
+    public static final String ACTION_PLATFORM_REQUIRED_RESHIP = "PLATFORM_REQUIRED_RESHIP";
+    public static final String ACTION_RETURN_SHIPPED = "RETURN_SHIPPED";
+    public static final String ACTION_RETURN_INSPECTED = "RETURN_INSPECTED";
+    public static final String ACTION_RETURN_INSPECT_REJECTED = "RETURN_INSPECT_REJECTED";
+    public static final String ACTION_REFUND_REQUESTED = "REFUND_REQUESTED";
+    public static final String ACTION_REFUND_CONFIRMED = "REFUND_CONFIRMED";
+    public static final String ACTION_REFUND_CANCELLED = "REFUND_CANCELLED";
+    public static final String ACTION_REFUND_SOURCE_ATTRIBUTED = "REFUND_SOURCE_ATTRIBUTED";
+    public static final String ACTION_BUYER_WITHDREW = "BUYER_WITHDREW";
+    public static final String ACTION_APPEAL_TIMEOUT_CLOSED = "APPEAL_TIMEOUT_CLOSED";
+    public static final String ACTION_RETURN_TIMEOUT_CLOSED = "RETURN_TIMEOUT_CLOSED";
+    public static final Set<String> TIMELINE_ACTIONS = Set.of(
+            ACTION_OPENED,
+            ACTION_MERCHANT_APPROVED,
+            ACTION_MERCHANT_REJECTED,
+            ACTION_BUYER_DISPUTED,
+            ACTION_PLATFORM_ARBITRATED_APPROVE,
+            ACTION_PLATFORM_ARBITRATED_REJECT,
+            ACTION_PLATFORM_ACCEPTED_RETURN,
+            ACTION_PLATFORM_REQUIRED_RESHIP,
+            ACTION_RETURN_SHIPPED,
+            ACTION_RETURN_INSPECTED,
+            ACTION_RETURN_INSPECT_REJECTED,
+            ACTION_REFUND_REQUESTED,
+            ACTION_REFUND_CONFIRMED,
+            ACTION_REFUND_CANCELLED,
+            ACTION_REFUND_SOURCE_ATTRIBUTED,
+            ACTION_BUYER_WITHDREW,
+            ACTION_APPEAL_TIMEOUT_CLOSED,
+            ACTION_RETURN_TIMEOUT_CLOSED);
     /** Scope observed under the order lock at settlement. A missing fact denotes an older writer. */
     public record ParcelRefundFact(Instant occurredAt, Map<String, Integer> inTransit,
             Map<String, Set<String>> outstandingByLine, Set<String> unordered,
@@ -160,7 +197,7 @@ public record AfterSalesCase(String id, long version, String ownerId, String mer
                 : (state.equals("DISPUTED") ? "CLOSED" : "REJECTED");
         String action = entry == null ? null : entry.action();
         if (approved && disputedReturn)
-            action = acceptReturn ? "PLATFORM_ACCEPTED_RETURN" : "PLATFORM_REQUIRED_RESHIP";
+            action = acceptReturn ? ACTION_PLATFORM_ACCEPTED_RETURN : ACTION_PLATFORM_REQUIRED_RESHIP;
         TimelineEntry actual = entry == null
                 ? null
                 : new TimelineEntry(entry.occurredAt(), entry.actorId(), entry.actorRole(), action, target, note);

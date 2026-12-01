@@ -26,10 +26,8 @@ import {
   canSeeSection,
   money,
 } from "../../components/ui";
-import {
-  AFTERSALES_RAW_LABEL,
-  ACTOR_ROLE_LABEL,
-} from "../../constants/domainLabels";
+import { resolveAfterSalesTimelineLabel } from "../../domain/afterSalesTimeline";
+import { AFTERSALES_RAW_LABEL } from "../../constants/domainLabels";
 
 const ARBITRATE_APPROVE_PRESETS = [
   "经核查双方举证凭证，买家反映的商品问题属实，支持买家售后诉求",
@@ -725,20 +723,26 @@ export function AfterSalesPage({
               <div className="drawer-sub-section">
                 <div className="form-section-title">售后协商与裁决记录</div>
                 <div className="timeline-list">
-                  {activeCase.timeline.map((entry, idx) => (
-                    <div className="timeline-item" key={idx}>
-                      <span className="timeline-dot" />
-                      <div>
-                        <b>
-                          [{ACTOR_ROLE_LABEL[entry.actorRole] ?? entry.actorRole}]{" "}
-                          {AFTERSALES_RAW_LABEL[entry.targetState] ??
-                            entry.targetState}
-                        </b>
-                        {entry.note && <span>{entry.note}</span>}
-                        <small>{entry.occurredAt}</small>
+                  {activeCase.timeline.map((entry, idx) => {
+                    const { actorLabel, actionLabel } = resolveAfterSalesTimelineLabel(
+                      entry.actorRole,
+                      entry.action,
+                      "platform",
+                      AFTERSALES_RAW_LABEL[entry.targetState] ?? entry.targetState,
+                    );
+                    return (
+                      <div className="timeline-item" key={idx}>
+                        <span className="timeline-dot" />
+                        <div>
+                          <b>
+                            [{actorLabel}] {actionLabel}
+                          </b>
+                          {entry.note && <span>{entry.note}</span>}
+                          <small>{entry.occurredAt}</small>
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             )}

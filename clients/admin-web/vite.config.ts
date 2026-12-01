@@ -13,6 +13,10 @@ export default defineConfig({
               name: "vendor-react",
               test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/,
             },
+            {
+              name: "error-catalog",
+              test: /src[\\/]domain[\\/]errorCatalog\.ts$/,
+            },
           ],
         },
       },
