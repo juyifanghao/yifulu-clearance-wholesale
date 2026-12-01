@@ -2,8 +2,10 @@ package com.yifulu.market.verification;
 import com.yifulu.market.api.dto.ScalarRequests;
 
 import com.yifulu.market.api.Transport.Request;
+import com.yifulu.market.cases.CaseSupport;
 import com.yifulu.market.cases.Commands;
 import com.yifulu.market.cases.Settings;
+import com.yifulu.market.infrastructure.logging.StructuredJsonLogger;
 import com.yifulu.market.trigger.ApiRouter;
 import java.nio.charset.StandardCharsets;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
@@ -19,6 +21,8 @@ import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
 import com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork;
 import com.yifulu.market.types.BusinessException;
+import com.yifulu.market.types.DatabaseRetryableConflict;
+import java.sql.SQLException;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -35,6 +39,16 @@ class ReceiptRecoveryAuthorizationTest {
     // Abort one private transaction snapshot at commit. Its caller resumes after a second
     // request commits the winning receipt and the test applies any intervening access change.
     static final class ContendedStore extends MemoryUnitOfWork {
+        final BusinessException conflict;
+
+        ContendedStore() {
+            this(new BusinessException("VERSION_CONFLICT"));
+        }
+
+        ContendedStore(BusinessException conflict) {
+            this.conflict = conflict;
+        }
+
         final AtomicBoolean rejectCommit = new AtomicBoolean();
         final CountDownLatch rolledBack = new CountDownLatch(1);
         final CountDownLatch resume = new CountDownLatch(1);
@@ -43,7 +57,6 @@ class ReceiptRecoveryAuthorizationTest {
         public <T> T transact(Function<Repository, T> work) {
             if (!rejectCommit.compareAndSet(true, false))
                 return super.transact(work);
-            var conflict = new BusinessException("VERSION_CONFLICT");
             try {
                 return super.transact(tx -> {
                     work.apply(tx);
@@ -98,7 +111,74 @@ class ReceiptRecoveryAuthorizationTest {
     @ParameterizedTest
     @EnumSource(UserChange.class)
     void commandRecoveryUsesCurrentAccountAndPermission(UserChange change) throws Exception {
-        var db = new ContendedStore();
+        verifyCommandRecovery(change, new ContendedStore());
+    }
+
+    @ParameterizedTest
+    @EnumSource(UserChange.class)
+    void lockTimeoutRecoveryUsesCurrentAccountPermissionAndFingerprint(UserChange change) throws Exception {
+        verifyCommandRecovery(change,
+                new ContendedStore(new DatabaseRetryableConflict(new SQLException("timeout", "40001", 1205))));
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = UserChange.class, names = {"REVOKE", "DIFFERENT_PAYLOAD"})
+    void rejectedReceiptLogsOriginalTimeoutAndReturnsBusinessCode(UserChange change) throws Exception {
+        var conflict = new DatabaseRetryableConflict(new SQLException("private-driver-example", "40001", 1205));
+        conflict.addSuppressed(new SQLException("private-cleanup-example", "08006"));
+        conflict.recordTransactionExit(1, 1);
+        var db = new ContendedStore(conflict);
+        try (var f = new Fixture(db, Settings.local())) {
+            var messages = new ArrayList<String>();
+            var support = new CaseSupport(db, f.json, f.s.security, f.time, f.s.settings,
+                    new StructuredJsonLogger(f.time, messages::add));
+            var router = new ApiRouter(support, f.identity, f.fulfill, f.evidenceCases, f.query, f.jobs, f.commands);
+            var user = f.identity.register("receipt_http", "ContractPass#1234");
+            var actor = new Actor(user.userId());
+            f.identity.grant(ADMIN, f.key(), new ScalarRequests.RoleChange(actor.userId(), Set.of("FINANCE")));
+            String key = f.key();
+            var payload = new ScalarRequests.Reconcile(f.merchant.id(), "private-statement", List.of());
+            var winner = change == UserChange.REVOKE
+                    ? payload
+                    : new ScalarRequests.Reconcile(f.merchant.id(), "other-statement", List.of());
+            String code = change == UserChange.REVOKE ? "FORBIDDEN" : "IDEMPOTENCY_CONFLICT";
+            int status = change == UserChange.REVOKE ? 403 : 409;
+            var request = new Request("POST", "/api/commands/finance.reconcile", Map.of(),
+                    Map.of("authorization", "Bearer " + user.token(), "idempotency-key", key, "x-request-id",
+                            "receipt-http"),
+                    f.json.encode(payload), "local");
+            db.verify(() -> {
+                var response = router.handle(request);
+                assertEquals(status, response.status());
+                assertEquals(Map.of("requestId", "receipt-http", "code", code, "message", code),
+                        f.json.parse(new String(response.body(), StandardCharsets.UTF_8)));
+                return null;
+            }, () -> {
+                f.reconciliation.reconcile(actor, key, winner);
+                return null;
+            }, () -> {
+                if (change == UserChange.REVOKE)
+                    f.identity.grant(ADMIN, f.key(), new ScalarRequests.RoleChange(actor.userId(), Set.of()));
+            }, null);
+            assertEquals(1, messages.size());
+            var log = messages.get(0);
+            var event = (Map<?, ?>) f.json.parse(log);
+            assertEquals("http.business_rejected", event.get("event"));
+            assertEquals("WARN", event.get("level"));
+            assertEquals(code, event.get("code"));
+            assertEquals(status, ((Number) event.get("status")).intValue());
+            assertEquals("40001", event.get("dbSqlState"));
+            assertEquals(1205, ((Number) event.get("dbVendorCode")).intValue());
+            assertEquals(1, ((Number) event.get("dbAttempts")).intValue());
+            assertEquals(1, ((Number) event.get("dbCleanupFailures")).intValue());
+            assertFalse(event.containsKey("exception"));
+            for (String privateValue : List.of("private-driver-example", "private-cleanup-example", "private-statement",
+                    key, user.token()))
+                assertFalse(log.contains(privateValue));
+        }
+    }
+
+    private void verifyCommandRecovery(UserChange change, ContendedStore db) throws Exception {
         try (var f = new Fixture(db, Settings.local())) {
             var user = f.identity.register("receipt_finance", "ContractPass#1234");
             var actor = new Actor(user.userId());

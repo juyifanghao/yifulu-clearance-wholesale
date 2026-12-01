@@ -169,7 +169,10 @@ class EvidencePublicationIT {
     void committedFileSurvivesLostAcknowledgementAndUnavailableReadback() throws Exception {
         var fault = new CommitFault(Failure.LOST_ACK);
         var command = paymentImage();
-        assertThrows(RuntimeException.class, () -> uploader(fault).upload(actor, KEY, command));
+        var unknown = assertThrows(IllegalStateException.class, () -> uploader(fault).upload(actor, KEY, command));
+        assertEquals("Database commit outcome unknown", unknown.getMessage());
+        assertEquals("08006", assertInstanceOf(SQLException.class, unknown.getCause()).getSQLState());
+        assertEquals(1, fault.publicationAttempts.get());
         assertTrue(fault.fired.get(), "The Evidence transaction must have actually committed");
         // A corrected implementation may conservatively retain the file without any recovery query.
         assertThrows(SQLException.class, fault::open);

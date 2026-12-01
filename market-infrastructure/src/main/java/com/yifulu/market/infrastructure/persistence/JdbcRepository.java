@@ -70,11 +70,11 @@ final class JdbcRepository extends JdbcQueries implements Repository {
             p.setString(3, owner);
             p.executeUpdate();
         } catch (SQLException e) {
-            if (e.getSQLState() != null && e.getSQLState().startsWith("23")) {
+            if (e.getErrorCode() == 1062 && "23000".equals(e.getSQLState())) {
                 Optional<String> existing = claimOwner(ns, key);
                 if (existing.isPresent() && existing.get().equals(owner))
                     return;
-                throw new BusinessException("UNIQUE_CLAIM_CONFLICT");
+                throw JdbcUnitOfWork.constraintConflict("UNIQUE_CLAIM_CONFLICT", e);
             }
             throw sqlError(e);
         }

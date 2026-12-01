@@ -264,11 +264,7 @@ public final class ApiRouter {
         } catch (BusinessException preflightFailure) {
             int st = status(preflightFailure.code());
             var fields = requestFields(requestId, synthetic, actorRef[0], st, preflightFailure.code(), startNanos);
-            if (st >= 500 || st == 429) {
-                caseSupport.log.warn("http.business_rejected", fields);
-            } else {
-                caseSupport.log.info("http.request", fields);
-            }
+            logRejection(preflightFailure, st, fields);
             return Optional.of(withRequestId(error(st, preflightFailure.code(), requestId), requestId));
         } catch (RuntimeException e) {
             var fields = requestFields(requestId, synthetic, actorRef[0], 500, "INTERNAL_ERROR", startNanos);
@@ -683,11 +679,7 @@ public final class ApiRouter {
         } catch (BusinessException requestFailure) {
             int st = status(requestFailure.code());
             var fields = requestFields(requestId, request, actorId, st, requestFailure.code(), startNanos);
-            if (st >= 500 || st == 429) {
-                caseSupport.log.warn("http.business_rejected", fields);
-            } else {
-                caseSupport.log.info("http.request", fields);
-            }
+            logRejection(requestFailure, st, fields);
             return withRequestId(error(st, requestFailure.code(), requestId), requestId);
         } catch (IllegalArgumentException e) {
             caseSupport.log.warn("http.invalid_request",
@@ -858,6 +850,31 @@ public final class ApiRouter {
 
     private static long elapsedMillis(long startNanos) {
         return Math.max(0L, (System.nanoTime() - startNanos) / 1_000_000L);
+    }
+
+    private void logRejection(BusinessException failure, int status, Map<String, Object> fields) {
+        var conflict = retryableConflict(failure);
+        if (conflict != null) {
+            fields.put("dbSqlState", conflict.sqlState());
+            fields.put("dbVendorCode", conflict.vendorCode());
+            fields.put("dbAttempts", conflict.attempts());
+            fields.put("dbCleanupFailures", conflict.cleanupFailures());
+            caseSupport.log.warn("http.business_rejected", fields);
+        } else if (status >= 500 || status == 429) {
+            caseSupport.log.warn("http.business_rejected", fields);
+        } else {
+            caseSupport.log.info("http.request", fields);
+        }
+    }
+
+    private static DatabaseRetryableConflict retryableConflict(BusinessException failure) {
+        if (failure instanceof DatabaseRetryableConflict conflict)
+            return conflict;
+        // Receipt authorization or fingerprint rejection retains the original write conflict here.
+        for (var suppressed : failure.getSuppressed())
+            if (suppressed instanceof DatabaseRetryableConflict conflict)
+                return conflict;
+        return null;
     }
 
     private static Map<String, Object> requestFields(String requestId, Request r, String actorId, int status,

@@ -92,6 +92,8 @@ public final class RuntimeWiring implements AutoCloseable {
                     throw new IllegalStateException(AggregateEnvelopeCipher.PLAINTEXT_FORBIDDEN_CODE);
                 }
             }
+            if (uow instanceof JdbcUnitOfWork jdbc)
+                jdbc.prepareCatalog();
             var categories = new HashSet<>(
                     Arrays.asList(env.getOrDefault("ALLOWED_CATEGORIES", "GENERAL,EQUIPMENT,PACKAGING").split(",")));
             var enabledScenes = Settings.parseScenes(env.getOrDefault("ENABLED_SCENES", "CLEARANCE,WHOLESALE"));
