@@ -1,3 +1,4 @@
+import { type AccessContext, ANONYMOUS_ACCESS, hasPermission } from "../../domain/accessControl";
 import {
   getShippingBucket,
   isOrderAwaitingShipment,
@@ -191,7 +192,7 @@ export function ShippingPage({
   orders,
   products,
   merchantId,
-  permissions,
+  access = ANONYMOUS_ACCESS,
   loading = false,
   onOrderChange,
   onNotify,
@@ -199,7 +200,7 @@ export function ShippingPage({
   orders: Order[];
   products: Product[];
   merchantId?: string;
-  permissions?: string[];
+  access?: AccessContext;
   loading?: boolean;
   onOrderChange: (order: Order) => void;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
@@ -241,9 +242,9 @@ export function ShippingPage({
   const effectiveMerchantId =
     merchantId || orders[0]?.merchantId || products[0]?.merchantId || "";
   const canShip =
-    !permissions || permissions.includes("merchant.order.ship");
+    hasPermission(access, "merchant.order.ship");
   const canVerifyPickup =
-    !permissions || permissions.includes("merchant.pickup.verify");
+    hasPermission(access, "merchant.pickup.verify");
 
   const { nextEpoch, isCurrent } = useRequestEpoch(effectiveMerchantId);
 

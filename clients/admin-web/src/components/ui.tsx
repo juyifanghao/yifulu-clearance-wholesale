@@ -1,3 +1,4 @@
+import { type AccessContext, ANONYMOUS_ACCESS, canSeeSection } from "../domain/accessControl";
 import {
   useEffect,
   useMemo,
@@ -218,72 +219,7 @@ const merchantMenuGroups: Array<{
   },
 ];
 
-export function canSeeSection(
-  workspace: "platform" | "merchant",
-  section: PlatformSection,
-  permissions?: string[],
-) {
-  if (!permissions) return true;
-  if (section === "dashboard" || section === "settings") return true;
-  const required: Partial<Record<PlatformSection, string[]>> =
-    workspace === "platform"
-      ? {
-          merchants: ["platform.merchant.review"],
-          clearance: ["platform.clearance.review", "platform.catalog.manage"],
-          wholesale: ["platform.wholesale.review", "platform.catalog.manage"],
-          products: [
-            "platform.catalog.manage",
-            "platform.clearance.review",
-            "platform.wholesale.review",
-          ],
-          orders: ["platform.order.read", "platform.aftersales.decide"],
-          aftersales: ["platform.aftersales.decide"],
-          finance: ["platform.payment.verify", "platform.reconciliation.read"],
-          permissions: ["platform.role.manage"],
-        }
-      : {
-          products: [
-            "merchant.wholesale.create",
-            "merchant.wholesale.edit",
-            "merchant.clearance.create",
-            "merchant.clearance.edit",
-            "merchant.inventory.read",
-          ],
-          clearance: [
-            "merchant.clearance.create",
-            "merchant.clearance.edit",
-            "merchant.inventory.read",
-          ],
-          wholesale: [
-            "merchant.wholesale.create",
-            "merchant.wholesale.edit",
-            "merchant.inventory.read",
-          ],
-          inventory: ["merchant.inventory.read", "merchant.inventory.adjust"],
-          suppliers: [
-            "merchant.staff.manage",
-            "merchant.order.read",
-            "merchant.order.ship",
-            "merchant.wholesale.create",
-            "merchant.wholesale.edit",
-          ],
-          quotes: ["merchant.quote.read", "merchant.quote.reply"],
-          orders: [
-            "merchant.order.read",
-            "merchant.order.ship",
-            "merchant.pickup.verify",
-          ],
-          aftersales: [
-            "merchant.aftersales.read",
-            "merchant.aftersales.review",
-            "merchant.refund.request",
-          ],
-          permissions: ["merchant.staff.manage"],
-        };
-  return Boolean(
-    required[section]?.some((permission) => permissions.includes(permission)),
-  );
-}
+export { canSeeSection } from "../domain/accessControl";
 
 interface SearchHit {
   key: string;
@@ -314,7 +250,7 @@ const WORKSPACE_NAME_LABEL: Record<Workspace, string> = {
 
 export function QuickSearchBar({
   workspace,
-  permissions,
+  access = ANONYMOUS_ACCESS,
   products = [],
   orders = [],
   merchants = [],
@@ -323,7 +259,7 @@ export function QuickSearchBar({
   className = "",
 }: {
   workspace: "platform" | "merchant";
-  permissions?: string[];
+  access?: AccessContext;
   products?: Product[];
   orders?: Order[];
   merchants?: Merchant[];
@@ -382,7 +318,7 @@ export function QuickSearchBar({
     if (!keyword) return [] as SearchHit[];
     const result: SearchHit[] = [];
 
-    if (canSeeSection(workspace, "products", permissions)) {
+    if (canSeeSection(workspace, "products", access)) {
       for (const p of products) {
         const hay = `${p.title} ${p.skuCode ?? ""} ${formatCategory(p.category)} ${p.merchantName}`.toLowerCase();
         if (hay.includes(keyword)) {
@@ -405,7 +341,7 @@ export function QuickSearchBar({
       }
     }
 
-    if (canSeeSection(workspace, "orders", permissions)) {
+    if (canSeeSection(workspace, "orders", access)) {
       for (const o of orders) {
         const hay = `${o.id} ${shortCode(o.id)} ${o.buyer} ${o.item} ${o.merchant}`.toLowerCase();
         if (hay.includes(keyword)) {
@@ -422,7 +358,7 @@ export function QuickSearchBar({
       }
     }
 
-    if (workspace === "platform" && canSeeSection("platform", "merchants", permissions)) {
+    if (workspace === "platform" && canSeeSection("platform", "merchants", access)) {
       for (const m of merchants) {
         const hay = `${m.name} ${m.id} ${formatCategories(m.category)} ${m.servicePhone ?? ""}`.toLowerCase();
         if (hay.includes(keyword)) {
@@ -440,7 +376,7 @@ export function QuickSearchBar({
     }
 
     return result.slice(0, 8);
-  }, [q, workspace, permissions, products, orders, merchants]);
+  }, [q, workspace, access, products, orders, merchants]);
 
   useEffect(() => {
     setActiveIndex(0);
@@ -542,7 +478,7 @@ export function QuickSearchBar({
 export function Shell({
   workspace,
   section,
-  permissions,
+  access = ANONYMOUS_ACCESS,
   merchantName = "当前商家",
   userName,
   userRoleLabel,
@@ -560,7 +496,7 @@ export function Shell({
 }: {
   workspace: "platform" | "merchant";
   section: PlatformSection;
-  permissions?: string[];
+  access?: AccessContext;
   merchantName?: string;
   userName?: string;
   userRoleLabel?: string;
@@ -610,7 +546,7 @@ export function Shell({
     .map((group) => ({
       group: group.group,
       items: group.items.filter((item) =>
-        canSeeSection(workspace, item.section, permissions),
+        canSeeSection(workspace, item.section, access),
       ),
     }))
     .filter((group) => group.items.length > 0);
@@ -728,7 +664,7 @@ export function Shell({
           <div className="topbar-actions">
             <QuickSearchBar
               workspace={workspace}
-              permissions={permissions}
+              access={access}
               products={products}
               orders={orders}
               merchants={merchants}

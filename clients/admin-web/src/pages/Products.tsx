@@ -1,3 +1,4 @@
+import { type AccessContext, ANONYMOUS_ACCESS, hasPermission } from "../domain/accessControl";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { productStatusLabel } from "../constants/domainLabels";
 import { api } from "../services/api";
@@ -99,7 +100,7 @@ export function ProductPage({
   products,
   isPlatform,
   merchantId,
-  permissions,
+  access = ANONYMOUS_ACCESS,
   memberMerchantIds = [],
   searchSeed,
   hasMoreProducts = false,
@@ -115,7 +116,7 @@ export function ProductPage({
   products: Product[];
   isPlatform: boolean;
   merchantId?: string;
-  permissions?: string[];
+  access?: AccessContext;
   memberMerchantIds?: string[];
   searchSeed?: SearchSeed | null;
   hasMoreProducts?: boolean;
@@ -196,7 +197,7 @@ export function ProductPage({
   );
 
   const canManageCatalog =
-    !permissions || permissions.includes("platform.catalog.manage");
+    hasPermission(access, "platform.catalog.manage");
   const categories = Array.from(
     new Set(modeProducts.map((product) => product.category).filter(Boolean)),
   );
@@ -212,12 +213,11 @@ export function ProductPage({
 
   const canReviewProduct = (product: Product) => {
     if (memberMerchantIds.includes(product.merchantId)) return false;
-    if (!permissions) return true;
     const needed =
       product.mode === "clearance"
         ? "platform.clearance.review"
         : "platform.wholesale.review";
-    return permissions.includes(needed);
+    return hasPermission(access, needed);
   };
 
   const canSuspendProduct = (product: Product) => {

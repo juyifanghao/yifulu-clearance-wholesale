@@ -1,3 +1,4 @@
+import { type AccessContext, ANONYMOUS_ACCESS, hasPermission, isPlatformAdmin } from "../../domain/accessControl";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { api } from "../../services/api";
 import type { LiveUser, Merchant, ToastMessage } from "../../types";
@@ -31,12 +32,14 @@ const DEMO_PLATFORM_ROLES = [
 ];
 
 export function PermissionsPage({
+  access = ANONYMOUS_ACCESS,
   isPlatform,
   liveUser,
   merchantId: activeMerchantId,
   merchants = [],
   onNotify,
 }: {
+  access?: AccessContext;
   isPlatform: boolean;
   liveUser?: LiveUser | null;
   merchantId?: string;
@@ -84,12 +87,8 @@ export function PermissionsPage({
   const merchantId = currentMerchant?.id ?? "";
   const liveRoles = isPlatform ? (liveUser?.platformRoles ?? []) : (currentMerchant?.roles ?? []);
   const livePermissions = isPlatform ? (liveUser?.permissions ?? []) : (currentMerchant?.permissions ?? []);
-  const isAdmin = !api.isLive() ? true : Boolean(liveUser?.platformRoles?.includes("ADMIN"));
-  const canManageRoles = !api.isLive()
-    ? true
-    : isPlatform
-      ? Boolean(livePermissions.includes("platform.role.manage"))
-      : Boolean(currentMerchant?.owner || livePermissions.includes("merchant.staff.manage"));
+  const isAdmin = isPlatformAdmin(access);
+  const canManageRoles = hasPermission(access, isPlatform ? "platform.role.manage" : "merchant.staff.manage");
 
   const merchantNameById = useMemo(() => new Map(merchants.map((m) => [m.id, m.name])), [merchants]);
 
@@ -223,7 +222,7 @@ export function PermissionsPage({
     );
   };
 
-  const togglePermGroup = (groupCodes: string[]) => {
+  const togglePermGroup = (groupCodes: readonly string[]) => {
     const allChecked = groupCodes.every((c) => selectedPermissions.includes(c));
     setSelectedPermissions((prev) =>
       allChecked

@@ -730,10 +730,10 @@ export function PermissionMatrix({
   onToggleCode,
   onToggleGroup,
 }: {
-  groups: Array<{ title: string; codes: string[] }>;
+  groups: ReadonlyArray<{ title: string; codes: readonly string[] }>;
   selected: string[];
   onToggleCode: (code: string) => void;
-  onToggleGroup: (codes: string[]) => void;
+  onToggleGroup: (codes: readonly string[]) => void;
 }) {
   return (
     <div className="perm-matrix-wrap mt-14">

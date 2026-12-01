@@ -1,3 +1,4 @@
+import { type AccessContext, ANONYMOUS_ACCESS, hasPermission, hasAnyPermission } from "../../domain/accessControl";
 import {
   useCallback,
   useEffect,
@@ -149,11 +150,11 @@ const exportOfflineReconciliationCsv = (
 
 export function SuppliersPage({
   merchantId,
-  permissions,
+  access = ANONYMOUS_ACCESS,
   onNotify,
 }: {
   merchantId?: string;
-  permissions?: string[];
+  access?: AccessContext;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
 }) {
   const [tab, setTab] = useState<SuppliersTab>("suppliers");
@@ -206,11 +207,9 @@ export function SuppliersPage({
 
   const effectiveMerchantId = merchantId || "m-001";
   const canManageSuppliers =
-    !permissions || permissions.includes("merchant.staff.manage");
+    hasPermission(access, "merchant.staff.manage");
   const canReadDispatches =
-    !permissions ||
-    permissions.includes("merchant.order.read") ||
-    permissions.includes("merchant.order.ship");
+    hasAnyPermission(access, ["merchant.order.read", "merchant.order.ship"]);
 
   const { nextEpoch, isCurrent } = useRequestEpoch(effectiveMerchantId);
 

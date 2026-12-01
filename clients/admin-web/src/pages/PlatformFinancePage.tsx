@@ -1,3 +1,4 @@
+import { type AccessContext, ANONYMOUS_ACCESS, hasPermission, hasAnyPermission, getAccessEpochKey } from "../domain/accessControl";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../services/api";
 import { mergeById } from "../utils/mergeById";
@@ -34,9 +35,9 @@ const MOCK_REFUNDS: PlatformRefundItem[] = [
 ];
 
 export function PlatformFinancePage({
-  merchants, orders = [], permissions, liveUserId, memberMerchantIds = [], onNotify, onFinanceMutated,
+  merchants, orders = [], access = ANONYMOUS_ACCESS, liveUserId, memberMerchantIds = [], onNotify, onFinanceMutated,
 }: {
-  merchants: Merchant[]; orders?: Order[]; permissions?: string[];
+  merchants: Merchant[]; orders?: Order[]; access?: AccessContext;
   liveUserId?: string; memberMerchantIds?: string[];
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
   onFinanceMutated?: () => void;
@@ -48,7 +49,7 @@ export function PlatformFinancePage({
   const [loadingMore, setLoadingMore] = useState(false);
   const [financeError, setFinanceError] = useState<QueryErrorInfo | null>(null);
   const [overview, setOverview] = useState<DashboardSummary | null>(null);
-  const { nextEpoch, isCurrent } = useRequestEpoch(JSON.stringify([liveUserId, permissions]));
+  const { nextEpoch, isCurrent } = useRequestEpoch(getAccessEpochKey(access));
   const [health, setHealth] = useState<HealthStatus | null>(null);
   const [payments, setPayments] = useState<PlatformPaymentItem[]>(() =>
     api.isLive() ? [] : MOCK_PAYMENTS,
@@ -64,18 +65,13 @@ export function PlatformFinancePage({
   const [nextCursors, setNextCursors] = useState<Partial<Record<FinanceTab, string | null>>>({});
   const [reconcileOpen, setReconcileOpen] = useState(false);
 
-  const canVerify = !permissions || permissions.includes("platform.payment.verify");
-  const canReconcile = !permissions || permissions.includes("platform.reconciliation.read");
+  const canVerify = hasPermission(access, "platform.payment.verify");
+  const canReconcile = hasPermission(access, "platform.reconciliation.read");
   const canReadPayments = canVerify || canReconcile;
   const canReadPlatformOrders =
-    !permissions ||
-    permissions.includes("platform.order.read") ||
-    permissions.includes("platform.aftersales.decide") ||
-    permissions.includes("platform.payment.verify");
+    hasAnyPermission(access, ["platform.order.read", "platform.aftersales.decide", "platform.payment.verify"]);
   const canReadWechatShipping =
-    !permissions ||
-    permissions.includes("platform.payment.verify") ||
-    permissions.includes("platform.order.read");
+    hasAnyPermission(access, ["platform.payment.verify", "platform.order.read"]);
 
   const merchantNames = useMemo(() => new Map(merchants.map((m) => [m.id, m.name])), [merchants]);
 

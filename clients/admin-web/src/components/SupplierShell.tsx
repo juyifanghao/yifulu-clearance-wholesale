@@ -1,3 +1,4 @@
+import { type AccessContext, ANONYMOUS_ACCESS } from "../domain/accessControl";
 import { useState, type ReactNode } from "react";
 import type { Order, Product, Section, Workspace } from "../types";
 import { Avatar, Icon, QuickSearchBar, canSeeSection } from "./ui";
@@ -85,7 +86,7 @@ function SupplierBrandMark() {
 
 export function SupplierShell({
   section,
-  permissions,
+  access = ANONYMOUS_ACCESS,
   merchantName = "商家工作台",
   merchantState,
   sellerType,
@@ -104,7 +105,7 @@ export function SupplierShell({
   children,
 }: {
   section: Section;
-  permissions?: string[];
+  access?: AccessContext;
   merchantName?: string;
   merchantState?: string;
   sellerType?: string;
@@ -175,7 +176,7 @@ export function SupplierShell({
         <nav className="supplier-nav" aria-label="商家工作台导航">
           {navGroups.map((group, groupIndex) => {
             const items = group.items.filter((item) =>
-              canSeeSection("merchant", item.section, permissions),
+              canSeeSection("merchant", item.section, access),
             );
             if (items.length === 0) return null;
             return (
@@ -230,7 +231,7 @@ export function SupplierShell({
           <div className="supplier-top-actions">
             <QuickSearchBar
               workspace="merchant"
-              permissions={permissions}
+              access={access}
               products={products}
               orders={orders}
               onNavigate={(next) => {

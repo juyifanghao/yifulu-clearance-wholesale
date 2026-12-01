@@ -1,3 +1,4 @@
+import { type AccessContext, ANONYMOUS_ACCESS, hasPermission } from "../domain/accessControl";
 import {
   isOrderPendingPayment,
   isOrderToShip,
@@ -164,7 +165,7 @@ export function PlatformDashboard({
   merchants,
   afterSales,
   summary,
-  permissions,
+  access = ANONYMOUS_ACCESS,
   windowValue = "7d",
   onWindowChange,
   onNavigate,
@@ -174,17 +175,17 @@ export function PlatformDashboard({
   merchants: Merchant[];
   afterSales: AfterSalesItem[];
   summary?: DashboardSummary | null;
-  permissions?: string[];
+  access?: AccessContext;
   windowValue?: "7d" | "30d";
   onWindowChange?: (next: "7d" | "30d") => void;
   onNavigate: (section: PlatformSection) => void;
 }) {
-  const canMerchants = canSeeSection("platform", "merchants", permissions);
-  const canClearance = canSeeSection("platform", "clearance", permissions);
-  const canProducts = canSeeSection("platform", "products", permissions);
-  const canOrders = canSeeSection("platform", "orders", permissions);
-  const canAfterSales = canSeeSection("platform", "aftersales", permissions);
-  const canFinance = canSeeSection("platform", "finance", permissions);
+  const canMerchants = canSeeSection("platform", "merchants", access);
+  const canClearance = canSeeSection("platform", "clearance", access);
+  const canProducts = canSeeSection("platform", "products", access);
+  const canOrders = canSeeSection("platform", "orders", access);
+  const canAfterSales = canSeeSection("platform", "aftersales", access);
+  const canFinance = canSeeSection("platform", "finance", access);
 
   const pendingMerchantsCount = summary
     ? Number(summary.pendingMerchantReviews ?? 0)
@@ -193,8 +194,8 @@ export function PlatformDashboard({
     ? Number(summary.pendingListingReviews ?? 0)
     : products.filter((item) => item.status === "PENDING_REVIEW").length;
   const live = api.isLive();
-  const showMoney = live ? permissions?.includes("platform.reconciliation.read") && summary?.window === windowValue
-    && summary.paidGmvCents != null : !permissions || permissions.includes("platform.reconciliation.read");
+  const showMoney = live ? hasPermission(access, "platform.reconciliation.read") && summary?.window === windowValue
+    && summary.paidGmvCents != null : hasPermission(access, "platform.reconciliation.read");
   const paidOrders = orders.filter(isPaidOrder);
   const paidOrdersCount = live ? summary?.paidOrders ?? 0 : paidOrders.length;
   const paidAmount = live ? (summary?.paidGmvCents ?? 0) / 100 : paidOrders.reduce((sum, item) => sum + item.amount, 0);

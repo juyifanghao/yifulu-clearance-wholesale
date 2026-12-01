@@ -177,38 +177,57 @@ function isLiteralString(node, kind) {
 }
 
 function isObjectMethod(call, method, kind) {
-  const target = call.expression;
-  return call.kind === kind.CallExpression && target.kind === kind.PropertyAccessExpression &&
-    target.expression.kind === kind.Identifier && target.expression.text === "Object" && target.name.text === method;
+  if (call.kind !== kind.CallExpression) return false;
+  const member = extractMember(call.expression, kind);
+  const receiver = unwrap(member?.receiver, kind);
+  return member?.name === method && receiver?.kind === kind.Identifier && receiver.text === "Object";
 }
 
-function dictionaryKeys(node, kind) {
-  const keys = [];
-  function add(key, value) {
-    if (key?.includes("_") && /^[A-Z][A-Z0-9_]{2,}$/.test(key) && isLiteralString(unwrap(value, kind), kind)) {
-      keys.push(key);
-    }
-  }
+function unwrapValue(expression, kind) {
+  let value = unwrap(expression, kind);
+  while (value && isObjectMethod(value, "freeze", kind)) value = unwrap(value.arguments[0], kind);
+  return value;
+}
 
+function extractMember(expression, kind) {
+  const node = unwrap(expression, kind);
+  if (node?.kind === kind.PropertyAccessExpression) return { name: node.name.text, receiver: node.expression };
+  if (node?.kind === kind.ElementAccessExpression) {
+    const key = unwrap(node.argumentExpression, kind);
+    if (isLiteralString(key, kind)) return { name: key.text, receiver: node.expression };
+  }
+}
+
+function isEntriesFactory(node, kind) {
+  return (node.kind === kind.NewExpression && node.expression.kind === kind.Identifier &&
+    node.expression.text === "Map") || isObjectMethod(node, "fromEntries", kind);
+}
+
+function entryKeys(entries, kind, acceptKey) {
+  const keys = [];
+  if (entries?.kind !== kind.ArrayLiteralExpression) return keys;
+  for (const entry of entries.elements) {
+    const tuple = unwrapValue(entry, kind);
+    if (tuple?.kind !== kind.ArrayLiteralExpression || tuple.elements.length !== 2) continue;
+    const key = unwrapValue(tuple.elements[0], kind);
+    if (isLiteralString(key, kind) && acceptKey(key.text, tuple.elements[1])) keys.push(key.text);
+  }
+  return keys;
+}
+
+function staticPropertyName(name, kind) {
+  if (name?.kind !== kind.ComputedPropertyName) return name?.text;
+  const key = unwrapValue(name.expression, kind);
+  return isLiteralString(key, kind) ? key.text : undefined;
+}
+
+function dictionaryKeys(node, kind, acceptKey) {
+  if (isEntriesFactory(node, kind)) return entryKeys(unwrapValue(node.arguments?.[0], kind), kind, acceptKey);
+  const keys = [];
   if (node.kind === kind.ObjectLiteralExpression) {
     for (const property of node.properties) {
-      if (property.kind !== kind.PropertyAssignment) continue;
-      let name = property.name;
-      if (name.kind === kind.ComputedPropertyName) {
-        name = unwrap(name.expression, kind);
-        if (!isLiteralString(name, kind)) continue;
-      }
-      add(name.text, property.initializer);
-    }
-  } else if ((node.kind === kind.NewExpression && node.expression.kind === kind.Identifier &&
-      node.expression.text === "Map") || isObjectMethod(node, "fromEntries", kind)) {
-    const entries = unwrap(node.arguments?.[0], kind);
-    if (entries?.kind !== kind.ArrayLiteralExpression) return keys;
-    for (const entry of entries.elements) {
-      const tuple = unwrap(entry, kind);
-      if (tuple.kind !== kind.ArrayLiteralExpression || tuple.elements.length !== 2) continue;
-      const key = unwrap(tuple.elements[0], kind);
-      if (isLiteralString(key, kind)) add(key.text, tuple.elements[1]);
+      const key = staticPropertyName(property.name, kind);
+      if (key !== undefined && acceptKey(key, property.initializer)) keys.push(key);
     }
   }
   return keys;
@@ -229,12 +248,106 @@ function isTimelineInitializer(file, node, ancestors, kind) {
   return false;
 }
 
+const permissionPattern = /^(platform|merchant)\.[a-z_]+\.[a-z_]+$/;
+const permissionChecks = [];
+const isPermissionKey = key => permissionPattern.test(key);
+
+function inspectAccess(file, node, kind) {
+  const location = file + " at offset " + node.pos;
+  function check(expression, shape, rule) {
+    if (expression) permissionChecks.push({ expression, shape, message: rule + ": " + location });
+  }
+
+  if ([kind.FunctionDeclaration, kind.FunctionExpression, kind.VariableDeclaration, kind.MethodDeclaration,
+    kind.PropertyDeclaration, kind.PropertyAssignment].includes(node.kind) &&
+    staticPropertyName(node.name, kind) === "canSeeSection") {
+    violations.add("duplicate canSeeSection: " + location);
+  }
+
+  if (node.kind === kind.PrefixUnaryExpression && node.operator === kind.ExclamationToken) {
+    const operand = unwrap(node.operand, kind);
+    const name = operand?.kind === kind.Identifier ? operand.text : extractMember(operand, kind)?.name;
+    if (name === "permissions") violations.add("negated permissions: " + location);
+  }
+
+  if (node.kind === kind.ObjectLiteralExpression && dictionaryKeys(node, kind, isPermissionKey).length >= 5) {
+    violations.add("duplicate permission dictionary: " + location);
+  }
+  if (isEntriesFactory(node, kind)) check(node.arguments?.[0], "entries", "duplicate permission dictionary");
+
+  if (node.kind === kind.BinaryExpression &&
+      [kind.EqualsEqualsEqualsToken, kind.ExclamationEqualsEqualsToken, kind.EqualsEqualsToken,
+        kind.ExclamationEqualsToken].includes(node.operatorToken.kind)) {
+    check(node.left, "code", "raw permission comparison");
+    check(node.right, "code", "raw permission comparison");
+  }
+  if (node.kind === kind.CaseClause) check(node.expression, "code", "raw permission comparison");
+
+  if (node.kind !== kind.CallExpression) return;
+  const member = extractMember(node.expression, kind);
+  if (!member) return;
+  switch (member.name) {
+    case "some":
+    case "every":
+      check(member.receiver, "array", "raw permission membership");
+      break;
+    case "includes":
+    case "indexOf":
+    case "lastIndexOf":
+    case "has":
+      check(node.arguments[0], "code", "raw permission membership");
+      check(member.receiver, member.name === "has" ? "set" : "array", "raw permission membership");
+      break;
+  }
+}
+
+async function checkPermissionAliases(checker, kind, symbolFlags) {
+  async function matchesPermission(expression, shape, seen) {
+    const node = unwrapValue(expression, kind);
+    if (!node) return false;
+    if (node.kind === kind.Identifier) {
+      let symbol = await checker.getSymbolAtLocation(node);
+      if (symbol && (symbol.flags & symbolFlags.Alias)) symbol = await checker.getAliasedSymbol(symbol);
+      if (!symbol || seen.has(symbol)) return false;
+      const [decl] = await declarations(symbol);
+      if (decl?.kind !== kind.VariableDeclaration) return false;
+      seen.add(symbol);
+      const match = await matchesPermission(decl.initializer, shape, seen);
+      seen.delete(symbol);
+      return match;
+    }
+    if (node.kind === kind.ConditionalExpression) {
+      return await matchesPermission(node.whenTrue, shape, seen) || matchesPermission(node.whenFalse, shape, seen);
+    }
+    switch (shape) {
+      case "code":
+        return isLiteralString(node, kind) && isPermissionKey(node.text);
+      case "array":
+        if (node.kind !== kind.ArrayLiteralExpression) return false;
+        for (const element of node.elements) {
+          if (await matchesPermission(element, "code", seen)) return true;
+        }
+        return false;
+      case "set":
+        return node.kind === kind.NewExpression && node.expression.kind === kind.Identifier &&
+          node.expression.text === "Set" && matchesPermission(node.arguments?.[0], "array", seen);
+      case "entries":
+        return entryKeys(node, kind, isPermissionKey).length >= 5;
+    }
+  }
+  for (const { expression, shape, message } of permissionChecks) {
+    if (await matchesPermission(expression, shape, new Set())) violations.add(message);
+  }
+}
+
 function inspect(file, source, kind, walk) {
   const ancestors = [];
   const checkDictionaries = /^(services|pages)\//.test(file);
   function visit(node) {
+    if (file !== "domain/accessControl.ts") inspectAccess(file, node, kind);
     if (checkDictionaries && [kind.ObjectLiteralExpression, kind.NewExpression, kind.CallExpression].includes(node.kind)) {
-      const keys = dictionaryKeys(node, kind);
+      const keys = dictionaryKeys(node, kind, (key, value) => key?.includes("_") &&
+        /^[A-Z][A-Z0-9_]{2,}$/.test(key) && isLiteralString(unwrapValue(value, kind), kind));
       if (keys.length >= 10 && !(isTimelineInitializer(file, node, ancestors, kind) && keys.every(key => timelineEvents.has(key)))) {
         violations.add(`duplicate error dictionary: ${file} at offset ${node.pos}`);
       }
@@ -292,6 +405,7 @@ if (ts.createSourceFile) {
     const source = program.getSourceFile(path.join(root, file));
     inspect(file, source, ts.SyntaxKind, ts.forEachChild);
   }
+  await checkPermissionAliases(program.getTypeChecker(), ts.SyntaxKind, ts.SymbolFlags);
   await checkStatusComparisons(program.getTypeChecker(), ts.SyntaxKind, ts.SymbolFlags);
 } else {
   const { API, SymbolFlags } = await import("typescript/unstable/async");
@@ -310,6 +424,7 @@ if (ts.createSourceFile) {
       const source = await program.getSourceFile(path.join(root, file));
       inspect(file, source, SyntaxKind, (node, fn) => node.forEachChild(fn));
     }
+    await checkPermissionAliases(snapshot.getProject(config).checker, SyntaxKind, SymbolFlags);
     await checkStatusComparisons(snapshot.getProject(config).checker, SyntaxKind, SymbolFlags);
   } finally {
     await api.close();

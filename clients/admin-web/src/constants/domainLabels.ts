@@ -412,68 +412,7 @@ export const humanizeAuditCommand = (cmd: string): string =>
 export const humanizeAuditTarget = (targetType: string): string =>
   AUDIT_TARGET_LABEL[targetType] ?? (targetType || "业务对象");
 
-export const PLATFORM_PERM_GROUPS: Array<{ title: string; codes: string[] }> = [
-  {
-    title: "商家与商品审核",
-    codes: [
-      "platform.merchant.review",
-      "platform.clearance.review",
-      "platform.wholesale.review",
-      "platform.catalog.manage",
-    ],
-  },
-  {
-    title: "订单与售后仲裁",
-    codes: ["platform.order.read", "platform.aftersales.decide"],
-  },
-  {
-    title: "财务核验与对账",
-    codes: ["platform.payment.verify", "platform.reconciliation.read"],
-  },
-  {
-    title: "系统与权限",
-    codes: ["platform.role.manage", "platform.audit.read"],
-  },
-];
-
-export const MERCHANT_PERM_GROUPS: Array<{ title: string; codes: string[] }> = [
-  {
-    title: "商品与清仓发布",
-    codes: [
-      "merchant.clearance.create",
-      "merchant.clearance.edit",
-      "merchant.wholesale.create",
-      "merchant.wholesale.edit",
-    ],
-  },
-  {
-    title: "库存与询盘报价",
-    codes: [
-      "merchant.inventory.read",
-      "merchant.inventory.adjust",
-      "merchant.quote.read",
-      "merchant.quote.reply",
-    ],
-  },
-  {
-    title: "订单发货与核销",
-    codes: [
-      "merchant.order.read",
-      "merchant.order.ship",
-      "merchant.pickup.verify",
-    ],
-  },
-  {
-    title: "售后与店铺管理",
-    codes: [
-      "merchant.aftersales.read",
-      "merchant.aftersales.review",
-      "merchant.refund.request",
-      "merchant.staff.manage",
-      "merchant.shop.edit",
-    ],
-  },
-];
+export { PLATFORM_PERM_GROUPS, MERCHANT_PERM_GROUPS } from "../domain/accessControl";
 
 export const PLATFORM_PRESET_ROLE_OPTIONS = [
   {

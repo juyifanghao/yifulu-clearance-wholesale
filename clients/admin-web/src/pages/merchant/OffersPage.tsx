@@ -1,3 +1,4 @@
+import { type AccessContext, ANONYMOUS_ACCESS, hasPermission, canSeeSection } from "../../domain/accessControl";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { MerchantProductVisual } from "../../components/MerchantProductVisual";
 import {
@@ -253,7 +254,7 @@ export function OffersPage({
   merchantId,
   merchantName,
   merchantState,
-  permissions,
+  access = ANONYMOUS_ACCESS,
   loading = false,
   onProductsChange,
   onRefreshProducts,
@@ -264,7 +265,7 @@ export function OffersPage({
   merchantId?: string;
   merchantName?: string;
   merchantState?: string;
-  permissions?: string[];
+  access?: AccessContext;
   loading?: boolean;
   onProductsChange: (products: Product[]) => void;
   onRefreshProducts?: () => Promise<void> | void;
@@ -315,15 +316,13 @@ export function OffersPage({
   const effectiveMerchantId =
     merchantId || products[0]?.merchantId || "m-001";
   const canCreate =
-    !permissions || permissions.includes("merchant.wholesale.create");
+    hasPermission(access, "merchant.wholesale.create");
   const canEdit =
-    !permissions || permissions.includes("merchant.wholesale.edit");
+    hasPermission(access, "merchant.wholesale.edit");
   const canAdjustStock =
-    !permissions || permissions.includes("merchant.inventory.adjust");
+    hasPermission(access, "merchant.inventory.adjust");
   const canReadInventory =
-    !permissions ||
-    permissions.includes("merchant.inventory.read") ||
-    permissions.includes("merchant.inventory.adjust");
+    canSeeSection("merchant", "inventory", access);
   const isMerchantActive = !merchantState || merchantState === "ACTIVE";
 
   const { nextEpoch, isCurrent } = useRequestEpoch(effectiveMerchantId);

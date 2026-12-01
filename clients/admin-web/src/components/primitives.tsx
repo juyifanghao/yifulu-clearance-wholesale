@@ -2,34 +2,7 @@ import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "re
 import { copyTextToClipboard } from "../utils/clipboard";
 import { shortId } from "../utils/format";
 
-export const PERMISSION_LABELS: Record<string, string> = {
-  "platform.merchant.review": "商家审核与管理",
-  "platform.clearance.review": "清仓商品上架审核",
-  "platform.wholesale.review": "批发商品上架审核",
-  "platform.catalog.manage": "全平台类目与商品管理",
-  "platform.order.read": "全平台订单查阅",
-  "platform.aftersales.decide": "售后争议平台裁决",
-  "platform.payment.verify": "收款核验、退款与开票",
-  "platform.reconciliation.read": "渠道账单核对",
-  "platform.role.manage": "平台岗位与权限分配",
-  "platform.audit.read": "平台操作日志查阅",
-  "merchant.clearance.create": "发布清仓批次",
-  "merchant.clearance.edit": "编辑与下架清仓批次",
-  "merchant.wholesale.create": "发布批发商品",
-  "merchant.wholesale.edit": "编辑报价与上下架",
-  "merchant.inventory.read": "库存明细查看",
-  "merchant.inventory.adjust": "库存盘点增减",
-  "merchant.quote.read": "客户询价查看",
-  "merchant.quote.reply": "客户询价报价回复",
-  "merchant.order.read": "交易订单查看",
-  "merchant.order.ship": "订单发货与备货",
-  "merchant.pickup.verify": "门店自提码核销",
-  "merchant.aftersales.read": "售后工单查看",
-  "merchant.aftersales.review": "售后初审与退货验货",
-  "merchant.refund.request": "发起售后退款单",
-  "merchant.staff.manage": "员工权限与代发商管理",
-  "merchant.shop.edit": "店铺资料与门店维护",
-};
+export { PERMISSION_LABELS } from "../domain/accessControl";
 
 export function CopyId({
   id,

@@ -1,3 +1,4 @@
+import { type AccessContext, ANONYMOUS_ACCESS, hasPermission, hasAnyPermission } from "../../domain/accessControl";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { MerchantProductVisual } from "../../components/MerchantProductVisual";
 import {
@@ -181,7 +182,7 @@ export function InquiriesPage({
   quotes,
   products,
   merchantId,
-  permissions,
+  access = ANONYMOUS_ACCESS,
   merchantName,
   loading = false,
   onQuoteChange,
@@ -190,7 +191,7 @@ export function InquiriesPage({
   quotes: Quote[];
   products: Product[];
   merchantId?: string;
-  permissions?: string[];
+  access?: AccessContext;
   merchantName?: string;
   loading?: boolean;
   onQuoteChange: (quote: Quote) => void;
@@ -326,11 +327,9 @@ export function InquiriesPage({
   };
 
   const canReply =
-    !permissions || permissions.includes("merchant.quote.reply");
+    hasPermission(access, "merchant.quote.reply");
   const canReplyAppointment =
-    !permissions ||
-    permissions.includes("merchant.quote.reply") ||
-    permissions.includes("merchant.clearance.edit");
+    hasAnyPermission(access, ["merchant.quote.reply", "merchant.clearance.edit"]);
 
   const counts = {
     WAIT: quotes.filter((quote) => quote.status === "待回复").length,

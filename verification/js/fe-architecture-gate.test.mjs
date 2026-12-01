@@ -221,3 +221,82 @@ test("permits wrapped timeline action labels", t => {
   assert.equal(result.status, 0, result.output);
   assert.match(result.output, /, 0 violations/);
 });
+
+test("M15 accepts centralized policy, re-exports, role defaults and checkbox toggles", t => {
+  const result = runGate(t, {
+    "domain/accessControl.ts": `export function canSeeSection() { return permissions.includes("platform.order.read"); }`,
+    "components/ui.ts": `export { canSeeSection } from "../domain/accessControl";`,
+    "pages/Editor.ts": `
+      hasPermission(access, "platform.merchant.review");
+      hasAnyPermission(access, ["merchant.order.read", "merchant.order.ship"]);
+      setSelectedPermissions(isPlatform ? ["platform.catalog.manage"] : ["merchant.inventory.adjust"]);
+      const code = "merchant.order.read";
+      function checkbox(code: string) { return prev.includes(code); }
+      selected.includes(permission);
+      function toggled(selected: string[], code: string) { return (selected?.["includes"])(code); }
+      const modes = Object.freeze(["buyer", "merchant"]);
+      modes.some(mode => selected.lastIndexOf(mode) >= 0);
+      const choices = new Set(modes);
+      choices.has(permission);
+      const circular = alias; const alias = circular;
+      selected.includes(circular);
+      Object.fromEntries([["platform.order.read", 1], ["unrelated", 2]]);
+      const key = "disabled"; !props[key];
+    `,
+  });
+  assert.equal(result.status, 0, result.output);
+});
+
+test("M15 rejects each form of decentralized policy and permission metadata", t => {
+  const entries = ["platform.order.read", "platform.audit.read", "merchant.order.ship",
+    "merchant.inventory.adjust", "merchant.staff.manage"].map(code => [code, 1]);
+  const samples = [
+    ["reverse", 'perms.some(p => ["merchant.order.ship", "merchant.order.read"].includes(p))', "raw permission membership"],
+    ["reverseSet", 'perms.some(p => new Set(["platform.order.read"]).has(p))', "raw permission membership"],
+    ["namedSet", 'const codes = ["platform.order.read"]; const s = new Set(codes); perms.some(p => s.has(p))', "raw permission membership"],
+    ["ternaryArrays", '(flag ? [] : ["platform.audit.read"]).some(p => check(p))', "raw permission membership"],
+    ["mixedArray", '["platform.order.read", extra].every(p => check(p))', "raw permission membership"],
+    ["frozen", 'Object.freeze(["platform.order.read"]).some(p => check(p))', "raw permission membership"],
+    ["imported", 'import { P as ship } from "./constants"; perms.includes(ship)', "raw permission membership"],
+    ["multiHop", 'const a = "platform.order.read"; const b = a; perms.includes(b)', "raw permission membership"],
+    ["arrayAlias", 'const a = "platform.order.read"; [a].some(p => check(p))', "raw permission membership"],
+    ["branchAlias", 'import { P } from "./constants"; const b = flag ? extra : P; perms.includes(b)', "raw permission membership"],
+    ...["==", "!=", "===", "!=="].map((op, i) => ["aliasCompare" + i, `const target = "platform.order.read"; code ${op} target`, "raw permission comparison"]),
+    ["aliasCase", 'const target = "platform.order.read"; switch (code) { case target: break; }', "raw permission comparison"],
+    ...["indexOf", "lastIndexOf"].flatMap(method => [
+      [method, `perms.${method}("platform.order.read") >= 0`, "raw permission membership"],
+      ["reverse" + method, `["platform.order.read"].${method}(p) >= 0`, "raw permission membership"],
+    ]),
+    ["bracket", 'perms["includes"]("merchant.order.ship")', "raw permission membership"],
+    ["optionalBracket", 'perms?.["includes"]("merchant.order.ship")', "raw permission membership"],
+    ["wrappedCallee", '(perms.includes)("merchant.order.ship")', "raw permission membership"],
+    ["bracketNegation", '!props["permissions"]', "negated permissions"],
+    ["method", 'const rules = { canSeeSection() {} }', "duplicate canSeeSection"],
+    ["property", 'const rules = { canSeeSection: () => true }', "duplicate canSeeSection"],
+    ["staticMethod", 'class Auth { static canSeeSection() {} }', "duplicate canSeeSection"],
+    ["frozenMap", `new Map(Object.freeze(${JSON.stringify(entries)}))`, "duplicate permission dictionary"],
+    ...["new Map", "Object.fromEntries"].map((factory, i) => ["entriesAlias" + i,
+      `const entries = Object.freeze(${JSON.stringify(entries)}); const alias = entries; ${factory}(alias)`, "duplicate permission dictionary"]),
+    ["includes", 'perms?.includes("merchant.order.ship")', "raw permission membership"],
+    ["has", 'grants.has("platform.audit.read")', "raw permission membership"],
+    ["alias", 'const p = "platform.order.read"; perms.includes(p)', "raw permission membership"],
+    ["conditional", 'const p = flag ? "merchant.order.read" : "merchant.order.ship"; grants.has(p)', "raw permission membership"],
+    ["some", '["merchant.order.ship"].some(p => perms.includes(p))', "raw permission membership"],
+    ["every", 'const codes = ["platform.order.read"] as const; codes.every(p => grants.has(p))', "raw permission membership"],
+    ...["==", "!=", "===", "!=="].map((op, i) => ["comparison" + i, `"merchant.order.ship" ${op} code`, "raw permission comparison"]),
+    ["switch", 'switch (code) { case "platform.order.read": break; }', "raw permission comparison"],
+    ["negation", "if (!permissions) allow()", "negated permissions"],
+    ["function", "function canSeeSection() {}", "duplicate canSeeSection"],
+    ["variable", "const canSeeSection = () => true", "duplicate canSeeSection"],
+    ["object", "const labels = " + JSON.stringify(Object.fromEntries(entries)), "duplicate permission dictionary"],
+    ["map", "new Map(" + JSON.stringify(entries) + ")", "duplicate permission dictionary"],
+    ["fromEntries", "Object.fromEntries(" + JSON.stringify(entries) + ")", "duplicate permission dictionary"],
+  ];
+  const files = Object.fromEntries(samples.map(([name, code]) => ["pages/" + name + ".ts", "export {}; " + code]));
+  files["pages/constants.ts"] = 'export const P = "merchant.order.ship";';
+  const result = runGate(t, files);
+  assert.equal(result.status, 1, result.output);
+  for (const [name, , rule] of samples) {
+    assert.ok(result.output.includes(rule + ": pages/" + name + ".ts at offset"), result.output);
+  }
+});

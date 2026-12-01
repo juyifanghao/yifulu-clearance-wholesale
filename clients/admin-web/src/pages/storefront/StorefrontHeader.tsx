@@ -1,3 +1,4 @@
+import { hasMerchantWorkspace, hasSupplierWorkspace, hasPlatformWorkspace } from "../../domain/accessControl";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { LiveUser, Workspace } from "../../types";
 import type {
@@ -104,7 +105,7 @@ export function StorefrontHeader({
   const [historyOpen, setHistoryOpen] = useState(false);
   const searchWrapRef = useRef<HTMLDivElement | null>(null);
 
-  const hasMerchant = Boolean(user && (user.merchants?.length ?? 0) > 0);
+  const hasMerchant = hasMerchantWorkspace(user);
   const merchantRejected = Boolean(
     hasMerchant && user?.merchants[0]?.state === "REJECTED",
   );
@@ -113,12 +114,8 @@ export function StorefrontHeader({
       user?.merchants[0]?.state !== "ACTIVE" &&
       user?.merchants[0]?.state !== "REJECTED",
   );
-  const hasSupplier = Boolean(user && (user.suppliers?.length ?? 0) > 0);
-  const hasPlatform = Boolean(
-    user &&
-      ((user.platformRoles?.length ?? 0) > 0 ||
-        (user.permissions?.length ?? 0) > 0),
-  );
+  const hasSupplier = hasSupplierWorkspace(user);
+  const hasPlatform = hasPlatformWorkspace(user);
 
   useEffect(() => {
     if (!historyOpen) return;

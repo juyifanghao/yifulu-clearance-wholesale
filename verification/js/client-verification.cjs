@@ -1790,8 +1790,8 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
     "C033",
     "管理端平台权限门禁、职责分离负向错误映射完整且平台页面无CSP内联样式违规",
     () => {
-      const uiSrc = fs.readFileSync(
-        path.join(root, "clients/admin-web/src/components/ui.tsx"),
+      const accessSrc = fs.readFileSync(
+        path.join(root, "clients/admin-web/src/domain/accessControl.ts"),
         "utf8",
       );
       const apiSrc = fs.readFileSync(
@@ -1799,7 +1799,7 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
         "utf8",
       );
       assert(
-        uiSrc.includes(
+        accessSrc.includes(
           'finance: ["platform.payment.verify", "platform.reconciliation.read"]',
         ),
         "finance section must be gated by platform.payment.verify / platform.reconciliation.read",

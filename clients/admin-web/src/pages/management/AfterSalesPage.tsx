@@ -1,3 +1,4 @@
+import { type AccessContext, ANONYMOUS_ACCESS, hasPermission, hasAnyPermission } from "../../domain/accessControl";
 import { useState, type FormEvent } from "react";
 import { LegacyRestockReview } from "../../components/LegacyRestockReview";
 import { HistoricalRefundAttribution } from "../../components/HistoricalRefundAttribution";
@@ -44,7 +45,7 @@ const ARBITRATE_REJECT_PRESETS = [
 export function AfterSalesPage({
   isPlatform,
   items: liveItems,
-  permissions,
+  access = ANONYMOUS_ACCESS,
   liveUserId,
   memberMerchantIds = [],
   hasMoreAfterSales = false,
@@ -56,7 +57,7 @@ export function AfterSalesPage({
 }: {
   isPlatform: boolean;
   items?: AfterSalesItem[];
-  permissions?: string[];
+  access?: AccessContext;
   liveUserId?: string;
   memberMerchantIds?: string[];
   hasMoreAfterSales?: boolean;
@@ -119,10 +120,10 @@ export function AfterSalesPage({
       ];
 
   const canDecide =
-    !permissions || permissions.includes("platform.aftersales.decide");
+    hasPermission(access, "platform.aftersales.decide");
   const canRequestPlatformRefund =
-    !permissions || permissions.includes("platform.payment.verify");
-  const canGoFinance = canSeeSection("platform", "finance", permissions);
+    hasPermission(access, "platform.payment.verify");
+  const canGoFinance = canSeeSection("platform", "finance", access);
 
   const isSelfArbitration = (item: AfterSalesItem) =>
     Boolean(
@@ -521,8 +522,7 @@ export function AfterSalesPage({
               )}
             </dl>
 
-            {api.isLive() && isPlatform && permissions?.some(permission =>
-              permission === "platform.order.read" || permission === "platform.aftersales.decide") && (
+            {api.isLive() && isPlatform && hasAnyPermission(access, ["platform.order.read", "platform.aftersales.decide"]) && (
               <OrderPackages key={activeCase.order} orderId={activeCase.order} />
             )}
             {activeCase.evidenceIds && activeCase.evidenceIds.length > 0 && (

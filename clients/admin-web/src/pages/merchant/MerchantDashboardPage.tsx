@@ -1,3 +1,4 @@
+import { type AccessContext, ANONYMOUS_ACCESS, hasPermission } from "../../domain/accessControl";
 import {
   isOrderAwaitingShipment,
   isOrderCompleted,
@@ -51,7 +52,7 @@ export function MerchantDashboardPage({
   quotes,
   afterSales,
   summary,
-  permissions,
+  access = ANONYMOUS_ACCESS,
   userName,
   merchantName,
   loading = false,
@@ -65,7 +66,7 @@ export function MerchantDashboardPage({
   quotes: Quote[];
   afterSales: AfterSalesItem[];
   summary?: DashboardSummary | null;
-  permissions?: string[];
+  access?: AccessContext;
   userName?: string;
   merchantName?: string;
   loading?: boolean;
@@ -78,18 +79,18 @@ export function MerchantDashboardPage({
   const live = api.isLive();
   const range = live ? (windowValue === "30d" ? 30 : 7) : demoRange;
   const setRange = (days: TrendRange) => live ? onWindowChange?.(days === 30 ? "30d" : "7d") : setDemoRange(days);
-  const showMoney = live ? (!permissions || permissions.includes("merchant.order.read")) && summary?.window === windowValue && summary?.paidByDay != null
-    : !permissions || permissions.includes("merchant.order.read");
+  const showMoney = live ? (hasPermission(access, "merchant.order.read")) && summary?.window === windowValue && summary?.paidByDay != null
+    : hasPermission(access, "merchant.order.read");
   const [refreshedAt, setRefreshedAt] = useState<string>(() =>
     new Date().toLocaleTimeString("zh-CN", {
       hour: "2-digit",
       minute: "2-digit",
     }),
   );
-  const canQuotes = canSeeSection("merchant", "quotes", permissions);
-  const canOrders = canSeeSection("merchant", "orders", permissions);
-  const canAfterSales = canSeeSection("merchant", "aftersales", permissions);
-  const canInventory = canSeeSection("merchant", "inventory", permissions);
+  const canQuotes = canSeeSection("merchant", "quotes", access);
+  const canOrders = canSeeSection("merchant", "orders", access);
+  const canAfterSales = canSeeSection("merchant", "aftersales", access);
+  const canInventory = canSeeSection("merchant", "inventory", access);
   const pendingQuotes = quotes.filter((quote) => quote.status === "待回复");
   const pendingShipments = orders.filter(isOrderAwaitingShipment);
   const pendingAfterSales = afterSales.filter(

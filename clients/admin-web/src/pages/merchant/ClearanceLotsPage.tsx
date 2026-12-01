@@ -1,3 +1,4 @@
+import { type AccessContext, ANONYMOUS_ACCESS, hasPermission, canSeeSection } from "../../domain/accessControl";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type {
   ClearanceLotAssetLine,
@@ -200,27 +201,25 @@ export function ClearanceLotsPage({
   merchantId,
   merchantState,
   products,
-  permissions,
+  access = ANONYMOUS_ACCESS,
   onRefreshProducts,
   onNotify,
 }: {
   merchantId?: string;
   merchantState?: string;
   products: Product[];
-  permissions?: string[];
+  access?: AccessContext;
   onRefreshProducts?: () => Promise<void> | void;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
 }) {
   const effectiveMerchantId =
     merchantId || products[0]?.merchantId || "m-001";
   const canCreate =
-    !permissions || permissions.includes("merchant.clearance.create");
+    hasPermission(access, "merchant.clearance.create");
   const canEdit =
-    !permissions || permissions.includes("merchant.clearance.edit");
+    hasPermission(access, "merchant.clearance.edit");
   const canReadInventory =
-    !permissions ||
-    permissions.includes("merchant.inventory.read") ||
-    permissions.includes("merchant.inventory.adjust");
+    canSeeSection("merchant", "inventory", access);
   const isMerchantActive = !merchantState || merchantState === "ACTIVE";
 
   const [lots, setLots] = useState<ClearanceLotRecord[]>(() =>
@@ -783,7 +782,7 @@ export function ClearanceLotsPage({
           suppliers={suppliers}
           canEdit={canEdit}
           canReadInventory={canReadInventory}
-          onRestock={api.isLive() && isMerchantActive && (!permissions || permissions.includes("merchant.inventory.adjust"))
+          onRestock={api.isLive() && isMerchantActive && (hasPermission(access, "merchant.inventory.adjust"))
             ? async (quantity, reason) => {
                 await adjustMerchantStock({stockId: editingLot.stockId, expectedVersion: editingLot.inventoryVersion,
                   delta: quantity, reason});

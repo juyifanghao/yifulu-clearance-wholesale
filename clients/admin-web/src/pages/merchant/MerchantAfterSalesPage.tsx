@@ -1,3 +1,4 @@
+import { type AccessContext, ANONYMOUS_ACCESS, hasPermission } from "../../domain/accessControl";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ImageLightbox } from "../../components/Overlays";
 import {
@@ -214,21 +215,21 @@ const fallbackMockDetails = (
 export function MerchantAfterSalesPage({
   merchantId,
   fallbackItems,
-  permissions,
+  access = ANONYMOUS_ACCESS,
   onRefreshAfterSales,
   onNotify,
 }: {
   merchantId?: string;
   fallbackItems: AfterSalesItem[];
-  permissions?: string[];
+  access?: AccessContext;
   onRefreshAfterSales?: () => Promise<void> | void;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
 }) {
   const effectiveMerchantId = merchantId || "m-001";
   const canReview =
-    !permissions || permissions.includes("merchant.aftersales.review");
+    hasPermission(access, "merchant.aftersales.review");
   const canRefundRequest =
-    !permissions || permissions.includes("merchant.refund.request");
+    hasPermission(access, "merchant.refund.request");
 
   const [cases, setCases] = useState<MerchantAfterSalesDetail[]>(() =>
     api.isLive() ? [] : fallbackMockDetails(fallbackItems, effectiveMerchantId),

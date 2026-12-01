@@ -1,3 +1,4 @@
+import { type AccessContext, ANONYMOUS_ACCESS, hasPermission, isPlatformAdmin } from "../../domain/accessControl";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../../services/api";
 import type {
@@ -78,7 +79,7 @@ export function SettingsPage({
   isPlatform = false,
   liveUser,
   merchantId,
-  permissions,
+  access = ANONYMOUS_ACCESS,
   merchantName,
   shopInfo,
   onNotify,
@@ -86,7 +87,7 @@ export function SettingsPage({
   isPlatform?: boolean;
   liveUser?: LiveUser | null;
   merchantId?: string;
-  permissions?: string[];
+  access?: AccessContext;
   merchantName?: string;
   shopInfo?: ShopInfo | null;
   onNotify?: (text: string, tone?: ToastMessage["tone"]) => void;
@@ -117,10 +118,8 @@ export function SettingsPage({
   const [piiError, setPiiError] = useState<QueryErrorInfo | null>(null);
 
   const canReadAudit =
-    !permissions || permissions.includes("platform.audit.read");
-  const isAdmin = !api.isLive()
-    ? true
-    : Boolean(liveUser?.platformRoles?.includes("ADMIN"));
+    hasPermission(access, "platform.audit.read");
+  const isAdmin = isPlatformAdmin(access);
 
   const loadHealthStatus = useCallback(async () => {
     if (!isPlatform) return;

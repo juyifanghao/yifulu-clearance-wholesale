@@ -1,3 +1,4 @@
+import { type AccessContext, ANONYMOUS_ACCESS, hasPermission } from "../../domain/accessControl";
 import { useState, type FormEvent } from "react";
 import { api } from "../../services/api";
 import type { Product, ToastMessage } from "../../types";
@@ -23,7 +24,7 @@ const STOCK_REASON_PRESETS = [
 
 export function InventoryPage({
   products,
-  permissions,
+  access = ANONYMOUS_ACCESS,
   hasMoreProducts = false,
   loadingMoreProducts = false,
   onLoadMoreProducts,
@@ -32,7 +33,7 @@ export function InventoryPage({
 }: {
   products: Product[];
   merchantId?: string;
-  permissions?: string[];
+  access?: AccessContext;
   hasMoreProducts?: boolean;
   loadingMoreProducts?: boolean;
   onLoadMoreProducts?: () => void;
@@ -53,7 +54,7 @@ export function InventoryPage({
   const [adjustError, setAdjustError] = useState("");
 
   const canAdjust =
-    !permissions || permissions.includes("merchant.inventory.adjust");
+    hasPermission(access, "merchant.inventory.adjust");
 
   const warningLine = api.isLive() ? 5 : 50;
   const scopedProducts = products.filter(
