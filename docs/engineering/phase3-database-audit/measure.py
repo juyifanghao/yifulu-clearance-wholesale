@@ -159,9 +159,13 @@ def inspect(db, n, samples, process):
     with db.cursor() as c:
         read(c,"ANALYZE TABLE aggregate_snapshot,catalog_projection,unique_claim")
         read(c,"SET SESSION information_schema_stats_expiry=0")
-        names=("aggregate_snapshot","unique_claim","catalog_projection","market_schema_history")
-        result=dict(rows={table:read(c,f"SELECT COUNT(*) FROM {table}")[0][0] for table in names},
-                    table_bytes=read(c,"SELECT table_name,data_length,index_length FROM information_schema.tables WHERE table_schema=DATABASE()"),
+        tables = read(c, "SELECT table_name,data_length,index_length FROM information_schema.tables "
+                         "WHERE table_schema=DATABASE() AND table_type='BASE TABLE' ORDER BY table_name")
+        counts = {}
+        for name, _, _ in tables:
+            identifier = "`" + name.replace("`", "``") + "`"
+            counts[name] = read(c, f"SELECT COUNT(*) FROM {identifier}")[0][0]
+        result=dict(rows=counts, table_bytes=tables,
                     payload_bytes=read(c,"SELECT aggregate_type,MIN(OCTET_LENGTH(payload)),AVG(OCTET_LENGTH(payload)),MAX(OCTET_LENGTH(payload)),SUM(OCTET_LENGTH(payload)) FROM aggregate_snapshot GROUP BY aggregate_type"),
                     plans={})
         for name,sql in queries.items():
