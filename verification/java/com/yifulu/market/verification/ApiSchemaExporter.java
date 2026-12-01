@@ -201,6 +201,7 @@ public final class ApiSchemaExporter {
 
         var envelopeSchema = new LinkedHashMap<String, Object>();
         envelopeSchema.put("type", "object");
+        envelopeSchema.put("additionalProperties", false);
         envelopeSchema.put("required", List.of("requestId", "data"));
         envelopeSchema.put("properties", envelopeProps);
 
@@ -217,7 +218,12 @@ public final class ApiSchemaExporter {
     }
 
     static Map<String, Object> param(String name, String in, boolean required, Map<String, Object> paramSchema) {
-        var doc = ApiDocumentationCatalog.parameter(in, name);
+        return param(null, name, in, required, paramSchema);
+    }
+
+    static Map<String, Object> param(String path, String name, String in, boolean required,
+            Map<String, Object> paramSchema) {
+        var doc = ApiDocumentationCatalog.parameter(path, in, name);
         var m = new LinkedHashMap<String, Object>();
         m.put("name", name);
         m.put("in", in);
@@ -403,7 +409,7 @@ public final class ApiSchemaExporter {
                                             : List.of("view", "scope", "merchantId", "supplierId", "cursor", "state",
                                                     "orderId", "enrich");
                     for (String q : keys)
-                        params.add(param(q, "query", false, Map.of("type", "string")));
+                        params.add(param(path, q, "query", false, Map.of("type", "string")));
                     op.put("parameters", params);
                 }
                 paths.put(path, new LinkedHashMap<>(Map.of("get", op)));
@@ -486,7 +492,7 @@ public final class ApiSchemaExporter {
             rotateKey.put("parameters", List.of(param("supplierId", "path", true, Map.of("type", "string"))));
             paths.put("/api/suppliers/{supplierId}/api-key", new LinkedHashMap<>(Map.of("post", rotateKey)));
             var supApiShip = operation(schema(ScalarRequests.SupplierApiShip.class), false);
-            supApiShip.put("security", List.of());
+            supApiShip.put("security", List.of(Map.of("supplierIdHeader", List.of(), "supplierApiKey", List.of())));
             supApiShip.put("parameters", List.of(
                     param("X-Supplier-Id", "header", true, Map.of("type", "string")),
                     param("X-Supplier-Key", "header", true, Map.of("type", "string"))));
@@ -573,13 +579,25 @@ public final class ApiSchemaExporter {
         doc.put("security", List.of(Map.of("bearerAuth", List.of())));
         doc.put("tags", ApiDocumentationCatalog.openApiTags());
         doc.put("paths", paths);
+        var securitySchemes = new LinkedHashMap<String, Object>();
+        securitySchemes.put("bearerAuth", Map.of(
+                "type", "http",
+                "scheme", "bearer",
+                "description",
+                "登录后获取的会话令牌：`Authorization: Bearer <token>`；操作人身份严格由服务端会话解析，绝不采信请求体中的用户或租户伪造字段。"));
+        securitySchemes.put("supplierIdHeader", Map.of(
+                "type", "apiKey",
+                "in", "header",
+                "name", "X-Supplier-Id",
+                "description", "供应商开放接口调用方标识，需与 `X-Supplier-Key` 所属合作供应商一致。"));
+        securitySchemes.put("supplierApiKey", Map.of(
+                "type", "apiKey",
+                "in", "header",
+                "name", "X-Supplier-Key",
+                "description", "供应商开放接口 API 密钥，经服务端哈希校验后仅授予该供应商的代发发货作用域。"));
         doc.put("components", Map.of(
                 "schemas", definitions,
-                "securitySchemes", Map.of("bearerAuth", Map.of(
-                        "type", "http",
-                        "scheme", "bearer",
-                        "description",
-                        "登录后获取的会话令牌：`Authorization: Bearer <token>`；操作人身份严格由服务端会话解析，绝不采信请求体中的用户或租户伪造字段。"))));
+                "securitySchemes", securitySchemes));
 
         Files.createDirectories(out.toAbsolutePath().getParent());
         var json = new RecordJsonCodec();

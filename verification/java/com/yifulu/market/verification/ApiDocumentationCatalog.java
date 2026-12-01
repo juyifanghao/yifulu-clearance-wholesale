@@ -132,6 +132,16 @@ public final class ApiDocumentationCatalog {
     }
 
     public static ParamDoc parameter(String location, String name) {
+        return parameter(null, location, name);
+    }
+
+    public static ParamDoc parameter(String path, String location, String name) {
+        if (path != null && !path.isBlank()) {
+            ParamDoc scoped = PARAMETERS.get(path + ":" + location + ":" + name);
+            if (scoped != null) {
+                return scoped;
+            }
+        }
         String key = location + ":" + name;
         ParamDoc doc = PARAMETERS.get(key);
         if (doc == null) {
@@ -474,7 +484,11 @@ public final class ApiDocumentationCatalog {
 
         PARAMETERS.put("query:batchLimit", new ParamDoc("单批在线 CAS 重加密的最大记录条数（正整数，省略时采用服务端安全默认批次）。", 100));
         PARAMETERS.put("query:category", new ParamDoc("商品类目编码过滤（如 `APPAREL`、`ELECTRONICS`）。", "APPAREL"));
-        PARAMETERS.put("query:cursor", new ParamDoc("上一页返回的 `nextCursor` 复合分页游标；首页查询省略。", "1764489600000:ord_001"));
+        PARAMETERS.put("/api/catalog:query:cursor",
+                new ParamDoc("上一页返回的 `nextCursor`（公开目录挂牌 ID 游标，按 `Listing.id` 稳定翻页）；首页查询省略。", "lst_ws_001"));
+        PARAMETERS.put("query:cursor",
+                new ParamDoc("上一页返回的 `nextCursor` 不透明分页游标（按更新时间倒序视图为 `updatedAtMillis:id` 复合游标，其余视图为聚合 ID）；首页查询省略。",
+                        "1764489600000:ord_001"));
         PARAMETERS.put("query:enrich",
                 new ParamDoc("传 `true` 时在单次只读事务内批量附带关联摘要（如商品详情、库存、店铺或订单摘要），消除列表 N+1 查询。", "true"));
         PARAMETERS.put("query:format",
