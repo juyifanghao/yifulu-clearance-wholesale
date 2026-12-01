@@ -196,7 +196,8 @@ public final class CatalogQueryService {
                         continue;
                     var offer = offers.get(siblingListing.targetId());
                     var stock = stocks.get(siblingListing.stockId());
-                    if (offer == null || stock == null)
+                    if (offer == null || stock == null || !"PUBLISHED".equals(siblingListing.state())
+                            || siblingListing.contentVersion() != offer.version())
                         continue;
                     if (!merchant.categories().contains(offer.category())
                             || !caseSupport.categoryAllowed(tx, offer.category(), "WHOLESALE")
@@ -273,12 +274,12 @@ public final class CatalogQueryService {
 
     private Map<String, Object> publicView(ReadRepository tx, Listing listing,
             List<LegacyAvailability> legacyAvailability) {
-        if (!caseSupport.settings.isSceneEnabled(listing.scene())) {
+        if (!"PUBLISHED".equals(listing.state()) || !caseSupport.settings.isSceneEnabled(listing.scene())) {
             return null;
         }
         var stock = tx.get(InventoryItem.class, listing.stockId());
         var merchant = tx.get(Merchant.class, listing.merchantId());
-        if (!caseSupport.settings.isSellerTypeAllowed(merchant.sellerType())) {
+        if (!"ACTIVE".equals(merchant.state()) || !caseSupport.settings.isSellerTypeAllowed(merchant.sellerType())) {
             return null;
         }
         var result = new LinkedHashMap<String, Object>();
@@ -297,7 +298,7 @@ public final class CatalogQueryService {
                 stock.available() > 0 ? "AVAILABLE" : stock.reserved() > 0 ? "RESERVED" : "SOLD_OUT");
         if (listing.scene().equals("CLEARANCE")) {
             var lot = tx.get(ClearanceLot.class, listing.targetId());
-            if (!caseSupport.now().isBefore(lot.expiresAt())
+            if (listing.contentVersion() != lot.version() || !caseSupport.now().isBefore(lot.expiresAt())
                     || !merchant.categories().contains(lot.category())
                     || !caseSupport.categoryAllowed(tx, lot.category(), "CLEARANCE")
                     || !dropshipSupplierActive(tx, listing.merchantId(), lot.fulfillmentMode(), lot.supplierId())) {
@@ -326,7 +327,7 @@ public final class CatalogQueryService {
             result.put("expiresAt", lot.expiresAt());
         } else {
             var offer = tx.get(WholesaleOffer.class, listing.targetId());
-            if (!merchant.categories().contains(offer.category())
+            if (listing.contentVersion() != offer.version() || !merchant.categories().contains(offer.category())
                     || !caseSupport.categoryAllowed(tx, offer.category(), "WHOLESALE")
                     || !dropshipSupplierActive(tx, listing.merchantId(), offer.fulfillmentMode(), offer.supplierId())) {
                 return null;

@@ -93,6 +93,12 @@
         <version>3.6.0</version>
         <executions>
           <execution>
+            <id>flyway-migrations</id>
+            <phase>generate-sources</phase>
+            <goals><goal>add-source</goal></goals>
+            <configuration><sources><source>src/main/flyway</source></sources></configuration>
+          </execution>
+          <execution>
             <id>verification-sources</id>
             <phase>generate-test-sources</phase>
             <goals>

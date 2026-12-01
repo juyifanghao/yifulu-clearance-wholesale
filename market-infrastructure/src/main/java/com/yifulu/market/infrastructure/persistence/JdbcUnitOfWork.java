@@ -18,6 +18,7 @@ public final class JdbcUnitOfWork implements CatalogUnitOfWork {
     private final JdbcSnapshotMapper snapshots;
     private final JdbcKeyRotation rotation;
     private final AutoCloseable closer;
+    private volatile boolean catalogReady;
     public JdbcUnitOfWork(ConnectionFactory factory, Codec codec) {
         this(factory, codec, AggregateEnvelopeCipher.defaultDevCipher(codec), null);
     }
@@ -45,36 +46,88 @@ public final class JdbcUnitOfWork implements CatalogUnitOfWork {
     public JdbcUnitOfWork(String url, String username, String password, Codec codec, AggregateEnvelopeCipher cipher) {
         this(() -> DriverManager.getConnection(url, username, password), codec, cipher, null);
     }
+    /** Complete pending manual-SQL backfill before an application accepts requests. */
+    public void prepareCatalog() {
+        try (var connection = factory.open()) {
+            ensureCatalogReady(connection);
+        } catch (SQLException e) {
+            throw sqlError(e);
+        }
+    }
+    private void ensureCatalogReady(Connection connection) throws SQLException {
+        if (!catalogReady) {
+            CatalogProjectionRebuild.ensureReady(connection, snapshots);
+            catalogReady = true;
+        }
+    }
     private static final int MAX_DEADLOCK_RETRIES = 3;
     @Override
     public <T> T transact(Function<Repository, T> work) {
         for (int attempt = 1;; attempt++) {
-            try (var connection = factory.open()) {
+            boolean retryDeadlock = false;
+            boolean committed = false;
+            try (var connection = openWriteConnection()) {
+                ensureCatalogReady(connection);
                 connection.setAutoCommit(false);
                 connection.setReadOnly(false);
                 connection.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
+                T result;
                 try {
-                    T result = work.apply(new JdbcRepository(connection, snapshots, true));
-                    connection.commit();
-                    return result;
+                    result = work.apply(new JdbcRepository(connection, snapshots, true));
                 } catch (RuntimeException | Error transactionFailure) {
-                    try {
-                        connection.rollback();
-                    } catch (SQLException rollback) {
-                        transactionFailure.addSuppressed(rollback);
-                    }
-                    if (isDeadlockConflict(transactionFailure) && attempt < MAX_DEADLOCK_RETRIES
-                            && backoffDeadlock(attempt)) {
-                        continue;
-                    }
+                    rollback(connection, transactionFailure);
+                    retryDeadlock = isDeadlockConflict(transactionFailure);
                     throw transactionFailure;
                 }
-            } catch (SQLException e) {
-                if (e.getErrorCode() == 1213 && attempt < MAX_DEADLOCK_RETRIES && backoffDeadlock(attempt)) {
-                    continue;
+                try {
+                    connection.commit();
+                } catch (SQLException e) {
+                    // A lost acknowledgement can follow a durable commit. Never replay this callback.
+                    retryDeadlock = e.getErrorCode() == 1213;
+                    RuntimeException failure = retryDeadlock || "40000".equals(e.getSQLState())
+                            || "40001".equals(e.getSQLState())
+                                    ? sqlError(e)
+                                    : new IllegalStateException("Database commit outcome unknown", e);
+                    rollback(connection, failure);
+                    throw failure;
                 }
-                throw sqlError(e);
+                committed = true;
+                return result;
+            } catch (SQLException e) {
+                if (committed)
+                    throw new IllegalStateException("Database committed; connection close failed", e);
+                throw sqlError(e, attempt);
+            } catch (RuntimeException failure) {
+                int cleanupFailures = recordTransactionExit(failure, attempt);
+                // The lease has been returned here. A close/rollback failure also ends automatic retries.
+                if (!retryDeadlock || cleanupFailures != 0 || attempt >= MAX_DEADLOCK_RETRIES
+                        || !backoffDeadlock(attempt))
+                    throw failure;
             }
+        }
+    }
+    private static int recordTransactionExit(RuntimeException failure, int attempt) {
+        // Resource close can suppress on the driver cause; rollback and lease return can suppress on the wrapper.
+        int cleanupFailures = 0;
+        var seen = Collections.newSetFromMap(new IdentityHashMap<Throwable, Boolean>());
+        for (Throwable current = failure; current != null && seen.add(current); current = current.getCause())
+            cleanupFailures += current.getSuppressed().length;
+        if (failure instanceof DatabaseRetryableConflict conflict)
+            conflict.recordTransactionExit(attempt, cleanupFailures);
+        return cleanupFailures;
+    }
+    private static void rollback(Connection connection, Throwable failure) {
+        try {
+            connection.rollback();
+        } catch (SQLException cleanup) {
+            failure.addSuppressed(cleanup);
+        }
+    }
+    private Connection openWriteConnection() {
+        try {
+            return factory.open();
+        } catch (SQLException e) {
+            throw new IllegalStateException("Database write connection acquisition failed", e);
         }
     }
     private static boolean isDeadlockConflict(Throwable t) {
@@ -97,7 +150,17 @@ public final class JdbcUnitOfWork implements CatalogUnitOfWork {
     }
     @Override
     public <T> T readCatalog(Function<CatalogReadRepository, T> work) {
+        return read(work, true);
+    }
+    @Override
+    public <T> T readOnly(Function<ReadRepository, T> work) {
+        // Snapshot-only verification can inspect an older backup without migrating it.
+        return read(work::apply, false);
+    }
+    private <T> T read(Function<CatalogReadRepository, T> work, boolean catalog) {
         try (var connection = factory.open()) {
+            if (catalog)
+                ensureCatalogReady(connection);
             connection.setAutoCommit(false);
             connection.setReadOnly(true);
             connection.setTransactionIsolation(Connection.TRANSACTION_REPEATABLE_READ);
@@ -118,6 +181,9 @@ public final class JdbcUnitOfWork implements CatalogUnitOfWork {
                 } catch (SQLException ignored) {
                 }
             }
+        } catch (DatabaseRetryableConflict conflict) {
+            recordTransactionExit(conflict, 1);
+            throw conflict;
         } catch (SQLException e) {
             throw sqlError(e);
         }
@@ -152,14 +218,24 @@ public final class JdbcUnitOfWork implements CatalogUnitOfWork {
             }
     }
     static RuntimeException sqlError(SQLException sqlException) {
+        return sqlError(sqlException, 1);
+    }
+    private static RuntimeException sqlError(SQLException sqlException, int attempt) {
         if (sqlException.getSQLState() != null && sqlException.getSQLState().startsWith("23"))
-            return new BusinessException("DATABASE_CONSTRAINT_CONFLICT");
+            return constraintConflict("DATABASE_CONSTRAINT_CONFLICT", sqlException);
         if (sqlException.getErrorCode() == 1213 || sqlException.getErrorCode() == 1205) {
-            var ex = new BusinessException("DATABASE_RETRYABLE_CONFLICT");
-            ex.initCause(sqlException);
-            return ex;
+            var conflict = new DatabaseRetryableConflict(sqlException);
+            recordTransactionExit(conflict, attempt);
+            return conflict;
         }
         return new IllegalStateException(
                 "Database operation failed; check server-side SQLState " + sqlException.getSQLState(), sqlException);
+    }
+    static BusinessException constraintConflict(String code, SQLException failure) {
+        var conflict = new BusinessException(code);
+        // Duplicate-key diagnostics may contain the claim value. Retain only the driver classification.
+        conflict.initCause(
+                new SQLException("Database constraint violation", failure.getSQLState(), failure.getErrorCode()));
+        return conflict;
     }
 }
