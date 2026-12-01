@@ -87,6 +87,25 @@ public final class MySqlVerification {
                 return null;
             }));
         });
+        check("non_duplicate_claim_constraint_rolls_back_without_owner_conflict", () -> {
+            String marker = prefix + "_rollback_marker";
+            try {
+                db.transact(tx -> {
+                    tx.claim("it", marker, "owner");
+                    tx.claim("it", prefix + "_invalid_owner", null);
+                    return null;
+                });
+                throw new AssertionError("NULL owner must fail");
+            } catch (BusinessException error) {
+                eq(error.code(), "DATABASE_CONSTRAINT_CONFLICT");
+                yes(error.getCause() instanceof java.sql.SQLException);
+                var diagnostic = (java.sql.SQLException) error.getCause();
+                eq(diagnostic.getSQLState(), "23000");
+                eq(diagnostic.getErrorCode(), 1048);
+            }
+            yes(db.readOnly(tx -> tx.claimOwner("it", marker)).isEmpty());
+            yes(db.readOnly(tx -> tx.claimOwner("it", prefix + "_invalid_owner")).isEmpty());
+        });
         check("M006_multiple_connections_last_item", () -> {
             String id = prefix + "race";
             db.transact(tx -> {

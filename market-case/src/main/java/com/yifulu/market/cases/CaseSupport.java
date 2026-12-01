@@ -147,12 +147,23 @@ public final class CaseSupport {
         } catch (BusinessException ex) {
             if (mayRecover[0] && !ex.code().equals("IDEMPOTENCY_CONFLICT")
                     && !ex.code().equals("IDEMPOTENCY_TYPE_CONFLICT")) {
-                var committed = uow.readOnly(tx -> tx.find(CommandReceipt.class, receipt.id()).map(prior -> {
-                    user(tx, actor);
-                    return authorizedReplay(tx, prior, receipt, type, guard, receiptGuard);
-                }));
-                if (committed.isPresent()) {
-                    return committed.get();
+                try {
+                    var committed = uow.readOnly(tx -> tx.find(CommandReceipt.class, receipt.id()).map(prior -> {
+                        user(tx, actor);
+                        return authorizedReplay(tx, prior, receipt, type, guard, receiptGuard);
+                    }));
+                    if (committed.isPresent())
+                        return committed.get();
+                } catch (RuntimeException recoveryFailure) {
+                    if (!(ex instanceof DatabaseRetryableConflict) || ex == recoveryFailure)
+                        throw recoveryFailure;
+                    // A committed receipt still requires current authorization and a matching fingerprint.
+                    if (recoveryFailure instanceof BusinessException
+                            && !(recoveryFailure instanceof DatabaseRetryableConflict)) {
+                        recoveryFailure.addSuppressed(ex);
+                        throw recoveryFailure;
+                    }
+                    ex.addSuppressed(recoveryFailure);
                 }
             }
             throw ex;
