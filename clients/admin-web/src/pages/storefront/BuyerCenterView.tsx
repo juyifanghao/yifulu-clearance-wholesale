@@ -1,7 +1,15 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 import { InvoiceHistory } from "../../components/InvoiceHistory";
 import { QueryErrorBanner } from "../../components/ui";
 import { copyTextToClipboard } from "../../utils/clipboard";
+import { isAbortError } from "../merchant/merchantApi";
 import {
   classifyQueryError,
   useRequestEpoch,
@@ -140,7 +148,10 @@ export function BuyerCenterView({
   onDataChanged?: () => void;
   onNotify: (text: string, tone?: "success" | "info" | "warning") => void;
 }) {
-  const { nextEpoch, isCurrent } = useRequestEpoch(userId ?? "buyer-center");
+  const { nextEpoch, branchRequest, isCurrent } = useRequestEpoch(
+    `${userId ?? "buyer-center"}:${activeTab}`,
+  );
+  const loadedTabsRef = useRef<Set<BuyerCenterTab>>(new Set());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [ordersError, setOrdersError] = useState<QueryErrorInfo | null>(null);
@@ -164,6 +175,20 @@ export function BuyerCenterView({
   const [afterSales, setAfterSales] = useState<BuyerAfterSales[]>([]);
   const [profiles, setProfiles] = useState<InvoiceProfileItem[]>([]);
   const [invoices, setInvoices] = useState<InvoiceRequestItem[]>([]);
+  const [nextCursors, setNextCursors] = useState<{
+    orders: string | null;
+    quotes: string | null;
+    appointments: string | null;
+    aftersales: string | null;
+    invoices: string | null;
+  }>({
+    orders: null,
+    quotes: null,
+    appointments: null,
+    aftersales: null,
+    invoices: null,
+  });
+  const [loadingMoreKind, setLoadingMoreKind] = useState<string | null>(null);
   const [shopsById, setShopsById] = useState<Record<string, ShopDetail>>({});
   const [pickupCodes, setPickupCodes] = useState<Record<string, string>>({});
 
@@ -221,119 +246,17 @@ export function BuyerCenterView({
   const [invProfileError, setInvProfileError] = useState("");
   const [invProfileBusy, setInvProfileBusy] = useState(false);
 
-  const loadAll = useCallback(async () => {
-    const { epoch } = nextEpoch();
-    setLoading(true);
-    setPickupCodes({});
-    setError("");
-    try {
-      const [
-        ordRes,
-        shipRes,
-        payRes,
-        vouRes,
-        quoRes,
-        aptRes,
-        afRes,
-        profRes,
-        invRes,
-      ] = await Promise.allSettled([
-        storefrontApi.loadBuyerOrders(),
-        storefrontApi.loadBuyerShipments(),
-        storefrontApi.loadBuyerPayments(),
-        storefrontApi.loadBuyerVouchers(),
-        storefrontApi.loadBuyerQuotes(),
-        storefrontApi.loadBuyerAppointments(),
-        storefrontApi.loadBuyerAfterSales(),
-        storefrontApi.loadInvoiceProfiles(),
-        storefrontApi.loadBuyerInvoices(),
-      ]);
-
-      if (!isCurrent(epoch)) return;
-
-      if (ordRes.status === "fulfilled") {
-        setOrders(ordRes.value);
-        setOrdersError(null);
-      } else {
-        setOrdersError(
-          classifyQueryError(ordRes.reason, "采购订单加载失败，请稍后重试"),
-        );
-      }
-
-      if (shipRes.status === "fulfilled") {
-        setShipments(shipRes.value);
-      }
-      if (payRes.status === "fulfilled") {
-        setPayments(payRes.value);
-      }
-      if (vouRes.status === "fulfilled") {
-        setVouchers(vouRes.value);
-      }
-
-      if (quoRes.status === "fulfilled") {
-        setQuotes(quoRes.value);
-        setQuotesError(null);
-      } else {
-        setQuotesError(
-          classifyQueryError(quoRes.reason, "清仓议价单加载失败，请稍后重试"),
-        );
-      }
-
-      if (aptRes.status === "fulfilled") {
-        setAppointments(aptRes.value);
-        setAppointmentsError(null);
-      } else {
-        setAppointmentsError(
-          classifyQueryError(aptRes.reason, "预约看货记录加载失败，请稍后重试"),
-        );
-      }
-
-      if (afRes.status === "fulfilled") {
-        setAfterSales(afRes.value);
-        setAfterSalesError(null);
-      } else {
-        setAfterSalesError(
-          classifyQueryError(afRes.reason, "售后与退款单加载失败，请稍后重试"),
-        );
-      }
-
-      if (profRes.status === "fulfilled") {
-        setProfiles(profRes.value);
-        setProfilesError(null);
-      } else {
-        setProfilesError(
-          classifyQueryError(profRes.reason, "开票抬头加载失败，请稍后重试"),
-        );
-      }
-
-      if (invRes.status === "fulfilled") {
-        setInvoices(invRes.value);
-        setInvoicesError(null);
-      } else {
-        setInvoicesError(
-          classifyQueryError(invRes.reason, "开票记录加载失败，请稍后重试"),
-        );
-      }
-
-      const loadedOrders = ordRes.status === "fulfilled" ? ordRes.value : [];
-      const loadedShipments =
-        shipRes.status === "fulfilled" ? shipRes.value : [];
-      const loadedQuotes = quoRes.status === "fulfilled" ? quoRes.value : [];
-      const loadedApts = aptRes.status === "fulfilled" ? aptRes.value : [];
-      const loadedAf = afRes.status === "fulfilled" ? afRes.value : [];
-
-      const merchantIds = Array.from(
-        new Set([
-          ...loadedOrders.map((o) => o.merchantId),
-          ...loadedQuotes.map((q) => q.merchantId),
-          ...loadedApts.map((a) => a.merchantId),
-          ...loadedAf.map((a) => a.merchantId),
-        ]),
-      ).filter(Boolean);
-
-      if (merchantIds.length > 0) {
+  const hydrateLinkedMetadata = useCallback(
+    async (
+      epoch: number,
+      merchantIds: string[],
+      lotIds: string[],
+      loadedShipments: BuyerShipment[],
+    ) => {
+      const uniqueMerchants = Array.from(new Set(merchantIds)).filter(Boolean);
+      if (uniqueMerchants.length > 0) {
         const shopEntries = await Promise.allSettled(
-          merchantIds.map(
+          uniqueMerchants.map(
             async (id) => [id, await storefrontApi.loadShop(id)] as const,
           ),
         );
@@ -347,14 +270,9 @@ export function BuyerCenterView({
         setShopsById((prev) => ({ ...prev, ...map }));
       }
 
-      const lotIds = Array.from(
-        new Set([
-          ...loadedQuotes.map((q) => q.lotId),
-          ...loadedApts.map((a) => a.lotId),
-        ]),
-      ).filter(Boolean);
-      if (lotIds.length > 0) {
-        await storefrontApi.ensureListingImages(lotIds);
+      const uniqueLots = Array.from(new Set(lotIds)).filter(Boolean);
+      if (uniqueLots.length > 0) {
+        await storefrontApi.ensureListingImages(uniqueLots);
         if (!isCurrent(epoch)) return;
       }
 
@@ -375,21 +293,296 @@ export function BuyerCenterView({
             codeMap[entry.value[0]] = entry.value[1];
           }
         }
-        setPickupCodes(codeMap);
+        setPickupCodes((prev) => ({ ...prev, ...codeMap }));
       }
-    } catch (cause) {
-      if (!isCurrent(epoch)) return;
-      setError(translateStorefrontError(cause, "采购单据加载失败"));
-    } finally {
-      if (isCurrent(epoch)) {
+    },
+    [isCurrent],
+  );
+
+  const loadTab = useCallback(
+    async (targetTab: BuyerCenterTab, force = false) => {
+      if (!force && loadedTabsRef.current.has(targetTab)) {
         setLoading(false);
+        return;
       }
-    }
-  }, [isCurrent, nextEpoch]);
+      const { epoch, signal } = nextEpoch();
+      setLoading(true);
+      setLoadingMoreKind(null);
+      setError("");
+      try {
+        if (targetTab === "orders") {
+          setPickupCodes({});
+          const [ordRes, shipRes, payRes, vouRes, invRes] =
+            await Promise.allSettled([
+              storefrontApi.loadBuyerOrdersPage({ signal }),
+              storefrontApi.loadBuyerShipmentsPage({ signal }),
+              storefrontApi.loadBuyerPaymentsPage({ signal }),
+              storefrontApi.loadBuyerVouchersPage({ signal }),
+              storefrontApi.loadBuyerInvoicesPage({ signal }),
+            ]);
+          if (!isCurrent(epoch)) return;
+
+          if (ordRes.status === "fulfilled") {
+            setOrders(ordRes.value.items);
+            setNextCursors((prev) => ({ ...prev, orders: ordRes.value.nextCursor }));
+            setOrdersError(null);
+          } else {
+            setOrdersError(
+              classifyQueryError(ordRes.reason, "采购订单加载失败，请稍后重试"),
+            );
+          }
+          if (shipRes.status === "fulfilled") setShipments(shipRes.value.items);
+          if (payRes.status === "fulfilled") setPayments(payRes.value.items);
+          if (vouRes.status === "fulfilled") setVouchers(vouRes.value.items);
+          if (invRes.status === "fulfilled") {
+            setInvoices(invRes.value.items);
+            setNextCursors((prev) => ({ ...prev, invoices: invRes.value.nextCursor }));
+            setInvoicesError(null);
+          }
+
+          loadedTabsRef.current.add("orders");
+          await hydrateLinkedMetadata(
+            epoch,
+            ordRes.status === "fulfilled"
+              ? ordRes.value.items.map((o) => o.merchantId)
+              : [],
+            [],
+            shipRes.status === "fulfilled" ? shipRes.value.items : [],
+          );
+        } else if (targetTab === "quotes") {
+          const [quoRes, aptRes] = await Promise.allSettled([
+            storefrontApi.loadBuyerQuotesPage({ signal }),
+            storefrontApi.loadBuyerAppointmentsPage({ signal }),
+          ]);
+          if (!isCurrent(epoch)) return;
+
+          if (quoRes.status === "fulfilled") {
+            setQuotes(quoRes.value.items);
+            setNextCursors((prev) => ({ ...prev, quotes: quoRes.value.nextCursor }));
+            setQuotesError(null);
+          } else {
+            setQuotesError(
+              classifyQueryError(quoRes.reason, "清仓议价单加载失败，请稍后重试"),
+            );
+          }
+          if (aptRes.status === "fulfilled") {
+            setAppointments(aptRes.value.items);
+            setNextCursors((prev) => ({
+              ...prev,
+              appointments: aptRes.value.nextCursor,
+            }));
+            setAppointmentsError(null);
+          } else {
+            setAppointmentsError(
+              classifyQueryError(aptRes.reason, "预约看货记录加载失败，请稍后重试"),
+            );
+          }
+          loadedTabsRef.current.add("quotes");
+          const loadedQuotes = quoRes.status === "fulfilled" ? quoRes.value.items : [];
+          const loadedApts = aptRes.status === "fulfilled" ? aptRes.value.items : [];
+          await hydrateLinkedMetadata(
+            epoch,
+            [
+              ...loadedQuotes.map((q) => q.merchantId),
+              ...loadedApts.map((a) => a.merchantId),
+            ],
+            [...loadedQuotes.map((q) => q.lotId), ...loadedApts.map((a) => a.lotId)],
+            [],
+          );
+        } else if (targetTab === "aftersales") {
+          const afRes = await storefrontApi.loadBuyerAfterSalesPage({ signal }).then(
+            (value) => ({ status: "fulfilled" as const, value }),
+            (reason) => ({ status: "rejected" as const, reason }),
+          );
+          if (!isCurrent(epoch)) return;
+          if (afRes.status === "fulfilled") {
+            setAfterSales(afRes.value.items);
+            setNextCursors((prev) => ({
+              ...prev,
+              aftersales: afRes.value.nextCursor,
+            }));
+            setAfterSalesError(null);
+            loadedTabsRef.current.add("aftersales");
+            await hydrateLinkedMetadata(
+              epoch,
+              afRes.value.items.map((a) => a.merchantId),
+              [],
+              [],
+            );
+          } else {
+            setAfterSalesError(
+              classifyQueryError(afRes.reason, "售后与退款单加载失败，请稍后重试"),
+            );
+          }
+        } else if (targetTab === "invoices") {
+          const needsOrders = !loadedTabsRef.current.has("orders");
+          const [profRes, invRes, ordRes] = await Promise.allSettled([
+            storefrontApi.loadInvoiceProfilesPage({ signal }),
+            storefrontApi.loadBuyerInvoicesPage({ signal }),
+            needsOrders
+              ? storefrontApi.loadBuyerOrdersPage({ signal })
+              : Promise.resolve(null),
+          ]);
+          if (!isCurrent(epoch)) return;
+          if (profRes.status === "fulfilled") {
+            setProfiles(profRes.value.items);
+            setProfilesError(null);
+          } else {
+            setProfilesError(
+              classifyQueryError(profRes.reason, "开票抬头加载失败，请稍后重试"),
+            );
+          }
+          if (invRes.status === "fulfilled") {
+            setInvoices(invRes.value.items);
+            setNextCursors((prev) => ({
+              ...prev,
+              invoices: invRes.value.nextCursor,
+            }));
+            setInvoicesError(null);
+          } else {
+            setInvoicesError(
+              classifyQueryError(invRes.reason, "开票记录加载失败，请稍后重试"),
+            );
+          }
+          if (ordRes.status === "fulfilled" && ordRes.value) {
+            setOrders(ordRes.value.items);
+            setNextCursors((prev) => ({
+              ...prev,
+              orders: ordRes.value!.nextCursor,
+            }));
+          }
+          loadedTabsRef.current.add("invoices");
+        } else if (targetTab === "addresses") {
+          if (!loadedTabsRef.current.has("orders")) {
+            const ordPage = await storefrontApi
+              .loadBuyerOrdersPage({ signal })
+              .catch(() => null);
+            if (!isCurrent(epoch)) return;
+            if (ordPage) {
+              setOrders(ordPage.items);
+              setNextCursors((prev) => ({ ...prev, orders: ordPage.nextCursor }));
+            }
+          }
+          loadedTabsRef.current.add("addresses");
+        }
+      } catch (cause) {
+        if (isAbortError(cause) || !isCurrent(epoch)) return;
+        setError(translateStorefrontError(cause, "采购单据加载失败"));
+      } finally {
+        if (isCurrent(epoch)) {
+          setLoading(false);
+        }
+      }
+    },
+    [hydrateLinkedMetadata, isCurrent, nextEpoch],
+  );
+
+  const loadAll = useCallback(
+    () => loadTab(activeTab, true),
+    [activeTab, loadTab],
+  );
 
   useEffect(() => {
-    void loadAll();
-  }, [loadAll]);
+    loadedTabsRef.current.clear();
+  }, [userId]);
+
+  useEffect(() => {
+    void loadTab(activeTab, false);
+  }, [activeTab, loadTab]);
+
+  const handleLoadMore = useCallback(
+    async (
+      kind: "orders" | "quotes" | "appointments" | "aftersales" | "invoices",
+    ) => {
+      const cursor = nextCursors[kind];
+      if (!cursor || loadingMoreKind) return;
+      const { epoch, signal, finish } = branchRequest();
+      setLoadingMoreKind(kind);
+      try {
+        if (kind === "orders") {
+          const page = await storefrontApi.loadBuyerOrdersPage({ cursor, signal });
+          if (!isCurrent(epoch)) return;
+          setOrders((prev) => {
+            const seen = new Set(prev.map((x) => x.id));
+            return [...prev, ...page.items.filter((x) => !seen.has(x.id))];
+          });
+          setNextCursors((prev) => ({ ...prev, orders: page.nextCursor }));
+          await hydrateLinkedMetadata(
+            epoch,
+            page.items.map((o) => o.merchantId),
+            [],
+            [],
+          );
+        } else if (kind === "quotes") {
+          const page = await storefrontApi.loadBuyerQuotesPage({ cursor, signal });
+          if (!isCurrent(epoch)) return;
+          setQuotes((prev) => {
+            const seen = new Set(prev.map((x) => x.id));
+            return [...prev, ...page.items.filter((x) => !seen.has(x.id))];
+          });
+          setNextCursors((prev) => ({ ...prev, quotes: page.nextCursor }));
+          await hydrateLinkedMetadata(
+            epoch,
+            page.items.map((q) => q.merchantId),
+            page.items.map((q) => q.lotId),
+            [],
+          );
+        } else if (kind === "appointments") {
+          const page = await storefrontApi.loadBuyerAppointmentsPage({
+            cursor,
+            signal,
+          });
+          if (!isCurrent(epoch)) return;
+          setAppointments((prev) => {
+            const seen = new Set(prev.map((x) => x.id));
+            return [...prev, ...page.items.filter((x) => !seen.has(x.id))];
+          });
+          setNextCursors((prev) => ({ ...prev, appointments: page.nextCursor }));
+          await hydrateLinkedMetadata(
+            epoch,
+            page.items.map((a) => a.merchantId),
+            page.items.map((a) => a.lotId),
+            [],
+          );
+        } else if (kind === "aftersales") {
+          const page = await storefrontApi.loadBuyerAfterSalesPage({
+            cursor,
+            signal,
+          });
+          if (!isCurrent(epoch)) return;
+          setAfterSales((prev) => {
+            const seen = new Set(prev.map((x) => x.id));
+            return [...prev, ...page.items.filter((x) => !seen.has(x.id))];
+          });
+          setNextCursors((prev) => ({ ...prev, aftersales: page.nextCursor }));
+          await hydrateLinkedMetadata(
+            epoch,
+            page.items.map((a) => a.merchantId),
+            [],
+            [],
+          );
+        } else {
+          const page = await storefrontApi.loadBuyerInvoicesPage({
+            cursor,
+            signal,
+          });
+          if (!isCurrent(epoch)) return;
+          setInvoices((prev) => {
+            const seen = new Set(prev.map((x) => x.id));
+            return [...prev, ...page.items.filter((x) => !seen.has(x.id))];
+          });
+          setNextCursors((prev) => ({ ...prev, invoices: page.nextCursor }));
+        }
+      } catch (cause) {
+        if (isAbortError(cause) || !isCurrent(epoch)) return;
+        onNotify(translateStorefrontError(cause, "加载更多记录失败"), "warning");
+      } finally {
+        finish();
+        if (isCurrent(epoch)) setLoadingMoreKind(null);
+      }
+    },
+    [branchRequest, hydrateLinkedMetadata, isCurrent, loadingMoreKind, nextCursors, onNotify],
+  );
 
   const copyText = (value: string, label: string) => {
     void copyTextToClipboard(value).then((ok) => {
@@ -1256,6 +1449,18 @@ export function BuyerCenterView({
                       </article>
                     );
                   })}
+                  {nextCursors.orders && (
+                    <div className="sf-load-more-bar">
+                      <button
+                        type="button"
+                        className="sf-btn sf-btn-outline"
+                        disabled={loadingMoreKind === "orders"}
+                        onClick={() => void handleLoadMore("orders")}
+                      >
+                        {loadingMoreKind === "orders" ? "加载中…" : "加载更多订单"}
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
             </section>
@@ -1431,6 +1636,18 @@ export function BuyerCenterView({
                           </article>
                         );
                       })}
+                      {nextCursors.quotes && (
+                        <div className="sf-load-more-bar">
+                          <button
+                            type="button"
+                            className="sf-btn sf-btn-outline"
+                            disabled={loadingMoreKind === "quotes"}
+                            onClick={() => void handleLoadMore("quotes")}
+                          >
+                            {loadingMoreKind === "quotes" ? "加载中…" : "加载更多议价单"}
+                          </button>
+                        </div>
+                      )}
                     </div>
                   )}
                 </>
@@ -1545,6 +1762,18 @@ export function BuyerCenterView({
                           </article>
                         );
                       })}
+                      {nextCursors.appointments && (
+                        <div className="sf-load-more-bar">
+                          <button
+                            type="button"
+                            className="sf-btn sf-btn-outline"
+                            disabled={loadingMoreKind === "appointments"}
+                            onClick={() => void handleLoadMore("appointments")}
+                          >
+                            {loadingMoreKind === "appointments" ? "加载中…" : "加载更多预约记录"}
+                          </button>
+                        </div>
+                      )}
                     </div>
                   )}
                 </>
@@ -1818,6 +2047,18 @@ export function BuyerCenterView({
                       </article>
                     );
                   })}
+                  {nextCursors.aftersales && (
+                    <div className="sf-load-more-bar">
+                      <button
+                        type="button"
+                        className="sf-btn sf-btn-outline"
+                        disabled={loadingMoreKind === "aftersales"}
+                        onClick={() => void handleLoadMore("aftersales")}
+                      >
+                        {loadingMoreKind === "aftersales" ? "加载中…" : "加载更多售后记录"}
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
             </section>
@@ -2132,6 +2373,18 @@ export function BuyerCenterView({
                         </div>
                       );
                     })}
+                    {nextCursors.invoices && (
+                      <div className="sf-load-more-bar">
+                        <button
+                          type="button"
+                          className="sf-btn sf-btn-outline"
+                          disabled={loadingMoreKind === "invoices"}
+                          onClick={() => void handleLoadMore("invoices")}
+                        >
+                          {loadingMoreKind === "invoices" ? "加载中…" : "加载更多开票记录"}
+                        </button>
+                      </div>
+                    )}
                   </div>
                 </div>
               ) : !invoicesError ? (

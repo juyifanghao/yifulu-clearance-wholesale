@@ -210,22 +210,26 @@ function requireLogin() {
   go("/pages/login/index");
   return false;
 }
+async function page(view, extra = {}) {
+  const query = Object.assign({ view, scope: "buyer" }, extra);
+  const qs = Object.keys(query)
+    .filter((k) => query[k] !== undefined && query[k] !== null && query[k] !== "")
+    .map((k) => encodeURIComponent(k) + "=" + encodeURIComponent(query[k]))
+    .join("&");
+  const res = await request("/api/query?" + qs);
+  return {
+    items: Array.isArray(res && res.items) ? res.items : [],
+    nextCursor: (res && res.nextCursor) || "",
+  };
+}
 async function all(view, extra = {}) {
   let cursor = "";
   const items = [];
   for (let n = 0; n < 20; n++) {
-    const query = Object.assign(
-      { view, scope: "buyer" },
-      extra,
-      cursor ? { cursor } : {},
-    );
-    const qs = Object.keys(query)
-      .map((k) => encodeURIComponent(k) + "=" + encodeURIComponent(query[k]))
-      .join("&");
-    const page = await request("/api/query?" + qs);
-    items.push(...page.items);
-    if (!page.nextCursor) return items;
-    cursor = page.nextCursor;
+    const p = await page(view, Object.assign({}, extra, cursor ? { cursor } : {}));
+    items.push(...p.items);
+    if (!p.nextCursor) return items;
+    cursor = p.nextCursor;
   }
   throw new Error("记录较多，仅展示近期记录");
 }
@@ -330,6 +334,7 @@ module.exports = {
   clearSession,
   requireLogin,
   loginRequired,
+  page,
   all,
   upload,
   url,

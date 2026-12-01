@@ -35,6 +35,8 @@ import { storefrontApi, translateStorefrontError } from "./storefrontApi";
 import { SfIcon } from "./StorefrontIcons";
 import { StorefrontHeader } from "./StorefrontHeader";
 import { CatalogGrid } from "./CatalogGrid";
+import { useRequestEpoch } from "../../utils/useRequestEpoch";
+import { isAbortError } from "../merchant/merchantApi";
 
 const ProductDetailModal = lazy(() =>
   import("./ProductDetailModal").then((m) => ({
@@ -218,6 +220,8 @@ export function StorefrontApp({
 
   const [categories, setCategories] = useState<CategoryOption[]>([]);
   const [allItems, setAllItems] = useState<CatalogItem[]>([]);
+  const [catalogNextCursor, setCatalogNextCursor] = useState<string | null>(null);
+  const [catalogLoadingMore, setCatalogLoadingMore] = useState(false);
   const [catalogLoading, setCatalogLoading] = useState(true);
   const [catalogError, setCatalogError] = useState("");
 
@@ -502,22 +506,97 @@ export function StorefrontApp({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [authModal.open, cartOpen, checkoutState, openShopModal, pageView, user]);
 
-  const refreshCatalog = useCallback(async (showSpinner = false) => {
-    if (showSpinner) setCatalogLoading(true);
-    setCatalogError("");
-    try {
-      const [cats, items] = await Promise.all([
-        storefrontApi.loadCategories().catch(() => [] as CategoryOption[]),
-        storefrontApi.loadCatalog(),
-      ]);
-      if (cats.length > 0) setCategories(cats);
-      setAllItems(items);
-    } catch (cause) {
-      setCatalogError(translateStorefrontError(cause, "货源目录读取失败"));
-    } finally {
-      setCatalogLoading(false);
-    }
+  const catalogScopeKey = `${scene}|${selectedCategory}|${appliedKeyword}`;
+  const {
+    nextEpoch: nextCatalogEpoch,
+    branchRequest: branchCatalogRequest,
+    isCurrent: isCatalogEpochCurrent,
+  } = useRequestEpoch(catalogScopeKey);
+
+  useEffect(() => {
+    let active = true;
+    void storefrontApi
+      .loadCategories()
+      .then((cats) => {
+        if (active && cats.length > 0) setCategories(cats);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
   }, []);
+
+  const refreshCatalog = useCallback(
+    async (showSpinner = false) => {
+      const { epoch, signal } = nextCatalogEpoch();
+      if (showSpinner) setCatalogLoading(true);
+      setCatalogLoadingMore(false);
+      setCatalogError("");
+      try {
+        const page = await storefrontApi.loadCatalogPage({
+          scene,
+          category: selectedCategory,
+          q: appliedKeyword,
+          signal,
+        });
+        if (!isCatalogEpochCurrent(epoch)) return;
+        setAllItems(page.items);
+        setCatalogNextCursor(page.nextCursor);
+      } catch (cause) {
+        if (isAbortError(cause) || !isCatalogEpochCurrent(epoch)) return;
+        setCatalogError(translateStorefrontError(cause, "货源目录读取失败"));
+      } finally {
+        if (isCatalogEpochCurrent(epoch)) {
+          setCatalogLoading(false);
+        }
+      }
+    },
+    [
+      scene,
+      selectedCategory,
+      appliedKeyword,
+      nextCatalogEpoch,
+      isCatalogEpochCurrent,
+    ],
+  );
+
+  const handleLoadMoreCatalog = useCallback(async () => {
+    if (!catalogNextCursor || catalogLoadingMore) return;
+    const { epoch, signal, finish } = branchCatalogRequest();
+    setCatalogLoadingMore(true);
+    try {
+      const page = await storefrontApi.loadCatalogPage({
+        scene,
+        category: selectedCategory,
+        q: appliedKeyword,
+        cursor: catalogNextCursor,
+        signal,
+      });
+      if (!isCatalogEpochCurrent(epoch)) return;
+      setAllItems((prev) => {
+        const seen = new Set(prev.map((item) => item.id));
+        return [...prev, ...page.items.filter((item) => !seen.has(item.id))];
+      });
+      setCatalogNextCursor(page.nextCursor);
+    } catch (cause) {
+      if (isAbortError(cause) || !isCatalogEpochCurrent(epoch)) return;
+      onNotify(translateStorefrontError(cause, "加载更多货源失败"), "warning");
+    } finally {
+      finish();
+      if (isCatalogEpochCurrent(epoch)) {
+        setCatalogLoadingMore(false);
+      }
+    }
+  }, [
+    catalogNextCursor,
+    catalogLoadingMore,
+    branchCatalogRequest,
+    scene,
+    selectedCategory,
+    appliedKeyword,
+    isCatalogEpochCurrent,
+    onNotify,
+  ]);
 
   useEffect(() => {
     void refreshCatalog(true);
@@ -547,20 +626,22 @@ export function StorefrontApp({
     }
     try {
       const [ordRes, quoRes, aptRes] = await Promise.allSettled([
-        storefrontApi.loadBuyerOrders(),
-        storefrontApi.loadBuyerQuotes(),
-        storefrontApi.loadBuyerAppointments(),
+        storefrontApi.loadBuyerOrdersPage(),
+        storefrontApi.loadBuyerQuotesPage(),
+        storefrontApi.loadBuyerAppointmentsPage(),
       ]);
       if (buyerStatsSeqRef.current !== seq) return;
 
       let pendingPay: number | null = null;
       let pendingReceive: number | null = null;
       let pendingPickup: number | null = null;
+      let ordersTruncated = false;
       if (ordRes.status === "fulfilled") {
         pendingPay = 0;
         pendingReceive = 0;
         pendingPickup = 0;
-        for (const o of ordRes.value) {
+        ordersTruncated = Boolean(ordRes.value.nextCursor);
+        for (const o of ordRes.value.items) {
           const info = orderStatusInfo(o);
           if (info.bucket === "PENDING_PAY") {
             pendingPay += 1;
@@ -577,16 +658,19 @@ export function StorefrontApp({
         }
       }
 
+      const inquiriesTruncated =
+        (quoRes.status === "fulfilled" && Boolean(quoRes.value.nextCursor)) ||
+        (aptRes.status === "fulfilled" && Boolean(aptRes.value.nextCursor));
       const activeInquiries: number | null =
         quoRes.status === "fulfilled" && aptRes.status === "fulfilled"
-          ? quoRes.value.filter(
+          ? quoRes.value.items.filter(
               (q) =>
                 q.state === "REQUESTED" ||
                 q.state === "ISSUED" ||
                 q.state === "QUOTED" ||
                 q.state === "ACCEPTED",
             ).length +
-            aptRes.value.filter(
+            aptRes.value.items.filter(
               (a) => a.state === "REQUESTED" || a.state === "ACCEPTED",
             ).length
           : null;
@@ -596,6 +680,8 @@ export function StorefrontApp({
         pendingReceive,
         pendingPickup,
         activeInquiries,
+        ordersTruncated,
+        inquiriesTruncated,
         hasError:
           ordRes.status !== "fulfilled" ||
           quoRes.status !== "fulfilled" ||
@@ -1018,6 +1104,9 @@ export function StorefrontApp({
             categories={categories}
             allItems={allItems}
             filteredItems={filteredItems}
+            hasMore={Boolean(catalogNextCursor)}
+            loadingMore={catalogLoadingMore}
+            onLoadMore={() => void handleLoadMoreCatalog()}
             loading={catalogLoading}
             error={catalogError}
             scene={scene}

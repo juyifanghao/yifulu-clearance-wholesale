@@ -117,13 +117,22 @@ Page({
     this.load(false);
   },
   loadHubBadges() {
-    if (!api || typeof api.all !== "function") return;
+    if (!api) return;
+    const fetchOne = (view) => {
+      if (typeof api.page === "function") {
+        return api.page(view).then((p) => p.items || []);
+      }
+      if (typeof api.all === "function") {
+        return api.all(view);
+      }
+      return Promise.resolve([]);
+    };
     Promise.all([
       Promise.resolve()
-        .then(() => api.all("quotes"))
+        .then(() => fetchOne("quotes"))
         .catch(() => []),
       Promise.resolve()
-        .then(() => api.all("aftersales"))
+        .then(() => fetchOne("aftersales"))
         .catch(() => []),
     ]).then(([quotes, aftersales]) => {
       const quoteBadge = (quotes || []).filter(

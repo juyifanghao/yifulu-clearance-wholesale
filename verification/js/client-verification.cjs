@@ -3592,6 +3592,67 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
       "Stale loadMore page from previous tab must not append into switched tab!",
     );
   });
+  await test("C048", "P1-07 小程序询价/售后/发票与订单角标改为真实游标分页，超20页不再报错崩溃", async () => {
+    const makePagedRequest = (viewName) => {
+      const seenUrls = [];
+      const request = (u) => {
+        seenUrls.push(u);
+        if (u.startsWith("/api/catalog/")) return Promise.resolve({ id: "lot1", title: "清仓设备", scene: "CLEARANCE", saleMode: "PIECE" });
+        const curMatch = /[?&]cursor=([^&]+)/.exec(u);
+        const pageNum = curMatch ? Number(decodeURIComponent(curMatch[1]).replace("p_", "")) : 1;
+        return Promise.resolve({
+          items: [
+            viewName === "quotes"
+              ? { id: "q_" + pageNum, lotId: "lot1", state: "ISSUED", goodsTotalCents: 1000, quantity: 1 }
+              : viewName === "aftersales"
+                ? { id: "af_" + pageNum, orderId: "ord_1", state: "APPLIED", type: "REFUND_ONLY", refundCents: 500 }
+                : { id: "inv_" + pageNum, orderId: "ord_1", state: "REQUESTED", amountCents: 1000, title: "抬头" + pageNum },
+          ],
+          nextCursor: pageNum < 25 ? "p_" + (pageNum + 1) : "",
+        });
+      };
+      return { request, seenUrls };
+    };
+
+    const qMock = makePagedRequest("quotes");
+    const quotesPage = mockPage("quotes", {
+      session: () => ({ userId: "buyer1", token: "tok1" }),
+      request: qMock.request,
+      page: (view, extra) => qMock.request("/api/query?view=" + view + "&scope=buyer" + (extra && extra.cursor ? "&cursor=" + extra.cursor : "")),
+    });
+    await quotesPage.load();
+    assert.strictEqual(quotesPage.data.error, "", "quotes page must not fail when >20 pages exist");
+    assert.strictEqual(quotesPage.data.items.length, 1, "quotes initial load fetches page 1");
+    assert.strictEqual(quotesPage.data.quotesCursor, "p_2", "quotes preserves nextCursor for pagination");
+    await quotesPage.moreQuotes();
+    assert.strictEqual(quotesPage.data.items.length, 2, "quotes loadMore appends page 2");
+
+    const afMock = makePagedRequest("aftersales");
+    const afPage = mockPage("aftersales", {
+      session: () => ({ userId: "buyer1", token: "tok1" }),
+      request: afMock.request,
+      page: (view, extra) => afMock.request("/api/query?view=" + view + "&scope=buyer" + (extra && extra.cursor ? "&cursor=" + extra.cursor : "")),
+    });
+    await afPage.load();
+    assert.strictEqual(afPage.data.error, "", "aftersales page must not fail when >20 pages exist");
+    assert.strictEqual(afPage.data.cases.length, 1);
+    assert.strictEqual(afPage.data.casesCursor, "p_2");
+    await afPage.moreCases();
+    assert.strictEqual(afPage.data.cases.length, 2);
+
+    const invMock = makePagedRequest("invoices");
+    const invPage = mockPage("invoices", {
+      session: () => ({ userId: "buyer1", token: "tok1" }),
+      request: invMock.request,
+      page: (view, extra) => invMock.request("/api/query?view=" + view + "&scope=buyer" + (extra && extra.cursor ? "&cursor=" + extra.cursor : "")),
+    });
+    await invPage.load();
+    assert.strictEqual(invPage.data.error, "", "invoices page must not fail when >20 pages exist");
+    assert.strictEqual(invPage.data.records.length, 1);
+    assert.strictEqual(invPage.data.recordsCursor, "p_2");
+    await invPage.moreRecords();
+    assert.strictEqual(invPage.data.records.length, 2);
+  });
   const result = {
     passed: pass,
     failed: fail,

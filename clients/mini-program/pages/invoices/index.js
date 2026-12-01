@@ -1,5 +1,5 @@
 const ui = require("../../utils/ui");
-const { api, run, money } = ui;
+const { api, run, runQuery, money } = ui;
 
 function emptyForm() {
   return {
@@ -79,6 +79,7 @@ Page({
   data: {
     tab: "records",
     records: [],
+    recordsCursor: "",
     profiles: [],
     formOpen: false,
     canChooseInvoiceTitle: typeof wx.chooseInvoiceTitle === "function",
@@ -116,20 +117,58 @@ Page({
     const tab = e.currentTarget.dataset.tab || "records";
     this.setData({ tab, error: "", errorRef: "" });
   },
+  onReachBottom() {
+    if (this.data.tab === "records" && this.data.recordsCursor && api.session()) {
+      this.moreRecords();
+    }
+  },
   load() {
-    return run(this, async () => {
-      const [invoices, profiles] = await Promise.all([
-        api.all("invoices"),
-        api.all("invoiceProfiles"),
-      ]);
-      this.setData({
-        records: (invoices || []).map(decorateInvoice),
-        profiles: (profiles || [])
-          .filter((x) => x.state === "ACTIVE")
-          .map(decorateProfile),
-        loaded: true,
-      });
-    });
+    return runQuery(
+      this,
+      async ({ isCurrent }) => {
+        const fetchOne = (view) =>
+          typeof api.page === "function"
+            ? api.page(view)
+            : Promise.resolve(api.all(view)).then((items) => ({
+                items: items || [],
+                nextCursor: "",
+              }));
+        const [invPage, profPage] = await Promise.all([
+          fetchOne("invoices"),
+          fetchOne("invoiceProfiles"),
+        ]);
+        if (!isCurrent()) return;
+        this.setData({
+          records: (invPage.items || []).map(decorateInvoice),
+          recordsCursor: invPage.nextCursor || "",
+          profiles: (profPage.items || [])
+            .filter((x) => x.state === "ACTIVE")
+            .map(decorateProfile),
+          loaded: true,
+        });
+      },
+      { mode: "replace", channel: "invoices" },
+    );
+  },
+  moreRecords() {
+    const cursor = this.data.recordsCursor;
+    if (!cursor || typeof api.page !== "function") return Promise.resolve();
+    return runQuery(
+      this,
+      async ({ isCurrent }) => {
+        const res = await api.page("invoices", { cursor });
+        if (!isCurrent()) return;
+        const seen = new Set((this.data.records || []).map((x) => x.id));
+        const appended = (res.items || [])
+          .filter((x) => !seen.has(x.id))
+          .map(decorateInvoice);
+        this.setData({
+          records: (this.data.records || []).concat(appended),
+          recordsCursor: res.nextCursor || "",
+        });
+      },
+      { mode: "append", channel: "invoices" },
+    );
   },
   openCreate() {
     this.setData({

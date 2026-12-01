@@ -1,5 +1,5 @@
 const ui = require("../../utils/ui");
-const { api, run, form, state, money } = ui;
+const { api, run, runQuery, form, state, money } = ui;
 
 const REASON_PILLS = [
   "少件/漏发",
@@ -133,6 +133,7 @@ Page({
     id: "",
     orderId: "",
     cases: [],
+    casesCursor: "",
     order: null,
     item: null,
     types: ["REFUND_ONLY", "RETURN_REFUND"],
@@ -172,96 +173,135 @@ Page({
       if (typeof wx.stopPullDownRefresh === "function") wx.stopPullDownRefresh();
     });
   },
+  onReachBottom() {
+    if (!this.data.id && !this.data.orderId && this.data.casesCursor && api.session()) {
+      this.moreCases();
+    }
+  },
   load() {
-    return run(this, async () => {
-      if (this.data.id) {
-        const x = await api.request(
-          "/api/resources/aftersales/" + encodeURIComponent(this.data.id),
-        );
-        this.setData({
-          item: decorateCase(x),
-          orderId: x.orderId,
-          loaded: true,
-        });
-      } else if (this.data.orderId) {
-        const o = await api.request(
-          "/api/resources/orders/" + encodeURIComponent(this.data.orderId),
-        );
-        const shippedMap = o.shipped || {};
-        const receivedMap = o.received || {};
-        const parcels = o.delivery && o.delivery.method === "SHIP" && Object.keys(shippedMap).length
-          ? (await api.all("shipments", { orderId: o.id })).filter(parcel => parcel.orderId === o.id && parcel.method === "SHIP"
-            && Object.entries(parcel.quantities).some(([line, qty]) => qty >
-              Number((parcel.received || {})[line] || 0) + Number((parcel.inTransitRefunded || {})[line] || 0)))
-          : [];
-        const refundTargets = [{ label: "自动识别唯一来源", value: "" }, { label: "未签收商品", value: "PRE_RECEIPT" }];
-        if (Object.values(receivedMap).some(qty => qty > 0))
-          refundTargets.push({ label: "已签收商品", value: "POST_RECEIPT" });
-        for (const parcel of parcels)
-          refundTargets.push({ label: "在途包裹 · " + (parcel.trackingNo || parcel.id), value: parcel.id });
-        const budget = o.refundBudget || {};
-        const heldQty = budget.heldQty || {};
-        const paidQty = budget.paidQty || {};
-        const hasShippedAny = Object.keys(shippedMap).some(
-          (k) => Number(shippedMap[k] || 0) > 0,
-        );
-        const baseRows = (o.lines || []).map((line) => {
-          const remaining = Math.max(
-            0,
-            Number(line.quantity || 0) -
-              Number(heldQty[line.lineId] || 0) -
-              Number(paidQty[line.lineId] || 0),
+    const activeId = this.data.id;
+    const activeOrderId = this.data.orderId;
+    return runQuery(
+      this,
+      async ({ isCurrent }) => {
+        if (activeId) {
+          const x = await api.request(
+            "/api/resources/aftersales/" + encodeURIComponent(activeId),
           );
-          const receivedQty = Number(receivedMap[line.lineId] || 0);
-          return {
-            id: line.lineId,
-            title: line.title,
-            evidenceId: ui.snapshotImageId(line),
-            thumb: ui.snapshotThumb(line, o.id),
-            maximum: remaining,
-            receivedQty,
-            currentMax: remaining,
-            quantity: remaining,
-            canMinus: remaining > 0,
-            canPlus: false,
-          };
-        });
-        const canReturnRefund = baseRows.some(
-          (r) => r.receivedQty > 0 && r.maximum > 0,
-        );
-        const activeType =
-          this.data.type === "RETURN_REFUND" && canReturnRefund
-            ? "RETURN_REFUND"
-            : "REFUND_ONLY";
-        const canRefundFreight =
-          !hasShippedAny &&
-          Number(o.freightCents || 0) -
-            Number(budget.freightHeld || 0) -
-            Number(budget.freightPaid || 0) >
-            0;
+          if (!isCurrent()) return;
+          this.setData({
+            item: decorateCase(x),
+            orderId: x.orderId,
+            loaded: true,
+          });
+        } else if (activeOrderId) {
+          const o = await api.request(
+            "/api/resources/orders/" + encodeURIComponent(activeOrderId),
+          );
+          if (!isCurrent()) return;
+          const shippedMap = o.shipped || {};
+          const receivedMap = o.received || {};
+          const parcels = o.delivery && o.delivery.method === "SHIP" && Object.keys(shippedMap).length
+            ? (await api.all("shipments", { orderId: o.id })).filter(parcel => parcel.orderId === o.id && parcel.method === "SHIP"
+              && Object.entries(parcel.quantities).some(([line, qty]) => qty >
+                Number((parcel.received || {})[line] || 0) + Number((parcel.inTransitRefunded || {})[line] || 0)))
+            : [];
+          if (!isCurrent()) return;
+          const refundTargets = [{ label: "自动识别唯一来源", value: "" }, { label: "未签收商品", value: "PRE_RECEIPT" }];
+          if (Object.values(receivedMap).some(qty => qty > 0))
+            refundTargets.push({ label: "已签收商品", value: "POST_RECEIPT" });
+          for (const parcel of parcels)
+            refundTargets.push({ label: "在途包裹 · " + (parcel.trackingNo || parcel.id), value: parcel.id });
+          const budget = o.refundBudget || {};
+          const heldQty = budget.heldQty || {};
+          const paidQty = budget.paidQty || {};
+          const hasShippedAny = Object.keys(shippedMap).some(
+            (k) => Number(shippedMap[k] || 0) > 0,
+          );
+          const baseRows = (o.lines || []).map((line) => {
+            const remaining = Math.max(
+              0,
+              Number(line.quantity || 0) -
+                Number(heldQty[line.lineId] || 0) -
+                Number(paidQty[line.lineId] || 0),
+            );
+            const receivedQty = Number(receivedMap[line.lineId] || 0);
+            return {
+              id: line.lineId,
+              title: line.title,
+              evidenceId: ui.snapshotImageId(line),
+              thumb: ui.snapshotThumb(line, o.id),
+              maximum: remaining,
+              receivedQty,
+              currentMax: remaining,
+              quantity: remaining,
+              canMinus: remaining > 0,
+              canPlus: false,
+            };
+          });
+          const canReturnRefund = baseRows.some(
+            (r) => r.receivedQty > 0 && r.maximum > 0,
+          );
+          const activeType =
+            this.data.type === "RETURN_REFUND" && canReturnRefund
+              ? "RETURN_REFUND"
+              : "REFUND_ONLY";
+          const canRefundFreight =
+            !hasShippedAny &&
+            Number(o.freightCents || 0) -
+              Number(budget.freightHeld || 0) -
+              Number(budget.freightPaid || 0) >
+              0;
+          this.setData({
+            order: Object.assign({}, o, {
+              shortNo: "#" + ui.shortId(o.id),
+              freightText: money(o.freightCents || 0),
+            }),
+            type: activeType,
+            refundTargets,
+            refundTargetIndex: 0,
+            hasShippedAny,
+            canReturnRefund,
+            canRefundFreight,
+            includeFreight: canRefundFreight ? this.data.includeFreight : false,
+            rows: decorateRowsForType(baseRows, activeType),
+            loaded: true,
+          });
+        } else {
+          const res =
+            typeof api.page === "function"
+              ? await api.page("aftersales")
+              : { items: (await api.all("aftersales")) || [], nextCursor: "" };
+          if (!isCurrent()) return;
+          this.setData({
+            cases: (res.items || []).map(decorateCase),
+            casesCursor: res.nextCursor || "",
+            loaded: true,
+          });
+        }
+      },
+      { mode: "replace", channel: "aftersales" },
+    );
+  },
+  moreCases() {
+    const cursor = this.data.casesCursor;
+    if (!cursor || typeof api.page !== "function") return Promise.resolve();
+    return runQuery(
+      this,
+      async ({ isCurrent }) => {
+        const res = await api.page("aftersales", { cursor });
+        if (!isCurrent()) return;
+        const seen = new Set((this.data.cases || []).map((c) => c.id));
+        const appended = (res.items || [])
+          .filter((c) => !seen.has(c.id))
+          .map(decorateCase);
         this.setData({
-          order: Object.assign({}, o, {
-            shortNo: "#" + ui.shortId(o.id),
-            freightText: money(o.freightCents || 0),
-          }),
-          type: activeType,
-          refundTargets,
-          refundTargetIndex: 0,
-          hasShippedAny,
-          canReturnRefund,
-          canRefundFreight,
-          includeFreight: canRefundFreight ? this.data.includeFreight : false,
-          rows: decorateRowsForType(baseRows, activeType),
-          loaded: true,
+          cases: (this.data.cases || []).concat(appended),
+          casesCursor: res.nextCursor || "",
         });
-      } else {
-        const list = (await api.all("aftersales")) || [];
-        this.setData({
-          cases: list.map(decorateCase),
-          loaded: true,
-        });
-      }
-    });
+      },
+      { mode: "append", channel: "aftersales" },
+    );
   },
   openCase(e) {
     const id = e.currentTarget.dataset.id;

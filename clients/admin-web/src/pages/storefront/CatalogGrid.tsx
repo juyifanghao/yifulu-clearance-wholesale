@@ -285,6 +285,9 @@ export function CatalogGrid({
   categories,
   allItems,
   filteredItems,
+  hasMore = false,
+  loadingMore = false,
+  onLoadMore,
   loading,
   error,
   scene,
@@ -313,6 +316,9 @@ export function CatalogGrid({
   categories: CategoryOption[];
   allItems: CatalogItem[];
   filteredItems: CatalogItem[];
+  hasMore?: boolean;
+  loadingMore?: boolean;
+  onLoadMore?: () => void;
   loading: boolean;
   error: string;
   scene: StorefrontScene;
@@ -510,34 +516,74 @@ export function CatalogGrid({
               <div className="sf-user-kpi-grid">
                 <button
                   type="button"
-                  title={buyerStats.pendingPay === null ? "暂时无法获取待付款统计，请点击查看或刷新重试" : undefined}
+                  title={
+                    buyerStats.pendingPay === null
+                      ? "暂时无法获取待付款统计，请点击查看或刷新重试"
+                      : buyerStats.ordersTruncated
+                        ? "基于最近一页订单统计，点击进入查看全部"
+                        : undefined
+                  }
                   onClick={() => onOpenBuyerCenter("orders", "PENDING_PAY")}
                 >
-                  <b>{buyerStats.pendingPay === null ? "—" : buyerStats.pendingPay}</b>
+                  <b>
+                    {buyerStats.pendingPay === null
+                      ? "—"
+                      : `${buyerStats.pendingPay}${buyerStats.ordersTruncated ? "+" : ""}`}
+                  </b>
                   <span>待付款</span>
                 </button>
                 <button
                   type="button"
-                  title={buyerStats.pendingReceive === null ? "暂时无法获取待收货统计，请点击查看或刷新重试" : undefined}
+                  title={
+                    buyerStats.pendingReceive === null
+                      ? "暂时无法获取待收货统计，请点击查看或刷新重试"
+                      : buyerStats.ordersTruncated
+                        ? "基于最近一页订单统计，点击进入查看全部"
+                        : undefined
+                  }
                   onClick={() => onOpenBuyerCenter("orders", "PENDING_RECEIVE")}
                 >
-                  <b>{buyerStats.pendingReceive === null ? "—" : buyerStats.pendingReceive}</b>
+                  <b>
+                    {buyerStats.pendingReceive === null
+                      ? "—"
+                      : `${buyerStats.pendingReceive}${buyerStats.ordersTruncated ? "+" : ""}`}
+                  </b>
                   <span>待收货</span>
                 </button>
                 <button
                   type="button"
-                  title={buyerStats.pendingPickup === null ? "暂时无法获取待自提统计，请点击查看或刷新重试" : undefined}
+                  title={
+                    buyerStats.pendingPickup === null
+                      ? "暂时无法获取待自提统计，请点击查看或刷新重试"
+                      : buyerStats.ordersTruncated
+                        ? "基于最近一页订单统计，点击进入查看全部"
+                        : undefined
+                  }
                   onClick={() => onOpenBuyerCenter("orders", "PENDING_RECEIVE")}
                 >
-                  <b>{buyerStats.pendingPickup === null ? "—" : buyerStats.pendingPickup}</b>
+                  <b>
+                    {buyerStats.pendingPickup === null
+                      ? "—"
+                      : `${buyerStats.pendingPickup}${buyerStats.ordersTruncated ? "+" : ""}`}
+                  </b>
                   <span>待自提</span>
                 </button>
                 <button
                   type="button"
-                  title={buyerStats.activeInquiries === null ? "暂时无法获取议价看货统计，请点击查看或刷新重试" : undefined}
+                  title={
+                    buyerStats.activeInquiries === null
+                      ? "暂时无法获取议价看货统计，请点击查看或刷新重试"
+                      : buyerStats.inquiriesTruncated
+                        ? "基于最近一页议价看货统计，点击进入查看全部"
+                        : undefined
+                  }
                   onClick={() => onOpenBuyerCenter("quotes")}
                 >
-                  <b>{buyerStats.activeInquiries === null ? "—" : buyerStats.activeInquiries}</b>
+                  <b>
+                    {buyerStats.activeInquiries === null
+                      ? "—"
+                      : `${buyerStats.activeInquiries}${buyerStats.inquiriesTruncated ? "+" : ""}`}
+                  </b>
                   <span>议价看货</span>
                 </button>
               </div>
@@ -811,8 +857,27 @@ export function CatalogGrid({
               <span>支持到店自提</span>
             </label>
 
-            <span className="sf-result-count">共 {filteredItems.length} 款</span>
+            <span
+              className="sf-result-count"
+              title={
+                hasMore
+                  ? "已按服务端条件分页加载，点击下方「加载更多货源」可继续浏览后续货源"
+                  : undefined
+              }
+            >
+              {hasMore
+                ? `已加载 ${filteredItems.length}+ 款`
+                : `共 ${filteredItems.length} 款`}
+            </span>
           </div>
+          {hasMore &&
+            (sortBy !== "RECOMMENDED" ||
+              sellerFilter !== "ALL" ||
+              pickupOnly) && (
+              <div className="sf-filter-scope-note">
+                当前卖家类型、自提筛选与价格/起批量排序基于已加载的 {allItems.length} 款货源；点击下方「加载更多货源」可将更多商品纳入对比。
+              </div>
+            )}
         </div>
       </section>
 
@@ -834,23 +899,53 @@ export function CatalogGrid({
         ) : filteredItems.length === 0 ? (
           <div className="sf-state-box">
             <h3>未找到符合筛选条件的货源</h3>
-            <p>建议尝试放宽类目、切换交易频道或清空搜索关键词</p>
-            <button
-              type="button"
-              className="sf-btn sf-btn-outline"
-              onClick={onResetFilters}
-            >
-              清空筛选查看全部
-            </button>
+            <p>
+              {hasMore
+                ? "当前已加载页中暂无匹配项，可点击下方继续加载更多货源或调整筛选条件"
+                : "建议尝试放宽类目、切换交易频道或清空搜索关键词"}
+            </p>
+            <div className="sf-load-more-bar">
+              {hasMore && onLoadMore && (
+                <button
+                  type="button"
+                  className="sf-btn sf-btn-primary"
+                  disabled={loadingMore}
+                  onClick={onLoadMore}
+                >
+                  {loadingMore ? "加载中…" : "加载更多货源"}
+                </button>
+              )}
+              <button
+                type="button"
+                className="sf-btn sf-btn-outline"
+                onClick={onResetFilters}
+              >
+                清空筛选查看全部
+              </button>
+            </div>
           </div>
         ) : (
-          <ProductCardGrid
-            items={filteredItems}
-            multiSkuKeys={multiSkuKeys}
-            onSelectProduct={onSelectProduct}
-            onOpenShop={onOpenShop}
-            onQuickAddToCart={onQuickAddToCart}
-          />
+          <>
+            <ProductCardGrid
+              items={filteredItems}
+              multiSkuKeys={multiSkuKeys}
+              onSelectProduct={onSelectProduct}
+              onOpenShop={onOpenShop}
+              onQuickAddToCart={onQuickAddToCart}
+            />
+            {hasMore && onLoadMore && (
+              <div className="sf-load-more-bar">
+                <button
+                  type="button"
+                  className="sf-btn sf-btn-outline"
+                  disabled={loadingMore}
+                  onClick={onLoadMore}
+                >
+                  {loadingMore ? "加载中…" : "加载更多货源"}
+                </button>
+              </div>
+            )}
+          </>
         )}
       </section>
     </div>

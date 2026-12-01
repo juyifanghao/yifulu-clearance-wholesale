@@ -889,7 +889,8 @@ export function OffersPage({
         items={[
           {
             label: "全部商品",
-            value: loadError ? "—" : counts.all,
+            value: loadError ? "—" : `${counts.all}${nextCursor ? "+" : ""}`,
+            helper: nextCursor ? "基于已加载商品统计，加载更多可纳入全部" : undefined,
             active: tab === "all",
             onClick: () => {
               setTab("all");
@@ -898,7 +899,7 @@ export function OffersPage({
           },
           {
             label: "在售中",
-            value: loadError ? "—" : counts.published,
+            value: loadError ? "—" : `${counts.published}${nextCursor ? "+" : ""}`,
             dot: "green",
             active: tab === "published",
             onClick: () => {
@@ -908,7 +909,7 @@ export function OffersPage({
           },
           {
             label: "已下架",
-            value: loadError ? "—" : counts.suspended,
+            value: loadError ? "—" : `${counts.suspended}${nextCursor ? "+" : ""}`,
             dot: "gray",
             active: tab === "suspended",
             onClick: () => {
@@ -918,7 +919,7 @@ export function OffersPage({
           },
           {
             label: "待审核",
-            value: loadError ? "—" : counts.pending,
+            value: loadError ? "—" : `${counts.pending}${nextCursor ? "+" : ""}`,
             dot: "orange",
             active: tab === "pending",
             onClick: () => {
@@ -928,7 +929,7 @@ export function OffersPage({
           },
           {
             label: "驳回 / 需处理",
-            value: loadError ? "—" : counts.abnormal,
+            value: loadError ? "—" : `${counts.abnormal}${nextCursor ? "+" : ""}`,
             dot: "red",
             active: tab === "abnormal",
             onClick: () => {

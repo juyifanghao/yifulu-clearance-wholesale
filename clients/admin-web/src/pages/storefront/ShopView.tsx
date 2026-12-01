@@ -15,6 +15,8 @@ import { storefrontApi, translateStorefrontError } from "./storefrontApi";
 import { SellerBadge, SfIcon } from "./StorefrontIcons";
 import { ProductCardGrid, buildMultiSkuSpuSet } from "./CatalogGrid";
 import { ProductGridSkeleton } from "./StorefrontWidgets";
+import { useRequestEpoch } from "../../utils/useRequestEpoch";
+import { isAbortError } from "../merchant/merchantApi";
 
 export function ShopView({
   merchantId,
@@ -31,42 +33,83 @@ export function ShopView({
 }) {
   const [shop, setShop] = useState<ShopDetail | null>(null);
   const [items, setItems] = useState<CatalogItem[]>([]);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [scene, setScene] = useState<StorefrontScene>("ALL");
   const [shopCategory, setShopCategory] = useState("ALL");
   const [sortBy, setSortBy] = useState<StorefrontSort>("RECOMMENDED");
   const [shopQuery, setShopQuery] = useState("");
+  const { nextEpoch, branchRequest, isCurrent } = useRequestEpoch(
+    `${merchantId}|${scene}|${shopCategory}|${shopQuery.trim()}`,
+  );
 
   useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    setError("");
     setScene("ALL");
     setShopCategory("ALL");
     setSortBy("RECOMMENDED");
     setShopQuery("");
+    setShop(null);
+  }, [merchantId]);
+
+  useEffect(() => {
+    const { epoch, signal } = nextEpoch();
+    setLoading(true);
+    setLoadingMore(false);
+    setError("");
     Promise.all([
       storefrontApi.loadShop(merchantId),
-      storefrontApi.loadCatalog({ merchantId }),
+      storefrontApi.loadCatalogPage({
+        merchantId,
+        scene,
+        category: shopCategory,
+        q: shopQuery.trim(),
+        signal,
+      }),
     ])
-      .then(([loadedShop, loadedItems]) => {
-        if (cancelled) return;
+      .then(([loadedShop, catalogPage]) => {
+        if (!isCurrent(epoch)) return;
         setShop(loadedShop);
-        setItems(loadedItems);
+        setItems(catalogPage.items);
+        setNextCursor(catalogPage.nextCursor);
       })
       .catch((cause) => {
-        if (!cancelled) {
-          setError(translateStorefrontError(cause, "店铺信息暂时未能读取"));
-        }
+        if (isAbortError(cause) || !isCurrent(epoch)) return;
+        setError(translateStorefrontError(cause, "店铺信息暂时未能读取"));
       })
       .finally(() => {
-        if (!cancelled) setLoading(false);
+        if (isCurrent(epoch)) setLoading(false);
       });
-    return () => {
-      cancelled = true;
-    };
-  }, [merchantId]);
+  }, [merchantId, scene, shopCategory, shopQuery, nextEpoch, isCurrent]);
+
+  const handleLoadMore = async () => {
+    if (!nextCursor || loadingMore) return;
+    const { epoch, signal, finish } = branchRequest();
+    setLoadingMore(true);
+    try {
+      const page = await storefrontApi.loadCatalogPage({
+        merchantId,
+        scene,
+        category: shopCategory,
+        q: shopQuery.trim(),
+        cursor: nextCursor,
+        signal,
+      });
+      if (!isCurrent(epoch)) return;
+      setItems((prev) => {
+        const seen = new Set(prev.map((item) => item.id));
+        return [...prev, ...page.items.filter((item) => !seen.has(item.id))];
+      });
+      setNextCursor(page.nextCursor);
+    } catch (cause) {
+      if (isAbortError(cause) || !isCurrent(epoch)) return;
+      setError(translateStorefrontError(cause, "加载更多店内商品失败"));
+    } finally {
+      finish();
+      if (isCurrent(epoch)) setLoadingMore(false);
+    }
+  };
 
   const shopCategoryCodes = useMemo(() => {
     const codes = new Set<string>();
@@ -312,7 +355,9 @@ export function ShopView({
                     </button>
                   ))}
                 </div>
-                <span className="sf-result-count">共 {filtered.length} 款</span>
+                <span className="sf-result-count">
+                  {nextCursor ? `已加载 ${filtered.length}+ 款` : `共 ${filtered.length} 款`}
+                </span>
               </div>
             )}
           </section>
@@ -334,12 +379,26 @@ export function ShopView({
               </button>
             </div>
           ) : (
-            <ProductCardGrid
-              items={filtered}
-              multiSkuKeys={multiSkuKeys}
-              onSelectProduct={onSelectProduct}
-              onQuickAddToCart={onQuickAddToCart}
-            />
+            <>
+              <ProductCardGrid
+                items={filtered}
+                multiSkuKeys={multiSkuKeys}
+                onSelectProduct={onSelectProduct}
+                onQuickAddToCart={onQuickAddToCart}
+              />
+              {nextCursor && (
+                <div className="sf-load-more-bar">
+                  <button
+                    type="button"
+                    className="sf-btn sf-btn-outline"
+                    disabled={loadingMore}
+                    onClick={() => void handleLoadMore()}
+                  >
+                    {loadingMore ? "加载中…" : "加载更多店内商品"}
+                  </button>
+                </div>
+              )}
+            </>
           )}
         </>
       )}

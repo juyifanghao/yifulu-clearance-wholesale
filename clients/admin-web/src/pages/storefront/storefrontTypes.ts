@@ -22,6 +22,8 @@ export interface BuyerLiveStats {
   pendingReceive: number | null;
   pendingPickup: number | null;
   activeInquiries: number | null;
+  ordersTruncated?: boolean;
+  inquiriesTruncated?: boolean;
   hasError?: boolean;
 }
 

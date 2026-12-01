@@ -271,22 +271,29 @@ export function OrdersPage({
           </button>
         }
       />
-      <div className="order-summary">
+      <div
+        className="order-summary"
+        title={
+          hasMoreOrders
+            ? "基于已加载订单统计，点击列表底部「加载更多」可纳入更多记录"
+            : undefined
+        }
+      >
         <div>
-          <span>订单总数</span>
-          <b>{orders.length}</b>
+          <span>{hasMoreOrders ? "已加载订单" : "订单总数"}</span>
+          <b>{`${orders.length}${hasMoreOrders ? "+" : ""}`}</b>
         </div>
         <div>
           <span>待商家发货</span>
-          <b>{pendingShipments}</b>
+          <b>{`${pendingShipments}${hasMoreOrders ? "+" : ""}`}</b>
         </div>
         <div>
           <span>已关闭 / 异常</span>
-          <b>{closedOrException}</b>
+          <b>{`${closedOrException}${hasMoreOrders ? "+" : ""}`}</b>
         </div>
         <div>
-          <span>已付成交额</span>
-          <b>{money(paidAmount)}</b>
+          <span>{hasMoreOrders ? "已加载实付额" : "已付成交额"}</span>
+          <b>{`${money(paidAmount)}${hasMoreOrders ? "+" : ""}`}</b>
         </div>
       </div>
       <div className="filter-bar">

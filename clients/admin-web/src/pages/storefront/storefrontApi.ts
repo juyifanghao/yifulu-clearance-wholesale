@@ -297,6 +297,41 @@ export const storefrontApi = {
   loadCategories: (scene?: string): Promise<CategoryOption[]> =>
     api.loadCategories(scene),
 
+  async loadCatalogPage(
+    params: {
+      scene?: string;
+      category?: string;
+      q?: string;
+      merchantId?: string;
+      saleMode?: string;
+      cursor?: string | null;
+      signal?: AbortSignal;
+    } = {},
+  ): Promise<{ items: CatalogItem[]; nextCursor: string | null }> {
+    const qs = new URLSearchParams();
+    if (params.scene && params.scene !== "ALL") qs.set("scene", params.scene);
+    if (params.category && params.category !== "ALL") {
+      qs.set("category", params.category);
+    }
+    if (params.q && params.q.trim()) qs.set("q", params.q.trim());
+    if (params.merchantId) qs.set("merchantId", params.merchantId);
+    if (params.saleMode) qs.set("saleMode", params.saleMode);
+    if (params.cursor) qs.set("cursor", params.cursor);
+    const queryStr = qs.toString();
+    const page = await rawRequest<{
+      items: CatalogItem[];
+      nextCursor?: string | null;
+    }>(`/api/catalog${queryStr ? `?${queryStr}` : ""}`, {
+      signal: params.signal,
+    });
+    const items = Array.isArray(page?.items) ? page.items : [];
+    rememberCatalogItems(items);
+    return {
+      items,
+      nextCursor: page?.nextCursor ? String(page.nextCursor) : null,
+    };
+  },
+
   async loadCatalog(
     params: {
       scene?: string;
@@ -304,31 +339,11 @@ export const storefrontApi = {
       q?: string;
       merchantId?: string;
       saleMode?: string;
+      signal?: AbortSignal;
     } = {},
   ): Promise<CatalogItem[]> {
-    const items: CatalogItem[] = [];
-    let cursor = "";
-    for (let pageIdx = 0; pageIdx < 5; pageIdx += 1) {
-      const qs = new URLSearchParams();
-      if (params.scene && params.scene !== "ALL") qs.set("scene", params.scene);
-      if (params.category && params.category !== "ALL")
-        qs.set("category", params.category);
-      if (params.q && params.q.trim()) qs.set("q", params.q.trim());
-      if (params.merchantId) qs.set("merchantId", params.merchantId);
-      if (params.saleMode) qs.set("saleMode", params.saleMode);
-      if (cursor) qs.set("cursor", cursor);
-      const queryStr = qs.toString();
-      const page = await rawRequest<{
-        items: CatalogItem[];
-        nextCursor?: string | null;
-      }>(`/api/catalog${queryStr ? `?${queryStr}` : ""}`);
-      const batch = Array.isArray(page?.items) ? page.items : [];
-      items.push(...batch);
-      if (!page?.nextCursor) break;
-      cursor = page.nextCursor;
-    }
-    rememberCatalogItems(items);
-    return items;
+    const page = await this.loadCatalogPage(params);
+    return page.items;
   },
 
   async loadCatalogDetail(listingId: string): Promise<CatalogDetail> {
@@ -662,26 +677,39 @@ export const storefrontApi = {
     return api.uploadEvidence(file, purpose);
   },
 
-  async loadBuyerView<T>(view: string, state?: string): Promise<T[]> {
-    const items: T[] = [];
-    let cursor = "";
-    for (let pageIdx = 0; pageIdx < 5; pageIdx += 1) {
-      const qs = new URLSearchParams({ view, scope: "buyer" });
-      if (state) qs.set("state", state);
-      if (cursor) qs.set("cursor", cursor);
-      const page = await rawRequest<{ items: T[]; nextCursor?: string | null }>(
-        `/api/query?${qs.toString()}`,
-      );
-      const batch = Array.isArray(page?.items) ? page.items : [];
-      items.push(...batch);
-      if (!page?.nextCursor) break;
-      cursor = page.nextCursor;
-    }
-    return items;
+  async loadBuyerViewPage<T>(
+    view: string,
+    options?: {
+      state?: string;
+      cursor?: string | null;
+      orderId?: string;
+      signal?: AbortSignal;
+    },
+  ): Promise<{ items: T[]; nextCursor: string | null }> {
+    const qs = new URLSearchParams({ view, scope: "buyer" });
+    if (options?.state) qs.set("state", options.state);
+    if (options?.cursor) qs.set("cursor", options.cursor);
+    if (options?.orderId) qs.set("orderId", options.orderId);
+    const page = await rawRequest<{ items: T[]; nextCursor?: string | null }>(
+      `/api/query?${qs.toString()}`,
+      { signal: options?.signal },
+    );
+    return {
+      items: Array.isArray(page?.items) ? page.items : [],
+      nextCursor: page?.nextCursor ? String(page.nextCursor) : null,
+    };
+  },
+
+  async loadBuyerOrdersPage(options?: {
+    state?: string;
+    cursor?: string | null;
+    signal?: AbortSignal;
+  }): Promise<{ items: BuyerOrder[]; nextCursor: string | null }> {
+    return this.loadBuyerViewPage<BuyerOrder>("orders", options);
   },
 
   async loadBuyerOrders(state?: string): Promise<BuyerOrder[]> {
-    return this.loadBuyerView<BuyerOrder>("orders", state);
+    return (await this.loadBuyerOrdersPage({ state })).items;
   },
 
   async loadOrderDetail(orderId: string): Promise<BuyerOrder> {
@@ -690,41 +718,107 @@ export const storefrontApi = {
     );
   },
 
+  async loadBuyerShipmentsPage(options?: {
+    cursor?: string | null;
+    orderId?: string;
+    signal?: AbortSignal;
+  }): Promise<{ items: BuyerShipment[]; nextCursor: string | null }> {
+    return this.loadBuyerViewPage<BuyerShipment>("shipments", options);
+  },
+
   async loadBuyerShipments(): Promise<BuyerShipment[]> {
-    return this.loadBuyerView<BuyerShipment>("shipments");
+    return (await this.loadBuyerShipmentsPage()).items;
+  },
+
+  async loadBuyerPaymentsPage(options?: {
+    cursor?: string | null;
+    orderId?: string;
+    signal?: AbortSignal;
+  }): Promise<{ items: BuyerPayment[]; nextCursor: string | null }> {
+    return this.loadBuyerViewPage<BuyerPayment>("payments", options);
   },
 
   async loadBuyerPayments(): Promise<BuyerPayment[]> {
-    return this.loadBuyerView<BuyerPayment>("payments");
+    return (await this.loadBuyerPaymentsPage()).items;
+  },
+
+  async loadBuyerVouchersPage(options?: {
+    cursor?: string | null;
+    signal?: AbortSignal;
+  }): Promise<{ items: BuyerVoucher[]; nextCursor: string | null }> {
+    return this.loadBuyerViewPage<BuyerVoucher>("vouchers", options);
   },
 
   async loadBuyerVouchers(): Promise<BuyerVoucher[]> {
-    return this.loadBuyerView<BuyerVoucher>("vouchers");
+    return (await this.loadBuyerVouchersPage()).items;
+  },
+
+  async loadBuyerQuotesPage(options?: {
+    cursor?: string | null;
+    signal?: AbortSignal;
+  }): Promise<{ items: BuyerQuote[]; nextCursor: string | null }> {
+    return this.loadBuyerViewPage<BuyerQuote>("quotes", options);
   },
 
   async loadBuyerQuotes(): Promise<BuyerQuote[]> {
-    return this.loadBuyerView<BuyerQuote>("quotes");
+    return (await this.loadBuyerQuotesPage()).items;
+  },
+
+  async loadBuyerAppointmentsPage(options?: {
+    cursor?: string | null;
+    signal?: AbortSignal;
+  }): Promise<{ items: BuyerAppointment[]; nextCursor: string | null }> {
+    return this.loadBuyerViewPage<BuyerAppointment>("appointments", options);
   },
 
   async loadBuyerAppointments(): Promise<BuyerAppointment[]> {
-    return this.loadBuyerView<BuyerAppointment>("appointments");
+    return (await this.loadBuyerAppointmentsPage()).items;
+  },
+
+  async loadBuyerAfterSalesPage(options?: {
+    cursor?: string | null;
+    orderId?: string;
+    signal?: AbortSignal;
+  }): Promise<{ items: BuyerAfterSales[]; nextCursor: string | null }> {
+    return this.loadBuyerViewPage<BuyerAfterSales>("aftersales", options);
   },
 
   async loadBuyerAfterSales(): Promise<BuyerAfterSales[]> {
-    return this.loadBuyerView<BuyerAfterSales>("aftersales");
+    return (await this.loadBuyerAfterSalesPage()).items;
+  },
+
+  async loadInvoiceProfilesPage(options?: {
+    cursor?: string | null;
+    signal?: AbortSignal;
+  }): Promise<{ items: InvoiceProfileItem[]; nextCursor: string | null }> {
+    const page = await this.loadBuyerViewPage<InvoiceProfileItem>(
+      "invoiceProfiles",
+      options,
+    );
+    return {
+      items: page.items.filter((item) => item.state === "ACTIVE"),
+      nextCursor: page.nextCursor,
+    };
   },
 
   async loadInvoiceProfiles(): Promise<InvoiceProfileItem[]> {
-    const all = await this.loadBuyerView<InvoiceProfileItem>("invoiceProfiles");
-    return all.filter((item) => item.state === "ACTIVE");
+    return (await this.loadInvoiceProfilesPage()).items;
   },
 
   async loadInvoiceDetail(id: string): Promise<InvoiceRequestItem> {
     return rawRequest<InvoiceRequestItem>(`/api/resources/invoices/${encodeURIComponent(id)}`);
   },
 
+  async loadBuyerInvoicesPage(options?: {
+    cursor?: string | null;
+    orderId?: string;
+    signal?: AbortSignal;
+  }): Promise<{ items: InvoiceRequestItem[]; nextCursor: string | null }> {
+    return this.loadBuyerViewPage<InvoiceRequestItem>("invoices", options);
+  },
+
   async loadBuyerInvoices(): Promise<InvoiceRequestItem[]> {
-    return this.loadBuyerView<InvoiceRequestItem>("invoices");
+    return (await this.loadBuyerInvoicesPage()).items;
   },
 
   async loadPickupCode(shipmentId: string): Promise<string> {

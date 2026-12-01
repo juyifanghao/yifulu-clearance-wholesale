@@ -672,13 +672,19 @@ export function SupplierPortalPage({
           items={[
             {
               label: "待发货派单",
-              value: unavailableMetrics ? "—" : pendingCount,
+              value: unavailableMetrics
+                ? "—"
+                : `${pendingCount}${dispatchesNextCursor ? "+" : ""}`,
               dot: loadError
                 ? "red"
                 : !unavailableMetrics && pendingCount > 0
                   ? "orange"
                   : "gray",
-              helper: loadError ? "数据同步失败" : undefined,
+              helper: loadError
+                ? "数据同步失败"
+                : dispatchesNextCursor
+                  ? "基于已加载派单统计"
+                  : undefined,
               active: tab === "dispatches" && dispatchFilter === "PENDING",
               onClick: () => {
                 setTab("dispatches");
@@ -689,7 +695,9 @@ export function SupplierPortalPage({
             },
             {
               label: "部分发货",
-              value: unavailableMetrics ? "—" : partialCount,
+              value: unavailableMetrics
+                ? "—"
+                : `${partialCount}${dispatchesNextCursor ? "+" : ""}`,
               dot: "blue",
               active: tab === "dispatches" && dispatchFilter === "PARTIAL",
               onClick: () => {
@@ -701,7 +709,9 @@ export function SupplierPortalPage({
             },
             {
               label: "已发完派单",
-              value: unavailableMetrics ? "—" : shippedDispatchCount,
+              value: unavailableMetrics
+                ? "—"
+                : `${shippedDispatchCount}${dispatchesNextCursor ? "+" : ""}`,
               dot: "green",
               active: tab === "dispatches" && dispatchFilter === "SHIPPED",
               onClick: () => {
@@ -713,7 +723,9 @@ export function SupplierPortalPage({
             },
             {
               label: "累计包裹数",
-              value: unavailableMetrics ? "—" : shipments.length,
+              value: unavailableMetrics
+                ? "—"
+                : `${shipments.length}${shipmentsNextCursor ? "+" : ""}`,
               dot: "blue",
               active: tab === "shipments",
               onClick: () => setTab("shipments"),
