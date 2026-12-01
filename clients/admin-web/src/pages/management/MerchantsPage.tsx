@@ -2,8 +2,9 @@ import { useEffect, useState, type FormEvent } from "react";
 import { api } from "../../services/api";
 import type { Merchant, SearchSeed, SellerType, ToastMessage } from "../../types";
 import {
-  Drawer, EvidenceImage, PresetReasonPills, SellerTypeRadioGroup,
+  Drawer, PresetReasonPills, SellerTypeRadioGroup,
 } from "../../components/Overlays";
+import { EvidenceImage } from "../../components/EvidenceImage";
 import {
   Avatar, CopyId, EmptyState, Icon, PageTitle, SellerTypeBadge,
   StatusBadge, compactMoney, formatCategories, money, sellerTypeFullLabel,

@@ -9,10 +9,10 @@ import type {
 } from "../../types";
 import {
   Drawer,
-  EvidenceImage,
   ModalDialog,
   PresetReasonPills,
 } from "../../components/Overlays";
+import { EvidenceImage } from "../../components/EvidenceImage";
 import { BankClaimModal } from "../../components/BankClaimModal";
 import { CopyId, EmptyState, Icon, StatusBadge, money } from "../../components/ui";
 import {

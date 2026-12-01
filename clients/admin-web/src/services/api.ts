@@ -28,7 +28,7 @@ import {
   formatCategories,
   shortCode,
   shortId,
-} from "../components/ui";
+} from "../utils/format";
 import { formatShanghaiDateTime } from "../constants/domainLabels";
 
 export type Page<T> = { items: T[]; nextCursor?: string | null };

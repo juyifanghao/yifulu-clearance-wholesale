@@ -11,9 +11,9 @@ import type {
 } from "../../types";
 import {
   Drawer,
-  EvidenceImage,
   PresetReasonPills,
 } from "../../components/Overlays";
+import { EvidenceImage } from "../../components/EvidenceImage";
 import {
   Avatar,
   CopyId,

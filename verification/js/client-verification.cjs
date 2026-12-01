@@ -2337,6 +2337,8 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
 
       const ownedBackofficeFiles = [
         ["ui.tsx", uiSrc],
+        ["primitives.tsx", readWeb("components/primitives.tsx")],
+        ["format.ts", readWeb("utils/format.ts")],
         ["ProductThumb.tsx", thumbSrc],
         ["MerchantProductVisual.tsx", mpVisualSrc],
         ["SupplierShell.tsx", supplierShellSrc],
@@ -2481,8 +2483,9 @@ function mockPage(name, apiOverrides, wxExtra = {}) {
       assert(apiSrc.includes('"已关闭"'), "api.ts mapOrder must map unpaid cancelled/closed orders to 已关闭");
       assert(invSec.includes('"SPECIAL"'), "InvoicesSection must recognize backend SPECIAL VAT invoices");
       assert(
-        fs.existsSync(path.join(webSrcRoot, "components/Overlays.tsx")),
-        "Shared Overlays.tsx (Drawer/ImageLightbox/EvidenceImage/Popconfirm) must exist",
+        fs.existsSync(path.join(webSrcRoot, "components/Overlays.tsx")) &&
+          fs.existsSync(path.join(webSrcRoot, "components/EvidenceImage.tsx")),
+        "Shared Overlays.tsx (Drawer/ImageLightbox/Popconfirm) and EvidenceImage.tsx must exist",
       );
       assert(settingsSrc.includes("loadAuditLogs") && settingsSrc.includes("runSystemJobs"), "SettingsPage must wire platform audit logs and job scheduler");
 
