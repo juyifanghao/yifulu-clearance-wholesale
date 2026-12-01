@@ -25,11 +25,13 @@ import type {
   ShopDetail,
   TrackingResultView,
 } from "./storefrontTypes";
+import { describeInvoiceSummary } from "../../domain/invoicePresentation";
 import {
   afterSalesStateInfo,
   afterSalesTimelineLabel,
   afterSalesTypeLabelOf,
   appointmentStateInfo,
+  deriveReturnShipmentDeadlineIso,
   formatDateTime,
   formatYuan,
   invoiceStateLabelOf,
@@ -173,6 +175,7 @@ export function BuyerCenterView({
   const [returnTargetId, setReturnTargetId] = useState("");
   const [returnCarrier, setReturnCarrier] = useState("顺丰速运");
   const [returnTracking, setReturnTracking] = useState("");
+  const [returnFormError, setReturnFormError] = useState("");
   const [disputeTargetId, setDisputeTargetId] = useState("");
   const [disputeReason, setDisputeReason] = useState("");
 
@@ -373,6 +376,17 @@ export function BuyerCenterView({
     });
   };
 
+  const paymentByOrderId = useMemo(() => {
+    const map = new Map<string, BuyerPayment>();
+    for (const p of payments) {
+      const prev = map.get(p.orderId);
+      if (!prev || (p.state === "SUCCEEDED" && prev.state !== "SUCCEEDED")) {
+        map.set(p.orderId, p);
+      }
+    }
+    return map;
+  }, [payments]);
+
   const latestVoucherByOrderId = useMemo(() => {
     const latestByPayment = new Map<string, BuyerVoucher>();
     for (const v of vouchers) {
@@ -403,7 +417,10 @@ export function BuyerCenterView({
       String(b.createdAt ?? "").localeCompare(String(a.createdAt ?? "")),
     );
     return sorted.filter((o) => {
-      if (orderBucket !== "ALL" && orderStatusInfo(o).bucket !== orderBucket) {
+      if (
+        orderBucket !== "ALL" &&
+        orderStatusInfo(o, paymentByOrderId.get(o.id)).bucket !== orderBucket
+      ) {
         return false;
       }
       if (q) {
@@ -415,7 +432,7 @@ export function BuyerCenterView({
       }
       return true;
     });
-  }, [orders, orderBucket, orderSearch, shopsById]);
+  }, [orders, orderBucket, orderSearch, paymentByOrderId, shopsById]);
 
   const ordersById = useMemo(() => {
     const map = new Map<string, BuyerOrder>();
@@ -577,10 +594,13 @@ export function BuyerCenterView({
   };
 
   const pendingPayCount = orders.filter(
-    (o) => orderStatusInfo(o).bucket === "PENDING_PAY",
+    (o) => orderStatusInfo(o, paymentByOrderId.get(o.id)).bucket === "PENDING_PAY",
   ).length;
   const pendingReceiveCount = orders.filter(
-    (o) => orderStatusInfo(o).bucket === "PENDING_RECEIVE",
+    (o) => orderStatusInfo(o, paymentByOrderId.get(o.id)).bucket === "PENDING_RECEIVE",
+  ).length;
+  const exceptionCount = orders.filter(
+    (o) => orderStatusInfo(o, paymentByOrderId.get(o.id)).bucket === "EXCEPTION",
   ).length;
   const issuedQuoteCount = quotes.filter((q) => q.state === "ISSUED").length;
   const acceptedAptCount = appointments.filter(
@@ -679,18 +699,25 @@ export function BuyerCenterView({
                         "PENDING_SHIP",
                         "待发货",
                         orders.filter(
-                          (o) => orderStatusInfo(o).bucket === "PENDING_SHIP",
+                          (o) =>
+                            orderStatusInfo(o, paymentByOrderId.get(o.id)).bucket ===
+                            "PENDING_SHIP",
                         ).length,
                       ],
                       ["PENDING_RECEIVE", "待收货·待自提", pendingReceiveCount],
+                      ...(exceptionCount > 0 || orderBucket === "EXCEPTION"
+                        ? ([["EXCEPTION", "异常/核实中", exceptionCount]] as const)
+                        : []),
                       [
                         "DONE",
                         "已完成",
                         orders.filter(
-                          (o) => orderStatusInfo(o).bucket === "DONE",
+                          (o) =>
+                            orderStatusInfo(o, paymentByOrderId.get(o.id)).bucket ===
+                            "DONE",
                         ).length,
                       ],
-                    ] as const
+                    ] as ReadonlyArray<readonly [BuyerOrderBucket, string, number]>
                   ).map(([bucket, label, cnt]) => (
                     <button
                       key={bucket}
@@ -772,7 +799,8 @@ export function BuyerCenterView({
               ) : (
                 <div className="sf-order-list">
                   {filteredOrders.map((order) => {
-                    const status = orderStatusInfo(order);
+                    const orderPayment = paymentByOrderId.get(order.id);
+                    const status = orderStatusInfo(order, orderPayment);
                     const shop = shopsById[order.merchantId];
                     const shopName = shop?.shopName || "认证源头商家";
                     const isSelfOperated =
@@ -806,7 +834,9 @@ export function BuyerCenterView({
                     const highlighted = highlightOrderId === order.id;
                     const latestVoucher = latestVoucherByOrderId.get(order.id);
                     const voucherPending =
-                      order.paymentState !== "PAID" &&
+                      (order.state === "PENDING_PAYMENT" ||
+                        order.state === "CLOSING") &&
+                      order.paymentState === "UNPAID" &&
                       latestVoucher?.state === "SUBMITTED";
                     const voucherRejected =
                       order.paymentState !== "PAID" &&
@@ -868,6 +898,13 @@ export function BuyerCenterView({
                                 水单已驳回
                               </span>
                             )}
+                            {status.secondaryBadge && (
+                              <span
+                                className={`sf-order-status sf-tone-${status.secondaryBadge.tone}`}
+                              >
+                                {status.secondaryBadge.label}
+                              </span>
+                            )}
                             <span
                               className={`sf-order-status sf-tone-${status.tone}`}
                             >
@@ -877,13 +914,26 @@ export function BuyerCenterView({
                         </div>
 
                         {voucherRejected && (
-                          <div className="sf-inline-alert">
+                          <div className="sf-inline-alert sf-order-exception-banner">
                             水单已驳回：{voucherRejectReason}（请点击下方「重新上传水单」重新提交）
                           </div>
                         )}
 
-                        {order.state !== "CANCELLED" &&
-                          order.state !== "CLOSED" && (
+                        {status.paymentNotice && (
+                          <div
+                            className={`sf-order-exception-banner ${
+                              status.paymentNotice.tone === "alert"
+                                ? "sf-inline-alert"
+                                : status.paymentNotice.tone === "success"
+                                  ? "sf-inline-success"
+                                  : "sf-inline-notice"
+                            }`}
+                          >
+                            {status.paymentNotice.text}
+                          </div>
+                        )}
+
+                        {status.showStepper && (
                             <div
                               className="sf-order-stepper"
                               aria-label="订单进度"
@@ -945,6 +995,16 @@ export function BuyerCenterView({
                                 ? "免运费"
                                 : `含运费 ¥${formatYuan(order.freightCents)}`}
                             </small>
+                            {status.isPaymentException && (
+                              <small>
+                                已实收 ¥{formatYuan(status.capturedAmountCents)}
+                              </small>
+                            )}
+                            {status.isRefundedException && (
+                              <small>
+                                已退回 ¥{formatYuan(status.refundedAmountCents)}
+                              </small>
+                            )}
                             <span className="sf-delivery-chip">
                               {isPickup ? "门店自提" : "快递寄送"}
                             </span>
@@ -1580,6 +1640,19 @@ export function BuyerCenterView({
                                 {af.returnCarrier} {af.returnTracking}
                               </p>
                             )}
+                            {(() => {
+                              const returnDeadlineIso =
+                                deriveReturnShipmentDeadlineIso(
+                                  af.state,
+                                  af.timeline,
+                                );
+                              return returnDeadlineIso ? (
+                                <p>
+                                  <b>最晚寄回截止：</b>
+                                  {formatDateTime(returnDeadlineIso)}
+                                </p>
+                              ) : null;
+                            })()}
                             {af.decisionReason && (
                               <p className="sf-af-reply">
                                 <b>审核说明：</b>
@@ -1617,7 +1690,10 @@ export function BuyerCenterView({
                               <button
                                 type="button"
                                 className="sf-btn sf-btn-primary sf-btn-sm"
-                                onClick={() => setReturnTargetId(af.id)}
+                                onClick={() => {
+                                  setReturnTargetId(af.id);
+                                  setReturnFormError("");
+                                }}
                               >
                                 填写退货运单号
                               </button>
@@ -1665,11 +1741,13 @@ export function BuyerCenterView({
                           </div>
                         )}
 
-                        {returnTargetId === af.id && (
+                        {returnTargetId === af.id &&
+                          af.state === "RETURN_REQUIRED" && (
                           <form
                             className="sf-action-drawer sf-af-inline-drawer"
                             onSubmit={(e) => {
                               e.preventDefault();
+                              setReturnFormError("");
                               void storefrontApi
                                 .returnAfterSales(
                                   af.id,
@@ -1680,25 +1758,45 @@ export function BuyerCenterView({
                                   onNotify("退货物流单号已提交", "success");
                                   setReturnTargetId("");
                                   setReturnTracking("");
+                                  setReturnFormError("");
                                   return loadAll();
                                 })
-                                .catch((c) =>
-                                  onNotify(
-                                    translateStorefrontError(c),
-                                    "warning",
-                                  ),
-                                );
+                                .catch((c) => {
+                                  const message = translateStorefrontError(c);
+                                  setReturnFormError(message);
+                                  onNotify(message, "warning");
+                                  const code = (c as { code?: string })?.code;
+                                  if (
+                                    code === "RETURN_SHIPMENT_WINDOW_EXPIRED" ||
+                                    code === "INVALID_AFTERSALES_STATE"
+                                  ) {
+                                    void loadAll();
+                                  }
+                                });
                             }}
                           >
+                            {returnFormError && (
+                              <div className="sf-inline-alert" role="alert">
+                                <span>{returnFormError}</span>{" "}
+                                <button
+                                  type="button"
+                                  className="sf-btn sf-btn-ghost sf-btn-sm"
+                                  onClick={() => void loadAll()}
+                                >
+                                  刷新售后状态
+                                </button>
+                              </div>
+                            )}
                             <div className="sf-form-row-2">
                               <label>
                                 <span>快递公司 *</span>
                                 <input
                                   type="text"
                                   value={returnCarrier}
-                                  onChange={(e) =>
-                                    setReturnCarrier(e.target.value)
-                                  }
+                                  onChange={(e) => {
+                                    setReturnCarrier(e.target.value);
+                                    if (returnFormError) setReturnFormError("");
+                                  }}
                                   required
                                 />
                               </label>
@@ -1707,9 +1805,10 @@ export function BuyerCenterView({
                                 <input
                                   type="text"
                                   value={returnTracking}
-                                  onChange={(e) =>
-                                    setReturnTracking(e.target.value)
-                                  }
+                                  onChange={(e) => {
+                                    setReturnTracking(e.target.value);
+                                    if (returnFormError) setReturnFormError("");
+                                  }}
                                   placeholder="请输入快递单号"
                                   required
                                 />
@@ -1719,7 +1818,10 @@ export function BuyerCenterView({
                               <button
                                 type="button"
                                 className="sf-btn sf-btn-ghost sf-btn-sm"
-                                onClick={() => setReturnTargetId("")}
+                                onClick={() => {
+                                  setReturnTargetId("");
+                                  setReturnFormError("");
+                                }}
                               >
                                 取消
                               </button>
@@ -2027,6 +2129,8 @@ export function BuyerCenterView({
                               : "已红冲"
                           : st.label;
 
+                      const docSummary = describeInvoiceSummary(inv);
+
                       return (
                         <div key={inv.id} className="sf-profile-card">
                           <div className="sf-inv-record-main">
@@ -2035,27 +2139,43 @@ export function BuyerCenterView({
                             </b>
                             <p>
                               关联订单 {shortDocNo(inv.orderId)} · {stateText}
-                              {inv.invoiceNo
-                                ? ` · ${inv.state === "RED_FLUSHED" ? "原票号" : "发票号"} ${inv.invoiceNo}`
+                              {docSummary.currentBlueInvoiceNo
+                                ? ` · ${docSummary.currentBlueLabel} ${docSummary.currentBlueInvoiceNo}`
                                 : ""}
-                              {inv.redFlushInvoiceNo
-                                ? ` · 红字票号 ${inv.redFlushInvoiceNo}`
+                              {!docSummary.isHistoricalRedFlush &&
+                              docSummary.buyerRedFlushSummary
+                                ? ` · ${docSummary.buyerRedFlushSummary}`
                                 : ""}
                             </p>
+                            {docSummary.isHistoricalRedFlush &&
+                              docSummary.buyerRedFlushSummary && (
+                                <small className="sf-inv-history-note">
+                                  {docSummary.buyerRedFlushSummary}
+                                </small>
+                              )}
                             {inv.rejectReason && (
                               <small className="sf-cart-line-warn">
                                 驳回说明：{inv.rejectReason}
                               </small>
                             )}
                             {inv.redFlushReason && (
-                              <small className="sf-inv-redflush-note">
-                                红冲说明：{inv.redFlushReason}
+                              <small
+                                className={
+                                  docSummary.isHistoricalRedFlush
+                                    ? "sf-inv-history-note"
+                                    : "sf-inv-redflush-note"
+                                }
+                              >
+                                {docSummary.redFlushReasonLabel}：
+                                {inv.redFlushReason}
                               </small>
                             )}
                           </div>
                           {(inv.invoiceNo || inv.redFlushInvoiceNo || Boolean(inv.history?.length)) && <InvoiceHistory key={inv.id + ":" + inv.version}
                             load={() => storefrontApi.loadInvoiceDetail(inv.id)}
-                            download={(id, number) => storefrontApi.downloadEvidenceFile(id, number + ".pdf")} />}
+                            download={(id, number) => storefrontApi.downloadEvidenceFile(id, number + ".pdf")}
+                            currentState={inv.state}
+                            currentInvoiceNo={inv.invoiceNo} />}
                           <div className="sf-inv-record-actions">
                             {inv.state === "ISSUED" && inv.evidenceId && (
                               <button

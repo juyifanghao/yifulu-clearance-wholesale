@@ -17,17 +17,25 @@ const TIMELINE_ACTION_LABELS = {
   BUYER_DISPUTED: "申请平台客服介入",
   PLATFORM_ARBITRATED_APPROVE: "平台支持退款/退货",
   PLATFORM_ARBITRATED_REJECT: "平台驳回申请",
+  PLATFORM_ACCEPTED_RETURN: "平台认定原退货有效",
+  PLATFORM_REQUIRED_RESHIP: "平台要求重新寄回",
   RETURN_SHIPPED: "寄出退货包裹",
   RETURN_INSPECTED: "商家验货确认无误",
+  RETURN_INSPECT_REJECTED: "商家验货拒收",
   REFUND_REQUESTED: "发起原路退款",
   REFUND_CONFIRMED: "退款已原路退回",
+  REFUND_CANCELLED: "退款单已取消",
+  REFUND_SOURCE_ATTRIBUTED: "平台核实退款归属",
   BUYER_WITHDREW: "买家撤回申请",
+  APPEAL_TIMEOUT_CLOSED: "申诉超期自动关闭",
+  RETURN_TIMEOUT_CLOSED: "退货超期自动关闭",
 };
 
 const ROLE_LABELS = {
   BUYER: "买家",
   MERCHANT: "商家",
   PLATFORM: "平台客服",
+  FINANCE: "平台财务",
   SYSTEM: "系统",
 };
 

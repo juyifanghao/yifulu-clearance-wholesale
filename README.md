@@ -1,6 +1,6 @@
 # yifulu-clearance-wholesale · 易富路独立交易平台 v2.1
 
-GitHub 仓库：[ProfessorZJH/yifulu-clearance-wholesale](https://github.com/ProfessorZJH/yifulu-clearance-wholesale)
+GitHub 仓库：[juyifanghao/yifulu-clearance-wholesale](https://github.com/juyifanghao/yifulu-clearance-wholesale)
 
 **这不是原 v1.7 企业门店采购系统的改名版。** 它按新产品边界实现：原易富路只跳转，新独立微信小程序承接企业清仓与批发市场，普通个人可以购买，WMS和阿里1688 API不是依赖。
 

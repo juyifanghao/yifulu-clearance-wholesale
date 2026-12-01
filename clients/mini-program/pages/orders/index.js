@@ -38,6 +38,22 @@ function decorateOrder(x) {
     x.state === "PENDING_PAYMENT" ||
     (x.state === "ACTIVE" &&
       ((isPickup && refinedActive === "待自提") || refinedActive === "待收货"));
+  const rb = (x && x.refundBudget) || {};
+  const refundedCents =
+    typeof rb.refunded === "number"
+      ? rb.refunded
+      : Object.keys(rb.paidCents || {}).reduce((s, k) => s + Number(rb.paidCents[k] || 0), 0) +
+        Number(rb.freightPaid || 0);
+  const isPaymentException =
+    x.state === "PAYMENT_EXCEPTION" || x.paymentState === "CAPTURED_EXCEPTION";
+  const isRefundedException =
+    x.state === "CANCELLED" && x.paymentState === "REFUNDED_EXCEPTION";
+  const refundedText =
+    isRefundedException
+      ? money(refundedCents > 0 ? refundedCents : x.totalCents)
+      : refundedCents > 0
+        ? money(refundedCents)
+        : "";
   const stateTone =
     x.state === "COMPLETED"
       ? "done"
@@ -53,7 +69,14 @@ function decorateOrder(x) {
     goodsText: money(x.goodsCents),
     freightText: money(x.freightCents),
     totalText: money(x.totalCents),
-    stateText: x.state === "ACTIVE" ? refinedActive : state(x.state),
+    refundedText,
+    isPaymentException,
+    isRefundedException,
+    stateText: isRefundedException
+      ? "已取消 · 异常款已退回"
+      : x.state === "ACTIVE"
+        ? refinedActive
+        : state(x.state),
     subStatusText: refinedActive,
     stateTone,
     primaryAction,

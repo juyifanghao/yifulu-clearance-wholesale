@@ -165,7 +165,7 @@ MySQL 和多实例验证需要单独提供 `*_test` 数据库。Mock 微信只�
 
 ### 浏览器失败取证
 
-2026-11-28 的两个 Spring/MySQL CI job 都在 B008 点击首个“商品与报价”匹配项时超过 30 秒，Node 最终退出 1。历史源码位置分别为 `5d8e9d24` 的 `live-behavioral-e2e.cjs:2248` 和 `53dcddc2` 的第 2259 行。日志未记录当时的页面、Java 退出码或监听状态，无法据此判定页面状态或 JVM 死因。另一次本地 `70afe73` 记录为 0/9，B008 导航报 `ERR_CONNECTION_REFUSED`。[第一个 job](https://github.com/ProfessorZJH/yifulu-clearance-wholesale/actions/runs/46110491861/job/140872699013) · [第二个 job](https://github.com/ProfessorZJH/yifulu-clearance-wholesale/actions/runs/46113020908/job/140880545337)
+2026-11-28 的两个 Spring/MySQL CI job 都在 B008 点击首个“商品与报价”匹配项时超过 30 秒，Node 最终退出 1。历史源码位置分别为 `5d8e9d24` 的 `live-behavioral-e2e.cjs:2248` 和 `53dcddc2` 的第 2259 行。日志未记录当时的页面、Java 退出码或监听状态，无法据此判定页面状态或 JVM 死因。另一次本地 `70afe73` 记录为 0/9，B008 导航报 `ERR_CONNECTION_REFUSED`。[第一个 job](https://github.com/juyifanghao/yifulu-clearance-wholesale/actions/runs/46110491861/job/140872699013) · [第二个 job](https://github.com/juyifanghao/yifulu-clearance-wholesale/actions/runs/46113020908/job/140880545337)
 
 `--spawn` 与 `--spring-mysql` 在失败时将 `browser-<mode>-failure-<UUID>.json` 写入 `verification/results/`。先看 `case-failed` 或 `runner-failed`，当场的 Java PID、退出码、信号、回环 TCP 探测和 Playwright 连接状态可与后续 `java-signal`、`java-exit` 的时间对照。TCP 接受连接只证明该端口当时可连接。日志从 Java 输出末尾最多读取 16 KiB，最多保留 16 条结构化事件，只允许时间、级别、已知日志来源和固定故障词。用 runner 源码行列定位原断言。诊断包排除任意日志正文、命令行、数据库参数、请求体、DOM 和凭据。
 
