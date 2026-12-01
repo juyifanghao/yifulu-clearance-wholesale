@@ -13,6 +13,8 @@
     "test:order-model": "node --test ../../verification/js/fe-order-model.test.mjs",
     "test:money-datetime": "node --test ../../verification/js/fe-money-datetime.test.mjs",
     "test:api-boundary": "node --test ../../verification/js/fe-api-boundary.test.mjs",
+    "test:buyer-contracts": "node --test ../../verification/js/fe-buyer-contracts.test.mjs",
+    "test:contract-parity": "node --test ../../verification/js/fe-backend-contract-parity.test.mjs",
     "test:finance": "node scripts/verify-finance.mjs",
     "preview": "vite preview"
   },

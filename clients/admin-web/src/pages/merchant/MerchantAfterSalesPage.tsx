@@ -9,7 +9,7 @@ import {
   QueryErrorBanner,
   shortCode,
 } from "../../components/ui";
-import { MERCHANT_ACTOR_ROLE_LABEL } from "../../constants/domainLabels";
+import { resolveAfterSalesTimelineLabel } from "../../domain/afterSalesTimeline";
 import { api } from "../../services/api";
 import type { AfterSalesItem, ToastMessage } from "../../types";
 import {
@@ -63,20 +63,6 @@ const STATE_META: Record<
   REFUNDING: { label: "退款处理中", tone: "blue", tab: "REFUND" },
   REFUNDED: { label: "已退款完结", tone: "green", tab: "DONE" },
   CLOSED: { label: "已关闭", tone: "gray", tab: "DONE" },
-};
-
-const TIMELINE_ACTION_LABEL: Record<string, string> = {
-  OPENED: "提交售后申请",
-  MERCHANT_APPROVED: "初审同意处理",
-  MERCHANT_REJECTED: "驳回售后申请",
-  PLATFORM_ARBITRATED_APPROVE: "平台裁决支持买家",
-  PLATFORM_ARBITRATED_REJECT: "平台裁决维持驳回",
-  BUYER_DISPUTED: "申请平台介入",
-  BUYER_WITHDREW: "主动撤回申请",
-  RETURN_SHIPPED: "寄出退货包裹",
-  RETURN_INSPECTED: "确认退货验货通过",
-  REFUND_REQUESTED: "生成正式退款单",
-  REFUND_CONFIRMED: "确认退款到账",
 };
 
 const APPROVE_PRESETS_REFUND = [
@@ -1131,25 +1117,27 @@ function AfterSalesCaseDrawer({
           <>
             <div className="order-section-title">处理进度时间线</div>
             <div className="merchant-timeline">
-              {detail.timeline.map((entry, idx) => (
-                <div className="merchant-timeline-item" key={idx}>
-                  <div>
-                    <b>
-                      [
-                      {MERCHANT_ACTOR_ROLE_LABEL[entry.actorRole] ??
-                        entry.actorRole}
-                      ]{" "}
-                      {TIMELINE_ACTION_LABEL[entry.action] ??
-                        STATE_META[entry.targetState]?.label ??
-                        "状态更新"}
-                    </b>
-                    <small>
-                      {(entry.occurredAt ?? "").replace("T", " ").slice(0, 19)}
-                    </small>
+              {detail.timeline.map((entry, idx) => {
+                const { actorLabel, actionLabel } = resolveAfterSalesTimelineLabel(
+                  entry.actorRole,
+                  entry.action,
+                  "merchant",
+                  STATE_META[entry.targetState]?.label ?? "状态更新",
+                );
+                return (
+                  <div className="merchant-timeline-item" key={idx}>
+                    <div>
+                      <b>
+                        [{actorLabel}] {actionLabel}
+                      </b>
+                      <small>
+                        {(entry.occurredAt ?? "").replace("T", " ").slice(0, 19)}
+                      </small>
+                    </div>
+                    {entry.note && <p>{formatTimelineNote(entry.note)}</p>}
                   </div>
-                  {entry.note && <p>{formatTimelineNote(entry.note)}</p>}
-                </div>
-              ))}
+                );
+              })}
             </div>
           </>
         )}

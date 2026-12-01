@@ -164,7 +164,9 @@ public final class ReliabilityJobs {
                             tx.save(order.budget(order.refundBudget().release(afterSalesCase.allocation())),
                                     order.version());
                             var entry = new AfterSalesCase.TimelineEntry(caseSupport.now(), SYSTEM.userId(), "SYSTEM",
-                                    targetState.equals("REJECTED") ? "APPEAL_TIMEOUT_CLOSED" : "RETURN_TIMEOUT_CLOSED",
+                                    targetState.equals("REJECTED")
+                                            ? AfterSalesCase.ACTION_APPEAL_TIMEOUT_CLOSED
+                                            : AfterSalesCase.ACTION_RETURN_TIMEOUT_CLOSED,
                                     "CLOSED",
                                     targetState.equals("REJECTED") ? "申诉期届满自动关闭并释放退款预算" : "同意退货后七天未寄回，关闭售后并释放退款预算");
                             var closed = afterSalesCase.withdraw(entry);

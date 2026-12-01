@@ -1,3 +1,4 @@
+import type { BuyerOrderBucket as CanonicalBuyerOrderBucket } from "../../domain/buyerOrderView";
 import type { SellerType } from "../../types";
 
 export type StorefrontScene = "ALL" | "WHOLESALE" | "CLEARANCE";
@@ -9,12 +10,7 @@ export type BuyerCenterTab =
   | "aftersales"
   | "invoices"
   | "addresses";
-export type BuyerOrderBucket =
-  | "ALL"
-  | "PENDING_PAY"
-  | "PENDING_SHIP"
-  | "PENDING_RECEIVE"
-  | "DONE";
+export type BuyerOrderBucket = CanonicalBuyerOrderBucket;
 export type BuyerInquirySubTab = "quotes" | "appointments";
 
 export interface BuyerLiveStats {

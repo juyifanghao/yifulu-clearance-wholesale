@@ -1426,6 +1426,27 @@
   font-size: 13px;
 }
 
+.sf-inline-success {
+  background: #ecfdf5;
+  border: 1px solid #a7f3d0;
+  color: #065f46;
+  padding: 9px 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.sf-inv-history-note {
+  display: block;
+  margin-top: 4px;
+  color: var(--sf-ink-muted);
+  font-size: 12px;
+}
+
+.sf-order-exception-banner {
+  margin: 0 18px 10px;
+}
+
 /* ---------- Modals & Drawers ---------- */
 .sf-modal-backdrop,
 .sf-drawer-backdrop {

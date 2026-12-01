@@ -182,16 +182,18 @@ test("permits the domain catalog, small maps and ordinary constants", t => {
   assert.equal(result.status, 0, result.output);
 });
 
-test("timeline exception only covers known event keys", t => {
-  const result = runGate(t, {
-    "pages/storefront/storefrontFormat.ts": `const TIMELINE_ACTION_LABELS = {
-      MERCHANT_APPROVED: "", MERCHANT_REJECTED: "", PLATFORM_ARBITRATED_APPROVE: "",
-      PLATFORM_ARBITRATED_REJECT: "", BUYER_DISPUTED: "", BUYER_WITHDREW: "", RETURN_SHIPPED: "",
-      RETURN_INSPECTED: "", REFUND_REQUESTED: "", REFUND_CONFIRMED: "", INVALID_REASON: ""
-    };`,
-  });
-  assert.equal(result.status, 1, result.output);
-  assert.match(result.output, /duplicate error dictionary/);
+test("rejects duplicated timeline action dictionaries inside pages", t => {
+  for (const file of ["pages/storefront/storefrontFormat.ts", "pages/merchant/MerchantAfterSalesPage.tsx"]) {
+    const result = runGate(t, {
+      [file]: `const TIMELINE_ACTION_LABELS = {
+        MERCHANT_APPROVED: "", MERCHANT_REJECTED: "", PLATFORM_ARBITRATED_APPROVE: "",
+        PLATFORM_ARBITRATED_REJECT: "", BUYER_DISPUTED: "", BUYER_WITHDREW: "", RETURN_SHIPPED: "",
+        RETURN_INSPECTED: "", REFUND_REQUESTED: "", REFUND_CONFIRMED: ""
+      };`,
+    });
+    assert.equal(result.status, 1, result.output);
+    assert.match(result.output, /duplicate error dictionary/);
+  }
 });
 
 const tuples = Array.from({ length: 10 }, (_, i) => `["BACKEND_ERROR_${i}", "message"]`).join(", ");
@@ -210,16 +212,19 @@ for (const [label, expression] of [
   });
 }
 
-test("permits wrapped timeline action labels", t => {
-  const result = runGate(t, {
-    "pages/storefront/storefrontFormat.ts": `const TIMELINE_ACTION_LABELS = Object.freeze(({
+test("permits wrapped timeline action labels only in domain, not in pages", t => {
+  const wrappedTimeline = `const TIMELINE_ACTION_LABELS = Object.freeze(({
       MERCHANT_APPROVED: "", MERCHANT_REJECTED: "", PLATFORM_ARBITRATED_APPROVE: "",
       PLATFORM_ARBITRATED_REJECT: "", BUYER_DISPUTED: "", BUYER_WITHDREW: "", RETURN_SHIPPED: "",
       RETURN_INSPECTED: "", REFUND_REQUESTED: "", REFUND_CONFIRMED: ""
-    } satisfies Record<string, string>)) as const;`,
-  });
-  assert.equal(result.status, 0, result.output);
-  assert.match(result.output, /, 0 violations/);
+    } satisfies Record<string, string>)) as const;`;
+  const inDomain = runGate(t, { "domain/afterSalesTimeline.ts": wrappedTimeline });
+  assert.equal(inDomain.status, 0, inDomain.output);
+  assert.match(inDomain.output, /, 0 violations/);
+
+  const inPage = runGate(t, { "pages/storefront/storefrontFormat.ts": wrappedTimeline });
+  assert.equal(inPage.status, 1, inPage.output);
+  assert.match(inPage.output, /duplicate error dictionary/);
 });
 
 test("M15 accepts centralized policy, re-exports, role defaults and checkbox toggles", t => {
