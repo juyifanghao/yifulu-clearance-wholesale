@@ -2740,6 +2740,235 @@ async function main() {
         };
       },
     );
+
+    // =========================================================================
+    // B010: TX-00 Commit-ACK-Lost Real Browser Reload Recovery + Zero-PII Audit
+    // =========================================================================
+    await runCase(
+      "B010",
+      "TX-00 下单提交 ACK 丢失后 F5 刷新只读回执恢复：零 PII 持久化、防重互斥、直达收银台且订单数严格守恒",
+      async () => {
+        const txBuyerLogin = `tx10_${Date.now().toString(36)}`;
+        const txBuyer = await apiReq(server.baseUrl, "POST", "/api/auth/register", {
+          login: txBuyerLogin,
+          password: "TxBrowserPass#1234",
+        });
+
+        const ctx = await createAuthedContext(browser, txBuyer.token);
+        const page = await ctx.newPage();
+
+        let committedOrderId = "";
+        let interceptedPlaceOnce = false;
+        await page.route("**/api/commands/order.place", async (route) => {
+          if (!interceptedPlaceOnce) {
+            interceptedPlaceOnce = true;
+            const realResp = await route.fetch();
+            assert.strictEqual(realResp.status(), 200, "服务端真实提交应返回 200 COMMITTED");
+            const payload = await realResp.json();
+            assert.strictEqual(payload.txOutcome, "COMMITTED", "服务端应返回权威 txOutcome=COMMITTED");
+            committedOrderId = payload.data.id;
+            // Drop HTTP response before browser receives ACK
+            await route.abort("failed");
+            return;
+          }
+          await route.continue();
+        });
+
+        await page.goto(
+          `${server.baseUrl}/console/#market/product/${encodeURIComponent(fx.skuA.id)}`,
+          { waitUntil: "networkidle" },
+        );
+        await page.getByRole("button", { name: "立即订购" }).click();
+        const dialog = page.getByRole("dialog", { name: "确认订单" });
+        await dialog.waitFor({ timeout: 8000 });
+
+        const textInputs = dialog.locator(
+          "input:not([type='radio']):not([type='checkbox']):not([type='file'])",
+        );
+        await textInputs.nth(0).fill("陈保密");
+        await textInputs.nth(1).fill("13957106688");
+        await textInputs.nth(2).fill("杭州市滨江区机密园区888号");
+        await textInputs.nth(2).blur();
+
+        const submitBtn = dialog.getByRole("button", { name: "提交订单" });
+        await submitBtn.waitFor({ timeout: 8000 });
+        await submitBtn.click();
+
+        // Modal MUST lock into UNKNOWN recovery panel and disable new submit
+        await dialog.locator('[data-testid="checkout-unknown-panel"]').waitFor({ timeout: 8000 });
+        const lockedBtn = dialog.getByRole("button", { name: "请先核对原订单" });
+        assert.strictEqual(await lockedBtn.isDisabled(), true, "UNKNOWN 状态下必须禁止重复提交");
+
+        // Zero-PII localStorage audit
+        const storedHandles = await page.evaluate(() => {
+          const out = [];
+          for (let i = 0; i < localStorage.length; i++) {
+            const k = localStorage.key(i);
+            if (k && k.startsWith("yifulu.market.txHandle.v2.")) {
+              out.push({ key: k, value: localStorage.getItem(k) || "" });
+            }
+          }
+          return out;
+        });
+        assert.strictEqual(storedHandles.length, 1, "localStorage 应仅存在 1 条按 key 隔离的恢复句柄");
+        const rawHandle = storedHandles[0].value;
+        assert(rawHandle.length < 400, `恢复句柄必须精简 (<400B)，实际 ${rawHandle.length}`);
+        for (const pii of ["陈保密", "13957106688", "机密园区888号", "serializedBody"]) {
+          assert.strictEqual(rawHandle.includes(pii), false, `禁止持久化 PII/请求体: ${pii}`);
+        }
+
+        // Remove fault route, track post-reload traffic, and execute real page reload!
+        await page.unroute("**/api/commands/order.place");
+        const postReloadPlaces = [];
+        const postReloadReceipts = [];
+        page.on("request", (req) => {
+          const u = new URL(req.url());
+          if (u.pathname === "/api/commands/order.place") postReloadPlaces.push(u.pathname);
+          if (u.pathname === "/api/command-receipts") postReloadReceipts.push(u.search);
+        });
+
+        await page.reload({ waitUntil: "networkidle" });
+        const banner = page.locator('[data-testid="storefront-tx-recovery-banner"]');
+        await banner.waitFor({ timeout: 8000 });
+
+        // Collapsing banner MUST keep handle persisted and render persistent pill
+        await page.locator('[data-testid="storefront-tx-collapse-btn"]').click();
+        const pill = page.locator('[data-testid="storefront-tx-recovery-pill"]');
+        await pill.waitFor({ timeout: 5000 });
+        await pill.click();
+        await banner.waitFor({ timeout: 5000 });
+
+        // Click read-only verify -> recovers committed order via GET /api/command-receipts and opens Cashier
+        await page.locator('[data-testid="storefront-tx-verify-btn"]').click();
+        await page.getByRole("dialog", { name: "订单收银台" }).waitFor({ timeout: 10000 });
+
+        assert(postReloadReceipts.length >= 1, "刷新恢复必须调用只读 GET /api/command-receipts");
+        assert.strictEqual(postReloadPlaces.length, 0, "只读回执恢复绝不可再次发起 POST /api/commands/order.place");
+
+        const remainingHandles = await page.evaluate(() => {
+          let count = 0;
+          for (let i = 0; i < localStorage.length; i++) {
+            const k = localStorage.key(i);
+            if (k && k.startsWith("yifulu.market.txHandle.v2.")) count++;
+          }
+          return count;
+        });
+        assert.strictEqual(remainingHandles, 0, "确认成交后应 CAS 清理该条恢复句柄");
+
+        const orders = (
+          await apiReq(server.baseUrl, "GET", "/api/query?view=orders&scope=buyer", undefined, txBuyer.token)
+        ).items;
+        assert.strictEqual(orders.length, 1, "服务端必须严格仅存在 1 笔订单（守恒）");
+        assert.strictEqual(orders[0].id, committedOrderId);
+
+        await ctx.close();
+        return {
+          committedOrderId,
+          handleBytes: rawHandle.length,
+          postReloadReceipts: postReloadReceipts.length,
+          postReloadPlaces: postReloadPlaces.length,
+          finalOrderCount: orders.length,
+        };
+      },
+    );
+
+    // =========================================================================
+    // B011: TX-00 Dual-Tab Concurrent fromCart=true Conservation
+    // =========================================================================
+    await runCase(
+      "B011",
+      "TX-00 双标签页同进货车并发提交守恒：服务端事务锁阻断重复成单，胜方进收银台、败方按权威 REJECTED 干净解锁",
+      async () => {
+        const txBuyer11Login = `tx11_${Date.now().toString(36)}`;
+        const txBuyer11 = await apiReq(server.baseUrl, "POST", "/api/auth/register", {
+          login: txBuyer11Login,
+          password: "TxBrowserPass#1234",
+        });
+        await apiCmd(
+          server.baseUrl,
+          "cart.batchChange",
+          { items: [{ listingId: fx.skuA.id, quantity: 2, selected: true }] },
+          txBuyer11.token,
+        );
+
+        const ctx = await createAuthedContext(browser, txBuyer11.token);
+        const tab1 = await ctx.newPage();
+        const tab2 = await ctx.newPage();
+
+        async function openCartCheckoutReady(tab, receiverName) {
+          await tab.goto(`${server.baseUrl}/console/#market`, { waitUntil: "networkidle" });
+          await tab.locator(".sf-cart-trigger, button:has-text('进货单')").first().click();
+          await tab.locator(".sf-cart-drawer").waitFor({ timeout: 8000 });
+          await tab
+            .locator(".sf-cart-group-card")
+            .filter({ hasText: "封箱胶带" })
+            .getByRole("button", { name: "去结算" })
+            .click();
+          const dlg = tab.getByRole("dialog", { name: "确认订单" });
+          await dlg.waitFor({ timeout: 8000 });
+          await dlg.locator('input[placeholder*="姓名"], input').first().waitFor({ timeout: 8000 });
+          const inputs = dlg.locator(
+            "input:not([type='radio']):not([type='checkbox']):not([type='file'])",
+          );
+          if ((await inputs.count()) >= 3) {
+            await inputs.nth(0).fill(receiverName);
+            await inputs.nth(1).fill("13800138111");
+            await inputs.nth(2).fill("杭州市西湖区双标签页并发测试路1号");
+            await inputs.nth(2).blur();
+          }
+          const btn = dlg.getByRole("button", { name: "提交订单" });
+          await btn.waitFor({ timeout: 8000 });
+          return { dlg, btn };
+        }
+
+        const r1 = await openCartCheckoutReady(tab1, "双标签一");
+        const r2 = await openCartCheckoutReady(tab2, "双标签二");
+
+        // Fire both tabs' order.place simultaneously!
+        const placeResponses = [];
+        const recordResp = (resp) => {
+          if (new URL(resp.url()).pathname === "/api/commands/order.place") {
+            placeResponses.push(resp.status());
+          }
+        };
+        tab1.on("response", recordResp);
+        tab2.on("response", recordResp);
+
+        await Promise.all([r1.btn.click(), r2.btn.click()]);
+
+        // Wait until one tab lands on Cashier
+        await Promise.race([
+          tab1.getByRole("dialog", { name: "订单收银台" }).waitFor({ timeout: 10000 }),
+          tab2.getByRole("dialog", { name: "订单收银台" }).waitFor({ timeout: 10000 }),
+        ]);
+        await tab1.waitForTimeout(600);
+
+        const orders = (
+          await apiReq(server.baseUrl, "GET", "/api/query?view=orders&scope=buyer", undefined, txBuyer11.token)
+        ).items;
+        assert.strictEqual(orders.length, 1, "双标签页并发提交同一进货车商品，服务端必须严格仅生成 1 笔订单");
+
+        const cartAfter = await apiReq(server.baseUrl, "GET", "/api/cart", undefined, txBuyer11.token);
+        assert.strictEqual((cartAfter.items || []).length, 0, "进货车商品应已精准扣减至 0");
+
+        const leakedHandles = await tab1.evaluate(() => {
+          let count = 0;
+          for (let i = 0; i < localStorage.length; i++) {
+            const k = localStorage.key(i);
+            if (k && k.startsWith("yifulu.market.txHandle.v2.")) count++;
+          }
+          return count;
+        });
+        assert.strictEqual(leakedHandles, 0, "胜方 COMMITTED 与败方 REJECTED 均应干净释放句柄，不留存脏 UNKNOWN");
+
+        await ctx.close();
+        return {
+          placeResponses,
+          finalOrderCount: orders.length,
+          leakedHandles,
+        };
+      },
+    );
   } catch (err) {
     await run.failure("runner-failed", err);
     throw err;

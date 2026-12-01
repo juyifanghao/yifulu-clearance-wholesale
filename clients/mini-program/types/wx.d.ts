@@ -21,6 +21,7 @@ type WxNavigate = { url: string } & WxCallbacks;
 
 declare const wx: {
   getStorageSync(key: string): unknown;
+  getStorageInfoSync?(): { keys: string[]; currentSize?: number; limitSize?: number };
   setStorageSync(key: string, value: unknown): void;
   removeStorageSync(key: string): void;
   request<T = unknown>(options: {

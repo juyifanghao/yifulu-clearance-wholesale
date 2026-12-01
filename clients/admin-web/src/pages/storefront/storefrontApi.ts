@@ -1,4 +1,14 @@
-import { normalizePageResponse, unwrapJsonResponse } from "../../services/apiBoundary";
+import {
+  classifyCommandOutcome,
+  normalizePageResponse,
+  unwrapJsonResponse,
+  type ApiClientError,
+} from "../../services/apiBoundary";
+import {
+  captureSessionSnapshot,
+  handleUnauthorizedForSnapshot,
+} from "../../services/sessionGuard";
+import type { CommandReceiptResult } from "../../services/txRecoveryStore";
 import { formatSurfaceError } from "../../domain/errorCatalog";
 import {
   api,
@@ -102,7 +112,12 @@ export function translateStorefrontError(
   return formatSurfaceError(cause, "buyer", fallback);
 }
 
-async function rawRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+async function rawRequest<T>(
+  path: string,
+  init: RequestInit = {},
+  strictCommandEnvelope = false,
+): Promise<T> {
+  const snapshot = captureSessionSnapshot();
   const headers = new Headers(init.headers);
   headers.set("Accept", "application/json");
   if (init.body && !headers.has("Content-Type")) {
@@ -120,12 +135,13 @@ async function rawRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
   });
   return unwrapJsonResponse<T>(response, {
     surface: "buyer",
+    strictCommandEnvelope,
     onUnauthorized: () => {
       if (!currentToken || getSessionEpoch() !== reqEpoch) return;
-      api.clearSession();
-      if (typeof window !== "undefined") {
-        window.dispatchEvent(new CustomEvent("market-auth-expired"));
-      }
+      handleUnauthorizedForSnapshot(snapshot, () => {
+        pendingStorefrontCommandKeys.clear();
+        api.clearSession();
+      });
     },
   });
 }
@@ -167,32 +183,33 @@ async function runCommand<N extends CommandName, T = unknown>(
     pendingStorefrontCommandKeys.set(fingerprint, key);
   }
   try {
-    const result = await rawRequest<T>(`/api/commands/${name}`, {
-      method: "POST",
-      headers: { "Idempotency-Key": key },
-      body: serialized,
-    });
+    const result = await rawRequest<T>(
+      `/api/commands/${name}`,
+      {
+        method: "POST",
+        headers: { "Idempotency-Key": key },
+        body: serialized,
+      },
+      true,
+    );
     if (!explicitKey && pendingStorefrontCommandKeys.get(fingerprint) === key) {
       pendingStorefrontCommandKeys.delete(fingerprint);
     }
     return result;
   } catch (cause) {
-    const status = (cause as { status?: number })?.status;
+    const err = cause as ApiClientError | undefined;
     if (
       !explicitKey &&
-      typeof status === "number" &&
-      status >= 400 &&
-      status < 500 &&
+      classifyCommandOutcome(err) === "REJECTED" &&
       pendingStorefrontCommandKeys.get(fingerprint) === key
     ) {
       pendingStorefrontCommandKeys.delete(fingerprint);
     }
-    const wrapped = new Error(translateStorefrontError(cause)) as Error & {
-      code?: string;
-      status?: number;
-    };
-    wrapped.code = (cause as { code?: string })?.code;
-    wrapped.status = status;
+    const wrapped: ApiClientError = new Error(translateStorefrontError(cause));
+    wrapped.code = err?.code;
+    wrapped.status = err?.status;
+    wrapped.txOutcome = err?.txOutcome ?? "UNKNOWN";
+    wrapped.requestId = err?.requestId;
     throw wrapped;
   }
 }
@@ -354,6 +371,18 @@ export const storefrontApi = {
         checkoutQuoteId,
       },
       idempotencyKey,
+    );
+  },
+
+  async queryCommandReceipt(
+    command: string,
+    key: string,
+    quoteId?: string,
+  ): Promise<CommandReceiptResult> {
+    const qs = new URLSearchParams({ command, key });
+    if (quoteId) qs.set("quoteId", quoteId);
+    return rawRequest<CommandReceiptResult>(
+      `/api/command-receipts?${qs.toString()}`,
     );
   },
 

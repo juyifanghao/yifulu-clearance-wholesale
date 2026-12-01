@@ -35,6 +35,13 @@ import {
   supportsShipping,
 } from "./storefrontFormat";
 import { storefrontApi, translateStorefrontError } from "./storefrontApi";
+import { executeCheckoutSubmit } from "./checkoutTxController";
+import {
+  readPendingCheckoutHandle,
+  reconcilePendingCheckoutHandle,
+  subscribeTxHandles,
+  type TxRecoveryHandle,
+} from "../../services/txRecoveryStore";
 import {
   OrderPhoto,
   PriceDisplay,
@@ -89,6 +96,11 @@ export function CheckoutModal({
     useState<CheckoutPriceDiffNotice | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [verifyingPending, setVerifyingPending] = useState(false);
+  const [pendingHandle, setPendingHandle] = useState<TxRecoveryHandle | null>(
+    () => (initialOrder ? null : readPendingCheckoutHandle(user?.id)),
+  );
+  const [canReplayActiveHandle, setCanReplayActiveHandle] = useState(false);
   const [error, setError] = useState("");
 
   const [placedOrder, setPlacedOrder] = useState<BuyerOrder | null>(
@@ -106,6 +118,23 @@ export function CheckoutModal({
   const submittingRef = useRef(false);
   const contactRef = useRef({ receiver: "", phone: "", address: "" });
   const shownSnapshotRef = useRef<CheckoutPriceSnapshot | null>(null);
+
+  useEffect(() => {
+    if (initialOrder) {
+      setPendingHandle(null);
+      setCanReplayActiveHandle(false);
+      return;
+    }
+    const syncPending = () => {
+      const next = readPendingCheckoutHandle(user?.id);
+      setPendingHandle(next);
+      if (!next) {
+        setCanReplayActiveHandle(false);
+      }
+    };
+    syncPending();
+    return subscribeTxHandles(user?.id, syncPending);
+  }, [initialOrder, user?.id]);
 
   useEffect(() => {
     contactRef.current = { receiver, phone, address };
@@ -458,7 +487,117 @@ export function CheckoutModal({
     );
   };
 
+  const handleVerifyPendingOrder = async () => {
+    if (!user?.id || !pendingHandle || verifyingPending) return;
+    setVerifyingPending(true);
+    setError("");
+    try {
+      const result = await reconcilePendingCheckoutHandle(
+        user.id,
+        pendingHandle,
+        {
+          queryCommandReceipt: storefrontApi.queryCommandReceipt,
+          loadOrderDetail: storefrontApi.loadOrderDetail,
+        },
+      );
+      if (result.outcome === "COMMITTED") {
+        setPendingHandle(null);
+        setCanReplayActiveHandle(false);
+        setPlacedOrder(result.order);
+        const removedIds = pendingHandle.fromCart
+          ? (selections ?? []).map((s) => s.listingId)
+          : [];
+        onOrderCreated?.(result.order, removedIds);
+        onNotify("已核对确认：订单已创建成功", "success");
+        setStep("pay");
+      } else if (result.outcome === "EXPIRED_UNCLAIMED") {
+        setPendingHandle(null);
+        setCanReplayActiveHandle(false);
+        onNotify("服务端已确认原结算单过期且未生成订单，已解除锁定", "info");
+        void requestServerPreview(undefined, true, true);
+      } else if (result.outcome === "CLAIMED_OTHER") {
+        setPendingHandle(null);
+        setCanReplayActiveHandle(false);
+        onNotify("原结算单已生成订单，请前往订单中心核对", "warning");
+        onViewOrderInCenter("");
+      } else if (result.outcome === "ACTIVE_UNCOMMITTED") {
+        setPendingHandle(result.handle);
+        setCanReplayActiveHandle(true);
+        setError(
+          "服务端暂未查到该次提交的成交记录，且原结算单仍在有效期内；可点击「按原结算单重试提交」或稍后再核对。",
+        );
+      } else {
+        setPendingHandle(result.handle);
+        setError(
+          result.error
+            ? translateStorefrontError(result.error, "核对提交结果失败，请稍后重试")
+            : "暂无法确认提交结果，请稍后再次核对（请勿重复下单）",
+        );
+      }
+    } finally {
+      setVerifyingPending(false);
+    }
+  };
+
+  const handleReplayActiveHandle = async () => {
+    if (!user?.id || !pendingHandle?.quoteId || submittingRef.current) return;
+    submittingRef.current = true;
+    setSubmitting(true);
+    setError("");
+    try {
+      const outcome = await executeCheckoutSubmit({
+        userId: user.id,
+        quoteId: pendingHandle.quoteId,
+        quoteExpiresAt: pendingHandle.quoteExpiresAt,
+        fromCart: pendingHandle.fromCart,
+        summary: pendingHandle.summary,
+        existingHandle: pendingHandle,
+        placeOrder: storefrontApi.placeOrder,
+      });
+      if (outcome.outcome === "COMMITTED") {
+        setPendingHandle(null);
+        setCanReplayActiveHandle(false);
+        setPlacedOrder(outcome.order);
+        const removedIds = pendingHandle.fromCart
+          ? (selections ?? []).map((s) => s.listingId)
+          : [];
+        onOrderCreated?.(outcome.order, removedIds);
+        setStep("pay");
+      } else if (outcome.outcome === "REJECTED") {
+        setPendingHandle(null);
+        setCanReplayActiveHandle(false);
+        const code = (outcome.error as { code?: string })?.code;
+        if (
+          code === "CHECKOUT_QUOTE_EXPIRED" ||
+          code === "CHECKOUT_CHANGED_REPREVIEW"
+        ) {
+          const refreshed = await requestServerPreview(undefined, true, true);
+          if (!refreshed.priceChanged) {
+            setError(
+              translateStorefrontError(outcome.error, "结算价格已更新，请核对后重新提交"),
+            );
+          }
+        } else {
+          setError(translateStorefrontError(outcome.error, "提交订单失败"));
+        }
+      } else if (outcome.outcome === "UNKNOWN") {
+        setPendingHandle(outcome.handle);
+        setCanReplayActiveHandle(false);
+        setError(
+          "网络或服务响应异常，订单提交结果尚待确认，请点击「只读核对提交结果」确认状态。",
+        );
+      }
+    } finally {
+      submittingRef.current = false;
+      setSubmitting(false);
+    }
+  };
+
   const handlePlaceOrder = async () => {
+    if (pendingHandle) {
+      setError("存在尚未确认结果的订单提交，请先点击「只读核对提交结果」，切勿重复下单");
+      return;
+    }
     const cleanReceiver = receiver.trim();
     const cleanPhone = phone.trim();
     const cleanAddress = address.trim();
@@ -520,41 +659,71 @@ export function CheckoutModal({
       }
 
       setPriceDiffNotice(null);
-      const created = await storefrontApi.placeOrder(activeQuote.id);
-      if (method === "SHIP") {
-        setAddressBook((prev) =>
-          persistUserAddress(
-            user?.id,
-            {
-              receiver: cleanReceiver,
-              phone: cleanPhone,
-              address: cleanAddress,
-            },
-            prev,
-          ),
-        );
+      const outcome = await executeCheckoutSubmit({
+        userId: user?.id ?? "",
+        quoteId: activeQuote.id,
+        quoteExpiresAt: activeQuote.expiresAt,
+        fromCart,
+        summary: `${selections?.length ?? activeQuote.lines.length} 款商品`,
+        placeOrder: storefrontApi.placeOrder,
+      });
+
+      if (outcome.outcome === "BLOCKED_BY_PENDING") {
+        setPendingHandle(outcome.pendingHandle);
+        setCanReplayActiveHandle(false);
+        setError("存在尚未确认结果的订单提交，请先点击「只读核对提交结果」，切勿重复下单");
+        return;
       }
 
-      setPlacedOrder(created);
-      const removedIds = fromCart
-        ? (selections ?? []).map((s) => s.listingId)
-        : [];
-      // Backend order.place atomically deducts ordered items from Cart inside the same transaction when fromCart === true.
-      onOrderCreated?.(created, removedIds);
-      setStep("pay");
-    } catch (cause) {
-      const code = (cause as { code?: string })?.code;
-      if (
-        code === "CHECKOUT_QUOTE_EXPIRED" ||
-        code === "CHECKOUT_CHANGED_REPREVIEW"
-      ) {
-        const refreshed = await requestServerPreview(undefined, true, true);
-        if (!refreshed.priceChanged) {
-          setError(translateStorefrontError(cause, "结算价格已更新，请核对后重新提交"));
+      if (outcome.outcome === "COMMITTED") {
+        if (method === "SHIP") {
+          setAddressBook((prev) =>
+            persistUserAddress(
+              user?.id,
+              {
+                receiver: cleanReceiver,
+                phone: cleanPhone,
+                address: cleanAddress,
+              },
+              prev,
+            ),
+          );
         }
-      } else {
-        setError(translateStorefrontError(cause, "提交订单失败"));
+        setPendingHandle(null);
+        setCanReplayActiveHandle(false);
+        setPlacedOrder(outcome.order);
+        const removedIds = fromCart
+          ? (selections ?? []).map((s) => s.listingId)
+          : [];
+        onOrderCreated?.(outcome.order, removedIds);
+        setStep("pay");
+        return;
       }
+
+      if (outcome.outcome === "REJECTED") {
+        const code = (outcome.error as { code?: string })?.code;
+        if (
+          code === "CHECKOUT_QUOTE_EXPIRED" ||
+          code === "CHECKOUT_CHANGED_REPREVIEW"
+        ) {
+          const refreshed = await requestServerPreview(undefined, true, true);
+          if (!refreshed.priceChanged) {
+            setError(
+              translateStorefrontError(outcome.error, "结算价格已更新，请核对后重新提交"),
+            );
+          }
+        } else {
+          setError(translateStorefrontError(outcome.error, "提交订单失败"));
+        }
+        return;
+      }
+
+      // UNKNOWN: keep persisted handle locked and require server-side verification
+      setPendingHandle(outcome.handle);
+      setCanReplayActiveHandle(false);
+      setError(
+        "网络或服务响应异常，本次下单结果尚未确认。系统已暂停重复提交，请点击「只读核对提交结果」。",
+      );
     } finally {
       submittingRef.current = false;
       setSubmitting(false);
@@ -1306,6 +1475,49 @@ export function CheckoutModal({
                   </div>
                 )}
 
+                {pendingHandle && (
+                  <div
+                    className="sf-checkout-unknown-panel"
+                    data-testid="checkout-unknown-panel"
+                  >
+                    <div className="sf-checkout-unknown-head">
+                      <strong>订单提交结果待确认（已启用防重复下单保护）</strong>
+                      <span>
+                        为避免重复锁库存与重复下单，请先向服务端只读核对原幂等凭证状态。
+                      </span>
+                    </div>
+                    <div className="sf-checkout-unknown-actions">
+                      <button
+                        type="button"
+                        className="sf-btn sf-btn-buy-now"
+                        data-testid="checkout-verify-btn"
+                        disabled={verifyingPending || submitting}
+                        onClick={() => void handleVerifyPendingOrder()}
+                      >
+                        {verifyingPending ? "核对中…" : "只读核对提交结果"}
+                      </button>
+                      {canReplayActiveHandle && pendingHandle.quoteId && (
+                        <button
+                          type="button"
+                          className="sf-btn sf-btn-ghost"
+                          data-testid="checkout-replay-btn"
+                          disabled={verifyingPending || submitting}
+                          onClick={() => void handleReplayActiveHandle()}
+                        >
+                          按原结算单重试提交
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="sf-btn sf-btn-ghost"
+                        onClick={onClose}
+                      >
+                        暂时收起（保留待确认状态）
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 {error && <div className="sf-inline-alert">{error}</div>}
 
                 <div className="sf-checkout-summary-bar">
@@ -1332,10 +1544,10 @@ export function CheckoutModal({
                     <button
                       type="button"
                       className="sf-btn sf-btn-buy-now sf-btn-submit-order"
-                      disabled={submitting || previewLoading}
+                      disabled={submitting || previewLoading || Boolean(pendingHandle)}
                       onClick={() => void handlePlaceOrder()}
                     >
-                      {submitButtonLabel}
+                      {pendingHandle ? "请先核对原订单" : submitButtonLabel}
                     </button>
                   </div>
                 </div>
