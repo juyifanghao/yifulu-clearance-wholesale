@@ -1,7 +1,7 @@
 import { formatMoneyYuan as price } from "../../domain/money";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useOverlayLayer } from "../../components/Overlays";
-import { EmptyState, Icon } from "../../components/ui";
+import { Icon } from "../../components/ui";
 import type { Product, WaybillIssueResult } from "../../types";
 import { copyTextToClipboard } from "../../utils/clipboard";
 
@@ -219,16 +219,6 @@ export function SupplierDrawer({
       </aside>
     </>
   );
-}
-
-export function SupplierEmpty({
-  title,
-  description,
-}: {
-  title: string;
-  description: string;
-}) {
-  return <EmptyState title={title} desc={description} />;
 }
 
 export function SupplierTableSkeleton({ rows = 6 }: { rows?: number }) {

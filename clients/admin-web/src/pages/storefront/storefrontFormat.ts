@@ -7,8 +7,6 @@ import type {
   CatalogItem,
   MixedPolicyView,
   PickupPointItem,
-  SiblingSkuItem,
-  SpecOptionGroup,
   WholesaleTierItem,
 } from "./storefrontTypes";
 
@@ -293,13 +291,6 @@ export function lowestUnitPriceCents(item: CatalogItem): number {
   return item.priceCents;
 }
 
-export function startingUnitPriceCents(item: CatalogItem): number {
-  if (item.scene === "WHOLESALE" && item.tiers && item.tiers.length > 0) {
-    return item.tiers[0].unitPriceCents;
-  }
-  return item.priceCents;
-}
-
 export function itemUnitLabel(item: CatalogItem): string {
   if (item.scene === "CLEARANCE") {
     return item.saleMode === "TAKE_ALL" ? "批" : "件";
@@ -459,44 +450,6 @@ export function validateQuantity(
   }
   if (qty > available) return `当前现货最多可订 ${available}${unit}`;
   return "";
-}
-
-export function buildSpecGroups(
-  siblings: SiblingSkuItem[] | undefined,
-  current: CatalogItem,
-): SpecOptionGroup[] {
-  const list = siblings ?? [];
-  if (list.length <= 1) return [];
-  const names: string[] = [];
-  for (const sku of list) {
-    for (const key of Object.keys(sku.specs ?? {})) {
-      if (!names.includes(key)) names.push(key);
-    }
-  }
-  const currentSpecs = current.specs ?? {};
-  return names.map((name) => {
-    const values: string[] = [];
-    for (const sku of list) {
-      const val = sku.specs?.[name];
-      if (val && !values.includes(val)) values.push(val);
-    }
-    return {
-      name,
-      options: values.map((val) => {
-        const target = { ...currentSpecs, [name]: val };
-        const exact = list.find((sku) =>
-          names.every((dim) => sku.specs?.[dim] === target[dim]),
-        );
-        const matched = exact ?? list.find((sku) => sku.specs?.[name] === val) ?? list[0];
-        return {
-          value: val,
-          selected: currentSpecs[name] === val,
-          listingId: matched.listingId,
-          soldOut: !(matched.available > 0),
-        };
-      }),
-    };
-  });
 }
 
 export function formatSpecSummary(specs: Record<string, string> | undefined | null): string {

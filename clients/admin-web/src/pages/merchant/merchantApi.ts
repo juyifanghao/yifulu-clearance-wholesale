@@ -792,13 +792,6 @@ export async function loadMerchantOfferDetail(
   return raw ? normalizeWholesaleDetail(raw) : null;
 }
 
-export async function loadMerchantOffersMap(
-  merchantId: string,
-): Promise<Map<string, MerchantWholesaleDetail>> {
-  const catalog = await loadMerchantWholesaleCatalog(merchantId);
-  return catalog.details;
-}
-
 export async function loadMerchantMixedPolicies(
   merchantId: string,
   signal?: AbortSignal,
@@ -1082,16 +1075,6 @@ export async function loadMerchantClearanceLotsPage(
   return { items, nextCursor: page.nextCursor };
 }
 
-export async function loadMerchantClearanceLots(
-  merchantId: string,
-  canReadInventory = true,
-): Promise<ClearanceLotRecord[]> {
-  const page = await loadMerchantClearanceLotsPage(merchantId, {
-    canReadInventory,
-  });
-  return page.items;
-}
-
 export async function createClearanceLot(
   payload: CommandPayloads["clearance.create"],
 ) {
@@ -1336,13 +1319,6 @@ export async function loadMerchantShipmentsPage(
     items: page.items.map((raw) => mapMerchantShipment(raw, merchantId)),
     nextCursor: page.nextCursor,
   };
-}
-
-export async function loadMerchantShipments(
-  merchantId: string,
-): Promise<MerchantShipment[]> {
-  const page = await loadMerchantShipmentsPage(merchantId);
-  return page.items;
 }
 
 export function mapTradeOrderToOrder(
@@ -1740,13 +1716,6 @@ export async function loadMerchantAfterSales(
     items: page.items.map((raw) => mapEnrichedAfterSales(raw, merchantId)),
     nextCursor: page.nextCursor,
   };
-}
-
-export async function loadMerchantAfterSalesDetails(
-  merchantId: string,
-): Promise<MerchantAfterSalesDetail[]> {
-  const page = await loadMerchantAfterSales(merchantId);
-  return page.items;
 }
 
 export async function reviewMerchantAfterSales(

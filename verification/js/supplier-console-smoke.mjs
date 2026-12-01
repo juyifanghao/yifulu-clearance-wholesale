@@ -121,7 +121,9 @@ try {
       "待审核",
     );
   });
-  await page.waitForTimeout(3_000);
+  await page.waitForFunction(
+    () => document.querySelectorAll(".toast-stack .toast").length === 0,
+  );
 
   await page.setViewportSize({ width: 1667, height: 1227 });
   await page.getByRole("button", { name: "客户询盘" }).click();
@@ -154,7 +156,9 @@ try {
     );
   });
   await screenshot("S03-inquiry-quoted-final.png");
-  await page.waitForTimeout(3_000);
+  await page.waitForFunction(
+    () => document.querySelectorAll(".toast-stack .toast").length === 0,
+  );
 
   await page.setViewportSize({ width: 1667, height: 1000 });
   await page.getByRole("button", { name: "订单发货" }).click();

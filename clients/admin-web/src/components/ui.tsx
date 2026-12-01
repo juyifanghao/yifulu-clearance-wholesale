@@ -773,46 +773,6 @@ export function StatCard({
   );
 }
 
-export function TrendChart({ color = "#2563eb" }: { color?: string }) {
-  return (
-    <div className="trend-chart">
-      <svg
-        viewBox="0 0 700 190"
-        preserveAspectRatio="none"
-        role="img"
-        aria-label="近七日趋势图"
-      >
-        <defs>
-          <linearGradient id="chartFill" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0" stopColor={color} stopOpacity=".18" />
-            <stop offset="1" stopColor={color} stopOpacity="0" />
-          </linearGradient>
-        </defs>
-        <path
-          d="M0 158 C54 149 63 116 104 130 S174 117 218 126 S287 97 332 111 S394 100 440 90 S490 114 535 84 S600 86 700 40 L700 190 L0 190Z"
-          fill="url(#chartFill)"
-        />
-        <path
-          d="M0 158 C54 149 63 116 104 130 S174 117 218 126 S287 97 332 111 S394 100 440 90 S490 114 535 84 S600 86 700 40"
-          fill="none"
-          stroke={color}
-          strokeWidth="3"
-          strokeLinecap="round"
-        />
-      </svg>
-      <div className="chart-labels">
-        <span>11/10</span>
-        <span>11/11</span>
-        <span>11/12</span>
-        <span>11/13</span>
-        <span>11/14</span>
-        <span>11/15</span>
-        <span>11/16</span>
-      </div>
-    </div>
-  );
-}
-
 export function Panel({
   title,
   action,
