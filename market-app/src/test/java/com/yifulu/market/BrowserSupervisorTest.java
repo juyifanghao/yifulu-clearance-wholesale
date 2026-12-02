@@ -94,6 +94,22 @@ class BrowserSupervisorTest {
                 SpringMySqlBrowserE2EIT.checkpointStatus(checkpoint));
     }
 
+    @Test
+    void consoleReportsTwoDigitBrowserCaseIdsAndBoundedB010Markers() throws Exception {
+        var checkpoint = new ObjectMapper().readTree("""
+                {"lastCaseStart":{"at":"02","caseId":"B011","listener":"accepted","browserConnected":true},
+                 "events":[
+                   {"event":"case-failed","at":"01","caseId":"B010","listener":"accepted","exitCode":null,
+                    "signal":null,"browserConnected":true,
+                    "failure":{"markers":["Timeout","B010_NO_USER","private-marker"],
+                               "runnerLocations":["2832:22"]}}]}
+                """);
+        String status = SpringMySqlBrowserE2EIT.checkpointStatus(checkpoint);
+        assertTrue(status.contains("lastCase=B011 firstFailedCase=B010 "), status);
+        assertTrue(status.contains("markers=[Timeout, B010_NO_USER]"), status);
+        assertFalse(status.contains("private-marker"), status);
+    }
+
     private Process interruptDuringCleanup() throws Exception {
         Process node = mock(Process.class);
         when(node.descendants()).thenAnswer(call -> Stream.empty());

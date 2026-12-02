@@ -1,4 +1,16 @@
-import { isRecord, normalizePageResponse, unwrapJsonResponse } from "./apiBoundary";
+import {
+  classifyCommandOutcome,
+  isRecord,
+  normalizePageResponse,
+  unwrapJsonResponse,
+} from "./apiBoundary";
+import {
+  captureSessionSnapshot,
+  handleUnauthorizedForSnapshot,
+  notifySessionChanged,
+  readActiveSessionToken,
+  type SessionSnapshot,
+} from "./sessionGuard";
 import { formatShanghaiDate, formatShanghaiDateTime } from "../domain/dateTime";
 import { centsToYuan, parseYuanToCents, multiplyYuanQtyToCents } from "../domain/money";
 import { type RawTradeOrder, mapTradeOrder, shipmentStatusFields } from "../domain/orderModel";
@@ -156,6 +168,7 @@ const clearSession = () => {
     s.removeItem?.(tokenKey);
     s.removeItem?.(altTokenKey);
   });
+  notifySessionChanged();
   clearSessionCaches();
 };
 
@@ -166,38 +179,55 @@ const applySession = (result: LiveSession): LiveSession => {
     s.setItem?.(tokenKey, token);
     s.removeItem?.(altTokenKey);
   });
+  notifySessionChanged();
   return result;
 };
 
 const unwrap = async <T>(
   response: Response,
   reqEpoch = sessionEpoch,
+  snapshot: SessionSnapshot = captureSessionSnapshot(),
+  strictCommandEnvelope = false,
 ): Promise<T> => {
   return unwrapJsonResponse<T>(response, {
     surface: "platform",
+    strictCommandEnvelope,
     onUnauthorized: () => {
       if (sessionEpoch !== reqEpoch) return;
-      clearSession();
-      if (typeof window !== "undefined") {
-        window.dispatchEvent(new CustomEvent("market-auth-expired"));
+      if (snapshot.token) {
+        handleUnauthorizedForSnapshot(snapshot, () => {
+          token = "";
+          clearSessionCaches();
+        });
+      } else {
+        clearSession();
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new CustomEvent("market-auth-expired"));
+        }
       }
     },
   });
 };
 
-const request = async <T>(path: string, init: RequestInit = {}): Promise<T> => {
+const request = async <T>(
+  path: string,
+  init: RequestInit = {},
+  strictCommandEnvelope = false,
+): Promise<T> => {
+  const snapshot = captureSessionSnapshot();
+  const activeToken = token || snapshot.token || readActiveSessionToken();
   const headers = new Headers(init.headers);
   headers.set("Accept", "application/json");
   if (init.body && !headers.has("Content-Type"))
     headers.set("Content-Type", "application/json");
-  if (token) headers.set("Authorization", `Bearer ${token}`);
+  if (activeToken) headers.set("Authorization", `Bearer ${activeToken}`);
   const reqEpoch = sessionEpoch;
   const response = await fetch(`${configuredBase}${path}`, {
     ...init,
     headers,
     credentials: "include",
   });
-  return unwrap<T>(response, reqEpoch);
+  return unwrap<T>(response, reqEpoch, snapshot, strictCommandEnvelope);
 };
 
 const generateIdemKey = (): string => {
@@ -230,6 +260,7 @@ const postIdempotent = async <T>(
   fingerprint: string,
   serialized: string,
   explicitKey?: string,
+  strictCommandEnvelope = true,
 ): Promise<T> => {
   const trimmedExplicit = explicitKey?.trim();
   const idempotencyKey =
@@ -238,23 +269,21 @@ const postIdempotent = async <T>(
     rememberPendingCommandKey(fingerprint, idempotencyKey);
   }
   try {
-    const result = await request<T>(path, {
-      method: "POST",
-      headers: { "Idempotency-Key": idempotencyKey },
-      body: serialized,
-    });
+    const result = await request<T>(
+      path,
+      {
+        method: "POST",
+        headers: { "Idempotency-Key": idempotencyKey },
+        body: serialized,
+      },
+      strictCommandEnvelope,
+    );
     if (!trimmedExplicit) {
       dropPendingCommandKey(fingerprint, idempotencyKey);
     }
     return result;
   } catch (err) {
-    const status = (err as { status?: number } | undefined)?.status;
-    if (
-      !trimmedExplicit &&
-      typeof status === "number" &&
-      status >= 400 &&
-      status < 500
-    ) {
+    if (!trimmedExplicit && classifyCommandOutcome(err) === "REJECTED") {
       dropPendingCommandKey(fingerprint, idempotencyKey);
     }
     throw err;
@@ -272,6 +301,7 @@ const command = <N extends CommandName, T = unknown>(
     `${name}:${serialized}`,
     serialized,
     explicitKey,
+    true,
   );
 };
 
@@ -1463,6 +1493,8 @@ export const api = {
       "/api/wechat/refund-abnormal-resolve",
       `wechat.refundAbnormalResolve:${serialized}`,
       serialized,
+      undefined,
+      true,
     );
   },
   async loadPiiEncryptionStatus(): Promise<PiiEncryptionStatusInfo> {

@@ -2,6 +2,17 @@
 <view class="page with-bottom-bar">
   <template is="pageState" data="{{authState, error, errorRef}}"/>
 
+  <view wx:if="{{pendingTx}}" class="card">
+    <view class="card-head">
+      <text class="card-title">存在待核实的订单提交</text>
+    </view>
+    <view class="muted">为避免重复锁库存与重复下单，请先向服务端只读核对提交结果。</view>
+    <view class="row-inline" style="margin-top:14rpx">
+      <button class="primary" bindtap="verifyPendingOrder" loading="{{verifyingPending}}" disabled="{{verifyingPending || busy}}">核对提交结果</button>
+      <button wx:if="{{canReplayPending}}" class="ghost" bindtap="retryPendingOrder" disabled="{{verifyingPending || busy}}">按原结算单重试</button>
+    </view>
+  </view>
+
   <view wx:if="{{!selections.length}}" class="state-card">
     <view class="state-title">暂未选择商品</view>
     <view class="state-action">
@@ -188,7 +199,7 @@
           <view class="muted">{{method === 'PICKUP' ? '门店自提' : '快递物流'}}</view>
         </block>
       </view>
-      <button class="primary checkout-submit-btn" bindtap="submit" loading="{{busy}}" disabled="{{busy}}">{{cartChangeNotice ? '确认变更并提交' : (priceDiffNotice ? '确认新价并提交' : '提交订单')}}</button>
+      <button class="primary checkout-submit-btn" bindtap="submit" loading="{{busy}}" disabled="{{busy || pendingTx}}">{{pendingTx ? '请先核对原订单' : (cartChangeNotice ? '确认变更并提交' : (priceDiffNotice ? '确认新价并提交' : '提交订单'))}}</button>
     </view>
   </block>
 </view>

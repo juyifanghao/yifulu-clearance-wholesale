@@ -128,9 +128,24 @@ Page({
     priceDiffNotice: null,
     cartChangeNotice: null,
     busy: false,
+    verifyingPending: false,
+    pendingTx: null,
+    canReplayPending: false,
     error: "",
     errorRef: "",
     authState: "",
+  },
+  syncPendingTx() {
+    const s = api && typeof api.session === "function" ? api.session() : null;
+    if (!s || !s.userId || !api || typeof api.listTxHandles !== "function") {
+      return null;
+    }
+    const pending = api.listTxHandles(s.userId, "order.place")[0] || null;
+    this.setData({
+      pendingTx: pending,
+      canReplayPending: pending ? this.data.canReplayPending : false,
+    });
+    return pending;
   },
   onLoad() {
     const selections = wx.getStorageSync("market.checkout.selections") || [];
@@ -148,6 +163,7 @@ Page({
       if (savedContact.address) init.address = savedContact.address;
     }
     this.setData(init);
+    this.syncPendingTx();
     if (selections.length && api && typeof api.request === "function") {
       this.loadContext(selections);
     }
@@ -156,6 +172,7 @@ Page({
     if (api && typeof api.requireLogin === "function") {
       if (!api.requireLogin()) return;
     }
+    this.syncPendingTx();
     if (!this.data.receiver && !this.data.phone && !this.data.address) {
       const contactKey = contactStorageKey();
       const savedContact = contactKey ? wx.getStorageSync(contactKey) : null;
@@ -786,8 +803,136 @@ Page({
       });
     }
   },
+  async verifyPendingOrder() {
+    const pending = this.data.pendingTx || this.syncPendingTx();
+    const s = api && typeof api.session === "function" ? api.session() : null;
+    if (
+      !pending ||
+      !s ||
+      !s.userId ||
+      this.data.verifyingPending ||
+      !api ||
+      typeof api.queryCommandReceipt !== "function"
+    ) {
+      return;
+    }
+    this.setData({ verifyingPending: true, error: "" });
+    try {
+      const receipt = await api.queryCommandReceipt(
+        "order.place",
+        pending.key,
+        pending.quoteId,
+      );
+      if (receipt && receipt.status === "COMMITTED" && receipt.resultId) {
+        if (typeof api.removeTxHandle === "function") {
+          api.removeTxHandle(s.userId, pending.key);
+        }
+        wx.removeStorageSync("market.checkout.selections");
+        wx.removeStorageSync("market.checkout.fromCart");
+        this.setData({ pendingTx: null, canReplayPending: false });
+        ui.go("/pages/order/index?id=" + encodeURIComponent(receipt.resultId), {
+          redirect: true,
+        });
+        return;
+      }
+      if (
+        receipt &&
+        receipt.status === "NOT_FOUND" &&
+        receipt.quoteStatus === "EXPIRED_UNCLAIMED"
+      ) {
+        if (typeof api.removeTxHandle === "function") {
+          api.removeTxHandle(s.userId, pending.key);
+        }
+        this.setData({
+          pendingTx: null,
+          canReplayPending: false,
+          error: "服务端已确认原结算单过期且未生成订单，已解除锁定，请重新核价下单",
+        });
+        return;
+      }
+      if (
+        receipt &&
+        receipt.status === "NOT_FOUND" &&
+        receipt.quoteStatus === "CLAIMED"
+      ) {
+        if (typeof api.removeTxHandle === "function") {
+          api.removeTxHandle(s.userId, pending.key);
+        }
+        this.setData({ pendingTx: null, canReplayPending: false });
+        ui.go("/pages/orders/index");
+        return;
+      }
+      if (
+        receipt &&
+        receipt.status === "NOT_FOUND" &&
+        receipt.quoteStatus === "ACTIVE"
+      ) {
+        this.setData({
+          canReplayPending: true,
+          error: "服务端暂未查到成交记录且原结算单仍有效，可按原结算单重试提交或稍后再核对",
+        });
+        return;
+      }
+      this.setData({
+        error: "暂无法确认提交结果，请稍后再次核对（请勿重复下单）",
+      });
+    } catch (e) {
+      this.setData({
+        error: (e && e.message) || "核对结果失败，请稍后重试",
+      });
+    } finally {
+      this.setData({ verifyingPending: false });
+    }
+  },
+  async retryPendingOrder() {
+    const pending = this.data.pendingTx;
+    const s = api && typeof api.session === "function" ? api.session() : null;
+    if (!pending || !pending.quoteId || !s || !s.userId || this.data.busy) {
+      return;
+    }
+    await run(this, async () => {
+      try {
+        const result = await api.command(
+          "order.place",
+          { checkoutQuoteId: pending.quoteId },
+          "place." + pending.quoteId,
+          pending.key,
+        );
+        if (typeof api.removeTxHandle === "function") {
+          api.removeTxHandle(s.userId, pending.key);
+        }
+        wx.removeStorageSync("market.checkout.selections");
+        wx.removeStorageSync("market.checkout.fromCart");
+        this.setData({ pendingTx: null, canReplayPending: false, priceDiffNotice: null, cartChangeNotice: null });
+        ui.go("/pages/order/index?id=" + encodeURIComponent(result.id), {
+          redirect: true,
+        });
+      } catch (e) {
+        const isRejected =
+          api && typeof api.classifyCommandOutcome === "function"
+            ? api.classifyCommandOutcome(e) === "REJECTED"
+            : Boolean(e && e.txOutcome === "REJECTED");
+        if (isRejected) {
+          if (typeof api.removeTxHandle === "function") {
+            api.removeTxHandle(s.userId, pending.key);
+          }
+          this.setData({ pendingTx: null, canReplayPending: false });
+        } else {
+          this.setData({ canReplayPending: false });
+        }
+        throw e;
+      }
+    });
+  },
   async submit() {
     if (this.data.busy) return;
+    const blocking = this.data.pendingTx || this.syncPendingTx();
+    if (blocking) {
+      this.setData({
+        error: "存在未确认结果的订单提交，请先点击「核对提交结果」，切勿重复下单",
+      });
+      return;
+    }
     if (!this.data.quote) {
       if (!this.data.selections || !this.data.selections.length) return;
       await this.preview();
@@ -810,6 +955,22 @@ Page({
       freightCents: Number(this.data.quote.freightCents || 0),
       totalCents: Number(this.data.quote.totalCents || 0),
     };
+    const s = api && typeof api.session === "function" ? api.session() : null;
+    const txKey =
+      api && typeof api.uid === "function"
+        ? api.uid()
+        : Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
+    let savedHandle = null;
+    if (s && s.userId && api && typeof api.saveTxHandle === "function") {
+      savedHandle = api.saveTxHandle({
+        userId: s.userId,
+        command: "order.place",
+        key: txKey,
+        quoteId: this.data.quote.id,
+        quoteExpiresAt: this.data.quote.expiresAt || "",
+        fromCart: Boolean(this.data.fromCart),
+      });
+    }
     let staleQuote = false;
     let cartChanged = false;
     await run(this, async () => {
@@ -818,7 +979,11 @@ Page({
           "order.place",
           { checkoutQuoteId: this.data.quote.id },
           "place." + this.data.quote.id,
+          txKey,
         );
+        if (s && s.userId && api && typeof api.removeTxHandle === "function") {
+          api.removeTxHandle(s.userId, txKey);
+        }
         const placedFromCart = Boolean(this.data.fromCart);
         wx.removeStorageSync("market.checkout.selections");
         wx.removeStorageSync("market.checkout.fromCart");
@@ -830,28 +995,51 @@ Page({
             })
             .catch(() => {});
         }
-        this.setData({ priceDiffNotice: null, cartChangeNotice: null });
+        this.setData({
+          priceDiffNotice: null,
+          cartChangeNotice: null,
+          pendingTx: null,
+          canReplayPending: false,
+        });
         ui.go("/pages/order/index?id=" + encodeURIComponent(result.id), {
           redirect: true,
         });
       } catch (e) {
-        if (
-          e &&
-          e.code === "CART_CHANGED_REPREVIEW" &&
-          this.data.fromCart
-        ) {
-          cartChanged = true;
-          return;
-        }
-        if (
-          e &&
-          (e.code === "CHECKOUT_QUOTE_EXPIRED" ||
-            e.code === "CHECKOUT_CHANGED_REPREVIEW") &&
-          this.data.selections &&
-          this.data.selections.length
-        ) {
-          staleQuote = true;
-          return;
+        const isRejected =
+          api && typeof api.classifyCommandOutcome === "function"
+            ? api.classifyCommandOutcome(e) === "REJECTED"
+            : Boolean(
+                e &&
+                  (e.txOutcome === "REJECTED" ||
+                    (e.txOutcome === undefined &&
+                      (e.code === "CART_CHANGED_REPREVIEW" ||
+                        e.code === "CHECKOUT_QUOTE_EXPIRED" ||
+                        e.code === "CHECKOUT_CHANGED_REPREVIEW"))),
+              );
+        if (isRejected) {
+          if (s && s.userId && api && typeof api.removeTxHandle === "function") {
+            api.removeTxHandle(s.userId, txKey);
+          }
+          if (
+            e &&
+            e.code === "CART_CHANGED_REPREVIEW" &&
+            this.data.fromCart
+          ) {
+            cartChanged = true;
+            return;
+          }
+          if (
+            e &&
+            (e.code === "CHECKOUT_QUOTE_EXPIRED" ||
+              e.code === "CHECKOUT_CHANGED_REPREVIEW") &&
+            this.data.selections &&
+            this.data.selections.length
+          ) {
+            staleQuote = true;
+            return;
+          }
+        } else if (savedHandle) {
+          this.setData({ pendingTx: savedHandle, canReplayPending: false });
         }
         throw e;
       }

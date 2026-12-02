@@ -115,7 +115,7 @@ async def probe(root, kind):
             assert {"level": "WARN", "logger": "com.yifulu.market", "markers": ["WARN"],
                     "at": "2026-01-01T00:00:00Z"} in failure["log"]["events"], failure["log"]
             summary = json.loads((root / RESULTS / "browser-e2e-summary.json").read_text(encoding="utf-8"))
-            assert (summary["passed"], summary["failed"]) == (8, 1)
+            assert (summary["passed"], summary["failed"]) == (10, 1)
             assert [c["id"] for c in summary["checks"] if c["result"] == "FAIL"] == ["B008"]
     dest = ROOT / RESULTS / "diagnostic-probes"
     dest.mkdir(exist_ok=True, parents=True)
