@@ -1,10 +1,9 @@
 import { formatShanghaiDate } from "../../../domain/dateTime";
 import {
+  getOrderStatusTone,
   getShippingBucket,
-  isOrderCompleted,
-  isOrderPartiallyShipped,
-  isOrderToShip,
   orderStatusLabel,
+  resolveOrderStatusCode,
 } from "../../../domain/orderModel";
 import type { Order, OrderLineItem, Product } from "../../../types";
 import { downloadCsvFile } from "../../../utils/csv";
@@ -26,10 +25,12 @@ export const tabForOrder = (order: Order): ShippingTab => {
 
 export const orderStatusTone = (order: Order, hasReadyPickup = false) => {
   if (hasReadyPickup) return "orange";
-  if (isOrderToShip(order)) return "orange";
-  if (isOrderPartiallyShipped(order)) return "blue";
-  if (isOrderCompleted(order)) return "gray";
-  return "green";
+  const code = resolveOrderStatusCode(order);
+  if (code === "COMPLETED") return "gray";
+  if (code === "SHIPPED" || code === "IN_TRANSIT" || code === "PENDING_RECEIPT") {
+    return "green";
+  }
+  return getOrderStatusTone(order);
 };
 
 export const deliveryDisplayLabel = (delivery: Order["delivery"]) =>

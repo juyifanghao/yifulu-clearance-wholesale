@@ -234,4 +234,33 @@ test("Gate C: every backend TradeOrder state is handled explicitly in buyerOrder
       assert.notEqual(view.bucket, "PENDING_PAY", `Non-pending state ${state} must never enter PENDING_PAY bucket`);
     }
   }
+
+  const orderModel = await loadDomain("orderModel.ts");
+  for (const state of observedStates) {
+    const paymentState =
+      state === "PAYMENT_EXCEPTION"
+        ? "CAPTURED_EXCEPTION"
+        : state === "ACTIVE" || state === "COMPLETED" || state === "CLOSED"
+          ? "PAID"
+          : "UNPAID";
+    const code = orderModel.deriveOrderStatusCode({
+      state,
+      paymentState,
+      totalQuantity: 2,
+      shippedQuantity: 0,
+    });
+    assert.ok(orderModel.ORDER_STATUS_LABELS[code], `orderModel missing label for ${state} -> ${code}`);
+    assert.ok(orderModel.ORDER_STATUS_TO_PLATFORM_TAB[code], `orderModel missing platform tab for ${state} -> ${code}`);
+    if (state === "PAYMENT_EXCEPTION") {
+      assert.equal(code, "PAYMENT_EXCEPTION");
+      assert.equal(orderModel.orderStatusLabel(code), "付款异常");
+      assert.equal(orderModel.isOrderPaidActive({ state, paymentState, statusCode: code, status: "付款异常" }), false);
+      assert.equal(orderModel.getOrderStatusTone({ state, paymentState, statusCode: code, status: "付款异常" }), "red");
+    }
+    if (state === "CLOSING") {
+      assert.equal(code, "CLOSING");
+      assert.notEqual(code, "PENDING_PAYMENT");
+      assert.equal(orderModel.isOrderPaidActive({ state, paymentState, statusCode: code, status: "关单核实中" }), false);
+    }
+  }
 });

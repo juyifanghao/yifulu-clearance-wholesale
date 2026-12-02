@@ -1,13 +1,14 @@
 import { formatShanghaiDate } from "../../domain/dateTime";
 import {
+  PLATFORM_ORDER_TABS,
+  PLATFORM_ORDER_TAB_LABELS,
+  countPlatformOrderTabs,
   isOrderAwaitingShipment,
   isOrderClosedOrIssue,
-  isOrderInFulfillment,
   isOrderPaidActive,
-  isOrderPendingPayment,
-  isOrderToShip,
-  orderStatusLabel,
-  resolveOrderStatusCode,
+  matchesPlatformOrderTab,
+  orderPaymentStateFallbackLabel,
+  type PlatformOrderTab,
 } from "../../domain/orderModel";
 import { useEffect, useState } from "react";
 import { api } from "../../services/api";
@@ -66,15 +67,6 @@ const exportOrderRows = (orders: Order[]) => {
   );
 };
 
-const tabs = ["ALL", "PENDING_PAYMENT", "TO_SHIP", "SHIPPED", "COMPLETED", "CLOSED"] as const;
-type OrderTab = typeof tabs[number];
-
-const matchesOrderTab = (order: Order, tab: OrderTab): boolean => {
-  if (tab === "ALL") return true;
-  if (tab === "SHIPPED") return isOrderInFulfillment(order) && !isOrderToShip(order);
-  return resolveOrderStatusCode(order) === tab;
-};
-
 export function OrdersPage({
   orders,
   products = [],
@@ -97,7 +89,7 @@ export function OrdersPage({
   onOrderRefreshed?: (order: Order) => void;
   onNotify?: (text: string, tone?: ToastMessage["tone"]) => void;
 }) {
-  const [tab, setTab] = useState<OrderTab>("ALL");
+  const [tab, setTab] = useState<PlatformOrderTab>("ALL");
   const [query, setQuery] = useState("");
   const [scene, setScene] = useState("全部板块");
   const [detailOrder, setDetailOrder] = useState<Order | null>(null);
@@ -115,7 +107,7 @@ export function OrdersPage({
 
   const visible = orders.filter(
     (order) =>
-      matchesOrderTab(order, tab) &&
+      matchesPlatformOrderTab(order, tab) &&
       (scene === "全部板块" || modeLabel[order.mode] === scene) &&
       (!query ||
         `${order.id}${order.buyer}${order.merchant}${order.item}`
@@ -123,6 +115,7 @@ export function OrdersPage({
           .includes(query.trim().toLowerCase())),
   );
 
+  const tabCounts = countPlatformOrderTabs(orders);
   const pendingShipments = orders.filter(isOrderAwaitingShipment).length;
   const closedOrException = orders.filter(isOrderClosedOrIssue).length;
   const paidAmount = orders
@@ -319,20 +312,15 @@ export function OrdersPage({
       </div>
       <div className="table-card">
         <div className="table-tabs large-tabs">
-          {tabs.map((item) => (
+          {PLATFORM_ORDER_TABS.map((item) => (
             <button
               type="button"
               key={item}
               className={tab === item ? "active" : ""}
               onClick={() => setTab(item)}
             >
-              {item === "ALL" ? "全部订单" : orderStatusLabel(item)}
-              <em>
-                {item === "ALL"
-                  ? orders.length
-                  : orders.filter((order) => matchesOrderTab(order, item))
-                      .length}
-              </em>
+              {PLATFORM_ORDER_TAB_LABELS[item]}
+              <em>{tabCounts[item]}</em>
             </button>
           ))}
         </div>
@@ -496,9 +484,7 @@ export function OrdersPage({
                   {detailOrder.paymentState
                     ? (PAYMENT_STATE_LABEL[detailOrder.paymentState] ??
                       detailOrder.paymentState)
-                    : isOrderPendingPayment(detailOrder)
-                      ? "待支付"
-                      : "已支付"}
+                    : orderPaymentStateFallbackLabel(detailOrder)}
                 </dd>
               </div>
               <div>

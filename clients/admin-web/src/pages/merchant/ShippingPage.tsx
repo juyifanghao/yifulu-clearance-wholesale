@@ -139,14 +139,12 @@ export function ShippingPage({
   const mergedOrders = useMemo(() => {
     const byId = new Map<string, Order>();
     for (const ord of orders) {
-      byId.set(ord.id, ord);
+      if (isOrderPaidActive(ord)) {
+        byId.set(ord.id, ord);
+      }
     }
     for (const extra of pagedOrders) {
-      if (!byId.has(extra.id)) {
-        if (isOrderPaidActive(extra)) {
-          byId.set(extra.id, extra);
-        }
-      } else {
+      if (isOrderPaidActive(extra)) {
         byId.set(extra.id, extra);
       }
     }

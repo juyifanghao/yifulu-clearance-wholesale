@@ -37,7 +37,7 @@ function onlyTypeBindings(bindings) {
   return bindings?.elements?.length > 0 && bindings.elements.every(element => element.isTypeOnly);
 }
 
-const orderLabels = new Set(["待付款", "待发货", "部分发货", "已发货", "配送中", "待收货", "已完成", "已关闭", "售后中", "发货异常"]);
+const orderLabels = new Set(["待付款", "关单核实中", "待发货", "部分发货", "已发货", "配送中", "待收货", "已完成", "已关闭", "售后中", "付款异常", "发货异常"]);
 const statusComparisons = [];
 
 function unwrap(expression, kind) {

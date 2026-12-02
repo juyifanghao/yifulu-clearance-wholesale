@@ -182,6 +182,7 @@ export interface Merchant {
 
 export type OrderStatusCode =
   | "PENDING_PAYMENT"
+  | "CLOSING"
   | "TO_SHIP"
   | "PARTIALLY_SHIPPED"
   | "SHIPPED"
@@ -190,6 +191,7 @@ export type OrderStatusCode =
   | "COMPLETED"
   | "CLOSED"
   | "AFTER_SALES"
+  | "PAYMENT_EXCEPTION"
   | "SHIPPING_EXCEPTION";
 
 export interface Order {
@@ -204,6 +206,7 @@ export interface Order {
   amount: number;
   status:
     | "待付款"
+    | "关单核实中"
     | "待发货"
     | "部分发货"
     | "已发货"
@@ -212,6 +215,7 @@ export interface Order {
     | "已完成"
     | "已关闭"
     | "售后中"
+    | "付款异常"
     | "发货异常";
   createdAt: string;
   delivery: "物流" | "自提";
