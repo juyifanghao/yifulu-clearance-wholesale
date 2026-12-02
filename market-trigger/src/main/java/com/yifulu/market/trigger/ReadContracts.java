@@ -188,6 +188,11 @@ public final class ReadContracts {
             .add(INTEGER, "version amountCents").add(FLAG, "redAmountVerificationRequired")
             .add(list(INVOICE_DOCUMENT), "history")
             .add(TIME, "createdAt updatedAt").add(TIME.nullable(), "issuedAt redFlushedAt").build();
+    private static final ResponseShape ENRICHED_ROLE_BINDING = fields()
+            .add(TEXT, "id ownerId scopeType scopeId roleId")
+            .add(TEXT.nullable(), "_ownerLogin _ownerStatus")
+            .add(INTEGER, "version")
+            .add(FLAG, "enabled").build();
 
     private static ResponseShape enrichedQuote(boolean buyer) {
         return fields()
@@ -265,6 +270,7 @@ public final class ReadContracts {
             case REFUNDS -> buyer ? REFUND_ORDER : ENRICHED_REFUND;
             case RECONCILIATION -> buyer ? RECONCILIATION : ENRICHED_RECONCILIATION;
             case INVOICES -> buyer ? INVOICE_REQUEST : ENRICHED_INVOICE;
+            case ROLE_BINDINGS -> buyer ? ROLE_BINDING : ENRICHED_ROLE_BINDING;
             default -> resource(view, buyer);
         };
     }

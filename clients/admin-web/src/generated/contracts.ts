@@ -1454,6 +1454,18 @@ export interface EnrichedREFUNDSStaff {
   version?: number;
 }
 
+export interface EnrichedROLE_BINDINGSStaff {
+  _ownerLogin?: string | null;
+  _ownerStatus?: string | null;
+  enabled?: boolean;
+  id?: string;
+  ownerId?: string;
+  roleId?: string;
+  scopeId?: string;
+  scopeType?: string;
+  version?: number;
+}
+
 export interface EnrichedVOUCHERSStaff {
   _merchantName?: string;
   _sellerType?: string | null;

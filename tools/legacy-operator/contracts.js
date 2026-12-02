@@ -7620,6 +7620,53 @@ window.MARKET_CONTRACTS = {
       "title": "平台/商家退款执行台账聚合增强视图（enrich=true）",
       "type": "object"
     },
+    "EnrichedROLE_BINDINGSStaff": {
+      "additionalProperties": false,
+      "description": "在角色绑定记录基础上单事务按页去重批量附带非 PII 成员登录账号名（`_ownerLogin`）与账号状态编码（`_ownerStatus`），仅覆盖当前已授权作用域下的绑定行且绝不暴露密码哈希、微信 OpenID、手机号或跨作用域平台角色。",
+      "properties": {
+        "_ownerLogin": {
+          "description": "角色绑定列表 `enrich=true` 时单事务批量附带的被授权成员登录账号名（用户档案缺失或已自主注销时为 `null`，绝不含密码哈希、手机号或微信 OpenID 等 PII）。",
+          "nullable": true,
+          "type": "string"
+        },
+        "_ownerStatus": {
+          "description": "角色绑定列表 `enrich=true` 时附带的被授权成员账号状态编码（`ACTIVE` 正常启用、`DISABLED` 管理员停用、`DELETED` 已自主注销，历史用户档案缺失时为 `null`）。",
+          "nullable": true,
+          "type": "string"
+        },
+        "enabled": {
+          "description": "资源或账号当前是否处于启用状态（`true` 启用，`false` 停用）。",
+          "type": "boolean"
+        },
+        "id": {
+          "description": "当前业务聚合或资源的全局唯一主键 ID。",
+          "type": "string"
+        },
+        "ownerId": {
+          "description": "资源归属用户账号 ID（交易单据中即为下单买家本人用户 ID）。",
+          "type": "string"
+        },
+        "roleId": {
+          "description": "平台或商家自定义/预设角色定义唯一 ID。",
+          "type": "string"
+        },
+        "scopeId": {
+          "description": "当 `scopeType=MERCHANT` 时绑定的商家 ID；`PLATFORM` 级角色绑定为空字符串 `\"\"`。",
+          "type": "string"
+        },
+        "scopeType": {
+          "description": "角色或授权绑定的作用域层级：`PLATFORM`（全平台级）或 `MERCHANT`（单商家租户级）。",
+          "type": "string"
+        },
+        "version": {
+          "description": "聚合当前乐观锁版本号（从 0 递增，并发写入靠 CAS 防覆盖）。",
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "title": "平台/商家角色绑定列表聚合增强视图（enrich=true）",
+      "type": "object"
+    },
     "EnrichedVOUCHERSStaff": {
       "additionalProperties": false,
       "description": "在对公银行转账水单基础上单事务批量附带非敏感所属商家显示名称（`_merchantName`）与卖家身份编码（`_sellerType`），不暴露商家审核或 PII 字段。",
