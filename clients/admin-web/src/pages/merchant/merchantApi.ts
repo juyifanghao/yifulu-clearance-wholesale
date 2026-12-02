@@ -4,6 +4,7 @@ import {
   handleUnauthorizedForSnapshot,
 } from "../../services/sessionGuard";
 import { centsToYuan } from "../../domain/money";
+import { formatShanghaiDateTime } from "../../domain/dateTime";
 import { buildSurfaceErrorDictionary, formatSurfaceError } from "../../domain/errorCatalog";
 import { type RawTradeOrder, mapTradeOrder, shipmentStatusFields } from "../../domain/orderModel";
 import type {
@@ -712,9 +713,7 @@ export async function loadMerchantWholesaleCatalog(
       price: priceYuan,
       stock: availableStock,
       sold,
-      updatedAt: rawUpdated
-        ? rawUpdated.replace("T", " ").slice(0, 16)
-        : "刚刚更新",
+      updatedAt: formatShanghaiDateTime(rawUpdated) || "刚刚更新",
       cover: (detail.title || "品").trim().slice(0, 1) || "品",
       accent: WHOLESALE_ACCENTS[index % WHOLESALE_ACCENTS.length],
       imageUrl,

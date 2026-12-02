@@ -385,7 +385,9 @@ const mapMerchant = (raw: MerchantResponse): Merchant => {
     paidAmount: Number(raw.paidAmount ?? 0),
     servicePhone: enrichedPhone || undefined,
     pickupPointCount: pickupCount,
-    joinedAt: raw.createdAt ? text(raw.createdAt).slice(0, 10) : "已核准",
+    joinedAt: raw.createdAt
+      ? formatShanghaiDate(text(raw.createdAt)) || "已核准"
+      : "已核准",
     logo: firstChar(displayName || "商"),
   };
 };

@@ -87,6 +87,7 @@ export function MerchantDashboardPage({
     new Date().toLocaleTimeString("zh-CN", {
       hour: "2-digit",
       minute: "2-digit",
+      timeZone: SHANGHAI_TIME_ZONE,
     }),
   );
   const canQuotes = canSeeSection("merchant", "quotes", access);
@@ -202,6 +203,7 @@ export function MerchantDashboardPage({
                   new Date().toLocaleTimeString("zh-CN", {
                     hour: "2-digit",
                     minute: "2-digit",
+                    timeZone: SHANGHAI_TIME_ZONE,
                   }),
                 );
                 onRefresh?.();
