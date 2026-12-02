@@ -286,9 +286,12 @@ def main(argv: list[str] | None = None) -> int:
     data_errors = resp_json.get("data", {}).get("errors") if isinstance(resp_json, dict) and isinstance(resp_json.get("data"), dict) else None
     all_errors = [e for e in ((errors or []) + (data_errors or [])) if e]
     counters = extract_counters(resp_json)
-    endpoint_failed = int(counters.get("endpointFailed") or 0)
-    schema_failed = int(counters.get("schemaFailed") or 0)
-    if all_errors or endpoint_failed > 0 or schema_failed > 0:
+    failed_counts = {
+        k: int(counters.get(k) or 0)
+        for k in ("endpointFailed", "endpointFolderFailed", "schemaFailed", "securitySchemeFailed")
+        if int(counters.get(k) or 0) > 0
+    }
+    if all_errors or failed_counts:
         detail = redact(json.dumps({"counters": counters, "errors": all_errors}, ensure_ascii=False), token)
         print(f"APIFOX_SYNC_ERROR: Apifox reported import failures: {detail}", file=sys.stderr)
         return 1

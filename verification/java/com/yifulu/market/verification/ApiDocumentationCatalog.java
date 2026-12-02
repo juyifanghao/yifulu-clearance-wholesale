@@ -110,6 +110,34 @@ public final class ApiDocumentationCatalog {
         return doc;
     }
 
+    public static int operationOrder(String method, String path) {
+        String key = opKey(method, path);
+        int idx = 0;
+        for (String existing : OPERATIONS.keySet()) {
+            if (existing.equals(key)) {
+                return idx;
+            }
+            idx++;
+        }
+        return Integer.MAX_VALUE;
+    }
+
+    public static int folderOrder(String folder) {
+        String root = folderRoot(folder);
+        int topIdx = FOLDERS.indexOf(root);
+        if (topIdx < 0) {
+            topIdx = FOLDERS.size();
+        }
+        var subOrder = new LinkedHashMap<String, Integer>();
+        for (OperationDoc doc : OPERATIONS.values()) {
+            if (folderRoot(doc.folder()).equals(root)) {
+                subOrder.putIfAbsent(doc.folder(), subOrder.size());
+            }
+        }
+        int subIdx = subOrder.getOrDefault(folder, subOrder.size());
+        return topIdx * 1000 + subIdx;
+    }
+
     public static SchemaDoc schema(String schemaName) {
         SchemaDoc doc = SCHEMAS.get(schemaName);
         if (doc == null) {
