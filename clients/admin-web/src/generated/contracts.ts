@@ -1230,6 +1230,8 @@ export interface EnrichedAFTER_SALESStaff {
 export interface EnrichedLISTINGSBuyer {
   _conditionReviewRequired?: boolean;
   _detail?: CommandResponsesWholesaleOffer | CommandResponsesClearanceLot | null;
+  _effectiveState?: string;
+  _expired?: boolean;
   _inventory?: CommandResponsesInventoryItem | null;
   _merchantActive?: boolean;
   _merchantName?: string;
@@ -1249,6 +1251,8 @@ export interface EnrichedLISTINGSBuyer {
 export interface EnrichedLISTINGSStaff {
   _conditionReviewRequired?: boolean;
   _detail?: CommandResponsesWholesaleOffer | CommandResponsesClearanceLot | null;
+  _effectiveState?: string;
+  _expired?: boolean;
   _inventory?: CommandResponsesInventoryItem | null;
   _merchantActive?: boolean;
   _merchantName?: string;
@@ -1308,6 +1312,10 @@ export interface EnrichedMERCHANTSStaff {
 }
 
 export interface EnrichedQUOTESBuyer {
+  _actionable?: boolean;
+  _effectiveState?: string;
+  _expired?: boolean;
+  _invalidReason?: string | null;
   _lot?: { "assets"?: Array<CommandResponsesAssetLine>; "category"?: string; "deliveryFeeCents"?: number; "deliveryMethods"?: Array<string>; "disclosure"?: CommandResponsesDisclosure; "expiresAt"?: string; "fulfillmentMode"?: string; "id"?: string; "merchantId"?: string; "negotiable"?: boolean; "saleMode"?: string; "title"?: string; "unitOrLotPriceCents"?: number; "version"?: number } | null;
   _lotTitle?: string;
   _lotUnit?: string;
@@ -1327,6 +1335,10 @@ export interface EnrichedQUOTESBuyer {
 }
 
 export interface EnrichedQUOTESStaff {
+  _actionable?: boolean;
+  _effectiveState?: string;
+  _expired?: boolean;
+  _invalidReason?: string | null;
   _lot?: CommandResponsesClearanceLot | null;
   _lotTitle?: string;
   _lotUnit?: string;

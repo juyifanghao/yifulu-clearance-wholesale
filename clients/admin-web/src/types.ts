@@ -101,6 +101,9 @@ export interface Product {
   publicLocation?: string;
   handoverTerms?: string;
   expiresAt?: string;
+  expiresAtIso?: string;
+  expired?: boolean;
+  effectiveState?: ProductStatus | "EXPIRED";
   reason?: string;
 }
 
@@ -254,8 +257,17 @@ export interface Quote {
   product: string;
   quantity: number;
   target: number;
-  status: "待回复" | "已报价" | "已接受" | "已过期";
+  status: "待回复" | "已报价" | "已接受" | "已过期" | "已失效" | "已撤回";
   expires: string;
+  expiresAtIso?: string;
+  rawState?: string;
+  effectiveState?: string;
+  invalidReason?: string | null;
+  expired?: boolean;
+  actionable?: boolean;
+  lotVersion?: number;
+  currentLotVersion?: number;
+  lotExpiresAtIso?: string;
   lotId?: string;
   merchantId?: string;
   version?: number;

@@ -144,11 +144,12 @@ public final class ReadContracts {
             v -> v instanceof WholesaleOffer ? WHOLESALE_OFFER : CLEARANCE_LOT,
             WHOLESALE_OFFER, CLEARANCE_LOT);
     private static final ResponseShape ENRICHED_LISTING = fields()
-            .add(TEXT, "id merchantId scene targetId state reviewReason stockId _merchantName")
+            .add(TEXT, "id merchantId scene targetId state reviewReason stockId _merchantName _effectiveState")
             .add(TEXT.nullable(), "_sellerType")
             .add(INTEGER, "version contentVersion").add(TIME.nullable(), "publishedAt")
             .add(LISTING_DETAIL.nullable(), "_detail")
-            .add(INVENTORY_ITEM.nullable(), "_inventory").add(FLAG, "_merchantActive _conditionReviewRequired").build();
+            .add(INVENTORY_ITEM.nullable(), "_inventory")
+            .add(FLAG, "_merchantActive _conditionReviewRequired _expired").build();
     private static final ResponseShape ENRICHED_MERCHANT = fields()
             .add(TEXT,
                     "id ownerId legalName qualificationRef state reason payeeRef _shopName _servicePhone _pickupAddress _logoRef")
@@ -156,9 +157,11 @@ public final class ReadContracts {
             .add(FLAG, "selfOperated").add(ENUM, "sellerType").add(STOREFRONT.nullable(), "_storefront").build();
 
     private static ResponseShape enrichedQuote(boolean buyer) {
-        return fields().add(TEXT, "id ownerId merchantId lotId saleMode message state _lotTitle _lotUnit")
-                .add(TEXT.nullable(), "orderId")
+        return fields()
+                .add(TEXT, "id ownerId merchantId lotId saleMode message state _lotTitle _lotUnit _effectiveState")
+                .add(TEXT.nullable(), "orderId _invalidReason")
                 .add(INTEGER, "version lotVersion quantity goodsTotalCents").add(TIME.nullable(), "expiresAt")
+                .add(FLAG, "_expired _actionable")
                 .require("expiresAt")
                 .add((buyer ? PUBLIC_LOT : CLEARANCE_LOT).nullable(), "_lot").build();
     }

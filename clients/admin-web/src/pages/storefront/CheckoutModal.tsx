@@ -26,6 +26,13 @@ import {
   reconcileCheckoutSelectionsWithCart,
 } from "../../domain/checkoutCartSync";
 import {
+  isNegotiatedQuoteInvalidCode,
+  resolveCheckoutLineLabel,
+  resolveCheckoutPrimaryAction,
+  shouldOverwriteRepreviewError,
+  stripNegotiatedQuotations,
+} from "../../domain/checkoutQuoteFallback";
+import {
   mergeOrdersIntoAddresses,
   persistUserAddress,
   readUserAddressBook,
@@ -116,6 +123,10 @@ export function CheckoutModal({
     () => (initialOrder ? null : readPendingCheckoutHandle(user?.id)),
   );
   const [canReplayActiveHandle, setCanReplayActiveHandle] = useState(false);
+  const [negotiatedQuoteFailure, setNegotiatedQuoteFailure] = useState<{
+    code: string;
+    message: string;
+  } | null>(null);
   const [error, setError] = useState("");
 
   const [placedOrder, setPlacedOrder] = useState<BuyerOrder | null>(
@@ -131,6 +142,7 @@ export function CheckoutModal({
 
   const previewSeqRef = useRef(0);
   const submittingRef = useRef(false);
+  const negotiatedQuoteFailedRef = useRef(false);
   const activeSelectionsRef = useRef<CheckoutSelection[]>(selections ?? []);
   const detailsRef = useRef<CatalogDetail[]>([]);
   const contactRef = useRef({ receiver: "", phone: "", address: "" });
@@ -229,6 +241,8 @@ export function CheckoutModal({
     setQuotedSignature("");
     setPriceDiffNotice(null);
     setCartChangeNotice(null);
+    negotiatedQuoteFailedRef.current = false;
+    setNegotiatedQuoteFailure(null);
     shownSnapshotRef.current = null;
 
     const localSaved = readUserAddressBook(user?.id);
@@ -381,6 +395,7 @@ export function CheckoutModal({
       quote: CheckoutQuoteView | null;
       priceChanged: boolean;
       cartChanged: boolean;
+      errorCode?: string;
     }> => {
       const effectiveSelections =
         overrideSelections ?? activeSelectionsRef.current;
@@ -467,6 +482,8 @@ export function CheckoutModal({
             setPriceDiffNotice(null);
           }
 
+          negotiatedQuoteFailedRef.current = false;
+          setNegotiatedQuoteFailure(null);
           setQuote(res);
           setQuotedSignature(sig);
           shownSnapshotRef.current = {
@@ -483,11 +500,36 @@ export function CheckoutModal({
           setQuote(null);
           setQuotedSignature("");
           if (fromCart && code === "CART_CHANGED_REPREVIEW") {
-            return { quote: null, priceChanged: false, cartChanged: true };
+            return {
+              quote: null,
+              priceChanged: false,
+              cartChanged: true,
+              errorCode: code,
+            };
           }
-          setError(translateStorefrontError(cause, "获取最新价格失败"));
+          const translated = translateStorefrontError(cause, "获取最新价格失败");
+          if (
+            effectiveSelections.some((s) => Boolean(s.quotationId)) &&
+            isNegotiatedQuoteInvalidCode(code)
+          ) {
+            negotiatedQuoteFailedRef.current = true;
+            setNegotiatedQuoteFailure({
+              code: code ?? "QUOTE_EXPIRED_OR_UNAVAILABLE",
+              message: translated,
+            });
+            setPriceDiffNotice(null);
+          } else {
+            negotiatedQuoteFailedRef.current = false;
+            setNegotiatedQuoteFailure(null);
+          }
+          setError(translated);
         }
-        return { quote: null, priceChanged: false, cartChanged: false };
+        return {
+          quote: null,
+          priceChanged: false,
+          cartChanged: false,
+          errorCode: code,
+        };
       } finally {
         if (seq === previewSeqRef.current) {
           setPreviewLoading(false);
@@ -633,19 +675,30 @@ export function CheckoutModal({
       overrideContact?: { receiver: string; phone: string; address: string },
       silentIfIncomplete = false,
       detectPriceDiff = false,
+      overrideSelections?: CheckoutSelection[],
     ): Promise<{
       quote: CheckoutQuoteView | null;
       priceChanged: boolean;
       cartChanged: boolean;
+      errorCode?: string;
     }> => {
+      if (!overrideSelections && negotiatedQuoteFailedRef.current) {
+        return { quote: null, priceChanged: false, cartChanged: false };
+      }
       const out = await runServerPreview(
         overrideContact,
         silentIfIncomplete,
         detectPriceDiff,
+        overrideSelections,
       );
       if (out.cartChanged) {
         await syncFromLatestCartAndRePreview(overrideContact);
-        return { quote: null, priceChanged: false, cartChanged: true };
+        return {
+          quote: null,
+          priceChanged: false,
+          cartChanged: true,
+          errorCode: out.errorCode,
+        };
       }
       if (out.quote) {
         setCartChangeNotice(null);
@@ -658,9 +711,34 @@ export function CheckoutModal({
   // Trigger preview when method, pickupPointId, or initLoading changes
   useEffect(() => {
     if (step !== "confirm" || initLoading) return;
+    if (negotiatedQuoteFailedRef.current) return;
     const hadPreviousQuote = shownSnapshotRef.current !== null;
     void requestServerPreview(undefined, true, hadPreviousQuote);
   }, [step, initLoading, method, pickupPointId, requestServerPreview]);
+
+  const handleFallbackToListingPrice = useCallback(async () => {
+    const plainSelections = stripNegotiatedQuotations(
+      activeSelectionsRef.current,
+    );
+    activeSelectionsRef.current = plainSelections;
+    setActiveSelections(plainSelections);
+    negotiatedQuoteFailedRef.current = false;
+    setNegotiatedQuoteFailure(null);
+    setPriceDiffNotice(null);
+    setCartChangeNotice(null);
+    setError("");
+    shownSnapshotRef.current = null;
+    await requestServerPreview(
+      {
+        receiver: receiver.trim(),
+        phone: phone.trim(),
+        address: address.trim(),
+      },
+      false,
+      false,
+      plainSelections,
+    );
+  }, [address, phone, receiver, requestServerPreview]);
 
   const handleSelectSavedAddress = (item: SavedBuyerAddress) => {
     setSelectedAddressId(item.id);
@@ -796,7 +874,7 @@ export function CheckoutModal({
             true,
             true,
           );
-          if (!refreshed.priceChanged && !refreshed.cartChanged) {
+          if (shouldOverwriteRepreviewError(refreshed)) {
             setError(
               translateStorefrontError(outcome.error, "结算价格已更新，请核对后重新提交"),
             );
@@ -841,6 +919,10 @@ export function CheckoutModal({
     // S1 -> S2: If there is no server-verified quote rendered on screen yet,
     // compute and display the quote FIRST — NEVER jump straight from no-quote to order.place!
     if (!quote) {
+      if (negotiatedQuoteFailure) {
+        await handleFallbackToListingPrice();
+        return;
+      }
       await requestServerPreview(
         {
           receiver: cleanReceiver,
@@ -947,7 +1029,7 @@ export function CheckoutModal({
             true,
             true,
           );
-          if (!refreshed.priceChanged && !refreshed.cartChanged) {
+          if (shouldOverwriteRepreviewError(refreshed)) {
             setError(
               translateStorefrontError(outcome.error, "结算价格已更新，请核对后重新提交"),
             );
@@ -1254,19 +1336,16 @@ export function CheckoutModal({
     shop?.shopName,
   ]);
 
-  const submitButtonLabel = submitting
-    ? "提交中…"
-    : previewLoading
-      ? "核价中…"
-      : !quote
-        ? error
-          ? "重新计算价格"
-          : "计算结算价"
-        : cartChangeNotice
-          ? "确认变更并提交"
-          : priceDiffNotice
-            ? "确认新价并提交"
-            : "提交订单";
+  const primaryAction = resolveCheckoutPrimaryAction({
+    submitting,
+    previewLoading,
+    hasQuote: Boolean(quote),
+    hasError: Boolean(error),
+    negotiatedQuoteFailed: Boolean(negotiatedQuoteFailure),
+    hasCartChangeNotice: Boolean(cartChangeNotice),
+    hasPriceDiffNotice: Boolean(priceDiffNotice),
+    hasPendingHandle: Boolean(pendingHandle),
+  });
 
   return (
     <div className="sf-modal-backdrop" onClick={onClose}>
@@ -1618,15 +1697,17 @@ export function CheckoutModal({
                             <b>{d?.title ?? quotedLine?.title ?? "采购商品"}</b>
                             <small>
                               数量 × {sel.quantity}
-                              {sel.quotationId
-                                ? breakdown
-                                  ? ` · 已锁定议价（挂牌价 ¥${formatYuan(breakdown.unitPriceCents)}）`
-                                  : " · 已锁定议价金额"
-                                : breakdown
-                                  ? ` · 结算单价 ¥${formatYuan(breakdown.unitPriceCents)}`
-                                  : fallbackUnit > 0
-                                    ? ` · 单价 ¥${formatYuan(fallbackUnit)}`
-                                    : ""}
+                              {resolveCheckoutLineLabel({
+                                hasQuotationId: Boolean(sel.quotationId),
+                                hasQuotedLine: Boolean(quotedLine),
+                                negotiatedQuoteFailed: Boolean(
+                                  negotiatedQuoteFailure,
+                                ),
+                                previewLoading,
+                                breakdownUnitPriceCents:
+                                  breakdown?.unitPriceCents,
+                                fallbackUnitCents: fallbackUnit,
+                              })}
                               {method === "SHIP"
                                 ? lineFulfillMode === "SUPPLIER_DROPSHIP"
                                   ? " · 厂家直发"
@@ -1821,12 +1902,31 @@ export function CheckoutModal({
                   </div>
                 )}
 
-                {error && <div className="sf-inline-alert">{error}</div>}
+                {negotiatedQuoteFailure && !quote ? (
+                  <div
+                    className="sf-inline-alert"
+                    role="alert"
+                    data-testid="checkout-quote-invalid-alert"
+                  >
+                    <div>
+                      <strong>{negotiatedQuoteFailure.message}</strong>
+                      <p>
+                        当前议价单已无法用于锁价下单，下方参考金额已回落为商品挂牌价。您可以关闭返回重新议价，或主动切换为按挂牌原价重新结算。
+                      </p>
+                    </div>
+                  </div>
+                ) : (
+                  error && <div className="sf-inline-alert">{error}</div>
+                )}
 
                 <div className="sf-checkout-summary-bar">
                   <div className="sf-summary-breakdown">
                     <span>
-                      {quote ? "货款总额：" : "预计货款："}
+                      {quote
+                        ? "货款总额："
+                        : negotiatedQuoteFailure
+                          ? "挂牌参考货款："
+                          : "预计货款："}
                       <b>¥{formatYuan(displayGoodsCents)}</b>
                     </span>
                     <span>
@@ -1841,16 +1941,38 @@ export function CheckoutModal({
 
                   <div className="sf-summary-submit">
                     <div className="sf-payable-box">
-                      <span>{quote ? "应付总额：" : "预计总额："}</span>
+                      <span>
+                        {quote
+                          ? "应付总额："
+                          : negotiatedQuoteFailure
+                            ? "挂牌参考总额："
+                            : "预计总额："}
+                      </span>
                       <PriceDisplay cents={displayTotalCents} size="xl" />
                     </div>
+                    {primaryAction.mode === "FALLBACK_LISTING" && (
+                      <button
+                        type="button"
+                        className="sf-btn sf-btn-ghost"
+                        disabled={submitting || previewLoading}
+                        onClick={onClose}
+                      >
+                        关闭并返回
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="sf-btn sf-btn-buy-now sf-btn-submit-order"
-                      disabled={submitting || previewLoading || Boolean(pendingHandle)}
-                      onClick={() => void handlePlaceOrder()}
+                      disabled={
+                        submitting || previewLoading || Boolean(pendingHandle)
+                      }
+                      onClick={() =>
+                        void (primaryAction.mode === "FALLBACK_LISTING"
+                          ? handleFallbackToListingPrice()
+                          : handlePlaceOrder())
+                      }
                     >
-                      {pendingHandle ? "请先核对原订单" : submitButtonLabel}
+                      {primaryAction.label}
                     </button>
                   </div>
                 </div>

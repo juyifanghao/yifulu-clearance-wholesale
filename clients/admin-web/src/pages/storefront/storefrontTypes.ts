@@ -377,6 +377,7 @@ export interface BuyerQuote {
   ownerId: string;
   merchantId: string;
   lotId: string;
+  lotVersion?: number;
   saleMode: string;
   quantity: number;
   goodsTotalCents: number;
@@ -389,7 +390,20 @@ export interface BuyerQuote {
     | "WITHDRAWN"
     | "EXPIRED"
     | string;
-  expiresAt?: string;
+  expiresAt?: string | null;
+  orderId?: string | null;
+  _lotTitle?: string;
+  _lotUnit?: string;
+  _effectiveState?: string;
+  _expired?: boolean;
+  _invalidReason?: string | null;
+  _actionable?: boolean;
+  _lot?: {
+    id?: string;
+    version?: number;
+    title?: string;
+    expiresAt?: string;
+  } | null;
 }
 
 export interface BuyerAppointment {

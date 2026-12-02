@@ -1,4 +1,5 @@
 const ui = require("../../utils/ui");
+const clearanceValidity = require("../../utils/clearanceValidity");
 const { api, run, money, state } = ui;
 
 function isAppointmentRecord(x) {
@@ -61,7 +62,7 @@ Page({
   load() {
     return run(this, async () => {
       const [quoRes, aptRes] = await Promise.allSettled([
-        api.all("quotes"),
+        api.all("quotes", { enrich: "true" }),
         api.all("appointments"),
       ]);
       if (
@@ -134,12 +135,14 @@ Page({
         );
       }
 
+      const nowMs = Date.now();
       this.setData({
         loaded: true,
         quotesError,
         appointmentsError,
         items: items.map((x) => {
           const meta = (x.lotId && metaMap[x.lotId]) || null;
+          const validity = clearanceValidity.resolveQuoteValidity(x, nowMs);
           const shortNo = "#" + ui.shortId(x.id);
           const fallbackUnit =
             x.saleMode === "TAKE_ALL"
@@ -149,18 +152,21 @@ Page({
                 : "批";
           return Object.assign({}, x, {
             shortNo,
-            lotTitle: (meta && meta.title) || "清仓议价商品",
+            lotTitle: (meta && meta.title) || x._lotTitle || "清仓议价商品",
             merchantName: (meta && meta.merchantName) || "",
             thumb: (meta && meta.thumb) || "",
-            unitText: (meta && meta.unitText) || fallbackUnit,
+            unitText: (meta && meta.unitText) || x._lotUnit || fallbackUnit,
             goodsText: money(x.goodsTotalCents),
             hasQuotePrice: Number(x.goodsTotalCents) > 0,
-            stateText: state(x.state),
+            effectiveState: validity.effectiveState,
+            invalidReason: validity.invalidReason,
+            invalidHint: validity.invalidHint,
+            stateText: validity.stateText || state(x.state),
+            stateTone: validity.stateTone,
             expiresText: ui.timeText(x.expiresAt),
-            canWithdraw:
-              x.state === "REQUESTED" ||
-              x.state === "ISSUED" ||
-              x.state === "QUOTED",
+            canWithdraw: validity.canWithdraw,
+            canAcceptAndBuy: validity.canAcceptAndBuy,
+            canBuy: validity.canBuy,
           });
         }),
         appointments: rawAppointments.map((a) => {
@@ -241,6 +247,11 @@ Page({
     const id = e.currentTarget.dataset.id;
     const q = this.data.items.find((x) => x.id === id);
     if (!q) return Promise.resolve();
+    const validity = clearanceValidity.resolveQuoteValidity(q, Date.now());
+    if (!validity.canAcceptAndBuy) {
+      this.setData({ error: validity.invalidHint || "该议价单已失效，请重新发起议价" });
+      return this.load();
+    }
     return run(this, async () => {
       await api.command("quotation.accept", { quotationId: id });
       wx.setStorageSync("market.checkout.fromCart", false);
@@ -253,6 +264,12 @@ Page({
   buy(e) {
     const q = this.data.items.find((x) => x.id === e.currentTarget.dataset.id);
     if (!q) return;
+    const validity = clearanceValidity.resolveQuoteValidity(q, Date.now());
+    if (!validity.canBuy) {
+      this.setData({ error: validity.invalidHint || "该议价单已失效，请重新发起议价" });
+      this.load();
+      return;
+    }
     wx.setStorageSync("market.checkout.fromCart", false);
     wx.setStorageSync("market.checkout.selections", [
       { listingId: q.lotId, quantity: q.quantity, quotationId: q.id },

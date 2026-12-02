@@ -6511,6 +6511,14 @@ window.MARKET_CONTRACTS = {
           ],
           "description": "挂牌列表 `enrich=true` 时批量附带的对应清仓批次或批发商品详情。"
         },
+        "_effectiveState": {
+          "description": "服务端按当前时钟与关联批次快照动态派生的有效展示状态（如已到期清仓挂牌返回 `EXPIRED`，已过期或因批次修订/下架失效的议价单返回 `EXPIRED` / `INVALIDATED`；不改写持久化 `state`）。",
+          "type": "string"
+        },
+        "_expired": {
+          "description": "服务端按当前时钟判定的到期标记（清仓挂牌已过截止时间或未成交议价单/其所属清仓批次已过期时为 `true`）。",
+          "type": "boolean"
+        },
         "_inventory": {
           "anyOf": [
             {
@@ -6616,6 +6624,14 @@ window.MARKET_CONTRACTS = {
             }
           ],
           "description": "挂牌列表 `enrich=true` 时批量附带的对应清仓批次或批发商品详情。"
+        },
+        "_effectiveState": {
+          "description": "服务端按当前时钟与关联批次快照动态派生的有效展示状态（如已到期清仓挂牌返回 `EXPIRED`，已过期或因批次修订/下架失效的议价单返回 `EXPIRED` / `INVALIDATED`；不改写持久化 `state`）。",
+          "type": "string"
+        },
+        "_expired": {
+          "description": "服务端按当前时钟判定的到期标记（清仓挂牌已过截止时间或未成交议价单/其所属清仓批次已过期时为 `true`）。",
+          "type": "boolean"
         },
         "_inventory": {
           "anyOf": [
@@ -6901,6 +6917,23 @@ window.MARKET_CONTRACTS = {
       "additionalProperties": false,
       "description": "在议价单基础上附带对应清仓批次标题、计量单位及公开披露摘要。",
       "properties": {
+        "_actionable": {
+          "description": "清仓议价单当前是否仍可执行下一步有效业务操作（仅在未过期且关联批次版本一致、处于在售状态且未终结时为 `true`）。",
+          "type": "boolean"
+        },
+        "_effectiveState": {
+          "description": "服务端按当前时钟与关联批次快照动态派生的有效展示状态（如已到期清仓挂牌返回 `EXPIRED`，已过期或因批次修订/下架失效的议价单返回 `EXPIRED` / `INVALIDATED`；不改写持久化 `state`）。",
+          "type": "string"
+        },
+        "_expired": {
+          "description": "服务端按当前时钟判定的到期标记（清仓挂牌已过截止时间或未成交议价单/其所属清仓批次已过期时为 `true`）。",
+          "type": "boolean"
+        },
+        "_invalidReason": {
+          "description": "清仓议价单当前失效原因编码（`EXPIRED` 报价到期、`LOT_EXPIRED` 清仓批次到期、`LOT_REVISED` 批次已修订升版、`LOT_UNAVAILABLE` 批次已下架或不可售；有效或已完结/已撤回时为 `null`）。",
+          "nullable": true,
+          "type": "string"
+        },
         "_lot": {
           "additionalProperties": false,
           "description": "清仓议价单列表 `enrich=true` 时附带的关联清仓批次公开披露或完整详情。",
@@ -7057,6 +7090,23 @@ window.MARKET_CONTRACTS = {
       "additionalProperties": false,
       "description": "面向商家报价员在议价单基础上批量附带关联清仓批次完整详情与单位。",
       "properties": {
+        "_actionable": {
+          "description": "清仓议价单当前是否仍可执行下一步有效业务操作（仅在未过期且关联批次版本一致、处于在售状态且未终结时为 `true`）。",
+          "type": "boolean"
+        },
+        "_effectiveState": {
+          "description": "服务端按当前时钟与关联批次快照动态派生的有效展示状态（如已到期清仓挂牌返回 `EXPIRED`，已过期或因批次修订/下架失效的议价单返回 `EXPIRED` / `INVALIDATED`；不改写持久化 `state`）。",
+          "type": "string"
+        },
+        "_expired": {
+          "description": "服务端按当前时钟判定的到期标记（清仓挂牌已过截止时间或未成交议价单/其所属清仓批次已过期时为 `true`）。",
+          "type": "boolean"
+        },
+        "_invalidReason": {
+          "description": "清仓议价单当前失效原因编码（`EXPIRED` 报价到期、`LOT_EXPIRED` 清仓批次到期、`LOT_REVISED` 批次已修订升版、`LOT_UNAVAILABLE` 批次已下架或不可售；有效或已完结/已撤回时为 `null`）。",
+          "nullable": true,
+          "type": "string"
+        },
         "_lot": {
           "anyOf": [
             {

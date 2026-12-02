@@ -21,6 +21,7 @@ import com.yifulu.market.domain.trade.model.valobj.Delivery;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.domain.trade.model.entity.OrderLine;
 import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
+import java.time.Instant;
 import java.util.*;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -358,6 +359,7 @@ public final class ResourceQueryService {
                 : tx.findAll(InventoryItem.class, allowedStockIds);
         var merchants = tx.findAll(Merchant.class, merchantIds);
         var storefronts = tx.findAll(Storefront.class, merchantIds);
+        Instant now = caseSupport.now();
 
         var enriched = new ArrayList<Object>(listings.size());
         for (var listing : listings) {
@@ -371,6 +373,10 @@ public final class ResourceQueryService {
             String merchantName = storefront != null && !storefront.shopName().isBlank()
                     ? storefront.shopName()
                     : (merchant != null ? merchant.legalName() : "");
+            boolean expired = listing.scene().equals("CLEARANCE")
+                    && detail instanceof ClearanceLot lot
+                    && lot.isExpired(now);
+            String effectiveState = listing.state().equals("PUBLISHED") && expired ? "EXPIRED" : listing.state();
             row.put("_detail", detail);
             row.put("_inventory", canReadInv ? inventories.get(listing.stockId()) : null);
             if (canReviewCondition && listing.scene().equals("CLEARANCE")) {
@@ -381,6 +387,8 @@ public final class ResourceQueryService {
             row.put("_merchantName", merchantName);
             row.put("_sellerType", merchant != null ? merchant.sellerType().name() : null);
             row.put("_merchantActive", merchant != null && merchant.state().equals("ACTIVE"));
+            row.put("_expired", expired);
+            row.put("_effectiveState", effectiveState);
             enriched.add(row);
         }
         return new ReadPage(enriched, page.nextCursor());
@@ -421,17 +429,30 @@ public final class ResourceQueryService {
             lotIds.add(quotation.lotId());
         }
         var lots = tx.findAll(ClearanceLot.class, lotIds);
+        var listings = tx.findAll(Listing.class, lotIds);
+        Instant now = caseSupport.now();
         boolean buyerScope = !"platform".equals(scope) && !"merchant".equals(scope);
         var enriched = new ArrayList<Object>(quotes.size());
         for (var quotation : quotes) {
             var row = recordToMap(quotation);
             var lot = lots.get(quotation.lotId());
+            var listing = listings.get(quotation.lotId());
+            var validity = quotation.validity(
+                    lot != null,
+                    lot != null ? lot.version() : -1L,
+                    lot != null ? lot.expiresAt() : null,
+                    listing != null && "PUBLISHED".equals(listing.state()),
+                    now);
             String unit = lot != null && !lot.assets().isEmpty()
                     ? (lot.saleMode().equals("TAKE_ALL") ? "批" : lot.assets().get(0).unit())
                     : "批";
             row.put("_lotTitle", lot != null ? lot.title() : "");
             row.put("_lotUnit", unit);
             row.put("_lot", lot == null ? null : (buyerScope ? lot.publicDisclosureMap() : lot));
+            row.put("_effectiveState", validity.effectiveState());
+            row.put("_expired", validity.expired());
+            row.put("_invalidReason", validity.invalidReason());
+            row.put("_actionable", validity.actionable());
             enriched.add(row);
         }
         return new ReadPage(enriched, page.nextCursor());

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { resolveMerchantQuoteStatus } from "../../domain/clearanceValidity";
 import type { Quote, ToastMessage } from "../../types";
 import {
   Avatar,
@@ -9,6 +10,9 @@ import {
   StatusBadge,
   money,
 } from "../../components/ui";
+
+const isClosedQuoteStatus = (status: Quote["status"]) =>
+  status === "已过期" || status === "已失效" || status === "已撤回";
 
 export function QuotesPage({
   quotes,
@@ -24,15 +28,22 @@ export function QuotesPage({
 }) {
   const [tab, setTab] = useState("全部询价");
   const [query, setQuery] = useState("");
-  const visible = quotes.filter(
+  const liveQuotes = quotes.map((quote) => ({
+    ...quote,
+    status: resolveMerchantQuoteStatus(quote),
+  }));
+  const visible = liveQuotes.filter(
     (quote) =>
-      (tab === "全部询价" || quote.status === tab) &&
+      (tab === "全部询价" ||
+        (tab === "已关闭"
+          ? isClosedQuoteStatus(quote.status)
+          : quote.status === tab)) &&
       (!query ||
         `${quote.product}${quote.buyer}${quote.id}`
           .toLowerCase()
           .includes(query.trim().toLowerCase())),
   );
-  const pendingCount = quotes.filter(
+  const pendingCount = liveQuotes.filter(
     (quote) => quote.status === "待回复",
   ).length;
 
@@ -57,7 +68,7 @@ export function QuotesPage({
       </div>
       <div className="table-card">
         <div className="table-tabs large-tabs">
-          {["全部询价", "待回复", "已报价", "已接受"].map((item) => (
+          {["全部询价", "待回复", "已报价", "已接受", "已关闭"].map((item) => (
             <button
               type="button"
               key={item}
@@ -67,8 +78,11 @@ export function QuotesPage({
               {item}{" "}
               <em>
                 {item === "全部询价"
-                  ? quotes.length
-                  : quotes.filter((q) => q.status === item).length}
+                  ? liveQuotes.length
+                  : item === "已关闭"
+                    ? liveQuotes.filter((q) => isClosedQuoteStatus(q.status))
+                        .length
+                    : liveQuotes.filter((q) => q.status === item).length}
               </em>
             </button>
           ))}

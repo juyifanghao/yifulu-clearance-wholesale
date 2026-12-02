@@ -1,4 +1,5 @@
 import { formatMoneyFromCents } from "../domain/money";
+import { resolveClearanceLotState } from "../domain/clearanceValidity";
 import { type AccessContext, ANONYMOUS_ACCESS, hasPermission } from "../domain/accessControl";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { productStatusLabel } from "../constants/domainLabels";
@@ -591,7 +592,19 @@ export function ProductPage({
                   )}
                 </span>
                 <span>
-                  <StatusBadge status={product.status} />
+                  <StatusBadge
+                    status={
+                      product.mode === "clearance" &&
+                      resolveClearanceLotState({
+                        listingState: product.status,
+                        effectiveState: product.effectiveState,
+                        expired: product.expired,
+                        expiresAtIso: product.expiresAtIso,
+                      }).effectiveState === "EXPIRED"
+                        ? "已过期"
+                        : product.status
+                    }
+                  />
                   {product.reason && product.status !== "PUBLISHED" && (
                     <small className="warning-text">{product.reason}</small>
                   )}

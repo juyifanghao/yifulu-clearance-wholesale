@@ -428,6 +428,8 @@ export interface ClearanceLotRecord {
   supplierCostCents: number | null;
   lotVersion: number;
   listingState: ProductStatus;
+  effectiveState?: ProductStatus | "EXPIRED";
+  expired?: boolean;
   listingVersion: number;
   reviewReason: string;
   publishedAt?: string | null;
@@ -1056,6 +1058,11 @@ export async function loadMerchantClearanceLotsPage(
         lot.supplierCostCents == null ? null : Number(lot.supplierCostCents),
       lotVersion: Number(lot.version ?? 0),
       listingState: mapListingStatus(listing.state),
+      effectiveState:
+        listing._effectiveState === "EXPIRED"
+          ? "EXPIRED"
+          : mapListingStatus(listing._effectiveState ?? listing.state),
+      expired: listing._expired === true,
       listingVersion: Number(listing.version ?? 0),
       reviewReason: String(listing.reviewReason ?? ""),
       publishedAt: listing.publishedAt ? String(listing.publishedAt) : null,
