@@ -31,3 +31,4 @@ market-app/src/main/resources/static/console
 **/demo-bootstrap.json
 **/wechat-accounts.json
 !**/wechat-accounts.example.json
+verification/results

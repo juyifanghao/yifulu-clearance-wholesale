@@ -131,7 +131,7 @@ class SyncApifoxTests(unittest.TestCase):
             self.assertEqual(parsed_input["openapi"], "3.0.3")
             self.assertIn("Succeeded", summary.read_text(encoding="utf-8"))
 
-    def test_missing_credentials_skips_only_when_allowed(self) -> None:
+    def test_missing_credentials_skips_only_when_both_absent_and_allowed(self) -> None:
         rc_strict, _out, err = self._run_cli([], {})
         self.assertEqual(rc_strict, 2)
         self.assertIn("APIFOX_ACCESS_TOKEN", err)
@@ -139,6 +139,22 @@ class SyncApifoxTests(unittest.TestCase):
         rc_skip, out, err2 = self._run_cli(["--allow-missing-credentials"], {})
         self.assertEqual(rc_skip, 0, err2)
         self.assertIn("APIFOX_SYNC_SKIPPED", out)
+
+        rc_half_token, _out3, err3 = self._run_cli(
+            ["--allow-missing-credentials"],
+            {"APIFOX_ACCESS_TOKEN": "APS-only-token"},
+        )
+        self.assertEqual(rc_half_token, 2)
+        self.assertIn("Partially configured", err3)
+        self.assertIn("APIFOX_PROJECT_ID", err3)
+
+        rc_half_proj, _out4, err4 = self._run_cli(
+            ["--allow-missing-credentials"],
+            {"APIFOX_PROJECT_ID": "proj_only"},
+        )
+        self.assertEqual(rc_half_proj, 2)
+        self.assertIn("Partially configured", err4)
+        self.assertIn("APIFOX_ACCESS_TOKEN", err4)
 
     def test_http_error_fails_closed_and_redacts_token(self) -> None:
         secret = "APS-ultra-secret-token-abc"

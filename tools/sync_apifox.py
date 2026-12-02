@@ -210,11 +210,7 @@ def main(argv: list[str] | None = None) -> int:
         if not val
     ]
     if missing:
-        msg = (
-            f"Missing required GitHub Secrets / env vars: {', '.join(missing)}. "
-            "Configure them under Settings -> Secrets and variables -> Actions to enable live Apifox auto-sync."
-        )
-        if args.allow_missing_credentials:
+        if args.allow_missing_credentials and len(missing) == 2:
             print("APIFOX_SYNC_SKIPPED " + json.dumps({"missing": missing, "specStats": stats}, ensure_ascii=False))
             append_step_summary(
                 args.summary_file,
@@ -224,6 +220,16 @@ def main(argv: list[str] | None = None) -> int:
                 "- Configure both under **Repository Settings → Secrets and variables → Actions**, then click **Run workflow** once to trigger the initial sync.",
             )
             return 0
+        if len(missing) == 1:
+            msg = (
+                f"Partially configured Apifox credentials (missing {', '.join(missing)}). "
+                "Configure both APIFOX_ACCESS_TOKEN and APIFOX_PROJECT_ID, or remove both to keep auto-sync disabled."
+            )
+        else:
+            msg = (
+                f"Missing required GitHub Secrets / env vars: {', '.join(missing)}. "
+                "Configure them under Settings -> Secrets and variables -> Actions to enable live Apifox auto-sync."
+            )
         print(f"APIFOX_SYNC_ERROR: {msg}", file=sys.stderr)
         return 2
 
