@@ -76,15 +76,22 @@ ApiSchemaExporter ──► docs/api/openapi.json (严格兼容 OpenAPI 3.0.3，
 - **匹配相同接口标准**：选择 **相同 `Method + Path`**（或稳定 `operationId`）；
 - **已存在接口处理策略**：选择 **覆盖模式（以代码导出契约为准更新名称、目录、参数与返回模型）**。
 
-### 4.2 同步通道限制与私有仓库注意事项
+### 4.2 CI 自动推送同步（已落地，推荐默认方案）
 
-1. **Apifox 内置定时导入的宿主限制**：Apifox 默认的 URL 定时导入任务依赖**保持开启状态的 Apifox 桌面客户端**，或额外部署 **Apifox Self-Hosted Runner（自托管 Runner）**；若无人开启桌面端且未部署 Runner，定时任务不会在后台自动触发。
-2. **GitHub 私有仓库鉴权限制**：若代码仓库为 GitHub Private 仓库，直接粘贴 `raw.githubusercontent.com` 裸链接会因未鉴权而拉取失败。私有仓库应采用以下任一受控方案：
-   - **推荐方案（CI 主动推送）**：在合并至 `main` 的 CI 流水线中通过 Apifox OpenAPI 导入接口（携带受控 `APIFOX_ACCESS_TOKEN` Secret）主动推送 `docs/api/openapi.json`，不依赖桌面客户端常驻；
-   - **备选方案**：在内网部署 Apifox Self-Hosted Runner 并挂载只读 GitHub Deploy Key / Fine-grained PAT 拉取主分支契约文件。
-3. **待人工实机验收项（未伪造已完成证据）**：
-   - 将最新 `docs/api/openapi.json` 实际导入团队 Apifox 项目，人工抽检多级目录、`allOf` 引用字段中文说明与 `x-apifox-enum` 渲染效果；
-   - 在 Apifox 中配置本地/测试/预发环境变量、`Bearer` 登录前置脚本与核心交易链路自动化测试集。
+本仓库已提供专用自动同步工作流 `.github/workflows/apifox-sync.yml` 与零第三方依赖同步脚本 `tools/sync_apifox.py`：
+
+- **触发时机**：
+  1. `main` 分支合入并变更 `docs/api/openapi.json` 时自动触发（单并发串行执行，避免并发覆盖乱序）；
+  2. 支持在 GitHub Actions 页面通过 **Run workflow（`workflow_dispatch`）** 手动一键重推（可选 `dry_run` 预演或 `delete_unmatched` 清理未匹配接口）。
+- **同步策略**：调用 Apifox 开放 API `POST {APIFOX_API_BASE}/v1/projects/{projectId}/import-openapi?locale=zh-CN`（请求头 `X-Apifox-Api-Version: 2024-03-28`），默认使用 `endpointOverwriteBehavior: "OVERWRITE_EXISTING"`、`schemaOverwriteBehavior: "OVERWRITE_EXISTING"`、`updateFolderOfChangedEndpoint: true`、`prependBasePath: false`、`deleteUnmatchedResources: false`（既保证代码契约与多级 `x-apifox-folder` 始终为唯一真相源，也不误删团队在 Apifox 内维护的独立文档/用例）。
+- **一次性配置（GitHub 仓库 Settings → Secrets and variables → Actions）**：
+  1. **Repository Secrets** 新增 `APIFOX_ACCESS_TOKEN`（Apifox 账号设置 → API 访问令牌）；
+  2. **Repository Secrets** 新增 `APIFOX_PROJECT_ID`（目标 Apifox 项目设置 → 基本设置中的项目 ID）；
+  3. **Repository Variables（可选）**：`APIFOX_API_BASE`，默认 `https://api.apifox.com`（仅私有化部署或特殊域名需覆盖）。
+- **未配置 Secret 时的安全降级**：在 `APIFOX_ACCESS_TOKEN` 或 `APIFOX_PROJECT_ID` 尚未配置前，`push` 触发会输出清晰配置提示并安全跳过（不会导致 `main` 流水线误红）；而手动点击 `workflow_dispatch` 会严格报错提示补齐 Secret。
+- **同步通道补充限制与待人工实机验收项（未伪造已完成证据）**：
+  - Apifox 内置定时 URL 导入依赖常驻桌面客户端或 Self-Hosted Runner，且 GitHub 私有仓库裸链接无法免鉴权拉取，因此主推上述 CI 主动推送方案（本地亦可随时使用桌面端手动导入 `docs/api/openapi.json`）。
+  - 完成上述 2 个 GitHub Secret 配置后，请触发一次 `Apifox OpenAPI Sync`（或合入一次 `openapi.json` 变更），并在目标 Apifox 项目中人工抽检多级 `x-apifox-folder`、`allOf` 引用字段中文说明、`x-apifox-enum` 渲染效果，以及配置环境变量与 `Bearer` 登录前置脚本。
 
 ---
 
@@ -92,10 +99,10 @@ ApiSchemaExporter ──► docs/api/openapi.json (严格兼容 OpenAPI 3.0.3，
 
 1. 在 `ApiOperationDocs.java` 中为新增命令或路由补充中文 `summary`、所属 `F01`–`F17` 目录、鉴权、业务约束与真实源码业务错误码；
 2. 在 `ApiSchemaDocs.java` 中为新增请求/响应 Record 补充模型中文 `title`、`description`，并为新增字段补充具体业务含义（金额字段必须写明**人民币整数分**，禁止写 `xxx字段`）；
-3. 执行以下命令一键重新生成并跑通防退化门禁：
+3. 执行以下命令一键重新生成并跑通防退化门禁（`tools/verify.py` 现已内置 `check_api_docs.py` 即时校验；若命令/路径/Schema/迁移/页面总数有变动，同步运行 `generate_baseline.py --write`）：
 
 ```bash
 python tools/verify.py
-python tools/check_api_docs.py
+python tools/generate_baseline.py --check
 python tools/check_delivery.py
 ```
