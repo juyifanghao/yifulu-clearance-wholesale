@@ -34,12 +34,13 @@
 | [engineering/git-workflow.md](engineering/git-workflow.md) | 分支、提交规范、生成物规则、PR 门禁与 Squash 合并 | 工程交付硬约束 |
 | [engineering/agent-workflow.md](engineering/agent-workflow.md) | AI 协作规则与 `$evidence-driven-change` 技能用法 | 配合根目录 [AGENTS.md](../AGENTS.md) 使用 |
 | [engineering/parallel-work.md](engineering/parallel-work.md) | 多 Agent/多分支基线、单写者文件、测试 ID、测试库隔离与合并清单 | 配合 `.github/CODEOWNERS` 使用 |
+| [engineering/retrospectives/2026-11-30-rework-retrospective.md](engineering/retrospectives/2026-11-30-rework-retrospective.md) | 本轮 Bug、返工与重复修改的根因复盘及预防机制 | 高风险变更前先读；反证透镜见 `.agents/skills/evidence-driven-change/references/recurring-defect-lenses.md` |
 
 ### 第 2 层：契约导出、领域设计（v2.1 基线）与图示
 
 | 路径 | 定位与现状 |
 |---|---|
-| [api/README.md](api/README.md)、[api/openapi.json](api/openapi.json)、[api/command-registry.json](api/command-registry.json) | 由 `python tools/verify.py` 从实时 Java 路由与 record 自动导出（当前 **80 个写命令 / 115 条路径 / 162 个 Schema**）；CI 强制零漂移校验 |
+| [api/README.md](api/README.md)、[api/openapi.json](api/openapi.json)、[api/command-registry.json](api/command-registry.json) | 由 `python tools/verify.py` 从实时 Java 路由与 record 自动导出（当前 **80 个写命令 / 115 条路径 / 162 个 Schema**）；CI 强制零漂移与基线计数校验 |
 | [engineering/ddd-pr00/](engineering/ddd-pr00/README.md)、[ddd-r2-acceptance/](engineering/ddd-r2-acceptance/acceptance.md)、[ddd-r2-naming/](engineering/ddd-r2-naming/README.md)、[phase2-business-audit/](engineering/phase2-business-audit/README.md)、[adr/](engineering/adr/catalog-read-snapshot.md) | DDD 重构与 Phase-2 业务一致性审计档案；每份含自身基线 SHA、发现项与验收记录。按其中登记的状态读取，不代表全部问题仍开放 |
 | [sdd/README.md](sdd/README.md) 与 `docs/sdd/SDD-000`～`014` | 当前 v2.1 核心工程契约与安全不变量（`tools/check_delivery.py` 校验从 `SDD-000` 起连续编号 ≥15 份）。注：PR #14–#41 新增的代发供应商、自营开票、微信发货同步、物流/面单适配器已落地代码与 OpenAPI，待第一阶段拍板后按需补写 SDD |
 | [01-产品PRD-v1.1-工程评审修订版.md](01-产品PRD-v1.1-工程评审修订版.md)、[02-四色建模与DDD确认-v1.1.md](02-四色建模与DDD确认-v1.1.md)、[diagrams/](diagrams/) | 当前 v2.1 内核实现所对应的工程评审版 PRD、四色事件风暴模型与 4 张 Mermaid 源图 |

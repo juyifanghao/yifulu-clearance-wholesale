@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """离线静态、契约同步与可选运行态结果校验（显式 UTF-8，零并行分支冲突；非 Spring/MySQL/WXML 编译器）。"""
 from pathlib import Path
-import argparse, ast, datetime, json, os, re, shutil, subprocess, sys, xml.etree.ElementTree as ET
+import argparse, ast, datetime, hashlib, json, os, re, shutil, subprocess, sys, xml.etree.ElementTree as ET
 
 if hasattr(sys.stdout, 'reconfigure'):
     sys.stdout.reconfigure(encoding='utf-8', errors='replace')
@@ -104,6 +104,22 @@ def check_dockerfile_version():
     assert f'COPY --from=build {expected_jar} /app/market.jar' in dockerfile, f'Dockerfile missing exact jar copy: {expected_jar}'
     assert 'command -v curl >/dev/null' in dockerfile, 'Dockerfile runtime stage must verify curl availability for readiness healthcheck'
     assert '2.0.0-candidate' not in dockerfile, 'Stale 2.0.0-candidate reference in Dockerfile'
+
+
+def check_migration_immutability():
+    lock_path = R / 'db/migration.lock.json'
+    assert lock_path.is_file(), 'Missing db/migration.lock.json; run python tools/lock_migrations.py'
+    lock = json.loads(lock_path.read_text(encoding='utf-8'))
+    current = {
+        p.name: hashlib.sha256(p.read_bytes()).hexdigest()
+        for p in sorted((R / 'db/migration').glob('V*.sql'))
+    }
+    missing = sorted(set(lock) - set(current))
+    unlocked = sorted(set(current) - set(lock))
+    changed = sorted(name for name in current if name in lock and current[name] != lock[name])
+    assert not missing, f'Locked migrations are missing: {missing}'
+    assert not unlocked, f'New migrations are not locked; run python tools/lock_migrations.py: {unlocked}'
+    assert not changed, f'Applied migrations were modified; add a new migration instead: {changed}'
 
 
 def check_secret_ignore_hygiene():
@@ -492,6 +508,7 @@ def main() -> int:
         'OpenAPI Chinese documentation & anti-slop quality gate',
         lambda: subprocess.run([sys.executable, str(R / 'tools/check_api_docs.py')], cwd=R, check=True),
     )
+    check('Applied migrations are immutable', check_migration_immutability)
     check('Dockerfile jar matches POM version', check_dockerfile_version)
     check('Git and Docker secret .env.* ignore rules', check_secret_ignore_hygiene)
     check('Production compose.prod.yaml security & secret gates', check_prod_compose_hygiene)
@@ -509,7 +526,7 @@ def main() -> int:
         'passed': len(results) - fail,
         'failed': fail,
         'require_results': require_results,
-        'limits': 'JSON/XML/Node/Python/WXML syntax, OpenAPI contract sync, Dockerfile version, and oxlint. NOT Maven/Spring/MySQL.',
+        'limits': 'JSON/XML/Node/Python/WXML syntax, OpenAPI contract sync, docs count drift, migration immutability, Dockerfile version, and oxlint. NOT Maven/Spring/MySQL.',
     }
     out_dir = R / 'verification/results'
     out_dir.mkdir(parents=True, exist_ok=True)
