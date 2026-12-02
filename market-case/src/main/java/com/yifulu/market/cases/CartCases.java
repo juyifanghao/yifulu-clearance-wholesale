@@ -1,11 +1,12 @@
 package com.yifulu.market.cases;
-import com.yifulu.market.api.dto.ScalarRequests;
 
+import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.domain.cart.model.aggregate.Cart;
 import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.merchant.model.aggregate.Supplier;
-import com.yifulu.market.domain.shared.*;
+import com.yifulu.market.domain.shared.ReadRepository;
+import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
 import com.yifulu.market.domain.wholesale.model.aggregate.MixedBatchPolicy;
@@ -14,20 +15,35 @@ import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Checks;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Objects;
 import static com.yifulu.market.types.BusinessException.require;
 
 /** 批发进货车；清仓只允许直接购买。 */
 public final class CartCases {
-    private final CaseSupport caseSupport;
+    private final CommandKernel commandKernel;
+    private final ActorAuthorization authorization;
+    private final EventJournal eventJournal;
+    private final CaseRuntime runtime;
 
     public CartCases(CaseSupport support) {
-        this.caseSupport = support;
+        this(support, support, support, support);
+    }
+
+    public CartCases(
+            CommandKernel commandKernel,
+            ActorAuthorization authorization,
+            EventJournal eventJournal,
+            CaseRuntime runtime) {
+        this.commandKernel = Objects.requireNonNull(commandKernel, "commandKernel");
+        this.authorization = Objects.requireNonNull(authorization, "authorization");
+        this.eventJournal = Objects.requireNonNull(eventJournal, "eventJournal");
+        this.runtime = Objects.requireNonNull(runtime, "runtime");
     }
 
     public Cart cart(Actor buyer, String key, ScalarRequests.CartChange command) {
-        return caseSupport.write(buyer, "ChangeCart", key, command, Cart.class, tx -> {
+        return commandKernel.write(buyer, "ChangeCart", key, command, Cart.class, tx -> {
         }, tx -> {
-            caseSupport.lockActiveUser(tx, buyer);
+            authorization.lockActiveUser(tx, buyer);
             var old = tx.findForUpdate(Cart.class, buyer.userId()).orElse(null);
             long version = old == null ? -1 : old.version();
             require(version == command.expectedVersion(), "VERSION_CONFLICT");
@@ -41,7 +57,7 @@ public final class CartCases {
                         ? new Cart(buyer.userId(), 0, buyer.userId(), List.of())
                         : old.change(listingId, "", 0, 0L, null);
                 tx.save(next, version);
-                caseSupport.emit(tx, buyer, "CartUpdated", next);
+                eventJournal.emit(tx, buyer, "CartUpdated", next);
                 return next;
             }
             Checks.qty(command.quantity());
@@ -62,21 +78,21 @@ public final class CartCases {
                 Cart next = old.change(
                         listingId, existingItem.merchantId(), existingItem.quantity(), seenVer, Boolean.FALSE);
                 tx.save(next, version);
-                caseSupport.emit(tx, buyer, "CartUpdated", next);
+                eventJournal.emit(tx, buyer, "CartUpdated", next);
                 return next;
             }
             var listing = tx.get(Listing.class, listingId);
             if (listing.scene().equals("CLEARANCE")) {
-                caseSupport.requireSceneEnabled("CLEARANCE");
+                runtime.validation().requireSceneEnabled("CLEARANCE");
                 throw new BusinessException("CLEARANCE_DIRECT_BUY_ONLY");
             }
             var offer = tx.get(WholesaleOffer.class, listing.targetId());
-            caseSupport.requireSceneEnabled(listing.scene());
+            runtime.validation().requireSceneEnabled(listing.scene());
             listing.purchasable();
             var merchant = tx.get(Merchant.class, offer.merchantId());
             merchant.sell(offer.category());
-            caseSupport.requireSellerTypeAllowed(merchant.sellerType());
-            caseSupport.requireCategory(tx, offer.category(), "WHOLESALE");
+            runtime.validation().requireSellerTypeAllowed(merchant.sellerType());
+            runtime.validation().requireCategory(tx, offer.category(), "WHOLESALE");
             requireActiveDropshipSupplier(tx, offer);
             validateOfferQuantity(tx, offer, command.quantity());
             Cart next;
@@ -100,15 +116,15 @@ public final class CartCases {
                         command.selected());
             }
             tx.save(next, version);
-            caseSupport.emit(tx, buyer, "CartUpdated", next);
+            eventJournal.emit(tx, buyer, "CartUpdated", next);
             return next;
-        }, (tx, committed) -> caseSupport.owner(buyer, committed));
+        }, (tx, committed) -> authorization.owner(buyer, committed));
     }
 
     public Cart batchCart(Actor buyer, String key, ScalarRequests.CartBatchChange command) {
-        return caseSupport.write(buyer, "BatchChangeCart", key, command, Cart.class, tx -> {
+        return commandKernel.write(buyer, "BatchChangeCart", key, command, Cart.class, tx -> {
         }, tx -> {
-            caseSupport.lockActiveUser(tx, buyer);
+            authorization.lockActiveUser(tx, buyer);
             require(command.items() != null && !command.items().isEmpty() && command.items().size() <= 100,
                     "INVALID_CART_BATCH");
             var old = tx.findForUpdate(Cart.class, buyer.userId()).orElse(null);
@@ -163,16 +179,16 @@ public final class CartCases {
                 }
                 var listing = tx.get(Listing.class, listingId);
                 if (listing.scene().equals("CLEARANCE")) {
-                    caseSupport.requireSceneEnabled("CLEARANCE");
+                    runtime.validation().requireSceneEnabled("CLEARANCE");
                     throw new BusinessException("CLEARANCE_DIRECT_BUY_ONLY");
                 }
-                caseSupport.requireSceneEnabled(listing.scene());
+                runtime.validation().requireSceneEnabled(listing.scene());
                 var offer = tx.get(WholesaleOffer.class, listing.targetId());
                 listing.purchasable();
                 var merchant = tx.get(Merchant.class, offer.merchantId());
                 merchant.sell(offer.category());
-                caseSupport.requireSellerTypeAllowed(merchant.sellerType());
-                caseSupport.requireCategory(tx, offer.category(), "WHOLESALE");
+                runtime.validation().requireSellerTypeAllowed(merchant.sellerType());
+                runtime.validation().requireCategory(tx, offer.category(), "WHOLESALE");
                 requireActiveDropshipSupplier(tx, offer);
                 validateOfferQuantity(tx, offer, nextQty);
                 working.put(listing.id(),
@@ -184,9 +200,9 @@ public final class CartCases {
                     buyer.userId(),
                     List.copyOf(working.values()));
             tx.save(next, oldVersion);
-            caseSupport.emit(tx, buyer, "CartUpdated", next);
+            eventJournal.emit(tx, buyer, "CartUpdated", next);
             return next;
-        }, (tx, committed) -> caseSupport.owner(buyer, committed));
+        }, (tx, committed) -> authorization.owner(buyer, committed));
     }
 
     private void validateOfferQuantity(Repository tx, WholesaleOffer offer, int quantity) {

@@ -1,24 +1,46 @@
 package com.yifulu.market.cases;
+
 import com.yifulu.market.api.dto.ScalarRequests;
-import com.yifulu.market.domain.shared.*;
+import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
+import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
+import com.yifulu.market.domain.merchant.model.aggregate.Supplier;
+import com.yifulu.market.domain.operations.model.aggregate.Records.Evidence;
+import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.shared.adapter.port.BlobPort;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
-import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
-import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
-import com.yifulu.market.domain.merchant.model.aggregate.Supplier;
-import com.yifulu.market.domain.operations.model.aggregate.Records.*;
-import com.yifulu.market.types.*;
-import java.util.*;
+import com.yifulu.market.types.BusinessException;
+import com.yifulu.market.types.Checks;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import static com.yifulu.market.types.BusinessException.require;
+
 public final class EvidenceCases {
-    private final CaseSupport caseSupport;
+    private final CommandKernel commandKernel;
+    private final ActorAuthorization authorization;
+    private final CaseRuntime runtime;
     private final BlobPort blobs;
+
     public EvidenceCases(CaseSupport caseSupport, BlobPort blobs) {
-        this.caseSupport = caseSupport;
-        this.blobs = blobs;
+        this(caseSupport, caseSupport, caseSupport, blobs);
     }
+
+    public EvidenceCases(
+            CommandKernel commandKernel,
+            ActorAuthorization authorization,
+            CaseRuntime runtime,
+            BlobPort blobs) {
+        this.commandKernel = Objects.requireNonNull(commandKernel, "commandKernel");
+        this.authorization = Objects.requireNonNull(authorization, "authorization");
+        this.runtime = Objects.requireNonNull(runtime, "runtime");
+        this.blobs = Objects.requireNonNull(blobs, "blobs");
+    }
+
     public Evidence upload(Actor actor, String key, ScalarRequests.EvidenceUpload command) {
         Checks.text(command.base64(), "FILE", 3_000_000);
         require(Set.of("QUALIFICATION", "PRODUCT", "PAYMENT", "AFTERSALES", "INVOICE", "WAREHOUSE_RECEIPT")
@@ -27,7 +49,7 @@ public final class EvidenceCases {
         byte[] bytes;
         try {
             bytes = Base64.getDecoder().decode(command.base64());
-        } catch (IllegalArgumentException e) {
+        } catch (IllegalArgumentException invalidBase64) {
             throw new BusinessException("INVALID_FILE_ENCODING");
         }
         require(bytes.length > 8 && bytes.length <= 2 * 1024 * 1024, "FILE_SIZE_LIMIT");
@@ -39,30 +61,30 @@ public final class EvidenceCases {
                 || (Set.of("INVOICE", "WAREHOUSE_RECEIPT").contains(command.purpose())
                         && command.mediaType().equals("application/pdf") && pdf),
                 "UNSUPPORTED_FILE_TYPE");
-        String checksum = caseSupport.security.hashBytes(bytes);
-        var receipt = caseSupport.receiptIdentity(actor, "UploadEvidence", key,
+        String checksum = runtime.security().hashBytes(bytes);
+        var receipt = commandKernel.receiptIdentity(actor, "UploadEvidence", key,
                 Map.of("hash", checksum, "purpose", command.purpose(), "mediaType", command.mediaType()));
-        var prior = caseSupport.uow.transact(tx -> {
+        var prior = runtime.uow().transact(tx -> {
             authorizeUpload(tx, actor, command.purpose());
-            return caseSupport.priorResult(tx, receipt, Evidence.class);
+            return commandKernel.priorResult(tx, receipt, Evidence.class);
         });
         if (prior.isPresent()) {
-            caseSupport.recordCommandOutcome(CaseSupport.CommandExecutionOutcome.committed(true));
+            commandKernel.recordCommandOutcome(CaseSupport.CommandExecutionOutcome.committed(true));
             return prior.get();
         }
         require(!command.purpose().equals("INVOICE") || (pdf && command.mediaType().equals("application/pdf")),
                 "UNSUPPORTED_FILE_TYPE");
 
-        String evidenceId = caseSupport.id("file");
+        String evidenceId = runtime.id("file");
         String storageKey = blobs.store(evidenceId, bytes);
         Evidence result;
         try {
-            result = caseSupport.uow.transact(tx -> {
+            result = runtime.uow().transact(tx -> {
                 authorizeUpload(tx, actor, command.purpose());
-                return caseSupport.executeWithReceipt(tx, actor, "UploadEvidence", key, receipt, Evidence.class,
+                return commandKernel.executeWithReceipt(tx, actor, "UploadEvidence", key, receipt, Evidence.class,
                         repository -> {
                             var evidence = new Evidence(evidenceId, 0, actor.userId(), command.mediaType(), checksum,
-                                    bytes.length, storageKey, command.purpose(), caseSupport.now());
+                                    bytes.length, storageKey, command.purpose(), runtime.now());
                             repository.save(evidence, -1);
                             return evidence;
                         });
@@ -77,12 +99,12 @@ public final class EvidenceCases {
                         failure.addSuppressed(cleanupFailure);
                 }
                 if (failure instanceof BusinessException bex && CaseSupport.isDefiniteActionRejection(bex)) {
-                    caseSupport.recordCommandOutcome(CaseSupport.CommandExecutionOutcome.REJECTED_OUTCOME);
+                    commandKernel.recordCommandOutcome(CaseSupport.CommandExecutionOutcome.REJECTED_OUTCOME);
                 } else {
-                    caseSupport.recordCommandOutcome(CaseSupport.CommandExecutionOutcome.UNKNOWN_OUTCOME);
+                    commandKernel.recordCommandOutcome(CaseSupport.CommandExecutionOutcome.UNKNOWN_OUTCOME);
                 }
             } else {
-                caseSupport.recordCommandOutcome(CaseSupport.CommandExecutionOutcome.UNKNOWN_OUTCOME);
+                commandKernel.recordCommandOutcome(CaseSupport.CommandExecutionOutcome.UNKNOWN_OUTCOME);
             }
             throw failure;
         }
@@ -90,16 +112,16 @@ public final class EvidenceCases {
         boolean replayed = !result.id().equals(evidenceId);
         if (replayed)
             discardUnreferencedFile(evidenceId, storageKey);
-        caseSupport.recordCommandOutcome(CaseSupport.CommandExecutionOutcome.committed(replayed));
+        commandKernel.recordCommandOutcome(CaseSupport.CommandExecutionOutcome.committed(replayed));
         return result;
     }
 
     private void authorizeUpload(Repository tx, Actor actor, String purpose) {
-        caseSupport.lockActiveUser(tx, actor);
+        authorization.lockActiveUser(tx, actor);
         if (purpose.equals("WAREHOUSE_RECEIPT"))
-            caseSupport.access.requirePlatformAnyForPublication(tx, actor, Set.of("platform.aftersales.decide"));
+            authorization.requirePlatformAnyForPublication(tx, actor, Set.of("platform.aftersales.decide"));
         if (purpose.equals("INVOICE"))
-            caseSupport.access.requirePlatformAnyForPublication(tx, actor,
+            authorization.requirePlatformAnyForPublication(tx, actor,
                     Set.of("platform.payment.verify", "platform.reconciliation.read"));
     }
 
@@ -109,7 +131,7 @@ public final class EvidenceCases {
 
     private PublicationOutcome publicationOutcome(Actor actor, String evidenceId, RuntimeException originalFailure) {
         try {
-            return caseSupport.uow.transact(tx -> {
+            return runtime.uow().transact(tx -> {
                 // Wait for the publishing transaction to release this account row before classifying absence.
                 tx.getForUpdate(UserAccount.class, actor.userId());
                 return tx.find(Evidence.class, evidenceId).isPresent()
@@ -119,7 +141,7 @@ public final class EvidenceCases {
         } catch (RuntimeException verificationFailure) {
             if (verificationFailure != originalFailure)
                 originalFailure.addSuppressed(verificationFailure);
-            caseSupport.log.warn("evidence.publication_unknown", Map.of("evidenceId", evidenceId));
+            runtime.log().warn("evidence.publication_unknown", Map.of("evidenceId", evidenceId));
             return PublicationOutcome.UNKNOWN;
         }
     }
@@ -128,26 +150,26 @@ public final class EvidenceCases {
         try {
             blobs.deleteIfExists(storageKey);
         } catch (RuntimeException cleanupFailure) {
-            caseSupport.log.error("evidence.file_cleanup_failed", Map.of("evidenceId", evidenceId), cleanupFailure);
+            runtime.log().error("evidence.file_cleanup_failed", Map.of("evidenceId", evidenceId), cleanupFailure);
             throw cleanupFailure;
         }
     }
 
     public Evidence authorizedEvidence(Actor actor, String id) {
-        return caseSupport.uow.readOnly(tx -> {
-            caseSupport.user(tx, actor);
+        return runtime.uow().readOnly(tx -> {
+            authorization.user(tx, actor);
             var evidence = tx.get(Evidence.class, id);
             boolean allowed = (!Set.of("INVOICE", "WAREHOUSE_RECEIPT").contains(evidence.purpose())
                     && evidence.ownerId().equals(actor.userId()))
-                    || (evidence.purpose().equals("WAREHOUSE_RECEIPT") && caseSupport.hasPlatformAny(tx, actor,
+                    || (evidence.purpose().equals("WAREHOUSE_RECEIPT") && authorization.hasPlatformAny(tx, actor,
                             Set.of("platform.aftersales.decide", "platform.clearance.review")))
                     || (evidence.purpose().equals("QUALIFICATION")
-                            && caseSupport.hasPlatformPermission(tx, actor, "platform.merchant.review"))
+                            && authorization.hasPlatformPermission(tx, actor, "platform.merchant.review"))
                     || (evidence.purpose().equals("PAYMENT")
-                            && caseSupport.hasPlatformPermission(tx, actor, "platform.payment.verify"))
+                            && authorization.hasPlatformPermission(tx, actor, "platform.payment.verify"))
                     || (evidence.purpose().equals("AFTERSALES")
-                            && caseSupport.hasPlatformPermission(tx, actor, "platform.aftersales.decide"))
-                    || (evidence.purpose().equals("INVOICE") && caseSupport.hasPlatformAny(tx, actor,
+                            && authorization.hasPlatformPermission(tx, actor, "platform.aftersales.decide"))
+                    || (evidence.purpose().equals("INVOICE") && authorization.hasPlatformAny(tx, actor,
                             Set.of("platform.payment.verify", "platform.reconciliation.read")));
             if (!allowed && evidence.purpose().equals("AFTERSALES")) {
                 String cursor = null;
@@ -156,7 +178,7 @@ public final class EvidenceCases {
                             new Repository.Query(evidence.ownerId(), null, null, cursor, 100));
                     for (var after : page) {
                         if (after.evidenceIds().contains(id)
-                                && caseSupport.hasMerchantAny(tx, actor, after.merchantId(),
+                                && authorization.hasMerchantAny(tx, actor, after.merchantId(),
                                         Set.of("merchant.aftersales.read", "merchant.aftersales.review")))
                             allowed = true;
                     }
@@ -166,8 +188,8 @@ public final class EvidenceCases {
                 }
             }
             if (!allowed && evidence.purpose().equals("INVOICE")) {
-                allowed = InvoiceDocumentBindings.deliveredInvoice(tx, caseSupport.codec, evidence)
-                        .filter(invoice -> invoice.ownerId().equals(actor.userId()) || caseSupport.hasMerchantAny(tx,
+                allowed = InvoiceDocumentBindings.deliveredInvoice(tx, runtime.codec(), evidence)
+                        .filter(invoice -> invoice.ownerId().equals(actor.userId()) || authorization.hasMerchantAny(tx,
                                 actor, invoice.merchantId(), Set.of("merchant.order.read")))
                         .isPresent();
             }
@@ -175,37 +197,38 @@ public final class EvidenceCases {
             return evidence;
         });
     }
+
     public Evidence publicProductEvidence(String listingId, String evidenceId) {
-        return caseSupport.uow.readOnly(tx -> {
+        return runtime.uow().readOnly(tx -> {
             var listing = tx.get(com.yifulu.market.domain.catalog.model.aggregate.Listing.class, listingId);
             listing.purchasable();
             var merchant = tx.get(Merchant.class, listing.merchantId());
             require(merchant.state().equals("ACTIVE"), "NOT_FOUND");
-            require(caseSupport.settings.isSceneEnabled(listing.scene())
-                    && caseSupport.settings.isSellerTypeAllowed(merchant.sellerType()),
+            require(runtime.settings().isSceneEnabled(listing.scene())
+                    && runtime.settings().isSellerTypeAllowed(merchant.sellerType()),
                     "NOT_FOUND");
             List<String> imageIds;
             if (listing.scene().equals("CLEARANCE")) {
                 var lot = tx.get(com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot.class,
                         listing.targetId());
-                require(caseSupport.now().isBefore(lot.expiresAt()), "NOT_FOUND");
+                require(runtime.now().isBefore(lot.expiresAt()), "NOT_FOUND");
                 require(merchant.categories().contains(lot.category())
-                        && caseSupport.categoryAllowed(tx, lot.category(), "CLEARANCE"), "NOT_FOUND");
+                        && runtime.validation().categoryAllowed(tx, lot.category(), "CLEARANCE"), "NOT_FOUND");
                 if (lot.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP) {
-                    var sup = tx.find(Supplier.class, lot.supplierId())
+                    var supplier = tx.find(Supplier.class, lot.supplierId())
                             .orElseThrow(() -> new BusinessException("NOT_FOUND"));
-                    require(sup.merchantId().equals(listing.merchantId()) && sup.active(), "NOT_FOUND");
+                    require(supplier.merchantId().equals(listing.merchantId()) && supplier.active(), "NOT_FOUND");
                 }
                 imageIds = lot.disclosure().images();
             } else {
                 var offer = tx.get(com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer.class,
                         listing.targetId());
                 require(merchant.categories().contains(offer.category())
-                        && caseSupport.categoryAllowed(tx, offer.category(), "WHOLESALE"), "NOT_FOUND");
+                        && runtime.validation().categoryAllowed(tx, offer.category(), "WHOLESALE"), "NOT_FOUND");
                 if (offer.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP) {
-                    var sup = tx.find(Supplier.class, offer.supplierId())
+                    var supplier = tx.find(Supplier.class, offer.supplierId())
                             .orElseThrow(() -> new BusinessException("NOT_FOUND"));
-                    require(sup.merchantId().equals(listing.merchantId()) && sup.active(), "NOT_FOUND");
+                    require(supplier.merchantId().equals(listing.merchantId()) && supplier.active(), "NOT_FOUND");
                 }
                 imageIds = offer.images();
             }
@@ -215,17 +238,18 @@ public final class EvidenceCases {
             return evidence;
         });
     }
+
     /** 历史成交图按订单快照授权；商品下架/换图后，合同证据不能随当前目录消失。 */
     public Evidence orderProductEvidence(Actor actor, String orderId, String evidenceId) {
-        return caseSupport.uow.readOnly(tx -> {
-            caseSupport.user(tx, actor);
+        return runtime.uow().readOnly(tx -> {
+            authorization.user(tx, actor);
             var order = tx.get(TradeOrder.class, orderId);
             tx.get(Merchant.class, order.merchantId());
             require(order.ownerId().equals(actor.userId())
-                    || caseSupport.hasMerchantAny(tx, actor, order.merchantId(),
+                    || authorization.hasMerchantAny(tx, actor, order.merchantId(),
                             Set.of("merchant.order.read", "merchant.order.ship", "merchant.pickup.verify",
                                     "merchant.aftersales.read", "merchant.aftersales.review"))
-                    || caseSupport.hasPlatformAny(tx, actor,
+                    || authorization.hasPlatformAny(tx, actor,
                             Set.of("platform.order.read", "platform.aftersales.decide")),
                     "NOT_FOUND");
             boolean linked = false;
@@ -239,8 +263,9 @@ public final class EvidenceCases {
             return evidence;
         });
     }
+
     private List<String> snapshotImages(String scene, String snapshot) {
-        Object parsed = caseSupport.codec.parse(snapshot);
+        Object parsed = runtime.codec().parse(snapshot);
         if (!(parsed instanceof Map<?, ?> map))
             return List.of();
         Object rawImages = scene.equals("CLEARANCE") && map.get("disclosure") instanceof Map<?, ?> disc
@@ -254,7 +279,8 @@ public final class EvidenceCases {
                 ids.add(str);
         return ids;
     }
-    public byte[] readBlob(Evidence e) {
-        return blobs.read(e.storageKey());
+
+    public byte[] readBlob(Evidence evidence) {
+        return blobs.read(evidence.storageKey());
     }
 }
