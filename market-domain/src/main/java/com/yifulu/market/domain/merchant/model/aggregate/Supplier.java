@@ -1,5 +1,6 @@
 package com.yifulu.market.domain.merchant.model.aggregate;
 
+import com.yifulu.market.domain.merchant.model.valobj.SupplierState;
 import com.yifulu.market.domain.shared.AggregateCode;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.types.Checks;
@@ -33,8 +34,9 @@ public record Supplier(
         contactPhone = contactPhone == null ? "" : contactPhone.strip();
         if (!contactPhone.isEmpty())
             Checks.text(contactPhone, "CONTACT_PHONE", 40);
-        state = state == null || state.isBlank() ? "ACTIVE" : state.strip();
-        require(Set.of("ACTIVE", "DISABLED").contains(state), "INVALID_SUPPLIER_STATE");
+        state = state == null || state.isBlank()
+                ? SupplierState.ACTIVE.name()
+                : SupplierState.parse(state).name();
         if (memberUserIds == null || memberUserIds.isEmpty()) {
             memberUserIds = Set.of();
         } else {
@@ -51,8 +53,12 @@ public record Supplier(
             Checks.text(note, "SUPPLIER_NOTE", 500);
     }
 
+    public SupplierState stateEnum() {
+        return SupplierState.parse(state);
+    }
+
     public boolean active() {
-        return state.equals("ACTIVE");
+        return stateEnum().isActive();
     }
     public boolean hasMember(String userId) {
         return userId != null && memberUserIds.contains(userId);
@@ -63,10 +69,14 @@ public record Supplier(
                 state, memberUserIds, apiKeyHash, apiKeyPrefix, newNote);
     }
 
-    public Supplier changeState(String nextState, String newNote) {
-        require(Set.of("ACTIVE", "DISABLED").contains(nextState), "INVALID_SUPPLIER_STATE");
+    public Supplier changeState(SupplierState nextState, String newNote) {
+        require(nextState != null, "INVALID_SUPPLIER_STATE");
         return new Supplier(id, version + 1, merchantId, name, contactName, contactPhone,
-                nextState, memberUserIds, apiKeyHash, apiKeyPrefix, newNote == null ? note : newNote);
+                nextState.name(), memberUserIds, apiKeyHash, apiKeyPrefix, newNote == null ? note : newNote);
+    }
+
+    public Supplier changeState(String nextState, String newNote) {
+        return changeState(SupplierState.parse(nextState), newNote);
     }
 
     public Supplier withMembers(Set<String> members) {

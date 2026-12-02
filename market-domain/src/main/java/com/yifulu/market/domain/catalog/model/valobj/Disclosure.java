@@ -7,8 +7,8 @@ public record Disclosure(String condition, String defects, Integer manufactureYe
         List<String> images, String handoverTerms, String afterSalesTerms, String policyVersion,
         String ownershipDeclaration) {
     public Disclosure {
-        require(Set.of("NEW_OVERSTOCK", "DISPLAY_SAMPLE", "USED_EQUIPMENT", "MIXED_ASSETS", "OTHER")
-                .contains(condition), "INVALID_CONDITION");
+        Objects.requireNonNull(condition, "condition");
+        condition = DisclosureCondition.parse(condition).name();
         Checks.text(defects, "DEFECTS", 2000);
         Checks.text(publicLocation, "LOCATION", 200);
         images = List.copyOf(images);
@@ -27,5 +27,8 @@ public record Disclosure(String condition, String defects, Integer manufactureYe
             List<String> images, String handoverTerms, String afterSalesTerms, String policyVersion) {
         this(condition, defects, manufactureYear, publicLocation, images, handoverTerms, afterSalesTerms, policyVersion,
                 null);
+    }
+    public DisclosureCondition conditionEnum() {
+        return DisclosureCondition.parse(condition);
     }
 }

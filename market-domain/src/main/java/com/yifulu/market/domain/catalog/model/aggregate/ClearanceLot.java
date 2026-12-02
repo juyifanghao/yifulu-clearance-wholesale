@@ -1,4 +1,5 @@
 package com.yifulu.market.domain.catalog.model.aggregate;
+import com.yifulu.market.domain.catalog.model.valobj.ClearanceSaleMode;
 import com.yifulu.market.domain.catalog.model.valobj.Disclosure;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
@@ -29,14 +30,15 @@ public record ClearanceLot(String id, long version, String merchantId, String ti
         Checks.text(merchantId, "MERCHANT", 80);
         Checks.text(title, "TITLE", 160);
         Checks.text(category, "CATEGORY", 80);
-        require(Set.of("PIECE", "TAKE_ALL").contains(saleMode), "INVALID_SALE_MODE");
+        ClearanceSaleMode parsedSaleMode = ClearanceSaleMode.parse(saleMode);
+        saleMode = parsedSaleMode.name();
         assets = List.copyOf(assets);
         require(!assets.isEmpty() && assets.size() <= 100, "INVALID_ASSET_LINES");
         require(assets.stream()
                 .map(asset -> asset.assetRef().strip().toUpperCase(Locale.ROOT))
                 .distinct()
                 .count() == assets.size(), "DUPLICATE_ASSET");
-        require(!saleMode.equals("PIECE") || assets.size() == 1, "PIECE_REQUIRES_HOMOGENEOUS_ASSET");
+        require(!parsedSaleMode.isPiece() || assets.size() == 1, "PIECE_REQUIRES_HOMOGENEOUS_ASSET");
         Checks.amount(unitOrLotPriceCents);
         require(unitOrLotPriceCents > 0, "PRICE_MUST_BE_POSITIVE");
         Checks.notNull(disclosure, "DISCLOSURE");
@@ -92,8 +94,16 @@ public record ClearanceLot(String id, long version, String merchantId, String ti
                 supplierSkuCode, supplierCostCents);
     }
 
+    public ClearanceSaleMode saleModeEnum() {
+        return ClearanceSaleMode.parse(saleMode);
+    }
+
+    public boolean isTakeAll() {
+        return saleModeEnum().isTakeAll();
+    }
+
     public int sellableUnits() {
-        return saleMode.equals("TAKE_ALL") ? 1 : assets.get(0).quantity();
+        return saleModeEnum().isTakeAll() ? 1 : assets.get(0).quantity();
     }
 
     public boolean isExpired(Instant now) {
@@ -103,7 +113,7 @@ public record ClearanceLot(String id, long version, String merchantId, String ti
 
     public long total(int units) {
         Checks.qty(units);
-        require(!saleMode.equals("TAKE_ALL") || units == 1, "TAKE_ALL_REQUIRES_ONE_LOT");
+        require(!saleModeEnum().isTakeAll() || units == 1, "TAKE_ALL_REQUIRES_ONE_LOT");
         return new Money(unitOrLotPriceCents).multiply(units).cents();
     }
 }

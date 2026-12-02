@@ -1,4 +1,5 @@
 package com.yifulu.market.domain.catalog.model.aggregate;
+import com.yifulu.market.domain.catalog.model.valobj.ListingState;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.domain.shared.model.valobj.MarketScene;
 import com.yifulu.market.types.*;
@@ -11,35 +12,44 @@ public record Listing(String id, long version, String merchantId, String scene, 
     public Listing {
         stockId = stockId == null || stockId.isBlank() ? targetId : stockId;
         MarketScene.parse(scene);
-        require(java.util.Set.of("PENDING_REVIEW", "REJECTED", "PUBLISHED", "SUSPENDED").contains(state),
-                "INVALID_LISTING_STATE");
+        state = ListingState.parse(state).name();
     }
     public MarketScene sceneEnum() {
         return MarketScene.parse(scene);
+    }
+    public ListingState stateEnum() {
+        return ListingState.parse(state);
+    }
+    public boolean isPublished() {
+        return stateEnum().isPublished();
+    }
+    public boolean isSuspended() {
+        return stateEnum().isSuspended();
     }
     public Listing(String id, long version, String merchantId, String scene, String targetId, long contentVersion,
             String state, String reviewReason, Instant publishedAt) {
         this(id, version, merchantId, scene, targetId, contentVersion, state, reviewReason, publishedAt, targetId);
     }
     public Listing review(boolean approved, String reason, long expectedContent, Instant now) {
-        require(state.equals("PENDING_REVIEW"), "INVALID_LISTING_STATE");
+        require(stateEnum().isReviewable(), "INVALID_LISTING_STATE");
         require(contentVersion == expectedContent, "CONTENT_VERSION_CONFLICT");
         Checks.text(reason, "REVIEW_REASON", 500);
         return new Listing(id, version + 1, merchantId, scene, targetId, contentVersion,
-                approved ? "PUBLISHED" : "REJECTED", reason, approved ? now : null, stockId);
-    }
-    public Listing suspend(String reason) {
-        require(state.equals("PUBLISHED"), "INVALID_LISTING_STATE");
-        Checks.text(reason, "REASON", 500);
-        return new Listing(id, version + 1, merchantId, scene, targetId, contentVersion, "SUSPENDED", reason,
-                publishedAt, stockId);
-    }
-    public Listing resubmit(long contentVersion) {
-        require(state.equals("REJECTED") || state.equals("SUSPENDED"), "INVALID_LISTING_STATE");
-        return new Listing(id, version + 1, merchantId, scene, targetId, contentVersion, "PENDING_REVIEW", "", null,
+                (approved ? ListingState.PUBLISHED : ListingState.REJECTED).name(), reason, approved ? now : null,
                 stockId);
     }
+    public Listing suspend(String reason) {
+        require(stateEnum().isPublished(), "INVALID_LISTING_STATE");
+        Checks.text(reason, "REASON", 500);
+        return new Listing(id, version + 1, merchantId, scene, targetId, contentVersion,
+                ListingState.SUSPENDED.name(), reason, publishedAt, stockId);
+    }
+    public Listing resubmit(long contentVersion) {
+        require(stateEnum().isResubmittable(), "INVALID_LISTING_STATE");
+        return new Listing(id, version + 1, merchantId, scene, targetId, contentVersion,
+                ListingState.PENDING_REVIEW.name(), "", null, stockId);
+    }
     public void purchasable() {
-        require(state.equals("PUBLISHED"), "LISTING_NOT_PUBLISHED");
+        require(stateEnum().isPublished(), "LISTING_NOT_PUBLISHED");
     }
 }

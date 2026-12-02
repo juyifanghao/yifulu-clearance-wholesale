@@ -3,6 +3,7 @@ import com.yifulu.market.api.dto.ScalarRequests;
 
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.catalog.model.aggregate.Listing;
+import com.yifulu.market.domain.catalog.model.valobj.ListingState;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.merchant.model.aggregate.Supplier;
@@ -10,6 +11,7 @@ import com.yifulu.market.domain.operations.model.aggregate.Records.Evidence;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
+import com.yifulu.market.domain.shared.model.valobj.MarketScene;
 import com.yifulu.market.domain.wholesale.model.aggregate.MixedBatchPolicy;
 import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
 import com.yifulu.market.types.*;
@@ -33,18 +35,20 @@ public final class ListingLifecycleCases {
                 ClearanceLot.class,
                 tx -> {
                     var merchant = caseSupport.merchant(tx, actor, command.merchantId(), "merchant.clearance.create");
-                    caseSupport.requireSceneEnabled("CLEARANCE");
+                    caseSupport.requireSceneEnabled(MarketScene.CLEARANCE.name());
                     caseSupport.requireSellerTypeAllowed(merchant.sellerType());
                 },
                 tx -> {
-                    caseSupport.requireSceneEnabled("CLEARANCE");
+                    // 1. 校验清仓板块、商家经营资质、类目、有效期、实拍图与代发供应商
+                    caseSupport.requireSceneEnabled(MarketScene.CLEARANCE.name());
                     var merchant = tx.getForUpdate(Merchant.class, command.merchantId());
                     merchant.sell(command.category());
                     caseSupport.requireSellerTypeAllowed(merchant.sellerType());
-                    caseSupport.requireCategory(tx, command.category(), "CLEARANCE");
+                    caseSupport.requireCategory(tx, command.category(), MarketScene.CLEARANCE.name());
                     require(caseSupport.now().isBefore(command.expiresAt()), "LISTING_EXPIRED");
                     caseSupport.validation.productImages(tx, actor, command.disclosure().images());
                     validateSupplier(tx, command.merchantId(), command.fulfillmentMode(), command.supplierId());
+                    // 2. 构造清仓批次、独占物理资产并初始化库存与待审核挂牌
                     var lot = new ClearanceLot(
                             caseSupport.id("lot"),
                             0,
@@ -79,10 +83,10 @@ public final class ListingLifecycleCases {
                                     lot.id(),
                                     0,
                                     lot.merchantId(),
-                                    "CLEARANCE",
+                                    MarketScene.CLEARANCE.name(),
                                     lot.id(),
                                     lot.version(),
-                                    "PENDING_REVIEW",
+                                    ListingState.PENDING_REVIEW.name(),
                                     "",
                                     null,
                                     lot.id()),
@@ -101,13 +105,13 @@ public final class ListingLifecycleCases {
                 MixedBatchPolicy.class,
                 tx -> {
                     var merchant = caseSupport.merchant(tx, actor, command.merchantId(), "merchant.wholesale.create");
-                    caseSupport.requireSceneEnabled("WHOLESALE");
+                    caseSupport.requireSceneEnabled(MarketScene.WHOLESALE.name());
                     caseSupport.requireSellerTypeAllowed(merchant.sellerType());
                 },
                 tx -> {
-                    caseSupport.requireSceneEnabled("WHOLESALE");
+                    caseSupport.requireSceneEnabled(MarketScene.WHOLESALE.name());
                     var merchant = tx.get(Merchant.class, command.merchantId());
-                    require(merchant.state().equals("ACTIVE"), "MERCHANT_NOT_ACTIVE");
+                    require(merchant.isActive(), "MERCHANT_NOT_ACTIVE");
                     caseSupport.requireSellerTypeAllowed(merchant.sellerType());
                     var policy = new MixedBatchPolicy(
                             caseSupport.id("mix"),
@@ -133,15 +137,16 @@ public final class ListingLifecycleCases {
                 WholesaleOffer.class,
                 tx -> {
                     var merchant = caseSupport.merchant(tx, actor, command.merchantId(), "merchant.wholesale.create");
-                    caseSupport.requireSceneEnabled("WHOLESALE");
+                    caseSupport.requireSceneEnabled(MarketScene.WHOLESALE.name());
                     caseSupport.requireSellerTypeAllowed(merchant.sellerType());
                 },
                 tx -> {
-                    caseSupport.requireSceneEnabled("WHOLESALE");
+                    // 1. 校验批发板块、商家资质、类目、混批规则、库存与代发供应商
+                    caseSupport.requireSceneEnabled(MarketScene.WHOLESALE.name());
                     var merchant = tx.getForUpdate(Merchant.class, command.merchantId());
                     merchant.sell(command.category());
                     caseSupport.requireSellerTypeAllowed(merchant.sellerType());
-                    caseSupport.requireCategory(tx, command.category(), "WHOLESALE");
+                    caseSupport.requireCategory(tx, command.category(), MarketScene.WHOLESALE.name());
                     if (command.mixedGroupId() != null && !command.mixedGroupId().isBlank()) {
                         var policy = tx.get(MixedBatchPolicy.class, command.mixedGroupId());
                         require(policy.merchantId().equals(command.merchantId()), "MIXED_GROUP_MISMATCH");
@@ -152,6 +157,7 @@ public final class ListingLifecycleCases {
                     require(command.stock() >= 0 && command.stock() <= 1_000_000, "INVALID_STOCK");
                     caseSupport.validation.productImages(tx, actor, command.images());
                     validateSupplier(tx, command.merchantId(), command.fulfillmentMode(), command.supplierId());
+                    // 2. 构造批发 Offer、独占店内 SKU 编码并初始化库存与待审核挂牌
                     var offer = new WholesaleOffer(
                             caseSupport.id("off"),
                             0,
@@ -195,10 +201,10 @@ public final class ListingLifecycleCases {
                                     offer.id(),
                                     0,
                                     offer.merchantId(),
-                                    "WHOLESALE",
+                                    MarketScene.WHOLESALE.name(),
                                     offer.id(),
                                     offer.version(),
-                                    "PENDING_REVIEW",
+                                    ListingState.PENDING_REVIEW.name(),
                                     "",
                                     null,
                                     offer.id()),
@@ -212,57 +218,61 @@ public final class ListingLifecycleCases {
         return caseSupport.write(actor, "ReviewListing", key, command, Listing.class, tx -> {
             caseSupport.platformAny(tx, actor, Set.of("platform.clearance.review", "platform.wholesale.review"));
             var listing = tx.get(Listing.class, command.listingId());
+            boolean clearanceScene = listing.sceneEnum() == MarketScene.CLEARANCE;
             caseSupport.platform(
                     tx,
                     actor,
-                    listing.scene().equals("CLEARANCE")
+                    clearanceScene
                             ? "platform.clearance.review"
                             : "platform.wholesale.review");
             require(!caseSupport.isMerchantMember(tx, actor, listing.merchantId()), "SELF_APPROVAL_FORBIDDEN");
             if (command.approve()) {
                 caseSupport.requireSceneEnabled(listing.scene());
                 caseSupport.requireSellerTypeAllowed(tx.get(Merchant.class, listing.merchantId()).sellerType());
-                if (listing.scene().equals("CLEARANCE")) {
+                if (clearanceScene) {
                     var lot = tx.find(ClearanceLot.class, listing.targetId());
                     if (lot.isPresent()) {
-                        caseSupport.requireCategory(tx, lot.get().category(), "CLEARANCE");
+                        caseSupport.requireCategory(tx, lot.get().category(), MarketScene.CLEARANCE.name());
                         validateSupplier(tx, listing.merchantId(), lot.get().fulfillmentMode(), lot.get().supplierId());
                     }
                 } else {
                     var offer = tx.find(WholesaleOffer.class, listing.targetId());
                     if (offer.isPresent()) {
-                        caseSupport.requireCategory(tx, offer.get().category(), "WHOLESALE");
+                        caseSupport.requireCategory(tx, offer.get().category(), MarketScene.WHOLESALE.name());
                         validateSupplier(tx, listing.merchantId(), offer.get().fulfillmentMode(),
                                 offer.get().supplierId());
                     }
                 }
             }
         }, tx -> {
+            // 1. 按库存 -> 挂牌 -> 内容聚合顺序加锁，校验商家经营态与内容版本防 TOCTOU
             var listingPeek = tx.get(Listing.class, command.listingId());
             var stock = tx.getForUpdate(InventoryItem.class, listingPeek.stockId());
             var listing = tx.getForUpdate(Listing.class, command.listingId());
             var merchant = tx.get(Merchant.class, listing.merchantId());
-            require(merchant.state().equals("ACTIVE"), "MERCHANT_NOT_ACTIVE");
+            require(merchant.isActive(), "MERCHANT_NOT_ACTIVE");
             if (command.approve()) {
                 caseSupport.requireSceneEnabled(listing.scene());
                 caseSupport.requireSellerTypeAllowed(merchant.sellerType());
             }
-            Object content = listing.scene().equals("CLEARANCE")
+            boolean clearanceScene = listing.sceneEnum() == MarketScene.CLEARANCE;
+            Object content = clearanceScene
                     ? tx.getForUpdate(ClearanceLot.class, listing.targetId())
                     : tx.getForUpdate(WholesaleOffer.class, listing.targetId());
             long current = ((Aggregate) content).version();
             require(current == command.expectedContentVersion(), "CONTENT_VERSION_CONFLICT");
+            // 2. 审核通过时复核类目、有效期、供应商与历史清仓成色复核状态并落库
             if (command.approve()) {
-                if (listing.scene().equals("CLEARANCE")) {
+                if (clearanceScene) {
                     var lot = (ClearanceLot) content;
                     merchant.sell(lot.category());
-                    caseSupport.requireCategory(tx, lot.category(), "CLEARANCE");
+                    caseSupport.requireCategory(tx, lot.category(), MarketScene.CLEARANCE.name());
                     require(caseSupport.now().isBefore(lot.expiresAt()), "LISTING_EXPIRED");
                     validateSupplier(tx, listing.merchantId(), lot.fulfillmentMode(), lot.supplierId());
                 } else {
                     var offer = (WholesaleOffer) content;
                     merchant.sell(offer.category());
-                    caseSupport.requireCategory(tx, offer.category(), "WHOLESALE");
+                    caseSupport.requireCategory(tx, offer.category(), MarketScene.WHOLESALE.name());
                     validateSupplier(tx, listing.merchantId(), offer.fulfillmentMode(), offer.supplierId());
                 }
             }
@@ -294,7 +304,7 @@ public final class ListingLifecycleCases {
     public Listing suspendListing(Actor actor, String key, ScalarRequests.ListingSuspend command) {
         return caseSupport.write(actor, "SuspendListing", key, command, Listing.class, tx -> {
             var listing = tx.get(Listing.class, command.listingId());
-            String merchantPermission = listing.scene().equals("CLEARANCE")
+            String merchantPermission = listing.sceneEnum() == MarketScene.CLEARANCE
                     ? "merchant.clearance.edit"
                     : "merchant.wholesale.edit";
             if (!caseSupport.hasMerchantPermission(tx, actor, listing.merchantId(), merchantPermission)) {
@@ -315,50 +325,53 @@ public final class ListingLifecycleCases {
     public Listing resubmitListing(Actor actor, String key, ScalarRequests.ListingResubmit command) {
         return caseSupport.write(actor, "ResubmitListing", key, command, Listing.class, tx -> {
             var listing = tx.get(Listing.class, command.listingId());
+            boolean clearanceScene = listing.sceneEnum() == MarketScene.CLEARANCE;
             var merchant = caseSupport.merchant(
                     tx,
                     actor,
                     listing.merchantId(),
-                    listing.scene().equals("CLEARANCE") ? "merchant.clearance.edit" : "merchant.wholesale.edit");
+                    clearanceScene ? "merchant.clearance.edit" : "merchant.wholesale.edit");
             caseSupport.requireSceneEnabled(listing.scene());
             caseSupport.requireSellerTypeAllowed(merchant.sellerType());
-            if (listing.scene().equals("CLEARANCE")) {
+            if (clearanceScene) {
                 var lot = tx.find(ClearanceLot.class, listing.targetId());
                 if (lot.isPresent()) {
-                    caseSupport.requireCategory(tx, lot.get().category(), "CLEARANCE");
+                    caseSupport.requireCategory(tx, lot.get().category(), MarketScene.CLEARANCE.name());
                     validateSupplier(tx, listing.merchantId(), lot.get().fulfillmentMode(), lot.get().supplierId());
                 }
             } else {
                 var offer = tx.find(WholesaleOffer.class, listing.targetId());
                 if (offer.isPresent()) {
-                    caseSupport.requireCategory(tx, offer.get().category(), "WHOLESALE");
+                    caseSupport.requireCategory(tx, offer.get().category(), MarketScene.WHOLESALE.name());
                     validateSupplier(tx, listing.merchantId(), offer.get().fulfillmentMode(), offer.get().supplierId());
                 }
             }
         }, tx -> {
+            // 1. 按库存 -> 挂牌顺序加锁，校验板块、商家与目标商品可重新送审条件
             var listingPeek = tx.get(Listing.class, command.listingId());
             var stock = tx.getForUpdate(InventoryItem.class, listingPeek.stockId());
             var listing = tx.getForUpdate(Listing.class, command.listingId());
             caseSupport.requireSceneEnabled(listing.scene());
             var merchant = tx.get(Merchant.class, listing.merchantId());
-            require(merchant.state().equals("ACTIVE"), "MERCHANT_NOT_ACTIVE");
+            require(merchant.isActive(), "MERCHANT_NOT_ACTIVE");
             caseSupport.requireSellerTypeAllowed(merchant.sellerType());
             long version;
-            if (listing.scene().equals("CLEARANCE")) {
+            if (listing.sceneEnum() == MarketScene.CLEARANCE) {
                 var lot = tx.get(ClearanceLot.class, listing.targetId());
                 merchant.sell(lot.category());
-                caseSupport.requireCategory(tx, lot.category(), "CLEARANCE");
+                caseSupport.requireCategory(tx, lot.category(), MarketScene.CLEARANCE.name());
                 require(caseSupport.now().isBefore(lot.expiresAt()), "LISTING_EXPIRED");
-                require(!lot.saleMode().equals("TAKE_ALL") || stock.sold() == 0, "LOT_ALREADY_SOLD");
+                require(!lot.isTakeAll() || stock.sold() == 0, "LOT_ALREADY_SOLD");
                 validateSupplier(tx, listing.merchantId(), lot.fulfillmentMode(), lot.supplierId());
                 version = lot.version();
             } else {
                 var offer = tx.get(WholesaleOffer.class, listing.targetId());
                 merchant.sell(offer.category());
-                caseSupport.requireCategory(tx, offer.category(), "WHOLESALE");
+                caseSupport.requireCategory(tx, offer.category(), MarketScene.WHOLESALE.name());
                 validateSupplier(tx, listing.merchantId(), offer.fulfillmentMode(), offer.supplierId());
                 version = offer.version();
             }
+            // 2. 绑定最新内容版本并重新进入待审核态
             var next = listing.resubmit(version);
             tx.save(next, listing.version());
             caseSupport.emit(tx, actor, "ListingResubmitted", next);
@@ -376,23 +389,23 @@ public final class ListingLifecycleCases {
                 tx -> {
                     var offer = tx.get(WholesaleOffer.class, command.offerId());
                     var merchant = caseSupport.merchant(tx, actor, offer.merchantId(), "merchant.wholesale.edit");
-                    caseSupport.requireSceneEnabled("WHOLESALE");
+                    caseSupport.requireSceneEnabled(MarketScene.WHOLESALE.name());
                     caseSupport.requireSellerTypeAllowed(merchant.sellerType());
-                    caseSupport.requireCategory(tx, offer.category(), "WHOLESALE");
+                    caseSupport.requireCategory(tx, offer.category(), MarketScene.WHOLESALE.name());
                     validateSupplier(tx, offer.merchantId(), offer.fulfillmentMode(), offer.supplierId());
                 },
                 tx -> {
-                    caseSupport.requireSceneEnabled("WHOLESALE");
+                    caseSupport.requireSceneEnabled(MarketScene.WHOLESALE.name());
                     var listingPeek = tx.get(Listing.class, command.offerId());
                     tx.getForUpdate(InventoryItem.class, listingPeek.stockId());
                     var listing = tx.getForUpdate(Listing.class, command.offerId());
                     var old = tx.getForUpdate(WholesaleOffer.class, command.offerId());
-                    requireEditableTarget(tx, listing, old, "WHOLESALE");
+                    requireEditableTarget(tx, listing, old, MarketScene.WHOLESALE);
                     require(old.version() == command.expectedVersion(), "VERSION_CONFLICT");
                     var merchant = tx.get(Merchant.class, old.merchantId());
                     merchant.sell(old.category());
                     caseSupport.requireSellerTypeAllowed(merchant.sellerType());
-                    caseSupport.requireCategory(tx, old.category(), "WHOLESALE");
+                    caseSupport.requireCategory(tx, old.category(), MarketScene.WHOLESALE.name());
                     validateSupplier(tx, old.merchantId(), old.fulfillmentMode(), old.supplierId());
                     var next = old.reprice(command.minOrderQty(), command.purchaseStep(), command.tiers());
                     tx.save(next, old.version());
@@ -404,7 +417,7 @@ public final class ListingLifecycleCases {
                                     listing.scene(),
                                     listing.targetId(),
                                     next.version(),
-                                    "PENDING_REVIEW",
+                                    ListingState.PENDING_REVIEW.name(),
                                     "价规变更重新审核",
                                     null,
                                     listing.stockId()),
@@ -424,27 +437,29 @@ public final class ListingLifecycleCases {
                 tx -> {
                     var lot = tx.get(ClearanceLot.class, command.lotId());
                     var merchant = caseSupport.merchant(tx, actor, lot.merchantId(), "merchant.clearance.edit");
-                    caseSupport.requireSceneEnabled("CLEARANCE");
+                    caseSupport.requireSceneEnabled(MarketScene.CLEARANCE.name());
                     caseSupport.requireSellerTypeAllowed(merchant.sellerType());
-                    caseSupport.requireCategory(tx, lot.category(), "CLEARANCE");
+                    caseSupport.requireCategory(tx, lot.category(), MarketScene.CLEARANCE.name());
                 },
                 tx -> {
-                    caseSupport.requireSceneEnabled("CLEARANCE");
+                    // 1. 按库存 -> 挂牌 -> 清仓批次顺序加锁，校验版本、已下架、无预占且整批未售出
+                    caseSupport.requireSceneEnabled(MarketScene.CLEARANCE.name());
                     var listingPeek = tx.get(Listing.class, command.lotId());
                     var stock = tx.getForUpdate(InventoryItem.class, listingPeek.stockId());
                     var listing = tx.getForUpdate(Listing.class, command.lotId());
                     var old = tx.getForUpdate(ClearanceLot.class, command.lotId());
-                    requireEditableTarget(tx, listing, old, "CLEARANCE");
+                    requireEditableTarget(tx, listing, old, MarketScene.CLEARANCE);
                     require(old.version() == command.expectedVersion(), "VERSION_CONFLICT");
                     var merchant = tx.get(Merchant.class, old.merchantId());
                     merchant.sell(old.category());
                     caseSupport.requireSellerTypeAllowed(merchant.sellerType());
-                    caseSupport.requireCategory(tx, old.category(), "CLEARANCE");
-                    require(!listing.state().equals("PUBLISHED"), "SUSPEND_BEFORE_REVISION");
+                    caseSupport.requireCategory(tx, old.category(), MarketScene.CLEARANCE.name());
+                    require(!listing.isPublished(), "SUSPEND_BEFORE_REVISION");
                     require(stock.reserved() == 0, "RESERVED_LOT_CANNOT_CHANGE");
-                    require(!old.saleMode().equals("TAKE_ALL") || stock.sold() == 0, "LOT_ALREADY_SOLD");
+                    require(!old.isTakeAll() || stock.sold() == 0, "LOT_ALREADY_SOLD");
                     require(command.expiresAt().isAfter(caseSupport.now()), "LISTING_EXPIRED");
                     caseSupport.validation.productImages(tx, actor, command.disclosure().images());
+                    // 2. 解析履约归属与代发供应商，落库新版批次并重置挂牌为待审核
                     FulfillmentMode resolvedMode = command.fulfillmentMode() == null
                             ? old.fulfillmentMode()
                             : command.fulfillmentMode();
@@ -489,7 +504,7 @@ public final class ListingLifecycleCases {
                                     listing.scene(),
                                     listing.targetId(),
                                     next.version(),
-                                    "PENDING_REVIEW",
+                                    ListingState.PENDING_REVIEW.name(),
                                     "修订披露和价格，须重新审核",
                                     null,
                                     listing.stockId()),
@@ -509,24 +524,26 @@ public final class ListingLifecycleCases {
                 tx -> {
                     var offer = tx.get(WholesaleOffer.class, command.offerId());
                     var merchant = caseSupport.merchant(tx, actor, offer.merchantId(), "merchant.wholesale.edit");
-                    caseSupport.requireSceneEnabled("WHOLESALE");
+                    caseSupport.requireSceneEnabled(MarketScene.WHOLESALE.name());
                     caseSupport.requireSellerTypeAllowed(merchant.sellerType());
-                    caseSupport.requireCategory(tx, offer.category(), "WHOLESALE");
+                    caseSupport.requireCategory(tx, offer.category(), MarketScene.WHOLESALE.name());
                 },
                 tx -> {
-                    caseSupport.requireSceneEnabled("WHOLESALE");
+                    // 1. 按库存 -> 挂牌 -> 批发 Offer 顺序加锁，校验版本与未上架状态
+                    caseSupport.requireSceneEnabled(MarketScene.WHOLESALE.name());
                     var listingPeek = tx.get(Listing.class, command.offerId());
                     tx.getForUpdate(InventoryItem.class, listingPeek.stockId());
                     var listing = tx.getForUpdate(Listing.class, command.offerId());
                     var old = tx.getForUpdate(WholesaleOffer.class, command.offerId());
-                    requireEditableTarget(tx, listing, old, "WHOLESALE");
+                    requireEditableTarget(tx, listing, old, MarketScene.WHOLESALE);
                     require(old.version() == command.expectedVersion(), "VERSION_CONFLICT");
                     var merchant = tx.get(Merchant.class, old.merchantId());
                     merchant.sell(old.category());
                     caseSupport.requireSellerTypeAllowed(merchant.sellerType());
-                    caseSupport.requireCategory(tx, old.category(), "WHOLESALE");
-                    require(!listing.state().equals("PUBLISHED"), "SUSPEND_BEFORE_REVISION");
+                    caseSupport.requireCategory(tx, old.category(), MarketScene.WHOLESALE.name());
+                    require(!listing.isPublished(), "SUSPEND_BEFORE_REVISION");
                     caseSupport.validation.productImages(tx, actor, command.images());
+                    // 2. 校验代发供应商并落库新版内容，同时重置挂牌为待审核
                     FulfillmentMode resolvedMode = command.fulfillmentMode() == null
                             ? old.fulfillmentMode()
                             : command.fulfillmentMode();
@@ -554,7 +571,7 @@ public final class ListingLifecycleCases {
                                     listing.scene(),
                                     listing.targetId(),
                                     next.version(),
-                                    "PENDING_REVIEW",
+                                    ListingState.PENDING_REVIEW.name(),
                                     "修订内容，须重新审核",
                                     null,
                                     listing.stockId()),
@@ -564,16 +581,16 @@ public final class ListingLifecycleCases {
                 });
     }
 
-    private static void requireEditableTarget(Repository tx, Listing listing, Aggregate target, String scene) {
-        require(listing.targetId().equals(target.id()) && listing.scene().equals(scene)
+    private static void requireEditableTarget(Repository tx, Listing listing, Aggregate target, MarketScene scene) {
+        require(listing.targetId().equals(target.id()) && listing.sceneEnum() == scene
                 && listing.merchantId().equals(target.merchantId()), "CONTENT_VERSION_CONFLICT");
         // A missing projection row must not hide a published alias from a content edit.
         String cursor = null;
         while (true) {
             var page = tx.query(Listing.class,
-                    new Repository.Query(null, target.merchantId(), "PUBLISHED", cursor, 100));
+                    new Repository.Query(null, target.merchantId(), ListingState.PUBLISHED.name(), cursor, 100));
             for (var other : page) {
-                require(other.id().equals(listing.id()) || !other.scene().equals(scene)
+                require(other.id().equals(listing.id()) || other.sceneEnum() != scene
                         || !other.targetId().equals(target.id()), "SUSPEND_BEFORE_REVISION");
             }
             if (page.size() < 100)

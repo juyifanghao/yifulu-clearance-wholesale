@@ -4,6 +4,7 @@ import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.merchant.model.aggregate.Supplier;
+import com.yifulu.market.domain.merchant.model.valobj.SupplierState;
 import com.yifulu.market.domain.operations.model.aggregate.Records.AuditEntry;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.types.Checks;
@@ -23,10 +24,10 @@ public final class SupplierCases {
                 tx -> caseSupport.merchant(tx, actor, command.merchantId(), "merchant.staff.manage"),
                 tx -> {
                     var merchant = tx.get(Merchant.class, command.merchantId());
-                    require(merchant.state().equals("ACTIVE"), "MERCHANT_NOT_ACTIVE");
+                    require(merchant.isActive(), "MERCHANT_NOT_ACTIVE");
                     var supplier = new Supplier(caseSupport.id("sup"), 0, merchant.id(), command.name(),
                             command.contactName(),
-                            command.contactPhone(), "ACTIVE", Set.of(), "", "", command.note());
+                            command.contactPhone(), SupplierState.ACTIVE.name(), Set.of(), "", "", command.note());
                     tx.save(supplier, -1);
                     caseSupport.emit(tx, actor, "SupplierCreated", supplier);
                     return supplier;
@@ -39,7 +40,7 @@ public final class SupplierCases {
                         "merchant.staff.manage"),
                 tx -> {
                     var old = tx.get(Supplier.class, command.supplierId());
-                    require(tx.get(Merchant.class, old.merchantId()).state().equals("ACTIVE"), "MERCHANT_NOT_ACTIVE");
+                    require(tx.get(Merchant.class, old.merchantId()).isActive(), "MERCHANT_NOT_ACTIVE");
                     var next = old.update(command.name(), command.contactName(), command.contactPhone(),
                             command.note());
                     tx.save(next, old.version());
@@ -55,8 +56,8 @@ public final class SupplierCases {
                 tx -> {
                     Checks.text(command.reason(), "REASON", 500);
                     var old = tx.get(Supplier.class, command.supplierId());
-                    require(tx.get(Merchant.class, old.merchantId()).state().equals("ACTIVE"), "MERCHANT_NOT_ACTIVE");
-                    var next = old.changeState(command.state(), old.note());
+                    require(tx.get(Merchant.class, old.merchantId()).isActive(), "MERCHANT_NOT_ACTIVE");
+                    var next = old.changeState(SupplierState.parse(command.state()), old.note());
                     tx.save(next, old.version());
                     caseSupport.emit(tx, actor, "SupplierStateChanged", next);
                     return next;
@@ -76,6 +77,7 @@ public final class SupplierCases {
                             tx, actor, existingSupplier.merchantId(), "merchant.staff.manage");
                 },
                 tx -> {
+                    // 1. 归一化并排序目标操作员清单；新增成员前须确认所属商家处于正常经营态
                     var old = tx.get(Supplier.class, command.supplierId());
                     var sortedMembers = new TreeSet<String>();
                     if (command.memberUserIds() != null) {
@@ -85,9 +87,9 @@ public final class SupplierCases {
                     }
                     boolean addingNewMember = !old.memberUserIds().containsAll(sortedMembers);
                     if (addingNewMember) {
-                        require(tx.get(Merchant.class, old.merchantId()).state().equals("ACTIVE"),
-                                "MERCHANT_NOT_ACTIVE");
+                        require(tx.get(Merchant.class, old.merchantId()).isActive(), "MERCHANT_NOT_ACTIVE");
                     }
+                    // 2. 按用户 ID 升序加锁校验账号启用态，再更新供应商成员集合
                     for (String uid : sortedMembers) {
                         var account = tx.getForUpdate(UserAccount.class, uid);
                         if (!old.hasMember(uid)) {
@@ -125,7 +127,7 @@ public final class SupplierCases {
             caseSupport.user(tx, actor);
             var old = tx.get(Supplier.class, supplierId);
             caseSupport.merchant(tx, actor, old.merchantId(), "merchant.staff.manage");
-            require(tx.get(Merchant.class, old.merchantId()).state().equals("ACTIVE"), "MERCHANT_NOT_ACTIVE");
+            require(tx.get(Merchant.class, old.merchantId()).isActive(), "MERCHANT_NOT_ACTIVE");
             require(old.active(), "SUPPLIER_DISABLED");
             String rawKey = "supk_" + caseSupport.security.token();
             String prefix = rawKey.substring(0, Math.min(12, rawKey.length()));

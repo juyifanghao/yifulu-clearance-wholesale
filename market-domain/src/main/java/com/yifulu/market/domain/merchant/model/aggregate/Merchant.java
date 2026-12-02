@@ -1,4 +1,5 @@
 package com.yifulu.market.domain.merchant.model.aggregate;
+import com.yifulu.market.domain.merchant.model.valobj.MerchantState;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.domain.shared.model.valobj.SellerType;
 import com.yifulu.market.domain.identity.service.PermissionCatalog;
@@ -24,7 +25,7 @@ public record Merchant(String id, long version, String ownerId, String legalName
         var copy = new TreeMap<String, Set<String>>();
         members.forEach((k, v) -> copy.put(k, Set.copyOf(v)));
         members = Collections.unmodifiableMap(copy);
-        require(Set.of("APPLIED", "ACTIVE", "REJECTED", "SUSPENDED").contains(state), "INVALID_MERCHANT_STATE");
+        state = MerchantState.parse(state).name();
         sellerType = sellerType == null ? (selfOperated ? SellerType.SELF_OPERATED : SellerType.MERCHANT) : sellerType;
         selfOperated = sellerType == SellerType.SELF_OPERATED;
     }
@@ -53,18 +54,25 @@ public record Merchant(String id, long version, String ownerId, String legalName
     public Set<String> permissions(String userId) {
         return PermissionCatalog.merchant(members.getOrDefault(userId, Set.of()), ownerId.equals(userId));
     }
+    public MerchantState stateEnum() {
+        return MerchantState.parse(state);
+    }
+    public boolean isActive() {
+        return stateEnum().isActive();
+    }
     public void sell(String category) {
-        require(state.equals("ACTIVE"), "MERCHANT_NOT_ACTIVE");
+        require(isActive(), "MERCHANT_NOT_ACTIVE");
         require(categories.contains(category), "CATEGORY_NOT_ALLOWED");
     }
     public Merchant review(boolean approved, String note, String receivingRef, SellerType approvedSellerType) {
-        require(state.equals("APPLIED"), "INVALID_MERCHANT_STATE");
+        require(stateEnum().isReviewable(), "INVALID_MERCHANT_STATE");
         Checks.text(note, "REVIEW_REASON", 500);
         SellerType nextType = !approved
                 ? SellerType.MERCHANT
                 : (approvedSellerType == null ? SellerType.MERCHANT : approvedSellerType);
         return new Merchant(id, version + 1, ownerId, legalName, qualificationRef, categories, members,
-                approved ? "ACTIVE" : "REJECTED", note, receivingRef, nextType == SellerType.SELF_OPERATED, nextType);
+                (approved ? MerchantState.ACTIVE : MerchantState.REJECTED).name(), note, receivingRef,
+                nextType == SellerType.SELF_OPERATED, nextType);
     }
     public Merchant review(boolean approved, String note, String receivingRef, String approvedSellerType) {
         return review(approved, note, receivingRef, SellerType.fromNullable(approvedSellerType));
@@ -73,7 +81,7 @@ public record Merchant(String id, long version, String ownerId, String legalName
         return review(approved, note, receivingRef, (SellerType) null);
     }
     public Merchant changeSellerType(SellerType nextSellerType, String note) {
-        require(state.equals("ACTIVE"), "MERCHANT_NOT_ACTIVE");
+        require(isActive(), "MERCHANT_NOT_ACTIVE");
         Checks.text(note, "REASON", 500);
         require(nextSellerType != null, "INVALID_SELLER_TYPE");
         require(nextSellerType != sellerType, "SELLER_TYPE_UNCHANGED");
@@ -84,21 +92,21 @@ public record Merchant(String id, long version, String ownerId, String legalName
         return changeSellerType(SellerType.parse(nextSellerType), note);
     }
     public Merchant resubmit(String qualifiedRef, Set<String> requestedCategories) {
-        require(state.equals("REJECTED"), "INVALID_MERCHANT_STATE");
-        return new Merchant(id, version + 1, ownerId, legalName, qualifiedRef, requestedCategories, members, "APPLIED",
-                "", payeeRef, false, SellerType.MERCHANT);
+        require(stateEnum().isResubmittable(), "INVALID_MERCHANT_STATE");
+        return new Merchant(id, version + 1, ownerId, legalName, qualifiedRef, requestedCategories, members,
+                MerchantState.APPLIED.name(), "", payeeRef, false, SellerType.MERCHANT);
     }
     public Merchant suspend(String note) {
-        require(state.equals("ACTIVE"), "INVALID_MERCHANT_STATE");
+        require(isActive(), "INVALID_MERCHANT_STATE");
         Checks.text(note, "REASON", 500);
-        return new Merchant(id, version + 1, ownerId, legalName, qualificationRef, categories, members, "SUSPENDED",
-                note, payeeRef, selfOperated, sellerType);
+        return new Merchant(id, version + 1, ownerId, legalName, qualificationRef, categories, members,
+                MerchantState.SUSPENDED.name(), note, payeeRef, selfOperated, sellerType);
     }
     public Merchant restore(String note) {
-        require(state.equals("SUSPENDED"), "INVALID_MERCHANT_STATE");
+        require(stateEnum().isSuspended(), "INVALID_MERCHANT_STATE");
         Checks.text(note, "REASON", 500);
-        return new Merchant(id, version + 1, ownerId, legalName, qualificationRef, categories, members, "ACTIVE", note,
-                payeeRef, selfOperated, sellerType);
+        return new Merchant(id, version + 1, ownerId, legalName, qualificationRef, categories, members,
+                MerchantState.ACTIVE.name(), note, payeeRef, selfOperated, sellerType);
     }
     @Deprecated
     public Merchant member(String userId, Set<String> roles) {

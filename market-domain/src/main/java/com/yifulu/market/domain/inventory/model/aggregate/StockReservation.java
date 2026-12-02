@@ -1,4 +1,5 @@
 package com.yifulu.market.domain.inventory.model.aggregate;
+import com.yifulu.market.domain.inventory.model.valobj.StockReservationState;
 import com.yifulu.market.domain.shared.*;
 import java.time.Instant;
 import java.util.*;
@@ -22,19 +23,32 @@ public record StockReservation(String id, long version, String ownerId, String m
         stocktakeCandidates = Map.copyOf(candidates);
         require(!quantities.isEmpty(), "EMPTY_RESERVATION");
         quantities.values().forEach(com.yifulu.market.types.Checks::qty);
+        state = StockReservationState.parse(state).name();
+    }
+    public StockReservationState stateEnum() {
+        return StockReservationState.parse(state);
     }
     public boolean isReserved() {
-        return state.equals("RESERVED");
+        return stateEnum().isReserved();
+    }
+    public boolean isConfirmed() {
+        return stateEnum().isConfirmed();
+    }
+    public boolean isReleased() {
+        return stateEnum().isReleased();
+    }
+    public boolean isTerminal() {
+        return stateEnum().isTerminal();
     }
     public StockReservation confirm() {
         require(isReserved(), "RESERVATION_NOT_ACTIVE");
-        return new StockReservation(id, version + 1, ownerId, merchantId, quantities, expiresAt, "CONFIRMED",
-                stocktakeCandidates);
+        return new StockReservation(id, version + 1, ownerId, merchantId, quantities, expiresAt,
+                StockReservationState.CONFIRMED.name(), stocktakeCandidates);
     }
     public StockReservation release() {
         require(isReserved(), "RESERVATION_NOT_ACTIVE");
-        return new StockReservation(id, version + 1, ownerId, merchantId, quantities, expiresAt, "RELEASED",
-                stocktakeCandidates);
+        return new StockReservation(id, version + 1, ownerId, merchantId, quantities, expiresAt,
+                StockReservationState.RELEASED.name(), stocktakeCandidates);
     }
     public StockReservation extendDeadline(Instant candidateExpiresAt) {
         require(isReserved(), "RESERVATION_NOT_ACTIVE");
