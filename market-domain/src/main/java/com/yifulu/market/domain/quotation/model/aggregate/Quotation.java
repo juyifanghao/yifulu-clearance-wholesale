@@ -1,4 +1,5 @@
 package com.yifulu.market.domain.quotation.model.aggregate;
+import com.yifulu.market.domain.quotation.model.valobj.QuotationValidity;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.types.*;
 import java.time.Instant;
@@ -43,5 +44,26 @@ public record Quotation(String id, long version, String ownerId, String merchant
         require(Set.of("REQUESTED", "ISSUED", "ACCEPTED").contains(state), "INVALID_QUOTE_STATE");
         return new Quotation(id, version + 1, ownerId, merchantId, lotId, lotVersion, saleMode, quantity,
                 goodsTotalCents, message, "WITHDRAWN", expiresAt, null);
+    }
+
+    public QuotationValidity validity(boolean lotExists, long currentLotVersion, Instant lotExpiresAt,
+            boolean listingPublished, Instant now) {
+        Checks.notNull(now, "NOW");
+        if (state.equals("CONSUMED") || state.equals("WITHDRAWN")) {
+            return new QuotationValidity(state, false, null, false);
+        }
+        if (expiresAt != null && !now.isBefore(expiresAt)) {
+            return new QuotationValidity("EXPIRED", true, "EXPIRED", false);
+        }
+        if (lotExists && lotExpiresAt != null && !now.isBefore(lotExpiresAt)) {
+            return new QuotationValidity("EXPIRED", true, "LOT_EXPIRED", false);
+        }
+        if (lotExists && currentLotVersion != lotVersion) {
+            return new QuotationValidity("INVALIDATED", false, "LOT_REVISED", false);
+        }
+        if (!lotExists || !listingPublished) {
+            return new QuotationValidity("INVALIDATED", false, "LOT_UNAVAILABLE", false);
+        }
+        return new QuotationValidity(state, false, null, true);
     }
 }

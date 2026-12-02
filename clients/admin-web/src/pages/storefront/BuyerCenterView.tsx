@@ -27,6 +27,10 @@ import type {
 } from "./storefrontTypes";
 import { describeInvoiceSummary } from "../../domain/invoicePresentation";
 import {
+  nextExpiryDelayMs,
+  resolveQuoteValidity,
+} from "../../domain/clearanceValidity";
+import {
   afterSalesStateInfo,
   afterSalesTimelineLabel,
   afterSalesTypeLabelOf,
@@ -38,7 +42,6 @@ import {
   orderHeldRefundCents,
   orderRefundedCents,
   orderStatusInfo,
-  quoteStateLabelOf,
   shipmentStatusLabelOf,
   shortDocNo,
 } from "./storefrontFormat";
@@ -133,6 +136,7 @@ export function BuyerCenterView({
   const [payments, setPayments] = useState<BuyerPayment[]>([]);
   const [vouchers, setVouchers] = useState<BuyerVoucher[]>([]);
   const [quotes, setQuotes] = useState<BuyerQuote[]>([]);
+  const [quoteNowMs, setQuoteNowMs] = useState(() => Date.now());
   const [appointments, setAppointments] = useState<BuyerAppointment[]>([]);
   const [afterSales, setAfterSales] = useState<BuyerAfterSales[]>([]);
   const [profiles, setProfiles] = useState<InvoiceProfileItem[]>([]);
@@ -544,9 +548,18 @@ export function BuyerCenterView({
   };
 
   const handleAcceptAndOrderQuote = async (quote: BuyerQuote) => {
+    const validity = resolveQuoteValidity(quote);
+    if (!validity.canOrder) {
+      setQuoteNowMs(Date.now());
+      onNotify(
+        validity.buyerInvalidHint || "该议价单已失效，请重新发起议价",
+        "warning",
+      );
+      return;
+    }
     setActionBusyId(quote.id);
     try {
-      if (quote.state === "ISSUED" || quote.state === "QUOTED") {
+      if (validity.effectiveState === "ISSUED") {
         await storefrontApi.acceptQuotation(quote.id);
         await loadAll();
         onDataChanged?.();
@@ -602,7 +615,27 @@ export function BuyerCenterView({
   const exceptionCount = orders.filter(
     (o) => orderStatusInfo(o, paymentByOrderId.get(o.id)).bucket === "EXCEPTION",
   ).length;
-  const issuedQuoteCount = quotes.filter((q) => q.state === "ISSUED").length;
+  useEffect(() => {
+    setQuoteNowMs(Date.now());
+  }, [quotes]);
+
+  useEffect(() => {
+    const delay = nextExpiryDelayMs(
+      quotes.flatMap((q) => {
+        const v = resolveQuoteValidity(q, quoteNowMs);
+        return v.actionable ? [q.expiresAt, q._lot?.expiresAt] : [];
+      }),
+      quoteNowMs,
+    );
+    if (delay === null) return;
+    const timer = window.setTimeout(() => setQuoteNowMs(Date.now()), delay);
+    return () => window.clearTimeout(timer);
+  }, [quotes, quoteNowMs]);
+
+  const issuedQuoteCount = quotes.filter((q) => {
+    const v = resolveQuoteValidity(q, quoteNowMs);
+    return v.actionable && v.effectiveState === "ISSUED";
+  }).length;
   const acceptedAptCount = appointments.filter(
     (a) => a.state === "ACCEPTED",
   ).length;
@@ -1346,16 +1379,14 @@ export function BuyerCenterView({
                       {quotes.map((q) => {
                         const meta = getCachedListingMeta(q.lotId);
                         const shop = shopsById[q.merchantId];
-                        const st = quoteStateLabelOf(q.state);
+                        const validity = resolveQuoteValidity(q, quoteNowMs);
                         const hasPrice = Number(q.goodsTotalCents) > 0;
-                        const canWithdrawQuote =
-                          q.state === "REQUESTED" ||
-                          q.state === "ISSUED" ||
-                          q.state === "QUOTED";
-                        const canOrderQuote =
-                          q.state === "ISSUED" ||
-                          q.state === "QUOTED" ||
-                          q.state === "ACCEPTED";
+                        const canWithdrawQuote = validity.canWithdraw;
+                        const canOrderQuote = validity.canOrder;
+                        const lotTitle =
+                          q._lotTitle?.trim() ||
+                          meta?.title ||
+                          "企业清仓商品批次";
                         return (
                           <article key={q.id} className="sf-quote-card">
                             <div className="sf-quote-card-head">
@@ -1376,9 +1407,9 @@ export function BuyerCenterView({
                                 </span>
                               </div>
                               <span
-                                className={`sf-order-status sf-tone-${st.tone}`}
+                                className={`sf-order-status sf-tone-${validity.buyerTone}`}
                               >
-                                {st.label}
+                                {validity.buyerBadgeLabel}
                               </span>
                             </div>
 
@@ -1386,7 +1417,7 @@ export function BuyerCenterView({
                               <ProductPhoto
                                 listingId={q.lotId}
                                 imageId={getCachedListingImage(q.lotId)}
-                                title={meta?.title ?? "清仓批次商品"}
+                                title={lotTitle}
                                 className="sf-order-thumb"
                               />
                               <div className="sf-quote-info">
@@ -1395,16 +1426,23 @@ export function BuyerCenterView({
                                   className="sf-quote-title-btn"
                                   onClick={() => onOpenProductById(q.lotId)}
                                 >
-                                  {meta?.title ?? "企业清仓商品批次"}
+                                  {lotTitle}
                                 </button>
                                 <small>
                                   意向数量：{q.quantity}{" "}
-                                  {q.saleMode === "TAKE_ALL" ? "整批" : "件"}
+                                  {q.saleMode === "TAKE_ALL"
+                                    ? "整批"
+                                    : q._lotUnit || "件"}
                                   {q.message ? ` · 留言：${q.message}` : ""}
                                 </small>
                                 {q.expiresAt && (
                                   <small>
                                     报价有效期至：{formatDateTime(q.expiresAt)}
+                                  </small>
+                                )}
+                                {validity.buyerInvalidHint && (
+                                  <small className="sf-muted-note">
+                                    {validity.buyerInvalidHint}
                                   </small>
                                 )}
                               </div>
@@ -1420,7 +1458,9 @@ export function BuyerCenterView({
                                   </>
                                 ) : (
                                   <span className="sf-muted-note">
-                                    等待商家回复报价
+                                    {validity.actionable
+                                      ? "等待商家回复报价"
+                                      : validity.buyerBadgeLabel}
                                   </span>
                                 )}
                               </div>
@@ -1451,8 +1491,7 @@ export function BuyerCenterView({
                                   >
                                     {actionBusyId === q.id
                                       ? "正在锁定报价…"
-                                      : q.state === "ISSUED" ||
-                                          q.state === "QUOTED"
+                                      : validity.effectiveState === "ISSUED"
                                         ? "接受报价并下单"
                                         : "按议价立即下单"}
                                   </button>

@@ -29,6 +29,7 @@ import {
   CONDITION_OPTIONS,
   EXPIRY_DAY_PILLS,
   STANDARD_OWNERSHIP_DECLARATION,
+  effectiveLotState,
   lotVisualProduct,
   statusLabel,
 } from "./clearanceHelpers";
@@ -257,7 +258,7 @@ export function ClearanceReviseDrawer({
   return (
     <SupplierDrawer
       title="编辑清仓批次"
-      subtitle={`${statusLabel(lot.listingState)} · ${
+      subtitle={`${statusLabel(effectiveLotState(lot))} · ${
         lot.saleMode === "TAKE_ALL" ? "整批打包" : "按件销售"
       }`}
       dirty={dirty}

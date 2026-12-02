@@ -264,22 +264,23 @@ function query(params) {
 }
 
 const ISO_TZ_RE =
-  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/i;
+  /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/i;
 function pad2(n) {
   return n < 10 ? "0" + n : String(n);
 }
 /**
  * @param {string} iso Timestamp to display. Zoned timestamps use UTC+8.
+ * @param {boolean} [includeSeconds]
  */
-function timeText(iso) {
+function timeText(iso, includeSeconds) {
   if (!iso) return "";
   const s = String(iso).trim();
   if (!s) return "";
   if (ISO_TZ_RE.test(s)) {
-    const ms = Date.parse(s);
+    const ms = Date.parse(s.replace(" ", "T"));
     if (Number.isFinite(ms)) {
       const bj = new Date(ms + 8 * 3600 * 1000);
-      return (
+      const base =
         bj.getUTCFullYear() +
         "-" +
         pad2(bj.getUTCMonth() + 1) +
@@ -288,12 +289,13 @@ function timeText(iso) {
         " " +
         pad2(bj.getUTCHours()) +
         ":" +
-        pad2(bj.getUTCMinutes())
-      );
+        pad2(bj.getUTCMinutes());
+      return includeSeconds ? base + ":" + pad2(bj.getUTCSeconds()) : base;
     }
   }
+  const limit = includeSeconds ? 19 : 16;
   if (s.length >= 16 && s.includes("T")) {
-    return s.slice(0, 16).replace("T", " ");
+    return s.slice(0, limit).replace("T", " ");
   }
   return s;
 }

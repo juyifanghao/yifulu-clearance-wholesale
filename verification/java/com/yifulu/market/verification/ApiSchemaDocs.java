@@ -267,6 +267,23 @@ final class ApiSchemaDocs {
         s("EnrichedMERCHANTSStaff", "平台商家治理聚合增强视图（enrich=true）", "面向平台审核员一次性返回商家准入档案、店铺配置详情及该店启用中的自提网点总数。");
         s("EnrichedQUOTESBuyer", "买家清仓议价单聚合增强视图（enrich=true）", "在议价单基础上附带对应清仓批次标题、计量单位及公开披露摘要。");
         s("EnrichedQUOTESStaff", "商家清仓议价管理聚合增强视图（enrich=true）", "面向商家报价员在议价单基础上批量附带关联清仓批次完整详情与单位。");
+        s("EnrichedPAYMENTSStaff", "平台/商家收款单列表聚合增强视图（enrich=true）",
+                "在支付指令单基础上单事务批量附带非敏感所属商家显示名称（`_merchantName`）与卖家身份编码（`_sellerType`），覆盖自营及停用历史商家且不暴露商家审核或 PII 字段。",
+                "state", "支付单状态：`PENDING`（待支付/待核验）、`SUCCEEDED`（确认实收成功）或 `CLOSED`（确认未付关闭或关单后迟到收款留痕）。");
+        s("EnrichedVOUCHERSStaff", "平台对公银行水单列表聚合增强视图（enrich=true）",
+                "在对公银行转账水单基础上单事务批量附带非敏感所属商家显示名称（`_merchantName`）与卖家身份编码（`_sellerType`），不暴露商家审核或 PII 字段。",
+                "state", "银行水单状态：`SUBMITTED`（待财务核验）、`VERIFIED`（核验实收通过）、`REJECTED`（核实未到账驳回）或 `CLOSED`（随支付单关闭）。");
+        s("EnrichedREFUNDSStaff", "平台/商家退款执行台账聚合增强视图（enrich=true）",
+                "在退款单基础上单事务批量附带非敏感所属商家显示名称（`_merchantName`）与卖家身份编码（`_sellerType`），覆盖自营及停用历史商家且不暴露商家审核或 PII 字段。",
+                "state",
+                "退款单状态：`REQUESTED`（待独立财务复核执行）、`EXECUTING`（渠道退款受理处理中）、`UNKNOWN`（渠道网络异常待查单核实）、`ABNORMAL`（原路退款异常待线下收口）、`SUCCEEDED`（退款确认到账）或 `CANCELLED`（未执行已取消）。");
+        s("EnrichedRECONCILIATIONStaff", "平台渠道对账记录聚合增强视图（enrich=true）",
+                "在对账报告基础上单事务批量附带非敏感对账商家显示名称（`_merchantName`）与卖家身份编码（`_sellerType`），覆盖自营及停用历史商家且不暴露商家审核或 PII 字段。",
+                "status", "对账结果状态：`MATCHED`（账实完全一致）或 `MISMATCH_DETECTED`（存在金额、笔数或状态差异）。");
+        s("EnrichedINVOICESStaff", "平台/商家自营开票列表聚合增强视图（enrich=true）",
+                "在开票申请记录基础上单事务批量附带非敏感所属商家显示名称（`_merchantName`）与卖家身份编码（`_sellerType`），不暴露商家审核或 PII 字段。",
+                "state",
+                "发票状态：`REQUESTED`、`ISSUED`、`REJECTED`、`RED_FLUSH_REQUIRED`、`RED_FLUSH_PENDING_VERIFICATION` 或 `RED_FLUSHED`。");
     }
 
     private static void f(String name, String description) {
@@ -699,6 +716,12 @@ final class ApiSchemaDocs {
         f("_lot", "清仓议价单列表 `enrich=true` 时附带的关联清仓批次公开披露或完整详情。");
         f("_lotTitle", "清仓议价单列表 `enrich=true` 时附带的清仓批次标题。");
         f("_lotUnit", "清仓议价单列表 `enrich=true` 时附带的清仓批次计量单位。");
+        f("_effectiveState",
+                "服务端按当前时钟与关联批次快照动态派生的有效展示状态（如已到期清仓挂牌返回 `EXPIRED`，已过期或因批次修订/下架失效的议价单返回 `EXPIRED` / `INVALIDATED`；不改写持久化 `state`）。");
+        f("_expired", "服务端按当前时钟判定的到期标记（清仓挂牌已过截止时间或未成交议价单/其所属清仓批次已过期时为 `true`）。");
+        f("_invalidReason",
+                "清仓议价单当前失效原因编码（`EXPIRED` 报价到期、`LOT_EXPIRED` 清仓批次到期、`LOT_REVISED` 批次已修订升版、`LOT_UNAVAILABLE` 批次已下架或不可售；有效或已完结/已撤回时为 `null`）。");
+        f("_actionable", "清仓议价单当前是否仍可执行下一步有效业务操作（仅在未过期且关联批次版本一致、处于在售状态且未终结时为 `true`）。");
         f("_historicalShipmentOptions", "平台独立仲裁员查询售后 `enrich=true` 时，按行返回具备确定时间顺序的可归属包裹候选项。");
         f("_historicalShipmentEvidenceOptions", "平台独立仲裁员查询售后 `enrich=true` 时，需要补充退款回单与承运凭证方可归属的包裹候选项。");
         f("_refundSourceOptions", "平台独立仲裁员核定历史售后库存来源时可选的合法来源池列表。");

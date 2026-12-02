@@ -601,12 +601,17 @@ export const storefrontApi = {
     return api.uploadEvidence(file, purpose);
   },
 
-  async loadBuyerView<T>(view: string, state?: string): Promise<T[]> {
+  async loadBuyerView<T>(
+    view: string,
+    state?: string,
+    options?: { enrich?: boolean },
+  ): Promise<T[]> {
     const items: T[] = [];
     let cursor = "";
     for (let pageIdx = 0; pageIdx < 5; pageIdx += 1) {
       const qs = new URLSearchParams({ view, scope: "buyer" });
       if (state) qs.set("state", state);
+      if (options?.enrich) qs.set("enrich", "true");
       if (cursor) qs.set("cursor", cursor);
       const raw = await rawRequest<unknown>(`/api/query?${qs.toString()}`);
       const page = normalizePageResponse<T>(raw);
@@ -640,7 +645,9 @@ export const storefrontApi = {
   },
 
   async loadBuyerQuotes(): Promise<BuyerQuote[]> {
-    return this.loadBuyerView<BuyerQuote>("quotes");
+    return this.loadBuyerView<BuyerQuote>("quotes", undefined, {
+      enrich: true,
+    });
   },
 
   async loadBuyerAppointments(): Promise<BuyerAppointment[]> {

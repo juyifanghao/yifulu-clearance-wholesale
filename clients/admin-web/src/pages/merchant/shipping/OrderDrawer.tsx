@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { formatShanghaiDateTime } from "../../../domain/dateTime";
 import { isOrderAwaitingShipment, isOrderPartiallyShipped } from "../../../domain/orderModel";
 import { MerchantProductVisual } from "../../../components/MerchantProductVisual";
 import { CopyId, Icon, shortCode } from "../../../components/ui";
@@ -598,9 +599,7 @@ export function OrderDrawer({
                                       <li key={idx}>
                                         {ev.description || "轨迹更新"}
                                         <small>
-                                          {(ev.time || "")
-                                            .replace("T", " ")
-                                            .slice(0, 16)}
+                                          {formatShanghaiDateTime(ev.time)}
                                           {ev.location
                                             ? ` · ${ev.location}`
                                             : ""}
@@ -616,9 +615,7 @@ export function OrderDrawer({
                           <small>
                             自提门店：{shipment.pickupLocation || "门店自提处"} ·
                             有效期至{" "}
-                            {shipment.pickupExpiresAt
-                              .replace("T", " ")
-                              .slice(0, 16)}
+                            {formatShanghaiDateTime(shipment.pickupExpiresAt) || "—"}
                           </small>
                         )}
 
