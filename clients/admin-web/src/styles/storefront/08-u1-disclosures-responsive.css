@@ -774,3 +774,87 @@
   line-height: 1.5;
   margin-bottom: 12px;
 }
+
+/* ---------- TX-00 Server-Authoritative Recovery Banner & Modal Panel ---------- */
+.sf-tx-recovery-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin: 12px 0 4px;
+  padding: 12px 16px;
+  border-radius: 10px;
+  border: 1px solid #fdba74;
+  background: #fff7ed;
+  color: #9a3412;
+}
+
+.sf-tx-recovery-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12.5px;
+}
+
+.sf-tx-recovery-copy strong {
+  font-size: 13.5px;
+  color: #7c2d12;
+}
+
+.sf-tx-recovery-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.sf-tx-recovery-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 10px 0 4px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid #fdba74;
+  background: #fff7ed;
+  color: #9a3412;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.sf-tx-recovery-pill:hover {
+  background: #ffedd5;
+}
+
+.sf-checkout-unknown-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 12px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid #fdba74;
+  background: #fff7ed;
+  color: #9a3412;
+}
+
+.sf-checkout-unknown-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12.5px;
+}
+
+.sf-checkout-unknown-head strong {
+  font-size: 13.5px;
+  color: #7c2d12;
+}
+
+.sf-checkout-unknown-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}

@@ -1,4 +1,8 @@
 import { isRecord, normalizePageResponse, unwrapJsonResponse } from "../../services/apiBoundary";
+import {
+  captureSessionSnapshot,
+  handleUnauthorizedForSnapshot,
+} from "../../services/sessionGuard";
 import { centsToYuan } from "../../domain/money";
 import { buildSurfaceErrorDictionary, formatSurfaceError } from "../../domain/errorCatalog";
 import { type RawTradeOrder, mapTradeOrder, shipmentStatusFields } from "../../domain/orderModel";
@@ -162,7 +166,9 @@ function clearExpiredSession(): void {
 export async function merchantRequest<T>(
   path: string,
   init: RequestInit = {},
+  strictCommandEnvelope = false,
 ): Promise<T> {
+  const snapshot = captureSessionSnapshot();
   const headers = new Headers(init.headers);
   headers.set("Accept", "application/json");
   if (init.body && !headers.has("Content-Type")) {
@@ -180,9 +186,16 @@ export async function merchantRequest<T>(
   });
   return unwrapJsonResponse<T>(response, {
     surface: "merchant",
+    strictCommandEnvelope,
     onUnauthorized: () => {
       if (getSessionEpoch() !== reqEpoch) return;
-      clearExpiredSession();
+      if (snapshot.token) {
+        handleUnauthorizedForSnapshot(snapshot, () => {
+          api.clearSession();
+        });
+      } else {
+        clearExpiredSession();
+      }
     },
     fallbackRateLimitCode: true,
   });
@@ -192,11 +205,15 @@ export async function merchantCommandWithKey<
   N extends CommandName,
   T = unknown,
 >(name: N, payload: CommandPayloads[N], idempotencyKey: string): Promise<T> {
-  return merchantRequest<T>(`/api/commands/${name}`, {
-    method: "POST",
-    headers: { "Idempotency-Key": idempotencyKey },
-    body: JSON.stringify(payload),
-  });
+  return merchantRequest<T>(
+    `/api/commands/${name}`,
+    {
+      method: "POST",
+      headers: { "Idempotency-Key": idempotencyKey },
+      body: JSON.stringify(payload),
+    },
+    true,
+  );
 }
 
 export async function merchantQueryPage<T = unknown>(params: {
