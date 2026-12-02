@@ -416,6 +416,171 @@ async function checkRounding(checker, kind, symbolFlags, nodeFlags) {
   }
 }
 
+const utcSliceCandidates = [];
+const SLICE_METHODS = new Set(["slice", "substring", "substr"]);
+const ISO_SLICE_LENGTHS = new Set([10, 16, 19]);
+const TIMESTAMP_NAME_RE =
+  /(?:[a-z]At|[Tt]imestamp|[Dd]eadline)$|^(?:iso|isoTime|isoDate|utcTime|utcDate|occurredAt|requestedAt|createdAt|updatedAt|expiresAt|publishedAt|pickupExpiresAt)$/;
+
+function staticInt(node, kind) {
+  const n = unwrap(node, kind);
+  if (!n) return undefined;
+  if (n.kind === kind.NumericLiteral) return Number(n.text);
+  if (n.kind === kind.PrefixUnaryExpression && n.operator === kind.PlusToken) {
+    return staticInt(n.operand, kind);
+  }
+  return undefined;
+}
+
+function isIsoSliceCall(call, kind) {
+  if (call?.kind !== kind.CallExpression) return null;
+  const member = extractMember(call.expression, kind);
+  if (!SLICE_METHODS.has(member?.name) || call.arguments?.length !== 2) return null;
+  if (staticInt(call.arguments[0], kind) !== 0) return null;
+  if (!ISO_SLICE_LENGTHS.has(staticInt(call.arguments[1], kind))) return null;
+  return { receiver: member.receiver };
+}
+
+function isReplaceTToSpaceCall(call, kind) {
+  if (call?.kind !== kind.CallExpression) return null;
+  const member = extractMember(call.expression, kind);
+  if ((member?.name !== "replace" && member?.name !== "replaceAll") || (call.arguments?.length ?? 0) < 2) return null;
+  const target = unwrap(call.arguments[0], kind);
+  const isT =
+    (isLiteralString(target, kind) && target.text === "T") ||
+    (target?.kind === kind.RegularExpressionLiteral && /^\/T\/[a-z]*$/.test(target.text));
+  const repl = unwrap(call.arguments[1], kind);
+  if (!isT || !isLiteralString(repl, kind) || repl.text !== " ") return null;
+  return { receiver: member.receiver };
+}
+
+function isToIsoStringCall(call, kind) {
+  if (call?.kind !== kind.CallExpression) return false;
+  const member = extractMember(call.expression, kind);
+  return member?.name === "toISOString" && (call.arguments?.length ?? 0) === 0;
+}
+
+function isSplitTCall(call, kind) {
+  if (call?.kind !== kind.CallExpression) return null;
+  const member = extractMember(call.expression, kind);
+  if (member?.name !== "split" || (call.arguments?.length ?? 0) < 1) return null;
+  const arg = unwrap(call.arguments[0], kind);
+  if (!isLiteralString(arg, kind) || arg.text !== "T") return null;
+  return { receiver: member.receiver };
+}
+
+function inspectUtcTimestampSlice(file, node, ancestors, kind) {
+  if (file === "domain/dateTime.ts" || file.startsWith("generated/") || node.kind !== kind.CallExpression) return;
+  const slice = isIsoSliceCall(node, kind);
+  if (slice) {
+    utcSliceCandidates.push({ file, node, receiver: slice.receiver, mode: "slice" });
+    return;
+  }
+  const rep = isReplaceTToSpaceCall(node, kind);
+  if (rep) {
+    const parentCall = ancestors.at(-2);
+    const parentIsIsoSlice = Boolean(parentCall && isIsoSliceCall(parentCall, kind));
+    utcSliceCandidates.push({ file, node, receiver: rep.receiver, mode: "replaceT", parentIsIsoSlice });
+    return;
+  }
+  const split = isSplitTCall(node, kind);
+  if (split) {
+    utcSliceCandidates.push({ file, node, receiver: split.receiver, mode: "splitT" });
+  }
+}
+
+async function checkUtcTimestampSlices(checker, kind, nodeFlags) {
+  async function analyzeReceiver(expr, seen = new Set()) {
+    const node = unwrap(expr, kind);
+    if (!node || seen.has(node.pos)) return { replaceT: false, isoSlice: false, toIso: false, timestampName: false };
+    seen.add(node.pos);
+
+    if (node.kind === kind.BinaryExpression &&
+        [kind.QuestionQuestionToken, kind.BarBarToken].includes(node.operatorToken?.kind)) {
+      const left = await analyzeReceiver(node.left, seen);
+      const right = await analyzeReceiver(node.right, seen);
+      return {
+        replaceT: left.replaceT || right.replaceT,
+        isoSlice: left.isoSlice || right.isoSlice,
+        toIso: left.toIso || right.toIso,
+        timestampName: left.timestampName || right.timestampName,
+      };
+    }
+
+    if (node.kind === kind.ConditionalExpression) {
+      const whenTrue = await analyzeReceiver(node.whenTrue, seen);
+      const whenFalse = await analyzeReceiver(node.whenFalse, seen);
+      return {
+        replaceT: whenTrue.replaceT || whenFalse.replaceT,
+        isoSlice: whenTrue.isoSlice || whenFalse.isoSlice,
+        toIso: whenTrue.toIso || whenFalse.toIso,
+        timestampName: whenTrue.timestampName || whenFalse.timestampName,
+      };
+    }
+
+    if (node.kind === kind.CallExpression) {
+      if (isReplaceTToSpaceCall(node, kind)) {
+        return { replaceT: true, isoSlice: false, toIso: false, timestampName: false };
+      }
+      if (isIsoSliceCall(node, kind)) {
+        return { replaceT: false, isoSlice: true, toIso: false, timestampName: false };
+      }
+      if (isToIsoStringCall(node, kind)) {
+        return { replaceT: false, isoSlice: false, toIso: true, timestampName: false };
+      }
+      const member = extractMember(node.expression, kind);
+      if (member && ["trim", "trimStart", "trimEnd", "toString"].includes(member.name) && (node.arguments?.length ?? 0) === 0) {
+        return analyzeReceiver(member.receiver, seen);
+      }
+      const callee = unwrap(node.expression, kind);
+      if (callee?.kind === kind.Identifier && (callee.text === "String" || callee.text === "text") && node.arguments?.length >= 1) {
+        return analyzeReceiver(node.arguments[0], seen);
+      }
+      return { replaceT: false, isoSlice: false, toIso: false, timestampName: false };
+    }
+
+    const member = extractMember(node, kind);
+    if (member) {
+      return {
+        replaceT: false,
+        isoSlice: false,
+        toIso: false,
+        timestampName: TIMESTAMP_NAME_RE.test(member.name),
+      };
+    }
+
+    if (node.kind === kind.Identifier) {
+      const nameHit = TIMESTAMP_NAME_RE.test(node.text);
+      const symbol = await checker.getSymbolAtLocation(node);
+      const [decl] = await declarations(symbol);
+      if (decl?.kind === kind.VariableDeclaration && (decl.parent?.flags & nodeFlags.Const) &&
+          decl.getSourceFile().fileName === node.getSourceFile().fileName && decl.initializer) {
+        const inner = await analyzeReceiver(decl.initializer, seen);
+        return {
+          replaceT: inner.replaceT,
+          isoSlice: inner.isoSlice,
+          toIso: inner.toIso,
+          timestampName: nameHit || inner.timestampName,
+        };
+      }
+      return { replaceT: false, isoSlice: false, toIso: false, timestampName: nameHit };
+    }
+
+    return { replaceT: false, isoSlice: false, toIso: false, timestampName: false };
+  }
+
+  for (const { file, node, receiver, mode, parentIsIsoSlice } of utcSliceCandidates) {
+    const info = await analyzeReceiver(receiver);
+    const hit =
+      (mode === "slice" && (info.replaceT || info.toIso || info.timestampName)) ||
+      (mode === "replaceT" && (info.isoSlice || (!parentIsIsoSlice && info.toIso))) ||
+      (mode === "splitT" && (info.toIso || info.timestampName));
+    if (hit) {
+      violations.add(`raw UTC timestamp slice: ${file} at offset ${node.pos}`);
+    }
+  }
+}
+
 const jsonFallbacks = [];
 
 function inside(block, node) {
@@ -494,6 +659,7 @@ function inspect(file, source, kind, walk) {
     inspectApiBoundary(file, node, ancestors, kind);
     inspectCanonicalDeclaration(file, node, kind);
     inspectMoneyDateTime(file, node, kind, walk);
+    inspectUtcTimestampSlice(file, node, ancestors, kind);
     if (file !== "domain/accessControl.ts") inspectAccess(file, node, kind);
     if (checkDictionaries && [kind.ObjectLiteralExpression, kind.NewExpression, kind.CallExpression].includes(node.kind)) {
       const keys = dictionaryKeys(node, kind, (key, value) => key?.includes("_") &&
@@ -557,6 +723,7 @@ if (ts.createSourceFile) {
   }
   await checkJsonFallbacks(program.getTypeChecker(), ts.SyntaxKind, ts.NodeFlags);
   await checkRounding(program.getTypeChecker(), ts.SyntaxKind, ts.SymbolFlags, ts.NodeFlags);
+  await checkUtcTimestampSlices(program.getTypeChecker(), ts.SyntaxKind, ts.NodeFlags);
   await checkPermissionAliases(program.getTypeChecker(), ts.SyntaxKind, ts.SymbolFlags);
   await checkStatusComparisons(program.getTypeChecker(), ts.SyntaxKind, ts.SymbolFlags);
 } else {
@@ -578,6 +745,7 @@ if (ts.createSourceFile) {
     }
     await checkJsonFallbacks(snapshot.getProject(config).checker, SyntaxKind, NodeFlags);
     await checkRounding(snapshot.getProject(config).checker, SyntaxKind, SymbolFlags, NodeFlags);
+    await checkUtcTimestampSlices(snapshot.getProject(config).checker, SyntaxKind, NodeFlags);
     await checkPermissionAliases(snapshot.getProject(config).checker, SyntaxKind, SymbolFlags);
     await checkStatusComparisons(snapshot.getProject(config).checker, SyntaxKind, SymbolFlags);
   } finally {

@@ -1,4 +1,5 @@
 import { formatMoneyFromCents, parseYuanToCents } from "../../domain/money";
+import { formatShanghaiDateTime } from "../../domain/dateTime";
 import { type AccessContext, ANONYMOUS_ACCESS, hasPermission } from "../../domain/accessControl";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ImageLightbox } from "../../components/Overlays";
@@ -499,7 +500,7 @@ export function MerchantAfterSalesPage({
                         </i>
                       </span>
                       <span>
-                        {item.createdAt.replace("T", " ").slice(0, 16) || "—"}
+                        {formatShanghaiDateTime(item.createdAt) || "—"}
                       </span>
                       <span className="shipping-row-actions">
                         <button
@@ -1131,7 +1132,7 @@ function AfterSalesCaseDrawer({
                         [{actorLabel}] {actionLabel}
                       </b>
                       <small>
-                        {(entry.occurredAt ?? "").replace("T", " ").slice(0, 19)}
+                        {formatShanghaiDateTime(entry.occurredAt, true)}
                       </small>
                     </div>
                     {entry.note && <p>{formatTimelineNote(entry.note)}</p>}

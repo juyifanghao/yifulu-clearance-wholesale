@@ -477,3 +477,53 @@ test("M07 hooks layer can use domain/services but cannot import UI pages or comp
   assert.ok(domainToHooks.output.includes("layer boundary: domain/bad.ts -> hooks/useDemo.ts"), domainToHooks.output);
   assert.ok(domainToHooks.output.includes("layer boundary: services/bad.ts -> hooks/useDemo.ts"), domainToHooks.output);
 });
+
+test("Issue #134: permits domain/dateTime.ts, formatShanghai* callers and non-timestamp slicing", t => {
+  const result = runGate(t, {
+    "domain/dateTime.ts": `export function formatShanghaiDateTime(raw?: string | null, includeSeconds = false) {
+      return (raw ?? "").replace("T", " ").slice(0, includeSeconds ? 19 : 16);
+    }
+    export function formatShanghaiDate(input?: string | Date) { return String(input ?? ""); }`,
+    "pages/merchant/GoodPage.tsx": `import { formatShanghaiDate, formatShanghaiDateTime } from "../../domain/dateTime";
+      export function renderRow(item: { createdAt: string; expiresAt: string }, raw: string, list: string[]) {
+        const a = formatShanghaiDateTime(item.createdAt);
+        const b = formatShanghaiDateTime(item.createdAt, true);
+        const c = formatShanghaiDate(item.expiresAt);
+        const d = formatShanghaiDate();
+        const shortId = raw.slice(0, 16);
+        const head = list.slice(0, 10);
+        return { a, b, c, d, shortId, head };
+      }`,
+  });
+  assert.equal(result.status, 0, result.output);
+});
+
+test("Issue #134: rejects raw UTC ISO timestamp slicing across business pages and services", t => {
+  const samples = [
+    '(iso: string) => iso.replace("T", " ").slice(0, 16)',
+    '(iso: string) => iso.replace("T", " ").slice(0, 19)',
+    '(iso: string) => iso.replace("T", " ").slice(0, 10)',
+    '(iso: string) => iso.replace("T", " ").substring(0, 16)',
+    '(iso: string) => iso.replace("T", " ").substring(0, 19)',
+    '(iso: string) => iso.replace("T", " ").substr(0, 16)',
+    '(iso: string) => iso.slice(0, 16).replace("T", " ")',
+    '(iso: string) => iso.substring(0, 19).replace(/T/, " ")',
+    '(entry: { occurredAt?: string }) => (entry.occurredAt ?? "").replace("T", " ").slice(0, 19)',
+    '() => new Date().toISOString().slice(0, 10)',
+    '() => new Date().toISOString().substring(0, 19)',
+    '() => new Date().toISOString().split("T")[0]',
+    '(raw: { createdAt: string }) => { const cleaned = raw.createdAt.replace("T", " "); return cleaned.slice(0, 16); }',
+    '() => { const stamp = new Date().toISOString(); return stamp.slice(0, 10); }',
+    '(raw: { createdAt: string }) => raw.createdAt.slice(0, 10)',
+    '(raw: { createdAt: string }) => String(raw.createdAt).slice(0, 10)',
+    '(lot: { expiresAt: string }) => lot.expiresAt.substring(0, 10)',
+    '(entry: { occurredAt: string }) => entry["occurredAt"].slice(0, 19)',
+    '(raw: { createdAt: string }) => raw.createdAt["replace"]("T", " ")["slice"](0, 16)',
+  ];
+  const files = Object.fromEntries(samples.map((code, i) => [`pages/tz${i}.ts`, `export const bad = ${code};`]));
+  const result = runGate(t, files);
+  assert.equal(result.status, 1, result.output);
+  for (const file of Object.keys(files)) {
+    assert.ok(result.output.includes(`raw UTC timestamp slice: ${file} at offset`), `missing violation for ${file}:\n${result.output}`);
+  }
+});

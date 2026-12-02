@@ -25,6 +25,7 @@ import com.yifulu.market.domain.identity.model.aggregate.RoleDefinition;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceProfile;
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
+import com.yifulu.market.domain.invoice.model.valobj.TaxInvoiceDocument;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.merchant.model.aggregate.PickupPoint;
 import com.yifulu.market.domain.merchant.model.aggregate.Storefront;
@@ -107,6 +108,8 @@ public final class ReadContracts {
             CommandResponseMapper::from);
     static final ResponseShape INVOICE_REQUEST = model(InvoiceRequest.class, ReadResponses.Invoice.class,
             ReadModelMapper::from);
+    static final ResponseShape INVOICE_DOCUMENT = model(TaxInvoiceDocument.class, ReadResponses.InvoiceDocument.class,
+            ReadModelMapper::from);
     static final ResponseShape RECONCILIATION = model(Reconciliation.class, CommandResponses.Reconciliation.class,
             CommandResponseMapper::from);
     static final ResponseShape INBOX_ENTRY = model(InboxEntry.class, ReadResponses.InboxEntry.class,
@@ -155,6 +158,33 @@ public final class ReadContracts {
                     "id ownerId legalName qualificationRef state reason payeeRef _shopName _servicePhone _pickupAddress _logoRef")
             .add(INTEGER, "version _pickupPointCount").add(TEXTS, "categories").add(dictionary(TEXTS), "members")
             .add(FLAG, "selfOperated").add(ENUM, "sellerType").add(STOREFRONT.nullable(), "_storefront").build();
+    private static final ResponseShape ENRICHED_PAYMENT = fields()
+            .add(TEXT, "id ownerId merchantId orderId channel payeeRef state _merchantName")
+            .add(TEXT.nullable(), "providerTradeNo _sellerType")
+            .add(INTEGER, "version amountCents refundedCents")
+            .add(TIME.nullable(), "paidAt voucherDeadlineAt verificationDeadlineAt prepayRequestedAt").build();
+    private static final ResponseShape ENRICHED_VOUCHER = fields()
+            .add(TEXT, "id ownerId merchantId paymentId state _merchantName")
+            .add(TEXT.nullable(), "payerNote reviewedBy bankReference _sellerType")
+            .add(INTEGER, "version").add(TEXTS, "evidenceIds").add(TIME, "submittedAt").build();
+    private static final ResponseShape ENRICHED_REFUND = fields()
+            .add(TEXT,
+                    "id ownerId merchantId orderId paymentId state requestedBy settlementChannel providerStatus _merchantName")
+            .add(TEXT.nullable(), "afterSalesId providerRefundNo authorizedBy _sellerType")
+            .add(INTEGER, "version amountCents")
+            .add(TIME.nullable(), "confirmedAt authorizedAt providerRefundedAt").build();
+    private static final ResponseShape ENRICHED_RECONCILIATION = fields()
+            .add(TEXT, "id ownerId merchantId sourceReference status _merchantName")
+            .add(TEXT.nullable(), "channel payeeRef _sellerType")
+            .add(INTEGER, "version comparedRows comparedPayments comparedRefunds")
+            .add(TEXTS, "mismatches").add(TIME, "createdAt").add(TIME.nullable(), "periodStart periodEnd").build();
+    private static final ResponseShape ENRICHED_INVOICE = fields()
+            .add(TEXT,
+                    "id ownerId merchantId orderId invoiceType buyerKind title taxId email bankName bankAccount registerAddress registerPhone state invoiceNo evidenceId issuedBy rejectReason redFlushReason redFlushInvoiceNo redFlushEvidenceId redFlushedBy _merchantName")
+            .add(TEXT.nullable(), "_sellerType")
+            .add(INTEGER, "version amountCents").add(FLAG, "redAmountVerificationRequired")
+            .add(list(INVOICE_DOCUMENT), "history")
+            .add(TIME, "createdAt updatedAt").add(TIME.nullable(), "issuedAt redFlushedAt").build();
 
     private static ResponseShape enrichedQuote(boolean buyer) {
         return fields()
@@ -227,6 +257,11 @@ public final class ReadContracts {
             case MERCHANTS -> ENRICHED_MERCHANT;
             case QUOTES -> enrichedQuote(buyer);
             case AFTER_SALES -> enrichedAfterSales(buyer);
+            case PAYMENTS -> buyer ? PAYMENT_ORDER : ENRICHED_PAYMENT;
+            case VOUCHERS -> buyer ? PAYMENT_VOUCHER : ENRICHED_VOUCHER;
+            case REFUNDS -> buyer ? REFUND_ORDER : ENRICHED_REFUND;
+            case RECONCILIATION -> buyer ? RECONCILIATION : ENRICHED_RECONCILIATION;
+            case INVOICES -> buyer ? INVOICE_REQUEST : ENRICHED_INVOICE;
             default -> resource(view, buyer);
         };
     }

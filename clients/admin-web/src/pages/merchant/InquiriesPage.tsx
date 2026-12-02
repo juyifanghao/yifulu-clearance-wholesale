@@ -1,5 +1,5 @@
 import { multiplyYuanQtyToCents } from "../../domain/money";
-import { formatShanghaiDate } from "../../domain/dateTime";
+import { formatShanghaiDate, formatShanghaiDateTime } from "../../domain/dateTime";
 import {
   nextExpiryDelayMs,
   parseIsoTimestampMs,
@@ -148,10 +148,8 @@ const quoteVisualProduct = (
   };
 };
 
-const formatAppointmentTime = (iso: string): string => {
-  if (!iso) return "—";
-  return iso.replace("T", " ").slice(0, 16);
-};
+const formatAppointmentTime = (iso: string): string =>
+  formatShanghaiDateTime(iso) || "—";
 
 const exportQuotesCsv = (quotes: Quote[]) => {
   const headers = [

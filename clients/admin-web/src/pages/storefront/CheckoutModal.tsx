@@ -25,6 +25,7 @@ import {
   formatCartCheckoutDiffEntry,
   reconcileCheckoutSelectionsWithCart,
 } from "../../domain/checkoutCartSync";
+import { formatShanghaiDateTime } from "../../domain/dateTime";
 import {
   isNegotiatedQuoteInvalidCode,
   resolveCheckoutLineLabel,
@@ -1169,7 +1170,7 @@ export function CheckoutModal({
       ctx.fillStyle = "#64748b";
       ctx.font = "15px sans-serif";
       ctx.fillText(
-        `生成时间：${new Date().toISOString().replace("T", " ").slice(0, 19)} UTC · 仅供本地沙箱核验演练`,
+        `生成时间：${formatShanghaiDateTime(new Date().toISOString(), true)} (北京时间) · 仅供本地沙箱核验演练`,
         44,
         366,
       );

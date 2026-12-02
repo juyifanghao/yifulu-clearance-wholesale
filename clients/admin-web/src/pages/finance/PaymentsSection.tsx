@@ -1,4 +1,5 @@
 import { toLocalDateTimeInputValue } from "../../domain/dateTime";
+import { resolveFinanceMerchantName } from "../../domain/financeMerchant";
 import { centsToYuanInput, formatMoneyFromCents, parseYuanToCents } from "../../domain/money";
 import { useCallback, useMemo, useState, type FormEvent } from "react";
 import { api } from "../../services/api";
@@ -452,7 +453,7 @@ export function PaymentsSection({
                 </small>
               </span>
               <span>
-                <b>{merchantNames.get(payment.merchantId) ?? "入驻商家"}</b>
+                <b>{resolveFinanceMerchantName(payment, merchantNames)}</b>
                 <small>{formatPayeeAccount(payment.payeeRef)}</small>
               </span>
               <span>
@@ -670,7 +671,7 @@ export function PaymentsSection({
         title="核验银行对公转账水单"
         subtitle={
           bankModal
-            ? `收款商家：${merchantNames.get(bankModal.payment.merchantId) ?? "入驻商家"} · 应到账 ${formatMoneyFromCents(bankModal.payment.amountCents)}`
+            ? `收款商家：${resolveFinanceMerchantName(bankModal.payment, merchantNames)} · 应到账 ${formatMoneyFromCents(bankModal.payment.amountCents)}`
             : undefined
         }
         onClose={() => !actionBusy && setBankModal(null)}

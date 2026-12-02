@@ -231,11 +231,14 @@ public final class ResourceQueryService {
             if (!enrich || page.items().isEmpty()) {
                 return page;
             }
+            boolean staffScope = Set.of("platform", "merchant", "supplier").contains(scope);
             return switch (view) {
                 case "listings" -> enrichListings(tx, actor, page, "platform".equals(scope));
                 case "merchants" -> enrichMerchants(tx, page);
                 case "quotes" -> enrichQuotes(tx, scope, page);
                 case "aftersales" -> enrichAfterSales(tx, actor, page, "platform".equals(scope));
+                case "payments", "vouchers", "refunds", "reconciliation", "invoices" ->
+                    staffScope ? enrichFinanceMerchants(tx, page) : page;
                 default -> page;
             };
         });
@@ -370,9 +373,7 @@ public final class ResourceQueryService {
             boolean canReadInv = Boolean.TRUE.equals(invPermByMerchant.get(listing.merchantId()));
             var merchant = merchants.get(listing.merchantId());
             var storefront = storefronts.get(listing.merchantId());
-            String merchantName = storefront != null && !storefront.shopName().isBlank()
-                    ? storefront.shopName()
-                    : (merchant != null ? merchant.legalName() : "");
+            String merchantName = resolveMerchantDisplayName(merchant, storefront);
             boolean expired = listing.scene().equals("CLEARANCE")
                     && detail instanceof ClearanceLot lot
                     && lot.isExpired(now);
@@ -392,6 +393,44 @@ public final class ResourceQueryService {
             enriched.add(row);
         }
         return new ReadPage(enriched, page.nextCursor());
+    }
+
+    private ReadPage enrichFinanceMerchants(ReadRepository tx, ReadPage page) {
+        var merchantIds = new LinkedHashSet<String>();
+        for (Object raw : page.items()) {
+            if (raw instanceof Aggregate aggregate && aggregate.merchantId() != null
+                    && !aggregate.merchantId().isBlank()) {
+                merchantIds.add(aggregate.merchantId());
+            }
+        }
+        var merchants = merchantIds.isEmpty() ? Map.<String, Merchant>of() : tx.findAll(Merchant.class, merchantIds);
+        var storefronts = merchantIds.isEmpty()
+                ? Map.<String, Storefront>of()
+                : tx.findAll(Storefront.class, merchantIds);
+        var enriched = new ArrayList<Object>(page.items().size());
+        for (Object raw : page.items()) {
+            var aggregate = (Aggregate) raw;
+            var row = recordToMap((Record) raw);
+            if (raw instanceof PaymentOrder) {
+                row.remove("payerOpenId");
+            } else if (raw instanceof InvoiceRequest invoice) {
+                row.remove("tracksDocumentsFromCreation");
+                row.put("redAmountVerificationRequired", invoice.requiresRedAmountVerification());
+            }
+            var merchant = merchants.get(aggregate.merchantId());
+            var storefront = storefronts.get(aggregate.merchantId());
+            row.put("_merchantName", resolveMerchantDisplayName(merchant, storefront));
+            row.put("_sellerType", merchant != null ? merchant.sellerType().name() : null);
+            enriched.add(row);
+        }
+        return new ReadPage(enriched, page.nextCursor());
+    }
+
+    private static String resolveMerchantDisplayName(Merchant merchant, Storefront storefront) {
+        if (storefront != null && storefront.shopName() != null && !storefront.shopName().isBlank()) {
+            return storefront.shopName();
+        }
+        return merchant != null ? merchant.legalName() : "";
     }
 
     private ReadPage enrichMerchants(ReadRepository tx, ReadPage page) {

@@ -412,6 +412,8 @@ export interface PlatformPaymentItem {
   version: number;
   ownerId: string;
   merchantId: string;
+  _merchantName?: string | null;
+  _sellerType?: SellerType | null;
   orderId: string;
   channel: string;
   payeeRef: string;
@@ -427,6 +429,8 @@ export interface PlatformVoucherItem {
   version: number;
   ownerId: string;
   merchantId: string;
+  _merchantName?: string | null;
+  _sellerType?: SellerType | null;
   paymentId: string;
   evidenceIds: string[];
   payerNote: string;
@@ -441,6 +445,8 @@ export interface PlatformRefundItem {
   version: number;
   ownerId: string;
   merchantId: string;
+  _merchantName?: string | null;
+  _sellerType?: SellerType | null;
   orderId: string;
   paymentId: string;
   afterSalesId?: string | null;
@@ -461,6 +467,8 @@ export interface PlatformReconciliationItem {
   version: number;
   ownerId: string;
   merchantId: string;
+  _merchantName?: string | null;
+  _sellerType?: SellerType | null;
   createdAt: string;
   sourceReference: string;
   mismatches: string[];
@@ -527,6 +535,8 @@ export interface PlatformInvoiceItem {
   version: number;
   ownerId: string;
   merchantId: string;
+  _merchantName?: string | null;
+  _sellerType?: SellerType | null;
   orderId: string;
   amountCents: number;
   invoiceType: string;
