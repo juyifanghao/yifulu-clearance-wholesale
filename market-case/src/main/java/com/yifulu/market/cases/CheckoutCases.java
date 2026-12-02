@@ -53,6 +53,19 @@ public final class CheckoutCases {
                     .size(), "DUPLICATE_SELECTION");
             var sortedSelections = command.selections().stream()
                     .sorted(Comparator.comparing(Commands.Selection::listingId)).toList();
+            boolean fromCart = Boolean.TRUE.equals(command.fromCart());
+            Cart previewCart = null;
+            Map<String, Integer> requestedByListing = null;
+            if (fromCart) {
+                requestedByListing = new HashMap<>(sortedSelections.size());
+                for (var selection : sortedSelections) {
+                    Checks.qty(selection.quantity());
+                    requestedByListing.merge(selection.listingId(), selection.quantity(), Integer::sum);
+                }
+                previewCart = tx.find(Cart.class, buyer.userId())
+                        .orElseThrow(() -> new BusinessException("CART_CHANGED_REPREVIEW"));
+                previewCart.requireCoversSelectedCheckout(requestedByListing);
+            }
             List<Listing> listings = new ArrayList<>();
             for (var selection : sortedSelections) {
                 Checks.qty(selection.quantity());
@@ -64,6 +77,10 @@ public final class CheckoutCases {
             require(listings.stream().map(Listing::scene).distinct().count() == 1, "ONE_SCENE_PER_ORDER");
             String merchantId = listings.get(0).merchantId(), scene = listings.get(0).scene();
             caseSupport.requireSceneEnabled(scene);
+            if (fromCart) {
+                require(!scene.equals("CLEARANCE"), "CLEARANCE_DIRECT_BUY_ONLY");
+                previewCart.requireCoversSelectedCheckout(merchantId, requestedByListing);
+            }
             var merchant = tx.get(Merchant.class, merchantId);
             require(merchant.state().equals("ACTIVE"), "MERCHANT_NOT_ACTIVE");
             caseSupport.requireSellerTypeAllowed(merchant.sellerType());
@@ -245,6 +262,16 @@ public final class CheckoutCases {
                     var quote = tx.get(CheckoutQuote.class, command.checkoutQuoteId());
                     caseSupport.requireSceneEnabled(quote.scene());
                     require(caseSupport.now().isBefore(quote.expiresAt()), "CHECKOUT_QUOTE_EXPIRED");
+                    Map<String, Integer> orderedByListing = null;
+                    if (quote.fromCart()) {
+                        orderedByListing = new HashMap<>(quote.lines().size());
+                        for (var line : quote.lines()) {
+                            orderedByListing.merge(line.listingId(), line.quantity(), Integer::sum);
+                        }
+                        tx.find(Cart.class, buyer.userId())
+                                .orElseThrow(() -> new BusinessException("CART_CHANGED_REPREVIEW"))
+                                .requireCoversSelectedCheckout(quote.merchantId(), orderedByListing);
+                    }
                     if (quote.delivery().method() == DeliveryMethod.PICKUP) {
                         if (!quote.delivery().pickupPointId().isBlank()) {
                             var point = tx.find(PickupPoint.class, quote.delivery().pickupPointId())
@@ -338,19 +365,11 @@ public final class CheckoutCases {
                             "RESERVED", stocktakeCandidates), -1);
                     tx.save(order, -1);
                     if (quote.fromCart()) {
-                        var cartOpt = tx.findForUpdate(Cart.class, buyer.userId());
-                        if (cartOpt.isPresent()) {
-                            var oldCart = cartOpt.get();
-                            var orderedByListing = new HashMap<String, Integer>();
-                            for (var line : quote.lines()) {
-                                orderedByListing.merge(line.listingId(), line.quantity(), Integer::sum);
-                            }
-                            var nextCart = oldCart.deductOrdered(orderedByListing);
-                            if (nextCart != oldCart) {
-                                tx.save(nextCart, oldCart.version());
-                                caseSupport.emit(tx, buyer, "CartUpdated", nextCart);
-                            }
-                        }
+                        var lockedCart = tx.findForUpdate(Cart.class, buyer.userId())
+                                .orElseThrow(() -> new BusinessException("CART_CHANGED_REPREVIEW"));
+                        var nextCart = lockedCart.deductOrdered(quote.merchantId(), orderedByListing);
+                        tx.save(nextCart, lockedCart.version());
+                        caseSupport.emit(tx, buyer, "CartUpdated", nextCart);
                     }
                     caseSupport.emit(tx, buyer,
                             quote.scene().equals("CLEARANCE") ? "ClearanceStockReserved" : "WholesaleStockReserved",

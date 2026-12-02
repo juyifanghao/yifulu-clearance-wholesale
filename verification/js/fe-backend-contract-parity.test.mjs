@@ -156,6 +156,7 @@ test("Gate A2: buyer-reachable critical error codes are covered in mini-program 
     "ORDER_NOT_ACTIVE",
     "OVER_RECEIPT",
     "EMPTY_RECEIPT",
+    "CART_CHANGED_REPREVIEW",
   ];
   const missing = requiredBuyerCodes.filter((code) => !Object.hasOwn(mpErrors.MESSAGES, code));
   assert.deepEqual(missing, [], `Missing buyer error codes in mini-program/utils/errors.js: ${missing.join(", ")}`);

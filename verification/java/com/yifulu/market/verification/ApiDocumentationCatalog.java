@@ -537,6 +537,8 @@ public final class ApiDocumentationCatalog {
         err("OUT_OF_STOCK", 409, "可售库存不足，无法完成结算预占或库存扣减", "刷新最新可售库存并提示买家下调采购数量");
         err("CHECKOUT_CHANGED_REPREVIEW", 409, "结算预览生成后商品价格、混批策略、披露版本或自提网点状态已变更",
                 "重新调用 `checkout.preview` 获取最新服务端计价并请买家二次确认");
+        err("CART_CHANGED_REPREVIEW", 409, "进货车中待结算商品已被减量、移除或取消勾选，当前结算快照已失效",
+                "重新拉取 `GET /api/cart` 同步最新选中商品，有剩余商品时重新预览并请买家确认，无剩余商品时返回进货车");
         err("REFUND_CANCEL_STATE_CONFLICT", 409, "退款单已进入渠道执行、结果未知或已完成状态，禁止取消释放预算",
                 "先通过渠道查单或对账确认真实退款结果，严禁强行取消");
         err("ACCOUNT_HAS_ACTIVE_OBLIGATIONS", 409, "账号仍存在未完结订单、未结支付/退款或进行中售后，禁止自助注销",

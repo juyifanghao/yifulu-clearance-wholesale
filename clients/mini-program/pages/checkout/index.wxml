@@ -106,6 +106,16 @@
           <text style="font-weight:700">应付合计</text>
           <text class="price">¥{{quote.totalText}}</text>
         </view>
+        <view wx:if="{{cartChangeNotice}}" class="price-diff-box">
+          <view class="price-diff-title">购物车已变更</view>
+          <view class="price-diff-desc">{{cartChangeNotice.summaryText}}</view>
+          <view wx:if="{{cartChangeNotice.changeText}}" class="price-diff-meta">
+            明细变动：{{cartChangeNotice.changeText}}
+          </view>
+          <view wx:if="{{cartChangeNotice.hasAmountDiff}}" class="price-diff-meta">
+            货款 ¥{{cartChangeNotice.prevGoodsText}} → ¥{{cartChangeNotice.nextGoodsText}} · 运费 ¥{{cartChangeNotice.prevFreightText}} → ¥{{cartChangeNotice.nextFreightText}} · 应付 ¥{{cartChangeNotice.prevTotalText}} → ¥{{cartChangeNotice.nextTotalText}}
+          </view>
+        </view>
         <view wx:if="{{priceDiffNotice}}" class="price-diff-box">
           <view class="price-diff-title">价格变动提醒</view>
           <view class="price-diff-desc">
@@ -118,6 +128,14 @@
       </block>
 
       <block wx:else="">
+        <view wx:if="{{cartChangeNotice}}" class="price-diff-box">
+          <view class="price-diff-title">购物车已变更</view>
+          <view class="price-diff-desc">{{cartChangeNotice.summaryText}}</view>
+          <view wx:if="{{cartChangeNotice.changeText}}" class="price-diff-meta">
+            明细变动：{{cartChangeNotice.changeText}}
+          </view>
+          <view class="text-link" style="margin-top:10rpx" bindtap="backCart">返回进货车调整</view>
+        </view>
         <view wx:if="{{estGoodsText}}" class="summary-row">
           <text class="muted">商品金额</text>
           <text style="font-weight:700">¥{{estGoodsText}}</text>
@@ -170,7 +188,7 @@
           <view class="muted">{{method === 'PICKUP' ? '门店自提' : '快递物流'}}</view>
         </block>
       </view>
-      <button class="primary checkout-submit-btn" bindtap="submit" loading="{{busy}}" disabled="{{busy}}">{{priceDiffNotice ? '确认新价并提交' : '提交订单'}}</button>
+      <button class="primary checkout-submit-btn" bindtap="submit" loading="{{busy}}" disabled="{{busy}}">{{cartChangeNotice ? '确认变更并提交' : (priceDiffNotice ? '确认新价并提交' : '提交订单')}}</button>
     </view>
   </block>
 </view>

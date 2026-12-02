@@ -1058,6 +1058,13 @@ export function StorefrontApp({
             fromCart={checkoutState.fromCart}
             initialOrder={checkoutState.initialOrder}
             onClose={() => setCheckoutState(null)}
+            onCartSynced={setCart}
+            onReturnToCart={(message) => {
+              setCheckoutState(null);
+              setCartOpen(true);
+              void refreshCart();
+              onNotify(message, "warning");
+            }}
             onOrderCreated={() => {
               void refreshCatalog(false);
               void refreshCart();

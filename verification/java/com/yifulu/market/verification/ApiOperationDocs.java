@@ -538,7 +538,7 @@ final class ApiOperationDocs {
                         "服务端是唯一计价权威，请求体不接受任何客户端单价字段；预览同时锁定商品 `contentVersion`、价格与自提网点版本。",
                         "选择门店自提（`PICKUP`）时必须传入目标商家当前启用中的 `pickupPointId`；选择快递（`SHIP`）时必须提供完整收货人、电话与详细地址。"),
                 List.of("ONE_MERCHANT_PER_ORDER", "ONE_SCENE_PER_ORDER", "MIXED_THRESHOLD_NOT_MET", "BELOW_MINIMUM",
-                        "INVALID_PURCHASE_STEP", "OUT_OF_STOCK", "INVALID_REQUEST"),
+                        "INVALID_PURCHASE_STEP", "OUT_OF_STOCK", "CART_CHANGED_REPREVIEW", "INVALID_REQUEST"),
                 "返回结算预览单（含锁定的行级计价依据 `pricingBreakdown`、商品与运费总额分及预览过期时间）。",
                 Map.of(
                         "selections", List.of(Map.of("listingId", "lst_ws_001", "quantity", 20)),
@@ -552,14 +552,15 @@ final class ApiOperationDocs {
     // ==================== 09 订单管理 ====================
     private static void registerF09Order() {
         cmdEx("order.place", "创建采购订单", F09 + "/采购订单",
-                "根据服务端生成的有效结算预览（`checkoutQuoteId`）正式创建交易订单，在同一数据库事务内复核商品/价格/网点版本未漂移、原子预占本地可售库存，并在 `fromCart=true` 时按成交件数精确扣减进货车（保留并发新增差额）。",
+                "根据服务端生成的有效结算预览（`checkoutQuoteId`）正式创建交易订单，在同一数据库事务内复核商品/价格/网点版本及 `fromCart=true` 时的进货车选中数量覆盖未漂移、原子预占本地可售库存，并按成交件数精确扣减进货车（保留并发新增差额）。",
                 "需要有效 Bearer 会话令牌（仅限结算预览所属买家本人）", List.of(),
                 List.of(
                         "若预览生成后卖家调整了阶梯价、混批门槛、披露内容或停用了所选自提网点，服务端将拒绝成单并返回 `409 CHECKOUT_CHANGED_REPREVIEW`，要求买家重新预览确认新价格。",
+                        "若从进货车结算（`fromCart=true`）且进货车中待结算商品被减量、移除或取消勾选，服务端将拒绝成单且不预占库存，返回 `409 CART_CHANGED_REPREVIEW` 要求客户端同步进货车并二次确认或返回进货车。",
                         "客户端绝不能提交单价覆盖服务端计价结果；成单后固化商品成交披露快照、卖家身份与初始化行级退款预算守恒池。",
                         "订单创建后进入待支付（`PENDING_PAYMENT`）状态，超时未付将由后台任务安全核实后释放预占库存。"),
-                List.of("CHECKOUT_QUOTE_EXPIRED", "CHECKOUT_CHANGED_REPREVIEW", "MERCHANT_NOT_ACTIVE",
-                        "OUT_OF_STOCK", "NOT_FOUND", "VERSION_CONFLICT"),
+                List.of("CHECKOUT_QUOTE_EXPIRED", "CHECKOUT_CHANGED_REPREVIEW", "CART_CHANGED_REPREVIEW",
+                        "MERCHANT_NOT_ACTIVE", "OUT_OF_STOCK", "NOT_FOUND", "VERSION_CONFLICT"),
                 "返回新建的买家交易订单详情（`TradeOrderResponseDTO`，金额单位均为整数分）。",
                 Map.of("checkoutQuoteId", "chk_quote_001"),
                 null);
