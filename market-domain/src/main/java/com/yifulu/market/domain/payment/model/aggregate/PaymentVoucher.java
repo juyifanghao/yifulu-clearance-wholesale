@@ -1,4 +1,5 @@
 package com.yifulu.market.domain.payment.model.aggregate;
+import com.yifulu.market.domain.payment.model.valobj.PaymentVoucherState;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.types.*;
 import java.time.Instant;
@@ -13,20 +14,36 @@ public record PaymentVoucher(String id, long version, String ownerId, String mer
         evidenceIds = List.copyOf(evidenceIds);
         BusinessException.require(!evidenceIds.isEmpty() && evidenceIds.size() <= 5, "EVIDENCE_REQUIRED");
         Checks.text(payerNote, "PAYER_NOTE", 500);
+        state = PaymentVoucherState.parse(state).name();
+    }
+    public PaymentVoucherState stateEnum() {
+        return PaymentVoucherState.parse(state);
+    }
+    public boolean isSubmitted() {
+        return stateEnum().isSubmitted();
+    }
+    public boolean isVerified() {
+        return stateEnum().isVerified();
+    }
+    public boolean isRejected() {
+        return stateEnum().isRejected();
+    }
+    public boolean isClosed() {
+        return stateEnum().isClosed();
     }
     public PaymentVoucher review(String financeUser, String ref, boolean approved) {
         BusinessException.require(!ownerId.equals(financeUser), "MAKER_CHECKER_REQUIRED");
-        BusinessException.require(
-                state.equals("SUBMITTED") || (approved && state.equals("CLOSED")), "VOUCHER_ALREADY_REVIEWED");
+        BusinessException.require(stateEnum().canReview(approved), "VOUCHER_ALREADY_REVIEWED");
         String normalizedRef = Checks.text(ref, "BANK_REFERENCE", 160);
+        PaymentVoucherState nextState = approved ? PaymentVoucherState.VERIFIED : PaymentVoucherState.REJECTED;
         return new PaymentVoucher(id, version + 1, ownerId, merchantId, paymentId, evidenceIds, payerNote,
-                approved ? "VERIFIED" : "REJECTED", financeUser, normalizedRef, submittedAt);
+                nextState.name(), financeUser, normalizedRef, submittedAt);
     }
     public PaymentVoucher close(String financeUser, String reasonRef) {
         BusinessException.require(!ownerId.equals(financeUser), "MAKER_CHECKER_REQUIRED");
-        BusinessException.require(state.equals("SUBMITTED"), "VOUCHER_ALREADY_REVIEWED");
+        BusinessException.require(isSubmitted(), "VOUCHER_ALREADY_REVIEWED");
         String normalizedRef = Checks.text(reasonRef, "BANK_REFERENCE", 160);
-        return new PaymentVoucher(id, version + 1, ownerId, merchantId, paymentId, evidenceIds, payerNote, "CLOSED",
-                financeUser, normalizedRef, submittedAt);
+        return new PaymentVoucher(id, version + 1, ownerId, merchantId, paymentId, evidenceIds, payerNote,
+                PaymentVoucherState.CLOSED.name(), financeUser, normalizedRef, submittedAt);
     }
 }

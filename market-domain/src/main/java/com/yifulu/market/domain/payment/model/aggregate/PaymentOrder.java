@@ -1,4 +1,6 @@
 package com.yifulu.market.domain.payment.model.aggregate;
+import com.yifulu.market.domain.payment.model.valobj.PaymentChannel;
+import com.yifulu.market.domain.payment.model.valobj.PaymentOrderState;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.types.*;
 import java.time.Instant;
@@ -14,7 +16,33 @@ public record PaymentOrder(String id, long version, String ownerId, String merch
         Checks.amount(amountCents);
         Checks.amount(refundedCents);
         require(amountCents > 0 && refundedCents <= amountCents, "PAYMENT_AMOUNT_INVALID");
+        channel = PaymentChannel.parse(channel).name();
+        state = PaymentOrderState.parse(state).name();
         payerOpenId = payerOpenId == null ? "" : payerOpenId.strip();
+    }
+    public PaymentChannel channelEnum() {
+        return PaymentChannel.parse(channel);
+    }
+    public PaymentOrderState stateEnum() {
+        return PaymentOrderState.parse(state);
+    }
+    public boolean isPending() {
+        return stateEnum().isPending();
+    }
+    public boolean isPaid() {
+        return stateEnum().isPaid();
+    }
+    public boolean isClosed() {
+        return stateEnum().isClosed();
+    }
+    public boolean isWechat() {
+        return channelEnum().isWechat();
+    }
+    public boolean isBank() {
+        return channelEnum().isBank();
+    }
+    public boolean isTest() {
+        return channelEnum().isTest();
     }
     public PaymentOrder(String id, long version, String ownerId, String merchantId, String orderId, String channel,
             String payeeRef, long amountCents, String state, String providerTradeNo, Instant paidAt,
@@ -30,7 +58,7 @@ public record PaymentOrder(String id, long version, String ownerId, String merch
                 refundedCents, null, null, null, "");
     }
     public PaymentOrder markVoucherSubmitted(Instant deadline) {
-        require(channel.equals("BANK") && state.equals("PENDING"), "BANK_PAYMENT_NOT_PENDING");
+        require(isBank() && isPending(), "BANK_PAYMENT_NOT_PENDING");
         Checks.notNull(deadline, "VERIFICATION_DEADLINE");
         if (verificationDeadlineAt != null)
             return this;
@@ -41,7 +69,7 @@ public record PaymentOrder(String id, long version, String ownerId, String merch
         return markPrepayRequested(requestedAt, payerOpenId);
     }
     public PaymentOrder markPrepayRequested(Instant requestedAt, String openId) {
-        require(channel.equals("WECHAT") && state.equals("PENDING"), "NOT_WECHAT_PAYMENT");
+        require(isWechat() && isPending(), "NOT_WECHAT_PAYMENT");
         Checks.notNull(requestedAt, "PREPAY_REQUESTED_AT");
         Instant effective = prepayRequestedAt != null && prepayRequestedAt.isAfter(requestedAt)
                 ? prepayRequestedAt
@@ -62,28 +90,29 @@ public record PaymentOrder(String id, long version, String ownerId, String merch
                 resolvedOpenId);
     }
     public PaymentOrder switchClosedChannelToBank() {
-        require(state.equals("CLOSED") && paidAt == null && refundedCents == 0, "NOT_BANK_PAYMENT");
-        if (channel.equals("BANK"))
+        require(isClosed() && paidAt == null && refundedCents == 0, "NOT_BANK_PAYMENT");
+        if (isBank())
             return this;
-        return new PaymentOrder(id, version + 1, ownerId, merchantId, orderId, "BANK", payeeRef, amountCents, "CLOSED",
-                null, null, 0, voucherDeadlineAt, verificationDeadlineAt, prepayRequestedAt, payerOpenId);
+        return new PaymentOrder(id, version + 1, ownerId, merchantId, orderId, PaymentChannel.BANK.name(), payeeRef,
+                amountCents, PaymentOrderState.CLOSED.name(), null, null, 0, voucherDeadlineAt, verificationDeadlineAt,
+                prepayRequestedAt, payerOpenId);
     }
     public PaymentOrder confirm(long amount, String payee, String external, Instant time) {
         require(amount == amountCents && payeeRef.equals(payee), "PAYMENT_FACT_MISMATCH");
         String normalizedExt = Checks.text(external, "PROVIDER_TRADE_NO", 160);
-        require(!state.equals("SUCCEEDED"), "PAYMENT_ALREADY_CONFIRMED");
+        require(stateEnum().acceptsConfirmation(), "PAYMENT_ALREADY_CONFIRMED");
         return new PaymentOrder(id, version + 1, ownerId, merchantId, orderId, channel, payeeRef, amountCents,
-                "SUCCEEDED", normalizedExt, time, refundedCents, voucherDeadlineAt, verificationDeadlineAt,
-                prepayRequestedAt, payerOpenId);
+                PaymentOrderState.SUCCEEDED.name(), normalizedExt, time, refundedCents, voucherDeadlineAt,
+                verificationDeadlineAt, prepayRequestedAt, payerOpenId);
     }
     public PaymentOrder close() {
-        require(state.equals("PENDING"), "PAYMENT_NOT_PENDING");
-        return new PaymentOrder(id, version + 1, ownerId, merchantId, orderId, channel, payeeRef, amountCents, "CLOSED",
-                providerTradeNo, paidAt, refundedCents, voucherDeadlineAt, verificationDeadlineAt, prepayRequestedAt,
-                payerOpenId);
+        require(isPending(), "PAYMENT_NOT_PENDING");
+        return new PaymentOrder(id, version + 1, ownerId, merchantId, orderId, channel, payeeRef, amountCents,
+                PaymentOrderState.CLOSED.name(), providerTradeNo, paidAt, refundedCents, voucherDeadlineAt,
+                verificationDeadlineAt, prepayRequestedAt, payerOpenId);
     }
     public PaymentOrder refund(long amount) {
-        require(state.equals("SUCCEEDED"), "PAYMENT_NOT_CONFIRMED");
+        require(isPaid(), "PAYMENT_NOT_CONFIRMED");
         require(amount > 0 && amount <= amountCents - refundedCents, "REFUND_AMOUNT_EXCEEDED");
         return new PaymentOrder(id, version + 1, ownerId, merchantId, orderId, channel, payeeRef, amountCents, state,
                 providerTradeNo, paidAt, refundedCents + amount, voucherDeadlineAt, verificationDeadlineAt,

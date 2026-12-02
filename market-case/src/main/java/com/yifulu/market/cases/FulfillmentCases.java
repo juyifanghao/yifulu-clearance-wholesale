@@ -5,8 +5,10 @@ import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch;
 import com.yifulu.market.domain.fulfillment.adapter.repository.ShipmentRecordingRepository;
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
 import com.yifulu.market.domain.fulfillment.model.aggregate.WechatShippingSync;
+import com.yifulu.market.domain.fulfillment.model.valobj.ShipmentState;
 import com.yifulu.market.domain.merchant.model.aggregate.Supplier;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
+import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
 import com.yifulu.market.domain.operations.model.aggregate.Records.Evidence;
 import com.yifulu.market.domain.operations.model.aggregate.Records.AuditEntry;
 import com.yifulu.market.domain.operations.model.aggregate.Records.CommandReceipt;
@@ -247,9 +249,11 @@ public final class FulfillmentCases {
             require(pickupExpiresAt != null && pickupExpiresAt.isAfter(caseSupport.now()), "INVALID_PICKUP_EXPIRY");
             hash = caseSupport.security.hash(caseSupport.security.pickupCode(id));
         }
+        // 3. 落库包裹/自提单快照并推进订单已发统计
+        ShipmentState initialState = method == DeliveryMethod.SHIP ? ShipmentState.SHIPPED : ShipmentState.READY;
         var shipment = new Shipment(id, 0, order.ownerId(), order.merchantId(), order.id(), method,
                 quantities, Map.of(), carrier, trackingNo, pickupLocation, pickupExpiresAt, hash,
-                method == DeliveryMethod.SHIP ? "SHIPPED" : "READY",
+                initialState.name(),
                 fulfillmentMode, supplierId, dispatchId, trackingSource, carrierCode, externalShipmentNo,
                 0, "", "", Map.of(), OrderShipments.settledBeforeDispatch(tx, order, quantities.keySet()));
         recording.insertShipment(shipment);
@@ -334,9 +338,8 @@ public final class FulfillmentCases {
                             0),
                             "HISTORICAL_REFUND_QUANTITY_EXCEEDED");
                     var after = tx.getForUpdate(AfterSalesCase.class, caseId);
-                    var refund = tx.get(com.yifulu.market.domain.payment.model.aggregate.RefundOrder.class,
-                            "refund_" + caseId);
-                    require(after.id().equals(refund.afterSalesId()) && refund.state().equals("SUCCEEDED")
+                    var refund = tx.get(RefundOrder.class, "refund_" + caseId);
+                    require(after.id().equals(refund.afterSalesId()) && refund.isSucceeded()
                             && order.id().equals(refund.orderId()) && order.ownerId().equals(refund.ownerId())
                             && order.merchantId().equals(refund.merchantId()), "REFUND_FACT_MISMATCH");
                     boolean documents = quantity > history.proven().getOrDefault(caseId, Map.of())
@@ -390,8 +393,7 @@ public final class FulfillmentCases {
             caseSupport.user(tx, buyer);
             var shipment = tx.get(Shipment.class, shipmentId);
             caseSupport.owner(buyer, shipment);
-            require(shipment.method() == DeliveryMethod.PICKUP
-                    && shipment.state().equals("READY")
+            require(shipment.isReadyForPickup()
                     && caseSupport.now().isBefore(shipment.pickupExpiresAt()), "PICKUP_CODE_UNAVAILABLE");
             var order = tx.get(TradeOrder.class, shipment.orderId());
             var delta = pickupQuantities(order, shipment);
@@ -453,14 +455,15 @@ public final class FulfillmentCases {
                 Shipment matched = null;
                 String cursor = null;
                 do {
-                    var page = tx.query(Shipment.class, new Repository.Query(null, merchantId, "READY", cursor, 100));
+                    var page = tx.query(Shipment.class,
+                            new Repository.Query(null, merchantId, ShipmentState.READY.name(), cursor, 100));
                     matched = findPickupByHash(tx, page, targetHash);
                     cursor = matched == null && page.size() == 100 ? page.get(page.size() - 1).id() : null;
                 } while (cursor != null);
                 if (matched == null) {
                     throw new BusinessException("INVALID_PICKUP_CODE");
                 }
-                require(matched.state().equals("READY"), "PICKUP_ALREADY_USED_OR_UNAVAILABLE");
+                require(matched.isReady(), "PICKUP_ALREADY_USED_OR_UNAVAILABLE");
                 require(caseSupport.now().isBefore(matched.pickupExpiresAt()), "PICKUP_CODE_EXPIRED");
                 var order = tx.get(TradeOrder.class, matched.orderId());
                 var delta = pickupQuantities(order, matched);
@@ -524,8 +527,7 @@ public final class FulfillmentCases {
                         var peek = tx.get(Shipment.class, command.shipmentId());
                         var order = tx.getForUpdate(TradeOrder.class, peek.orderId());
                         var old = tx.getForUpdate(Shipment.class, command.shipmentId());
-                        require(old.method() == DeliveryMethod.PICKUP && old.state().equals("READY"),
-                                "PICKUP_ALREADY_USED_OR_UNAVAILABLE");
+                        require(old.isReadyForPickup(), "PICKUP_ALREADY_USED_OR_UNAVAILABLE");
                         var delta = pickupQuantities(order, old);
                         requirePickupOrderState(order, delta);
                         var now = caseSupport.now();
