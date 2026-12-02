@@ -135,3 +135,8 @@ export const applyMockPickupDelta = (
     version: (order.version ?? 0) + 1,
   };
 };
+
+export const shouldApplyAutoTabAfterRefresh = (
+  capturedManualTabEpoch: number,
+  currentManualTabEpoch: number,
+): boolean => currentManualTabEpoch === capturedManualTabEpoch;

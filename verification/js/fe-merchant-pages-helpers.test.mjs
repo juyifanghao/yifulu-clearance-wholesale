@@ -674,3 +674,68 @@ test("shippingHelpers: exportOrders runs safely without DOM and emits expected C
     URL.revokeObjectURL = prevRevokeObjectURL;
   }
 });
+
+test("shippingHelpers: shouldApplyAutoTabAfterRefresh applies auto-tab only when user did not switch tabs during refresh", () => {
+  // Happy paths: epoch unchanged across async refresh -> auto-tab allowed
+  assert.equal(shipping.shouldApplyAutoTabAfterRefresh(0, 0), true);
+  assert.equal(shipping.shouldApplyAutoTabAfterRefresh(3, 3), true);
+
+  // Race counterexamples: user manually switched tab once or multiple times while refresh was in flight
+  assert.equal(shipping.shouldApplyAutoTabAfterRefresh(0, 1), false);
+  assert.equal(shipping.shouldApplyAutoTabAfterRefresh(2, 3), false);
+  assert.equal(shipping.shouldApplyAutoTabAfterRefresh(2, 5), false);
+  assert.equal(shipping.shouldApplyAutoTabAfterRefresh(Number.NaN, Number.NaN), false);
+
+  // B004 counterexample simulation: partial pickup handover + manual click to DONE before async refresh resolves
+  let activeTab = "WAIT";
+  let manualTabEpoch = 0;
+  const selectTabManually = (nextTab) => {
+    manualTabEpoch += 1;
+    activeTab = nextTab;
+  };
+  const applyRefreshAutoTab = (capturedEpoch, order) => {
+    if (shipping.shouldApplyAutoTabAfterRefresh(capturedEpoch, manualTabEpoch)) {
+      activeTab = order.state === "COMPLETED" ? "DONE" : shipping.tabForOrder(order);
+    }
+  };
+
+  const baseOrder = {
+    id: "ord-b004-race",
+    buyer: "赵店长",
+    merchant: "自营门店",
+    item: "工程材料",
+    mode: "wholesale",
+    amount: 200,
+    delivery: "自提",
+    state: "ACTIVE",
+    statusCode: "PARTIALLY_SHIPPED",
+    status: "部分发货",
+    createdAt: "2026-02-01 10:00",
+    lines: [{ id: "l-1", title: "角钢", quantity: 10, shipped: 4, received: 0, amount: 200 }],
+  };
+
+  // Batch 1 (4/10): handover starts -> user clicks DONE before async refresh finishes -> DONE must NOT be clobbered to PARTIAL
+  const batch1CapturedEpoch = manualTabEpoch;
+  const afterBatch1 = shipping.applyMockPickupDelta(baseOrder, { "l-1": 4 });
+  selectTabManually("DONE");
+  applyRefreshAutoTab(batch1CapturedEpoch, afterBatch1);
+  assert.equal(afterBatch1.state, "ACTIVE");
+  assert.equal(shipping.tabForOrder(afterBatch1), "PARTIAL");
+  assert.equal(activeTab, "DONE");
+
+  // Batch 1 without manual switch: auto-tab moves to PARTIAL as expected
+  const cleanPartialCapturedEpoch = manualTabEpoch;
+  applyRefreshAutoTab(cleanPartialCapturedEpoch, afterBatch1);
+  assert.equal(activeTab, "PARTIAL");
+
+  // Batch 2 (remaining 6/10) without manual switch: auto-tab moves to DONE
+  const fullyShippedBatch2 = {
+    ...afterBatch1,
+    lines: [{ ...afterBatch1.lines[0], shipped: 10 }],
+  };
+  const batch2CapturedEpoch = manualTabEpoch;
+  const afterBatch2 = shipping.applyMockPickupDelta(fullyShippedBatch2, { "l-1": 6 });
+  applyRefreshAutoTab(batch2CapturedEpoch, afterBatch2);
+  assert.equal(afterBatch2.state, "COMPLETED");
+  assert.equal(activeTab, "DONE");
+});
