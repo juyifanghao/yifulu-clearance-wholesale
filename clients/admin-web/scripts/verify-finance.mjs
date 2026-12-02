@@ -9,6 +9,10 @@ for (const name of ["dashboard-sales", "reconciliation-window"]) {
 
 execFileSync(
   process.execPath,
-  ["--test", fileURLToPath(new URL("../../../verification/js/fe-finance-merchant.test.mjs", import.meta.url))],
+  [
+    "--test",
+    fileURLToPath(new URL("../../../verification/js/fe-finance-merchant.test.mjs", import.meta.url)),
+    fileURLToPath(new URL("../../../verification/js/fe-platform-dashboard-honesty-148-149-150.test.mjs", import.meta.url)),
+  ],
   { stdio: "inherit" },
 );
