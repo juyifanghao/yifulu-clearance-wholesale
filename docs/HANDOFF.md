@@ -23,7 +23,7 @@
 python tools/build_console.py
 ```
 
-命令名和 TypeScript 载荷类型由 OpenAPI 生成：
+命令名、OpenAPI 中文契约文档和客户端载荷类型统一由以下命令生成并即时校验（内置 `check_api_docs.py` 防退化门禁；若增删路由、命令、Schema、迁移或小程序页面导致基线数量变化，需顺手执行 `python tools/generate_baseline.py --write`）：
 
 ```bash
 python tools/verify.py
@@ -153,6 +153,7 @@ Idempotency-Key: <uuid>
 ```bash
 python tools/build_console.py --skip-install
 python tools/verify.py
+python tools/generate_baseline.py --check
 node verification/js/client-verification.cjs
 python tools/http_acceptance.py --spawn
 node verification/js/live-behavioral-e2e.cjs --spawn

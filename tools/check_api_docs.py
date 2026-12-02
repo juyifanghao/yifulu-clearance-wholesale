@@ -374,11 +374,25 @@ def _resolve_status_classpath(root: Path = ROOT) -> str:
     arg_file = tmp_dir / "sources.txt"
     arg_file.write_text("\n".join('"' + s.replace("\\", "/") + '"' for s in sources), encoding="utf-8")
     subprocess.run(
-        ["javac", "--release", "17", "-encoding", "UTF-8", "-d", str(tmp_dir), "@" + str(arg_file)],
+        [
+            "javac",
+            "-J-Dfile.encoding=UTF-8",
+            "-J-Dsun.stdout.encoding=UTF-8",
+            "-J-Dsun.stderr.encoding=UTF-8",
+            "--release",
+            "17",
+            "-encoding",
+            "UTF-8",
+            "-d",
+            str(tmp_dir),
+            "@" + str(arg_file),
+        ],
         cwd=root,
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     _COMPILED_FALLBACK_CP = str(tmp_dir)
     return _COMPILED_FALLBACK_CP

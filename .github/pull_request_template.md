@@ -13,6 +13,7 @@
 - [ ] Checked parallel worktree overlap (`python tools/worktree.py overlap`) and minimized shared hotspot edits
 - [ ] If Stacked PR, base branch & merge order are explicitly declared (`Base: ...`, merge after `#...`)
 - [ ] Generated files produced only by documented generators (`python tools/verify.py` / `build_console.py`)
+- [ ] Any HTTP route, command, error code, or DTO change updated `ApiOperationDocs.java` / `ApiSchemaDocs.java`, passed `python tools/verify.py` (incl. `check_api_docs.py`), and ran `python tools/generate_baseline.py --check` (or `--write` when counts changed)
 - [ ] `docs/engineering/git-workflow.md` followed
 
 ## Slice contract

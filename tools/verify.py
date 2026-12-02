@@ -28,6 +28,13 @@ if schema.returncode:sys.exit(schema.returncode)
 generated=subprocess.run([sys.executable,str(ROOT/'tools/generate_client_contracts.py')],cwd=ROOT,text=True,encoding='utf-8',errors='replace',stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
 print(generated.stdout.strip())
 if generated.returncode:sys.exit(generated.returncode)
+docs_gate=subprocess.run([sys.executable,str(ROOT/'tools/check_api_docs.py')],cwd=ROOT,text=True,encoding='utf-8',errors='replace',stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
+(LOG/'api-docs-gate.log').write_text(docs_gate.stdout,encoding='utf-8')
+print(docs_gate.stdout.strip())
+if docs_gate.returncode:
+    if 'ModuleNotFoundError' in docs_gate.stdout:
+        print('Hint: install API doc gate dependencies via `python -m pip install -r tools/requirements.txt`',file=sys.stderr)
+    sys.exit(docs_gate.returncode)
 
 combined=[];exit_code=0;suites={}
 for suite,name in [('CoreVerification','core'),('WechatVerification','wechat'),('Round4TradeAuthVerification','round4-trade-auth')]:
