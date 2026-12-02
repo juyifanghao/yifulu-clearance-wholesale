@@ -32,9 +32,11 @@ class TxOutcomeAndReplayContractTest {
             headers.put("idempotency-key", idempotencyKey);
         }
         String rawBody = payload instanceof String s ? s : f.json.encode(payload);
-        var res = router.handle(new Request("POST", "/api/commands/" + command, Map.of(), headers, rawBody, "127.0.0.1"));
+        var res = router
+                .handle(new Request("POST", "/api/commands/" + command, Map.of(), headers, rawBody, "127.0.0.1"));
         assertEquals(expectedStatus, res.status(),
-                () -> "POST /api/commands/" + command + " unexpected body: " + new String(res.body(), StandardCharsets.UTF_8));
+                () -> "POST /api/commands/" + command + " unexpected body: "
+                        + new String(res.body(), StandardCharsets.UTF_8));
         return (Map<String, Object>) f.json.parse(new String(res.body(), StandardCharsets.UTF_8));
     }
 
@@ -308,38 +310,39 @@ class TxOutcomeAndReplayContractTest {
             @SuppressWarnings("unchecked")
             String quoteId = (String) ((Map<String, Object>) preview.get("data")).get("id");
 
-            var mode = new String[] { "NORMAL" };
-            com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork faultDb =
-                    new com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork() {
-                        @Override
-                        public <T> T transact(java.util.function.Function<com.yifulu.market.domain.shared.Repository, T> work) {
-                            if ("LOCK_TIMEOUT".equals(mode[0])) {
-                                throw new com.yifulu.market.types.DatabaseRetryableConflict(
-                                        new java.sql.SQLException("Lock wait timeout exceeded", "41000", 1205));
-                            }
-                            if ("COMMIT_LOST".equals(mode[0])) {
-                                // Simulate REAL commit succeeded in DB, then commit ACK lost!
-                                f.db.transact(work);
-                                throw new IllegalStateException("Database commit outcome unknown");
-                            }
-                            return f.db.transact(work);
-                        }
-                        @Override
-                        public <T> T readOnly(java.util.function.Function<com.yifulu.market.domain.shared.ReadRepository, T> work) {
-                            return f.db.readOnly(work);
-                        }
-                        @Override
-                        public <T> T readCatalog(java.util.function.Function<com.yifulu.market.domain.catalog.adapter.repository.CatalogReadRepository, T> work) {
-                            return f.db.readCatalog(work);
-                        }
-                        @Override
-                        public boolean healthy() {
-                            return true;
-                        }
-                        @Override
-                        public void close() {
-                        }
-                    };
+            var mode = new String[]{"NORMAL"};
+            com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork faultDb = new com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork() {
+                @Override
+                public <T> T transact(java.util.function.Function<com.yifulu.market.domain.shared.Repository, T> work) {
+                    if ("LOCK_TIMEOUT".equals(mode[0])) {
+                        throw new com.yifulu.market.types.DatabaseRetryableConflict(
+                                new java.sql.SQLException("Lock wait timeout exceeded", "41000", 1205));
+                    }
+                    if ("COMMIT_LOST".equals(mode[0])) {
+                        // Simulate REAL commit succeeded in DB, then commit ACK lost!
+                        f.db.transact(work);
+                        throw new IllegalStateException("Database commit outcome unknown");
+                    }
+                    return f.db.transact(work);
+                }
+                @Override
+                public <T> T readOnly(
+                        java.util.function.Function<com.yifulu.market.domain.shared.ReadRepository, T> work) {
+                    return f.db.readOnly(work);
+                }
+                @Override
+                public <T> T readCatalog(
+                        java.util.function.Function<com.yifulu.market.domain.catalog.adapter.repository.CatalogReadRepository, T> work) {
+                    return f.db.readCatalog(work);
+                }
+                @Override
+                public boolean healthy() {
+                    return true;
+                }
+                @Override
+                public void close() {
+                }
+            };
             var faultFixture = new CoreVerification.Fixture(faultDb, Settings.local());
             var faultRouter = routerOf(faultFixture);
 
