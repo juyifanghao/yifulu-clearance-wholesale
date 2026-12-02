@@ -150,7 +150,8 @@ class ReceiptRecoveryAuthorizationTest {
             db.verify(() -> {
                 var response = router.handle(request);
                 assertEquals(status, response.status());
-                assertEquals(Map.of("requestId", "receipt-http", "code", code, "message", code),
+                assertEquals(
+                        Map.of("requestId", "receipt-http", "code", code, "message", code, "txOutcome", "UNKNOWN"),
                         f.json.parse(new String(response.body(), StandardCharsets.UTF_8)));
                 return null;
             }, () -> {

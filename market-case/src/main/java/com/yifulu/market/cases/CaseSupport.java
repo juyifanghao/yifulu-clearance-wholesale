@@ -16,6 +16,101 @@ import java.util.function.*;
 import static com.yifulu.market.types.BusinessException.require;
 /** 用例工作单元：授权复核 -> 幂等回执 -> 领域操作 -> 审计/事件 -> 一次提交。 */
 public final class CaseSupport {
+    public enum TxOutcome {
+        COMMITTED, REJECTED, UNKNOWN
+    }
+
+    public record CommandExecutionOutcome(TxOutcome txOutcome, boolean replayed) {
+        public static final CommandExecutionOutcome UNKNOWN_OUTCOME = new CommandExecutionOutcome(TxOutcome.UNKNOWN,
+                false);
+        public static final CommandExecutionOutcome REJECTED_OUTCOME = new CommandExecutionOutcome(TxOutcome.REJECTED,
+                false);
+
+        public static CommandExecutionOutcome committed(boolean replayed) {
+            return new CommandExecutionOutcome(TxOutcome.COMMITTED, replayed);
+        }
+    }
+
+    public static final class CommandOutcomeScope implements AutoCloseable {
+        private final CommandOutcomeScope previous;
+        private CommandExecutionOutcome outcome = CommandExecutionOutcome.UNKNOWN_OUTCOME;
+
+        private CommandOutcomeScope(CommandOutcomeScope previous) {
+            this.previous = previous;
+        }
+
+        public CommandExecutionOutcome outcome() {
+            return outcome;
+        }
+
+        void record(CommandExecutionOutcome next) {
+            if (next != null) {
+                this.outcome = next;
+            }
+        }
+
+        @Override
+        public void close() {
+            if (previous == null) {
+                CURRENT_OUTCOME.remove();
+            } else {
+                CURRENT_OUTCOME.set(previous);
+            }
+        }
+    }
+
+    private static final ThreadLocal<CommandOutcomeScope> CURRENT_OUTCOME = new ThreadLocal<>();
+
+    private static final Set<String> NON_DEFINITE_ERROR_CODES = Set.of(
+            "DATABASE_RETRYABLE_CONFLICT",
+            "DATABASE_CONSTRAINT_CONFLICT",
+            "VERSION_CONFLICT",
+            "UNIQUE_CLAIM_CONFLICT",
+            "IDEMPOTENCY_CONFLICT",
+            "IDEMPOTENCY_TYPE_CONFLICT",
+            "PAYMENT_RESULT_UNKNOWN",
+            "WAYBILL_OUTCOME_UNKNOWN",
+            "WECHAT_REFUND_STATE_UNKNOWN",
+            "INTERNAL_ERROR",
+            "RATE_LIMITED",
+            "UNAUTHORIZED",
+            "REQUEST_TIMEOUT",
+            "FORBIDDEN",
+            "ACCOUNT_DISABLED",
+            "SUPPLIER_DISABLED",
+            "MAKER_CHECKER_REQUIRED",
+            "SELF_APPROVAL_FORBIDDEN",
+            "SELF_ARBITRATION_FORBIDDEN",
+            "SELF_DISABLE_FORBIDDEN",
+            "NOT_FOUND");
+
+    public static CommandOutcomeScope openCommandOutcomeScope() {
+        var next = new CommandOutcomeScope(CURRENT_OUTCOME.get());
+        CURRENT_OUTCOME.set(next);
+        return next;
+    }
+
+    public void recordCommandOutcome(CommandExecutionOutcome outcome) {
+        var scope = CURRENT_OUTCOME.get();
+        if (scope != null) {
+            scope.record(outcome);
+        }
+    }
+
+    public static boolean isDefiniteActionRejection(BusinessException ex) {
+        if (ex == null || ex instanceof DatabaseRetryableConflict) {
+            return false;
+        }
+        String code = ex.code();
+        if (code == null || code.isBlank()) {
+            return false;
+        }
+        if (NON_DEFINITE_ERROR_CODES.contains(code)) {
+            return false;
+        }
+        return !code.startsWith("WECHAT_HTTP_");
+    }
+
     public final UnitOfWork uow;
     public final Codec codec;
     public final SecurityPort security;
@@ -141,20 +236,30 @@ public final class CaseSupport {
             Consumer<ReadRepository> authenticate, Consumer<ReadRepository> guard, Function<Repository, T> action,
             BiConsumer<ReadRepository, T> receiptGuard, String auditKey) {
         boolean[] mayRecover = {false};
+        boolean[] enteredAction = {false};
+        boolean[] replayedFlag = {false};
         try {
-            return uow.transact(tx -> {
+            T value = uow.transact(tx -> {
                 mayRecover[0] = false;
+                enteredAction[0] = false;
+                replayedFlag[0] = false;
                 authenticate.accept(tx);
                 var prior = tx.find(CommandReceipt.class, receipt.id());
-                if (prior.isPresent())
-                    return authorizedReplay(tx, prior.get(), receipt, type, guard, receiptGuard);
+                if (prior.isPresent()) {
+                    T replayed = authorizedReplay(tx, prior.get(), receipt, type, guard, receiptGuard);
+                    replayedFlag[0] = true;
+                    return replayed;
+                }
                 // A concurrent decision may change the execution guard before it is evaluated.
                 // Only an independently authorized, committed receipt can recover that failure.
                 mayRecover[0] = receiptGuard != null;
                 guard.accept(tx);
                 mayRecover[0] = true;
+                enteredAction[0] = true;
                 return executeAndRecord(tx, actor, command, auditKey, receipt, type, action);
             });
+            recordCommandOutcome(CommandExecutionOutcome.committed(replayedFlag[0]));
+            return value;
         } catch (BusinessException ex) {
             if (mayRecover[0] && !ex.code().equals("IDEMPOTENCY_CONFLICT")
                     && !ex.code().equals("IDEMPOTENCY_TYPE_CONFLICT")) {
@@ -163,19 +268,29 @@ public final class CaseSupport {
                         authenticate.accept(tx);
                         return authorizedReplay(tx, prior, receipt, type, guard, receiptGuard);
                     }));
-                    if (committed.isPresent())
+                    if (committed.isPresent()) {
+                        recordCommandOutcome(CommandExecutionOutcome.committed(true));
                         return committed.get();
+                    }
                 } catch (RuntimeException recoveryFailure) {
-                    if (!(ex instanceof DatabaseRetryableConflict) || ex == recoveryFailure)
+                    if (!(ex instanceof DatabaseRetryableConflict) || ex == recoveryFailure) {
+                        recordCommandOutcome(CommandExecutionOutcome.UNKNOWN_OUTCOME);
                         throw recoveryFailure;
+                    }
                     // A committed receipt still requires current authorization and a matching fingerprint.
                     if (recoveryFailure instanceof BusinessException
                             && !(recoveryFailure instanceof DatabaseRetryableConflict)) {
                         recoveryFailure.addSuppressed(ex);
+                        recordCommandOutcome(CommandExecutionOutcome.UNKNOWN_OUTCOME);
                         throw recoveryFailure;
                     }
                     ex.addSuppressed(recoveryFailure);
                 }
+            }
+            if (enteredAction[0] && isDefiniteActionRejection(ex)) {
+                recordCommandOutcome(CommandExecutionOutcome.REJECTED_OUTCOME);
+            } else {
+                recordCommandOutcome(CommandExecutionOutcome.UNKNOWN_OUTCOME);
             }
             throw ex;
         }

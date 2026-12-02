@@ -102,22 +102,7 @@ public final class CartCases {
             tx.save(next, version);
             caseSupport.emit(tx, buyer, "CartUpdated", next);
             return next;
-        }, (tx, committed) -> {
-            caseSupport.owner(buyer, committed);
-            if (command.quantity() > 0 && !Boolean.FALSE.equals(command.selected())) {
-                caseSupport.requireSceneEnabled("WHOLESALE");
-                var targetListing = tx.find(Listing.class, command.listingId());
-                if (targetListing.isPresent()) {
-                    caseSupport.requireSellerTypeAllowed(
-                            tx.get(Merchant.class, targetListing.get().merchantId()).sellerType());
-                    var targetOffer = tx.find(WholesaleOffer.class, targetListing.get().targetId());
-                    if (targetOffer.isPresent()) {
-                        caseSupport.requireCategory(tx, targetOffer.get().category(), "WHOLESALE");
-                        requireActiveDropshipSupplier(tx, targetOffer.get());
-                    }
-                }
-            }
-        });
+        }, (tx, committed) -> caseSupport.owner(buyer, committed));
     }
 
     public Cart batchCart(Actor buyer, String key, ScalarRequests.CartBatchChange command) {
@@ -201,28 +186,7 @@ public final class CartCases {
             tx.save(next, oldVersion);
             caseSupport.emit(tx, buyer, "CartUpdated", next);
             return next;
-        }, (tx, committed) -> {
-            caseSupport.owner(buyer, committed);
-            if (command.items() != null) {
-                for (var mutation : command.items()) {
-                    boolean removing = mutation.quantity() != null && mutation.quantity() == 0;
-                    boolean unselecting = Boolean.FALSE.equals(mutation.selected()) && mutation.delta() == null;
-                    if (!removing && !unselecting) {
-                        caseSupport.requireSceneEnabled("WHOLESALE");
-                        var targetListing = tx.find(Listing.class, mutation.listingId());
-                        if (targetListing.isPresent()) {
-                            caseSupport.requireSellerTypeAllowed(
-                                    tx.get(Merchant.class, targetListing.get().merchantId()).sellerType());
-                            var targetOffer = tx.find(WholesaleOffer.class, targetListing.get().targetId());
-                            if (targetOffer.isPresent()) {
-                                caseSupport.requireCategory(tx, targetOffer.get().category(), "WHOLESALE");
-                                requireActiveDropshipSupplier(tx, targetOffer.get());
-                            }
-                        }
-                    }
-                }
-            }
-        });
+        }, (tx, committed) -> caseSupport.owner(buyer, committed));
     }
 
     private void validateOfferQuantity(Repository tx, WholesaleOffer offer, int quantity) {

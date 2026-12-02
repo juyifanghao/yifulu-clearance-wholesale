@@ -76,7 +76,12 @@ class SpecialRouteContractTest {
     private Object data(Response r) {
         var envelope = (Map<?, ?>) f.json.parse(new String(r.body(), StandardCharsets.UTF_8));
         assertEquals(200, r.status(), () -> String.valueOf(envelope.get("code")));
-        assertEquals(Set.of("requestId", "data"), envelope.keySet());
+        if (envelope.containsKey("txOutcome")) {
+            assertEquals(Set.of("requestId", "txOutcome", "replayed", "data"), envelope.keySet());
+            assertEquals("COMMITTED", envelope.get("txOutcome"));
+        } else {
+            assertEquals(Set.of("requestId", "data"), envelope.keySet());
+        }
         return envelope.get("data");
     }
     private Map<?, ?> fields(Response r) {

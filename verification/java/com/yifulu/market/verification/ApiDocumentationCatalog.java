@@ -387,6 +387,23 @@ public final class ApiDocumentationCatalog {
         return schema;
     }
 
+    public static Map<String, Object> commandErrorEnvelopeSchema() {
+        var props = new LinkedHashMap<String, Object>();
+        props.put("requestId", Map.of("type", "string", "description", "服务端分配的请求追踪 ID（排查日志与客服核对凭据）"));
+        props.put("code", Map.of("type", "string", "description", "稳定的机器可读业务错误码（如 UNAUTHORIZED、VERSION_CONFLICT）"));
+        props.put("message", Map.of("type", "string", "description", "与错误码一致的简要标识；前端按本地错误字典映射展示文案"));
+        props.put("txOutcome", Map.of(
+                "type", "string",
+                "enum", List.of("REJECTED", "UNKNOWN"),
+                "description", "写命令失败时的服务端权威事务结论：REJECTED 表示业务明确拒收且未落库；UNKNOWN 表示事务结果待核实（需保留幂等键查单或受控重试）"));
+        var schema = new LinkedHashMap<String, Object>();
+        schema.put("type", "object");
+        schema.put("additionalProperties", false);
+        schema.put("required", List.of("requestId", "code", "message", "txOutcome"));
+        schema.put("properties", props);
+        return schema;
+    }
+
     public static void validateCompletenessAndNoStaleEntries(
             Set<String> exportedOperationKeys,
             Set<String> exportedObjectSchemas,

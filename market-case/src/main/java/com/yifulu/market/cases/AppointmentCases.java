@@ -73,21 +73,7 @@ public final class AppointmentCases {
                     caseSupport.emit(tx, buyer, "ViewingAppointmentRequested", appointment);
                     return appointment;
                 },
-                (tx, committed) -> {
-                    caseSupport.owner(buyer, committed);
-                    caseSupport.requireSceneEnabled("CLEARANCE");
-                    caseSupport.requireSellerTypeAllowed(tx.get(Merchant.class, committed.merchantId()).sellerType());
-                    var committedLot = tx.find(ClearanceLot.class, committed.lotId());
-                    if (committedLot.isPresent()) {
-                        caseSupport.requireCategory(tx, committedLot.get().category(), "CLEARANCE");
-                        if (committedLot.get().fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP) {
-                            var supplier = tx.find(Supplier.class, committedLot.get().supplierId())
-                                    .orElseThrow(() -> new BusinessException("SUPPLIER_DISABLED"));
-                            require(supplier.merchantId().equals(committedLot.get().merchantId()) && supplier.active(),
-                                    "SUPPLIER_DISABLED");
-                        }
-                    }
-                });
+                (tx, committed) -> caseSupport.owner(buyer, committed));
     }
 
     public Appointment appointmentReply(Actor merchantOperator, String key, ScalarRequests.AppointmentReply command) {
@@ -99,16 +85,11 @@ public final class AppointmentCases {
                 Appointment.class,
                 tx -> {
                     var existing = tx.get(Appointment.class, command.appointmentId());
-                    var merchant = caseSupport.merchantAny(
+                    caseSupport.merchantAny(
                             tx,
                             merchantOperator,
                             existing.merchantId(),
                             Set.of("merchant.quote.reply", "merchant.clearance.edit"));
-                    caseSupport.requireSceneEnabled("CLEARANCE");
-                    caseSupport.requireSellerTypeAllowed(merchant.sellerType());
-                    if (command.accept()) {
-                        require(merchant.state().equals("ACTIVE"), "MERCHANT_NOT_ACTIVE");
-                    }
                 },
                 tx -> {
                     caseSupport.requireSceneEnabled("CLEARANCE");
@@ -122,7 +103,12 @@ public final class AppointmentCases {
                     tx.save(appointment, old.version());
                     caseSupport.emit(tx, merchantOperator, "ViewingAppointmentReplied", appointment);
                     return appointment;
-                });
+                },
+                (tx, committed) -> caseSupport.merchantAny(
+                        tx,
+                        merchantOperator,
+                        committed.merchantId(),
+                        Set.of("merchant.quote.reply", "merchant.clearance.edit")));
     }
 
     public Appointment cancelAppointment(Actor actor, String key, ScalarRequests.AppointmentId command) {

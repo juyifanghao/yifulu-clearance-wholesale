@@ -133,7 +133,7 @@ public final class InvoiceCases {
             }
             caseSupport.emit(tx, buyer, "InvoiceRequested", saved);
             return saved;
-        });
+        }, (tx, committed) -> caseSupport.owner(buyer, committed));
     }
 
     public InvoiceRequest issue(Actor invoiceIssuer, String key, ScalarRequests.InvoiceIssue command) {

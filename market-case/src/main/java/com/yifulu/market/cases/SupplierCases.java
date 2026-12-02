@@ -72,17 +72,8 @@ public final class SupplierCases {
                 Supplier.class,
                 tx -> {
                     var existingSupplier = tx.get(Supplier.class, command.supplierId());
-                    var merchant = caseSupport.merchant(
+                    caseSupport.merchant(
                             tx, actor, existingSupplier.merchantId(), "merchant.staff.manage");
-                    var requestedMembers = new TreeSet<String>();
-                    if (command.memberUserIds() != null) {
-                        for (String uid : command.memberUserIds()) {
-                            requestedMembers.add(Checks.text(uid, "USER_ID", 80));
-                        }
-                    }
-                    if (!existingSupplier.memberUserIds().containsAll(requestedMembers)) {
-                        require(merchant.state().equals("ACTIVE"), "MERCHANT_NOT_ACTIVE");
-                    }
                 },
                 tx -> {
                     var old = tx.get(Supplier.class, command.supplierId());
@@ -107,7 +98,8 @@ public final class SupplierCases {
                     tx.save(next, old.version());
                     caseSupport.emit(tx, actor, "SupplierMembersChanged", next);
                     return next;
-                });
+                },
+                (tx, committed) -> caseSupport.merchant(tx, actor, committed.merchantId(), "merchant.staff.manage"));
     }
 
     public Supplier revokeApiKey(Actor actor, String key, ScalarRequests.SupplierId command) {

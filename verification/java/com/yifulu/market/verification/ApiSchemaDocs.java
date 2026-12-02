@@ -335,6 +335,9 @@ final class ApiSchemaDocs {
         f("pickupPointId", "商家线下门店自提网点唯一 ID。");
         f("roleId", "平台或商家自定义/预设角色定义唯一 ID。");
         f("requestId", "服务端为每次 HTTP 请求生成的全局唯一追踪 ID，可用于日志检索与排障。");
+        f("txOutcome",
+                "服务端权威事务结果：COMMITTED（已原子提交或命中已提交幂等回执）、REJECTED（事务明确业务拒收且未落库）、UNKNOWN（结果未知，客户端必须保留原幂等键并查单或受控重试）。");
+        f("replayed", "是否为同一幂等键命中历史已提交回执的幂等重放响应（true 表示重放，false 表示本次新提交）。");
         f("requestKey", "写命令审计日志中记录的幂等键标识或外部业务单号摘要。");
 
         // 2. 金额与计价字段（全部明确注明：人民币整数分）

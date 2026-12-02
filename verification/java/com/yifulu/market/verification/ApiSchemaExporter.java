@@ -217,6 +217,46 @@ public final class ApiSchemaExporter {
         return res;
     }
 
+    @SuppressWarnings("unchecked")
+    static Map<String, Object> commandResponse(Object dataSchema) {
+        Object documentedData = dataSchema;
+        if (dataSchema instanceof Map<?, ?> dataMap && !dataMap.isEmpty()) {
+            var enriched = ApiDocumentationCatalog.enrichSchemaProperties(
+                    "InlineData", new LinkedHashMap<>((Map<String, Object>) dataMap));
+            documentedData = ApiDocumentationCatalog.attachDocAndNullability(
+                    enriched, ApiDocumentationCatalog.fieldDescription("InlineEnvelope", "data"), false);
+        }
+        var envelopeProps = new LinkedHashMap<String, Object>();
+        envelopeProps.put("requestId", Map.of(
+                "type", "string",
+                "description", ApiDocumentationCatalog.fieldDescription("InlineEnvelope", "requestId")));
+        envelopeProps.put("txOutcome", Map.of(
+                "type", "string",
+                "enum", List.of("COMMITTED", "REJECTED", "UNKNOWN"),
+                "description", ApiDocumentationCatalog.fieldDescription("InlineEnvelope", "txOutcome")));
+        envelopeProps.put("replayed", Map.of(
+                "type", "boolean",
+                "description", ApiDocumentationCatalog.fieldDescription("InlineEnvelope", "replayed")));
+        envelopeProps.put("data", documentedData);
+
+        var envelopeSchema = new LinkedHashMap<String, Object>();
+        envelopeSchema.put("type", "object");
+        envelopeSchema.put("additionalProperties", false);
+        envelopeSchema.put("required", List.of("requestId", "txOutcome", "replayed", "data"));
+        envelopeSchema.put("properties", envelopeProps);
+
+        var res = new LinkedHashMap<String, Object>();
+        res.put("200", Map.of(
+                "description", "写命令提交或幂等重放成功，服务端返回权威 `txOutcome=COMMITTED` 与受控业务载荷 `data`",
+                "content", Map.of("application/json", Map.of("schema", envelopeSchema))));
+        res.put("default", Map.of(
+                "description",
+                "写命令被拒收或状态待核实（401/403/404/409/422/429/503/500）；通过 `code`、`requestId` 与服务端权威 `txOutcome`（REJECTED|UNKNOWN）决策恢复",
+                "content",
+                Map.of("application/json", Map.of("schema", ApiDocumentationCatalog.commandErrorEnvelopeSchema()))));
+        return res;
+    }
+
     static Map<String, Object> param(String name, String in, boolean required, Map<String, Object> paramSchema) {
         return param(null, name, in, required, paramSchema);
     }
@@ -235,7 +275,6 @@ public final class ApiSchemaExporter {
         }
         return m;
     }
-
     static Map<String, Object> operation(Object input, boolean idem) {
         var op = new LinkedHashMap<String, Object>();
         op.put("responses", response(Map.of()));
@@ -328,6 +367,12 @@ public final class ApiSchemaExporter {
                             var mediaCopy = new LinkedHashMap<String, Object>((Map<String, Object>) jsonMedia);
                             var envEx = new LinkedHashMap<String, Object>();
                             envEx.put("requestId", "req_20261130_example");
+                            if (mediaCopy.get("schema") instanceof Map<?, ?> envSchema
+                                    && envSchema.get("properties") instanceof Map<?, ?> envProps
+                                    && envProps.containsKey("txOutcome")) {
+                                envEx.put("txOutcome", "COMMITTED");
+                                envEx.put("replayed", false);
+                            }
                             envEx.put("data", doc.responseExample());
                             mediaCopy.put("example", envEx);
                             contentCopy.put("application/json", mediaCopy);
@@ -370,7 +415,8 @@ public final class ApiSchemaExporter {
                 var input = schema(type, "Commands" + spec.publishedName());
                 var op = operation(input, true);
                 var variants = spec.responseTypes().stream().map(ApiSchemaExporter::responseModel).toList();
-                op.put("responses", response(variants.size() == 1 ? variants.get(0) : Map.of("oneOf", variants)));
+                op.put("responses",
+                        commandResponse(variants.size() == 1 ? variants.get(0) : Map.of("oneOf", variants)));
                 op.put("x-access", spec.access());
                 op.put("operationId", name.replace('.', '_'));
                 paths.put("/api/commands/" + name, new LinkedHashMap<>(Map.of("post", op)));
@@ -527,7 +573,10 @@ public final class ApiSchemaExporter {
             if (endpoint == com.yifulu.market.trigger.SpecialContract.CLOSE) {
                 continue;
             }
-            var responses = new LinkedHashMap<>(response(data));
+            boolean isCommandWrite = "POST".equals(endpoint.method)
+                    && ("/api/wechat/refund-abnormal-resolve".equals(endpoint.path)
+                            || "/api/waybills/issue".equals(endpoint.path));
+            var responses = new LinkedHashMap<>(isCommandWrite ? commandResponse(data) : response(data));
             if (endpoint == com.yifulu.market.trigger.SpecialContract.HEALTH)
                 responses.put("503", responses.get("200"));
             if (endpoint == com.yifulu.market.trigger.SpecialContract.REPORT) {
