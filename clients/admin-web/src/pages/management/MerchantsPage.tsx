@@ -1,9 +1,11 @@
+import { type AccessContext, ANONYMOUS_ACCESS, hasPermission } from "../../domain/accessControl";
 import { useEffect, useState, type FormEvent } from "react";
 import { api } from "../../services/api";
 import type { Merchant, SearchSeed, SellerType, ToastMessage } from "../../types";
 import {
-  Drawer, EvidenceImage, PresetReasonPills, SellerTypeRadioGroup,
+  Drawer, PresetReasonPills, SellerTypeRadioGroup,
 } from "../../components/Overlays";
+import { EvidenceImage } from "../../components/EvidenceImage";
 import {
   Avatar, CopyId, EmptyState, Icon, PageTitle, SellerTypeBadge,
   StatusBadge, compactMoney, formatCategories, money, sellerTypeFullLabel,
@@ -17,7 +19,7 @@ import {
 
 export function MerchantsPage({
   merchants,
-  permissions,
+  access = ANONYMOUS_ACCESS,
   liveUserId,
   memberMerchantIds = [],
   searchSeed,
@@ -28,7 +30,7 @@ export function MerchantsPage({
   onNotify,
 }: {
   merchants: Merchant[];
-  permissions?: string[];
+  access?: AccessContext;
   liveUserId?: string;
   memberMerchantIds?: string[];
   searchSeed?: SearchSeed | null;
@@ -83,7 +85,7 @@ export function MerchantsPage({
   }, [searchSeed]);
 
   const canReviewMerchant =
-    !permissions || permissions.includes("platform.merchant.review");
+    hasPermission(access, "platform.merchant.review");
 
   const isSelfMerchant = (merchant: Merchant) =>
     Boolean(

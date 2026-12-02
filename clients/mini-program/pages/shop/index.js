@@ -1,7 +1,12 @@
 const ui = require("../../utils/ui");
+const {
+  createCatalogListHandlers,
+  loadCatalogPage,
+} = require("../../utils/catalogPager");
 const { api, run } = ui;
 
 Page({
+  ...createCatalogListHandlers("reload"),
   data: {
     merchantId: "",
     shop: null,
@@ -29,21 +34,6 @@ Page({
   onShow() {
     ui.refreshCartBadge();
   },
-  onPullDownRefresh() {
-    this.reload().then(() => {
-      if (typeof wx.stopPullDownRefresh === "function") wx.stopPullDownRefresh();
-    });
-  },
-  onReachBottom() {
-    if (this.data.cursor) this.more();
-  },
-  applyView(rawList, extra) {
-    const items = ui.filterAndSortListings(rawList, {
-      sortBy: this.data.sortBy,
-      onlyInStock: this.data.onlyInStock,
-    });
-    this.setData(Object.assign({ rawItems: rawList, items }, extra || {}));
-  },
   pickScene(e) {
     this.setData({
       scene: e.currentTarget.dataset.scene || "",
@@ -52,26 +42,6 @@ Page({
       cursor: "",
     });
     return this.load("");
-  },
-  resetSort() {
-    if (this.data.sortBy === "DEFAULT") return;
-    this.setData({ sortBy: "DEFAULT" });
-    this.applyView(this.data.rawItems);
-  },
-  togglePriceSort() {
-    const next =
-      this.data.sortBy === "PRICE_ASC" ? "PRICE_DESC" : "PRICE_ASC";
-    this.setData({ sortBy: next });
-    this.applyView(this.data.rawItems);
-  },
-  toggleInStock() {
-    const next = !this.data.onlyInStock;
-    this.setData({ onlyInStock: next });
-    const items = ui.filterAndSortListings(this.data.rawItems, {
-      sortBy: this.data.sortBy,
-      onlyInStock: next,
-    });
-    this.setData({ items });
   },
   reload() {
     this.setData({
@@ -82,9 +52,6 @@ Page({
       loaded: false,
     });
     return this.load("");
-  },
-  more() {
-    return this.load(this.data.cursor);
   },
   load(cursor) {
     return run(this, async () => {
@@ -113,25 +80,12 @@ Page({
           wx.setNavigationBarTitle({ title: shop.shopName });
         }
       }
-      const p = await api.request(
-        "/api/catalog?" +
-          ui.query({
-            merchantId: this.data.merchantId,
-            scene: this.data.scene,
-            cursor,
-          }),
-      );
-      const nextRaw = (cursor ? this.data.rawItems : []).concat(
-        (p.items || []).map((x) => ui.decorateListing(x, this.data.names)),
-      );
-      this.applyView(nextRaw, {
-        cursor: p.nextCursor || "",
-        loaded: true,
+      await loadCatalogPage(this, {
+        merchantId: this.data.merchantId,
+        scene: this.data.scene,
+        cursor,
       });
     });
-  },
-  quickAction(e) {
-    return ui.quickAddToCart(this, e);
   },
   call() {
     const phone = this.data.shop && this.data.shop.servicePhone;
@@ -144,12 +98,6 @@ Page({
     if (phone && typeof wx.makePhoneCall === "function") {
       wx.makePhoneCall({ phoneNumber: phone });
     }
-  },
-  openDetail(e) {
-    ui.go(
-      "/pages/detail/index?id=" +
-        encodeURIComponent(e.currentTarget.dataset.id),
-    );
   },
   openShop() {
     /* 已在当前店铺主页，不重复压栈跳转。 */

@@ -1,0 +1,31 @@
+# Default owner for the repository.
+* @ProfessorZJH
+
+# High-contention shared surfaces & irreversible boundaries: require owner review.
+/market-domain/ @ProfessorZJH
+/market-trigger/src/main/java/com/yifulu/market/trigger/ApiRouter.java @ProfessorZJH
+/market-trigger/src/main/java/com/yifulu/market/trigger/CommandCatalog.java @ProfessorZJH
+/market-case/src/main/java/com/yifulu/market/cases/Commands.java @ProfessorZJH
+/market-case/src/main/java/com/yifulu/market/cases/ReadView.java @ProfessorZJH
+/market-case/src/main/java/com/yifulu/market/cases/ReadAccessPolicy.java @ProfessorZJH
+/market-case/src/main/java/com/yifulu/market/cases/CaseSupport.java @ProfessorZJH
+/clients/admin-web/src/domain/ @ProfessorZJH
+/docs/api/openapi.json @ProfessorZJH
+/docs/api/command-registry.json @ProfessorZJH
+/docs/api/baseline.json @ProfessorZJH
+/clients/admin-web/src/generated/ @ProfessorZJH
+/clients/mini-program/generated/ @ProfessorZJH
+/tools/legacy-operator/contracts.js @ProfessorZJH
+/db/migration/ @ProfessorZJH
+/market-app/src/main/flyway/ @ProfessorZJH
+/verification/java/com/yifulu/market/verification/CoreVerification.java @ProfessorZJH
+/verification/js/client-verification.cjs @ProfessorZJH
+/verification/js/live-behavioral-e2e.cjs @ProfessorZJH
+
+# CI, Git hooks, worktree tooling, and collaboration workflow rules.
+/.github/ @ProfessorZJH
+/.githooks/ @ProfessorZJH
+/tools/git_policy.py @ProfessorZJH
+/tools/worktree.py @ProfessorZJH
+/docs/engineering/git-workflow.md @ProfessorZJH
+/AGENTS.md @ProfessorZJH

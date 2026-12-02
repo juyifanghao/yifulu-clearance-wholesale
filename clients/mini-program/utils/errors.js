@@ -1,5 +1,15 @@
 /* 服务端错误码 -> 买家可读中文提示。错误码与 requestId 仅保留在 error.ref 供诊断校验。 */
-const MESSAGES = {
+const MESSAGES = Object.freeze(Object.assign(Object.create(null), {
+  INVALID_LOGIN: "请正确填写登录账号",
+  LOGIN_ALREADY_EXISTS: "该账号已被注册，请直接登录或更换用户名",
+  PAYMENT_ALREADY_CONFIRMED: "该笔款项已确认到账",
+  INVALID_FILE_ENCODING: "图片文件无法解析，请重新选择本地 PNG/JPG 图片",
+  INVALID_INVOICE_TITLE: "请正确填写发票抬头名称",
+  MIXED_UNIT_MISMATCH: "按件数混批的商品计价单位必须一致",
+  HISTORICAL_REFUND_QUANTITY_EXCEEDED: "本次数量超过剩余可核实件数，请刷新订单和包裹。",
+  RESERVATION_NOT_ACTIVE: "订单库存锁定已释放或已变更，请刷新后核实",
+  TEST_CHANNEL_DISABLED: "当前环境未启用 TEST 演示支付通道",
+  DUPLICATE_KEY: "请求正在处理或已提交，请勿重复操作",
   UNAUTHORIZED: "登录已失效，请重新登录",
   LOGIN_REQUIRED: "请先登录后再操作",
   INVALID_CREDENTIALS: "账号或密码错误",
@@ -97,6 +107,7 @@ const MESSAGES = {
   INVALID_TRACKING: "请填写有效的退货快递运单号",
   INVALID_TRACKING_NO: "请填写有效的退货快递运单号",
   DISPUTE_WINDOW_EXPIRED: "已超过售后平台介入申诉时限",
+  RETURN_SHIPMENT_WINDOW_EXPIRED: "退货重寄期限已过，无法继续登记运单，请刷新查看当前售后状态",
   REFUND_QUANTITY_EXCEEDED: "申请售后数量超过剩余可退数量",
   REFUND_AMOUNT_EXCEEDED: "申请退款金额超过订单剩余可退额度",
   NON_DIVISIBLE_LINE_AFTERSALES_IN_PROGRESS: "该议价商品已有进行中的售后，请待办结或撤回后再申请",
@@ -109,6 +120,7 @@ const MESSAGES = {
   FREIGHT_REFUND_REQUIRES_FULL_UNSHIPPED_ORDER: "仅整单未发货且全量退款时可一并退回运费",
   FREIGHT_ALREADY_REFUNDED: "该订单运费已退回或正在处理中",
   AFTERSALES_BLOCKS_NEW_SHIPMENT: "订单存在处理中的售后，暂缓发货",
+  AFTERSALES_BLOCKS_RECEIPT: "当前订单存在处理中的售后申请，请待售后办结后再确认收货",
   EVIDENCE_REQUIRED: "请上传 1～8 张问题照片",
   WRONG_EVIDENCE_PURPOSE: "图片上传异常，请重新上传",
   FILE_SIZE_LIMIT: "单张图片不能超过 2MB",
@@ -143,13 +155,28 @@ const MESSAGES = {
   INVOICE_ALREADY_ISSUED: "该订单电子发票已开具，可直接下载查看",
   INVOICE_ALREADY_EXISTS: "该订单已提交开票申请，请勿重复提交",
   RED_FLUSH_INVOICE_NO_DUPLICATE: "红字发票号码不可与原蓝字发票号码相同",
+  RED_FLUSH_AMOUNT_VERIFICATION_REQUIRED: "原红字发票金额尚未完成财务核对确认，核对完成后方可重新开票",
+  PAYMENT_CHANNEL_ALREADY_SELECTED: "该订单已选择其他付款方式，请按原通道完成支付或刷新查看",
+  BANK_PAYMENT_NOT_PENDING: "该对公收款单不处于待核验状态，请刷新查看最新进度",
+  PAYMENT_NOT_PENDING: "该支付单已不在待支付状态，请刷新查看最新结果",
+  PAYMENT_PAYER_MISMATCH: "当前微信账号与下单付款人不一致，请使用原下单账号支付",
+  PAYMENT_RESULT_UNKNOWN: "支付渠道返回结果待确认，请勿重复支付，稍后刷新订单查看最终状态",
+  PAYMENT_STATE_CONFLICT: "支付状态已发生变化，请刷新订单后查看最新进度",
+  WECHAT_LOGIN_REQUIRED: "请先完成微信授权登录后再使用微信支付",
+  WECHAT_ORDER_PAID: "该订单微信支付已完成入账，无需重复付款",
+  WECHAT_REFUND_STATE_UNKNOWN: "退款结果渠道暂未明确，请稍后刷新查看最新退款进度",
+  ORDER_NOT_ACTIVE: "当前订单不处于履约进行中状态，暂不可执行该操作",
+  OVER_RECEIPT: "本次确认收货数量超出包裹剩余待签收件数，请刷新后核对",
+  EMPTY_RECEIPT: "请至少选择 1 件需要确认收货的商品",
   LOGISTICS_TRACKING_NOT_CONFIGURED: "当前暂未开通实时物流轨迹查询，可复制单号至快递官网查询",
+  LOGISTICS_TRACKING_UNAVAILABLE: "物流轨迹查询服务暂时不可用，请稍后重试",
+  LOGISTICS_PROVIDER_UNAVAILABLE: "外部物流查询服务暂时不可用，请稍后重试",
   PICKUP_HAS_NO_TRACKING: "门店自提订单无需快递物流轨迹",
   DROPSHIP_PICKUP_NOT_SUPPORTED: "厂家代发直邮商品不支持门店自提，请选择快递物流",
   TRACKING_CORRECTION_LIMIT_REACHED: "物流单号已达到更正次数上限",
-};
+}));
 
-const FIELD_NAMES = {
+const FIELD_NAMES = Object.freeze(Object.assign(Object.create(null), {
   LOGIN: "登录账号",
   PASSWORD: "登录密码",
   RECEIVER: "收货人姓名",
@@ -175,16 +202,21 @@ const FIELD_NAMES = {
   BANK_ACCOUNT: "银行账号",
   REGISTER_ADDRESS: "企业注册地址",
   REGISTER_PHONE: "企业注册电话",
-};
+}));
+
+/** @param {Record<string, string>} table @param {string} key */
+function lookup(table, key) {
+  return Object.prototype.hasOwnProperty.call(table, key) ? table[key] : "";
+}
 
 function byPattern(code) {
   if (!code || typeof code !== "string") return "";
   if (code.startsWith("INVALID_")) {
-    const field = FIELD_NAMES[code.slice(8)];
+    const field = lookup(FIELD_NAMES, code.slice(8));
     if (field) return "请正确填写" + field;
   }
   if (code.startsWith("MISSING_")) {
-    const field = FIELD_NAMES[code.slice(8)];
+    const field = lookup(FIELD_NAMES, code.slice(8));
     if (field) return "请补充必填项：" + field;
   }
   return "";
@@ -203,13 +235,15 @@ function byStatus(status) {
 }
 
 function message(code, status) {
-  return MESSAGES[code] || byPattern(code) || byStatus(status);
+  const key = typeof code === "string" ? code.trim() : "";
+  return lookup(MESSAGES, key) || byPattern(key) || byStatus(status);
 }
 
 function fromResponse(status, body) {
   const value = body || {};
-  const code = value.code || "HTTP_" + status;
-  const error = new Error(message(value.code, status));
+  const code = (typeof value.code === "string" && value.code.trim()) || "HTTP_" + status;
+  /** @type {Error & {code?: string, status?: number, requestId?: string, ref?: string, loginRequired?: boolean, forbidden?: boolean}} */
+  const error = new Error(message(code, status));
   error.code = code;
   error.status = status;
   error.requestId = value.requestId || "";

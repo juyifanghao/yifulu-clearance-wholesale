@@ -10,8 +10,10 @@ const TAB_PAGES = [
   "/pages/orders/index",
 ];
 
+/** @typedef {{token: string, userId: string}} Session */
+/** @typedef {{scope: string, name: string, fingerprint: string, key: string, createdAt?: number}} PendingCommand */
 function session() {
-  return wx.getStorageSync(SESSION) || null;
+  return /** @type {Session} */ (wx.getStorageSync(SESSION)) || null;
 }
 function setSession(value) {
   wx.setStorageSync(SESSION, value);
@@ -64,9 +66,18 @@ function go(targetUrl, options = {}) {
   }
   return wx.navigateTo({ url: targetUrl });
 }
+/**
+ * @template [T=unknown]
+ * @param {string} path
+ * @param {WxMethod} [method]
+ * @param {unknown} [data]
+ * @param {Record<string, string>} [headers]
+ * @returns {Promise<T>}
+ */
 function request(path, method = "GET", data, headers = {}) {
   return new Promise((resolve, reject) => {
     const s = session();
+    /** @type {Record<string, string>} */
     const header = Object.assign(
       { "content-type": "application/json" },
       headers,
@@ -78,6 +89,7 @@ function request(path, method = "GET", data, headers = {}) {
       data,
       header,
       timeout: 20000,
+      /** @param {{statusCode: number, data: { data?: T, code?: string, requestId?: string }}} r */
       success(r) {
         if (r.statusCode >= 200 && r.statusCode < 300)
           return resolve(r.data && r.data.data);
@@ -101,6 +113,7 @@ function request(path, method = "GET", data, headers = {}) {
             ? "请求被微信域名校验拦截，请在开发者工具右上角「详情→本地设置」勾选「不校验合法域名」后重试"
             : "网络请求受限，请稍后重试"
           : "网络超时，请重试";
+        /** @type {Error & {network?: boolean}} */
         const e = new Error(msg);
         e.network = true;
         reject(e);
@@ -118,6 +131,7 @@ function uid() {
   );
 }
 function loginRequired() {
+  /** @type {Error & {code?: string, status?: number, ref?: string, loginRequired?: boolean}} */
   const e = new Error(errors.message("LOGIN_REQUIRED", 401));
   e.code = "LOGIN_REQUIRED";
   e.status = 401;
@@ -158,7 +172,7 @@ function command(name, body, scope = name) {
   if (!s) return Promise.reject(loginRequired());
   const storage = "market.pending.v2." + s.userId;
   const now = Date.now();
-  let list = (wx.getStorageSync(storage) || []).filter(
+  let list = (/** @type {PendingCommand[]} */ (wx.getStorageSync(storage)) || []).filter(
     (x) => x && (!x.createdAt || now - x.createdAt < PENDING_TTL_MS),
   );
   const fingerprint = fingerprintPayload(body);
@@ -177,7 +191,7 @@ function command(name, body, scope = name) {
     "Idempotency-Key": entry.key,
   })
     .then((result) => {
-      list = (wx.getStorageSync(storage) || []).filter(
+      list = (/** @type {PendingCommand[]} */ (wx.getStorageSync(storage)) || []).filter(
         (x) => x && x.key !== entry.key,
       );
       safeSavePending(storage, list);
@@ -185,7 +199,7 @@ function command(name, body, scope = name) {
     })
     .catch((e) => {
       if (!e.network && e.status < 500) {
-        list = (wx.getStorageSync(storage) || []).filter(
+        list = (/** @type {PendingCommand[]} */ (wx.getStorageSync(storage)) || []).filter(
           (x) => x && x.key !== entry.key,
         );
         safeSavePending(storage, list);
@@ -210,6 +224,7 @@ async function all(view, extra = {}) {
     const qs = Object.keys(query)
       .map((k) => encodeURIComponent(k) + "=" + encodeURIComponent(query[k]))
       .join("&");
+    /** @type {{items: unknown[], nextCursor?: string}} */
     const page = await request("/api/query?" + qs);
     items.push(...page.items);
     if (!page.nextCursor) return items;

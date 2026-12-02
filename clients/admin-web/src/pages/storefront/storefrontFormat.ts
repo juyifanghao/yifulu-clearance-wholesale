@@ -1,12 +1,22 @@
+import {
+  deriveReturnShipmentDeadlineIso,
+  resolveAfterSalesTimelineLabel,
+} from "../../domain/afterSalesTimeline";
+import {
+  orderHeldRefundCents,
+  orderRefundedCents,
+  resolveBuyerOrderStatus,
+  type BuyerOrderStatusView,
+  type BuyerPaymentLike,
+} from "../../domain/buyerOrderView";
+import { formatShanghaiDateTime, formatShanghaiDate } from "../../domain/dateTime";
+import { formatStorefrontYuan as formatYuan } from "../../domain/money";
 import type { CategoryOption } from "../../types";
 import type {
   BuyerOrder,
-  BuyerOrderBucket,
   CatalogItem,
   MixedPolicyView,
   PickupPointItem,
-  SiblingSkuItem,
-  SpecOptionGroup,
   WholesaleTierItem,
 } from "./storefrontTypes";
 
@@ -102,45 +112,13 @@ const INVOICE_STATE_LABELS: Record<string, string> = {
   RED_FLUSH_PENDING_VERIFICATION: "红冲金额待核",
 };
 
-const TIMELINE_ACTOR_LABELS: Record<string, string> = {
-  BUYER: "采购方",
-  MERCHANT: "卖家店铺",
-  PLATFORM: "平台客服",
-  SYSTEM: "平台系统",
+export {
+  deriveReturnShipmentDeadlineIso,
+  formatYuan,
+  orderHeldRefundCents,
+  orderRefundedCents,
 };
-
-const TIMELINE_ACTION_LABELS: Record<string, string> = {
-  OPENED: "提交售后申请",
-  MERCHANT_APPROVED: "商家审核同意",
-  MERCHANT_REJECTED: "商家驳回申请",
-  BUYER_DISPUTED: "申请平台客服介入",
-  PLATFORM_ARBITRATED_APPROVE: "平台仲裁支持退款",
-  PLATFORM_ARBITRATED_REJECT: "平台仲裁维持原判",
-  RETURN_SHIPPED: "寄出退货包裹",
-  RETURN_INSPECTED: "商家签收验货通过",
-  REFUND_REQUESTED: "发起原路退款",
-  REFUND_CONFIRMED: "退款到账完结",
-  BUYER_WITHDREW: "主动撤回申请",
-};
-
-export function formatYuan(cents: number | undefined | null): string {
-  const safe = Number(cents ?? 0) / 100;
-  return safe.toLocaleString("zh-CN", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
-}
-
-export function splitPriceParts(cents: number | undefined | null): {
-  whole: string;
-  fraction: string;
-} {
-  const formatted = formatYuan(cents);
-  const [whole = "0", fraction = "00"] = formatted.split(".");
-  return { whole, fraction };
-}
-
-import { formatShanghaiDateTime } from "../../constants/domainLabels";
+export { splitPricePartsFromCents as splitPriceParts } from "../../domain/money";
 
 export function shortDocNo(rawId: string | undefined | null): string {
   if (!rawId) return "--------";
@@ -170,7 +148,7 @@ export function formatClearanceDeadline(expiresAt: string | undefined | null): {
   }
   const dateText =
     formatShanghaiDateTime(expiresAt).slice(0, 10) ||
-    new Date(endMs + 8 * 3600_000).toISOString().slice(0, 10);
+    formatShanghaiDate(endMs);
   const diffMs = endMs - Date.now();
   if (diffMs <= 0) {
     return { dateText, remainText: "即将截止", urgent: true };
@@ -303,13 +281,6 @@ export function catalogImageIds(item: CatalogItem | null | undefined): string[] 
 export function lowestUnitPriceCents(item: CatalogItem): number {
   if (item.scene === "WHOLESALE" && item.tiers && item.tiers.length > 0) {
     return Math.min(...item.tiers.map((tier) => tier.unitPriceCents));
-  }
-  return item.priceCents;
-}
-
-export function startingUnitPriceCents(item: CatalogItem): number {
-  if (item.scene === "WHOLESALE" && item.tiers && item.tiers.length > 0) {
-    return item.tiers[0].unitPriceCents;
   }
   return item.priceCents;
 }
@@ -475,44 +446,6 @@ export function validateQuantity(
   return "";
 }
 
-export function buildSpecGroups(
-  siblings: SiblingSkuItem[] | undefined,
-  current: CatalogItem,
-): SpecOptionGroup[] {
-  const list = siblings ?? [];
-  if (list.length <= 1) return [];
-  const names: string[] = [];
-  for (const sku of list) {
-    for (const key of Object.keys(sku.specs ?? {})) {
-      if (!names.includes(key)) names.push(key);
-    }
-  }
-  const currentSpecs = current.specs ?? {};
-  return names.map((name) => {
-    const values: string[] = [];
-    for (const sku of list) {
-      const val = sku.specs?.[name];
-      if (val && !values.includes(val)) values.push(val);
-    }
-    return {
-      name,
-      options: values.map((val) => {
-        const target = { ...currentSpecs, [name]: val };
-        const exact = list.find((sku) =>
-          names.every((dim) => sku.specs?.[dim] === target[dim]),
-        );
-        const matched = exact ?? list.find((sku) => sku.specs?.[name] === val) ?? list[0];
-        return {
-          value: val,
-          selected: currentSpecs[name] === val,
-          listingId: matched.listingId,
-          soldOut: !(matched.available > 0),
-        };
-      }),
-    };
-  });
-}
-
 export function formatSpecSummary(specs: Record<string, string> | undefined | null): string {
   if (!specs) return "";
   return Object.entries(specs)
@@ -526,64 +459,11 @@ export function cartStatusLabelOf(code: string | undefined | null): string {
   return CART_STATUS_LABELS[code] ?? "请核对商品数量";
 }
 
-export function orderStatusInfo(order: BuyerOrder): {
-  label: string;
-  bucket: BuyerOrderBucket;
-  tone: "orange" | "blue" | "teal" | "green" | "muted";
-  stepIndex: 0 | 1 | 2 | 3;
-} {
-  if (order.state === "CANCELLED") {
-    return { label: "已取消", bucket: "DONE", tone: "muted", stepIndex: 0 };
-  }
-  if (order.state === "CLOSED") {
-    return { label: "已退款关闭", bucket: "DONE", tone: "muted", stepIndex: 1 };
-  }
-  if (order.state === "COMPLETED") {
-    return { label: "交易完成", bucket: "DONE", tone: "green", stepIndex: 3 };
-  }
-  if (order.paymentState !== "PAID") {
-    return { label: "待付款", bucket: "PENDING_PAY", tone: "orange", stepIndex: 0 };
-  }
-  const shippedQty = Object.values(order.shipped ?? {}).reduce(
-    (s, n) => s + Number(n ?? 0),
-    0,
-  );
-  if (shippedQty === 0) {
-    return {
-      label: order.delivery?.method === "PICKUP" ? "待门店备货" : "待卖家发货",
-      bucket: "PENDING_SHIP",
-      tone: "blue",
-      stepIndex: 1,
-    };
-  }
-  return {
-    label: order.delivery?.method === "PICKUP" ? "已备妥待自提" : "已发货待收货",
-    bucket: "PENDING_RECEIVE",
-    tone: "teal",
-    stepIndex: 2,
-  };
-}
-
-export function orderRefundedCents(order: BuyerOrder): number {
-  if (typeof order.refundBudget?.refunded === "number") {
-    return order.refundBudget.refunded;
-  }
-  const paidLines = Object.values(order.refundBudget?.paidCents ?? {}).reduce(
-    (sum, n) => sum + Number(n ?? 0),
-    0,
-  );
-  return paidLines + Number(order.refundBudget?.freightPaid ?? 0);
-}
-
-export function orderHeldRefundCents(order: BuyerOrder): number {
-  if (typeof order.refundBudget?.held === "number") {
-    return order.refundBudget.held;
-  }
-  const heldLines = Object.values(order.refundBudget?.heldCents ?? {}).reduce(
-    (sum, n) => sum + Number(n ?? 0),
-    0,
-  );
-  return heldLines + Number(order.refundBudget?.freightHeld ?? 0);
+export function orderStatusInfo(
+  order: BuyerOrder,
+  payment?: BuyerPaymentLike | null,
+): BuyerOrderStatusView {
+  return resolveBuyerOrderStatus(order, payment);
 }
 
 export function shipmentStatusLabelOf(
@@ -653,9 +533,7 @@ export function afterSalesTimelineLabel(
   actorRole: string | undefined,
   action: string | undefined,
 ): { actorLabel: string; actionLabel: string } {
-  const actorLabel = (actorRole && TIMELINE_ACTOR_LABELS[actorRole]) || "参与方";
-  const actionLabel = (action && TIMELINE_ACTION_LABELS[action]) || "进度更新";
-  return { actorLabel, actionLabel };
+  return resolveAfterSalesTimelineLabel(actorRole, action, "buyer");
 }
 
 export function invoiceStateLabelOf(state: string | undefined | null): {
